@@ -487,4 +487,28 @@ TEST_F(ChromiumImporterTest, CorruptLoginDatabaseFailsPasswordsOnly) {
   RunImport(user_data_importer::PASSWORDS);
 }
 
+TEST_F(ChromiumImporterTest, FaviconsBackfilledForAlreadyImportedBookmarks) {
+  // The bookmark came in on an earlier import (before the watermark), when
+  // the Favicons file was busy. Now the icon is readable.
+  ASSERT_TRUE(profile_->WriteBookmarks(
+      {FixtureBookmark("Old", "https://old.example/", "", kT0)}, {}, {}));
+  importer::test::FixtureFavicon icon;
+  icon.page_url = "https://old.example/";
+  icon.icon_url = "https://old.example/favicon.ico";
+  icon.png_data = importer::test::TinyPngForTesting();
+  ASSERT_TRUE(profile_->WriteFavicons({icon}));
+
+  favicon_base::FaviconUsageDataList favicons;
+  EXPECT_CALL(*bridge_, AddBookmarks(_, _)).Times(0);
+  EXPECT_CALL(*bridge_, SetFavicons(_)).WillOnce(SaveArg<0>(&favicons));
+
+  auto importer = base::MakeRefCounted<ChromiumImporter>();
+  user_data_importer::SourceProfile source = MakeSource();
+  source.bookmarks_watermark = kT0;
+  importer->StartImport(source, user_data_importer::FAVORITES, bridge_.get());
+
+  ASSERT_EQ(1u, favicons.size());
+  EXPECT_EQ(std::set<GURL>{GURL("https://old.example/")}, favicons[0].urls);
+}
+
 }  // namespace

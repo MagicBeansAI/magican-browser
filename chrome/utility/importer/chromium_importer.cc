@@ -333,19 +333,39 @@ void ChromiumImporter::ImportBookmarks() {
   std::vector<ImportedBookmarkEntry> bookmarks;
   ReadBookmarksFile("Bookmarks", &bookmarks);
   ReadBookmarksFile("AccountBookmarks", &bookmarks);
+
+  // Favicons are offered for every bookmarked page, not just new bookmarks:
+  // the browser only fills icons that are missing, so a Favicons file that
+  // was busy on an earlier import is made up for now. New bookmarks first.
+  std::vector<GURL> favicon_pages;
+  std::vector<GURL> older_pages;
+
   // Re-imports consider only bookmarks added since the last import (the
   // ledger watermark), so bookmarks the user deleted here stay deleted.
-  if (const base::Time watermark = source_profile_.bookmarks_watermark;
-      !watermark.is_null()) {
-    std::erase_if(bookmarks, [watermark](const ImportedBookmarkEntry& entry) {
-      return entry.creation_time <= watermark;
+  const base::Time watermark = source_profile_.bookmarks_watermark;
+  if (!watermark.is_null()) {
+    std::erase_if(bookmarks, [&](const ImportedBookmarkEntry& entry) {
+      const bool old = entry.creation_time <= watermark;
+      if (old && !entry.is_folder) {
+        older_pages.push_back(entry.url);
+      }
+      return old;
     });
   }
-  if (bookmarks.empty() || cancelled()) {
+  for (const ImportedBookmarkEntry& entry : bookmarks) {
+    if (!entry.is_folder) {
+      favicon_pages.push_back(entry.url);
+    }
+  }
+  favicon_pages.insert(favicon_pages.end(), older_pages.begin(),
+                       older_pages.end());
+  if (cancelled()) {
     return;
   }
-  bridge_->AddBookmarks(bookmarks, GetImportFolderName());
-  ImportFavicons(bookmarks);
+  if (!bookmarks.empty()) {
+    bridge_->AddBookmarks(bookmarks, GetImportFolderName());
+  }
+  ImportFavicons(favicon_pages);
 }
 
 void ChromiumImporter::ReadBookmarksFile(
@@ -543,8 +563,10 @@ void ChromiumImporter::ReadLoginDatabase(
   }
 }
 
-void ChromiumImporter::ImportFavicons(
-    const std::vector<ImportedBookmarkEntry>& bookmarks) {
+void ChromiumImporter::ImportFavicons(const std::vector<GURL>& page_urls) {
+  if (page_urls.empty()) {
+    return;
+  }
   base::expected<std::unique_ptr<sql::Database>, ChromiumFileSnapshot::Error>
       db = snapshot_->OpenSqliteCopy("Favicons", kMaxFaviconsDbBytes);
   if (!db.has_value()) {
@@ -569,23 +591,22 @@ void ChromiumImporter::ImportFavicons(
   // Icon id -> index in `favicons`, so a shared icon is sent once.
   std::map<int64_t, size_t> icon_index;
   std::set<GURL> seen_urls;
-  for (const ImportedBookmarkEntry& bookmark : bookmarks) {
+  for (const GURL& page_url : page_urls) {
     if (cancelled() || favicons.size() >= kMaxFavicons) {
       break;
     }
-    if (bookmark.is_folder || !bookmark.url.SchemeIsHTTPOrHTTPS() ||
-        !seen_urls.insert(bookmark.url).second) {
+    if (!page_url.SchemeIsHTTPOrHTTPS() || !seen_urls.insert(page_url).second) {
       continue;
     }
     s.Reset(/*clear_bound_vars=*/true);
-    s.BindString(0, bookmark.url.spec());
+    s.BindString(0, page_url.spec());
     s.BindInt(1, kFaviconIconType);
     if (!s.Step()) {
       continue;
     }
     const int64_t icon_id = s.ColumnInt64(0);
     if (auto it = icon_index.find(icon_id); it != icon_index.end()) {
-      favicons[it->second].urls.insert(bookmark.url);
+      favicons[it->second].urls.insert(page_url);
       continue;
     }
     GURL icon_url(s.ColumnStringView(1));
@@ -600,7 +621,7 @@ void ChromiumImporter::ImportFavicons(
     favicon_base::FaviconUsageData usage;
     usage.favicon_url = std::move(icon_url);
     usage.png_data = std::move(*png);
-    usage.urls.insert(bookmark.url);
+    usage.urls.insert(page_url);
     favicons.push_back(std::move(usage));
     icon_index[icon_id] = favicons.size() - 1;
   }

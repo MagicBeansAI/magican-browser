@@ -20,6 +20,7 @@
 #include "chrome/utility/importer/importer.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
 #include "components/user_data_importer/common/importer_data_types.h"
+#include "url/gurl.h"
 
 namespace sql {
 class Database;
@@ -70,8 +71,8 @@ class ChromiumImporter : public Importer {
   void ReadBookmarksFile(
       std::string_view name,
       std::vector<user_data_importer::ImportedBookmarkEntry>* bookmarks);
-  void ImportFavicons(
-      const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks);
+  // Sends favicons for `page_urls` (in that order, up to a cap).
+  void ImportFavicons(const std::vector<GURL>& page_urls);
 
   // Opens the copy of `Web Data` once and shares it between search engines
   // and autofill entries.
