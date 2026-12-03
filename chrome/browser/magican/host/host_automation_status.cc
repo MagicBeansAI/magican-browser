@@ -54,7 +54,7 @@ AutomationGrant ProbeAppleEvents(int wake_fd) {
   if (!IsFile(kOsascript)) {
     return {false, "/usr/bin/osascript is missing"};
   }
-  base::CommandLine command(base::FilePath(kOsascript));
+  base::CommandLine command{base::FilePath(kOsascript)};
   command.AppendArg("-l");
   command.AppendArg("JavaScript");
   command.AppendArg("-e");
