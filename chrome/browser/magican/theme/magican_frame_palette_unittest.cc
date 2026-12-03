@@ -100,6 +100,23 @@ void ExpectNotDriverHue(std::string_view id,
   }
 }
 
+TEST(MagicanFramePaletteTest, AutoResolvesBothVariantsOfEveryFamily) {
+  size_t families = 0;
+  for (const auto& row : AllFramePalettes()) {
+    if (row.mode != FrameMode::kLight) {
+      EXPECT_EQ(ResolveFramePalette(row.id, /*dark=*/false), nullptr);
+      continue;
+    }
+    ++families;
+    EXPECT_EQ(ResolveFramePalette(row.id, /*dark=*/false), &row);
+    const auto* dark = ResolveFramePalette(row.id, /*dark=*/true);
+    ASSERT_TRUE(dark) << row.id;
+    EXPECT_EQ(dark->mode, FrameMode::kDark);
+  }
+  EXPECT_EQ(families * 2, AllFramePalettes().size());
+  EXPECT_EQ(ResolveFramePalette("unknown", /*dark=*/true), nullptr);
+}
+
 TEST(MagicanFramePalette, BakedTableHasTwentyFourDistinctRows) {
   const auto rows = AllFramePalettes();
   EXPECT_EQ(rows.size(), 24u);

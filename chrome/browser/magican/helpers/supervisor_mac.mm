@@ -59,6 +59,7 @@
 #include "chrome/browser/magican/helpers/voice_gesture_mac.h"
 #include "chrome/browser/magican/helpers/wire.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "content/public/common/content_switches.h"
 
 namespace magican::helpers {
 
@@ -640,7 +641,8 @@ class SupervisorMac final : public Supervisor {
                 std::string voice_duty,
                 std::string wake_phrase,
                 bool right_option,
-                bool desktop_duties)
+                bool desktop_duties,
+                bool bundled_speech_only)
       : bundle_path_(std::move(bundle_path)),
         checkpoint_surface_(std::move(checkpoint_surface)),
         voice_duty_(std::move(voice_duty)),
@@ -652,7 +654,15 @@ class SupervisorMac final : public Supervisor {
       gesture_tap_ = VoiceGestureTap::Create(
           right_option, base::BindRepeating(&GestureQueue::Push, gestures_));
     }
-    Start();
+    if (bundled_speech_only) {
+      base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&base::DirectoryExists, bundle_path_),
+          base::BindOnce(&SupervisorMac::StartBundledSpeech,
+                         weak_factory_.GetWeakPtr()));
+    } else {
+      Start();
+    }
   }
 
   ~SupervisorMac() override {
@@ -687,6 +697,12 @@ class SupervisorMac final : public Supervisor {
   }
 
  private:
+  void StartBundledSpeech(bool helper_exists) {
+    if (helper_exists) {
+      Start();
+    }
+  }
+
   void Start() {
     std::array<int, 2> pair;
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair.data()) != 0) {
@@ -793,8 +809,7 @@ class SupervisorMac final : public Supervisor {
 
 std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
   const auto& command_line = *base::CommandLine::ForCurrentProcess();
-  if (!command_line.HasSwitch(kEnableHelperSwitch) ||
-      !base::apple::AmIBundled()) {
+  if (!base::apple::AmIBundled()) {
     return nullptr;
   }
   // T5: the helper app, its surfaces, voice and the desktop duties are the
@@ -802,6 +817,23 @@ std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
   if (SkipDesktopSingletonWhenHeadless("helpers supervisor")) {
     return nullptr;
   }
+  const base::FilePath bundle_path = base::apple::OuterBundlePath()
+                                         .Append("Contents")
+                                         .Append("Helpers")
+                                         .Append(kHelperBundleName);
+  if (!command_line.HasSwitch(kEnableHelperSwitch)) {
+    if (command_line.HasSwitch(switches::kTestType)) {
+      return nullptr;
+    }
+    // A shipped browser makes the idle speech worker available to its
+    // foreground composers. Auxiliary surfaces, duties and gesture taps
+    // still require the explicit checkpoint switch.
+    return std::make_unique<SupervisorMac>(
+        bundle_path, base::DictValue(), std::string(), std::string(),
+        /*right_option=*/false, /*desktop_duties=*/false,
+        /*bundled_speech_only=*/true);
+  }
+
   const bool desktop_duties = command_line.HasSwitch(kDutiesSwitch);
 
   base::DictValue checkpoint_surface;
@@ -819,14 +851,11 @@ std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
     }
   }
   return std::make_unique<SupervisorMac>(
-      base::apple::OuterBundlePath()
-          .Append("Contents")
-          .Append("Helpers")
-          .Append(kHelperBundleName),
-      std::move(checkpoint_surface),
+      bundle_path, std::move(checkpoint_surface),
       command_line.GetSwitchValueASCII(kVoiceDutySwitch),
       command_line.GetSwitchValueNative(kWakePhraseSwitch),
-      command_line.HasSwitch(kRightOptionSwitch), desktop_duties);
+      command_line.HasSwitch(kRightOptionSwitch), desktop_duties,
+      /*bundled_speech_only=*/false);
 }
 
 }  // namespace magican::helpers

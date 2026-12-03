@@ -18,52 +18,103 @@ async function invoke(operation, args = {}) {
   return reply.value;
 }
 
-// This mirrors the standalone desktop-welcome SetupClient. The bundled preview
-// can keep using its fixture until the authenticated API is available.
+let snapshotRequest;
+function getSnapshot(options) {
+  if (options?.fresh && snapshotRequest) {
+    // The in-flight read predates this scope check. Wait for it to drain and
+    // use a read started after the request for fresh authority.
+    return snapshotRequest.catch(() => {}).then(() => getSnapshot());
+  }
+  snapshotRequest ??= invoke('getSnapshot').finally(() => {
+    snapshotRequest = undefined;
+  });
+  return snapshotRequest;
+}
+
+// Native snapshots are used for polling. The server also provides SSE for
+// clients with an authenticated streaming transport.
 const setup = Object.freeze({
-  getSnapshot: () => invoke('getSnapshot'),
+  getSnapshot,
   plan: request => invoke('plan', request),
   command: request => invoke('command', request),
   continueStep: request => invoke('continueStep', request),
   watch(setupId, after, onSnapshot, onReset) {
-    const subscription = crypto.randomUUID();
     let active = true;
-    const listener = addWebUiListener('magican-welcome-setup-event', event => {
-      if (!active || event?.setup_id !== setupId ||
-          event.subscription_id !== subscription) {
-        return;
+    let timer;
+    let cursor = after;
+    let scope;
+    const schedule = () => { timer = setTimeout(poll, 2000); };
+    async function poll() {
+      try {
+        const snapshot = await setup.getSnapshot();
+        if (!active) {
+          return;
+        }
+        if (snapshot.setup_id !== setupId ||
+            !Number.isSafeInteger(snapshot.event_sequence) ||
+            snapshot.event_sequence < cursor) {
+          active = false;
+          onReset();
+          return;
+        }
+        if (snapshot.event_sequence > cursor || snapshot.assistant_scope_id !== scope) {
+          cursor = snapshot.event_sequence;
+          scope = snapshot.assistant_scope_id;
+          onSnapshot(snapshot);
+        }
+      } catch (error) {
+        if (!active) {
+          return;
+        }
+        if (error.code !== 'setup_busy') {
+          active = false;
+          onReset();
+          return;
+        }
       }
-      if (event.reset) {
-        onReset();
-      } else if (event.snapshot) {
-        onSnapshot(event.snapshot);
+      if (active) {
+        schedule();
+      }
+    }
+    schedule();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  },
+});
+
+const speech = Object.freeze({
+  connect(onEvent) {
+    const targetId = crypto.randomUUID();
+    const listener = addWebUiListener('magican-welcome-speech-event', event => {
+      if (event?.targetId === targetId) {
+        onEvent(event);
       }
     });
-
-    const dispose = () => {
-      if (active) {
-        active = false;
+    return Object.freeze({
+      ready: invoke('speechAttach', {targetId}),
+      start: () => invoke('speechStart', {targetId}),
+      release: captureId => invoke('speechRelease', {targetId, captureId}),
+      cancel: captureId => invoke('speechCancel', {targetId, captureId}),
+      disconnect() {
         removeWebUiListener(listener);
-      }
-    };
-    invoke('watch', {setup_id: setupId, after, subscription_id: subscription})
-        .catch(() => {
-          if (active) {
-            dispose();
-            onReset();
-          }
-        });
-    return () => {
-      dispose();
-      void invoke('unwatch', {subscription_id: subscription}).catch(() => {});
-    };
+        void invoke('speechDetach', {targetId}).catch(() => {});
+      },
+    });
   },
 });
 
 Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
+    speech,
     getAppearance: () => invoke('getAppearance'),
+    observeAppearance(onChange) {
+      const listener = addWebUiListener(
+          'magican-welcome-appearance', onChange);
+      return () => removeWebUiListener(listener);
+    },
     setAppearance: (theme, autoFamily) =>
         invoke('setAppearance', {theme, autoFamily}),
     getSystemChecks: async () => (await setup.getSnapshot()).host,

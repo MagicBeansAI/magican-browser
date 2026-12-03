@@ -5,9 +5,12 @@
 #ifndef CHROME_BROWSER_MAGICAN_THEME_MAGICAN_THEME_DOCUMENT_H_
 #define CHROME_BROWSER_MAGICAN_THEME_MAGICAN_THEME_DOCUMENT_H_
 
+#include <memory>
 #include <string>
 #include <string_view>
 
+#include "base/functional/callback_forward.h"
+#include "base/values.h"
 #include "chrome/common/magican_theme.mojom.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
@@ -22,9 +25,21 @@ namespace magican::theme {
 struct Appearance {
   std::string theme;
   std::string auto_family;
+  bool committed = false;
 };
 
-Appearance ReadAppearance(Profile& profile);
+Appearance ReadAppearance(Profile& profile, bool include_frame = false);
+base::DictValue ProfileAppearanceValue(Profile& profile);
+
+class ProfileAppearanceObservation {
+ public:
+  ProfileAppearanceObservation(Profile& profile, base::RepeatingClosure notify);
+  ~ProfileAppearanceObservation();
+
+ private:
+  class Subscription;
+  std::unique_ptr<Subscription> subscription_;
+};
 bool SaveAppearance(Profile& profile,
                     std::string_view theme_id,
                     std::string_view auto_family);

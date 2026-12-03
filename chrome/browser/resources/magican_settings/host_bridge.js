@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import {sendWithPromise} from 'chrome://resources/js/cr.js';
+import {addWebUiListener, removeWebUiListener, sendWithPromise} from 'chrome://resources/js/cr.js';
 
 function invoke(command, args = {}) {
   return sendWithPromise('magicanInvoke', command, args);
@@ -28,6 +28,24 @@ async function patchProgress(key, patch) {
     expectedRevision: current.revision,
   });
 }
+
+async function appearance(command, args) {
+  const reply = await invoke(command, args);
+  if (!reply?.ok) {
+    throw new Error(reply?.error ?? 'This Mac appearance is unavailable.');
+  }
+  return reply.value;
+}
+
+export const profileAppearance = Object.freeze({
+  getAppearance: () => appearance('appearanceGet'),
+  setAppearance: (theme, autoFamily) =>
+      appearance('appearanceSet', {theme, autoFamily}),
+  observeAppearance(onChange) {
+    const listener = addWebUiListener('magican-settings-appearance', onChange);
+    return () => removeWebUiListener(listener);
+  },
+});
 
 export const magicanHost = Object.freeze({
   settingsGet: () => invoke('settingsGet'),

@@ -6,10 +6,13 @@
 
 #include <array>
 #include <string>
+#include <utility>
 
 #include "base/command_line.h"
 #include "base/feature_list.h"
+#include "base/functional/bind.h"
 #include "base/memory/self_deleting.h"
+#include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
@@ -20,10 +23,14 @@
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_theme.mojom.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "mojo/public/cpp/bindings/remote.h"
+#include "ui/native_theme/native_theme.h"
+#include "ui/native_theme/native_theme_observer.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -114,7 +121,7 @@ class ThemeDocument final
         Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
     ThemeService* service =
         profile ? ThemeServiceFactory::GetForProfile(profile) : nullptr;
-    if (!service) {
+    if (!service || ReadAppearance(*profile).committed) {
       return;
     }
     service->SetMagicanTheme(theme_id);
@@ -140,18 +147,94 @@ class ThemeDocument final
     SaveAppearance(*profile, theme_id, auto_family);
   }
 
+  void ObservePreference(
+      mojo::PendingRemote<chrome::mojom::MagicanThemeObserver> observer)
+      override {
+    if (!IsAdmittedThemeDocument(render_frame_host())) {
+      return;
+    }
+    observer_.reset();
+    observer_.Bind(std::move(observer));
+    if (!pref_changes_.prefs()) {
+      auto* profile =
+          Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
+      pref_changes_.Init(profile->GetPrefs());
+      pref_changes_.Add(kAppearancePref,
+                        base::BindRepeating(&ThemeDocument::NotifyPreference,
+                                            base::Unretained(this)));
+    }
+  }
+
+  void NotifyPreference() {
+    if (observer_ && IsAdmittedThemeDocument(render_frame_host())) {
+      observer_->OnPreferenceChanged();
+    }
+  }
+
   ThemeCallLimiter limiter_;
+  mojo::Remote<chrome::mojom::MagicanThemeObserver> observer_;
+  PrefChangeRegistrar pref_changes_;
 };
 
 }  // namespace
 
-Appearance ReadAppearance(Profile& profile) {
+Appearance ReadAppearance(Profile& profile, bool include_frame) {
   const auto& value = profile.GetPrefs()->GetDict(kAppearancePref);
-  const std::string* theme = value.FindString("theme");
-  const std::string* auto_family = value.FindString("autoFamily");
-  return {theme ? *theme : std::string(),
-          auto_family ? *auto_family : std::string()};
+  if (const auto* theme = value.FindString("theme");
+      theme && FindFramePalette(*theme)) {
+    const auto* auto_family = value.FindString("autoFamily");
+    return {*theme, auto_family ? *auto_family : std::string(), true};
+  }
+  if (!include_frame) {
+    return {};
+  }
+  const auto& frame = profile.GetPrefs()->GetString(kThemeIdPref);
+  return {FindFramePalette(frame) ? frame : kDefaultThemeId, std::string(),
+          false};
 }
+
+base::DictValue ProfileAppearanceValue(Profile& profile) {
+  const auto preference = ReadAppearance(profile, /*include_frame=*/true);
+  const bool dark =
+      ui::NativeTheme::GetInstanceForNativeUi()->preferred_color_scheme() ==
+      ui::NativeTheme::PreferredColorScheme::kDark;
+  // A native scheme notification can reach the WebUI before ThemeService
+  // updates the stored Auto variant. Resolve the whole snapshot consistently.
+  const auto* resolved = preference.auto_family.empty()
+                             ? nullptr
+                             : ResolveFramePalette(preference.auto_family, dark);
+  return base::DictValue()
+      .Set("theme", resolved ? resolved->id : std::string_view(preference.theme))
+      .Set("autoFamily", preference.auto_family)
+      .Set("committed", preference.committed)
+      .Set("systemDark", dark);
+}
+
+class ProfileAppearanceObservation::Subscription
+    : public ui::NativeThemeObserver {
+ public:
+  Subscription(Profile& profile, base::RepeatingClosure notify)
+      : notify_(std::move(notify)) {
+    prefs_.Init(profile.GetPrefs());
+    prefs_.Add(kAppearancePref, notify_);
+    native_.Observe(ui::NativeTheme::GetInstanceForNativeUi());
+  }
+
+  void OnNativeThemeUpdated(ui::NativeTheme*) override { notify_.Run(); }
+
+ private:
+  const base::RepeatingClosure notify_;
+  PrefChangeRegistrar prefs_;
+  base::ScopedObservation<ui::NativeTheme, ui::NativeThemeObserver> native_{
+      this};
+};
+
+ProfileAppearanceObservation::ProfileAppearanceObservation(
+    Profile& profile,
+    base::RepeatingClosure notify)
+    : subscription_(std::make_unique<Subscription>(profile, std::move(notify))) {}
+
+ProfileAppearanceObservation::~ProfileAppearanceObservation() = default;
 
 bool SaveAppearance(Profile& profile,
                     std::string_view theme_id,
@@ -161,10 +244,15 @@ bool SaveAppearance(Profile& profile,
     return false;
   }
   if (!auto_family.empty()) {
-    const auto* family = FindFramePalette(auto_family);
-    if (!family || family->mode != FrameMode::kLight) {
+    const auto* light = ResolveFramePalette(auto_family, /*dark=*/false);
+    const auto* dark = ResolveFramePalette(auto_family, /*dark=*/true);
+    if (!light || !dark || (theme_id != light->id && theme_id != dark->id)) {
       return false;
     }
+    const bool system_dark =
+        ui::NativeTheme::GetInstanceForNativeUi()->preferred_color_scheme() ==
+        ui::NativeTheme::PreferredColorScheme::kDark;
+    theme_id = system_dark ? dark->id : light->id;
   }
   auto* service = ThemeServiceFactory::GetForProfile(&profile);
   if (!service || !service->SetMagicanTheme(theme_id)) {

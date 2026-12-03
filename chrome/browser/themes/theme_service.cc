@@ -33,6 +33,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/trace_event/trace_event.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/infobars/browser_infobar_manager.h"
@@ -75,6 +76,7 @@
 #include "ui/color/color_provider_key.h"
 #include "ui/color/color_provider_manager.h"
 #include "ui/native_theme/native_theme.h"
+#include "ui/native_theme/native_theme_observer.h"
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "base/scoped_observation.h"
@@ -342,6 +344,25 @@ void ThemeService::RegisterProfilePrefs(
   registry->RegisterStringPref(prefs::kSavedLocalTheme, "");
 }
 
+#if BUILDFLAG(IS_MAC)
+class ThemeService::MagicanNativeThemeObserver : public ui::NativeThemeObserver {
+ public:
+  explicit MagicanNativeThemeObserver(ThemeService& service)
+      : service_(service) {
+    observation_.Observe(ui::NativeTheme::GetInstanceForNativeUi());
+  }
+
+  void OnNativeThemeUpdated(ui::NativeTheme*) override {
+    service_->ApplyStoredMagicanTheme();
+  }
+
+ private:
+  const raw_ref<ThemeService> service_;
+  base::ScopedObservation<ui::NativeTheme, ui::NativeThemeObserver>
+      observation_{this};
+};
+#endif
+
 ThemeService::ThemeService(Profile* profile, const ThemeHelper& theme_helper)
     : profile_(profile),
       theme_helper_(theme_helper),
@@ -357,6 +378,13 @@ void ThemeService::Init() {
   theme_helper_->DCheckCalledOnValidSequence();
 
   InitFromPrefs();
+#if BUILDFLAG(IS_MAC)
+  if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+      profile_->IsRegularProfile() && !profile_->IsOffTheRecord()) {
+    magican_native_theme_observer_ =
+        std::make_unique<MagicanNativeThemeObserver>(*this);
+  }
+#endif
 
   // ThemeObserver should be constructed before calling
   // OnExtensionServiceReady. Otherwise, the ThemeObserver won't be
@@ -425,6 +453,9 @@ void ThemeService::Init() {
 }
 
 void ThemeService::Shutdown() {
+#if BUILDFLAG(IS_MAC)
+  magican_native_theme_observer_.reset();
+#endif
 #if BUILDFLAG(ENABLE_EXTENSIONS)
   theme_observer_.reset();
   theme_syncable_service_.reset();
@@ -764,8 +795,35 @@ void ThemeService::ApplyStoredMagicanTheme() {
       profile_->IsEnterpriseIsolatedModeProfile() || UsingPolicyTheme()) {
     return;
   }
-  const std::string stored =
-      profile_->GetPrefs()->GetString(magican::theme::kThemeIdPref);
+  auto* prefs = profile_->GetPrefs();
+  const std::string stored = prefs->GetString(magican::theme::kThemeIdPref);
+  const auto& appearance = prefs->GetDict(magican::theme::kAppearancePref);
+  const std::string* saved_family = appearance.FindString("autoFamily");
+  if (saved_family && !saved_family->empty()) {
+    const std::string family = *saved_family;
+    const bool dark =
+        ui::NativeTheme::GetInstanceForNativeUi()->preferred_color_scheme() ==
+        ui::NativeTheme::PreferredColorScheme::kDark;
+    if (const auto* palette =
+            magican::theme::ResolveFramePalette(family, dark)) {
+      const auto* theme = appearance.FindString("theme");
+      const bool variant_changed = !theme || *theme != palette->id;
+      InstallMagicanFrameTheme(palette->id,
+                               /*write_pref=*/stored != palette->id);
+      if (variant_changed) {
+        prefs->SetDict(magican::theme::kAppearancePref,
+                       base::DictValue()
+                           .Set("theme", palette->id)
+                           .Set("autoFamily", family));
+      }
+      return;
+    }
+  }
+  if (const auto* theme = appearance.FindString("theme");
+      theme && magican::theme::FindFramePalette(*theme)) {
+    InstallMagicanFrameTheme(*theme, /*write_pref=*/stored != *theme);
+    return;
+  }
   InstallMagicanFrameTheme(stored, /*write_pref=*/false);
 }
 

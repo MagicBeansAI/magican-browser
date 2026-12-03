@@ -45,6 +45,9 @@ struct FramePalette {
 // accepted here; the page maps those before it publishes.
 const FramePalette* FindFramePalette(std::string_view id);
 
+// The appearance family is identified by its light member.
+const FramePalette* ResolveFramePalette(std::string_view family, bool dark);
+
 base::span<const FramePalette> AllFramePalettes();
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);

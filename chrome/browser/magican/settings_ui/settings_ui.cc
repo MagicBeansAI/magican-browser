@@ -17,6 +17,7 @@
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #include "chrome/browser/magican/settings_ui/sync_settings_handler.h"
+#include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/grit/browser_resources.h"
@@ -68,7 +69,10 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
                             base::Unretained(this)));
   }
 
-  void OnJavascriptDisallowed() override { weak_factory_.InvalidateWeakPtrs(); }
+  void OnJavascriptDisallowed() override {
+    appearance_observation_.reset();
+    weak_factory_.InvalidateWeakPtrs();
+  }
 
  private:
   void ManageNoAiSites(const base::ListValue& values) {
@@ -131,6 +135,10 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
       return;
     }
     const std::string& command = values[1].GetString();
+    if (command == "appearanceGet" || command == "appearanceSet") {
+      HandleAppearance(*frame, callback_id, command, values[2].GetDict());
+      return;
+    }
     // Magican sync stays off the security-sensitive command map. The frame
     // is already admitted, and only this page can reach the handler.
     if (command.starts_with("sync")) {
@@ -146,12 +154,64 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
                        weak_factory_.GetWeakPtr(), std::move(callback_id)));
   }
 
+  void HandleAppearance(content::RenderFrameHost& frame,
+                        const base::Value& callback_id,
+                        std::string_view command,
+                        const base::DictValue& args) {
+    if (frame.GetLastCommittedURL().path() != "/") {
+      ResolveJavascriptCallback(
+          callback_id, SettingsUiError("Open This Mac to change appearance."));
+      return;
+    }
+    auto* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
+    if (command == "appearanceGet") {
+      if (!args.empty()) {
+        ResolveJavascriptCallback(
+            callback_id, SettingsUiError("Invalid appearance request."));
+        return;
+      }
+      if (!appearance_observation_) {
+        appearance_observation_ =
+            std::make_unique<theme::ProfileAppearanceObservation>(
+                *profile,
+                base::BindRepeating(&SettingsMessageHandler::NotifyAppearance,
+                                    base::Unretained(this)));
+      }
+    } else {
+      const auto* variant = args.FindString("theme");
+      const auto* auto_family = args.FindString("autoFamily");
+      if (args.size() != 2 || !variant || !auto_family ||
+          !frame.ConsumeTransientUserActivation() ||
+          !theme::SaveAppearance(*profile, *variant, *auto_family)) {
+        ResolveJavascriptCallback(
+            callback_id, SettingsUiError("Could not save appearance."));
+        return;
+      }
+    }
+    ResolveJavascriptCallback(
+        callback_id,
+        base::DictValue()
+            .Set("ok", true)
+            .Set("value", theme::ProfileAppearanceValue(*profile)));
+  }
+
+  void NotifyAppearance() {
+    auto* frame = IsJavascriptAllowed() ? AdmittedFrame() : nullptr;
+    if (frame && frame->GetLastCommittedURL().path() == "/") {
+      FireWebUIListener(
+          "magican-settings-appearance",
+          theme::ProfileAppearanceValue(
+              *Profile::FromBrowserContext(frame->GetBrowserContext())));
+    }
+  }
+
   void Reply(base::Value callback_id, base::DictValue result) {
     if (IsJavascriptAllowed() && AdmittedFrame()) {
       ResolveJavascriptCallback(callback_id, result);
     }
   }
 
+  std::unique_ptr<theme::ProfileAppearanceObservation> appearance_observation_;
   base::WeakPtrFactory<SettingsMessageHandler> weak_factory_{this};
 };
 
@@ -189,7 +249,7 @@ SettingsUI::SettingsUI(content::WebUI* web_ui) : WebUIController(web_ui) {
   source->OverrideContentSecurityPolicy(Directive::StyleSrc,
                                         "style-src 'self' 'unsafe-inline';");
   source->OverrideContentSecurityPolicy(Directive::FontSrc,
-                                        "font-src 'self';");
+                                        "font-src 'self' data:;");
   source->OverrideContentSecurityPolicy(Directive::ImgSrc,
                                         "img-src 'self' data:;");
   source->OverrideContentSecurityPolicy(Directive::ConnectSrc,

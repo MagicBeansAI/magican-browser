@@ -194,8 +194,7 @@ base::expected<std::optional<std::string>, std::string> LoadSetup(
 
 std::string HandleFetch(const base::DictValue& request,
                         SessionSource& sessions,
-                        FetchTransport& transport,
-                        bool retry_owner_bootstrap = false) {
+                        FetchTransport& transport) {
   const std::string* method = request.FindString("method");
   const std::string* url = request.FindString("url");
   const std::string* origin_text = request.FindString("origin");
@@ -312,28 +311,6 @@ std::string HandleFetch(const base::DictValue& request,
   }
 
   base::expected<InboundHttp, std::string> inbound = transport.Send(outbound);
-  if (retry_owner_bootstrap && inbound && inbound->status == 403 &&
-      inbound->body.size() <= kMaxResponseBodyBytes) {
-    const auto error =
-        base::JSONReader::ReadDict(inbound->body, base::JSON_PARSE_RFC);
-    const auto* code = error ? error->FindString("error") : nullptr;
-    if (code && *code == "owner_bootstrap_requires_loopback") {
-      auto bootstrap_setup = LoadSetup(*origin, true, setup_account, sessions);
-      if (bootstrap_setup.has_value() && bootstrap_setup->has_value()) {
-        setup = std::move(bootstrap_setup);
-        outbound.headers.emplace_back(kSetupTokenHeader, **setup);
-        Wipe(&inbound->body);
-        inbound = transport.Send(outbound);
-        if (inbound && inbound->body.find(**setup) != std::string::npos) {
-          Wipe(&inbound->body);
-          inbound = base::unexpected(std::string(kUnreachable));
-        }
-        if (inbound) {
-          inbound->headers.clear();
-        }
-      }
-    }
-  }
   for (auto& header : outbound.headers) {
     Wipe(&header.second);
   }
@@ -423,8 +400,8 @@ std::string HandleAuthorize(const base::DictValue& request,
     return ErrorJson(kBadUrl);
   }
   const bool setup = *item == "setup_admin";
-  const std::string account = setup ? SetupKeychainAccount(*origin)
-                                    : EngineKeychainAccount(*origin);
+  const std::string account =
+      setup ? SetupKeychainAccount(*origin) : EngineKeychainAccount(*origin);
   if (!IsKeychainAccount(account)) {
     return ErrorJson(kMalformed);
   }
@@ -478,10 +455,8 @@ bool IsLoopbackHost(std::string_view host) {
 }
 
 bool IsSetupTokenFamily(std::string_view path) {
-  constexpr std::string_view kFamily =
-      "/api/magician/v2/secrets/setup-token";
-  return path == kFamily ||
-         base::StartsWith(path, std::string(kFamily) + "/");
+  constexpr std::string_view kFamily = "/api/magician/v2/secrets/setup-token";
+  return path == kFamily || base::StartsWith(path, std::string(kFamily) + "/");
 }
 
 // `%2f` stays a single segment in GURL. A server that decodes it can
@@ -495,8 +470,8 @@ std::string DecodeEncodedSlashes(std::string path) {
     next.reserve(path.size());
     bool changed = false;
     for (size_t i = 0; i < path.size();) {
-      const bool marked = i + 2 < path.size() && path[i] == '%' &&
-                          path[i + 1] == '2';
+      const bool marked =
+          i + 2 < path.size() && path[i] == '%' && path[i + 1] == '2';
       const char third = marked ? path[i + 2] : '\0';
       if (marked && (third == 'f' || third == 'F')) {
         next.push_back('/');
@@ -521,8 +496,7 @@ std::string DecodeEncodedSlashes(std::string path) {
   return path;
 }
 
-bool EncodedSlashReachesSetupToken(const GURL& url,
-                                   const ApiOrigin& selected) {
+bool EncodedSlashReachesSetupToken(const GURL& url, const ApiOrigin& selected) {
   const std::string decoded = DecodeEncodedSlashes(std::string(url.path()));
   if (decoded == url.path()) {
     return false;
@@ -714,16 +688,25 @@ std::string HandlePageBrokerFetch(const base::DictValue& request,
 std::string HandleLocalEngineSignIn(const ApiOrigin& selected,
                                     std::string body,
                                     SessionSource& sessions,
-                                    FetchTransport& transport) {
+                                    FetchTransport& transport,
+                                    LocalEnrollmentTransport local_enrollment) {
   if ((selected.scheme != "http" && selected.scheme != "https") ||
       !IsLoopbackHost(selected.host) || selected.port <= 0 ||
       selected.port > 65535) {
     return ErrorJson(kRemote);
   }
-  const std::string origin = CanonicalEngineOrigin(selected);
-  if (!IsKeychainAccount(SetupKeychainAccount(selected))) {
-    return ErrorJson(kMalformed);
+  if (local_enrollment) {
+    auto response = std::move(local_enrollment).Run(body);
+    if (!response) {
+      Wipe(&body);
+      return ErrorJson(response.error());
+    }
+    if (*response) {
+      Wipe(&body);
+      return std::move(**response);
+    }
   }
+  const std::string origin = CanonicalEngineOrigin(selected);
   base::DictValue request;
   request.Set("method", "POST");
   request.Set("url", origin + "/api/magician/v2/auth/login");
@@ -731,8 +714,7 @@ std::string HandleLocalEngineSignIn(const ApiOrigin& selected,
   request.Set("headers",
               base::DictValue().Set("content-type", "application/json"));
   request.Set("body", std::move(body));
-  std::string result =
-      HandleFetch(request, sessions, transport, /*retry_owner_bootstrap=*/true);
+  std::string result = HandleFetch(request, sessions, transport);
   Wipe(request.FindString("body"));
   return result;
 }

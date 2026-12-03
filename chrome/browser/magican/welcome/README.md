@@ -28,14 +28,33 @@ It uses a separate off-the-record context and receives only fixture data
 from the bundle. Its WebContents receives no production Magican document
 bindings. The navigation throttles keep it on its own origin, and popup
 creation is blocked.
-Other builds ignore the flag. The packaged host uses bundled assets and system
-font fallbacks for remote theme fonts.
+Other builds ignore the flag. Welcome uses the shared theme font stacks and
+embeds the existing native font assets. If a face cannot load, the same
+stack falls back to the system font.
 
 The generated page exposes `window.magicanWelcome.setup` with the same
 `getSnapshot`, `plan`, `command`, `continueStep`, and `watch` interface as
 the unified-ui `SetupClient`. The native boundary admits the active main frame
 of the dedicated packaged window and checks the operation and typed payload.
-Optional native voice, permission and sign-in operations require a gesture
-and return explicit unavailable errors until their services are connected.
-The standalone onboarding bundle continues to use its fixtures. No stub
-claims installation readiness or saves first-run completion.
+The `speech` port attaches one visible composer to the same document. The
+mic button consumes a user activation and a held Left Option must come from
+an AppKit event in the key Welcome window. Both use the signed local speech
+helper, which checks microphone access on capture. A short tap leaves the
+mic idle. The renderer receives only the released capture's transcript.
+Removing the composer, moving focus away or closing the window cancels
+capture. The port does not register a wake phrase or start background audio.
+
+Optional voice preview, explicit permission and sign-in operations return
+unavailable until their services are connected. The standalone onboarding
+bundle continues to use its fixtures. No stub claims installation readiness
+or saves first-run completion.
+
+## Appearance
+
+The dedicated Appearance step previews Light, Dark or Auto before writing
+anything to the profile. Continue or Save writes the same profile preference
+used by This Mac Settings and the browser frame. Both native pages observe
+profile and system changes so Auto previews and saved values follow the
+same authority. After confirming Auto,
+the browser's theme service resolves the saved family on OS changes and
+updates existing Magician documents through their admitted theme bindings.
