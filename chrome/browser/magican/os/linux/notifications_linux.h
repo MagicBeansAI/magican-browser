@@ -27,7 +27,7 @@ class Profile;
 // reproduced.
 namespace magican::os {
 
-// The notification's id. Showing it again replaces it.
+// Prefix for each visible notification registration.
 inline constexpr char kPendingApprovalsNotificationId[] =
     "magican-pending-approvals";
 
@@ -65,8 +65,8 @@ class LinuxNotifications final : public Notifications {
 
   const raw_ptr<Profile> profile_;
   const base::RepeatingClosure on_open_;
+  std::string notification_id_;
   uint32_t count_ = 0;
-  bool visible_ = false;
 };
 
 }  // namespace magican::os

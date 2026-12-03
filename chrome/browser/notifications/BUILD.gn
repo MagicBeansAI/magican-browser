@@ -480,9 +480,11 @@ source_set("unit_tests") {
   ]
   if (is_linux) {
     sources += [ "magican_approvals_notification_handler_unittest.cc" ]
-    deps += [ ":magican_approvals" ]
+    deps += [
+      ":magican_approvals",
+      "//chrome/test/base:testing_profile",
+    ]
   }
-
 
   if (safe_browsing_mode != 0) {
     deps += [ "//components/safe_browsing/content/browser/notification_content_detection:test_utils" ]

@@ -6,13 +6,24 @@
 
 #include <utility>
 
+#include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
 
 namespace {
 
-base::RepeatingClosure& OpenCallback() {
-  static base::NoDestructor<base::RepeatingClosure> callback;
-  return *callback;
+struct OpenRegistration {
+  raw_ptr<Profile> profile = nullptr;
+  std::string notification_id;
+  base::RepeatingClosure callback;
+
+  bool Matches(Profile* candidate, std::string_view id) const {
+    return profile == candidate && notification_id == id;
+  }
+};
+
+OpenRegistration& Registration() {
+  static base::NoDestructor<OpenRegistration> registration;
+  return *registration;
 }
 
 }  // namespace
@@ -24,8 +35,19 @@ MagicanApprovalsNotificationHandler::~MagicanApprovalsNotificationHandler() =
 
 // static
 void MagicanApprovalsNotificationHandler::SetOpenCallback(
+    Profile& profile,
+    std::string notification_id,
     base::RepeatingClosure open) {
-  OpenCallback() = std::move(open);
+  Registration() = {&profile, std::move(notification_id), std::move(open)};
+}
+
+// static
+void MagicanApprovalsNotificationHandler::ClearOpenCallback(
+    Profile& profile,
+    std::string_view notification_id) {
+  if (Registration().Matches(&profile, notification_id)) {
+    Registration() = {};
+  }
 }
 
 void MagicanApprovalsNotificationHandler::OnClick(
@@ -35,8 +57,10 @@ void MagicanApprovalsNotificationHandler::OnClick(
     const std::optional<int>& action_index,
     const std::optional<std::u16string>& reply,
     base::OnceClosure completed_closure) {
-  if (OpenCallback()) {
-    OpenCallback().Run();
+  const auto& registration = Registration();
+  if (registration.Matches(profile, notification_id) && registration.callback) {
+    base::RepeatingClosure callback = registration.callback;
+    callback.Run();
   }
   std::move(completed_closure).Run();
 }

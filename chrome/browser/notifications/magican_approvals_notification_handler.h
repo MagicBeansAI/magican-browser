@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/functional/callback.h"
 #include "chrome/browser/notifications/notification_handler.h"
@@ -26,8 +27,13 @@ class MagicanApprovalsNotificationHandler : public NotificationHandler {
   MagicanApprovalsNotificationHandler& operator=(
       const MagicanApprovalsNotificationHandler&) = delete;
 
-  // What a click does. UI thread. Null clears it.
-  static void SetOpenCallback(base::RepeatingClosure open);
+  // The active shell's notification. Delayed actions must match both its
+  // profile and its current notification ID. UI thread.
+  static void SetOpenCallback(Profile& profile,
+                              std::string notification_id,
+                              base::RepeatingClosure open);
+  static void ClearOpenCallback(Profile& profile,
+                                std::string_view notification_id);
 
   // NotificationHandler:
   void OnClick(Profile* profile,

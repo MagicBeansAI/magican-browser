@@ -8,7 +8,9 @@
 #include <utility>
 
 #include "base/check.h"
+#include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/uuid.h"
 #include "chrome/browser/notifications/magican_approvals_notification_handler.h"
 #include "chrome/browser/notifications/notification_display_service.h"
 #include "chrome/browser/notifications/notification_display_service_factory.h"
@@ -44,12 +46,10 @@ LinuxNotifications::LinuxNotifications(Profile* profile,
                                        base::RepeatingClosure on_open)
     : profile_(profile), on_open_(std::move(on_open)) {
   CHECK(profile_);
-  MagicanApprovalsNotificationHandler::SetOpenCallback(on_open_);
 }
 
 LinuxNotifications::~LinuxNotifications() {
   Close();
-  MagicanApprovalsNotificationHandler::SetOpenCallback({});
 }
 
 OsAvailability LinuxNotifications::Availability() const {
@@ -72,12 +72,24 @@ void LinuxNotifications::SetPendingCount(uint32_t count) {
   count_ = count;
   if (count_ == 0) {
     Close();
-  } else if (visible_) {
+  } else if (!notification_id_.empty()) {
     Show();
   }
 }
 
 void LinuxNotifications::Show() {
+  NotificationDisplayService* service =
+      NotificationDisplayServiceFactory::GetForProfile(profile_);
+  if (!service) {
+    return;
+  }
+  if (notification_id_.empty()) {
+    notification_id_ = base::StrCat(
+        {kPendingApprovalsNotificationId, "-",
+         base::Uuid::GenerateRandomV4().AsLowercaseString()});
+    MagicanApprovalsNotificationHandler::SetOpenCallback(
+        *profile_, notification_id_, on_open_);
+  }
   message_center::RichNotificationData rich;
   rich.buttons.emplace_back(std::u16string(kOpenButton));
   // Body and button both reach MagicanApprovalsNotificationHandler, which
@@ -85,29 +97,25 @@ void LinuxNotifications::Show() {
   // bridge declines TRANSIENT; Chromium's message centre takes it as a
   // fallback and routes clicks to the same handler.
   const message_center::Notification notification(
-      message_center::NOTIFICATION_TYPE_SIMPLE, kPendingApprovalsNotificationId,
+      message_center::NOTIFICATION_TYPE_SIMPLE, notification_id_,
       kTitle, PendingApprovalsText(count_), ui::ImageModel(),
       /*display_source=*/std::u16string(), GURL(),
       message_center::NotifierId(message_center::NotifierType::APPLICATION,
                                  kNotifierId),
       rich, /*delegate=*/nullptr);
-  if (NotificationDisplayService* service =
-          NotificationDisplayServiceFactory::GetForProfile(profile_)) {
-    service->Display(NotificationHandler::Type::MAGICAN_APPROVALS, notification,
-                     /*metadata=*/nullptr);
-    visible_ = true;
-  }
+  service->Display(NotificationHandler::Type::MAGICAN_APPROVALS, notification,
+                   /*metadata=*/nullptr);
 }
 
 void LinuxNotifications::Close() {
-  if (!visible_) {
+  if (notification_id_.empty()) {
     return;
   }
-  visible_ = false;
+  const std::string id = std::exchange(notification_id_, {});
+  MagicanApprovalsNotificationHandler::ClearOpenCallback(*profile_, id);
   if (NotificationDisplayService* service =
           NotificationDisplayServiceFactory::GetForProfile(profile_)) {
-    service->Close(NotificationHandler::Type::MAGICAN_APPROVALS,
-                   kPendingApprovalsNotificationId);
+    service->Close(NotificationHandler::Type::MAGICAN_APPROVALS, id);
   }
 }
 
