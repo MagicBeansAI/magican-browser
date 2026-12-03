@@ -496,8 +496,11 @@ void ProfileWriter::AddAutocompleteFormDataEntries(
   scoped_refptr<autofill::AutofillWebDataService> web_data_service =
       WebDataServiceFactory::GetAutofillWebDataForProfile(
           profile_, ServiceAccessType::EXPLICIT_ACCESS);
+  // Magican: merge, never replace. UpdateAutocompleteEntries() deletes and
+  // re-inserts matching rows, losing the local first use, last use and count
+  // on every import.
   if (web_data_service.get())
-    web_data_service->UpdateAutocompleteEntries(autocomplete_entries);
+    web_data_service->MergeImportedAutocompleteEntries(autocomplete_entries);
 }
 
 ProfileWriter::~ProfileWriter() = default;

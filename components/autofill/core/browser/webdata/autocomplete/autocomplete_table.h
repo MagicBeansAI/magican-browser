@@ -115,6 +115,12 @@ class AutocompleteTable : public WebDatabaseTable {
   // the argument. If the entry does not already exist, it will be added.
   bool UpdateAutocompleteEntries(const std::vector<AutocompleteEntry>& entries);
 
+  // Magican: adds the imported `entries` that don't exist yet and leaves
+  // existing (name, value) rows untouched, so an import never rewrites local
+  // usage data and importing the same entries again changes nothing.
+  bool MergeImportedAutocompleteEntries(
+      const std::vector<AutocompleteEntry>& entries);
+
  private:
   bool AddFormFieldValueTime(const FormFieldData& element,
                              base::Time time,

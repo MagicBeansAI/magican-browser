@@ -255,6 +255,15 @@ void AutofillWebDataService::UpdateAutocompleteEntries(
                      autofill_backend_, autocomplete_entries));
 }
 
+void AutofillWebDataService::MergeImportedAutocompleteEntries(
+    const std::vector<AutocompleteEntry>& autocomplete_entries) {
+  wdbs_->ScheduleDBTask(
+      FROM_HERE,
+      base::BindOnce(
+          &AutofillWebDataBackendImpl::MergeImportedAutocompleteEntries,
+          autofill_backend_, autocomplete_entries));
+}
+
 void AutofillWebDataService::AddCreditCard(const CreditCard& credit_card) {
   wdbs_->ScheduleDBTask(
       FROM_HERE, base::BindOnce(&AutofillWebDataBackendImpl::AddCreditCard,

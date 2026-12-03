@@ -412,6 +412,20 @@ bool AutocompleteTable::UpdateAutocompleteEntries(
   return true;
 }
 
+bool AutocompleteTable::MergeImportedAutocompleteEntries(
+    const std::vector<AutocompleteEntry>& entries) {
+  for (const auto& entry : entries) {
+    if (GetAutocompleteEntry(entry.key().name(), entry.key().value())
+            .has_value()) {
+      continue;
+    }
+    if (!InsertAutocompleteEntry(entry)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool AutocompleteTable::AddFormFieldValueTime(
     const FormFieldData& element,
     base::Time time,
