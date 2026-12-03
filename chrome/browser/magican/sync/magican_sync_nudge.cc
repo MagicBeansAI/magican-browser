@@ -113,7 +113,8 @@ class Nudge : public syncer::SyncServiceObserver,
     finished_in_arm_ = false;
     std::unique_ptr<HubRequest> started = StartHubRequest(
         routes_, "GET", path, std::string(), kWaitTimeout,
-        base::BindOnce(&Nudge::OnWait, weak_factory_.GetWeakPtr()));
+        base::BindOnce(&Nudge::OnWait, weak_factory_.GetWeakPtr()),
+        /*update_route_status=*/false);
     arming_ = false;
     if (started && !finished_in_arm_) {
       request_ = std::move(started);

@@ -57,13 +57,15 @@ class HubCall : public base::RefCounted<HubCall> {
           std::string method,
           std::string body,
           base::TimeDelta timeout,
-          base::OnceCallback<void(HubResponse)> done)
+          base::OnceCallback<void(HubResponse)> done,
+          bool update_route_status)
       : routes_(std::move(routes)),
         request_(std::move(request)),
         method_(std::move(method)),
         body_(std::move(body)),
         timeout_(timeout),
-        done_(std::move(done)) {}
+        done_(std::move(done)),
+        update_route_status_(update_route_status) {}
 
   HubCall(const HubCall&) = delete;
   HubCall& operator=(const HubCall&) = delete;
@@ -141,16 +143,22 @@ class HubCall : public base::RefCounted<HubCall> {
       // The body is not from the hub this request was allowed to use.
       response.rejected = true;
       response.json.reset();
-      routes_->ReportUnreachable();
+      if (update_route_status_) {
+        routes_->ReportUnreachable();
+      }
       Finish(std::move(response));
       return;
     }
     if (response.net_error != net::OK) {
-      routes_->ReportUnreachable();
+      if (update_route_status_) {
+        routes_->ReportUnreachable();
+      }
       Finish(std::move(response));
       return;
     }
-    routes_->ReportHttpStatus(response.http_status);
+    if (update_route_status_) {
+      routes_->ReportHttpStatus(response.http_status);
+    }
     if (body && (response.http_status == 200 || response.http_status == 201)) {
       std::optional<base::Value> parsed =
           base::JSONReader::Read(*body, base::JSON_PARSE_RFC);
@@ -182,6 +190,7 @@ class HubCall : public base::RefCounted<HubCall> {
   const std::string body_;
   const base::TimeDelta timeout_;
   base::OnceCallback<void(HubResponse)> done_;
+  const bool update_route_status_;
   scoped_refptr<network::SharedURLLoaderFactory> factory_;
   std::unique_ptr<network::SimpleURLLoader> loader_;
   bool finished_ = false;
@@ -212,7 +221,8 @@ std::unique_ptr<HubRequest> StartHubRequest(
     std::string path,
     std::string body,
     base::TimeDelta timeout,
-    base::OnceCallback<void(HubResponse)> done) {
+    base::OnceCallback<void(HubResponse)> done,
+    bool update_route_status) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   DCHECK(routes);
   std::optional<MagicanSyncRoutes::Request> request =
@@ -226,9 +236,9 @@ std::unique_ptr<HubRequest> StartHubRequest(
     std::move(done).Run(std::move(response));
     return nullptr;
   }
-  auto call = base::MakeRefCounted<HubCall>(std::move(routes), std::move(*request),
-                                            std::string(method), std::move(body),
-                                            timeout, std::move(done));
+  auto call = base::MakeRefCounted<HubCall>(
+      std::move(routes), std::move(*request), std::string(method),
+      std::move(body), timeout, std::move(done), update_route_status);
   call->Start();
   return std::make_unique<HubRequestHandle>(std::move(call));
 }

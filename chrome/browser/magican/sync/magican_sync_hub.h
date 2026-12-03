@@ -46,13 +46,17 @@ class HubRequest {
 // when the route cannot take the request: the response is then rejected and
 // this returns null. Fail closed: no other route is tried. Cancelling the
 // returned request drops `done`.
+// `update_route_status` writes HTTP success and transport failure onto the
+// shared data-plane status. The long-poll passes false: a wait is not a
+// command, and a 200 with a bad body must not mark sync healthy.
 std::unique_ptr<HubRequest> StartHubRequest(
     scoped_refptr<MagicanSyncRoutes> routes,
     std::string_view method,
     std::string path,
     std::string body,
     base::TimeDelta timeout,
-    base::OnceCallback<void(HubResponse)> done);
+    base::OnceCallback<void(HubResponse)> done,
+    bool update_route_status = true);
 
 }  // namespace magican::sync
 
