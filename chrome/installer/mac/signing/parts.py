@@ -170,6 +170,18 @@ def get_parts(config):
             entitlements='voice-entitlements.plist',
             verify_options=verify_options,
         )
+        # T5 (C1, 4 Dec 05:50): the fenced headless browser. A browser
+        # process running the outer app's framework, so it is signed like
+        # the outer app (hardened runtime, the app's entitlements) under its
+        # own identifier, the bundle ID in its Info.plist.
+        parts['magican-fenced-browser'] = CodeSignedProduct(
+            '{.app_product}.app/Contents/Helpers/Magican Fenced Browser.app'
+            .format(config),
+            '{}.fenced'.format(uncustomized_bundle_id),
+            options=CodeSignOptions.FULL_HARDENED_RUNTIME_OPTIONS,
+            entitlements='app-entitlements.plist',
+            verify_options=verify_options,
+        )
 
     if config.enable_updater:
         parts['privileged-helper'] = CodeSignedProduct(
@@ -276,6 +288,7 @@ async def sign_chrome(paths, config, sign_framework=False):
         for name, part in parts.items():
             if name in (
                 'app', 'framework', 'privileged-helper', 'magican-desktop-helper',
+                'magican-fenced-browser',
             ):
                 continue
             signing.sign_part(paths, config, part)
@@ -325,6 +338,11 @@ async def sign_chrome(paths, config, sign_framework=False):
                         entitlements=entitlements,
                     ))
         signing.sign_part(paths, config, helper)
+
+    # The fenced browser's executable loads the framework from the outer app,
+    # which is signed above when sign_framework; seal it before the outer app.
+    if 'magican-fenced-browser' in parts:
+        signing.sign_part(paths, config, parts['magican-fenced-browser'])
 
     if not config.is_chrome_branded():
         iroh_helper = CodeSignedProduct(

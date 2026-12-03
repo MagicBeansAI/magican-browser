@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_AUTOMATION_TABLESS_POLICY_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -23,7 +24,8 @@
 // (tabless_lanes.h) applies them to real WebContents.
 namespace magican::automation::tabless {
 
-// Tab-less lanes, default off. Needs chrome::features::
+// Tab-less lanes and isolated visible lanes. On by default on macOS (T5's
+// engine cutover depends on it), off elsewhere. Needs chrome::features::
 // kMagicanNativeAutomation too (on by default): the host that reads it exists
 // only then.
 BASE_DECLARE_FEATURE(kMagicanTablessLanes);
@@ -34,6 +36,20 @@ inline constexpr int kVersion = 1;
 inline constexpr std::string_view kSurfaceName = "tabless";
 // StoragePartitionConfig's partition domain: [a-z]+ only.
 inline constexpr std::string_view kPartitionDomain = "magicanlane";
+
+// Contract v1.3.1 (T5 H2): an isolated visible lane. grantLane's
+// `partition` value, and the surface it needs.
+inline constexpr std::string_view kIsolatedPartitionValue = "isolated";
+inline constexpr std::string_view kIsolatedSurface = "own_window";
+// The partition name prefix of a slot an isolated visible lane holds
+// ("isolated<N>"; a tab-less lane's slot is "slot<N>"). Spelled out in
+// chrome_download_manager_delegate.cc, which refuses downloads from it
+// without depending on this target.
+inline constexpr std::string_view kIsolatedPartitionPrefix = "isolated";
+// The fixed refusal on a headless browser; automation_service.h's
+// kHeadlessNoWindowRefusal (static_assert in browser_automation_host.cc).
+inline constexpr std::string_view kNoWindowRefusal =
+    "no window on a headless browser";
 
 // Concurrent tab-less lanes: one in-memory partition slot each.
 inline constexpr size_t kMaxLanes = 4;
@@ -67,8 +83,88 @@ inline bool IsTablessKey(TabKey key) {
 // non-positive value takes the default.
 gfx::Size ClampSize(std::optional<int> width, std::optional<int> height);
 
-// "slot<N>".
-std::string PartitionName(int slot);
+// "slot<N>" for a tab-less lane's slot, "isolated<N>" for an isolated
+// visible lane's (v1.3.1). The two kinds never share a partition, so a slot
+// that changes kind between runs starts in a jar of its own kind.
+std::string PartitionName(int slot, bool isolated);
+
+// Magican.grantLane with `partition` (contract v1.3.1). What the session
+// knows about the request and the connection.
+struct IsolatedGrantRequest {
+  // grantLane's `surface`, empty when absent.
+  std::string_view surface;
+  // grantLane's `partition`.
+  std::string_view partition;
+  bool headless = false;
+  // A verified Magician control connection (not Edge's) on a browser that
+  // serves isolated visible lanes.
+  bool available = false;
+};
+// The fixed -32602 text that refuses the request, or nullopt to grant it.
+// In order: an unknown partition, a surface other than own_window, a
+// headless browser, an unavailable connection or browser.
+std::optional<std::string_view> IsolatedGrantRefusal(
+    const IsolatedGrantRequest& request);
+
+// C1, 4 Dec 05:50 (v1.3.1): when an isolated lane ends (closeLane,
+// revokeLane, owner loss), a tab on its partition that the user keeps gets
+// a one-line notice and closes after a fixed delay; the lane's own tabs
+// close at once. The delay holds the slot: it drains until those tabs go.
+inline constexpr base::TimeDelta kCloseNoticeDelay = base::Seconds(3);
+inline constexpr std::string_view kCloseNoticeText =
+    "This Magican window is closing; its pages were temporary";
+
+// Whether a tab on the ending lane's partition is the user's to see out:
+// they took it (`user_held`), closeLane's keepTabs left it
+// (`ended_run_keep_tabs`), or the lane no longer owns it (closeLane handed
+// it back, or it is a window the lane never claimed).
+bool KeptThroughClose(bool user_held,
+                      bool owned_by_lane,
+                      std::optional<bool> ended_run_keep_tabs);
+
+// X1 T5 r1 I-3: what a due notice does. The close is bound to the contents
+// that was noticed and the partition being retired: a tab the user closed
+// is gone; a tab whose contents was swapped (a discard) keeps its
+// replacement; a contents that no longer lives in the retiring partition is
+// not the lane's to close.
+// X1 T5 r2 I-3: and only while the drain it was queued for is the slot's
+// current one (SlotPool::IsCurrentDrain); a later run at the same slot is
+// never touched by an earlier run's notice.
+enum class NoticeDelivery {
+  kClose,
+  kStaleDrain,
+  kGone,
+  kSwapped,
+  kForeignPartition,
+};
+NoticeDelivery DecideNoticeDelivery(bool current_drain,
+                                    bool tab_present,
+                                    bool same_contents,
+                                    bool same_partition);
+
+// The kept tabs waiting out their notice. A tab is noticed once: a second
+// Add is refused, so it never gets a second notice or a second close.
+// UI thread.
+class CloseNotices {
+ public:
+  CloseNotices();
+  CloseNotices(const CloseNotices&) = delete;
+  CloseNotices& operator=(const CloseNotices&) = delete;
+  ~CloseNotices();
+
+  // Records `tab` as noticed at `now`, due at now + kCloseNoticeDelay.
+  // False when it is already waiting.
+  bool Add(TabKey tab, base::TimeTicks now);
+  // The tabs due by `now`, removed, ascending by key. A tab the user closed
+  // meanwhile is returned too; the caller finds it gone.
+  std::vector<TabKey> TakeDue(base::TimeTicks now);
+  // The earliest deadline, or nullopt when none is waiting.
+  std::optional<base::TimeTicks> NextDeadline() const;
+  bool empty() const { return deadlines_.empty(); }
+
+ private:
+  std::map<TabKey, base::TimeTicks> deadlines_;
+};
 
 enum class ReclaimReason {
   kIdle,
@@ -108,8 +204,10 @@ class SlotPool {
   ~SlotPool();
 
   // The lane's slot, reserving the lowest free one when it has none.
-  // nullopt when every slot is held, draining or retired.
-  std::optional<int> Reserve(const std::string& lane);
+  // nullopt when every slot is held, draining or retired. `isolated`
+  // (v1.3.1) records the kind of a newly reserved slot; a lane that already
+  // holds one keeps it, whatever kind is asked.
+  std::optional<int> Reserve(const std::string& lane, bool isolated = false);
   std::optional<int> SlotOf(const std::string& lane) const;
   // The lane lets its slot go: the slot drains. Returns it, or nullopt
   // when the lane held none.
@@ -122,6 +220,16 @@ class SlotPool {
   void Reset();
 
   bool IsDraining(int slot) const;
+  // X1 T5 r2 I-3: the slot's reservation identity. It moves on whenever the
+  // slot is reserved or starts draining (and on Reset), so work posted for
+  // one drain can tell it from any later reservation or drain of the slot.
+  uint64_t Generation(int slot) const;
+  // The slot is draining and `generation` is that drain's.
+  bool IsCurrentDrain(int slot, uint64_t generation) const;
+  // The kind of the slot's latest reservation: it names the partition the
+  // slot's users live in, so it holds while the slot drains and is wiped,
+  // and changes only when a free slot is reserved again (or on Reset).
+  bool IsIsolated(int slot) const;
   size_t FreeCount() const;
   size_t size() const { return states_.size(); }
 
@@ -134,6 +242,8 @@ class SlotPool {
   };
 
   std::vector<State> states_;
+  std::vector<bool> isolated_;
+  std::vector<uint64_t> generations_;
   std::map<std::string, int> lanes_;
 };
 

@@ -104,6 +104,7 @@ source_set("supervisor") {
   deps = [
     ":ipc",
     "//chrome/browser/magican/common:contextual_assist_target",
+    "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/menus",
     "//chrome/browser/magican/settings",

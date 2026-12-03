@@ -1536,8 +1536,11 @@ void ChromeMainDelegate::InitMacCrashReporter(
   // base::apple::IsBackgroundOnlyProcess(), so there is no change in
   // startup/initialization order.
 
-  // The helper's Info.plist marks it as a background only app.
-  if (base::apple::IsBackgroundOnlyProcess()) {
+  // The helper's Info.plist marks it as a background only app. Magican's
+  // fenced browser is background only too (LSUIElement) but is a browser
+  // process: it forbids --type, as the main app does.
+  if (base::apple::IsBackgroundOnlyProcess() &&
+      !chrome::IsMagicanFencedBrowserBundle()) {
     CHECK(command_line.HasSwitch(switches::kProcessType) &&
           !process_type.empty())
         << "Helper application requires --type.";

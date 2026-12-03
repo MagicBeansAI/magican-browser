@@ -31,12 +31,18 @@ source_set("linux_peer") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "linux_peer_rules_unittest.cc" ]
+  sources = [
+    "headless_gate_unittest.cc",
+    "linux_peer_rules_unittest.cc",
+  ]
   deps = [
+    ":headless_gate",
     ":linux_peer",
     "//base",
+    "//base/test:test_support",
     "//testing/gmock",
     "//testing/gtest",
+    "//ui/gfx:gfx_switches",
   ]
 }
 
@@ -57,4 +63,16 @@ source_set("common") {
     "//chrome/common:magican_features",
     "//content/public/browser",
   ]
+}
+
+# T5: a --headless browser starts no desktop singleton (headless_gate.h).
+source_set("headless_gate") {
+  sources = [
+    "headless_gate.cc",
+    "headless_gate.h",
+  ]
+
+  public_deps = [ "//base" ]
+
+  deps = [ "//chrome/browser/headless" ]
 }

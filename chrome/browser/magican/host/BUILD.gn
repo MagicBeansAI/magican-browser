@@ -43,6 +43,7 @@ source_set("host") {
     "//base",
     "//build:buildflag_header_h",
     "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/os",
     "//chrome/browser/magican/settings:core",
     "//crypto",

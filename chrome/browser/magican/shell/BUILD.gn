@@ -80,6 +80,7 @@ source_set("shell") {
     "//chrome/browser/content_settings",
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/lifetime",
+    "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/host",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/prefs",

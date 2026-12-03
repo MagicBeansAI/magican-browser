@@ -25,6 +25,7 @@
 #include "base/uuid.h"
 #include "base/version_info/version_info.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/infobars/simple_alert_infobar_creator.h"
 #include "chrome/browser/magican/automation/automation_service.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/group_color.h"
@@ -60,6 +61,8 @@
 #include "chrome/common/magican/native_control.mojom.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "components/infobars/content/content_infobar_manager.h"
+#include "components/infobars/core/infobar_delegate.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
@@ -67,8 +70,10 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/document_user_data.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/storage_partition.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -631,7 +636,8 @@ BrowserAutomationHost::BrowserAutomationHost()
     popup_tab_tracker_.emplace(this, this);
     popup_tab_tracker_->Init();
   }
-  // Contract v1.3: tab-less lanes, behind their own default-off feature.
+  // Contract v1.3: tab-less lanes, behind their own feature (on by default
+  // on macOS, tabless_policy.cc).
   if (base::FeatureList::IsEnabled(tabless::kMagicanTablessLanes)) {
     tabless_ = std::make_unique<TablessLaneStore>(this);
     // A WeakPtr receiver cannot return a value: the host is an argument.
@@ -1347,6 +1353,19 @@ std::optional<TabTarget> BrowserAutomationHost::CreateTab(
   Profile* profile = AutomationProfile();
   if (!profile) {
     return std::nullopt;
+  }
+  // Contract v1.3.1: an isolated visible lane's tab opens in its own window
+  // and slot partition, or not at all.
+  if (tabless_ && tabless_->IsIsolatedLane(lane)) {
+    content::WebContents* isolated =
+        CreateIsolatedTab(lane, profile, GURL(url));
+    std::optional<TabTarget> target = TargetFor(isolated);
+    // A later contents swap of this tab must stay in the lane's jar (X1
+    // C-2): a discard replacement leaves the lane.
+    if (target) {
+      NoteLanePartitionTab(target->tab, isolated);
+    }
+    return target;
   }
   // A task tab never takes the owner's focus, so `background` is moot
   // (actions_tabs_windows.js:92).
@@ -2511,6 +2530,10 @@ content::WebContents* BrowserAutomationHost::ContentsFor(TabKey tab) const {
   return tab_interface ? tab_interface->GetContents() : nullptr;
 }
 
+// The session (core, no browser deps) refuses with the policy's copy.
+static_assert(std::string_view(kHeadlessNoWindowRefusal) ==
+              tabless::kNoWindowRefusal);
+
 bool BrowserAutomationHost::TablessAvailable() const {
   return tabless_ && profile_;
 }
@@ -2689,9 +2712,258 @@ void BrowserAutomationHost::OnTablessPopup(TabKey opener,
 
 void BrowserAutomationHost::OnLaneRevoked(const std::string& lane) {
   // D6: a revoked tab-less lane is reclaimed after the grace unless Magician
-  // grants it again. Visible lanes are unchanged: revoke closes no tab.
+  // grants it again. An isolated visible lane's window closes and its slot
+  // drains now (v1.3.1); the store closes its tabs on a task. Other visible
+  // lanes are unchanged: revoke closes no tab.
   if (tabless_) {
-    tabless_->StartOrphanTimer(lane);
+    tabless_->OnLaneRevoked(lane);
+  }
+}
+
+bool BrowserAutomationHost::IsolatedVisibleAvailable() const {
+  // A headless browser has no window to show the lane in (v1.3.1).
+  return TablessAvailable() && !IsHeadlessBrowser();
+}
+
+bool BrowserAutomationHost::IsHeadless() const {
+  return IsHeadlessBrowser();
+}
+
+AutomationHost::TablessGrant BrowserAutomationHost::GrantIsolatedLane(
+    const std::string& lane) {
+  if (!tabless_ || !AutomationProfile() || IsHeadlessBrowser()) {
+    return TablessGrant::kUnavailable;
+  }
+  return tabless_->GrantIsolatedLane(lane);
+}
+
+bool BrowserAutomationHost::IsIsolatedLane(const std::string& lane) const {
+  return tabless_ && tabless_->IsIsolatedLane(lane);
+}
+
+content::WebContents* BrowserAutomationHost::CreateIsolatedTab(
+    const std::string& lane,
+    Profile* profile,
+    const GURL& url) {
+  std::unique_ptr<content::WebContents> owned =
+      tabless_->CreateIsolatedContents(lane, url);
+  if (!owned) {
+    return nullptr;
+  }
+  content::WebContents* const created = owned.get();
+  // The lane's window is its own, whatever the grant's presentation says.
+  presentations_[lane].surface = SurfaceKind::kOwnWindow;
+  content::WebContents* inserted;
+  if (BrowserWindowInterface* window = LiveSurfaceWindow(lane)) {
+    NavigateParams params(window, std::move(owned));
+    params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+    params.group = surfaces_[lane].group;
+    Navigate(&params);
+    inserted = params.navigated_or_inserted_contents;
+  } else {
+    // The lane's first target, or the user closed its window: a new one.
+    inserted = OpenInNewSurface(lane, profile, GURL(), std::move(owned),
+                                /*focus_tab=*/false);
+  }
+  // A contents that did not reach a tab strip was destroyed with the
+  // params; its slot use went with it.
+  if (!inserted || inserted != created ||
+      !tabs::TabInterface::MaybeGetFromContents(inserted)) {
+    return nullptr;
+  }
+  content::NavigationController::LoadURLParams load(url);
+  load.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  inserted->GetController().LoadURLWithParams(load);
+  return inserted;
+}
+
+void BrowserAutomationHost::CloseTabsInPartition(
+    content::StoragePartition* partition,
+    const std::string& lane,
+    int slot,
+    uint64_t generation) {
+  Profile* profile = AutomationProfile();
+  if (!partition || !profile) {
+    return;
+  }
+  // Collected first: closing a tab changes the strips being walked.
+  std::vector<tabs::TabHandle> to_close;
+  std::vector<tabs::TabHandle> kept;
+  const std::optional<bool> ended_keep_tabs =
+      registry_.EndedRunKeepTabs(lane);
+  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+    if (window->GetProfile() != profile) {
+      continue;
+    }
+    for (tabs::TabInterface* tab : window->GetAllTabInterfaces()) {
+      if (!tab || PartitionOf(tab->GetContents()) != partition) {
+        continue;
+      }
+      const TabKey key = tab->GetHandle().raw_value();
+      const bool keeps = tabless::KeptThroughClose(
+          KeepWheelHeldTab(key), registry_.LaneOf(key) == lane,
+          ended_keep_tabs);
+      (keeps ? kept : to_close).push_back(tab->GetHandle());
+    }
+  }
+  // The lane's own tabs close now, past any beforeunload: a page that
+  // cancels its close would otherwise pin the slot (X1 T5 r1 I-3).
+  for (const tabs::TabHandle& handle : to_close) {
+    if (tabs::TabInterface* tab = handle.Get()) {
+      ForceCloseTab(tab);
+    }
+  }
+  // C1, 4 Dec 05:50: a tab the user keeps shows why it is going, then goes
+  // after the fixed delay. The lane's run has already ended; only these
+  // tabs (and so their window) linger, and the slot drains until they are
+  // gone. A tab already waiting is not noticed twice.
+  const base::TimeTicks now = base::TimeTicks::Now();
+  for (const tabs::TabHandle& handle : kept) {
+    tabs::TabInterface* tab = handle.Get();
+    if (!tab || !tab->GetContents() ||
+        !close_notices_.Add(handle.raw_value(), now)) {
+      continue;
+    }
+    notice_targets_.insert_or_assign(
+        handle.raw_value(),
+        NoticeTarget(tab->GetContents()->GetWeakPtr(), partition->GetConfig(),
+                     slot, generation));
+    if (infobars::ContentInfoBarManager* manager =
+            infobars::ContentInfoBarManager::FromWebContents(
+                tab->GetContents())) {
+      CreateSimpleAlertInfoBar(
+          manager,
+          infobars::InfoBarDelegate::MAGICAN_LANE_CLOSING_INFOBAR_DELEGATE,
+          /*vector_icon=*/nullptr,
+          base::UTF8ToUTF16(tabless::kCloseNoticeText),
+          /*auto_expire=*/false, /*should_animate=*/false);
+    }
+  }
+  if (std::optional<base::TimeTicks> next = close_notices_.NextDeadline()) {
+    close_notice_timer_.Start(
+        FROM_HERE, std::max(*next - now, base::TimeDelta()),
+        base::BindOnce(&BrowserAutomationHost::CloseNoticedTabs,
+                       base::Unretained(this)));
+  }
+}
+
+void BrowserAutomationHost::CloseNoticedTabs() {
+  const base::TimeTicks now = base::TimeTicks::Now();
+  // The drains whose notices came due, each with its partition.
+  std::vector<NoticeTarget> retiring;
+  for (TabKey key : close_notices_.TakeDue(now)) {
+    auto node = notice_targets_.extract(key);
+    if (node.empty()) {
+      continue;
+    }
+    const NoticeTarget target = node.mapped();
+    const bool current_drain =
+        tabless_ && tabless_->IsCurrentDrain(target.slot, target.generation);
+    if (current_drain &&
+        std::ranges::none_of(retiring, [&target](const NoticeTarget& item) {
+          return item.slot == target.slot &&
+                 item.generation == target.generation;
+        })) {
+      retiring.push_back(target);
+    }
+    tabs::TabInterface* tab = tabs::TabHandle(key).Get();
+    content::WebContents* current = tab ? tab->GetContents() : nullptr;
+    content::StoragePartition* partition = PartitionOf(current);
+    switch (tabless::DecideNoticeDelivery(
+        current_drain, current != nullptr,
+        current && current == target.contents.get(),
+        partition && partition->GetConfig() == target.partition)) {
+      case tabless::NoticeDelivery::kClose:
+        ForceCloseTab(tab);
+        break;
+      case tabless::NoticeDelivery::kStaleDrain:
+        // The slot was wiped and reserved again since: a later run's tabs
+        // are never touched by this notice (X1 T5 r2 I-3).
+      case tabless::NoticeDelivery::kGone:
+        // The user closed it, or its window, during the delay: nothing to
+        // close twice; its slot use went with it.
+      case tabless::NoticeDelivery::kSwapped:
+        // A discard replaced the noticed contents: the replacement is not
+        // the lane's (the swap guard already dropped it from the lane).
+      case tabless::NoticeDelivery::kForeignPartition:
+        break;
+    }
+  }
+  // A drain whose notices are all delivered retires its partition in full:
+  // any tab still on it (one a kept page opened during the delay) closes
+  // now, so the slot never stays draining. Keyed to the drain, not the
+  // partition name: a later run at the same slot (wiped, reserved again,
+  // even draining again) shares the name and is never swept by it.
+  for (const NoticeTarget& drain : retiring) {
+    const bool pending =
+        std::ranges::any_of(notice_targets_, [&drain](const auto& item) {
+          return item.second.slot == drain.slot &&
+                 item.second.generation == drain.generation;
+        });
+    if (!pending && tabless_ &&
+        tabless_->IsCurrentDrain(drain.slot, drain.generation)) {
+      ForceCloseTabsInPartition(drain.partition);
+    }
+  }
+  if (std::optional<base::TimeTicks> next = close_notices_.NextDeadline()) {
+    close_notice_timer_.Start(
+        FROM_HERE, std::max(*next - now, base::TimeDelta()),
+        base::BindOnce(&BrowserAutomationHost::CloseNoticedTabs,
+                       base::Unretained(this)));
+  }
+}
+
+BrowserAutomationHost::NoticeTarget::NoticeTarget(
+    base::WeakPtr<content::WebContents> contents,
+    content::StoragePartitionConfig partition,
+    int slot,
+    uint64_t generation)
+    : contents(std::move(contents)),
+      partition(std::move(partition)),
+      slot(slot),
+      generation(generation) {}
+BrowserAutomationHost::NoticeTarget::NoticeTarget(const NoticeTarget&) =
+    default;
+BrowserAutomationHost::NoticeTarget&
+BrowserAutomationHost::NoticeTarget::operator=(const NoticeTarget&) = default;
+BrowserAutomationHost::NoticeTarget::~NoticeTarget() = default;
+
+void BrowserAutomationHost::ForceCloseTab(tabs::TabInterface* tab) {
+  BrowserWindowInterface* window =
+      tab ? tab->GetBrowserWindowInterface() : nullptr;
+  TabStripModel* strip = window ? window->GetTabStripModel() : nullptr;
+  const int index = strip ? strip->GetIndexOfTab(tab) : TabStripModel::kNoTab;
+  if (index == TabStripModel::kNoTab) {
+    return;
+  }
+  // Detached and deleted at once: no beforeunload or unload handler runs and
+  // no historical tab is recorded. The window closes with its last tab.
+  strip->DetachAndDeleteWebContentsAt(index);
+}
+
+void BrowserAutomationHost::ForceCloseTabsInPartition(
+    const content::StoragePartitionConfig& partition) {
+  Profile* profile = AutomationProfile();
+  if (!profile) {
+    return;
+  }
+  std::vector<tabs::TabHandle> to_close;
+  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+    if (window->GetProfile() != profile) {
+      continue;
+    }
+    for (tabs::TabInterface* tab : window->GetAllTabInterfaces()) {
+      content::StoragePartition* tab_partition =
+          tab ? PartitionOf(tab->GetContents()) : nullptr;
+      if (tab_partition && tab_partition->GetConfig() == partition) {
+        to_close.push_back(tab->GetHandle());
+      }
+    }
+  }
+  for (const tabs::TabHandle& handle : to_close) {
+    if (tabs::TabInterface* tab = handle.Get()) {
+      ForceCloseTab(tab);
+    }
   }
 }
 
