@@ -2894,13 +2894,15 @@ void BrowserAutomationHost::CloseNoticedTabs() {
   }
   // A partition whose notices are all delivered is retired in full: any tab
   // still on it (one a kept page opened during the delay) closes now, so
-  // the slot never stays draining.
+  // the slot never stays draining. Only while its slot still drains: if the
+  // user closed every kept tab early, the slot may already be wiped and
+  // held by a later run, whose tabs share the partition name.
   for (const content::StoragePartitionConfig& config : retiring) {
     const bool pending =
         std::ranges::any_of(notice_targets_, [&config](const auto& item) {
           return item.second.partition == config;
         });
-    if (!pending) {
+    if (!pending && tabless_ && tabless_->IsDrainingPartition(config)) {
       ForceCloseTabsInPartition(config);
     }
   }

@@ -95,6 +95,9 @@ class TablessLaneStore : public content::WebContentsDelegate,
   std::unique_ptr<content::WebContents> CreateIsolatedContents(
       const std::string& lane,
       const GURL& url);
+  // `config` is the partition of a slot that is draining now, so its tabs
+  // are an ended run's: not free, not handed to a later run yet.
+  bool IsDrainingPartition(const content::StoragePartitionConfig& config) const;
   // Targets.
   base::expected<TabKey, AutomationHost::TablessCreateError> Create(
       const std::string& lane,

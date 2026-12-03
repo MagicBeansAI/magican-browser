@@ -419,6 +419,21 @@ std::unique_ptr<content::WebContents> TablessLaneStore::CreateIsolatedContents(
   return contents;
 }
 
+bool TablessLaneStore::IsDrainingPartition(
+    const content::StoragePartitionConfig& config) const {
+  Profile* profile = GetProfile();
+  if (!profile) {
+    return false;
+  }
+  for (size_t slot = 0; slot < pool_.size(); ++slot) {
+    const int index = static_cast<int>(slot);
+    if (pool_.IsDraining(index) && ConfigFor(profile, index) == config) {
+      return true;
+    }
+  }
+  return false;
+}
+
 base::expected<TabKey, AutomationHost::TablessCreateError>
 TablessLaneStore::Create(const std::string& lane,
                          const GURL& url,
