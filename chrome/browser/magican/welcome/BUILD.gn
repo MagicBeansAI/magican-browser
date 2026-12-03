@@ -1,0 +1,72 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(is_mac)
+
+declare_args() {
+  # Absolute path to unified-ui's build-desktop-welcome/ output.
+  magican_welcome_assets_dir = ""
+}
+
+source_set("constants") {
+  sources = [ "welcome_constants.h" ]
+}
+
+action("welcome_resources") {
+  script = "generate_resources.py"
+  inputs = [ "welcome_bridge.js" ]
+  outputs = [ "$target_gen_dir/welcome_resources.h" ]
+  args = [
+    "--bridge",
+    rebase_path("welcome_bridge.js", root_build_dir),
+    "--output",
+    rebase_path(outputs[0], root_build_dir),
+  ]
+  if (magican_welcome_assets_dir != "") {
+    inputs += [
+      "$magican_welcome_assets_dir/index.html",
+      "$magican_welcome_assets_dir/welcome.css",
+      "$magican_welcome_assets_dir/welcome.js",
+    ]
+    args += [
+      "--assets",
+      rebase_path(magican_welcome_assets_dir, root_build_dir),
+    ]
+  }
+}
+
+source_set("welcome") {
+  sources = [
+    "welcome_ui.cc",
+    "welcome_ui.h",
+    "welcome_window.cc",
+    "welcome_window.h",
+  ]
+  public_deps = [
+    ":constants",
+    "//content/public/browser",
+  ]
+  deps = [
+    ":welcome_resources",
+    "//base",
+    "//chrome/browser/magican/common:headless_gate",
+    "//chrome/browser/magican/import:constants",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/navigator",
+    "//chrome/common:constants",
+    "//components/input",
+    "//content/public/common",
+    "//services/network/public/mojom:mojom_content_security_policy",
+    "//ui/base",
+    "//ui/display",
+    "//ui/events:events_base",
+    "//ui/gfx/geometry",
+    "//ui/views",
+    "//ui/views/controls/webview",
+    "//url",
+  ]
+  if (is_debug && !is_official_build) {
+    defines = [ "MAGICAN_ENABLE_WELCOME_DEV_URL" ]
+  }
+}

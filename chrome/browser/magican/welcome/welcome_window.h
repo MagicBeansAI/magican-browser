@@ -1,0 +1,41 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_WELCOME_WELCOME_WINDOW_H_
+#define CHROME_BROWSER_MAGICAN_WELCOME_WELCOME_WINDOW_H_
+
+class Profile;
+
+namespace base {
+class CommandLine;
+}
+
+namespace content {
+class NavigationThrottleRegistry;
+class WebContents;
+}  // namespace content
+
+namespace magican::welcome {
+
+// A profile owns at most one Welcome window. Settings may reopen it after the
+// native first-run sentinel stops automatic display.
+void ShowWelcomeWindow(Profile& profile);
+bool ShouldShowWelcomeOnStartup(Profile& profile,
+                                const base::CommandLine& command_line,
+                                bool is_first_run);
+void MaybeShowWelcomeOnStartup(Profile& profile,
+                               const base::CommandLine& command_line,
+                               bool is_first_run);
+
+// Both loader and loaderless navigations in the dedicated WebContents are
+// checked. Ordinary tabs are unaffected.
+void MaybeAddWelcomeNavigationThrottle(
+    content::NavigationThrottleRegistry& registry);
+
+// Preview URLs served by the dev server never have the packaged bridge.
+bool IsPackagedWelcomeWindow(content::WebContents& contents);
+
+}  // namespace magican::welcome
+
+#endif  // CHROME_BROWSER_MAGICAN_WELCOME_WELCOME_WINDOW_H_
