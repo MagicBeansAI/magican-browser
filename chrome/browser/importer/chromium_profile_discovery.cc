@@ -105,11 +105,15 @@ InfoCacheEntry ParseInfoCacheEntry(const base::DictValue& entry) {
   if (const std::string* user_name = entry.FindString("user_name")) {
     result.user_name = base::UTF8ToUTF16(*user_name);
   }
-  const std::string* supervised_id = entry.FindString("supervised_user_id");
-  result.skip =
-      entry.FindBool("is_ephemeral").value_or(false) ||
-      entry.FindBool("is_omitted_from_profile_list").value_or(false) ||
-      (supervised_id && !supervised_id->empty());
+  // Chromium persists supervision as a non-empty "managed_user_id"
+  // (ProfileAttributesEntry::kSupervisedUserId). "supervised_user_id" is
+  // checked too, in case a fork writes that name.
+  bool supervised = false;
+  for (const char* key : {"managed_user_id", "supervised_user_id"}) {
+    const std::string* id = entry.FindString(key);
+    supervised |= id && !id->empty();
+  }
+  result.skip = entry.FindBool("is_ephemeral").value_or(false) || supervised;
   return result;
 }
 

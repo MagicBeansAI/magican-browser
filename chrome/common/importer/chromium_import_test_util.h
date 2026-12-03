@@ -36,7 +36,7 @@ struct FixtureProfileInfo {
   std::string name;
   std::string user_name;
   bool is_ephemeral = false;
-  // Writes a non-empty `supervised_user_id`.
+  // Writes a non-empty `managed_user_id`, as Chromium does.
   bool is_supervised = false;
 };
 

@@ -102,6 +102,22 @@ TEST_F(ChromiumProfileDiscoveryTest, SkipsEphemeralSupervisedAndMissing) {
   EXPECT_EQ(std::vector<std::string>{"Default"}, Dirs(profiles));
 }
 
+// The on-disk marker Chromium writes for a supervised profile, spelled out
+// rather than through the fixture builder.
+TEST_F(ChromiumProfileDiscoveryTest, ManagedUserIdMarksSupervised) {
+  const base::FilePath dir = UserDataDir("chrome");
+  MakeProfile(dir, "Default");
+  MakeProfile(dir, "Profile 1");
+  ASSERT_TRUE(test::WriteRawLocalState(dir,
+                                       R"({"profile": {"info_cache": {
+            "Default": {"name": "Parent", "managed_user_id": ""},
+            "Profile 1": {"name": "Child", "managed_user_id": "abc123"}},
+          "last_used": "Default"}})"));
+  EXPECT_EQ(
+      std::vector<std::string>{"Default"},
+      Dirs(DetectChromiumBrowserProfiles(*FindChromiumBrowser("chrome"), dir)));
+}
+
 TEST_F(ChromiumProfileDiscoveryTest, MissingLocalStateFallsBackToDefault) {
   const base::FilePath dir = UserDataDir("edge");
   MakeProfile(dir, "Default");

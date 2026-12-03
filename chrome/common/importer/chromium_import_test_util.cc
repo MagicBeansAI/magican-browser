@@ -97,7 +97,8 @@ bool WriteLocalState(const base::FilePath& user_data_dir,
     entry.Set("user_name", profile.user_name);
     entry.Set("avatar_icon", "chrome://theme/IDR_PROFILE_AVATAR_26");
     entry.Set("is_ephemeral", profile.is_ephemeral);
-    entry.Set("supervised_user_id",
+    // The key Chromium's ProfileAttributesStorage writes.
+    entry.Set("managed_user_id",
               profile.is_supervised ? "supervised-fixture" : "");
     info_cache.Set(profile.dir, std::move(entry));
   }
