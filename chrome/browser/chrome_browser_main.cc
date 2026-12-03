@@ -251,6 +251,7 @@
 #include "build/config/linux/dbus/buildflags.h"
 #if BUILDFLAG(USE_DBUS)
 #include "chrome/browser/magican/credential/credential_service.h"
+#include "chrome/browser/magican/host/host_gateway_service.h"
 #endif  // BUILDFLAG(USE_DBUS)
 #endif  // BUILDFLAG(IS_LINUX)
 
@@ -1830,10 +1831,14 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   // Magican on the Linux desktop (P7-linux L5): the credential socket, under
   // the same skip rules as on macOS, so a headless, test, scratch-profile or
   // third-party-driven launch binds nothing. It stays off unless this host
-  // can verify Magician's root-owned binary as the peer. A build without
-  // D-Bus has no Linux credential store and omits it.
+  // can verify Magician's root-owned binary as the peer. The :3017 host
+  // gateway (L9) follows the same rules, and binds only when Magician's
+  // run/host-gateway.owner names the browser. A build without D-Bus has
+  // neither the Linux credential store nor the gateway's adapters, and
+  // omits both.
   if (!magican::automation::ShouldSkipDefaultSockets()) {
     magican::credential::MaybeStartCredentialBridge();
+    magican::host::MaybeStartHostGateway();
   }
 #endif  // BUILDFLAG(USE_DBUS)
 #endif  // BUILDFLAG(IS_LINUX)

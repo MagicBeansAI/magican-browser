@@ -35,6 +35,21 @@ source_set("permission_request") {
     "permission_request.h",
   ]
   public_deps = [ ":os" ]
+
+  # Linux (not ChromeOS): the AT-SPI toggle, the ScreenCast consent and the
+  # status-only rows, behind this target's visibility (P7-linux L8).
+  if (is_linux && use_dbus) {
+    sources += [
+      "linux/permission_request_linux.cc",
+      "linux/permission_request_linux.h",
+    ]
+    deps = [
+      "//base",
+      "//chrome/browser/magican/os/linux",
+      "//chrome/browser/magican/os/linux:capture",
+      "//dbus",
+    ]
+  }
 }
 
 source_set("credential_store_mutation") {

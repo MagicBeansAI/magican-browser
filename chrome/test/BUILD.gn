@@ -3723,6 +3723,12 @@ test("unit_tests") {
     deps += [ "//chrome/browser/magican/os/linux:unit_tests" ]
   }
 
+  # The Linux :3017 gateway (P7-linux L9) reads the session bus, so it is
+  # built only with D-Bus, as chrome/browser/BUILD.gn builds it.
+  if (is_linux && use_dbus) {
+    deps += [ "//chrome/browser/magican/host:unit_tests" ]
+  }
+
   # Magican's context menus and contextual assist (P1-menus), built wherever
   # //chrome/browser/renderer_context_menu uses them.
   if (!is_android) {

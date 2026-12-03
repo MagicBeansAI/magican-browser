@@ -43,6 +43,11 @@ OsResult<Command> AccessibilityControl::DriverProbeCommand(
   return base::unexpected(OsFailure{OsError::kUnsupported, {}});
 }
 
+ScreenCapture::ScreenCapture() = default;
+ScreenCapture::ScreenCapture(ScreenCapture&&) = default;
+ScreenCapture& ScreenCapture::operator=(ScreenCapture&&) = default;
+ScreenCapture::~ScreenCapture() = default;
+
 OsAvailability Capture::Availability() const {
   return OsAvailability::kUnsupported;
 }
@@ -51,6 +56,12 @@ OsResult<Command> Capture::ScreenCommand(const base::FilePath&,
                                          std::optional<int>,
                                          std::string_view) const {
   return base::unexpected(OsFailure{OsError::kUnsupported, {}});
+}
+
+void Capture::CaptureScreen(std::optional<int>,
+                            std::string_view,
+                            ScreenReply reply) const {
+  std::move(reply).Run(base::unexpected(OsFailure{OsError::kUnsupported, {}}));
 }
 
 OsResult<base::ProcessId> Capture::FrontmostWindowOwner() const {

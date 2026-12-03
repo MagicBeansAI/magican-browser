@@ -13,8 +13,12 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
-#include "chrome/browser/magican/helpers/host_speech_protocol.h"
+#include "build/build_config.h"
 #include "crypto/secure_util.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/helpers/host_speech_protocol.h"
+#endif
 
 namespace magican::host {
 namespace {
@@ -34,7 +38,14 @@ size_t BodyCeiling(std::string_view method, std::string_view path) {
   }
   if (method == "POST" && (path == "/host/speech/transcribe" ||
                            path == "/host/speech/synthesize")) {
+#if BUILDFLAG(IS_MAC)
     return helpers::kMaxHostSpeechRequestBytes;
+#else
+    // The helper's 40 MiB limit (helpers/host_speech_protocol.h, macOS
+    // only), so a Linux caller's audio is framed and answered 501 rather
+    // than cut off.
+    return 40 * 1024 * 1024;
+#endif
   }
   return 512 * 1024;
 }
