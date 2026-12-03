@@ -86,6 +86,7 @@ void ThemeBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
     return;
   }
   weak_factory_.InvalidateWeakPtrs();
+  preference_observer_.reset();
   remote_.reset();
   context_.Reset(v8::Isolate::GetCurrent(), context);
   installed_ = false;
@@ -114,6 +115,7 @@ void ThemeBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
   if (world_id == 0 && !context_.IsEmpty() &&
       context_.Get(v8::Isolate::GetCurrent()) == context) {
     weak_factory_.InvalidateWeakPtrs();
+    preference_observer_.reset();
     remote_.reset();
     context_.Reset();
     installed_ = false;
@@ -171,8 +173,16 @@ void ThemeBindings::Install(bool admitted) {
     return;
   }
   installed_ = true;
+  remote_->ObservePreference(preference_observer_.BindNewPipeAndPassRemote());
   render_frame()->ExecuteJavaScript(
       u"window.dispatchEvent(new Event('magicanthemeready'));");
+}
+
+void ThemeBindings::OnPreferenceChanged() {
+  if (installed_ && !context_.IsEmpty()) {
+    render_frame()->ExecuteJavaScript(
+        u"window.dispatchEvent(new Event('magicanthemechange'));");
+  }
 }
 
 void ThemeBindings::SetTheme(gin::Arguments* arguments) {

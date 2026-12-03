@@ -55,6 +55,7 @@ if (is_mac) {
       "//chrome/common:magican_ui_origin",
       "//components/prefs",
       "//content/public/browser",
+      "//ui/native_theme",
       "//url",
     ]
   }

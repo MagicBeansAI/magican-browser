@@ -28,8 +28,9 @@ It uses a separate off-the-record context and receives only fixture data
 from the bundle. Its WebContents receives no production Magican document
 bindings. The navigation throttles keep it on its own origin, and popup
 creation is blocked.
-Other builds ignore the flag. The packaged host uses bundled assets and system
-font fallbacks for remote theme fonts.
+Other builds ignore the flag. Welcome uses the shared theme font stacks and
+embeds the existing native font assets. If a face cannot load, the same
+stack falls back to the system font.
 
 The generated page exposes `window.magicanWelcome.setup` with the same
 `getSnapshot`, `plan`, `command`, `continueStep`, and `watch` interface as
@@ -47,3 +48,12 @@ Optional voice preview, explicit permission and sign-in operations return
 unavailable until their services are connected. The standalone onboarding
 bundle continues to use its fixtures. No stub claims installation readiness
 or saves first-run completion.
+
+## Appearance
+
+The dedicated Appearance step previews Light, Dark or Auto before writing
+anything to the profile. Continue or Save writes the same profile preference
+used by Magician Settings and the browser frame. The native window observes
+the system appearance so the Auto preview follows it. After confirming Auto,
+the browser's theme service resolves the saved family on OS changes and
+updates existing Magician documents through their admitted theme bindings.

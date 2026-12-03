@@ -86,6 +86,11 @@ Object.defineProperty(window, 'magicanWelcome', {
     setup,
     speech,
     getAppearance: () => invoke('getAppearance'),
+    observeSystemAppearance(onChange) {
+      const listener = addWebUiListener(
+          'magican-welcome-system-appearance', onChange);
+      return () => removeWebUiListener(listener);
+    },
     setAppearance: (theme, autoFamily) =>
         invoke('setAppearance', {theme, autoFamily}),
     getSystemChecks: async () => (await setup.getSnapshot()).host,

@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 
+#include <string>
+
 #include "base/containers/span.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 
@@ -78,6 +80,21 @@ const FramePalette* FindFramePalette(std::string_view id) {
     }
   }
   return nullptr;
+}
+
+const FramePalette* ResolveFramePalette(std::string_view family, bool dark) {
+  const auto* light = FindFramePalette(family);
+  if (!light || light->mode != FrameMode::kLight) {
+    return nullptr;
+  }
+  if (!dark) {
+    return light;
+  }
+  const auto* variant =
+      family.ends_with("-light")
+          ? FindFramePalette(family.substr(0, family.size() - 6))
+          : FindFramePalette(std::string(family) + "-dark");
+  return variant && variant->mode == FrameMode::kDark ? variant : nullptr;
 }
 
 base::span<const FramePalette> AllFramePalettes() {

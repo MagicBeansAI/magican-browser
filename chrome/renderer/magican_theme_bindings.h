@@ -10,6 +10,7 @@
 #include "base/memory/weak_ptr.h"
 #include "chrome/common/magican_theme.mojom.h"
 #include "content/public/renderer/render_frame_observer.h"
+#include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "v8/include/v8-forward.h"
 #include "v8/include/v8-persistent-handle.h"
@@ -22,7 +23,8 @@ namespace magican {
 
 // Installs window.magican.theme.setTheme after the browser admits the
 // document. Does not replace an existing window.magican object.
-class ThemeBindings final : public content::RenderFrameObserver {
+class ThemeBindings final : public content::RenderFrameObserver,
+                            public chrome::mojom::MagicanThemeObserver {
  public:
   explicit ThemeBindings(content::RenderFrame* frame);
   ~ThemeBindings() override;
@@ -35,6 +37,8 @@ class ThemeBindings final : public content::RenderFrameObserver {
   void DidFinishLoad() override;
   void OnDestruct() override;
 
+  void OnPreferenceChanged() override;
+
   void Probe();
   void Install(bool admitted);
   void SetTheme(gin::Arguments* arguments);
@@ -46,6 +50,7 @@ class ThemeBindings final : public content::RenderFrameObserver {
 
   bool installed_ = false;
   mojo::Remote<chrome::mojom::MagicanTheme> remote_;
+  mojo::Receiver<chrome::mojom::MagicanThemeObserver> preference_observer_{this};
   v8::Global<v8::Context> context_;
   base::WeakPtrFactory<ThemeBindings> weak_factory_{this};
 };

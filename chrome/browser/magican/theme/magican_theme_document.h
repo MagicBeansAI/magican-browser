@@ -22,9 +22,10 @@ namespace magican::theme {
 struct Appearance {
   std::string theme;
   std::string auto_family;
+  bool committed = false;
 };
 
-Appearance ReadAppearance(Profile& profile);
+Appearance ReadAppearance(Profile& profile, bool include_frame = false);
 bool SaveAppearance(Profile& profile,
                     std::string_view theme_id,
                     std::string_view auto_family);

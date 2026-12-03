@@ -446,6 +446,7 @@ class ThemeService : public KeyedService,
   // when the id changes. The color-scheme pref is not written.
   bool InstallMagicanFrameTheme(std::string_view theme_id, bool write_pref);
   void ApplyStoredMagicanTheme();
+  class MagicanNativeThemeObserver;
 #endif
 
   raw_ptr<Profile> profile_;
@@ -458,6 +459,7 @@ class ThemeService : public KeyedService,
   // Pointer identity is the color-cache key. One instance per applied id.
   scoped_refptr<CustomThemeSupplier> magican_frame_supplier_;
   std::string magican_frame_theme_id_;
+  std::unique_ptr<MagicanNativeThemeObserver> magican_native_theme_observer_;
 #endif
 
   // The id of the theme extension which has just been installed but has not

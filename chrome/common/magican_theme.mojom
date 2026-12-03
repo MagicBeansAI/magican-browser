@@ -7,9 +7,14 @@ module chrome.mojom;
 // Document-scoped theme publish. Separate from MagicanThreadBinding, which
 // stays read-only. The browser admits the primary main frame of the
 // validated Magician UI origin and accepts only baked theme ids.
+interface MagicanThemeObserver {
+  OnPreferenceChanged();
+};
+
 interface MagicanTheme {
   Probe() => (bool admitted);
   SetTheme(string theme_id);
   GetPreference() => (string theme_id, string auto_family);
   SetPreference(string theme_id, string auto_family);
+  ObservePreference(pending_remote<MagicanThemeObserver> observer);
 };
