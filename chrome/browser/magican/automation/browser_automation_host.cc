@@ -60,9 +60,9 @@
 #include "chrome/common/magican/native_control.mojom.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
-#include "components/sessions/content/session_tab_helper.h"
 #include "components/infobars/content/content_infobar_manager.h"
 #include "components/infobars/core/infobar_delegate.h"
+#include "components/sessions/content/session_tab_helper.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
@@ -2833,11 +2833,11 @@ void BrowserAutomationHost::CloseTabsInPartition(
     if (!tab || !close_notices_.Add(handle.raw_value(), now)) {
       continue;
     }
-    if (infobars::ContentInfoBarManager* infobars =
+    if (infobars::ContentInfoBarManager* manager =
             infobars::ContentInfoBarManager::FromWebContents(
                 tab->GetContents())) {
       CreateSimpleAlertInfoBar(
-          infobars,
+          manager,
           infobars::InfoBarDelegate::MAGICAN_LANE_CLOSING_INFOBAR_DELEGATE,
           /*vector_icon=*/nullptr,
           base::UTF8ToUTF16(tabless::kCloseNoticeText),

@@ -709,9 +709,9 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedKeepTabsStillCloses) {
   content::WebContents* contents = ContentsFor(target->tab);
   ASSERT_TRUE(contents);
   ASSERT_TRUE(base::test::RunUntil([&] {
-    infobars::ContentInfoBarManager* infobars =
+    infobars::ContentInfoBarManager* manager =
         infobars::ContentInfoBarManager::FromWebContents(contents);
-    return infobars && !infobars->infobars().empty();
+    return manager && !manager->infobars().empty();
   }));
   EXPECT_EQ(infobars::InfoBarDelegate::MAGICAN_LANE_CLOSING_INFOBAR_DELEGATE,
             infobars::ContentInfoBarManager::FromWebContents(contents)
@@ -736,10 +736,10 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedNoticeWindowClosed) {
   ASSERT_TRUE(window);
   CloseRun(kLane, /*keep_tabs=*/true);
   ASSERT_TRUE(base::test::RunUntil([&] {
-    infobars::ContentInfoBarManager* infobars =
+    infobars::ContentInfoBarManager* manager =
         infobars::ContentInfoBarManager::FromWebContents(
             ContentsFor(target->tab));
-    return infobars && !infobars->infobars().empty();
+    return manager && !manager->infobars().empty();
   }));
   window->GetWindow()->Close();
   EXPECT_TRUE(base::test::RunUntil([&] { return !ContentsFor(target->tab); }));
