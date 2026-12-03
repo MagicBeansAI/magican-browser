@@ -10,6 +10,7 @@
 
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
+#include "base/no_destructor.h"
 #include "base/strings/strcat.h"
 #include "base/values.h"
 #include "chrome/browser/magican/host/forward_table.h"
@@ -60,8 +61,8 @@ struct OpenCapture {
 };
 
 OpenCapture& Capture() {
-  static OpenCapture capture;
-  return capture;
+  static base::NoDestructor<OpenCapture> capture;
+  return *capture;
 }
 
 bool CaptureOpen(std::string_view trust_mode) {

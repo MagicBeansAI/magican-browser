@@ -910,7 +910,7 @@ TEST_F(MagicanSetupRunnerTest, AnOwnerLostBeforeTheReplaceTouchesNothing) {
 // writer, say): the save at the end fails with the same fixed text, with
 // nothing of the save's own error, and onboarding.json stays as it was.
 TEST_F(MagicanSetupRunnerTest, ALateSaveFailureSaysTheBackendStarted) {
-  constexpr char kRefused[] = "general = { prevent_sleep = true }\n";
+  static constexpr char kRefused[] = "general = { prevent_sleep = true }\n";
   WriteSelectionBefore();
   FakeSetupHost host;
   host.docker.on_call = base::BindLambdaForTesting([this, &host] {

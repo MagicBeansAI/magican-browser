@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/host/host_routes.h"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -409,15 +410,15 @@ TEST(HostRoutesTest, PermissionsKeepDesktopOrderAndClampWords) {
   EXPECT_EQ(200, reply->status);
   const std::optional<base::ListValue> rows = ReadList(reply->body);
   ASSERT_TRUE(rows);
-  ASSERT_EQ(rows->size(), 8u);
-  constexpr const char* kKeys[] = {"microphone",       "input_monitoring",
-                                   "accessibility",    "speech_recognition",
-                                   "full_disk_access", "automation_messages",
-                                   "screen_recording", "cua_driver"};
-  constexpr const char* kStates[] = {"granted", "missing", "granted",
-                                     "unknown", "unknown", "missing",
-                                     "granted", "unknown"};
-  for (size_t i = 0; i < 8; ++i) {
+  constexpr std::array kKeys = {"microphone",       "input_monitoring",
+                                "accessibility",    "speech_recognition",
+                                "full_disk_access", "automation_messages",
+                                "screen_recording", "cua_driver"};
+  constexpr std::array kStates = {"granted", "missing", "granted", "unknown",
+                                  "unknown", "missing", "granted", "unknown"};
+  static_assert(kKeys.size() == kStates.size());
+  ASSERT_EQ(rows->size(), kKeys.size());
+  for (size_t i = 0; i < kKeys.size(); ++i) {
     const base::DictValue& row = (*rows)[i].GetDict();
     EXPECT_EQ(*row.FindString("key"), kKeys[i]);
     EXPECT_EQ(*row.FindString("state"), kStates[i]);

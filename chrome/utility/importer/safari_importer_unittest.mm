@@ -159,7 +159,7 @@ TEST_F(SafariImporterTest, HistoryImport) {
   ASSERT_TRUE(snapshots.CreateUniqueTempDir());
   const auto safari = library.GetPath().AppendASCII("Safari");
   ASSERT_TRUE(base::CreateDirectory(safari));
-  sql::Database db(sql::Database::Tag("SafariImportTest"));
+  sql::Database db("Test");
   ASSERT_TRUE(db.Open(safari.AppendASCII("History.db")));
   ASSERT_TRUE(db.Execute("PRAGMA journal_mode=WAL"));
   ASSERT_TRUE(db.Execute("CREATE TABLE history_items(id INTEGER, url TEXT)"));

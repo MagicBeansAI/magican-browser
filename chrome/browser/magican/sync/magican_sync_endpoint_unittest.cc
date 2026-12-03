@@ -12,7 +12,9 @@
 namespace magican::sync {
 namespace {
 
-const std::string kToken(64, 'a');
+constexpr char kToken[] =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 TEST(MagicanSyncEndpointTest, AcceptsLoopbackOriginsAndAToken) {
   std::optional<LocalSyncEndpoint> endpoint;

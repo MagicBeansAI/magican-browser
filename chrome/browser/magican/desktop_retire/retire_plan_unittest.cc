@@ -18,8 +18,6 @@
 namespace magican::desktop_retire {
 namespace {
 
-const base::FilePath kHome("/Users/fixture");
-
 // As tauri-plugin-autostart (auto-launch 0.5.0) writes it.
 std::string LoginItem(std::string_view label, std::string_view executable) {
   return base::StrCat(
@@ -197,6 +195,7 @@ TEST(DesktopRetireSupervisionTest, NothingToRewriteWithoutABundle) {
 }
 
 TEST(DesktopRetireLocationTest, RemovableOnlyInApplications) {
+  const base::FilePath kHome("/Users/fixture");
   EXPECT_TRUE(
       IsRemovableLocation(base::FilePath("/Applications/Magican.app"), kHome));
   EXPECT_TRUE(IsRemovableLocation(
@@ -245,6 +244,7 @@ TEST(DesktopRetireLocationTest, DialogPathsCannotForgeLines) {
 }
 
 TEST(DesktopRetireRecordTest, RoundTrips) {
+  const base::FilePath kHome("/Users/fixture");
   RetireRecord record;
   record.state = RetireState::kDone;
   record.asked_at = base::Time::FromSecondsSinceUnixEpoch(1'800'000'000);

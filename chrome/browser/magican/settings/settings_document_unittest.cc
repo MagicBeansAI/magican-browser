@@ -20,7 +20,7 @@ TEST(SettingsDocumentTest, SelectsOnlyAnUnambiguousConfiguredEngine) {
           "[network]\nengine_base_url = 'https://engine.example:8443'\n"));
   EXPECT_EQ("https://engine.example",
             ReadEngineBaseUrl(
-                "network.engine_base_url = "https://engine.example"\n"));
+                "network.engine_base_url = \"https://engine.example\"\n"));
   EXPECT_TRUE(ReadEngineBaseUrl(
       "network = {}\n[network]\nengine_base_url = 'https://engine.example'\n")
                   .empty());
