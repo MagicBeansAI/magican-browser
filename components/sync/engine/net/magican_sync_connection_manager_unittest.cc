@@ -413,5 +413,16 @@ TEST_F(MagicanSyncConnectionManagerTest, ShutdownAbortsInFlightPost) {
   abort_thread.Stop();
 }
 
+TEST(MagicanPollFloor, ShortIntervalRisesAndUpstreamStays) {
+  const base::TimeDelta floor = base::Minutes(5);
+  EXPECT_EQ(floor, ApplyMagicanPollFloor(base::Seconds(8), floor));
+  EXPECT_EQ(base::Hours(8), ApplyMagicanPollFloor(base::Hours(8), floor));
+  EXPECT_EQ(floor, ApplyMagicanPollFloor(floor, floor));
+  EXPECT_EQ(base::Seconds(8),
+            ApplyMagicanPollFloor(base::Seconds(8), base::TimeDelta()));
+  EXPECT_EQ(base::TimeDelta(),
+            ApplyMagicanPollFloor(base::TimeDelta(), floor));
+}
+
 }  // namespace
 }  // namespace syncer

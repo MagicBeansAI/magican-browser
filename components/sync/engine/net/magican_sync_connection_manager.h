@@ -34,6 +34,9 @@ class MagicanSyncConnectionManager : public ServerConnectionManager,
 
   ~MagicanSyncConnectionManager() override;
 
+  // Five minutes. A hub command that asks to poll sooner is raised to this.
+  base::TimeDelta GetMinPollInterval() const override;
+
   // CancelationSignal::Observer:
   void OnCancelationSignalReceived() override;
 

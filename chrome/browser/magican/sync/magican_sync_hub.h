@@ -42,9 +42,10 @@ class HubRequest {
 };
 
 // UI thread. `path` is an absolute hub path (see TakeRequestForPath). `body`
-// is sent only when non-empty, as JSON. `done` runs on the UI thread unless
-// the request is cancelled. Returns null, and does not call `done`, when the
-// route cannot take the request (fail closed: no other route is tried).
+// is sent only when non-empty, as JSON. `done` runs on the UI thread, including
+// when the route cannot take the request: the response is then rejected and
+// this returns null. Fail closed: no other route is tried. Cancelling the
+// returned request drops `done`.
 std::unique_ptr<HubRequest> StartHubRequest(
     scoped_refptr<MagicanSyncRoutes> routes,
     std::string_view method,

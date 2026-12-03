@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "base/check.h"
+#include "base/time/time.h"
 #include "components/sync/engine/net/magican_sync_transport.h"
 #include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 
@@ -23,6 +24,10 @@ MagicanSyncConnectionManager::MagicanSyncConnectionManager(
 }
 
 MagicanSyncConnectionManager::~MagicanSyncConnectionManager() = default;
+
+base::TimeDelta MagicanSyncConnectionManager::GetMinPollInterval() const {
+  return base::Minutes(5);
+}
 
 void MagicanSyncConnectionManager::OnCancelationSignalReceived() {
   // Runs on the thread that signals, with the signal's lock held, and only
