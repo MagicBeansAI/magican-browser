@@ -3716,6 +3716,12 @@ test("unit_tests") {
     ]
   }
 
+  # Magican's Linux desktop adapters behind the OS seam (P7-linux). Linux
+  # only; is_linux is false on ChromeOS.
+  if (is_linux) {
+    deps += [ "//chrome/browser/magican/os/linux:unit_tests" ]
+  }
+
   # Magican's context menus and contextual assist (P1-menus), built wherever
   # //chrome/browser/renderer_context_menu uses them.
   if (!is_android) {

@@ -98,7 +98,8 @@ std::optional<RouteReply> ReplyForHostGroup2(std::string_view method,
   }
   if (*operation == HostSpeechOperation::kStatus) {
     auto config = settings::ReadConfigFile(
-        settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
+        settings::ConfigPathForHome(base::GetHomeDir(),
+                                    settings::CurrentOsName()));
     auto enabled = config.has_value()
                        ? settings::ReadHostGatewayEnabled(*config)
                        : std::nullopt;

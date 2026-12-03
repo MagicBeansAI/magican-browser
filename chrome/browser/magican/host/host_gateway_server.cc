@@ -173,8 +173,8 @@ settings::RouteSettings LoadRouteSettings() {
   if (home.empty() || !home.IsAbsolute()) {
     return {};
   }
-  const auto document =
-      settings::ReadConfigFile(settings::ConfigPathForHome(home, "macos"));
+  const auto document = settings::ReadConfigFile(
+      settings::ConfigPathForHome(home, settings::CurrentOsName()));
   if (!document.has_value()) {
     return {};
   }
@@ -245,7 +245,8 @@ void ServeHelperRoute(int fd,
   settings::AssistPolicy policy;
   if (head.path == "/host/contextual-assist/open") {
     auto config = settings::ReadConfigFile(
-        settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
+        settings::ConfigPathForHome(base::GetHomeDir(),
+                                    settings::CurrentOsName()));
     auto loaded =
         config.has_value() ? settings::ReadAssistPolicy(*config) : std::nullopt;
     if (!loaded) {

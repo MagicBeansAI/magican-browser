@@ -114,8 +114,8 @@ base::FilePath ResolveGatewayRuntimeRoot() {
   if (home.empty()) {
     return {};
   }
-  const auto config =
-      settings::ReadConfigFile(settings::ConfigPathForHome(home, "macos"));
+  const auto config = settings::ReadConfigFile(
+      settings::ConfigPathForHome(home, settings::CurrentOsName()));
   if (config.has_value()) {
     const std::string value = settings::ReadRuntimeRoot(*config);
     const base::FilePath root{TrimRoot(value)};

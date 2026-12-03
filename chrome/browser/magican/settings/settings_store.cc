@@ -9,6 +9,7 @@
 #include "base/files/file_util.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
+#include "build/build_config.h"
 
 namespace magican::settings {
 
@@ -30,6 +31,16 @@ base::FilePath SupportDir(const base::FilePath& home, std::string_view os) {
 }
 
 }  // namespace
+
+std::string_view CurrentOsName() {
+#if BUILDFLAG(IS_MAC)
+  return "macos";
+#elif BUILDFLAG(IS_LINUX)
+  return "linux";
+#else
+  return {};
+#endif
+}
 
 base::FilePath ConfigPathForHome(const base::FilePath& home,
                                  std::string_view os) {
