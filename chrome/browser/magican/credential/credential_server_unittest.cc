@@ -134,8 +134,8 @@ TEST(MagicanCredentialServer, RefusesAnUnverifiedPeerWithoutAReply) {
             0);
   const std::string payload = R"({"op":"status"})";
   std::array<char, 64> frame = {};
-  base::span(frame)[0] = static_cast<char>(payload.size());
-  base::span(frame).subspan(4).copy_prefix_from(base::span(payload));
+  frame[0] = static_cast<char>(payload.size());
+  base::span(frame).subspan<4>().copy_prefix_from(base::span(payload));
   const ssize_t wrote =
       HANDLE_EINTR(write(fd.get(), frame.data(), 4 + payload.size()));
   EXPECT_TRUE(wrote == static_cast<ssize_t>(4 + payload.size()) ||

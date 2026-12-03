@@ -8,7 +8,6 @@
 
 #include <array>
 
-#include "base/containers/span.h"
 #include "base/files/scoped_temp_dir.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -35,8 +34,8 @@ TEST(AppsOwnerStoreTest, PhysicalLeaseIsSharedAndAQueuedWaitCanBeCancelled) {
 
   std::array<int, 2> wake{};
   ASSERT_EQ(pipe(wake.data()), 0);
-  base::ScopedFD read_end(base::span(wake)[0]);
-  base::ScopedFD write_end(base::span(wake)[1]);
+  base::ScopedFD read_end{wake[0]};
+  base::ScopedFD write_end{wake[1]};
   write_end.reset();
   const auto cancelled = typed->AcquireCuaIoLease(
       base::TimeTicks::Now() + base::Seconds(1), read_end.get());

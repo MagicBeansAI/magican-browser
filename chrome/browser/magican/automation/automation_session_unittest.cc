@@ -2224,10 +2224,13 @@ class OtherConnection {
                  std::move(peer),
                  base::BindLambdaForTesting([this](std::string message) {
                    std::optional<base::DictValue> parsed =
-                       base::JSONReader::ReadDict(message,
-                                                  base::JSON_PARSE_RFC);
-                   ASSERT_TRUE(parsed);
+                       base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC);
+                   if (!parsed) {
+                     ADD_FAILURE() << message;
+                     return false;
+                   }
                    received.push_back(std::move(*parsed));
+                   return true;
                  }),
                  base::BindLambdaForTesting([this] { closed = true; })) {}
 
@@ -3591,7 +3594,8 @@ TEST_F(MagicanAutomationSessionTest, ATabBeingClosedLeavesTheLaneAtOnce) {
   const std::string session_id = AttachTo("T1");
   // A second connection of the lane, attached to the same tab.
   AutomationSession other(&host_, PeerIdentity::Unverified(),
-                          base::DoNothing(), base::DoNothing());
+                          base::BindRepeating([](std::string) { return true; }),
+                          base::DoNothing());
   // The lane's token, as Magician hands it to each of its clients (the token
   // flip, P1 exit G2); the fixture's Hello granted the lane.
   other.OnClientMessage(base::StrCat(
@@ -4208,9 +4212,10 @@ TEST_F(MagicanAutomationSessionTest, ScopedGetTargetsListsAnOwnedChromeTab) {
   host_.unattachable_owned.push_back(hidden);
   host_.registry().Own("thread-1", 2);
   Hello("agent-browser", R"("thread-1")");
+  const base::DictValue reply =
+      Call(R"({"id":2,"method":"Target.getTargets"})");
   const base::ListValue* infos =
-      Call(R"({"id":2,"method":"Target.getTargets"})")
-          .FindListByDottedPath("result.targetInfos");
+      reply.FindListByDottedPath("result.targetInfos");
   ASSERT_TRUE(infos);
   ASSERT_EQ(2u, infos->size());
   bool saw_web = false;

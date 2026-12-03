@@ -57,7 +57,7 @@ TEST(MacosPairingFinalizationTest, RecoversAnExactCommittedTransition) {
   invalid = binding;
   invalid.approval_digest = profile;
   EXPECT_FALSE(VerifyMacosPairingFinalization(request, invalid, key, 30000));
-  base::span(key)[0] = 1;
+  key[0] = 1;
   EXPECT_FALSE(VerifyMacosPairingFinalization(request, binding, key, 30000));
 }
 

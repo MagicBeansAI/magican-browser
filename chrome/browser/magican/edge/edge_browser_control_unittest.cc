@@ -85,10 +85,10 @@ struct EndpointRecord {
     return found;
   }
 
-  // Answers `sent` (one of this endpoint's commands) with `message`.
-  void AnswerMessage(const base::DictValue* sent, base::DictValue message) {
-    ASSERT_TRUE(sent);
-    message.Set("id", *sent->FindInt("id"));
+  // Answers `command` (one of this endpoint's commands) with `message`.
+  void AnswerMessage(const base::DictValue* command, base::DictValue message) {
+    ASSERT_TRUE(command);
+    message.Set("id", *command->FindInt("id"));
     Deliver(message);
   }
 
@@ -108,7 +108,8 @@ class FakeEndpoint : public automation::PrivateEndpoint {
     record_->closed = std::move(closed);
   }
   bool Send(std::string_view message) override {
-    std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC);
+    std::optional<base::DictValue> parsed =
+        base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC);
     EXPECT_TRUE(parsed) << message;
     if (parsed) {
       record_->sent.push_back(std::move(*parsed));
@@ -190,14 +191,14 @@ class MagicanEdgeBrowserControlTest : public testing::Test {
   Invocation MakeInvocation(std::string_view operation,
                             std::string_view execution = "run-1",
                             uint64_t epoch = 1,
-                            base::Value payload = base::Value(
-                                base::DictValue())) {
+                            base::Value payload = base::Value(base::DictValue()),
+                            std::string_view idempotency_key = "key") {
     const int64_t now = base::Time::Now().InMillisecondsSinceUnixEpoch();
     Invocation invocation{};
     invocation.session_id = "session";
     invocation.session_generation = 1;
     invocation.request_id = "request";
-    invocation.idempotency_key = "key";
+    invocation.idempotency_key = idempotency_key;
     invocation.capability = std::string(kBrowserControl);
     invocation.operation = std::string(operation);
     invocation.workspace_id = "desk";
@@ -685,15 +686,15 @@ class MagicanEdgeBrowserTunnelTest : public MagicanEdgeBrowserControlTest {
   }
 
   Invocation Command(std::string_view json, std::string_view key = "key") {
-    Invocation invocation =
-        MakeInvocation("command", "run-1", 1, *base::JSONReader::Read(json, base::JSON_PARSE_RFC));
-    invocation.idempotency_key = std::string(key);
-    return invocation;
+    return MakeInvocation("command", "run-1", 1,
+                          *base::JSONReader::Read(json, base::JSON_PARSE_RFC),
+                          key);
   }
 
   static base::DictValue Result(std::string_view json) {
     base::DictValue message;
-    message.Set("result", *base::JSONReader::Read(json, base::JSON_PARSE_RFC));
+    message.Set("result",
+                *base::JSONReader::Read(json, base::JSON_PARSE_RFC));
     return message;
   }
 

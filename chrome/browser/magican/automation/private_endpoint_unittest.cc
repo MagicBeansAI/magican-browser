@@ -7,11 +7,13 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -40,19 +42,19 @@ class MagicanPrivateEndpointTest : public testing::Test {
     base::ScopedAllowBlockingForTesting allow_blocking;
     std::vector<std::string> messages;
     std::string pending;
-    char buffer[256];
+    std::array<char, 256> buffer;
     while (messages.size() < count) {
-      const ssize_t n =
-          HANDLE_EINTR(read(server_end_.get(), buffer, sizeof(buffer)));
+      const ssize_t n = HANDLE_EINTR(
+          read(server_end_.get(), buffer.data(), buffer.size()));
       if (n <= 0) {
         break;
       }
-      for (ssize_t i = 0; i < n; ++i) {
-        if (buffer[i] == '\0') {
+      for (char byte : base::span(buffer).first(static_cast<size_t>(n))) {
+        if (byte == '\0') {
           messages.push_back(pending);
           pending.clear();
         } else {
-          pending.push_back(buffer[i]);
+          pending.push_back(byte);
         }
       }
     }
