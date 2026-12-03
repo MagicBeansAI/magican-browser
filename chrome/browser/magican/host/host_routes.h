@@ -76,8 +76,7 @@ std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
 // approvals waiting, for the shell's tray and notification (P7-linux). nullopt
 // for every other method and path. `report` runs on the gateway accept
 // thread. Replies as ReplyForAppOpen does: 200 {"ok":true}, 400 for a bad
-// body, 503 with no shell. The route stays out of kCheckedRoutes until C1
-// checks it in, like /host/app/open.
+// body, 503 with no shell. ServeLinux dispatches it after host-token admission.
 using ReportPendingApprovalsFn = AppOpenResult (*)(unsigned int count);
 std::optional<RouteReply> ReplyForPendingApprovals(
     std::string_view method,
