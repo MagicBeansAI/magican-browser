@@ -321,6 +321,9 @@ void TablessLaneStore::EndLane(const std::string& lane) {
   // can never inherit this run's jar. Only this run's targets close.
   const std::optional<int> slot = pool_.Release(lane);
   lanes_.erase(lane);
+  if (slot) {
+    CloseIsolatedSlot(*slot, lane);
+  }
   CloseRunTargets(lane, slot);
   if (slot) {
     MaybeWipe(*slot);
@@ -335,6 +338,9 @@ void TablessLaneStore::OnRunEnded(const std::string& lane) {
   // fresh grant of the lane id can run; the targets close on a task.
   const std::optional<int> slot = pool_.Release(lane);
   lanes_.erase(lane);
+  if (slot) {
+    CloseIsolatedSlot(*slot, lane);
+  }
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&TablessLaneStore::CloseRunTargets,
@@ -343,9 +349,6 @@ void TablessLaneStore::OnRunEnded(const std::string& lane) {
 
 void TablessLaneStore::CloseRunTargets(const std::string& lane,
                                        std::optional<int> slot) {
-  if (slot && pool_.IsIsolated(*slot)) {
-    CloseSlotTabs(*slot, lane);
-  }
   for (TabKey key : LiveKeys()) {
     const Entry& entry = entries_.at(key);
     // A draining slot is not handed out again before its wipe, and the wipe
@@ -419,19 +422,8 @@ std::unique_ptr<content::WebContents> TablessLaneStore::CreateIsolatedContents(
   return contents;
 }
 
-bool TablessLaneStore::IsDrainingPartition(
-    const content::StoragePartitionConfig& config) const {
-  Profile* profile = GetProfile();
-  if (!profile) {
-    return false;
-  }
-  for (size_t slot = 0; slot < pool_.size(); ++slot) {
-    const int index = static_cast<int>(slot);
-    if (pool_.IsDraining(index) && ConfigFor(profile, index) == config) {
-      return true;
-    }
-  }
-  return false;
+bool TablessLaneStore::IsCurrentDrain(int slot, uint64_t generation) const {
+  return pool_.IsCurrentDrain(slot, generation);
 }
 
 base::expected<TabKey, AutomationHost::TablessCreateError>
@@ -818,9 +810,7 @@ void TablessLaneStore::Reclaim(const std::string& lane,
   }
   if (std::optional<int> slot = pool_.Release(lane)) {
     // v1.3.1: an isolated lane's tabs (its window) close too.
-    if (state->isolated) {
-      CloseSlotTabs(*slot, lane);
-    }
+    CloseIsolatedSlot(*slot, lane);
     MaybeWipe(*slot);
   }
   // An isolated lane is visible: Magician revoked it, or is gone; its tabs
@@ -1019,18 +1009,31 @@ void TablessLaneStore::OnSlotTabGone(SlotTabWatcher* watcher) {
   ReleaseSlotUse(slot);
 }
 
-void TablessLaneStore::CloseSlotTabs(int slot, const std::string& lane) {
+void TablessLaneStore::CloseIsolatedSlot(int slot, const std::string& lane) {
+  // Called right after the release: the generation names this drain.
+  if (pool_.IsDraining(slot) && pool_.IsIsolated(slot)) {
+    CloseSlotTabs(slot, lane, pool_.Generation(slot));
+  }
+}
+
+void TablessLaneStore::CloseSlotTabs(int slot,
+                                     const std::string& lane,
+                                     uint64_t generation) {
   // Not now: the caller may be a registry observer or a control command,
   // and closing a tab reenters the tab strip and the host's watchers.
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&TablessLaneStore::DoCloseSlotTabs,
-                                wipe_weak_factory_.GetWeakPtr(), slot, lane));
+      FROM_HERE,
+      base::BindOnce(&TablessLaneStore::DoCloseSlotTabs,
+                     wipe_weak_factory_.GetWeakPtr(), slot, lane, generation));
 }
 
-void TablessLaneStore::DoCloseSlotTabs(int slot, const std::string& lane) {
-  // Only while the slot still drains: once it is free or held again, its
-  // partition may belong to a later run.
-  if (!pool_.IsDraining(slot) || !pool_.IsIsolated(slot)) {
+void TablessLaneStore::DoCloseSlotTabs(int slot,
+                                       const std::string& lane,
+                                       uint64_t generation) {
+  // Only for the drain this was queued for: once the slot was wiped and
+  // reserved again (even if it is draining again), its partition belongs to
+  // a later run (X1 T5 r2 I-3).
+  if (!pool_.IsCurrentDrain(slot, generation) || !pool_.IsIsolated(slot)) {
     return;
   }
   Profile* profile = GetProfile();
@@ -1039,7 +1042,7 @@ void TablessLaneStore::DoCloseSlotTabs(int slot, const std::string& lane) {
                                              /*can_create=*/false)
               : nullptr;
   if (partition) {
-    host_->CloseTabsInPartition(partition, lane);
+    host_->CloseTabsInPartition(partition, lane, slot, generation);
   }
   MaybeWipe(slot);
 }

@@ -105,9 +105,13 @@ bool KeptThroughClose(bool user_held,
   return user_held || !owned_by_lane || ended_run_keep_tabs.value_or(false);
 }
 
-NoticeDelivery DecideNoticeDelivery(bool tab_present,
+NoticeDelivery DecideNoticeDelivery(bool current_drain,
+                                    bool tab_present,
                                     bool same_contents,
                                     bool same_partition) {
+  if (!current_drain) {
+    return NoticeDelivery::kStaleDrain;
+  }
   if (!tab_present) {
     return NoticeDelivery::kGone;
   }
@@ -151,7 +155,9 @@ std::optional<base::TimeTicks> CloseNotices::NextDeadline() const {
 }
 
 SlotPool::SlotPool(size_t size)
-    : states_(size, State::kFree), isolated_(size, false) {}
+    : states_(size, State::kFree),
+      isolated_(size, false),
+      generations_(size, 0) {}
 
 SlotPool::~SlotPool() = default;
 
@@ -163,6 +169,7 @@ std::optional<int> SlotPool::Reserve(const std::string& lane, bool isolated) {
     if (states_[i] == State::kFree) {
       states_[i] = State::kHeld;
       isolated_[i] = isolated;
+      ++generations_[i];
       lanes_[lane] = static_cast<int>(i);
       return static_cast<int>(i);
     }
@@ -187,6 +194,7 @@ std::optional<int> SlotPool::Release(const std::string& lane) {
   lanes_.erase(it);
   DCHECK_EQ(states_[slot], State::kHeld);
   states_[slot] = State::kDraining;
+  ++generations_[slot];
   return slot;
 }
 
@@ -201,12 +209,25 @@ void SlotPool::FinishWipe(int slot, bool ok) {
 void SlotPool::Reset() {
   std::ranges::fill(states_, State::kFree);
   isolated_.assign(isolated_.size(), false);
+  for (uint64_t& generation : generations_) {
+    ++generation;
+  }
   lanes_.clear();
 }
 
 bool SlotPool::IsDraining(int slot) const {
   return slot >= 0 && static_cast<size_t>(slot) < states_.size() &&
          states_[slot] == State::kDraining;
+}
+
+uint64_t SlotPool::Generation(int slot) const {
+  return slot >= 0 && static_cast<size_t>(slot) < generations_.size()
+             ? generations_[slot]
+             : 0;
+}
+
+bool SlotPool::IsCurrentDrain(int slot, uint64_t generation) const {
+  return IsDraining(slot) && generations_[slot] == generation;
 }
 
 bool SlotPool::IsIsolated(int slot) const {

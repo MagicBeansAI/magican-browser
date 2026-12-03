@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_AUTOMATION_TABLESS_POLICY_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -125,13 +126,18 @@ bool KeptThroughClose(bool user_held,
 // is gone; a tab whose contents was swapped (a discard) keeps its
 // replacement; a contents that no longer lives in the retiring partition is
 // not the lane's to close.
+// X1 T5 r2 I-3: and only while the drain it was queued for is the slot's
+// current one (SlotPool::IsCurrentDrain); a later run at the same slot is
+// never touched by an earlier run's notice.
 enum class NoticeDelivery {
   kClose,
+  kStaleDrain,
   kGone,
   kSwapped,
   kForeignPartition,
 };
-NoticeDelivery DecideNoticeDelivery(bool tab_present,
+NoticeDelivery DecideNoticeDelivery(bool current_drain,
+                                    bool tab_present,
                                     bool same_contents,
                                     bool same_partition);
 
@@ -213,6 +219,12 @@ class SlotPool {
   void Reset();
 
   bool IsDraining(int slot) const;
+  // X1 T5 r2 I-3: the slot's reservation identity. It moves on whenever the
+  // slot is reserved or starts draining (and on Reset), so work posted for
+  // one drain can tell it from any later reservation or drain of the slot.
+  uint64_t Generation(int slot) const;
+  // The slot is draining and `generation` is that drain's.
+  bool IsCurrentDrain(int slot, uint64_t generation) const;
   // The kind of the slot's latest reservation: it names the partition the
   // slot's users live in, so it holds while the slot drains and is wiped,
   // and changes only when a free slot is reserved again (or on Reset).
@@ -230,6 +242,7 @@ class SlotPool {
 
   std::vector<State> states_;
   std::vector<bool> isolated_;
+  std::vector<uint64_t> generations_;
   std::map<std::string, int> lanes_;
 };
 

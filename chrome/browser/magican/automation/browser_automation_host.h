@@ -386,8 +386,12 @@ class BrowserAutomationHost : public AutomationHost,
   // The lane's own tabs close now. A tab the user keeps
   // (tabless::KeptThroughClose) shows tabless::kCloseNoticeText and closes
   // after tabless::kCloseNoticeDelay (C1, 4 Dec 05:50).
+  // `slot` and `generation` name the drain (X1 T5 r2 I-3): each notice is
+  // keyed to it and does nothing once a later reservation of the slot came.
   void CloseTabsInPartition(content::StoragePartition* partition,
-                            const std::string& lane);
+                            const std::string& lane,
+                            int slot,
+                            uint64_t generation);
   // Closes the kept tabs whose notice has run its delay, and re-arms. Each
   // close is bound to the noticed contents and the retiring partition
   // (tabless::DecideNoticeDelivery). Once a partition has no notice left,
@@ -475,13 +479,18 @@ class BrowserAutomationHost : public AutomationHost,
   // What each noticed tab's close is bound to (X1 T5 r1 I-3).
   struct NoticeTarget {
     NoticeTarget(base::WeakPtr<content::WebContents> contents,
-                 content::StoragePartitionConfig partition);
+                 content::StoragePartitionConfig partition,
+                 int slot,
+                 uint64_t generation);
     NoticeTarget(const NoticeTarget&);
     NoticeTarget& operator=(const NoticeTarget&);
     ~NoticeTarget();
 
     base::WeakPtr<content::WebContents> contents;
     content::StoragePartitionConfig partition;
+    // The drain the notice belongs to (X1 T5 r2 I-3).
+    int slot = 0;
+    uint64_t generation = 0;
   };
   std::map<TabKey, NoticeTarget> notice_targets_;
   base::OneShotTimer close_notice_timer_;

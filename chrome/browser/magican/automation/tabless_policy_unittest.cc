@@ -138,21 +138,57 @@ TEST(MagicanTablessCloseNoticesTest, DueAfterTheFixedDelayOnce) {
   EXPECT_TRUE(notices.Add(7, start + base::Seconds(20)));
 }
 
-// X1 T5 r1 I-3: a due notice closes only the contents it noticed, and only
-// while that contents is still in the retiring partition.
+// X1 T5 r1 I-3 and r2: a due notice closes only the contents it noticed,
+// only while that contents is still in the retiring partition, and only
+// while the drain it was queued for is current.
 TEST(MagicanTablessPolicyTest, NoticeDeliveryIsBoundToContentsAndPartition) {
-  EXPECT_EQ(NoticeDelivery::kClose, DecideNoticeDelivery(true, true, true));
+  EXPECT_EQ(NoticeDelivery::kClose,
+            DecideNoticeDelivery(true, true, true, true));
+  // A later reservation or drain of the slot: an old notice does nothing,
+  // whatever else holds.
+  EXPECT_EQ(NoticeDelivery::kStaleDrain,
+            DecideNoticeDelivery(false, true, true, true));
   // The user closed the tab or its window during the delay.
-  EXPECT_EQ(NoticeDelivery::kGone, DecideNoticeDelivery(false, false, false));
-  EXPECT_EQ(NoticeDelivery::kGone, DecideNoticeDelivery(false, true, true));
-  // A discard swapped the tab's contents: the replacement is not closed,
-  // whatever its partition.
-  EXPECT_EQ(NoticeDelivery::kSwapped, DecideNoticeDelivery(true, false, true));
+  EXPECT_EQ(NoticeDelivery::kGone,
+            DecideNoticeDelivery(true, false, false, false));
+  // A discard swapped the tab's contents: the replacement is not closed.
   EXPECT_EQ(NoticeDelivery::kSwapped,
-            DecideNoticeDelivery(true, false, false));
+            DecideNoticeDelivery(true, true, false, true));
+  EXPECT_EQ(NoticeDelivery::kSwapped,
+            DecideNoticeDelivery(true, true, false, false));
   // The same contents, in another jar: not the retiring lane's.
   EXPECT_EQ(NoticeDelivery::kForeignPartition,
-            DecideNoticeDelivery(true, true, false));
+            DecideNoticeDelivery(true, true, true, false));
+}
+
+// X1 T5 r2 I-3: work posted for one drain of a slot is a no-op once the slot
+// was wiped, reserved by a later run and is draining again; the later drain's
+// own work still applies.
+TEST(MagicanTablessSlotPoolTest, DrainGenerationRetiresOldWork) {
+  SlotPool pool(1);
+  ASSERT_EQ(0, pool.Reserve("first", /*isolated=*/true));
+  const uint64_t held = pool.Generation(0);
+  EXPECT_FALSE(pool.IsCurrentDrain(0, held));
+  ASSERT_EQ(0, pool.Release("first"));
+  const uint64_t first_drain = pool.Generation(0);
+  EXPECT_NE(held, first_drain);
+  EXPECT_TRUE(pool.IsCurrentDrain(0, first_drain));
+  pool.FinishWipe(0, /*ok=*/true);
+  // Free: no drain is current.
+  EXPECT_FALSE(pool.IsCurrentDrain(0, first_drain));
+  ASSERT_EQ(0, pool.Reserve("second", /*isolated=*/true));
+  EXPECT_FALSE(pool.IsCurrentDrain(0, first_drain));
+  ASSERT_EQ(0, pool.Release("second"));
+  const uint64_t second_drain = pool.Generation(0);
+  // The slot drains again, but the first run's callback is retired.
+  EXPECT_TRUE(pool.IsDraining(0));
+  EXPECT_FALSE(pool.IsCurrentDrain(0, first_drain));
+  EXPECT_TRUE(pool.IsCurrentDrain(0, second_drain));
+  // A Reset retires every drain.
+  pool.Reset();
+  EXPECT_FALSE(pool.IsCurrentDrain(0, second_drain));
+  EXPECT_FALSE(pool.IsCurrentDrain(-1, 0));
+  EXPECT_FALSE(pool.IsCurrentDrain(5, 0));
 }
 
 TEST(MagicanTablessPolicyTest, ReasonNames) {

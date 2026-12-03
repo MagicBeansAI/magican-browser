@@ -95,9 +95,10 @@ class TablessLaneStore : public content::WebContentsDelegate,
   std::unique_ptr<content::WebContents> CreateIsolatedContents(
       const std::string& lane,
       const GURL& url);
-  // `config` is the partition of a slot that is draining now, so its tabs
-  // are an ended run's: not free, not handed to a later run yet.
-  bool IsDrainingPartition(const content::StoragePartitionConfig& config) const;
+  // X1 T5 r2 I-3: `generation` is the slot's current drain
+  // (tabless::SlotPool::IsCurrentDrain). Work queued for an earlier drain
+  // or reservation of the slot must do nothing.
+  bool IsCurrentDrain(int slot, uint64_t generation) const;
   // Targets.
   base::expected<TabKey, AutomationHost::TablessCreateError> Create(
       const std::string& lane,
@@ -256,16 +257,19 @@ class TablessLaneStore : public content::WebContentsDelegate,
   // A renderer process or a WebContents still uses the slot's partition.
   bool SlotStillInUse(int slot) const;
   void RetryDrains();
-  // Closes the live targets of an ended run of `lane` in `slot`, and for an
-  // isolated slot every tab in its partition.
+  // Closes the live targets of an ended run of `lane` in `slot`.
   void CloseRunTargets(const std::string& lane, std::optional<int> slot);
+  // An isolated lane released `slot`: its tabs close for this drain.
+  void CloseIsolatedSlot(int slot, const std::string& lane);
   // Isolated visible lanes: closes every tab in the slot's partition, in
   // any window, on a posted task. The lane's window closes with its last
   // tab; the slot drains until they are gone.
   // `lane` is the lane that held it: a tab the user keeps from it closes
   // after a notice (C1, 4 Dec 05:50).
-  void CloseSlotTabs(int slot, const std::string& lane);
-  void DoCloseSlotTabs(int slot, const std::string& lane);
+  // `generation` is the drain the release started (X1 T5 r2 I-3): the
+  // posted work and every notice it queues are keyed to it.
+  void CloseSlotTabs(int slot, const std::string& lane, uint64_t generation);
+  void DoCloseSlotTabs(int slot, const std::string& lane, uint64_t generation);
   void WipeSlot(int slot);
   void OnSlotDataCleared(int slot);
   void OnSlotTabGone(SlotTabWatcher* watcher);

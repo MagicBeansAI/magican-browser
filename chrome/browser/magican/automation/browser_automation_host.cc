@@ -2795,7 +2795,9 @@ content::WebContents* BrowserAutomationHost::CreateIsolatedTab(
 
 void BrowserAutomationHost::CloseTabsInPartition(
     content::StoragePartition* partition,
-    const std::string& lane) {
+    const std::string& lane,
+    int slot,
+    uint64_t generation) {
   Profile* profile = AutomationProfile();
   if (!partition || !profile) {
     return;
@@ -2840,7 +2842,8 @@ void BrowserAutomationHost::CloseTabsInPartition(
     }
     notice_targets_.insert_or_assign(
         handle.raw_value(),
-        NoticeTarget(tab->GetContents()->GetWeakPtr(), partition->GetConfig()));
+        NoticeTarget(tab->GetContents()->GetWeakPtr(), partition->GetConfig(),
+                     slot, generation));
     if (infobars::ContentInfoBarManager* manager =
             infobars::ContentInfoBarManager::FromWebContents(
                 tab->GetContents())) {
@@ -2862,25 +2865,36 @@ void BrowserAutomationHost::CloseTabsInPartition(
 
 void BrowserAutomationHost::CloseNoticedTabs() {
   const base::TimeTicks now = base::TimeTicks::Now();
-  std::vector<content::StoragePartitionConfig> retiring;
+  // The drains whose notices came due, each with its partition.
+  std::vector<NoticeTarget> retiring;
   for (TabKey key : close_notices_.TakeDue(now)) {
     auto node = notice_targets_.extract(key);
     if (node.empty()) {
       continue;
     }
     const NoticeTarget target = node.mapped();
-    if (!std::ranges::contains(retiring, target.partition)) {
-      retiring.push_back(target.partition);
+    const bool current_drain =
+        tabless_ && tabless_->IsCurrentDrain(target.slot, target.generation);
+    if (current_drain &&
+        std::ranges::none_of(retiring, [&target](const NoticeTarget& item) {
+          return item.slot == target.slot &&
+                 item.generation == target.generation;
+        })) {
+      retiring.push_back(target);
     }
     tabs::TabInterface* tab = tabs::TabHandle(key).Get();
     content::WebContents* current = tab ? tab->GetContents() : nullptr;
     content::StoragePartition* partition = PartitionOf(current);
     switch (tabless::DecideNoticeDelivery(
-        current != nullptr, current && current == target.contents.get(),
+        current_drain, current != nullptr,
+        current && current == target.contents.get(),
         partition && partition->GetConfig() == target.partition)) {
       case tabless::NoticeDelivery::kClose:
         ForceCloseTab(tab);
         break;
+      case tabless::NoticeDelivery::kStaleDrain:
+        // The slot was wiped and reserved again since: a later run's tabs
+        // are never touched by this notice (X1 T5 r2 I-3).
       case tabless::NoticeDelivery::kGone:
         // The user closed it, or its window, during the delay: nothing to
         // close twice; its slot use went with it.
@@ -2891,18 +2905,20 @@ void BrowserAutomationHost::CloseNoticedTabs() {
         break;
     }
   }
-  // A partition whose notices are all delivered is retired in full: any tab
-  // still on it (one a kept page opened during the delay) closes now, so
-  // the slot never stays draining. Only while its slot still drains: if the
-  // user closed every kept tab early, the slot may already be wiped and
-  // held by a later run, whose tabs share the partition name.
-  for (const content::StoragePartitionConfig& config : retiring) {
+  // A drain whose notices are all delivered retires its partition in full:
+  // any tab still on it (one a kept page opened during the delay) closes
+  // now, so the slot never stays draining. Keyed to the drain, not the
+  // partition name: a later run at the same slot (wiped, reserved again,
+  // even draining again) shares the name and is never swept by it.
+  for (const NoticeTarget& drain : retiring) {
     const bool pending =
-        std::ranges::any_of(notice_targets_, [&config](const auto& item) {
-          return item.second.partition == config;
+        std::ranges::any_of(notice_targets_, [&drain](const auto& item) {
+          return item.second.slot == drain.slot &&
+                 item.second.generation == drain.generation;
         });
-    if (!pending && tabless_ && tabless_->IsDrainingPartition(config)) {
-      ForceCloseTabsInPartition(config);
+    if (!pending && tabless_ &&
+        tabless_->IsCurrentDrain(drain.slot, drain.generation)) {
+      ForceCloseTabsInPartition(drain.partition);
     }
   }
   if (std::optional<base::TimeTicks> next = close_notices_.NextDeadline()) {
@@ -2915,8 +2931,13 @@ void BrowserAutomationHost::CloseNoticedTabs() {
 
 BrowserAutomationHost::NoticeTarget::NoticeTarget(
     base::WeakPtr<content::WebContents> contents,
-    content::StoragePartitionConfig partition)
-    : contents(std::move(contents)), partition(std::move(partition)) {}
+    content::StoragePartitionConfig partition,
+    int slot,
+    uint64_t generation)
+    : contents(std::move(contents)),
+      partition(std::move(partition)),
+      slot(slot),
+      generation(generation) {}
 BrowserAutomationHost::NoticeTarget::NoticeTarget(const NoticeTarget&) =
     default;
 BrowserAutomationHost::NoticeTarget&

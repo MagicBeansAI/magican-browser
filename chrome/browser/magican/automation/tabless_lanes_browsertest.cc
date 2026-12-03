@@ -891,4 +891,44 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest,
       [&] { return FreeSlots() == tabless::kMaxLanes; }));
 }
 
+// X1 T5 r2 I-3: an earlier run's queued notice never touches a later run at
+// the same reused slot, even when that slot is draining again by the time
+// the old notice comes due.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedOldNoticeSparesReuse) {
+  GrantIsolated(kLane);
+  std::optional<TabTarget> first = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(first);
+  const std::optional<int> slot = SlotOf(kLane);
+  ASSERT_TRUE(slot);
+  BrowserWindowInterface* first_window = WindowOf(first->tab);
+  CloseRun(kLane, /*keep_tabs=*/true);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    infobars::ContentInfoBarManager* manager =
+        infobars::ContentInfoBarManager::FromWebContents(
+            ContentsFor(first->tab));
+    return manager && !manager->infobars().empty();
+  }));
+  // The user closes the window early: the slot wipes and is free again
+  // while the first notice is still queued.
+  first_window->GetWindow()->Close();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
+  // A later run takes the same slot and ends with a kept tab of its own.
+  GrantIsolated("later-lane");
+  ASSERT_EQ(slot, SlotOf("later-lane"));
+  std::optional<TabTarget> later =
+      CreateIsolatedTab("later-lane", "/title2.html");
+  ASSERT_TRUE(later);
+  const base::TimeTicks later_closed_at = base::TimeTicks::Now();
+  CloseRun("later-lane", /*keep_tabs=*/true);
+  // The first notice comes due first; the later run's tab outlives it and
+  // closes only after its own full delay.
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return !ContentsFor(later->tab); }));
+  EXPECT_GE(base::TimeTicks::Now() - later_closed_at,
+            tabless::kCloseNoticeDelay);
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
+}
+
 }  // namespace magican::automation
