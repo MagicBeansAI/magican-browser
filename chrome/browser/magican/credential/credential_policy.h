@@ -61,6 +61,12 @@ inline constexpr char kKeychainBusy[] =
 
 bool IsNamedKeychainService(std::string_view service);
 
+// The byte cap of one stored item of `service`, or std::nullopt when the
+// service is not a named keychain service. The Linux Secret Service store
+// takes this as its allowlist (P7-linux L4); the macOS keychain code applies
+// the same caps inline.
+std::optional<size_t> StoredSecretLimit(std::string_view service);
+
 // 64 lowercase hex characters. The engine-session account is
 // `EngineKeychainAccount`. The setup-admin account is
 // `SetupKeychainAccount`. The browser derives both from the origin.

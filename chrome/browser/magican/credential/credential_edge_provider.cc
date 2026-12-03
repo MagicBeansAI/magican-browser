@@ -2,6 +2,10 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+// The Edge credential provider over this platform's store
+// (credential_platform.h): the macOS login keychain or, on Linux, the
+// Secret Service. Moved from credential_edge_mac.mm in P7-linux L4.
+
 #include "chrome/browser/magican/credential/credential_edge.h"
 
 #include <algorithm>
@@ -12,7 +16,7 @@
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/task/thread_pool.h"
-#include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 
 namespace magican::credential {
@@ -44,7 +48,7 @@ std::optional<std::string> ReadLegacyEdgeProfileBlocking(GURL origin,
     return std::nullopt;
   }
   base::expected<std::optional<std::string>, std::string> blob =
-      CopyGenericPassword(kEdgeService, account, allow_ui);
+      CopyStoredSecret(kEdgeService, account, allow_ui);
   if (!blob.has_value() || !blob->has_value()) {
     return std::nullopt;
   }
@@ -65,8 +69,8 @@ std::optional<std::string> ReadEdgeProfileBlocking(GURL origin, bool allow_ui) {
     return std::nullopt;
   }
   Wipe(&storage->legacy_json);
-  auto gateway = CopyGenericPassword(kEdgeGatewayService,
-                                     storage->gateway_account, allow_ui);
+  auto gateway = CopyStoredSecret(kEdgeGatewayService,
+                                  storage->gateway_account, allow_ui);
   if (!gateway) {
     Wipe(&*legacy);
     return std::nullopt;
@@ -90,7 +94,7 @@ std::optional<std::string> ReadEngineBearerBlocking(GURL origin) {
     return std::nullopt;
   }
   base::expected<std::optional<std::string>, std::string> blob =
-      CopyGenericPassword(kEngineSessionService, account, false);
+      CopyStoredSecret(kEngineSessionService, account, false);
   if (!blob.has_value() || !blob->has_value()) {
     return std::nullopt;
   }
@@ -124,15 +128,15 @@ bool StoreEdgeProfileBlocking(GURL origin, std::string profile_json) {
   bool stored_gateway = true;
   if (storage->gateway_json) {
     stored_gateway =
-        StoreGenericPassword(kEdgeGatewayService, storage->gateway_account,
-                             *storage->gateway_json, true);
+        StoreSecret(kEdgeGatewayService, storage->gateway_account,
+                    *storage->gateway_json, true);
     Wipe(&*storage->gateway_json);
   }
   // Publish the rollback-compatible pairing only after its sidecar is ready.
   // A sidecar left by a retry or interruption requires the exact paired bearer.
   const bool stored =
       stored_gateway &&
-      StoreGenericPassword(kEdgeService, account, storage->legacy_json, true);
+      StoreSecret(kEdgeService, account, storage->legacy_json, true);
   Wipe(&storage->legacy_json);
   return stored;
 }
@@ -155,11 +159,11 @@ bool DeleteEdgeProfileBlocking(GURL origin, std::string device_id) {
   }
   Wipe(&storage->legacy_json);
   if (!device || *device != device_id || account.empty() ||
-      !DeleteGenericPassword(kEdgeService, account, true)) {
+      !DeleteSecret(kEdgeService, account, true)) {
     return false;
   }
-  return DeleteGenericPassword(kEdgeGatewayService, storage->gateway_account,
-                               /*allow_ui=*/true, /*missing_ok=*/true);
+  return DeleteSecret(kEdgeGatewayService, storage->gateway_account,
+                      /*allow_ui=*/true, /*missing_ok=*/true);
 }
 
 class KeychainEdgeCredentialProvider : public EdgeCredentialProvider {
