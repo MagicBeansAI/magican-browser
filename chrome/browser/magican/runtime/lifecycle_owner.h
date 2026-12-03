@@ -15,6 +15,7 @@
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
 #include "base/functional/function_ref.h"
+#include "base/types/expected.h"
 
 namespace magican::runtime {
 
@@ -160,9 +161,13 @@ std::optional<std::string> ReadHostGatewayToken(
     const base::FilePath& runtime_root,
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
-// Like ReadHostGatewayToken, but for the protected first-admin setup handoff.
-std::optional<std::string> ReadSetupEnrollmentProof(
-    const base::FilePath& runtime_root);
+// Sign in on the owner-only Unix socket when this install has a native
+// enrollment proof. Missing proof permits ordinary HTTP sign-in. A present
+// proof with an unverified endpoint fails closed.
+base::expected<std::optional<std::string>, std::string> SignInOverSetupSocket(
+    const base::FilePath& runtime_root,
+    std::string_view origin,
+    std::string_view login_json);
 
 }  // namespace magican::runtime
 

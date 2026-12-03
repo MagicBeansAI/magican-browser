@@ -520,7 +520,9 @@ base::DictValue ReadEngineState(const std::optional<GURL>& origin,
   return state;
 }
 
-std::optional<std::string> ReadLocalEnrollmentProof(const GURL& selected) {
+base::expected<std::optional<std::string>, std::string> SignInLocally(
+    const GURL& selected,
+    std::string_view login_json) {
   const auto document =
       settings::ReadConfigFile(settings::SettingsConfigPath());
   auto config =
@@ -528,14 +530,15 @@ std::optional<std::string> ReadLocalEnrollmentProof(const GURL& selected) {
   if (!config || edge::ReadSelectedSettingsEngine() != selected ||
       !url::Origin::Create(GURL(runtime::EngineBaseUrl(*config)))
            .IsSameOriginWith(url::Origin::Create(selected))) {
-    return std::nullopt;
+    return base::unexpected(
+        std::string("The selected Magician engine changed during sign-in."));
   }
   auto env = base::Environment::Create();
   const auto home = runtime::HomeDirectory();
   const auto root = runtime::RuntimeRootDir(
       [&env](std::string_view key) { return env->GetVar(std::string(key)); },
       *config, home, runtime::SupportDirectory(home));
-  return runtime::ReadSetupEnrollmentProof(root);
+  return runtime::SignInOverSetupSocket(root, selected.spec(), login_json);
 }
 
 base::DictValue RunBlocking(Command command,
@@ -559,7 +562,7 @@ base::DictValue RunBlocking(Command command,
     auto transport = credential::CreateUrlSessionTransport(/*direct=*/true);
     return DecodeServiceReply(credential::HandleLocalEngineSignIn(
         *origin, std::move(*body), *sessions, *transport,
-        base::BindOnce(&ReadLocalEnrollmentProof, *selected)));
+        base::BindOnce(&SignInLocally, *selected)));
   }
   const bool connected_caller =
       !caller_origin.is_empty() && !IsUiOriginOverride(caller_origin);

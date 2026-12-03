@@ -682,111 +682,61 @@ TEST(MagicanCredentialRequest, PageFetchUsesTheSelectedEngine) {
   EXPECT_TRUE(sessions.authorizations.empty());
 }
 
-TEST(MagicanCredentialRequest, LocalLoginRetriesOnlyForOwnerBootstrap) {
+TEST(MagicanCredentialRequest,
+     UnverifiedLoopbackLoginCannotRequestEnrollmentProof) {
   const ApiOrigin selected = LoopbackEngine();
   MapSource sessions;
   sessions.items[std::string(kSetupAdminService) + "\n" +
                  SetupKeychainAccount(selected)] = LoopbackBlob(kSetup);
-  ScriptedTransport transport;
-  InboundHttp challenge;
-  challenge.status = 403;
-  challenge.body = R"({"error":"owner_bootstrap_requires_loopback"})";
-  transport.first_reply = challenge;
-  transport.reply.status = 201;
-  transport.reply.body = R"({"token":"mag_fixture_session"})";
-  const std::string json = HandleLocalEngineSignIn(
-      selected, R"({"username":"owner","password":"test"})", sessions,
-      transport);
-  EXPECT_EQ(Parse(json).FindInt("status"), 201);
-  EXPECT_EQ(json.find(kSetup), std::string::npos);
-  ASSERT_EQ(transport.calls, 2);
-  EXPECT_EQ(transport.last.url,
-            "http://127.0.0.1:3002/api/magician/v2/auth/login");
-  EXPECT_EQ(transport.first_request.url, transport.last.url);
-  EXPECT_TRUE(HeaderValue(transport.first_request, kSetupTokenHeader).empty());
-  EXPECT_EQ(HeaderValue(transport.last, kSetupTokenHeader), kSetup);
-  ASSERT_EQ(sessions.calls.size(), 1u);
-  EXPECT_EQ(sessions.calls.front().first, kSetupAdminService);
+  for (const char* challenge :
+       {R"({"error":"owner_bootstrap_requires_loopback"})",
+        R"({"error":"owner_bootstrap_requires_claim"})"}) {
+    ScriptedTransport transport;
+    transport.reply.status = 403;
+    transport.reply.body = challenge;
+    const std::string reply = HandleLocalEngineSignIn(
+        selected, R"({"username":"owner","password":"test"})", sessions,
+        transport);
+    EXPECT_EQ(Parse(reply).FindInt("status"), 403);
+    ASSERT_EQ(transport.calls, 1);
+    EXPECT_TRUE(HeaderValue(transport.last, kSetupTokenHeader).empty());
+    EXPECT_TRUE(HeaderValue(transport.last, "x-magician-setup-enrollment-proof")
+                    .empty());
+    EXPECT_TRUE(HeaderValue(transport.last, "x-magician-setup-claim").empty());
+  }
+  EXPECT_TRUE(sessions.calls.empty());
 }
 
-TEST(MagicanCredentialRequest, FirstAdminProofStaysInNativeClaimExchange) {
-  class ClaimTransport : public FetchTransport {
-   public:
-    base::expected<InboundHttp, std::string> Send(
-        const OutboundHttp& request) override {
-      requests.push_back(request);
-      InboundHttp response;
-      if (requests.size() == 1) {
-        response.status = 403;
-        response.body = R"({"error":"owner_bootstrap_requires_claim"})";
-      } else if (requests.size() == 2) {
-        response.status = 201;
-        response.body = R"({"claim":"setup_0123456789abcdef0123456789abcdef"})";
-      } else {
-        response.status = 201;
-        response.body = R"({"token":"mag_fixture_session"})";
-      }
-      return response;
-    }
-
-    std::vector<OutboundHttp> requests;
-  } transport;
+TEST(MagicanCredentialRequest, OwnerSocketRefusalCannotFallBackToTcp) {
   MapSource sessions;
-  const std::string proof(64, 'a');
-  const std::string claim = "setup_0123456789abcdef0123456789abcdef";
+  ScriptedTransport transport;
   const std::string reply = HandleLocalEngineSignIn(
       LoopbackEngine(), R"({"username":"owner","password":"test"})", sessions,
       transport,
       base::BindOnce(
-          [](std::string proof) { return std::make_optional(proof); }, proof));
-  ASSERT_EQ(transport.requests.size(), 3u);
-  EXPECT_EQ(Parse(reply).FindInt("status"), 201);
-  EXPECT_EQ(transport.requests[1].url,
-            "http://127.0.0.1:3002/api/magician/v2/auth/setup-claim");
-  EXPECT_TRUE(transport.requests[1].body.empty());
-  EXPECT_EQ(
-      HeaderValue(transport.requests[1], "x-magician-setup-enrollment-proof"),
-      proof);
-  EXPECT_TRUE(
-      HeaderValue(transport.requests[2], "x-magician-setup-enrollment-proof")
-          .empty());
-  EXPECT_EQ(HeaderValue(transport.requests[2], "x-magician-setup-claim"),
-            claim);
-  EXPECT_EQ(reply.find(proof), std::string::npos);
-  EXPECT_EQ(reply.find(claim), std::string::npos);
-  EXPECT_TRUE(sessions.calls.empty());
-}
-
-TEST(MagicanCredentialRequest, OwnerBootstrapRefusesRemoteOrOrdinaryLogin) {
-  MapSource sessions;
-  ScriptedTransport transport;
-  EXPECT_FALSE(
-      Parse(HandleLocalEngineSignIn(*ParseApiOrigin("https://notes.example"),
-                                    "{}", sessions, transport))
-          .FindBool("ok")
-          .value_or(true));
+          [](std::string_view)
+              -> base::expected<std::optional<std::string>, std::string> {
+            return base::unexpected(std::string("unverified local socket"));
+          }));
+  EXPECT_FALSE(Parse(reply).FindBool("ok").value_or(true));
   EXPECT_EQ(transport.calls, 0);
-  transport.reply.status = 403;
-  transport.reply.body = R"({"error":"owner_required"})";
-  const auto reply = Parse(
-      HandleLocalEngineSignIn(LoopbackEngine(), "{}", sessions, transport));
-  EXPECT_EQ(reply.FindInt("status"), 403);
-  EXPECT_EQ(transport.calls, 1);
   EXPECT_TRUE(sessions.calls.empty());
-  EXPECT_TRUE(HeaderValue(transport.last, kSetupTokenHeader).empty());
 }
 
-TEST(MagicanCredentialRequest, OwnerBootstrapWithNoSetupItemKeepsRefusal) {
+TEST(MagicanCredentialRequest, VerifiedOwnerSocketBypassesTcp) {
   MapSource sessions;
   ScriptedTransport transport;
-  transport.reply.status = 403;
-  transport.reply.body = R"({"error":"owner_bootstrap_requires_loopback"})";
-  const auto reply = Parse(
-      HandleLocalEngineSignIn(LoopbackEngine(), "{}", sessions, transport));
-  EXPECT_EQ(reply.FindInt("status"), 403);
-  EXPECT_EQ(transport.calls, 1);
-  EXPECT_EQ(sessions.calls.size(), 1u);
-  EXPECT_TRUE(HeaderValue(transport.last, kSetupTokenHeader).empty());
+  const std::string reply = HandleLocalEngineSignIn(
+      LoopbackEngine(), R"({"username":"owner","password":"test"})", sessions,
+      transport,
+      base::BindOnce(
+          [](std::string_view)
+              -> base::expected<std::optional<std::string>, std::string> {
+            return std::make_optional(
+                std::string(R"({"ok":true,"status":201,"body":"{}"})"));
+          }));
+  EXPECT_EQ(Parse(reply).FindInt("status"), 201);
+  EXPECT_EQ(transport.calls, 0);
 }
 
 TEST(MagicanCredentialRequest, PageAdminFetchInjectsSetupAndHidesIt) {

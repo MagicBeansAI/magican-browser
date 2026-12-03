@@ -121,14 +121,17 @@ std::string HandlePageBrokerFetch(const base::DictValue& request,
                                   SessionSource& sessions,
                                   FetchTransport& transport);
 
-// Posts password login to the pinned loopback engine. The browser reads the
-// protected installation proof only after the local endpoint challenges for it.
-using ReadEnrollmentProof = base::OnceCallback<std::optional<std::string>()>;
-std::string HandleLocalEngineSignIn(const ApiOrigin& selected,
-                                    std::string body,
-                                    SessionSource& sessions,
-                                    FetchTransport& transport,
-                                    ReadEnrollmentProof enrollment_proof = {});
+// An owner-only local enrollment transport. A missing route permits ordinary
+// login; an authentication error must not fall back to an HTTP login.
+using LocalEnrollmentTransport =
+    base::OnceCallback<base::expected<std::optional<std::string>, std::string>(
+        std::string_view)>;
+std::string HandleLocalEngineSignIn(
+    const ApiOrigin& selected,
+    std::string body,
+    SessionSource& sessions,
+    FetchTransport& transport,
+    LocalEnrollmentTransport local_enrollment = {});
 
 }  // namespace magican::credential
 

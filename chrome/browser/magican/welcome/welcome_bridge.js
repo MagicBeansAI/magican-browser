@@ -19,7 +19,12 @@ async function invoke(operation, args = {}) {
 }
 
 let snapshotRequest;
-function getSnapshot() {
+function getSnapshot(options) {
+  if (options?.fresh && snapshotRequest) {
+    // The in-flight read predates this scope check. Wait for it to drain and
+    // use a read started after the request for fresh authority.
+    return snapshotRequest.catch(() => {}).then(() => getSnapshot());
+  }
   snapshotRequest ??= invoke('getSnapshot').finally(() => {
     snapshotRequest = undefined;
   });

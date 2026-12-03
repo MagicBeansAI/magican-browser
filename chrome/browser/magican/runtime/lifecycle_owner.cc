@@ -4,12 +4,16 @@
 
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stddef.h>
 #include <sys/file.h>
 #include <sys/mount.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -18,6 +22,8 @@
 
 #include "base/containers/span.h"
 #include "base/files/scoped_file.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
@@ -259,9 +265,162 @@ std::optional<std::string> ReadHostGatewayToken(
   return ReadPrivateRunToken(runtime_root, kHostGatewayTokenFile, stat_volume);
 }
 
-std::optional<std::string> ReadSetupEnrollmentProof(
-    const base::FilePath& runtime_root) {
-  return ReadPrivateRunToken(runtime_root, "setup-enrollment.proof", &fstatfs);
+namespace {
+
+constexpr char kEnrollmentProofFile[] = "setup-enrollment.proof";
+constexpr size_t kMaxEnrollmentMessage = 16 * 1024;
+constexpr char kEnrollmentUnavailable[] =
+    "Could not authenticate the local Magician enrollment socket.";
+
+bool OwnedSocket(int dir, struct stat* info) {
+  return fstatat(dir, "s", info, AT_SYMLINK_NOFOLLOW) == 0 &&
+         S_ISSOCK(info->st_mode) && info->st_uid == geteuid() &&
+         (info->st_mode & 07777) == 0600;
+}
+
+bool ConnectEnrollmentSocket(int fd, const sockaddr_un& address) {
+  const int flags = fcntl(fd, F_GETFL);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+    return false;
+  }
+  if (connect(fd, reinterpret_cast<const sockaddr*>(&address),
+              sizeof(address)) != 0) {
+    if (errno != EINPROGRESS) {
+      return false;
+    }
+    pollfd waiting{fd, POLLOUT, 0};
+    if (HANDLE_EINTR(poll(&waiting, 1, 3000)) != 1) {
+      return false;
+    }
+    int error = 0;
+    socklen_t size = sizeof(error);
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) != 0 || error) {
+      return false;
+    }
+  }
+  const timeval timeout{5, 0};
+  const int no_sigpipe = 1;
+  return fcntl(fd, F_SETFL, flags) == 0 &&
+         fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 &&
+         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
+                    sizeof(no_sigpipe)) == 0 &&
+         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) ==
+             0 &&
+         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ==
+             0;
+}
+
+bool TransferEnrollmentBytes(int fd, base::span<uint8_t> buffer, bool send) {
+  while (!buffer.empty()) {
+    const ssize_t count =
+        send ? HANDLE_EINTR(write(fd, buffer.data(), buffer.size()))
+             : HANDLE_EINTR(read(fd, buffer.data(), buffer.size()));
+    if (count <= 0) {
+      return false;
+    }
+    buffer = buffer.subspan(static_cast<size_t>(count));
+  }
+  return true;
+}
+
+}  // namespace
+
+base::expected<std::optional<std::string>, std::string> SignInOverSetupSocket(
+    const base::FilePath& runtime_root,
+    std::string_view origin,
+    std::string_view login_json) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::ScopedFD root = OpenAbsoluteDirectory(runtime_root);
+  if (!root.is_valid()) {
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  struct stat run_info = {};
+  if (fstatat(root.get(), "run", &run_info, AT_SYMLINK_NOFOLLOW) != 0 &&
+      errno == ENOENT) {
+    return std::nullopt;
+  }
+  const base::ScopedFD run = OpenRunIn(root.get(), &fstatfs);
+  if (!run.is_valid()) {
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  struct stat proof_info = {};
+  if (fstatat(run.get(), kEnrollmentProofFile, &proof_info,
+              AT_SYMLINK_NOFOLLOW) != 0) {
+    if (errno == ENOENT) {
+      return std::nullopt;
+    }
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  const base::ScopedFD dir(HANDLE_EINTR(openat(
+      run.get(), "enroll", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
+  struct stat dir_info = {};
+  struct stat before = {};
+  struct stat after = {};
+  if (!dir.is_valid() || fstat(dir.get(), &dir_info) != 0 ||
+      dir_info.st_uid != geteuid() || (dir_info.st_mode & 07777) != 0700 ||
+      !OwnershipEnforced(dir.get(), &fstatfs) ||
+      !OwnedSocket(dir.get(), &before)) {
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  const std::string path =
+      runtime_root.Append("run").Append("enroll").Append("s").value();
+  sockaddr_un address = {};
+  address.sun_family = AF_UNIX;
+  address.sun_len = sizeof(address);
+  if (path.size() >= sizeof(address.sun_path)) {
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  base::span(address.sun_path).copy_prefix_from(base::span(path));
+  base::ScopedFD socket_fd(socket(AF_UNIX, SOCK_STREAM, 0));
+  uid_t peer = 0;
+  gid_t peer_group = 0;
+  if (!socket_fd.is_valid() ||
+      !ConnectEnrollmentSocket(socket_fd.get(), address) ||
+      getpeereid(socket_fd.get(), &peer, &peer_group) != 0 ||
+      peer != geteuid() || !OwnedSocket(dir.get(), &after) ||
+      before.st_dev != after.st_dev || before.st_ino != after.st_ino) {
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+
+  auto proof =
+      ReadPrivateRunToken(runtime_root, kEnrollmentProofFile, &fstatfs);
+  auto payload = base::JSONReader::ReadDict(login_json, base::JSON_PARSE_RFC);
+  if (!proof || !payload) {
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  payload->Set("proof", *proof);
+  payload->Set("origin", origin);
+  std::ranges::fill(*proof, '\0');
+  auto outbound = base::WriteJson(*payload);
+  std::ranges::fill(*payload->FindString("proof"), '\0');
+  if (auto* password = payload->FindString("password")) {
+    std::ranges::fill(*password, '\0');
+  }
+  if (!outbound || outbound->size() > kMaxEnrollmentMessage) {
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  uint32_t size = htonl(static_cast<uint32_t>(outbound->size()));
+  const bool sent =
+      TransferEnrollmentBytes(socket_fd.get(), base::byte_span_from_ref(size),
+                              true) &&
+      TransferEnrollmentBytes(socket_fd.get(),
+                              base::as_writable_byte_span(*outbound), true);
+  std::ranges::fill(*outbound, '\0');
+  if (!sent || !TransferEnrollmentBytes(
+                   socket_fd.get(), base::byte_span_from_ref(size), false)) {
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  const auto length = ntohl(size);
+  if (length == 0 || length > kMaxEnrollmentMessage) {
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  std::string response(length, '\0');
+  if (!TransferEnrollmentBytes(socket_fd.get(),
+                               base::as_writable_byte_span(response), false)) {
+    std::ranges::fill(response, '\0');
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  return std::make_optional(std::move(response));
 }
 
 bool IsHostGatewayToken(std::string_view token) {
