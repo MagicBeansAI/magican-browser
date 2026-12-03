@@ -280,8 +280,10 @@ bool ChromiumProfileFixture::WriteWebData(
                   "keyword VARCHAR NOT NULL,"
                   "favicon_url VARCHAR NOT NULL,"
                   "url VARCHAR NOT NULL,"
+                  "safe_for_autoreplace INTEGER,"
                   "prepopulate_id INTEGER DEFAULT 0,"
                   "created_by_policy INTEGER DEFAULT 0,"
+                  "is_active INTEGER DEFAULT 0,"
                   "starter_pack_id INTEGER DEFAULT 0)") ||
       !db.Execute("CREATE TABLE autofill ("
                   "name VARCHAR,"
@@ -296,14 +298,17 @@ bool ChromiumProfileFixture::WriteWebData(
   for (const FixtureKeyword& keyword : keywords) {
     sql::Statement s(db.GetUniqueStatement(
         "INSERT INTO keywords (short_name, keyword, favicon_url, url, "
-        "prepopulate_id, created_by_policy, starter_pack_id) "
-        "VALUES (?, ?, '', ?, ?, ?, ?)"));
+        "prepopulate_id, created_by_policy, starter_pack_id, "
+        "safe_for_autoreplace, is_active) "
+        "VALUES (?, ?, '', ?, ?, ?, ?, ?, ?)"));
     s.BindString(0, keyword.short_name);
     s.BindString(1, keyword.keyword);
     s.BindString(2, keyword.url);
     s.BindInt(3, keyword.prepopulate_id);
     s.BindBool(4, keyword.created_by_policy);
     s.BindInt(5, keyword.starter_pack_id);
+    s.BindBool(6, keyword.safe_for_autoreplace);
+    s.BindInt(7, keyword.is_active);
     if (!s.Run()) {
       return false;
     }

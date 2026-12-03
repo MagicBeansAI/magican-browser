@@ -286,7 +286,18 @@ TEST_F(ChromiumImporterTest, OnlyUserSearchEngines) {
        {.short_name = "Corp",
         .keyword = "corp",
         .url = "https://corp.example/?q={searchTerms}",
-        .created_by_policy = true}},
+        .created_by_policy = true},
+       // Discovered by Chromium on a site the user visited.
+       {.short_name = "shop.example",
+        .keyword = "shop.example",
+        .url = "https://shop.example/search?q={searchTerms}",
+        .safe_for_autoreplace = true,
+        .is_active = 0},
+       // Added by the user, then turned off.
+       {.short_name = "Off",
+        .keyword = "off",
+        .url = "https://off.example/?q={searchTerms}",
+        .is_active = 2}},
       {}));
 
   std::vector<user_data_importer::SearchEngineInfo> engines;

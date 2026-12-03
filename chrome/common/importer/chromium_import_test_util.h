@@ -91,6 +91,10 @@ struct FixtureKeyword {
   int prepopulate_id = 0;
   int starter_pack_id = 0;
   bool created_by_policy = false;
+  // Chromium sets this on engines it discovered on sites by itself.
+  bool safe_for_autoreplace = false;
+  // TemplateURLData::ActiveStatus: 0 unspecified, 1 active, 2 turned off.
+  int is_active = 1;
 };
 
 struct FixtureAutofillEntry {

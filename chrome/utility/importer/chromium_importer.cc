@@ -413,10 +413,15 @@ void ChromiumImporter::ImportSearchEngines() {
   }
   // Only engines the user added: prepopulated ones (prepopulate_id != 0)
   // already exist here, starter-pack and policy engines are not the user's,
+  // safe_for_autoreplace = 1 marks an engine Chromium discovered on a site by
+  // itself (the user never configured it; activating one clears the flag),
   // and is_active = 2 marks an engine the user turned off. Older schemas lack
   // some of these columns.
   std::string query =
       "SELECT short_name, keyword, url FROM keywords WHERE prepopulate_id = 0";
+  if ((*db)->DoesColumnExist("keywords", "safe_for_autoreplace")) {
+    query += " AND safe_for_autoreplace = 0";
+  }
   if ((*db)->DoesColumnExist("keywords", "starter_pack_id")) {
     query += " AND starter_pack_id = 0";
   }
