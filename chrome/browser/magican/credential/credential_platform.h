@@ -21,7 +21,9 @@
 // (os/linux/secret_service_linux.h), network::SimpleURLLoader on the system
 // network context, and "unknown" permission words until L6.
 //
-// Everything here may block. Never call it on the UI thread.
+// Everything here may block. Never call it on the UI thread. On Linux the
+// store and the transport wait on WaitableEvents, so a ThreadPool caller
+// needs base::MayBlock() and base::WithBaseSyncPrimitives().
 namespace magican::credential {
 
 // The broker's session source: the engine-session and setup-admin items

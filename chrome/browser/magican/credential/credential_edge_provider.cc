@@ -15,12 +15,18 @@
 
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
+#include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 
 namespace magican::credential {
 namespace {
+
+// The Linux Secret Service waits on WaitableEvents for its bus sequence and
+// prompts (P7-linux L4); the macOS keychain calls only block.
+constexpr base::TaskTraits kStoreTraits = {base::MayBlock(),
+                                           base::WithBaseSyncPrimitives()};
 
 void Wipe(std::string* value) {
   if (!value) {
@@ -181,7 +187,7 @@ class KeychainEdgeCredentialProvider : public EdgeCredentialProvider {
                         MutationCallback reply) override {
     // Shutdown drops the reply with the task. It is not run twice.
     base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, {base::MayBlock()},
+        FROM_HERE, kStoreTraits,
         base::BindOnce(&StoreEdgeProfileBlocking, std::move(origin),
                        std::move(profile_json)),
         std::move(reply));
@@ -189,7 +195,7 @@ class KeychainEdgeCredentialProvider : public EdgeCredentialProvider {
 
   void ReadAuthorizedEngineBearer(GURL origin, Callback reply) override {
     base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, {base::MayBlock()},
+        FROM_HERE, kStoreTraits,
         base::BindOnce(&ReadEngineBearerBlocking, std::move(origin)),
         std::move(reply));
   }
@@ -198,7 +204,7 @@ class KeychainEdgeCredentialProvider : public EdgeCredentialProvider {
                          std::string device_id,
                          MutationCallback reply) override {
     base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, {base::MayBlock()},
+        FROM_HERE, kStoreTraits,
         base::BindOnce(&DeleteEdgeProfileBlocking, std::move(origin),
                        std::move(device_id)),
         std::move(reply));
@@ -207,7 +213,7 @@ class KeychainEdgeCredentialProvider : public EdgeCredentialProvider {
  private:
   void PostProfile(GURL origin, bool allow_ui, Callback reply) {
     base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, {base::MayBlock()},
+        FROM_HERE, kStoreTraits,
         base::BindOnce(&ReadEdgeProfileBlocking, std::move(origin), allow_ui),
         std::move(reply));
   }
