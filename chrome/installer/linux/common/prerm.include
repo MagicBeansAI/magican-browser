@@ -16,7 +16,10 @@ done
 # written back unchanged.
 if [ "$1" = "remove" ] || [ "$1" = "0" ]; then
   MAGICAN_DEFAULTS_LIST="/usr/share/applications/defaults.list"
-  if [ -f "$MAGICAN_DEFAULTS_LIST" ]; then
+  # Replaced atomically (a temp file in the same directory, renamed over the
+  # list), never truncated in place. A symlink is left alone: it may point
+  # outside the directory, so we neither follow nor replace it.
+  if [ -f "$MAGICAN_DEFAULTS_LIST" ] && [ ! -L "$MAGICAN_DEFAULTS_LIST" ]; then
     MAGICAN_DEFAULTS_NEW="$MAGICAN_DEFAULTS_LIST.magican.$$"
     if awk -v id1="@@PACKAGE.desktop" -v id2="@@rdn_desktop.desktop" '
       /^[ \t]*#/ || index($0, "=") == 0 { print; next }
@@ -32,10 +35,18 @@ if [ "$1" = "remove" ] || [ "$1" = "0" ]; then
         }
         if (!dropped) { print; next }
         if (kept > 0) print key "=" out
-      }' "$MAGICAN_DEFAULTS_LIST" > "$MAGICAN_DEFAULTS_NEW"; then
-      cat "$MAGICAN_DEFAULTS_NEW" > "$MAGICAN_DEFAULTS_LIST" || true
+      }' "$MAGICAN_DEFAULTS_LIST" > "$MAGICAN_DEFAULTS_NEW" &&
+      chmod --reference="$MAGICAN_DEFAULTS_LIST" "$MAGICAN_DEFAULTS_NEW" &&
+      { chown --reference="$MAGICAN_DEFAULTS_LIST" "$MAGICAN_DEFAULTS_NEW" || true; } &&
+      { sync "$MAGICAN_DEFAULTS_NEW" 2>/dev/null || true; } &&
+      mv -f "$MAGICAN_DEFAULTS_NEW" "$MAGICAN_DEFAULTS_LIST"; then
+      :
+    else
+      # Any failure (full disk, failed copy of the mode): keep the original
+      # untouched and say so. The stale entry is harmless; the file is not.
+      echo "Could not update $MAGICAN_DEFAULTS_LIST; left unchanged." >&2
+      rm -f "$MAGICAN_DEFAULTS_NEW"
     fi
-    rm -f "$MAGICAN_DEFAULTS_NEW"
   fi
 fi
 

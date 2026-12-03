@@ -291,63 +291,62 @@ if (use_qt6) {
 # This target builds all "normal" Linux installers.  You must set
 # is_component_build=false before building this target.
 group("linux") {
-  deps = [
-    ":beta",
-    ":canary",
-    ":stable",
-    ":unstable",
-  ]
+  deps = [ ":stable" ]
 
-  # Magican: the repo package installs a vendor signing key and apt source, so
-  # only the Google-branded aggregate builds it.
+  # Magican ships the stable channel only (C1 ruling). The other channels and
+  # the repo package (which installs a vendor signing key and apt source) exist
+  # only under Google branding.
   if (is_chrome_branded) {
-    deps += [ ":deb_repo_package" ]
+    deps += [
+      ":beta",
+      ":canary",
+      ":deb_repo_package",
+      ":unstable",
+    ]
   }
 }
 
-action("deb_repo_package") {
-  visibility = [ ":*" ]
-  script = "debian/build_repo_package.py"
+if (is_chrome_branded) {
+  action("deb_repo_package") {
+    visibility = [ ":*" ]
+    script = "debian/build_repo_package.py"
 
-  inputs = [
-    "common/installer.py",
-    "common/apt.include",
-    "common/key.include",
-    "common/repo_variables.include",
-    "common/variables.include",
-    "debian/build_repo_package.py",
-    "debian/control_repo.template",
-    "debian/postinst_repo",
-    "debian/postrm_repo",
-    "debian/repo_package.include",
-  ]
+    inputs = [
+      "common/installer.py",
+      "common/apt.include",
+      "common/key.include",
+      "common/repo_variables.include",
+      "common/variables.include",
+      "debian/build_repo_package.py",
+      "debian/control_repo.template",
+      "debian/postinst_repo",
+      "debian/postrm_repo",
+      "debian/repo_package.include",
+    ]
 
-  deps = [ ":installer_deps" ]
+    deps = [ ":installer_deps" ]
 
-  if (is_chrome_branded) {
     package = "google-chrome-repo"
-  } else {
-    package = "chromium-browser-repo"
+
+    outputs = [ "$root_out_dir/${package}_${deb_arch}.deb" ]
+
+    args = [
+      "-a",
+      deb_arch,
+      "-b",
+      build_timestamp,
+      "-c",
+      "stable",
+      "-d",
+      branding_path_component,
+      "-o",
+      rebase_path(root_out_dir, root_build_dir),
+      "-s",
+      rebase_path(sysroot, root_build_dir),
+      "-t",
+      target_os,
+    ]
   }
-
-  outputs = [ "$root_out_dir/${package}_${deb_arch}.deb" ]
-
-  args = [
-    "-a",
-    deb_arch,
-    "-b",
-    build_timestamp,
-    "-c",
-    "stable",
-    "-d",
-    branding_path_component,
-    "-o",
-    rebase_path(root_out_dir, root_build_dir),
-    "-s",
-    rebase_path(sysroot, root_build_dir),
-    "-t",
-    target_os,
-  ]
 }
 
 branding_dir = "//chrome/app/theme/$branding_path_component"
@@ -691,33 +690,36 @@ linux_package("stable") {
   channel = "stable"
 }
 
-linux_package("beta") {
-  channel = "beta"
-}
-
-linux_package("unstable") {
-  channel = "unstable"
-}
-
-linux_package("canary") {
-  channel = "canary"
-}
-
-# For convenience, alias 'dev' to 'unstable'.
-group("dev") {
-  deps = [ ":unstable" ]
-}
-if (!is_chromeos) {
-  group("dev_deb") {
-    deps = [ ":unstable_deb" ]
+# Magican ships the stable channel only; the others are Google branding.
+if (is_chrome_branded) {
+  linux_package("beta") {
+    channel = "beta"
   }
 
-  group("dev_rpm") {
-    deps = [ ":unstable_rpm" ]
+  linux_package("unstable") {
+    channel = "unstable"
   }
-  if (enable_flatpak) {
-    group("dev_flatpak") {
-      deps = [ ":unstable_flatpak" ]
+
+  linux_package("canary") {
+    channel = "canary"
+  }
+
+  # For convenience, alias 'dev' to 'unstable'.
+  group("dev") {
+    deps = [ ":unstable" ]
+  }
+  if (!is_chromeos) {
+    group("dev_deb") {
+      deps = [ ":unstable_deb" ]
+    }
+
+    group("dev_rpm") {
+      deps = [ ":unstable_rpm" ]
+    }
+    if (enable_flatpak) {
+      group("dev_flatpak") {
+        deps = [ ":unstable_flatpak" ]
+      }
     }
   }
 }
