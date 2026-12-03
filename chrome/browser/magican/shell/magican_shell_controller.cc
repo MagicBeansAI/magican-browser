@@ -54,6 +54,11 @@
 #include "ui/gfx/paint_vector_icon.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/os/linux/notifications_linux.h"
+#include "chrome/browser/magican/os/linux/tray_linux.h"
+#endif
+
 namespace magican::shell {
 
 namespace {
@@ -62,14 +67,25 @@ namespace {
 // (desktop/src-tauri/src/tray.rs:159-216,352,375-382).
 constexpr char16_t kQuickAutomateLabel[] = u"Quick Automate…";
 constexpr char16_t kOpenAppLabel[] = u"Open App";
+#if !BUILDFLAG(IS_LINUX)
 constexpr char16_t kViewLogsLabel[] = u"View Logs…";
+#endif
 
 // Open App lands on Home, as Desktop's open_app (tray.rs:1053) does.
 constexpr char kHomeUrl[] = "magican://home";
 
 // A template image: macOS tints it for the menu bar. Placeholder glyph until
 // lane A supplies the Magican menu-bar icon.
+#if BUILDFLAG(IS_LINUX)
+// A StatusNotifierItem is drawn at the panel's size (usually 22 to 24 px),
+// and no host tints it, so the glyph is a mid grey that reads on both light
+// and dark panels. The packaging's symbolic icon (P7-linux L15) replaces it.
+constexpr int kIconDipSize = 22;
+constexpr SkColor kIconColor = SkColorSetRGB(0x88, 0x88, 0x88);
+#else
 constexpr int kIconDipSize = 16;
+constexpr SkColor kIconColor = SK_ColorBLACK;
+#endif
 
 ui::Accelerator HotkeyFromCommandLine() {
   const std::string value =
@@ -192,7 +208,11 @@ MagicanShellController::MagicanShellController() {
   TrayItem quit(TraySlot::kApp,
                 l10n_util::GetStringUTF16(IDS_MAGICAN_TRAY_QUIT),
                 base::BindRepeating(&QuitBrowser));
+#if BUILDFLAG(IS_LINUX)
+  quit.accelerator = ui::Accelerator(ui::VKEY_Q, ui::EF_CONTROL_DOWN);
+#else
   quit.accelerator = ui::Accelerator(ui::VKEY_Q, ui::EF_COMMAND_DOWN);
+#endif
   tray_menu_.SetOwned(
       tray_menu_.AddDuty({TrayItem(TraySlot::kApp,
                                    l10n_util::GetStringUTF16(
@@ -312,9 +332,40 @@ void MagicanShellController::SetPendingApprovalCount(uint32_t raw_count) {
   if (count == pending_approval_count_) {
     return;
   }
+  const int previous_count = pending_approval_count_;
   pending_approval_count_ = count;
   ApplyPendingApprovalCount();
+#if BUILDFLAG(IS_LINUX)
+  ApplyNotification(previous_count);
+#endif
 }
+
+#if BUILDFLAG(IS_LINUX)
+void MagicanShellController::ApplyNotification(int previous_count) {
+  if (!notifications_) {
+    return;
+  }
+  notifications_->SetPendingCount(
+      static_cast<uint32_t>(pending_approval_count_));
+  if (pending_approval_count_ == 0) {
+    (void)notifications_->SetVisible(false);
+  } else if (pending_approval_count_ > previous_count) {
+    (void)notifications_->SetVisible(true);
+  }
+}
+
+void MagicanShellController::OpenApprovals() {
+  OpenAppPath("/approvals");
+}
+
+void MagicanShellController::OnTrayProbed() {
+  if (tray_ && tray_->Availability() == os::OsAvailability::kUnsupported) {
+    LOG(WARNING) << "Magican: no StatusNotifierWatcher on the session bus, so "
+                    "the tray item may not show; Open App stays reachable "
+                    "through the desktop actions and notifications";
+  }
+}
+#endif
 
 void MagicanShellController::Start(Profile* profile) {
   profile_ = profile;
@@ -340,16 +391,35 @@ void MagicanShellController::Start(Profile* profile) {
   if (hotkey_registrar_ && hotkey_registrar_->registered()) {
     quick_automate.accelerator = hotkey_;
   }
-  shell_duty_ = tray_menu_.AddDuty(
-      {std::move(quick_automate),
-       TrayItem(TraySlot::kOpenApp, kOpenAppLabel,
-                base::BindRepeating(&MagicanShellController::OpenApp,
-                                    base::Unretained(this))),
-       TrayItem(TraySlot::kLogs, kViewLogsLabel,
-                base::BindRepeating(&MagicanShellController::ViewLogs,
-                                    base::Unretained(this)))});
+  std::vector<TrayItem> shell_items;
+  shell_items.push_back(std::move(quick_automate));
+  shell_items.emplace_back(
+      TraySlot::kOpenApp, kOpenAppLabel,
+      base::BindRepeating(&MagicanShellController::OpenApp,
+                          base::Unretained(this)));
+#if !BUILDFLAG(IS_LINUX)
+  // View Logs opens "This Mac", a macOS page: Linux has no such page, so the
+  // item is not offered there (P7-linux L13).
+  shell_items.emplace_back(
+      TraySlot::kLogs, kViewLogsLabel,
+      base::BindRepeating(&MagicanShellController::ViewLogs,
+                          base::Unretained(this)));
+#endif
+  shell_duty_ = tray_menu_.AddDuty(std::move(shell_items));
   tray_menu_.SetOwned(shell_duty_, true);
   ShowStatusIcon();
+#if BUILDFLAG(IS_LINUX)
+  // The tray may be missing (GNOME without the AppIndicator extension), so a
+  // waiting approval also reaches the user as a desktop notification, whose
+  // Open action leads to the attention window.
+  notifications_ = std::make_unique<os::LinuxNotifications>(
+      profile, base::BindRepeating(&MagicanShellController::OpenApprovals,
+                                   weak_factory_.GetWeakPtr()));
+  ApplyNotification(/*previous_count=*/0);
+  tray_ = std::make_unique<os::LinuxTray>();
+  tray_->Probe(base::BindOnce(&MagicanShellController::OnTrayProbed,
+                              weak_factory_.GetWeakPtr()));
+#endif
   if (held_attention_link_) {
     // Not from inside the profile manager's notification.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
@@ -410,6 +480,11 @@ void MagicanShellController::Stop() {
   // open still in flight from this registration is dropped (X1 r2 I6).
   ++app_open_generation_;
   magican::host::SetOpenAppPathHandler({});
+#if BUILDFLAG(IS_LINUX)
+  // They hold the profile, which goes with this Stop().
+  notifications_.reset();
+  tray_.reset();
+#endif
   HideStatusIcon();
   tray_menu_.RemoveDuty(shell_duty_);
   shell_duty_ = TrayMenu::DutyId();
@@ -431,7 +506,7 @@ void MagicanShellController::ShowStatusIcon() {
     return;
   }
   const gfx::ImageSkia icon = gfx::CreateVectorIcon(
-      vector_icons::kButtonMagicIcon, kIconDipSize, SK_ColorBLACK);
+      vector_icons::kButtonMagicIcon, kIconDipSize, kIconColor);
   status_icon_ = status_tray->CreateStatusIcon(
       StatusTray::OTHER_ICON, icon, TrayToolTip(pending_approval_count_));
   if (!status_icon_) {

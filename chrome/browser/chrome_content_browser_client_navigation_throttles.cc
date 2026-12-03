@@ -177,11 +177,14 @@
 #include "chrome/browser/magican/automation/lane_partition.h"
 #endif
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/shell/magican_attention_navigation_throttle.h"
+#include "chrome/browser/magican/shell/magican_quick_box_navigation_throttle.h"
+#endif
+
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/mac/auth_session_request.h"
 #include "chrome/browser/magican/offline/offline_ui.h"
-#include "chrome/browser/magican/shell/magican_attention_navigation_throttle.h"
-#include "chrome/browser/magican/shell/magican_quick_box_navigation_throttle.h"
 #endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(ENABLE_OFFLINE_PAGES)
@@ -659,11 +662,13 @@ void CreateAndAddChromeThrottlesForNavigation(
   magican::automation::MaybeAddLanePopupNavigationThrottle(registry);
 #endif
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Magican: the menu-bar quick box only ever commits /hud, and the
   // attention window only /attention and /approvals.
   magican::shell::MaybeAddQuickBoxNavigationThrottle(registry);
   magican::shell::MaybeAddAttentionNavigationThrottle(registry);
+#endif
+#if BUILDFLAG(IS_MAC)
   magican::offline::MaybeAddNavigationThrottle(registry);
 #endif
 }
@@ -694,7 +699,7 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
   magican::automation::MaybeAddLanePopupNavigationThrottle(registry);
 #endif
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican::shell::MaybeAddQuickBoxNavigationThrottle(registry);
   magican::shell::MaybeAddAttentionNavigationThrottle(registry);
 #endif

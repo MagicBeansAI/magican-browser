@@ -1699,6 +1699,9 @@ source_set("core") {
       # P7-linux L12: the desktop's default URL handler and magican: URLs.
       "//chrome/browser/magican/os:url_handler",
       "//chrome/browser/magican/shell:os_url",
+
+      # P7-linux L13: the tray item, quick box and attention window.
+      "//chrome/browser/magican/shell",
     ]
   }
 

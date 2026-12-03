@@ -47,7 +47,7 @@ namespace omnibox_everywhere {
 class OmniboxEverywhereController;
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 namespace magican::shell {
 class MagicanShellController;
 }  // namespace magican::shell
@@ -234,7 +234,7 @@ class GlobalFeatures {
     return global_browser_collection_.get();
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Magican: null unless kMagicanMenuBarItem is on.
   magican::shell::MagicanShellController* magican_shell_controller() {
     return magican_shell_controller_.get();
@@ -335,8 +335,8 @@ class GlobalFeatures {
   std::unique_ptr<omnibox_everywhere::OmniboxEverywhereController>
       omnibox_everywhere_controller_;
 #endif
-#if BUILDFLAG(IS_MAC)
-  // Magican: the menu-bar item and quick box (kMagicanMenuBarItem).
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Magican: the menu-bar or tray item and quick box (kMagicanMenuBarItem).
   std::unique_ptr<magican::shell::MagicanShellController>
       magican_shell_controller_;
 #endif

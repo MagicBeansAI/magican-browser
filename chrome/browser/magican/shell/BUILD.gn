@@ -7,10 +7,14 @@
 # (P7-linux: Linux, not ChromeOS). Designs: plans/work/out/design-P1quick.md,
 # plans/work/out/design-C2-p2-06.md, plans/work/out/design-C1impl-p7-linux.md.
 
+import("//build/config/features.gni")
 import("//build/config/ui.gni")
 
 assert(is_mac || is_linux)
 assert(toolkit_views)
+if (is_linux) {
+  assert(use_dbus, "Magican's Linux tray and notifications need use_dbus")
+}
 
 # Pure path, URL and bounds logic, kept apart for unit tests.
 source_set("app_path") {
@@ -148,6 +152,14 @@ source_set("shell") {
     "//ui/events",
     "//ui/views/controls/webview",
   ]
+
+  if (is_linux) {
+    # P7-linux L13: the desktop notification and the tray watcher probe.
+    deps += [
+      "//chrome/browser/magican/os/linux:desktop_bus",
+      "//chrome/browser/magican/os/linux:notifications",
+    ]
+  }
 }
 
 source_set("unit_tests") {

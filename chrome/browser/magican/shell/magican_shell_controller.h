@@ -15,6 +15,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/shell/magican_tray.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
 #include "chrome/browser/profiles/profile_observer.h"
@@ -28,6 +29,13 @@ class Profile;
 class ProfileManager;
 class ScopedProfileKeepAlive;
 class StatusIcon;
+
+#if BUILDFLAG(IS_LINUX)
+namespace magican::os {
+class LinuxNotifications;
+class LinuxTray;
+}  // namespace magican::os
+#endif
 
 namespace magican::shell {
 
@@ -150,6 +158,17 @@ class MagicanShellController : public ProfileManagerObserver,
   void RebuildMenu();
   // Shows `pending_approval_count_` as the item's title and in its tooltip.
   void ApplyPendingApprovalCount();
+#if BUILDFLAG(IS_LINUX)
+  // Keeps the desktop notification in step with the count (P7-linux L13): it
+  // is shown (or replaced) when the count rises, updated in place when it
+  // falls, and closed at zero. `previous_count` is the count before the
+  // change.
+  void ApplyNotification(int previous_count);
+  // The notification's Open action: the approvals in the attention window.
+  void OpenApprovals();
+  // Notes whether the tray item has a StatusNotifierWatcher to show it.
+  void OnTrayProbed();
+#endif
   void ShowQuickBox();
   void ToggleQuickBox();
   void OpenApp();
@@ -183,6 +202,11 @@ class MagicanShellController : public ProfileManagerObserver,
   // Start().
   TrayMenu::DutyId shell_duty_;
   int pending_approval_count_ = 0;
+#if BUILDFLAG(IS_LINUX)
+  // Created by Start() and gone by Stop(): they hold the profile.
+  std::unique_ptr<os::LinuxNotifications> notifications_;
+  std::unique_ptr<os::LinuxTray> tray_;
+#endif
   // Opens not yet matched by a close: a reopen can arrive before the last
   // close's posted notification (self r2 M3).
   int tray_menu_opens_ = 0;
