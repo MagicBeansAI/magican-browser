@@ -44,6 +44,16 @@ struct ImportedBookmarkEntry;
 // See impl.
 class RustHistoryCallback;
 
+struct SafariImportOptions {
+  bool bookmarks = true;
+  bool reading_list = true;
+  bool history = true;
+  bool passwords = true;
+  bool payment_cards = true;
+  bool profile_password_store = false;
+  bool report_preparation_errors = false;
+};
+
 // Main model-layer object for extracting and importing user data from a bundle
 // of data exported by Safari. The bundle is a ZIP file containing various data
 // types in individual files, the format of which is documented here:
@@ -67,7 +77,8 @@ class SafariDataImporter {
                      syncer::SyncService* sync_service,
                      PrefService* pref_service,
                      std::unique_ptr<BookmarkParser> bookmark_parser,
-                     std::string app_locale);
+                     std::string app_locale,
+                     SafariImportOptions options = {});
   ~SafariDataImporter();
 
   // Opens the ZIP file provided in `path` and prepares to import the data
@@ -81,7 +92,12 @@ class SafariDataImporter {
   // Called after calling `PrepareImport` in order to complete the import
   // process. In case of password conflicts, `selected_password_ids` provides
   // the list of conflicting passwords to import.
-  void CompleteImport(const std::vector<int>& selected_password_ids);
+  void CompleteImport(const std::vector<int>& selected_password_ids,
+                      bool defer_passwords = false);
+
+  // Continues only the password phase after the client resolves a conflict.
+  void CompletePasswords(const std::vector<int>& selected_password_ids,
+                         base::OnceClosure done);
 
   // Called after calling "Import" in order to cancel the import process.
   void CancelImport();
@@ -254,7 +270,7 @@ class SafariDataImporter {
   // Model-layer objects used to actually save imported data
 
   // The payments data manager.
-  const raw_ref<autofill::PaymentsDataManager> payments_data_manager_;
+  const raw_ptr<autofill::PaymentsDataManager> payments_data_manager_;
 
   // Service used to import history URLs.
   const raw_ref<history::HistoryService> history_service_;
@@ -290,6 +306,7 @@ class SafariDataImporter {
 
   // The application locale, used to set credit card information.
   const std::string app_locale_;
+  const SafariImportOptions options_;
 
   // Number of URLs imported during the history import process.
   size_t history_urls_imported_;

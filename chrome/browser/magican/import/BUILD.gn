@@ -47,6 +47,8 @@ source_set("import") {
     "import_types.h",
     "import_ui.cc",
     "import_ui.h",
+    "safari_zip_import_client.cc",
+    "safari_zip_import_client.h",
   ]
   public_deps = [
     ":constants",
@@ -55,9 +57,23 @@ source_set("import") {
     "//chrome/browser/profiles:profile",
     "//components/user_data_importer/common",
     "//content/public/browser",
+    "//ui/shell_dialogs",
   ]
   deps = [
     ":import_resources",
+    "//chrome/browser/affiliations",
+    "//chrome/browser/bookmarks",
+    "//chrome/browser/history",
+    "//chrome/browser/password_manager/factories",
+    "//chrome/browser/reading_list",
+    "//components/bookmarks/browser",
+    "//components/keyed_service/core",
+    "//components/password_manager/core/browser/password_store:password_store_interface",
+    "//components/password_manager/core/browser/ui",
+    "//components/reading_list/core",
+    "//components/user_data_importer/content",
+    "//components/user_data_importer/utility:safari_data_importer",
+    "//third_party/zlib/google:zip",
     "//chrome/browser:browser_process",
     "//chrome/browser:shell_integration",
     "//chrome/browser/profiles:profile_manager",

@@ -8,7 +8,10 @@
 #include <memory>
 #include <utility>
 
+#include "base/check.h"
 #include "base/feature_list.h"
+#include "base/files/file.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/scoped_refptr.h"
@@ -22,6 +25,7 @@
 #include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/importer/chromium_profile_discovery.h"
 #include "chrome/browser/magican/import/import_constants.h"
+#include "chrome/browser/magican/import/safari_zip_import_client.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -32,6 +36,9 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
+#include "third_party/zlib/google/zip_reader.h"
+#include "ui/shell_dialogs/select_file_policy.h"
+#include "ui/shell_dialogs/selected_file_info.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -64,6 +71,7 @@ enum class Method {
   kGetSession,
   kResolvePasswordConflicts,
   kSetDefaultBrowser,
+  kPickFile,
   // Later slices (Safari ZIP, Full Disk Access, passwords CSV): answered
   // `not_available` until they land.
   kNotYetAvailable,
@@ -83,7 +91,7 @@ constexpr MethodRow kMethods[] = {
     {"import_get_session", Method::kGetSession},
     {"import_resolve_password_conflicts", Method::kResolvePasswordConflicts},
     {"import_set_default_browser", Method::kSetDefaultBrowser},
-    {"import_pick_file", Method::kNotYetAvailable},
+    {"import_pick_file", Method::kPickFile},
     {"import_passwords_csv", Method::kNotYetAvailable},
     {"import_delete_file", Method::kNotYetAvailable},
     {"import_open_full_disk_access_settings", Method::kNotYetAvailable},
@@ -97,6 +105,44 @@ std::optional<Method> FindMethod(std::string_view name) {
     }
   }
   return std::nullopt;
+}
+
+bool CheckPickedFile(const base::FilePath& path, bool zip_file) {
+  constexpr int64_t kMaxZipBytes = 512 * 1024 * 1024;
+  constexpr size_t kMaxZipEntries = 1024;
+  base::File::Info info;
+  if (!path.IsAbsolute() || !base::GetFileInfo(path, &info) ||
+      info.is_directory || base::IsLink(path) || info.size <= 0) {
+    return false;
+  }
+  if (!zip_file) {
+    return true;
+  }
+  zip::ZipReader reader;
+  if (info.size > kMaxZipBytes || !reader.Open(path)) {
+    return false;
+  }
+  size_t entries = 0;
+  int64_t bytes = 0;
+  while (const auto* entry = reader.Next()) {
+    if (++entries > kMaxZipEntries || entry->is_unsafe ||
+        entry->original_size < 0 ||
+        entry->original_size > kMaxZipBytes - bytes) {
+      return false;
+    }
+    bytes += entry->original_size;
+  }
+  return reader.ok() && entries > 0;
+}
+
+base::DictValue ProfileValue(const SourceProfile& profile) {
+  return base::DictValue()
+      .Set("id", browser_import::SourceProfileId(profile))
+      .Set("name", base::UTF16ToUTF8(profile.profile))
+      .Set("account_label", "")
+      .Set("last_used", true)
+      .Set("last_imported_ms", base::Value())
+      .Set("items", browser_import::ItemsToList(profile.services_supported));
 }
 
 // Worker thread: file reads and app lookups only, never the keychain.
@@ -162,6 +208,7 @@ ImportPageHandler::ImportPageHandler(Profile* profile)
 }
 
 ImportPageHandler::~ImportPageHandler() {
+  CloseFileDialog();
   // The last page closing resolves waiting conflicts (keeping saved
   // passwords).
   ImportRunRegistry::Get().RemovePage(this);
@@ -178,6 +225,8 @@ void ImportPageHandler::OnJavascriptDisallowed() {
   // document starts without discovery, plan or picked state. A running
   // import and its waiting conflicts stay (import_get_session).
   weak_factory_.InvalidateWeakPtrs();
+  CloseFileDialog();
+  picked_files_.clear();
   discovered_.clear();
   default_browser_bundle_id_.clear();
   plan_.reset();
@@ -271,10 +320,146 @@ void ImportPageHandler::HandleInvoke(const base::ListValue& args) {
     case Method::kSetDefaultBrowser:
       SetDefaultBrowser(callback_id, frame);
       return;
+    case Method::kPickFile:
+      PickFile(callback_id.Clone(), *method_args, frame);
+      return;
     case Method::kNotYetAvailable:
       Reject(callback_id, ErrorCode::kNotAvailable);
       return;
   }
+}
+
+void ImportPageHandler::PickFile(base::Value callback_id,
+                                 const base::DictValue& args,
+                                 content::RenderFrameHost* frame) {
+  const std::string* kind = args.FindString("kind");
+  if (!kind || (*kind != "safari_zip" && *kind != "bookmarks_html" &&
+                *kind != "passwords_csv")) {
+    Reject(callback_id, ErrorCode::kBadArguments);
+    return;
+  }
+  if (file_dialog_ || picked_files_.size() >= 16) {
+    Reject(callback_id, ErrorCode::kBusy);
+    return;
+  }
+  if (!frame->ConsumeTransientUserActivation()) {
+    Reject(callback_id, ErrorCode::kNeedsUserActivation);
+    return;
+  }
+  auto dialog = ui::SelectFileDialog::Create(this, nullptr);
+  if (!dialog) {
+    Reject(callback_id, ErrorCode::kInternal);
+    return;
+  }
+  ui::SelectFileDialog::FileTypeInfo types;
+  if (*kind == "safari_zip") {
+    types.extensions = {{"zip"}};
+  } else if (*kind == "bookmarks_html") {
+    types.extensions = {{"html", "htm"}};
+  } else {
+    types.extensions = {{"csv"}};
+  }
+  file_kind_ = *kind;
+  file_callback_ = std::move(callback_id);
+  file_dialog_ = dialog;
+  dialog->SelectFile(ui::SelectFileDialog::SELECT_OPEN_FILE, u"",
+                     base::FilePath(), &types, 1, "",
+                     web_ui()->GetWebContents()->GetTopLevelNativeWindow());
+}
+
+void ImportPageHandler::CloseFileDialog() {
+  if (file_dialog_) {
+    file_dialog_->ListenerDestroyed();
+    file_dialog_.reset();
+  }
+  file_callback_ = base::Value();
+  file_kind_.clear();
+}
+
+void ImportPageHandler::FileSelectionCanceled() {
+  [[maybe_unused]] const auto dialog = file_dialog_;
+  base::Value callback_id = std::move(file_callback_);
+  CloseFileDialog();
+  if (IsJavascriptAllowed() && PageFrame()) {
+    ResolveJavascriptCallback(callback_id,
+                              base::DictValue().Set("cancelled", true));
+  }
+}
+
+void ImportPageHandler::FileSelected(const ui::SelectedFileInfo& file,
+                                     int index) {
+  [[maybe_unused]] const auto dialog = file_dialog_;
+  base::Value callback_id = std::move(file_callback_);
+  const std::string kind = file_kind_;
+  const base::FilePath path = file.path();
+  CloseFileDialog();
+  const auto extension = base::ToLowerASCII(path.Extension());
+  const bool zip = kind == "safari_zip";
+  const bool accepted = zip ? extension == ".zip"
+                        : kind == "bookmarks_html"
+                            ? (extension == ".html" || extension == ".htm")
+                            : extension == ".csv";
+  if (!accepted) {
+    Reject(callback_id, ErrorCode::kFileUnreadable);
+    return;
+  }
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&CheckPickedFile, path, zip),
+      base::BindOnce(&ImportPageHandler::OnPickedFileChecked,
+                     weak_factory_.GetWeakPtr(), std::move(callback_id), kind,
+                     path));
+}
+
+void ImportPageHandler::OnPickedFileChecked(base::Value callback_id,
+                                            std::string kind,
+                                            base::FilePath path,
+                                            bool valid) {
+  if (!valid || picked_files_.size() >= 16) {
+    Reject(callback_id, valid ? ErrorCode::kBusy : ErrorCode::kFileUnreadable);
+    return;
+  }
+  const std::string token = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  auto [found, inserted] =
+      picked_files_.try_emplace(token, PickedFile{kind, path, std::nullopt});
+  CHECK(inserted);
+  base::DictValue answer;
+  answer.Set("cancelled", false);
+  answer.Set("file", base::DictValue()
+                         .Set("token", token)
+                         .Set("kind", kind)
+                         .Set("display_name", path.BaseName().AsUTF8Unsafe()));
+  if (kind == "passwords_csv") {
+    answer.Set("source", base::Value());
+  } else {
+    const bool zip = kind == "safari_zip";
+    SourceProfile& profile = found->second.source.emplace();
+    profile.importer_type = zip ? user_data_importer::TYPE_UNKNOWN
+                                : user_data_importer::TYPE_BOOKMARKS_FILE;
+    profile.importer_name = zip ? u"Safari export" : u"Bookmarks HTML";
+    profile.profile = profile.importer_name;
+    profile.source_path = std::move(path);
+    profile.browser_id = zip ? "safari-zip" : "bookmarks-html";
+    profile.profile_dir = zip ? "zip" : "html";
+    profile.last_used = true;
+    profile.services_supported =
+        zip ? browser_import::kSafariZipItems : user_data_importer::FAVORITES;
+    base::ListValue profiles;
+    profiles.Append(ProfileValue(profile));
+    answer.Set("source",
+               base::DictValue()
+                   .Set("id", base::StrCat({"file:", token}))
+                   .Set("kind", kind)
+                   .Set("browser_id", profile.browser_id)
+                   .Set("name", base::UTF16ToUTF8(profile.importer_name))
+                   .Set("is_default_browser", false)
+                   .Set("running", false)
+                   .Set("profiles", std::move(profiles))
+                   .Set("last_imported_ms", base::Value())
+                   .Set("full_disk_access", base::Value())
+                   .Set("keychain_item", base::Value()));
+  }
+  ResolveJavascriptCallback(callback_id, answer);
 }
 
 // import_get_sources ----------------------------------------------------------
@@ -404,6 +589,13 @@ std::vector<TargetInfo> ImportPageHandler::ListTargets() const {
 std::vector<SourceProfile> ImportPageHandler::ProfilesOfSource(
     std::string_view source_id) const {
   std::vector<SourceProfile> profiles;
+  if (base::StartsWith(source_id, "file:")) {
+    const auto file = picked_files_.find(source_id.substr(5));
+    if (file != picked_files_.end() && file->second.source) {
+      profiles.push_back(*file->second.source);
+    }
+    return profiles;
+  }
   if (!base::StartsWith(source_id, kChromiumSourcePrefix)) {
     return profiles;
   }
@@ -488,9 +680,10 @@ void ImportPageHandler::OnPlanReady(base::Value callback_id,
 
 bool ImportPageHandler::IsPlanCurrent(const ImportPlan& plan) const {
   const std::vector<TargetInfo> targets = ListTargets();
+  const auto sources = ProfilesOfSource(plan.source_id);
   for (const PlannedRun& run : plan.runs) {
     const bool source_found =
-        std::ranges::any_of(discovered_, [&run](const SourceProfile& profile) {
+        std::ranges::any_of(sources, [&run](const SourceProfile& profile) {
           return profile.browser_id == run.source.browser_id &&
                  profile.profile_dir == run.source.profile_dir &&
                  profile.source_path == run.source.source_path;

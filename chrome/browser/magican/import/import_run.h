@@ -43,6 +43,7 @@ class ImportPageHandler;
 namespace magican::browser_import {
 
 class ImportRunRegistry;
+class SafariZipImportClient;
 
 // One import started from magican://import (design sections 3 and 5,
 // appendix A.5): creates the plan's new profiles first, then runs one
@@ -154,6 +155,7 @@ class ImportRun : public importer::ImporterProgressObserver,
     // Indexes into `rows_`, by item.
     std::vector<size_t> rows;
     std::unique_ptr<ChromiumPasswordImportSession> session;
+    std::unique_ptr<SafariZipImportClient> safari_zip;
     std::vector<ChromiumPasswordImportSession::ConflictEntry> conflicts;
     ResolveCallback resolve_callback;
     // Errors the import process reported, until the item ends (bitmask
@@ -179,6 +181,13 @@ class ImportRun : public importer::ImporterProgressObserver,
   void OnTargetProfile(size_t index, Profile* profile);
   void StartNextRun();
   void StartRun(size_t index);
+  void OnZipItem(size_t run,
+                 user_data_importer::ImportItem item,
+                 std::optional<size_t> count,
+                 std::optional<ItemError> error);
+  void OnZipPasswords(size_t run,
+                      const ChromiumPasswordImportSession::Summary& summary);
+  void AdvanceZipIfReady(size_t run);
   void OnKeychainCheck(size_t run, bool started);
   void OnPasswordSummary(size_t run,
                          const ChromiumPasswordImportSession::Summary& summary);

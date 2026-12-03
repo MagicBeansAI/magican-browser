@@ -145,6 +145,8 @@ class SafariDataImporterTest : public testing::Test {
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
 #endif  // BUILDFLAG(USE_BLINK)
 
+  virtual SafariImportOptions ImportOptions() const { return {}; }
+
   void SetUp() override {
     CHECK(history_dir_.CreateUniqueTempDir());
     history_service_ = history::CreateHistoryService(history_dir_.GetPath(),
@@ -189,7 +191,7 @@ class SafariDataImporterTest : public testing::Test {
         &autofill_client_.GetPersonalDataManager().payments_data_manager(),
         history_service_.get(), bookmark_model_.get(),
         reading_list_model_.get(), &sync_service_, &pref_service_,
-        std::move(parser), "en-US");
+        std::move(parser), "en-US", ImportOptions());
 
     mojo::PendingRemote<password_manager::mojom::CSVPasswordParser>
         pending_remote{receiver_.BindNewPipeAndPassRemote()};
@@ -825,6 +827,25 @@ TEST_F(SafariDataImporterTest, PasswordImport) {
   EXPECT_CALL(client_, OnHistoryImported(_));
   EXPECT_CALL(client_, OnPaymentCardsImported(_));
 
+  CompleteImport({});
+}
+
+class SafariDataImporterWithoutCardsTest : public SafariDataImporterTest {
+  SafariImportOptions ImportOptions() const override {
+    SafariImportOptions options;
+    options.payment_cards = false;
+    return options;
+  }
+};
+
+TEST_F(SafariDataImporterWithoutCardsTest, SkipsCardsInExport) {
+  EXPECT_CALL(client_, OnBookmarksReady(_));
+  EXPECT_CALL(client_, OnHistoryReady(_));
+  EXPECT_CALL(client_, OnPasswordsReady(_));
+  EXPECT_CALL(client_, OnBookmarksImported(_));
+  EXPECT_CALL(client_, OnHistoryImported(_));
+  EXPECT_CALL(client_, OnPasswordsImported(_));
+  PrepareImportFromFile();
   CompleteImport({});
 }
 

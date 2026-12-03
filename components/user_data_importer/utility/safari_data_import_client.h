@@ -57,6 +57,11 @@ class SafariDataImportClient {
   // which were successfully imported.
   virtual void OnBookmarksImported(size_t count) = 0;
 
+  virtual void OnBookmarksAndReadingListImported(size_t bookmarks,
+                                                 size_t reading_list) {
+    OnBookmarksImported(bookmarks + reading_list);
+  }
+
   // Invoked when importing of history has completed. `count` is the number of
   // entries which were successfully imported.
   virtual void OnHistoryImported(size_t count) = 0;
