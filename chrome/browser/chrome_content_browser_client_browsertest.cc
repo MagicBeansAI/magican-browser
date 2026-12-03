@@ -24,6 +24,9 @@
 #include "base/threading/thread_restrictions.h"
 #include "build/branding_buildflags.h"
 #include "build/build_config.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/importer/chromium_import_ledger.h"
+#endif
 #include "chrome/browser/accessibility/page_colors_controller.h"
 #include "chrome/browser/accessibility/page_colors_controller_factory.h"
 #include "chrome/browser/browser_features.h"
@@ -318,19 +321,38 @@ class MagicanPhase3NewTabBrowserTest
 };
 
 IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest, ResolvesNtpAndRoutes) {
-  auto ntp_entry = content::NavigationController::CreateNavigationEntry(
-      GURL(chrome::kChromeUINewTabURL), content::Referrer(),
-      /*initiator_origin=*/std::nullopt, /*initiator_base_url=*/std::nullopt,
-      ui::PAGE_TRANSITION_TYPED, /*is_renderer_initiated=*/false, std::string(),
-      browser()->profile(), /*blob_url_loader_factory=*/nullptr);
-  EXPECT_EQ(GURL(GetParam() ? "http://127.0.0.1:3002/feed"
-                            : "http://127.0.0.1:3002/home"),
-            ntp_entry->GetURL());
+  const auto create_entry = [this] {
+    return content::NavigationController::CreateNavigationEntry(
+        GURL(chrome::kChromeUINewTabURL), content::Referrer(),
+        /*initiator_origin=*/std::nullopt, /*initiator_base_url=*/std::nullopt,
+        ui::PAGE_TRANSITION_TYPED, /*is_renderer_initiated=*/false,
+        std::string(), browser()->profile(),
+        /*blob_url_loader_factory=*/nullptr);
+  };
+  auto ntp_entry = create_entry();
+  GURL expected(GetParam() ? "http://127.0.0.1:3002/feed"
+                           : "http://127.0.0.1:3002/home");
+#if BUILDFLAG(IS_MAC)
+  GURL::Replacements offer;
+  offer.SetRefStr("import-browser");
+  EXPECT_EQ(expected.ReplaceComponents(offer), ntp_entry->GetURL());
+  browser()->profile()->GetPrefs()->SetBoolean(
+      importer::kBrowserImportCompletedPref, true);
+  EXPECT_EQ(expected, create_entry()->GetURL());
+#else
+  EXPECT_EQ(expected, ntp_entry->GetURL());
+#endif
   // Reverse rewriting runs at commit; pre-commit entries keep the input URL.
   EXPECT_EQ(GURL(chrome::kChromeUINewTabURL), ntp_entry->GetVirtualURL());
 }
 
 IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest, CommitsNtpDisplayAlias) {
+#if BUILDFLAG(IS_MAC)
+  // This case exercises a profile that finished setup. First-use fragment
+  // behavior is covered separately by ResolvesNtpAndRoutes.
+  browser()->profile()->GetPrefs()->SetBoolean(
+      importer::kBrowserImportCompletedPref, true);
+#endif
   embedded_test_server()->RegisterRequestHandler(base::BindRepeating(
       [](const net::test_server::HttpRequest& request)
           -> std::unique_ptr<net::test_server::HttpResponse> {

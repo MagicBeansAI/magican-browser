@@ -20,6 +20,8 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
+#include "chrome/browser/importer/chromium_import_ledger.h"
+#include "chrome/browser/importer/chromium_profile_discovery.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_service.h"
@@ -42,6 +44,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/importer/chromium_browser_registry.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
@@ -396,7 +399,17 @@ void SetupUI::Handle(Action action, const base::ListValue& args) {
 void SetupUI::ReadStatus() {
   busy_ = true;
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
-          FROM_HERE, {base::MayBlock()}, base::BindOnce(&ReadBand3Status),
+          FROM_HERE, {base::MayBlock()}, base::BindOnce([] {
+            auto status = ReadBand3Status();
+            const std::string bundle = importer::GetDefaultBrowserBundleId();
+            if (const auto* browser =
+                    importer::FindChromiumBrowserByBundleId(bundle)) {
+              status.Set("import_browser_name", browser->display_name);
+            } else if (bundle == "com.apple.Safari") {
+              status.Set("import_browser_name", "Safari");
+            }
+            return status;
+          }),
           base::BindOnce(&SetupUI::Reply, weak_factory_.GetWeakPtr()))) {
     message_ = "The permission status check could not start.";
     Reply({});
@@ -422,6 +435,14 @@ void SetupUI::Reply(base::DictValue status) {
   }
   status.Set("browser_automation_messages", messages_status_);
   auto* prefs = profile->GetPrefs();
+  std::string import_browser;
+  if (const auto* name = status.FindString("import_browser_name")) {
+    import_browser = *name;
+    status.Remove("import_browser_name");
+  }
+  const bool show_import =
+      !prefs->GetBoolean(importer::kBrowserImportCompletedPref) &&
+      prefs->GetDict(importer::kChromiumImportLedgerPref).empty();
   const auto& pending = prefs->GetDict(kPendingPref);
   const auto* row = pending.FindString("row");
   const auto* run = pending.FindString("run");
@@ -443,6 +464,8 @@ void SetupUI::Reply(base::DictValue status) {
   web_ui()->CallJavascriptFunctionUnsafe(
       "magicanSetupStatus", base::DictValue()
                                 .Set("permissions", std::move(status))
+                                .Set("show_import", show_import)
+                                .Set("import_browser_name", import_browser)
                                 .Set("error", message_)
                                 .Set("resumed", std::move(resumed))
                                 .Set("skipped", std::move(skipped)));

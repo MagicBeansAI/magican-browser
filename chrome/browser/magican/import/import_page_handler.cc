@@ -726,6 +726,10 @@ void ImportPageHandler::OnCsvResult(
   } else {
     if (results.status == ImportResults::SUCCESS) {
       row.state = browser_import::RowState::kDone;
+      if (results.number_imported > 0) {
+        profile_->GetPrefs()->SetBoolean(importer::kBrowserImportCompletedPref,
+                                         true);
+      }
       row.counts.emplace();
       row.counts->imported = results.number_imported;
       row.counts->imported_includes_existing = true;

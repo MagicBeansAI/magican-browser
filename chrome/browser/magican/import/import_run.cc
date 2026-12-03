@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/import/import_run.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/check.h"
@@ -13,6 +14,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/uuid.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/importer/chromium_safe_storage_key_cache.h"
 #include "chrome/browser/importer/external_process_importer_host.h"
 #include "chrome/browser/importer/profile_writer.h"
@@ -22,6 +24,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_avatar_icon_util.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "components/prefs/pref_service.h"
 
 namespace magican::browser_import {
 
@@ -535,6 +538,10 @@ void ImportRun::OnPasswordSummary(
 
   run.conflicts.clear();
   ApplyPasswordSummary(summary, row);
+  if (finished_ && row.state == RowState::kDone && page_profile_) {
+    page_profile_->GetPrefs()->SetBoolean(importer::kBrowserImportCompletedPref,
+                                          true);
+  }
   if (summary.outcome == Outcome::kCancelled && !cancelling_) {
     // Not the user's cancel: the import process died or never sent the
     // logins.
@@ -748,6 +755,12 @@ void ImportRun::MaybeFinish() {
     }
   }
   outcome_cancelled_ = cancelling_;
+  if (page_profile_ && std::ranges::any_of(rows_, [](const ProgressRow& row) {
+        return row.state == RowState::kDone;
+      })) {
+    page_profile_->GetPrefs()->SetBoolean(importer::kBrowserImportCompletedPref,
+                                          true);
+  }
   // `import-finished` is the last event of this import (A.5).
   SendEvent("import-finished",
             base::DictValue().Set("summary", SummaryValue()));

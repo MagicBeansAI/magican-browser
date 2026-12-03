@@ -116,6 +116,7 @@
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/loader/keep_alive_request_tracker.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/magican/import/import_constants.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -1097,6 +1098,17 @@ bool HandleMagicanNewTabURLRewrite(GURL* url,
   *url = GURL(base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)
                   ? "magican://feed"
                   : "magican://home");
+#if BUILDFLAG(IS_MAC)
+  Profile* profile = Profile::FromBrowserContext(browser_context);
+  const PrefService& prefs = *profile->GetPrefs();
+  if (profile->IsRegularProfile() &&
+      !prefs.GetBoolean(importer::kBrowserImportCompletedPref) &&
+      prefs.GetDict(importer::kChromiumImportLedgerPref).empty()) {
+    GURL::Replacements replacements;
+    replacements.SetRefStr("import-browser");
+    *url = url->ReplaceComponents(replacements);
+  }
+#endif
   return HandleMagicanURLRewrite(url, browser_context);
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
