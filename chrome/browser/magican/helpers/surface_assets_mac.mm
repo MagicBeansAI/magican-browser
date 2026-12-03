@@ -31,7 +31,7 @@ NSURLComponents* LocalURL(NSURL* url) {
 }
 
 NSString* AssetType(NSString* path, bool orb) {
-  // The SvelteKit application and the desktop Vite build have distinct
+  // The SvelteKit application and the helper-orb Vite build have distinct
   // roots. Only scripts emitted by the matching build may execute.
   NSDictionary<NSString*, NSString*>* types = @{
     @"js" : @"text/javascript",
