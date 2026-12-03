@@ -43,5 +43,15 @@ if (is_linux) {
       "//base",
       "//testing/gtest",
     ]
+    if (use_dbus) {
+      sources += [ "secret_service_linux_unittest.cc" ]
+      deps += [
+        "//base/test:test_support",
+        "//chrome/browser/magican/os:credential_store_mutation",
+        "//dbus",
+        "//dbus:test_support",
+        "//testing/gmock",
+      ]
+    }
   }
 }
