@@ -84,6 +84,7 @@ class ThreadBindingCapture : public content::WebContentsObserver {
   // Successful captures drop these subscriptions so Thread can cache them.
   base::CallbackListSubscription pending_deactivation_;
   base::CallbackListSubscription pending_detach_;
+  base::CallbackListSubscription no_ai_tab_subscription_;
   base::RepeatingClosure invalidated_callback_;
 };
 

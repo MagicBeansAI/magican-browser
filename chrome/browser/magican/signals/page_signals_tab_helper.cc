@@ -9,6 +9,7 @@
 #include "base/functional/bind.h"
 #include "chrome/browser/infobars/confirm_infobar_creator.h"
 #include "chrome/browser/magican/common/automation_link.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/signals/extension_coexistence.h"
 #include "chrome/browser/magican/signals/page_duties.h"
 #include "chrome/browser/magican/signals/page_signals_host.h"
@@ -30,6 +31,8 @@ PageSignalsTabHelper::PageSignalsTabHelper(tabs::TabInterface& tab)
   discard_subscription_ = tab.RegisterWillDiscardContents(base::BindRepeating(
       &PageSignalsTabHelper::WillDiscardContents, base::Unretained(this)));
   GetWhatsAppCallController().AddObserver(this);
+  no_ai_tab_subscription_ = ObserveNoAiTabChanges(base::BindRepeating(
+      &PageSignalsTabHelper::OnNoAiTabChanged, base::Unretained(this)));
 #if BUILDFLAG(ENABLE_EXTENSIONS)
   // The tab's profile never changes, and its registry outlives its tabs.
   if (extensions::ExtensionRegistry* registry =
@@ -66,8 +69,16 @@ void PageSignalsTabHelper::WillDiscardContents(
 }
 
 bool PageSignalsTabHelper::InAutomationProfile() {
-  return web_contents() &&
+  return web_contents() && !NoAiTab(web_contents()) &&
          IsAutomationProfile(web_contents()->GetBrowserContext());
+}
+
+void PageSignalsTabHelper::OnNoAiTabChanged(
+    base::WeakPtr<content::WebContents> contents) {
+  if (contents && contents.get() == web_contents() && NoAiTab(contents.get())) {
+    RemoveInfoBar();
+    host_.reset();
+  }
 }
 
 void PageSignalsTabHelper::RebindPrimaryPage() {

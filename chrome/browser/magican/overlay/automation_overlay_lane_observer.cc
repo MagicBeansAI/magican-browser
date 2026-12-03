@@ -12,6 +12,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controls.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
@@ -43,7 +44,8 @@ bool AllowsAgentEffects(wheel::WheelSnapshot snapshot) {
 
 content::WebContents* GetContents(automation::TabKey tab) {
   tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
-  return tab_interface ? tab_interface->GetContents() : nullptr;
+  auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
+  return NoAiTab(contents) ? nullptr : contents;
 }
 
 AutomationOverlayController* FindController(content::WebContents* contents) {
@@ -247,7 +249,7 @@ void AutomationOverlayLaneObserver::UpdateTab(
   status = AvailableRunStatus(*registry_, status, snapshot);
   auto* tab_interface = tabs::TabHandle(tab).Get();
   auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
-  if (!contents || (!status && !snapshot.driver)) {
+  if (!contents || NoAiTab(contents) || (!status && !snapshot.driver)) {
     ClearTab(tab);
     return;
   }
@@ -338,7 +340,7 @@ void AutomationOverlayLaneObserver::RequestControl(
     automation::ExecutionControlAction action) {
   if (!control_connection_available_ || pending_controls_.contains(lane) ||
       revoked_statuses_.contains(lane) || !registry_->RunIsOpen(lane) ||
-      !registry_->IsOwned(lane, tab)) {
+      !registry_->IsOwned(lane, tab) || !GetContents(tab)) {
     return;
   }
   const auto current_wheel = wheel::ReadWheelState(tab);

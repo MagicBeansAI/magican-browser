@@ -38,6 +38,7 @@ source_set("menus") {
   public_deps = [
     "//base",
     "//chrome/browser/magican/common",
+    "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/common:contextual_assist_target",
     "//components/renderer_context_menu",
     "//content/public/browser",

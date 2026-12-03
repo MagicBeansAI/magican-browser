@@ -18,6 +18,7 @@ source_set("thread_binding") {
   deps = [
     "//chrome/browser/magican/automation:core",
     "//chrome/browser/magican/common",
+    "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/menus",
     "//chrome/browser/magican/purposes",
     "//chrome/browser/ui/browser_window",

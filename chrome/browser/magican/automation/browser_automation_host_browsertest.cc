@@ -130,4 +130,28 @@ IN_PROC_BROWSER_TEST_F(BrowserAutomationHostBrowserTest,
   EXPECT_FALSE(host.registry().LaneOf(tab->GetHandle().raw_value()));
 }
 
+IN_PROC_BROWSER_TEST_F(BrowserAutomationHostBrowserTest,
+                       PrivacyFlipDiscardsInFlightSnapshotAfterReenable) {
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  auto* contents = tab->GetContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title1.html")));
+
+  BrowserAutomationHost host;
+  BeforeSnapshotValidation(host, base::BindOnce(
+                                     [](content::WebContents* contents) {
+                                       SetNoAiTab(contents, true);
+                                       SetNoAiTab(contents, false);
+                                     },
+                                     contents));
+  base::test::TestFuture<AutomationHost::SnapshotResult> snapshot;
+  host.ReadSnapshotStructure(tab->GetHandle().raw_value(),
+                             snapshot.GetCallback());
+  ASSERT_FALSE(snapshot.Get().has_value());
+  EXPECT_EQ(AutomationHost::SnapshotError::kDocumentChanged,
+            snapshot.Get().error());
+}
+
 }  // namespace magican::automation

@@ -99,6 +99,10 @@ source_set("browser_tests") {
   sources = [ "no_ai_tab_browsertest.cc" ]
   deps = [
     ":no_ai_tab",
+    "//base/test:test_support",
+    "//chrome/browser/magican/menus",
+    "//chrome/browser/magican/purposes",
+    "//chrome/browser/magican/thread_binding",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui:browser_commands",
     "//chrome/browser/ui/browser_window",

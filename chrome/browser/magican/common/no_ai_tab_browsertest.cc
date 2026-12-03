@@ -6,6 +6,12 @@
 
 #include <utility>
 
+#include "base/functional/bind.h"
+#include "base/test/test_future.h"
+#include "chrome/browser/magican/menus/contextual_assist_control.h"
+#include "chrome/browser/magican/menus/visible_tab_capture.h"
+#include "chrome/browser/magican/purposes/tab_purposes.h"
+#include "chrome/browser/magican/thread_binding/binding_capture.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -180,6 +186,35 @@ IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, DetachesOnlyRestrictedClients) {
   EXPECT_TRUE(host->DetachClient(&extension));
   EXPECT_TRUE(host->DetachClient(&devtools));
   EXPECT_FALSE(host->IsAttached());
+}
+
+IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, RefusesNativePageCapture) {
+  auto* window = Window();
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      window, embedded_test_server()->GetURL("/title1.html")));
+  auto* contents = window->GetTabStripModel()->GetActiveWebContents();
+  SetNoAiTab(contents, true);
+
+  EXPECT_FALSE(CanCaptureThreadBinding(*contents));
+  base::test::TestFuture<std::unique_ptr<ThreadBindingCapture>> binding;
+  CaptureBindingForAction(*contents, binding.GetCallback());
+  EXPECT_FALSE(binding.Get());
+  EXPECT_FALSE(
+      static_cast<bool>(purposes::ProtectTabWhilePurposeActive(*contents)));
+  EXPECT_FALSE(purposes::HasLivePurposeWork(*contents));
+
+  base::test::TestFuture<menus::ControlResult> probe;
+  menus::ProbeContextualAssist(window->GetProfile(), probe.GetCallback());
+  ASSERT_TRUE(probe.Get().has_value());
+  EXPECT_EQ(probe.Get()->FindBool("eligible"), false);
+
+  base::test::TestFuture<base::expected<std::string, std::string>> png;
+  menus::CaptureVisibleTabPng(
+      contents, base::BindRepeating([] { return true; }),
+      base::MakeRefCounted<menus::VisibleTabCaptureCancellation>(),
+      png.GetCallback());
+  ASSERT_FALSE(png.Get().has_value());
+  EXPECT_EQ(png.Get().error(), "Capture target is no longer current");
 }
 
 INSTANTIATE_TEST_SUITE_P(RegularAndIncognito,

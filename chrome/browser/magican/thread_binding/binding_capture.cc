@@ -16,6 +16,7 @@
 #include "base/values.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/common/automation_link.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -87,7 +88,17 @@ ThreadBindingCapture::ThreadBindingCapture(
       document_(main_frame.GetWeakDocumentPtr()),
       navigation_id_(main_frame.GetNavigationId()),
       window_(window.GetWeakPtr()),
-      snapshot_(std::move(snapshot)) {}
+      snapshot_(std::move(snapshot)) {
+  no_ai_tab_subscription_ = ObserveNoAiTabChanges(base::BindRepeating(
+      [](ThreadBindingCapture* capture,
+         base::WeakPtr<content::WebContents> contents) {
+        if (contents && contents.get() == capture->web_contents() &&
+            NoAiTab(contents.get())) {
+          capture->Invalidate();
+        }
+      },
+      base::Unretained(this)));
+}
 
 ThreadBindingCapture::~ThreadBindingCapture() = default;
 
@@ -205,8 +216,8 @@ bool IsThreadBindingEnabled() {
 
 bool CanCaptureThreadBinding(content::WebContents& source) {
   auto* frame = source.GetPrimaryMainFrame();
-  if (!IsThreadBindingEnabled() || !frame || !frame->IsActive() ||
-      !frame->IsRenderFrameLive() ||
+  if (NoAiTab(&source) || !IsThreadBindingEnabled() || !frame ||
+      !frame->IsActive() || !frame->IsRenderFrameLive() ||
       !IsAutomationProfile(source.GetBrowserContext())) {
     return false;
   }

@@ -86,6 +86,7 @@ source_set("lane_observer") {
 
   deps = [
     ":controls",
+    "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/wheel",
     "//components/tabs:public",
     "//ui/gfx/geometry",

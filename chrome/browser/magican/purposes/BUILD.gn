@@ -26,6 +26,7 @@ source_set("purposes") {
     "//chrome/app:generated_resources",
     "//chrome/browser/magican/automation:core",
     "//chrome/browser/magican/common",
+    "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/sync:factories",
     "//chrome/browser/tab_group_sync:factories",

@@ -10,10 +10,11 @@
 #include "base/location.h"
 #include "base/memory/ref_counted.h"
 #include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
-#include "extensions/buildflags/buildflags.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "extensions/buildflags/buildflags.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 #include "url/scheme_host_port.h"
@@ -179,6 +180,16 @@ void RunAssistScriptInFrame(content::RenderFrameHost* frame,
                             base::TimeDelta timeout,
                             FrameAnswerCallback callback,
                             base::RepeatingCallback<bool()> still_valid) {
+  if (auto* contents =
+          frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr) {
+    still_valid = base::BindRepeating(
+        [](const scoped_refptr<NoAiCancellation>& privacy,
+           const base::RepeatingCallback<bool()>& valid) {
+          return !privacy->data.IsSet() && (!valid || valid.Run());
+        },
+        GetNoAiCancellation(contents->GetOutermostWebContents()),
+        std::move(still_valid));
+  }
   auto first = base::MakeRefCounted<FirstAnswer>(std::move(callback),
                                                  std::move(still_valid));
   scoped_refptr<base::SequencedTaskRunner> runner =

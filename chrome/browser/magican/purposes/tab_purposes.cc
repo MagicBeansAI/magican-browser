@@ -14,6 +14,7 @@
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/common/automation_link.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
@@ -51,7 +52,8 @@ bool IsEligiblePage(content::WebContents& contents) {
   const GURL ui_origin(
       base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
           switches::kMagicanUiOrigin));
-  return contents.GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+  return !NoAiTab(&contents) &&
+         contents.GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
          !automation::IsMagicianUiUrl(contents.GetLastCommittedURL(),
                                       ui_origin) &&
          !automation::IsMagicianUiUrl(contents.GetVisibleURL(), ui_origin);
@@ -86,11 +88,23 @@ class PurposeActivity : public content::WebContentsUserData<PurposeActivity> {
   friend class content::WebContentsUserData<PurposeActivity>;
 
   explicit PurposeActivity(content::WebContents* contents)
-      : content::WebContentsUserData<PurposeActivity>(*contents) {}
+      : content::WebContentsUserData<PurposeActivity>(*contents) {
+    no_ai_tab_subscription_ = ObserveNoAiTabChanges(base::BindRepeating(
+        [](PurposeActivity* activity,
+           base::WeakPtr<content::WebContents> changed) {
+          if (changed.get() == &activity->GetWebContents() &&
+              NoAiTab(changed.get())) {
+            activity->weak_factory_.InvalidateWeakPtrs();
+            activity->active_ = 0;
+          }
+        },
+        base::Unretained(this)));
+  }
 
   void Release() { --active_; }
 
   size_t active_ = 0;
+  base::CallbackListSubscription no_ai_tab_subscription_;
   base::WeakPtrFactory<PurposeActivity> weak_factory_{this};
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();
@@ -241,7 +255,8 @@ void TagTaskGroup(TabStripModel& strip,
 
 base::ScopedClosureRunner ProtectTabWhilePurposeActive(
     content::WebContents& contents) {
-  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
+  if (NoAiTab(&contents) ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
     return {};
   }
   PurposeActivity::CreateForWebContents(&contents);

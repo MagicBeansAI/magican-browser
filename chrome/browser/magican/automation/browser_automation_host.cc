@@ -988,8 +988,8 @@ void BrowserAutomationHost::ReadSnapshotStructure(TabKey tab,
                                                   SnapshotReply reply) {
   auto* contents = ContentsFor(tab);
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-  if (!frame || KeyFor(contents) != tab || !frame->IsActive() ||
-      !frame->IsRenderFrameLive()) {
+  if (!frame || magican::NoAiTab(contents) || KeyFor(contents) != tab ||
+      !frame->IsActive() || !frame->IsRenderFrameLive()) {
     std::move(reply).Run(base::unexpected(SnapshotError::kUnavailable));
     return;
   }
@@ -997,6 +997,7 @@ void BrowserAutomationHost::ReadSnapshotStructure(TabKey tab,
       std::u16string(SnapshotStructureScript()),
       base::BindOnce(
           [](content::WeakDocumentPtr document, int64_t navigation_id, GURL url,
+             scoped_refptr<NoAiCancellation> privacy,
              base::OnceClosure before_validation, SnapshotReply reply,
              base::Value value) {
             if (before_validation) {
@@ -1006,7 +1007,8 @@ void BrowserAutomationHost::ReadSnapshotStructure(TabKey tab,
             auto* contents =
                 frame ? content::WebContents::FromRenderFrameHost(frame)
                       : nullptr;
-            if (!contents || contents->GetPrimaryMainFrame() != frame ||
+            if (!contents || privacy->data.IsSet() ||
+                contents->GetPrimaryMainFrame() != frame ||
                 !frame->IsActive() ||
                 frame->GetNavigationId() != navigation_id ||
                 frame->GetLastCommittedURL() != url) {
@@ -1023,7 +1025,7 @@ void BrowserAutomationHost::ReadSnapshotStructure(TabKey tab,
             std::move(reply).Run(std::move(*snapshot));
           },
           frame->GetWeakDocumentPtr(), frame->GetNavigationId(),
-          frame->GetLastCommittedURL(),
+          frame->GetLastCommittedURL(), GetNoAiCancellation(contents),
           std::move(before_snapshot_validation_for_testing_), std::move(reply)),
       ISOLATED_WORLD_ID_CHROME_INTERNAL);
 }
@@ -2417,6 +2419,9 @@ std::vector<std::unique_ptr<BrowserAutomationHost::PendingPopupWatcher>>::
 
 void BrowserAutomationHost::OnNavigationCommitted(TabKey tab,
                                                   const GURL& url) {
+  if (IsTabPrivate(tab)) {
+    return;
+  }
   if (std::optional<std::string> site = SiteForUrl(url)) {
     registry_.AddSite(tab, std::move(*site));
   }
