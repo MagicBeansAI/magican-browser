@@ -81,6 +81,8 @@ mojom("interfaces") {
 
 source_set("importer") {
   sources = [
+    "chromium_browser_registry.cc",
+    "chromium_browser_registry.h",
     "firefox_importer_utils.cc",
     "firefox_importer_utils.h",
     "importer_autofill_form_data_entry.cc",
@@ -124,6 +126,8 @@ if (!is_android) {
   source_set("test_support") {
     testonly = true
     sources = [
+      "chromium_import_test_util.cc",
+      "chromium_import_test_util.h",
       "mock_importer_bridge.cc",
       "mock_importer_bridge.h",
     ]
@@ -132,13 +136,19 @@ if (!is_android) {
       ":importer",
       "//base",
       "//components/user_data_importer/common",
+      "//crypto",
+      "//sql",
+      "//sql:test_support",
       "//testing/gmock",
     ]
   }
 
   source_set("unit_tests") {
     testonly = true
-    sources = [ "firefox_importer_utils_unittest.cc" ]
+    sources = [
+      "chromium_browser_registry_unittest.cc",
+      "firefox_importer_utils_unittest.cc",
+    ]
     deps = [
       ":importer",
       "//base",
