@@ -9,6 +9,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/memory/raw_ptr.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -40,7 +41,7 @@ constexpr ItemFiles kItemFiles[] = {
 
 struct Mapping {
   TargetKind kind = TargetKind::kSkip;
-  const TargetInfo* target = nullptr;
+  raw_ptr<const TargetInfo> target = nullptr;
   std::string new_name;
 };
 

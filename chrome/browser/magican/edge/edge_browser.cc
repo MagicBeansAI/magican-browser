@@ -25,6 +25,11 @@
 #include "url/origin.h"
 
 namespace magican::edge {
+
+bool EdgeBrowserPlatform::BrowserSelected() const {
+  return false;
+}
+
 namespace {
 
 class EdgeBrowser final : public ProfileManagerObserver,

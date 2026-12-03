@@ -12,12 +12,17 @@
 #include <string_view>
 
 #include "base/containers/span.h"
+#include "base/memory/raw_span.h"
 
 namespace magican::apps_owner {
 
 struct MacosPairingPredecessor {
+  MacosPairingPredecessor(uint64_t generation,
+                          base::span<const uint8_t, 32> signing_key)
+      : generation(generation), signing_key(signing_key) {}
+
   uint64_t generation;
-  base::span<const uint8_t, 32> signing_key;
+  base::raw_span<const uint8_t> signing_key;
 };
 
 struct VerifiedMacosPairingProposal {

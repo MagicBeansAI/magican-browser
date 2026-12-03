@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/memory/raw_ref.h"
 #include "base/values.h"
 #include "chrome/browser/magican/iroh/paired_pipe_target.h"
 #include "url/gurl.h"
@@ -16,7 +17,16 @@
 namespace magican::edge {
 
 struct EdgePairingKey {
-  const GURL& origin;
+  EdgePairingKey(const GURL& origin,
+                 std::string_view workspace,
+                 std::string_view device_id,
+                 std::string_view bearer)
+      : origin(origin),
+        workspace(workspace),
+        device_id(device_id),
+        bearer(bearer) {}
+
+  base::raw_ref<const GURL> origin;
   std::string_view workspace;
   std::string_view device_id;
   std::string_view bearer;

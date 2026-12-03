@@ -224,7 +224,7 @@ class EdgeBrowserControl {
   void OnLaneExpired(std::string lane_id);
   // Ends `lane_id`'s lane: its waiting calls get `error_code`, its scoped
   // endpoint closes, and the control endpoint closes and revokes it.
-  void TearDown(const std::string& lane_id, std::string_view error_code);
+  void TearDown(std::string lane_id, std::string_view error_code);
 
   void Enqueue(Lane& lane, std::unique_ptr<Operation> operation);
   void PumpSoon(const std::string& lane_id);

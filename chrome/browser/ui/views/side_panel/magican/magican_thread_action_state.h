@@ -17,6 +17,9 @@ namespace magican {
 // invalidate the submitted text or the one permitted opening navigation.
 class ThreadActionState {
  public:
+  ThreadActionState();
+  ~ThreadActionState();
+
   bool Submit(std::string prompt) {
     if (prompt.empty() || prompt.size() > 16384 || prompt_) {
       return false;

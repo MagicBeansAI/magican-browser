@@ -28,6 +28,9 @@ namespace magican::automation {
 // registration.
 class ClosedTabLog {
  public:
+  ClosedTabLog();
+  ~ClosedTabLog();
+
   // Tracked ids per lane, pins and currently owned ids included. Closed ids
   // share this cap. There is no overflow list.
   static constexpr size_t kMaxTrackedIds = 1024;

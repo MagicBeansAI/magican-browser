@@ -221,7 +221,8 @@ std::optional<VerifiedMacosPairingProposal> VerifyMacosPairingProposal(
   if (!verified ||
       (predecessor &&
        !VerifyMacosPairingMac("magician.app-macos-host-pairing.rotation.v1",
-                              material, predecessor->signing_key, *rotation))) {
+                              material, predecessor->signing_key.first<32>(),
+                              *rotation))) {
     return std::nullopt;
   }
   const std::string rotation_json =

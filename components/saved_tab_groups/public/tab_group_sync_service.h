@@ -173,13 +173,11 @@ class TabGroupSyncService : public KeyedService, public base::SupportsUserData {
   virtual void AddGroup(SavedTabGroup group) = 0;
   virtual void RemoveGroup(const LocalTabGroupID& local_id) = 0;
   virtual void RemoveGroup(const base::Uuid& sync_id) = 0;
-  virtual bool CanStoreLocalMagicanPurpose() const { return false; }
+  virtual bool CanStoreLocalMagicanPurpose() const;
 
   // Writes local purpose metadata for an existing, non-shared saved group.
   virtual bool SetLocalMagicanPurpose(const LocalTabGroupID& local_id,
-                                      const TabGroupPurpose& purpose) {
-    return false;
-  }
+                                      const TabGroupPurpose& purpose);
 
   virtual void UpdateVisualData(
       const LocalTabGroupID local_group_id,

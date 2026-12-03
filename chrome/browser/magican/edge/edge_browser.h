@@ -34,7 +34,7 @@ inline constexpr char kEdgeSettingsUrl[] = "chrome://magican-edge/";
 // and observer contain only selected engine state, never engine credentials.
 class EdgeBrowserPlatform : public EdgeCredentialReader {
  public:
-  virtual bool BrowserSelected() const { return false; }
+  virtual bool BrowserSelected() const;
   virtual std::optional<EdgeConfiguration> GetEdgeConfiguration(
       Profile& profile) = 0;
   virtual base::CallbackListSubscription WatchEdgeConfiguration(

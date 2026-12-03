@@ -54,7 +54,7 @@ std::optional<iroh::PipeTarget> ParseReach(const base::DictValue& reach,
 std::optional<base::DictValue> ReadDeviceReach(std::string_view response,
                                                const EdgePairingKey& pairing) {
   if (response.size() > kMaxSelectionBytes ||
-      !IsRemoteEdgeOrigin(pairing.origin)) {
+      !IsRemoteEdgeOrigin(*pairing.origin)) {
     return std::nullopt;
   }
   auto body = base::JSONReader::ReadDict(response, base::JSON_PARSE_RFC);
@@ -74,7 +74,7 @@ std::optional<base::DictValue> ReadPairedReach(std::string_view response,
   const auto* public_origin =
       reach ? reach->FindString("public_origin") : nullptr;
   if (!public_origin ||
-      *public_origin != url::Origin::Create(pairing.origin).Serialize()) {
+      *public_origin != url::Origin::Create(*pairing.origin).Serialize()) {
     return std::nullopt;
   }
   return reach;
@@ -112,7 +112,7 @@ std::optional<EdgeRouteAdvertisement> ParseEdgeRouteAdvertisement(
   const bool https = public_origin && !public_origin->is_none();
   if (https && (!public_origin->is_string() ||
                 public_origin->GetString() !=
-                    url::Origin::Create(pairing.origin).Serialize())) {
+                    url::Origin::Create(*pairing.origin).Serialize())) {
     return std::nullopt;
   }
 
@@ -176,12 +176,12 @@ base::DictValue EdgeReachForTarget(const iroh::PipeTarget& target) {
 std::optional<base::DictValue> SealEdgePipeTarget(
     const iroh::PipeTarget& target,
     const EdgePairingKey& pairing) {
-  if (!IsRemoteEdgeOrigin(pairing.origin) || pairing.bearer.empty()) {
+  if (!IsRemoteEdgeOrigin(*pairing.origin) || pairing.bearer.empty()) {
     return std::nullopt;
   }
   auto document =
       base::WriteJson(base::DictValue()
-                          .Set("origin", pairing.origin.spec())
+                          .Set("origin", pairing.origin->spec())
                           .Set("workspace", pairing.workspace)
                           .Set("device_id", pairing.device_id)
                           .Set("local_peer_key", target.paired_local_key)
@@ -222,7 +222,7 @@ std::optional<iroh::PipeTarget> OpenEdgePipeTarget(
   const auto* device = fields->FindString("device_id");
   const auto* local_key = fields->FindString("local_peer_key");
   const auto* reach = fields->FindDict("reach");
-  if (!origin || *origin != pairing.origin.spec() || !workspace ||
+  if (!origin || *origin != pairing.origin->spec() || !workspace ||
       *workspace != pairing.workspace || !device ||
       *device != pairing.device_id || !local_key || !reach) {
     return std::nullopt;

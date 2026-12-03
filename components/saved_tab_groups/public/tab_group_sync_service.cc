@@ -6,6 +6,17 @@
 
 namespace tab_groups {
 
+bool TabGroupSyncService::CanStoreLocalMagicanPurpose() const {
+  return false;
+}
+
+bool TabGroupSyncService::SetLocalMagicanPurpose(
+    const LocalTabGroupID& local_id,
+    const TabGroupPurpose& purpose) {
+  return false;
+}
+
+
 CollaborationFinder* TabGroupSyncService::GetCollaborationFinderForTesting() {
   return nullptr;
 }

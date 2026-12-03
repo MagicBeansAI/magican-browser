@@ -10,6 +10,9 @@
 
 namespace magican::automation {
 
+ClosedTabLog::ClosedTabLog() = default;
+ClosedTabLog::~ClosedTabLog() = default;
+
 void ClosedTabLog::NoteTracked(const std::string& lane,
                                TabKey handle,
                                const std::string& target_id,

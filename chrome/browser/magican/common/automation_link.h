@@ -40,7 +40,7 @@ class AutomationLink {
   virtual Profile* GetAutomationProfile() = 0;
 
   // Whether a live automation lane owns the exact contents.
-  virtual bool OwnsTab(content::WebContents& contents) const { return false; }
+  virtual bool OwnsTab(content::WebContents& contents) const;
 };
 
 // Registers the link. It must stay alive until it is cleared with nullptr.

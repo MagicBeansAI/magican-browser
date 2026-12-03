@@ -20,6 +20,10 @@ AutomationLink*& LinkSlot() {
 
 }  // namespace
 
+bool AutomationLink::OwnsTab(content::WebContents& contents) const {
+  return false;
+}
+
 bool IsNativeAutomationEnabled() {
   return base::FeatureList::IsEnabled(
       chrome::features::kMagicanNativeAutomation);
