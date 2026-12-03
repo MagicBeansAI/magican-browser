@@ -697,7 +697,7 @@ std::string HandleLocalEngineSignIn(const ApiOrigin& selected,
   }
   if (local_enrollment) {
     auto response = std::move(local_enrollment).Run(body);
-    if (!response) {
+    if (!response.has_value()) {
       Wipe(&body);
       return ErrorJson(response.error());
     }
