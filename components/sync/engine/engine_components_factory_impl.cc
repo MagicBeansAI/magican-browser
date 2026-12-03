@@ -14,6 +14,7 @@
 #include "components/sync/engine/cycle/sync_cycle_context.h"
 #include "components/sync/engine/loopback_server/loopback_connection_manager.h"
 #include "components/sync/engine/net/http_post_provider_factory.h"
+#include "components/sync/engine/net/magican_sync_connection_manager.h"  // Magican
 #include "components/sync/engine/net/sync_server_connection_manager.h"
 #include "components/sync/engine/net/url_translator.h"
 #include "components/sync/engine/sync_scheduler_impl.h"
@@ -69,20 +70,48 @@ EngineComponentsFactoryImpl::CreateForLocalSync(
       local_sync_backend_folder));
 }
 
+// Magican: begin
+// static
+std::unique_ptr<EngineComponentsFactoryImpl>
+EngineComponentsFactoryImpl::CreateForMagicanSync(
+    const Switches& switches,
+    MagicanSyncTransportGetter transport_getter) {
+  CHECK(transport_getter);
+  return base::WrapUnique(new EngineComponentsFactoryImpl(
+      switches, /*service_url=*/GURL(),
+      /*http_factory_getter=*/HttpPostProviderFactoryGetter(),
+      /*local_sync_backend_folder=*/std::nullopt, std::move(transport_getter)));
+}
+// Magican: end
+
 EngineComponentsFactoryImpl::EngineComponentsFactoryImpl(
     const Switches& switches,
     const GURL& service_url,
     HttpPostProviderFactoryGetter http_factory_getter,
-    const std::optional<base::FilePath>& local_sync_backend_folder)
+    const std::optional<base::FilePath>& local_sync_backend_folder,
+    MagicanSyncTransportGetter magican_transport_getter)  // Magican
     : switches_(switches),
       service_url_(service_url),
       http_factory_getter_(std::move(http_factory_getter)),
-      local_sync_backend_folder_(local_sync_backend_folder) {
-  CHECK_NE(!http_factory_getter_.is_null(),
-           local_sync_backend_folder_.has_value());
+      local_sync_backend_folder_(local_sync_backend_folder),
+      // Magican: begin
+      magican_transport_getter_(std::move(magican_transport_getter)),
+      is_magican_sync_(!magican_transport_getter_.is_null()) {
+  // Magican: exactly one backend: server, local (LoopbackServer) or Magican.
+  CHECK_EQ(static_cast<int>(!http_factory_getter_.is_null()) +
+               static_cast<int>(local_sync_backend_folder_.has_value()) +
+               static_cast<int>(is_magican_sync_),
+           1);
+  // Magican: end
 }
 
 EngineComponentsFactoryImpl::~EngineComponentsFactoryImpl() = default;
+
+// Magican: begin
+bool EngineComponentsFactoryImpl::IsAccountless() const {
+  return local_sync_backend_folder_.has_value() || is_magican_sync_;
+}
+// Magican: end
 
 std::unique_ptr<SyncScheduler> EngineComponentsFactoryImpl::BuildScheduler(
     const std::string& name,
@@ -97,7 +126,7 @@ std::unique_ptr<SyncScheduler> EngineComponentsFactoryImpl::BuildScheduler(
       std::make_unique<SyncSchedulerImpl>(
           name, std::move(delay), context,
           std::make_unique<Syncer>(cancelation_signal),
-          /*ignore_auth_credentials=*/local_sync_backend_folder_.has_value());
+          /*ignore_auth_credentials=*/IsAccountless());  // Magican
   if (switches_.force_short_nudge_delay_for_test) {
     scheduler->ForceShortNudgeDelayForTest();
   }
@@ -116,7 +145,7 @@ std::unique_ptr<SyncCycleContext> EngineComponentsFactoryImpl::BuildContext(
     base::TimeDelta poll_interval,
     const std::string& account_email,
     SyncAccessTokenFetcher* sync_access_token_fetcher) {
-  CHECK(!local_sync_backend_folder_.has_value() || !sync_access_token_fetcher);
+  CHECK(!IsAccountless() || !sync_access_token_fetcher);  // Magican
   return std::make_unique<SyncCycleContext>(
       connection_manager, extensions_activity, listeners, debug_info_getter,
       data_type_registry, cache_guid, store_birthday, bag_of_chips,
@@ -131,6 +160,14 @@ EngineComponentsFactoryImpl::BuildConnectionManager(
     return std::make_unique<LoopbackConnectionManager>(
         *local_sync_backend_folder_);
   }
+
+  // Magican: begin
+  if (is_magican_sync_) {
+    CHECK(magican_transport_getter_);
+    return std::make_unique<MagicanSyncConnectionManager>(
+        std::move(magican_transport_getter_).Run(), cancelation_signal);
+  }
+  // Magican: end
 
   CHECK(http_factory_getter_);
   return std::make_unique<SyncServerConnectionManager>(
