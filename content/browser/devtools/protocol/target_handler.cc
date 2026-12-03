@@ -1776,7 +1776,7 @@ Response TargetHandler::GetDevToolsTarget(
   scoped_refptr<DevToolsAgentHostImpl> agent_host =
       DevToolsAgentHostImpl::GetForId(target_id);
 
-  if (!agent_host) {
+  if (!CanAccessTarget(agent_host.get())) {
     return protocol::Response::InvalidParams(kTargetNotFound);
   }
 
@@ -1797,7 +1797,7 @@ Response TargetHandler::OpenDevTools(const std::string& target_id,
   scoped_refptr<DevToolsAgentHostImpl> agent_host =
       DevToolsAgentHostImpl::GetForId(target_id);
 
-  if (!agent_host) {
+  if (!CanAccessTarget(agent_host.get())) {
     return protocol::Response::InvalidParams(kTargetNotFound);
   }
 

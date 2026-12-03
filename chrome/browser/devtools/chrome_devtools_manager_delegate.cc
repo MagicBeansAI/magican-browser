@@ -183,6 +183,20 @@ bool GetExtensionInfo(content::WebContents* wc,
   return true;
 }
 
+content::WebContents* PrivacyTabForTarget(DevToolsAgentHost& target) {
+  auto* contents = target.GetTabForClientAccess();
+  // The frontend can relay commands to the tab it inspects. Apply the tab's
+  // policy even when an external client targets the already-open frontend.
+  while (auto* window = DevToolsWindow::AsDevToolsWindow(contents)) {
+    auto* inspected = window->GetInspectedWebContents();
+    if (!inspected || inspected == contents) {
+      break;
+    }
+    contents = inspected->GetOutermostWebContents();
+  }
+  return contents;
+}
+
 ChromeDevToolsManagerDelegate* g_instance;
 
 }  // namespace
@@ -442,7 +456,7 @@ bool ChromeDevToolsManagerDelegate::AllowClientAccessToTarget(
   using Source = content::DevToolsAgentHostClient::AttachmentSource;
   return source == Source::kExtensionDebugger ||
          source == Source::kDevToolsWindow ||
-         !magican::NoAiTab(agent_host->GetTabForClientAccess());
+         !magican::NoAiTab(PrivacyTabForTarget(*agent_host));
 }
 
 void ChromeDevToolsManagerDelegate::OnNoAiTabChanged(
@@ -452,6 +466,14 @@ void ChromeDevToolsManagerDelegate::OnNoAiTabChanged(
   }
   if (contents) {
     DevToolsAgentHost::NotifyClientAccessChanged(contents.get());
+  }
+  if (contents) {
+    if (auto* window = DevToolsWindow::GetInstanceForInspectedWebContents(
+            contents.get())) {
+      if (auto* frontend = window->GetDevToolsWebContents().get()) {
+        DevToolsAgentHost::NotifyClientAccessChanged(frontend);
+      }
+    }
   }
 }
 
@@ -464,7 +486,7 @@ void ChromeDevToolsManagerDelegate::DetachClientsDeniedAccess(
     auto it = std::ranges::find_if(sessions_, [&](const auto& entry) {
       auto* channel = entry.first;
       auto* host = channel->GetAgentHost();
-      return host->GetTabForClientAccess() == live_tab.get() &&
+      return PrivacyTabForTarget(*host) == live_tab.get() &&
              !AllowClientAccessToTarget(
                  host, channel->GetClient()->GetAttachmentSource());
     });
@@ -505,7 +527,7 @@ void ChromeDevToolsManagerDelegate::ClientDetached(
 
 void ChromeDevToolsManagerDelegate::AgentHostWebContentsChanged(
     DevToolsAgentHost* agent_host) {
-  if (auto* tab = agent_host->GetTabForClientAccess(); magican::NoAiTab(tab)) {
+  if (auto* tab = PrivacyTabForTarget(*agent_host); magican::NoAiTab(tab)) {
     DetachClientsDeniedAccess(tab);
   }
   for (auto& [channel, attachment] : foreign_attachments_) {

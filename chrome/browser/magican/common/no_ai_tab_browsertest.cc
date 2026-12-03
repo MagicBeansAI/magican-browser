@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/common/no_ai_tab.h"
 
+#include <memory>
+#include <string>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -23,11 +25,18 @@
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/buildflags.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "net/dns/mock_host_resolver.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
+
+#if BUILDFLAG(ENABLE_DEVTOOLS_FRONTEND)
+#include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/devtools/devtools_window_testing.h"
+#endif
 
 namespace magican {
 namespace {
@@ -224,6 +233,32 @@ IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, RefusesNativePageCapture) {
   ASSERT_FALSE(png.Get().has_value());
   EXPECT_EQ(png.Get().error(), "Capture target is no longer current");
 }
+
+#if BUILDFLAG(ENABLE_DEVTOOLS_FRONTEND)
+IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, RemoteCannotAttachToLocalFrontend) {
+  auto* window = Window();
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      window, embedded_test_server()->GetURL("/title1.html")));
+  auto* contents = window->GetTabStripModel()->GetActiveWebContents();
+  auto* devtools = DevToolsWindowTesting::OpenDevToolsWindowSync(
+      contents, /*is_docked=*/true);
+  ASSERT_TRUE(devtools);
+  auto frontend = content::DevToolsAgentHost::GetOrCreateFor(
+      devtools->GetDevToolsWebContents());
+  ASSERT_TRUE(frontend);
+  SetNoAiTab(contents, true);
+
+  TestDevToolsClient remote(
+      TestDevToolsClient::AttachmentSource::kRemoteDebugger);
+  const bool attached = frontend->AttachClient(&remote);
+  EXPECT_FALSE(attached);
+  if (attached) {
+    frontend->DetachClient(&remote);
+  }
+  EXPECT_EQ(contents, devtools->GetInspectedWebContents());
+  DevToolsWindowTesting::CloseDevToolsWindowSync(devtools);
+}
+#endif
 
 INSTANTIATE_TEST_SUITE_P(RegularAndIncognito,
                          NoAiTabBrowserTest,

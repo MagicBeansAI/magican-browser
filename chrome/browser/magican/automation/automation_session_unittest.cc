@@ -4470,6 +4470,16 @@ TEST_F(MagicanAutomationSessionTest,
   EXPECT_EQ(FillRole::kFill, fill_match->role);
 
   host_.registry().Own("thread-1", 1);
+  host_.private_tab = 1;
+  const auto refused_private_target =
+      Call(R"({"id":17,"method":"Magican.grantFill",)"
+           R"("params":{"lane":"thread-1","targetId":"T1"}})");
+  EXPECT_EQ(-32602, ErrorCode(refused_private_target));
+  ASSERT_TRUE(refused_private_target.FindStringByDottedPath("error.message"));
+  EXPECT_EQ("targetId is invalid",
+            *refused_private_target.FindStringByDottedPath("error.message"));
+  host_.private_tab = 0;
+
   base::DictValue viewer = Call(
       R"({"id":7,"method":"Magican.grantFill",)"
       R"("params":{"lane":"thread-1","targetId":"T1"}})");

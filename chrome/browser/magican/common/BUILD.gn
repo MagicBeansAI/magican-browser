@@ -8,6 +8,8 @@
 # automation host implements AutomationLink; the menus (P1-menus) and the
 # page signals (P1-signals) use it.
 
+import("//content/browser/devtools/features.gni")
+
 assert(!is_android)
 
 # The Linux peer check, first written for browser.sock (P5-headless S2) and
@@ -113,8 +115,16 @@ source_set("browser_tests") {
     "//chrome/test:test_support",
     "//components/tabs:public",
     "//content/public/browser",
+    "//content/public/common:buildflags",
+    "//url",
     "//content/test:test_support",
     "//net:test_support",
     "//testing/gtest",
   ]
+  if (enable_devtools_frontend) {
+    deps += [
+      "//chrome/browser/devtools",
+      "//chrome/browser/devtools:test_support",
+    ]
+  }
 }
