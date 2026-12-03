@@ -1,0 +1,57 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# The Linux desktop session behind the OS seam (P7-linux,
+# plans/work/out/design-C1impl-p7-linux.md). Linux only: is_linux is false
+# on ChromeOS, which gets none of this. The D-Bus pieces also need use_dbus.
+
+import("//build/config/features.gni")
+
+if (is_linux) {
+  source_set("linux") {
+    # The callers that come to Linux in P7, and the visibility-restricted
+    # seam targets that gain Linux sources in //chrome/browser/magican/os.
+    visibility = [
+      ":unit_tests",
+      "//chrome/browser/magican/credential:*",
+      "//chrome/browser/magican/edge:*",
+      "//chrome/browser/magican/host:*",
+      "//chrome/browser/magican/os:*",
+      "//chrome/browser/magican/setup:*",
+      "//chrome/browser/magican/shell:*",
+    ]
+    sources = [
+      "session_linux.cc",
+      "session_linux.h",
+    ]
+    public_deps = [ "//base" ]
+    if (use_dbus) {
+      sources += [
+        "private_bus_linux.cc",
+        "private_bus_linux.h",
+      ]
+      public_deps += [ "//dbus" ]
+    }
+  }
+
+  source_set("unit_tests") {
+    testonly = true
+    sources = [ "session_linux_unittest.cc" ]
+    deps = [
+      ":linux",
+      "//base",
+      "//testing/gtest",
+    ]
+    if (use_dbus) {
+      sources += [ "secret_service_linux_unittest.cc" ]
+      deps += [
+        "//base/test:test_support",
+        "//chrome/browser/magican/os:credential_store_mutation",
+        "//dbus",
+        "//dbus:test_support",
+        "//testing/gmock",
+      ]
+    }
+  }
+}

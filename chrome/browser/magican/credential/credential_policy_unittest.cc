@@ -33,6 +33,18 @@ ApiOrigin HttpsExample() {
   return ApiOrigin{"https", "notes.example", 443};
 }
 
+TEST(MagicanCredentialPolicy, StoredSecretLimitIsTheAllowlist) {
+  EXPECT_EQ(StoredSecretLimit(kEngineSessionService), kMaxStoredSecretBytes);
+  EXPECT_EQ(StoredSecretLimit(kSetupAdminService), kMaxStoredSecretBytes);
+  EXPECT_EQ(StoredSecretLimit(kEdgeService), kMaxStoredSecretBytes);
+  EXPECT_EQ(StoredSecretLimit(kEdgeGatewayService),
+            kMaxEdgeGatewayEncodedBytes);
+  EXPECT_EQ(StoredSecretLimit(kMacosIdentityService), kMaxStoredSecretBytes);
+  EXPECT_EQ(StoredSecretLimit(kAndroidOwnerService), kMaxStoredSecretBytes);
+  EXPECT_EQ(StoredSecretLimit("ai.magicbeans.other"), std::nullopt);
+  EXPECT_EQ(StoredSecretLimit(""), std::nullopt);
+}
+
 TEST(MagicanCredentialPolicy, NamesTheFiveKeychainServices) {
   EXPECT_TRUE(IsNamedKeychainService(kEngineSessionService));
   EXPECT_TRUE(IsNamedKeychainService(kSetupAdminService));

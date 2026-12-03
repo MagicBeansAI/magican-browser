@@ -6,6 +6,7 @@
 
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "build/build_config.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::settings {
@@ -24,6 +25,17 @@ TEST(MagicanSettingsStore, ConfigPathFollowsTheManifest) {
             ConfigPathForHome(Home(), "linux"));
   EXPECT_TRUE(ConfigPathForHome(base::FilePath(), "macos").empty());
   EXPECT_TRUE(ConfigPathForHome(Home(), "windows").empty());
+}
+
+TEST(MagicanSettingsStore, CurrentOsNameNamesThisBuild) {
+#if BUILDFLAG(IS_MAC)
+  EXPECT_EQ("macos", CurrentOsName());
+#elif BUILDFLAG(IS_LINUX)
+  EXPECT_EQ("linux", CurrentOsName());
+#else
+  EXPECT_TRUE(CurrentOsName().empty());
+  EXPECT_TRUE(ConfigPathForHome(Home(), CurrentOsName()).empty());
+#endif
 }
 
 TEST(MagicanSettingsStore, SocketPathIsTheSupportRunDir) {

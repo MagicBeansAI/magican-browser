@@ -245,6 +245,15 @@
 #include "chrome/browser/magican/automation/default_socket_policy.h"
 #endif
 
+// The D-Bus flag header and its check stay inside IS_LINUX: an undefined
+// BUILDFLAG is not a valid preprocessor expression on other platforms.
+#if BUILDFLAG(IS_LINUX)
+#include "build/config/linux/dbus/buildflags.h"
+#if BUILDFLAG(USE_DBUS)
+#include "chrome/browser/magican/credential/credential_service.h"
+#endif  // BUILDFLAG(USE_DBUS)
+#endif  // BUILDFLAG(IS_LINUX)
+
 #if BUILDFLAG(IS_MAC)
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -1815,6 +1824,19 @@ void ChromeBrowserMainParts::PostBrowserStart() {
     magican::edge::MaybeStartEdgeBrowser(*profiles);
   }
 #endif
+
+#if BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(USE_DBUS)
+  // Magican on the Linux desktop (P7-linux L5): the credential socket, under
+  // the same skip rules as on macOS, so a headless, test, scratch-profile or
+  // third-party-driven launch binds nothing. It stays off unless this host
+  // can verify Magician's root-owned binary as the peer. A build without
+  // D-Bus has no Linux credential store and omits it.
+  if (!magican::automation::ShouldSkipDefaultSockets()) {
+    magican::credential::MaybeStartCredentialBridge();
+  }
+#endif  // BUILDFLAG(USE_DBUS)
+#endif  // BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)
   // Allow ProcessSingleton to process messages.
