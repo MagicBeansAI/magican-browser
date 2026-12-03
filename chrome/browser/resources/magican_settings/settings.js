@@ -164,6 +164,25 @@ try {
 const syncStatus = document.querySelector('#sync-status');
 const syncPending = document.querySelector('#sync-pending');
 const syncRelaunch = document.querySelector('#sync-relaunch');
+const syncRelaunchDismiss = document.querySelector('#sync-relaunch-dismiss');
+// A new browser profile's relaunch belongs to that profile. Refreshing this
+// page reads the current profile, which often has nothing pending, and would
+// hide the handoff. Keep it until relaunch or dismissal.
+let handoffRelaunch = false;
+let handoffMessage = '';
+
+function applyHandoff(serverPending) {
+  syncRelaunchDismiss.hidden = true;
+  if (!handoffRelaunch || serverPending) {
+    return;
+  }
+  syncPending.hidden = false;
+  syncRelaunch.hidden = false;
+  syncRelaunchDismiss.hidden = false;
+  if (handoffMessage) {
+    syncStatus.textContent = handoffMessage;
+  }
+}
 const syncRouteNote = document.querySelector('#sync-route-note');
 const syncRouteLocal = document.querySelector('#sync-route-local');
 const syncRoutePipe = document.querySelector('#sync-route-pipe');
@@ -354,6 +373,7 @@ async function refreshSync() {
     syncDevicesNote.textContent = reply.devices_note || '';
   }
   syncPainting = false;
+  applyHandoff(reply.pending_relaunch);
   if (!reply.on) {
     await refreshSyncProfiles();
   }
@@ -433,11 +453,11 @@ syncNewBrowser.addEventListener('submit', async event => {
     syncBrowserName.value = '';
     syncNewBrowser.hidden = true;
     newBrowserProfileId = '';
-    if (reply.message) {
-      syncStatus.textContent = reply.message;
+    if (reply.pending_relaunch) {
+      handoffRelaunch = true;
+      handoffMessage = reply.message ||
+          'Relaunch Magican to start sync in the new browser profile.';
     }
-    syncPending.hidden = false;
-    syncRelaunch.hidden = false;
   } catch (error) {
     showSyncError(error.message);
   } finally {
@@ -560,6 +580,12 @@ syncJoinCode.addEventListener('click', async () => {
   } finally {
     syncBusy = false;
   }
+});
+
+syncRelaunchDismiss.addEventListener('click', () => {
+  handoffRelaunch = false;
+  handoffMessage = '';
+  void refreshSync();
 });
 
 syncRelaunch.addEventListener('click', async () => {
