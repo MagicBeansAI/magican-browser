@@ -36,6 +36,12 @@ helper or backend grant never renders as Allowed from the browser's grant.
 
 ## Linux
 
+In a Linux desktop package, set `magican_setup_assets_dir` to the
+`build-desktop-setup/` output from the unified-ui source that includes the
+Linux checklist rows and the relocated `PermissionRow`. The Linux rows
+consume the native `notes` field so the session-wide Accessibility disclosure
+is visible before the action, and expose the start-at-login toggle.
+
 The checklist also runs on Linux (P7-linux L14), at the same
 `magican://settings/setup`. Run and Connect stay macOS flows. Linux has no
 per-app grants, so the rows (`setup_linux_rules.h`) are a session switch, a
