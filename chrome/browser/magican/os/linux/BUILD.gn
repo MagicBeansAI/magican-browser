@@ -8,12 +8,14 @@
 
 import("//build/config/features.gni")
 import("//build/config/ozone.gni")
+import("//third_party/webrtc/webrtc.gni")
 
 if (is_linux) {
   source_set("linux") {
     # The callers that come to Linux in P7, and the visibility-restricted
     # seam targets that gain Linux sources in //chrome/browser/magican/os.
     visibility = [
+      ":capture",
       ":unit_tests",
       "//chrome/browser/magican/credential:*",
       "//chrome/browser/magican/edge:*",
@@ -23,6 +25,8 @@ if (is_linux) {
       "//chrome/browser/magican/shell:*",
     ]
     sources = [
+      "capture_rules_linux.cc",
+      "capture_rules_linux.h",
       "permission_rules_linux.cc",
       "permission_rules_linux.h",
       "session_linux.cc",
@@ -61,9 +65,37 @@ if (is_linux) {
     }
   }
 
+  # In-process screen capture through webrtc (L7), kept out of :linux so the
+  # credential socket does not link the capturers.
+  source_set("capture") {
+    visibility = [
+      ":unit_tests",
+      "//chrome/browser/magican/host:*",
+      "//chrome/browser/magican/os:permission_request",
+    ]
+    sources = [
+      "capture_linux.cc",
+      "capture_linux.h",
+    ]
+    public_deps = [ "//chrome/browser/magican/os" ]
+    deps = [
+      ":linux",
+      "//base",
+      "//content/public/browser",
+      "//third_party/webrtc_overrides:webrtc_component",
+      "//ui/gfx/codec",
+      "//ui/gfx/geometry",
+    ]
+    if (rtc_use_pipewire) {
+      configs +=
+          [ "//third_party/webrtc/modules/desktop_capture:pipewire_config" ]
+    }
+  }
+
   source_set("unit_tests") {
     testonly = true
     sources = [
+      "capture_rules_linux_unittest.cc",
       "permission_rules_linux_unittest.cc",
       "session_linux_unittest.cc",
     ]
