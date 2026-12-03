@@ -20,7 +20,7 @@ namespace magican::edge {
 namespace {
 
 base::Value Json(std::string_view json) {
-  std::optional<base::Value> value = base::JSONReader::Read(json);
+  std::optional<base::Value> value = base::JSONReader::Read(json, base::JSON_PARSE_RFC);
   EXPECT_TRUE(value) << json;
   return value ? std::move(*value) : base::Value();
 }

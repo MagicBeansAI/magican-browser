@@ -108,7 +108,7 @@ class FakeControlEndpoint : public automation::PrivateEndpoint {
     state_->closed = std::move(closed);
   }
   bool Send(std::string_view message) override {
-    state_->sent.push_back(*base::JSONReader::ReadDict(message));
+    state_->sent.push_back(*base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC));
     return true;
   }
 

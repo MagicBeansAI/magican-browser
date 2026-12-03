@@ -108,7 +108,7 @@ class FakeEndpoint : public automation::PrivateEndpoint {
     record_->closed = std::move(closed);
   }
   bool Send(std::string_view message) override {
-    std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(message);
+    std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC);
     EXPECT_TRUE(parsed) << message;
     if (parsed) {
       record_->sent.push_back(std::move(*parsed));
@@ -686,14 +686,14 @@ class MagicanEdgeBrowserTunnelTest : public MagicanEdgeBrowserControlTest {
 
   Invocation Command(std::string_view json, std::string_view key = "key") {
     Invocation invocation =
-        MakeInvocation("command", "run-1", 1, *base::JSONReader::Read(json));
+        MakeInvocation("command", "run-1", 1, *base::JSONReader::Read(json, base::JSON_PARSE_RFC));
     invocation.idempotency_key = std::string(key);
     return invocation;
   }
 
   static base::DictValue Result(std::string_view json) {
     base::DictValue message;
-    message.Set("result", *base::JSONReader::Read(json));
+    message.Set("result", *base::JSONReader::Read(json, base::JSON_PARSE_RFC));
     return message;
   }
 
