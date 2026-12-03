@@ -28,6 +28,10 @@ namespace magican::helpers {
 class DropSpeechCapture;
 }
 
+namespace tabs {
+class TabInterface;
+}
+
 namespace magican::drop_lite {
 
 class DropLiteDocument final
@@ -60,6 +64,7 @@ class DropLiteDocument final
   void OnVisibilityChanged(content::Visibility visibility) override;
   void PrimaryPageChanged(content::Page& page) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
+  void OnTabDeactivating(tabs::TabInterface* tab);
   void Notify();
   bool Current() const;
   bool Foreground() const;
@@ -70,11 +75,14 @@ class DropLiteDocument final
   void StartCapture();
   void ReleaseCapture();
   void CancelCapture();
+  base::DictValue CapturePayload() const;
   void FinishCapture(uint64_t generation, std::string transcript);
-  bool Speak(std::string_view text);
+  bool Speak(const base::DictValue& args);
+  bool PlayNextUtterance();
   void StopSpeaking();
   void OnSpeechEnded(bool finished);
   void Interrupt();
+  void InterruptSpeech();
 
   bool active_ = false;
   std::deque<base::DictValue> events_;
@@ -85,7 +93,8 @@ class DropLiteDocument final
   scoped_refptr<helpers::DropSpeechCapture> capture_;
   bool released_ = false;
   uint64_t capture_generation_ = 0;
-  bool listen_authorized_ = false;
+  std::string last_capture_id_;
+  base::CallbackListSubscription tab_deactivation_subscription_;
   base::CallbackListSubscription no_ai_subscription_;
   base::WeakPtrFactory<DropLiteDocument> weak_factory_{this};
   DOCUMENT_USER_DATA_KEY_DECL();

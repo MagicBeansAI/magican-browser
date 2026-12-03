@@ -19,6 +19,7 @@ source_set("drop_lite") {
     "//chrome/browser/profiles:profile",
     "//chrome/common:constants",
     "//chrome/common:magican_ui_origin",
+    "//components/tabs:public",
     "//ui/gfx",
     "//url",
   ]
