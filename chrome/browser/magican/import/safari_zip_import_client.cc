@@ -26,7 +26,6 @@ namespace magican::browser_import {
 
 using ChromiumSummary = ChromiumPasswordImportSession::Summary;
 using Outcome = ChromiumPasswordImportSession::Outcome;
-using password_manager::ImportEntry;
 using password_manager::ImportResults;
 using user_data_importer::ContentBookmarkParser;
 using user_data_importer::CountOrError;
@@ -75,6 +74,7 @@ SafariZipImportClient::SafariZipImportClient(
           .payment_cards = false,
           .profile_password_store = true,
           .report_preparation_errors = true,
+          .max_uncompressed_entry_bytes = 64 * 1024 * 1024,
       });
   if ((items & FAVORITES) && !bookmarks->loaded()) {
     bookmark_observation_.Observe(bookmarks);
@@ -158,10 +158,9 @@ void SafariZipImportClient::OnPasswordsReady(
     passwords_.Run(summary);
   } else if (results->status == ImportResults::CONFLICTS) {
     for (const ImportEntry& entry : results->displayed_entries) {
-      if (entry.status == ImportEntry::CONFLICT_PROFILE ||
-          entry.status == ImportEntry::CONFLICT_ACCOUNT) {
-        summary.conflicts.push_back({entry.id, entry.url, entry.username});
-      }
+      // The shared importer labels conflict candidates VALID. The enclosing
+      // CONFLICTS status is what makes these entries selectable.
+      summary.conflicts.push_back({entry.id, entry.url, entry.username});
     }
     if (!summary.conflicts.empty()) {
       summary.outcome = Outcome::kConflicts;
@@ -214,6 +213,10 @@ void SafariZipImportClient::OnBookmarksAndReadingListImported(
 
 void SafariZipImportClient::OnHistoryImported(size_t count) {
   item_.Run(HISTORY, count, std::nullopt);
+}
+
+void SafariZipImportClient::OnHistoryImportFailed(size_t count) {
+  item_.Run(HISTORY, count, ItemError::kSourceMalformed);
 }
 
 void SafariZipImportClient::OnPasswordsImported(const ImportResults& results) {

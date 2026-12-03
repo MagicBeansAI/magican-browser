@@ -194,8 +194,8 @@ class ImportRun : public importer::ImporterProgressObserver,
                          const ChromiumPasswordImportSession::Summary& summary);
   void DestroySessionSoon(size_t run);
   void DoCancel();
-  // Ends every row that is not terminal or waiting for a choice as
-  // cancelled (or `error` when given, as failed).
+  // Ends each open row as cancelled (or failed if an error was given).
+  // Preserves rows whose conflict choices remain available.
   void EndOpenRows(size_t run, std::optional<ItemError> error);
   void FailRunsOfTarget(size_t target, ItemError error);
   void MaybeFinish();

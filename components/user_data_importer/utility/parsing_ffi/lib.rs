@@ -89,6 +89,7 @@ mod ffi {
         fn unzip(
             self: &mut ZipFileArchive,
             file_type: FileType,
+            max_output_bytes: usize,
             mut output_bytes: Pin<&mut CxxString>,
         ) -> bool;
         fn parse_safari_history(

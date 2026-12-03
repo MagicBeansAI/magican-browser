@@ -151,6 +151,7 @@ impl ZipFileArchive {
     pub fn unzip(
         self: &mut ZipFileArchive,
         file_type: ffi::FileType,
+        max_output_bytes: usize,
         mut output_bytes: Pin<&mut CxxString>,
     ) -> bool {
         // Only Bookmarks and Passwords unzip the file as raw data. Other types use JSON
@@ -163,9 +164,18 @@ impl ZipFileArchive {
             if should_process_file(outpath, file_type) {
                 // Read the first file matching the requested type found within the zip file.
                 let mut file_contents = String::new();
-                if file.read_to_string(&mut file_contents).is_err() {
-                    return Some(false);
+                let read_result = if max_output_bytes == 0 {
+                    file.read_to_string(&mut file_contents)
+                } else {
+                    // The declared size alone cannot bound archive expansion.
+                    file.take((max_output_bytes as u64).saturating_add(1))
+                        .read_to_string(&mut file_contents)
                 };
+                if read_result.is_err()
+                    || (max_output_bytes != 0 && file_contents.len() > max_output_bytes)
+                {
+                    return Some(false);
+                }
 
                 // Copy the contents of the file to the output.
                 if !file_contents.is_empty() {

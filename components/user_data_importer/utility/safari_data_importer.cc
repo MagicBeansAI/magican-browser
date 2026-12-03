@@ -286,7 +286,9 @@ SafariDataImporter::SafariDataImporter(
     SafariImportOptions options)
     : blocking_queue_(base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::TaskPriority::USER_VISIBLE})),
-      blocking_worker_(blocking_queue_, std::move(bookmark_parser)),
+      blocking_worker_(blocking_queue_,
+                       std::move(bookmark_parser),
+                       options.max_uncompressed_entry_bytes),
       password_importer_(std::make_unique<password_manager::PasswordImporter>(
           CHECK_DEREF(presenter),
           /*user_confirmation_required=*/true)),
@@ -428,8 +430,10 @@ void SafariDataImporter::CancelImport() {
 }
 
 SafariDataImporter::BlockingWorker::BlockingWorker(
-    std::unique_ptr<BookmarkParser> bookmark_parser)
-    : bookmark_parser_(std::move(bookmark_parser)) {}
+    std::unique_ptr<BookmarkParser> bookmark_parser,
+    size_t max_uncompressed_entry_bytes)
+    : bookmark_parser_(std::move(bookmark_parser)),
+      max_uncompressed_entry_bytes_(max_uncompressed_entry_bytes) {}
 
 SafariDataImporter::BlockingWorker::~BlockingWorker() = default;
 
@@ -457,7 +461,8 @@ void SafariDataImporter::BlockingWorker::CloseZipFileArchive() {
 std::string SafariDataImporter::BlockingWorker::Unzip(FileType filetype) {
   std::string output_bytes;
   if (!zip_file_archive_ ||
-      !(*zip_file_archive_)->unzip(filetype, output_bytes)) {
+      !(*zip_file_archive_)
+           ->unzip(filetype, max_uncompressed_entry_bytes_, output_bytes)) {
     return std::string();
   }
   return output_bytes;
@@ -801,7 +806,7 @@ void SafariDataImporter::OnHistoryImportFailed() {
   metrics_recorder_.history_metrics().LogOutcome(
       DataTypeMetrics::ImportOutcome::kFailure);
   metrics_recorder_.history_metrics().OnImportFinished(history_urls_imported_);
-  client_->OnHistoryImported(history_urls_imported_);
+  client_->OnHistoryImportFailed(history_urls_imported_);
 }
 
 void SafariDataImporter::OnHistoryImportCompleted() {

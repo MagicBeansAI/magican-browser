@@ -71,6 +71,7 @@ class SafariZipImportClient final
   void OnBookmarksAndReadingListImported(size_t bookmarks,
                                          size_t reading_list) override;
   void OnHistoryImported(size_t count) override;
+  void OnHistoryImportFailed(size_t count) override;
   void OnPasswordsImported(
       const password_manager::ImportResults& results) override;
   void OnPaymentCardsImported(size_t) override;

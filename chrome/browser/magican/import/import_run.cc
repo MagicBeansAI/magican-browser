@@ -692,7 +692,8 @@ void ImportRun::DoCancel() {
 void ImportRun::EndOpenRows(size_t run, std::optional<ItemError> error) {
   for (size_t row_index : runs_[run].rows) {
     const ProgressRow& row = rows_[row_index];
-    if (row.IsTerminal() || row.state == RowState::kNeedsChoice) {
+    if (row.IsTerminal() || (row.state == RowState::kNeedsChoice &&
+                             !runs_[run].conflicts.empty())) {
       continue;
     }
     if (error) {
@@ -723,6 +724,10 @@ void ImportRun::OnProfileWillBeDestroyed(Profile* profile) {
       }
       if (current_run_ == i && host_) {
         host_->Cancel();
+      } else if (current_run_ == i && run.safari_zip) {
+        current_run_.reset();
+        PostToSelf(base::BindOnce(&ImportRun::StartNextRun,
+                                  weak_factory_.GetWeakPtr()));
       }
       // The session's password stores belong to `profile`: it must go now.
       run.conflicts.clear();

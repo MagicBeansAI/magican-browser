@@ -66,6 +66,8 @@ class SafariDataImportClient {
   // entries which were successfully imported.
   virtual void OnHistoryImported(size_t count) = 0;
 
+  virtual void OnHistoryImportFailed(size_t count) { OnHistoryImported(count); }
+
   // Invoked when importing of passwords has completed. The results object
   // includes detailed information about any errors that were encountered (such
   // as a password which did not have a valid URL), which can be used to surface

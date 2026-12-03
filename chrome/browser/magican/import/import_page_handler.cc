@@ -195,10 +195,9 @@ ImportPageHandler::Discovery Discover() {
       discovery.default_browser_bundle_id,
       base::BindRepeating(&importer::IsBundleRunning));
   discovery.safari_disk_access = browser_import::ReadSafariFullDiskAccess();
-  if (discovery.safari_disk_access == "granted") {
-    if (auto safari = browser_import::DiscoverSafariProfile()) {
-      discovery.profiles.push_back(std::move(*safari));
-    }
+  if (auto safari =
+          browser_import::DiscoverSafariProfile(discovery.safari_disk_access)) {
+    discovery.profiles.push_back(std::move(*safari));
   }
   return discovery;
 }
@@ -459,7 +458,7 @@ void ImportPageHandler::PickFile(base::Value callback_id,
     Reject(callback_id, ErrorCode::kBadArguments);
     return;
   }
-  if (file_dialog_ || picked_files_.size() >= 16) {
+  if (file_dialog_) {
     Reject(callback_id, ErrorCode::kBusy);
     return;
   }
@@ -536,10 +535,15 @@ void ImportPageHandler::OnPickedFileChecked(base::Value callback_id,
                                             std::string kind,
                                             base::FilePath path,
                                             bool valid) {
-  if (!valid || picked_files_.size() >= 16) {
-    Reject(callback_id, valid ? ErrorCode::kBusy : ErrorCode::kFileUnreadable);
+  if (!valid) {
+    Reject(callback_id, ErrorCode::kFileUnreadable);
     return;
   }
+  // Each document keeps its most recent file of each kind. Retain the CSV
+  // token while an import still holds it for conflict resolution or deletion.
+  std::erase_if(picked_files_, [&](const auto& entry) {
+    return entry.second.kind == kind && (!csv_ || entry.first != csv_->token);
+  });
   const std::string token = base::Uuid::GenerateRandomV4().AsLowercaseString();
   auto [found, inserted] =
       picked_files_.try_emplace(token, PickedFile{kind, path, std::nullopt});
@@ -696,7 +700,6 @@ void ImportPageHandler::OnCsvResult(
     bool resolving,
     const password_manager::ImportResults& results) {
   using ImportResults = password_manager::ImportResults;
-  using ImportEntry = password_manager::ImportEntry;
   browser_import::ProgressRow row;
   row.run_id = "csv";
   row.item = user_data_importer::PASSWORDS;
@@ -705,10 +708,6 @@ void ImportPageHandler::OnCsvResult(
   if (results.status == ImportResults::CONFLICTS) {
     row.state = browser_import::RowState::kNeedsChoice;
     for (const auto& entry : results.displayed_entries) {
-      if (entry.status != ImportEntry::CONFLICT_PROFILE &&
-          entry.status != ImportEntry::CONFLICT_ACCOUNT) {
-        continue;
-      }
       csv_->offered_conflicts.push_back(entry.id);
       conflicts.Append(base::DictValue()
                            .Set("id", entry.id)
@@ -1088,7 +1087,9 @@ void ImportPageHandler::Start(const base::Value& callback_id,
     Reject(callback_id, ErrorCode::kNeedsUserActivation);
     return;
   }
-  if (!plan_ || plan_->plan_id != *plan_id || !IsPlanCurrent(*plan_)) {
+  if (!plan_ || plan_->plan_id != *plan_id || !IsPlanCurrent(*plan_) ||
+      (plan_->source_id == kSafariSource &&
+       browser_import::ReadSafariFullDiskAccess() != "granted")) {
     Reject(callback_id, ErrorCode::kPlanStale);
     return;
   }

@@ -7,13 +7,18 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "components/user_data_importer/common/importer_data_types.h"
 
 namespace magican::browser_import {
 
 std::string ReadSafariFullDiskAccess();
-std::optional<user_data_importer::SourceProfile> DiscoverSafariProfile();
+std::optional<user_data_importer::SourceProfile> DiscoverSafariProfile(
+    std::string_view full_disk_access);
+std::optional<user_data_importer::SourceProfile> DiscoverSafariProfile(
+    const base::FilePath& library,
+    std::string_view full_disk_access);
 bool OpenFullDiskAccessSettings();
 
 }  // namespace magican::browser_import

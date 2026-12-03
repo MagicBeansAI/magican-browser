@@ -86,14 +86,12 @@ std::optional<PasswordChoice> PasswordChoiceFromName(std::string_view name);
 // each code, and no native text can reach it.
 base::DictValue MakeRejection(ErrorCode code);
 
-// The ImportItem bits the page knows for Chromium-family sources, in display
-// order (A.2): bookmarks, history, passwords, search_engines, autofill,
-// home_page.
+// The ImportItem bits the page knows, in display order (A.2). Each source
+// advertises the subset of these that it can provide.
 base::span<const user_data_importer::ImportItem> SupportedItems();
 // The page's name for one of SupportedItems(); "" for any other bit.
 std::string_view ItemName(user_data_importer::ImportItem item);
-// The bit for a page item name; nullopt for unknown names and for page items
-// with no Chromium-family import yet (reading_list, extensions, ...).
+// The bit for a page item name; nullopt for items no importer supports.
 std::optional<user_data_importer::ImportItem> ItemFromName(
     std::string_view name);
 // `items` (an ImportItem mask) as page names, in display order.

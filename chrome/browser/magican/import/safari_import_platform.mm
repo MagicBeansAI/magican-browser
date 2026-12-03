@@ -16,10 +16,21 @@ std::string ReadSafariFullDiskAccess() {
   return credential::ReadMacFullDiskAccess();
 }
 
-std::optional<user_data_importer::SourceProfile> DiscoverSafariProfile() {
-  const base::FilePath library = base::apple::GetUserLibraryPath();
+std::optional<user_data_importer::SourceProfile> DiscoverSafariProfile(
+    std::string_view full_disk_access) {
+  if (full_disk_access != "granted") {
+    return std::nullopt;
+  }
+  return DiscoverSafariProfile(base::apple::GetUserLibraryPath(),
+                               full_disk_access);
+}
+
+std::optional<user_data_importer::SourceProfile> DiscoverSafariProfile(
+    const base::FilePath& library,
+    std::string_view full_disk_access) {
   uint16_t items = user_data_importer::NONE;
-  if (library.empty() || !SafariImporterCanImport(library, &items)) {
+  if (full_disk_access != "granted" || library.empty() ||
+      !SafariImporterCanImport(library, &items)) {
     return std::nullopt;
   }
   user_data_importer::SourceProfile profile;

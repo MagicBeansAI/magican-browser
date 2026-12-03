@@ -99,6 +99,7 @@ source_set("unit_tests") {
   sources = [
     "import_plan_unittest.cc",
     "import_types_unittest.cc",
+    "safari_import_platform_unittest.cc",
   ]
   deps = [
     ":import",

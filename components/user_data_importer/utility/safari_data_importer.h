@@ -52,6 +52,8 @@ struct SafariImportOptions {
   bool payment_cards = true;
   bool profile_password_store = false;
   bool report_preparation_errors = false;
+  // Zero uses the legacy behavior. Desktop bounds the actual unzip output.
+  size_t max_uncompressed_entry_bytes = 0;
 };
 
 // Main model-layer object for extracting and importing user data from a bundle
@@ -110,7 +112,8 @@ class SafariDataImporter {
   // `SafariDataImporter`.
   class BlockingWorker {
    public:
-    explicit BlockingWorker(std::unique_ptr<BookmarkParser> bookmark_parser);
+    BlockingWorker(std::unique_ptr<BookmarkParser> bookmark_parser,
+                   size_t max_uncompressed_entry_bytes);
     ~BlockingWorker();
 
     // Creates the zip file Rust archive from file provided by "zip_filename".
@@ -183,6 +186,7 @@ class SafariDataImporter {
 
     // The model-layer object used to parse bookmarks from an HTML file.
     std::unique_ptr<BookmarkParser> bookmark_parser_;
+    const size_t max_uncompressed_entry_bytes_;
 
     // The Rust zip file archive.
     std::optional<rust::Box<ZipFileArchive>> zip_file_archive_;
