@@ -2,37 +2,44 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_LINUX_PEER_RULES_H_
-#define CHROME_BROWSER_MAGICAN_AUTOMATION_LINUX_PEER_RULES_H_
+#ifndef CHROME_BROWSER_MAGICAN_COMMON_LINUX_PEER_RULES_H_
+#define CHROME_BROWSER_MAGICAN_COMMON_LINUX_PEER_RULES_H_
 
-#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
-// The pure rules of the Linux browser.sock peer check (P5-headless S2,
-// plans/work/out/design-C2-p5-headless-shell.md §2.4). Linux has no code
-// signatures, so a peer is admitted when its running executable is the very
-// file (device and inode) of an admitted binary that only root can change.
-// The syscalls live in peer_verifier_linux.cc; everything here is
-// platform-neutral so it is unit-tested on every desktop platform.
-namespace magican::automation::linux_peer {
+#include "base/containers/span.h"
 
-// An admitted binary and the signing identifier it stands for. The
-// identifiers are client_identity.cc's, so MayClaimClient applies unchanged.
+// The pure rules of the Linux peer check, first written for browser.sock
+// (P5-headless S2, plans/work/out/design-C2-p5-headless-shell.md §2.4) and
+// shared since P7-linux L2 with the credential socket and the desktop
+// control channel. Linux has no code signatures, so a peer is admitted when
+// its running executable is the very file (device and inode) of an admitted
+// binary that only root can change. The syscalls live in
+// linux_peer_verifier.cc; everything here is platform-neutral so it is
+// unit-tested on every desktop platform.
+namespace magican::linux_peer {
+
+// An admitted binary and the signing identifier it stands for. Each socket
+// owner lists its own admitted binaries, fixed at build time, so a
+// launcher's flags or environment cannot widen them. The views must refer
+// to static storage.
 struct AdmittedBinary {
   std::string_view path;
   std::string_view signing_identifier;
 };
 
-// Fixed at build time: a launcher's flags or environment cannot widen it.
-// The server image installs both root-owned (Dockerfile, P5-headless S4).
-inline constexpr auto kAdmittedBinaries = std::to_array<AdmittedBinary>({
-    {"/opt/magician/bin/magician", "com.magicbeans.magician"},
-    {"/opt/magician/bin/agent-browser", "ai.magicbeans.magican.agent-browser"},
-});
+// The binaries Magician's root-owned package installs (the server image's
+// Dockerfile, P5-headless S4, and the desktop deb/rpm, P7-linux L15). The
+// identifiers are automation client_identity.cc's, so MayClaimClient
+// applies unchanged on browser.sock.
+inline constexpr AdmittedBinary kMagicianBinary = {
+    "/opt/magician/bin/magician", "com.magicbeans.magician"};
+inline constexpr AdmittedBinary kAgentBrowserBinary = {
+    "/opt/magician/bin/agent-browser", "ai.magicbeans.magican.agent-browser"};
 
 // What lstat(2) said about one path component.
 struct NodeInfo {
@@ -76,12 +83,13 @@ bool EnvironHasLoaderOverride(std::string_view block);
 bool PtraceScopeIsRestricted(std::string_view contents);
 
 // The signing identifier of the admitted binary whose identity is
-// `executable`. `trusted_ids[i]` is kAdmittedBinaries[i]'s identity, or
+// `executable`. `trusted_ids[i]` is `admitted[i]`'s identity, or
 // std::nullopt when that binary is missing or fails IsTrustedNode.
 std::optional<std::string_view> MatchAdmitted(
     const FileId& executable,
+    base::span<const AdmittedBinary> admitted,
     const std::vector<std::optional<FileId>>& trusted_ids);
 
-}  // namespace magican::automation::linux_peer
+}  // namespace magican::linux_peer
 
-#endif  // CHROME_BROWSER_MAGICAN_AUTOMATION_LINUX_PEER_RULES_H_
+#endif  // CHROME_BROWSER_MAGICAN_COMMON_LINUX_PEER_RULES_H_

@@ -2,23 +2,25 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include "chrome/browser/magican/automation/linux_peer_rules.h"
+#include "chrome/browser/magican/common/linux_peer_rules.h"
 
-#include <algorithm>
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include "chrome/browser/magican/automation/client_identity.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
-namespace magican::automation::linux_peer {
+namespace magican::linux_peer {
 namespace {
 
 using ::testing::ElementsAre;
 using ::testing::IsEmpty;
+
+constexpr auto kTwoBinaries =
+    std::to_array<AdmittedBinary>({kMagicianBinary, kAgentBrowserBinary});
 
 NodeInfo Directory(uint32_t uid, uint32_t permissions) {
   NodeInfo node;
@@ -81,27 +83,9 @@ TEST(MagicanLinuxPeerRulesTest, PathPrefixesRefuseUnnormalizedPaths) {
   EXPECT_THAT(PathPrefixes("/opt/../tmp/magician"), IsEmpty());
 }
 
-TEST(MagicanLinuxPeerRulesTest, EveryAdmittedPathIsNormalized) {
-  for (const AdmittedBinary& binary : kAdmittedBinaries) {
-    EXPECT_FALSE(PathPrefixes(binary.path).empty()) << binary.path;
-  }
-}
-
-TEST(MagicanLinuxPeerRulesTest, AdmittedIdentifiersMatchClientIdentity) {
-  const std::vector<std::string> identifiers = AdmittedSigningIdentifiers();
-  for (const AdmittedBinary& binary : kAdmittedBinaries) {
-    EXPECT_TRUE(std::ranges::contains(identifiers,
-                                      std::string(binary.signing_identifier)))
-        << binary.signing_identifier;
-  }
-  // The path decides which clients a peer may claim.
-  const PeerIdentity magician = PeerIdentity::Verified(
-      std::string(kAdmittedBinaries[0].signing_identifier));
-  const PeerIdentity agent_browser = PeerIdentity::Verified(
-      std::string(kAdmittedBinaries[1].signing_identifier));
-  EXPECT_TRUE(MayClaimClient(magician, "magician"));
-  EXPECT_TRUE(MayClaimClient(agent_browser, "agent-browser"));
-  EXPECT_FALSE(MayClaimClient(agent_browser, "magician"));
+TEST(MagicanLinuxPeerRulesTest, PackagedBinaryPathsAreNormalized) {
+  EXPECT_FALSE(PathPrefixes(kMagicianBinary.path).empty());
+  EXPECT_FALSE(PathPrefixes(kAgentBrowserBinary.path).empty());
 }
 
 TEST(MagicanLinuxPeerRulesTest, LoaderOverridesAreFound) {
@@ -140,24 +124,41 @@ TEST(MagicanLinuxPeerRulesTest, MatchAdmittedComparesDeviceAndInode) {
   const FileId magician{1, 100};
   const FileId agent_browser{1, 200};
   const std::vector<std::optional<FileId>> trusted = {magician, agent_browser};
-  EXPECT_EQ(MatchAdmitted(magician, trusted),
-            kAdmittedBinaries[0].signing_identifier);
-  EXPECT_EQ(MatchAdmitted(agent_browser, trusted),
-            kAdmittedBinaries[1].signing_identifier);
+  EXPECT_EQ(MatchAdmitted(magician, kTwoBinaries, trusted),
+            kMagicianBinary.signing_identifier);
+  EXPECT_EQ(MatchAdmitted(agent_browser, kTwoBinaries, trusted),
+            kAgentBrowserBinary.signing_identifier);
   // Same inode on another device is another file.
-  EXPECT_EQ(MatchAdmitted(FileId{2, 100}, trusted), std::nullopt);
-  EXPECT_EQ(MatchAdmitted(FileId{1, 300}, trusted), std::nullopt);
+  EXPECT_EQ(MatchAdmitted(FileId{2, 100}, kTwoBinaries, trusted),
+            std::nullopt);
+  EXPECT_EQ(MatchAdmitted(FileId{1, 300}, kTwoBinaries, trusted),
+            std::nullopt);
 }
 
 TEST(MagicanLinuxPeerRulesTest, UntrustedBinariesMatchNothing) {
   const FileId magician{1, 100};
-  EXPECT_EQ(MatchAdmitted(magician, {std::nullopt, std::nullopt}),
-            std::nullopt);
-  EXPECT_EQ(MatchAdmitted(magician, {}), std::nullopt);
+  EXPECT_EQ(
+      MatchAdmitted(magician, kTwoBinaries, {std::nullopt, std::nullopt}),
+      std::nullopt);
+  EXPECT_EQ(MatchAdmitted(magician, kTwoBinaries, {}), std::nullopt);
   // A trusted agent-browser does not admit an untrusted magician.
-  EXPECT_EQ(MatchAdmitted(magician, {std::nullopt, FileId{1, 200}}),
+  EXPECT_EQ(
+      MatchAdmitted(magician, kTwoBinaries, {std::nullopt, FileId{1, 200}}),
+      std::nullopt);
+}
+
+TEST(MagicanLinuxPeerRulesTest, OnlyTheOwnersListIsMatched) {
+  // A socket that admits Magician alone ignores a trusted id past its list,
+  // so agent-browser's file does not pass the credential socket.
+  const std::vector<std::optional<FileId>> trusted = {FileId{1, 100},
+                                                      FileId{1, 200}};
+  const std::array<AdmittedBinary, 1> magician_only = {kMagicianBinary};
+  EXPECT_EQ(MatchAdmitted(FileId{1, 100}, magician_only, trusted),
+            kMagicianBinary.signing_identifier);
+  EXPECT_EQ(MatchAdmitted(FileId{1, 200}, magician_only, trusted),
             std::nullopt);
+  EXPECT_EQ(MatchAdmitted(FileId{1, 100}, {}, trusted), std::nullopt);
 }
 
 }  // namespace
-}  // namespace magican::automation::linux_peer
+}  // namespace magican::linux_peer
