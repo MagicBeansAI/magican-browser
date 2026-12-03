@@ -163,7 +163,7 @@ struct Blake3Output {
     std::array<uint8_t, 32> bytes = {};
     for (size_t i = 0; i < value.size(); ++i) {
       const auto encoded = base::U32ToLittleEndian(base::span(value)[i]);
-      base::span(bytes).subspan(i * 4, 4).copy_from(encoded);
+      base::span(bytes).subspan(i * 4, 4u).copy_from(encoded);
     }
     return base::HexEncodeLower(bytes);
   }
@@ -200,10 +200,10 @@ Blake3Output Blake3ParentOutput(const Blake3ChainingValue& left,
   output.length = kBlake3BlockBytes;
   for (size_t i = 0; i < left.size(); ++i) {
     base::span(output.block)
-        .subspan(i * 4, 4)
+        .subspan(i * 4, 4u)
         .copy_from(base::U32ToLittleEndian(base::span(left)[i]));
     base::span(output.block)
-        .subspan(32 + i * 4, 4)
+        .subspan(32 + i * 4, 4u)
         .copy_from(base::U32ToLittleEndian(base::span(right)[i]));
   }
   return output;
@@ -289,7 +289,7 @@ Blake3Hasher::Blake3Hasher(base::span<const uint8_t, 32> key)
   auto chaining = base::span(initial_chaining_);
   for (size_t index = 0; index < chaining.size(); ++index) {
     chaining[index] =
-        base::U32FromLittleEndian(key.subspan(index * 4, 4).first<4>());
+        base::U32FromLittleEndian(key.subspan(index * 4, 4u).first<4>());
   }
 }
 

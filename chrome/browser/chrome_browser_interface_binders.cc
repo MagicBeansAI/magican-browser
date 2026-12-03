@@ -567,7 +567,7 @@ void PopulateChromeFrameBinders(
       &badging::BadgeManager::BindFrameReceiverIfAllowed);
   map->Add<blink::mojom::PersistentRendererPrefsService>(
       &PersistentRendererPrefsManager::BindFrameReceiver);
-  if (base::FeatureList::IsEnabled(features::kWebPayments)) {
+  if (base::FeatureList::IsEnabled(::features::kWebPayments)) {
     map->Add<payments::mojom::PaymentRequest>(&payments::CreatePaymentRequest);
   }
   if ((base::FeatureList::IsEnabled(blink::features::kWebAppInstallation) ||

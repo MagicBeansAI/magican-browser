@@ -27,6 +27,7 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
@@ -257,7 +258,7 @@ bool AdmitAttention(const base::DictValue& params) {
          page.query() == "native_attention=1&notch_attention=1";
 }
 
-id JSONValue(const base::Value& value) {
+id JSONValue(base::ValueView value) {
   auto json = base::WriteJson(value);
   if (!json) {
     return nil;
@@ -374,7 +375,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   NSArray* _notchRuns;
   NSNumber* _notchCount;
   BOOL _reducedMotion;
-  const SurfaceSpec* _spec;
+  raw_ptr<const SurfaceSpec> _spec;
   base::RepeatingCallback<void(magican::helpers::Message)> _emitEvent;
   std::string _captureId;
   void (^_captureReply)(id, NSString*);
@@ -1608,7 +1609,8 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
       reply(nil, @"Browser path refused");
       return YES;
     }
-    payload.Set("verb", "open").Set("path", base::SysNSStringToUTF8(path));
+    payload.Set("verb", "open");
+    payload.Set("path", base::SysNSStringToUTF8(path));
     YieldToBrowser();
   } else {
     NSNumber* value = FiniteNumber(args[@"count"]);
@@ -1617,13 +1619,15 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
       reply(nil, @"Invalid approval count");
       return YES;
     }
-    payload.Set("verb", "count").Set("count", value.intValue);
+    payload.Set("verb", "count");
+    payload.Set("count", value.intValue);
   }
   const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
   NSString* key = base::SysUTF8ToNSString(id);
   _shellReplies[key] = [reply copy];
+  payload.Set("id", id);
   _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
-                  "desktop.shell.request", payload.Set("id", id).Clone()});
+                  "desktop.shell.request", std::move(payload)});
   __weak MagicanDesktopSurface* weak = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC),
                  dispatch_get_main_queue(), ^{
@@ -1686,7 +1690,7 @@ namespace magican::helpers {
 
 namespace {
 
-NSMutableDictionary<NSString*, MagicanDesktopSurface*>*& Surfaces() {
+NSMutableDictionary<NSString*, MagicanDesktopSurface*>* __strong& Surfaces() {
   static NSMutableDictionary<NSString*, MagicanDesktopSurface*>* surfaces;
   return surfaces;
 }
