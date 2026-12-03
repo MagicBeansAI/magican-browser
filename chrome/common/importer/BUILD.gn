@@ -150,15 +150,20 @@ if (!is_android) {
     sources = [
       "chromium_browser_registry_unittest.cc",
       "firefox_importer_utils_unittest.cc",
+      "profile_import_traits_unittest.cc",
     ]
     deps = [
       ":importer",
+      ":interfaces",
       "//base",
       "//base/test:test_support",
       "//chrome/app:generated_resources",
+      "//components/user_data_importer/common",
+      "//mojo/public/cpp/test_support:test_utils",
       "//testing/gmock",
       "//testing/gtest",
       "//ui/base",
+      "//url",
     ]
   }
 }

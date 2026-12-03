@@ -36,6 +36,9 @@ IPC_STRUCT_TRAITS_BEGIN(user_data_importer::SourceProfile)
   IPC_STRUCT_TRAITS_MEMBER(app_path)
   IPC_STRUCT_TRAITS_MEMBER(services_supported)
   IPC_STRUCT_TRAITS_MEMBER(locale)
+  // The profile's display name: the Chromium importer names its bookmark
+  // import folder after it.
+  IPC_STRUCT_TRAITS_MEMBER(profile)
   IPC_STRUCT_TRAITS_MEMBER(browser_id)
   IPC_STRUCT_TRAITS_MEMBER(profile_dir)
   IPC_STRUCT_TRAITS_MEMBER(account_label)
