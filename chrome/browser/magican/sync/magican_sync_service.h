@@ -5,8 +5,12 @@
 #ifndef CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_SERVICE_H_
 #define CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_SERVICE_H_
 
+#include <optional>
 #include <string>
 
+#include "base/memory/scoped_refptr.h"
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"
+#include "chrome/browser/magican/sync/magican_sync_routes.h"
 #include "components/sync/engine/net/magican_sync_transport.h"
 
 class Profile;
@@ -44,6 +48,16 @@ struct SyncStatus {
 
 // UI thread.
 SyncStatus GetSyncStatus(Profile& profile);
+
+// The routes this run's SyncService is using, or null when Magican sync did
+// not start for this profile. The settings page's pending-relaunch check and
+// the nudge share this object (its generation fencing is the transport's).
+scoped_refptr<MagicanSyncRoutes> RoutesFor(Profile& profile);
+
+// The settings those routes were built from, or nullopt when this run has no
+// Magican transport. Compared with the prefs to decide that a relaunch is
+// still waiting.
+std::optional<SyncSettings> ActiveSyncSettings(Profile& profile);
 
 }  // namespace magican::sync
 

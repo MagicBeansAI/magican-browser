@@ -15,6 +15,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
+#include "chrome/browser/magican/settings_ui/sync_settings_handler.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/grit/browser_resources.h"
 #include "content/public/browser/render_frame_host.h"
@@ -84,8 +85,18 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
       ResolveJavascriptCallback(callback_id, result);
       return;
     }
+    const std::string& command = values[1].GetString();
+    // Magican sync stays off the security-sensitive command map. The frame
+    // is already admitted, and only this page can reach the handler.
+    if (command.starts_with("sync")) {
+      HandleSyncSettingsCommand(
+          *frame, command, values[2].GetDict().Clone(),
+          base::BindOnce(&SettingsMessageHandler::Reply,
+                         weak_factory_.GetWeakPtr(), std::move(callback_id)));
+      return;
+    }
     RunSettingsUiCommand(
-        *frame, values[1].GetString(), values[2].GetDict().Clone(),
+        *frame, command, values[2].GetDict().Clone(),
         base::BindOnce(&SettingsMessageHandler::Reply,
                        weak_factory_.GetWeakPtr(), std::move(callback_id)));
   }
@@ -107,6 +118,9 @@ SettingsUI::SettingsUI(content::WebUI* web_ui) : WebUIController(web_ui) {
   source->AddResourcePath("host_bridge.js",
                           IDR_MAGICAN_SETTINGS_HOST_BRIDGE_JS);
   source->AddResourcePath("settings.js", IDR_MAGICAN_SETTINGS_JS);
+  // The styled This Mac bundle replaces only the empty path. /sync stays the
+  // sync page either way.
+  source->AddResourcePath("sync", IDR_MAGICAN_SETTINGS_HTML);
   source->SetDefaultResource(IDR_MAGICAN_SETTINGS_HTML);
 #if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)
   source->SetRequestFilter(

@@ -17,6 +17,7 @@
 #include "chrome/browser/magican/sync/magican_sync_key_store.h"
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/browser/profiles/profile.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
 #include "components/sync/base/passphrase_enums.h"
 #include "components/sync/base/user_selectable_type.h"
@@ -30,20 +31,42 @@ namespace {
 
 const char kGlueKey[] = "magican.sync.passphrase_glue";
 
-// The v1 types (design §6, C1 approval): bookmarks, open tabs, settings.
-// Passwords (F6), history (F7) and extensions come in their own slices.
-syncer::UserSelectableTypeSet V1Types() {
-  return {syncer::UserSelectableType::kBookmarks,
-          syncer::UserSelectableType::kTabs,
-          syncer::UserSelectableType::kPreferences};
+// The types the user left on. Passwords, history and PRIORITY_PREFERENCES are
+// not represented here and cannot be selected (design §6, C1's fork rule).
+syncer::UserSelectableTypeSet EnabledUserTypes(const PrefService& prefs) {
+  syncer::UserSelectableTypeSet types;
+  if (prefs.GetBoolean(kSyncBookmarksPref)) {
+    types.Put(syncer::UserSelectableType::kBookmarks);
+  }
+  if (prefs.GetBoolean(kSyncTabsPref)) {
+    types.Put(syncer::UserSelectableType::kTabs);
+  }
+  if (prefs.GetBoolean(kSyncPreferencesPref)) {
+    types.Put(syncer::UserSelectableType::kPreferences);
+  }
+  return types;
 }
 
 class PassphraseGlue : public syncer::SyncServiceObserver,
                        public base::SupportsUserData::Data {
  public:
-  PassphraseGlue(std::string sync_profile_id, syncer::SyncService* service)
-      : sync_profile_id_(std::move(sync_profile_id)), service_(service) {
+  PassphraseGlue(Profile* profile,
+                 std::string sync_profile_id,
+                 syncer::SyncService* service)
+      : profile_(profile),
+        sync_profile_id_(std::move(sync_profile_id)),
+        service_(service) {
     observation_.Observe(service_);
+    pref_registrar_.Init(profile_->GetPrefs());
+    pref_registrar_.Add(kSyncBookmarksPref,
+                        base::BindRepeating(&PassphraseGlue::Apply,
+                                            base::Unretained(this)));
+    pref_registrar_.Add(kSyncTabsPref,
+                        base::BindRepeating(&PassphraseGlue::Apply,
+                                            base::Unretained(this)));
+    pref_registrar_.Add(kSyncPreferencesPref,
+                        base::BindRepeating(&PassphraseGlue::Apply,
+                                            base::Unretained(this)));
     Apply();
   }
   PassphraseGlue(const PassphraseGlue&) = delete;
@@ -73,11 +96,14 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
     }
     syncer::SyncUserSettings* settings = service_->GetUserSettings();
     const auto passphrase_type = settings->GetPassphraseType();
-    // User types only once the custom passphrase is in use and decrypts.
-    SelectTypes(passphrase_type == syncer::PassphraseType::kCustomPassphrase &&
-                        !settings->IsPassphraseRequired()
-                    ? V1Types()
-                    : syncer::UserSelectableTypeSet());
+    // User types only once the custom passphrase is in use and decrypts, and
+    // only the ones this profile left on. A type pref changed live re-enters
+    // through OnStateChanged with nothing further to select.
+    const bool decrypted =
+        passphrase_type == syncer::PassphraseType::kCustomPassphrase &&
+        !settings->IsPassphraseRequired();
+    SelectTypes(decrypted ? EnabledUserTypes(*profile_->GetPrefs())
+                          : syncer::UserSelectableTypeSet());
 
     if (!key_) {
       LoadKey();
@@ -140,6 +166,7 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
     Apply();
   }
 
+  const raw_ptr<Profile> profile_;
   const std::string sync_profile_id_;
   raw_ptr<syncer::SyncService> service_;
   std::optional<StoredSyncKey> key_;
@@ -149,6 +176,7 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
   bool encryption_requested_ = false;
   base::ScopedObservation<syncer::SyncService, syncer::SyncServiceObserver>
       observation_{this};
+  PrefChangeRegistrar pref_registrar_;
   base::WeakPtrFactory<PassphraseGlue> weak_factory_{this};
 };
 
@@ -172,9 +200,9 @@ void AttachPassphraseGlue(Profile& profile, syncer::SyncService* service) {
   if (!settings || !service) {
     return;
   }
-  profile.SetUserData(kGlueKey,
-                      std::make_unique<PassphraseGlue>(
-                          std::move(settings->sync_profile_id), service));
+  profile.SetUserData(
+      kGlueKey, std::make_unique<PassphraseGlue>(
+                    &profile, std::move(settings->sync_profile_id), service));
 }
 
 void CreateSyncKey(Profile& profile,
@@ -234,10 +262,13 @@ void GetSyncCode(Profile& profile,
               base::BindOnce(
                   [](base::OnceCallback<void(std::optional<std::string>)> reply,
                      std::optional<StoredSyncKey> stored) {
+                    // A Mac that joined with a code decrypts with it. Showing the
+                    // code again would hand the passphrase back to the page.
                     std::move(reply).Run(
-                        stored ? std::optional<std::string>(
-                                     SyncKeyToCode(stored->key))
-                               : std::nullopt);
+                        stored && stored->role == SyncKeyRole::kCreated
+                            ? std::optional<std::string>(
+                                  SyncKeyToCode(stored->key))
+                            : std::nullopt);
                   },
                   std::move(reply)));
 }

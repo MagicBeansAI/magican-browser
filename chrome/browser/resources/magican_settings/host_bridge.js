@@ -46,6 +46,18 @@ export const magicanHost = Object.freeze({
   revokeEdgeClient: () => invoke('revokeEdgeClient'),
   retryEdgeClient: () => invoke('retryEdgeClient'),
   setEdgeBrowserControl: allowed => invoke('setEdgeBrowserControl', {allowed}),
+  syncGetState: () => invoke('syncGetState'),
+  syncListProfiles: route => invoke('syncListProfiles', {route}),
+  syncCreateProfile: (label, route) => invoke('syncCreateProfile', {label, route}),
+  syncUseProfile: (id, route) => invoke('syncUseProfile', {id, route}),
+  syncNewBrowserProfile: (id, name, route) =>
+      invoke('syncNewBrowserProfile', {id, name, route}),
+  syncTurnOff: () => invoke('syncTurnOff'),
+  syncCreateCode: () => invoke('syncCreateCode'),
+  syncJoinCode: code => invoke('syncJoinCode', {code}),
+  syncShowCode: () => invoke('syncShowCode'),
+  syncSetTypes: types => invoke('syncSetTypes', types),
+  syncRelaunch: () => invoke('syncRelaunch'),
   openSharedSettings: section => openSettings('openSharedSettings', section),
   openThisMacSettings: section => openSettings('openThisMacSettings', section),
 });

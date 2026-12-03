@@ -35,6 +35,22 @@ TEST(MagicanSyncPrefsTest, OffUntilBothPrefsAreValid) {
   EXPECT_FALSE(ReadSyncSettings(prefs));
 }
 
+TEST(MagicanSyncPrefsTest, TypeTogglesDefaultOnAndNeverEncryptableTypesHaveNone) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  EXPECT_TRUE(prefs.GetBoolean(kSyncBookmarksPref));
+  EXPECT_TRUE(prefs.GetBoolean(kSyncTabsPref));
+  EXPECT_TRUE(prefs.GetBoolean(kSyncPreferencesPref));
+  // Passwords and history are "coming". No pref can turn them on.
+  EXPECT_FALSE(prefs.FindPreference("magican.sync.passwords"));
+  EXPECT_FALSE(prefs.FindPreference("magican.sync.history"));
+  EXPECT_FALSE(prefs.FindPreference("magican.sync.priority_preferences"));
+
+  prefs.SetBoolean(kSyncBookmarksPref, false);
+  EXPECT_FALSE(prefs.GetBoolean(kSyncBookmarksPref));
+  EXPECT_TRUE(prefs.GetBoolean(kSyncTabsPref));
+}
+
 TEST(MagicanSyncPrefsTest, ProfileIdShape) {
   EXPECT_TRUE(IsValidSyncProfileId(kId));
   EXPECT_FALSE(IsValidSyncProfileId(""));

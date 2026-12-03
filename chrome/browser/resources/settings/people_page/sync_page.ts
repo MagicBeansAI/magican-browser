@@ -29,7 +29,7 @@ import type {CrInputElement} from '//resources/cr_elements/cr_input/cr_input.js'
 import {WebUiListenerMixinLit} from '//resources/cr_elements/web_ui_listener_mixin_lit.js';
 import {assert, assertNotReached} from '//resources/js/assert.js';
 import {focusWithoutInk} from '//resources/js/focus_without_ink.js';
-import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
+import {CrLitElement, html} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 import type {SyncBrowserProxy, SyncPrefs, SyncStatus} from '/shared/settings/people_page/sync_browser_proxy.js';
 import {shouldShowSyncTogglesForStatusAction, PageStatus, SignedInState, StatusAction, SyncBrowserProxyImpl} from '/shared/settings/people_page/sync_browser_proxy.js';
@@ -75,7 +75,27 @@ export class SettingsSyncPageElement extends SettingsSyncPageElementBase {
   }
 
   override render() {
+    // Magican: Google sign-in is off, so the stock sync page is not offered.
+    // The html template in sync_page.html.ts stays intact for the extractor.
+    if (!loadTimeData.getBoolean('signinAllowed')) {
+      return html`
+        <settings-subpage page-title="Sync" route-path="${this.routePath}">
+          <div class="cr-row first">
+            <div class="flex cr-padded-text">
+              Google sign-in is turned off. Sync bookmarks, open tabs and
+              settings in Magican Sync.
+            </div>
+            <cr-button id="magican-sync" @click="${this.onOpenMagicanSyncClick_}">
+              Open Magican Sync
+            </cr-button>
+          </div>
+        </settings-subpage>`;
+    }
     return getHtml.bind(this)();
+  }
+
+  protected onOpenMagicanSyncClick_() {
+    OpenWindowProxyImpl.getInstance().openUrl('chrome://magican-settings/sync');
   }
 
   static override get properties() {

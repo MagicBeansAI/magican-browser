@@ -36,6 +36,8 @@ source_set("endpoint") {
 
 source_set("sync") {
   sources = [
+    "magican_sync_hub.cc",
+    "magican_sync_hub.h",
     "magican_sync_key_store.cc",
     "magican_sync_key_store.h",
     "magican_sync_passphrase.cc",

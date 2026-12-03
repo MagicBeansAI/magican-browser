@@ -31,6 +31,15 @@ inline constexpr char kSyncProfileIdPref[] = "magican.sync.profile_id";
 // transport fails closed rather than trying the other route.
 inline constexpr char kSyncRoutePref[] = "magican.sync.route";
 
+// Which of the v1 types this profile syncs. Each is independent, default on,
+// and unsyncable (design §6: Magican's own settings never travel through
+// sync). Applied live while the service is running, and read at the next
+// start otherwise. "Settings" is PREFERENCES only. There is no pref for
+// passwords, history, or any other never-encrypted type: those stay off.
+inline constexpr char kSyncBookmarksPref[] = "magican.sync.bookmarks";
+inline constexpr char kSyncTabsPref[] = "magican.sync.tabs";
+inline constexpr char kSyncPreferencesPref[] = "magican.sync.preferences";
+
 inline constexpr char kRouteLocal[] = "local";
 inline constexpr char kRoutePipe[] = "pipe";
 
