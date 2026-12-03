@@ -315,6 +315,11 @@ void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
   user_settings_ = std::make_unique<SyncUserSettingsImpl>(
       /*delegate=*/this, &crypto_, &sync_prefs_,
       data_type_manager_->GetRegisteredDataTypes());
+  // Magican: with the Magican hub, only types the hub stores (encrypted, plus
+  // DEVICE_INFO) are ever preferred, and none before the custom passphrase.
+  if (IsLocalSyncEnabled() && create_magican_sync_transport_) {
+    user_settings_->RestrictToMagicanSyncTypes();
+  }
 
   if (!IsLocalSyncEnabled()) {
     auth_manager_->RegisterForAuthNotifications();

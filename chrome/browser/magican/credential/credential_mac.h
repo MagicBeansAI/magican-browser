@@ -31,6 +31,10 @@ std::unique_ptr<FetchTransport> CreateUrlSessionTransport(bool direct);
 std::unique_ptr<FetchTransport> CreateUrlSessionTransportForAssist();
 std::unique_ptr<TccStatusSource> CreateMacTccStatus();
 
+// Native browser sync only. The credential broker uses its own service policy.
+inline constexpr char kSyncKeyKeychainService[] =
+    "ai.magicbeans.magican.sync-key";
+
 // Login-keychain generic password. `allow_ui` false must not prompt.
 // The query carries kSecUseAuthenticationUI and an LAContext. This
 // function does not toggle SecKeychainSetUserInteractionAllowed and
@@ -43,10 +47,12 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
     std::string_view service,
     std::string_view account,
     bool allow_ui);
+// With `replace_existing` false, an existing item is left untouched.
 bool StoreGenericPassword(std::string_view service,
                           std::string_view account,
                           std::string_view secret,
-                          bool allow_ui);
+                          bool allow_ui,
+                          bool replace_existing = true);
 bool DeleteGenericPassword(std::string_view service,
                            std::string_view account,
                            bool allow_ui,

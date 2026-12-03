@@ -470,6 +470,11 @@ source_set("impl") {
     deps += [ "//components/safe_browsing/content/common:file_type_policies" ]
   }
 
+  # Magican profile sync's per-profile prefs.
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/sync:prefs" ]
+  }
+
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/setup:constants",

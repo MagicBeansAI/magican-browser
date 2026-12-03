@@ -394,7 +394,32 @@ DataTypeSet SyncUserSettingsImpl::GetPreferredDataTypes() const {
   if (prefs_->IsLocalSyncEnabled()) {
     types.RetainAll(LocalSyncSupportedTypes());
   }
+
+  // Magican: begin
+  if (magican_sync_) {
+    // Never a never-encrypted type except DEVICE_INFO: PRIORITY_PREFERENCES
+    // (part of "Settings"), SUPERVISED_USER_SETTINGS, HISTORY and the like
+    // stay off (C1 ruling, 4 Dec).
+    DataTypeSet allowed = ControlTypes();
+    allowed.Put(DEVICE_INFO);
+    if (GetPassphraseType() == PassphraseType::kCustomPassphrase) {
+      allowed.PutAll(EncryptableUserTypes());
+      // Magican Settings carries only PREFERENCES, even when Chromium's
+      // selectable group also includes dictionary and search engine data.
+      allowed.Remove(DICTIONARY);
+      allowed.Remove(SEARCH_ENGINES);
+    }
+    // Otherwise no user data until the custom passphrase is in place
+    // (design §5).
+    types.RetainAll(allowed);
+  }
+  // Magican: end
   return types;
+}
+
+// Magican
+void SyncUserSettingsImpl::RestrictToMagicanSyncTypes() {
+  magican_sync_ = true;
 }
 
 DataTypeSet SyncUserSettingsImpl::GetAllEncryptedDataTypes() const {

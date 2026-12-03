@@ -258,6 +258,11 @@ bool AutomationHost::SetWhatsAppRing(std::string_view phase,
   return false;
 }
 
+bool AutomationHost::SetSyncEndpoint(std::string_view origin,
+                                     std::string_view token) {
+  return false;
+}
+
 void AutomationHost::OnControlSessionOpened(AutomationSession* session) {}
 
 bool AutomationHost::TabManagementAvailable() {
@@ -768,6 +773,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kSetTabsPinned:
       case BrowserLevelAction::kBookmarkTabs:
       case BrowserLevelAction::kSetWhatsAppRing:
+      case BrowserLevelAction::kSetSyncEndpoint:
       case BrowserLevelAction::kPromoteTarget:
       case BrowserLevelAction::kListTablessTargets:
         break;
@@ -877,6 +883,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kSetWhatsAppRing:
       HandleSetWhatsAppRing(id, params);
+      return;
+    case BrowserLevelAction::kSetSyncEndpoint:
+      HandleSetSyncEndpoint(id, params);
       return;
     case BrowserLevelAction::kListTabs:
     case BrowserLevelAction::kFindDuplicateTabs:
@@ -2840,6 +2849,41 @@ void AutomationSession::HandleSetWhatsAppRing(int id,
   if (!host_->SetWhatsAppRing(*phase, call, why)) {
     SendError(id, kErrorMethodNotAllowed,
               "method not allowed: Magican.setWhatsAppRing");
+    return;
+  }
+  SendResult(id, base::DictValue());
+}
+
+void AutomationSession::HandleSetSyncEndpoint(int id,
+                                              const base::DictValue& params) {
+  // The signed Magician control connection only: the token is a credential
+  // for the engine's sync hub, so the developer escape for unverified peers
+  // does not apply.
+  if (client_ != kClientMagician || !control_only_ || !peer_.verified) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.setSyncEndpoint");
+    return;
+  }
+  // {origin, token}: both strings, or both null (local sync off).
+  const base::Value* origin = params.Find("origin");
+  const base::Value* token = params.Find("token");
+  const bool off = origin && origin->is_none() && token && token->is_none();
+  const bool on = origin && origin->is_string() && token && token->is_string();
+  if (!off && !on) {
+    // Fixed text: error messages never echo params (contract v1 §2), least
+    // of all this one's.
+    SendError(id, kErrorInvalidParams,
+              "origin and token must both be strings or both be null");
+    return;
+  }
+  const std::string_view origin_text =
+      on ? std::string_view(origin->GetString()) : std::string_view();
+  const std::string_view token_text =
+      on ? std::string_view(token->GetString()) : std::string_view();
+  if ((on && (origin_text.empty() || token_text.empty())) ||
+      !host_->SetSyncEndpoint(origin_text, token_text)) {
+    SendError(id, kErrorInvalidParams,
+              "the sync endpoint is not a loopback origin and token");
     return;
   }
   SendResult(id, base::DictValue());

@@ -45,6 +45,8 @@ constexpr auto kBrowserLevel =
         // Magician's WhatsApp ring view, Magician only (contract v1.1 §14,
         // P1-signals).
         {"Magican.setWhatsAppRing", BrowserLevelAction::kSetWhatsAppRing},
+        // Profile sync's local hub endpoint and token, Magician only.
+        {"Magican.setSyncEndpoint", BrowserLevelAction::kSetSyncEndpoint},
         {"Magican.listTabs", BrowserLevelAction::kListTabs},
         {"Magican.findDuplicateTabs", BrowserLevelAction::kFindDuplicateTabs},
         {"Magican.switchTab", BrowserLevelAction::kSwitchTab},

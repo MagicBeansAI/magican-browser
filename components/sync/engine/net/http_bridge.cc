@@ -77,8 +77,12 @@ HttpBridge::HttpBridge(
     const std::string& user_agent,
     scoped_refptr<base::SequencedTaskRunner> network_task_runner,
     std::unique_ptr<network::PendingSharedURLLoaderFactory>
-        pending_url_loader_factory)
+        pending_url_loader_factory,
+    bool allow_redirects,
+    std::optional<size_t> max_response_bytes)
     : user_agent_(user_agent),
+      allow_redirects_(allow_redirects),
+      max_response_bytes_(max_response_bytes),
       http_post_completed_(base::WaitableEvent::ResetPolicy::AUTOMATIC,
                            base::WaitableEvent::InitialState::NOT_SIGNALED),
       pending_url_loader_factory_(std::move(pending_url_loader_factory)),
@@ -234,6 +238,9 @@ void HttpBridge::MakeAsynchronousPost() {
   auto resource_request = std::make_unique<network::ResourceRequest>();
   resource_request->url = url_for_request_;
   resource_request->method = "POST";
+  if (!allow_redirects_) {
+    resource_request->redirect_mode = network::mojom::RedirectMode::kError;
+  }
   resource_request->load_flags =
       net::LOAD_BYPASS_CACHE | net::LOAD_DISABLE_CACHE;
   resource_request->credentials_mode =
@@ -260,11 +267,59 @@ void HttpBridge::MakeAsynchronousPost() {
   // net/connection errors).
   url_loader->SetAllowHttpErrorResults(true);
 
-  url_loader->SetOnUploadProgressCallback(
-      base::BindRepeating(&HttpBridge::OnURLLoadUploadProgress, this));
-  url_loader->DownloadToStringOfUnboundedSizeUntilCrashAndDie(
-      url_loader_factory_.get(),
-      base::BindOnce(&HttpBridge::OnURLLoadComplete, this));
+  // Keep the stream consumer alive until the loader is destroyed, including
+  // while an abort has queued loader destruction on the network sequence.
+  url_loader->SetOnUploadProgressCallback(base::BindRepeating(
+      &HttpBridge::OnURLLoadUploadProgress, base::RetainedRef(this)));
+  if (max_response_bytes_) {
+    url_loader->DownloadAsStream(url_loader_factory_.get(), this);
+  } else {
+    url_loader->DownloadToStringOfUnboundedSizeUntilCrashAndDie(
+        url_loader_factory_.get(),
+        base::BindOnce(&HttpBridge::OnURLLoadComplete, this));
+  }
+}
+
+void HttpBridge::OnDataReceived(std::string_view data,
+                                base::OnceClosure resume) {
+  scoped_refptr<HttpBridge> keep_alive(this);
+  {
+    base::AutoLock lock(fetch_state_lock_);
+    if (fetch_state_.aborted) {
+      return;
+    }
+    if (data.size() >
+        *max_response_bytes_ - fetch_state_.streamed_response.size()) {
+      fetch_state_.streamed_response = {};
+      OnURLLoadCompleteInternal(-1, net::ERR_INSUFFICIENT_RESOURCES,
+                                url_for_request_, std::nullopt);
+      return;
+    }
+    fetch_state_.streamed_response.append(data);
+  }
+  std::move(resume).Run();
+}
+
+void HttpBridge::OnComplete(bool success) {
+  scoped_refptr<HttpBridge> keep_alive(this);
+  std::optional<std::string> response;
+  {
+    base::AutoLock lock(fetch_state_lock_);
+    if (success) {
+      response = std::move(fetch_state_.streamed_response);
+    } else {
+      fetch_state_.streamed_response = {};
+    }
+  }
+  OnURLLoadComplete(std::move(response));
+}
+
+void HttpBridge::OnRetry(base::OnceClosure start_retry) {
+  {
+    base::AutoLock lock(fetch_state_lock_);
+    fetch_state_.streamed_response.clear();
+  }
+  std::move(start_retry).Run();
 }
 
 int HttpBridge::GetResponseContentLength() const {

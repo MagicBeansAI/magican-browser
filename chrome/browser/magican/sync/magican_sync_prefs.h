@@ -1,0 +1,55 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_PREFS_H_
+#define CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_PREFS_H_
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+class PrefService;
+
+namespace user_prefs {
+class PrefRegistrySyncable;
+}
+
+namespace magican::sync {
+
+// Magican profile sync, per local profile (design §7: the mapping is stored
+// per local profile, never by directory order). Written by the sync page
+// (slice F4) together with syncer::prefs::kEnableLocalSyncBackend; read once
+// when the profile's SyncService is built, so a change needs a relaunch (v1).
+//
+// The ID of the hub-side sync profile this local profile joined: "sp_" and 32
+// lowercase hex digits. Empty: Magican sync is off for this profile.
+inline constexpr char kSyncProfileIdPref[] = "magican.sync.profile_id";
+// Which hub route this profile uses: "local" (the engine on this Mac, over
+// loopback with the token handed over browser.sock) or "pipe" (a remote
+// engine, over the verified iroh lease). Never inferred, never a URL: the
+// transport fails closed rather than trying the other route.
+inline constexpr char kSyncRoutePref[] = "magican.sync.route";
+
+inline constexpr char kRouteLocal[] = "local";
+inline constexpr char kRoutePipe[] = "pipe";
+
+enum class SyncRoute { kLocal, kPipe };
+
+struct SyncSettings {
+  std::string sync_profile_id;
+  SyncRoute route = SyncRoute::kLocal;
+};
+
+void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+
+// Whether `id` has the shape the hub mints.
+bool IsValidSyncProfileId(std::string_view id);
+
+// The profile's Magican sync settings, or nullopt when Magican sync is off or
+// the prefs are not valid.
+std::optional<SyncSettings> ReadSyncSettings(const PrefService& prefs);
+
+}  // namespace magican::sync
+
+#endif  // CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_PREFS_H_

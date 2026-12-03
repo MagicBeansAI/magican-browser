@@ -226,6 +226,12 @@ class AutomationHost {
                                std::string_view call_id,
                                std::string_view reason);
 
+  // Magican.setSyncEndpoint on Magician's signed control connection:
+  // profile sync's local hub (`origin`, `token`), or none when both are
+  // empty. Already validated by the session. False when the host does not
+  // serve profile sync; the method is then refused with -32601.
+  virtual bool SetSyncEndpoint(std::string_view origin, std::string_view token);
+
   // A Magician control connection said hello, or is going away. Browser-to-
   // Magician events (Magican.saveSelectionToNotes) go to the open ones.
   virtual void OnControlSessionOpened(AutomationSession* session);
@@ -533,6 +539,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void HandleCaptureContextualAssistTab(int id, const base::DictValue& params);
   // Contract v1.1 §14 (P1-signals): Magician only.
   void HandleSetWhatsAppRing(int id, const base::DictValue& params);
+  void HandleSetSyncEndpoint(int id, const base::DictValue& params);
   void ReplyControl(int id, base::expected<base::DictValue, std::string> result);
   // False once the lane's grant no longer covers this connection: the lane
   // was revoked, or granted after this connection said hello without its

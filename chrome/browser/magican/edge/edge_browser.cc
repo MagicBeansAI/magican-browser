@@ -111,6 +111,13 @@ class EdgeBrowser final : public ProfileManagerObserver,
     }
   }
 
+  std::optional<EdgeSyncPipeAccess> SyncPipeAccess() const {
+    if (!profile_ || !service_ || !PipeLease(*profile_)) {
+      return std::nullopt;
+    }
+    return service_->GetSyncPipeAccess();
+  }
+
   scoped_refptr<iroh::VerifiedPipeLease> PipeLease(Profile& profile) const {
     if (profile_ != &profile || !BrowserSelected() || !pipe_lease_ ||
         !pipe_lease_->IsLive()) {
@@ -322,6 +329,10 @@ void StopSelectedIrohPipe(Profile& profile) {
 scoped_refptr<iroh::VerifiedPipeLease> GetSelectedIrohPipeLease(
     Profile& profile) {
   return BrowserState().PipeLease(profile);
+}
+
+std::optional<EdgeSyncPipeAccess> GetSyncPipeAccess() {
+  return BrowserState().SyncPipeAccess();
 }
 
 base::DictValue GetPublicEdgeStatus(Profile& profile) {

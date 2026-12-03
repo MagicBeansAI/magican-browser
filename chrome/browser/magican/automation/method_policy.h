@@ -58,6 +58,9 @@ enum class BrowserLevelAction {
   kCaptureContextualAssistTab,  // Magican.captureContextualAssistTab.
   // Contract v1.1 §14 (P1-signals): Magician only.
   kSetWhatsAppRing,             // Magican.setWhatsAppRing.
+  // Profile sync's local hub endpoint: signed Magician control connection
+  // only.
+  kSetSyncEndpoint,             // Magican.setSyncEndpoint.
   // Phase 3 tab management: signed Magician control connection only.
   kListTabs,
   kFindDuplicateTabs,

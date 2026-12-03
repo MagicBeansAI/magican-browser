@@ -520,6 +520,10 @@
 #include "chrome/browser/magican/setup/setup_constants.h"
 #endif
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"  // nogncheck
+#endif
+
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/media/webrtc/system_media_capture_permissions_stats_mac.h"
@@ -2175,6 +2179,9 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   magican::AutomationOverlayController::RegisterProfilePrefs(registry);
   magican::theme::RegisterProfilePrefs(registry);
   importer::RegisterChromiumImportLedgerPrefs(registry);
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  magican::sync::RegisterProfilePrefs(registry);
 #endif
   RegisterPrefersDefaultScrollbarStylesPrefs(registry);
   RegisterSafetyHubProfilePrefs(registry);

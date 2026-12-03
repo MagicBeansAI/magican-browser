@@ -5,6 +5,7 @@
 #ifndef COMPONENTS_SYNC_ENGINE_NET_HTTP_BRIDGE_H_
 #define COMPONENTS_SYNC_ENGINE_NET_HTTP_BRIDGE_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <memory>
@@ -15,14 +16,15 @@
 #include "base/sequence_checker.h"
 #include "base/synchronization/lock.h"
 #include "base/synchronization/waitable_event.h"
-#include "base/thread_annotations.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/thread_annotations.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "components/sync/engine/net/http_post_provider.h"
 #include "components/sync/engine/net/http_post_provider_factory.h"
 #include "net/http/http_request_headers.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/simple_url_loader_stream_consumer.h"
 #include "url/gurl.h"
 
 namespace net {
@@ -39,12 +41,15 @@ namespace syncer {
 // Provides a way for the sync backend to use Chromium directly for HTTP
 // requests rather than depending on a third party provider (e.g libcurl).
 // This is a one-time use bridge. Create one for each request you want to make.
-class HttpBridge : public HttpPostProvider {
+class HttpBridge : public HttpPostProvider,
+                   private network::SimpleURLLoaderStreamConsumer {
  public:
   HttpBridge(const std::string& user_agent,
              scoped_refptr<base::SequencedTaskRunner> network_task_runner,
              std::unique_ptr<network::PendingSharedURLLoaderFactory>
-                 pending_url_loader_factory);
+                 pending_url_loader_factory,
+             bool allow_redirects = true,
+             std::optional<size_t> max_response_bytes = std::nullopt);
 
   HttpBridge(const HttpBridge&) = delete;
   HttpBridge& operator=(const HttpBridge&) = delete;
@@ -81,6 +86,10 @@ class HttpBridge : public HttpPostProvider {
  private:
   friend class ShuntedHttpBridge;
 
+  void OnDataReceived(std::string_view data, base::OnceClosure resume) override;
+  void OnComplete(bool success) override;
+  void OnRetry(base::OnceClosure start_retry) override;
+
   // Called on the IO thread to issue the network request. The extra level
   // of indirection is so that the unit test can override this behavior but we
   // still have a function to statically pass to PostTask.
@@ -104,6 +113,8 @@ class HttpBridge : public HttpPostProvider {
 
   // The user agent for all requests.
   const std::string user_agent_;
+  const bool allow_redirects_;
+  const std::optional<size_t> max_response_bytes_;
 
   // The URL to POST to.
   GURL url_for_request_;
@@ -142,6 +153,7 @@ class HttpBridge : public HttpPostProvider {
     int http_status_code = -1;
     int net_error_code = -1;
     std::string response_content;
+    std::string streamed_response;
     scoped_refptr<net::HttpResponseHeaders> response_headers;
 
     // Timer to ensure http requests aren't stalled. Reset every time upload or

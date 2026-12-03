@@ -1,0 +1,47 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"
+
+#include "components/sync_preferences/testing_pref_service_syncable.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::sync {
+namespace {
+
+constexpr char kId[] = "sp_0123456789abcdef0123456789abcdef";
+
+TEST(MagicanSyncPrefsTest, OffUntilBothPrefsAreValid) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  EXPECT_FALSE(ReadSyncSettings(prefs));
+
+  prefs.SetString(kSyncProfileIdPref, kId);
+  EXPECT_FALSE(ReadSyncSettings(prefs));
+  prefs.SetString(kSyncRoutePref, "https");
+  EXPECT_FALSE(ReadSyncSettings(prefs));
+
+  prefs.SetString(kSyncRoutePref, kRouteLocal);
+  std::optional<SyncSettings> settings = ReadSyncSettings(prefs);
+  ASSERT_TRUE(settings);
+  EXPECT_EQ(settings->sync_profile_id, kId);
+  EXPECT_EQ(settings->route, SyncRoute::kLocal);
+
+  prefs.SetString(kSyncRoutePref, kRoutePipe);
+  EXPECT_EQ(ReadSyncSettings(prefs)->route, SyncRoute::kPipe);
+
+  prefs.SetString(kSyncProfileIdPref, "sp_../../profiles");
+  EXPECT_FALSE(ReadSyncSettings(prefs));
+}
+
+TEST(MagicanSyncPrefsTest, ProfileIdShape) {
+  EXPECT_TRUE(IsValidSyncProfileId(kId));
+  EXPECT_FALSE(IsValidSyncProfileId(""));
+  EXPECT_FALSE(IsValidSyncProfileId("sp_0123456789ABCDEF0123456789abcdef"));
+  EXPECT_FALSE(IsValidSyncProfileId("sp_0123456789abcdef0123456789abcde"));
+  EXPECT_FALSE(IsValidSyncProfileId("xx_0123456789abcdef0123456789abcdef"));
+}
+
+}  // namespace
+}  // namespace magican::sync
