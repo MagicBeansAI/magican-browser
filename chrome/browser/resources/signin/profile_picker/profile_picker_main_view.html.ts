@@ -4,7 +4,7 @@
 
 import {html} from '//resources/lit/v3_0/lit.rollup.js';
 
-import {isGlicVersion} from './profile_picker_flags.js';
+import {isForceSigninEnabled, isGlicVersion} from './profile_picker_flags.js';
 import type {ProfilePickerMainViewElement} from './profile_picker_main_view.js';
 
 export function getHtml(this: ProfilePickerMainViewElement) {
@@ -18,6 +18,11 @@ ${isGlicVersion() ? html`
         src="picker_logo.svg" role="presentation">
     <h1 class="title" .innerHTML="${this.getTitle_()}"></h1>
     <div class="subtitle" .innerHTML="${this.getSubtitle_()}"></div>
+    ${isForceSigninEnabled() ? html`
+      <p id="managedSigninRestriction" class="subtitle" role="status">
+        $i18n{magicanManagedSigninRestriction}
+      </p>
+    ` : ''}
   </div>
   <div id="profilesWrapper" ?hidden="${(this.shouldHideProfilesWrapper_())}">
     <div id="profilesContainer" class="custom-scrollbar">

@@ -117,18 +117,22 @@ suite('ProfilePickerAppTest', function() {
     await whenCheck(mainView, () => mainView.classList.contains('active'));
   });
 
-  test('ForceSignInEnabled', async function() {
+  test('ForceSignInShowsManagedRestriction', async function() {
     loadTimeData.overrideValues({
       isProfileCreationAllowed: true,
       isForceSigninEnabled: true,
     });
     await resetTestElement(Routes.NEW_PROFILE);
-    assertEquals(
-        testElement.shadowRoot.querySelectorAll('[slot=view]').length, 1);
     const mainView =
         testElement.shadowRoot.querySelector('profile-picker-main-view')!;
     await whenCheck(mainView, () => mainView.classList.contains('active'));
-    await browserProxy.whenCalled('selectNewAccount');
+    const restriction =
+        mainView.shadowRoot.querySelector('#managedSigninRestriction');
+    assertTrue(!!restriction);
+    assertTrue(restriction.textContent!.includes('requires browser sign-in'));
+    assertTrue(mainView.$.addProfile.hidden);
+    assertEquals(0, browserProxy.getCallCount('selectNewAccount'));
+    assertEquals(0, browserProxy.getCallCount('continueWithoutAccount'));
   });
 
   test('CreateLocalProfile', async function() {

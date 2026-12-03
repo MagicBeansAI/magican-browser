@@ -174,8 +174,12 @@ void AddFlags(content::WebUIDataSource* html_source,
 
   // TODO(crbug.com/385726690): Check if we want to show the locked profiles or
   // not.
-  html_source->AddBoolean("isForceSigninEnabled",
-                          signin_util::IsForceSigninEnabled());
+  const bool force_signin = signin_util::IsForceSigninEnabled();
+  html_source->AddBoolean("isForceSigninEnabled", force_signin);
+  html_source->AddString(
+      "magicanManagedSigninRestriction",
+      "Your organization requires browser sign-in. Contact your administrator "
+      "to use browser profiles with Magican.");
 
   // In glic version, disable all other policies:
   // - Profile Creation and signing in are not allowed.
@@ -210,11 +214,10 @@ void AddFlags(content::WebUIDataSource* html_source,
   // customization; isProfileCreationAllowed below still follows policy.
   html_source->AddBoolean("signInProfileCreationFlowSupported", false);
   html_source->AddBoolean("isBrowserSigninAllowed", false);
-  html_source->AddBoolean("isForceSigninEnabled",
-                          signin_util::IsForceSigninEnabled());
   html_source->AddBoolean("isGuestModeEnabled", profiles::IsGuestModeEnabled());
-  html_source->AddBoolean("isProfileCreationAllowed",
-                          profiles::IsProfileCreationAllowed());
+  html_source->AddBoolean(
+      "isProfileCreationAllowed",
+      profiles::IsProfileCreationAllowed() && !force_signin);
 
   html_source->AddBoolean("useRefreshedUI",
                           is_first_run_desktop_refresh_enabled);
