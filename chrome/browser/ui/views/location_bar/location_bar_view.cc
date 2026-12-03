@@ -1016,7 +1016,9 @@ void LocationBarView::Layout(PassKey) {
     if (magican_verb_chip_->GetVisible()) {
       leading_decorations.AddDecoration(
           vertical_padding, location_height, /*auto_collapse=*/true,
-          kLeadingDecorationMaxFraction,
+          // Auto-collapsing decorations must not also be resizable:
+          // DecorationInfo CHECKs max_fraction == 0 when auto_collapse is set.
+          /*max_fraction=*/0,
           /*intra_item_padding=*/0, icon_left, magican_verb_chip_);
     }
   }
