@@ -21,7 +21,8 @@ PROGNAME=magican-browser
 # Filename of the browser in the build output directory.
 BUILD_PROGNAME=chrome
 
-# Do not generate the launcher script. It would collide with PROGNAME.
+# Do not generate the launcher script. It would collide with PROGNAME on the
+# stable channel; the /usr/bin links point at PROGNAME instead.
 WRAPPER=none
 
 # Base directory for package installation (root-owned, as the peer check needs).

@@ -837,6 +837,13 @@ class InstallerConfig:
         self.logo_resources_png = " " + " ".join(logo_resources_png)
         return artifacts
 
+    def _launch_name(self) -> str:
+        """File under INSTALLDIR that the /usr/bin links point at."""
+        if self.info_vars.get("WRAPPER") == "none":
+            # Magican: the browser binary itself (no wrapper script).
+            return self.info_vars["PROGNAME"]
+        return self.info_vars["PACKAGE"]
+
     def get_desktop_integration_artifacts(self) -> list[Artifact]:
         artifacts = []
 
@@ -877,7 +884,7 @@ class InstallerConfig:
         if package_orig and package_orig != self.info_vars["PACKAGE"]:
             link_target = os.path.join(
                 self.info_vars["INSTALLDIR"],
-                self.info_vars["PACKAGE"],
+                self._launch_name(),
             )
             artifacts.append(
                 Artifact(
@@ -893,7 +900,7 @@ class InstallerConfig:
         if self.usr_bin_symlink_name:
             link_target = os.path.join(
                 self.info_vars["INSTALLDIR"],
-                self.info_vars["PACKAGE"],
+                self._launch_name(),
             )
             artifacts.append(
                 Artifact(
