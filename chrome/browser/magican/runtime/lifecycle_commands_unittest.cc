@@ -84,12 +84,13 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
 
 // C1's Q7 gate covers approve_setup, install, uninstall, free_ports and
 // restart_with_new_config, and C1's disposition of X1 r1 I4 every other
-// state-changing command: start, stop and restart too.
+// state-changing command: start, stop and restart too. finish_setup opens
+// the server's /setup in a foreground tab, so it needs a click too.
 TEST(MagicanLifecycleCommands, StateChangingCommandsNeedAClick) {
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kApproveSetup));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kApplySetupSelection));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetSetupOptions));
-  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kFinishSetup));
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kFinishSetup));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetStatus));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kStartContainer));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kStopContainer));
