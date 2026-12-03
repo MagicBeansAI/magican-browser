@@ -187,5 +187,22 @@ TEST(MagicanLinuxPeerRulesTest, ProcessChecksFailClosed) {
   EXPECT_EQ(ProcessVerdict::kLoaderOverride, EvaluateProcess(preload));
 }
 
+TEST(MagicanLinuxPeerRulesTest, PidFromFdinfoReadsOnlyALivePid) {
+  EXPECT_EQ(PidFromFdinfo("pos:\t0\nflags:\t02000002\nmnt_id:\t15\n"
+                          "ino:\t1057\nPid:\t4242\nNSpid:\t4242\n"),
+            4242);
+  EXPECT_EQ(PidFromFdinfo("Pid: 7"), 7);
+  // Exited (-1), in an unseen pid namespace (0), absent or malformed.
+  EXPECT_EQ(PidFromFdinfo("Pid:\t-1\n"), std::nullopt);
+  EXPECT_EQ(PidFromFdinfo("Pid:\t0\n"), std::nullopt);
+  EXPECT_EQ(PidFromFdinfo("pos:\t0\n"), std::nullopt);
+  EXPECT_EQ(PidFromFdinfo(""), std::nullopt);
+  EXPECT_EQ(PidFromFdinfo("Pid:\t\n"), std::nullopt);
+  EXPECT_EQ(PidFromFdinfo("Pid:\t12x\n"), std::nullopt);
+  EXPECT_EQ(PidFromFdinfo("Pid:\t99999999999\n"), std::nullopt);
+  // Only a line that starts with the key.
+  EXPECT_EQ(PidFromFdinfo("NSpid:\t5\n"), std::nullopt);
+}
+
 }  // namespace
 }  // namespace magican::linux_peer

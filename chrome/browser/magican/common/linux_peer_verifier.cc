@@ -65,9 +65,6 @@
 #ifndef __NR_pidfd_send_signal
 #define __NR_pidfd_send_signal 424
 #endif
-#ifndef __NR_pidfd_open
-#define __NR_pidfd_open 434
-#endif
 
 namespace magican::linux_peer {
 
@@ -204,12 +201,16 @@ ProcessFacts ReadProcessFacts(const std::string& proc_dir) {
   return facts;
 }
 
-base::ScopedFD OpenProcessFd(int pid) {
-  if (pid <= 0) {
-    return base::ScopedFD();
+std::optional<int> ProcessIdOfPidFd(int pidfd) {
+  if (pidfd < 0) {
+    return std::nullopt;
   }
-  const long fd = syscall(__NR_pidfd_open, pid, 0);
-  return base::ScopedFD(fd < 0 ? -1 : static_cast<int>(fd));
+  const std::optional<std::string> fdinfo =
+      ReadSmallFile("/proc/self/fdinfo/" + base::NumberToString(pidfd), 4096);
+  if (!fdinfo) {
+    return std::nullopt;
+  }
+  return PidFromFdinfo(*fdinfo);
 }
 
 bool ProcessStillRunning(int pidfd) {

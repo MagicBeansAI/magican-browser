@@ -112,6 +112,11 @@ enum class ProcessVerdict {
   kLoaderOverride,
 };
 
+// The pid in a pidfd's /proc/self/fdinfo/<fd> ("Pid:\t<n>" line), or
+// std::nullopt when absent, malformed, -1 (the process has exited) or 0
+// (it is in a pid namespace this process cannot see).
+std::optional<int> PidFromFdinfo(std::string_view contents);
+
 // The process checks every Linux peer admission applies after the executable
 // check, in this order. Fails closed: anything unread is not admitted.
 ProcessVerdict EvaluateProcess(const ProcessFacts& facts);

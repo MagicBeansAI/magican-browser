@@ -35,8 +35,9 @@
 // Quiet operations (Read, and Store and Delete without `allow_ui`) never
 // unlock and never prompt:
 //  - They resolve the unique bus name owning org.freedesktop.secrets and run
-//    only when its executable is a provider known not to prompt on search or
-//    retrieval (IsQuietSecretServiceProvider). Every later call goes to that
+//    only when the process bound to that connection (the bus daemon's
+//    ProcessFD pidfd; without one, kAuthorizationRequired) is a provider
+//    known not to prompt on search or retrieval (QuietProviderAdmitted). Every later call goes to that
 //    unique name, so an owner change fails the operation instead of reaching
 //    an unchecked provider. Any other provider (KeePassXC can prompt on
 //    SearchItems and on GetSecret) gets kAuthorizationRequired before any
@@ -67,8 +68,8 @@ struct SecretServiceProviderFacts {
   bool executable_trusted = false;
   // Namespaces and environment, as the shared Linux peer check reads them.
   linux_peer::ProcessFacts process;
-  // The process, pinned by a pidfd before these reads, still runs after
-  // them, so they were all about it.
+  // The process behind the connection-bound pidfd still runs after these
+  // reads, so they were all about it.
   bool still_running = false;
 };
 
@@ -87,14 +88,16 @@ struct SecretServiceOptions {
   PrivateSessionBus::BusFactory bus_factory;
   // Tests only: answers method calls in place of the bus.
   PrivateSessionBus::CallHook call_hook;
-  // Tests only: what /proc says about the owner's pid. Null reads
-  // ReadSecretServiceProviderFacts.
-  base::RepeatingCallback<SecretServiceProviderFacts(uint32_t pid)>
+  // Tests only: what /proc says about the process behind the owner's
+  // connection-bound pidfd. Null reads ReadSecretServiceProviderFacts.
+  base::RepeatingCallback<SecretServiceProviderFacts(int pidfd)>
       provider_facts;
 };
 
-// Reads SecretServiceProviderFacts for `pid`. Linux only; blocks on /proc.
-SecretServiceProviderFacts ReadSecretServiceProviderFacts(uint32_t pid);
+// Reads SecretServiceProviderFacts for the process behind `pidfd`, the
+// bus daemon's ProcessFD for the owner's connection (never a pidfd opened
+// from a numeric pid). Linux only; blocks on /proc.
+SecretServiceProviderFacts ReadSecretServiceProviderFacts(int pidfd);
 
 // Whether a quiet operation may use this owner: an admitted executable name
 // (IsQuietSecretServiceProvider), a trusted executable, the browser's mount

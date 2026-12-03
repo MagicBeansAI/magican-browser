@@ -66,13 +66,17 @@ class Verifier {
 std::optional<FileId> TrustedBinaryId(std::string_view path);
 
 // The namespace and environment facts of the process whose /proc directory
-// is `proc_dir` ("/proc/<pid>"). The caller pins the process (a pidfd) before
+// is `proc_dir` ("/proc/<pid>"). The caller holds a pidfd for the process
 // and confirms it is still running after, so the reads were about it.
 // Linux only. Also used for Secret Service provider admission.
 ProcessFacts ReadProcessFacts(const std::string& proc_dir);
 
-// A pidfd for `pid` (pidfd_open, Linux 5.3), or an invalid fd.
-base::ScopedFD OpenProcessFd(int pid);
+// The current pid of the process behind `pidfd` (from
+// /proc/self/fdinfo), or std::nullopt when it has exited, is in an unseen
+// pid namespace, or the fdinfo cannot be read. The pidfd must come from the
+// kernel's own binding (SO_PEERPIDFD, or a bus daemon's ProcessFD), never
+// from opening a numeric pid, which can be reused first.
+std::optional<int> ProcessIdOfPidFd(int pidfd);
 
 // Whether the process behind `pidfd` is still running, so its pid still
 // names it.

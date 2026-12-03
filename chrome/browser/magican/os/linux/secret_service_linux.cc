@@ -55,6 +55,8 @@ constexpr char kPropertiesInterface[] = "org.freedesktop.DBus.Properties";
 constexpr char kBusDaemonName[] = "org.freedesktop.DBus";
 constexpr char kBusDaemonPath[] = "/org/freedesktop/DBus";
 constexpr char kBusDaemonInterface[] = "org.freedesktop.DBus";
+constexpr char kNameHasNoOwnerError[] =
+    "org.freedesktop.DBus.Error.NameHasNoOwner";
 constexpr char kDefaultAlias[] = "default";
 constexpr char kDefaultCollectionLabel[] = "Login";
 constexpr char kNoPrompt[] = "/";
@@ -99,6 +101,35 @@ constexpr auto kQuietProviders = std::to_array<std::string_view>({
     "kwalletd6",
     "kwalletd5",
 });
+
+// The "ProcessFD" entry of a GetConnectionCredentials reply (a{sv}), or an
+// invalid fd when the daemon sent none.
+base::ScopedFD ProcessFdFromCredentials(dbus::Response* response) {
+  dbus::MessageReader reader(response);
+  dbus::MessageReader credentials(nullptr);
+  if (!reader.PopArray(&credentials)) {
+    return base::ScopedFD();
+  }
+  while (credentials.HasMoreData()) {
+    dbus::MessageReader entry(nullptr);
+    std::string key;
+    if (!credentials.PopDictEntry(&entry) || !entry.PopString(&key)) {
+      return base::ScopedFD();
+    }
+    if (key != "ProcessFD") {
+      continue;
+    }
+    dbus::MessageReader variant(nullptr);
+    base::ScopedFD fd;
+    if (!entry.PopVariant(&variant) ||
+        variant.GetDataType() != dbus::Message::UNIX_FD ||
+        !variant.PopFileDescriptor(&fd)) {
+      return base::ScopedFD();
+    }
+    return fd;
+  }
+  return base::ScopedFD();
+}
 
 bool Contains(const std::vector<dbus::ObjectPath>& paths,
               const dbus::ObjectPath& path) {
@@ -229,27 +260,35 @@ class Operation {
 
   // Whether the resolved owner is a provider known to answer quietly
   // (QuietProviderAdmitted: executable, namespaces, loader environment).
-  // Runs before every quiet operation's first Secret Service call. The pid
-  // comes from the bus daemon for the unique name, which later calls are
-  // addressed to.
+  // Runs before every quiet operation's first Secret Service call. The
+  // process is the one bound to the unique name's connection, which later
+  // calls are addressed to.
   OsResult<void> VerifyQuietProvider() {
-    auto call = std::make_unique<dbus::MethodCall>(
-        kBusDaemonInterface, "GetConnectionUnixProcessID");
+    // GetConnectionCredentials' ProcessFD (dbus-broker; dbus-daemon 1.15.x
+    // and later) is a pidfd the daemon took for this very connection. A
+    // numeric pid (GetConnectionUnixProcessID) is never used: it could be
+    // reused by another process before a pidfd is opened for it.
+    auto call = std::make_unique<dbus::MethodCall>(kBusDaemonInterface,
+                                                   "GetConnectionCredentials");
     dbus::MessageWriter writer(call.get());
     writer.AppendString(owner_);
     BusCallOutcome outcome = CallBusDaemon(std::move(call));
     if (!outcome.response) {
-      // The owner has gone since it was resolved.
-      return base::unexpected(kUnavailable);
+      if (outcome.error_name == kNameHasNoOwnerError) {
+        // The owner has gone since it was resolved.
+        return base::unexpected(kUnavailable);
+      }
+      // A daemon without GetConnectionCredentials cannot bind the process.
+      return base::unexpected(kNeedsAuthorization);
     }
-    dbus::MessageReader reader(outcome.response.get());
-    uint32_t pid = 0;
-    if (!reader.PopUint32(&pid) || pid == 0) {
-      return base::unexpected(kUnavailable);
+    base::ScopedFD pidfd = ProcessFdFromCredentials(outcome.response.get());
+    if (!pidfd.is_valid()) {
+      // No connection-bound pidfd: identity cannot be proven quietly.
+      return base::unexpected(kNeedsAuthorization);
     }
     const SecretServiceProviderFacts facts =
-        options_->provider_facts ? options_->provider_facts.Run(pid)
-                                 : ReadSecretServiceProviderFacts(pid);
+        options_->provider_facts ? options_->provider_facts.Run(pidfd.get())
+                                 : ReadSecretServiceProviderFacts(pidfd.get());
     if (!QuietProviderAdmitted(facts)) {
       return base::unexpected(kNeedsAuthorization);
     }
@@ -918,16 +957,16 @@ std::map<std::string, std::string> SecretServiceAttributes(
   };
 }
 
-SecretServiceProviderFacts ReadSecretServiceProviderFacts(uint32_t pid) {
+SecretServiceProviderFacts ReadSecretServiceProviderFacts(int pidfd) {
   SecretServiceProviderFacts facts;
-  // Pin the process first, so a pid reused during the reads is caught.
-  const base::ScopedFD pidfd =
-      linux_peer::OpenProcessFd(static_cast<int>(pid));
-  if (!pidfd.is_valid()) {
+  // The pid the connection-bound pidfd names now. It stays that process's
+  // while the process lives, which still_running confirms after the reads.
+  const std::optional<int> pid = linux_peer::ProcessIdOfPidFd(pidfd);
+  if (!pid) {
     return facts;
   }
   const base::FilePath proc_dir =
-      base::FilePath("/proc").Append(base::NumberToString(pid));
+      base::FilePath("/proc").Append(base::NumberToString(*pid));
   const base::FilePath exe = proc_dir.Append("exe");
   base::FilePath target;
   if (base::ReadSymbolicLink(exe, &target) && target.IsAbsolute()) {
@@ -942,7 +981,7 @@ SecretServiceProviderFacts ReadSecretServiceProviderFacts(uint32_t pid) {
                                static_cast<uint64_t>(running.st_ino)};
   }
   facts.process = linux_peer::ReadProcessFacts(proc_dir.value());
-  facts.still_running = linux_peer::ProcessStillRunning(pidfd.get());
+  facts.still_running = linux_peer::ProcessStillRunning(pidfd);
   return facts;
 }
 

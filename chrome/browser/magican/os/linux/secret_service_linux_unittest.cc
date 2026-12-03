@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/os/linux/secret_service_linux.h"
 
 #include <dbus/dbus.h>
+#include <fcntl.h>
 #include <stdint.h>
 
 #include <atomic>
@@ -18,7 +19,9 @@
 
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
+#include "base/files/scoped_file.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
@@ -245,6 +248,16 @@ class FakeKeyring {
     base::AutoLock guard(lock_);
     change_owner_after_check_ = true;
   }
+  // An older dbus-daemon: GetConnectionCredentials without ProcessFD.
+  void SetSendsProcessFd(bool sends) {
+    base::AutoLock guard(lock_);
+    sends_process_fd_ = sends;
+  }
+  // A daemon without GetConnectionCredentials at all.
+  void SetCredentialsSupported(bool supported) {
+    base::AutoLock guard(lock_);
+    credentials_supported_ = supported;
+  }
   std::vector<std::string> Destinations() {
     base::AutoLock guard(lock_);
     return destinations_;
@@ -323,7 +336,7 @@ class FakeKeyring {
       dbus::MessageWriter(response.get()).AppendUint32(1);
       return response;
     }
-    if (member == "GetConnectionUnixProcessID") {
+    if (member == "GetConnectionCredentials" && credentials_supported_) {
       if (!has_owner_ || name != owner_) {
         return Fail("org.freedesktop.DBus.Error.NameHasNoOwner", "no owner");
       }
@@ -331,7 +344,28 @@ class FakeKeyring {
         owner_ = ":1.8";
       }
       auto response = Empty();
-      dbus::MessageWriter(response.get()).AppendUint32(4242);
+      dbus::MessageWriter writer(response.get());
+      dbus::MessageWriter credentials(nullptr);
+      writer.OpenArray("{sv}", &credentials);
+      {
+        dbus::MessageWriter entry(nullptr);
+        credentials.OpenDictEntry(&entry);
+        entry.AppendString("ProcessID");
+        entry.AppendVariantOfUint32(4242);
+        credentials.CloseContainer(&entry);
+      }
+      if (sends_process_fd_) {
+        dbus::MessageWriter entry(nullptr);
+        credentials.OpenDictEntry(&entry);
+        entry.AppendString("ProcessFD");
+        dbus::MessageWriter variant(nullptr);
+        entry.OpenVariant("h", &variant);
+        // The message keeps its own duplicate.
+        variant.AppendFileDescriptor(process_fd_.get());
+        entry.CloseContainer(&variant);
+        credentials.CloseContainer(&entry);
+      }
+      writer.CloseContainer(&credentials);
       return response;
     }
     return Fail("org.freedesktop.DBus.Error.UnknownMethod", member);
@@ -392,6 +426,11 @@ class FakeKeyring {
   std::string owner_ GUARDED_BY(lock_) = kOwner;
   bool start_activates_ GUARDED_BY(lock_) = false;
   bool change_owner_after_check_ GUARDED_BY(lock_) = false;
+  bool credentials_supported_ GUARDED_BY(lock_) = true;
+  bool sends_process_fd_ GUARDED_BY(lock_) = true;
+  // Stands in for the daemon's pidfd; only its validity matters here.
+  const base::ScopedFD process_fd_{
+      HANDLE_EINTR(open("/dev/null", O_RDONLY | O_CLOEXEC))};
   std::vector<std::string> destinations_ GUARDED_BY(lock_);
   bool unlock_needs_prompt_ GUARDED_BY(lock_) = true;
   bool prompt_dismissed_ GUARDED_BY(lock_) = false;
@@ -470,8 +509,11 @@ class MagicanSecretServiceTest : public testing::Test {
     options.call_hook = base::BindRepeating(
         &MagicanSecretServiceTest::AnswerCall, base::Unretained(this));
     options.provider_facts = base::BindRepeating(
-        [](MagicanSecretServiceTest* test, uint32_t pid) {
-          EXPECT_EQ(4242u, pid);
+        [](MagicanSecretServiceTest* test, int pidfd) {
+          // The pidfd the daemon bound to the connection, never one opened
+          // from a pid.
+          EXPECT_GE(pidfd, 0);
+          ++test->facts_reads_;
           base::AutoLock guard(test->lock_);
           return test->provider_facts_;
         },
@@ -547,6 +589,7 @@ class MagicanSecretServiceTest : public testing::Test {
   std::atomic<bool> connect_result_{true};
 
   std::atomic<int> factory_calls_{0};
+  std::atomic<int> facts_reads_{0};
 
   base::Lock lock_;
   SecretServiceProviderFacts provider_facts_ GUARDED_BY(lock_) =
@@ -612,6 +655,61 @@ TEST(MagicanSecretServiceRulesTest, QuietProviderAdmissionRunsEveryCheck) {
   EXPECT_TRUE(refused([](auto& f) { f.still_running = false; }));
 }
 
+TEST_F(MagicanSecretServiceTest, QuietReadChecksTheConnectionBoundProcess) {
+  keyring_.AddItem(kCollectionPath, kSecret);
+  ASSERT_TRUE(QuietRead().has_value());
+  // One facts read, from the daemon's ProcessFD.
+  EXPECT_EQ(1, facts_reads_.load());
+}
+
+TEST_F(MagicanSecretServiceTest, QuietReadWithoutAProcessFdAsksForAuthorization) {
+  // An older dbus-daemon answers GetConnectionCredentials without ProcessFD.
+  keyring_.AddItem(kCollectionPath, kSecret);
+  keyring_.SetSendsProcessFd(false);
+  auto result = QuietRead();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
+  // No numeric-pid fallback, no facts read, no provider call.
+  EXPECT_THAT(keyring_.Calls(),
+              ElementsAre("GetNameOwner", "GetConnectionCredentials"));
+  EXPECT_THAT(keyring_.Calls(), Not(Contains("GetConnectionUnixProcessID")));
+  EXPECT_EQ(0, facts_reads_.load());
+  EXPECT_TRUE(keyring_.Destinations().empty());
+}
+
+TEST_F(MagicanSecretServiceTest, QuietReadWithoutCredentialsAsksForAuthorization) {
+  // A daemon without GetConnectionCredentials at all.
+  keyring_.AddItem(kCollectionPath, kSecret);
+  keyring_.SetCredentialsSupported(false);
+  auto result = QuietRead();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
+  EXPECT_THAT(keyring_.Calls(),
+              ElementsAre("GetNameOwner", "GetConnectionCredentials"));
+  EXPECT_EQ(0, facts_reads_.load());
+  EXPECT_TRUE(keyring_.Destinations().empty());
+}
+
+TEST_F(MagicanSecretServiceTest, NoUiStoreWithoutAProcessFdIsRefused) {
+  keyring_.SetSendsProcessFd(false);
+  auto result = CreateSecretServiceMutation(Options(), /*allow_ui=*/false)
+                    ->Store(kAllowedService, kAccount, kSecret);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
+  EXPECT_TRUE(keyring_.Destinations().empty());
+  EXPECT_EQ(0u, keyring_.ItemCount());
+}
+
+TEST_F(MagicanSecretServiceTest, AnExplicitAuthorizationNeedsNoProcessFd) {
+  keyring_.AddItem(kCollectionPath, kSecret);
+  keyring_.SetSendsProcessFd(false);
+  auto result = CreateSecretServiceMutation(Options(), /*allow_ui=*/true)
+                    ->AuthorizeRead(kAllowedService, kAccount);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->has_value());
+  EXPECT_EQ(kSecret, **result);
+}
+
 TEST_F(MagicanSecretServiceTest, QuietReadRefusesALoaderOverride) {
   // gnome-keyring-daemon's own inode, but started with LD_PRELOAD.
   keyring_.AddItem(kCollectionPath, kSecret);
@@ -622,7 +720,7 @@ TEST_F(MagicanSecretServiceTest, QuietReadRefusesALoaderOverride) {
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID"));
+              ElementsAre("GetNameOwner", "GetConnectionCredentials"));
   EXPECT_TRUE(keyring_.Destinations().empty());
 }
 
@@ -695,7 +793,7 @@ TEST_F(MagicanSecretServiceTest, AnExplicitAuthorizationSkipsProviderFacts) {
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->has_value());
   EXPECT_EQ(kSecret, **result);
-  EXPECT_THAT(keyring_.Calls(), Not(Contains("GetConnectionUnixProcessID")));
+  EXPECT_THAT(keyring_.Calls(), Not(Contains("GetConnectionCredentials")));
   for (const std::string& destination : keyring_.Destinations()) {
     EXPECT_EQ(kOwner, destination);
   }
@@ -708,7 +806,7 @@ TEST_F(MagicanSecretServiceTest, QuietReadReturnsAnUnlockedItem) {
   ASSERT_TRUE(result->has_value());
   EXPECT_EQ(kSecret, **result);
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID",
+              ElementsAre("GetNameOwner", "GetConnectionCredentials",
                           "ReadAlias", "Get", "SearchItems", "OpenSession",
                           "GetSecret", "Close"));
   // Every Secret Service call went to the checked unique name.
@@ -725,7 +823,7 @@ TEST_F(MagicanSecretServiceTest, QuietReadOfALockedStoreNeverUnlocksOrSearches) 
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID",
+              ElementsAre("GetNameOwner", "GetConnectionCredentials",
                           "ReadAlias", "Get"));
   EXPECT_TRUE(keyring_.Locked(kCollectionPath));
 }
@@ -741,7 +839,7 @@ TEST_F(MagicanSecretServiceTest, QuietReadOnAnotherProviderMakesNoServiceCall) {
   EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
   // Only the bus daemon was asked; the provider saw nothing.
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID"));
+              ElementsAre("GetNameOwner", "GetConnectionCredentials"));
   EXPECT_TRUE(keyring_.Destinations().empty());
 }
 
@@ -843,7 +941,7 @@ TEST_F(MagicanSecretServiceTest, StoreCreatesOneReplacingItem) {
   EXPECT_TRUE(result.has_value());
   EXPECT_TRUE(keyring_.last_replace());
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID",
+              ElementsAre("GetNameOwner", "GetConnectionCredentials",
                           "ReadAlias", "Get", "OpenSession", "CreateItem",
                           "Close"));
   auto read = QuietRead();
@@ -862,7 +960,7 @@ TEST_F(MagicanSecretServiceTest, NoUiStoreNeverCallsUnlock) {
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID",
+              ElementsAre("GetNameOwner", "GetConnectionCredentials",
                           "ReadAlias", "Get"));
   EXPECT_TRUE(keyring_.Locked(kCollectionPath));
   EXPECT_EQ(0u, keyring_.ItemCount());
@@ -909,7 +1007,7 @@ TEST_F(MagicanSecretServiceTest, DeleteRemovesTheItem) {
                   .has_value());
   EXPECT_EQ(0u, keyring_.ItemCount());
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID",
+              ElementsAre("GetNameOwner", "GetConnectionCredentials",
                           "ReadAlias", "Get", "SearchItems", "Delete"));
 }
 
@@ -946,7 +1044,7 @@ TEST_F(MagicanSecretServiceTest, AnOwnerChangeAfterTheCheckFailsQuietly) {
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(OsError::kUnavailable, result.error().code);
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID",
+              ElementsAre("GetNameOwner", "GetConnectionCredentials",
                           "ReadAlias"));
   // The call went to the checked name and failed; the new owner was never
   // addressed.
