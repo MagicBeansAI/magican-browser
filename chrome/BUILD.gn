@@ -653,21 +653,21 @@ if (is_win) {
       output_name = "Magican Fenced Browser"
 
       info_plist_target = ":magican_fenced_browser_plist"
-      extra_substitutions = [
-        "CHROMIUM_BUNDLE_ID=$chrome_mac_bundle_id",
-        "CHROMIUM_SHORT_NAME=$chrome_product_short_name",
-      ]
+      extra_substitutions = [ "CHROMIUM_BUNDLE_ID=$chrome_mac_bundle_id" ]
 
       sources = [ "app/chrome_exe_main_mac.c" ]
 
       deps = [
-        ":chrome_framework+link_nested",
         "//base:compiler_specific",
         "//build:branding_buildflags",
         "//build/config/compiler:compiler_buildflags",
         "//chrome/common:buildflags",
         "//content/public/app:aperitif",
       ]
+
+      # After libaperitif, as for :chrome_app, so the framework's load command
+      # follows libaperitif's.
+      deps += [ ":chrome_framework+link_nested" ]
 
       ldflags = []
       if (is_component_build) {
