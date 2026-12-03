@@ -89,7 +89,7 @@ struct NativeAvailability {
 
 // The browser cannot unpack a .tar.gz package (native_runtime.rs:430-483).
 inline constexpr char kArchiveNotSupported[] =
-    "Magican Browser cannot unpack a native package archive yet. Set "
+    "Magican cannot unpack a native package archive yet. Set "
     "MAGICIAN_PACKAGE to the unpacked package directory.";
 
 // The native install's hardware gate (C2 F-3), as upstream Magician's

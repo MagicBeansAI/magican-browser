@@ -112,6 +112,9 @@ static_library("engine") {
     "net/http_bridge.h",
     "net/http_post_provider.h",
     "net/http_post_provider_factory.h",
+    "net/magican_sync_connection_manager.cc",  # Magican
+    "net/magican_sync_connection_manager.h",  # Magican
+    "net/magican_sync_transport.h",  # Magican
     "net/server_connection_manager.cc",
     "net/server_connection_manager.h",
     "net/sync_server_connection_manager.cc",

@@ -4,9 +4,17 @@
 
 #include "chrome/browser/magican/edge/edge_pipe.h"
 
+#include <optional>
 #include <string>
+#include <vector>
 
+#include "base/base_paths.h"
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/path_service.h"
+#include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::edge {
@@ -20,6 +28,32 @@ iroh::PipeTarget FixtureTarget() {
       .direct = {"192.168.1.9:49152"},
       .relays = {"https://relay.example/"},
   };
+}
+
+// A relay-hosted engine (C1 hosted relay, F1). Its origin is its label host
+// and its reach names our relay and no LAN route.
+constexpr char kHostedOrigin[] = "https://uvgmhdcagkovedbf.a.test/";
+constexpr char kHostedRelay[] = "https://relay.a.test./";
+constexpr char kHostedBearer[] = "fixture-hosted-token";
+constexpr char kLocalKey[] =
+    "did:key:z6MkjchhfUsD6mV8XFpK8BAgrS5Pn1GHM8iQc6QMdLLDjSuS";
+
+// chrome/test/data/magican/edge/hosted_relay_engine.json: the engine's
+// enrollment exchange and devices/me replies.
+std::optional<base::DictValue> ReadHostedFixture() {
+  base::FilePath path;
+  std::string json;
+  if (!base::PathService::Get(base::DIR_SRC_TEST_DATA_ROOT, &path) ||
+      !base::ReadFileToString(path.AppendASCII("chrome")
+                                  .AppendASCII("test")
+                                  .AppendASCII("data")
+                                  .AppendASCII("magican")
+                                  .AppendASCII("edge")
+                                  .AppendASCII("hosted_relay_engine.json"),
+                              &json)) {
+    return std::nullopt;
+  }
+  return base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
 }
 
 TEST(EdgePipeTest, RestoresOnlyTheSameAuthenticatedPairing) {
@@ -153,6 +187,87 @@ TEST(EdgePipeTest, RefreshUpdatesHintsWithinThePinnedPeer) {
   refresh = ParsePinnedEdgeReach(*reply, pinned, pairing);
   ASSERT_FALSE(refresh.has_value());
   EXPECT_EQ(refresh.error(), iroh::PipeReachError::kPairingMismatch);
+}
+
+TEST(EdgePipeTest, HostedRelayEngineExchangeCarriesAnEmptyGateway) {
+  const auto fixture = ReadHostedFixture();
+  ASSERT_TRUE(fixture);
+  const auto* exchange = fixture->FindDict("enrollment_exchange");
+  ASSERT_TRUE(exchange);
+  const auto* device = exchange->FindString("device_id");
+  ASSERT_TRUE(device);
+  const auto response = base::WriteJson(*exchange);
+  ASSERT_TRUE(response);
+
+  auto ticket = ParseEnrollmentLink(
+      GURL("magican://connect?base=https%3A%2F%2Fuvgmhdcagkovedbf.a.test"
+           "&kind=desktop&id=hosted-ticket&secret=hosted-secret"));
+  ASSERT_TRUE(ticket);
+  EXPECT_EQ(GURL(kHostedOrigin), ticket->origin);
+
+  const auto profile =
+      DecodeEnrolledProfile(ticket->origin, *device, *response);
+  ASSERT_TRUE(profile);
+  const auto fields =
+      base::JSONReader::ReadDict(*profile, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(fields);
+  const auto* origin = fields->FindString("origin");
+  ASSERT_TRUE(origin);
+  EXPECT_EQ("https://uvgmhdcagkovedbf.a.test", *origin);
+  EXPECT_FALSE(fields->contains("cloudflare_access"));
+  // An authoritative empty header set: no Access pair and no secret.
+  const auto* gateway = fields->FindDict("outer_gateway_headers");
+  ASSERT_TRUE(gateway);
+  const auto* headers = gateway->FindList("headers");
+  ASSERT_TRUE(headers);
+  EXPECT_TRUE(headers->empty());
+  // The gateway object is bound to the label origin.
+  EXPECT_FALSE(
+      DecodeEnrolledProfile(GURL("https://relay.a.test/"), *device, *response));
+}
+
+TEST(EdgePipeTest, HostedRelayReachHasNoLanAndPinsOnlyTheRelay) {
+  const auto fixture = ReadHostedFixture();
+  ASSERT_TRUE(fixture);
+  const auto* devices_me = fixture->FindDict("devices_me");
+  ASSERT_TRUE(devices_me);
+  const auto* device = devices_me->FindString("device_id");
+  const auto* server_id = devices_me->FindStringByDottedPath("reach.server_id");
+  const auto* node = devices_me->FindStringByDottedPath("reach.peer.node_id");
+  ASSERT_TRUE(device && server_id && node);
+  const auto reply = base::WriteJson(*devices_me);
+  ASSERT_TRUE(reply);
+  const GURL origin(kHostedOrigin);
+  const EdgePairingKey pairing{origin, "default", *device, kHostedBearer};
+
+  auto routes = ParseEdgeRouteAdvertisement(*reply, pairing, {}, {});
+  ASSERT_TRUE(routes);
+  EXPECT_EQ(*server_id, routes->server_id);
+  EXPECT_FALSE(routes->lan);
+  EXPECT_TRUE(routes->https);
+  EXPECT_TRUE(routes->peer);
+
+  // What peer-to-peer setup pins once the helper has returned this
+  // browser's key (OnIrohDiscovery).
+  const auto target = ParseEdgePairedReach(*reply, kLocalKey, pairing);
+  ASSERT_TRUE(target);
+  EXPECT_EQ(*server_id, target->server_id);
+  EXPECT_EQ(*node, target->peer_node_id);
+  EXPECT_EQ(kLocalKey, target->paired_local_key);
+  EXPECT_TRUE(target->direct.empty());
+  EXPECT_EQ(std::vector<std::string>{kHostedRelay}, target->relays);
+
+  auto sealed = SealEdgePipeTarget(*target, pairing);
+  ASSERT_TRUE(sealed);
+  EXPECT_EQ(OpenEdgePipeTarget(*sealed, pairing), target);
+  auto refresh = ParsePinnedEdgeReach(*reply, *target, pairing);
+  ASSERT_TRUE(refresh.has_value());
+  EXPECT_EQ(*target, *refresh);
+
+  // Another label is another server, even under the same zone and relay.
+  const GURL other("https://xkqwmbjrtdpzlnfa.a.test/");
+  EXPECT_FALSE(ParseEdgePairedReach(
+      *reply, kLocalKey, {other, "default", *device, kHostedBearer}));
 }
 
 }  // namespace

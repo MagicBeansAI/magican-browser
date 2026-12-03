@@ -177,7 +177,7 @@ TEST(MagicanDesktopConfig, ValidatesTheEngineThenTheDataFolder) {
   EXPECT_EQ(DesktopConfigError(*Parse(R"({"network":
           {"engine_base_url":"http://engine.example"},
           "general":{"runtime_root":"relative"}})")),
-            "Remote Magician engines require HTTPS");
+            "Remote Magican engines require HTTPS");
   EXPECT_EQ(DesktopConfigError(*Parse(R"({"network":
           {"engine_base_url":" https://engine.example/ "}})")),
             std::nullopt);
@@ -185,7 +185,7 @@ TEST(MagicanDesktopConfig, ValidatesTheEngineThenTheDataFolder) {
                 R"({"network":{"engine_base_url":"http://127.0.0.1:9"}})")),
             std::nullopt);
   EXPECT_EQ(DesktopConfigError(*Parse(R"({"general":{"runtime_root":"rel"}})")),
-            "Magician data folder must be an absolute path");
+            "Magican data folder must be an absolute path");
 }
 
 TEST(MagicanDesktopConfig, EngineChangeIsTheEngineOrigin) {

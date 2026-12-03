@@ -1,607 +1,612 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="sw">
+<translation id="1016946520310777731">Chagua unachoruhusu Magican ifikie</translation>
 <translation id="1026101648481255140">Endelea na Usakinishaji</translation>
 <translation id="1029669172902658969">Fungua tena ili usasishe Mfumo wa Uendeshaji wa Chromium</translation>
-<translation id="1040916596585577953">Chromium inapendekeza ukague kiendelezi hiki</translation>
-<translation id="1042552502243217427">Chromium hutumia seva za Google, tovuti inapoomba viungo vipakiwe mapema kwenye ukurasa wake kwa njia ya faragha. Hali hii huficha utambulisho wako usionekane kwenye tovuti inayopakiwa mapema lakini Google hufahamu tovuti zinazopakiwa mapema.</translation>
+<translation id="1038874854205525774">Hukagua URL ili kuona iwapo zipo kwenye orodha ya tovuti zisizo salama zilizohifadhiwa katika Magican</translation>
 <translation id="1051793555070215510">Tusaidie kuboresha kipengele cha Faraghani kwa kushiriki katika utafiti huu wa dakika 1.</translation>
+<translation id="1060672208709131330">Hujazitembelea hivi majuzi. Magican imeondoa <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> na <ph name="PERMISSION_3" />.</translation>
 <translation id="1065672644894730302">Mapendeleo yako hayawezi kusomwa.
 
 Baadhi ya vipengele huenda visipatikane na mabadiliko katika mapendeleo hayatahifadhiwa.</translation>
-<translation id="1083934481477628225">Mzazi wako amezima "Ruhusa za tovuti, programu na viendelezi" kwenye Chromium</translation>
+<translation id="1079208744735731363">Nufaika zaidi na Google ukitumia programu ya Magican kwenye simu yako</translation>
 <translation id="109026165963220603">Chromium inahitaji uwezo wa kufikia mtandao wako wa karibu ili kugundua na kutumia vifaa vilivyo karibu</translation>
-<translation id="1090946077924227754">Ili utafute kipengele au kiendelezi mahususi cha Chromium, andika njia yake ya mkato katika sehemu ya anwani, ikifuatiwa na kitufe cha kibodi ulichochagua</translation>
+<translation id="1096954927325290475">Kuna mtu aliingia katika Magican kwenye kompyuta hii akitumia <ph name="ACCOUNT_EMAIL_LAST" />. Tafadhali ongeza wasifu mpya wa Magican ili utenganishe maelezo yako.</translation>
 <translation id="1098493699368672217">Onyesha huduma ya kutafuta ukitumia Chromium katika ubao wa aikoni kisha uwashe mikato ya kibodi</translation>
+<translation id="109882160825492199">Ili utumie maikrofoni yako, ruhusu Magican ifikie <ph name="BEGIN_LINK" />mipangilio ya mfumo<ph name="END_LINK" /></translation>
 <translation id="1104942323762546749">Chromium ingependa kuhamisha manenosiri yako. Andika nenosiri lako la Windows ili uruhusu shughuli hii.</translation>
 <translation id="112640046208448578">Tambua vitu au maeneo kisha unakili au utafsiri maandishi. Unapotumia kipengele cha Kutafuta kwa Picha, picha ya skrini ya ukurasa hutumwa kwenye seva. <ph name="LEARN_MORE" /></translation>
-<translation id="113122355610423240">Chromium ni kivinjari chako chaguomsingi</translation>
-<translation id="1131805035311359397">Ili uangalie kama manenosiri yako ni salama dhidi ya ufichuzi haramu wa data na matatizo mengine ya usalama, <ph name="BEGIN_LINK" />ingia katika akaunti kwenye Chromium<ph name="END_LINK" />.</translation>
-<translation id="1145158441928281100">{COUNT,plural, =1{Msimamizi wako anataka ufungue Chromium tena ili utumie sasisho hili. Kuna dirisha Huru au la Faraghani lililofunguliwa. Ukifungua tena, halitafunguka upya.}other{Msimamizi wako anataka ufungue Chromium tena ili utumie sasisho hili. Kuna madirisha # Huru na ya Faraghani yaliyofunguliwa kwenye wasifu mbalimbali. Ukifungua tena programu, hayatafunguka upya.}}</translation>
+<translation id="1145270498314528860">Mtu aliye na kauli yako ya siri ndiye tu anayeweza kusoma data yako iliyosimbwa kwa njia fiche. Kauli ya siri haitumwi kwa wala kuhifadhiwa na Google. Ukisahau kauli yako ya siri au ikiwa ungependa kubadilisha mipangilio hii, utahitaji <ph name="BEGIN_LINK" />kufuta data ya Magican kwenye akaunti yako<ph name="END_LINK" />.</translation>
+<translation id="1146859172113666585">Magican haitumiki tena kama kivinjari chako chaguomsingi. Ungependa kuifanya Magican kuwa kivinjari chaguomsingi?</translation>
+<translation id="1149365876329287667">Ukiruhusu vidakuzi, huenda Magican ikavitumia wakati wa kupakia mapema</translation>
 <translation id="1150418667633096194">Kitufe cha "Kidirisha cha pembeni cha huduma ya Tafuta na Google" kwenye upau wa vidhibiti kina aikoni mpya. Kibofye ili uulize maswali unapovinjari ukitumia kidirisha cha pembeni cha huduma ya Tafuta na Google.</translation>
-<translation id="1153368717515616349">Bofya menyu ya Chromium</translation>
 <translation id="1157952955648710254">Funga kidirisha cha pembeni cha huduma ya Tafuta na Google</translation>
 <translation id="1157985233335035034">Lugha ulizotumia hivi majuzi</translation>
 <translation id="1184145431117212167">Imeshindwa kuweka kwenye kifaa kwa sababu toleo la Windows ulilonalo halitumiki.</translation>
-<translation id="1185134272377778587">Kuhusu Chromium</translation>
-<translation id="1186645291482254714">Pata arifa za ufuatiliaji wa bei ukitumia Chromium kwenye simu yako</translation>
+<translation id="1192661144176137391">{COUNT,plural, =1{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Magican tena ili utumie sasisho. Kuna dirisha Huru au la Faraghani lililofunguliwa. Ukifungua tena, halitafunguka upya.}other{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Magican tena ili utumie sasisho. Kuna madirisha # Huru na ya Faraghani yaliyofunguliwa kwenye wasifu mbalimbali. Ukifungua tena programu, hayatafunguka upya.}}</translation>
 <translation id="1203500561924088507">Asante kwa kusakinisha. Ni lazima uzime kisha uwashe tena kivinjari chako kabla ya kutumia <ph name="BUNDLE_NAME" />.</translation>
+<translation id="1223985696884477087">Ruhusu kuingia katika akaunti ya Magican</translation>
 <translation id="1232234696885483911">Ukifungua kipengele cha Kutafuta kwa Picha, jina la ukurasa, URL na maudhui, ikiwa ni pamoja na PDF, yatatumwa kiotomatiki kwenye seva. <ph name="LEARN_MORE" /></translation>
-<translation id="123265588161106468">Wakati umeingia katika akaunti, unaweza kutumia manenosiri yako na mengineyo kwenye Akaunti yako ya Google katika Chromium. Ili ubadilishe mipangilio hii, nenda kwenye “Akaunti yako katika Chromium”.</translation>
-<translation id="1244381985120794049">Onyesha Gemini kwenye Chromium katika upau wa menyu wa Mac</translation>
-<translation id="1257483544893909270">Tumia mikato ya kibodi kuchagua sehemu ya skrini katika Gemini kwenye Chromium.</translation>
-<translation id="1262876892872089030">Kichupo hiki kilipokuwa hakitumiki, nafasi ya hifadhi ilirejeshwa ili Chromium iwe na kasi ya utendaji. Unaweza kuchagua tovuti hii iendelee kutumika kila wakati.</translation>
-<translation id="1265577313130862557">Chromium imezuia upakuaji huu kwa sababu faili si salama</translation>
-<translation id="126567311906253476">Unapoingia katika akaunti za huduma za Google kama Gmail au YouTube ukitumia <ph name="USER_EMAIL" />, unaweza kuingia katika akaunti kiotomatiki kwenye Chromium ukitumia akaunti ile ile</translation>
-<translation id="1287534462498555020">Pakua Chromium kwenye simu yako</translation>
+<translation id="1238817638917470808">Walioalikwa wanaweza kutumia Magican bila kuacha kitu chochote nyuma.</translation>
+<translation id="1246340596456090003">Ungependa kuondoka kwenye Magican?</translation>
+<translation id="1260495588926402170">Huenda faili hii ni hatari<ph name="LINE_BREAK" />Magican inaweza kukagua kipakuliwa hiki kwa niaba yako ikiwa utaweka nenosiri. Maelezo kuhusu faili hutumwa katika Kipengele cha Kuvinjari Salama na Google, lakini maudhui ya faili na nenosiri husalia kwenye kifaa chako.</translation>
+<translation id="1278614199580048355">Tumia programu ya Magican ili upate zana bora za akiliunde popote ulipo</translation>
+<translation id="1290835641214921708">Weka Magican iwe chaguomsingi kisha uibandike kwenye upauzana</translation>
 <translation id="1290883685122687410">Hitilafu ya kuweka mipangilio: <ph name="METAINSTALLER_EXIT_CODE" />. <ph name="WINDOWS_ERROR" /></translation>
-<translation id="1315551408014407711">Weka mipangilio ya wasifu wako mpya wa Chromium</translation>
-<translation id="132092532143527429">Jaribu ukitumia Gemini kwenye Chromium</translation>
-<translation id="1324107359134968521">Chromium inahitaji ruhusa ya kufikia Bluetooth ili kugundua 
- vifaa vyenye Bluetooth. <ph name="IDS_SERIAL_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK" /></translation>
-<translation id="1329040302064168406">Ingia katika Chromium kwenye simu yako</translation>
+<translation id="1290973912204553175">Ikiwa tovuti inajaribu kuiba nenosiri lako au unapopakua faili hatari, Magican inaweza pia kutuma URL, ikiwa ni pamoja na sehemu za maudhui ya ukurasa, kwenye kipengele cha Kuvinjari Salama</translation>
+<translation id="1319631907681229016">Hukutahadharisha kuhusu tovuti hatari, hata zile ambazo hazikutambuliwa na Google hapo awali, kwa kuchambua data zaidi kutoka kwenye tovuti kuliko ulinzi wa kawaida. Unaweza kuchagua kuruka tahadhari za Magican.</translation>
+<translation id="1328999954421526450">Sasa ni rahisi zaidi kutumia Magican pamoja na Akaunti yako ya Google na kwenye kompyuta zinazoshirikiwa.</translation>
 <translation id="1330562121671411446">Tambua lugha</translation>
-<translation id="1342274909142618978">Futa pia data kutoka Chromium (<ph name="URL" />)</translation>
-<translation id="1344429655882689538">{COUNT,plural, =1{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Chromium tena ili utumie sasisho. Kuna dirisha Huru au la Faraghani lililofunguliwa. Ukifungua tena, halitafunguka upya.}other{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Chromium tena ili utumie sasisho. Kuna madirisha # Huru na ya Faraghani yaliyofunguliwa kwenye wasifu mbalimbali. Ukifungua tena programu, hayatafunguka upya.}}</translation>
+<translation id="1341538493568269485">Dhibiti Wasifu wa Magican</translation>
 <translation id="1345251407431278948">Kimebandikwa! Unaweza kufikia tena kipengele cha Kutafuta kwa Picha katika kitufe kipya kilicho kwenye upau wa vidhibiti</translation>
 <translation id="1383876407941801731">Tafuta</translation>
-<translation id="1388276868779258475">Tumia programu ya Chromium ili uendelee kuvinjari popote ulipo</translation>
+<translation id="1385961632746677781">Bofya kitufe cha Weka Magican upendavyo kwenye Ukurasa Mpya wa Kichupo ili uipe Magican mwonekano mpya</translation>
+<translation id="1387590127100888481">Weka Magican kuwa kivinjari chako chaguomsingi</translation>
+<translation id="140175128939239026">Wakati umeingia katika akaunti, unaweza kutumia manenosiri yako na mengineyo kwenye Akaunti yako ya Google katika Magican. <ph name="SHORTCUT" /> inaweza kubadilisha mipangilio yako ya huduma za Google.</translation>
+<translation id="141662543203229097">Magican imezuia upakuaji huu kwa sababu umezima kipengele cha Kuvinjari Salama na faili husika haiwezi kuthibitishwa</translation>
 <translation id="141901961143729572">Eleza mawazo yako</translation>
+<translation id="1427850713112883688">Sasisha Magican ili iendelee kutumia data ya Magican katika Akaunti yako ya Google, <ph name="ACCOUNT_EMAIL" /></translation>
+<translation id="1430915602979665311">Ingia kwenye Magican</translation>
+<translation id="1431251019902410766">Ili upate alamisho zako na mengineyo kwenye vifaa vyako vyote, ingia katika Magican. Alamisho hii itahifadhiwa kwenye Akaunti yako ya Google ukishaingia katika akaunti.</translation>
+<translation id="1431958502686605496">Ili kufanya Magican salama zaidi, tumezima kiendelezi kinachofuata ambacho hakijaorodheshwa katika <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> na huenda kimeongezwa bila ridhaa yako.</translation>
 <translation id="1438812738230833934">Unaweza kufungua tena huduma ya Tafuta na Google kwenye kidirisha cha pembeni ili uulize maswali unapovinjari</translation>
-<translation id="1465192221147974788">Ili uonyeshe dirisha lako, washa kinasa skrini katika Chromium kwenye Mipangilio ya Mfumo.</translation>
+<translation id="145529703595315173">Pakia Manenosiri Kwenye Magican</translation>
+<translation id="1456023959812353016">Ruhusu Gemini kwenye Magican ifikie hati hii kwa kubofya kitufe cha Andaa muhtasari ili upate muhtasari wa haraka na uulize maswali ya nyongeza</translation>
+<translation id="1459409694050395063">Pata vipengele bora vya usalama vya Google popote ulipo, ukitumia programu ya Magican kwenye simu yako</translation>
+<translation id="1465921237550767390">Pata zana upendazo za akiliunde kutoka Google popote ulipo ukitumia Magican kwenye iOS.</translation>
 <translation id="1470136641087909499">Unaweza kufungua tena huduma ya Tafuta na Google kwenye Chrome ili uulize maswali unapovinjari</translation>
 <translation id="1478370723027452770">Pata usaidizi kuhusu Chrome ya Majaribio</translation>
-<translation id="147870194906295621">Ili upate taarifa ulizohifadhi na mengineyo kutoka <ph name="DEVICE" />, ingia katika Chromium</translation>
+<translation id="1479837364151536108">Magican inatumia kamera na maikrofoni yako.</translation>
 <translation id="1497802159252041924">Hitilafu ya kusakinisha: <ph name="INSTALL_ERROR" /></translation>
+<translation id="1505021392996862765">Weka wasifu wako mpya wa Magican uwe upendavyo</translation>
 <translation id="1518627427551567882">Ukurasa huu umelindwa</translation>
-<translation id="1524282610922162960">Shiriki kichupo cha Chromium</translation>
+<translation id="1522080835065617765">Uvumbuzi wa AI kama vile ujuzi huhifadhiwa kwenye Akaunti yako ya Google na kudhibitiwa kivyake tofauti na usawazishaji wa Magican</translation>
 <translation id="15408169957028265">Fungua tena huduma ya Tafuta na Google kwenye Chrome</translation>
-<translation id="154404805518949443">Ingia katika Chromium</translation>
 <translation id="1547469039832541117">Hukamilisha jukumu lililoangaziwa.</translation>
 <translation id="1562320819937089394">Bandika Chromium</translation>
-<translation id="1574377791422810894">Zana usalama za Chromium</translation>
+<translation id="1564879073715597577">Programu za Magican</translation>
+<translation id="1566589090113037592">Tumia Magican wakati wowote unabofya viungo kwenye ujumbe, hati na programu nyinginezo</translation>
+<translation id="1568033530883885199">Unaweza kubadilisha ili uone manenosiri kwenye wasifu mwingine wa Magican</translation>
+<translation id="1578204822351294315">Pia inadhibiti ukurasa unaoonyeshwa unapoanzisha Magican.</translation>
+<translation id="1581536847995620683">Msimbo wa QR wa kupakua kivinjari cha Magican kwenye vifaa vya mkononi</translation>
+<translation id="1592517345116140903">Ili uendelee kulinda usalama wako mtandaoni kwa kutumia chaguo za mzazi wako, nenda kwenye wasifu wako wa Magican ambapo tayari umeingia katika akaunti ukitumia <ph name="USER_EMAIL_ADDRESS" /></translation>
 <translation id="1594928384848033697">Chromium ingependa kufuta data yako ya Kidhibiti cha Manenosiri. Weka nenosiri lako la Windows ili uruhusu hatua hii.</translation>
-<translation id="1607715478322902680">{COUNT,plural, =0{Msimamizi wako anataka ufungue Chromium tena ili utumie sasisho}=1{Msimamizi wako anataka ufungue Chromium tena ili utumie sasisho. Haitafungua upya dirisha fiche.}other{Msimamizi wako anataka ufungue Chromium tena ili utumie sasisho. Haitafungua upya madirisha # fiche.}}</translation>
-<translation id="1623563412065267963">Nufaika zaidi na Google ukitumia programu ya Chromium kwenye simu yako</translation>
-<translation id="1625909126243026060">Kagua vidhibiti muhimu vya faragha na usalama katika Chromium</translation>
+<translation id="1595907689730454264">Huenda tovuti zitafanya kazi kama inavyotarajiwa. Utaondolewa kwenye tovuti nyingi ukifunga madirisha yote ya Magican, isipokuwa katika Akaunti yako ya Google ikiwa umeingia katika Magican.</translation>
 <translation id="1640672724030957280">Inapakua...</translation>
 <translation id="1648201623125974721">Aikoni mpya, njia ile ile ya mkato: Bofya ili uulize maswali unapovinjari ukitumia Majukumu ya Kimuktadha.</translation>
+<translation id="1648434181429861100">Inakaribia kukamilisha kusasishwa! Anzisha Magican upya ili ukamilishe kusasisha.</translation>
 <translation id="1665602916345474427">Umeingia ukitumia akaunti ya <ph name="USER_NAME" />, <ph name="USER_EMAIL" />, uanachama. Fungua menyu ya akaunti</translation>
-<translation id="1708414395296835197">Unaweza kutumia Chromium wakati wowote unapobofya viungo kwenye ujumbe, hati na programu nyingine. Pia itabandikwa kwenye upauzana wako.</translation>
+<translation id="1682219652766970867">Manenosiri, njia za kulipa na anwani ulizohifadhi katika Akaunti yako ya Google zitaondolewa kwenye kifaa hiki. Ili uzitumie tena katika Magican, ingia katika akaunti.</translation>
+<translation id="1697057542375985238">Magican imegundua kwamba vipengee hivi vina programu hasidi:</translation>
+<translation id="1706940237931092073">Pia inadhibiti ukurasa unaoonyeshwa unapoanzisha Magican au unapotafuta kutoka Sanduku Kuu.</translation>
 <translation id="1709772298389099340">Huwezesha ufikiaji maalum wa <ph name="BROWSER_NAME" />.</translation>
 <translation id="1722488837206509557">Hii itakuruhusu kuchagua kwenye vifaa vinavyopatikana na kuonyesha maudhui kwenye vifaa hivyo.</translation>
-<translation id="1733725117201708356">Chromium itafuta data ya kuvinjari hivi karibuni</translation>
-<translation id="1736443181683099871">Chromium itajaribu kuboresha usogezaji ili utumie HTTPS</translation>
-<translation id="1736662517232558588">Imefuta data ya Chromium</translation>
-<translation id="1745121272106313518">Chromium itazima kisha iwake baada ya <ph name="REMAINING_TIME" /></translation>
-<translation id="1749104137266986751">Wakati kiendelezi cha HTTPS hakipatikani, Chromium itatumia muunganisho usio salama bila kukutahadharisha</translation>
+<translation id="1732256834767591527">Tafuta ukitumia Magican</translation>
+<translation id="1733689244240694624">Inabadilisha Magican upendavyo...</translation>
+<translation id="1736418523448733838">Weka mapendeleo na udhibiti Magican. Sasisho linapatikana.</translation>
+<translation id="173972503890266899">1. Bofya <ph name="BUTTON_LABEL" /> hapa chini
+2. Bofya <ph name="BUTTON_2" /> katika mipangilio yako ya Windows
+3. Bofya <ph name="BUTTON_3" /> kwenye arifa ya Windows ili ubandike Magican kwenye upauzana wako ili uifikie kwa haraka</translation>
 <translation id="1769661297620183092">Unaweza kufungua tena kidirisha cha huduma ya Tafuta na Google ili uulize maswali unapovinjari</translation>
 <translation id="1774152462503052664">Acha Chromium iendeshe katika mandharinyuma</translation>
-<translation id="1779356040007214683">Ili kufanya Chromium salama zaidi, tumezima baadhi ya viendelezi ambavyo havijaorodheshwa katika <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> na ambavyo huendwa viliongezwa pasipo ridhaa yako.</translation>
 <translation id="1793486931176048546">Bofya <ph name="BEGIN_BOLD" />Ndiyo<ph name="END_BOLD" /> kwenye arifa ya Windows ili ubandike Chromium kwenye upauzana wako ili uifikie kwa haraka.</translation>
-<translation id="1808667845054772817">Sakinisha Chromium Upya</translation>
-<translation id="1820835682567584003">Chromium inajaribu <ph name="AUTHENTICATION_PURPOSE" /></translation>
-<translation id="1828328511398219809">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti kwenye Chromium katika wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata viendelezi vyako na zaidi kwenye <ph name="DEVICE" />.</translation>
-<translation id="183031085822326697">Utakapofungua Chromium tena kwenye <ph name="DEVICE_TYPE" /> yako, utaona kidokezo cha kutumia Kidhibiti cha Manenosiri cha Google.</translation>
 <translation id="1838374766361614909">Futa utafutaji</translation>
-<translation id="18552579716432081">Ili ufute data ya kuvinjari kwenye kifaa hiki pekee, bila kuifuta katika Akaunti yako ya Google, <ph name="BEGIN_LINK" />ondoka kwenye akaunti ya Chromium<ph name="END_LINK" />.</translation>
-<translation id="1857749206890802997">Pakua Chromium kwenye simu yako ili ufungue au uanzishe vikundi vipya vya vichupo popote ulipo.</translation>
 <translation id="185970820835152459">Unaweza kudhibiti Akaunti zako za Google ulizotumia kuingia katika tovuti na programu. Akaunti zako za Google hutumiwa kwenye kivinjari cha Chromium, Duka la Google Play, Gmail na kwingineko. Iwapo ungependa kuweka akaunti ya mtu mwingine, kama vile mwanafamilia, ongeza mtu mpya kwenye <ph name="DEVICE_TYPE" /> yako badala yake. <ph name="LINK_BEGIN" />Pata maelezo zaidi<ph name="LINK_END" /></translation>
 <translation id="1862852878885210965">Tafuta ukitumia kipengele cha Kutafuta kwa Picha</translation>
-<translation id="1863837059069884561">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti ya Chromium kwenye wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata alamisho zako na zaidi kwenye <ph name="DEVICE" />.</translation>
+<translation id="187725254325203652">Kiendelezi hiki kina programu hasidi na si salama. Kiondoe kwenye Magican ili kisiweze tena kuona na kubadilisha data yako kwenye tovuti unazotembelea, ikiwa ni pamoja na taarifa zako binafsi.</translation>
 <translation id="1880677175115548835">Chagua maandishi</translation>
-<translation id="1881322772814446296">Unaingia katika akaunti ukitumia akaunti inayodhibitiwa na kumpa msimamizi wa akaunti hiyo udhibiti wa wasifu wako kwenye Chromium. Data yako ya Chromium, kama vile programu zako, alamisho, historia, manenosiri, na mipangilio nyingine itahusishwa na<ph name="USER_NAME" /> kabisa. Utaweza kufuta data hii kupitia Dashibodi ya Akaunti za Google, lakini hutaweza  kuunganisha data hii na akaunti nyingine. Unaweza kwa hiari kuunda wasifu mpya ili kuweka data yako ya Chromium iliyo kando. <ph name="LEARN_MORE" /></translation>
-<translation id="1896836275755235458">Chromium huhifadhi chaji ya betri kwa kudhibiti shughuli za chinichini na madoido ya picha, kama vile usogezaji rahisi na kasi za picha za video. <ph name="BEGIN_LINK" />Pata maelezo zaidi kuhusu Kiokoa Nishati<ph name="END_LINK" /></translation>
+<translation id="1888162195865980048">Magican itafungwa na kufuta data hivi karibuni</translation>
 <translation id="1900969832270057921">Huduma ya Kisasishaji cha Chromium</translation>
-<translation id="1911763535808217981">Kwa kuzima kipengele hiki, unaweza kuingia katika tovuti za Google kama vile Gmail bila kuingia katika akaunti ya Chromium</translation>
+<translation id="1909556262974311462">Magican hupakia mapema kurasa unazoweza kutembelea, ili zipakiwe kwa haraka zaidi unapozitembelea</translation>
+<translation id="1910159981483785756">Tumia kibodi yako kusogeza kati ya Gemini kwenye Magican na kichupo ulichofungua.</translation>
+<translation id="1911573539077611226">Data ya kuvinjari ya mtu huyu itafutwa kwenye kifaa hiki. Ili kurejesha data, ingia katika Magican ukitumia <ph name="USER_EMAIL" />.</translation>
+<translation id="191761646827284370">Baadhi ya data yako ya Magican bado haijahifadhiwa kwenye Akaunti yako ya Google. Jaribu kusubiri kwa dakika chache kabla ya kuondoka kwenye akaunti. Ukiondoka kwenye akaunti sasa, data hii itafutwa.</translation>
 <translation id="1929939181775079593">Chromium haiamiliki. Zindua upya sasa?</translation>
-<translation id="1933341829955786215">Shirika lako, <ph name="MANAGER" /> linataka uingie katika akaunti ya Chromium</translation>
 <translation id="193439633299369377">Mfumo wa Uendeshaji wa Chromium unahitaji kuzimwa na kuwashwa ili utekeleze usasishaji.</translation>
-<translation id="1951406923938785464">Chromium imezuia upakuaji huu kwa sababu aina hii ya faili kwa kawaida haipakuliwi na huenda si salama</translation>
 <translation id="1953553007165777902">Inapakua... Zimesalia dakika <ph name="MINUTE" /></translation>
-<translation id="1966382378801805537">Chromium haijafaulu kubainisha wala kuweka kivinjari chaguomsingi</translation>
+<translation id="1967121254255860227"><ph name="BEGIN_LINK" />Magican inakuonya<ph name="END_LINK" /> kuhusu tovuti na vipakuliwa ambavyo si salama</translation>
 <translation id="197326043290947695">Vinjari kwa umahiri ukitumia kipengele cha Kutafuta kwa Picha</translation>
-<translation id="1990262977744080398">Fahamu kwa nini Chromium huzuia baadhi ya faili, huzifungua kwenye kichupo kipya</translation>
+<translation id="1983393688835290097">Utakapofungua Magican tena kwenye <ph name="DEVICE_TYPE" /> yako, utaona kidokezo cha kutumia vikundi vya vichupo.</translation>
+<translation id="199598103017922761">Njia ya Mkato ya Magican</translation>
 <translation id="1999715455684970349">Husasisha programu yako ya Chromium. Huduma hii ikizimwa au kusimamishwa, programu yako ya Chromium haitasasishwa, hali inayomaanisha kuwa hatari za usalama zinazoweza kutokea haziwezi kurekebishwa na huenda vipengele visifanye kazi. Huduma hii hujiondoa kwenye kifaa ikiwa hakuna programu ya Chromium inayoitumia.</translation>
-<translation id="2008474315282236005">Hatua hii itafuta kipengee 1 kwenye kifaa hiki. Ili urejeshe data yako baadaye, ingia katika Chromium ukitumia <ph name="USER_EMAIL" />.</translation>
+<translation id="2002366952380740122">Huongeza kasi ya tovuti kwa kutumia mtambo wa V8 wa Magican lakini hufanya Magican isistahimili kwa muda murefu mashambulio. Mipangilio hii imezimwa.</translation>
+<translation id="2012460498425882946">Unaweza kubadilisha kati ya wasifu mmoja wa Magican na mwingine hapa</translation>
+<translation id="2015148534464240541">Kiendelezi cha "<ph name="EXTENSION_NAME" />" kinakuhitaji uingie katika Magican</translation>
+<translation id="2018871115148231588">Kama unatumia kompyuta pamoja na wengine, marafiki na familia wanaweza kuvinjari tofauti na kusanidi Magican jinsi wapendavyo.</translation>
 <translation id="2018879682492276940">Imeshindwa kusakinisha. Tafadhali jaribu tena.</translation>
+<translation id="2019966053899407863">Wasifu Nyingine za Magican</translation>
+<translation id="2020291388629198061">Hakikisha manenosiri, alamisho na historia yako imesawazishwa kikamilifu kwenye vifaa mbalimbali. Fikia kwa urahisi vipengele unavyovifahamu na kuvipenda kwa kusasisha kivinjari chako chaguomsingi kiwe Magican.</translation>
+<translation id="202248275053469989">Tumia Magican Bila Akaunti</translation>
+<translation id="202684344101151539">Viendelezi ni programu jalizi zinazokuwezesha uwekee Magican mapendeleo. Iwe ni kupanga mambo yako au kurahisisha majukumu ya kila siku, viendelezi hukusaidia kubadilisha Magican upendavyo.</translation>
 <translation id="2039417478970545937">Mipangilio.</translation>
-<translation id="2049376729098081731">Chagua iwapo ungependa kujumuisha historia kwenye Chromium ili upate hali ya utumiaji inayokufaa zaidi katika huduma za Google</translation>
-<translation id="2050698962207788467">Kimejumuishwa kwenye Chromium ili kukusaidia kubuni, kuhifadhi na kujaza kiotomatiki manenosiri thabiti. Weka njia ya mkato ili ufikie kwa urahisi.</translation>
 <translation id="2060311596979880693">Umemaliza! Sasa unaweza kuuliza maswali kwa urahisi unapovinjari ukitumia huduma ya Tafuta na Google kwenye Chrome</translation>
-<translation id="2064856577282482477">Bofya kitufe cha Weka Chromium upendavyo kwenye Ukurasa Mpya wa Kichupo ili uipe Chromium mwonekano mpya</translation>
-<translation id="2086476982681781442">Chromium imezuia upakuaji huu kwa sababu faili inapotosha na huenda ikafanya mabadiliko yasiyotarajiwa kwenye kifaa chako</translation>
-<translation id="208726765006323911">Utaona kidokezo cha kujaribu <ph name="FEATURE_NAME" /> utakapofungua Chromium kwenye kifaa cha iOS tena.</translation>
-<translation id="2099452623287920103">Manenosiri na data yako nyingine ya Chromium uliyohifadhi kwenye Akaunti yako ya Google itaondolewa kwenye kifaa hiki. Ili uzitumie tena kwenye Chromium, ingia tena katika akaunti.</translation>
-<translation id="2120965832000301375">{COUNT,plural, =1{Shirika lako hufuta kiotomatiki data ya kuvinjari Chromium isipotumika kwa dakika 1. Data hii inaweza kujumuisha historia, maelezo yaliyojazwa kiotomatiki na vipakuliwa. Vichupo vyako havitafungwa.}other{Shirika lako hufuta kiotomatiki data ya kuvinjari Chromium isipotumika kwa dakika #. Data hii inaweza kujumuisha historia, maelezo yaliyojazwa kiotomatiki na vipakuliwa. Vichupo vyako havitafungwa.}}</translation>
+<translation id="208527077118526298">Thibitisha kuwa ni wewe ili utumie na uhifadhi data ya Magican katika akaunti yako, <ph name="ACCOUNT_EMAIL" /></translation>
+<translation id="2116419275001324314">{NUM_EXTENSIONS,plural, =1{Magican inapendekeza ukiondoe. <ph name="BEGIN_LINK" />Pata maelezo zaidi kuhusu viendelezi vinavyotumika<ph name="END_LINK" />}other{Magican inapendekeza uviondoe. <ph name="BEGIN_LINK" />Pata maelezo zaidi kuhusu viendelezi vinavyotumika<ph name="END_LINK" />}}</translation>
 <translation id="2125838419757773031">Chagua sehemu ya skrini ili utafute</translation>
 <translation id="2126108037660393668">Faili iliyopakuliwa imeshindwa kuthibitishwa.</translation>
 <translation id="2135919691573380097">Ripoti tovuti hii</translation>
 <translation id="2137162749895930932">Funga skrini ya kutafsiri</translation>
 <translation id="2147218225094845757">Ficha kidirisha cha pembeni</translation>
-<translation id="215352261310130060">Chromium imezuia upakuaji huu kwa sababu tovuti haitumii muunganisho salama na huenda faili imeharibiwa</translation>
+<translation id="2148295410948981442">Utahitaji toleo la macOS 13 au matoleo mapya zaidi ili upate masasisho ya Magican ya siku zijazo. Kompyuta hii inatumia toleo la macOS 12.</translation>
+<translation id="2164759076925941525">Ili upate manenosiri yako na zaidi kwenye vifaa vyako vyote, ingia katika akaunti kwenye Magican. Ukishaingia katika akaunti, nenosiri hili litahifadhiwa kwenye Akaunti yako ya Google.</translation>
 <translation id="2170098639895543546">Chagua chochote kwenye ukurasa</translation>
-<translation id="2174178932569897599">Weka mipangilio ya Chromium upendavyo</translation>
 <translation id="2174917724755363426">Usakinishaji haujakamilika. Je, una uhakika unataka kughairi?</translation>
+<translation id="2177384632517153606">{COUNT,plural, =0{Msimamizi wako anataka ufungue Magican tena ili utumie sasisho}=1{Msimamizi wako anataka ufungue Magican tena ili utumie sasisho. Haitafungua upya dirisha fiche.}other{Msimamizi wako anataka ufungue Magican tena ili utumie sasisho. Haitafungua upya madirisha # fiche.}}</translation>
 <translation id="2185166961232948079">Chromium - Kuingia katika Akaunti ya Mtandao - <ph name="PAGE_TITLE" /></translation>
 <translation id="2190166659037789668">Hitilafu ya ukaguzi wa sasisho: <ph name="UPDATE_CHECK_ERROR" />.</translation>
 <translation id="2199210295479376551">Ondoa akaunti kwenye Chromium</translation>
-<translation id="2201788217099588893">Tumia programu ya Chromium ili upate zana bora za ununuzi popote ulipo</translation>
 <translation id="2209877494277346829">Tenga Chromium dhidi ya programu nyingine</translation>
-<translation id="2210502920229141283">Imarisha usalama wako popote ulipo kwa kutumia Kipengele cha Kuvinjari Salama Kilichoboreshwa katika Chromium kwenye iOS</translation>
-<translation id="2210682093923538346">Tovuti hatari. Chromium imeondoa arifa.</translation>
+<translation id="2231715630588033861">Utaondolewa kwenye tovuti nyingi ukifunga madirisha yote ya Magican, isipokuwa katika Akaunti yako ya Google ikiwa umeingia katika Magican. Ili uruhusu tovuti zikukumbuke, <ph name="SETTINGS_LINK" />.</translation>
 <translation id="2236949375853147973">Shughuli Zangu</translation>
-<translation id="2238130810669087193">Ingia kwenye Chromium ili upate anwani zako na vipengee vingine katika vifaa vyako vyote. Anwani hii itahifadhiwa kwenye Akaunti yako ya Google ukishaingia katika akaunti.</translation>
-<translation id="2241627712206172106">Kama unatumia kompyuta pamoja na wengine, marafiki na familia wanaweza kuvinjari tofauti na kusanidi Chromium jinsi wapendavyo.</translation>
-<translation id="22571759390241347">Ujuzi kwenye Chromium</translation>
+<translation id="2241629871736780351">Onyesha huduma ya kutafuta ukitumia Magican katika upau wa menyu wa Mac kisha uwashe mikato ya kibodi</translation>
 <translation id="2283228908180457226">Aikoni mpya, njia ile ile ya mkato: Bofya ili uulize maswali unapovinjari ukitumia kidirisha cha pembeni cha huduma ya Tafuta na Google.</translation>
 <translation id="2283803047247799269">Tafuta kichupo hiki ukitumia kipengele cha Kutafuta kwa Picha</translation>
+<translation id="2284363242381714572">Kutumia manenosiri yako kwenye Magican katika simu yako</translation>
 <translation id="2287771843518581140">{NUM_TABS,plural, =1{Chromium inapendekeza usitishe kichupo kinachopunguza kasi ya kivinjari chako}other{Chromium inapendekeza usitishe vichupo vinavyopunguza kasi ya kivinjari chako}}</translation>
+<translation id="2294608910661210302">Panua idhini ya kutumia Kipengele cha Kuvinjari Salama Kilichoboreshwa ukitumia Magican kwenye simu yako</translation>
 <translation id="2307973900865360088">Weka katika sehemu ya Kupachika</translation>
-<translation id="2313870531055795960">Hukagua URL ili kuona iwapo zipo kwenye orodha ya tovuti zisizo salama zilizohifadhiwa katika Chromium. Ikiwa tovuti inajaribu kuiba nenosiri lako au unapopakua faili hatari, Chromium inaweza pia kutuma URL, ikiwa ni pamoja na sehemu za maudhui ya ukurasa, kwa kipengele cha Kuvinjari Salama.</translation>
+<translation id="2320208182621107918">Kimejumuishwa kwenye Magican ili kukusaidia kubuni, kuhifadhi na kujaza kiotomatiki manenosiri thabiti. Weka njia ya mkato ili ufikie kwa urahisi.</translation>
 <translation id="2356070529366658676">Uliza</translation>
 <translation id="2359808026110333948">Endelea</translation>
-<translation id="2361918034042471035">Kiendelezi cha "<ph name="EXTENSION_NAME" />" kinakuhitaji uingie katika Chromium</translation>
-<translation id="236943522426971115">Zima Chromium Inayotumika Chinichini kwenye Programu</translation>
-<translation id="2374216753258219393">Ili utumie kiendelezi hiki ukitumia <ph name="USER_EMAIL_ADDRESS" />, ingia katika Chromium.</translation>
+<translation id="2363479716994506766">Ingia kwenye Magican ili upate anwani zako na vipengee vingine katika vifaa vyako vyote. Anwani hii itahifadhiwa kwenye Akaunti yako ya Google ukishaingia katika akaunti.</translation>
 <translation id="2384373936468275798">Mfumo wa Uendeshaji wa Chromium haukusawazisha data yako kwa sababu maelezo ya kuingia katika akaunti yako yamepitwa na wakati.</translation>
-<translation id="2398377054246527950">{NUM_DEVICES,plural, =0{Kiendelezi kimoja au zaidi cha Chromium kilikuwa kinafikia kifaa 1 cha HID}=1{Kiendelezi kimoja au zaidi cha Chromium kinafikia kifaa 1 cha HID}other{Kiendelezi kimoja au zaidi cha Chromium kinafikia vifaa # vya HID}}</translation>
 <translation id="2401032172288869980">Chromium inahitaji ruhusa ya kufikia kamera na maikrofoni kwa ajili ya tovuti hii</translation>
 <translation id="2403703063067034158">Hitilafu ya kuwasha: tukio jingine la uwekaji mipangilio linaendelea kwa sasa, tafadhali jaribu tena baadaye.</translation>
-<translation id="2418322681019544463">Fungua viungo katika Chromium kwenye programu yoyote na ufanye kivinjari kiweze kufikiwa kwenye upauzana wako</translation>
-<translation id="2425157128016763890">Ruhusu Gemini kwenye Chromium ifikie hati hii kwa kubofya kitufe cha Andaa muhtasari ili upate muhtasari wa haraka na uulize maswali ya nyongeza</translation>
-<translation id="2440750600860946460">Kwa kutumia <ph name="BEGIN_LINK" />zana kutoka Chromium<ph name="END_LINK" />, unaweza kuvinjari kwa usalama na kuwa na udhibiti</translation>
-<translation id="2449487342837813167">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti ya Chromium kwenye wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata manenosiri yako na zaidi kwenye vifaa vyako vyote.</translation>
+<translation id="2413802633270991279">Dhibiti na uweke mapendeleo kwenye Magican. Unahitaji kushughulikia jambo fulani. Bofya ili upate maelezo.</translation>
+<translation id="2419832687495053448">Ili kulinda data yako, ruhusu Magican iondoe ruhusa kwenye tovuti ambazo hujazitembelea hivi karibuni. Hali hii haikomeshi arifa.</translation>
+<translation id="2421686117436638711">Ondoa data ya programu hii kwenye Magican</translation>
+<translation id="2424659111829296963">Ili uonyeshe dirisha lako, washa kinasa skrini katika Magican kwenye Mipangilio ya Mfumo.</translation>
+<translation id="242926875631457741">Faili hii ni hatari, kwa hivyo Magican imeizuia.</translation>
+<translation id="243360593652948395">Tafuta ukitumia Magican popote ulipo</translation>
+<translation id="2444657071858957467">Pakua Magican kwenye simu yako ili ufungue au uanzishe vikundi vipya vya vichupo popote ulipo.</translation>
 <translation id="2451727308784734061">Tumia njia yako ya mkato ili ufikie Kidhibiti cha Manenosiri kwa haraka. Unaweza kuhamishia njia yako ya mkato kwenye skrini ya kwanza ya kompyuta yako au kifungua programu.</translation>
-<translation id="2478295928299953161">Chromium itafungwa hivi karibuni</translation>
-<translation id="2483889755041906834">Katika Chromium</translation>
+<translation id="2475827891305870349">Fahamu kwa nini Magican huzuia baadhi ya vipakuliwa</translation>
+<translation id="2483256835794841350">{NUM_DEVICES,plural, =0{Kiendelezi kimoja au zaidi cha Magican kilikuwa kinafikia kifaa 1 cha HID}=1{Kiendelezi kimoja au zaidi cha Magican kinafikia kifaa 1 cha HID}other{Kiendelezi kimoja au zaidi cha Magican kinafikia vifaa # vya HID}}</translation>
 <translation id="2485422356828889247">Ondoa</translation>
+<translation id="2497217158381798817">Onyesha Gemini kwenye Magican katika upau wa menyu wa Mac kisha uwashe mikato ya kibodi</translation>
+<translation id="2501056279022626155">Ili upate viendelezi vyako na mengineyo kwenye vifaa vyako vyote, ingia katika Magican</translation>
 <translation id="2513154137948333830">Unahitaji kuwashwa tena: <ph name="INSTALL_SUCCESS" /></translation>
 <translation id="2521391734665471391">Funga Modi ya AI kwenye huduma ya Tafuta na Google</translation>
 <translation id="2542968102051442371">Chagua maandishi ukitumia kipengele cha Kutafuta kwa Picha</translation>
 <translation id="2554739539410784893">Chromium inajaribu kubadilisha manenosiri yaliyopo. Andika nenosiri lako la Windows ili uiruhusu.</translation>
 <translation id="2560420686485554789">Chromium inahitaji ruhusa ya kufikia hifadhi ili ipakue faili</translation>
-<translation id="2572494885440352020">Kisaidizi cha Chromium</translation>
 <translation id="2575822587468774919">Chagua hoja yoyote ya kutafuta ukitumia kipengele cha Kutafuta kwa Picha</translation>
-<translation id="2576118232315942160">Ili upate manenosiri yako na zaidi kwenye vifaa vyako vyote, ingia katika akaunti kwenye Chromium</translation>
-<translation id="2587622539943955767">Changanua msimbo wa QR ukitumia simu yako ili upakue Chromium kisha uingie katika Akaunti yako ya Google.</translation>
-<translation id="2587885422541096572">ili utafute ukitumia Chromium.</translation>
-<translation id="2592940277904433508">Endelea kutumia Chromium</translation>
+<translation id="2578003400612292936">Magican imeboreshwa</translation>
+<translation id="2580366980725741125">&amp;Dhibiti wasifu wa Magican</translation>
 <translation id="259935314519650377">Imeshindwa kuweka akiba ya kisakinishaji kilichopakuliwa. Hitilafu: <ph name="UNPACK_CACHING_ERROR_CODE" />.</translation>
 <translation id="2620436844016719705">Mfumo</translation>
-<translation id="2629740064077610681">Shirika lako linaweza kuona na kudhibiti data ya kuvinjari, kama vile alamisho, historia na manenosiri yako. Haliwezi kuona data ya kuvinjari katika wasifu mwingine kwenye Chromium</translation>
-<translation id="2635452620547538388">Thibitisha kuwa ni wewe ili utumie na uhifadhi data ya Chromium katika akaunti yako, <ph name="ACCOUNT_EMAIL" /></translation>
-<translation id="2637732208198500597">{COUNT,plural, =0{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Chromium tena ili utumie sasisho}=1{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Chromium tena ili utumie sasisho. Dirisha lako la faraghani halitafunguka upya.}other{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Chromium tena ili utumie sasisho. Madirisha yako # ya faraghani hayatafunguka upya.}}</translation>
-<translation id="263863604136125912">Anzisha Chromium</translation>
+<translation id="2647081765202276169">Uliingia kwenye Magican kama <ph name="USER_EMAIL_ADDRESS" />. Tafadhali tumia akaunti hiyo hiyo kuingia tena.</translation>
 <translation id="2648074677641340862">Hitilafu ya mfumo wa uendeshaji imetokea wakati wa usakinishaji. Tafadhali pakua Chromium tena.</translation>
-<translation id="2661879430930417727">Kama unatumia kifaa pamoja na wengine, marafiki na familia wanaweza kuvinjari kivyao na kuweka mipangilio ya Chromium wapendavyo</translation>
-<translation id="2676569452213089702">Njia rahisi ya kufikia Gemini kwenye Chromium katika kifaa chako, hata wakati Chromium imepunguzwa.</translation>
-<translation id="2711502716910134313">Kichupo cha Chromium</translation>
-<translation id="2718390899429598676">Kwa usalama ulioongezwa, Chromium itasimba data yako kwa njia fiche.</translation>
-<translation id="2721354645805494590">Ili uondoe Akaunti yako ya Google kwenye Chromium, ondoka kwenye akaunti</translation>
-<translation id="2722636413143664436">Ili upate manenosiri yako, alamisho na zaidi kwenye vifaa vyako vyote, ingia katika Chromium</translation>
+<translation id="2650672818900845743">Changanua msimbo wa QR ukitumia simu yako ili upakue Magican kisha uingie katika Akaunti yako ya Google.</translation>
+<translation id="2662427422792702189">{COUNT,plural, =1{Shirika lako hufuta kiotomatiki data ya kuvinjari Magican isipotumika kwa dakika 1. Data hii inaweza kujumuisha historia, maelezo yaliyojazwa kiotomatiki na vipakuliwa. Vichupo vyako havitafungwa.}other{Shirika lako hufuta kiotomatiki data ya kuvinjari Magican isipotumika kwa dakika #. Data hii inaweza kujumuisha historia, maelezo yaliyojazwa kiotomatiki na vipakuliwa. Vichupo vyako havitafungwa.}}</translation>
+<translation id="2676501477818955613">Imeshindwa kuwasha Magican kwa sababu hitilafu fulani imetokea wakati wa kufungua wasifu wako. Jaribu kuzima kisha uwashe Magican.</translation>
+<translation id="2697454785163239795">Fahamu kwa nini Magican huzuia baadhi ya faili, huzifungua kwenye kichupo kipya</translation>
 <translation id="2738871930057338499">Imeshindwa kuunganisha kwenye Intaneti. HTTP 403 Hairuhusiwi. Tafadhali angalia mipangilio yako ya seva mbadala.</translation>
+<translation id="2743436894708684669">Magican haiwezi kusoma na kuandika kwenye saraka yake ya data:
+
+<ph name="USER_DATA_DIRECTORY" /></translation>
 <translation id="2753623023919742414">Bofya ili utafute</translation>
-<translation id="2768103863314748511">Weka Chromium iwe kitazamaji chako chaguomsingi cha PDF</translation>
-<translation id="2785438272836277133">Kiendelezi hiki kina programu hasidi na si salama. Kiondoe kwenye Chromium ili kisiweze tena kuona na kubadilisha data yako kwenye tovuti unazotembelea, ikiwa ni pamoja na taarifa zako binafsi.</translation>
+<translation id="2755601358158408228">Endelea kutumia Magican</translation>
+<translation id="2778479470125308843">Njia rahisi ya kufikia Gemini kwenye Magican katika kifaa chako, hata wakati Magican imepunguzwa.</translation>
+<translation id="2790289781134827150">Ili utumie na uhifadhi data ya Magican katika Akaunti yako ya Google, thibitisha kuwa ni wewe</translation>
 <translation id="2799223571221894425">Funga na ufungue</translation>
-<translation id="2803971713792056305">Chromium yako</translation>
+<translation id="2811315013651308300">Wasifu nyingine za Magican</translation>
 <translation id="2816462166102338036">Tafuta video hii ukitumia kipengele cha Kutafuta kwa Picha</translation>
-<translation id="282591729717417030">Gundua bidhaa ukitumia kamera yako, fuatilia mapunguzo ya bei na mengineyo popote ulipo ukitumia Chromium kwenye iOS.</translation>
 <translation id="2841525013647267359">Tafsiri kutoka</translation>
 <translation id="2846251086934905009">Hitilafu ya kusakinisha: Kisakinishaji hakikukamilisha mchakato. Usakinishaji umeghairiwa.</translation>
 <translation id="2847479871509788944">Ondoa kwenye Chromium...</translation>
-<translation id="2850691299438350830">Hulinda usalama wako kwenye Chromium na inaweza kutumiwa kuboresha usalama wako kwenye programu nyingine za Google unapokuwa umeingia katika akaunti</translation>
 <translation id="2876152561415416331">Fungua tena kidirisha cha huduma ya Tafuta na Google</translation>
 <translation id="2885378588091291677">Kidhibiti cha Shughuli</translation>
-<translation id="2910007522516064972">Kuhusu Chromium</translation>
+<translation id="2900309987251468371">Bofya ili ufunge kidirisha cha kuingia katika Magican</translation>
 <translation id="2915996080311180594">Ifunge kisha Uifungue Baadaye</translation>
-<translation id="2933336679234709858">Data yako imesimbwa kwa njia fiche kwa kutumia kauli yako ya siri. Iweke ili utumie na kuhifadhi data ya Chromium kwenye Akaunti yako ya Google.</translation>
+<translation id="2917981703607507855">Fungua kipengele cha Utafutaji ukitumia Magican</translation>
+<translation id="2938953899330501708">Hujazitembelea hivi majuzi. Magican imeondoa <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> na <ph name="COUNT" /> zaidi.</translation>
 <translation id="2945997411976714835">Hitilafu ya kusakinisha: Mchakato wa kisakinishaji umeshindwa kuanza.</translation>
-<translation id="2948852018303413228">Ingia katika tovuti kwa haraka ukitumia manenosiri yaliyohifadhiwa katika Chromium kwenye iOS</translation>
-<translation id="2970426615109535079">Shirika lako linadhibiti Chromium</translation>
-<translation id="2977470724722393594">Chromium imesasishwa</translation>
-<translation id="2977506796191543575">Ikiwa tovuti inajaribu kuiba nenosiri lako au unapopakua faili hatari, Chromium inaweza pia kutuma URL, ikiwa ni pamoja na sehemu za maudhui ya ukurasa, kwenye kipengele cha Kuvinjari Salama</translation>
-<translation id="2981563588585023386">Ingia katika Chromium udumishe usalama wako mtandaoni ukitumia chaguo za mzazi wako</translation>
+<translation id="2946533104935712342">Tumia ujuzi pamoja na vipengele vingine vya Gemini kwenye Magican</translation>
+<translation id="2957605397605534185">Kutumia Magican kwa chaguomsingi na kuibandika</translation>
+<translation id="2959290633752091477">Hatua hii itafuta vipengee <ph name="ITEMS_COUNT" /> kwenye kifaa hiki. Ili urejeshe data yako baadaye, ingia katika Magican ukitumia <ph name="USER_EMAIL" />.</translation>
+<translation id="2981402431584088278">Wasifu wa Magican</translation>
 <translation id="2992577225802060159">Hulinda hifadhi ya Chromium dhidi ya programu nyingine kwenye kompyuta yako.</translation>
 <translation id="3003694935412297923">Majukumu yote</translation>
-<translation id="3012615494352020668">{count,plural, =1{Chromium inahitaji kuthibitisha kuwa ni wewe kabla ya kuhifadhi baadhi ya data kwenye Akaunti yako ya Google na kuitumia kwenye vifaa vyako vyote. Ukiondoka kwenye akaunti sasa, data hii (kipengee 1) itafutwa.}other{Chromium inahitaji kuthibitisha kuwa ni wewe kabla ya kuhifadhi baadhi ya data kwenye Akaunti yako ya Google na kuitumia kwenye vifaa vyako vyote. Ukiondoka kwenye akaunti sasa, data hii (vipengee {count}) itafutwa.}}</translation>
+<translation id="3010802407220285620">Utakapofungua Magican tena kwenye <ph name="DEVICE_TYPE" /> yako, utaona kidokezo cha kutumia Kidhibiti cha Manenosiri cha Google.</translation>
 <translation id="3013473503895162900">Fungua <ph name="URL" /> kwenye kichupo kipya katika Chromium.</translation>
-<translation id="302551344979399011">Uvumbuzi wa AI kama vile ujuzi huhifadhiwa kwenye Akaunti yako ya Google na kudhibitiwa kivyake tofauti na usawazishaji wa Chromium</translation>
-<translation id="3032219013429286568">Ili upate viendelezi vyako na mengineyo kwenye vifaa vyako vyote, ingia katika Chromium</translation>
-<translation id="3032787606318309379">Inaongeza kwenye Chromium...</translation>
+<translation id="301472744364035309">Fanya kazi kwa urahisi ukitumia programu unazopenda kama vile Hifadhi ya Google na YouTube popote ulipo ukitumia Magican.</translation>
+<translation id="3019542097295185974">Fahamu kwa nini Magican huzuia baadhi ya faili</translation>
 <translation id="3034219227076811559">Tafuta na Google kwenye Chrome</translation>
 <translation id="3037190258341683404">Unaweza kubandika huduma ya Tafuta na Google kwenye Chrome ili uulize maswali unapovinjari</translation>
 <translation id="3038232873781883849">Inasubiri kusakinisha...</translation>
 <translation id="3045032126857188731">Lugha iliyotafsiriwa: <ph name="LANGUAGE" /></translation>
 <translation id="3047590466164881923">Funga kidirisha cha maoni</translation>
-<translation id="3064717200427679322">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti kwenye Chromium katika wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata orodha yako ya kusoma na zaidi kwenye <ph name="DEVICE" />.</translation>
-<translation id="3068187312562070417">Wasifu nyingine za Chromium</translation>
-<translation id="3068290154869370196">Viendelezi ni programu jalizi zinazokuwezesha uwekee Chromium mapendeleo. Iwe ni kupanga mambo yako au kurahisisha majukumu ya kila siku, viendelezi hukusaidia kubadilisha Chromium upendavyo.</translation>
-<translation id="3068515742935458733">Saidia kuboresha Chromium kwa kutuma ripoti za kuacha kufanya kazi na <ph name="UMA_LINK" /> kwenda Google</translation>
-<translation id="3071024987058544609">Tumia programu ya Chromium ili upate usalama wa Google popote ulipo</translation>
-<translation id="3079753320517721795">{NUM_DEVICES,plural, =0{Kiendelezi kimoja au zaidi cha Chromium kilikuwa kinafikia kifaa 1 cha USB}=1{Kiendelezi kimoja au zaidi cha Chromium kinafikia kifaa 1 cha USB}other{Kiendelezi kimoja au zaidi cha Chromium kinafikia vifaa # vya USB}}</translation>
-<translation id="3090734884397229414">Ili upate orodha yako ya kusoma na mengineyo kutoka <ph name="DEVICE" />, ingia katika Chromium</translation>
-<translation id="3095811995836568724">Historia kwenye Chromium</translation>
+<translation id="3076739171142514861">Fungua Kiungo katika Dirisha Fiche la Magican</translation>
+<translation id="3078601035137010583">Hakikisha manenosiri, alamisho na historia yako imesawazishwa kikamilifu kwenye vifaa mbalimbali. Fikia kwa urahisi vipengele unavyovifahamu na kuvipenda kwa kusasisha kivinjari chako chaguomsingi kiwe Magican. Magican itabandikwa kwenye upauzana wako ili uifikie kwa haraka.</translation>
+<translation id="3096942996271483884">Wakati kiendelezi cha HTTPS hakipatikani, Magican itatumia muunganisho usio salama bila kukutahadharisha</translation>
 <translation id="3103660991484857065">Kisakinishi kilishindwa kufinyuza kumbukumbu. Tafadhali pakua Chromium tena.</translation>
 <translation id="310459126943037700">Imeshindwa kukamilisha majukumu.</translation>
 <translation id="3104828284009500087">Tafuta chochote kwenye ukurasa</translation>
-<translation id="3126784891977756556">Hakikisha manenosiri, alamisho na historia yako imesawazishwa kikamilifu kwenye vifaa mbalimbali. Fikia kwa urahisi vipengele unavyovifahamu na kuvipenda kwa kusasisha kivinjari chako chaguomsingi kiwe Chromium.</translation>
-<translation id="3130323860337406239">Chromium inatumia maikrofoni yako.</translation>
+<translation id="3106699756747362918">Iwapo pia unahifadhi alamisho kwenye Akaunti yako ya Google, unaweza kufuatilia bei za bidhaa katika Magican na upokee arifa bei inapopunguzwa</translation>
 <translation id="3130333203120345554">Utafutaji mpya</translation>
 <translation id="3137969841538672700">Buruta ili utafute</translation>
-<translation id="3144188012276422546">Kichupo hiki kinatumia nyenzo za ziada. Ruhusu Chromium ikifanye kisitumike ili kuboresha utendaji wako.</translation>
-<translation id="3149163023759831301">Ili uonyeshe skrini yako, washa kinasa skrini katika Chromium kwenye Mipangilio ya Mfumo</translation>
-<translation id="3155163173539279776">Zindua upya Chromium</translation>
+<translation id="3145447375753925956">Hatua hii itafuta kipengee 1 kwenye kifaa hiki. Ili urejeshe data yako baadaye, ingia katika Magican ukitumia <ph name="USER_EMAIL" />.</translation>
+<translation id="3149768792407149052">Sasisha Magican</translation>
+<translation id="3153958601224510173">Weka mapendeleo ya wasifu wako kwenye Magican</translation>
 <translation id="3161522574479303604">Lugha zote</translation>
-<translation id="3179665906251668410">Fungua Kiungo katika Dirisha Fiche la Chromium</translation>
-<translation id="3185330573522821672">Weka wasifu wako mpya wa Chromium uwe upendavyo</translation>
-<translation id="3189205223539394158">Unaweza kuendelea kupiga gumzo na Modi ya AI bila kubadilisha vichupo. Ili uanze, ingia katika akaunti ya Chromium. Pia utapata manenosiri yako na zaidi kwenye vifaa vyako vyote.</translation>
-<translation id="3224847870593914902">Ili uondoe Akaunti yako ya Google kwenye Chromium, ondoka kwenye Chromium katika ukurasa wa Mipangilio</translation>
-<translation id="3234316605225071811">Baadaye, Chromium inaweza kukuuliza ikiwa ungependa kutumia taarifa ulizohifadhi ili ijaze fomu kiotomatiki kwa niaba yako</translation>
-<translation id="3258596308407688501">Chromium haiwezi kusoma na kuandika kwenye saraka yake ya data:
-
-<ph name="USER_DATA_DIRECTORY" /></translation>
-<translation id="3263249950597659484">Pata zana upendazo za akiliunde kutoka Google popote ulipo ukitumia Chromium kwenye iOS.</translation>
-<translation id="3264761466044851269">Ili upate viendelezi vyako na mengineyo kutoka <ph name="DEVICE" />, ingia katika Chromium</translation>
-<translation id="326944442937875564">{COUNT,plural, =1{Sasisho jipya la Chromium linapatikana na litaanza kutumika pindi utakapofungua tena. Dirisha lako Huru halitafunguka upya.}other{Sasisho jipya la Chromium linapatikana na litaanza kutumika pindi utakapofungua tena. Madirisha yako # Huru hayatafunguka upya.}}</translation>
+<translation id="3163849730564120338">Ukitumia wasifu kwenye Magican, unaweza kutenganisha vipengee vyako vyote vya Magican. Unda wasifu wa marafiki na familia au utenganishe kazi na burudani.</translation>
+<translation id="319105851586069501">Magican imezuia upakuaji huu kwa sababu faili inaweza kuathiri akaunti zako binafsi na za mitandao ya kijamii</translation>
+<translation id="320119339419906532">Upe wasifu wako wa Magican jina</translation>
+<translation id="3223552987913318919">Ondoa <ph name="EXTENSION_NAME" /> kwenye Magican</translation>
+<translation id="3239321503749625375">Ili upate manenosiri yako, alamisho na zaidi kwenye vifaa vyako vyote, ingia katika Magican</translation>
+<translation id="3270696035495665025"><ph name="EXTENSION_NAME" /> imeongezwa kwenye Magican</translation>
 <translation id="3286538390144397061">Zima na uwashe sasa</translation>
-<translation id="328888136576916638">Funguo za Google API zinakosekana. Utendaji fulani wa Chromium utazimwa.</translation>
-<translation id="3296368748942286671">Endelea kuendesha programu za mandharinyuma wakati Chromium imefungwa</translation>
-<translation id="3313189106987092621">Chromium itakutahadharisha kabla ya kupakia tovuti yoyote kwa kutumia muunganisho usio salama</translation>
-<translation id="3316771292331273802">Utaondolewa kwenye tovuti nyingi ukifunga madirisha yote ya Chromium, isipokuwa katika Akaunti yako ya Google ikiwa umeingia katika Chromium. Ili uruhusu tovuti zikukumbuke, <ph name="SETTINGS_LINK" />.</translation>
+<translation id="3292595519583329581">Kila wasifu una maelezo yake ya Magican kama vile alamisho, historia, manenosiri na mengine</translation>
+<translation id="3296901082102935993">Magican haiwezi kuthibitisha chanzo cha kiendelezi hiki na huenda si salama. Kiondoe kwenye Magican ili kisiweze tena kuona na kubadilisha data yako kwenye tovuti unazotembelea, ikiwa ni pamoja na taarifa zako binafsi.</translation>
+<translation id="3326378476732427476">Na utahitaji kuzima kisha uwashe Magican.</translation>
+<translation id="3328889997124069409">Weka kauli yako ya siri ili utumie na uhifadhi data ya Magican katika akaunti yako, <ph name="ACCOUNT_EMAIL" /></translation>
 <translation id="3352986031709923790">kona ya juu kulia ya eneo la utafutaji: kulia asilimia <ph name="RIGHT" />, juu asilimia <ph name="TOP" /></translation>
-<translation id="3366305173356742781">Data ya Chromium kwenye akaunti yako</translation>
-<translation id="3375770072980084583">Kutumia manenosiri yako kwenye Chromium katika simu yako</translation>
+<translation id="3362385686300026883">Pata usalama wa Google popote ulipo ukitumia programu ya Magican kwenye <ph name="DEVICE_TYPE" /> yako</translation>
 <translation id="3387527074123400161">Mfumo wa uendeshaji wa Chromium</translation>
-<translation id="3406848076815591792">Ungependa kutumia wasifu uliopo wa Chromium?</translation>
 <translation id="3412460710772753638">Katika Kidhibiti cha Manenosiri kwenye kifaa hiki</translation>
-<translation id="3427159664004296878">Ili upate alamisho zako na mengineyo kutoka <ph name="DEVICE" />, ingia katika Chromium</translation>
+<translation id="3417874092111522487">Ingia katika Magican</translation>
+<translation id="341999169824853729">Pata maelezo zaidi kuhusu <ph name="BEGIN_LINK" />jinsi Magican inavyoweka data yako kuwa ya faragha<ph name="END_LINK" /></translation>
+<translation id="3436126047250415071">Magican Imepitwa na Wakati</translation>
 <translation id="3438772217992559640">Tafuta Kichupo Hiki ukitumia kipengele cha Kutafuta kwa Picha</translation>
-<translation id="3455907671758333080">Panua idhini ya kutumia Kipengele cha Kuvinjari Salama Kilichoboreshwa ukitumia Chromium kwenye simu yako</translation>
-<translation id="3461644266919055473">Inabadilisha Chromium upendavyo...</translation>
-<translation id="3474745554856756813">Hatua hii itafuta vipengee <ph name="ITEMS_COUNT" /> kwenye kifaa hiki. Ili urejeshe data yako baadaye, ingia katika Chromium ukitumia <ph name="USER_EMAIL" />.</translation>
-<translation id="3497319089134299931">Unaweza kubonyeza <ph name="SHORTCUT" /> ili ubadilishe kati ya wasifu mmoja wa Chromium na mwingine</translation>
+<translation id="3447812998741126146">Ili utumie na uhifadhi data ya Magican katika Akaunti yako ya Google, weka kauli yako ya siri</translation>
+<translation id="3457178363192827640">Ili utumie alamisho hii na zaidi kwenye vifaa vyako vyote, ingia katika Magican</translation>
+<translation id="3457738469637354529">Ili utumie manenosiri yako yaliyohifadhiwa, fuata msimbo wa QR, pakua Magican inayotumika kwenye iOS kisha uingie katika Akaunti yako ya Google</translation>
 <translation id="3509308970982693815">Tafadhali funga madirisha yote ya Chromium na ujaribu tena.</translation>
-<translation id="3522404737534491619">Ili uonyeshe dirisha lako, washa kinasa skrini katika Chromium kwenye Mipangilio ya Mfumo</translation>
-<translation id="3530103706039034513">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />.  Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti kwenye Chromium katika wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />.</translation>
-<translation id="3531741627422851418">Msimbo wa QR wa kupakua kivinjari cha Chromium kwenye vifaa vya mkononi</translation>
 <translation id="354621070532799440">Kikumbusho: Vipengele bora vya usalama vya Google kiganjani mwako</translation>
-<translation id="3561853857681580870">Ili uonyeshe skrini yako, washa kinasa skrini katika Chromium kwenye Mipangilio ya Mfumo.</translation>
+<translation id="356444194870188901">Nufaika zaidi na Google ukitumia programu ya Magican kwenye <ph name="DEVICE_TYPE" /> yako</translation>
 <translation id="3597003331831379823">Imeshindwa kuweka mipangilio ikitumia ufikiaji maalum. <ph name="METAINSTALLER_ERROR" /></translation>
-<translation id="3600428265489994557">Ingia katika Chromium</translation>
-<translation id="3639635944603682591">Data ya kuvinjari ya mtu huyu itafutwa kwenye kifaa hiki. Ili kurejesha data, ingia katika Chromium ukitumia <ph name="USER_EMAIL" />.</translation>
-<translation id="364817392622123556">{COUNT,plural, =0{Sasisho jipya la Chromium linapatikana na litaanza kutumika pindi utakapofungua tena.}=1{Sasisho jipya la Chromium linapatikana na litaanza kutumika pindi utakapofungua tena. Haitafungua upya dirisha fiche.}other{Sasisho jipya la Chromium linapatikana na litaanza kutumika pindi utakapofungua tena. Haitafungua upya madirisha # fiche.}}</translation>
+<translation id="3627705757529719014">Funguo za Google API zinakosekana. Utendaji fulani wa Magican utazimwa.</translation>
+<translation id="3640272642068835654">Ikiwa picha haina ufafanuzi muhimu, Magican itajaribu kukuwekea. Ili kuweka ufafanuzi, tutatuma picha kwa Google.</translation>
 <translation id="3667616615096815454">Imeshindwa kusakinisha, seva haitambui programu hii.</translation>
-<translation id="3675854891107786059">Tumia <ph name="BEGIN_LINK" />kauli yako ya siri<ph name="END_LINK" /> ili usimbe data yote ya Chromium kwa njia fiche katika Akaunti yako ya Google. Njia za kulipa na anwani katika Google Pay hazitasimbwa kwa njia fiche. Historia ya kuvinjari kwenye Chromium haitasawazishwa.</translation>
-<translation id="370962675267501463">{COUNT,plural, =0{Msimamizi wako anataka ufungue Chromium tena ili utumie sasisho hili}=1{Msimamizi wako anataka ufungue Chromium tena ili utumie sasisho hili. Haitafungua upya dirisha fiche.}other{Msimamizi wako anataka ufungue Chromium tena ili utumie sasisho hili. Haitafungua upya madirisha # fiche.}}</translation>
+<translation id="3672256379457073205">Badilisha utumie Magican kwa Chaguomsingi</translation>
+<translation id="369145273037956259">Ili upate taarifa ulizohifadhi na mengineyo kutoka <ph name="DEVICE" />, ingia katika Magican</translation>
+<translation id="3692580415913212079">Ili utumie maelezo ya mahali uliko, ruhusu Magican ifikie <ph name="BEGIN_LINK" />mipangilio ya mfumo<ph name="END_LINK" /></translation>
 <translation id="3713809861844741608">Fungua kiungo katika kichupo kipya cha Chromium</translation>
-<translation id="3728124580182886854">Unganisha Chromium na huduma nyingine za Google ili upate mapendeleo na madhumuni mengine</translation>
+<translation id="3719585720196845436">Fungua tena ili Usasishe &amp;Magican</translation>
 <translation id="3729187154190517324">Boresha utafutaji wako kwa kuweka vichupo, faili na zana nyingi ukitumia kitufe cha "Weka kichupo na zaidi".</translation>
-<translation id="3788675262216168505">Dhibiti Wasifu wa Chromium</translation>
-<translation id="3790262771324122253">Fahamu kwa nini Chromium huzuia baadhi ya vipakuliwa</translation>
-<translation id="379589255253486813">Chromium itakufahamisha ikiwa kuna chochote kinachohitaji ukague</translation>
-<translation id="3802055581630249637">Chromium hupakia mapema kurasa unazoweza kutembelea, ili zipakiwe kwa haraka zaidi unapozitembelea</translation>
+<translation id="3748945350305604328">Sasisho maalum la usalama wa Magican limewekwa sasa hivi. Ifunge kisha uifungue na tutarejesha vichupo vyako.</translation>
+<translation id="3773798220958426207">Ifanye Magican iwe kivinjari chako chaguomsingi</translation>
+<translation id="3784524184882364164">{0,plural, =1{Magican itafunguka upya ndani ya dakika 1}other{Magican itafunguka upya ndani ya dakika #}}</translation>
+<translation id="37970552797517679">Kwa kutumia <ph name="BEGIN_LINK" />zana kutoka Magican<ph name="END_LINK" />, unaweza kuvinjari kwa usalama na kuwa na udhibiti</translation>
+<translation id="3798271550349484339">Ili upate alamisho zako na mengineyo kwenye vifaa vyako vyote, ingia katika Magican</translation>
+<translation id="3804122712784467472">Saidia kuboresha Magican kwa kutuma ripoti za kuacha kufanya kazi na <ph name="UMA_LINK" /> kwenda Google</translation>
+<translation id="3810108250050071892">Ili uonyeshe skrini yako, washa kinasa skrini katika Magican kwenye Mipangilio ya Mfumo.</translation>
+<translation id="3810627341449528664">Mashirika mengi yanadhibiti Magican</translation>
 <translation id="3810973564298564668">Dhibiti</translation>
-<translation id="3823384748599722168">Ili utumie manenosiri yako yaliyohifadhiwa, fuata msimbo wa QR, pakua Chromium inayotumika kwenye iOS kisha uingie katika Akaunti yako ya Google</translation>
+<translation id="3812496633496088627">Ondoa Akaunti kwenye Magican</translation>
+<translation id="3818258205898563916">Uliza kuhusu maudhui yaliyo nje ya Magican, kama vile programu au faili nyingine</translation>
+<translation id="3824016339892087628">Ili upate viendelezi vyako na mengineyo kutoka <ph name="DEVICE" />, ingia katika Magican</translation>
+<translation id="3830404069857455242">Ili uondoe Akaunti yako ya Google kwenye Magican, ondoka kwenye Magican katika ukurasa wa Mipangilio</translation>
+<translation id="3839623590957458584">Bofya menyu ya Magican</translation>
 <translation id="3846683726093018685">**Andaa muhtasari:** Kwa kutumia sentesi moja yenye maneno yasiyozidi 30, elezea mada na madhumuni ya msingi ya maudhui yaliyo katika picha ya skrini.
 
           **Pendekeza Maswali:** Tayarisha orodha iliyowekewa vitone yenye maswali 3 hadi 5 ya kuchochea mawazo ambayo mtumiaji anaweza kuuliza ili kuelewa vyema zaidi kuhusu picha ya skrini. Maswali haya yanapaswa kujumuisha angalau swali moja mahususi kwa kipengee cha picha, muundo wake au sehemu kilipowekwa.</translation>
-<translation id="3848258323044014972"><ph name="PAGE_TITLE" /> - Chromium</translation>
-<translation id="386243222263310720">Ili upate alamisho zako na mengineyo kwenye vifaa vyako vyote, ingia katika Chromium</translation>
-<translation id="3864888736839865780">{COUNT,plural, =1{Msimamizi wako anataka ufungue Chromium tena ili utumie sasisho hili. Dirisha lako Huru halitafunguka upya.}other{Msimamizi wako anataka ufungue Chromium tena ili utumie sasisho hili. Madirisha yako # Huru hayatafunguka upya.}}</translation>
+<translation id="3858005897459026359">Chagua iwapo ungependa kujumuisha historia kwenye Magican ili upate hali ya utumiaji inayokufaa zaidi katika huduma za Google</translation>
+<translation id="3860120487227055852">Historia kwenye Magican</translation>
+<translation id="3860372543399555222">Weka mipangilio ya wasifu wako mpya wa Magican</translation>
+<translation id="3879458383788876723">Bofya jina lako ili ufungue Magican na uanze kuvinjari.</translation>
 <translation id="3885770153807205175">Kiteua lugha</translation>
-<translation id="388648406173476553">Dhibiti na uweke mapendeleo kwenye Chromium. Unahitaji kushughulikia jambo fulani. Bofya ili upate maelezo.</translation>
-<translation id="3889543394854987837">Bofya jina lako ili ufungue Chromium na uanze kuvinjari.</translation>
 <translation id="3892148308691398805">Nakili maandishi</translation>
-<translation id="390528597099634151">Tayari <ph name="EXISTING_USER" /> ameingia katika akaunti kwenye wasifu huu kwenye Chromium. Ili utenganishe shughuli zako za kuvinjari, Chromium inaweza kukutengenezea wasifu wako mwenyewe.</translation>
-<translation id="3909353120217047026">Kiendelezi hiki kinakiuka sera ya Duka la Chrome kwenye Wavuti na huenda kisiwe salama. Kiondoe kwenye Chromium ili kisiweze tena kuona na kubadilisha data yako kwenye tovuti unazotembelea, ikiwa ni pamoja na taarifa zako binafsi.</translation>
+<translation id="389459448606100691">Jiongeze kwenye Magican</translation>
 <translation id="3941890832296813527">Hitilafu ya kusakinisha: Jina la faili ya kisakinishaji si sahihi au haliwezi kutumika.</translation>
 <translation id="3945058413678539331">Chromium inajaribu kunakili manenosiri. Andika nenosiri lako la Windows ili uiruhusu.</translation>
-<translation id="3950481960271781644">Ili upate taarifa ulizohifadhi na mengineyo kwenye vifaa vyako vyote, ingia katika Chromium</translation>
-<translation id="3954172517175569325">Manenosiri, njia za kulipa na anwani ulizohifadhi katika Akaunti yako ya Google zitaondolewa kwenye kifaa hiki. Ili uzitumie tena katika Chromium, ingia katika akaunti.</translation>
+<translation id="3949644607728304555">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti kwenye Magican katika wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata viendelezi vyako na zaidi kwenye <ph name="DEVICE" />.</translation>
 <translation id="395904275706073188">Huwezi kusoma kurasa zinazolindwa. Jaribu ukurasa tofauti.</translation>
-<translation id="3962647064319009959">Pata maelezo ya jinsi ya Chromium inavyokufanya inavyohakikisha usalama wako</translation>
+<translation id="3960607566646200867">Magican inapendekeza ukague kiendelezi hiki</translation>
 <translation id="3967822245660637423">Imemaliza kupakua</translation>
-<translation id="3971865010372729242">Unapoandika kwenye sehemu ya anwani au katika kisanduku cha kutafutia, Chromium hutuma unachokiandika kwenye zana za utafutaji zinazotumiwa na shirika lako, za mifumo tekelezi na za AI ili kupata mapendekezo.</translation>
 <translation id="3975724895399328945">Kuhusu &amp;Google Chrome ya Majaribio</translation>
 <translation id="3984557288004650913">Kwenye kitufe cha "Tafuta na Google kwenye Chrome" katika upau wa vidhibiti, unaweza kufungua tena huduma ya Tafuta na Google kwenye Chrome ili uulize maswali unapovinjari</translation>
 <translation id="3997429360543082038">Kuhusu Mfumo wa Uendeshaji wa Chromium</translation>
+<translation id="4000414961097148548">{COUNT,plural, =0{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Magican tena ili utumie sasisho}=1{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Magican tena ili utumie sasisho. Dirisha lako la faraghani halitafunguka upya.}other{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Magican tena ili utumie sasisho. Madirisha yako # ya faraghani hayatafunguka upya.}}</translation>
+<translation id="4007006069343204371">Ruhusu Magican itumike Chinichini</translation>
 <translation id="4016217212818346953">Kuwa salama ukitumia Kidhibiti cha Manenosiri</translation>
+<translation id="4018776387473535207">Magican itafungwa hivi karibuni</translation>
 <translation id="4019629340646866719">Mfumo wa Uendeshaji wa Chromium unawezeshwa na <ph name="BEGIN_LINK_CROS_OSS" />programu huria<ph name="END_LINK_CROS_OSS" /> za ziada, kama vile <ph name="BEGIN_LINK_LINUX_OSS" />mazingira ya wasanidi programu wa Linux<ph name="END_LINK_LINUX_OSS" />.</translation>
 <translation id="4022972681110646219">Tafsiri skrini</translation>
 <translation id="4023601594785368013">Lugha chanzo: <ph name="LANGUAGE" /></translation>
-<translation id="4023845192681161785">Fungua viungo kwenye Chromium ukitumia programu yoyote. Pia, itabandikwa katika upauzana wako ili ufikie kwa urahisi.</translation>
-<translation id="4036079820698952681">Saidia kuboresha Chromium kwa kuripoti kuhusu <ph name="BEGIN_LINK" />mipangilio ya sasa<ph name="END_LINK" /></translation>
+<translation id="4049074631419245492">Mtambo wako wa kutafuta umebadilishiwa nje ya Magican. Ili kukulinda, Magican imeubadilisha kuwa mtambo chaguomsingi halisi. <ph name="LEARN_MORE_LINK" /></translation>
 <translation id="4050175100176540509">Maboresho muhimu ya usalama na vipengele vipya vinapatikana katika toleo jipya.</translation>
 <translation id="4055805654398742145">Kidhibiti cha Nenosiri</translation>
-<translation id="4095980151185649725">{COUNT,plural, =1{Shirika lako hufunga Chromium kiotomatiki isipotumika kwa dakika 1. Data ya kuvinjari hufutwa. Data hii inaweza kujumuisha historia, maelezo yaliyojazwa kiotomatiki na vipakuliwa.}other{Shirika lako hufunga Chromium kiotomatiki isipotumika kwa dakika #. Data ya kuvinjari hufutwa. Data hii inaweza kujumuisha historia, maelezo yaliyojazwa kiotomatiki na vipakuliwa.}}</translation>
-<translation id="4118474109249235144">Hali fiche kwenye Chromium</translation>
-<translation id="4122186850977583290">Nenda kwenye ukurasa wa Kuhusu Chromium</translation>
-<translation id="4135244987012252068">Badilisha Chromium upendavyo ili ukipe kivinjari chako mwonekano mpya</translation>
-<translation id="4147856324248078748">Badilisha Chromium upendavyo</translation>
+<translation id="4062565724755665515">{COUNT,plural, =1{Shirika lako hufunga Magican kiotomatiki isipotumika kwa dakika 1.}other{Shirika lako hufunga Magican kiotomatiki isipotumika kwa dakika #.}}</translation>
+<translation id="4066022873008177627">Magican imezuia upakuaji huu kwa sababu faili si salama</translation>
+<translation id="406913728370926980">{COUNT,plural, =0{Sasisho jipya la Magican linapatikana na litaanza kutumika pindi utakapofungua tena.}=1{Sasisho jipya la Magican linapatikana na litaanza kutumika pindi utakapofungua tena. Haitafungua upya dirisha fiche.}other{Sasisho jipya la Magican linapatikana na litaanza kutumika pindi utakapofungua tena. Haitafungua upya madirisha # fiche.}}</translation>
+<translation id="4086781795865773495">Shirika lako linadhibiti Magican</translation>
+<translation id="4107201284042825700">Unaweza kubonyeza <ph name="SHORTCUT" /> ili ubadilishe kati ya wasifu mmoja wa Magican na mwingine</translation>
+<translation id="4107682857670680726">Nunua, tafsiri na utambue unachokiona ukitumia kamera yako katika programu ya Magican inayotumika kwenye iOS</translation>
+<translation id="4110457820927451664">Ili upate kiendelezi hiki na zaidi kwenye kompyuta zako zote, ingia katika Magican</translation>
+<translation id="4129365778941251197">Endelea ulipoachia kwenye Magican katika iOS.</translation>
+<translation id="4142651921578421776">Ili kulinda kazi yako kwenye Magican, shirika lako litaweza kuona au kudhibiti maelezo fulani unapoingia katika akaunti ya Magican.</translation>
 <translation id="4148957013307229264">Inasakinisha...</translation>
-<translation id="4197500750628721662">Sasisha Chromium ili udumishe usalama</translation>
+<translation id="4180165797442601996">Unapoandika kwenye sehemu ya anwani au kisanduku cha kutafutia, Magican hutuma unachokiandika kwenye mtambo wako chaguomsingi wa kutafuta ili upate mapendekezo bora. Kipengele hiki huwa kimezimwa katika Hali fiche.</translation>
 <translation id="419998258129752635"><ph name="PAGE_TITLE" /> - Kuingia katika Akaunt ya Mtandao - Chromium</translation>
-<translation id="4208652172235621272">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti kwenye Chromium katika wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata orodha yako ya kusoma na zaidi kwenye vifaa vyako vyote.</translation>
-<translation id="421369550622382712">Gundua programu, michezo, viendelezi na mandhari bora ya Chromium.</translation>
-<translation id="4217080900579554343">Ili upate kiendelezi hiki na zaidi kwenye kompyuta zako zote, ingia katika Chromium</translation>
-<translation id="4217972271355023382">Ili uendelee kulinda usalama wako mtandaoni kwa kutumia chaguo za mzazi wako, nenda kwenye wasifu wako wa Chromium ambapo tayari umeingia katika akaunti ukitumia <ph name="USER_EMAIL_ADDRESS" /></translation>
+<translation id="4210769814438240775">Kiendelezi hiki kinakiuka sera ya Duka la Chrome kwenye Wavuti na huenda kisiwe salama. Kiondoe kwenye Magican ili kisiweze tena kuona na kubadilisha data yako kwenye tovuti unazotembelea, ikiwa ni pamoja na taarifa zako binafsi.</translation>
 <translation id="4222932583846282852">Inaghairi...</translation>
 <translation id="4224210481850767180">Mchakato wa kuweka kwenye kifaa umekatishwa.</translation>
-<translation id="4230135487732243613">Ungependa kuunganisha data yako ya Chromium kwenye akaunti hii?</translation>
-<translation id="4251772536351901305">Hukutahadharisha kuhusu tovuti hatari, hata zile ambazo hazikutambuliwa na Google hapo awali, kwa kuchambua data zaidi kutoka kwenye tovuti kuliko ulinzi wa kawaida. Unaweza kuchagua kuruka tahadhari za Chromium.</translation>
-<translation id="4269093074552541569">Ondoka kwenye Chromium</translation>
-<translation id="4271805377592243930">Pata usaidizi wa kutumia Chromium</translation>
+<translation id="4242917329356855702">Ungependa kutumia wasifu uliopo wa Magican?</translation>
+<translation id="4263908546473925112">Unganisha Magican na huduma nyingine za Google ili upate mapendeleo na madhumuni mengine</translation>
+<translation id="4275229485022651840">Ondoka kwenye Magican</translation>
 <translation id="4275788652681621337">Funga kidirisha cha pembeni</translation>
+<translation id="4276206934955457698">Magican hukuruhusu ujue iwapo manenosiri yako yameathiriwa</translation>
 <translation id="4281844954008187215">Sheria na Masharti</translation>
 <translation id="4285930937574705105">Usanidi umeshindwa kwa sababu ya hitilafu isiyojulikana. Ikiwa Chromium inaendesha sasa, tafadhali ifunge na ujaribu tena.</translation>
-<translation id="4298125729853015961">Hamisha Manenosiri Kutoka Chromium</translation>
+<translation id="4300677780851756628">Ili upate mapendeleo na vipengele vingine, jumuisha Magican katika Historia ya Shughuli kwenye Wavuti na Programu pamoja na huduma za Google zilizounganishwa</translation>
 <translation id="4304713468139749426">Kidhibiti cha Manenosiri</translation>
+<translation id="4304913526415803388">Onyo: Magican haiwezi kuzuia viendelezi kurekodi historia yako ya kuvinjari. Ili uzime kiendelezi hiki katika hali fiche, usiteue chaguo hili.</translation>
+<translation id="4311047421721420523">Manenosiri na data yako nyingine ya Magican uliyohifadhi kwenye Akaunti yako ya Google itaondolewa kwenye kifaa hiki. Ili uzitumie tena kwenye Magican, ingia tena katika akaunti.</translation>
+<translation id="4311317908242876666">Kuhusu Magican</translation>
+<translation id="4314796174626084324">Kichupo hiki kinatumia nyenzo za ziada. Ruhusu Magican ikifanye kisitumike ili kuboresha utendaji wako.</translation>
+<translation id="4315245089205315373">Ikiwa pia unashiriki ripoti za matumizi ya Magican, ripoti hizo zinajumuisha URL unazotembelea</translation>
+<translation id="4326282395444023618">Akaunti ya Magican inahitaji kuthibitisha upya</translation>
 <translation id="4334241893986177674">Tafuta picha hii ya skrini</translation>
+<translation id="4337697974538189875">Pata arifa za punguzo la bei ya bidhaa zinazokuvutia ukitumia programu ya Magican kwenye simu yako</translation>
+<translation id="4355173915920459950">Magican inahitaji ruhusa ya kufikia Bluetooth ili kugundua 
+ vifaa vyenye Bluetooth. <ph name="IDS_SERIAL_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK" /></translation>
+<translation id="4376969306005034791">Ili uendelee, ingia kwenye Magican ukitumia <ph name="EMAIL" />. Kufanya hivyo huhakikisha kuwa unafuata sera za shirika lako.</translation>
+<translation id="4383472545023022983">Kisaidizi cha Magican</translation>
 <translation id="4384331407722351213">Fungua Chromium unapowasha Windows</translation>
 <translation id="4400772909124543403">Hakuna sasisho linalopatikana</translation>
 <translation id="4407044323746248786">Ungependa kufunga Chromium?</translation>
+<translation id="4407724170659901588">Ili kurekebisha makosa ya tahajia, Magican hutuma maandishi unayoandika kwenye sehemu za maandishi kwa Google</translation>
 <translation id="4413205837991854510">Onyesha Njia Mkato ya Kutafuta kwa Picha kila Wakati</translation>
-<translation id="4415566066719264597">Ruhusu Chromium itumike Chinichini</translation>
-<translation id="4419831163359812184">{NUM_EXTENSIONS,plural, =1{Chromium inapendekeza ukiondoe. <ph name="BEGIN_LINK" />Pata maelezo zaidi kuhusu viendelezi vinavyotumika<ph name="END_LINK" />}other{Chromium inapendekeza uviondoe. <ph name="BEGIN_LINK" />Pata maelezo zaidi kuhusu viendelezi vinavyotumika<ph name="END_LINK" />}}</translation>
-<translation id="4423735387467980091">Dhibiti na ugeuze Chromium ikufae</translation>
 <translation id="4427306783828095590">Kipengele cha ulinzi wa hali ya juu hufanya mengi zaidi ili kuzuia programu hasidi na wizi wa data binafsi</translation>
+<translation id="4427347687586822640">Nufaika na uwezo wa AI unapotumia programu ya Magican kwenye <ph name="DEVICE_TYPE" /> yako</translation>
 <translation id="4434353761996769206">Hitilafu ya kisakinishaji: <ph name="INSTALLER_ERROR" /></translation>
-<translation id="4438870983368648614"><ph name="MANAGER" /> inadhibiti Chromium</translation>
+<translation id="443919111303909544">{COUNT,plural, =0{Msimamizi wako anataka ufungue Magican tena ili utumie sasisho hili}=1{Msimamizi wako anataka ufungue Magican tena ili utumie sasisho hili. Haitafungua upya dirisha fiche.}other{Msimamizi wako anataka ufungue Magican tena ili utumie sasisho hili. Haitafungua upya madirisha # fiche.}}</translation>
 <translation id="444069871276811466">Weka wasifu wa Chromium</translation>
 <translation id="4447409407328223819">Kuhusu Chrome ya Majaribio</translation>
-<translation id="4470974262661801543">Ili utumie na uhifadhi data ya Chromium katika Akaunti yako ya Google, weka kauli yako ya siri</translation>
+<translation id="4449601474255192624">Ili upate taarifa ulizohifadhi na mengineyo kwenye vifaa vyako vyote, ingia katika Magican</translation>
+<translation id="4452411302448856297">{0,plural, =1{Magican itafunguka upya ndani ya saa moja}other{Magican itafunguka upya ndani ya saa #}}</translation>
+<translation id="4471268326612859270">Magican ilifungwa kiotomatiki</translation>
+<translation id="4477354830234750612">Unaweza kuendelea kupiga gumzo na Modi ya AI bila kubadilisha vichupo. Ili uanze, ingia katika akaunti ya Magican. Pia utapata manenosiri yako na zaidi kwenye vifaa vyako vyote.</translation>
+<translation id="4480172558381382701">Endelea ulikoachia: Magican imerejesha vichupo vyako kutoka kwenye kipindi chako kilichopita Unaweza kuzima hili katika</translation>
+<translation id="449152567931060971">Magican inaweza kukagua manenosiri yako unapoyahifadhi</translation>
 <translation id="4493028449971051158">Hitilafu ya kuwasha: tafadhali washa kisakinishaji kama msimamizi.</translation>
+<translation id="4499207123411308037">Kwa kuzima kipengele hiki, unaweza kuingia katika tovuti za Google kama vile Gmail bila kuingia katika akaunti ya Magican</translation>
 <translation id="4501471624619070934">Imeshindwa kusakinisha kwa sababu ufikiaji umedhibitiwa katika nchi hii.</translation>
 <translation id="4501839397124711198">Unaweza kubandika huduma ya Tafuta na Google kwenye kidirisha cha pembeni ili uulize maswali unapovinjari</translation>
-<translation id="4510853178268397146">Kiendelezi hiki hakijachapisha desturi za faragha, kama vile jinsi kinavyokusanya na kutumia data. Chromium inapendekeza ukiondoe.</translation>
+<translation id="4515626776172287747"><ph name="USER_EMAIL_ADDRESS" /> ilikuwa ikitumia Magican awali</translation>
+<translation id="4521103832202961687">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti ya Magican kwenye wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata alamisho zako na zaidi kwenye <ph name="DEVICE" />.</translation>
 <translation id="452711251841752011">Karibu kwenye Chromium; dirisha jipya la kivinjari limefunguliwa</translation>
 <translation id="4531137820806573936">Chromium inahitaji ruhusa ili kuweka ramani ya mazingira yako na kufuatilia mikono yako</translation>
-<translation id="4536805923587466102">Tayari umeingia katika akaunti ukitumia <ph name="USER_EMAIL_ADDRESS" /> katika wasifu mwingine wa Chromium</translation>
-<translation id="4548534452171747496">Chromium hupakia kurasa mapema, hali inayofanya shughuli za utafutaji na kuvinjari ziwe za haraka zaidi. <ph name="BEGIN_LINK" />Pata maelezo zaidi kuhusu kurasa zinazopakiwa mapema<ph name="END_LINK" /></translation>
+<translation id="4546385380997016173">Magican inapendekeza ukiondoe. <ph name="BEGIN_LINK" />Pata maelezo zaidi kuhusu viendelezi vinavyotumika<ph name="END_LINK" /></translation>
 <translation id="4549180975214802957">Imarisha usalama wa mtandaoni kwa kila mtu unaporipoti tovuti unayofikiri kuwa ni hatari.</translation>
-<translation id="4570813286784708942">Chromium imezuia upakuaji huu kwa sababu umezima kipengele cha Kuvinjari Salama na faili husika haiwezi kuthibitishwa</translation>
-<translation id="4583692638088316420">Jaribu Lenzi ya Google ukitumia Chromium kwenye simu yako</translation>
 <translation id="4594305310729380060">Kwenye Kidhibiti cha Manenosiri katika kifaa hiki</translation>
-<translation id="459535195905078186">Programu za Chromium</translation>
+<translation id="4595383694481447656">Tumia programu ya Magican ili upate zana bora za ununuzi popote ulipo</translation>
 <translation id="4598116752460667024">Tafuta mchakato wowote kwenye orodha.</translation>
 <translation id="4613863813562375431">Toleo la Mfumo wa Uendeshaji wa Chromium</translation>
-<translation id="4621240073146040695">Inakaribia kukamilisha kusasishwa! Anzisha Chromium upya ili ukamilishe kusasisha.</translation>
-<translation id="4625064703209785397">Huongeza kasi ya tovuti kwa kutumia mtambo wa V8 wa Chromium lakini huifanya Chromium iwe na uwezo mdogo wa kustahimili mashambulio</translation>
-<translation id="4626321472657185181">Fungua kipengele cha Utafutaji ukitumia Chromium</translation>
-<translation id="4654639495249754755">Wasifu wa Chromium</translation>
-<translation id="4665829708273112819">Onyo: Chromium haiwezi kuzuia viendelezi kurekodi historia yako ya kuvinjari. Ili uzime kiendelezi hiki katika hali fiche, usiteue chaguo hili.</translation>
-<translation id="4673151026126227699">Ikiwa pia unashiriki ripoti za matumizi ya Chromium, ripoti hizo zinajumuisha URL unazotembelea</translation>
+<translation id="4668734873388626769">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti ya Magican kwenye wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata manenosiri yako na zaidi kwenye <ph name="DEVICE" />.</translation>
 <translation id="4673710618874938871">Umeingia ukitumia akaunti ya <ph name="USER_NAME" />, uanachama. Fungua menyu ya akaunti</translation>
-<translation id="4677944499843243528">Wasifu unaonekana kuwa unatumika na mchakato mwingine wa Chromium (<ph name="PROCESS_ID" />) kwenye kompyuta nyingine (<ph name="HOST_NAME" />). Chromium imefunga wasifu huu ili usifisidiwe. Kama una uhakika hakuna michakato mingine inatumia wasifu huu, unaweza kufungua wasifu na uzindue tena Chromium.</translation>
 <translation id="4680828127924988555">Ghairi Usakinishaji</translation>
-<translation id="469259825538636168">Baadhi ya data yako ya Chromium bado haijahifadhiwa kwenye Akaunti yako ya Google. Jaribu kusubiri kwa dakika chache kabla ya kuondoka kwenye akaunti. Ukiondoka kwenye akaunti sasa, data hii itafutwa.</translation>
-<translation id="4708193446201257833">Wakati umeingia katika akaunti, unaweza kutumia manenosiri yako na mengineyo kwenye Akaunti yako ya Google katika Chromium. <ph name="SHORTCUT" /> inaweza kubadilisha mipangilio yako ya huduma za Google.</translation>
-<translation id="4708774505295300557">Kuna mtu aliingia katika Chromium kwenye kompyuta hii akitumia <ph name="ACCOUNT_EMAIL_LAST" />. Tafadhali ongeza wasifu mpya wa Chromium ili utenganishe maelezo yako.</translation>
+<translation id="4685758434508063888">Magican itazima kisha iwake baada ya <ph name="REMAINING_TIME" /></translation>
+<translation id="4702980397978968125">Endelea ulikoachia: Magican inaweza kurejesha vichupo vyako kila wakati unapoianzisha upya. Ili uwashe, nenda kwenye</translation>
+<translation id="4703608836756650471"><ph name="IMPORTANT_UPDATE" /> iko tayari. Unaweza kufungua tena sasa au uweke Magican isasishe wakati mwingine ambapo skrini yako itasalia imewashwa na haitumiki kwa <ph name="IDLE_DURATION" />.</translation>
+<translation id="470559604512040837">Viendelezi, programu na mandhari kutoka kwenye vyanzo visivyojulikana vinaweza kuathiri kifaa chako. Magican inapendekeza usakinishaji kutoka <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> tu</translation>
+<translation id="4706143272546244137">Kama unatumia kifaa pamoja na wengine, marafiki na familia wanaweza kuvinjari kivyao na kuweka mipangilio ya Magican wapendavyo</translation>
+<translation id="4715145312507923353">Baadhi ya vipengele na viendelezi vya Magican vinajumuisha njia za mkato. Unaweza kuchagua kuviwasha tena.</translation>
 <translation id="4724676981607797757">Imeshindwa kusakinisha kwa sababu ya hitilafu ya itifaki isiyotumika.</translation>
-<translation id="4746050847053251315">Ungependa kufunga Chromium?</translation>
-<translation id="4748217263233248895">Sasisho maalum la usalama wa Chromium limewekwa sasa hivi. Ifunge kisha uifungue na tutarejesha vichupo vyako.</translation>
-<translation id="4771701986670315895">Hujazitembelea hivi majuzi. Chromium imeondoa <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> na <ph name="COUNT" /> zaidi.</translation>
-<translation id="4786083865378785874">Iwapo Gemini kwenye Chromium imefunguliwa, kidirisha cha pembeni kitasalia wazi wakati unafungua vichupo vipya</translation>
+<translation id="4732226542604110203">Ujuzi kwenye Magican</translation>
+<translation id="4749274128016147316">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti ya Magican kwenye wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata taarifa zako zilizohifadhiwa na zaidi kwenye vifaa vyako vyote.</translation>
+<translation id="4757278732520260238">Ingia katika akaunti kwenye Magican unapoingia katika akaunti za huduma nyingine za Google</translation>
 <translation id="479167709087336770">Huduma hii hutumia kikagua tahajia sawa na kinachotumika kwenye Huduma ya Tafuta na Google. Maandishi unayoandika kwenye kivinjari yanatumwa kwa Google. Unaweza kubadilisha hali hii katika mipangilio wakati wowote.</translation>
+<translation id="4798294777101396798">Fungua viungo katika Magican kwenye programu yoyote na ufanye kivinjari kiweze kufikiwa kwenye upauzana wako</translation>
 <translation id="4803313124144656665">Funga huduma ya Tafuta na Google kwenye Chrome</translation>
+<translation id="4807702140328650996">Shirika lako linataka uingie katika akaunti ya Magican</translation>
 <translation id="4814736265800133385">Tumia Chromium bila akaunti</translation>
+<translation id="4825776167731189762">Magican inajaribu <ph name="AUTHENTICATION_PURPOSE" /></translation>
+<translation id="4829626587181420364">Magican imeshindwa kusasisha toleo jipya, kwa hivyo hutapata masasisho ya usalama na vipengele vipya.</translation>
 <translation id="4839733921943823254">Bandika Njia ya Mkato</translation>
+<translation id="486001713011217626">Endelea kuendesha programu za mandharinyuma wakati Magican imefungwa</translation>
+<translation id="4873570186691060285">Kulinda kazi yako kwenye Magican</translation>
 <translation id="4888717733111232871">Sheria ya ndani ya Chromium ili kuruhusu trafiki ya mDNS.</translation>
-<translation id="4893347770495441059">Fungua tena ili Usasishe &amp;Chromium</translation>
+<translation id="4905940202432839300">Magican hutumia seva za Google, tovuti inapoomba viungo vipakiwe mapema kwenye ukurasa wake kwa njia ya faragha. Hali hii huficha utambulisho wako usionekane kwenye tovuti inayopakiwa mapema lakini Google hufahamu tovuti zinazopakiwa mapema.</translation>
 <translation id="4918086044614829423">Kubali</translation>
 <translation id="4918844574251943176">Picha imenakiliwa</translation>
-<translation id="4919431996536326528">Ili upate orodha yako ya kusoma na mengineyo kwenye vifaa vyako vyote, ingia katika Chromium</translation>
-<translation id="4943838377383847465">Chromium iko katika hali ya chini chini.</translation>
-<translation id="494490797786467921">Bofya ili ufunge kidirisha cha kuingia katika Chromium</translation>
-<translation id="4950660488495335294">Ukitumia wasifu kwenye Chromium, unaweza kutenganisha vipengee vyako vyote vya Chromium. Unda wasifu wa marafiki na familia au utenganishe kazi na burudani.</translation>
-<translation id="4987820182225656817">Walioalikwa wanaweza kutumia Chromium bila kuacha kitu chochote nyuma.</translation>
-<translation id="4992938037305302429">Akaunti yako katika Chromium</translation>
-<translation id="4994636714258228724">Jiongeze kwenye Chrome</translation>
+<translation id="4967865402060513753">Hukagua URL ili kuona iwapo zipo kwenye orodha ya tovuti zisizo salama zilizohifadhiwa katika Magican. Ikiwa tovuti inajaribu kuiba nenosiri lako au unapopakua faili hatari, Magican inaweza pia kutuma URL, ikiwa ni pamoja na sehemu za maudhui ya ukurasa, kwa kipengele cha Kuvinjari Salama.</translation>
+<translation id="4978471527799541447">Iwapo Gemini kwenye Magican imefunguliwa, kidirisha cha pembeni kitasalia wazi wakati unafungua vichupo vipya</translation>
+<translation id="4998890082361852328">Zana usalama za Magican</translation>
 <translation id="5000497292978544380">Modi ya AI kwenye huduma ya Tafuta na Google</translation>
 <translation id="504699503110800016">Fungua menyu ya vipengee vya ziada</translation>
-<translation id="5074496654342756568">Fikia vipengele vyote unavyopenda vya Google ukitumia Chromium kwenye <ph name="DEVICE_TYPE" /> yako</translation>
+<translation id="5056405614037440668">Tumia programu ya Magican kufikia zana bora za AI kwenye simu yako</translation>
+<translation id="5059128132628523237">Ili upate mapendeleo, jumuisha Magican katika Historia ya Shughuli kwenye Wavuti na Programu</translation>
+<translation id="5090578167136300346">Imarisha usalama wako popote ulipo kwa kutumia Kipengele cha Kuvinjari Salama Kilichoboreshwa katika Magican kwenye iOS</translation>
+<translation id="5105807756426487904">Ikiwa ulisahau kauli yako ya siri au ungependa kubadilisha mipangilio hii, <ph name="SETTINGS_LINK" /> data ya Magican kwenye akaunti yako</translation>
+<translation id="5105849648024943044">{COUNT,plural, =1{Msimamizi wako anahitaji ufungue Magican tena ili utumie sasisho. Dirisha lako Huru halitafunguka upya.}other{Msimamizi wako anahitaji ufungue Magican tena ili utumie sasisho. Madirisha yako # Huru hayatafunguka upya.}}</translation>
+<translation id="5119875129555659485">Nembo ya Magican ndani ya skrini ya kompyuta.</translation>
 <translation id="5121592697493894155">Tafuta na Google kwenye kidirisha cha pembeni</translation>
 <translation id="5123973130450702873">Chromium inahitaji ruhusa ya kufuatilia mijongeo ya mikono</translation>
-<translation id="5141988424377517949">Hujazitembelea hivi majuzi. Chromium imeondoa <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> na <ph name="PERMISSION_3" />.</translation>
-<translation id="5171868502429358653">Ingia Katika Akaunti kwenye Chromium</translation>
+<translation id="512717144424816711">Ruhusu Gemini ifikie hati hii kwenye Magican ili upate muhtasari wa haraka na uulize maswali ya nyongeza</translation>
+<translation id="5145007751651572966">Magican imezuia upakuaji huu kwa sababu faili iliyo kwenye kumbukumbu inajumuisha faili nyingine ambazo huenda zimeficha programu hasidi</translation>
+<translation id="5147201191991626312">Ungependa kufunga Magican?</translation>
+<translation id="516063156652817263">Unaweza kutumia Magican wakati wowote unapobofya viungo kwenye ujumbe, hati na programu nyingine. Pia itabandikwa kwenye upauzana wako.</translation>
+<translation id="5171554152000318172"><ph name="PAGE_TITLE" /> - Toleo la Jaribio la Magican</translation>
 <translation id="5174969993834422967">Kawaida unazuia arifa. Ili uruhusu tovuti hii ikuarifu, bofya aikoni ya arifa kwenye kona ya kulia ya upau wa eneo uliko.</translation>
 <translation id="5174983315706567306">Nafasi ya hifadhi ya diski haitoshi.</translation>
-<translation id="5187123684706427865">Akaunti ya Chromium inahitaji kuthibitisha upya</translation>
-<translation id="5223510345050543907">Endelea ulipoachia kwenye Chromium katika iOS.</translation>
-<translation id="5231355151045086930">Ondoka kwenye Chromium</translation>
+<translation id="5204237895561847067">Zima Magican Inayotumika Chinichini kwenye Programu</translation>
+<translation id="5212737135844792688">Huenda <ph name="FILE_NAME" /> ni hatari, kwa hivyo Magican imeizuia.</translation>
+<translation id="5219413085039165971">Ili uonyeshe dirisha lako, washa kinasa skrini katika Magican kwenye Mipangilio ya Mfumo</translation>
+<translation id="5230242463929607863">Magican inatumia kamera yako.</translation>
+<translation id="5232911392207616035">Ingia katika Magican udumishe usalama wako mtandaoni ukitumia chaguo za mzazi wako</translation>
 <translation id="5234764350956374838">Ondoa</translation>
+<translation id="5235742729919590204">Pata arifa za ufuatiliaji wa bei ukitumia Magican kwenye simu yako</translation>
 <translation id="5247617065091903691">Unaweza kubandika kidirisha cha pembeni cha huduma ya Tafuta na Google ili uulize maswali unapovinjari</translation>
 <translation id="5249261924633168472">Fungua kiungo katika dirisha la Faraghani la Chromium</translation>
-<translation id="5276305953263010518">Pakua programu ya Chromium ili uhifadhi manenosiri popote ulipo</translation>
-<translation id="5277894862589591112">Ili utumie mabadiliko uliyofanya, fungua Chromium upya</translation>
+<translation id="5253441823439956920">Kuhusu Magican</translation>
+<translation id="527922538455007862">Pakua Programu ya Magican</translation>
+<translation id="5280513303442718108">Fungua Kiungo katika kichupo kipya cha Magican</translation>
 <translation id="5286907366254680517">Imetambua</translation>
 <translation id="5289287148052354622">Pakua programu ya Chromium</translation>
-<translation id="5294316920224716406">Unapovinjari katika hali fiche, Chromium itakutahadharisha kabla ya kupakia tovuti kwa kutumia muunganisho usio salama</translation>
-<translation id="5296581118566748922">Tafuta ukitumia Chromium</translation>
+<translation id="5289306228943598136">Magican imepitwa na wakati</translation>
+<translation id="5308492106507609109">Magican hupakia mapema kurasa nyingi zaidi ambazo huenda ukatembelea, ili zipakiwe kwa haraka zaidi unapozitembelea</translation>
 <translation id="5313228254328109263">Huduma ya Ndani ya Kisasishaji cha Chromium</translation>
-<translation id="5324450571874973775">Tumia ujuzi pamoja na vipengele vingine vya Gemini kwenye Chromium</translation>
+<translation id="5316493310913974604">Inasasisha Magican (<ph name="PROGRESS_PERCENT" />)</translation>
+<translation id="532301055544117795">Ili ufute data ya kuvinjari kwenye kifaa hiki pekee, bila kuifuta katika Akaunti yako ya Google, <ph name="BEGIN_LINK" />ondoka kwenye akaunti ya Magican<ph name="END_LINK" />.</translation>
 <translation id="5346389065299425353">Boresha utafutaji wako kwa kuweka vichupo, faili na zana nyingi</translation>
-<translation id="5348677704241861105">Pata muhtasari wa haraka wa hati hii na uulize maswali ukitumia Gemini kwenye Chromium</translation>
-<translation id="5352264705793813212">Chromium imepata baadhi ya mapendekezo ya usalama unayopaswa kukagua</translation>
-<translation id="5352361688875342522">Wasifu Nyingine za Chromium</translation>
 <translation id="535243042947607642">ChromiumOS imeshindwa kuhifadhi data ya Chromium katika Akaunti yako ya Google kwa sababu maelezo yako ya kuingia katika akaunti yamepitwa na wakati</translation>
-<translation id="5358375970380395591">Unaingia katika akaunti inayodhibitiwa na kumpa msimamizi wa akaunti hiyo udhibiti wa wasifu wako kwenye Chromium. Data yako ya Chromium, kama vile programu zako, alamisho, historia, manenosiri, na mipangilio miingine itahusishwa na <ph name="USER_NAME" /> kabisa. Utaweza kufuta data hii kupitia Dashibodi ya Akaunti za Google, lakini hutaweza  kuunganisha data hii na akaunti nyingine. <ph name="LEARN_MORE" /></translation>
 <translation id="5368118228313795342">Msimbo wa ziada: <ph name="EXTRA_CODE" />.</translation>
-<translation id="5377622451696208284">Ili upate mapendeleo, jumuisha Chromium katika Historia ya Shughuli kwenye Wavuti na Programu</translation>
+<translation id="5382439697747838057">Ili upate manenosiri yako na mengineyo kutoka <ph name="DEVICE" />, ingia katika Magican</translation>
 <translation id="5382964351116519680">Fungua kipengele cha utafutaji ukitumia Chromium</translation>
-<translation id="5383439451358640070">Fahamu kwa nini Chromium huzuia baadhi ya faili</translation>
-<translation id="5386450000063123300">Inasasisha Chromium (<ph name="PROGRESS_PERCENT" />)</translation>
-<translation id="5387586787134731891">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti kwenye Chromium katika wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata viendelezi vyako na zaidi kwenye vifaa vyako vyote.</translation>
-<translation id="538767207339317086">Ruhusu kuingia katika akaunti ya Chromium</translation>
-<translation id="5405650547142096840">Ondoa kwenye Chromium</translation>
-<translation id="5424544524441439284">Hupunguza utendaji lakini hufanya Chromium istahimili zaidi mashambulio</translation>
-<translation id="5427571867875391349">Weka Chromium kuwa kivinjari chako chaguomsingi</translation>
-<translation id="5438241569118040789"><ph name="PAGE_TITLE" /> - Beta ya Chromium</translation>
-<translation id="5460618461609401056">{NUM_TABS,plural, =1{Chromium Inapendekeza Usitishe Kichupo Kinachopunguza Kasi ya Kivinjari Chako}other{Chromium Inapendekeza Usitishe Vichupo Vinavyopunguza Kasi ya Kivinjari Chako}}</translation>
+<translation id="5389009456584195618">Huongeza kasi ya tovuti kwa kutumia mtambo wa V8 wa Magican lakini huifanya Magican iwe na uwezo mdogo wa kustahimili mashambulio</translation>
 <translation id="5473971139929175403">Huenda Chromium haitafanya kazi vizuri kwa sababu haitumiki tena kwenye toleo hili la Linux</translation>
-<translation id="5475924890392386523">Chromium imezuia upakuaji huu kwa sababu faili inaweza kuathiri akaunti zako binafsi na za mitandao ya kijamii</translation>
+<translation id="5480610698014065442">Dhibiti na uweke mapendeleo kwenye Magican. Ifanye Magican iwe kivinjari chako chaguomsingi.</translation>
 <translation id="5482575505313585759">Funga kidirisha cha huduma ya Tafuta na Google</translation>
 <translation id="549669000822060376">Tafadhali subiri Chromium inaposakinisha sasisho mpya ya mfumo.</translation>
 <translation id="5496810170689441661">Chromium inajaribu kubadilisha manenosiri. Andika nenosiri lako la Windows ili uiruhusu.</translation>
-<translation id="549975168243349205">Fanya kazi kwa urahisi ukitumia programu unazopenda kama vile Hifadhi ya Google na YouTube popote ulipo ukitumia Chromium.</translation>
+<translation id="5517953240063524654">Magican husasisha kiotomatiki miunganisho isiyo salama kuwa HTTPS inapowezekana</translation>
 <translation id="5524890928877629608">kona ya juu kushoto ya eneo la utafutaji: kushoto asilimia <ph name="LEFT" />, juu asilimia <ph name="TOP" /></translation>
-<translation id="5527463683072221100">Fungua PDF katika Chromium</translation>
+<translation id="5528655572391902678">Ili kulinda data yako, ruhusu Magican iondoe ruhusa kwenye tovuti ambazo hujatembelea hivi karibuni.</translation>
 <translation id="5536164441519929134">Uliza<ph name="LINE_BREAK" />kuhusu kichupo hiki</translation>
-<translation id="555970465369471303">Chromium huzima kipengele cha uboreshaji wa JavaScript wakati unatembelea tovuti mara ya kwanza ili kudumisha usalama.
-
-Jaribu kuruhusu uboreshaji ikiwa ukurasa huu haufanyi kazi inavyotarajiwa.</translation>
-<translation id="5575874067957905201">Onyesha Gemini kwenye Chromium katika upau wa menyu wa Mac kisha uwashe mikato ya kibodi</translation>
-<translation id="5576587363991567745">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti ya Chromium kwenye wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata taarifa zako zilizohifadhiwa na zaidi kwenye <ph name="DEVICE" />.</translation>
+<translation id="5541296466729011478">Ingia katika tovuti kwa haraka ukitumia manenosiri yaliyohifadhiwa katika Magican kwenye iOS</translation>
+<translation id="5576548304598099402">Kiendelezi kinakuhitaji uingie katika akaunti kwenye Magican</translation>
 <translation id="5579324208890605088">Hitilafu ya kuwasha: tafadhali washa kisakinishaji kama mtumiaji wa kawaida, si kama msimamizi.</translation>
-<translation id="5580770360767802657">Kutumia Chromium kwa chaguomsingi na kuibandika</translation>
-<translation id="5596063723521813107">{COUNT,plural, =1{Msimamizi wako anahitaji ufungue Chromium tena ili utumie sasisho. Dirisha lako Huru halitafunguka upya.}other{Msimamizi wako anahitaji ufungue Chromium tena ili utumie sasisho. Madirisha yako # Huru hayatafunguka upya.}}</translation>
 <translation id="5596627076506792578">Chaguo zaidi</translation>
+<translation id="5605056109894074434">Mzazi wako amezima "Ruhusa za tovuti, programu na viendelezi" kwenye Magican</translation>
 <translation id="5605834417512968703">Chagua chochote ili utafute ukitumia kipengele cha Kutafuta kwa Picha au ubonyeze escape ili uondoke kwenye kipengele hicho</translation>
-<translation id="5614149501995591823"><ph name="IMPORTANT_UPDATE" /> iko tayari. Unaweza kufungua tena sasa au uweke Chromium isasishe wakati mwingine ambapo skrini yako itasalia imewashwa na haitumiki kwa <ph name="IDLE_DURATION" />.</translation>
+<translation id="5608820026550613160">Baadaye, Magican inaweza kukuuliza ikiwa ungependa kutumia taarifa ulizohifadhi ili ijaze fomu kiotomatiki kwa niaba yako</translation>
 <translation id="5618818588972826921">Chagua maandishi au picha yoyote ya kutafuta ukitumia kipengele cha Kutafuta kwa Picha au ubonyeze 'escape' ili uondoke kwenye kipengele hicho</translation>
-<translation id="5623402015214259806">{0,plural, =0{Sasisho la Chromium linapatikana}=1{Sasisho la Chromium linapatikana}other{Sasisho la Chromium limekuwepo kwa siku #}}</translation>
-<translation id="5643865575100044307">Futa data ya tovuti kila wakati kwenye kifaa chako unapofunga Chromium</translation>
-<translation id="5653831366781983928">Tafadhali zima kisha uwashe Chromium sasa</translation>
+<translation id="5632217292270524152">Fungua PDF katika Magican</translation>
+<translation id="5638874280969143478">Magican itasasishwa wakati hutumii skrini yako</translation>
+<translation id="5645859201789456849">Hupunguza utendaji lakini hufanya Magican istahimili zaidi mashambulio</translation>
 <translation id="565409517765894456">Ili upate masasisho ya Chromium ya siku zijazo, utahitaji toleo la Windows 10 la 1809 au matoleo mapya zaidi. Kompyuta hii inatumia toleo la zamani la Windows 10.</translation>
+<translation id="5654141402109663418">Tumia programu ya Magican ili upate usalama wa Google popote ulipo</translation>
+<translation id="5658436232495329498">{count,plural, =1{Baadhi ya data yako ya Magican bado haijahifadhiwa kwenye Akaunti yako ya Google. Jaribu kusubiri kwa dakika chache kabla ya kuondoka kwenye akaunti. Ukiondoka kwenye akaunti sasa, data hii (kipengee 1) itafutwa.}other{Baadhi ya data yako ya Magican bado haijahifadhiwa kwenye Akaunti yako ya Google. Jaribu kusubiri kwa dakika chache kabla ya kuondoka kwenye akaunti. Ukiondoka kwenye akaunti sasa, data hii (vipengee {count}) itafutwa.}}</translation>
+<translation id="5661953420570266704">Tayari <ph name="EXISTING_USER" /> ameingia katika akaunti kwenye wasifu huu kwenye Magican. Ili utenganishe shughuli zako za kuvinjari, Magican inaweza kukutengenezea wasifu wako mwenyewe.</translation>
+<translation id="568097078686539102">Gundua bidhaa ukitumia kamera yako, fuatilia mapunguzo ya bei na mengineyo popote ulipo ukitumia Magican kwenye iOS.</translation>
 <translation id="568656514202614970">Umemaliza! Sasa unaweza kuuliza maswali kwa urahisi unapovinjari ukitumia kidirisha cha pembeni cha huduma ya Tafuta na Google</translation>
 <translation id="5690427481109656848">Google LLC</translation>
 <translation id="5698481217667032250">Onyesha Chromium katika lugha hii</translation>
 <translation id="569897634095159764">Imeshindwa kuunganisha kwenye Intaneti. Seva mbadala inahitaji uthibitishaji.</translation>
-<translation id="5768371961535086509">Chromium hurejesha hifadhi iliyopo kwenye vichupo visivyotumika. Hii hufanya vichupo vinavyotumika na programu nyinginezo ziwe na nyenzo zaidi za kompyuta na hufanya Chromium iwe na kasi ya utendaji. Vichupo ambavyo hutumii vitaanza kutumika tena kiotomatiki utakaporudi kwenye vichupo hivyo. <ph name="BEGIN_LINK" />Pata maelezo zaidi kuhusu Kiokoa Hifadhi<ph name="END_LINK" /></translation>
-<translation id="5775198138441669627">Ikiwa ulisahau kauli yako ya siri au ungependa kubadilisha mipangilio hii, <ph name="SETTINGS_LINK" /> data ya Chromium kwenye akaunti yako</translation>
-<translation id="5800158606660203929">Dhibiti na uweke mapendeleo kwenye Chromium. Ifanye Chromium iwe kivinjari chako chaguomsingi.</translation>
+<translation id="5744793346102344632">Inaongeza kwenye Magican...</translation>
+<translation id="5753700635851598278">Imeshindwa kuanzisha Magican. Jaribu tena.</translation>
+<translation id="5782252055938765182">Weka Magican iwe kitazamaji chako chaguomsingi cha PDF</translation>
+<translation id="5792131201422610549">{COUNT,plural, =1{Shirika lako hufunga Magican kiotomatiki isipotumika kwa dakika 1. Data ya kuvinjari hufutwa. Data hii inaweza kujumuisha historia, maelezo yaliyojazwa kiotomatiki na vipakuliwa.}other{Shirika lako hufunga Magican kiotomatiki isipotumika kwa dakika #. Data ya kuvinjari hufutwa. Data hii inaweza kujumuisha historia, maelezo yaliyojazwa kiotomatiki na vipakuliwa.}}</translation>
 <translation id="5802618941556161431">Hakikisha kuwa manenosiri, alamisho na historia yako vimesawazishwa kikamilifu kwenye vifaa mbalimbali kwa kuweka Chromium iwe kivinjari chako chaguomsingi.</translation>
 <translation id="5809516625706423866">Imeshindwa kuunganisha kwenye Intaneti. HTTP 401 Haijaidhinishwa. Tafadhali angalia mipangilio yako ya seva mbadala.</translation>
-<translation id="5817952762723416573">Huongeza kasi ya tovuti kwa kutumia mtambo wa V8 wa Chromium lakini hufanya Chromium isistahimili kwa muda murefu mashambulio. Mipangilio hii imezimwa.</translation>
-<translation id="5821520528363214608">Ili utumie na uhifadhi data ya Chromium kwenye Akaunti ya Google, sasisha Chromium</translation>
 <translation id="5824893331272123205">Imeshindwa kupakia kidirisha hiki, jaribu tena</translation>
-<translation id="5862307444128926510">Karibu kwenye Chromium</translation>
+<translation id="5841398761879164461">Shirika lako linaweza kuona na kudhibiti data ya kuvinjari, kama vile alamisho, historia na manenosiri yako. Haliwezi kuona data ya kuvinjari katika wasifu mwingine kwenye Magican</translation>
+<translation id="5868654024882164611">Huongeza kasi ya tovuti kwa kutumia mtambo wa V8 wa Magican lakini hufanya Magican isistahimili kwa muda murefu mashambulio. Mipangilio hii imewashwa.</translation>
 <translation id="5871205389137001634">Bofya ili uondoke kwenye kipengele cha Kutafuta kwa Picha</translation>
-<translation id="5883558403894052917">Chromium imegundua kwamba vipengee hivi vina programu hasidi:</translation>
-<translation id="5889361821821684993">Chromium hukagua mara kwa mara ili kuhakikisha kuwa kivinjari chako kina mipangilio salama zaidi. Tutakufahamisha ikiwa kuna chochote kinachohitaji ukague.</translation>
+<translation id="5881650572131010836"><ph name="PAGE_TITLE" /> - Beta ya Magican</translation>
+<translation id="58838709641247269">Weka mipangilio ya Magican upendavyo</translation>
 <translation id="5895138241574237353">Zima na uwashe</translation>
-<translation id="5896077214220653386">Gemini Enterprise kwenye Chromium</translation>
 <translation id="5903106910045431592"><ph name="PAGE_TITLE" /> - Kuingia katika Akaunti ya Mtandao</translation>
+<translation id="590784916900225039">Imeshindwa kusasisha Magican</translation>
+<translation id="59212478142864808">Weka kauli yako ya siri ili utumie na uhifadhi data ya Magican katika akaunti yako, <ph name="USER_EMAIL" /></translation>
 <translation id="5924017743176219022">Inaunganisha kwenye Intaneti...</translation>
+<translation id="5925188237830899620">Magican hufanya kazi haraka zaidi na vipengele vinavyotumia JavaScript vinapaswa kufanya kazi kama vilivyokusudiwa</translation>
+<translation id="5940617564292713561">Ili uonyeshe skrini yako, washa kinasa skrini katika Magican kwenye Mipangilio ya Mfumo</translation>
 <translation id="5941711191222866238">Punguza</translation>
-<translation id="5949225980829865667">Ili utumie alamisho hii na zaidi kwenye vifaa vyako vyote, ingia katika Chromium</translation>
-<translation id="5953657885167112863">Fanya Chromium Ikufae</translation>
 <translation id="5960071705175224773">Mipangilio yako ilibadilishwa na programu isiyojulikana</translation>
-<translation id="5986585015444752010">{COUNT,plural, =1{Shirika lako hufunga Chromium kiotomatiki isipotumika kwa dakika 1.}other{Shirika lako hufunga Chromium kiotomatiki isipotumika kwa dakika #.}}</translation>
-<translation id="5987687638152509985">Sasisha Chromium ili uanze kusawazisha</translation>
+<translation id="5976559140377326788">Uliza chochote, popote ulipo, ukitumia Gemini kwenye Magican</translation>
+<translation id="5981965163078066382">Karibu kwenye kipengele cha wasifu kwenye Magican</translation>
 <translation id="5990360079535151574">Kupitia kitufe cha "Majukumu ya Kimuktadha" kwenye upau wa vidhibiti, unaweza kufungua tena Majukumu ya Kimuktadha ili uulize maswali unapovinjari</translation>
 <translation id="6003112304606738118">Inapakua... Zimesalia saa <ph name="HOURS" /></translation>
 <translation id="6009821354356307391">Uliza swali la nyongeza</translation>
+<translation id="6031372381346689962">Faili yako ya mapendeleo imeharibika au ni batili. 
+
+Magican haiwezi kufufua mipangilio yako.</translation>
+<translation id="6032591781989452931">Onyesha njia za mkato za tovuti ya Magican</translation>
 <translation id="6040143037577758943">Funga</translation>
-<translation id="6044357424127037044">Nufaika zaidi na ununuzi mtandaoni unapotumia programu ya Chromium kwenye <ph name="DEVICE_TYPE" /> yako</translation>
-<translation id="6058380562449900225">Ili kulinda data yako, ruhusu Chromium iondoe ruhusa kwenye tovuti ambazo hujazitembelea hivi karibuni. Hali hii haikomeshi arifa.</translation>
-<translation id="6063093106622310249">Fungua katika Chromium</translation>
+<translation id="6051507392445495849">{COUNT,plural, =1{Msimamizi wako anahitaji ufungue Magican tena ili utumie sasisho. Kuna dirisha Huru au la Faraghani lililofunguliwa. Ukifungua tena, halitafunguka upya.}other{Msimamizi wako anahitaji ufungue Magican tena ili utumie sasisho. Kuna madirisha # Huru na ya Faraghani yaliyofunguliwa kwenye wasifu mbalimbali. Ukifungua tena programu, hayatafunguka upya.}}</translation>
+<translation id="6060017428923300162">Mabadiliko yako yataanza kufanya kazi wakati ujao utakapozindua upya Magican.</translation>
+<translation id="6063748257241818742">Badilisha Magican upendavyo ili ukipe kivinjari chako mwonekano mpya</translation>
+<translation id="6068387873149961094">Zindua upya Magican</translation>
 <translation id="6069027071882229820">Nakili ikiwa picha</translation>
-<translation id="6072279588547424923"><ph name="EXTENSION_NAME" /> imeongezwa kwenye Chromium</translation>
-<translation id="6096348254544841612">Weka mapendeleo na udhibiti Chromium. Sasisho linapatikana.</translation>
-<translation id="6107893135096467929">Kimewashwa • Chromium haiwezi kuthibitisha sehemu kinapotoka kiendelezi hiki</translation>
+<translation id="6073201320283829430">Data ya Magican kwenye akaunti yako</translation>
+<translation id="6088669106249495009"><ph name="PAGE_TITLE" /> - Magican</translation>
+<translation id="6093035607529678766">Ungependa kuingia katika akaunti kwenye Magican ukitumia wasifu mpya?</translation>
+<translation id="6095301224859078530">Ondoa kwenye Magican</translation>
 <translation id="611228897408671387">Akaunti yako katika Chromium</translation>
-<translation id="6119438414301547735">Ruhusu kiendelezi kionyeshe maombi ya ufikiaji katika upau wa vidhibiti wa Chromium</translation>
-<translation id="6129621093834146363"><ph name="FILE_NAME" /> ni hatari, kwa hivyo Chromium imeizuia.</translation>
-<translation id="6132897690380286411">Chromium itafungwa na kufuta data hivi karibuni</translation>
-<translation id="6145820983052037069">Unaweza kubadilisha kati ya wasifu mmoja wa Chromium na mwingine hapa</translation>
-<translation id="615103374448673771">Ukiruhusu vidakuzi, huenda Chromium ikavitumia wakati wa kupakia mapema</translation>
+<translation id="6124973272055744941">Magican imepata baadhi ya mapendekezo ya usalama unayopaswa kukagua</translation>
+<translation id="6125071178635877067">Magican inapendekeza kuchanganua faili hii kwa sababu huenda isiwe salama.</translation>
+<translation id="6151153923656869221">Badilisha Magican upendavyo</translation>
+<translation id="6165046748698181432">Msimamizi wa mfumo unaotumia ameweka mipangilio ya Magican ifungue kivinjari mbadala ili ufikie<ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="6165508094623778733">Pata maelezo zaidi</translation>
-<translation id="6173308241973263798">Futa data ya Chromium kwenye akaunti yako</translation>
-<translation id="6174920971222007286">Huenda faili hii ni hatari<ph name="LINE_BREAK" />Chromium inaweza kukagua kipakuliwa hiki kwa niaba yako ikiwa utaweka nenosiri. Maelezo kuhusu faili hutumwa katika Kipengele cha Kuvinjari Salama na Google, lakini maudhui ya faili na nenosiri husalia kwenye kifaa chako.</translation>
+<translation id="6170489114942540877">Weka Magican katika sehemu yako ya Kupachika ili uifikie haraka wakati wowote</translation>
 <translation id="6182736845697986886">Imeshindwa kusakinisha kwa sababu ya hitilafu ya ndani ya seva ya usasishaji.</translation>
-<translation id="6183079672144801177">Hakikisha kwamba umeingia katika akaunti kwenye Chromium kwa kutumia <ph name="TARGET_DEVICE_NAME" /> yako kisha ujaribu kutuma tena.</translation>
-<translation id="6192070012454216182">Tafuta na uulize maswali mahali popote, hata wakati kidirisha cha Chromium kimepunguzwa. Huruhusu Chromium itumike chinichini.</translation>
 <translation id="6212496753309875659">Kompyuta hii tayari ina toleo la hivi punde la Chromium. Ikiwa programu haifanyikazi, tafadhali ondoa Chromium kisha ujaribu tena.</translation>
-<translation id="6219195342503754812">{0,plural, =0{Chromium itafunguka upya hivi sasa}=1{Chromium itafunguka upya ndani ya sekunde 1}other{Chromium itafunguka upya ndani ya sekunde #}}</translation>
-<translation id="6232046770428574552">Chromium itasasishwa wakati hutumii skrini yako</translation>
 <translation id="6241367896540709610">Chromium inahitaji ruhusa ya kufikia nafasi ya hifadhi ili ipakue faili</translation>
-<translation id="6245734527075554892">Hukagua URL ili kuona iwapo zipo kwenye orodha ya tovuti zisizo salama zilizohifadhiwa katika Chromium</translation>
-<translation id="6248213926982192922">Fanya Chromium kuwa kivinjari chaguomsingi</translation>
 <translation id="6248988683584659830">Mipangilio ya utafutaji</translation>
-<translation id="6261803579884938625">Pata vipengele bora vya usalama vya Google popote ulipo, ukitumia programu ya Chromium kwenye simu yako</translation>
-<translation id="6268381023930128611">Ungependa kuondoka kwenye Chromium?</translation>
-<translation id="6270547683008298381">Vichupo hivi vinatumia nyenzo za ziada. Ili kuboresha utendaji wako, ruhusu Chromium ivifanye visitumike.</translation>
-<translation id="6281746429495226318">Weka mapendeleo ya wasifu wako kwenye Chromium</translation>
-<translation id="6290827346642914212">Upe wasifu wako wa Chromium jina</translation>
+<translation id="6254268068368471775">Magican imezuia upakuaji huu kwa sababu aina hii ya faili kwa kawaida haipakuliwi na huenda si salama</translation>
+<translation id="6273761306202168305">Huonyesha vidokezo vya kuingia katika Magican</translation>
+<translation id="6290960692796457933">Sasisha Magican ili udumishe usalama</translation>
 <translation id="6294638840436017818">Kwenye kitufe cha "Kidirisha cha pembeni cha huduma ya Tafuta na Google" katika upau wa vidhibiti, unaweza kufungua tena kidirisha cha pembeni cha huduma ya Tafuta na Google ili uulize maswali unapovinjari</translation>
-<translation id="6294831894865512704">Kiendelezi kinakuhitaji uingie katika akaunti kwenye Chromium</translation>
-<translation id="6295779123002464101">Huenda <ph name="FILE_NAME" /> ni hatari, kwa hivyo Chromium imeizuia.</translation>
 <translation id="6308106880471005841">Kitufe cha "Kidirisha cha Tafuta na Google" kwenye upau wa vidhibiti kina aikoni mpya. Kibofye ili uulize maswali unapovinjari ukitumia kidirisha cha huduma ya Tafuta na Google.</translation>
-<translation id="6309712487085796862">Chromium inatumia kamera yako.</translation>
+<translation id="6308834541623264375">Tayari kuna wasifu kwenye Magican unaotumia akaunti hii katika kifaa hiki</translation>
+<translation id="6308852965345546689">Magican imezuia upakuaji huu kwa sababu tovuti haitumii muunganisho salama na huenda faili imeharibiwa</translation>
+<translation id="6323314555774804050">Magican hupakia kurasa mapema, hali inayofanya shughuli za utafutaji na kuvinjari ziwe za haraka zaidi. <ph name="BEGIN_LINK" />Pata maelezo zaidi kuhusu kurasa zinazopakiwa mapema<ph name="END_LINK" /></translation>
 <translation id="6333502561965082103">Shughuli nyingine zinaendelea kwenye Chromium. Tafadhali jaribu tena baadaye.</translation>
-<translation id="6334986366598267305">Sasa ni rahisi zaidi kutumia Chromium pamoja na Akaunti yako ya Google na kwenye kompyuta zinazoshirikiwa.</translation>
-<translation id="6347002662287820329">Weka Chromium iwe kivinjari chako chaguomsingi ili upate uwezo wa kufikia kwa urahisi vipengele unavyovifahamu, unavyopenda na unavyoamini.</translation>
-<translation id="6347933965114150440">Njia ya Mkato ya Chromium</translation>
-<translation id="6366160072964553914">Chromium imezuia upakuaji huu kwa sababu faili hii kwa kawaida haipakuliwi na huenda si salama</translation>
+<translation id="6351558929702694791">Inaanzisha Magican...</translation>
+<translation id="6358034459942853417">Pata usaidizi wa kutumia Magican</translation>
+<translation id="6360768559536347448">Badilisha Magican upendavyo</translation>
 <translation id="6373523479360886564">Je, una hakika unataka kusanidua Chromium?</translation>
 <translation id="6375219077595103062">Weka njia ya mkato kwenye Kidhibiti cha Manenosiri</translation>
+<translation id="6385560656977921122">Hii ni Magican yako</translation>
+<translation id="638862577513596870">Anzisha Magican</translation>
 <translation id="6388799252195623474">nisaidie kwa hili</translation>
-<translation id="6390800440335263989">Ili uendelee, ingia kwenye Chromium ukitumia <ph name="EMAIL" />. Kufanya hivyo huhakikisha kuwa unafuata sera za shirika lako.</translation>
-<translation id="6400112897226594999">Nembo ya Chromium ndani ya skrini ya kompyuta.</translation>
 <translation id="6403826409255603130">Chromium ni kivinjari cha wavuti kinachoendesha kurasa za wavuti na programu kwa kasi ya umeme. Ni ya haraka, imara, na rahisi kutumia. Vinjari wavuti kwa usalama zaidi dhidi ya hadaa na programu hasidi ukiwa na ulinzi uliojengwa ndani ya Chromium.</translation>
 <translation id="6414624068245092115">Ili uhakikishe kuwa unaweza kutumia na kuhifadhi data ya Chromium katika Akaunti yako ya Google kila wakati, thibitisha kuwa ni wewe</translation>
-<translation id="642132557830635295">Chromium hufanya kazi haraka zaidi na vipengele vinavyotumia JavaScript vinapaswa kufanya kazi kama vilivyokusudiwa</translation>
+<translation id="6415179551219824869">Asante kwa kuchagua Magican iwe kivinjari chako chaguomsingi!</translation>
 <translation id="6436260184216827876">Kipengele cha Kutafuta kwa Picha hakipatikani. Jaribu tena baadaye.</translation>
 <translation id="6442900851116057561">Zima kisha uwashe Mfumo wa Uendeshaji wa Chromium</translation>
-<translation id="6443470774889161065">Chromium hupakia mapema kurasa nyingi zaidi ambazo huenda ukatembelea, ili zipakiwe kwa haraka zaidi unapozitembelea</translation>
-<translation id="6450948450282634257">Pakua Chromium kwenye simu yako ili ufuatilie bei na upate arifa bei inaposhuka kwenye tovuti yoyote</translation>
-<translation id="645458117210240797">Kimezimwa • Chromium haiwezi kuthibitisha sehemu kinapotoka kiendelezi hiki</translation>
-<translation id="6455857529632101747">Karibu kwenye kipengele cha wasifu kwenye Chromium</translation>
-<translation id="6460614424172581323">Utakapofungua Chromium tena kwenye <ph name="DEVICE_TYPE" /> yako, utaona kidokezo cha kutumia vikundi vya vichupo.</translation>
-<translation id="6466344609055215035">Ondoa Akaunti kwenye Chromium</translation>
-<translation id="6475912303565314141">Pia inadhibiti ukurasa unaoonyeshwa unapoanzisha Chromium.</translation>
+<translation id="6468281081403424323">Unapoingia katika akaunti za huduma za Google kama Gmail au YouTube ukitumia <ph name="USER_EMAIL" />, unaweza kuingia katika akaunti kiotomatiki kwenye Magican ukitumia akaunti ile ile</translation>
 <translation id="648319183876919572">Kipengele cha Kuvinjari Salama Kilichoboreshwa hufanya mengi zaidi ili kukulinda dhidi ya tovuti na vipakuliwa hatarishi.</translation>
 <translation id="6510925080656968729">Ondoa Chromium</translation>
-<translation id="651535675648445253">Njia za mkato hufunguka kwenye Chromium</translation>
-<translation id="6539122709674868420">Shirika lako hufunga Chromium isipotumika kwa <ph name="TIMEOUT_DURATION" />. Data ya kuvinjari ilifutwa. Data hii inaweza kujumuisha historia, maelezo yaliyojazwa kiotomatiki na vipakuliwa.</translation>
-<translation id="6542839706527980775">Kila wasifu una maelezo yake ya Chromium kama vile alamisho, historia, manenosiri na mengine</translation>
+<translation id="6515990816222733194">Weka Magican iwe kivinjari chako chaguomsingi ili upate uwezo wa kufikia kwa urahisi vipengele unavyovifahamu, unavyopenda na unavyoamini.</translation>
+<translation id="65181073622906179">Unapoandika kwenye sehemu ya anwani au katika kisanduku cha kutafutia, Magican hutuma unachokiandika kwenye zana za utafutaji zinazotumiwa na shirika lako, za mifumo tekelezi na za AI ili kupata mapendekezo.</translation>
+<translation id="6521711762477873298">Ili upate orodha yako ya kusoma na mengineyo kwenye vifaa vyako vyote, ingia katika Magican</translation>
+<translation id="6551339371941867654">Vichupo hivi vinatumia nyenzo za ziada. Ili kuboresha utendaji wako, ruhusu Magican ivifanye visitumike.</translation>
 <translation id="6556755379298048869">Tafuta ukitumia mikato ya kibodi.</translation>
-<translation id="6563921047760808519">Pata maelezo zaidi kuhusu <ph name="BEGIN_LINK" />jinsi Chromium inavyoweka data yako kuwa ya faragha<ph name="END_LINK" /></translation>
-<translation id="6564039629497156115">Mabadiliko kwenye mipangilio hii yataanza kutekelezwa baada ya Chromium kuzima kisha kuwaka.</translation>
+<translation id="6560852521919754416">Magican itafuta data ya kuvinjari hivi karibuni</translation>
+<translation id="6565591529872807902">Fanya iwe vigumu watu wanaoweza kufikia shughuli yako kwenye intaneti kuona tovuti unazotembelea. Magican hutumia muunganisho salama kutafuta anwani ya IP ya tovuti katika DNS (Mfumo wa Majina ya Vikoa).</translation>
 <translation id="6567032987737689854">Dhibiti viendelezi vyako kwa kubofya Viendelezi kwenye menyu kuu ya Chromium.</translation>
-<translation id="656935081669708576">Unaweza kubadilisha ili uone manenosiri kwenye wasifu mwingine wa Chromium</translation>
-<translation id="6569556444379005948">Tumia programu ya Chromium ili upate zana bora za akiliunde popote ulipo</translation>
-<translation id="6570579332384693436">Ili kurekebisha makosa ya tahajia, Chromium hutuma maandishi unayoandika kwenye sehemu za maandishi kwa Google</translation>
+<translation id="6571620589125781282">Nembo ya Magican Enterprise</translation>
+<translation id="6581640381052380473">Shirika lako, <ph name="MANAGER" /> linataka uingie katika akaunti ya Magican</translation>
 <translation id="6598877126913850652">Nenda kwenye mipangilio ya arifa ya Chromium</translation>
+<translation id="6599499584533514487">Magican yako</translation>
 <translation id="6600016381025017075">Tafuta chochote kwenye ukurasa huu</translation>
-<translation id="6613594504749178791">Mabadiliko yako yataanza kufanya kazi wakati ujao utakapozindua upya Chromium.</translation>
+<translation id="6621027222012317179">Ungependa kufungua Magican tena?</translation>
 <translation id="6637908313088374648">Sasa Chromium hufunguka unapowasha Windows ili uanze kuvinjari papo hapo. Unaweza kuzima hii katika Mipangilio.</translation>
-<translation id="6648212540664651655">Endelea ulikoachia: Chromium imerejesha vichupo vyako kutoka kwenye kipindi chako kilichopita Unaweza kuzima hili katika</translation>
+<translation id="6656469397837139002">Unaingia katika akaunti ukitumia akaunti inayodhibitiwa na kumpa msimamizi wa akaunti hiyo udhibiti wa wasifu wako kwenye Magican. Data yako ya Magican, kama vile programu zako, alamisho, historia, manenosiri, na mipangilio nyingine itahusishwa na<ph name="USER_NAME" /> kabisa. Utaweza kufuta data hii kupitia Dashibodi ya Akaunti za Google, lakini hutaweza  kuunganisha data hii na akaunti nyingine. Unaweza kwa hiari kuunda wasifu mpya ili kuweka data yako ya Magican iliyo kando. <ph name="LEARN_MORE" /></translation>
 <translation id="665732753414869868">Chromium inahitaji ruhusa ya kufikia kamera ili iunde ramani ya 3D ya mazingira yako</translation>
-<translation id="6669284030132180248">Iwapo pia unahifadhi alamisho kwenye Akaunti yako ya Google, unaweza kufuatilia bei za bidhaa katika Chromium na upokee arifa bei inapopunguzwa</translation>
 <translation id="6676384891291319759">Fikia wavuti</translation>
+<translation id="6677337963702629921">Imefuta data ya Magican</translation>
 <translation id="668175097507315160">Mfumo wa Uendeshaji wa Chromium haukuweza kusawazisha data yako kutokana na hitilafu wakati wa kuingia katika akaunti.</translation>
-<translation id="6691132793308828750">Ondoa data ya programu hii kwenye Chromium</translation>
+<translation id="6693165180325124297">Sasisha Magican ili uanze kusawazisha</translation>
+<translation id="6703311799711149310">Pata vipengele bora zaidi vya usalama vya Google popote ulipo ukitumia Magican.</translation>
 <translation id="6709350901466051922">Chromium inahitaji ruhusa ya kufikia maikrofoni kwa ajili ya tovuti hii</translation>
 <translation id="6712881677154121168">Hitilafu wakati wa kupakua: <ph name="DOWNLOAD_ERROR" />.</translation>
-<translation id="6717134281241384636">Wasifu wako hauwezi kutumiwa kwa sababu umetoka katika toleo jipya la Chromium.
-
-Baadhi ya vipengele huenda visipatikane. Tafadhali bainisha saraka tofauti ya wasifu au utumie toleo jipya la Chromium.</translation>
-<translation id="6729124504294600478">Ili upate mapendeleo na vipengele vingine, jumuisha Chromium katika Historia ya Shughuli kwenye Wavuti na Programu pamoja na huduma za Google zilizounganishwa</translation>
+<translation id="6729014889978494102">Tafadhali zima kisha uwashe Magican sasa</translation>
+<translation id="673082850829685641">Tayari umeingia katika akaunti ukitumia <ph name="USER_EMAIL_ADDRESS" /> katika wasifu mwingine wa Magican</translation>
 <translation id="6734291798041940871">Tayari Chromium imesakinishwa kwa watumiaji wote kwenye kompyuta yako.</translation>
-<translation id="6742093177587589736">Ili upate alamisho zako na mengineyo kwenye vifaa vyako vyote, ingia katika Chromium. Alamisho hii itahifadhiwa kwenye Akaunti yako ya Google ukishaingia katika akaunti.</translation>
+<translation id="673430295651514483">Gemini Enterprise kwenye Magican</translation>
 <translation id="674891594898436429">Ondoa utafutaji unaoendelea kwenye kichupo hiki</translation>
-<translation id="6751374565094704799">Huongeza kasi ya tovuti kwa kutumia mtambo wa V8 wa Chromium lakini hufanya Chromium isistahimili kwa muda murefu mashambulio. Mipangilio hii imewashwa.</translation>
-<translation id="6754665438209053659">{count,plural, =1{Baadhi ya data yako ya Chromium bado haijahifadhiwa kwenye Akaunti yako ya Google. Jaribu kusubiri kwa dakika chache kabla ya kuondoka kwenye akaunti. Ukiondoka kwenye akaunti sasa, data hii (kipengee 1) itafutwa.}other{Baadhi ya data yako ya Chromium bado haijahifadhiwa kwenye Akaunti yako ya Google. Jaribu kusubiri kwa dakika chache kabla ya kuondoka kwenye akaunti. Ukiondoka kwenye akaunti sasa, data hii (vipengee {count}) itafutwa.}}</translation>
-<translation id="67706546131546258">Chromium inapendekeza kuchanganua faili hii kwa sababu huenda isiwe salama.</translation>
+<translation id="6755303111788206051">Pata manenosiri, vichupo na mengineyo popote ulipo ukitumia programu ya Magican kwenye simu yako</translation>
+<translation id="6759589029566899119">Pata maelezo zaidi kuhusu kutafuta ukitumia kipengele cha Kutafuta kwa Picha kwenye Magican</translation>
+<translation id="6762494669924484923">Jaribu ukitumia Gemini kwenye Magican</translation>
 <translation id="6779406956731413166">Mfumo wa uendeshaji wa Chromium umewezeshwa na <ph name="BEGIN_LINK_CROS_OSS" />programu huria<ph name="END_LINK_CROS_OSS" /> za ziada.</translation>
+<translation id="6787765428220897002">Karibu kwenye Magican</translation>
+<translation id="6797822547052401118">Magican ni kivinjari chako chaguomsingi</translation>
+<translation id="6798261002849268421">Magican itakutahadharisha kabla ya kupakia tovuti yoyote kwa kutumia muunganisho usio salama</translation>
+<translation id="6804020355909272568">ili utafute ukitumia Magican au uweke mapendeleo katika <ph name="BEGIN_LINK" />Mipangilio<ph name="END_LINK" /></translation>
 <translation id="6804256634866838775">Ondoa utafutaji unaoendelea</translation>
+<translation id="6808772731488042204">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti kwenye Magican katika wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata orodha yako ya kusoma na zaidi kwenye <ph name="DEVICE" />.</translation>
+<translation id="6826335350667946523">Wasifu wako hauwezi kutumiwa kwa sababu umetoka katika toleo jipya la Magican.
+
+Baadhi ya vipengele huenda visipatikane. Tafadhali bainisha saraka tofauti ya wasifu au utumie toleo jipya la Magican.</translation>
 <translation id="6831043979455480757">Tafsiri</translation>
-<translation id="6847869444787758381">Chromium hukuruhusu ujue iwapo manenosiri yako yameathiriwa</translation>
 <translation id="684888714667046800">Imeshindwa kuunganisha kwenye Intaneti. Iwapo unatumia kinga mtandao, tafadhali hakikisha <ph name="PRODUCT_EXE_NAME" /> iko kwenye orodha ya zilizoruhusiwa.</translation>
 <translation id="6857782730669500492">Chromium - <ph name="PAGE_TITLE" /></translation>
 <translation id="6859580922007887573">Tumia kichupo ili uendelee</translation>
 <translation id="6862030660799253820">Tafuta picha hii ukitumia kipengele cha Kutafuta kwa Picha</translation>
+<translation id="6863897552082567601">Ingia katika Magican</translation>
 <translation id="6869568587896659271">Uwezo wa kufikia tovuti zilizo chini ya sehemu ya anwani kwa urahisi</translation>
-<translation id="6873893289264747459">Chromium imegundua kwamba "<ph name="EXTENSION_NAME" />" ina programu hasidi</translation>
+<translation id="6876624769343569831">Shiriki kichupo cha Magican</translation>
 <translation id="6877155553248388166">kona ya chini kulia ya eneo la utafutaji: kulia asilimia <ph name="RIGHT" />, chini asilimia <ph name="BOTTOM" /></translation>
 <translation id="6896758677409633944">Nakili</translation>
 <translation id="6898028264630240901">Unaweza kubandika Majukumu ya Kimuktadha ili uweze kuuliza maswali unapovinjari</translation>
-<translation id="6901631050894301805">Weka Chromium iwe kivinjari chako chaguomsingi kisha uibandike kwenye upauzana wako</translation>
-<translation id="6909503629704372277">&amp;Dhibiti wasifu wa Chromium</translation>
+<translation id="6901776616250511457">Unaweza kutumia Magican wakati wowote unapobofya viungo kwenye ujumbe, hati na programu nyingine</translation>
 <translation id="6919942714452658456">Kitendo hiki:
           <ph name="LINE_BREAKS" />
             • Kitaweka upya ukurasa unaoanza, ukurasa wa kichupo kipya, mtambo wa kutafuta na vichupo vyako vilivyobandikwa
@@ -614,223 +619,216 @@ Baadhi ya vipengele huenda visipatikane. Tafadhali bainisha saraka tofauti ya wa
             <ph name="LINE_BREAKS" />
             Alamisho, historia na manenosiri uliyohifadhi hayataathiriwa.</translation>
 <translation id="6926772305569367352">Kitufe cha "Tafuta na Google kwenye Chrome" katika upau wa vidhibiti kina aikoni mpya. Kibofye ili uulize maswali unapovinjari ukitumia huduma ya Tafuta na Google kwenye Chrome.</translation>
-<translation id="6948031725951063910">Umefikia kikomo cha Chromium cha alamisho <ph name="BOOKMARK_LIMIT" />, kwa hivyo baadhi ya alamisho zako bado hazijahifadhiwa kwenye Akaunti yako ya Google.
-
-Huwezi kuhifadhi alamisho mpya kwenye akaunti yako hadi ufute baadhi ya alamisho. Ukiondoka kwenye akaunti sasa, alamisho ambazo hazijahifadhiwa zitafutwa.</translation>
+<translation id="69429896178806831">Gundua programu, michezo, viendelezi na mandhari bora ya Magican.</translation>
 <translation id="6964305034639999644">Fungua kiungo katika dirisha fiche la Chromium</translation>
 <translation id="6965382102122355670">Sawa</translation>
+<translation id="6975492765595352717">Ingia katika Magican kwenye simu yako</translation>
 <translation id="6985329841647292029">Sheria na masharti ya Mfumo wa Uendeshaji wa Chromium</translation>
-<translation id="7003299027384820442">Weka kauli yako ya siri ili utumie na uhifadhi data ya Chromium katika akaunti yako, <ph name="ACCOUNT_EMAIL" /></translation>
+<translation id="7001741870192553653">ili utafute ukitumia Magican.</translation>
+<translation id="7006904411986717879">Magican itajaribu kuboresha usogezaji ili utumie HTTPS</translation>
 <translation id="7011190694940573312">Imeshindwa kusakinisha kwa sababu toleo hili la mfumo wa uendeshaji halitumiki.</translation>
+<translation id="702073218163644569">Futa data ya Magican kwenye akaunti yako</translation>
+<translation id="7024029536076279093">Wakati umeingia katika akaunti, unaweza kutumia manenosiri yako na mengineyo kwenye Akaunti yako ya Google katika Magican. Ili ubadilishe mipangilio hii, nenda kwenye “Akaunti yako katika Magican”.</translation>
 <translation id="7024536598735240744">Hitilafu ya kutekeleza kiendelezi cha ndani: <ph name="UNPACK_ERROR" />.</translation>
-<translation id="7037186623849853406">{COUNT,plural, =1{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Chromium tena ili utumie sasisho. Dirisha lako Huru halitafunguka upya.}other{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Chromium tena ili utumie sasisho. Madirisha yako # Huru hayatafunguka upya.}}</translation>
-<translation id="7045244423563602563">Weka Mipangilio ya Chromium Upendavyo</translation>
+<translation id="7029931985806857761">Mabadiliko kwenye mipangilio hii yataanza kutekelezwa baada ya Magican kuzima kisha kuwaka.</translation>
 <translation id="7047386856539490735">Je, matokeo haya yanakufaa?</translation>
-<translation id="705851970750939768">Sasisha Chromium</translation>
-<translation id="7067091210845072982">Ikiwa picha haina ufafanuzi muhimu, Chromium itajaribu kukuwekea. Ili kuweka ufafanuzi, tutatuma picha kwa Google.</translation>
-<translation id="7074836723476134809">Nufaika na uwezo wa AI unapotumia programu ya Chromium kwenye <ph name="DEVICE_TYPE" /> yako</translation>
-<translation id="7134687062119989071">Pata manenosiri, vichupo na mengineyo popote ulipo ukitumia programu ya Chromium kwenye simu yako</translation>
+<translation id="7088426764832007227">Badilisha Magican upendavyo ili uipe mwonekano mpya</translation>
+<translation id="7088641020619235099">Magican huhifadhi chaji ya betri kwa kudhibiti shughuli za chinichini na madoido ya picha, kama vile usogezaji rahisi na kasi za picha za video. <ph name="BEGIN_LINK" />Pata maelezo zaidi kuhusu Kiokoa Nishati<ph name="END_LINK" /></translation>
+<translation id="7089955016054819143">Shirika lako hufunga Magican isipotumika kwa <ph name="TIMEOUT_DURATION" />. Data ya kuvinjari ilifutwa. Data hii inaweza kujumuisha historia, maelezo yaliyojazwa kiotomatiki na vipakuliwa.</translation>
+<translation id="7095122796097647091">{NUM_EXTENSIONS,plural, =1{Magican inapendekeza ukiondoe}other{Magican inapendekeza uviondoe}}</translation>
+<translation id="7102936323950216986">Data yako imesimbwa kwa njia fiche kwa kutumia kauli yako ya siri. Iweke ili utumie na kuhifadhi data ya Magican kwenye Akaunti yako ya Google.</translation>
+<translation id="7127439523066952935">Endelea ulikoachia: Magican hurejesha vichupo vyako kila wakati unapoianzisha upya. Ili uzime, nenda kwenye</translation>
 <translation id="7141270731789036260">Weka mapendeleo kwenye Chrome ya Majaribio</translation>
-<translation id="7147227333672430807">Unaweza kutumia Chromium wakati wowote unapobofya viungo kwenye ujumbe, hati na programu nyingine</translation>
-<translation id="7163519456498498587">Ondoa <ph name="EXTENSION_NAME" /> kwenye Chromium</translation>
-<translation id="7173822816570314652">Shirika lako hufuta data ya Chromium isipotumika kwa <ph name="TIMEOUT_DURATION" />. Data hii inaweza kujumuisha historia, maelezo yaliyojazwa kiotomatiki na vipakuliwa.</translation>
+<translation id="716626054822591302">{count,plural, =1{Magican inahitaji kuthibitisha kuwa ni wewe kabla ya kuhifadhi baadhi ya data kwenye Akaunti yako ya Google na kuitumia kwenye vifaa vyako vyote. Ukiondoka kwenye akaunti sasa, data hii (kipengee 1) itafutwa.}other{Magican inahitaji kuthibitisha kuwa ni wewe kabla ya kuhifadhi baadhi ya data kwenye Akaunti yako ya Google na kuitumia kwenye vifaa vyako vyote. Ukiondoka kwenye akaunti sasa, data hii (vipengee {count}) itafutwa.}}</translation>
+<translation id="7183820658587308053">Tumia mikato ya kibodi kufungua Gemini kwenye Magican.</translation>
 <translation id="718435575166326686">Chromium inahitaji ruhusa ya kufikia kamera kwa ajili ya tovuti hii</translation>
-<translation id="7196312274710523067">Imeshindwa kuanzisha Chromium. Jaribu tena.</translation>
-<translation id="7204669035546236137">Uliza chochote, popote ulipo, ukitumia Gemini kwenye Chromium</translation>
-<translation id="7213008767289637091">Weka Chromium katika sehemu yako ya Kupachika ili uifikie haraka wakati wowote</translation>
-<translation id="7213407614656404070">Tumia Chromium wakati wowote unabofya viungo kwenye ujumbe, hati na programu nyinginezo</translation>
+<translation id="7193699919802562833">Pata usalama thabiti zaidi kutoka Magican</translation>
 <translation id="7216228761061470870">Unapotumia kipengele cha Kutafuta kwa Picha katika kompyuta ya mezani, jina la ukurasa, URL na maudhui, ikiwa ni pamoja na PDF hutumwa kwenye seva</translation>
 <translation id="7223968959479464213">Kidhibiti cha Shughuli - Chromium</translation>
-<translation id="7226331818892775989">Uliza kuhusu maudhui yaliyo nje ya Chromium, kama vile programu au faili nyingine</translation>
-<translation id="7227958669698166857">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti ya Chromium kwenye wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata taarifa zako zilizohifadhiwa na zaidi kwenye vifaa vyako vyote.</translation>
+<translation id="724474252997949732">Sawazisha na uweke mapendeleo kwenye Magican katika vifaa vyako vyote</translation>
 <translation id="7252276985725323153">Anza kuvinjari papo hapo: Sasa Chromium inaweza kufunguka unapowasha Windows.</translation>
 <translation id="7274695763216404502">Kimebandikwa! Tumia kipengele cha Kutafuta kwa Picha tena katika upau wa vidhibiti</translation>
 <translation id="7288567540154601580">Vichupo na viendelezi</translation>
 <translation id="7290997427370476749">Kwenye kitufe cha "Kidirisha cha Tafuta na Google" katika upau wa vidhibiti, unaweza kufungua tena kidirisha cha Tafuta na Google ili uulize maswali unapovinjari</translation>
-<translation id="7295544978856094497">{NUM_EXTENSIONS,plural, =1{Chromium inapendekeza ukiondoe}other{Chromium inapendekeza uviondoe}}</translation>
-<translation id="7296334833518879294">Ili utume sauti ya mfumo, fungua Mipangilio ya Mfumo kisha uruhusu 'Kurekodi Sauti ya Mfumo Pekee' kwenye Chromium. Utahitaji kuzima kisha uwashe Chromium.</translation>
 <translation id="7299899569525778554">Kutafuta kwenye kompyuta ya mezani</translation>
-<translation id="731795002583552498">Inasasisha Chromium</translation>
-<translation id="7318036098707714271">Faili yako ya mapendeleo imeharibika au ni batili. 
-
-Chromium haiwezi kufufua mipangilio yako.</translation>
 <translation id="7324051657739063017">Unaweza kufungua tena Majukumu ya Kimuktadha ili uulize maswali unapovinjari</translation>
-<translation id="734373864078049451">Wavuti, alamisho, na mambo yako mengine ya Chromium yanapatikana hapa.</translation>
-<translation id="7347827960336370838">Mtu aliye na kauli yako ya siri ndiye tu anayeweza kusoma data yako iliyosimbwa kwa njia fiche. Kauli ya siri haitumwi kwa wala kuhifadhiwa na Google. Ukisahau kauli yako ya siri au ikiwa ungependa kubadilisha mipangilio hii, utahitaji <ph name="BEGIN_LINK" />kufuta data ya Chromium kwenye akaunti yako<ph name="END_LINK" />.</translation>
-<translation id="7349591376906416160">Msimamizi wa mfumo unaotumia ameweka mipangilio ya Chromium ifungue <ph name="ALTERNATIVE_BROWSER_NAME" /> ili kufikia <ph name="TARGET_URL_HOSTNAME" />.</translation>
+<translation id="7344259205519354382">Fungua katika Magican</translation>
 <translation id="7352651011704765696">Hitilafu fulani imetokea</translation>
-<translation id="7368826207863345663">Utahitaji toleo la macOS 13 au matoleo mapya zaidi ili upate masasisho ya Chromium ya siku zijazo. Kompyuta hii inatumia toleo la macOS 12.</translation>
+<translation id="7352880324736251947">Msimamizi wa mfumo unaotumia ameweka mipangilio ya Magican ifungue <ph name="ALTERNATIVE_BROWSER_NAME" /> ili kufikia <ph name="TARGET_URL_HOSTNAME" />.</translation>
+<translation id="7355449303575186440">Kimewashwa • Magican haiwezi kuthibitisha sehemu kinapotoka kiendelezi hiki</translation>
+<translation id="7355960420747021132"><ph name="FILE_NAME" /> ni hatari, kwa hivyo Magican imeizuia.</translation>
 <translation id="7374061268215476070">Unaweza kufungua tena kidirisha cha pembeni cha huduma ya Tafuta na Google ili uulize maswali unapovinjari</translation>
-<translation id="7376384068949534168">Hujazitembelea hivi majuzi. Chromium imeonda <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" />.</translation>
+<translation id="7374682270350345138">Tovuti hatari. Magican imeondoa arifa.</translation>
+<translation id="7375712814515291257">Magican inahitaji kuthibitisha kuwa ni wewe kabla ya kuhifadhi baadhi ya data kwenye Akaunti yako ya Google na kuitumia kwenye vifaa vyako vyote. Ukiondoka kwenye akaunti sasa, data hii itafutwa.</translation>
 <translation id="73786666777299047">Fungua Duka la Chrome kwenye Wavuti</translation>
 <translation id="7394275517973019558">Onyesha Gemini kwenye Chromium katika ubao wa aikoni</translation>
 <translation id="7401687852903179959">Tafuta Video Hii ukitumia kipengele cha Kutafuta kwa Picha</translation>
-<translation id="7407655596887111931">Sasa Chromium ni kivinjari chako chaguomsingi</translation>
-<translation id="7413153308467572558">Endelea ulikoachia: Chromium hurejesha vichupo vyako kila wakati unapoianzisha upya. Ili uzime, nenda kwenye</translation>
-<translation id="7427879960656355200">Pakia Manenosiri Kwenye Chromium</translation>
-<translation id="744815265653811511">1. Bofya <ph name="BUTTON_LABEL" /> hapa chini
-2. Bofya <ph name="BUTTON_2" /> katika mipangilio yako ya Windows
-3. Bofya <ph name="BUTTON_3" /> kwenye arifa ya Windows ili ubandike Chromium kwenye upauzana wako ili uifikie kwa haraka</translation>
-<translation id="7449453770951226939"><ph name="PAGE_TITLE" /> - Chromium ya Wasanidi Programu</translation>
+<translation id="7410017115529808883">Kiendelezi hiki hakijachapisha desturi za faragha, kama vile jinsi kinavyokusanya na kutumia data. Magican inapendekeza ukiondoe.</translation>
+<translation id="7419263399388825416">Ruhusu kiendelezi kionyeshe maombi ya ufikiaji katika upau wa vidhibiti wa Magican</translation>
+<translation id="7430776676319690679">Nenda kwenye ukurasa wa Kuhusu Magican</translation>
+<translation id="7436977021187675931">Wavuti, alamisho, na mambo yako mengine ya Magican yanapatikana hapa.</translation>
+<translation id="7442810529808460883">Weka Wasifu wa Magican</translation>
 <translation id="7450541714075000668">Maandishi yamenakiliwa</translation>
-<translation id="7458892263350425044">Ili utumie maikrofoni yako, ruhusu Chromium ifikie <ph name="BEGIN_LINK" />mipangilio ya mfumo<ph name="END_LINK" /></translation>
 <translation id="7461356015007898716">Ili upate masasisho yajayo ya Chromium, utahitaji kutumia toleo la Windows 10 au toleo jipya zaidi. Kompyuta hii inatumia toleo la Windows 7.</translation>
-<translation id="7467949745582939695">Ungependa kufungua Chromium tena?</translation>
+<translation id="7478434890432043107">Ili uondoe Akaunti yako ya Google kwenye Magican, ondoka kwenye akaunti</translation>
 <translation id="7483335560992089831">Haiwezi kusakinisha toleo sawia la Chromium ambalo linaendeshwa hivi sasa. Tafadhali funga Chromium na ujaribu tena.</translation>
 <translation id="7510190804000607802">Kikumbusho: Vipengele bora vya Google kiganjani mwako</translation>
-<translation id="751935028865900641">Huenda tovuti zitafanya kazi kama inavyotarajiwa. Utaondolewa kwenye tovuti nyingi ukifunga madirisha yote ya Chromium, isipokuwa katika Akaunti yako ya Google ikiwa umeingia katika Chromium.</translation>
-<translation id="753534427205733210">{0,plural, =1{Chromium itafunguka upya ndani ya dakika 1}other{Chromium itafunguka upya ndani ya dakika #}}</translation>
-<translation id="7565444033145385702">Ili kulinda data yako, ruhusu Chromium iondoe ruhusa kwenye tovuti ambazo hujatembelea hivi karibuni.</translation>
+<translation id="7536254994993181292">{COUNT,plural, =1{Sasisho jipya la Magican linapatikana na litaanza kutumika pindi utakapofungua tena. Kuna dirisha Huru au la Faraghani lililofunguliwa. Ukifungua tena, halitafunguka upya.}other{Sasisho jipya la Magican linapatikana na litaanza kutumika pindi utakapofungua tena. Kuna madirisha # Huru na ya Faraghani yaliyofunguliwa kwenye wasifu mbalimbali. Ukifungua tena programu, hayatafunguka upya.}}</translation>
+<translation id="7550161619188351696">Sasa una vipengele zaidi vinavyopatikana katika Magican</translation>
+<translation id="7561836414318337975">Unaingia katika akaunti inayodhibitiwa na kumpa msimamizi wa akaunti hiyo udhibiti wa wasifu wako kwenye Magican. Data yako ya Magican, kama vile programu zako, alamisho, historia, manenosiri, na mipangilio miingine itahusishwa na <ph name="USER_NAME" /> kabisa. Utaweza kufuta data hii kupitia Dashibodi ya Akaunti za Google, lakini hutaweza  kuunganisha data hii na akaunti nyingine. <ph name="LEARN_MORE" /></translation>
 <translation id="7583104404158659071">Fungua Chromium kiotomatiki ili uanze kuvinjari papo hapo.</translation>
 <translation id="7583399374488819119">Kisakinishaji cha <ph name="COMPANY_NAME" /></translation>
-<translation id="761356813943268536">Chromium inatumia kamera na maikrofoni yako.</translation>
-<translation id="7617377681829253106">Chromium imeboreshwa</translation>
-<translation id="7622753900276619808">Sasa una vipengele zaidi vinavyopatikana katika Chromium</translation>
+<translation id="7585747098947976526">Sasisho la Magican</translation>
+<translation id="7606093446537971665">Msimbo wa QR wa kuingia katika Magican ukitumia <ph name="USER_NAME" /></translation>
 <translation id="7624307931717240213">Tunatumia maelezo kuboresha huduma hii. Angalia Sera ya Faragha na Sheria na Masharti.</translation>
+<translation id="7627147969671539268">Hujazitembelea hivi majuzi. Magican imeondoa <ph name="PERMISSION" />.</translation>
 <translation id="7649070708921625228">Usaidizi</translation>
-<translation id="7650134251917003571">Pakua Programu ya Chromium</translation>
+<translation id="7657326717058359418">Ili upate orodha yako ya kusoma na mengineyo kutoka <ph name="DEVICE" />, ingia katika Magican</translation>
 <translation id="7658239707568436148">Ghairi</translation>
-<translation id="7686590090926151193">Chromium si kivinjari chako chaguomsingi</translation>
-<translation id="7689606757190482937">Sawazisha na uweke mapendeleo kwenye Chromium katika vifaa vyako vyote</translation>
-<translation id="7699779824407626136">Sasisho la Chromium</translation>
-<translation id="7700735928747402058">Kulinda kazi yako kwenye Chromium</translation>
+<translation id="7662528617982509787">Kagua vidhibiti muhimu vya faragha na usalama katika Magican</translation>
+<translation id="7685569958093269641">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti kwenye Magican katika wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata orodha yako ya kusoma na zaidi kwenye vifaa vyako vyote.</translation>
 <translation id="7716950018788545737">Majukumu yamekamilika.</translation>
 <translation id="77283119132245232">Hutoa huduma za ufuatiliaji wa mfumo kwa <ph name="BROWSER_NAME" />. Ikiwa huduma hii itazimwa, shughuli za ufuatiliaji wa utendaji zilizobuniwa na kivinjari hazitajumuisha matukio ya mfumo mzima kama vile kubadilisha muktadha na matukio yaliyopo ya mazungumzo.</translation>
-<translation id="7745317241717453663">Hatua hii itafuta data yako ya kuvinjari kwenye kifaa hiki. Ili urejeshe data yako baadaye, ingia katika Chromium ukitumia <ph name="USER_EMAIL" />.</translation>
 <translation id="7747138024166251722">Kisakinishi hakikuweza kuunda saraka la muda. Tafadhali chunguza nafasi iliyo wazi kwenye diski na ruhusa ya kusakinisha programu.</translation>
-<translation id="7750130090210923118">Badilisha utumie Chromium kwa Chaguomsingi</translation>
-<translation id="7752521946322750699">Ili kulinda kazi yako kwenye Chromium, shirika lako litaweza kuona au kudhibiti maelezo fulani unapoingia katika akaunti ya Chromium.</translation>
-<translation id="7781047659465034537">Weka Chromium iwe chaguomsingi kisha uibandike kwenye upauzana</translation>
-<translation id="7786760609782648049">Ifanye Chromium iwe na kasi</translation>
-<translation id="7790626492778995050"><ph name="PAGE_TITLE" /> - Toleo la Jaribio la Chromium</translation>
+<translation id="7765012991372044357">Ili utumie na uhifadhi data ya Magican kwenye Akaunti ya Google, sasisha Magican</translation>
+<translation id="7791606222594855614">Ili utume sauti ya mfumo, fungua Mipangilio ya Mfumo kisha uruhusu 'Kurekodi Sauti ya Mfumo Pekee' kwenye Magican. Utahitaji kuzima kisha uwashe Magican.</translation>
 <translation id="7800043020703832708">Funga huduma ya Tafuta na Google kwenye kidirisha cha pembeni</translation>
 <translation id="7801317262080715012">Aikoni mpya, njia ile ile ya mkato: Bofya ili uulize maswali unapovinjari ukitumia kidirisha cha Tafuta na Google.</translation>
-<translation id="7803986347287457849">Fanya iwe vigumu watu wanaoweza kufikia shughuli yako kwenye intaneti kuona tovuti unazotembelea. Chromium hutumia muunganisho salama kutafuta anwani ya IP ya tovuti katika DNS (Mfumo wa Majina ya Vikoa).</translation>
 <translation id="7810005234485217901">Unaweza kubandika kipengele cha Kutafuta kwa Picha ili uweze kukifikia kwa urahisi</translation>
-<translation id="7813559034750130602">{COUNT,plural, =1{Sasisho jipya la Chromium linapatikana na litaanza kutumika pindi utakapofungua tena. Kuna dirisha Huru au la Faraghani lililofunguliwa. Ukifungua tena, halitafunguka upya.}other{Sasisho jipya la Chromium linapatikana na litaanza kutumika pindi utakapofungua tena. Kuna madirisha # Huru na ya Faraghani yaliyofunguliwa kwenye wasifu mbalimbali. Ukifungua tena programu, hayatafunguka upya.}}</translation>
-<translation id="7828527096541974699">Chagua unachoruhusu Chromium ifikie</translation>
-<translation id="7828947555739565424">Tayari kuna wasifu kwenye Chromium unaotumia akaunti hii katika kifaa hiki</translation>
+<translation id="7818488769597255217"><ph name="MANAGER" /> inadhibiti Magican</translation>
+<translation id="7823708813189444404">Fungua Gemini kwa haraka kwenye Magican wakati unaihitaji</translation>
+<translation id="7833211451229125386">Ili upate manenosiri yako na zaidi kwenye vifaa vyako vyote, ingia katika akaunti kwenye Magican</translation>
 <translation id="7845233973568007926">Asante kwa kusakinisha. Ni lazima uzime kisha uwashe tena kompyuta yako kabla ya kutumia <ph name="BUNDLE_NAME" />.</translation>
-<translation id="7847673590271334840">Mtambo wako wa kutafuta umebadilishiwa nje ya Chromium. Ili kukulinda, Chromium imeubadilisha kuwa mtambo chaguomsingi halisi. <ph name="LEARN_MORE_LINK" /></translation>
-<translation id="7853661403199074278">Badilisha Chromium upendavyo ili uipe mwonekano mpya</translation>
-<translation id="7859018312476869945">Unapoandika kwenye sehemu ya anwani au kisanduku cha kutafutia, Chromium hutuma unachokiandika kwenye mtambo wako chaguomsingi wa kutafuta ili upate mapendekezo bora. Kipengele hiki huwa kimezimwa katika Hali fiche.</translation>
-<translation id="7867198900892795913">Chromium imeshindwa kusasisha toleo jipya, kwa hivyo hutapata masasisho ya usalama na vipengele vipya.</translation>
+<translation id="785574708921641235">Pata maelezo ya jinsi ya Magican inavyokufanya inavyohakikisha usalama wako</translation>
 <translation id="7872446069773932638">Inapakua... Zimesalia sekunde <ph name="SECONDS" /></translation>
-<translation id="7873537467422636035">Ikiwa umesahau kauli yako ya siri au ungependa kubadilisha mipangilio hii, <ph name="BEGIN_LINK" />futa data ya Chromium kwenye akaunti yako<ph name="END_LINK" /></translation>
-<translation id="7874369989024033742">Fungua Gemini kwa haraka kwenye Chromium wakati unaihitaji</translation>
-<translation id="7888981273428720788">Ifanye Chromium iwe kivinjari chako chaguomsingi</translation>
+<translation id="7881356814659043374">Hatua hii itafuta data yako ya kuvinjari kwenye kifaa hiki. Ili urejeshe data yako baadaye, ingia katika Magican ukitumia <ph name="USER_EMAIL" />.</translation>
+<translation id="7882254817813324346">Kichupo hiki kilipokuwa hakitumiki, nafasi ya hifadhi ilirejeshwa ili Magican iwe na kasi ya utendaji. Unaweza kuchagua tovuti hii iendelee kutumika kila wakati.</translation>
+<translation id="7884748661015970787">Akaunti yako katika Magican</translation>
 <translation id="7904213866086517086">Fungua tena huduma ya Tafuta na Google kwenye kidirisha cha pembeni</translation>
-<translation id="7934340546140346950">Chromium husasisha kiotomatiki miunganisho isiyo salama kuwa HTTPS inapowezekana</translation>
-<translation id="7937630085815544518">Uliingia kwenye Chromium kama <ph name="USER_EMAIL_ADDRESS" />. Tafadhali tumia akaunti hiyo hiyo kuingia tena.</translation>
-<translation id="7944602660083060118">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti ya Chromium kwenye wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata alamisho zako na zaidi kwenye vifaa vyako vyote.</translation>
-<translation id="7975919845073681630">Huu ni usakinishaji wa pili wa Chromium, na haiwezi kufanywa kuwa kivinjari chako chaguomsingi.</translation>
-<translation id="7997934263947464652">Viendelezi, programu na mandhari kutoka kwenye vyanzo visivyojulikana vinaweza kuathiri kifaa chako. Chromium inapendekeza usakinishaji kutoka <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> tu</translation>
-<translation id="8000759043835159571">Nufaika zaidi na Google ukitumia programu ya Chromium kwenye <ph name="DEVICE_TYPE" /> yako</translation>
+<translation id="7940407368819824386">Ili utafute kipengele au kiendelezi mahususi cha Magican, andika njia yake ya mkato katika sehemu ya anwani, ikifuatiwa na kitufe cha kibodi ulichochagua</translation>
+<translation id="7960301260129117106">Fanya Magican Ikufae</translation>
+<translation id="7970293548002922831">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti kwenye Magican katika wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata viendelezi vyako na zaidi kwenye vifaa vyako vyote.</translation>
+<translation id="8003366131689759298">Utakapofungua Magican tena kwenye <ph name="DEVICE_TYPE" /> yako, utaona kidokezo cha kuwasha arifa za ufuatiliaji wa bei.</translation>
 <translation id="8004582292198964060">Kivinjari</translation>
 <translation id="8010081455002666927">Tambua kiotomatiki</translation>
-<translation id="8013436988911883588">Chromium itakapopata idhini, tovuti zitaweza kukuomba idhini ya kufikia.</translation>
+<translation id="801548005452691111">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti ya Magican kwenye wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata taarifa zako zilizohifadhiwa na zaidi kwenye <ph name="DEVICE" />.</translation>
+<translation id="8017159613377925941">Ungependa kuunganisha data yako ya Magican kwenye akaunti hii?</translation>
+<translation id="8017663313115763862">Ni nani anayetumia Magican?</translation>
+<translation id="8018442158391794537">Magican hukagua mara kwa mara ili kuhakikisha kuwa kivinjari chako kina mipangilio salama zaidi. Tutakufahamisha ikiwa kuna chochote kinachohitaji ukague.</translation>
+<translation id="8022163402736370238">{0,plural, =0{Magican itafunguka upya hivi sasa}=1{Magican itafunguka upya ndani ya sekunde 1}other{Magican itafunguka upya ndani ya sekunde #}}</translation>
 <translation id="8031714377769448844">Bandika Chromium kwenye upauzana wako ili uifikie kwa haraka wakati wowote</translation>
+<translation id="8040492437308347605">Magican hurejesha hifadhi iliyopo kwenye vichupo visivyotumika. Hii hufanya vichupo vinavyotumika na programu nyinginezo ziwe na nyenzo zaidi za kompyuta na hufanya Magican iwe na kasi ya utendaji. Vichupo ambavyo hutumii vitaanza kutumika tena kiotomatiki utakaporudi kwenye vichupo hivyo. <ph name="BEGIN_LINK" />Pata maelezo zaidi kuhusu Kiokoa Hifadhi<ph name="END_LINK" /></translation>
 <translation id="80471789339884597">Asante kwa kusakinisha. Ni lazima uzime kisha uwashe tena vivinjari vyako kabla ya kutumia <ph name="BUNDLE_NAME" />.</translation>
+<translation id="8049091778397836142">Hakikisha kwamba umeingia katika akaunti kwenye Magican kwa kutumia <ph name="TARGET_DEVICE_NAME" /> yako kisha ujaribu kutuma tena.</translation>
 <translation id="8054112667659782652">Onyesha njia mkato ya Kutafuta kwa Picha kila wakati</translation>
+<translation id="805669626464799848">Ungependa kuingia katika akaunti kwenye Magican?</translation>
 <translation id="8069447462453318634">Chagua "Bandika kwenye upau wa vidhibiti"</translation>
 <translation id="8077498902115777962">Zima Chromium inayotumika chinichini kwenye programu</translation>
 <translation id="80790299200510644">Kutafuta kwa Picha</translation>
+<translation id="8082608945484907285">Magican imegundua kwamba "<ph name="EXTENSION_NAME" />" ina programu hasidi</translation>
 <translation id="8086881907087796310">Imeshindwa kusakinisha kwa sababu kompyuta yako haitimizi masharti ya chini yanayohitajika ya maunzi.</translation>
 <translation id="8096472344908884505"><ph name="PAGE_TITLE" /> - Google Chrome ya Kujaribia</translation>
 <translation id="8105840573057009683">Chromium inahitaji ruhusa ya kufikia maelezo ya mahali kwa ajili ya tovuti hii</translation>
-<translation id="8107060931443639922">Utakapofungua Chromium tena kwenye <ph name="DEVICE_TYPE" /> yako, utaona kidokezo cha kuwasha arifa za ufuatiliaji wa bei.</translation>
-<translation id="8117908349476699973">Pata arifa za punguzo la bei ya bidhaa zinazokuvutia ukitumia programu ya Chromium kwenye simu yako</translation>
+<translation id="8109051983950634427">Weka Magican iwe kivinjari chako chaguomsingi kisha uibandike kwenye upauzana wako</translation>
+<translation id="8109369195895205480">Wasifu unaonekana kuwa unatumika na mchakato mwingine wa Magican (<ph name="PROCESS_ID" />) kwenye kompyuta nyingine (<ph name="HOST_NAME" />). Magican imefunga wasifu huu ili usifisidiwe. Kama una uhakika hakuna michakato mingine inatumia wasifu huu, unaweza kufungua wasifu na uzindue tena Magican.</translation>
 <translation id="8118331347066725040">Tuma maoni ya kutafuta ukitumia Lenzi</translation>
-<translation id="8130609355518033382">Tumia Chromium inavyokufaa</translation>
 <translation id="8133124826068723441">Mfumo wa Uendeshaji wa Chromium haukusawazisha data yako kwa sababu Usawazishaji haupatikani kwa kikoa chako.</translation>
 <translation id="813913629614996137">Inaanzisha…</translation>
-<translation id="8161503455832158203">Tumia mikato ya kibodi kufungua Gemini kwenye Chromium.</translation>
+<translation id="8140101790411369876">Fungua viungo kwenye Magican ukitumia programu yoyote. Pia, itabandikwa katika upauzana wako ili ufikie kwa urahisi.</translation>
 <translation id="8164014945047474187">Sheria na Masharti ya Ziada ya Chromium</translation>
-<translation id="8172503648109091906">{COUNT,plural, =1{Msimamizi wako anahitaji ufungue Chromium tena ili utumie sasisho. Kuna dirisha Huru au la Faraghani lililofunguliwa. Ukifungua tena, halitafunguka upya.}other{Msimamizi wako anahitaji ufungue Chromium tena ili utumie sasisho. Kuna madirisha # Huru na ya Faraghani yaliyofunguliwa kwenye wasifu mbalimbali. Ukifungua tena programu, hayatafunguka upya.}}</translation>
-<translation id="81770708095080097">Faili hii ni hatari, kwa hivyo Chromium imeizuia.</translation>
 <translation id="8177472873527554730">Imeshindwa kupata maudhui kwenye ukurasa</translation>
-<translation id="8200109504272824693">Weka kauli yako ya siri ili utumie na uhifadhi data ya Chromium katika akaunti yako, <ph name="USER_EMAIL" /></translation>
+<translation id="8182770657388590145">Kichupo cha Magican</translation>
 <translation id="8203105157044679380">Kidirisha cha huduma ya Tafuta na Google</translation>
+<translation id="8204778967304140898">Tumia <ph name="BEGIN_LINK" />kauli yako ya siri<ph name="END_LINK" /> ili usimbe data yote ya Magican kwa njia fiche katika Akaunti yako ya Google. Njia za kulipa na anwani katika Google Pay hazitasimbwa kwa njia fiche. Historia ya kuvinjari kwenye Magican haitasawazishwa.</translation>
 <translation id="820759916613250543">Tafuta Picha Hii ukitumia kipengele cha Kutafuta kwa Picha</translation>
+<translation id="8210148687332556325">Magican itakufahamisha ikiwa kuna chochote kinachohitaji ukague</translation>
 <translation id="8221491193165283816">Huwa unazuia arifa. Ili uruhusu tovuti hii ikuarifu, bofya hapa.</translation>
-<translation id="8223363452568144035">Ili utumie kamera yako, ruhusu Chromium ifikie <ph name="BEGIN_LINK" />mipangilio ya mfumo<ph name="END_LINK" /></translation>
-<translation id="8232193495299001329">Chromium haiwezi kuthibitisha chanzo cha kiendelezi hiki na huenda si salama. Kiondoe kwenye Chromium ili kisiweze tena kuona na kubadilisha data yako kwenye tovuti unazotembelea, ikiwa ni pamoja na taarifa zako binafsi.</translation>
-<translation id="8248265253516264921">Ikiwa picha haina ufafanuzi muhimu, Chromium itajaribu kukuwekea. Ili kuweka ufafanuzi, tutatuma picha kwa Google. Unaweza kuzima mipangilio hii wakati wowote.</translation>
-<translation id="8254601181414348851">Ungependa kuingia katika akaunti kwenye Chromium ukitumia wasifu mpya?</translation>
-<translation id="8262224117913639129">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti ya Chromium kwenye wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata manenosiri yako na zaidi kwenye <ph name="DEVICE" />.</translation>
+<translation id="8233007715747562673">Ondoka kwenye Magican</translation>
+<translation id="8240540466719570117">Shirika lako hufuta data ya Magican isipotumika kwa <ph name="TIMEOUT_DURATION" />. Data hii inaweza kujumuisha historia, maelezo yaliyojazwa kiotomatiki na vipakuliwa.</translation>
+<translation id="8246547719732588576">Magican imezuia upakuaji huu kwa sababu faili hii kwa kawaida haipakuliwi na huenda si salama</translation>
+<translation id="8271006849357306919">Umefikia kikomo cha Magican cha alamisho <ph name="BOOKMARK_LIMIT" />, kwa hivyo baadhi ya alamisho zako bado hazijahifadhiwa kwenye Akaunti yako ya Google.
+
+Huwezi kuhifadhi alamisho mpya kwenye akaunti yako hadi ufute baadhi ya alamisho. Ukiondoka kwenye akaunti sasa, alamisho ambazo hazijahifadhiwa zitafutwa.</translation>
 <translation id="8277334259226003205">Onyesha Gemini kwenye Chromium katika ubao wa aikoni kisha uwashe mikato ya kibodi</translation>
-<translation id="8286943863733751221"><ph name="BEGIN_LINK" />Chromium inakuonya<ph name="END_LINK" /> kuhusu tovuti na vipakuliwa ambavyo si salama</translation>
-<translation id="8295827201165805317">Hujazitembelea hivi majuzi. Chromium imeondoa <ph name="PERMISSION" />.</translation>
-<translation id="8296236834352487533">Nunua, tafsiri na utambue unachokiona ukitumia kamera yako katika programu ya Chromium inayotumika kwenye iOS</translation>
-<translation id="8310603974518734211">Msimbo wa QR wa kuingia katika Chromium ukitumia <ph name="USER_NAME" /></translation>
+<translation id="8277509357846758461">Ili kufanya Magican salama zaidi, tumezima baadhi ya viendelezi ambavyo havijaorodheshwa katika <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> na ambavyo huendwa viliongezwa pasipo ridhaa yako.</translation>
+<translation id="8279788063687109471">Hulinda usalama wako kwenye Magican na inaweza kutumiwa kuboresha usalama wako kwenye programu nyingine za Google unapokuwa umeingia katika akaunti</translation>
+<translation id="8281379487653281875">{COUNT,plural, =1{Msimamizi wako anataka ufungue Magican tena ili utumie sasisho hili. Kuna dirisha Huru au la Faraghani lililofunguliwa. Ukifungua tena, halitafunguka upya.}other{Msimamizi wako anataka ufungue Magican tena ili utumie sasisho hili. Kuna madirisha # Huru na ya Faraghani yaliyofunguliwa kwenye wasifu mbalimbali. Ukifungua tena programu, hayatafunguka upya.}}</translation>
+<translation id="8308237176293536686">{COUNT,plural, =1{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Magican tena ili utumie sasisho. Dirisha lako Huru halitafunguka upya.}other{Mipangilio ya Ulinzi wa Hali ya Juu huhitaji ufungue Magican tena ili utumie sasisho. Madirisha yako # Huru hayatafunguka upya.}}</translation>
+<translation id="831051125566297039">Katika Magican</translation>
 <translation id="8313851650939857356">Hitilafu ya kuwasha: <ph name="STARTUP_ERROR" />.</translation>
-<translation id="8318772038038596122">Shirika lako hufunga Chromium isipotumika kwa <ph name="TIMEOUT_DURATION" />.</translation>
+<translation id="8318531853231510956">Ili utumie kiendelezi hiki ukitumia <ph name="USER_EMAIL_ADDRESS" />, ingia katika Magican.</translation>
 <translation id="8321058241987390452">Umemaliza! Sasa unaweza kuuliza maswali kwa urahisi unapovinjari ukitumia kidirisha cha huduma ya Tafuta na Google</translation>
 <translation id="8321888067342493336">Hifadhi ikiwa picha</translation>
-<translation id="8340674089072921962"><ph name="USER_EMAIL_ADDRESS" /> ilikuwa ikitumia Chromium awali</translation>
-<translation id="8351551329754447960">Washa kipengele cha Ujuzi kwenye Chromium</translation>
-<translation id="8359544530202147897">Sasisha Chromium ili iendelee kutumia data ya Chromium katika Akaunti yako ya Google, <ph name="ACCOUNT_EMAIL" /></translation>
+<translation id="8322698500108443213">{0,plural, =0{Sasisho la Magican linapatikana}=1{Sasisho la Magican linapatikana}other{Sasisho la Magican limekuwepo kwa siku #}}</translation>
+<translation id="8324162909890238365">Hamisha Manenosiri Kutoka Magican</translation>
+<translation id="8328066070836668734">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />.  Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti kwenye Magican katika wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />.</translation>
+<translation id="835136715004941490">Magican si kivinjari chako chaguomsingi</translation>
 <translation id="8360718212975266891">Ili upate masasisho yajayo ya Chromium, utahitaji kutumia toleo la Windows 10 au toleo jipya zaidi. Kompyuta hii inatumia toleo la Windows 8.</translation>
 <translation id="8362914115861174987">Tafsiri kwa</translation>
+<translation id="8366902173201022713">Pata manenosiri, vichupo na mengineyo popote ulipo ukitumia programu ya Magican kwenye <ph name="DEVICE_TYPE" /> yako</translation>
 <translation id="8367705492654390392">Uliza chochote</translation>
 <translation id="8370517070665726704">Hakimiliki <ph name="YEAR" /> Google LLC. Haki zote zimehifadhiwa.</translation>
-<translation id="8372327902843331129">Ili upate manenosiri yako na zaidi kwenye vifaa vyako vyote, ingia katika akaunti kwenye Chromium. Ukishaingia katika akaunti, nenosiri hili litahifadhiwa kwenye Akaunti yako ya Google.</translation>
-<translation id="837460953767177950">Na utahitaji kuzima kisha uwashe Chromium.</translation>
 <translation id="8376752431516546391">Kidirisha cha pembeni cha huduma ya Tafuta na Google</translation>
-<translation id="8397248745433792218">Chromium inapendekeza ukiondoe. <ph name="BEGIN_LINK" />Pata maelezo zaidi kuhusu viendelezi vinavyotumika<ph name="END_LINK" /></translation>
-<translation id="8401454788024434101">Uchapishaji wa kiendelezi hiki ulibatilishwa na msanidi programu na huenda kisiwe salama. Kiondoe kwenye Chromium ili kisiweze tena kuona na kubadilisha data yako kwenye tovuti unazotembelea, ikiwa ni pamoja na taarifa zako binafsi.</translation>
+<translation id="8393723100086088346">Fanya Magican iwe kivinjari chaguomsingi na uibandike kwenye upauzana</translation>
+<translation id="8400084392095750045">Weka Mipangilio ya Magican Upendavyo</translation>
 <translation id="8406687098231754303">Kupitia kitufe cha "Tafuta na Google kwenye kidirisha cha pembeni" katika upau wa vidhibiti, unaweza kufungua tena huduma ya Tafuta na Google kwenye kidirisha cha pembeni ili uulize maswali unapovinjari</translation>
-<translation id="8416884904046428725">Chromium inahitaji kuthibitisha kuwa ni wewe kabla ya kuhifadhi baadhi ya data kwenye Akaunti yako ya Google na kuitumia kwenye vifaa vyako vyote. Ukiondoka kwenye akaunti sasa, data hii itafutwa.</translation>
-<translation id="8417404458978023919">{0,plural, =1{Fungua Chromium upya ndani ya siku moja}other{Fungua Chromium upya ndani ya siku #}}</translation>
+<translation id="8416737415463251809">Ikiwa picha haina ufafanuzi muhimu, Magican itajaribu kukuwekea. Ili kuweka ufafanuzi, tutatuma picha kwa Google. Unaweza kuzima mipangilio hii wakati wowote.</translation>
 <translation id="8438543370129609977">Unapotumia kipengele cha Kutafuta kwa Picha, jina la ukurasa, URL na maudhui, ikiwa ni pamoja na PDF hutumwa kwenye seva. <ph name="LEARN_MORE" /></translation>
-<translation id="8447525028100794994">Pata maelezo zaidi kuhusu kutafuta ukitumia kipengele cha Kutafuta kwa Picha kwenye Chromium</translation>
 <translation id="8453117565092476964">Kumbukumbu ya kisakinishi imeharibika au ni batili. Tafadhali pakua Chromium tena.</translation>
+<translation id="8457186607548404239">Tumia mikato ya kibodi kuchagua sehemu ya skrini katika Gemini kwenye Magican.</translation>
 <translation id="8463672209299734063">Si lazima: Tusaidie kuboresha utendaji na vipengele vya Mfumo wa Uendeshaji wa Chromium kwa kutuma kiotomatiki data ya matumizi na uchunguzi kwa Google.</translation>
-<translation id="8471947159125090285">Ili utumie na uhifadhi data ya Chromium katika Akaunti yako ya Google, thibitisha kuwa ni wewe</translation>
-<translation id="8482493977473846331">Huonyesha vidokezo vya kuingia katika Chromium</translation>
-<translation id="8493179195440786826">Chromium Imepitwa na Wakati</translation>
-<translation id="850264194101621529">Asante kwa kuchagua Chromium iwe kivinjari chako chaguomsingi!</translation>
+<translation id="8466989948304925583">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti ya Magican kwenye wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata manenosiri yako na zaidi kwenye vifaa vyako vyote.</translation>
+<translation id="8467533780062201321">{0,plural, =1{Fungua Magican upya ndani ya siku moja}other{Fungua Magican upya ndani ya siku #}}</translation>
+<translation id="8469494011342275416">Tayari umeingia katika akaunti ya <ph name="EXISTING_USER" />. Ili utenganishe shughuli zako za kuvinjari, ingia katika akaunti ya Magican kwenye wasifu wako binafsi ukitumia <ph name="USER_EMAIL_ADDRESS" />. Pia utapata alamisho zako na zaidi kwenye vifaa vyako vyote.</translation>
+<translation id="8474822570045762889">Magican inatumia maikrofoni yako.</translation>
+<translation id="8475264249648905077">Pata muhtasari wa haraka wa hati hii na uulize maswali ukitumia Gemini kwenye Magican</translation>
+<translation id="8478067019006358366">Utaona kidokezo cha kujaribu <ph name="FEATURE_NAME" /> utakapofungua Magican kwenye kifaa cha iOS tena.</translation>
+<translation id="851281738713547473">Ungependa kuingia kwenye Magican?</translation>
 <translation id="8520489851087523435">Fungua tena kidirisha cha pembeni cha huduma ya Tafuta na Google</translation>
-<translation id="8522801943730206384">Chromium inaweza kukagua manenosiri yako unapoyahifadhi</translation>
 <translation id="8525579356836940628">Uwekaji Umesimamishwa</translation>
-<translation id="8545729292258443488">Pata manenosiri, vichupo na mengineyo popote ulipo ukitumia programu ya Chromium kwenye <ph name="DEVICE_TYPE" /> yako</translation>
+<translation id="8527301208436963083">Ifanye Magican iwe na kasi</translation>
+<translation id="8533072836407137584">Kwa usalama ulioongezwa, Magican itasimba data yako kwa njia fiche.</translation>
 <translation id="8555465886620020932">Hitilafu ya huduma: <ph name="SERVICE_ERROR" />.</translation>
-<translation id="8556055872671007529">Baadhi ya vipengele na viendelezi vya Chromium vinajumuisha njia za mkato. Unaweza kuchagua kuviwasha tena.</translation>
 <translation id="8556420416730706394">Unaweza kubandika kipengele cha Kutafuta kwa Picha ili uweze kukifikia kwa urahisi; bofya kitufe cha Bandika katika sehemu ya juu ya kidirisha cha pembeni</translation>
 <translation id="8564408666201523086">Umemaliza! Sasa unaweza kuuliza maswali kwa urahisi unapovinjari ukitumia huduma ya Tafuta na Google kwenye kidirisha cha pembeni</translation>
 <translation id="856656450041460113">Tafuta orodha ya lugha</translation>
 <translation id="8568499811906962479">Unaweza kubandika kidirisha cha huduma ya Tafuta na Google ili uulize maswali unapovinjari</translation>
-<translation id="8576826849825683917">Mashirika mengi yanadhibiti Chromium</translation>
+<translation id="8582583078631801808">{NUM_DEVICES,plural, =0{Kiendelezi kimoja au zaidi cha Magican kilikuwa kinafikia kifaa 1 cha USB}=1{Kiendelezi kimoja au zaidi cha Magican kinafikia kifaa 1 cha USB}other{Kiendelezi kimoja au zaidi cha Magican kinafikia vifaa # vya USB}}</translation>
 <translation id="8586442755830160949">Hakimiliki <ph name="YEAR" /> Wasanidi wa Chromium. Haki zote zimehifadhiwa.</translation>
 <translation id="8590782867495422699">Fungua tena Modi ya AI kwenye huduma ya Tafuta na Google</translation>
-<translation id="8619360774459241877">Inaanzisha Chromium...</translation>
+<translation id="8621374448968369583">{COUNT,plural, =1{Sasisho jipya la Magican linapatikana na litaanza kutumika pindi utakapofungua tena. Dirisha lako Huru halitafunguka upya.}other{Sasisho jipya la Magican linapatikana na litaanza kutumika pindi utakapofungua tena. Madirisha yako # Huru hayatafunguka upya.}}</translation>
 <translation id="8624541899164515475">Mipangilio, hufunguka katika kichupo kipya.</translation>
+<translation id="8645572309742214742">Pakua programu ya Magican ili uhifadhi manenosiri popote ulipo</translation>
 <translation id="8648201657708811153">Huwezi kufanya Google Chrome ya Majaribio iwe kivinjari chako chaguomsingi.</translation>
-<translation id="8676101123715131330">Tafuta ukitumia Chromium popote ulipo</translation>
+<translation id="8656507041263758640">Dhibiti na ugeuze Magican ikufae</translation>
+<translation id="8670531669296558199">Futa pia data kutoka Magican (<ph name="URL" />)</translation>
 <translation id="8689408573494410517">Kitufe cha "Tafuta na Google kwenye kidirisha cha pembeni" katika upau wa vidhibiti kina aikoni mpya. Kibofye ili uulize maswali unapovinjari ukitumia huduma ya Tafuta na Google kwenye kidirisha cha pembeni.</translation>
-<translation id="8697124171261953979">Pia inadhibiti ukurasa unaoonyeshwa unapoanzisha Chromium au unapotafuta kutoka Sanduku Kuu.</translation>
-<translation id="8702213505203810093">Ili utume kichupo hiki kwenye kifaa kingine, ingia katika Chromium kwenye kifaa hicho</translation>
-<translation id="8704119203788522458">Hii ni Chromium yako</translation>
+<translation id="8706807635049119485">Magican imezuia upakuaji huu kwa sababu faili inapotosha na huenda ikafanya mabadiliko yasiyotarajiwa kwenye kifaa chako</translation>
 <translation id="8712637175834984815">Nimeelewa</translation>
-<translation id="8719993436687031146">Ungependa kuingia kwenye Chromium?</translation>
+<translation id="874639120942808062">Onyesha Gemini kwenye Magican katika upau wa menyu wa Mac</translation>
 <translation id="8747073452963259673">kona ya chini kushoto ya eneo la utafutaji: kushoto asilimia <ph name="LEFT" />, chini asilimia <ph name="BOTTOM" /></translation>
+<translation id="8750352405936471385">Jaribu Lenzi ya Google ukitumia Magican kwenye simu yako</translation>
+<translation id="8777015803161702999">Ili utumie mabadiliko uliyofanya, fungua Magican upya</translation>
 <translation id="878572486461146056">Hitilafu ya kisakinishaji: Msimamizi wa mtandao wako ameweka Sera ya Jumla inayozuia usakinishaji: <ph name="INSTALL_ERROR" /></translation>
+<translation id="8808479935078650738">{COUNT,plural, =1{Msimamizi wako anataka ufungue Magican tena ili utumie sasisho hili. Dirisha lako Huru halitafunguka upya.}other{Msimamizi wako anataka ufungue Magican tena ili utumie sasisho hili. Madirisha yako # Huru hayatafunguka upya.}}</translation>
 <translation id="8813277370772331957">Nikumbushe baadaye</translation>
-<translation id="8816416449795340678">Ruhusu Gemini ifikie hati hii kwenye Chromium ili upate muhtasari wa haraka na uulize maswali ya nyongeza</translation>
-<translation id="8818550178040858407">Ungependa kuingia katika akaunti kwenye Chromium?</translation>
-<translation id="8823401858233292222">Fanya Chromium iwe kivinjari chaguomsingi na uibandike kwenye upauzana</translation>
+<translation id="8823267925176280642">Inasasisha Magican</translation>
 <translation id="8826492472752484139">Bofya “Kidhibiti cha Manenosiri”</translation>
 <translation id="8833697763442816810">Mfumo wa Uendeshaji wa Chromium</translation>
+<translation id="8841067008572546109">Pakua Magican kwenye simu yako ili ufuatilie bei na upate arifa bei inaposhuka kwenye tovuti yoyote</translation>
 <translation id="8852026904190808918">Lugha hii hutumika kuonyesha menyu, mipangilio, arifa na maandishi mengine katika Chromium</translation>
+<translation id="885375697258267258">Magican iko katika hali ya chini chini.</translation>
 <translation id="8862326446509486874">Huna haki zifaazo ili kufanya usakinishaji wa kiwango cha mfumo. Jaribu kutumia kisakinishi kama msimamiaji kompyuta.</translation>
-<translation id="8876044221123442390">Weka Wasifu wa Chromium</translation>
+<translation id="8868638202341948279">Tafuta na uulize maswali mahali popote, hata wakati kidirisha cha Magican kimepunguzwa. Huruhusu Magican itumike chinichini.</translation>
+<translation id="8888520785100833527">Tumia programu ya Magican ili uendelee kuvinjari popote ulipo</translation>
 <translation id="8890569919834781711">ChromiumOS imeshindwa kuhifadhi data ya Chromium kwenye Akaunti yako ya Google kutokana na hitilafu wakati wa kuingia katika akaunti</translation>
-<translation id="8891709362986793894">Shirika lako linataka uingie katika akaunti ya Chromium</translation>
 <translation id="8897637834206928776">Aikoni mpya, njia ile ile ya mkato: Bofya ili uulize maswali unapovinjari ukitumia huduma ya Tafuta na Google kwenye kidirisha cha pembeni.</translation>
+<translation id="8902476967303312327"><ph name="PAGE_TITLE" /> - Magican ya Wasanidi Programu</translation>
 <translation id="8906384069222226849">Chromium inahitaji Windows 10 toleo la 1809 au toleo jipya zaidi.</translation>
 <translation id="8907580949721785412">Chromium inajaribu kuonyesha manenosiri. Chapa nenosiri lako la Windows ili uruhusu hili.</translation>
-<translation id="8932992523185907506">Chromium haitumiki tena kama kivinjari chako chaguomsingi. Ungependa kuifanya Chromium kuwa kivinjari chaguomsingi?</translation>
-<translation id="8941642502866065432">Imeshindwa kusasisha Chromium</translation>
+<translation id="8917220073045596248">Huu ni usakinishaji wa pili wa Magican, na haiwezi kufanywa kuwa kivinjari chako chaguomsingi.</translation>
+<translation id="8930182765112763482">Tumia Magican inavyokufaa</translation>
+<translation id="8932864620148777033">{NUM_TABS,plural, =1{Magican Inapendekeza Usitishe Kichupo Kinachopunguza Kasi ya Kivinjari Chako}other{Magican Inapendekeza Usitishe Vichupo Vinavyopunguza Kasi ya Kivinjari Chako}}</translation>
 <translation id="8944232836376404813">Kitendo hiki:
           <ph name="LINE_BREAKS" />
             • Kitaweka upya ukurasa unaoanza, ukurasa wa kichupo kipya, mtambo wa kutafuta na vichupo vilivyobandikwa
@@ -840,47 +838,49 @@ Chromium haiwezi kufufua mipangilio yako.</translation>
             • Kitafuta vidakuzi na data nyingine ya tovuti ya muda
             <ph name="LINE_BREAKS" />
             Alamisho, historia na manenosiri uliyoyahifadhi hayataathiriwa.</translation>
-<translation id="8966875421152977384">Onyesha njia za mkato za tovuti ya Chromium</translation>
-<translation id="897581876605952338">Nembo ya Chromium Enterprise</translation>
-<translation id="8980139959902937527">Pata usalama wa Google popote ulipo ukitumia programu ya Chromium kwenye <ph name="DEVICE_TYPE" /> yako</translation>
-<translation id="8981150672034878610">Imeshindwa kuwasha Chromium kwa sababu hitilafu fulani imetokea wakati wa kufungua wasifu wako. Jaribu kuzima kisha uwashe Chromium.</translation>
-<translation id="8981886272598860786">ili utafute ukitumia Chromium au uweke mapendeleo katika <ph name="BEGIN_LINK" />Mipangilio<ph name="END_LINK" /></translation>
+<translation id="8955624560177085863">Sasa Magican ni kivinjari chako chaguomsingi</translation>
+<translation id="8966484076334598848">Fanya Magican kuwa kivinjari chaguomsingi</translation>
+<translation id="8967888923307346087">Kimezimwa • Magican haiwezi kuthibitisha sehemu kinapotoka kiendelezi hiki</translation>
+<translation id="8974094699211647936">Fikia vipengele vyote unavyopenda vya Google ukitumia Magican kwenye <ph name="DEVICE_TYPE" /> yako</translation>
+<translation id="8985309389943308557">Saidia kuboresha Magican kwa kuripoti kuhusu <ph name="BEGIN_LINK" />mipangilio ya sasa<ph name="END_LINK" /></translation>
 <translation id="8988036198400390003">Dhibiti wasifu wa Chromium</translation>
-<translation id="8993855408334954620">Tumia kibodi yako kusogeza kati ya Gemini kwenye Chromium na kichupo ulichofungua.</translation>
+<translation id="8993309674410147291">Ili upate alamisho zako na mengineyo kutoka <ph name="DEVICE" />, ingia katika Magican</translation>
+<translation id="9004762468555657892">Njia za mkato hufunguka kwenye Magican</translation>
+<translation id="9013961413856005970">Futa data ya tovuti kila wakati kwenye kifaa chako unapofunga Magican</translation>
 <translation id="9018218886431812662">Imemaliza kusakinisha</translation>
-<translation id="9019929317751753759">Ili kufanya Chromium salama zaidi, tumezima kiendelezi kinachofuata ambacho hakijaorodheshwa katika <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> na huenda kimeongezwa bila ridhaa yako.</translation>
-<translation id="9022552996538154597">Ingia kwenye Chromium</translation>
-<translation id="9035791714111278917">Onyesha huduma ya kutafuta ukitumia Chromium katika upau wa menyu wa Mac kisha uwashe mikato ya kibodi</translation>
-<translation id="904366664621834601">Chromium imezuia upakuaji huu kwa sababu faili iliyo kwenye kumbukumbu inajumuisha faili nyingine ambazo huenda zimeficha programu hasidi</translation>
-<translation id="9053882453960391422">Hakikisha manenosiri, alamisho na historia yako imesawazishwa kikamilifu kwenye vifaa mbalimbali. Fikia kwa urahisi vipengele unavyovifahamu na kuvipenda kwa kusasisha kivinjari chako chaguomsingi kiwe Chromium. Chromium itabandikwa kwenye upauzana wako ili uifikie kwa haraka.</translation>
-<translation id="9056398481763999048">Tumia programu ya Chromium kufikia zana bora za AI kwenye simu yako</translation>
-<translation id="9057625473949801035">Ili upate manenosiri yako na mengineyo kutoka <ph name="DEVICE" />, ingia katika Chromium</translation>
-<translation id="9062666675513499497">Ingia katika akaunti kwenye Chromium unapoingia katika akaunti za huduma nyingine za Google</translation>
+<translation id="9021957542940485451">Magican huzima kipengele cha uboreshaji wa JavaScript wakati unatembelea tovuti mara ya kwanza ili kudumisha usalama.
+
+Jaribu kuruhusu uboreshaji ikiwa ukurasa huu haufanyi kazi inavyotarajiwa.</translation>
+<translation id="9030187660793760455">Ingia Katika Akaunti kwenye Magican</translation>
+<translation id="9031059956529951206">Nufaika zaidi na ununuzi mtandaoni unapotumia programu ya Magican kwenye <ph name="DEVICE_TYPE" /> yako</translation>
 <translation id="9074041031320636790">Umemaliza! Sasa unaweza kuuliza maswali kwa urahisi unapovinjari ukitumia Modi ya AI ya huduma ya Tafuta na Google</translation>
 <translation id="9074163480955555019">Aikoni mpya, njia ile ile ya mkato: Bofya ili uulize maswali unapovinjari ukitumia huduma ya Tafuta na Google kwenye Chrome.</translation>
-<translation id="9078733879136747090">Chromium ilifungwa kiotomatiki</translation>
-<translation id="9089354809943900324">Chromium imepitwa na wakati</translation>
-<translation id="9093206154853821181">{0,plural, =1{Chromium itafunguka upya ndani ya saa moja}other{Chromium itafunguka upya ndani ya saa #}}</translation>
+<translation id="9074734250127669413">Washa kipengele cha Ujuzi kwenye Magican</translation>
+<translation id="9102158092418646508">Magican imesasishwa</translation>
+<translation id="910421033380591952">Ili utume kichupo hiki kwenye kifaa kingine, ingia katika Magican kwenye kifaa hicho</translation>
 <translation id="9106236359747881194">Chagua maandishi ya kutafuta</translation>
 <translation id="9106612006984859720">Ili upate masasisho yajayo ya Chromium, utahitaji kutumia toleo la Windows 10 au toleo jipya zaidi. Kompyuta hii inatumia toleo Windows 8.1.</translation>
-<translation id="91086099826398415">Fungua Kiungo katika kichupo kipya cha Chromium</translation>
 <translation id="911206726377975832">Futa historia yako ya kuvinjari pia?</translation>
+<translation id="9114123527518779626">Pakua Magican kwenye simu yako</translation>
 <translation id="9118146721060781133">Kitufe cha "Majukumu ya Kimuktadha" kwenye upau wa vidhibiti kina aikoni mpya. Kibofye ili uulize maswali unapovinjari ukitumia Majukumu ya Kimuktadha.</translation>
+<translation id="9131266581038766567">Shirika lako hufunga Magican isipotumika kwa <ph name="TIMEOUT_DURATION" />.</translation>
 <translation id="9134482777260927479">Usaidizi kwenye kazi ya shuleni ya kufanyia nyumbani</translation>
+<translation id="9135316853340355727">Ili uangalie kama manenosiri yako ni salama dhidi ya ufichuzi haramu wa data na matatizo mengine ya usalama, <ph name="BEGIN_LINK" />ingia katika akaunti kwenye Magican<ph name="END_LINK" />.</translation>
 <translation id="9148058034647219655">Ondoka</translation>
-<translation id="9155105544013854680">Endelea ulikoachia: Chromium inaweza kurejesha vichupo vyako kila wakati unapoianzisha upya. Ili uwashe, nenda kwenye</translation>
-<translation id="9158494823179993217">Msimamizi wa mfumo unaotumia ameweka mipangilio ya Chromium ifungue kivinjari mbadala ili ufikie<ph name="TARGET_URL_HOSTNAME" />.</translation>
+<translation id="9185214047315621198">Hali fiche kwenye Magican</translation>
 <translation id="9185526690718004400">Fungua tena ili usasishe &amp;Chromium</translation>
+<translation id="9188265213566901581">Ikiwa umesahau kauli yako ya siri au ungependa kubadilisha mipangilio hii, <ph name="BEGIN_LINK" />futa data ya Magican kwenye akaunti yako<ph name="END_LINK" /></translation>
 <translation id="9190841055450128916">Chromium (mDNS-In)</translation>
-<translation id="924957577793602335">Badilisha Chromium upendavyo</translation>
+<translation id="9203241929522684214">Ili utumie kamera yako, ruhusu Magican ifikie <ph name="BEGIN_LINK" />mipangilio ya mfumo<ph name="END_LINK" /></translation>
+<translation id="9208865770873990642">Unapovinjari katika hali fiche, Magican itakutahadharisha kabla ya kupakia tovuti kwa kutumia muunganisho usio salama</translation>
+<translation id="925600035347119814">Magican itakapopata idhini, tovuti zitaweza kukuomba idhini ya kufikia.</translation>
+<translation id="932911517588183734">Hujazitembelea hivi majuzi. Magican imeonda <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" />.</translation>
 <translation id="93478295209880648">Huenda Chromium isifanye kazi vizuri kwa sababu haitumiki tena kwenye Windows XP au Windows Vista</translation>
-<translation id="945098430667185067">Pata vipengele bora zaidi vya usalama vya Google popote ulipo ukitumia Chromium.</translation>
 <translation id="945522503751344254">Tuma maoni</translation>
-<translation id="965162752251293939">Ni nani anayetumia Chromium?</translation>
-<translation id="967427899662692980">Pata usalama thabiti zaidi kutoka Chromium</translation>
+<translation id="953583479644189799">Uchapishaji wa kiendelezi hiki ulibatilishwa na msanidi programu na huenda kisiwe salama. Kiondoe kwenye Magican ili kisiweze tena kuona na kubadilisha data yako kwenye tovuti unazotembelea, ikiwa ni pamoja na taarifa zako binafsi.</translation>
+<translation id="968909689228076584">Sakinisha Magican Upya</translation>
 <translation id="983803489796659991">Imeshindwa kusakinisha kwa sababu seva ya usasishaji haina data ya kupunguza urefu ya programu.</translation>
-<translation id="985498048907240953">Tumia Chromium Bila Akaunti</translation>
 <translation id="985602178874221306">Waandishi wa Chromium</translation>
 <translation id="989970834842471429">Chagua maandishi au picha yoyote ya kutafuta ukitumia kipengele cha Kutafuta kwa Picha</translation>
-<translation id="992780518932311116">Ili utumie maelezo ya mahali uliko, ruhusu Chromium ifikie <ph name="BEGIN_LINK" />mipangilio ya mfumo<ph name="END_LINK" /></translation>
+<translation id="995411603834037907">Magican haijafaulu kubainisha wala kuweka kivinjari chaguomsingi</translation>
 </translationbundle>

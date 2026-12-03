@@ -399,7 +399,7 @@ class Cleanup {
 
     // Homebrew itself: never removed, only mentioned.
     if (!before.homebrew && ours.homebrew) {
-      Add("Homebrew was installed by Magician but has NOT been removed (other "
+      Add("Homebrew was installed by Magican but has NOT been removed (other "
           "apps may depend on it). To remove it manually, run: /bin/bash -c "
           "\"$(curl -fsSL "
           "https://raw.githubusercontent.com/Homebrew/install/HEAD/"

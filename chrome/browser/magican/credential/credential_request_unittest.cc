@@ -288,7 +288,7 @@ TEST(MagicanCredentialRequest, AdminWithoutASetupTokenDoesNotFetch) {
       HandleCredentialPayload(Write(std::move(request)), sessions, transport, tcc));
   EXPECT_FALSE(dict.FindBool("ok").value_or(true));
   EXPECT_EQ(*dict.FindString("error"),
-            "This Magician server's setup token is required");
+            "This Magican server's setup token is required");
   EXPECT_EQ(transport.calls, 0);
   ASSERT_EQ(sessions.calls.size(), 1u);
   EXPECT_EQ(sessions.calls[0].first, kSetupAdminService);
@@ -603,7 +603,7 @@ TEST(MagicanCredentialRequest, AuthorizeCancelAndMissingAreNotSuccess) {
   const base::DictValue dict = Parse(HandleCredentialPayload(
       Write(std::move(missing)), sessions, transport, tcc));
   EXPECT_FALSE(dict.FindBool("ok").value_or(true));
-  EXPECT_EQ(json_error(dict), "This Magician server's setup token is required");
+  EXPECT_EQ(json_error(dict), "This Magican server's setup token is required");
   ASSERT_EQ(sessions.authorizations.size(), 2u);
   EXPECT_EQ(sessions.authorizations[1].second, kSetupAccount);
 }
@@ -769,7 +769,7 @@ TEST(MagicanCredentialRequest, PageFetchRefusesARemoteEngine) {
   const base::DictValue dict =
       Parse(HandlePageBrokerFetch(request, remote, sessions, transport));
   EXPECT_EQ(json_error(dict),
-            "Remote Magician authentication is unavailable");
+            "Remote Magican authentication is unavailable");
   EXPECT_EQ(transport.calls, 0);
   EXPECT_TRUE(sessions.calls.empty());
 }
@@ -784,7 +784,7 @@ TEST(MagicanCredentialRequest, PageFetchStaysOnTheSelectedOrigin) {
       "url", "http://127.0.0.1:3003/api/magician/v2/media/providers");
   EXPECT_EQ(json_error(Parse(HandlePageBrokerFetch(other_port, selected,
                                                    sessions, transport))),
-            "Refusing a desktop request outside the selected Magician API");
+            "Refusing a desktop request outside the selected Magican API");
   base::DictValue other_hint =
       PageRequest("/api/magician/v2/media/providers");
   other_hint.Set("origin", "https://notes.example");
@@ -825,7 +825,7 @@ TEST(MagicanCredentialRequest, PageFetchRefusesTheSetupTokenFamily) {
     const base::DictValue dict = Parse(json);
     EXPECT_FALSE(dict.FindBool("ok").value_or(true)) << path;
     EXPECT_EQ(json_error(dict),
-              "Refusing a desktop request outside the selected Magician API")
+              "Refusing a desktop request outside the selected Magican API")
         << path;
   }
   EXPECT_EQ(transport.calls, 0);
@@ -879,7 +879,7 @@ TEST(MagicanCredentialRequest, PageFetchDoesNotFollowARedirect) {
   EXPECT_EQ(json.find("evil.example"), std::string::npos) << json;
   EXPECT_EQ(json.find("location"), std::string::npos) << json;
   EXPECT_EQ(json_error(Parse(json)),
-            "The Magician API redirect was not followed");
+            "The Magican API redirect was not followed");
 }
 
 TEST(MagicanCredentialRequest, PageFetchKeepsAuthorizationRequired) {
@@ -903,7 +903,7 @@ TEST(MagicanCredentialRequest, PageAdminFetchRequiresSetup) {
   request.Set("admin", true);
   const base::DictValue dict =
       Parse(HandlePageBrokerFetch(request, selected, sessions, transport));
-  EXPECT_EQ(json_error(dict), "This Magician server's setup token is required");
+  EXPECT_EQ(json_error(dict), "This Magican server's setup token is required");
   EXPECT_EQ(transport.calls, 0);
 }
 
@@ -933,7 +933,7 @@ TEST(MagicanCredentialRequest, TransportFailureHidesTheDetail) {
   transport.fail = true;
   const base::DictValue dict =
       Parse(HandleCredentialPayload(Write(FetchRequest()), sessions, transport, tcc));
-  EXPECT_EQ(*dict.FindString("error"), "Desktop could not reach the Magician API");
+  EXPECT_EQ(*dict.FindString("error"), "Desktop could not reach the Magican API");
   EXPECT_EQ(dict.FindString("error")->find("down"), std::string::npos);
 }
 

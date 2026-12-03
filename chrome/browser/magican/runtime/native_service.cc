@@ -155,18 +155,18 @@ base::expected<void, std::string> RegisterAndStartService(
   const LaunchctlResult enabled = launchctl.Run(EnableArgs(uid));
   if (!enabled.success) {
     return base::unexpected(
-        LaunchctlFailure("enable the Magician backend LaunchAgent", enabled));
+        LaunchctlFailure("enable the Magican backend LaunchAgent", enabled));
   }
   const LaunchctlResult registered = launchctl.Run(BootstrapArgs(uid, plist));
   if (!registered.success) {
     return base::unexpected(LaunchctlFailure(
-        "register the Magician backend LaunchAgent", registered));
+        "register the Magican backend LaunchAgent", registered));
   }
   const LaunchctlResult started =
       launchctl.Run(KickstartArgs(uid, /*kill_running=*/true));
   if (!started.success) {
     return base::unexpected(
-        LaunchctlFailure("start the Magician backend LaunchAgent", started));
+        LaunchctlFailure("start the Magican backend LaunchAgent", started));
   }
   return base::ok();
 }

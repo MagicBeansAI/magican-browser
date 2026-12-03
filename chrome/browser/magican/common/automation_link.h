@@ -18,9 +18,10 @@ class WebContents;
 
 namespace magican {
 
-// Whether the browser runs with --magican-native-automation
-// (chrome/common/chrome_switches.h). Off by default: the extension serves
-// every Magican duty and no native one starts.
+// Whether in-browser automation is on: chrome::features::
+// kMagicanNativeAutomation (chrome/common/magican_features.h). On by default
+// in v1; --disable-features=MagicanNativeAutomation is the kill switch, and
+// then no native duty starts.
 bool IsNativeAutomationEnabled();
 
 // What Magican's browser features need from the running automation service.

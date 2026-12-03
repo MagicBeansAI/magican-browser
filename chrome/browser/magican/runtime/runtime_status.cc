@@ -122,17 +122,17 @@ std::optional<std::string> EngineBaseUrlError(const RuntimeConfig& config) {
   }
   const GURL origin(config.engine_base_url);
   if (!origin.is_valid()) {
-    return "Magician engine URL must be a valid HTTP(S) origin";
+    return "Magican engine URL must be a valid HTTP(S) origin";
   }
   if (!origin.SchemeIsHTTPOrHTTPS() || !origin.has_host() ||
       origin.has_username() || origin.has_password() ||
       (!origin.path().empty() && origin.path() != "/") || origin.has_query() ||
       origin.has_ref()) {
-    return "Magician engine URL must contain only an HTTP(S) scheme, host, "
+    return "Magican engine URL must contain only an HTTP(S) scheme, host, "
            "and optional port";
   }
   if (IsRemoteEngine(config) && !origin.SchemeIs(url::kHttpsScheme)) {
-    return "Remote Magician engines require HTTPS";
+    return "Remote Magican engines require HTTPS";
   }
   return std::nullopt;
 }

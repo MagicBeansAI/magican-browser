@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -76,6 +77,7 @@ class PageActionController;
 namespace views {
 class ImageButton;
 class Label;
+class LabelButton;
 }  // namespace views
 
 /////////////////////////////////////////////////////////////////////////////
@@ -301,7 +303,9 @@ class LocationBarView
   BrowserWindowInterface* browser() { return browser_; }
 
   bool CanUseMagicanVerbs() const;
-  void UpdateMagicanVerbChip(int label_id, bool announce);
+  // Highlights the verb at `verb_index` (OmniboxViewViews::MagicanVerb order:
+  // Go, Do, Teach) in the trio, and announces it when `announce`.
+  void UpdateMagicanVerbChip(size_t verb_index, bool announce);
 
   // LocationIconView::Delegate:
   const LocationBarModel* GetLocationBarModel() const override;
@@ -337,6 +341,10 @@ class LocationBarView
                            NativeFocusHandoffKeepsDraftAndSelection);
   using ContentSettingViews =
       std::vector<raw_ptr<ContentSettingImageView, VectorExperimental>>;
+
+  // A Go · Do · Teach segment was pressed: focuses the box if needed and
+  // selects that verb through the omnibox's existing verb state.
+  void OnMagicanVerbPressed(size_t verb_index);
 
   void SetRunOmniboxContextMenuForTesting(
       base::RepeatingCallback<void(OmniboxContextMenu*, gfx::Point)> callback) {
@@ -598,8 +606,10 @@ class LocationBarView
 
   // Shown if the user has selected a keyword.
   raw_ptr<SelectedKeywordView> selected_keyword_view_ = nullptr;
-  raw_ptr<views::Label> magican_verb_chip_ = nullptr;
-
+  // Magican Go · Do · Teach trio: the group, and its three segments in
+  // OmniboxViewViews::MagicanVerb order. Null unless CanUseMagicanVerbs().
+  raw_ptr<views::View> magican_verb_chip_ = nullptr;
+  std::array<raw_ptr<views::LabelButton>, 3> magican_verb_buttons_{};
 
   // The content setting views.
   ContentSettingViews content_setting_views_;

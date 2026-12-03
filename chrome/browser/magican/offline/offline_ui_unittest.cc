@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/offline/offline_ui.h"
 
+#include <string>
+
 #include "net/base/net_errors.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -59,9 +61,9 @@ TEST(OfflineUiTest, InterceptsOnlyConnectionErrorsOnValidatedUiOrigin) {
 }
 
 TEST(OfflineUiTest, ServesResourcesWithQueryAndFragment) {
-  EXPECT_NE(ResourceForRequestPath("").find("Start Magician"),
+  EXPECT_NE(ResourceForRequestPath("").find("Start Magican"),
             std::string_view::npos);
-  EXPECT_NE(ResourceForRequestPath("?target=%2Ffeed").find("Start Magician"),
+  EXPECT_NE(ResourceForRequestPath("?target=%2Ffeed").find("Start Magican"),
             std::string_view::npos);
   EXPECT_NE(
       ResourceForRequestPath("offline.js?target=%2Fthread").find("chrome.send"),
@@ -88,6 +90,22 @@ TEST(OfflineUiTest, RejectsThirdPartyWebInitiatorsForOfflineThrottle) {
       /*is_renderer_initiated=*/true, opaque, ui_origin));
   EXPECT_FALSE(IsAllowedOfflineThrottleInitiator(
       /*is_renderer_initiated=*/true, std::nullopt, ui_origin));
+}
+
+TEST(OfflineUiTest, ThemesStylesheetFromStoredThemeNotOsMode) {
+  const std::string sorbet = ThemedOfflineCss("sorbet");
+  EXPECT_NE(sorbet.find("color-scheme: light;"), std::string::npos);
+  EXPECT_NE(sorbet.find("--bg-base: #fff9f4;"), std::string::npos);
+  EXPECT_NE(sorbet.find("--accent-primary: #e8505f;"), std::string::npos);
+
+  const std::string dark = ThemedOfflineCss("sorbet-dark");
+  EXPECT_NE(dark.find("color-scheme: dark;"), std::string::npos);
+  EXPECT_NE(dark.find("--bg-base: #1d1622;"), std::string::npos);
+
+  // Unknown, empty and oversized ids fall back to the default theme.
+  EXPECT_EQ(ThemedOfflineCss("no-such-theme"), sorbet);
+  EXPECT_EQ(ThemedOfflineCss(""), sorbet);
+  EXPECT_EQ(ThemedOfflineCss(std::string(200, 'x')), sorbet);
 }
 
 }  // namespace magican::offline

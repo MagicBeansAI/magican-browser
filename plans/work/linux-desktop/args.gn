@@ -1,0 +1,34 @@
+# Magican Browser, Linux desktop build (P7-linux L15, draft).
+# Design: plans/work/out/design-C1impl-p7-linux.md sections 4 and 6.
+# Use: copy to out/LinuxDesktop/args.gn on the Linux x64 builder (U10), then
+#   gn gen out/LinuxDesktop --check
+#   autoninja -C out/LinuxDesktop chrome chrome_sandbox //chrome/installer/linux:stable
+# Nothing here has been generated or built yet; the Linux adapters (slices
+# L1-L14) are compile-unverified until U10 exists. Compare the headless server
+# build in plans/work/linux-headless/args.gn.
+
+target_os = "linux"
+target_cpu = "x64"
+
+is_official_build = true
+is_debug = false
+symbol_level = 0
+chrome_pgo_phase = 0
+
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+
+# A desktop: both display servers (the session picks at run time), GTK for the
+# file dialogs and theme, D-Bus for Secret Service, portals, notifications and
+# the tray, and the audio and screen-capture stacks the adapters use.
+ozone_platform_x11 = true
+ozone_platform_wayland = true
+use_gtk = true
+use_dbus = true
+use_pulseaudio = true
+rtc_use_pipewire = true
+
+# Left at the defaults, to confirm on the first gn gen: cups, widevine.
+# The deb and rpm builders read the sysroot and shared-library deps
+# (chrome/installer/linux/debian/calculate_package_deps.py); the sandbox helper
+# ships setuid as chrome-sandbox next to the binary.

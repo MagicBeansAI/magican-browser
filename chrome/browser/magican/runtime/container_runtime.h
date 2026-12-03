@@ -349,7 +349,7 @@ inline constexpr char kRunningPortsUnreadableError[] =
 // clear failed). Start and restart_with_new_config never create it so (C2
 // swap r1 I-2); only Run Magician on this Mac does, under its LAN gate.
 inline constexpr char kSharedContainerMissingError[] =
-    "Magician's container is missing. Install it again with Run Magician on "
+    "Magican's container is missing. Install it again with Run Magican on "
     "this Mac; it starts on this Mac only.";
 
 // network.expose_lan asks to share Magician's port on the network, but the
@@ -358,7 +358,7 @@ inline constexpr char kSharedContainerMissingError[] =
 // consent; this text says where.
 inline constexpr char kRunningNotSharedYetError[] =
     "The container is running on this Mac only, but magician.toml asks to "
-    "share it on your network. Use Run Magician on this Mac to recreate "
+    "share it on your network. Use Run Magican on this Mac to recreate "
     "it.";
 
 // CheckRunningContainerPorts' refusal when 127.0.0.1:<port> is held beside
@@ -457,11 +457,11 @@ inline constexpr char kFreePortsNotStoppedError[] =
 // often its daemon or system service is down; whatever the cause, the
 // runtime did not say the container is stopped.
 inline constexpr char kFreePortsDockerNotAnsweringError[] =
-    "Nothing was freed: Docker isn't answering, so Magician can't confirm "
+    "Nothing was freed: Docker isn't answering, so Magican can't confirm "
     "its container is stopped. Start Docker or quit the app holding the "
     "port.";
 inline constexpr char kFreePortsAppleNotAnsweringError[] =
-    "Nothing was freed: Apple Container isn't answering, so Magician can't "
+    "Nothing was freed: Apple Container isn't answering, so Magican can't "
     "confirm its container is stopped. Start Apple Container or quit the "
     "app holding the port.";
 
@@ -471,16 +471,16 @@ std::string_view FreePortsStateUnknownError(ContainerTool tool);
 // free_ports' refusals before any inspect (X3 P2-02 r5): the managed
 // container cannot be named or asked, so nothing proves it stopped.
 inline constexpr char kFreePortsConfigUnreadableError[] =
-    "Nothing was freed: magician.toml could not be read, so Magician can't "
+    "Nothing was freed: magician.toml could not be read, so Magican can't "
     "tell which container to check. Fix it, then try again.";
 inline constexpr char kFreePortsNoContainerNameError[] =
-    "Nothing was freed: magician.toml names no container, so Magician can't "
+    "Nothing was freed: magician.toml names no container, so Magican can't "
     "confirm its container is stopped.";
 inline constexpr char kFreePortsNoDockerError[] =
-    "Nothing was freed: Magician can't find Docker, so it can't confirm its "
+    "Nothing was freed: Magican can't find Docker, so it can't confirm its "
     "container is stopped. Quit the app holding the port.";
 inline constexpr char kFreePortsNoAppleContainerError[] =
-    "Nothing was freed: Magician can't find Apple Container, so it can't "
+    "Nothing was freed: Magican can't find Apple Container, so it can't "
     "confirm its container is stopped. Quit the app holding the port.";
 
 // kFreePortsNoDockerError or kFreePortsNoAppleContainerError.
@@ -588,7 +588,7 @@ inline constexpr char kRecreateLoopbackConfigError[] =
     "Nothing was recreated: magician.toml could not be read. Fix it, then "
     "try again.";
 inline constexpr char kRecreateLoopbackNoContainerError[] =
-    "Nothing to recreate: no Magician container was found.";
+    "Nothing to recreate: no Magican container was found.";
 inline constexpr char kRecreateLoopbackNotRunningError[] =
     "Nothing was recreated: the container is not running. Start it, then "
     "try again.";
@@ -616,10 +616,10 @@ enum class OwnerReadSite {
 // C1, 3 Dec 07:30 and 11:05).
 inline constexpr char kSharedWithOtherPortsError[] =
     "The container is running with other ports than the configured ones. "
-    "Turn off sharing, recreate Magician, sign in, then share again.";
+    "Turn off sharing, recreate Magican, sign in, then share again.";
 inline constexpr char kSharedPortsUnreadableError[] =
     "Could not read which ports the running container publishes. Turn off "
-    "sharing, recreate Magician, sign in, then share again.";
+    "sharing, recreate Magican, sign in, then share again.";
 
 // Before an owner read that carries the stored engine session to
 // 127.0.0.1:<magician_port> (setup_plan.h LanOwnerRefusal): when the
@@ -707,7 +707,7 @@ DataMountCheck ManagedContainerDataMount(ContainerCli& cli,
 // works at every share site: recreating would be circular where the refused
 // action is the recreate itself.
 inline constexpr char kShareDataMountRefusalText[] =
-    "Magician's data folder doesn't match the running server. Turn off "
+    "Magican's data folder doesn't match the running server. Turn off "
     "sharing, then share again after you sign in.";
 
 // The gate before any share on the network (C1, 3 Dec 06:10): the running

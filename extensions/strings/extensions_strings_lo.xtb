@@ -8,9 +8,6 @@
 <translation id="1076698951459398590">ເປີດນຳໃຊ້ສີສັນໜ້າຕາ</translation>
 <translation id="1135328998467923690">ແພັກເກດໃຊ້ບໍ່ໄດ້: '<ph name="ERROR_CODE" />'.</translation>
 <translation id="1140871961407805696">ປິ່ນໜ້າໃສ່ສິ່ງແວດລ້ອມ</translation>
-<translation id="1171831736360285680"><ph name="PARTNER_NAME" /> ໄດ້ເພີ່ມສ່ວນຂະຫຍາຍທີ່ອາດປ່ຽນວິທີການເຮັດວຽກຂອງ Chromium.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="1196338895211115272">ສົ່ງປຸ່ມສ່ວນຕົວອອກບໍ່ສໍາເລັດ.</translation>
 <translation id="132960226125594336">ບໍ່ສາມາດໂຫຼດ '<ph name="RELATIVE_PATH" />' ສຳລັບສະຄຣິບເນື້ອຫາໄດ້ ເນື່ອງຈາກມັນມີຂະໜາດເກີນຂະໜາດສະຄຣິບສູງສຸດ ຫຼື ຂະໜາດສະຄຣິບເນື້ອຫາຮວມສູງສຸດຂອງສ່ວນຂະຫຍາຍ.</translation>
 <translation id="1445572445564823378">ສ່ວນຂະຫຍາຍນີ້ກໍາລັງຊ້າລົງ <ph name="PRODUCT_NAME" />. ທ່ານຄວນຈະປິດໃຊ້ງານມັນ​ເພື່ອ​ກູ້​ຄືນ​ການ​ໃຊ້​ງານ​ຂອງ <ph name="PRODUCT_NAME" />.</translation>
@@ -51,9 +48,6 @@
 <translation id="3144135466825225871">ປ່ຽນແທນໄຟລ໌ crx ບໍ່ໄດ້. ກວດກາເບິ່ງວ່າ ໄຟລ໌ໃຊ້ງານຢູ່ຫຼືບໍ່.</translation>
 <translation id="3163201441334626963">ຜະ​ລິດ​ຕະ​ພັນ​ບໍ່​ຮູ້​ຈັກ <ph name="PRODUCT_ID" /> ຈາກ​ຜູ້​ຂາຍ <ph name="VENDOR_ID" /></translation>
 <translation id="3174723475300476613">ອົງກອນຂອງທ່ານບລັອກການເຂົ້າເຖິງສ່ວນຂະຫຍາຍນີ້ໄວ້.</translation>
-<translation id="3183357154200327217">ໂປຣແກຣມອື່ນໃນຄອມພິວເຕີຂອງທ່ານໄດ້ເພີ່ມຮູບແບບສີສັນທີ່ອາດປ່ຽນວິທີການເຮັດວຽກຂອງ Chromium.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="3242289508736283383">ຕ້ອງຕິດຕັ້ງແອັບທີ່ມີ​ຄຸນ​ສົມ​ບັດ manifest 'kiosk_only' ຢູ່ໃນໂໝດ kiosk ຂອງ ChromeOS</translation>
 <translation id="3364986687961713424">ຈາກຜູ້ເບິ່ງແຍງລະບົບຂອງທ່ານ: <ph name="ADMIN_MESSAGE" /></translation>
 <translation id="3393440416772303020"><ph name="PRODUCT_NAME" /> (ເລກ​ລຳ​ດັບ <ph name="SERIAL_NUMBER" />)</translation>
@@ -67,9 +61,6 @@
 <translation id="3927932062596804919">ປະຕິເສດ</translation>
 <translation id="3984413272403535372">ຜິດພາດໃນຂະນະທີ່ກໍາລັງເຊັນສ່ວນຂະຫຍາຍ.</translation>
 <translation id="4014432863917027322">ສ້ອມແປງ "<ph name="EXTENSION_NAME" />" ບໍ?</translation>
-<translation id="4061696872429826774">ໂປຣແກຣມອື່ນໃນຄອມພິວເຕີຂອງທ່ານໄດ້ເພີ່ມສ່ວນຂະຫຍາຍທີ່ອາດປ່ຽນວິທີການເຮັດວຽກຂອງ Chromium.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="4094452115117798451">ອົງກອນຂອງທ່ານບລັອກການເຂົ້າເຖິງສ່ວນຂະຫຍາຍໝວດໝູ່ນີ້ໄວ້.</translation>
 <translation id="4233778200880751280">ບໍ່​ສາ​ມາດ​ໂຫຼດ​ກ່ຽວ​ກັບ​ຫນ້າ​ " <ph name="ABOUT_PAGE" /> .</translation>
 <translation id="424963718355121712">ຕ້ອງໃຊ້ແອັບຈາກໂຮສທີ່ພວກມັນມີຜົນກະທົບຕໍ່</translation>
@@ -80,6 +71,9 @@
 <translation id="4660476621274971848">ເວີຊັນທີ່ຄາດໄວ້ "<ph name="EXPECTED_VERSION" />", ແຕ່ເວີຊັນທີ່ຕິດຕັ້ງແມ່ນ "<ph name="NEW_ID" />"</translation>
 <translation id="471800408830181311">ສົ່ງປຸ່ມສ່ວນຕົວອອກມາບໍ່ໄດ້.</translation>
 <translation id="4811956658694082538">ບໍ່​ສາ​ມາດ​ຕິດ​ຕັ້ງ​ແພັກ​ເກດ​ໄດ້ ເພາະ​ວ່າ​ຂະ​ບວນ​ການ​ໃຊ້​ປະ​ໂຫຍດ​ເກີດ​ຂັດ​ຂ້ອງ. ລອງ​ປິດ​ເປີດ Chrome ໃໝ່ ແລະ​ລອງ​ໃໝ່​ອີກ.</translation>
+<translation id="4985213337271927527"><ph name="PARTNER_NAME" /> ໄດ້ເພີ່ມສ່ວນຂະຫຍາຍທີ່ອາດປ່ຽນວິທີການເຮັດວຽກຂອງ Magican.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="4988792151665380515">ສົ່ງປຸ່ມທົ່ວໄປອອກບໍ່ສໍາເລັດ.</translation>
 <translation id="501057610015570208">ແອັບທີ່ມີຄຸນສົມບັດ manifest 'kiosk_only' ຈະຕ້ອງຖືກຕິດຕັ້ງໃນໂໝດ kiosk ຂອງ ChromeOS Flex.</translation>
 <translation id="5026754133087629784">ມຸມມອງເວັບ: <ph name="WEBVIEW_TAG_NAME" /></translation>
@@ -90,7 +84,9 @@
 <translation id="5185386675596372454">ລຸ້ນໃໝ່ສຸດຂອງ "<ph name="EXTENSION_NAME" />" ໄດ້ປິດໃຊ້ງານ ເພາະວ່າມັນຕ້ອງການໃຫ້ມີການອະນຸຍາດເພີ່ມເຕີມ.</translation>
 <translation id="5242724311594467048">ເປີດໃຊ້ງານ "<ph name="EXTENSION_NAME" />" ບໍ?</translation>
 <translation id="5356315618422219272">Appview: <ph name="APPVIEW_TAG_NAME" /></translation>
-<translation id="5405650547142096840">ເອົາ​ອອກ​ຈາກ Chromium</translation>
+<translation id="5401149363498058930">ໂປຣແກຣມອື່ນໃນຄອມພິວເຕີຂອງທ່ານໄດ້ເພີ່ມແອັບທີ່ອາດປ່ຽນວິທີການເຮັດວຽກຂອງ Magican.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="5456409301717116725">ສ່ວນຂະຫຍາຍນີ້ລວມມີໄຟລ໌ລະຫັດ <ph name="KEY_PATH" /> . ທ່ານ​ອາດ​ຈະ​ບໍ່​ຕ້ອງ​ການ​ທີ່​ຈະ​ເຮັດ​ແນວ​ນັ້ນ​.</translation>
 <translation id="5485102783864353244">ເພີ່ມ​ແອັບ</translation>
 <translation id="5486326529110362464">ຄ່າປ້ອນເຂົ້າສໍາລັບລະຫັດສ່ວນຕົວຕ້ອງມີຢູ່.</translation>
@@ -100,7 +96,8 @@
 <translation id="5972529113578162692">ຜູ້​ຄວບ​ຄຸມ​ອຸ​ປະ​ກອນ​ນີ້​ຕ້ອງ​ການ​ໃຫ້​ຕິດ​ຕັ້ງ <ph name="EXTENSION_NAME" />. ​ບໍ່​ສາ​ມາດ​ຖອນ​ຕິດ​ຕັ້ງມັນ​ໄດ້.</translation>
 <translation id="6027032947578871493">ຜະ​ລິດ​ຕະ​ພັນ​ບໍ່​ຮູ້​ຈັກ <ph name="PRODUCT_ID" /> ຈາກ <ph name="VENDOR_NAME" /> (ເລກ​ລຳ​ດັບ <ph name="SERIAL_NUMBER" />)</translation>
 <translation id="6068932090455285721"><ph name="PRODUCT_NAME" /> ຈາກຜູ້​ຂາຍ<ph name="VENDOR_ID" /></translation>
-<translation id="6204922163963157461">ໂປຣແກຣມອື່ນໃນຄອມພິວເຕີຂອງທ່ານໄດ້ເພີ່ມແອັບທີ່ອາດປ່ຽນວິທີການເຮັດວຽກຂອງ Chromium.
+<translation id="6095301224859078530">ເອົາ​ອອກ​ຈາກ Magican</translation>
+<translation id="6106207380229131297">ໂປຣແກຣມອື່ນໃນຄອມພິວເຕີຂອງທ່ານໄດ້ເພີ່ມສ່ວນຂະຫຍາຍທີ່ອາດປ່ຽນວິທີການເຮັດວຽກຂອງ Magican.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="6220413761270491930">ການໂຫຼດສ່ວນຂະຫຍາຍຜິດ​ພາດ</translation>
@@ -121,6 +118,9 @@
 <translation id="7068383018033524534">ໄຟລ໌ Manifest ບໍ່ຖືກຕ້ອງ</translation>
 <translation id="7217838517480956708">ຜູ້​ບໍ​ລິ​ຫານ​​ເຄື່ອງຈັກ​ນີ້​ໄດ້​ຮຽກ​ຮ້ອງ​ໃຫ້ <ph name="EXTENSION_NAME" /> ທີ່​ຈະ​ຕິດ​ຕັ້ງ​. ມັນ​ບໍ່​ສາ​ມາດ​ໄດ້​ຮັບ​ການ​ໂຍກ​ຍ້າຍ​ຫຼື​ດັດ​ແກ້​.</translation>
 <translation id="7287143125007575591">ການເຂົ້າເຖິງຖືກປະຕິເສດ.</translation>
+<translation id="7598157480370807322">ໂປຣແກຣມອື່ນໃນຄອມພິວເຕີຂອງທ່ານໄດ້ເພີ່ມຮູບແບບສີສັນທີ່ອາດປ່ຽນວິທີການເຮັດວຽກຂອງ Magican.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="760353356052806707">ໂປຣແກຣມອື່ນຢູ່ໃນຄອມພິວເຕີຂອງທ່ານໄດ້ເພີ່ມແອັບທີ່ອາດຈະປ່ຽນແປງວິທີການເຮັດວຽກຂອງ Chrome ແລ້ວ.
 
 <ph name="EXTENSION_NAME" /></translation>

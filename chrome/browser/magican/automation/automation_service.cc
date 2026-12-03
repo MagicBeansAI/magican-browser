@@ -21,6 +21,8 @@
 #include "base/logging.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/headless/headless_mode_util.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
@@ -159,13 +161,167 @@ void Stop() {
 
 }  // namespace
 
+namespace {
+
+// Pending retry of a socket another browser holds. Idle unless one is due.
+base::OneShotTimer& RetryTimer() {
+  static base::NoDestructor<base::OneShotTimer> timer;
+  return *timer;
+}
+
+}  // namespace
+
+#if BUILDFLAG(IS_POSIX)
+namespace {
+
+// How long the browser waits before retrying a socket another browser holds
+// (contract v1 §1.1 as amended 3 Dec): 10 s, then 30 s, then every 60 s.
+// Each retry connects to the holder once, and the holder's acceptor logs the
+// refused peer, so the probe backs off (Opus r2 L1).
+constexpr base::TimeDelta kFirstBusyRetry = base::Seconds(10);
+constexpr base::TimeDelta kSecondBusyRetry = base::Seconds(30);
+constexpr base::TimeDelta kMaxBusyRetry = base::Seconds(60);
+
+base::TimeDelta NextBusyRetry(base::TimeDelta last) {
+  return last < kSecondBusyRetry ? kSecondBusyRetry : kMaxBusyRetry;
+}
+
+enum class StartResult { kStarted, kBusy, kFailed };
+
+// Binds `socket_path` and installs the service. `supervisor_channel`, when
+// valid, is the headless supervisor's control connection (P5-headless): the
+// lane-less control role is then refused on the socket, and the browser
+// exits when the channel closes.
+StartResult TryStart(const base::FilePath& socket_path,
+                     bool allow_unverified,
+                     base::ScopedFD supervisor_channel) {
+  std::unique_ptr<PeerVerifier> verifier =
+      PeerVerifier::Create(allow_unverified);
+  if (!verifier) {
+    return StartResult::kFailed;
+  }
+  auto service = std::make_unique<Service>();
+  // Before the socket listens, so no public control hello is ever admitted.
+  if (supervisor_channel.is_valid()) {
+    service->host.registry().SetControlOnlyOverSupervisorChannel();
+  }
+  service->server =
+      AutomationServer::Start(socket_path, &service->host, std::move(verifier));
+  if (!service->server) {
+    return AutomationServer::IsServed(socket_path) ? StartResult::kBusy
+                                                   : StartResult::kFailed;
+  }
+  // No control connection can follow the supervisor's channel, so a browser
+  // whose channel closed exits and the supervisor starts a fresh one (Opus
+  // r2), rather than idling on the profile with no control.
+  if (supervisor_channel.is_valid() &&
+      !service->server->AdoptSupervisorChannel(
+          std::move(supervisor_channel), base::BindOnce([] {
+            LOG(ERROR) << "magican automation: the supervisor's control "
+                          "channel closed; exiting";
+            // A page's beforeunload can stall this on a headless browser;
+            // the supervisor's TERM-then-KILL fallback bounds that.
+            chrome::AttemptExit();
+          }))) {
+    LOG(ERROR) << "magican automation: the supervisor's control channel "
+                  "did not start; browser.sock stays off";
+    return StartResult::kFailed;
+  }
+  // A headless browser (P5-headless b, the server form) has no window to
+  // show: no lane overlay and no menus. The socket, the lanes, their policy
+  // and the Wheel controller (quiet native input) are the desktop's; with no
+  // user at the browser, nothing ever takes the wheel back.
+  const bool headless = IsHeadlessBrowser();
+  if (!headless) {
+    service->overlay = std::make_unique<AutomationOverlayLaneObserver>(
+        service->host.registry(),
+        base::BindRepeating(
+            [](BrowserAutomationHost* host, TabKey tab, std::string_view lane,
+               std::string_view execution_id, ExecutionControlAction action) {
+              return host->RequestExecutionControl(
+                  lane, execution_id, ExecutionControlActionName(action), tab);
+            },
+            base::Unretained(&service->host)));
+    service->on_control_connection =
+        service->host.AddControlConnectionObserver(base::BindRepeating(
+            &AutomationOverlayLaneObserver::SetControlConnectionAvailable,
+            base::Unretained(service->overlay.get())));
+    service->overlay->SetControlConnectionAvailable(
+        service->host.HasControlConnection());
+  }
+  service->on_terminating =
+      browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
+  ServiceSlot() = std::move(service);
+  if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
+    ServiceSlot()->host.StartWheel();
+  }
+  if (!headless) {
+    // <data_root>/run: the menus read the desktop's host gateway token there
+    // (P1-menus), from the same directory the socket was bound in.
+    magican::menus::SetRunDirectory(socket_path.DirName());
+  }
+  return StartResult::kStarted;
+}
+
+void ScheduleBusyRetry(const base::FilePath& socket_path,
+                       bool allow_unverified,
+                       base::TimeDelta delay);
+
+void RetryBusyStart(const base::FilePath& socket_path,
+                    bool allow_unverified,
+                    base::TimeDelta delay) {
+  if (ServiceSlot()) {
+    return;
+  }
+  // Probe first, so a still-held socket costs one connect and no log line
+  // here; Start() would log "another browser serves" each time.
+  if (AutomationServer::IsServed(socket_path) ||
+      TryStart(socket_path, allow_unverified, base::ScopedFD()) ==
+          StartResult::kBusy) {
+    ScheduleBusyRetry(socket_path, allow_unverified, NextBusyRetry(delay));
+    return;
+  }
+  if (ServiceSlot()) {
+    LOG(WARNING) << "magican automation: took over " << socket_path
+                 << " after the other browser exited";
+  }
+}
+
+void ScheduleBusyRetry(const base::FilePath& socket_path,
+                       bool allow_unverified,
+                       base::TimeDelta delay) {
+  static base::NoDestructor<base::CallbackListSubscription> on_terminating;
+  if (!*on_terminating) {
+    // Stop retrying once the app terminates; Stop() handles a live service.
+    *on_terminating = browser_shutdown::AddAppTerminatingCallback(
+        base::BindOnce([] { RetryTimer().Stop(); }));
+  }
+  RetryTimer().Start(
+      FROM_HERE, delay,
+      base::BindOnce(&RetryBusyStart, socket_path, allow_unverified, delay));
+}
+
+}  // namespace
+#endif  // BUILDFLAG(IS_POSIX)
+
 void MaybeStartFromCommandLine() {
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
-  // Contract v1 §1.1: no socket without the switch; the extension and :3003
-  // serve every run then.
-  if (!command_line.HasSwitch(switches::kMagicanNativeAutomation) ||
-      ServiceSlot()) {
+  // Contract v1 §1.1: no socket while native automation is off (the
+  // kMagicanNativeAutomation kill switch); the extension and :3003 serve
+  // every run then.
+  if (!base::FeatureList::IsEnabled(
+          chrome::features::kMagicanNativeAutomation) ||
+      ServiceSlot() || RetryTimer().IsRunning()) {
+    return;
+  }
+  // The implicit <data_root>/run/browser.sock is per user, not per profile,
+  // and the first binder wins. Test binaries, scratch profiles and
+  // third-party-driven or headless launches must not take it from the
+  // user's browser; they serve only on an explicit --magican-automation-socket
+  // (default_socket_policy.h). The headless supervisor always passes one
+  // (P5-headless), so the skip rules never block a supervised server.
+  if (!ShouldBindAutomationSocket(command_line, UsingDefaultUserDataDir())) {
     return;
   }
   const base::FilePath socket_path = SocketPath(command_line);
@@ -219,70 +375,23 @@ void MaybeStartFromCommandLine() {
     return;
   }
 #endif
-  std::unique_ptr<PeerVerifier> verifier =
-      PeerVerifier::Create(allow_unverified);
-  if (!verifier) {
+  const bool supervised = supervisor_channel.is_valid();
+  if (TryStart(socket_path, allow_unverified, std::move(supervisor_channel)) !=
+      StartResult::kBusy) {
     return;
   }
-  auto service = std::make_unique<Service>();
-  // Before the socket listens, so no public control hello is ever admitted.
-  if (supervisor_channel.is_valid()) {
-    service->host.registry().SetControlOnlyOverSupervisorChannel();
-  }
-  service->server = AutomationServer::Start(socket_path, &service->host,
-                                            std::move(verifier));
-  if (!service->server) {
+  if (supervised) {
+    // The channel is closed with the failed start, so the supervisor sees
+    // EOF and decides; a supervised browser never waits on a socket.
+    LOG(ERROR) << "magican automation: " << socket_path
+               << " is held by another process; browser.sock stays off";
     return;
   }
-  // No control connection can follow the supervisor's channel, so a browser
-  // whose channel closed exits and the supervisor starts a fresh one (Opus
-  // r2), rather than idling on the profile with no control.
-  if (supervisor_channel.is_valid() &&
-      !service->server->AdoptSupervisorChannel(
-          std::move(supervisor_channel), base::BindOnce([] {
-            LOG(ERROR) << "magican automation: the supervisor's control "
-                          "channel closed; exiting";
-            // A page's beforeunload can stall this on a headless browser;
-            // the supervisor's TERM-then-KILL fallback bounds that.
-            chrome::AttemptExit();
-          }))) {
-    LOG(ERROR) << "magican automation: the supervisor's control channel "
-                  "did not start; browser.sock stays off";
-    return;
-  }
-  // A headless browser (P5-headless b, the server form) has no window to
-  // show: no lane overlay and no menus. The socket, the lanes, their policy
-  // and the Wheel controller (quiet native input) are the desktop's; with no
-  // user at the browser, nothing ever takes the wheel back.
-  const bool headless = IsHeadlessBrowser();
-  if (!headless) {
-    service->overlay = std::make_unique<AutomationOverlayLaneObserver>(
-        service->host.registry(),
-        base::BindRepeating(
-            [](BrowserAutomationHost* host, TabKey tab, std::string_view lane,
-               std::string_view execution_id, ExecutionControlAction action) {
-              return host->RequestExecutionControl(
-                  lane, execution_id, ExecutionControlActionName(action), tab);
-            },
-            base::Unretained(&service->host)));
-    service->on_control_connection =
-        service->host.AddControlConnectionObserver(base::BindRepeating(
-            &AutomationOverlayLaneObserver::SetControlConnectionAvailable,
-            base::Unretained(service->overlay.get())));
-    service->overlay->SetControlConnectionAvailable(
-        service->host.HasControlConnection());
-  }
-  service->on_terminating =
-      browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
-  ServiceSlot() = std::move(service);
-  if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
-    ServiceSlot()->host.StartWheel();
-  }
-  if (!headless) {
-    // <data_root>/run: the menus read the desktop's host gateway token there
-    // (P1-menus), from the same directory the socket was bound in.
-    magican::menus::SetRunDirectory(socket_path.DirName());
-  }
+  LOG(WARNING) << "magican automation: " << socket_path
+               << " is held by another browser; retrying after "
+               << kFirstBusyRetry.InSeconds() << " s, backing off to "
+               << kMaxBusyRetry.InSeconds() << " s";
+  ScheduleBusyRetry(socket_path, allow_unverified, kFirstBusyRetry);
 #else
   LOG(ERROR) << "magican automation: unix sockets only";
 #endif

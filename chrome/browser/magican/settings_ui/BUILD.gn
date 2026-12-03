@@ -5,6 +5,21 @@
 declare_args() {
   # Absolute path to unified-ui's build-this-mac-settings/ output.
   magican_settings_assets_dir = ""
+
+  # Only for a debug or test build that does not need the styled This Mac page.
+  # A non-debug (release) build with no assets dir fails at gn time, so This Mac
+  # never ships unstyled. Set it to true to opt out of that check.
+  magican_allow_unstyled_this_mac = false
+}
+
+# Release builds must embed the styled This Mac assets (the fallback page is
+# unstyled). Fail early instead of producing a build that quietly ships it.
+if (!is_debug && magican_settings_assets_dir == "") {
+  assert(magican_allow_unstyled_this_mac,
+         "Release builds must set magican_settings_assets_dir to " +
+             "unified-ui's build-this-mac-settings/ output, so This Mac " +
+             "settings are styled. For a build that does not need them, " +
+             "set magican_allow_unstyled_this_mac = true.")
 }
 
 if (magican_settings_assets_dir != "") {

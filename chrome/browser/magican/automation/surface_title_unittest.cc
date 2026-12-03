@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/automation/surface_title.h"
 
 #include <string>
+#include <string_view>
 
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -101,16 +102,22 @@ TEST(MagicanSurfaceTitleTest, CutNeverSplitsASurrogatePair) {
   EXPECT_EQ(u"✱ " + kept + u"…", GroupTitle(emoji, GroupMark::kNone));
 }
 
-TEST(MagicanSurfaceTitleTest, ColorMatchesTheExtension) {
+TEST(MagicanSurfaceTitleTest, ColorHashesCodePoints) {
   EXPECT_EQ(0u, GroupColorIndex("magician-exec_1"));
   EXPECT_EQ(0u, GroupColorIndex("magician-chat-abc"));
-  EXPECT_EQ(7u, GroupColorIndex("thread-1"));
-  EXPECT_EQ(7u, GroupColorIndex(""));
-  // Code points, not bytes or UTF-16 units: é, U+1F600, x.
-  EXPECT_EQ(6u, GroupColorIndex("\xC3\xA9\xF0\x9F\x98\x80x"));
-  EXPECT_EQ("orange", kGroupColorNames[GroupColorIndex("thread-1")]);
-  EXPECT_EQ("blue", kGroupColorNames[0]);
-  EXPECT_EQ("grey", kGroupColorNames[8]);
+  EXPECT_EQ(1u, GroupColorIndex("thread-1"));
+  EXPECT_EQ(1u, GroupColorIndex(""));
+  // Code points, not bytes (1) or UTF-16 units (2): é, U+1F600, x.
+  EXPECT_EQ(0u, GroupColorIndex("\xC3\xA9\xF0\x9F\x98\x80x"));
+  EXPECT_EQ("cyan", kGroupColorNames[GroupColorIndex("thread-1")]);
+}
+
+// Task groups never wear a driver hue.
+TEST(MagicanSurfaceTitleTest, ColorsAvoidDriverHues) {
+  EXPECT_EQ(3u, kGroupColorNames.size());
+  for (std::string_view name : kGroupColorNames) {
+    EXPECT_TRUE(name == "grey" || name == "cyan" || name == "pink") << name;
+  }
 }
 
 }  // namespace

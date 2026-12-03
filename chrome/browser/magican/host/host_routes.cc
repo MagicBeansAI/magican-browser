@@ -17,6 +17,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -133,6 +134,11 @@ std::string StatusBody(const settings::RouteSettings& settings) {
   gateway.Set("app_url", AppUrl(settings));
   base::DictValue body;
   body.Set("gateway", std::move(gateway));
+#if BUILDFLAG(IS_LINUX)
+  // The macOS body stays as Tauri wrote it. Linux names its platform, as
+  // the desktop's automation status does.
+  body.Set("platform", "linux");
+#endif
   return Json(body);
 }
 

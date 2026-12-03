@@ -17,6 +17,7 @@
 #include "base/logging.h"
 #include "base/strings/strcat.h"
 #include "base/strings/sys_string_conversions.h"
+#include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/platform_util_internal.h"
 #include "chrome/common/url_constants.h"
 #include "content/public/browser/browser_task_traits.h"
@@ -110,15 +111,33 @@ void OpenExternal(const GURL& url) {
     return;
   }
 
-  [[NSWorkspace sharedWorkspace]
-                openURL:ns_url
-          configuration:[NSWorkspaceOpenConfiguration configuration]
-      completionHandler:^(NSRunningApplication* app, NSError* error) {
+  NSWorkspace* workspace = NSWorkspace.sharedWorkspace;
+  void (^completion)(NSRunningApplication*, NSError*) =
+      ^(NSRunningApplication* app, NSError* error) {
         if (error) {
           LOG(WARNING) << "NSWorkspace failed to open URL "
                        << url_for_diagnostics;
         }
-      }];
+      };
+  if (url.SchemeIs(chrome::kMagicanDesktopScheme)) {
+    // Only Magican Desktop itself, verified by code signature:
+    // LaunchServices' default handler is whichever app registered the
+    // scheme, and any app can claim Desktop's bundle ID. Once Desktop is
+    // retired (one Magican.app) the link goes nowhere.
+    NSURL* desktop = magican::os::SignedDesktopApplicationURL();
+    if (!desktop) {
+      LOG(WARNING) << "No Magican Desktop to open " << url_for_diagnostics;
+      return;
+    }
+    [workspace openURLs:@[ ns_url ]
+        withApplicationAtURL:desktop
+               configuration:[NSWorkspaceOpenConfiguration configuration]
+           completionHandler:completion];
+    return;
+  }
+  [workspace openURL:ns_url
+          configuration:[NSWorkspaceOpenConfiguration configuration]
+      completionHandler:completion];
 }
 
 gfx::NativeWindow GetTopLevel(gfx::NativeView view) {

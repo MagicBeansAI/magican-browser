@@ -128,7 +128,7 @@ void EdgeService::ConfirmEnrollment() {
   }
   std::string id = base::StrCat(
       {"desktop-", base::Uuid::GenerateRandomV4().AsLowercaseString()});
-  auto body = EncodeEnrollmentExchange(ticket, id, "Magican Browser");
+  auto body = EncodeEnrollmentExchange(ticket, id, "Magican");
   if (!body) {
     status_message_ = "Could not prepare enrollment.";
     return;

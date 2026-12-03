@@ -53,7 +53,7 @@ namespace {
 
 constexpr char kUnavailable[] = "Magican Settings is unavailable";
 constexpr char kBadArguments[] = "Invalid Magican Settings arguments";
-constexpr char kEngineUnavailable[] = "No valid Magician server is selected";
+constexpr char kEngineUnavailable[] = "No valid Magican server is selected";
 constexpr size_t kMaxPendingOperations = 8;
 
 enum class Command {
@@ -737,7 +737,7 @@ base::DictValue RunEdgeAction(content::RenderFrameHost& frame,
       service ? service->GetStatus() : edge::EdgeService::Status{};
   if (!status.owner || status.origin != origin || status.working ||
       status.confirmation_pending) {
-    return SettingsUiError("Edge is unavailable or busy in Magican Browser");
+    return SettingsUiError("Edge is unavailable or busy in Magican");
   }
   if (command == Command::kSetEdgeBrowserControl) {
     if (!allowed || !status.enrolled ||

@@ -51,7 +51,7 @@ inline constexpr char kKeyringBadPlan[] =
 // Added to the provisioner's refusal of a data folder whose keys are still
 // in the macOS Keychain: the browser's copy never migrates them.
 inline constexpr char kKeyringNeedsDesktopMigration[] =
-    "Magican Browser does not read the macOS Keychain. Create the container "
+    "Magican does not read the macOS Keychain. Create the container "
     "once with Magican Desktop, which migrates this data folder's keys, then "
     "retry.";
 

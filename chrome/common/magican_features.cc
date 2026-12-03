@@ -6,8 +6,14 @@
 
 namespace chrome::features {
 
-BASE_FEATURE(kMagicanPhase3,
-             "MagicanPhase3",
-             base::FEATURE_DISABLED_BY_DEFAULT);
+// The name of each is the identifier without the leading k (MagicanPhase3,
+// MagicanNativeAutomation, MagicanRetireDesktop), as --enable-features and
+// --disable-features expect.
+BASE_FEATURE(kMagicanPhase3, base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kMagicanNativeAutomation, base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Off until the cutover (P2-12 and the signed checkpoint).
+BASE_FEATURE(kMagicanRetireDesktop, base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace chrome::features

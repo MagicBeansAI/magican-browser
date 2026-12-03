@@ -127,7 +127,7 @@ MutationAdmission DecideMutation(bool browser_owns_lifecycle,
 // briefly by the env-file sweep's retry (SweepContainerEnvFilesIfLeaseFree).
 // The service's own busy guard (one mutation at a time in this process)
 // answers it too. Fixed text (C1, 2 Dec 12:25).
-inline constexpr char kBusyText[] = "Magician is busy, try again in a moment";
+inline constexpr char kBusyText[] = "Magican is busy, try again in a moment";
 
 // What a mutation answers when the lease check failed (kRefused).
 inline constexpr char kLeaseRefusedText[] =

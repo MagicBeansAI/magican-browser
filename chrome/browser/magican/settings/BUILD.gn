@@ -16,6 +16,7 @@ source_set("core") {
     "settings_store.h",
   ]
   public_deps = [ "//base" ]
+  deps = [ "//build:buildflag_header_h" ]
 }
 
 source_set("unit_tests") {

@@ -2,6 +2,8 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//build/config/features.gni")
+
 source_set("os") {
   sources = [
     "accessibility_control.h",
@@ -33,20 +35,54 @@ source_set("permission_request") {
     "permission_request.h",
   ]
   public_deps = [ ":os" ]
+
+  # Linux (not ChromeOS): the AT-SPI toggle, the ScreenCast consent and the
+  # status-only rows, behind this target's visibility (P7-linux L8).
+  if (is_linux && use_dbus) {
+    sources += [
+      "linux/permission_request_linux.cc",
+      "linux/permission_request_linux.h",
+    ]
+    deps = [
+      "//base",
+      "//chrome/browser/magican/os/linux",
+      "//chrome/browser/magican/os/linux:capture",
+      "//dbus",
+    ]
+  }
 }
 
 source_set("credential_store_mutation") {
-  visibility = [ "//chrome/browser/magican/credential:credential" ]
+  visibility = [
+    "//chrome/browser/magican/credential:credential",
+    "//chrome/browser/magican/os/linux:unit_tests",
+  ]
   sources = [
     "credential_store_mutation.cc",
     "credential_store_mutation.h",
   ]
   public_deps = [ ":os" ]
+
+  # Linux (not ChromeOS): the Secret Service store and its mutation, quiet
+  # reads included, behind this target's visibility (P7-linux L3).
+  if (is_linux && use_dbus) {
+    sources += [
+      "linux/secret_service_linux.cc",
+      "linux/secret_service_linux.h",
+    ]
+    public_deps += [
+      # secret_service_linux.h names linux_peer::ProcessFacts.
+      "//chrome/browser/magican/common:linux_peer",
+      "//chrome/browser/magican/os/linux",
+    ]
+    deps = [ "//dbus" ]
+  }
 }
 
 source_set("url_handler") {
   visibility = [
     "//chrome/browser:core",
+    "//chrome/browser/magican/desktop_retire:desktop_retire",
     "//chrome/browser/magican/setup:setup",
   ]
   sources = [
@@ -58,7 +94,10 @@ source_set("url_handler") {
       "url_handler_mac.h",
       "url_handler_mac.mm",
     ]
-    frameworks = [ "AppKit.framework" ]
+    frameworks = [
+      "AppKit.framework",
+      "Security.framework",
+    ]
   }
   public_deps = [
     ":os",

@@ -210,7 +210,7 @@ TEST(MagicanLifecycleOwner, MutationNeedsOwnershipAndTheLease) {
 TEST(MagicanLifecycleOwner, RefusedMutationsAnswerFixedTexts) {
   EXPECT_EQ(
       MutationRefusalText(DecideMutation(true, RunLockResult::kHeldElsewhere)),
-      "Magician is busy, try again in a moment");
+      "Magican is busy, try again in a moment");
   EXPECT_EQ(MutationRefusalText(MutationAdmission::kBusy), kBusyText);
   EXPECT_EQ(MutationRefusalText(MutationAdmission::kNotOwner),
             "Managed by Magican Desktop");

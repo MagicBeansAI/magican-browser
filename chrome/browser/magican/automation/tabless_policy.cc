@@ -19,9 +19,10 @@ namespace magican::automation::tabless {
 // Mac Headless runs to tab-less lanes and Headed runs to isolated visible
 // lanes, both served only by the store this feature builds. Without it a
 // normal desktop launch answers magican_unavailable for both. The store
-// still exists only with --magican-native-automation (the host does), and
-// --disable-features=MagicanTablessLanes turns it off. Off elsewhere: the
-// Linux supervisor enables it in its argv until S6.
+// still exists only with chrome::features::kMagicanNativeAutomation (on by
+// default; the host does), and --disable-features=MagicanTablessLanes turns
+// it off. Off elsewhere: the Linux supervisor enables it in its argv until
+// S6.
 BASE_FEATURE(kMagicanTablessLanes,
              "MagicanTablessLanes",
 #if BUILDFLAG(IS_MAC)

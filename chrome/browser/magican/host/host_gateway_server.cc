@@ -39,28 +39,45 @@
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
-#include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
-#include "chrome/browser/magican/host/host_group2.h"
-#include "chrome/browser/magican/host/host_group3.h"
-#include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/host_routes.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/host/host_group2.h"
+#include "chrome/browser/magican/host/host_group3.h"
+#include "chrome/browser/magican/host/host_group4.h"
+#endif
+
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/host/host_routes_linux.h"
+#endif
 
 namespace magican::host {
 namespace {
 
 constexpr uint16_t kPublicPort = 3017;
-constexpr uint16_t kDesktopPort = 3018;
 constexpr int kConnectionLimit = 32;
 constexpr auto kIoDeadline = base::Seconds(15);
 constexpr auto kInitialTokenRetry = base::Seconds(1);
 constexpr auto kMaxTokenRetry = base::Seconds(30);
+constexpr auto kInitialBindRetry = base::Seconds(1);
+constexpr auto kMaxBindRetry = base::Seconds(30);
+#if BUILDFLAG(IS_MAC)
+constexpr uint16_t kDesktopPort = 3018;
 // Tauri's read and write deadlines do not include time spent in its handler.
 constexpr auto kResponseStartDeadline = base::Seconds(130);
+// SO_NOSIGPIPE on the socket covers every send.
+constexpr int kSendFlags = 0;
+#else
+// Linux has no SO_NOSIGPIPE: ask each send not to raise SIGPIPE.
+constexpr int kSendFlags = MSG_NOSIGNAL;
+#endif
 constexpr base::TaskTraits kSocketTaskTraits{
     base::MayBlock(), base::WithBaseSyncPrimitives(),
     base::TaskPriority::USER_VISIBLE,
@@ -79,7 +96,9 @@ struct ServerState : base::RefCountedThreadSafe<ServerState> {
 
 sockaddr_in Loopback(uint16_t port) {
   sockaddr_in address = {};
+#if BUILDFLAG(IS_MAC)
   address.sin_len = sizeof(address);
+#endif
   address.sin_family = AF_INET;
   address.sin_port = htons(port);
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -87,10 +106,14 @@ sockaddr_in Loopback(uint16_t port) {
 }
 
 bool SetSocketOptions(int fd) {
+#if BUILDFLAG(IS_MAC)
   constexpr int kEnabled = 1;
   return base::SetNonBlocking(fd) && base::SetCloseOnExec(fd) &&
          setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &kEnabled,
                     sizeof(kEnabled)) == 0;
+#else
+  return base::SetNonBlocking(fd) && base::SetCloseOnExec(fd);
+#endif
 }
 
 base::ScopedFD NewSocket() {
@@ -147,7 +170,7 @@ bool SendAll(int fd,
              int wake,
              base::TimeTicks deadline) {
   while (!bytes.empty() && WaitFor(fd, POLLOUT, wake, deadline)) {
-    const ssize_t n = send(fd, bytes.data(), bytes.size(), 0);
+    const ssize_t n = send(fd, bytes.data(), bytes.size(), kSendFlags);
     if (n > 0) {
       bytes = bytes.subspan(static_cast<size_t>(n));
     } else if (n == 0 ||
@@ -173,8 +196,8 @@ settings::RouteSettings LoadRouteSettings() {
   if (home.empty() || !home.IsAbsolute()) {
     return {};
   }
-  const auto document =
-      settings::ReadConfigFile(settings::ConfigPathForHome(home, "macos"));
+  const auto document = settings::ReadConfigFile(
+      settings::ConfigPathForHome(home, settings::CurrentOsName()));
   if (!document.has_value()) {
     return {};
   }
@@ -214,6 +237,7 @@ void SendError(int fd,
   SendAll(fd, reply, wake, base::TimeTicks::Now() + kIoDeadline);
 }
 
+#if BUILDFLAG(IS_MAC)
 class HelperResponse : public base::RefCountedThreadSafe<HelperResponse> {
  public:
   void Publish(helpers::DesktopRouteReply response) {
@@ -245,7 +269,8 @@ void ServeHelperRoute(int fd,
   settings::AssistPolicy policy;
   if (head.path == "/host/contextual-assist/open") {
     auto config = settings::ReadConfigFile(
-        settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
+        settings::ConfigPathForHome(base::GetHomeDir(),
+                                    settings::CurrentOsName()));
     auto loaded =
         config.has_value() ? settings::ReadAssistPolicy(*config) : std::nullopt;
     if (!loaded) {
@@ -368,7 +393,44 @@ std::optional<PermissionWords> ReadDesktopPermissions(std::string_view request,
         base::as_string_view(base::span(buffer).first(static_cast<size_t>(n))));
   }
 }
+#endif  // BUILDFLAG(IS_MAC)
 
+#if BUILDFLAG(IS_LINUX)
+// Linux: the browser answers every admitted request itself. There is no
+// desktop to forward to, so a route without a Linux handler answers 501.
+void ServeLinux(int fd, int wake, std::string_view request) {
+  const auto parsed = ParseGatewayRequestHead(request);
+  if (!parsed) {
+    return;
+  }
+  const GatewayRequestHead& head = *parsed;
+  const size_t header_end = request.find("\r\n\r\n");
+  const std::string_view body = header_end == std::string_view::npos
+                                    ? std::string_view()
+                                    : request.substr(header_end + 4);
+
+  std::optional<settings::RouteSettings> settings;
+  PermissionWords words;
+  if (head.method == "GET" && head.path == "/host/permissions/status") {
+    words = ReadLinuxPermissionWords();
+  } else if (head.method == "GET" && (head.path == "/host/runtime/endpoints" ||
+                                      head.path == "/host/status" ||
+                                      head.path == "/host/presence/status")) {
+    settings = LoadRouteSettings();
+  }
+
+  std::optional<RouteReply> reply =
+      ReplyForAppOpen(head.method, head.path, body, &OpenRegisteredAppPath);
+  if (!reply) {
+    reply = ReplyForRoute(head.method, head.path, true, settings, words);
+  }
+  SendRouteReply(
+      fd, wake,
+      reply ? *reply : ReplyForLinuxHost(head.method, head.path, body, wake));
+}
+#endif  // BUILDFLAG(IS_LINUX)
+
+#if BUILDFLAG(IS_MAC)
 void ServeChecked(int fd, int wake, std::string_view request) {
   const auto parsed = ParseGatewayRequestHead(request);
   if (!parsed) {
@@ -408,8 +470,8 @@ void ServeChecked(int fd, int wake, std::string_view request) {
     settings = LoadRouteSettings();
   }
 
-  std::optional<RouteReply> reply = ReplyForAppOpen(
-      head.method, head.path, body, &OpenRegisteredAppPath);
+  std::optional<RouteReply> reply =
+      ReplyForAppOpen(head.method, head.path, body, &OpenRegisteredAppPath);
   if (!reply) {
     reply = ReplyForRoute(head.method, head.path, true, settings, words);
   }
@@ -428,6 +490,7 @@ void ServeChecked(int fd, int wake, std::string_view request) {
   }
   SendRouteReply(fd, wake, *reply);
 }
+#endif  // BUILDFLAG(IS_MAC)
 
 void ServeConnection(base::ScopedFD fd,
                      scoped_refptr<ServerState> state,
@@ -444,7 +507,9 @@ void ServeConnection(base::ScopedFD fd,
   std::string request;
   size_t frame_size = 0;
   size_t received = 0;
+#if BUILDFLAG(IS_MAC)
   bool checked = false;
+#endif
   RequestAdmission admission = RequestAdmission::kAllowed;
   while (frame_size == 0 || received < frame_size) {
     const ssize_t n = Receive(fd.get(), buffer, wake, deadline);
@@ -466,7 +531,9 @@ void ServeConnection(base::ScopedFD fd,
         return;
       }
       frame_size = head->frame_size;
+#if BUILDFLAG(IS_MAC)
       checked = IsCheckedHostRoute(head->method, head->path);
+#endif
       admission = AdmitGatewayRequest(*head, tokens.host, tokens.messages);
     }
     if (received > frame_size) {
@@ -491,18 +558,20 @@ void ServeConnection(base::ScopedFD fd,
     case RequestAdmission::kAllowed:
       break;
   }
+#if BUILDFLAG(IS_LINUX)
+  // No forward table on Linux: the checkpoint gate only chooses between the
+  // browser and Tauri, and Linux has no Tauri.
+  ServeLinux(fd.get(), wake, request);
+#else
   if (checked) {
     ServeChecked(fd.get(), wake, request);
     return;
   }
   ForwardRequest(fd.get(), request, wake);
+#endif
 }
 
-void RunHostGateway(base::ScopedFD wake) {
-  const base::FilePath root = ResolveGatewayRuntimeRoot();
-  if (!BrowserOwnsHostGateway(root) || Stopping(wake.get())) {
-    return;
-  }
+base::ScopedFD BindPublicListener() {
   base::ScopedFD listener = NewSocket();
   const sockaddr_in address = Loopback(kPublicPort);
   constexpr int kEnabled = 1;
@@ -512,8 +581,40 @@ void RunHostGateway(base::ScopedFD wake) {
       bind(listener.get(), reinterpret_cast<const sockaddr*>(&address),
            sizeof(address)) != 0 ||
       listen(listener.get(), kConnectionLimit) != 0) {
-    PLOG(WARNING) << "Magican host gateway could not bind 127.0.0.1:3017";
+    return {};
+  }
+  return listener;
+}
+
+// True when `wake` fires (the browser is stopping) within `delay`.
+bool WokenWithin(int wake, base::TimeDelta delay) {
+  pollfd fd{wake, POLLIN, 0};
+  const int timeout = static_cast<int>(
+      std::min<int64_t>(delay.InMillisecondsRoundedUp(), INT_MAX));
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  return HANDLE_EINTR(poll(&fd, 1, timeout)) != 0;
+}
+
+void RunHostGateway(base::ScopedFD wake) {
+  const base::FilePath root = ResolveGatewayRuntimeRoot();
+  if (!BrowserOwnsHostGateway(root) || Stopping(wake.get())) {
     return;
+  }
+  // Another process may still hold the port, such as an old Magican Desktop
+  // that is quitting after the owner handover (Fable r3-1). Retry with
+  // backoff for as long as the browser owns the gateway, so a later quit
+  // never leaves :3017 unserved until a restart.
+  base::ScopedFD listener;
+  auto bind_delay = kInitialBindRetry;
+  bool warned_bind = false;
+  while (!(listener = BindPublicListener()).is_valid()) {
+    PLOG_IF(WARNING, !warned_bind)
+        << "Magican host gateway could not bind 127.0.0.1:3017; retrying";
+    warned_bind = true;
+    if (WokenWithin(wake.get(), bind_delay) || !BrowserOwnsHostGateway(root)) {
+      return;
+    }
+    bind_delay = std::min(bind_delay * 2, kMaxBindRetry);
   }
   auto state = base::MakeRefCounted<ServerState>(std::move(wake));
   // An empty pair allows only token-exempt requests. Each accepted connection

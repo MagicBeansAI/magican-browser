@@ -7,7 +7,7 @@
 
 namespace magican::credential {
 
-// macOS only. A missing home does not crash. Not gated on
+// macOS and Linux (not ChromeOS). A missing home does not crash. Not gated on
 // --magican-native-automation. Does not bind port 3017 or 3018 and does not
 // create run/host-gateway.owner.
 void MaybeStartCredentialBridge();

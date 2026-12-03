@@ -310,7 +310,7 @@ class InstallerConfig:
     shlib_perms: int
     use_static_angle: bool = False
 
-    # From chromium-browser.info or google-chrome.info
+    # From magican-browser.info or google-chrome.info
     info_vars: dict[str, str] = dataclasses.field(default_factory=dict)
 
     # From version.txt
@@ -424,6 +424,13 @@ class InstallerConfig:
         config = cls(**data)
         config.rpm_package_filename = f"{config.package_orig}-{config.channel}"
         config.desktop_exec = f"/usr/bin/{config.usr_bin_symlink_name}"
+        if (
+            config.branding != "google_chrome"
+            and config.channel == "stable"
+        ):
+            # Magican: the menu entry runs /usr/bin/magican-browser (the
+            # alternatives link), as the design specifies.
+            config.desktop_exec = f"/usr/bin/{config.package_orig}"
         config.desktop_icon = config.info_vars["PACKAGE"]
         return config
 
@@ -498,7 +505,7 @@ class InstallerConfig:
             / (
                 "google-chrome.info"
                 if branding == "google_chrome"
-                else "chromium-browser.info"
+                else "magican-browser.info"
             )
         )
 
@@ -567,9 +574,12 @@ class InstallerConfig:
 
     def get_binary_artifacts(self) -> list[Artifact]:
         progname = self.info_vars["PROGNAME"]
+        # The browser's name in the build output; Magican installs it as
+        # PROGNAME (magican-browser) but the build still makes `chrome`.
+        build_progname = self.info_vars.get("BUILD_PROGNAME", progname)
         artifacts = [
             Artifact(
-                f"{progname}.stripped",
+                f"{build_progname}.stripped",
                 progname,
                 ArtifactType.BINARY,
                 StandardPermissions.EXECUTABLE,
@@ -647,7 +657,7 @@ class InstallerConfig:
         if self.include_setuid_sandbox:
             artifacts.append(
                 Artifact(
-                    f"{progname}_sandbox.stripped",
+                    f"{build_progname}_sandbox.stripped",
                     "chrome-sandbox",
                     ArtifactType.BINARY,
                     StandardPermissions.SANDBOX,
@@ -827,6 +837,13 @@ class InstallerConfig:
         self.logo_resources_png = " " + " ".join(logo_resources_png)
         return artifacts
 
+    def _launch_name(self) -> str:
+        """File under INSTALLDIR that the /usr/bin links point at."""
+        if self.info_vars.get("WRAPPER") == "none":
+            # Magican: the browser binary itself (no wrapper script).
+            return self.info_vars["PROGNAME"]
+        return self.info_vars["PACKAGE"]
+
     def get_desktop_integration_artifacts(self) -> list[Artifact]:
         artifacts = []
 
@@ -842,15 +859,18 @@ class InstallerConfig:
                 )
             )
 
-        # wrapper script
-        artifacts.append(
-            Artifact(
-                "installer/common/wrapper",
-                self.info_vars["PACKAGE"],
-                ArtifactType.TEMPLATE,
-                StandardPermissions.EXECUTABLE,
+        # wrapper script. Magican installs the real binary under PACKAGE's
+        # name (WRAPPER=none) so the path Magician's peer check admits is the
+        # browser itself.
+        if self.info_vars.get("WRAPPER") != "none":
+            artifacts.append(
+                Artifact(
+                    "installer/common/wrapper",
+                    self.info_vars["PACKAGE"],
+                    ArtifactType.TEMPLATE,
+                    StandardPermissions.EXECUTABLE,
+                )
             )
-        )
 
         # Host system integration files are only applicable to DEB and RPM
         # packages. Flatpak exports applications via standard Flatpak
@@ -864,7 +884,7 @@ class InstallerConfig:
         if package_orig and package_orig != self.info_vars["PACKAGE"]:
             link_target = os.path.join(
                 self.info_vars["INSTALLDIR"],
-                self.info_vars["PACKAGE"],
+                self._launch_name(),
             )
             artifacts.append(
                 Artifact(
@@ -880,7 +900,7 @@ class InstallerConfig:
         if self.usr_bin_symlink_name:
             link_target = os.path.join(
                 self.info_vars["INSTALLDIR"],
-                self.info_vars["PACKAGE"],
+                self._launch_name(),
             )
             artifacts.append(
                 Artifact(
@@ -897,7 +917,7 @@ class InstallerConfig:
             if self.channel not in ["beta", "unstable", "canary"]:
                 self.uri_scheme = "x-scheme-handler/google-chrome;"
         else:
-            self.uri_scheme = "x-scheme-handler/chromium;"
+            self.uri_scheme = "x-scheme-handler/magican;"
 
         # apparmor profile
         artifacts.append(

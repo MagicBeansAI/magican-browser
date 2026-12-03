@@ -25,8 +25,9 @@
 namespace magican::automation::tabless {
 
 // Tab-less lanes and isolated visible lanes. On by default on macOS (T5's
-// engine cutover depends on it), off elsewhere. Needs
-// --magican-native-automation too: the host that reads it exists only then.
+// engine cutover depends on it), off elsewhere. Needs chrome::features::
+// kMagicanNativeAutomation too (on by default): the host that reads it exists
+// only then.
 BASE_DECLARE_FEATURE(kMagicanTablessLanes);
 
 // Contract v1.3: the control hello's `tabless.version`.

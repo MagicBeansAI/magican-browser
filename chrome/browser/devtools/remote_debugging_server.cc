@@ -44,6 +44,10 @@
 #include "third_party/blink/public/public_buildflags.h"
 #include "ui/base/resource/resource_bundle.h"
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/automation/default_socket_policy.h"
+#endif
+
 namespace {
 
 bool g_tethering_enabled = false;
@@ -343,20 +347,25 @@ RemoteDebuggingServer::GetInstance(PrefService* local_state) {
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
 
-#if defined(OFFICIAL_BUILD)
-  // Magican: with native automation on, browser.sock and its lane policy are
-  // the only automation channel. No debug port, pipe or chrome://inspect
-  // server bypasses them (P5-headless S3,
-  // plans/work/out/design-C2-p5-headless-shell.md §4).
-  // Without a debug switch nothing was asked for, so no admin message is
-  // printed; chrome://inspect's server stays off either way.
-  if (command_line.HasSwitch(switches::kMagicanNativeAutomation)) {
+#if defined(OFFICIAL_BUILD) && (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX))
+  // Magican (user decision, 3 Dec): on a desktop launch, remote debugging
+  // follows stock Chromium's own rules beside browser.sock. A raw debug port
+  // is refused on the default profile, chrome://inspect's per-connection
+  // approval works, and an attached outside debugger marks the tab "Another
+  // app is controlling this tab" (P4-foreign, ChromeDevToolsManagerDelegate::
+  // ClientAttached). Only the supervised headless server
+  // (--magican-control-fd) refuses every debug port, pipe and chrome://inspect
+  // server: no user is there to approve a connection, and browser.sock with
+  // its lane policy is its only automation channel (P5-headless S3,
+  // plans/work/out/design-C2-p5-headless-shell.md §4). Without a debug switch
+  // nothing was asked for, so no admin message is printed.
+  if (command_line.HasSwitch(magican::automation::kControlFdSwitch)) {
     if (!command_line.HasSwitch(switches::kRemoteDebuggingPipe) &&
         !command_line.HasSwitch(::switches::kRemoteDebuggingPort)) {
       return base::unexpected(NotStartedReason::kNotRequested);
     }
-    LOG(WARNING) << "magican automation: remote debugging is off while "
-                    "native automation is on";
+    LOG(WARNING) << "magican automation: remote debugging is off on the "
+                    "supervised headless server";
     return base::unexpected(NotStartedReason::kDisabledByPolicy);
   }
 #endif

@@ -1061,24 +1061,22 @@ void OmniboxViewViews::CycleMagicanVerb() {
   SetMagicanVerb(NextMagicanVerb(magican_verb_), /*announce=*/true);
 }
 
+void OmniboxViewViews::SelectMagicanVerb(MagicanVerb verb) {
+  if (!location_bar_view_ || !location_bar_view_->CanUseMagicanVerbs() ||
+      verb == magican_verb_) {
+    return;
+  }
+  SetMagicanVerb(verb, /*announce=*/true);
+}
+
 void OmniboxViewViews::SetMagicanVerb(MagicanVerb verb, bool announce) {
   magican_verb_ = verb;
-  int label_id = IDS_MAGICAN_OMNIBOX_GO;
-  switch (verb) {
-    case MagicanVerb::kGo:
-      break;
-    case MagicanVerb::kDo:
-      label_id = IDS_MAGICAN_OMNIBOX_DO;
-      break;
-    case MagicanVerb::kTeach:
-      label_id = IDS_MAGICAN_OMNIBOX_TEACH;
-      break;
-  }
   controller()->edit_model()->SetAutocompleteEnabled(!IsMagicanPrompt());
   if (IsMagicanPrompt()) {
     controller()->StopAutocomplete(/*clear_result=*/true);
   }
-  location_bar_view_->UpdateMagicanVerbChip(label_id, announce);
+  location_bar_view_->UpdateMagicanVerbChip(static_cast<size_t>(verb),
+                                            announce);
 #if BUILDFLAG(IS_MAC)
   auto* panel =
       MagicanSidePanelCoordinator::From(location_bar_view_->browser());

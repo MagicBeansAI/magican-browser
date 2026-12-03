@@ -37,12 +37,14 @@
 #include "chrome/browser/status_icons/status_tray.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/grit/generated_resources.h"
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/accelerators/command.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
 #include "ui/base/models/menu_separator_types.h"
 #include "ui/base/page_transition_types.h"
@@ -62,8 +64,6 @@ namespace {
 constexpr char16_t kQuickAutomateLabel[] = u"Quick Automate…";
 constexpr char16_t kOpenAppLabel[] = u"Open App";
 constexpr char16_t kViewLogsLabel[] = u"View Logs…";
-constexpr char16_t kRestartLabel[] = u"Restart Magican";
-constexpr char16_t kQuitLabel[] = u"Quit Magican";
 
 // Open App lands on Home, as Desktop's open_app (tray.rs:1053) does.
 constexpr char kHomeUrl[] = "magican://home";
@@ -190,10 +190,14 @@ class MagicanShellController::HotkeyRegistrar
 MagicanShellController::MagicanShellController() {
   // Restart and Quit are the browser's own: always owned. Desktop shows the
   // ⌘Q it binds for Quit (tray.rs:379-382).
-  TrayItem quit(TraySlot::kApp, kQuitLabel, base::BindRepeating(&QuitBrowser));
+  TrayItem quit(TraySlot::kApp,
+                l10n_util::GetStringUTF16(IDS_MAGICAN_TRAY_QUIT),
+                base::BindRepeating(&QuitBrowser));
   quit.accelerator = ui::Accelerator(ui::VKEY_Q, ui::EF_COMMAND_DOWN);
   tray_menu_.SetOwned(
-      tray_menu_.AddDuty({TrayItem(TraySlot::kApp, kRestartLabel,
+      tray_menu_.AddDuty({TrayItem(TraySlot::kApp,
+                                   l10n_util::GetStringUTF16(
+                                       IDS_MAGICAN_TRAY_RESTART),
                                    base::BindRepeating(&RestartBrowser)),
                           std::move(quit)}),
       true);

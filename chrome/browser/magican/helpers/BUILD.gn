@@ -7,11 +7,13 @@ import("//build/config/mac/rules.gni")
 assert(is_mac)
 
 declare_args() {
-  # Directory containing the Magician unified UI and desktop Vite outputs,
-  # staged as ui/ and orb/. An empty value keeps the slice 1 app usable.
+  # Directory containing the Magician unified UI helper and helper-orb Vite
+  # outputs, staged as ui/ and orb/. An empty value keeps the slice 1 app
+  # usable.
   magican_helper_assets_dir = ""
 
-  # A checkpoint-staged Rust staticlib, Vosk runtime/model and Swift binary.
+  # A checkpoint-staged Rust staticlib (Magician native/helper-voice), Vosk
+  # runtime/model and Swift binary.
   magican_helper_voice_dir = ""
 }
 

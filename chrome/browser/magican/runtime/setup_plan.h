@@ -193,7 +193,7 @@ std::optional<std::string> LanConsentLine(const RuntimeConfig& current,
 // GET /api/magician/v2/server/settings on this Mac's server, with the
 // stored signed-in engine session. Only a 2xx allows the share.
 inline constexpr char kLanNeedsOwnerText[] =
-    "Sign in as the owner to share Magician on your network.";
+    "Sign in as the owner to share Magican on your network.";
 // The same refusal for a Settings save that would recreate a shared
 // container (restart_with_new_config; C1, 3 Dec 04:05).
 inline constexpr char kLanRestartNeedsOwnerText[] =
@@ -268,7 +268,7 @@ std::optional<std::string> LanIdentityRefusal(const RuntimeConfig& current,
 // first install is always on this Mac only; the page offers sharing only
 // after the owner has signed in.
 inline constexpr char kLanNeedsInstalledServerText[] =
-    "Install Magician on this Mac only first, then sign in, then share it "
+    "Install Magican on this Mac only first, then sign in, then share it "
     "on your network.";
 
 // check_and_request_consent's summary (setup.rs:773-800).
@@ -300,7 +300,7 @@ inline constexpr char kContainerReviewMessage[] =
 inline constexpr char kNativeReviewMessage[] =
     "Review the native backend installation.";
 inline constexpr char kLocalConnectedMessage[] =
-    "Connected to the local Magician backend.";
+    "Connected to the local Magican backend.";
 // Vendor-neutral since P4-setup-split (C2 review M-6): the outer gate may be
 // any access proxy, and pairing goes through EdgeService.
 inline constexpr char kRemoteEnrollMessage[] =

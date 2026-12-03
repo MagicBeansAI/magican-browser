@@ -13,6 +13,7 @@
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/color/chrome_color_mixer.h"
 #include "chrome/browser/ui/color/chrome_color_provider_utils.h"
+#include "chrome/browser/ui/color/magican_color_mixer.h"
 #include "chrome/browser/ui/color/material_chrome_color_mixer.h"
 #include "chrome/browser/ui/color/material_new_tab_page_color_mixer.h"
 #include "chrome/browser/ui/color/material_omnibox_color_mixer.h"
@@ -78,6 +79,7 @@ void AddChromeColorMixers(ui::ColorProvider* provider,
   AddOmniboxColorMixer(provider, key);
   AddProductSpecificationsColorMixer(provider, key);
   AddTabStripColorMixer(provider, key);
+  AddMagicanColorMixer(provider, key);
 
   AddMaterialChromeColorMixer(provider, key);
   AddMaterialNewTabPageColorMixer(provider, key);

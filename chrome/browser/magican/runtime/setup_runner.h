@@ -37,7 +37,7 @@ using SetupResult = base::expected<base::Value, std::string>;
 // mark onboarding complete unchecked. Without the flag finish_setup only
 // closes the page.
 inline constexpr char kOnboardingCompletionNotSupported[] =
-    "Finishing onboarding is not available in Magican Browser yet. Finish "
+    "Finishing onboarding is not available in Magican yet. Finish "
     "it in Magican Desktop.";
 
 // approve_setup's Failed text when the selection's one save, at the end,
@@ -46,7 +46,7 @@ inline constexpr char kOnboardingCompletionNotSupported[] =
 // meanwhile into one the writer refuses, or a lost owner. Fixed, with
 // nothing of the save's error, which may name a path.
 inline constexpr char kSetupSaveFailedText[] =
-    "Magician started, but the new settings could not be saved. Setup will "
+    "Magican started, but the new settings could not be saved. Setup will "
     "use the previous settings next time; run setup again to save them.";
 
 // get_setup_options (setup.rs:271-283).

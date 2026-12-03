@@ -51,11 +51,11 @@ inline constexpr char kEngineOwnedEnvFileText[] =
 // save's refusal when the backend would skip the saved value. Fixed texts:
 // no line, key or value is named.
 inline constexpr char kEnvFileStopsText[] =
-    "Magician stops reading this file at a line it can't parse, so the "
+    "Magican stops reading this file at a line it can't parse, so the "
     "values marked as not loading are skipped. Fix that line, then restart.";
 inline constexpr char kWontLoadPreview[] = "Won't load";
 inline constexpr char kEnvSaveWontLoadText[] =
-    "Nothing was saved: Magician stops reading the environment file at an "
+    "Nothing was saved: Magican stops reading the environment file at an "
     "earlier line, so it would skip this value. Fix that line first.";
 
 // A save's refusal when the file changed between its read and its write
