@@ -55,7 +55,11 @@ source_set("credential_store_mutation") {
       "linux/secret_service_linux.cc",
       "linux/secret_service_linux.h",
     ]
-    public_deps += [ "//chrome/browser/magican/os/linux" ]
+    public_deps += [
+      # secret_service_linux.h names linux_peer::ProcessFacts.
+      "//chrome/browser/magican/common:linux_peer",
+      "//chrome/browser/magican/os/linux",
+    ]
     deps = [ "//dbus" ]
   }
 }
@@ -88,6 +92,7 @@ source_set("login_item_mutation") {
 source_set("url_handler") {
   visibility = [
     "//chrome/browser:core",
+    "//chrome/browser/magican/desktop_retire:desktop_retire",
     "//chrome/browser/magican/setup:setup",
   ]
   sources = [
@@ -99,7 +104,10 @@ source_set("url_handler") {
       "url_handler_mac.h",
       "url_handler_mac.mm",
     ]
-    frameworks = [ "AppKit.framework" ]
+    frameworks = [
+      "AppKit.framework",
+      "Security.framework",
+    ]
   }
   if (is_linux) {
     # P7-linux L12: platform_util::OpenExternal, registered by the browser.

@@ -9,6 +9,47 @@ for icon in @@logo_resources_png; do
   "$XDG_ICON_RESOURCE" uninstall --size "${size}" "@@PACKAGE"
 done
 
+# Magican (P7-linux L15): on final removal ("remove" for Debian/Ubuntu, "0" for
+# RPM) take our desktop ids out of the legacy system defaults list. Only exact
+# ids are removed, in any position of an entry; the other apps in an entry keep
+# their order, an entry that becomes empty is dropped, and every other line is
+# written back unchanged.
+if [ "$1" = "remove" ] || [ "$1" = "0" ]; then
+  MAGICAN_DEFAULTS_LIST="/usr/share/applications/defaults.list"
+  # Replaced atomically (a temp file in the same directory, renamed over the
+  # list), never truncated in place. A symlink is left alone: it may point
+  # outside the directory, so we neither follow nor replace it.
+  if [ -f "$MAGICAN_DEFAULTS_LIST" ] && [ ! -L "$MAGICAN_DEFAULTS_LIST" ]; then
+    MAGICAN_DEFAULTS_NEW="$MAGICAN_DEFAULTS_LIST.magican.$$"
+    if awk -v id1="@@PACKAGE.desktop" -v id2="@@rdn_desktop.desktop" '
+      /^[ \t]*#/ || index($0, "=") == 0 { print; next }
+      {
+        eq = index($0, "=")
+        key = substr($0, 1, eq - 1)
+        n = split(substr($0, eq + 1), tok, ";")
+        out = ""; kept = 0; dropped = 0
+        for (i = 1; i <= n; i++) {
+          if (tok[i] == id1 || tok[i] == id2) { dropped = 1; continue }
+          if (tok[i] == "") continue
+          out = out tok[i] ";"; kept++
+        }
+        if (!dropped) { print; next }
+        if (kept > 0) print key "=" out
+      }' "$MAGICAN_DEFAULTS_LIST" > "$MAGICAN_DEFAULTS_NEW" &&
+      chmod --reference="$MAGICAN_DEFAULTS_LIST" "$MAGICAN_DEFAULTS_NEW" &&
+      { chown --reference="$MAGICAN_DEFAULTS_LIST" "$MAGICAN_DEFAULTS_NEW" || true; } &&
+      { sync "$MAGICAN_DEFAULTS_NEW" 2>/dev/null || true; } &&
+      mv -f "$MAGICAN_DEFAULTS_NEW" "$MAGICAN_DEFAULTS_LIST"; then
+      :
+    else
+      # Any failure (full disk, failed copy of the mode): keep the original
+      # untouched and say so. The stale entry is harmless; the file is not.
+      echo "Could not update $MAGICAN_DEFAULTS_LIST; left unchanged." >&2
+      rm -f "$MAGICAN_DEFAULTS_NEW"
+    fi
+  fi
+fi
+
 # Update cache of .desktop file MIME types. Non-fatal since it's just a cache.
 update-desktop-database > /dev/null 2>&1 || true
 

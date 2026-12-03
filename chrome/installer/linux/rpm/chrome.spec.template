@@ -62,7 +62,6 @@ install -m 755 -d \
   "$RPM_BUILD_ROOT/opt" \
   "$RPM_BUILD_ROOT/usr"
 # This is hard coded for now
-cp -a "@@staging_dir/etc/" "$RPM_BUILD_ROOT/"
 cp -a "@@staging_dir/opt/" "$RPM_BUILD_ROOT/"
 cp -a "@@staging_dir/usr/" "$RPM_BUILD_ROOT/"
 
@@ -85,7 +84,6 @@ rm -rf "$RPM_BUILD_ROOT"
 
 # Be explicit about the files we scatter throughout the system we don't
 # accidentally "own" stuff that's not ours (crbug.com/40194046).
-/etc/cron.daily/@@PACKAGE
 %ghost %attr(755,root,root) /usr/bin/@@package_orig
 /usr/bin/@@usr_bin_symlink_name
 /usr/share/appdata/@@PACKAGE.appdata.xml
@@ -125,27 +123,8 @@ add_nss_symlinks
 
 remove_udev_symlinks
 
-if [ ! -e "$DEFAULTS_FILE" ]; then
-  echo 'repo_add_once="true"' > "$DEFAULTS_FILE"
-fi
-
-. "$DEFAULTS_FILE"
-
-if [ "$repo_add_once" = "true" ]; then
-  determine_rpm_package_manager
-
-  for PACKAGEMANAGER in ${PACKAGEMANAGERS[*]}
-  do
-    case $PACKAGEMANAGER in
-    "yum")
-      install_yum
-      ;;
-    "zypp")
-      install_zypp
-      ;;
-    esac
-  done
-fi
+# Magican (P7-linux L15): no yum or zypp repository is configured. The upstream
+# repo_add_once block pointed at a vendor repository that does not serve Magican.
 
 CHANNEL=@@channel
 case $CHANNEL in

@@ -15,13 +15,17 @@
 
 #include "base/time/time.h"
 #include "base/types/expected.h"
+#include "build/config/linux/dbus/buildflags.h"
 #include "chrome/browser/magican/credential/credential_fetch_loader.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/os/credential_store.h"
 #include "chrome/browser/magican/os/credential_store_mutation.h"
-#include "chrome/browser/magican/os/linux/secret_service_linux.h"
 #include "chrome/browser/magican/os/os_capability.h"
+
+#if BUILDFLAG(USE_DBUS)
+#include "chrome/browser/magican/os/linux/secret_service_linux.h"
+#endif
 
 namespace magican::credential {
 
@@ -34,11 +38,35 @@ constexpr char kStoreUnavailable[] =
 constexpr char kAuthorizationCancelled[] =
     "The desktop credential authorization was cancelled";
 
+#if BUILDFLAG(USE_DBUS)
 os::SecretServiceOptions StoreOptions() {
   os::SecretServiceOptions options;
   options.limit = &StoredSecretLimit;
   return options;
 }
+
+std::unique_ptr<os::CredentialStore> QuietStore() {
+  return os::CreateSecretServiceStore(StoreOptions());
+}
+
+std::unique_ptr<os::CredentialStoreMutation> Mutation(bool allow_ui,
+                                                      bool missing_ok) {
+  return os::CreateSecretServiceMutation(StoreOptions(), allow_ui,
+                                         missing_ok);
+}
+#else
+// A build without D-Bus has no Secret Service. The seam's defaults report
+// kUnsupported for every call, which the broker sees as an unavailable
+// store.
+std::unique_ptr<os::CredentialStore> QuietStore() {
+  return std::make_unique<os::CredentialStore>();
+}
+
+std::unique_ptr<os::CredentialStoreMutation> Mutation(bool /*allow_ui*/,
+                                                      bool /*missing_ok*/) {
+  return std::make_unique<os::CredentialStoreMutation>();
+}
+#endif  // BUILDFLAG(USE_DBUS)
 
 // The broker's words for the adapter's codes. The broker treats
 // kAuthorizationRequired and kKeychainBusy specially, as on macOS.
@@ -134,11 +162,9 @@ base::expected<std::optional<std::string>, std::string> CopyStoredSecret(
     std::string_view account,
     bool allow_ui) {
   os::OsResult<std::optional<std::string>> result =
-      allow_ui ? os::CreateSecretServiceMutation(StoreOptions(),
-                                                 /*allow_ui=*/true)
+      allow_ui ? Mutation(/*allow_ui=*/true, /*missing_ok=*/false)
                      ->AuthorizeRead(service, account)
-               : os::CreateSecretServiceStore(StoreOptions())
-                     ->Read(service, account);
+               : QuietStore()->Read(service, account);
   if (!result.has_value()) {
     return base::unexpected(ErrorWord(result.error()));
   }
@@ -149,7 +175,7 @@ bool StoreSecret(std::string_view service,
                  std::string_view account,
                  std::string_view secret,
                  bool allow_ui) {
-  return os::CreateSecretServiceMutation(StoreOptions(), allow_ui)
+  return Mutation(allow_ui, /*missing_ok=*/false)
       ->Store(service, account, secret)
       .has_value();
 }
@@ -158,9 +184,7 @@ bool DeleteSecret(std::string_view service,
                   std::string_view account,
                   bool allow_ui,
                   bool missing_ok) {
-  return os::CreateSecretServiceMutation(StoreOptions(), allow_ui, missing_ok)
-      ->Delete(service, account)
-      .has_value();
+  return Mutation(allow_ui, missing_ok)->Delete(service, account).has_value();
 }
 
 }  // namespace magican::credential

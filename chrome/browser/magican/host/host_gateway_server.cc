@@ -59,6 +59,8 @@ constexpr int kConnectionLimit = 32;
 constexpr auto kIoDeadline = base::Seconds(15);
 constexpr auto kInitialTokenRetry = base::Seconds(1);
 constexpr auto kMaxTokenRetry = base::Seconds(30);
+constexpr auto kInitialBindRetry = base::Seconds(1);
+constexpr auto kMaxBindRetry = base::Seconds(30);
 // Tauri's read and write deadlines do not include time spent in its handler.
 constexpr auto kResponseStartDeadline = base::Seconds(130);
 constexpr base::TaskTraits kSocketTaskTraits{
@@ -409,8 +411,8 @@ void ServeChecked(int fd, int wake, std::string_view request) {
     settings = LoadRouteSettings();
   }
 
-  std::optional<RouteReply> reply = ReplyForAppOpen(
-      head.method, head.path, body, &OpenRegisteredAppPath);
+  std::optional<RouteReply> reply =
+      ReplyForAppOpen(head.method, head.path, body, &OpenRegisteredAppPath);
   if (!reply) {
     reply = ReplyForRoute(head.method, head.path, true, settings, words);
   }
@@ -499,11 +501,7 @@ void ServeConnection(base::ScopedFD fd,
   ForwardRequest(fd.get(), request, wake);
 }
 
-void RunHostGateway(base::ScopedFD wake) {
-  const base::FilePath root = ResolveGatewayRuntimeRoot();
-  if (!BrowserOwnsHostGateway(root) || Stopping(wake.get())) {
-    return;
-  }
+base::ScopedFD BindPublicListener() {
   base::ScopedFD listener = NewSocket();
   const sockaddr_in address = Loopback(kPublicPort);
   constexpr int kEnabled = 1;
@@ -513,8 +511,40 @@ void RunHostGateway(base::ScopedFD wake) {
       bind(listener.get(), reinterpret_cast<const sockaddr*>(&address),
            sizeof(address)) != 0 ||
       listen(listener.get(), kConnectionLimit) != 0) {
-    PLOG(WARNING) << "Magican host gateway could not bind 127.0.0.1:3017";
+    return {};
+  }
+  return listener;
+}
+
+// True when `wake` fires (the browser is stopping) within `delay`.
+bool WokenWithin(int wake, base::TimeDelta delay) {
+  pollfd fd{wake, POLLIN, 0};
+  const int timeout = static_cast<int>(
+      std::min<int64_t>(delay.InMillisecondsRoundedUp(), INT_MAX));
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  return HANDLE_EINTR(poll(&fd, 1, timeout)) != 0;
+}
+
+void RunHostGateway(base::ScopedFD wake) {
+  const base::FilePath root = ResolveGatewayRuntimeRoot();
+  if (!BrowserOwnsHostGateway(root) || Stopping(wake.get())) {
     return;
+  }
+  // Another process may still hold the port, such as an old Magican Desktop
+  // that is quitting after the owner handover (Fable r3-1). Retry with
+  // backoff for as long as the browser owns the gateway, so a later quit
+  // never leaves :3017 unserved until a restart.
+  base::ScopedFD listener;
+  auto bind_delay = kInitialBindRetry;
+  bool warned_bind = false;
+  while (!(listener = BindPublicListener()).is_valid()) {
+    PLOG_IF(WARNING, !warned_bind)
+        << "Magican host gateway could not bind 127.0.0.1:3017; retrying";
+    warned_bind = true;
+    if (WokenWithin(wake.get(), bind_delay) || !BrowserOwnsHostGateway(root)) {
+      return;
+    }
+    bind_delay = std::min(bind_delay * 2, kMaxBindRetry);
   }
   auto state = base::MakeRefCounted<ServerState>(std::move(wake));
   // An empty pair allows only token-exempt requests. Each accepted connection

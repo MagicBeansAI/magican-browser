@@ -1691,11 +1691,14 @@ source_set("core") {
   }
 
   # Credential socket: macOS, and Linux (not ChromeOS) since P7-linux L5. It
-  # is not the :3017 host gateway.
+  # is not the :3017 host gateway. Its Linux store is the Secret Service over
+  # D-Bus, so a Linux build with use_dbus=false omits the bridge
+  # (chrome_browser_main.cc checks BUILDFLAG(USE_DBUS)).
+  if (is_linux && use_dbus) {
+    deps += [ "//chrome/browser/magican/credential" ]
+  }
   if (is_linux) {
     deps += [
-      "//chrome/browser/magican/credential",
-
       # P7-linux L12: the desktop's default URL handler and magican: URLs.
       "//chrome/browser/magican/os:url_handler",
       "//chrome/browser/magican/shell:os_url",
@@ -1710,6 +1713,7 @@ source_set("core") {
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/desktop_retire",
       "//chrome/browser/magican/host",
       "//chrome/browser/magican/offline",
       "//chrome/browser/magican/runtime",

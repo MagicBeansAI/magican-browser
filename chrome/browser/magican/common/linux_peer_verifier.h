@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/containers/span.h"
+#include "base/files/scoped_file.h"
 #include "chrome/browser/magican/common/linux_peer_rules.h"
 
 namespace magican::linux_peer {
@@ -57,6 +58,29 @@ class Verifier {
   const std::vector<AdmittedBinary> admitted_;
   const std::string log_prefix_;
 };
+
+// The identity of the binary at `path`, or std::nullopt when it is missing
+// or any component of its path is one a non-root user could change (a
+// symlink, not root-owned, or group/other writable). Linux only. Also used
+// to identify the Secret Service provider (os/linux/secret_service_linux).
+std::optional<FileId> TrustedBinaryId(std::string_view path);
+
+// The namespace and environment facts of the process whose /proc directory
+// is `proc_dir` ("/proc/<pid>"). The caller holds a pidfd for the process
+// and confirms it is still running after, so the reads were about it.
+// Linux only. Also used for Secret Service provider admission.
+ProcessFacts ReadProcessFacts(const std::string& proc_dir);
+
+// The current pid of the process behind `pidfd` (from
+// /proc/self/fdinfo), or std::nullopt when it has exited, is in an unseen
+// pid namespace, or the fdinfo cannot be read. The pidfd must come from the
+// kernel's own binding (SO_PEERPIDFD, or a bus daemon's ProcessFD), never
+// from opening a numeric pid, which can be reused first.
+std::optional<int> ProcessIdOfPidFd(int pidfd);
+
+// Whether the process behind `pidfd` is still running, so its pid still
+// names it.
+bool ProcessStillRunning(int pidfd);
 
 }  // namespace magican::linux_peer
 

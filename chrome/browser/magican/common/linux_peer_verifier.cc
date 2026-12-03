@@ -94,25 +94,6 @@ std::optional<Node> Lstat(const std::string& path) {
   return node;
 }
 
-// The identity of the admitted binary at `path`, or std::nullopt when it is
-// missing or any component of its path is one a non-root user could change.
-// Each component is root-owned and not writable by others, so none can be
-// swapped between these lstat calls without root.
-std::optional<FileId> TrustedBinaryId(std::string_view path) {
-  const std::vector<std::string> prefixes = PathPrefixes(path);
-  if (prefixes.empty()) {
-    return std::nullopt;
-  }
-  std::optional<Node> node;
-  for (size_t i = 0; i < prefixes.size(); ++i) {
-    node = Lstat(prefixes[i]);
-    if (!node || !IsTrustedNode(node->info, i + 1 == prefixes.size())) {
-      return std::nullopt;
-    }
-  }
-  return node->id;
-}
-
 // A pidfd for the peer (SO_PEERPIDFD, Linux 6.5): the process that called
 // connect(), or listen() when this end connected, even if its pid has since
 // been reused. There is no fallback: pidfd_open()
@@ -192,6 +173,49 @@ std::optional<std::string> ReadSmallFile(const std::string& path,
 }
 
 }  // namespace
+
+// The identity of the binary at `path`, or std::nullopt when it is
+// missing or any component of its path is one a non-root user could change.
+// Each component is root-owned and not writable by others, so none can be
+// swapped between these lstat calls without root.
+std::optional<FileId> TrustedBinaryId(std::string_view path) {
+  const std::vector<std::string> prefixes = PathPrefixes(path);
+  if (prefixes.empty()) {
+    return std::nullopt;
+  }
+  std::optional<Node> node;
+  for (size_t i = 0; i < prefixes.size(); ++i) {
+    node = Lstat(prefixes[i]);
+    if (!node || !IsTrustedNode(node->info, i + 1 == prefixes.size())) {
+      return std::nullopt;
+    }
+  }
+  return node->id;
+}
+
+ProcessFacts ReadProcessFacts(const std::string& proc_dir) {
+  ProcessFacts facts;
+  facts.same_mount_namespace = SharesNamespace(proc_dir, "mnt");
+  facts.same_user_namespace = SharesNamespace(proc_dir, "user");
+  facts.environ_block = ReadSmallFile(proc_dir + "/environ", kMaxEnvironBytes);
+  return facts;
+}
+
+std::optional<int> ProcessIdOfPidFd(int pidfd) {
+  if (pidfd < 0) {
+    return std::nullopt;
+  }
+  const std::optional<std::string> fdinfo =
+      ReadSmallFile("/proc/self/fdinfo/" + base::NumberToString(pidfd), 4096);
+  if (!fdinfo) {
+    return std::nullopt;
+  }
+  return PidFromFdinfo(*fdinfo);
+}
+
+bool ProcessStillRunning(int pidfd) {
+  return StillRunning(pidfd);
+}
 
 // static
 std::unique_ptr<Verifier> Verifier::Create(
@@ -277,21 +301,20 @@ std::optional<std::string_view> Verifier::Check(int fd) const {
     LOG(WARNING) << log_prefix_ << ": method=peer_check code=not_admitted";
     return std::nullopt;
   }
-  const std::optional<bool> same_mount = SharesNamespace(proc_dir, "mnt");
-  const std::optional<bool> same_user = SharesNamespace(proc_dir, "user");
-  if (!same_mount || !same_user) {
-    LOG(WARNING) << log_prefix_ << ": method=peer_check code=no_ns";
-    return std::nullopt;
-  }
-  if (!*same_mount || !*same_user) {
-    LOG(WARNING) << log_prefix_ << ": method=peer_check code=other_namespace";
-    return std::nullopt;
-  }
-  std::optional<std::string> environ_block =
-      ReadSmallFile(proc_dir + "/environ", kMaxEnvironBytes);
-  if (!environ_block || EnvironHasLoaderOverride(*environ_block)) {
-    LOG(WARNING) << log_prefix_ << ": method=peer_check code=loader_override";
-    return std::nullopt;
+  switch (EvaluateProcess(ReadProcessFacts(proc_dir))) {
+    case ProcessVerdict::kAdmitted:
+      break;
+    case ProcessVerdict::kNoNamespace:
+      LOG(WARNING) << log_prefix_ << ": method=peer_check code=no_ns";
+      return std::nullopt;
+    case ProcessVerdict::kOtherNamespace:
+      LOG(WARNING) << log_prefix_
+                   << ": method=peer_check code=other_namespace";
+      return std::nullopt;
+    case ProcessVerdict::kLoaderOverride:
+      LOG(WARNING) << log_prefix_
+                   << ": method=peer_check code=loader_override";
+      return std::nullopt;
   }
   // The pid still names the peer, so everything read under /proc/<pid>
   // above was about it.

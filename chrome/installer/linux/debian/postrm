@@ -15,8 +15,6 @@ fi
 
 @@include@@../common/variables.include
 
-@@include@@../common/apt.include
-
 @@include@@../common/symlinks.include
 
 remove_udev_symlinks
@@ -32,5 +30,4 @@ if [ -s "$DEFAULTS_FILE" ]; then
   rm "$DEFAULTS_FILE" || exit 1
 fi
 # Remove any Google repository added by the package.
-clean_sources_lists
-uninstall_key
+# Magican: no apt source or key was installed, so there is nothing to clean.

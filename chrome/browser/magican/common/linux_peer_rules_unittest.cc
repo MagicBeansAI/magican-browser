@@ -160,5 +160,49 @@ TEST(MagicanLinuxPeerRulesTest, OnlyTheOwnersListIsMatched) {
   EXPECT_EQ(MatchAdmitted(FileId{1, 100}, {}, trusted), std::nullopt);
 }
 
+TEST(MagicanLinuxPeerRulesTest, ProcessChecksFailClosed) {
+  using namespace std::string_view_literals;
+  ProcessFacts facts;
+  facts.same_mount_namespace = true;
+  facts.same_user_namespace = true;
+  facts.environ_block = std::string("HOME=/data\0"sv);
+  EXPECT_EQ(ProcessVerdict::kAdmitted, EvaluateProcess(facts));
+
+  ProcessFacts other = facts;
+  other.same_user_namespace = false;
+  EXPECT_EQ(ProcessVerdict::kOtherNamespace, EvaluateProcess(other));
+  other = facts;
+  other.same_mount_namespace = false;
+  EXPECT_EQ(ProcessVerdict::kOtherNamespace, EvaluateProcess(other));
+
+  ProcessFacts unread = facts;
+  unread.same_mount_namespace.reset();
+  EXPECT_EQ(ProcessVerdict::kNoNamespace, EvaluateProcess(unread));
+  unread = facts;
+  unread.environ_block.reset();
+  EXPECT_EQ(ProcessVerdict::kLoaderOverride, EvaluateProcess(unread));
+
+  ProcessFacts preload = facts;
+  preload.environ_block = std::string("LD_PRELOAD=/tmp/x.so\0"sv);
+  EXPECT_EQ(ProcessVerdict::kLoaderOverride, EvaluateProcess(preload));
+}
+
+TEST(MagicanLinuxPeerRulesTest, PidFromFdinfoReadsOnlyALivePid) {
+  EXPECT_EQ(PidFromFdinfo("pos:\t0\nflags:\t02000002\nmnt_id:\t15\n"
+                          "ino:\t1057\nPid:\t4242\nNSpid:\t4242\n"),
+            4242);
+  EXPECT_EQ(PidFromFdinfo("Pid: 7"), 7);
+  // Exited (-1), in an unseen pid namespace (0), absent or malformed.
+  EXPECT_EQ(PidFromFdinfo("Pid:\t-1\n"), std::nullopt);
+  EXPECT_EQ(PidFromFdinfo("Pid:\t0\n"), std::nullopt);
+  EXPECT_EQ(PidFromFdinfo("pos:\t0\n"), std::nullopt);
+  EXPECT_EQ(PidFromFdinfo(""), std::nullopt);
+  EXPECT_EQ(PidFromFdinfo("Pid:\t\n"), std::nullopt);
+  EXPECT_EQ(PidFromFdinfo("Pid:\t12x\n"), std::nullopt);
+  EXPECT_EQ(PidFromFdinfo("Pid:\t99999999999\n"), std::nullopt);
+  // Only a line that starts with the key.
+  EXPECT_EQ(PidFromFdinfo("NSpid:\t5\n"), std::nullopt);
+}
+
 }  // namespace
 }  // namespace magican::linux_peer

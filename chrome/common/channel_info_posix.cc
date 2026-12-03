@@ -148,7 +148,11 @@ std::string GetDesktopName(base::Environment* env) {
   if (name.has_value() && !name.value().empty()) {
     return name.value();
   }
-  return "chromium-browser.desktop";
+  // Magican ships the stable channel only (C1 ruling), so there is one id:
+  // the desktop file the deb and rpm install (PACKAGE in
+  // chrome/installer/linux/common/magican-browser.info). xdg-settings checks
+  // and sets the default handler by it.
+  return "magican-browser.desktop";
 #endif
 }
 #endif  // BUILDFLAG(IS_LINUX)
