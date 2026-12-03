@@ -25,6 +25,7 @@ enum ImporterTypeMetrics {
 #if BUILDFLAG(IS_WIN)
   IMPORTER_METRICS_EDGE = 7,
 #endif
+  IMPORTER_METRICS_CHROMIUM = 8,  // Magican: Chromium-family browsers.
 
   // Insert new values here. Never remove any existing values, as this enum is
   // used to bucket a UMA histogram, and removing values breaks that.
@@ -58,6 +59,9 @@ void LogImporterUseToMetrics(const std::string& metric_postfix,
 #endif
     case user_data_importer::TYPE_BOOKMARKS_FILE:
       metrics_type = IMPORTER_METRICS_BOOKMARKS_FILE;
+      break;
+    case user_data_importer::TYPE_CHROMIUM:
+      metrics_type = IMPORTER_METRICS_CHROMIUM;
       break;
   }
 

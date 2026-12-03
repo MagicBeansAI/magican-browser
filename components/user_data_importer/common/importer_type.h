@@ -28,6 +28,9 @@ enum ImporterType {
 #if BUILDFLAG(IS_WIN)
   TYPE_EDGE = 6,
 #endif
+  // A Chromium-family browser profile (Chrome, Brave, Edge, Arc, ...), found
+  // through chrome/common/importer/chromium_browser_registry.h. Magican.
+  TYPE_CHROMIUM = 7,
 };
 
 }  // namespace user_data_importer

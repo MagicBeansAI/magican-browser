@@ -47,6 +47,26 @@ struct SourceProfile {
   // thread on the browser process. This is only used by the Firefox importer.
   std::string locale;
   std::u16string profile;
+
+  // Chromium-family sources only (TYPE_CHROMIUM); empty otherwise.
+  //
+  // Registry id of the source browser ("chrome", "brave", ...).
+  std::string browser_id;
+  // The profile's directory inside the browser's user data directory
+  // ("Default", "Profile 1"); "." for a profile stored at the root.
+  // `browser_id` + `profile_dir` is the import ledger's source key.
+  std::string profile_dir;
+  // The account the source profile is signed in to, shown only so the user
+  // can recognize the profile. Never used to sign in.
+  std::u16string account_label;
+
+  // Browser-process only: set by discovery, not sent to the utility process.
+  //
+  // True for the browser's last-used profile.
+  bool last_used = false;
+  // True if the source browser was running when discovery ran. Its files are
+  // copied before reading, but a running browser may not have flushed them.
+  bool source_running = false;
 };
 
 // Contains information needed for importing search engine urls.
