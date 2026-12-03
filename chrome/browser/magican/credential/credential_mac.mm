@@ -516,11 +516,15 @@ class ScopedPromptInFlight {
   const bool armed_;
 };
 
+bool IsMacKeychainService(std::string_view service) {
+  return IsNamedKeychainService(service) || service == kSyncKeyKeychainService;
+}
+
 os::OsResult<std::optional<std::string>> ReadKeychainItem(
     std::string_view service,
     std::string_view account,
     bool allow_ui) {
-  if (!IsNamedKeychainService(service) || account.empty()) {
+  if (!IsMacKeychainService(service) || account.empty()) {
     return base::unexpected(kKeychainUnavailable);
   }
   @autoreleasepool {
@@ -612,7 +616,7 @@ class MacCredentialMutation final : public os::CredentialStoreMutation {
 os::OsResult<void> MacCredentialMutation::Store(std::string_view service,
                                                 std::string_view account,
                                                 std::string_view secret) {
-  if (!IsNamedKeychainService(service) || account.empty() ||
+  if (!IsMacKeychainService(service) || account.empty() ||
       secret.size() > (service == kEdgeGatewayService
                            ? kMaxEdgeGatewayEncodedBytes
                            : kMaxStoredSecretBytes)) {
@@ -651,7 +655,7 @@ os::OsResult<void> MacCredentialMutation::Store(std::string_view service,
 
 os::OsResult<void> MacCredentialMutation::Delete(std::string_view service,
                                                  std::string_view account) {
-  if (!IsNamedKeychainService(service) || account.empty()) {
+  if (!IsMacKeychainService(service) || account.empty()) {
     return base::unexpected(kKeychainUnavailable);
   }
   @autoreleasepool {

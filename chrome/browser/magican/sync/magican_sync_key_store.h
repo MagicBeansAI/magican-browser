@@ -14,12 +14,10 @@
 namespace magican::sync {
 
 // The sync keys in the login Keychain: one generic password per sync
-// profile, service kSyncKeyKeychainService, account the sync profile ID. The
+// profile, with the sync profile ID as the account. The
 // item is this browser's own (made here, so its ACL lets this browser read it
 // without a prompt); reads never show UI. macOS only: elsewhere there is no
 // store, so no key loads and only DEVICE_INFO syncs.
-inline constexpr char kSyncKeyKeychainService[] =
-    "ai.magicbeans.magican.sync-key";
 
 // Both run the Keychain call on a background sequence and reply on the
 // calling sequence.

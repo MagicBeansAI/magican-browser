@@ -25,8 +25,8 @@ constexpr base::TaskTraits kKeychainTraits = {
 
 std::optional<StoredSyncKey> ReadBlocking(const std::string& account) {
 #if BUILDFLAG(IS_MAC)
-  auto secret = credential::CopyGenericPassword(kSyncKeyKeychainService,
-                                                account, /*allow_ui=*/false);
+  auto secret = credential::CopyGenericPassword(
+      credential::kSyncKeyKeychainService, account, /*allow_ui=*/false);
   if (!secret.has_value() || !secret->has_value()) {
     return std::nullopt;
   }
@@ -43,8 +43,8 @@ bool WriteBlocking(const std::string& account,
   if (!replace && ReadBlocking(account)) {
     return false;
   }
-  return credential::StoreGenericPassword(kSyncKeyKeychainService, account,
-                                          secret, /*allow_ui=*/false);
+  return credential::StoreGenericPassword(
+      credential::kSyncKeyKeychainService, account, secret, /*allow_ui=*/false);
 #else
   return false;
 #endif

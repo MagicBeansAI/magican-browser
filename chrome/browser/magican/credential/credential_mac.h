@@ -31,6 +31,10 @@ std::unique_ptr<FetchTransport> CreateUrlSessionTransport(bool direct);
 std::unique_ptr<FetchTransport> CreateUrlSessionTransportForAssist();
 std::unique_ptr<TccStatusSource> CreateMacTccStatus();
 
+// Native browser sync only. The credential broker uses its own service policy.
+inline constexpr char kSyncKeyKeychainService[] =
+    "ai.magicbeans.magican.sync-key";
+
 // Login-keychain generic password. `allow_ui` false must not prompt.
 // The query carries kSecUseAuthenticationUI and an LAContext. This
 // function does not toggle SecKeychainSetUserInteractionAllowed and
