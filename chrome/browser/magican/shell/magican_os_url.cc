@@ -71,13 +71,15 @@ void OpenTab(Profile* profile, const GURL& url, bool untrusted) {
 
 }  // namespace
 
-void RouteOsUrl(const GURL& url, Profile* profile) {
+void RouteOsUrl(const GURL& url,
+                base::WeakPtr<Profile> launch_profile,
+                bool profile_allowed) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   if (!url.SchemeIs(chrome::kMagicanScheme)) {
     return;
   }
   // First: a one-time enrollment link. The owner decides; the link is
-  // consumed here and never becomes a tab.
+  // consumed here and never becomes a tab. It names no launch profile.
   if (edge::RouteEdgeEnrollmentFromOs(
           url, base::BindOnce([](bool browser_owned, Profile* selected) {
             if (browser_owned) {
@@ -92,7 +94,8 @@ void RouteOsUrl(const GURL& url, Profile* profile) {
           }))) {
     return;
   }
-  switch (ClassifyOsUrl(url)) {
+  const OsUrlRoute route = ClassifyOsUrl(url);
+  switch (route) {
     case OsUrlRoute::kNotMagican:
     case OsUrlRoute::kInvalid:
       return;
@@ -101,17 +104,37 @@ void RouteOsUrl(const GURL& url, Profile* profile) {
                       "desktop app";
       return;
     case OsUrlRoute::kQuickAutomate:
-      if (!ShowQuickAutomate()) {
+    case OsUrlRoute::kAttention:
+    case OsUrlRoute::kUiTab:
+      break;
+  }
+  // The rest opens Magican's UI in a profile. A launch that may not use the
+  // regular profile (a private launch, the profile picker) gets nothing, and
+  // so does one whose profile has gone since it was queued.
+  Profile* profile = profile_allowed ? launch_profile.get() : nullptr;
+  if (!profile) {
+    LOG(WARNING) << "Magican: dropped a magican: link; this launch has no "
+                    "profile Magican's UI may open in";
+    return;
+  }
+  profile = profile->GetOriginalProfile();
+  switch (route) {
+    case OsUrlRoute::kQuickAutomate:
+      if (!ShowQuickAutomate(profile)) {
         OpenTab(profile, GURL(kHomeUrl), /*untrusted=*/true);
       }
       return;
     case OsUrlRoute::kAttention:
-      if (!OpenAttentionDeepLink(url)) {
+      if (!OpenAttentionDeepLink(url, profile)) {
         OpenTab(profile, url, /*untrusted=*/true);
       }
       return;
     case OsUrlRoute::kUiTab:
       OpenTab(profile, url, /*untrusted=*/true);
+      return;
+    case OsUrlRoute::kNotMagican:
+    case OsUrlRoute::kInvalid:
+    case OsUrlRoute::kDesktopLink:
       return;
   }
 }

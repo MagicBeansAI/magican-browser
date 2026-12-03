@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_OS_URL_HOOK_H_
 #define CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_OS_URL_HOOK_H_
 
+#include "base/memory/weak_ptr.h"
 #include "url/gurl.h"
 
 class Profile;
@@ -20,19 +21,28 @@ class CommandLine;
 // register the router once startup has finished. Linux only.
 namespace magican::shell {
 
-using OsUrlRouter = void (*)(const GURL& url, Profile* profile);
+// `launch_profile` is the profile this launch chose, and `profile_allowed` is
+// whether Magican's UI may open in it: StartupBrowserCreator has applied the
+// private-browsing and profile-picker decisions by then. A private launch, or
+// one with no profile to use, is not allowed, and the router refuses what
+// needs a profile.
+using OsUrlRouter = void (*)(const GURL& url,
+                             base::WeakPtr<Profile> launch_profile,
+                             bool profile_allowed);
 
-// Called by StartupBrowserCreator for every launch, on the UI thread. A
-// magican: argument is queued while the browser is still starting
-// (`process_startup`, or no router registered yet): the Edge owner and the
-// shell do not exist until then. Otherwise it is routed now. Other arguments
-// are ignored.
+// Called by StartupBrowserCreator for every launch, once it has chosen the
+// launch's profile, on the UI thread. A magican: argument is queued while the
+// browser is still starting (`process_startup`, or no router registered
+// yet): the Edge owner and the shell do not exist until then. The queued
+// entry keeps the launch's profile decision. Otherwise it is routed now.
+// Other arguments are ignored.
 void QueueOsUrlsFromCommandLine(const base::CommandLine& command_line,
-                                Profile* profile,
+                                base::WeakPtr<Profile> launch_profile,
+                                bool profile_allowed,
                                 bool process_startup);
 
-// Registers the router and routes what was queued, in order, with no profile
-// (the last used one is taken). UI thread, once startup has finished.
+// Registers the router and routes what was queued, in order, each with the
+// decision it was queued with. UI thread, once startup has finished.
 void SetOsUrlRouterAndFlush(OsUrlRouter router);
 
 }  // namespace magican::shell

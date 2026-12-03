@@ -1705,6 +1705,9 @@ source_set("core") {
 
       # P7-linux L13: the tray item, quick box and attention window.
       "//chrome/browser/magican/shell",
+
+      # P7-linux L14: the setup checklist's adapter registration.
+      "//chrome/browser/magican/setup",
     ]
   }
 

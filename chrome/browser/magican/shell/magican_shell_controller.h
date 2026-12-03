@@ -78,7 +78,12 @@ class MagicanShellController : public ProfileManagerObserver,
   // the caller should open the link in a tab: startup is over and the shell
   // has no eligible profile, or OpenAppPath() refuses the path. UI thread
   // only.
-  bool HandleAttentionDeepLink(const GURL& link, std::string_view path);
+  // `launch_profile`, when given, is the profile the launch chose: a shell
+  // running on another profile hands the link back (false) for a tab in that
+  // profile instead of showing it in its own.
+  bool HandleAttentionDeepLink(const GURL& link,
+                               std::string_view path,
+                               Profile* launch_profile = nullptr);
 
   // The desktop's Quick Automate action (magican://quick-automate, P7-linux
   // L12): shows the quick box now when the shell has its profile. During
@@ -86,7 +91,8 @@ class MagicanShellController : public ProfileManagerObserver,
   // shell starts on a profile. Returns false when there is nothing to show it
   // with: startup is over and the shell has no eligible profile. UI thread
   // only.
-  bool HandleQuickAutomate();
+  // With `launch_profile`, a shell on another profile returns false.
+  bool HandleQuickAutomate(Profile* launch_profile = nullptr);
 
   // Called once AppController has finished launching. Returns the held link
   // if the shell still has no profile, for the caller to open as a tab; from
@@ -167,11 +173,17 @@ class MagicanShellController : public ProfileManagerObserver,
   void ApplyNotification(int previous_count);
   // The notification's Open action: the approvals in the attention window.
   void OpenApprovals();
-  // Notes whether the tray item has a StatusNotifierWatcher to show it. With
-  // one, the browser stays running after its last window closes, as the
-  // macOS menu-bar item does (the app stays up there); without one the
-  // process ends as any Linux browser does, since nothing would show it.
-  void OnTrayProbed();
+  // The StatusNotifierWatcher appeared or went (the desktop's tray host
+  // restarted, or was removed). Reported once at start and on each change.
+  void OnTrayWatcher(bool available);
+  // The browser stays running after its last window closes, as the macOS
+  // menu-bar item does, exactly while the item is installed and a watcher
+  // owns its name now. Otherwise the process ends as any Linux browser does,
+  // since nothing would show it.
+  void UpdateKeepAlive();
+  // The gateway's /host/app/pending-approvals, on the UI thread, if
+  // `generation` is still the current registration.
+  void SetPendingApprovalCountIfCurrent(uint64_t generation, uint32_t count);
   // The tray menu's Quit: releases that hold, then quits.
   void QuitFromTray();
 #endif
@@ -212,6 +224,7 @@ class MagicanShellController : public ProfileManagerObserver,
   // Created by Start() and gone by Stop(): they hold the profile.
   std::unique_ptr<os::LinuxNotifications> notifications_;
   std::unique_ptr<os::LinuxTray> tray_;
+  bool tray_watcher_present_ = false;
   // Keeps the browser process alive with no window, while the tray shows.
   std::unique_ptr<ScopedKeepAlive> keep_alive_;
 #endif
@@ -252,13 +265,13 @@ bool SetPendingApprovalCount(uint32_t count);
 // MagicanShellController::HandleAttentionDeepLink()). False for any other
 // link, when the shell is off (kMagicanMenuBarItem), or when the shell hands
 // it back, so the caller opens the link in a tab as before.
-bool OpenAttentionDeepLink(const GURL& url);
+bool OpenAttentionDeepLink(const GURL& url, Profile* launch_profile = nullptr);
 
 // MagicanShellController::HandleQuickAutomate() on the shell, for the OS-URL
 // router (magican_os_url.h). False when the shell is off
 // (kMagicanMenuBarItem) or has nothing to show the box with, so the caller
 // opens Home in a tab. UI thread only.
-bool ShowQuickAutomate();
+bool ShowQuickAutomate(Profile* launch_profile = nullptr);
 
 // MagicanShellController::OnBrowserStartupComplete() on the shell, for
 // AppController's -applicationDidFinishLaunching:. Nullopt when the shell is

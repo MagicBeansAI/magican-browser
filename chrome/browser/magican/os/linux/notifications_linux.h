@@ -16,12 +16,14 @@
 class Profile;
 
 // The Linux Notifications (P7-linux L11,
-// plans/work/out/design-C1impl-p7-linux.md §1): one transient desktop
-// notification that says approvals are waiting, shown through Chromium's own
-// NotificationDisplayService. On Linux that reaches the freedesktop
-// notification server over D-Bus, with an "Open" action when the server
-// advertises actions, and falls back to Chromium's message centre when there
-// is no server. The positioned notify overlay and its click-through are not
+// plans/work/out/design-C1impl-p7-linux.md §1): one desktop notification that
+// says approvals are waiting, shown through Chromium's own
+// NotificationDisplayService with its own type, MAGICAN_APPROVALS (the Linux
+// system bridge does not take TRANSIENT). On Linux that reaches the
+// freedesktop notification server over D-Bus, with an "Open" action when the
+// server advertises actions, and falls back to Chromium's message centre when
+// there is no server. Clicks reach `on_open` through
+// MagicanApprovalsNotificationHandler. The positioned notify overlay and its click-through are not
 // reproduced.
 namespace magican::os {
 

@@ -128,6 +128,24 @@ void SetLinuxSetupOs(LinuxSetupOs adapters) {
   RegisteredOs() = adapters;
 }
 
+void RegisterLinuxSetupOs() {
+  // MERGE POINT with wt/p7-linux-ax (L6, L8). That branch adds
+  // os::LinuxPermissionStatus() (os/linux/permission_status_linux.h, in
+  // //chrome/browser/magican/os/linux:linux) and
+  // os::CreateLinuxPermissionRequest() (os/linux/permission_request_linux.h,
+  // in //chrome/browser/magican/os:permission_request). The merge replaces
+  // this body with exactly:
+  //
+  //   static const base::NoDestructor<std::unique_ptr<os::PermissionRequest>>
+  //       request(os::CreateLinuxPermissionRequest());
+  //   SetLinuxSetupOs({.status = &os::LinuxPermissionStatus(),
+  //                    .request = request->get()});
+  //
+  // with those two headers included here, "base/no_destructor.h" added, and
+  // "//chrome/browser/magican/os/linux:linux" added to :setup's Linux deps.
+  // Nothing else in setup or startup changes.
+}
+
 SetupUI::SetupUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
   auto* profile = LocalProfile(web_ui->GetWebContents()->GetBrowserContext());
   if (!profile) {

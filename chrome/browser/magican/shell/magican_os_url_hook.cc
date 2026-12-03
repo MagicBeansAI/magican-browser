@@ -23,15 +23,22 @@ OsUrlRouter& Router() {
   return router;
 }
 
-std::vector<GURL>& Queued() {
-  static base::NoDestructor<std::vector<GURL>> queued;
+struct QueuedUrl {
+  GURL url;
+  base::WeakPtr<Profile> launch_profile;
+  bool profile_allowed;
+};
+
+std::vector<QueuedUrl>& Queued() {
+  static base::NoDestructor<std::vector<QueuedUrl>> queued;
   return *queued;
 }
 
 }  // namespace
 
 void QueueOsUrlsFromCommandLine(const base::CommandLine& command_line,
-                                Profile* profile,
+                                base::WeakPtr<Profile> launch_profile,
+                                bool profile_allowed,
                                 bool process_startup) {
   for (const auto& arg : command_line.GetArgs()) {
     // A launch argument is a file name or a URL; only a magican: URL is
@@ -41,22 +48,22 @@ void QueueOsUrlsFromCommandLine(const base::CommandLine& command_line,
       continue;
     }
     if (process_startup || !Router()) {
-      Queued().push_back(url);
+      Queued().push_back({url, launch_profile, profile_allowed});
     } else {
-      Router()(url, profile);
+      Router()(url, launch_profile, profile_allowed);
     }
   }
 }
 
 void SetOsUrlRouterAndFlush(OsUrlRouter router) {
   Router() = router;
-  std::vector<GURL> queued = std::move(Queued());
+  std::vector<QueuedUrl> queued = std::move(Queued());
   Queued().clear();
   if (!router) {
     return;
   }
-  for (const GURL& url : queued) {
-    router(url, /*profile=*/nullptr);
+  for (const QueuedUrl& entry : queued) {
+    router(entry.url, entry.launch_profile, entry.profile_allowed);
   }
 }
 

@@ -330,7 +330,8 @@ base::DictValue GetPublicEdgeStatus(Profile& profile) {
   if (status.https_advertised) {
     advertised_routes.Append("https");
   }
-  if (status.peer_advertised) {
+  // Only a route this browser can open is offered.
+  if (status.peer_advertised && status.peer_supported) {
     advertised_routes.Append("peer");
   }
   const bool browser_selected = BrowserState().BrowserSelected();

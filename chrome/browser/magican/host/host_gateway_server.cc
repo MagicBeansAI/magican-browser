@@ -414,6 +414,10 @@ void ServeChecked(int fd, int wake, std::string_view request) {
   std::optional<RouteReply> reply =
       ReplyForAppOpen(head.method, head.path, body, &OpenRegisteredAppPath);
   if (!reply) {
+    reply = ReplyForPendingApprovals(head.method, head.path, body,
+                                     &ReportRegisteredPendingApprovals);
+  }
+  if (!reply) {
     reply = ReplyForRoute(head.method, head.path, true, settings, words);
   }
   if (!reply) {

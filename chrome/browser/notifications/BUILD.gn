@@ -245,6 +245,14 @@ source_set("impl") {
     ]
   }
 
+  if (is_linux) {
+    # Magican's waiting-approvals notification (P7-linux).
+    sources += [
+      "magican_approvals_notification_handler.cc",
+      "magican_approvals_notification_handler.h",
+    ]
+  }
+
   if (!is_android) {
     sources += [
       "glic_actor_task_notification_handler.cc",

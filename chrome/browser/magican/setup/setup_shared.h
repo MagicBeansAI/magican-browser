@@ -50,6 +50,10 @@ content::RenderFrameHost* SetupDocumentFrame(content::WebUI* web_ui);
 // network reads from the page (connect-src 'none').
 void AddSetupSource(Profile* profile, const char* host);
 
+// Shows the checklist: focuses its tab if open, else opens one popup. Declared
+// here, not in setup_ui.h, so this target does not include its owner's header.
+void ShowSetupWindow(Profile* profile);
+
 }  // namespace magican::setup
 
 #endif  // CHROME_BROWSER_MAGICAN_SETUP_SETUP_SHARED_H_

@@ -4,21 +4,18 @@
 
 #include "chrome/browser/magican/os/linux/notifications_linux.h"
 
-#include <optional>
 #include <string>
 #include <utility>
 
 #include "base/check.h"
-#include "base/functional/bind.h"
-#include "base/memory/ref_counted.h"
 #include "base/strings/utf_string_conversions.h"
+#include "chrome/browser/notifications/magican_approvals_notification_handler.h"
 #include "chrome/browser/notifications/notification_display_service.h"
 #include "chrome/browser/notifications/notification_display_service_factory.h"
 #include "chrome/browser/notifications/notification_handler.h"
 #include "chrome/browser/profiles/profile.h"
 #include "ui/base/models/image_model.h"
 #include "ui/message_center/public/cpp/notification.h"
-#include "ui/message_center/public/cpp/notification_delegate.h"
 #include "ui/message_center/public/cpp/notifier_id.h"
 #include "url/gurl.h"
 
@@ -47,10 +44,12 @@ LinuxNotifications::LinuxNotifications(Profile* profile,
                                        base::RepeatingClosure on_open)
     : profile_(profile), on_open_(std::move(on_open)) {
   CHECK(profile_);
+  MagicanApprovalsNotificationHandler::SetOpenCallback(on_open_);
 }
 
 LinuxNotifications::~LinuxNotifications() {
   Close();
+  MagicanApprovalsNotificationHandler::SetOpenCallback({});
 }
 
 OsAvailability LinuxNotifications::Availability() const {
@@ -81,25 +80,20 @@ void LinuxNotifications::SetPendingCount(uint32_t count) {
 void LinuxNotifications::Show() {
   message_center::RichNotificationData rich;
   rich.buttons.emplace_back(std::u16string(kOpenButton));
-  // Body and button both open the attention window. A transient notification
-  // must carry its own delegate (NotificationDisplayServiceImpl::Display).
-  auto delegate = base::MakeRefCounted<
-      message_center::HandleNotificationClickDelegate>(
-      base::BindRepeating(
-          [](base::RepeatingClosure on_open, std::optional<int>) {
-            on_open.Run();
-          },
-          on_open_));
+  // Body and button both reach MagicanApprovalsNotificationHandler, which
+  // runs `on_open_`. The type is the handler's own, because the Linux system
+  // bridge declines TRANSIENT; Chromium's message centre takes it as a
+  // fallback and routes clicks to the same handler.
   const message_center::Notification notification(
       message_center::NOTIFICATION_TYPE_SIMPLE, kPendingApprovalsNotificationId,
       kTitle, PendingApprovalsText(count_), ui::ImageModel(),
       /*display_source=*/std::u16string(), GURL(),
       message_center::NotifierId(message_center::NotifierType::APPLICATION,
                                  kNotifierId),
-      rich, std::move(delegate));
+      rich, /*delegate=*/nullptr);
   if (NotificationDisplayService* service =
           NotificationDisplayServiceFactory::GetForProfile(profile_)) {
-    service->Display(NotificationHandler::Type::TRANSIENT, notification,
+    service->Display(NotificationHandler::Type::MAGICAN_APPROVALS, notification,
                      /*metadata=*/nullptr);
     visible_ = true;
   }
@@ -112,7 +106,7 @@ void LinuxNotifications::Close() {
   visible_ = false;
   if (NotificationDisplayService* service =
           NotificationDisplayServiceFactory::GetForProfile(profile_)) {
-    service->Close(NotificationHandler::Type::TRANSIENT,
+    service->Close(NotificationHandler::Type::MAGICAN_APPROVALS,
                    kPendingApprovalsNotificationId);
   }
 }

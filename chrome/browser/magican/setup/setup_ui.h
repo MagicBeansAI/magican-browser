@@ -11,6 +11,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/os/permission_status.h"
+#include "chrome/browser/magican/setup/setup_shared.h"
 #include "content/public/browser/web_ui_controller.h"
 #include "content/public/browser/webui_config.h"
 
@@ -107,8 +108,6 @@ class ConnectSetupUIConfig
 };
 
 #endif  // BUILDFLAG(IS_MAC)
-
-void ShowSetupWindow(Profile* profile);
 
 }  // namespace magican::setup
 

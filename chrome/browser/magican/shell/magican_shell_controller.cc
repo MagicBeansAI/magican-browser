@@ -342,7 +342,9 @@ void MagicanShellController::SetPendingApprovalCount(uint32_t raw_count) {
   if (count == pending_approval_count_) {
     return;
   }
+#if BUILDFLAG(IS_LINUX)
   const int previous_count = pending_approval_count_;
+#endif
   pending_approval_count_ = count;
   ApplyPendingApprovalCount();
 #if BUILDFLAG(IS_LINUX)
@@ -368,29 +370,42 @@ void MagicanShellController::OpenApprovals() {
   OpenAppPath("/approvals");
 }
 
-void MagicanShellController::OnTrayProbed() {
-  if (!tray_) {
-    return;
+void MagicanShellController::OnTrayWatcher(bool available) {
+  tray_watcher_present_ = available;
+  if (!available) {
+    LOG(WARNING) << "Magican: no StatusNotifierWatcher on the session bus, so "
+                    "the tray item may not show and the browser will close "
+                    "with its last window; Open App stays reachable through "
+                    "the desktop actions and notifications";
   }
-  if (tray_->Availability() == os::OsAvailability::kSupported) {
-    // The item is the user's way back to the browser, so it must outlive the
-    // last window. Restart stays allowed. BACKGROUND_MODE_MANAGER is the
-    // origin for exactly this ("keep running in the background with a tray
-    // icon"); a Magican origin would need a histogram enum entry.
-    if (!keep_alive_) {
-      keep_alive_ = std::make_unique<ScopedKeepAlive>(
-          KeepAliveOrigin::BACKGROUND_MODE_MANAGER,
-          KeepAliveRestartOption::ENABLED);
-    }
-    return;
+  UpdateKeepAlive();
+}
+
+void MagicanShellController::UpdateKeepAlive() {
+  // The item is the user's way back to the browser, so it must outlive the
+  // last window, but only while it can be seen: it exists, and a watcher
+  // owns its name. If the desktop's tray host goes, so does the hold; if it
+  // comes back, StatusIconLinuxDbus registers again and the hold returns.
+  // BACKGROUND_MODE_MANAGER is the origin for "keep running in the
+  // background with a tray icon"; a Magican origin would need a histogram
+  // enum entry. Restart stays allowed.
+  const bool want = status_icon_ && tray_watcher_present_;
+  if (want && !keep_alive_) {
+    keep_alive_ = std::make_unique<ScopedKeepAlive>(
+        KeepAliveOrigin::BACKGROUND_MODE_MANAGER,
+        KeepAliveRestartOption::ENABLED);
+  } else if (!want) {
+    keep_alive_.reset();
   }
-  // No watcher: nothing shows the item, so a browser with no window would be
-  // an invisible process. It ends with its last window as usual.
-  keep_alive_.reset();
-  LOG(WARNING) << "Magican: no StatusNotifierWatcher on the session bus, so "
-                  "the tray item may not show and the browser will close with "
-                  "its last window; Open App stays reachable through the "
-                  "desktop actions and notifications";
+}
+
+void MagicanShellController::SetPendingApprovalCountIfCurrent(
+    uint64_t generation,
+    uint32_t count) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (generation == app_open_generation_) {
+    SetPendingApprovalCount(count);
+  }
 }
 
 void MagicanShellController::QuitFromTray() {
@@ -449,8 +464,8 @@ void MagicanShellController::Start(Profile* profile) {
                                    weak_factory_.GetWeakPtr()));
   ApplyNotification(/*previous_count=*/0);
   tray_ = std::make_unique<os::LinuxTray>();
-  tray_->Probe(base::BindOnce(&MagicanShellController::OnTrayProbed,
-                              weak_factory_.GetWeakPtr()));
+  tray_->Watch(base::BindRepeating(&MagicanShellController::OnTrayWatcher,
+                                   weak_factory_.GetWeakPtr()));
 #endif
   if (held_attention_link_) {
     // Not from inside the profile manager's notification.
@@ -477,6 +492,23 @@ void MagicanShellController::Start(Profile* profile) {
   // (X1 r2 I6). The accept thread only copies the WeakPtr; it is
   // dereferenced on the UI thread, where the task runs.
   ++app_open_generation_;
+#if BUILDFLAG(IS_LINUX)
+  // The engine's count of approvals waiting reaches this shell through the
+  // gateway; macOS gets it from the notify overlay instead. Tied to this
+  // registration, like /host/app/open.
+  magican::host::SetPendingApprovalsHandler(base::BindRepeating(
+      [](base::WeakPtr<MagicanShellController> controller,
+         uint64_t generation, unsigned int count) {
+        const bool posted = content::GetUIThreadTaskRunner({})->PostTask(
+            FROM_HERE,
+            base::BindOnce(
+                &MagicanShellController::SetPendingApprovalCountIfCurrent,
+                std::move(controller), generation, count));
+        return posted ? magican::host::AppOpenResult::kPosted
+                      : magican::host::AppOpenResult::kShellAbsent;
+      },
+      weak_factory_.GetWeakPtr(), app_open_generation_));
+#endif
   magican::host::SetOpenAppPathHandler(base::BindRepeating(
       [](base::WeakPtr<MagicanShellController> controller, uint64_t generation,
          std::string_view path) {
@@ -513,6 +545,7 @@ void MagicanShellController::Stop() {
   ++app_open_generation_;
   magican::host::SetOpenAppPathHandler({});
 #if BUILDFLAG(IS_LINUX)
+  magican::host::SetPendingApprovalsHandler({});
   // They hold the profile, which goes with this Stop().
   notifications_.reset();
   tray_.reset();
@@ -677,8 +710,12 @@ bool MagicanShellController::OpenAppPath(std::string_view path) {
 }
 
 bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
-                                                     std::string_view path) {
+                                                     std::string_view path,
+                                                     Profile* launch_profile) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (profile_ && launch_profile && profile_ != launch_profile) {
+    return false;
+  }
   switch (DecideAttentionDeepLink(/*shell_has_profile=*/profile_ != nullptr,
                                   browser_startup_complete_)) {
     case AttentionDeepLinkAction::kOpen:
@@ -695,8 +732,11 @@ bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
   NOTREACHED();
 }
 
-bool MagicanShellController::HandleQuickAutomate() {
+bool MagicanShellController::HandleQuickAutomate(Profile* launch_profile) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (profile_ && launch_profile && profile_ != launch_profile) {
+    return false;
+  }
   if (profile_) {
     held_quick_automate_ = false;
     ShowQuickBox();
@@ -780,7 +820,7 @@ bool SetPendingApprovalCount(uint32_t count) {
   return true;
 }
 
-bool OpenAttentionDeepLink(const GURL& url) {
+bool OpenAttentionDeepLink(const GURL& url, Profile* launch_profile) {
   const std::optional<std::string> path = AppPathFromDeepLink(url);
   if (!path) {
     return false;
@@ -791,12 +831,13 @@ bool OpenAttentionDeepLink(const GURL& url) {
     return false;
   }
   MagicanShellController* controller = GetShellController();
-  return controller && controller->HandleAttentionDeepLink(url, *path);
+  return controller &&
+         controller->HandleAttentionDeepLink(url, *path, launch_profile);
 }
 
-bool ShowQuickAutomate() {
+bool ShowQuickAutomate(Profile* launch_profile) {
   MagicanShellController* controller = GetShellController();
-  return controller && controller->HandleQuickAutomate();
+  return controller && controller->HandleQuickAutomate(launch_profile);
 }
 
 std::optional<GURL> OnBrowserStartupComplete() {

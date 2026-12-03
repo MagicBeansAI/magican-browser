@@ -44,6 +44,10 @@
 #include "chrome/browser/ui/tabs/tab_drag_api/desktop_tab_drag_impl/tab_drag_session_desktop_injector.h"
 #endif
 
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/headless/headless_mode_util.h"  // nogncheck
+#endif
+
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
 #include "chrome/browser/magican/shell/magican_shell_features.h"
@@ -163,7 +167,13 @@ void GlobalFeatures::PostBrowserProcessInit() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Magican: the menu-bar (macOS) or tray (Linux) item and the quick box.
   // Off by default.
-  if (g_browser_process->profile_manager() &&
+  // Not in headless mode: it has no desktop to show a tray, a notification or
+  // a window on, and the shell would keep the process up.
+  bool shell_allowed = true;
+#if BUILDFLAG(IS_LINUX)
+  shell_allowed = !headless::IsHeadlessMode();
+#endif
+  if (shell_allowed && g_browser_process->profile_manager() &&
       base::FeatureList::IsEnabled(magican::shell::kMagicanMenuBarItem)) {
     magican_shell_controller_ =
         std::make_unique<magican::shell::MagicanShellController>();

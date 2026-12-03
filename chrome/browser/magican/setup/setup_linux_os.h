@@ -24,6 +24,13 @@ struct LinuxSetupOs {
 // UI thread, at startup. Passing {} clears them.
 void SetLinuxSetupOs(LinuxSetupOs adapters);
 
+// Called once from ChromeBrowserMainParts::PostBrowserStart (Linux). It is
+// the merge point for the Linux adapters, which live on the P7-linux L6/L8
+// branch (wt/p7-linux-ax), so on this branch it registers nothing and every
+// permission row reads "unknown". See the body in setup_ui_linux.cc for the
+// exact lines the ax merge adds.
+void RegisterLinuxSetupOs();
+
 }  // namespace magican::setup
 
 #endif  // CHROME_BROWSER_MAGICAN_SETUP_SETUP_LINUX_OS_H_

@@ -32,6 +32,11 @@ TEST(MagicanLinuxTrayTest, OnlyARunningWatcherCanShowTheItem) {
             OsAvailability::kUnsupported);
 }
 
+TEST(MagicanLinuxTrayTest, WatcherPresenceFollowsTheNewOwner) {
+  EXPECT_TRUE(WatcherPresentForOwner(":1.42"));
+  EXPECT_FALSE(WatcherPresentForOwner(""));
+}
+
 TEST(MagicanLinuxTrayTest, UnprobedTrayIsUnsupported) {
   EXPECT_EQ(LinuxTray().Availability(), OsAvailability::kUnsupported);
 }

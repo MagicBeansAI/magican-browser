@@ -268,6 +268,7 @@
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_native_platform.h"
 #include "chrome/browser/magican/os/url_handler_linux.h"
+#include "chrome/browser/magican/setup/setup_linux_os.h"
 #include "chrome/browser/magican/shell/magican_os_url.h"
 #include "chrome/browser/platform_util.h"
 #endif
@@ -1857,6 +1858,9 @@ void ChromeBrowserMainParts::PostBrowserStart() {
     magican::edge::MaybeStartEdgeBrowser(*profiles);
   }
   magican::os::SetExternalUrlOpener(&platform_util::OpenExternal);
+  // The setup checklist's Linux adapters (see RegisterLinuxSetupOs for the
+  // ax merge point).
+  magican::setup::RegisterLinuxSetupOs();
   magican::shell::StartOsUrlRouting();
 #endif  // BUILDFLAG(IS_LINUX)
 

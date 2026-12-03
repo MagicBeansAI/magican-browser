@@ -72,6 +72,19 @@ std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
                                           std::string_view body,
                                           OpenAppPathFn open);
 
+// POST /host/app/pending-approvals with {"count": 0..1000000}: the number of
+// approvals waiting, for the shell's tray and notification (P7-linux). nullopt
+// for every other method and path. `report` runs on the gateway accept
+// thread. Replies as ReplyForAppOpen does: 200 {"ok":true}, 400 for a bad
+// body, 503 with no shell. The route stays out of kCheckedRoutes until C1
+// checks it in, like /host/app/open.
+using ReportPendingApprovalsFn = AppOpenResult (*)(unsigned int count);
+std::optional<RouteReply> ReplyForPendingApprovals(
+    std::string_view method,
+    std::string_view path,
+    std::string_view body,
+    ReportPendingApprovalsFn report);
+
 // Quiet probes for rows with a browser capture or query duty.
 PermissionWords ReadBrowserPermissionWords(BrowserPermissionRows rows);
 
