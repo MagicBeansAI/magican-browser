@@ -13,7 +13,6 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/ref_counted_memory.h"
-#include "base/scoped_observation.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
@@ -29,8 +28,6 @@
 #include "content/public/browser/web_ui_message_handler.h"
 #include "content/public/common/url_constants.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
-#include "ui/native_theme/native_theme.h"
-#include "ui/native_theme/native_theme_observer.h"
 #include "url/gurl.h"
 
 namespace magican::welcome {
@@ -180,8 +177,7 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
                  {"account", "link", "provider", "embedding", "decision"});
 }
 
-class WelcomeMessageHandler : public content::WebUIMessageHandler,
-                              public ui::NativeThemeObserver {
+class WelcomeMessageHandler : public content::WebUIMessageHandler {
  public:
   WelcomeMessageHandler();
   ~WelcomeMessageHandler() override;
@@ -195,30 +191,28 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler,
 
  private:
   void OnJavascriptDisallowed() override {
-    native_theme_observation_.Reset();
+    appearance_observation_.reset();
     speech_.reset();
   }
 
-  void OnNativeThemeUpdated(ui::NativeTheme* native_theme) override {
-    if (IsJavascriptAllowed()) {
-      FireWebUIListener(
-          "magican-welcome-system-appearance",
-          native_theme->preferred_color_scheme() ==
-              ui::NativeTheme::PreferredColorScheme::kDark);
+  void NotifyAppearance() {
+    if (!IsJavascriptAllowed()) {
+      return;
     }
-  }
-
-  base::DictValue AppearanceValue(Profile& profile) {
-    const auto preference =
-        theme::ReadAppearance(profile, /*include_frame=*/true);
-    const bool dark =
-        ui::NativeTheme::GetInstanceForNativeUi()->preferred_color_scheme() ==
-        ui::NativeTheme::PreferredColorScheme::kDark;
-    return base::DictValue()
-        .Set("theme", preference.theme)
-        .Set("autoFamily", preference.auto_family)
-        .Set("committed", preference.committed)
-        .Set("systemDark", dark);
+    auto* contents = web_ui()->GetWebContents();
+    auto* frame = web_ui()->GetRenderFrameHost();
+    if (!contents || !frame || frame != contents->GetPrimaryMainFrame() ||
+        !frame->IsActive() || !IsPackagedWelcomeWindow(*contents) ||
+        !IsRegularProfile(contents->GetBrowserContext())) {
+      return;
+    }
+    const GURL& url = frame->GetLastCommittedURL();
+    if (url == GURL(kWelcomeUrl) || url == GURL(kWelcomeImportResumeUrl)) {
+      FireWebUIListener(
+          "magican-welcome-appearance",
+          theme::ProfileAppearanceValue(
+              *Profile::FromBrowserContext(contents->GetBrowserContext())));
+    }
   }
 
   void EmitSpeech(base::DictValue event) {
@@ -273,15 +267,18 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler,
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
     if (operation == "getAppearance") {
-      if (!native_theme_observation_.IsObserving()) {
-        native_theme_observation_.Observe(
-            ui::NativeTheme::GetInstanceForNativeUi());
+      if (!appearance_observation_) {
+        appearance_observation_ =
+            std::make_unique<theme::ProfileAppearanceObservation>(
+                *profile,
+                base::BindRepeating(&WelcomeMessageHandler::NotifyAppearance,
+                                    base::Unretained(this)));
       }
       ResolveJavascriptCallback(
           values[0],
           base::DictValue()
               .Set("ok", true)
-              .Set("value", AppearanceValue(*profile)));
+              .Set("value", theme::ProfileAppearanceValue(*profile)));
       return;
     }
     if (operation == "setAppearance") {
@@ -297,7 +294,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler,
           values[0],
           base::DictValue()
               .Set("ok", true)
-              .Set("value", AppearanceValue(*profile)));
+              .Set("value", theme::ProfileAppearanceValue(*profile)));
       return;
     }
     // No setup, sign-in, model or permission changes are performed in this
@@ -358,8 +355,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler,
   }
 
   std::unique_ptr<WelcomeSpeech> speech_;
-  base::ScopedObservation<ui::NativeTheme, ui::NativeThemeObserver>
-      native_theme_observation_{this};
+  std::unique_ptr<theme::ProfileAppearanceObservation> appearance_observation_;
 };
 
 WelcomeMessageHandler::WelcomeMessageHandler() = default;

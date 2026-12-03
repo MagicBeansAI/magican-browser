@@ -42,12 +42,12 @@ if (is_mac) {
     ]
     # The public header includes the mojom and the pending receiver.
     public_deps = [
+      "//base",
       "//chrome/common:mojo_bindings",
       "//mojo/public/cpp/bindings",
     ]
     deps = [
       ":palette",
-      "//base",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/themes",
       "//chrome/common",

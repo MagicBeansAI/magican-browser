@@ -77,6 +77,7 @@ source_set("settings_ui") {
     "//chrome/browser/magican/sync:endpoint",
     "//chrome/browser/magican/sync:key",
     "//chrome/browser/magican/shell",
+    "//chrome/browser/magican/theme",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles:profile_manager_impl",

@@ -53,7 +53,8 @@ or saves first-run completion.
 
 The dedicated Appearance step previews Light, Dark or Auto before writing
 anything to the profile. Continue or Save writes the same profile preference
-used by Magician Settings and the browser frame. The native window observes
-the system appearance so the Auto preview follows it. After confirming Auto,
+used by This Mac Settings and the browser frame. Both native pages observe
+profile and system changes so Auto previews and saved values follow the
+same authority. After confirming Auto,
 the browser's theme service resolves the saved family on OS changes and
 updates existing Magician documents through their admitted theme bindings.

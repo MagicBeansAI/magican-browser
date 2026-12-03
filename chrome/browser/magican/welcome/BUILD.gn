@@ -82,7 +82,6 @@ source_set("welcome") {
     "//ui/display",
     "//ui/events:events_base",
     "//ui/gfx/geometry",
-    "//ui/native_theme",
     "//ui/views",
     "//ui/views/controls/webview",
     "//url",

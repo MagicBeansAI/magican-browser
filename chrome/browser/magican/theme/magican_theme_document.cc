@@ -12,6 +12,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/self_deleting.h"
+#include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
@@ -29,6 +30,7 @@
 #include "content/public/browser/web_contents.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "ui/native_theme/native_theme.h"
+#include "ui/native_theme/native_theme_observer.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -190,6 +192,44 @@ Appearance ReadAppearance(Profile& profile, bool include_frame) {
   return {FindFramePalette(frame) ? frame : kDefaultThemeId, std::string(),
           false};
 }
+
+base::DictValue ProfileAppearanceValue(Profile& profile) {
+  const auto preference = ReadAppearance(profile, /*include_frame=*/true);
+  const bool dark =
+      ui::NativeTheme::GetInstanceForNativeUi()->preferred_color_scheme() ==
+      ui::NativeTheme::PreferredColorScheme::kDark;
+  return base::DictValue()
+      .Set("theme", preference.theme)
+      .Set("autoFamily", preference.auto_family)
+      .Set("committed", preference.committed)
+      .Set("systemDark", dark);
+}
+
+class ProfileAppearanceObservation::Subscription
+    : public ui::NativeThemeObserver {
+ public:
+  Subscription(Profile& profile, base::RepeatingClosure notify)
+      : notify_(std::move(notify)) {
+    prefs_.Init(profile.GetPrefs());
+    prefs_.Add(kAppearancePref, notify_);
+    native_.Observe(ui::NativeTheme::GetInstanceForNativeUi());
+  }
+
+  void OnNativeThemeUpdated(ui::NativeTheme*) override { notify_.Run(); }
+
+ private:
+  const base::RepeatingClosure notify_;
+  PrefChangeRegistrar prefs_;
+  base::ScopedObservation<ui::NativeTheme, ui::NativeThemeObserver> native_{
+      this};
+};
+
+ProfileAppearanceObservation::ProfileAppearanceObservation(
+    Profile& profile,
+    base::RepeatingClosure notify)
+    : subscription_(std::make_unique<Subscription>(profile, std::move(notify))) {}
+
+ProfileAppearanceObservation::~ProfileAppearanceObservation() = default;
 
 bool SaveAppearance(Profile& profile,
                     std::string_view theme_id,
