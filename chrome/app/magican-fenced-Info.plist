@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Magican (T5; C1, 4 Dec 05:50): the fenced headless browser,
+  Magican.app/Contents/Helpers/Magican Fenced Browser.app. A browser process
+  (not a child helper) running the outer app's framework. LSUIElement, and no
+  CFBundleURLTypes, document types or exported types: Launch Services never
+  routes a magican:// link or a document to it, and it never stands in for
+  the desktop app. MagicanFencedBrowser tells it apart from a child helper
+  (chrome/common/chrome_paths_internal.h).
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>${EXECUTABLE_NAME}</string>
+	<key>CFBundleExecutable</key>
+	<string>${EXECUTABLE_NAME}</string>
+	<key>CFBundleIdentifier</key>
+	<string>${CHROMIUM_BUNDLE_ID}.fenced</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>${CHROMIUM_SHORT_NAME} Fenced Browser</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<key>LSEnvironment</key>
+	<dict>
+		<key>MallocNanoZone</key>
+		<string>0</string>
+	</dict>
+	<key>LSFileQuarantineEnabled</key>
+	<true/>
+	<key>LSMinimumSystemVersion</key>
+	<string>${CHROMIUM_MIN_SYSTEM_VERSION}</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>MagicanFencedBrowser</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>BrowserCrApplication</string>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+</dict>
+</plist>
