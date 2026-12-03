@@ -40,4 +40,9 @@ OsUrlRoute ClassifyOsUrl(const GURL& url) {
   return OsUrlRoute::kUiTab;
 }
 
+bool ShellCanServeLaunchProfile(const void* shell_profile,
+                                const void* launch_profile) {
+  return !shell_profile || !launch_profile || shell_profile == launch_profile;
+}
+
 }  // namespace magican::shell

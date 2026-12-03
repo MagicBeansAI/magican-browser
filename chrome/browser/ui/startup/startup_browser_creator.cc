@@ -1111,9 +1111,9 @@ bool StartupBrowserCreator::ProcessCmdLineImpl(
   // picker. Queued while the browser starts, routed at once afterwards.
   // magican: is not a web scheme, so the startup tabs below never take it.
   {
-    const bool magican_profile_allowed =
-        can_use_profile && privacy_safe_profile &&
-        !privacy_safe_profile->IsOffTheRecord();
+    const bool magican_profile_allowed = magican::shell::OsUrlProfileAllowed(
+        can_use_profile, privacy_safe_profile != nullptr,
+        privacy_safe_profile && privacy_safe_profile->IsOffTheRecord());
     magican::shell::QueueOsUrlsFromCommandLine(
         command_line,
         magican_profile_allowed ? privacy_safe_profile->GetWeakPtr()

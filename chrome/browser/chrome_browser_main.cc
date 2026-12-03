@@ -1863,8 +1863,7 @@ void ChromeBrowserMainParts::PostBrowserStart() {
     magican::edge::MaybeStartEdgeBrowser(*profiles);
   }
   magican::os::SetExternalUrlOpener(&platform_util::OpenExternal);
-  // The setup checklist's Linux adapters (see RegisterLinuxSetupOs for the
-  // ax merge point).
+  // The setup checklist's Linux adapters (PermissionStatus, PermissionRequest).
   magican::setup::RegisterLinuxSetupOs();
   magican::shell::StartOsUrlRouting();
 #endif  // BUILDFLAG(IS_LINUX)

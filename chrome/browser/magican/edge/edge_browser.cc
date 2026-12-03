@@ -331,7 +331,7 @@ base::DictValue GetPublicEdgeStatus(Profile& profile) {
     advertised_routes.Append("https");
   }
   // Only a route this browser can open is offered.
-  if (status.peer_advertised && status.peer_supported) {
+  if (EdgeService::PeerRouteSelectable(status)) {
     advertised_routes.Append("peer");
   }
   const bool browser_selected = BrowserState().BrowserSelected();

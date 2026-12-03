@@ -58,7 +58,10 @@ if (is_linux) {
       "magican_os_url_hook.cc",
       "magican_os_url_hook.h",
     ]
-    public_deps = [ "//url" ]
+    public_deps = [
+      "//base",
+      "//url",
+    ]
     deps = [ "//base" ]
   }
 
@@ -195,6 +198,11 @@ source_set("unit_tests") {
     "//ui/gfx/geometry",
     "//url",
   ]
+  if (is_linux) {
+    # The launch hook's queue and the profile gate (P7-linux L12).
+    sources += [ "magican_os_url_hook_unittest.cc" ]
+    deps += [ ":os_url_hook" ]
+  }
 }
 
 # The tray's View Logs… end to end, with the engine down. Joined to

@@ -30,6 +30,14 @@ using OsUrlRouter = void (*)(const GURL& url,
                              base::WeakPtr<Profile> launch_profile,
                              bool profile_allowed);
 
+// Pure, unit-tested: whether Magican's UI may open in the launch's profile.
+// `can_use_profile` is StartupBrowserCreator's own answer (false for the
+// profile picker and when Incognito is forced); a launch with no profile, or
+// whose profile is off the record (a private or guest launch), never is.
+bool OsUrlProfileAllowed(bool can_use_profile,
+                         bool has_profile,
+                         bool off_the_record);
+
 // Called by StartupBrowserCreator for every launch, once it has chosen the
 // launch's profile, on the UI thread. A magican: argument is queued while the
 // browser is still starting (`process_startup`, or no router registered

@@ -20,6 +20,7 @@
 #include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/no_destructor.h"
 #include "base/functional/bind.h"
 #include "base/path_service.h"
 #include "base/task/thread_pool.h"
@@ -27,6 +28,8 @@
 #include "chrome/browser/magican/os/linux/bus_name_linux.h"
 #include "chrome/browser/magican/os/linux/login_item_linux.h"
 #include "chrome/browser/magican/os/login_item_mutation.h"
+#include "chrome/browser/magican/os/linux/permission_request_linux.h"
+#include "chrome/browser/magican/os/linux/permission_status_linux.h"
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/magican/setup/setup_linux_os.h"
 #include "chrome/browser/magican/setup/setup_linux_rules.h"
@@ -129,21 +132,11 @@ void SetLinuxSetupOs(LinuxSetupOs adapters) {
 }
 
 void RegisterLinuxSetupOs() {
-  // MERGE POINT with wt/p7-linux-ax (L6, L8). That branch adds
-  // os::LinuxPermissionStatus() (os/linux/permission_status_linux.h, in
-  // //chrome/browser/magican/os/linux:linux) and
-  // os::CreateLinuxPermissionRequest() (os/linux/permission_request_linux.h,
-  // in //chrome/browser/magican/os:permission_request). The merge replaces
-  // this body with exactly:
-  //
-  //   static const base::NoDestructor<std::unique_ptr<os::PermissionRequest>>
-  //       request(os::CreateLinuxPermissionRequest());
-  //   SetLinuxSetupOs({.status = &os::LinuxPermissionStatus(),
-  //                    .request = request->get()});
-  //
-  // with those two headers included here, "base/no_destructor.h" added, and
-  // "//chrome/browser/magican/os/linux:linux" added to :setup's Linux deps.
-  // Nothing else in setup or startup changes.
+  // The adapters live for the whole process, as SetLinuxSetupOs requires.
+  static const base::NoDestructor<std::unique_ptr<os::PermissionRequest>>
+      request(os::CreateLinuxPermissionRequest());
+  SetLinuxSetupOs({.status = &os::LinuxPermissionStatus(),
+                   .request = request->get()});
 }
 
 SetupUI::SetupUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {

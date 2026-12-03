@@ -141,6 +141,12 @@ class EdgeService final
     std::string_view message;
   };
 
+  // Pure, unit-tested: the peer route is offered or selectable only when the
+  // engine advertises it and this browser can open it.
+  static bool PeerRouteSelectable(const Status& status) {
+    return status.peer_advertised && status.peer_supported;
+  }
+
   Status GetStatus() const;
   void RefreshRouteAdvertisement();
   bool StageEnrollment(EnrollmentTicket ticket);

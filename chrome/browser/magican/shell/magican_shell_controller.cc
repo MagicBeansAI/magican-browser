@@ -24,6 +24,7 @@
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
 #include "chrome/browser/magican/shell/magican_attention_window.h"
+#include "chrome/browser/magican/shell/magican_os_url_rules.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_features.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
@@ -713,7 +714,7 @@ bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
                                                      std::string_view path,
                                                      Profile* launch_profile) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  if (profile_ && launch_profile && profile_ != launch_profile) {
+  if (!ShellCanServeLaunchProfile(profile_.get(), launch_profile)) {
     return false;
   }
   switch (DecideAttentionDeepLink(/*shell_has_profile=*/profile_ != nullptr,
@@ -734,7 +735,7 @@ bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
 
 bool MagicanShellController::HandleQuickAutomate(Profile* launch_profile) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  if (profile_ && launch_profile && profile_ != launch_profile) {
+  if (!ShellCanServeLaunchProfile(profile_.get(), launch_profile)) {
     return false;
   }
   if (profile_) {

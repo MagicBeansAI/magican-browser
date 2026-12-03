@@ -36,6 +36,12 @@ std::vector<QueuedUrl>& Queued() {
 
 }  // namespace
 
+bool OsUrlProfileAllowed(bool can_use_profile,
+                         bool has_profile,
+                         bool off_the_record) {
+  return can_use_profile && has_profile && !off_the_record;
+}
+
 void QueueOsUrlsFromCommandLine(const base::CommandLine& command_line,
                                 base::WeakPtr<Profile> launch_profile,
                                 bool profile_allowed,

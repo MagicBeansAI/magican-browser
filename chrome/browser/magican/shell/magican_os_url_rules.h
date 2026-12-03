@@ -38,6 +38,13 @@ enum class OsUrlRoute {
 // never opened as a tab.
 OsUrlRoute ClassifyOsUrl(const GURL& url);
 
+// Pure, unit-tested: whether the shell (the tray's quick box and attention
+// window, bound to one profile) may show what a launch asked for. It may when
+// either side names no profile yet, or both name the same one. The pointers
+// are only compared.
+bool ShellCanServeLaunchProfile(const void* shell_profile,
+                                const void* launch_profile);
+
 }  // namespace magican::shell
 
 #endif  // CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_OS_URL_RULES_H_
