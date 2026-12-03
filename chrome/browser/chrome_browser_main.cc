@@ -241,6 +241,7 @@
 #endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/importer/chromium_import_snapshot_dir.h"
 #include "chrome/browser/magican/automation/automation_service.h"
 #include "chrome/browser/magican/automation/default_socket_policy.h"
 #endif
@@ -1772,6 +1773,9 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   if (!base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kTestType)) {
     magican::runtime::MaybeStartHostRelay();
   }
+  // Browser import: delete copies of other browsers' files that a crash
+  // left in the temporary directory.
+  importer::ScheduleChromiumImportSnapshotSweep();
   if (auto* profiles = browser_process_->profile_manager()) {
     magican::edge::RegisterEdgeBrowserPlatform(
         magican::edge::CreateNativeEdgeBrowserPlatform());

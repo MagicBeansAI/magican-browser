@@ -14,7 +14,6 @@
 
 #include "base/files/file_path.h"
 #include "base/files/scoped_temp_dir.h"
-#include "base/time/time.h"
 #include "base/types/expected.h"
 
 namespace sql {
@@ -31,9 +30,10 @@ class Database;
 // tried instead. JSON files, which Chromium replaces atomically, are read
 // directly with a size cap.
 //
-// The temporary directory, which holds ciphertext when `Login Data` is
-// copied, is deleted when the snapshot is destroyed. Copies left behind by a
-// crash are removed by SweepStale() at the start of the next import.
+// The copies go into a private subdirectory of the browser-owned directory
+// named in SourceProfile::snapshot_dir. The subdirectory is deleted when the
+// snapshot is destroyed; the browser deletes the parent when the import ends,
+// and sweeps what a crash leaves behind (ChromiumImportSnapshotDir).
 class ChromiumFileSnapshot {
  public:
   enum class Error {
@@ -51,9 +51,9 @@ class ChromiumFileSnapshot {
   ChromiumFileSnapshot& operator=(const ChromiumFileSnapshot&) = delete;
   ~ChromiumFileSnapshot();
 
-  // Creates the private temporary directory under `temp_root` (the system
-  // temporary directory when empty). Must succeed before any Open* call.
-  bool Init(const base::FilePath& temp_root = base::FilePath());
+  // Creates the private subdirectory under `parent_dir`, which must be an
+  // existing directory. Must succeed before any Open* call.
+  bool Init(const base::FilePath& parent_dir);
 
   // Copies the SQLite file `name` and its journal files, then opens the copy
   // and runs `PRAGMA quick_check` on it.
@@ -64,12 +64,6 @@ class ChromiumFileSnapshot {
   // Reads the small file `name` straight from the source profile.
   base::expected<std::string, Error> ReadSmallFile(std::string_view name,
                                                    size_t max_bytes);
-
-  // Deletes snapshot directories under `temp_root` (the system temporary
-  // directory when empty) that are older than `min_age`. Returns how many were
-  // deleted.
-  static int SweepStale(base::TimeDelta min_age,
-                        const base::FilePath& temp_root = base::FilePath());
 
   const base::FilePath& temp_dir_for_testing() const {
     return temp_dir_.GetPath();

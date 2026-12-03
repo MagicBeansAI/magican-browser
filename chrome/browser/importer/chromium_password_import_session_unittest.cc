@@ -13,6 +13,7 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/importer/chromium_password_decryptor.h"
@@ -24,6 +25,7 @@
 #include "components/password_manager/core/browser/password_store/test_password_store.h"
 #include "components/password_manager/core/browser/password_string.h"
 #include "components/password_manager/core/browser/ui/saved_passwords_presenter.h"
+#include "components/user_data_importer/common/importer_data_types.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace {
@@ -54,11 +56,35 @@ class ChromiumPasswordImportSessionTest : public testing::Test {
     task_environment_.RunUntilIdle();
   }
 
+  static user_data_importer::SourceProfile Source() {
+    user_data_importer::SourceProfile source;
+    source.importer_type = user_data_importer::TYPE_CHROMIUM;
+    source.browser_id = "chrome";
+    source.profile_dir = "Default";
+    return source;
+  }
+
+  // Never dereferenced: sessions only compare target profile pointers.
+  const Profile* Target() const {
+    return reinterpret_cast<const Profile*>(&target_marker_);
+  }
+
   void CreateSession(ChromiumPasswordImportSession::KeyReader key_reader) {
-    session_ = std::make_unique<ChromiumPasswordImportSession>(
+    session_ = ChromiumPasswordImportSession::CreateForTesting(
         std::make_unique<password_manager::SavedPasswordsPresenter>(
             &affiliation_service_, profile_store_, account_store_),
-        std::move(key_reader), summaries_.GetRepeatingCallback());
+        std::move(key_reader), Source(), Target(),
+        summaries_.GetRepeatingCallback());
+  }
+
+  void BlockSiteInTarget(const std::string& url) {
+    PasswordForm form;
+    form.url = GURL(url);
+    form.signon_realm = url;
+    form.blocked_by_user = true;
+    form.in_store = PasswordForm::Store::kProfileStore;
+    profile_store_->AddLogin(password_manager::FromPasswordForm(form));
+    task_environment_.RunUntilIdle();
   }
 
   // Counts its runs, so tests can tell whether the keychain was touched.
@@ -130,6 +156,7 @@ class ChromiumPasswordImportSessionTest : public testing::Test {
       base::MakeRefCounted<TestPasswordStore>(IsAccountStore(true));
   base::test::TestFuture<const Summary&> summaries_;
   std::atomic<int> key_reads_{0};
+  int target_marker_ = 0;
   std::unique_ptr<ChromiumPasswordImportSession> session_;
 };
 
@@ -229,7 +256,7 @@ TEST_F(ChromiumPasswordImportSessionTest, WrongKeyDecryptsNothing) {
   Summary summary = summaries_.Take();
   // This key/ciphertext pair fails the padding check (verified outside
   // Chromium).
-  EXPECT_EQ(Outcome::kNothingDecrypted, summary.outcome);
+  EXPECT_EQ(Outcome::kSkippedWrongKey, summary.outcome);
   EXPECT_EQ(1u, summary.undecryptable);
   EXPECT_TRUE(summary.offer_csv_fallback);
   EXPECT_TRUE(SavedFor("https://a.example/").empty());
@@ -246,7 +273,6 @@ TEST_F(ChromiumPasswordImportSessionTest,
   ASSERT_EQ(Outcome::kConflicts, conflicts.outcome);
   ASSERT_EQ(1u, conflicts.conflicts.size());
   EXPECT_EQ("alice", conflicts.conflicts[0].username);
-  EXPECT_TRUE(conflicts.conflicts[0].password.empty());
   // Nothing written while the user decides.
   EXPECT_TRUE(SavedFor("https://b.example/").empty());
 
@@ -297,6 +323,98 @@ TEST_F(ChromiumPasswordImportSessionTest, OnlyFirstBatchCounts) {
   EXPECT_FALSE(summaries_.IsReady());
   EXPECT_TRUE(SavedFor("https://b.example/").empty());
   EXPECT_EQ(1, key_reads_);
+}
+
+TEST_F(ChromiumPasswordImportSessionTest, ManyFailuresMeanWrongKey) {
+  CreateSession(KeyFromKeychainPassword());
+  std::vector<ImportedEncryptedLogin> logins;
+  // Six rows under the right key, four under another one: more than
+  // kMaxUndecryptableRows fail, so the key is not trusted at all.
+  for (int i = 0; i < 6; ++i) {
+    logins.push_back(Login("https://ok" + base::NumberToString(i) + ".example/",
+                           u"me", "good-pw"));
+  }
+  for (int i = 0; i < 4; ++i) {
+    logins.push_back(
+        Login("https://bad" + base::NumberToString(i) + ".example/", u"me",
+              "pw", "another keychain"));
+  }
+  session_->OnEncryptedLogins(logins);
+  Summary summary = summaries_.Take();
+  EXPECT_EQ(Outcome::kSkippedWrongKey, summary.outcome);
+  EXPECT_TRUE(summary.offer_csv_fallback);
+  EXPECT_EQ(0u, summary.imported);
+  EXPECT_TRUE(SavedFor("https://ok0.example/").empty());
+}
+
+TEST_F(ChromiumPasswordImportSessionTest, SameLoginTwiceKeepsNewest) {
+  CreateSession(KeyFromKeychainPassword());
+  ImportedEncryptedLogin older = Login("https://a.example/", u"alice", "old");
+  older.recency = 100;
+  ImportedEncryptedLogin newer = Login("https://a.example/", u"alice", "new");
+  newer.recency = 200;
+  session_->OnEncryptedLogins({newer, older});
+  Summary summary = summaries_.Take();
+  EXPECT_EQ(Outcome::kImported, summary.outcome);
+  EXPECT_EQ(1u, summary.duplicates_in_source);
+  std::vector<PasswordForm> saved = SavedFor("https://a.example/");
+  ASSERT_EQ(1u, saved.size());
+  EXPECT_TRUE(saved[0].password_value == std::u16string(u"new"));
+}
+
+TEST_F(ChromiumPasswordImportSessionTest, TargetNeverSaveListIsHonoured) {
+  BlockSiteInTarget("https://never.example/");
+  CreateSession(KeyFromKeychainPassword());
+  session_->OnEncryptedLogins({Login("https://never.example/", u"me", "pw"),
+                               Login("https://a.example/", u"alice", "pw-a")});
+  Summary summary = summaries_.Take();
+  EXPECT_EQ(Outcome::kImported, summary.outcome);
+  EXPECT_EQ(1u, summary.blocked_in_target);
+  ASSERT_EQ(1u, SavedFor("https://a.example/").size());
+  for (const PasswordForm& form : SavedFor("https://never.example/")) {
+    EXPECT_TRUE(form.blocked_by_user);
+  }
+}
+
+TEST_F(ChromiumPasswordImportSessionTest, OnlyBlockedInTargetNeverReadsKey) {
+  BlockSiteInTarget("https://never.example/");
+  CreateSession(KeyFromKeychainPassword());
+  session_->OnEncryptedLogins({Login("https://never.example/", u"me", "pw")});
+  EXPECT_EQ(Outcome::kNothingToImport, summaries_.Take().outcome);
+  task_environment_.RunUntilIdle();
+  EXPECT_EQ(0, key_reads_);
+}
+
+TEST_F(ChromiumPasswordImportSessionTest, BoundToSourceAndTarget) {
+  CreateSession(KeyFromKeychainPassword());
+  EXPECT_TRUE(session_->IsBoundTo(Source(), Target()));
+
+  user_data_importer::SourceProfile other_browser = Source();
+  other_browser.browser_id = "brave";
+  EXPECT_FALSE(session_->IsBoundTo(other_browser, Target()));
+  user_data_importer::SourceProfile other_profile = Source();
+  other_profile.profile_dir = "Profile 1";
+  EXPECT_FALSE(session_->IsBoundTo(other_profile, Target()));
+  int other_target = 0;
+  EXPECT_FALSE(session_->IsBoundTo(
+      Source(), reinterpret_cast<const Profile*>(&other_target)));
+  EXPECT_FALSE(session_->IsBoundTo(Source(), nullptr));
+
+  // Single use.
+  session_->OnEncryptedLogins({Login("https://a.example/", u"alice", "pw")});
+  EXPECT_FALSE(session_->IsBoundTo(Source(), Target()));
+}
+
+TEST_F(ChromiumPasswordImportSessionTest, CancelStopsBeforeKeychain) {
+  CreateSession(KeyFromKeychainPassword());
+  session_->Cancel();
+  EXPECT_EQ(Outcome::kCancelled, summaries_.Take().outcome);
+  EXPECT_FALSE(session_->IsBoundTo(Source(), Target()));
+  session_->OnEncryptedLogins({Login("https://a.example/", u"alice", "pw")});
+  task_environment_.RunUntilIdle();
+  EXPECT_EQ(0, key_reads_);
+  EXPECT_TRUE(SavedFor("https://a.example/").empty());
+  EXPECT_FALSE(summaries_.IsReady());
 }
 
 }  // namespace

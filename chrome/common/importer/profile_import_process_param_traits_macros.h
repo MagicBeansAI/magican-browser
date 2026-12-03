@@ -41,6 +41,7 @@ IPC_STRUCT_TRAITS_BEGIN(user_data_importer::SourceProfile)
   IPC_STRUCT_TRAITS_MEMBER(account_label)
   IPC_STRUCT_TRAITS_MEMBER(bookmarks_watermark)
   IPC_STRUCT_TRAITS_MEMBER(history_watermark)
+  IPC_STRUCT_TRAITS_MEMBER(snapshot_dir)
 IPC_STRUCT_TRAITS_END()
 
 IPC_STRUCT_TRAITS_BEGIN(user_data_importer::ImporterURLRow)

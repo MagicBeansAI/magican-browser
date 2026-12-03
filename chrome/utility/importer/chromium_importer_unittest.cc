@@ -81,12 +81,12 @@ class ChromiumImporterTest : public testing::Test {
     source.profile = u"Work";
     source.browser_id = "chrome";
     source.profile_dir = "Profile 1";
+    source.snapshot_dir = temp_root_.GetPath();
     return source;
   }
 
   void RunImport(uint16_t items) {
     auto importer = base::MakeRefCounted<ChromiumImporter>();
-    importer->set_temp_root_for_testing(temp_root_.GetPath());
     importer->StartImport(MakeSource(), items, bridge_.get());
   }
 
@@ -219,7 +219,6 @@ TEST_F(ChromiumImporterTest, ProfileNamedLikeBrowserUsesBrowserName) {
   EXPECT_CALL(*bridge_, AddBookmarks(_, _)).WillOnce(SaveArg<1>(&folder_name));
 
   auto importer = base::MakeRefCounted<ChromiumImporter>();
-  importer->set_temp_root_for_testing(temp_root_.GetPath());
   user_data_importer::SourceProfile source = MakeSource();
   source.profile = source.importer_name;
   importer->StartImport(source, user_data_importer::FAVORITES, bridge_.get());
@@ -372,7 +371,6 @@ TEST_F(ChromiumImporterTest, HistoryWatermarkReadsOnlyNewerVisits) {
   EXPECT_CALL(*bridge_, SetHistoryItems(_, _)).WillOnce(SaveArg<0>(&rows));
 
   auto importer = base::MakeRefCounted<ChromiumImporter>();
-  importer->set_temp_root_for_testing(temp_root_.GetPath());
   user_data_importer::SourceProfile source = MakeSource();
   source.history_watermark = kT0;
   importer->StartImport(source, user_data_importer::HISTORY, bridge_.get());
@@ -400,7 +398,6 @@ TEST_F(ChromiumImporterTest, BookmarksWatermarkSkipsOlderEntries) {
   EXPECT_CALL(*bridge_, AddBookmarks(_, _)).WillOnce(SaveArg<0>(&bookmarks));
 
   auto importer = base::MakeRefCounted<ChromiumImporter>();
-  importer->set_temp_root_for_testing(temp_root_.GetPath());
   user_data_importer::SourceProfile source = MakeSource();
   source.bookmarks_watermark = kT0;
   importer->StartImport(source, user_data_importer::FAVORITES, bridge_.get());
@@ -415,7 +412,6 @@ TEST_F(ChromiumImporterTest, NothingNewSendsNoBookmarks) {
   EXPECT_CALL(*bridge_, AddBookmarks(_, _)).Times(0);
 
   auto importer = base::MakeRefCounted<ChromiumImporter>();
-  importer->set_temp_root_for_testing(temp_root_.GetPath());
   user_data_importer::SourceProfile source = MakeSource();
   source.bookmarks_watermark = kT0;
   importer->StartImport(source, user_data_importer::FAVORITES, bridge_.get());

@@ -47,12 +47,6 @@ class ChromiumImporter : public Importer {
                    uint16_t items,
                    ImporterBridge* bridge) override;
 
-  // Snapshots are created under this directory instead of the system
-  // temporary directory. Tests only.
-  void set_temp_root_for_testing(const base::FilePath& temp_root) {
-    temp_root_for_testing_ = temp_root;
-  }
-
  private:
   ~ChromiumImporter() override;
 
@@ -93,7 +87,6 @@ class ChromiumImporter : public Importer {
 
   user_data_importer::SourceProfile source_profile_;
   uint16_t items_ = 0;
-  base::FilePath temp_root_for_testing_;
   std::unique_ptr<ChromiumFileSnapshot> snapshot_;
   std::optional<base::expected<std::unique_ptr<sql::Database>,
                                ChromiumFileSnapshot::Error>>

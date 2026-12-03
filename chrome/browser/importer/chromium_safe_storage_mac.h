@@ -28,21 +28,22 @@ class KeychainV2;
 // - Only the exact (service, account) pair from the browser registry.
 // - The keychain password is cleared right after the key is derived; the key
 //   lives only as a SafeStorageKey. Nothing is logged.
+// - The process-wide keychain interaction setting is not touched.
 namespace importer {
 
 // Maps a FindGenericPassword() failure to the user-facing outcome.
 SafeStorageKeyStatus SafeStorageKeyStatusFromOSStatus(OSStatus status);
 
 // Blocking: runs on a worker thread (Apple recommends keeping keychain calls
-// off the main thread). User interaction is allowed for the call, so macOS
-// may show its access prompt.
+// off the main thread). macOS may show its access prompt.
 base::expected<SafeStorageKey, SafeStorageKeyStatus> ReadChromiumSafeStorageKey(
     crypto::apple::KeychainV2& keychain,
     std::string_view service,
     std::string_view account);
 
-// As above, with the system keychain, or a fake one under
-// --use-mock-keychain (browser tests never touch the real keychain).
+// As above, with the system keychain. Under --use-mock-keychain, builds with
+// DCHECKs read a fake one (browser tests never touch the real keychain);
+// release builds refuse with kError.
 base::expected<SafeStorageKey, SafeStorageKeyStatus>
 ReadChromiumSafeStorageKeyFromDefaultKeychain(std::string_view service,
                                               std::string_view account);

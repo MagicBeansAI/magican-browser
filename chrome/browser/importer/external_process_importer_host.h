@@ -21,6 +21,7 @@
 #include "components/user_data_importer/common/importer_data_types.h"
 #include "ui/gfx/native_ui_types.h"
 
+class ChromiumImportSnapshotDir;
 class ChromiumPasswordImportSession;
 class ExternalProcessImporterClient;
 class FirefoxProfileLock;
@@ -78,8 +79,10 @@ class ExternalProcessImporterHost
   // Chromium-family sources: the session that decrypts and imports this
   // source's passwords. Create it only after the user agreed to import
   // passwords from this browser, and set it before StartImportSettings().
-  // Without it, PASSWORDS is dropped from the items: the import process does
-  // not even read the login database, and no keychain prompt can appear.
+  // Unless it is bound to this very source profile and target profile (and
+  // still alive and unused when the import launches), PASSWORDS is dropped
+  // from the items: the import process does not even copy the login
+  // database, and no keychain prompt can appear. Cancel() cancels it.
   void set_chromium_password_import_session(
       base::WeakPtr<ChromiumPasswordImportSession> session) {
     chromium_password_session_ = std::move(session);
@@ -136,6 +139,12 @@ class ExternalProcessImporterHost
   // which are to be imported.
   void CheckForLoadedModels(uint16_t items);
 
+  // Chromium-family sources: strips PASSWORDS unless the password session is
+  // bound to this run.
+  void DropPasswordsUnlessSessionBound();
+
+  void OnSnapshotDirCreated(std::unique_ptr<ChromiumImportSnapshotDir> dir);
+
   // True if UI is not to be shown.
   bool headless_;
 
@@ -178,6 +187,11 @@ class ExternalProcessImporterHost
 
   // Chromium-family sources: the consented password session, if any.
   base::WeakPtr<ChromiumPasswordImportSession> chromium_password_session_;
+
+  // Chromium-family sources: the browser-owned directory the import process
+  // copies into, deleted (off the UI thread) when this host goes away.
+  std::unique_ptr<ChromiumImportSnapshotDir> snapshot_dir_;
+  bool waiting_for_snapshot_dir_ = false;
 
   // True if the import process has been cancelled.
   bool cancelled_;

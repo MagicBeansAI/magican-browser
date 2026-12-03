@@ -7,7 +7,6 @@
 #include <memory>
 #include <string>
 
-#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/time/time.h"
@@ -20,18 +19,6 @@
 namespace {
 
 using Error = ChromiumFileSnapshot::Error;
-
-int CountEntries(const base::FilePath& dir) {
-  int count = 0;
-  base::FileEnumerator enumerator(
-      dir, false,
-      base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
-  for (base::FilePath path = enumerator.Next(); !path.empty();
-       path = enumerator.Next()) {
-    ++count;
-  }
-  return count;
-}
 
 class ChromiumFileSnapshotTest : public testing::Test {
  protected:
@@ -106,28 +93,12 @@ TEST_F(ChromiumFileSnapshotTest, Errors) {
   EXPECT_EQ("0123456789abcdefXYZ", *small);
 }
 
-TEST_F(ChromiumFileSnapshotTest, SweepRemovesOnlyStaleSnapshots) {
-  base::FilePath stale;
-  ASSERT_TRUE(base::CreateTemporaryDirInDir(
-      temp_root_.GetPath(), FILE_PATH_LITERAL("magican_chromium_import_"),
-      &stale));
-  const base::Time old_time = base::Time::Now() - base::Days(2);
-  ASSERT_TRUE(base::TouchFile(stale, old_time, old_time));
-
-  base::FilePath unrelated;
-  ASSERT_TRUE(base::CreateTemporaryDirInDir(
-      temp_root_.GetPath(), FILE_PATH_LITERAL("other_"), &unrelated));
-  ASSERT_TRUE(base::TouchFile(unrelated, old_time, old_time));
-
-  ChromiumFileSnapshot live(profile_->path());
-  ASSERT_TRUE(live.Init(temp_root_.GetPath()));
-
-  EXPECT_EQ(1, ChromiumFileSnapshot::SweepStale(base::Hours(6),
-                                                temp_root_.GetPath()));
-  EXPECT_FALSE(base::PathExists(stale));
-  EXPECT_TRUE(base::PathExists(unrelated));
-  EXPECT_TRUE(base::PathExists(live.temp_dir_for_testing()));
-  EXPECT_EQ(2, CountEntries(temp_root_.GetPath()));
+TEST_F(ChromiumFileSnapshotTest, NeedsAnExistingParent) {
+  ChromiumFileSnapshot no_parent(profile_->path());
+  EXPECT_FALSE(no_parent.Init(base::FilePath()));
+  ChromiumFileSnapshot missing_parent(profile_->path());
+  EXPECT_FALSE(
+      missing_parent.Init(temp_root_.GetPath().AppendASCII("does-not-exist")));
 }
 
 }  // namespace

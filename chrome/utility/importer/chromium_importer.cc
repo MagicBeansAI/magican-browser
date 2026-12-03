@@ -12,6 +12,8 @@
 
 #include "base/json/json_reader.h"
 #include "base/memory/raw_ptr.h"
+#include "base/strings/cstring_view.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
@@ -48,14 +50,6 @@ constexpr size_t kMaxPreferencesBytes = 32 * 1024 * 1024;
 constexpr int64_t kMaxLoginDbBytes = 512LL * 1024 * 1024;
 // Across both login databases.
 constexpr size_t kMaxLogins = 100'000;
-// Per-field caps for one login row; longer rows are not real logins.
-constexpr size_t kMaxLoginUrlBytes = 4096;
-constexpr size_t kMaxLoginUsernameBytes = 4096;
-constexpr size_t kMaxLoginPasswordBlobBytes = 4096;
-
-// Snapshot directories older than this are leftovers from a crashed import.
-// Imports run one at a time, so a live one is never this old in practice.
-constexpr base::TimeDelta kStaleSnapshotAge = base::Hours(6);
 
 // Chromium's favicon_base::IconType::kFavicon as stored in `favicons`.
 constexpr int kFaviconIconType = 1;
@@ -182,10 +176,10 @@ void ChromiumImporter::StartImport(
 
   bridge_->NotifyStarted();
 
-  ChromiumFileSnapshot::SweepStale(kStaleSnapshotAge, temp_root_for_testing_);
+  // Copies go into the browser-owned directory; without one, nothing is read.
   snapshot_ =
       std::make_unique<ChromiumFileSnapshot>(source_profile.source_path);
-  if (!snapshot_->Init(temp_root_for_testing_)) {
+  if (!snapshot_->Init(source_profile.snapshot_dir)) {
     snapshot_.reset();
   }
 
@@ -499,11 +493,21 @@ void ChromiumImporter::ReadLoginDatabase(
     ReportSnapshotError(user_data_importer::PASSWORDS, db.error());
     return;
   }
-  sql::Statement s((*db)->GetUniqueStatement(
-      "SELECT origin_url, signon_realm, username_value, password_value, "
-      "blacklisted_by_user, scheme "
-      "FROM logins "
-      "LIMIT ?"));
+  // The newest of the row's times decides between rows for the same login.
+  // Older schemas lack some of these columns.
+  std::string recency = "0";
+  for (base::cstring_view column :
+       {base::cstring_view("date_created"),
+        base::cstring_view("date_last_used"),
+        base::cstring_view("date_password_modified")}) {
+    if ((*db)->DoesColumnExist("logins", column)) {
+      recency = base::StrCat({"MAX(", recency, ", IFNULL(", column, ", 0))"});
+    }
+  }
+  sql::Statement s((*db)->GetUniqueStatement(base::StrCat(
+      {"SELECT origin_url, signon_realm, username_value, password_value, "
+       "blacklisted_by_user, scheme, ",
+       recency, " FROM logins LIMIT ?"})));
   if (!s.is_valid()) {
     bridge_->NotifyItemFailed(user_data_importer::PASSWORDS,
                               importer::ImportItemError::kSourceMalformed);
@@ -515,11 +519,9 @@ void ChromiumImporter::ReadLoginDatabase(
     std::string_view origin_url = s.ColumnStringView(0);
     std::string_view signon_realm = s.ColumnStringView(1);
     std::string_view username = s.ColumnStringView(2);
-    base::span<const uint8_t> password_value = s.ColumnBlob(3);
-    if (origin_url.size() > kMaxLoginUrlBytes ||
-        signon_realm.size() > kMaxLoginUrlBytes ||
-        username.size() > kMaxLoginUsernameBytes ||
-        password_value.size() > kMaxLoginPasswordBlobBytes) {
+    if (origin_url.size() > kMaxEncryptedLoginUrlBytes ||
+        signon_realm.size() > kMaxEncryptedLoginUrlBytes ||
+        username.size() > kMaxEncryptedLoginUsernameChars) {
       continue;
     }
     ImportedEncryptedLogin login;
@@ -527,10 +529,16 @@ void ChromiumImporter::ReadLoginDatabase(
     login.signon_realm = std::string(signon_realm);
     login.username = base::UTF8ToUTF16(username);
     // Still encrypted: copied as is, never inspected here.
+    base::span<const uint8_t> password_value = s.ColumnBlob(3);
     login.encrypted_password.assign(password_value.begin(),
                                     password_value.end());
     login.blocked_by_user = s.ColumnBool(4);
     login.scheme = s.ColumnInt(5);
+    login.recency = s.ColumnInt64(6);
+    // The browser drops malformed rows too; don't send them.
+    if (!IsWellFormedEncryptedLogin(login)) {
+      continue;
+    }
     logins->push_back(std::move(login));
   }
 }

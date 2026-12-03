@@ -7,9 +7,11 @@ assert(is_win || is_mac || is_linux || is_chromeos)
 source_set("importer") {
   sources = [
     "chromium_import_ledger.h",
+    "chromium_import_snapshot_dir.h",
     "chromium_password_decryptor.h",
     "chromium_password_import_session.h",
     "chromium_profile_discovery.h",
+    "chromium_safe_storage_key_cache.h",
     "external_process_importer_client.h",
     "external_process_importer_host.h",
     "firefox_profile_lock.h",
@@ -45,9 +47,11 @@ source_set("importer") {
 source_set("impl") {
   sources = [
     "chromium_import_ledger.cc",
+    "chromium_import_snapshot_dir.cc",
     "chromium_password_decryptor.cc",
     "chromium_password_import_session.cc",
     "chromium_profile_discovery.cc",
+    "chromium_safe_storage_key_cache.cc",
     "external_process_importer_client.cc",
     "external_process_importer_host.cc",
     "firefox_profile_lock.cc",
@@ -144,9 +148,11 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "chromium_import_ledger_unittest.cc",
+    "chromium_import_snapshot_dir_unittest.cc",
     "chromium_password_decryptor_unittest.cc",
     "chromium_password_import_session_unittest.cc",
     "chromium_profile_discovery_unittest.cc",
+    "chromium_safe_storage_key_cache_unittest.cc",
     "firefox_profile_lock_unittest.cc",
     "profile_writer_unittest.cc",
   ]

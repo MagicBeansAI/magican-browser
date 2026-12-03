@@ -8,7 +8,6 @@
 #include <utility>
 
 #include "base/check.h"
-#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
@@ -22,25 +21,13 @@ namespace {
 
 inline constexpr sql::Database::Tag kDatabaseTag{"ChromiumImporter"};
 
-// Snapshot directories are named with this prefix, so SweepStale() can find
-// them.
+// The subdirectory inside the browser-owned snapshot directory.
 constexpr base::FilePath::CharType kTempDirPrefix[] =
-    FILE_PATH_LITERAL("magican_chromium_import_");
+    FILE_PATH_LITERAL("copy_");
 
 // SQLite keeps uncommitted or un-checkpointed pages next to the database. A
 // copy without them can lose recent rows or look corrupt.
 constexpr std::string_view kSqliteCompanionSuffixes[] = {"-journal", "-wal"};
-
-base::FilePath GetTempRoot(const base::FilePath& temp_root) {
-  if (!temp_root.empty()) {
-    return temp_root;
-  }
-  base::FilePath system_temp;
-  if (!base::GetTempDir(&system_temp)) {
-    return base::FilePath();
-  }
-  return system_temp;
-}
 
 // Copies `source` to `destination` if it exists and is at most `max_bytes`.
 base::expected<void, ChromiumFileSnapshot::Error> CopyCapped(
@@ -76,13 +63,12 @@ ChromiumFileSnapshot::~ChromiumFileSnapshot() {
   }
 }
 
-bool ChromiumFileSnapshot::Init(const base::FilePath& temp_root) {
+bool ChromiumFileSnapshot::Init(const base::FilePath& parent_dir) {
   base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
                                                 base::BlockingType::MAY_BLOCK);
-  const base::FilePath root = GetTempRoot(temp_root);
   base::FilePath dir;
-  if (root.empty() ||
-      !base::CreateTemporaryDirInDir(root, kTempDirPrefix, &dir)) {
+  if (parent_dir.empty() || !base::DirectoryExists(parent_dir) ||
+      !base::CreateTemporaryDirInDir(parent_dir, kTempDirPrefix, &dir)) {
     return false;
   }
 #if BUILDFLAG(IS_POSIX)
@@ -150,28 +136,4 @@ ChromiumFileSnapshot::ReadSmallFile(std::string_view name, size_t max_bytes) {
     return base::unexpected(Error::kUnreadable);
   }
   return contents;
-}
-
-// static
-int ChromiumFileSnapshot::SweepStale(base::TimeDelta min_age,
-                                     const base::FilePath& temp_root) {
-  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
-                                                base::BlockingType::MAY_BLOCK);
-  const base::FilePath root = GetTempRoot(temp_root);
-  if (root.empty()) {
-    return 0;
-  }
-  const base::Time cutoff = base::Time::Now() - min_age;
-  int deleted = 0;
-  base::FileEnumerator enumerator(
-      root, /*recursive=*/false, base::FileEnumerator::DIRECTORIES,
-      base::FilePath::StringType(kTempDirPrefix) + FILE_PATH_LITERAL("*"));
-  for (base::FilePath path = enumerator.Next(); !path.empty();
-       path = enumerator.Next()) {
-    if (enumerator.GetInfo().GetLastModifiedTime() < cutoff &&
-        base::DeletePathRecursively(path)) {
-      ++deleted;
-    }
-  }
-  return deleted;
 }

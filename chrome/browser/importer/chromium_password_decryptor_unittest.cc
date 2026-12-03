@@ -6,6 +6,7 @@
 
 #include <array>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -94,6 +95,50 @@ TEST(ChromiumPasswordDecryptorTest, RejectsOtherBlobs) {
   truncated.pop_back();
   EXPECT_FALSE(DecryptChromiumPasswordV10(key, truncated));
   EXPECT_FALSE(DecryptChromiumPasswordV10(key, {}));
+}
+
+// Computed outside Chromium: PBKDF2("wrong-17") decrypts the "hunter2"
+// ciphertext with *valid* PKCS#7 padding (last byte 0x01), leaving 15 bytes
+// that are not UTF-8. Only the plaintext check stops this garbage.
+constexpr char kPaddingPassingWrongPassword[] = "wrong-17";
+constexpr char kPaddingPassingWrongKeyHex[] =
+    "5d837204e93bc5fc4b0cd236ae5167bd";
+
+TEST(ChromiumPasswordDecryptorTest, WrongKeyWithValidPaddingIsRejected) {
+  SafeStorageKey wrong_key = DeriveSafeStorageKey(
+      base::as_byte_span(std::string(kPaddingPassingWrongPassword)));
+  ASSERT_EQ(
+      FromHex(kPaddingPassingWrongKeyHex),
+      std::vector<uint8_t>(wrong_key.bytes().begin(), wrong_key.bytes().end()));
+  EXPECT_FALSE(
+      DecryptChromiumPasswordV10(wrong_key, V10(kHunter2CiphertextHex)));
+}
+
+TEST(ChromiumPasswordDecryptorTest, RejectsImplausiblePlaintext) {
+  const std::array<uint8_t, 16> key_bytes =
+      test::DeriveSafeStorageKeyForTesting("another password");
+  SafeStorageKey key(key_bytes);
+  // Control characters, DEL, invalid UTF-8 and empty plaintexts are not
+  // passwords Chromium could have saved.
+  for (std::string_view plaintext :
+       {std::string_view("tab\there"), std::string_view("nul\0x", 5),
+        std::string_view("del\x7f"), std::string_view("\xff\xfe"),
+        std::string_view("")}) {
+    EXPECT_FALSE(DecryptChromiumPasswordV10(
+        key, test::EncryptV10ForTesting(key_bytes, plaintext)))
+        << plaintext.size();
+  }
+  // Non-ASCII UTF-8 is fine.
+  EXPECT_EQ("p\xC3\xA4ss",
+            DecryptChromiumPasswordV10(
+                key, test::EncryptV10ForTesting(key_bytes, "p\xC3\xA4ss")));
+}
+
+TEST(ChromiumPasswordDecryptorTest, CloneCopiesBytes) {
+  SafeStorageKey key =
+      DeriveSafeStorageKey(base::as_byte_span(std::string(kKeychainPassword)));
+  SafeStorageKey clone = key.Clone();
+  EXPECT_EQ(key.bytes(), clone.bytes());
 }
 
 TEST(ChromiumPasswordDecryptorTest, MovedFromKeyIsZeroed) {

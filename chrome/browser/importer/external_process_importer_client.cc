@@ -134,6 +134,12 @@ void ExternalProcessImporterClient::OnImportFinished(
 
   if (!succeeded)
     LOG(WARNING) << "Import failed.  Error: " << error_msg;
+  // Magican: fewer encrypted logins than announced means the login database
+  // was not fully read.
+  if (total_encrypted_logins_count_ > 0 && !encrypted_logins_forwarded_) {
+    bridge_->NotifyItemFailed(user_data_importer::PASSWORDS,
+                              importer::ImportItemError::kSourceUnreadable);
+  }
   bridge_->OnImportFinished(succeeded);
   Cleanup();
 }
@@ -253,6 +259,11 @@ void ExternalProcessImporterClient::OnPasswordFormImportReady(
     const user_data_importer::ImportedPasswordForm& form) {
   if (cancelled_)
     return;
+  // Magican: passwords that were not asked for are never written, whatever
+  // the import process sends.
+  if (!(items_ & user_data_importer::PASSWORDS)) {
+    return;
+  }
 
   bridge_->SetPasswordForm(form);
 }
@@ -287,37 +298,53 @@ void ExternalProcessImporterClient::OnAutofillFormDataImportGroup(
     bridge_->SetAutofillFormData(autofill_form_data_);
 }
 
+bool ExternalProcessImporterClient::AcceptsEncryptedLogins() const {
+  return !cancelled_ &&
+         source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM &&
+         (items_ & user_data_importer::PASSWORDS);
+}
+
 void ExternalProcessImporterClient::OnEncryptedLoginsImportStart(
     uint32_t total_logins_count) {
-  if (cancelled_) {
+  // Only a Chromium-family import that asked for passwords gets these; any
+  // other run ignores them without buffering.
+  if (!AcceptsEncryptedLogins() || total_encrypted_logins_count_ > 0) {
     return;
   }
   // The count comes from the unsandboxed import process: cap it.
   total_encrypted_logins_count_ =
       std::min<size_t>(total_logins_count, kMaxEncryptedLogins);
+  encrypted_logins_received_ = 0;
   encrypted_logins_.clear();
   encrypted_logins_.reserve(total_encrypted_logins_count_);
 }
 
 void ExternalProcessImporterClient::OnEncryptedLoginsImportGroup(
     std::vector<chrome::mojom::EncryptedLoginPtr> logins_group) {
-  if (cancelled_ || total_encrypted_logins_count_ == 0 ||
-      encrypted_logins_.size() >= total_encrypted_logins_count_) {
+  if (!AcceptsEncryptedLogins() || encrypted_logins_forwarded_ ||
+      total_encrypted_logins_count_ == 0) {
     return;
   }
   for (chrome::mojom::EncryptedLoginPtr& login : logins_group) {
-    if (encrypted_logins_.size() >= total_encrypted_logins_count_) {
+    if (encrypted_logins_received_ >= total_encrypted_logins_count_) {
       break;
     }
-    ImportedEncryptedLogin& row = encrypted_logins_.emplace_back();
+    ++encrypted_logins_received_;
+    ImportedEncryptedLogin row;
     row.origin_url = std::move(login->origin_url);
     row.signon_realm = std::move(login->signon_realm);
     row.username = std::move(login->username);
     row.encrypted_password = std::move(login->encrypted_password);
     row.blocked_by_user = login->blocked_by_user;
     row.scheme = login->scheme;
+    row.recency = login->recency;
+    // Same caps as the import process, checked again here.
+    if (IsWellFormedEncryptedLogin(row)) {
+      encrypted_logins_.push_back(std::move(row));
+    }
   }
-  if (encrypted_logins_.size() >= total_encrypted_logins_count_) {
+  if (encrypted_logins_received_ >= total_encrypted_logins_count_) {
+    encrypted_logins_forwarded_ = true;
     bridge_->SetEncryptedLogins(encrypted_logins_);
     // The ciphertext is not needed here any more.
     encrypted_logins_.clear();

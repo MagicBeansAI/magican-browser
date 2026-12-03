@@ -97,6 +97,9 @@ class ExternalProcessImporterClient
   // Invoked if the ProfileImport service process crashes.
   void OnProcessCrashed();
 
+  // True for a Chromium-family import that asked for PASSWORDS.
+  bool AcceptsEncryptedLogins() const;
+
   // Notifies the importerhost that import has finished, and calls Release().
   void Cleanup();
 
@@ -131,6 +134,10 @@ class ExternalProcessImporterClient
 
   // Total number of encrypted logins to collect; 0 until announced.
   size_t total_encrypted_logins_count_ = 0;
+  // Rows received so far, including malformed ones that were dropped.
+  size_t encrypted_logins_received_ = 0;
+  // True once the announced rows were all received and handed on.
+  bool encrypted_logins_forwarded_ = false;
 
   // Notifications received from the ProfileImportProcessHost are passed back
   // to process_importer_host_, which calls the ProfileWriter to record the

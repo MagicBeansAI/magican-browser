@@ -67,6 +67,8 @@ struct EncryptedLogin {
   bool blocked_by_user;
   // Chromium's PasswordForm::Scheme as stored (0 is an HTML form).
   int32 scheme;
+  // Newest of the row's times, microseconds since 1601; 0 if unknown.
+  int64 recency;
 };
 
 interface ProfileImportObserver {

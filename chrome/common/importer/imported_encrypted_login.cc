@@ -14,3 +14,17 @@ ImportedEncryptedLogin& ImportedEncryptedLogin::operator=(
 ImportedEncryptedLogin& ImportedEncryptedLogin::operator=(
     ImportedEncryptedLogin&&) = default;
 ImportedEncryptedLogin::~ImportedEncryptedLogin() = default;
+
+bool IsWellFormedEncryptedLogin(const ImportedEncryptedLogin& login) {
+  constexpr size_t kPrefixBytes = 3;
+  constexpr size_t kAesBlockBytes = 16;
+  if (login.origin_url.size() > kMaxEncryptedLoginUrlBytes ||
+      login.signon_realm.size() > kMaxEncryptedLoginUrlBytes ||
+      login.username.size() > kMaxEncryptedLoginUsernameChars ||
+      login.encrypted_password.size() > kMaxEncryptedLoginBlobBytes) {
+    return false;
+  }
+  const size_t blob_size = login.encrypted_password.size();
+  return blob_size == 0 || (blob_size > kPrefixBytes &&
+                            (blob_size - kPrefixBytes) % kAesBlockBytes == 0);
+}

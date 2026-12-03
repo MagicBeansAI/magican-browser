@@ -13,6 +13,8 @@
 #include <string>
 
 #include "base/containers/span.h"
+#include "base/functional/callback.h"
+#include "base/types/expected.h"
 
 // Decryption of passwords saved by a Chromium-family browser on macOS. Runs in
 // the browser process only: the import process never holds a key.
@@ -47,11 +49,20 @@ class SafeStorageKey {
 
   base::span<const uint8_t, kSize> bytes() const { return bytes_; }
 
+  // A second key with the same bytes, for a per-browser cache that hands one
+  // keychain read to several source profiles.
+  SafeStorageKey Clone() const;
+
  private:
   void Clear();
 
   std::array<uint8_t, kSize> bytes_;
 };
+
+// Reads a browser's Safe Storage key. Runs on a worker thread and may block
+// on the macOS keychain prompt.
+using SafeStorageKeyReader =
+    base::OnceCallback<base::expected<SafeStorageKey, SafeStorageKeyStatus>()>;
 
 // Derives the key from the keychain password: PBKDF2-HMAC-SHA1 with the salt
 // "saltysalt" and 1003 iterations, as Chromium's KeychainKeyProvider does.
@@ -60,7 +71,10 @@ SafeStorageKey DeriveSafeStorageKey(
 
 // Decrypts one `password_value` blob: "v10" followed by AES-128-CBC
 // ciphertext, IV of 16 spaces, PKCS#7 padding. Returns nullopt for any other
-// version prefix or when decryption fails (wrong key, damaged blob). The
+// version prefix, when decryption fails, and when the plaintext is not a
+// password Chromium could have saved: empty, not valid UTF-8, or containing a
+// control character. A wrong key passes the padding check about once in 255
+// rows; the plaintext check turns that garbage into "couldn't decrypt". The
 // caller owns the plaintext and should clear it when done.
 std::optional<std::string> DecryptChromiumPasswordV10(
     const SafeStorageKey& key,

@@ -63,6 +63,9 @@ struct SourceProfile {
   // visited after these times are read again. Null on a first import.
   base::Time bookmarks_watermark;
   base::Time history_watermark;
+  // A private, browser-owned directory the import process copies source
+  // files into; the browser deletes it when the import ends.
+  base::FilePath snapshot_dir;
 
   // Browser-process only: set by discovery, not sent to the utility process.
   //

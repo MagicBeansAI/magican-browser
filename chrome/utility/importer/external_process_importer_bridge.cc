@@ -152,7 +152,8 @@ void ExternalProcessImporterBridge::SetEncryptedLogins(
       const ImportedEncryptedLogin& login = logins[i];
       group.push_back(chrome::mojom::EncryptedLogin::New(
           login.origin_url, login.signon_realm, login.username,
-          login.encrypted_password, login.blocked_by_user, login.scheme));
+          login.encrypted_password, login.blocked_by_user, login.scheme,
+          login.recency));
     }
     observer_->OnEncryptedLoginsImportGroup(std::move(group));
   }

@@ -48,6 +48,10 @@ using IsBundleRunningCallback =
     base::RepeatingCallback<bool(std::string_view bundle_id)>;
 
 // Finds the profiles of every registry browser under `import_root`. The
+// magican://import page calls this directly; ImporterList (the stock
+// importData dialog and first-run import) never offers Chromium sources,
+// since it has no consent step and no per-item failure reporting.
+// The
 // default browser (matched by `default_browser_bundle_id`) comes first; the
 // others keep registry order. `is_running` sets
 // SourceProfile::source_running; it may be null.

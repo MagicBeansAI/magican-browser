@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <vector>
 
+#include "base/strings/string_util.h"
+#include "base/strings/string_view_util.h"
 #include "crypto/aes_cbc.h"
 #include "crypto/kdf.h"
 #include "crypto/secure_util.h"
@@ -21,6 +23,18 @@ constexpr auto kSalt =
     std::to_array<uint8_t>({'s', 'a', 'l', 't', 'y', 's', 'a', 'l', 't'});
 constexpr uint32_t kIterations = 1003;
 constexpr auto kV10Prefix = std::to_array<uint8_t>({'v', '1', '0'});
+
+// Chromium encrypts the UTF-8 form of what the user typed, which never holds
+// a C0 control character or DEL. Random bytes from a wrong key almost never
+// pass this.
+bool IsPlausiblePassword(base::span<const uint8_t> plaintext) {
+  if (plaintext.empty() ||
+      !base::IsStringUTF8(base::as_string_view(plaintext))) {
+    return false;
+  }
+  return std::ranges::none_of(
+      plaintext, [](uint8_t byte) { return byte < 0x20 || byte == 0x7f; });
+}
 
 }  // namespace
 
@@ -50,6 +64,10 @@ SafeStorageKey& SafeStorageKey::operator=(SafeStorageKey&& other) {
 
 SafeStorageKey::~SafeStorageKey() {
   Clear();
+}
+
+SafeStorageKey SafeStorageKey::Clone() const {
+  return SafeStorageKey(bytes_);
 }
 
 void SafeStorageKey::Clear() {
@@ -85,6 +103,10 @@ std::optional<std::string> DecryptChromiumPasswordV10(
   std::optional<std::vector<uint8_t>> plaintext =
       crypto::aes_cbc::Decrypt(key.bytes(), iv, ciphertext);
   if (!plaintext) {
+    return std::nullopt;
+  }
+  if (!IsPlausiblePassword(*plaintext)) {
+    crypto::SecureZeroBuffer(*plaintext);
     return std::nullopt;
   }
   std::string result(plaintext->begin(), plaintext->end());

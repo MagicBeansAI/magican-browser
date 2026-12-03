@@ -181,7 +181,7 @@ void InProcessImporterBridge::SetPasswordForm(
   // Chromium-family passwords only ever arrive encrypted, through
   // SetEncryptedLogins() and the consented session. A plaintext form for such
   // an import is not expected and is never written.
-  if (!chromium_source_key_.empty()) {
+  if (is_chromium_source_) {
     return;
   }
   writer_->AddPasswordForm(ConvertImportedPasswordForm(form));

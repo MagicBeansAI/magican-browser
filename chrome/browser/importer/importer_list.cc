@@ -6,10 +6,6 @@
 
 #include <stdint.h>
 
-#include <iterator>
-#include <string>
-#include <vector>
-
 #include "base/functional/bind.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
@@ -24,9 +20,6 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "base/apple/foundation_util.h"
-#include "base/feature_list.h"
-#include "chrome/browser/importer/chromium_profile_discovery.h"
-#include "chrome/common/importer/chromium_browser_registry.h"
 #include "chrome/common/importer/safari_importer_utils.h"
 #endif
 
@@ -94,19 +87,6 @@ void DetectSafariProfiles(
   safari.importer_type = user_data_importer::TYPE_SAFARI;
   safari.services_supported = items;
   profiles->push_back(safari);
-}
-
-// Chromium-family browsers (Chrome, Brave, Edge, Arc, ...): one SourceProfile
-// per browser profile, the default browser first. Reads files only.
-std::vector<user_data_importer::SourceProfile> DetectChromiumFamilyProfiles(
-    const std::string& default_browser_bundle_id) {
-  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
-                                                base::BlockingType::MAY_BLOCK);
-  return importer::DetectChromiumProfiles(
-      importer::GetDefaultChromiumImportRoot(),
-      base::FeatureList::IsEnabled(importer::kMagicanImportUnconfirmedBrowsers),
-      default_browser_bundle_id,
-      base::BindRepeating(&importer::IsBundleRunning));
 }
 #endif  // BUILDFLAG(IS_MAC)
 
@@ -202,24 +182,6 @@ std::vector<user_data_importer::SourceProfile> DetectSourceProfilesWorker(
   } else {
     DetectSafariProfiles(&profiles);
     DetectFirefoxProfiles(locale, &profiles);
-  }
-  // Chromium-family profiles are offered only to interactive callers (the
-  // import page and settings), never to first-run auto import, which takes
-  // the first profile without the user choosing a source.
-  if (include_interactive_profiles) {
-    const std::string default_browser = importer::GetDefaultBrowserBundleId();
-    std::vector<user_data_importer::SourceProfile> chromium =
-        DetectChromiumFamilyProfiles(default_browser);
-    // A Chromium-family default browser goes first, like Firefox above.
-    // DetectChromiumProfiles() already put its profiles at the front.
-    const importer::ChromiumBrowserInfo* default_chromium =
-        importer::FindChromiumBrowserByBundleId(default_browser);
-    const bool default_first =
-        default_chromium && !chromium.empty() &&
-        chromium.front().browser_id == default_chromium->id;
-    const auto insert_at = default_first ? profiles.begin() : profiles.end();
-    profiles.insert(insert_at, std::make_move_iterator(chromium.begin()),
-                    std::make_move_iterator(chromium.end()));
   }
 #else
   DetectFirefoxProfiles(locale, &profiles);

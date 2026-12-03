@@ -68,6 +68,11 @@ class InProcessImporterBridge : public ImporterBridge {
   std::u16string GetLocalizedString(int message_id) override;
   // End ImporterBridge implementation.
 
+  // Marks this import as a Chromium-family (TYPE_CHROMIUM) import: its
+  // passwords only ever arrive encrypted, so SetPasswordForm() is refused
+  // whatever the source key holds.
+  void mark_chromium_source() { is_chromium_source_ = true; }
+
   // Marks this import as coming from the Chromium-family source profile
   // `source_key` (MakeChromiumImportSourceKey()). Its bookmarks then go under
   // the source's import root, deduplicated, instead of AddBookmarks().
@@ -92,6 +97,7 @@ class InProcessImporterBridge : public ImporterBridge {
 
   const raw_ptr<ProfileWriter, DanglingUntriaged> writer_;  // weak
   const base::WeakPtr<ExternalProcessImporterHost> host_;
+  bool is_chromium_source_ = false;
   std::string chromium_source_key_;
   base::WeakPtr<ChromiumPasswordImportSession> chromium_password_session_;
   // What this Chromium-family import has seen so far, for the ledger.
