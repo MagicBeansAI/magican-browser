@@ -5,7 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_WELCOME_WELCOME_UI_H_
 #define CHROME_BROWSER_MAGICAN_WELCOME_WELCOME_UI_H_
 
-#include "content/public/browser/default_web_ui_config.h"
+#include "content/public/browser/webui_config.h"
 #include "content/public/browser/web_ui_controller.h"
 
 namespace magican::welcome {
