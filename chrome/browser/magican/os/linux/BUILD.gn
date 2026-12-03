@@ -7,6 +7,7 @@
 # on ChromeOS, which gets none of this. The D-Bus pieces also need use_dbus.
 
 import("//build/config/features.gni")
+import("//build/config/ozone.gni")
 
 if (is_linux) {
   source_set("linux") {
@@ -22,12 +23,37 @@ if (is_linux) {
       "//chrome/browser/magican/shell:*",
     ]
     sources = [
+      "permission_rules_linux.cc",
+      "permission_rules_linux.h",
       "session_linux.cc",
       "session_linux.h",
+      "x11_session_linux.h",
     ]
-    public_deps = [ "//base" ]
+    public_deps = [
+      "//base",
+      "//chrome/browser/magican/os",
+    ]
+    deps = []
+
+    # The X11 probes open their own short-lived connections (L6).
+    if (ozone_platform_x11) {
+      sources += [ "x11_session_linux.cc" ]
+      deps += [ "//ui/gfx/x" ]
+    } else {
+      sources += [ "x11_session_stub_linux.cc" ]
+    }
+
     if (use_dbus) {
       sources += [
+        # PermissionStatus, AccessibilityControl (AT-SPI) and Input (L6).
+        "a11y_bus_linux.cc",
+        "a11y_bus_linux.h",
+        "accessibility_control_linux.cc",
+        "accessibility_control_linux.h",
+        "input_linux.cc",
+        "input_linux.h",
+        "permission_status_linux.cc",
+        "permission_status_linux.h",
         "private_bus_linux.cc",
         "private_bus_linux.h",
       ]
@@ -37,14 +63,20 @@ if (is_linux) {
 
   source_set("unit_tests") {
     testonly = true
-    sources = [ "session_linux_unittest.cc" ]
+    sources = [
+      "permission_rules_linux_unittest.cc",
+      "session_linux_unittest.cc",
+    ]
     deps = [
       ":linux",
       "//base",
       "//testing/gtest",
     ]
     if (use_dbus) {
-      sources += [ "secret_service_linux_unittest.cc" ]
+      sources += [
+        "accessibility_control_linux_unittest.cc",
+        "secret_service_linux_unittest.cc",
+      ]
       deps += [
         "//base/test:test_support",
         "//chrome/browser/magican/os:credential_store_mutation",
