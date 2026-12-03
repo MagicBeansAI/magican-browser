@@ -256,6 +256,15 @@ base::expected<OciImageRef, std::string> ParseOciImageRef(
 }
 
 GURL RegistryManifestUrl(const OciImageRef& ref) {
+  // GURL strips ASCII whitespace, so "bad host" would become a real https URL.
+  auto has_whitespace = [](std::string_view text) {
+    return std::ranges::any_of(
+        text, [](char c) { return base::IsAsciiWhitespace(c); });
+  };
+  if (has_whitespace(ref.registry) || has_whitespace(ref.repository) ||
+      has_whitespace(ref.reference)) {
+    return GURL();
+  }
   // Both arms are views: a string literal arm would make a temporary
   // std::string that the view outlives.
   const std::string_view host = ref.registry == "docker.io"
