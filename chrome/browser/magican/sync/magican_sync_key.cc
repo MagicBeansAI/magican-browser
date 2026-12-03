@@ -136,6 +136,11 @@ std::optional<SyncKey> SyncKeyFromCode(std::string_view code) {
   if (!bytes || bytes->size() != kSyncKeyBytes + kChecksumBytes) {
     return std::nullopt;
   }
+  // Leftover zero bits count as padding, so an extra "A" still decodes to
+  // the same bytes. Only the canonical encoding of those bytes is a code.
+  if (Base32Encode(*bytes) != compact) {
+    return std::nullopt;
+  }
   SyncKey key;
   std::copy_n(bytes->begin(), kSyncKeyBytes, key.begin());
   const auto checksum = Checksum(key);
