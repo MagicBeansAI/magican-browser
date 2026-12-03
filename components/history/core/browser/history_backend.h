@@ -1010,6 +1010,10 @@ class HistoryBackend : public base::RefCountedThreadSafe<HistoryBackend>,
   // to write something to disk.
   void Commit();
 
+  // Commits and starts a new transaction, reporting whether history writes
+  // were committed. Import uses this before acknowledging a batch.
+  bool CommitPendingWrites();
+
   // Schedules a commit to happen in the future. We do this so that many
   // operations over a period of time will be batched together. If there is
   // already a commit scheduled for the future, this will do nothing.
@@ -1029,9 +1033,9 @@ class HistoryBackend : public base::RefCountedThreadSafe<HistoryBackend>,
   void BeginSingletonTransaction();
 
   // If the singleton transaction exists, commits it and checks all invariants.
-  // Does nothing if `singleton_transaction_` is nullptr. Caller is responsible
-  // for starting a new singleton transaction.
-  void CommitSingletonTransactionIfItExists();
+  // Returns true if it committed or there was no transaction. The caller is
+  // responsible for starting a new singleton transaction.
+  bool CommitSingletonTransactionIfItExists();
 
   // Segments ------------------------------------------------------------------
 

@@ -59,7 +59,9 @@
 #include "components/history/core/test/test_history_database.h"
 #include "components/history/core/test/visit_annotations_test_utils.h"
 #include "components/sync/base/features.h"
+#include "sql/database.h"
 #include "sql/sqlite_result_code_values.h"
+#include "sql/test/scoped_error_expecter.h"
 #include "sql/test/test_helpers.h"
 #include "sql/transaction.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -239,6 +241,7 @@ class HistoryBackendTestDelegate : public HistoryBackend::Delegate {
 class TestHistoryBackend : public HistoryBackend {
  public:
   using HistoryBackend::AddPageVisit;
+  using HistoryBackend::Commit;
   using HistoryBackend::DeleteAllHistory;
   using HistoryBackend::GetDBForTesting;
   using HistoryBackend::HistoryBackend;
@@ -1038,6 +1041,43 @@ TEST_F(HistoryBackendTest, AddImportedPagesReportsResult) {
   EXPECT_EQ(1u, again.already_present);
   EXPECT_NE(0, backend_->db_->GetRowForURL(fresh.url(), nullptr));
   EXPECT_EQ(0, backend_->db_->GetRowForURL(expired.url(), nullptr));
+}
+
+TEST_F(HistoryBackendTest, AddImportedPagesReportsFailedDedupedCommit) {
+  // Enable a deferred constraint outside the singleton transaction.
+  ASSERT_TRUE(backend_->singleton_transaction_);
+  ASSERT_TRUE(backend_->singleton_transaction_->Commit());
+  backend_->singleton_transaction_.reset();
+  sql::Database& db = backend_->GetDBForTesting();
+  ASSERT_TRUE(db.Execute("PRAGMA foreign_keys = ON"));
+  ASSERT_TRUE(db.Execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)"));
+  ASSERT_TRUE(db.Execute(
+      "CREATE TABLE child (parent_id INTEGER REFERENCES parent(id)"
+      " DEFERRABLE INITIALLY DEFERRED)"));
+  backend_->Commit();
+
+  URLRow row(GURL("https://pending.example/"));
+  row.set_last_visit(base::Time::Now() - base::Days(1));
+  backend_->AddPagesWithDetails({row}, SOURCE_BROWSER_IMPORTED);
+  ASSERT_TRUE(db.Execute("INSERT INTO child VALUES (1)"));
+
+  {
+    sql::test::ScopedErrorExpecter expecter;
+    expecter.ExpectError(sql::SqliteResultCode::kConstraintForeignKey);
+    // The batch dedupes against a visit added by an earlier write, but the
+    // failed commit rolls back that visit too. The importer must retry it.
+    AddPagesResult failed =
+        backend_->AddImportedPages({row}, SOURCE_BROWSER_IMPORTED);
+    EXPECT_TRUE(expecter.SawExpectedErrors());
+    EXPECT_EQ(0u, failed.visits_added);
+    EXPECT_EQ(0u, failed.already_present);
+    EXPECT_EQ(1u, failed.failed);
+  }
+  EXPECT_EQ(0, backend_->db_->GetRowForURL(row.url(), nullptr));
+  AddPagesResult retry =
+      backend_->AddImportedPages({row}, SOURCE_BROWSER_IMPORTED);
+  EXPECT_EQ(1u, retry.visits_added);
+  EXPECT_EQ(0u, retry.failed);
 }
 
 // Test that clearing all history does not delete bookmark favicons in the

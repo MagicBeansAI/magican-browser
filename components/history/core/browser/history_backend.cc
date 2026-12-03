@@ -1604,10 +1604,14 @@ void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
 }
 
 AddPagesResult HistoryBackend::AddImportedPages(const URLRows& urls,
-                                                VisitSource visit_source) {
+                                               VisitSource visit_source) {
   AddPagesResult result = AddPagesWithDetailsInternal(urls, visit_source);
-  if (db_ && result.visits_added > 0) {
-    Commit();
+  // A matching visit may also belong to the still-open transaction.
+  if ((result.visits_added > 0 || result.already_present > 0) &&
+      !CommitPendingWrites()) {
+    result.failed += result.visits_added + result.already_present;
+    result.visits_added = 0;
+    result.already_present = 0;
   }
   return result;
 }
@@ -3642,9 +3646,13 @@ void HistoryBackend::SendFaviconChangedNotificationForIconURL(
 }
 
 void HistoryBackend::Commit() {
+  std::ignore = CommitPendingWrites();
+}
+
+bool HistoryBackend::CommitPendingWrites() {
   TRACE_EVENT0("browser", "HistoryBackend::Commit");
   if (!db_) {
-    return;
+    return false;
   }
 
 #if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_APP_EXTENSION)
@@ -3662,13 +3670,14 @@ void HistoryBackend::Commit() {
   // some cases) but it hasn't been important yet.
   CancelScheduledCommit();
 
-  CommitSingletonTransactionIfItExists();
+  const bool committed = CommitSingletonTransactionIfItExists();
   BeginSingletonTransaction();
 
   // `FaviconBackend` has its OWN internal long-running transaction.
   if (favicon_backend_) {
     favicon_backend_->Commit();
   }
+  return committed;
 }
 
 void HistoryBackend::ScheduleCommit() {
@@ -3755,14 +3764,14 @@ void HistoryBackend::BeginSingletonTransaction() {
   }
 }
 
-void HistoryBackend::CommitSingletonTransactionIfItExists() {
+bool HistoryBackend::CommitSingletonTransactionIfItExists() {
   TRACE_EVENT0("browser",
                "HistoryBackend::CommitSingletonTransactionIfItExists");
 
   if (!singleton_transaction_) {
     DCHECK(!db_->HasActiveTransactions())
         << "There should not be any transactions other than the singleton one.";
-    return;
+    return true;
   }
 
   DCHECK(db_->HasActiveTransactions())
@@ -3776,6 +3785,7 @@ void HistoryBackend::CommitSingletonTransactionIfItExists() {
   // The crash reports are again predominantly on Windows. More discussion in
   // https://crbug.com/40874369 and https://crbug.com/385734240#comment4.
   singleton_transaction_.reset();
+  return success;
 }
 
 ////////////////////////////////////////////////////////////////////////////////

@@ -70,7 +70,7 @@ struct AddPagesResult {
   size_t expired = 0;
   // Rows whose imported visit was already there (an earlier import).
   size_t already_present = 0;
-  // Rows not written because the database is unavailable or a write failed.
+  // Rows that could not be confirmed stored, including a failed commit.
   size_t failed = 0;
 };
 
