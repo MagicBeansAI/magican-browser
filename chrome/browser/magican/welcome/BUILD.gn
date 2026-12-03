@@ -67,6 +67,8 @@ source_set("welcome") {
     ":welcome_resources",
     "//base",
     "//chrome/browser/magican/common:headless_gate",
+    "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/edge:selected_engine",
     "//chrome/browser/magican/helpers:drop_speech",
     "//chrome/browser/magican/import:constants",
     "//chrome/browser/magican/theme",

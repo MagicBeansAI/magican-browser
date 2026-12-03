@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/welcome/welcome_ui.h"
 
+#include <algorithm>
 #include <cmath>
 #include <initializer_list>
 #include <memory>
@@ -12,9 +13,16 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/memory/ref_counted_memory.h"
+#include "base/memory/weak_ptr.h"
+#include "base/strings/string_util.h"
+#include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_resources.h"
@@ -22,6 +30,7 @@
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
@@ -87,12 +96,19 @@ bool IsSequence(const base::Value* value) {
 
 // SetupWrite identifies the current setup revision. A renderer-provided ID
 // carries no authority. A live adapter must get authority from the browser.
+bool IsSetupIdentifier(const base::Value* value) {
+  return IsShortString(value) &&
+         std::ranges::all_of(value->GetString(), [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+         });
+}
+
 bool IsSetupWrite(const base::DictValue& args) {
   const auto* setup_id = args.Find("setup_id");
-  return IsShortString(args.Find("engine_id")) && setup_id &&
-         (setup_id->is_none() || IsShortString(setup_id)) &&
+  return IsSetupIdentifier(args.Find("engine_id")) && setup_id &&
+         (setup_id->is_none() || IsSetupIdentifier(setup_id)) &&
          IsSequence(args.Find("expected_revision")) &&
-         IsShortString(args.Find("idempotency_key"));
+         IsSetupIdentifier(args.Find("idempotency_key"));
 }
 
 bool IsPlan(const base::Value* value) {
@@ -147,14 +163,6 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   if (operation == "getSnapshot") {
     return args.empty();
   }
-  if (operation == "watch") {
-    return args.size() == 3 && IsShortString(args.Find("setup_id")) &&
-           IsSequence(args.Find("after")) &&
-           IsShortString(args.Find("subscription_id"));
-  }
-  if (operation == "unwatch") {
-    return args.size() == 1 && IsShortString(args.Find("subscription_id"));
-  }
   if (operation == "previewVoice") {
     return args.size() == 2 && IsShortString(args.Find("voice_id")) &&
            IsShortString(args.Find("text"), 1000);
@@ -168,6 +176,9 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   if (operation == "plan") {
     return IsPlan(args.Find("choices"));
   }
+  if (!IsSetupIdentifier(args.Find("setup_id"))) {
+    return false;
+  }
   if (operation == "command") {
     return IsOneOf(args.Find("action"),
                    {"apply", "recheck", "pause", "resume", "retry", "cancel"});
@@ -175,6 +186,88 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   return operation == "continueStep" &&
          IsOneOf(args.Find("step_id"),
                  {"account", "link", "provider", "embedding", "decision"});
+}
+
+base::DictValue SetupError(std::string_view code, std::string_view message) {
+  return base::DictValue()
+      .Set("ok", false)
+      .Set("error",
+           base::DictValue().Set("code", code).Set("message", message));
+}
+
+base::DictValue FetchSetup(std::string operation, base::DictValue args) {
+  const auto selected = edge::ReadSelectedSettingsEngine();
+  const auto origin =
+      selected ? credential::ParseApiOrigin(selected->spec()) : std::nullopt;
+  if (!origin || (origin->host != "127.0.0.1" && origin->host != "[::1]" &&
+                  origin->host != "::1" && origin->host != "localhost")) {
+    return SetupError("setup_target_not_admitted",
+                      "Choose a local engine in browser Settings.");
+  }
+
+  std::string path = "/api/magician/v2/server/setup";
+  const bool write = operation != "getSnapshot";
+  if (operation == "plan") {
+    path += "/plans";
+  } else if (operation == "command") {
+    path += "/" + *args.FindString("setup_id") + "/commands";
+  } else if (operation == "continueStep") {
+    path += "/" + *args.FindString("setup_id") + "/steps/" +
+            *args.FindString("step_id") + "/continue";
+  }
+
+  base::DictValue request = base::DictValue()
+                                .Set("url", selected->Resolve(path).spec())
+                                .Set("method", write ? "POST" : "GET")
+                                .Set("read_session", true);
+  if (write) {
+    const auto body = base::WriteJson(args);
+    if (!body) {
+      return SetupError("invalid_request", "Invalid setup request.");
+    }
+    request.Set("body", *body);
+    request.Set("headers",
+                base::DictValue().Set("content-type", "application/json"));
+  }
+
+  auto sessions = credential::CreateLoginKeychain();
+  auto transport = credential::CreateDirectLoopbackUrlSessionTransport();
+  const auto reply =
+      base::JSONReader::ReadDict(credential::HandlePageBrokerFetch(
+                                     request, *origin, *sessions, *transport),
+                                 base::JSON_PARSE_RFC);
+  if (!reply || !reply->FindBool("ok").value_or(false) ||
+      edge::ReadSelectedSettingsEngine() != selected) {
+    return SetupError("setup_outcome_unknown",
+                      "Couldn’t confirm setup on the current engine.");
+  }
+  const int status = reply->FindInt("status").value_or(0);
+  const auto* body = reply->FindString("body");
+  auto payload = body && body->size() <= 64 * 1024
+                     ? base::JSONReader::ReadDict(*body, base::JSON_PARSE_RFC)
+                     : std::nullopt;
+  if (status == 200 && payload &&
+      IsSetupIdentifier(payload->Find("engine_id")) &&
+      IsSequence(payload->Find("event_sequence")) &&
+      IsSequence(payload->Find("revision"))) {
+    return base::DictValue().Set("ok", true).Set("value", std::move(*payload));
+  }
+  if (status == 401 || status == 403) {
+    return SetupError(status == 401 ? "unauthorized" : "forbidden",
+                      "Sign in as an administrator on the selected engine.");
+  }
+  if (status == 400) {
+    return SetupError("invalid_request",
+                      "The engine refused that setup action.");
+  }
+  const auto* conflict = payload ? payload->FindString("error") : nullptr;
+  if (status == 409 && conflict &&
+      (*conflict == "stale_revision" || *conflict == "wrong_engine" ||
+       *conflict == "idempotency_mismatch")) {
+    return SetupError(*conflict, "Setup changed. Review the current plan.");
+  }
+  return SetupError("setup_outcome_unknown",
+                    "Couldn’t confirm setup on the current engine.");
 }
 
 class WelcomeMessageHandler : public content::WebUIMessageHandler {
@@ -191,6 +284,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
  private:
   void OnJavascriptDisallowed() override {
+    weak_factory_.InvalidateWeakPtrs();
+    setup_read_pending_ = false;
+    setup_write_pending_ = false;
     appearance_observation_.reset();
     speech_.reset();
   }
@@ -297,23 +393,51 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
               .Set("value", theme::ProfileAppearanceValue(*profile)));
       return;
     }
-    // No setup, sign-in, model or permission changes are performed in this
-    // slice. Activation is required for native prompts before adding them.
     if ((operation == "previewVoice" || operation == "requestPermission" ||
-         operation == "continueStep") &&
+         operation == "continueStep" || operation == "command") &&
         !frame->ConsumeTransientUserActivation()) {
       ReplyError(values[0], "interaction_required",
                  "Select that action in Welcome to continue.");
       return;
     }
-    if (operation == "unwatch") {
-      ResolveJavascriptCallback(
-          values[0],
-          base::DictValue().Set("ok", true).Set("value", base::Value()));
+    if (operation == "previewVoice" || operation == "requestPermission") {
+      ReplyError(values[0], "setup_api_unavailable",
+                 "Use the device’s settings to continue.");
       return;
     }
-    ReplyError(values[0], "setup_api_unavailable",
-               "The native setup service is not connected yet.");
+    const bool write = operation != "getSnapshot";
+    bool& pending = write ? setup_write_pending_ : setup_read_pending_;
+    if (pending) {
+      ReplyError(values[0], "setup_busy",
+                 "Wait for the current setup request.");
+      return;
+    }
+    pending = true;
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&FetchSetup, operation, values[2].GetDict().Clone()),
+        base::BindOnce(&WelcomeMessageHandler::FinishSetup,
+                       weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
+                       values[0].Clone(), write));
+  }
+
+  void FinishSetup(content::WeakDocumentPtr document,
+                   base::Value callback_id,
+                   bool write,
+                   base::DictValue result) {
+    (write ? setup_write_pending_ : setup_read_pending_) = false;
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsJavascriptAllowed() || !frame || !contents ||
+        frame != contents->GetPrimaryMainFrame() || !frame->IsActive() ||
+        !IsPackagedWelcomeWindow(*contents) ||
+        !IsRegularProfile(contents->GetBrowserContext())) {
+      return;
+    }
+    const GURL& url = frame->GetLastCommittedURL();
+    if (url == GURL(kWelcomeUrl) || url == GURL(kWelcomeImportResumeUrl)) {
+      ResolveJavascriptCallback(callback_id, std::move(result));
+    }
   }
 
   void HandleSpeech(const base::Value& callback_id,
@@ -354,8 +478,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         base::DictValue().Set("ok", true).Set("value", base::Value()));
   }
 
+  bool setup_read_pending_ = false;
+  bool setup_write_pending_ = false;
   std::unique_ptr<WelcomeSpeech> speech_;
   std::unique_ptr<theme::ProfileAppearanceObservation> appearance_observation_;
+  base::WeakPtrFactory<WelcomeMessageHandler> weak_factory_{this};
 };
 
 WelcomeMessageHandler::WelcomeMessageHandler() = default;
