@@ -59,7 +59,8 @@ syncer::HttpResponse MagicanSyncTransportImpl::Post(
   }
 
   auto bridge = base::MakeRefCounted<syncer::HttpBridge>(
-      user_agent_, base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock()}),
+      user_agent_,
+      base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock()}),
       std::move(request->factory), /*allow_redirects=*/false,
       kMaxSyncResponseBytes);
   bridge->SetURL(request->url);
