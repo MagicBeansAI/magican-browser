@@ -22,6 +22,7 @@
 #include "chrome/browser/magican/import/import_run.h"
 #include "chrome/browser/magican/import/import_types.h"
 #include "components/user_data_importer/common/importer_data_types.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_ui_message_handler.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
 
@@ -52,6 +53,7 @@ namespace magican {
 // Rejections carry a code only ({code}), never text.
 class ImportPageHandler : public content::WebUIMessageHandler,
                           public browser_import::ImportRunRegistry::Page,
+                          private content::WebContentsObserver,
                           private ui::SelectFileDialog::Listener {
  public:
   explicit ImportPageHandler(Profile* profile);
@@ -77,9 +79,14 @@ class ImportPageHandler : public content::WebUIMessageHandler,
 
     std::vector<user_data_importer::SourceProfile> profiles;
     std::string default_browser_bundle_id;
+    std::string safari_disk_access;
   };
 
  private:
+  void DidFinishNavigation(content::NavigationHandle* navigation) override;
+  void RelaunchAndResume(const base::Value& callback_id,
+                         content::RenderFrameHost* frame);
+
   void HandleInvoke(const base::ListValue& args);
   // The page's primary main frame on the import origin, or null.
   content::RenderFrameHost* PageFrame();
@@ -142,6 +149,7 @@ class ImportPageHandler : public content::WebUIMessageHandler,
   // profiles from it by id; nothing the page sends names a path.
   std::vector<user_data_importer::SourceProfile> discovered_;
   std::string default_browser_bundle_id_;
+  std::string safari_disk_access_ = "unknown";
   // The page's one plan (A.4): a newer plan replaces it, a start uses it up.
   std::optional<browser_import::ImportPlan> plan_;
   std::map<std::string, PickedFile, std::less<>> picked_files_;

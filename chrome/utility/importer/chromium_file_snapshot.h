@@ -62,7 +62,8 @@ class ChromiumFileSnapshot {
   // copy and runs `PRAGMA quick_check` on it.
   base::expected<std::unique_ptr<sql::Database>, Error> OpenSqliteCopy(
       std::string_view name,
-      int64_t max_bytes);
+      int64_t max_bytes,
+      bool copy_shared_memory = false);
 
   // Reads the small file `name` straight from the source profile.
   base::expected<std::string, Error> ReadSmallFile(std::string_view name,

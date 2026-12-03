@@ -24,7 +24,9 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/importer/chromium_profile_discovery.h"
+#include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/magican/import/import_constants.h"
+#include "chrome/browser/magican/import/safari_import_platform.h"
 #include "chrome/browser/magican/import/safari_zip_import_client.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -33,10 +35,13 @@
 #include "chrome/browser/shell_integration.h"
 #include "chrome/common/importer/chromium_browser_registry.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "third_party/zlib/google/zip_reader.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/shell_dialogs/select_file_policy.h"
 #include "ui/shell_dialogs/selected_file_info.h"
 #include "url/gurl.h"
@@ -58,6 +63,8 @@ using user_data_importer::SourceProfile;
 
 constexpr char kInvokeMessage[] = "magicanInvoke";
 constexpr char kChromiumSourcePrefix[] = "chromium:";
+constexpr char kSafariSource[] = "safari";
+constexpr char kSafariResumeUrl[] = "chrome://magican-import/#safari";
 
 // A home page is shown, never followed; longer ones are not sent.
 constexpr size_t kMaxHomePageDisplayLength = 2048;
@@ -72,6 +79,8 @@ enum class Method {
   kResolvePasswordConflicts,
   kSetDefaultBrowser,
   kPickFile,
+  kOpenDiskAccessSettings,
+  kRelaunchAndResume,
   // Later slices (Safari ZIP, Full Disk Access, passwords CSV): answered
   // `not_available` until they land.
   kNotYetAvailable,
@@ -94,8 +103,8 @@ constexpr MethodRow kMethods[] = {
     {"import_pick_file", Method::kPickFile},
     {"import_passwords_csv", Method::kNotYetAvailable},
     {"import_delete_file", Method::kNotYetAvailable},
-    {"import_open_full_disk_access_settings", Method::kNotYetAvailable},
-    {"import_relaunch_and_resume", Method::kNotYetAvailable},
+    {"import_open_full_disk_access_settings", Method::kOpenDiskAccessSettings},
+    {"import_relaunch_and_resume", Method::kRelaunchAndResume},
 };
 
 std::optional<Method> FindMethod(std::string_view name) {
@@ -154,6 +163,12 @@ ImportPageHandler::Discovery Discover() {
       base::FeatureList::IsEnabled(importer::kMagicanImportUnconfirmedBrowsers),
       discovery.default_browser_bundle_id,
       base::BindRepeating(&importer::IsBundleRunning));
+  discovery.safari_disk_access = browser_import::ReadSafariFullDiskAccess();
+  if (discovery.safari_disk_access == "granted") {
+    if (auto safari = browser_import::DiscoverSafariProfile()) {
+      discovery.profiles.push_back(std::move(*safari));
+    }
+  }
   return discovery;
 }
 
@@ -173,7 +188,9 @@ ImportPlan ReadPlanFacts(ImportPlan plan) {
   const importer::ChromiumBrowserInfo* browser =
       importer::FindChromiumBrowser(plan.browser_id);
   plan.source_running =
-      browser && importer::IsBundleRunning(browser->bundle_id);
+      plan.browser_id == kSafariSource
+          ? importer::IsBundleRunning("com.apple.Safari")
+          : browser && importer::IsBundleRunning(browser->bundle_id);
   plan.keychain_item =
       browser ? std::string(browser->keychain_service) : std::string();
   for (PlannedRun& run : plan.runs) {
@@ -226,9 +243,11 @@ void ImportPageHandler::OnJavascriptDisallowed() {
   // import and its waiting conflicts stay (import_get_session).
   weak_factory_.InvalidateWeakPtrs();
   CloseFileDialog();
+  Observe(nullptr);
   picked_files_.clear();
   discovered_.clear();
   default_browser_bundle_id_.clear();
+  safari_disk_access_ = "unknown";
   plan_.reset();
 }
 
@@ -323,9 +342,55 @@ void ImportPageHandler::HandleInvoke(const base::ListValue& args) {
     case Method::kPickFile:
       PickFile(callback_id.Clone(), *method_args, frame);
       return;
+    case Method::kOpenDiskAccessSettings:
+      if (!frame->ConsumeTransientUserActivation()) {
+        Reject(callback_id, ErrorCode::kNeedsUserActivation);
+      } else if (!browser_import::OpenFullDiskAccessSettings()) {
+        Reject(callback_id, ErrorCode::kInternal);
+      } else {
+        ResolveJavascriptCallback(callback_id, base::DictValue());
+      }
+      return;
+    case Method::kRelaunchAndResume:
+      RelaunchAndResume(callback_id, frame);
+      return;
     case Method::kNotYetAvailable:
       Reject(callback_id, ErrorCode::kNotAvailable);
       return;
+  }
+}
+
+void ImportPageHandler::RelaunchAndResume(const base::Value& callback_id,
+                                          content::RenderFrameHost* frame) {
+  if (!frame->ConsumeTransientUserActivation()) {
+    Reject(callback_id, ErrorCode::kNeedsUserActivation);
+    return;
+  }
+  if (ImportRunRegistry::Get().IsBusy()) {
+    Reject(callback_id, ErrorCode::kBusy);
+    return;
+  }
+  ResolveJavascriptCallback(callback_id, base::DictValue());
+  content::WebContents* contents = web_ui()->GetWebContents();
+  const GURL resume(kSafariResumeUrl);
+  if (contents->GetLastCommittedURL() == resume) {
+    chrome::AttemptRestart();
+    return;
+  }
+  Observe(contents);
+  contents->GetController().LoadURL(resume, content::Referrer(),
+                                    ui::PAGE_TRANSITION_LINK, std::string());
+}
+
+void ImportPageHandler::DidFinishNavigation(
+    content::NavigationHandle* navigation) {
+  if (!navigation->IsInPrimaryMainFrame()) {
+    return;
+  }
+  Observe(nullptr);
+  if (navigation->HasCommitted() && !navigation->IsErrorPage() &&
+      navigation->GetURL() == GURL(kSafariResumeUrl)) {
+    chrome::AttemptRestart();
   }
 }
 
@@ -478,6 +543,7 @@ void ImportPageHandler::OnDiscovered(base::Value callback_id,
                                      Discovery discovery) {
   discovered_ = std::move(discovery.profiles);
   default_browser_bundle_id_ = std::move(discovery.default_browser_bundle_id);
+  safari_disk_access_ = std::move(discovery.safari_disk_access);
   ResolveJavascriptCallback(callback_id, SourcesValue());
 }
 
@@ -540,6 +606,25 @@ base::DictValue ImportPageHandler::SourcesValue() const {
             .Set("keychain_item", browser->keychain_service));
   }
 
+  base::ListValue safari_profiles;
+  for (const SourceProfile& profile : discovered_) {
+    if (profile.browser_id == kSafariSource) {
+      safari_profiles.Append(ProfileValue(profile));
+    }
+  }
+  sources.Append(base::DictValue()
+                     .Set("id", kSafariSource)
+                     .Set("kind", kSafariSource)
+                     .Set("browser_id", kSafariSource)
+                     .Set("name", "Safari")
+                     .Set("is_default_browser",
+                          default_browser_bundle_id_ == "com.apple.Safari")
+                     .Set("running", false)
+                     .Set("profiles", std::move(safari_profiles))
+                     .Set("last_imported_ms", base::Value())
+                     .Set("full_disk_access", safari_disk_access_)
+                     .Set("keychain_item", base::Value()));
+
   base::ListValue targets;
   for (const TargetInfo& target : ListTargets()) {
     targets.Append(base::DictValue()
@@ -589,6 +674,14 @@ std::vector<TargetInfo> ImportPageHandler::ListTargets() const {
 std::vector<SourceProfile> ImportPageHandler::ProfilesOfSource(
     std::string_view source_id) const {
   std::vector<SourceProfile> profiles;
+  if (source_id == kSafariSource) {
+    for (const SourceProfile& profile : discovered_) {
+      if (profile.browser_id == kSafariSource) {
+        profiles.push_back(profile);
+      }
+    }
+    return profiles;
+  }
   if (base::StartsWith(source_id, "file:")) {
     const auto file = picked_files_.find(source_id.substr(5));
     if (file != picked_files_.end() && file->second.source) {

@@ -106,7 +106,9 @@ bool ChromiumFileSnapshot::Init(const base::FilePath& parent_dir) {
 }
 
 base::expected<std::unique_ptr<sql::Database>, ChromiumFileSnapshot::Error>
-ChromiumFileSnapshot::OpenSqliteCopy(std::string_view name, int64_t max_bytes) {
+ChromiumFileSnapshot::OpenSqliteCopy(std::string_view name,
+                                     int64_t max_bytes,
+                                     bool copy_shared_memory) {
   base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
                                                 base::BlockingType::MAY_BLOCK);
   CHECK(temp_dir_.IsValid());
@@ -121,6 +123,10 @@ ChromiumFileSnapshot::OpenSqliteCopy(std::string_view name, int64_t max_bytes) {
   std::vector<std::string> names = {std::string(name)};
   for (std::string_view suffix : kSqliteCompanionSuffixes) {
     names.push_back(base::StrCat({name, suffix}));
+  }
+  const std::string shared_memory_name = base::StrCat({name, "-shm"});
+  if (copy_shared_memory) {
+    names.push_back(shared_memory_name);
   }
   bool stable = false;
   for (int attempt = 0; attempt < kMaxCopyAttempts && !stable; ++attempt) {
@@ -148,6 +154,13 @@ ChromiumFileSnapshot::OpenSqliteCopy(std::string_view name, int64_t max_bytes) {
     }
   }
   if (!stable) {
+    return base::unexpected(Error::kUnreadable);
+  }
+
+  // The copied WAL index is only used to check snapshot consistency. SQLite
+  // rebuilds the index for the private copy before it opens the copied WAL.
+  if (copy_shared_memory &&
+      !base::DeleteFile(temp_dir_.GetPath().AppendASCII(shared_memory_name))) {
     return base::unexpected(Error::kUnreadable);
   }
 

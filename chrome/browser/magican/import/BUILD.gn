@@ -2,8 +2,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-# magican://import (browser import slices 9, 11 and 12). Chromium-family
-# import, and so this page, is macOS-only for v1.
+# magican://import is macOS-only for v1.
 assert(is_mac)
 
 declare_args() {
@@ -47,6 +46,8 @@ source_set("import") {
     "import_types.h",
     "import_ui.cc",
     "import_ui.h",
+    "safari_import_platform.h",
+    "safari_import_platform.mm",
     "safari_zip_import_client.cc",
     "safari_zip_import_client.h",
   ]
@@ -64,6 +65,9 @@ source_set("import") {
     "//chrome/browser/affiliations",
     "//chrome/browser/bookmarks",
     "//chrome/browser/history",
+    "//chrome/browser/lifetime",
+    "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/os:url_handler",
     "//chrome/browser/password_manager/factories",
     "//chrome/browser/reading_list",
     "//components/bookmarks/browser",
@@ -83,6 +87,7 @@ source_set("import") {
     "//components/prefs",
     "//content/public/common",
     "//services/network/public/mojom:mojom_content_security_policy",
+    "//ui/base",
     "//url",
   ]
 }

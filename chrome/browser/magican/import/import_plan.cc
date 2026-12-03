@@ -159,6 +159,13 @@ base::DictValue ImportPlan::ToValue() const {
   std::set<std::string_view> seen_files;
   if (browser_id == "safari-zip") {
     files.Append("Safari export ZIP");
+  } else if (browser_id == "safari") {
+    if (all_items & user_data_importer::FAVORITES) {
+      files.Append("Bookmarks.plist");
+    }
+    if (all_items & user_data_importer::HISTORY) {
+      files.Append("History.db");
+    }
   } else if (browser_id == "bookmarks-html") {
     files.Append("Bookmarks HTML");
   } else {

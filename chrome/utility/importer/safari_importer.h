@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include <optional>
 #include <vector>
 
 #include "base/files/file_path.h"
@@ -43,6 +44,9 @@ class SafariImporter : public Importer {
   ~SafariImporter() override;
 
   void ImportBookmarks();
+  void ImportHistory(const base::FilePath& snapshot_dir);
+  std::optional<std::vector<user_data_importer::ImporterURLRow>> ReadHistory(
+      const base::FilePath& snapshot_dir);
 
   // Parse Safari's stored bookmarks.
   void ParseBookmarks(
