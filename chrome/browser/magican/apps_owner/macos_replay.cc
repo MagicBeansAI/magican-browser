@@ -143,7 +143,7 @@ base::expected<void, ReplayError> ConsumeMacosNonce(const OwnerStore& owner,
                                                     int64_t now_ms) {
   const auto& directory = owner.coordination();
   const auto stored = directory.Read(kMacosReplayJournal, kJournalBytes);
-  if (!stored) {
+  if (!stored.has_value()) {
     return base::unexpected(ReplayError::kStorage);
   }
   const auto journal =

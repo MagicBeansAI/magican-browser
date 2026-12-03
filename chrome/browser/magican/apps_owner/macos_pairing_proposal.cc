@@ -182,7 +182,8 @@ std::optional<VerifiedMacosPairingProposal> VerifyMacosPairingProposal(
   std::string previous = "null";
   if (predecessor) {
     uint64_t previous_generation = 0;
-    if (!IsHex(rotation) || predecessor->generation == 0 ||
+    if (!IsHex(rotation) || predecessor->signing_key.size() != 32 ||
+        predecessor->generation == 0 ||
         predecessor->generation == std::numeric_limits<uint64_t>::max() ||
         !base::StringToUint64(tokens[3], &previous_generation) ||
         previous_generation != predecessor->generation ||

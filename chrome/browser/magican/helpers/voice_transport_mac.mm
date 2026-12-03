@@ -170,12 +170,12 @@ std::optional<Selection> ReadSelection(std::string& bearer) {
   }
   auto store = credential::CreateLoginKeychain();
   auto blob = store->Read(credential::kEngineSessionService, account);
-  if (!blob || !*blob) {
+  if (!blob.has_value() || !*blob) {
     return std::nullopt;
   }
   auto token = credential::DecodeEngineSession(*origin, **blob);
   std::ranges::fill(base::span(**blob), '\0');
-  if (!token || !*token || (**token).empty()) {
+  if (!token.has_value() || !*token || (**token).empty()) {
     return std::nullopt;
   }
   if (!std::ranges::all_of(

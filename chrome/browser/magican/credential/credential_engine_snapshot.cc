@@ -26,12 +26,12 @@ std::optional<EngineSessionTag> ReadEngineSessionTag(const GURL& origin) {
   }
   auto item = CopyStoredSecret(kEngineSessionService, account,
                                /*allow_ui=*/false);
-  if (!item || !*item) {
+  if (!item.has_value() || !*item) {
     return std::nullopt;
   }
   auto token = DecodeEngineSession(*parsed, **item);
   std::ranges::fill(base::span(**item), '\0');
-  if (!token || !*token) {
+  if (!token.has_value() || !*token) {
     return std::nullopt;
   }
   const auto tag = crypto::hash::Sha256(**token);

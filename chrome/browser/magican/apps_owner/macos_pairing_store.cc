@@ -60,7 +60,7 @@ MacosPairingStore::Load(Verify verify) const {
     return base::unexpected(StoreError::kUnavailable);
   }
   auto document = directory_.Read(kPairingFile, kMaxPairingBytes);
-  if (!document) {
+  if (!document.has_value()) {
     return base::unexpected(document.error());
   }
   if (!*document) {
@@ -85,7 +85,7 @@ base::expected<MacosPairingDocument, StoreError> MacosPairingStore::Replace(
     return base::unexpected(StoreError::kInvalid);
   }
   const auto current = Load(verify);
-  if (!current) {
+  if (!current.has_value()) {
     return base::unexpected(current.error());
   }
   if (previous_digest.has_value() != current->has_value() ||

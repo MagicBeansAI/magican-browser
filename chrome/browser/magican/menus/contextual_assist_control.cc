@@ -495,7 +495,7 @@ std::optional<std::string> PrepareContextualAssistMenuProbe(
   }
   auto target = PinForegroundDocument(
       tabs::TabInterface::MaybeGetFromContents(contents), &frame);
-  if (!target || !IsSupportedDocument((*target)->snapshot()) ||
+  if (!target.has_value() || !IsSupportedDocument((*target)->snapshot()) ||
       IsWebstorePage((*target)->snapshot().url)) {
     return std::nullopt;
   }

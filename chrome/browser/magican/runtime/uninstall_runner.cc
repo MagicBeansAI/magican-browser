@@ -789,7 +789,7 @@ base::expected<std::string, std::string> RunUninstall(
   for (const UninstallStep step : *plan) {
     cleanup.Run(step);
   }
-  return cleanup.Summary();
+  return base::ok(cleanup.Summary());
 }
 
 }  // namespace magican::runtime

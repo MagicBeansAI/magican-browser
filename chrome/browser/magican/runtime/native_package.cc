@@ -223,7 +223,7 @@ base::expected<std::string, std::string> PlatformTarget(bool arm64) {
         "Magican needs a Mac with Apple Silicon (M1 or later) on macOS 14 "
         "or newer; Intel Macs are not supported");
   }
-  return std::string("aarch64-apple-darwin");
+  return base::ok(std::string("aarch64-apple-darwin"));
 }
 
 base::expected<std::string, std::string> PlatformTarget() {

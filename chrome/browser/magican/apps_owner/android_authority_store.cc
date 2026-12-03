@@ -212,11 +212,11 @@ AndroidAuthorityStore::Recover(VerifyDocument verify,
   auto item =
       credential::CopyGenericPassword(credential::kAndroidOwnerService,
                                       account_, trusted_settings_confirmation);
-  if (!item) {
+  if (!item.has_value()) {
     return base::unexpected(StoreError::kUnavailable);
   }
   auto main = directory_.Read(kAuthority, kMaxDocument);
-  if (!main) {
+  if (!main.has_value()) {
     return base::unexpected(main.error());
   }
   if (!*item) {
@@ -247,7 +247,7 @@ AndroidAuthorityStore::Recover(VerifyDocument verify,
     }
   } else {
     auto staged = directory_.Read(kStaged, kMaxDocument);
-    if (!staged || !Match(*staged, point) ||
+    if (!staged.has_value() || !Match(*staged, point) ||
         (anchor->committed ? !Match(*main, *anchor->committed)
                            : main->has_value()) ||
         !verify(**staged, point.generation)) {
@@ -274,7 +274,7 @@ base::expected<void, StoreError> AndroidAuthorityStore::Commit(
     VerifyDocument verify,
     bool trusted_settings_confirmation) const {
   const auto current = Recover(verify, trusted_settings_confirmation);
-  if (!current) {
+  if (!current.has_value()) {
     return base::unexpected(current.error());
   }
   const uint64_t floor = *current ? (**current).generation : 0;

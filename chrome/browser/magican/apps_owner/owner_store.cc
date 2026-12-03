@@ -86,7 +86,7 @@ bool ExistingFileAllowed(int directory, const std::string& name) {
 base::expected<void, StoreError> CheckBrowserMarker(
     const StateDirectory& directory) {
   const auto marker = directory.Read(kOwnerMarker, 16);
-  if (!marker) {
+  if (!marker.has_value()) {
     return base::unexpected(marker.error());
   }
   if (!*marker ||

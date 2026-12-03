@@ -104,7 +104,7 @@ base::expected<GatewayRequestHead, RequestFrameError> ParseGatewayRequestHead(
   std::optional<size_t> content_length;
   bool saw_host_token = false;
   bool saw_messages_token = false;
-  for (const std::string_view line : base::span(lines).subspan(1)) {
+  for (const std::string_view line : base::span(lines).subspan(1u)) {
     const size_t colon = line.find(':');
     const std::string_view name = line.substr(0, colon);
     if (colon == std::string_view::npos || name.empty() ||

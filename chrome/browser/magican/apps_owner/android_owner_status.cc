@@ -194,7 +194,7 @@ std::optional<std::string> ReadAndroidOwnerStatus(const OwnerStore& owner,
         return high_water.has_value();
       },
       /*trusted_settings_confirmation=*/false);
-  if (!recovered || (*recovered && !high_water)) {
+  if (!recovered.has_value() || (*recovered && !high_water)) {
     return std::nullopt;
   }
   return SignAndroidOwnerStatus(

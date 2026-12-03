@@ -99,7 +99,7 @@ NSNumber* FiniteNumber(id value) {
              : nil;
 }
 
-NSNumber* Boolean(id value) {
+NSNumber* ReadBoolean(id value) {
   NSNumber* number = base::apple::ObjCCast<NSNumber>(value);
   return number &&
                  CFGetTypeID((__bridge CFTypeRef)number) == CFBooleanGetTypeID()
@@ -191,7 +191,7 @@ void YieldToBrowser() {
 
 NSString* const kThemeNotification = @"MagicanHelperThemeChanged";
 
-NSDictionary*& HelperTheme() {
+NSDictionary* __strong& HelperTheme() {
   static NSDictionary* theme;
   return theme;
 }
@@ -418,7 +418,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
     return;
   }
   const auto pid = HelperCapture().FrontmostWindowOwner();
-  if (!pid) {
+  if (!pid.has_value()) {
     reply(nil, @"No capturable window was frontmost.");
     return;
   }
@@ -1305,7 +1305,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
         if (!_wantsVisible) {
           return nil;
         }
-        NSNumber* expanded = Boolean(args[@"expanded"]);
+        NSNumber* expanded = ReadBoolean(args[@"expanded"]);
         if (!expanded) {
           return nil;
         }
@@ -1343,7 +1343,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
         return NSNull.null;
       }
       if ([command isEqualToString:@"set_contextual_assist_expanded"]) {
-        NSNumber* expanded = Boolean(args[@"expanded"]);
+        NSNumber* expanded = ReadBoolean(args[@"expanded"]);
         if (!expanded) {
           return nil;
         }
@@ -1353,7 +1353,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
         return NSNull.null;
       }
       if ([command isEqualToString:@"set_contextual_assist_text_input"]) {
-        NSNumber* editing = Boolean(args[@"editing"]);
+        NSNumber* editing = ReadBoolean(args[@"editing"]);
         if (!editing) {
           return nil;
         }
@@ -1400,7 +1400,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
         return NSNull.null;
       }
       if ([command isEqualToString:@"set_notify_overlay_focusable"]) {
-        NSNumber* focusable = Boolean(args[@"focusable"]);
+        NSNumber* focusable = ReadBoolean(args[@"focusable"]);
         if (!focusable) {
           return nil;
         }
@@ -1427,7 +1427,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
         return @{@"visible" : @NO, @"hints" : @[]};
       }
       if ([command isEqualToString:@"orb_set_reduced_motion"]) {
-        NSNumber* reduced = Boolean(args[@"reduced"]);
+        NSNumber* reduced = ReadBoolean(args[@"reduced"]);
         if (!reduced) {
           return nil;
         }
@@ -1444,7 +1444,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
           _runsOpen = _notchRuns.count > 0 && !_runsOpen;
           _inboxOpen = _voiceDrawer = NO;
         } else {
-          NSNumber* open = Boolean(args[@"open"]);
+          NSNumber* open = ReadBoolean(args[@"open"]);
           if (!open) {
             return nil;
           }
@@ -1698,7 +1698,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
   }
   if ([command isEqualToString:@"notch_report"]) {
     NSString* item = base::apple::ObjCCast<NSString>(args[@"id"]);
-    NSNumber* ok = Boolean(args[@"ok"]);
+    NSNumber* ok = ReadBoolean(args[@"ok"]);
     NSString* message = base::apple::ObjCCast<NSString>(args[@"message"]);
     return item && item.length <= 256 && ok &&
            (!message || message.length <= 1024) &&
@@ -1734,7 +1734,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
           avatar && avatar.length <= 32) {
         selected[@"avatar"] = avatar;
       }
-      if (NSNumber* working = Boolean(item[@"working"])) {
+      if (NSNumber* working = ReadBoolean(item[@"working"])) {
         selected[@"working"] = working;
       }
       [bounded addObject:selected];

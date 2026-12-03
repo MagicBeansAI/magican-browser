@@ -42,7 +42,7 @@ ScopedCFTypeRef<CFDataRef> CopyCdhash(SecStaticCodeRef code) {
   if (SecCodeCopySigningInformation(code, kSecCSSigningInformation,
                                     signature.InitializeInto()) !=
       errSecSuccess) {
-    return {};
+    return ScopedCFTypeRef<CFDataRef>();
   }
   CFDataRef hash = base::apple::CFCast<CFDataRef>(
       CFDictionaryGetValue(signature.get(), kSecCodeInfoUnique));
@@ -199,12 +199,14 @@ PrivateCuaDaemon::Start(const OwnerStore& owner,
   const auto url = base::apple::FilePathToCFURL(pinned->artifact);
   ScopedCFTypeRef<SecStaticCodeRef> code;
   ScopedCFTypeRef<SecRequirementRef> requirement;
+  constexpr SecCSFlags kValidationFlags =
+      static_cast<SecCSFlags>(kSecCSStrictValidate) |
+      static_cast<SecCSFlags>(kSecCSNoNetworkAccess);
   if (!url ||
       SecStaticCodeCreateWithPath(url.get(), kSecCSDefaultFlags,
                                   code.InitializeInto()) != errSecSuccess ||
-      SecStaticCodeCheckValidity(code.get(),
-                                 kSecCSStrictValidate | kSecCSNoNetworkAccess,
-                                 nullptr) != errSecSuccess ||
+      SecStaticCodeCheckValidity(code.get(), kValidationFlags, nullptr) !=
+          errSecSuccess ||
       SecCodeCopyDesignatedRequirement(code.get(), kSecCSDefaultFlags,
                                        requirement.InitializeInto()) !=
           errSecSuccess) {

@@ -689,7 +689,7 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
   auto result =
       allow_ui ? MacCredentialMutation(allow_ui).AuthorizeRead(service, account)
                : MacCredentialStore().Read(service, account);
-  if (!result) {
+  if (!result.has_value()) {
     return base::unexpected(std::string(result.error().detail));
   }
   return std::move(*result);

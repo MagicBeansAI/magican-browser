@@ -77,7 +77,7 @@ std::optional<std::string> ReadEdgeProfileBlocking(GURL origin, bool allow_ui) {
   Wipe(&storage->legacy_json);
   auto gateway = CopyStoredSecret(kEdgeGatewayService,
                                   storage->gateway_account, allow_ui);
-  if (!gateway) {
+  if (!gateway.has_value()) {
     Wipe(&*legacy);
     return std::nullopt;
   }

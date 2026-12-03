@@ -58,12 +58,12 @@ std::optional<std::string> ReadBearer(const credential::ApiOrigin& origin) {
   auto keychain = credential::CreateLoginKeychain();
   auto blob = keychain->Read(credential::kEngineSessionService,
                              credential::EngineKeychainAccount(origin));
-  if (!blob || !*blob) {
+  if (!blob.has_value() || !*blob) {
     return std::nullopt;
   }
   auto bearer = credential::DecodeEngineSession(origin, **blob);
   std::ranges::fill(base::span(**blob), '\0');
-  if (!bearer || !*bearer || (**bearer).empty()) {
+  if (!bearer.has_value() || !*bearer || (**bearer).empty()) {
     return std::nullopt;
   }
   return std::move(**bearer);

@@ -40,12 +40,12 @@ std::optional<SessionTag> CaptureCredentialTag(
     std::string_view account) {
   auto store = credential::CreateLoginKeychain();
   auto blob = store->Read(credential::kEngineSessionService, account);
-  if (!blob || !*blob) {
+  if (!blob.has_value() || !*blob) {
     return std::nullopt;
   }
   auto decoded = credential::DecodeEngineSession(origin, **blob);
   std::ranges::fill(base::span(**blob), '\0');
-  if (!decoded || !*decoded || (**decoded).empty()) {
+  if (!decoded.has_value() || !*decoded || (**decoded).empty()) {
     return std::nullopt;
   }
   auto tag = crypto::hash::Sha256(**decoded);

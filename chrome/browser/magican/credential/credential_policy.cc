@@ -103,7 +103,7 @@ void Blake3Compress(base::span<uint32_t, 8> chaining,
   const auto word_span = base::span(words);
   for (size_t i = 0; i < 16; ++i) {
     std::array<uint8_t, 4> encoded = {};
-    base::span(encoded).copy_from(block.subspan(i * 4, 4));
+    base::span(encoded).copy_from(block.subspan(i * 4, 4u));
     word_span[i] = base::U32FromLittleEndian(encoded);
   }
   std::array<uint32_t, 16> state = {};
@@ -474,7 +474,7 @@ base::expected<std::optional<std::string>, std::string> DecodeEngineSession(
   if (value.size() > 16384 || !IsGraphicAscii(value)) {
     return base::unexpected(std::string(kInvalidToken));
   }
-  return value;
+  return base::ok(std::optional(std::move(value)));
 }
 
 base::expected<std::string, std::string> DecodeSetupToken(
@@ -500,7 +500,7 @@ base::expected<std::string, std::string> DecodeSetupToken(
   if (value.empty() || value.size() > 8192 || HasControlByte(value)) {
     return base::unexpected(std::string(kInvalidSetup));
   }
-  return value;
+  return base::ok(std::move(value));
 }
 
 CredentialFrame ParseCredentialFrame(std::string_view bytes) {

@@ -166,7 +166,7 @@ base::expected<DesktopIdentityKey, StoreError> DesktopIdentityKey::Load(
   auto item = credential::CopyGenericPassword(credential::kMacosIdentityService,
                                               kIdentityAccount,
                                               trusted_settings_confirmation);
-  if (!item) {
+  if (!item.has_value()) {
     return base::unexpected(StoreError::kUnavailable);
   }
   std::optional<crypto::keypair::PrivateKey> key;

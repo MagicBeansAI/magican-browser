@@ -319,7 +319,7 @@ std::string HandleFetch(const base::DictValue& request,
     const auto* code = error ? error->FindString("error") : nullptr;
     if (code && *code == "owner_bootstrap_requires_loopback") {
       auto bootstrap_setup = LoadSetup(*origin, true, setup_account, sessions);
-      if (bootstrap_setup && bootstrap_setup->has_value()) {
+      if (bootstrap_setup.has_value() && bootstrap_setup->has_value()) {
         setup = std::move(bootstrap_setup);
         outbound.headers.emplace_back(kSetupTokenHeader, **setup);
         Wipe(&inbound->body);
@@ -523,7 +523,7 @@ std::string DecodeEncodedSlashes(std::string path) {
 
 bool EncodedSlashReachesSetupToken(const GURL& url,
                                    const ApiOrigin& selected) {
-  const std::string decoded = DecodeEncodedSlashes(url.path());
+  const std::string decoded = DecodeEncodedSlashes(std::string(url.path()));
   if (decoded == url.path()) {
     return false;
   }

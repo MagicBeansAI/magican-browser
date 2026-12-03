@@ -271,7 +271,7 @@ base::expected<std::string, std::string> NormalizedEngineOrigin(
     return base::unexpected(
         "The selected Magican server must be an HTTP(S) origin");
   }
-  return url::Origin::Create(url).Serialize();
+  return base::ok(url::Origin::Create(url).Serialize());
 }
 
 base::expected<std::string, std::string> MarkIncompleteForEngine(
@@ -311,7 +311,7 @@ base::expected<std::string, std::string> MarkIncompleteForEngine(
   if (!json) {
     return base::unexpected("Failed to serialize onboarding choices");
   }
-  return std::move(*json);
+  return base::ok(std::move(*json));
 }
 
 base::expected<std::string, std::string> OnboardingMarkedIncomplete(
