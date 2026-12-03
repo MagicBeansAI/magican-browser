@@ -78,8 +78,6 @@ export class SettingsSyncPageElement extends SettingsSyncPageElementBase {
     return getHtml.bind(this)();
   }
 
-  protected signinAllowed_: boolean = loadTimeData.getBoolean('signinAllowed');
-
   protected onOpenMagicanSyncClick_() {
     OpenWindowProxyImpl.getInstance().openUrl('chrome://magican-settings/sync');
   }
@@ -125,6 +123,8 @@ export class SettingsSyncPageElement extends SettingsSyncPageElementBase {
 
       syncSectionDisabled_: {type: Boolean},
 
+      signinAllowed_: {type: Boolean},
+
       // <if expr="not is_chromeos">
       showSetupCancelDialog_: {type: Boolean},
       // </if>
@@ -154,6 +154,8 @@ export class SettingsSyncPageElement extends SettingsSyncPageElementBase {
   protected accessor syncSectionDisabled_: boolean = false;
   protected accessor mayShowLinkedGoogleServicesSetting_: boolean =
       loadTimeData.getBoolean('mayShowLinkedGoogleServicesSetting');
+  protected accessor signinAllowed_: boolean =
+      loadTimeData.getBoolean('signinAllowed');
   protected accessor personalizationCollapseExpanded_: boolean = false;
 
   // <if expr="not is_chromeos">

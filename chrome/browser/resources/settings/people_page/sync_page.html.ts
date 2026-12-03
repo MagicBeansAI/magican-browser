@@ -10,9 +10,9 @@ import type {SettingsSyncPageElement} from './sync_page.js';
 
 export function getHtml(this: SettingsSyncPageElement) {
   // Magican: Google sign-in is off, so the stock sync page is not offered.
-  // The template linter rejects an if inside getHtml. The same choice is a
-  // ternary of the two templates.
-  return this.signinAllowed_ ? html`<!--_html_template_start_-->
+  // getHtml must return one html tagged template. The sign-in choice is that
+  // template's only interpolation.
+  return html`${this.signinAllowed_ ? html`<!--_html_template_start_-->
 <settings-subpage page-title="$i18n{syncPageTitle}"
       learn-more-url="$i18n{syncAndGoogleServicesLearnMoreURL}"
       route-path="${this.routePath}">
@@ -194,5 +194,5 @@ export function getHtml(this: SettingsSyncPageElement) {
           Open Magican Sync
         </cr-button>
       </div>
-    </settings-subpage>`;
+    </settings-subpage>`}`;
 }
