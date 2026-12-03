@@ -135,9 +135,7 @@ class ServerConnectionManager {
 
   // Magican: shortest poll interval this connection will apply. Zero keeps the
   // server's interval. A positive value is a floor, not a ceiling.
-  virtual base::TimeDelta GetMinPollInterval() const {
-    return base::TimeDelta();
-  }
+  virtual base::TimeDelta GetMinPollInterval() const;
 
  protected:
   // Updates `server_response_` and notifies listeners if the server status

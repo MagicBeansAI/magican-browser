@@ -92,7 +92,7 @@ bool CanShow(Profile& profile, const base::CommandLine& command_line) {
 }
 
 gfx::Rect CenteredBounds() {
-  auto* screen = display::Screen::GetScreen();
+  auto* screen = display::Screen::Get();
   if (!screen) {
     return {};
   }

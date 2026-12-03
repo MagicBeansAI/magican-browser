@@ -117,6 +117,10 @@ bool ServerConnectionManager::SetAccessTokenInfo(
   return false;
 }
 
+base::TimeDelta ServerConnectionManager::GetMinPollInterval() const {
+  return base::TimeDelta();
+}
+
 bool ServerConnectionManager::HasCachedAccessToken() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   CHECK(!base::FeatureList::IsEnabled(kSyncUsePropagatedAccessToken));
