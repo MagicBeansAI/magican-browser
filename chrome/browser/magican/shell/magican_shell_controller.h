@@ -125,6 +125,11 @@ class MagicanShellController : public ProfileManagerObserver,
   // Runs a posted /host/app/open on the UI thread if `generation` is still
   // the current registration.
   void OpenAppPathIfCurrent(uint64_t generation, const std::string& path);
+  // Runs a posted /host/ui/android-observation on the UI thread if
+  // `generation` is still the current registration: records the request and
+  // opens the browser's approval page.
+  void OpenAndroidObservationApprovalIfCurrent(uint64_t generation,
+                                               const std::string& trust_mode);
   // Pins the startup profile if it is eligible, else the first eligible
   // loaded profile, if any.
   void PickProfile();
@@ -173,8 +178,8 @@ class MagicanShellController : public ProfileManagerObserver,
   // Opens not yet matched by a close: a reopen can arrive before the last
   // close's posted notification (self r2 M3).
   int tray_menu_opens_ = 0;
-  // Bumped by every Start() and Stop(): an app-open posted under an earlier
-  // registration is dropped (X1 r2 I6).
+  // Bumped by every Start() and Stop(): an app-open or approval request
+  // posted under an earlier registration is dropped (X1 r2 I6).
   uint64_t app_open_generation_ = 0;
   bool rebuild_pending_ = false;
   ui::Accelerator hotkey_;

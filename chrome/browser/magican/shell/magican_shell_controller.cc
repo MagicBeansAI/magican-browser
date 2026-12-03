@@ -21,6 +21,8 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/android_observation/android_observation_ui.h"
+#include "chrome/browser/magican/host/android_observation_route.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
 #include "chrome/browser/magican/shell/magican_attention_window.h"
@@ -388,6 +390,22 @@ void MagicanShellController::Start(Profile* profile) {
                       : magican::host::AppOpenResult::kShellAbsent;
       },
       weak_factory_.GetWeakPtr(), app_open_generation_));
+  // The gateway's /host/ui/android-observation route (desktop-removal B4)
+  // reaches the approval page through this hook, under the same generation.
+  // The route has already checked the caller's origin and the trust mode;
+  // the request only records the mode and opens the page, and nothing is
+  // approved without a user gesture there.
+  magican::host::SetAndroidObservationOpener(base::BindRepeating(
+      [](base::WeakPtr<MagicanShellController> controller, uint64_t generation,
+         std::string_view trust_mode) {
+        return content::GetUIThreadTaskRunner({})->PostTask(
+            FROM_HERE,
+            base::BindOnce(&MagicanShellController::
+                               OpenAndroidObservationApprovalIfCurrent,
+                           std::move(controller), generation,
+                           std::string(trust_mode)));
+      },
+      weak_factory_.GetWeakPtr(), app_open_generation_));
 }
 
 void MagicanShellController::OpenAppPathIfCurrent(uint64_t generation,
@@ -399,11 +417,23 @@ void MagicanShellController::OpenAppPathIfCurrent(uint64_t generation,
   OpenAppPath(path);
 }
 
+void MagicanShellController::OpenAndroidObservationApprovalIfCurrent(
+    uint64_t generation,
+    const std::string& trust_mode) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (generation != app_open_generation_ || !profile_ ||
+      !magican::android_observation::RequestApproval(trust_mode)) {
+    return;
+  }
+  OpenInTab(GURL(magican::android_observation::kAndroidObservationUrl));
+}
+
 void MagicanShellController::Stop() {
   // The route answers "shell absent" again until the next Start(), and any
   // open still in flight from this registration is dropped (X1 r2 I6).
   ++app_open_generation_;
   magican::host::SetOpenAppPathHandler({});
+  magican::host::SetAndroidObservationOpener({});
   HideStatusIcon();
   tray_menu_.RemoveDuty(shell_duty_);
   shell_duty_ = TrayMenu::DutyId();

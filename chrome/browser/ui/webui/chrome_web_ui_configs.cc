@@ -246,6 +246,7 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/android_observation/android_observation_ui.h"
 #include "chrome/browser/magican/edge/edge_settings_ui.h"
 #endif
 
@@ -294,6 +295,10 @@ void RegisterChromeWebUIConfigs() {
   auto& map = content::WebUIConfigMap::GetInstance();
 #if BUILDFLAG(IS_MAC)
   map.AddWebUIConfig(std::make_unique<magican::edge::EdgeSettingsUIConfig>());
+  // Magican: the trusted Android observation approval (desktop-removal B4).
+  map.AddWebUIConfig(
+      std::make_unique<
+          magican::android_observation::AndroidObservationUIConfig>());
   map.AddWebUIConfig(std::make_unique<magican::offline::OfflineUIConfig>());
   // Magican: This Mac stays available when the engine is offline.
   map.AddWebUIConfig(
