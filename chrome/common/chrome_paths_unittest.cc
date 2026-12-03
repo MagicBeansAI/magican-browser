@@ -216,6 +216,36 @@ TEST(ChromePaths, UserMediaDirectories) {
 }
 #endif
 
+#if BUILDFLAG(IS_MAC)
+// Magican (T5): the main app, a child helper and the fenced browser each find
+// the one framework in the outer app.
+TEST(ChromePaths, FrameworkBundlePathForEachBundleKind) {
+  const base::FilePath outer("/Applications/Magican Browser.app");
+  const base::FilePath framework = outer.Append("Contents")
+                                       .Append("Frameworks")
+                                       .Append(kFrameworkName)
+                                       .Append("Versions")
+                                       .Append(kChromeVersion);
+  EXPECT_EQ(framework,
+            FrameworkBundlePathForContents(outer.Append("Contents"),
+                                           /*background_only=*/false,
+                                           /*fenced=*/false));
+  EXPECT_EQ(framework, FrameworkBundlePathForContents(
+                           framework.Append("Helpers")
+                               .Append("Magican Browser Helper.app")
+                               .Append("Contents"),
+                           /*background_only=*/true, /*fenced=*/false));
+  // The fenced browser is LSUIElement (background only) yet sits in the
+  // outer app's Contents/Helpers, not inside the framework.
+  EXPECT_EQ(framework, FrameworkBundlePathForContents(
+                           outer.Append("Contents")
+                               .Append("Helpers")
+                               .Append("Magican Fenced Browser.app")
+                               .Append("Contents"),
+                           /*background_only=*/true, /*fenced=*/true));
+}
+#endif
+
 TEST(ChromePaths, DefaultUserDataDirectory) {
   EXPECT_TRUE(IsUsingDefaultDataDirectory().value());
 
