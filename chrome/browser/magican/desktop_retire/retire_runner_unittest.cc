@@ -312,8 +312,8 @@ TEST_F(DesktopRetireRunnerTest, RetiresARunningInstalledDesktop) {
   EXPECT_FALSE(SupervisesDesktop(*backend));
   EXPECT_NE(backend->find("--manage-desktop=0"), std::string::npos);
   EXPECT_TRUE(os_->launchctl.backend_loaded);
-  EXPECT_TRUE(std::ranges::contains(os_->launchctl.calls,
-                             "bootout gui/501/ai.magicbeans.magican.backend"));
+  EXPECT_TRUE(std::ranges::contains(
+      os_->launchctl.calls, "bootout gui/501/ai.magicbeans.magican.backend"));
   // The bundle is in the Trash.
   EXPECT_FALSE(base::PathExists(desktop));
   for (OwnerMarker marker : kAllOwnerMarkers) {
@@ -665,8 +665,8 @@ TEST_F(DesktopRetireRunnerTest,
   RunRetirement(plan, footprint, paths_, *os_, now_);
   EXPECT_TRUE(base::PathExists(copy)) << "never moved";
   EXPECT_EQ(MarkerContents(OwnerMarker::kRuntimeLifecycle), "browser\n");
-  EXPECT_TRUE(
-      std::ranges::contains(ReadRecord(paths_.support)->unverified_reported, copy));
+  EXPECT_TRUE(std::ranges::contains(
+      ReadRecord(paths_.support)->unverified_reported, copy));
   // Named once: the next start has nothing to do.
   EXPECT_TRUE(
       PlanRetirement(CollectFootprint(BundleProbe(), paths_, *os_)).empty());
@@ -690,8 +690,10 @@ TEST_F(DesktopRetireRunnerTest,
   const ConsentContent content = ConsentContentFor(plan, footprint.running);
   EXPECT_FALSE(std::ranges::contains(content.lines, ConsentLine::kLeftovers))
       << "never \"was replaced\" while a copy exists";
-  EXPECT_TRUE(std::ranges::contains(content.lines, ConsentLine::kUnverifiedCopies));
-  EXPECT_TRUE(std::ranges::contains(content.lines, ConsentLine::kUnverifiedRunning));
+  EXPECT_TRUE(
+      std::ranges::contains(content.lines, ConsentLine::kUnverifiedCopies));
+  EXPECT_TRUE(
+      std::ranges::contains(content.lines, ConsentLine::kUnverifiedRunning));
   RunRetirement(plan, footprint, paths_, *os_, now_);
   EXPECT_EQ(os_->quit_calls, 0);
   // Its login item is moved but its job is not booted out, which could end

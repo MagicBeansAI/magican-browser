@@ -680,7 +680,8 @@ RetirePlan PlanRetirement(const Footprint& footprint) {
     const bool new_copy = std::ranges::any_of(
         footprint.unverified_bundles, [&footprint](const base::FilePath& path) {
           return !footprint.record ||
-                 !std::ranges::contains(footprint.record->unverified_reported, path);
+                 !std::ranges::contains(footprint.record->unverified_reported,
+                                        path);
         });
     const base::Time noticed = footprint.record
                                    ? footprint.record->unverified_noticed_at
