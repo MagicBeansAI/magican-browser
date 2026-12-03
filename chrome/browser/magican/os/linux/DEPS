@@ -1,0 +1,8 @@
+include_rules = [
+  # The session bus (Secret Service, AT-SPI, portals).
+  "+dbus",
+  # In-process screen capture (P7-linux L7 and L8).
+  "+third_party/webrtc/modules/desktop_capture",
+  # The short-lived X11 probes (P7-linux L6).
+  "+ui/gfx/x",
+]
