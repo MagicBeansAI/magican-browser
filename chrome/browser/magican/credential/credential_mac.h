@@ -47,10 +47,12 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
     std::string_view service,
     std::string_view account,
     bool allow_ui);
+// With `replace_existing` false, an existing item is left untouched.
 bool StoreGenericPassword(std::string_view service,
                           std::string_view account,
                           std::string_view secret,
-                          bool allow_ui);
+                          bool allow_ui,
+                          bool replace_existing = true);
 bool DeleteGenericPassword(std::string_view service,
                            std::string_view account,
                            bool allow_ui,

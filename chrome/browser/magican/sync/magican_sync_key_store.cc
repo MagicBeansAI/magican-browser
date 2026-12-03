@@ -40,11 +40,9 @@ bool WriteBlocking(const std::string& account,
                    const std::string& secret,
                    bool replace) {
 #if BUILDFLAG(IS_MAC)
-  if (!replace && ReadBlocking(account)) {
-    return false;
-  }
   return credential::StoreGenericPassword(
-      credential::kSyncKeyKeychainService, account, secret, /*allow_ui=*/false);
+      credential::kSyncKeyKeychainService, account, secret, /*allow_ui=*/false,
+      /*replace_existing=*/replace);
 #else
   return false;
 #endif

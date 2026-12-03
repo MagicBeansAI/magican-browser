@@ -590,8 +590,12 @@ class MacCredentialStore final : public os::CredentialStore {
 
 class MacCredentialMutation final : public os::CredentialStoreMutation {
  public:
-  explicit MacCredentialMutation(bool allow_ui, bool missing_ok = false)
-      : allow_ui_(allow_ui), missing_ok_(missing_ok) {}
+  explicit MacCredentialMutation(bool allow_ui,
+                                 bool missing_ok = false,
+                                 bool replace_existing = true)
+      : allow_ui_(allow_ui),
+        missing_ok_(missing_ok),
+        replace_existing_(replace_existing) {}
 
   os::OsAvailability Availability() const override {
     return os::OsAvailability::kSupported;
@@ -611,6 +615,7 @@ class MacCredentialMutation final : public os::CredentialStoreMutation {
  private:
   const bool allow_ui_;
   const bool missing_ok_;
+  const bool replace_existing_;
 };
 
 os::OsResult<void> MacCredentialMutation::Store(std::string_view service,
@@ -639,7 +644,7 @@ os::OsResult<void> MacCredentialMutation::Store(std::string_view service,
       (id)kSecUseAuthenticationContext : context,
     };
     OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add, nullptr);
-    if (status == errSecDuplicateItem) {
+    if (status == errSecDuplicateItem && replace_existing_) {
       NSDictionary* update = @{
         (id)kSecValueData : data,
       };
@@ -693,8 +698,9 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
 bool StoreGenericPassword(std::string_view service,
                           std::string_view account,
                           std::string_view secret,
-                          bool allow_ui) {
-  return MacCredentialMutation(allow_ui)
+                          bool allow_ui,
+                          bool replace_existing) {
+  return MacCredentialMutation(allow_ui, /*missing_ok=*/false, replace_existing)
       .Store(service, account, secret)
       .has_value();
 }
