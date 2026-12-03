@@ -157,7 +157,8 @@ void SafariZipImportClient::OnPasswordsReady(
     password_finished_in_preparation_ = true;
     passwords_.Run(summary);
   } else if (results->status == ImportResults::CONFLICTS) {
-    for (const ImportEntry& entry : results->displayed_entries) {
+    for (const password_manager::ImportEntry& entry :
+         results->displayed_entries) {
       // The shared importer labels conflict candidates VALID. The enclosing
       // CONFLICTS status is what makes these entries selectable.
       summary.conflicts.push_back({entry.id, entry.url, entry.username});

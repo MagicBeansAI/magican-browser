@@ -660,7 +660,8 @@ void ImportPageHandler::BeginCsv(base::Value callback_id, Profile* target) {
     csv_->profile_keep_alive = ScopedProfileKeepAlive::TryAcquire(
         target, ProfileKeepAliveOrigin::kMagicanImport);
   }
-  const auto policy = password_manager::prefs::kCredentialsEnableService;
+  const char* const policy =
+      password_manager::prefs::kCredentialsEnableService;
   if (!csv_->profile_keep_alive ||
       (target->GetPrefs()->IsManagedPreference(policy) &&
        !target->GetPrefs()->GetBoolean(policy))) {

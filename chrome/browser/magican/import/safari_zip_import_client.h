@@ -16,6 +16,8 @@
 #include "base/scoped_observation.h"
 #include "chrome/browser/magican/import/import_types.h"
 #include "components/bookmarks/browser/base_bookmark_model_observer.h"
+#include "components/bookmarks/browser/bookmark_model.h"
+#include "components/reading_list/core/reading_list_model.h"
 #include "components/reading_list/core/reading_list_model_observer.h"
 #include "components/user_data_importer/utility/safari_data_import_client.h"
 
