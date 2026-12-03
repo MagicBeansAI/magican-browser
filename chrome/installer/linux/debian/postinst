@@ -54,14 +54,10 @@ update-alternatives --install /usr/bin/gnome-www-browser gnome-www-browser \
 update-alternatives --install /usr/bin/@@package_orig @@package_orig \
   /usr/bin/@@usr_bin_symlink_name $PRIORITY
 
-@@include@@../common/apt.include
-
 @@include@@../common/symlinks.include
 
 remove_udev_symlinks
 
-## MAIN ##
-install_key
-install_deb822_sources
-remove_legacy_list
-remove_legacy_key
+# Magican (P7-linux L15): this package never adds an apt source or a signing
+# key. The upstream install_key / install_deb822_sources steps pointed at a
+# vendor repository that does not serve Magican.

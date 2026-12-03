@@ -63,6 +63,7 @@ source_set("credential_store_mutation") {
 source_set("url_handler") {
   visibility = [
     "//chrome/browser:core",
+    "//chrome/browser/magican/desktop_retire:desktop_retire",
     "//chrome/browser/magican/setup:setup",
   ]
   sources = [
@@ -74,7 +75,10 @@ source_set("url_handler") {
       "url_handler_mac.h",
       "url_handler_mac.mm",
     ]
-    frameworks = [ "AppKit.framework" ]
+    frameworks = [
+      "AppKit.framework",
+      "Security.framework",
+    ]
   }
   public_deps = [
     ":os",

@@ -1687,6 +1687,7 @@ source_set("core") {
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/desktop_retire",
       "//chrome/browser/magican/host",
       "//chrome/browser/magican/offline",
       "//chrome/browser/magican/runtime",

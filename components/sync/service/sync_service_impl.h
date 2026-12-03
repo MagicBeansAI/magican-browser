@@ -29,6 +29,7 @@
 #include "components/sync/engine/cycle/sync_cycle_snapshot.h"
 #include "components/sync/engine/events/protocol_event_observer.h"
 #include "components/sync/engine/net/http_post_provider_factory.h"
+#include "components/sync/engine/net/magican_sync_transport.h"  // Magican
 #include "components/sync/engine/shutdown_reason.h"
 #include "components/sync/engine/sync_engine.h"
 #include "components/sync/engine/sync_engine_host.h"
@@ -104,6 +105,10 @@ class SyncServiceImpl : public SyncService,
     std::string debug_identifier;
     raw_ptr<os_crypt_async::OSCryptAsync> os_crypt_async = nullptr;
     base::TimeDelta account_managed_status_finder_timeout = base::Seconds(5);
+    // Magican: when set and local sync is enabled, the engine syncs with the
+    // Magican hub through this transport instead of the in-process
+    // LoopbackServer. Run once per engine start.
+    CreateMagicanSyncTransport create_magican_sync_transport;
   };
 
   explicit SyncServiceImpl(InitParams init_params);
@@ -440,6 +445,9 @@ class SyncServiceImpl : public SyncService,
 
   std::optional<CreateHttpPostProviderFactory>
       create_http_post_provider_factory_override_for_test_;
+
+  // Magican: see InitParams::create_magican_sync_transport. May be null.
+  const CreateMagicanSyncTransport create_magican_sync_transport_;
 
   // The global OSCryptAsync instance.
   raw_ptr<os_crypt_async::OSCryptAsync> os_crypt_async_;

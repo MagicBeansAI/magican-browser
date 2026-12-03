@@ -221,6 +221,9 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
     : sync_client_(std::move(init_params.sync_client)),
       create_http_post_provider_factory_(
           std::move(init_params.create_http_post_provider_factory)),
+      // Magican
+      create_magican_sync_transport_(
+          std::move(init_params.create_magican_sync_transport)),
       os_crypt_async_(init_params.os_crypt_async),
       sync_prefs_(sync_client_->GetPrefService()),
       identity_manager_(sync_prefs_.IsLocalSyncEnabled()
@@ -623,7 +626,16 @@ void SyncServiceImpl::TryStartImpl(
 
   params.sync_manager_factory =
       std::make_unique<SyncManagerFactory>(network_connection_tracker_);
-  if (sync_prefs_.IsLocalSyncEnabled()) {
+  // Magican: begin
+  // Account-less sync with the Magican hub when the embedder supplied a
+  // transport; plain local sync (LoopbackServer) otherwise.
+  if (sync_prefs_.IsLocalSyncEnabled() && create_magican_sync_transport_) {
+    params.engine_components_factory =
+        EngineComponentsFactoryImpl::CreateForMagicanSync(
+            EngineSwitchesFromCommandLine(),
+            MagicanSyncTransportGetter(create_magican_sync_transport_));
+  } else if (sync_prefs_.IsLocalSyncEnabled()) {
+    // Magican: end
     params.engine_components_factory =
         EngineComponentsFactoryImpl::CreateForLocalSync(
             EngineSwitchesFromCommandLine(),

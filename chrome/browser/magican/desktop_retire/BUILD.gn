@@ -1,0 +1,70 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# The Tauri Desktop's retirement on first run (one Magican.app). Design:
+# plans/work/out/design-C1impl-tauri-retire.md.
+
+assert(is_mac)
+
+# The plan, the record, the files and the runner over an injectable OS
+# seam. No //chrome/browser or //content deps, so the unit tests build
+# without a browser.
+source_set("core") {
+  sources = [
+    "retire_files.cc",
+    "retire_files.h",
+    "retire_plan.cc",
+    "retire_plan.h",
+    "retire_runner.cc",
+    "retire_runner.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/magican/apps_owner",
+    "//chrome/browser/magican/runtime:core",
+  ]
+}
+
+# AppKit, LaunchServices and ServiceManagement, and the startup service
+# chrome_browser_main.cc calls.
+source_set("desktop_retire") {
+  sources = [
+    "desktop_retire_service.cc",
+    "desktop_retire_service.h",
+    "retire_mac.h",
+    "retire_mac.mm",
+  ]
+  public_deps = [
+    ":core",
+    "//base",
+    "//chrome/browser/magican/runtime:core",
+  ]
+  deps = [
+    "//chrome/app:generated_resources",
+    "//chrome/browser/magican/host",
+    "//chrome/browser/magican/os:url_handler",
+    "//chrome/common:magican_features",
+    "//ui/base",
+    "//ui/strings",
+  ]
+  frameworks = [
+    "AppKit.framework",
+    "ServiceManagement.framework",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "retire_plan_unittest.cc",
+    "retire_runner_unittest.cc",
+  ]
+  deps = [
+    ":core",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser/magican/runtime:core",
+    "//testing/gtest",
+  ]
+}
