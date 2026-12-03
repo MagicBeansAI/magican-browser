@@ -1,6 +1,6 @@
 # Magican desktop helper
 
-The Mac browser can launch its embedded `Contents/Helpers/Magican Helper.app`
+The Mac browser can launch its embedded `Contents/Helpers/Magican Desktop Helper.app`
 with `--magican-desktop-helper`. The helper is an accessory application with
 the signing identifier `ai.magicbeans.magican.desktop-helper`. The browser
 must match the build's `MAC_BUNDLE_ID` and have the same Apple Team and

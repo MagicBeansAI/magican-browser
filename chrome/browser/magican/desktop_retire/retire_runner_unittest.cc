@@ -416,9 +416,9 @@ TEST_F(DesktopRetireRunnerTest, OwnBundleAndIgnoredCopiesAreNeverCandidates) {
   // Whatever their plists say: our own bundle, anything inside it, a copy
   // in the Trash and one on a disk image (never read).
   MakeBundle(own_bundle_, kDesktopBundleId);
-  const base::FilePath nested =
-      MakeBundle(own_bundle_.Append("Contents/Helpers/Magican Helper.app"),
-                 kDesktopBundleId);
+  const base::FilePath nested = MakeBundle(
+      own_bundle_.Append("Contents/Helpers/Magican Desktop Helper.app"),
+      kDesktopBundleId);
   const base::FilePath trashed =
       MakeBundle(home_.Append(".Trash/Magican.app"), kDesktopBundleId);
   BundleProbe probe;

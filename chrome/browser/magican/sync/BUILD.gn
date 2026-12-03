@@ -69,11 +69,24 @@ source_set("sync") {
   ]
   if (is_mac) {
     deps += [
+      ":pipe_access",
       "//chrome/browser/magican/credential",
-      "//chrome/browser/magican/edge",
       "//chrome/browser/magican/iroh:supervisor",
     ]
   }
+}
+
+# The remote hub's device pipe, provided by Edge at startup (sync must not
+# depend on Edge: Edge depends on automation and the browser UI).
+source_set("pipe_access") {
+  sources = [
+    "magican_sync_pipe_access.cc",
+    "magican_sync_pipe_access.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/magican/iroh:supervisor",
+  ]
 }
 
 # The sync key, its code and its Keychain encoding (F3). No browser

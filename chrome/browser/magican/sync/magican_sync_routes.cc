@@ -22,8 +22,8 @@
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 
 #if BUILDFLAG(IS_MAC)
-#include "chrome/browser/magican/edge/edge_browser.h"  // nogncheck
 #include "chrome/browser/magican/iroh/pipe_supervisor.h"  // nogncheck
+#include "chrome/browser/magican/sync/magican_sync_pipe_access.h"
 #endif
 
 namespace magican::sync {
@@ -99,8 +99,7 @@ void MagicanSyncRoutes::Refresh() {
     }
     case SyncRoute::kPipe: {
 #if BUILDFLAG(IS_MAC)
-      std::optional<edge::EdgeSyncPipeAccess> access =
-          edge::GetSyncPipeAccess();
+      std::optional<SyncPipeAccess> access = GetSyncPipeAccess();
       if (access && access->lease && access->lease->IsLive()) {
         next->origin = access->lease->effective_origin();
         next->authorization = base::StrCat({"Bearer ", access->bearer});

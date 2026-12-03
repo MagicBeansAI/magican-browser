@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "chrome/browser/magican/edge/selected_engine.h"
 #include "url/gurl.h"
 
 namespace magican::edge {
@@ -18,9 +19,6 @@ namespace magican::edge {
 class EdgeBrowserPlatform;
 
 std::unique_ptr<EdgeBrowserPlatform> CreateNativeEdgeBrowserPlatform();
-
-// Blocking read of the same effective engine URL used by trusted Settings.
-std::optional<GURL> ReadSelectedSettingsEngine();
 
 // Decode the bounded CuaDriver list-tools output using the Edge operation
 // grammar. The browser publishes this inventory only when the daemon is live.

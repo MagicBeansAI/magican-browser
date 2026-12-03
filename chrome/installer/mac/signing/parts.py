@@ -164,7 +164,7 @@ def get_parts(config):
 
     if not config.is_chrome_branded():
         parts['magican-desktop-helper'] = CodeSignedProduct(
-            '{.app_product}.app/Contents/Helpers/Magican Helper.app'.format(config),
+            '{.app_product}.app/Contents/Helpers/Magican Desktop Helper.app'.format(config),
             'ai.magicbeans.magican.desktop-helper',
             options=CodeSignOptions.FULL_HARDENED_RUNTIME_OPTIONS,
             entitlements='voice-entitlements.plist',

@@ -17,6 +17,7 @@
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/edge/edge_host.h"
 #include "chrome/browser/magican/host/token_files.h"
+#include "chrome/browser/magican/sync/magican_sync_pipe_access.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
@@ -290,6 +291,19 @@ void MaybeStartEdgeBrowser(ProfileManager& profiles) {
     return;
   }
   BrowserState().Start(profiles);
+  // Profile sync reaches a remote hub over this pairing's device pipe.
+  sync::SetSyncPipeAccessProvider(
+      base::BindRepeating([]() -> std::optional<sync::SyncPipeAccess> {
+        std::optional<EdgeSyncPipeAccess> edge_access = GetSyncPipeAccess();
+        if (!edge_access) {
+          return std::nullopt;
+        }
+        sync::SyncPipeAccess access;
+        access.lease = edge_access->lease;
+        access.device_id = edge_access->device_id;
+        access.bearer = edge_access->bearer;
+        return access;
+      }));
 }
 
 base::ScopedClosureRunner OverrideEdgeBrowserForTesting(

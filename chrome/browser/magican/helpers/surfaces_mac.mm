@@ -410,9 +410,11 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   using namespace magican::helpers;
   if (!self.captureEnabled || !_panel.visible || _captureReply ||
       !HasScreenRecordingGrant()) {
-    reply(nil, self.captureEnabled
-                   ? @"Check Magican Helper’s Screen Recording grant in setup."
-                   : @"Helper screen capture is unavailable.");
+    reply(
+        nil,
+        self.captureEnabled
+            ? @"Check Magican Desktop Helper’s Screen Recording grant in setup."
+            : @"Helper screen capture is unavailable.");
     return;
   }
   const auto pid = HelperCapture().FrontmostWindowOwner();

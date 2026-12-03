@@ -125,6 +125,7 @@ source_set("supervisor") {
 source_set("surface_panel") {
   # mac_app_bundle forwards deps to the generated executable.
   visibility = [
+    ":helper_app",
     ":helper_app_executable",
     ":unit_tests",
   ]
@@ -136,7 +137,7 @@ source_set("surface_panel") {
 }
 
 mac_app_bundle("helper_app") {
-  output_name = "Magican Helper"
+  output_name = "Magican Desktop Helper"
   info_plist = "Info.plist"
   sources = [
     "desktop_duties.h",
@@ -212,7 +213,7 @@ mac_app_bundle("helper_app") {
 }
 
 bundle_data("bundle_data") {
-  sources = [ "$root_out_dir/Magican Helper.app" ]
+  sources = [ "$root_out_dir/Magican Desktop Helper.app" ]
   outputs = [ "{{bundle_contents_dir}}/Helpers/{{source_file_part}}" ]
   public_deps = [ ":helper_app" ]
 }

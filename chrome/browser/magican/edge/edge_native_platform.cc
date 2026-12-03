@@ -382,28 +382,6 @@ class NativeEdgePlatform final : public EdgeBrowserPlatform {
 
 }  // namespace
 
-std::optional<GURL> ReadSelectedSettingsEngine() {
-  const auto path = settings::SettingsConfigPath();
-  if (!path.IsAbsolute()) {
-    return std::nullopt;
-  }
-  const auto document = settings::ReadConfigFile(path);
-  if (!document) {
-    return std::nullopt;
-  }
-  const auto configured = settings::ReadSettingsEngineUrl(*document);
-  if (!configured) {
-    return std::nullopt;
-  }
-  GURL url(*configured);
-  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
-      url.has_password() || url.has_query() || url.has_ref() ||
-      url.path() != "/" || !credential::ParseApiOrigin(url.spec())) {
-    return std::nullopt;
-  }
-  return url;
-}
-
 std::vector<std::string> ParseEdgeCuaInventory(std::string_view output) {
   std::vector<std::string> names;
   for (auto line : base::SplitStringPiece(output, "\n", base::TRIM_WHITESPACE,

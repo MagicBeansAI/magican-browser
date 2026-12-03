@@ -44,7 +44,7 @@ source_set("purposes") {
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/credential",
-      "//chrome/browser/magican/edge",
+      "//chrome/browser/magican/edge:selected_engine",
       "//components/sessions:session_id",
       "//net",
     ]

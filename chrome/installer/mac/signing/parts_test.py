@@ -369,7 +369,7 @@ class TestSignChrome(unittest.TestCase):
         self.assertEqual(
             [part.path for part in signed],
             [
-                'App Product.app/Contents/Helpers/Magican Helper.app',
+                'App Product.app/Contents/Helpers/Magican Desktop Helper.app',
                 'App Product.app/Contents/Helpers/Magican Fenced Browser.app',
                 'App Product.app',
             ],

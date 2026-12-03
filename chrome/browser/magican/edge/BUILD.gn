@@ -5,6 +5,21 @@
 # macOS, and Linux (not ChromeOS) since P7-linux L12. On Linux it needs the
 # host target, which P7-linux L9 un-gates; the CuaDriver probe, credentials
 # and iroh pipe have Linux bodies (the pipe reports "unavailable").
+# The selected Settings engine, readable without the Edge service (which
+# depends on automation, which depends on tab purposes).
+source_set("selected_engine") {
+  assert(is_mac || is_linux)
+  sources = [
+    "selected_engine.cc",
+    "selected_engine.h",
+  ]
+  public_deps = [ "//url" ]
+  deps = [
+    "//chrome/browser/magican/credential:core",
+    "//chrome/browser/magican/settings",
+  ]
+}
+
 source_set("edge") {
   assert(is_mac || is_linux)
   sources = [
@@ -32,6 +47,7 @@ source_set("edge") {
     "edge_settings_ui.h",
   ]
   public_deps = [
+    ":selected_engine",
     "//base",
 
     # edge_browser_control.h: InternalRole and the private endpoint client.
@@ -52,6 +68,7 @@ source_set("edge") {
     "//chrome/browser/magican/host:route_process",
     "//chrome/browser/magican/os",
     "//chrome/browser/magican/settings",
+    "//chrome/browser/magican/sync:pipe_access",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/common:constants",

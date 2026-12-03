@@ -8,7 +8,7 @@
     <key>CFBundleIdentifier</key>
     <string>ai.magicbeans.magican.desktop-helper</string>
     <key>CFBundleName</key>
-    <string>Magican Helper</string>
+    <string>Magican Desktop Helper</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -16,9 +16,9 @@
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Magican Helper uses your microphone for voice features you enable.</string>
+    <string>Magican Desktop Helper uses your microphone for voice features you enable.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Magican Helper uses macOS Speech to transcribe voice notes you request.</string>
+    <string>Magican Desktop Helper uses macOS Speech to transcribe voice notes you request.</string>
     <key>LSUIElement</key>
     <true/>
 </dict>

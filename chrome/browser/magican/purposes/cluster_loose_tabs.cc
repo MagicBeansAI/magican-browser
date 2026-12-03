@@ -20,7 +20,7 @@
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
-#include "chrome/browser/magican/edge/edge_native_platform.h"
+#include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"

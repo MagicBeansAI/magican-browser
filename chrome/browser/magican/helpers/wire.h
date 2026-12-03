@@ -20,7 +20,7 @@ inline constexpr size_t kVoiceNoteChunkBytes = 24 * 1024;
 inline constexpr size_t kMaxVoiceNoteBytes = 120 * 24000 * 2 + 1024;
 inline constexpr char kHelperSigningId[] =
     "ai.magicbeans.magican.desktop-helper";
-inline constexpr char kHelperBundleName[] = "Magican Helper.app";
+inline constexpr char kHelperBundleName[] = "Magican Desktop Helper.app";
 inline constexpr char kEnableHelperSwitch[] = "magican-desktop-helper";
 inline constexpr char kSurfaceSwitch[] = "magican-desktop-helper-window";
 inline constexpr char kHelperServerOriginSwitch[] =
