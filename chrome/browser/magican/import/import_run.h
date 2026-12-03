@@ -16,6 +16,7 @@
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
@@ -267,6 +268,7 @@ class ImportRunRegistry {
 
   // A run is importing.
   bool IsBusy() const;
+  base::ScopedClosureRunner ReserveCsv();
   // The running import, or the finished one whose conflicts wait.
   ImportRun* current() { return current_.get(); }
 
@@ -284,6 +286,7 @@ class ImportRunRegistry {
  private:
   void DeleteIdleRuns();
 
+  bool csv_busy_ = false;
   std::unique_ptr<ImportRun> current_;
   std::vector<std::unique_ptr<ImportRun>> retired_;
   base::ObserverList<Page> pages_;

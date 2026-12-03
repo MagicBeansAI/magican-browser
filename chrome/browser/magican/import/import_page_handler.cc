@@ -4,6 +4,9 @@
 
 #include "chrome/browser/magican/import/import_page_handler.h"
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <memory>
 #include <utility>
@@ -19,8 +22,10 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
+#include "base/timer/timer.h"
 #include "base/types/pass_key.h"
 #include "base/uuid.h"
+#include "chrome/browser/affiliations/affiliation_service_factory.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/importer/chromium_profile_discovery.h"
@@ -28,12 +33,19 @@
 #include "chrome/browser/magican/import/import_constants.h"
 #include "chrome/browser/magican/import/safari_import_platform.h"
 #include "chrome/browser/magican/import/safari_zip_import_client.h"
+#include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/shell_integration.h"
 #include "chrome/common/importer/chromium_browser_registry.h"
+#include "components/password_manager/core/browser/import/password_importer.h"
+#include "components/password_manager/core/browser/password_store/password_store_interface.h"
+#include "components/password_manager/core/browser/ui/saved_passwords_presenter.h"
+#include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
@@ -81,9 +93,8 @@ enum class Method {
   kPickFile,
   kOpenDiskAccessSettings,
   kRelaunchAndResume,
-  // Later slices (Safari ZIP, Full Disk Access, passwords CSV): answered
-  // `not_available` until they land.
-  kNotYetAvailable,
+  kStartCsv,
+  kDeleteCsv,
 };
 
 struct MethodRow {
@@ -101,8 +112,8 @@ constexpr MethodRow kMethods[] = {
     {"import_resolve_password_conflicts", Method::kResolvePasswordConflicts},
     {"import_set_default_browser", Method::kSetDefaultBrowser},
     {"import_pick_file", Method::kPickFile},
-    {"import_passwords_csv", Method::kNotYetAvailable},
-    {"import_delete_file", Method::kNotYetAvailable},
+    {"import_passwords_csv", Method::kStartCsv},
+    {"import_delete_file", Method::kDeleteCsv},
     {"import_open_full_disk_access_settings", Method::kOpenDiskAccessSettings},
     {"import_relaunch_and_resume", Method::kRelaunchAndResume},
 };
@@ -114,6 +125,26 @@ std::optional<Method> FindMethod(std::string_view name) {
     }
   }
   return std::nullopt;
+}
+
+struct CsvFileIdentity {
+  dev_t device;
+  ino_t inode;
+  off_t size;
+  base::Time modified;
+  base::Time changed;
+
+  bool operator==(const CsvFileIdentity&) const = default;
+};
+
+std::optional<CsvFileIdentity> ReadCsvFileIdentity(const base::FilePath& path) {
+  struct stat info;
+  if (lstat(path.value().c_str(), &info) != 0 || !S_ISREG(info.st_mode)) {
+    return std::nullopt;
+  }
+  return CsvFileIdentity{info.st_dev, info.st_ino, info.st_size,
+                         base::Time::FromTimeSpec(info.st_mtimespec),
+                         base::Time::FromTimeSpec(info.st_ctimespec)};
 }
 
 bool CheckPickedFile(const base::FilePath& path, bool zip_file) {
@@ -213,6 +244,27 @@ std::string SourceIdFor(std::string_view browser_id) {
 
 }  // namespace
 
+struct ImportPageHandler::CsvImport {
+  CsvImport(base::ScopedClosureRunner lease,
+            std::string token,
+            base::FilePath path)
+      : lease(std::move(lease)),
+        token(std::move(token)),
+        path(std::move(path)) {}
+
+  base::ScopedClosureRunner lease;
+  const std::string token;
+  const base::FilePath path;
+  const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  std::optional<CsvFileIdentity> identity;
+  std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive;
+  std::unique_ptr<password_manager::SavedPasswordsPresenter> presenter;
+  std::unique_ptr<password_manager::PasswordImporter> importer;
+  std::vector<int> offered_conflicts;
+  base::OneShotTimer choice_timeout;
+  bool deleting = false;
+};
+
 ImportPageHandler::Discovery::Discovery() = default;
 ImportPageHandler::Discovery::Discovery(Discovery&&) = default;
 ImportPageHandler::Discovery& ImportPageHandler::Discovery::operator=(
@@ -245,6 +297,7 @@ void ImportPageHandler::OnJavascriptDisallowed() {
   CloseFileDialog();
   Observe(nullptr);
   picked_files_.clear();
+  csv_.reset();
   discovered_.clear();
   default_browser_bundle_id_.clear();
   safari_disk_access_ = "unknown";
@@ -354,8 +407,11 @@ void ImportPageHandler::HandleInvoke(const base::ListValue& args) {
     case Method::kRelaunchAndResume:
       RelaunchAndResume(callback_id, frame);
       return;
-    case Method::kNotYetAvailable:
-      Reject(callback_id, ErrorCode::kNotAvailable);
+    case Method::kStartCsv:
+      StartCsv(callback_id.Clone(), *method_args, frame);
+      return;
+    case Method::kDeleteCsv:
+      DeleteCsv(callback_id.Clone(), *method_args, frame);
       return;
   }
 }
@@ -525,6 +581,215 @@ void ImportPageHandler::OnPickedFileChecked(base::Value callback_id,
                    .Set("keychain_item", base::Value()));
   }
   ResolveJavascriptCallback(callback_id, answer);
+}
+
+void ImportPageHandler::StartCsv(base::Value callback_id,
+                                 const base::DictValue& args,
+                                 content::RenderFrameHost* frame) {
+  const auto* token = args.FindString("file_token");
+  const auto* target_id = args.FindString("target_profile_id");
+  if (!token || !target_id) {
+    Reject(callback_id, ErrorCode::kBadArguments);
+    return;
+  }
+  auto file = picked_files_.find(*token);
+  if (file == picked_files_.end() || file->second.kind != "passwords_csv") {
+    Reject(callback_id, ErrorCode::kFileUnreadable);
+    return;
+  }
+  const auto targets = ListTargets();
+  const auto target = std::ranges::find(targets, *target_id, &TargetInfo::id);
+  if (target == targets.end()) {
+    Reject(callback_id, ErrorCode::kBadArguments);
+    return;
+  }
+  if (!frame->ConsumeTransientUserActivation()) {
+    Reject(callback_id, ErrorCode::kNeedsUserActivation);
+    return;
+  }
+  if (csv_ && (csv_->deleting || csv_->lease)) {
+    Reject(callback_id, ErrorCode::kBusy);
+    return;
+  }
+  // Starting another CSV abandons the conflict choices from this document.
+  csv_.reset();
+  auto lease = ImportRunRegistry::Get().ReserveCsv();
+  if (!lease) {
+    Reject(callback_id, ErrorCode::kBusy);
+    return;
+  }
+  csv_ =
+      std::make_unique<CsvImport>(std::move(lease), *token, file->second.path);
+  ProfileManager* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (target->current) {
+    BeginCsv(std::move(callback_id), profile_);
+  } else if (manager && manager->GetProfileByPath(target->path)) {
+    BeginCsv(std::move(callback_id), manager->GetProfileByPath(target->path));
+  } else if (!manager || !manager->LoadProfileByPath(
+                             target->path, /*incognito=*/false,
+                             base::BindOnce(&ImportPageHandler::BeginCsv,
+                                            weak_factory_.GetWeakPtr(),
+                                            callback_id.Clone()))) {
+    csv_.reset();
+    Reject(callback_id, ErrorCode::kInternal);
+  }
+}
+
+void ImportPageHandler::BeginCsv(base::Value callback_id, Profile* target) {
+  if (target && target->IsRegularProfile() && !target->IsOffTheRecord()) {
+    csv_->profile_keep_alive = ScopedProfileKeepAlive::TryAcquire(
+        target, ProfileKeepAliveOrigin::kMagicanImport);
+  }
+  const auto policy = password_manager::prefs::kCredentialsEnableService;
+  if (!csv_->profile_keep_alive ||
+      (target->GetPrefs()->IsManagedPreference(policy) &&
+       !target->GetPrefs()->GetBoolean(policy))) {
+    csv_.reset();
+    Reject(callback_id, ErrorCode::kNotAvailable);
+    return;
+  }
+  auto store = ProfilePasswordStoreFactory::GetForProfile(
+      target, ServiceAccessType::EXPLICIT_ACCESS);
+  if (!store) {
+    csv_.reset();
+    Reject(callback_id, ErrorCode::kInternal);
+    return;
+  }
+  csv_->presenter = std::make_unique<password_manager::SavedPasswordsPresenter>(
+      AffiliationServiceFactory::GetForProfile(target), std::move(store),
+      nullptr);
+  csv_->importer =
+      std::make_unique<password_manager::PasswordImporter>(*csv_->presenter);
+  csv_->presenter->Init(base::BindOnce(&ImportPageHandler::ImportCsvFile,
+                                       weak_factory_.GetWeakPtr(),
+                                       std::move(callback_id)));
+}
+
+void ImportPageHandler::ImportCsvFile(base::Value callback_id) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&ReadCsvFileIdentity, csv_->path),
+      base::BindOnce(
+          [](base::WeakPtr<ImportPageHandler> self, base::Value callback_id,
+             std::optional<CsvFileIdentity> identity) {
+            if (!self) {
+              return;
+            }
+            if (!identity) {
+              self->csv_.reset();
+              self->Reject(callback_id, ErrorCode::kFileUnreadable);
+              return;
+            }
+            self->csv_->identity = identity;
+            self->csv_->importer->Import(
+                self->csv_->path,
+                password_manager::PasswordForm::Store::kProfileStore,
+                base::BindOnce(&ImportPageHandler::OnCsvResult, self,
+                               std::move(callback_id), /*resolving=*/false));
+          },
+          weak_factory_.GetWeakPtr(), std::move(callback_id)));
+}
+
+void ImportPageHandler::OnCsvResult(
+    base::Value callback_id,
+    bool resolving,
+    const password_manager::ImportResults& results) {
+  using ImportResults = password_manager::ImportResults;
+  using ImportEntry = password_manager::ImportEntry;
+  browser_import::ProgressRow row;
+  row.run_id = "csv";
+  row.item = user_data_importer::PASSWORDS;
+  base::ListValue conflicts;
+  csv_->lease.RunAndReset();
+  if (results.status == ImportResults::CONFLICTS) {
+    row.state = browser_import::RowState::kNeedsChoice;
+    for (const auto& entry : results.displayed_entries) {
+      if (entry.status != ImportEntry::CONFLICT_PROFILE &&
+          entry.status != ImportEntry::CONFLICT_ACCOUNT) {
+        continue;
+      }
+      csv_->offered_conflicts.push_back(entry.id);
+      conflicts.Append(base::DictValue()
+                           .Set("id", entry.id)
+                           .Set("site", entry.url)
+                           .Set("username", entry.username));
+    }
+    csv_->choice_timeout.Start(FROM_HERE, base::Minutes(5),
+                               base::BindOnce(
+                                   [](base::WeakPtr<ImportPageHandler> self) {
+                                     if (self) {
+                                       self->csv_.reset();
+                                     }
+                                   },
+                                   weak_factory_.GetWeakPtr()));
+  } else {
+    if (results.status == ImportResults::SUCCESS) {
+      row.state = browser_import::RowState::kDone;
+      row.counts.emplace();
+      row.counts->imported = results.number_imported;
+      row.counts->imported_includes_existing = true;
+      row.counts->failed = results.displayed_entries.size();
+      row.counts->read =
+          results.number_imported + results.displayed_entries.size();
+    } else {
+      row.state = browser_import::RowState::kFailed;
+      row.error = results.status == ImportResults::IO_ERROR
+                      ? browser_import::ItemError::kSourceUnreadable
+                      : browser_import::ItemError::kSourceMalformed;
+    }
+  }
+  const bool deletable =
+      results.status == ImportResults::SUCCESS &&
+      results.displayed_entries.empty() && csv_->identity &&
+      csv_->importer->IsState(password_manager::PasswordImporter::kFinished);
+  base::DictValue answer;
+  answer.Set("row", row.ToValue());
+  answer.Set("deletable", deletable);
+  if (!resolving) {
+    answer.Set("import_id", csv_->id);
+    answer.Set("conflicts", std::move(conflicts));
+  }
+  ResolveJavascriptCallback(callback_id, answer);
+}
+
+void ImportPageHandler::DeleteCsv(base::Value callback_id,
+                                  const base::DictValue& args,
+                                  content::RenderFrameHost* frame) {
+  const auto* token = args.FindString("file_token");
+  if (!token || !csv_ || csv_->token != *token || !csv_->importer ||
+      !csv_->identity || csv_->deleting ||
+      !csv_->importer->IsState(password_manager::PasswordImporter::kFinished)) {
+    Reject(callback_id, ErrorCode::kFileUnreadable);
+    return;
+  }
+  if (!frame->ConsumeTransientUserActivation()) {
+    Reject(callback_id, ErrorCode::kNeedsUserActivation);
+    return;
+  }
+  csv_->deleting = true;
+  csv_->importer->DeleteFile(
+      base::BindRepeating(
+          [](CsvFileIdentity identity, const base::FilePath& path) {
+            if (ReadCsvFileIdentity(path) != identity) {
+              return false;
+            }
+            return unlink(path.value().c_str()) == 0;
+          },
+          *csv_->identity),
+      base::BindOnce(&ImportPageHandler::OnCsvDeleted,
+                     weak_factory_.GetWeakPtr(), std::move(callback_id)));
+}
+
+void ImportPageHandler::OnCsvDeleted(base::Value callback_id, bool deleted) {
+  if (deleted) {
+    picked_files_.erase(csv_->token);
+    csv_.reset();
+  } else {
+    csv_->deleting = false;
+  }
+  ResolveJavascriptCallback(callback_id,
+                            base::DictValue().Set("deleted", deleted));
 }
 
 // import_get_sources ----------------------------------------------------------
@@ -900,6 +1165,32 @@ void ImportPageHandler::ResolveConflicts(const base::Value& callback_id,
   }
   if (!frame->ConsumeTransientUserActivation()) {
     Reject(callback_id, ErrorCode::kNeedsUserActivation);
+    return;
+  }
+  if (*run_id == "csv") {
+    if (!csv_ || csv_->id != *import_id || csv_->offered_conflicts.empty()) {
+      Reject(callback_id, ErrorCode::kUnknownImport);
+      return;
+    }
+    for (int id : ids) {
+      if (std::ranges::find(csv_->offered_conflicts, id) ==
+          csv_->offered_conflicts.end()) {
+        Reject(callback_id, ErrorCode::kBadArguments);
+        return;
+      }
+    }
+    auto lease = ImportRunRegistry::Get().ReserveCsv();
+    if (!lease) {
+      Reject(callback_id, ErrorCode::kBusy);
+      return;
+    }
+    csv_->lease = std::move(lease);
+    csv_->offered_conflicts.clear();
+    csv_->choice_timeout.Stop();
+    csv_->importer->ContinueImport(
+        ids, base::BindOnce(&ImportPageHandler::OnCsvResult,
+                            weak_factory_.GetWeakPtr(), callback_id.Clone(),
+                            /*resolving=*/true));
     return;
   }
   ImportRun* run = OwnRun(import_id);

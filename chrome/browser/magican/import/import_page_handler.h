@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -27,6 +28,10 @@
 #include "ui/shell_dialogs/select_file_dialog.h"
 
 class Profile;
+
+namespace password_manager {
+struct ImportResults;
+}
 
 namespace content {
 class RenderFrameHost;
@@ -109,6 +114,20 @@ class ImportPageHandler : public content::WebUIMessageHandler,
                            base::FilePath path,
                            bool valid);
 
+  struct CsvImport;
+  void StartCsv(base::Value callback_id,
+                const base::DictValue& args,
+                content::RenderFrameHost* frame);
+  void BeginCsv(base::Value callback_id, Profile* target);
+  void ImportCsvFile(base::Value callback_id);
+  void OnCsvResult(base::Value callback_id,
+                   bool resolving,
+                   const password_manager::ImportResults& results);
+  void DeleteCsv(base::Value callback_id,
+                 const base::DictValue& args,
+                 content::RenderFrameHost* frame);
+  void OnCsvDeleted(base::Value callback_id, bool deleted);
+
   void GetSources(base::Value callback_id);
   void OnDiscovered(base::Value callback_id, Discovery discovery);
   void ScanSource(const base::Value& callback_id, const base::DictValue& args);
@@ -153,6 +172,7 @@ class ImportPageHandler : public content::WebUIMessageHandler,
   // The page's one plan (A.4): a newer plan replaces it, a start uses it up.
   std::optional<browser_import::ImportPlan> plan_;
   std::map<std::string, PickedFile, std::less<>> picked_files_;
+  std::unique_ptr<CsvImport> csv_;
   scoped_refptr<ui::SelectFileDialog> file_dialog_;
   base::Value file_callback_;
   std::string file_kind_;

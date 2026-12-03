@@ -876,7 +876,21 @@ bool ImportRunRegistry::HasPagesFor(const base::FilePath& profile_path) {
 }
 
 bool ImportRunRegistry::IsBusy() const {
-  return current_ && current_->IsRunning();
+  return csv_busy_ || (current_ && current_->IsRunning());
+}
+
+base::ScopedClosureRunner ImportRunRegistry::ReserveCsv() {
+  if (IsBusy()) {
+    return {};
+  }
+  csv_busy_ = true;
+  return base::ScopedClosureRunner(base::BindOnce(
+      [](base::WeakPtr<ImportRunRegistry> registry) {
+        if (registry) {
+          registry->csv_busy_ = false;
+        }
+      },
+      weak_factory_.GetWeakPtr()));
 }
 
 ImportRun* ImportRunRegistry::StartRun(std::unique_ptr<ImportRun> run) {
