@@ -10,21 +10,9 @@ import type {SettingsSyncPageElement} from './sync_page.js';
 
 export function getHtml(this: SettingsSyncPageElement) {
   // Magican: Google sign-in is off, so the stock sync page is not offered.
-  if (!this.signinAllowed_) {
-    return html`
-    <settings-subpage page-title="Sync" route-path="${this.routePath}">
-      <div class="cr-row first">
-        <div class="flex cr-padded-text">
-          Google sign-in is turned off. Sync bookmarks, open tabs and settings
-          in Magican Sync.
-        </div>
-        <cr-button id="magican-sync" @click="${this.onOpenMagicanSyncClick_}">
-          Open Magican Sync
-        </cr-button>
-      </div>
-    </settings-subpage>`;
-  }
-  return html`<!--_html_template_start_-->
+  // The template linter rejects an if inside getHtml. The same choice is a
+  // ternary of the two templates.
+  return this.signinAllowed_ ? html`<!--_html_template_start_-->
 <settings-subpage page-title="$i18n{syncPageTitle}"
       learn-more-url="$i18n{syncAndGoogleServicesLearnMoreURL}"
       route-path="${this.routePath}">
@@ -195,5 +183,16 @@ export function getHtml(this: SettingsSyncPageElement) {
     ` : ''}
 </if>
   </settings-subpage>
-<!--_html_template_end_-->`;
+<!--_html_template_end_-->` : html`
+    <settings-subpage page-title="Sync" route-path="${this.routePath}">
+      <div class="cr-row first">
+        <div class="flex cr-padded-text">
+          Google sign-in is turned off. Sync bookmarks, open tabs and settings
+          in Magican Sync.
+        </div>
+        <cr-button id="magican-sync" @click="${this.onOpenMagicanSyncClick_}">
+          Open Magican Sync
+        </cr-button>
+      </div>
+    </settings-subpage>`;
 }
