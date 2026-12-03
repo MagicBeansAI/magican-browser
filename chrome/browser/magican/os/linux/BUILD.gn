@@ -141,6 +141,7 @@ if (is_linux) {
     ]
     deps = [
       "//chrome/browser/notifications",
+      "//chrome/browser/notifications:magican_approvals",
       "//chrome/browser/profiles:profile",
       "//ui/base",
       "//ui/message_center/public/cpp",
