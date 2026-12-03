@@ -71,6 +71,7 @@ bool UnloadAndBackUp(const base::FilePath& plist,
                      RetireOs& os,
                      RetireRecord& record,
                      std::optional<MovedPlist> RetireRecord::* field,
+                     bool unload_job,
                      bool* record_failed) {
   const std::optional<std::string> contents =
       ReadSmallRegularFile(plist, kPlistLimit);
@@ -93,8 +94,14 @@ bool UnloadAndBackUp(const base::FilePath& plist,
     *record_failed = true;
     return false;
   }
-  // Fails harmlessly when the agent is not loaded.
-  os.Launchctl().Run({"bootout", runtime::GuiDomain(os.Uid()), plist.value()});
+  // Fails harmlessly when the agent is not loaded. Skipped while an
+  // unverified copy runs: booting out the job that started it would end
+  // it, and the dialog says it is not changed (Fable r3 note). The moved
+  // plist is forgotten by launchd at the next login.
+  if (unload_job) {
+    os.Launchctl().Run(
+        {"bootout", runtime::GuiDomain(os.Uid()), plist.value()});
+  }
   if (!MoveFileTo(plist, *backup)) {
     record.*field = previous;
     WriteRecord(paths.support, record);
@@ -196,30 +203,37 @@ Footprint CollectFootprint(const BundleProbe& probe,
   footprint.record = ReadRecord(paths.support);
 
   footprint.collected_at = base::Time::Now();
-  // Running: a signed Desktop is Desktop, also from a translocation; an
-  // unsigned app with its ID, or an unbundled build, is an unverified copy
-  // (Fable r1 #7, r2-2). Never the browser's own bundle (Fable r2-1).
-  for (const base::FilePath& bundle : probe.running_bundles) {
-    if (bundle == paths.own_bundle ||
-        (!paths.own_bundle.empty() && paths.own_bundle.IsParent(bundle))) {
+  // Running: verified on the process, never on its bundle path, which after
+  // a DMG drag can be the browser's own (Fable r3-1). A verified process is
+  // Desktop, also from a translocation, and the consented run quits it.
+  // Any other is an unverified copy: the markers wait until it has quit.
+  // It is named by path only when that path is still a copy of its own
+  // (not the browser's bundle, a Trash or a translocation).
+  for (const RunningDesktopApp& app : probe.running) {
+    if (os.IsSignedDesktopProcess(app.pid)) {
+      footprint.running = true;
       continue;
     }
-    if (os.IsSignedDesktop(bundle)) {
-      footprint.running = true;
-    } else {
-      footprint.unverified_running = true;
+    footprint.unverified_running = true;
+    const base::FilePath& bundle = app.bundle;
+    if (!bundle.empty() && bundle.IsAbsolute() && bundle != paths.own_bundle &&
+        !(!paths.own_bundle.empty() && paths.own_bundle.IsParent(bundle)) &&
+        !IsIgnoredLocation(bundle, paths.home) &&
+        IsDesktopIdentifier(os.BundleIdentifier(bundle)) &&
+        !os.IsSignedDesktop(bundle)) {
       AddUnique(footprint.unverified_bundles, bundle);
     }
   }
-  footprint.unverified_running |= probe.unbundled_running;
   footprint.running |= os.DesktopRunning();
 
   std::vector<base::FilePath> candidates;
   for (const base::FilePath& path : probe.registered) {
     AddUnique(candidates, path);
   }
-  for (const base::FilePath& path : probe.running_bundles) {
-    AddUnique(candidates, path);
+  for (const RunningDesktopApp& app : probe.running) {
+    if (!app.bundle.empty()) {
+      AddUnique(candidates, app.bundle);
+    }
   }
   AddUnique(candidates,
             base::FilePath("/Applications").AppendASCII(kDesktopBundleName));
@@ -360,7 +374,8 @@ RunResult RunRetirement(const RetirePlan& plan,
           [](std::string_view contents) {
             return IsDesktopLoginItem(contents);
           },
-          paths, os, record, &RetireRecord::login_item, &record_failed)) {
+          paths, os, record, &RetireRecord::login_item,
+          /*unload_job=*/!footprint.unverified_running, &record_failed)) {
     if (record_failed) {
       return abort_run();
     }
@@ -371,7 +386,8 @@ RunResult RunRetirement(const RetirePlan& plan,
   if (plan.Has(Step::kRemoveLegacyAgent) &&
       !UnloadAndBackUp(
           paths.legacy_agent_plist, [](std::string_view) { return true; },
-          paths, os, record, &RetireRecord::legacy_agent, &record_failed)) {
+          paths, os, record, &RetireRecord::legacy_agent,
+          /*unload_job=*/!footprint.unverified_running, &record_failed)) {
     if (record_failed) {
       return abort_run();
     }

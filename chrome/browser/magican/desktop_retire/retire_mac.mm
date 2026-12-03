@@ -8,6 +8,8 @@
 #import <ServiceManagement/ServiceManagement.h>
 #include <unistd.h>
 
+#include <utility>
+
 #include "base/apple/foundation_util.h"
 #include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
@@ -38,15 +40,15 @@ bool IsOtherProcess(NSRunningApplication* app) {
   return app.processIdentifier != getpid();
 }
 
-// Running Desktop instances signed by Magic Beans: an unsigned app with
-// Desktop's ID is never quit (Fable r2-2). +runningApplicationsWith
-// BundleIdentifier: is safe off the main thread.
+// Running Desktop instances whose process carries Magic Beans' signature,
+// checked on the process, not on the bundle path (Fable r2-2, r3-1).
+// +runningApplicationsWithBundleIdentifier: is safe off the main thread.
 NSArray<NSRunningApplication*>* RunningDesktop() {
   NSMutableArray<NSRunningApplication*>* apps = [NSMutableArray array];
   for (NSRunningApplication* app in [NSRunningApplication
            runningApplicationsWithBundleIdentifier:DesktopBundleId()]) {
     if (IsOtherProcess(app) && !app.terminated &&
-        magican::os::IsSignedDesktopBundle(app.bundleURL)) {
+        magican::os::IsSignedDesktopProcess(app.processIdentifier)) {
       [apps addObject:app];
     }
   }
@@ -145,12 +147,12 @@ BundleProbe ProbeDesktopApps() {
     if (!bundled && !unbundled) {
       continue;
     }
-    probe.running = true;
-    probe.unbundled_running |= unbundled;
+    RunningDesktopApp running;
+    running.pid = app.processIdentifier;
     if (bundled && app.bundleURL) {
-      probe.running_bundles.push_back(
-          base::apple::NSURLToFilePath(app.bundleURL));
+      running.bundle = base::apple::NSURLToFilePath(app.bundleURL);
     }
+    probe.running.push_back(std::move(running));
   }
   return probe;
 }
@@ -179,6 +181,11 @@ bool MacRetireOs::IsSignedDesktop(const base::FilePath& bundle) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   return magican::os::IsSignedDesktopBundle(
       base::apple::FilePathToNSURL(bundle));
+}
+
+bool MacRetireOs::IsSignedDesktopProcess(pid_t pid) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  return magican::os::IsSignedDesktopProcess(pid);
 }
 
 bool MacRetireOs::DesktopRunning() {

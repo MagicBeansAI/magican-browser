@@ -92,14 +92,19 @@ FirstPass RunFirstPass(BundleProbe probe, bool rollback) {
     pass.ask = ShouldAsk(pass.footprint.record, base::Time::Now());
     return pass;
   }
-  // Nothing signed of Desktop is left: missing owner markers silently, and
-  // a notice for unsigned copies (kReportUnverified).
-  pass.result =
-      RunRetirement(plan, pass.footprint, pass.paths, os, base::Time::Now());
+  // Nothing signed of Desktop is left: missing owner markers silently. With
+  // a notice for unverified copies (kReportUnverified), the run waits until
+  // the notice has been shown, so the markers follow it and the copies are
+  // recorded as named only once they were (Fable r3 notes).
+  if (!plan.Has(Step::kReportUnverified)) {
+    pass.result =
+        RunRetirement(plan, pass.footprint, pass.paths, os, base::Time::Now());
+  }
   pass.plan = std::move(plan);
   return pass;
 }
 
+// Runs a plan off the UI thread: after the dialog, or after the notice.
 RunResult RunConsented(RetirePlan plan,
                        Footprint footprint,
                        RetirePaths paths) {
@@ -117,6 +122,23 @@ void OnConsentedRun(base::RepeatingClosure restart, RunResult result) {
   if (result.restart_browser && !result.aborted) {
     restart.Run();
   }
+}
+
+void OnSilentRun(RunResult result) {
+  if (!result.failures.empty()) {
+    LOG(WARNING) << "Magican: " << result.failures.size()
+                 << " owner handover step(s) did not complete";
+  }
+}
+
+void NotifyThenRun(scoped_refptr<base::SequencedTaskRunner> runner,
+                   FirstPass pass) {
+  ShowUnverifiedNotice(UnverifiedNoticeFor(pass.plan));
+  runner->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(&RunConsented, std::move(pass.plan),
+                     std::move(pass.footprint), std::move(pass.paths)),
+      base::BindOnce(&OnSilentRun));
 }
 
 void AskAndRun(scoped_refptr<base::SequencedTaskRunner> runner,
@@ -163,10 +185,10 @@ void OnFirstPass(scoped_refptr<StartHolder> start,
                  << " owner handover step(s) did not complete";
   }
   if (!pass.plan.needs_consent) {
-    if (pass.plan.Has(Step::kReportUnverified) && !pass.result.aborted) {
+    if (pass.plan.Has(Step::kReportUnverified)) {
       base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
           FROM_HERE,
-          base::BindOnce(&ShowUnverifiedNotice, UnverifiedNoticeFor(pass.plan)),
+          base::BindOnce(&NotifyThenRun, std::move(runner), std::move(pass)),
           kDialogDelay);
     }
     return;

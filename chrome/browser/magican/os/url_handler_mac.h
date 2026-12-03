@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_OS_URL_HANDLER_MAC_H_
 #define CHROME_BROWSER_MAGICAN_OS_URL_HANDLER_MAC_H_
 
+#include <sys/types.h>
+
 #include "base/functional/callback_forward.h"
 #include "chrome/browser/magican/os/url_handler.h"
 
@@ -37,6 +39,13 @@ class MacUrlHandler final : public UrlHandler {
 // A static check of the bundle's signature on disk (all architectures, no
 // resource scan, no network access). Blocking, but short.
 bool IsSignedDesktopBundle(NSURL* bundle);
+
+// Whether the running process `pid` is Magican Desktop as Magic Beans signs
+// it, checked on the live process (SecCodeCopyGuestWithAttributes), not on
+// whatever is at its bundle path now: after a DMG drag that path holds the
+// browser (Fable r3-1). A process whose bundle was replaced on disk may
+// fail this check; callers then treat it as unverified, never as gone.
+bool IsSignedDesktopProcess(pid_t pid);
 
 // The first copy LaunchServices knows of ai.magicbeans.magican.desktop that
 // is signed as above and not in a Trash or a Gatekeeper translocation; nil

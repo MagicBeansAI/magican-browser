@@ -70,11 +70,16 @@ class RetireOs {
   // identifier kDesktopBundleId, magican::os::IsSignedDesktopBundle). Only
   // such a bundle is shown, quit for, or moved (Fable r1 #7).
   virtual bool IsSignedDesktop(const base::FilePath& bundle) = 0;
-  // Running Desktop instances carrying Desktop's signature, live.
+  // The running process `pid` carries Desktop's code signature, checked on
+  // the process, not on its bundle path (Fable r3-1;
+  // magican::os::IsSignedDesktopProcess).
+  virtual bool IsSignedDesktopProcess(pid_t pid) = 0;
+  // Running Desktop instances whose process carries Desktop's signature,
+  // live.
   virtual bool DesktopRunning() = 0;
-  // Asks every running signed Desktop instance to quit, then force-quits
-  // those left after a grace period. Never touches an unsigned app with
-  // Desktop's ID (Fable r2-2). True when no signed instance is left.
+  // Asks every such instance to quit, then force-quits those left after a
+  // grace period. Never touches a process that fails the check (Fable
+  // r2-2, r3-1). True when no verified instance is left.
   virtual bool QuitDesktop() = 0;
   // The bundle's new location in the Trash.
   virtual std::optional<base::FilePath> MoveToTrash(
@@ -88,8 +93,20 @@ class RetireOs {
   virtual uid_t Uid() = 0;
 };
 
+// One running app with Desktop's bundle ID, or an unbundled Desktop build
+// (no ID, matched by executable name). Never this process.
+struct RunningDesktopApp {
+  friend bool operator==(const RunningDesktopApp&,
+                         const RunningDesktopApp&) = default;
+
+  pid_t pid = 0;
+  // The bundle path LaunchServices reports; empty for none. After a DMG
+  // drag it can be the browser's own bundle while the old process runs.
+  base::FilePath bundle;
+};
+
 // What UI-thread probing found: LaunchServices' registered copies and the
-// bundles of running instances.
+// running instances.
 struct BundleProbe {
   BundleProbe();
   BundleProbe(const BundleProbe&);
@@ -97,11 +114,7 @@ struct BundleProbe {
   ~BundleProbe();
 
   std::vector<base::FilePath> registered;
-  // Bundles of running apps with Desktop's ID, signed or not.
-  std::vector<base::FilePath> running_bundles;
-  bool running = false;
-  // An unbundled Desktop build (cargo run) is running: no ID, no path.
-  bool unbundled_running = false;
+  std::vector<RunningDesktopApp> running;
 };
 
 // Everything PlanRetirement needs. Bundle candidates are the probe's,

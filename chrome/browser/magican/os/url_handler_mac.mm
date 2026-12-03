@@ -49,10 +49,11 @@ void MacUrlHandler::OpenAsync(NSURL* url, OpenReply reply) {
       }];
 }
 
-bool IsSignedDesktopBundle(NSURL* bundle) {
-  if (!bundle) {
-    return false;
-  }
+namespace {
+
+// Magican Desktop as Magic Beans signs it: the requirement
+// contextual_assist_focus_mac.mm checks on a running process.
+SecRequirementRef DesktopRequirement() {
   static const base::NoDestructor<
       base::apple::ScopedCFTypeRef<SecRequirementRef>>
       requirement([] {
@@ -66,7 +67,14 @@ bool IsSignedDesktopBundle(NSURL* bundle) {
         }
         return result;
       }());
-  if (!*requirement) {
+  return requirement->get();
+}
+
+}  // namespace
+
+bool IsSignedDesktopBundle(NSURL* bundle) {
+  SecRequirementRef requirement = DesktopRequirement();
+  if (!bundle || !requirement) {
     return false;
   }
   base::apple::ScopedCFTypeRef<SecStaticCodeRef> code;
@@ -76,11 +84,26 @@ bool IsSignedDesktopBundle(NSURL* bundle) {
          // The signature and its requirement, not a scan of every resource:
          // this runs on the UI thread for the link forward, and Desktop
          // bundles a large speech model.
-         SecStaticCodeCheckValidity(code.get(),
-                                    kSecCSCheckAllArchitectures |
-                                        kSecCSDoNotValidateResources |
-                                        kSecCSNoNetworkAccess,
-                                    requirement->get()) == errSecSuccess;
+         SecStaticCodeCheckValidity(
+             code.get(),
+             kSecCSCheckAllArchitectures | kSecCSDoNotValidateResources |
+                 kSecCSNoNetworkAccess,
+             requirement) == errSecSuccess;
+}
+
+bool IsSignedDesktopProcess(pid_t pid) {
+  SecRequirementRef requirement = DesktopRequirement();
+  if (pid <= 0 || !requirement) {
+    return false;
+  }
+  NSDictionary* attributes =
+      @{(__bridge NSString*)kSecGuestAttributePid : @(pid)};
+  base::apple::ScopedCFTypeRef<SecCodeRef> code;
+  return SecCodeCopyGuestWithAttributes(
+             nullptr, (__bridge CFDictionaryRef)attributes, kSecCSDefaultFlags,
+             code.InitializeInto()) == errSecSuccess &&
+         SecCodeCheckValidity(code.get(), kSecCSNoNetworkAccess,
+                              requirement) == errSecSuccess;
 }
 
 NSURL* SignedDesktopApplicationURL() {

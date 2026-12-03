@@ -87,6 +87,9 @@ class FakeOs : public RetireOs {
   bool IsSignedDesktop(const base::FilePath& bundle) override {
     return Known(signed_bundles, bundle);
   }
+  bool IsSignedDesktopProcess(pid_t pid) override {
+    return base::Contains(signed_pids, pid);
+  }
   bool DesktopRunning() override { return running; }
   bool QuitDesktop() override {
     ++quit_calls;
@@ -123,6 +126,8 @@ class FakeOs : public RetireOs {
   // Paths BundleIdentifier may read, and the ones signed as Desktop.
   std::vector<base::FilePath> identifiers;
   std::vector<base::FilePath> signed_bundles;
+  // Running processes that pass Desktop's signature check.
+  std::vector<pid_t> signed_pids;
   bool running = false;
   bool quits = true;
   bool trash_works = true;
@@ -274,8 +279,8 @@ TEST_F(DesktopRetireRunnerTest, RetiresARunningInstalledDesktop) {
   ASSERT_TRUE(base::WriteFile(paths_.legacy_agent_plist, "<plist/>"));
   os_->running = true;
   BundleProbe probe;
-  probe.running = true;
-  probe.running_bundles = {desktop};
+  probe.running = {{4242, desktop}};
+  os_->signed_pids = {4242};
 
   const Footprint footprint = CollectFootprint(probe, paths_, *os_);
   ASSERT_EQ(footprint.bundles.size(), 1u);
@@ -419,10 +424,60 @@ TEST_F(DesktopRetireRunnerTest, OwnBundleAndIgnoredCopiesAreNeverCandidates) {
   BundleProbe probe;
   probe.registered = {own_bundle_, nested, trashed,
                       base::FilePath("/Volumes/Magican/Magican.app")};
-  probe.running_bundles = {own_bundle_};
   const Footprint footprint = CollectFootprint(probe, paths_, *os_);
   EXPECT_TRUE(footprint.bundles.empty());
+  EXPECT_TRUE(footprint.unverified_bundles.empty());
   EXPECT_FALSE(DesktopPresent(footprint));
+}
+
+// DMG case with Desktop still running: Finder replaced the bundle, so the
+// old process reports the browser's own path, and nothing on disk can
+// vouch for it. It is verified by process; failing that, it is an
+// unverified running copy, never "gone" (Fable r3-1).
+TEST_F(DesktopRetireRunnerTest,
+       ADesktopRunningFromTheReplacedPathHoldsTheMarkers) {
+  MakeBundle(own_bundle_, kBrowserBundleId);
+  BundleProbe probe;
+  probe.running = {{5151, own_bundle_}};
+  Footprint footprint = CollectFootprint(probe, paths_, *os_);
+  EXPECT_FALSE(footprint.running);
+  EXPECT_TRUE(footprint.unverified_running);
+  EXPECT_TRUE(footprint.unverified_bundles.empty())
+      << "the browser's bundle is never named as a copy";
+  RetirePlan plan = PlanRetirement(footprint);
+  EXPECT_FALSE(plan.needs_consent);
+  EXPECT_TRUE(plan.markers_to_write.empty());
+  EXPECT_FALSE(plan.Has(Step::kWriteOwnerMarkers));
+  EXPECT_TRUE(plan.Has(Step::kReportUnverified));
+  EXPECT_EQ(UnverifiedNoticeFor(plan).lines,
+            std::vector<ConsentLine>{ConsentLine::kUnverifiedRunning});
+  RunRetirement(plan, footprint, paths_, *os_, now_);
+  for (OwnerMarker marker : kAllOwnerMarkers) {
+    EXPECT_EQ(MarkerContents(marker), std::nullopt) << OwnerMarkerName(marker);
+  }
+
+  // Its process still carries Desktop's signature: it is Desktop, and the
+  // consented run quits it before any marker.
+  os_->signed_pids = {5151};
+  os_->running = true;
+  footprint = CollectFootprint(probe, paths_, *os_);
+  EXPECT_TRUE(footprint.running);
+  EXPECT_FALSE(footprint.unverified_running);
+  plan = PlanRetirement(footprint);
+  ASSERT_TRUE(plan.needs_consent);
+  EXPECT_TRUE(plan.Has(Step::kQuitDesktop));
+  RunRetirement(plan, footprint, paths_, *os_, now_);
+  EXPECT_EQ(os_->quit_calls, 1);
+  EXPECT_EQ(MarkerContents(OwnerMarker::kRuntimeLifecycle), "browser\n");
+}
+
+// An unbundled build (no ID, no path) also holds the markers.
+TEST_F(DesktopRetireRunnerTest, AnUnbundledRunningBuildHoldsTheMarkers) {
+  BundleProbe probe;
+  probe.running = {{6262, base::FilePath()}};
+  const Footprint footprint = CollectFootprint(probe, paths_, *os_);
+  EXPECT_TRUE(footprint.unverified_running);
+  EXPECT_FALSE(PlanRetirement(footprint).Has(Step::kWriteOwnerMarkers));
 }
 
 TEST_F(DesktopRetireRunnerTest, AFailedTrashIsReportedOnceAndNotRetried) {
@@ -624,8 +679,7 @@ TEST_F(DesktopRetireRunnerTest,
                  /*desktop_signed=*/false);
   WriteLoginItem(copy);
   BundleProbe probe;
-  probe.running = true;
-  probe.running_bundles = {copy};
+  probe.running = {{4343, copy}};
   const Footprint footprint = CollectFootprint(probe, paths_, *os_);
   EXPECT_FALSE(footprint.running) << "only a signed instance is Desktop";
   EXPECT_TRUE(footprint.unverified_running);
@@ -640,6 +694,12 @@ TEST_F(DesktopRetireRunnerTest,
   EXPECT_TRUE(base::Contains(content.lines, ConsentLine::kUnverifiedRunning));
   RunRetirement(plan, footprint, paths_, *os_, now_);
   EXPECT_EQ(os_->quit_calls, 0);
+  // Its login item is moved but its job is not booted out, which could end
+  // the copy the dialog says is unchanged.
+  EXPECT_FALSE(base::PathExists(paths_.login_item_plist));
+  EXPECT_FALSE(base::Contains(
+      os_->launchctl.calls,
+      base::StrCat({"bootout gui/501 ", paths_.login_item_plist.value()})));
   for (OwnerMarker marker : kAllOwnerMarkers) {
     EXPECT_EQ(MarkerContents(marker), std::nullopt) << OwnerMarkerName(marker);
   }

@@ -32,6 +32,7 @@ class MacRetireOs : public RetireOs {
   std::optional<std::string> BundleIdentifier(
       const base::FilePath& bundle) override;
   bool IsSignedDesktop(const base::FilePath& bundle) override;
+  bool IsSignedDesktopProcess(pid_t pid) override;
   bool DesktopRunning() override;
   bool QuitDesktop() override;
   std::optional<base::FilePath> MoveToTrash(
