@@ -28,8 +28,12 @@ source_set("host") {
     "host_gateway_server.h",
     "host_gateway_service.cc",
     "host_gateway_service.h",
+    "host_group4.cc",
+    "host_group4.h",
     "host_routes.cc",
     "host_routes.h",
+    "host_screen_capture.cc",
+    "host_screen_capture.h",
     "native_route_reply.h",
     "token_files.cc",
     "token_files.h",
@@ -51,8 +55,6 @@ source_set("host") {
       "host_group2.h",
       "host_group3.cc",
       "host_group3.h",
-      "host_group4.cc",
-      "host_group4.h",
       "host_imessage_query.cc",
       "host_imessage_query.h",
       "host_routes_mac.mm",
@@ -86,6 +88,7 @@ source_set("host") {
     deps += [
       "//base/version_info",
       "//chrome/browser/magican/os/linux",
+      "//chrome/browser/magican/os/linux:capture",
     ]
   }
 }

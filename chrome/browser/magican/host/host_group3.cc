@@ -28,12 +28,12 @@
 #include "base/values.h"
 #include "chrome/browser/magican/host/host_imessage_query.h"
 #include "chrome/browser/magican/host/host_route_process.h"
+#include "chrome/browser/magican/host/host_screen_capture.h"
 #include "chrome/browser/magican/os/capture.h"
 
 namespace magican::host {
 namespace {
 
-constexpr size_t kMaxCaptureBytes = 32 * 1024 * 1024;
 constexpr size_t kMaxReceiptsBytes = 4 * 1024 * 1024;
 constexpr char kRemindersJxa[] = R"(
 function run(argv) {
@@ -130,21 +130,6 @@ RouteReply AppleScript(std::string_view body, int wake_fd) {
   return Json(reply);
 }
 
-bool ValidRegion(std::string_view region) {
-  const auto numbers = base::SplitStringPiece(
-      region, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_ALL);
-  if (numbers.size() != 4) {
-    return false;
-  }
-  for (size_t i = 0; i < numbers.size(); ++i) {
-    int number = 0;
-    if (!base::StringToInt(numbers[i], &number) || (i >= 2 && number <= 0)) {
-      return false;
-    }
-  }
-  return true;
-}
-
 class MacScreenCapture final : public os::Capture {
  public:
   os::OsAvailability Availability() const override {
@@ -171,54 +156,10 @@ class MacScreenCapture final : public os::Capture {
 };
 
 RouteReply CaptureScreen(std::string_view body, int wake_fd) {
-  auto request = body.empty()
-                     ? std::optional<base::DictValue>(std::in_place)
-                     : base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
-  if (!request) {
-    return Fail("Invalid screen capture payload");
-  }
-  const auto display = request->FindInt("display");
-  const auto* region_value = request->FindString("region");
-  const auto* display_value = request->Find("display");
-  const auto* window_value = request->Find("window");
-  if ((display_value && !display_value->is_none() &&
-       (!display || *display < 0)) ||
-      (request->Find("region") && !request->Find("region")->is_none() &&
-       !region_value) ||
-      (window_value && !window_value->is_bool())) {
-    return Fail("Invalid screen capture options");
-  }
-  const std::string_view region =
-      region_value ? base::TrimWhitespaceASCII(*region_value, base::TRIM_ALL)
-                   : std::string_view();
-  if (!region.empty() && !ValidRegion(region)) {
-    return Fail("Invalid screen capture region");
-  }
-  base::ScopedTempDir temporary;
-  if (!temporary.CreateUniqueTempDir()) {
-    return Fail("Could not prepare screen capture");
-  }
-  const auto output = temporary.GetPath().AppendASCII("screen.png");
-  const auto command =
-      MacScreenCapture().ScreenCommand(output, display, region);
-  if (!command) {
-    return Fail("Screen capture unavailable");
-  }
-  const auto result = RunHostCommand(command->argv, command->timeout, wake_fd);
-  if (!result || result->exit_code != 0) {
-    return Fail("Screen capture unavailable");
-  }
-  std::string pixels;
-  if (!base::ReadFileToStringWithMaxSize(output, &pixels, kMaxCaptureBytes) ||
-      pixels.empty()) {
-    return Fail("Screen capture was empty or oversized");
-  }
-  base::DictValue reply;
-  reply.Set("image_b64", base::Base64Encode(pixels));
-  reply.Set("content_type", "image/png");
-  reply.Set("width", base::Value());
-  reply.Set("height", base::Value());
-  return Json(reply);
+  // The request checks and the command path moved, unchanged, to the shared
+  // route (host_screen_capture.cc). ScreenCommand never answers kUnsupported
+  // here, so macOS never takes the in-process path.
+  return ScreenCaptureRoute(MacScreenCapture(), body, wake_fd);
 }
 
 RouteReply ReminderResult(std::string_view id, bool replayed) {

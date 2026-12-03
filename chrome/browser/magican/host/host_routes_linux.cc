@@ -7,12 +7,16 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "base/environment.h"
 #include "base/json/json_writer.h"
 #include "base/values.h"
 #include "base/version_info/version_info.h"
+#include "chrome/browser/magican/host/host_group4.h"
+#include "chrome/browser/magican/host/host_screen_capture.h"
 #include "chrome/browser/magican/os/linux/accessibility_control_linux.h"
+#include "chrome/browser/magican/os/linux/capture_linux.h"
 #include "chrome/browser/magican/os/linux/permission_status_linux.h"
 
 namespace magican::host {
@@ -141,7 +145,17 @@ RouteReply ReplyForLinuxHost(std::string_view method,
     return RouteReply{
         .body = LinuxAutomationStatusBody(
             os::ResolveLinuxCuaDriver().has_value(), HasLinuxDesktopSession(),
-            /*screen_capture=*/false, version_info::GetVersionNumber())};
+            os::LinuxCapture().Availability() == os::OsAvailability::kSupported,
+            version_info::GetVersionNumber())};
+  }
+  // Group 3: in-process capture, since Linux has no capture command (L10).
+  if (method == "POST" && path == "/host/screen/capture") {
+    return ScreenCaptureRoute(os::LinuxCapture(), body, wake_fd);
+  }
+  // Group 4: the shared CuaDriver daemon over AT-SPI (L10).
+  if (std::optional<RouteReply> ax =
+          ReplyForHostGroup4(method, path, body, wake_fd)) {
+    return std::move(*ax);
   }
   if (method == "GET" && path == "/host/speech/status") {
     return SpeechStatusReply();

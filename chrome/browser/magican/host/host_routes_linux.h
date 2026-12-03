@@ -53,7 +53,9 @@ PermissionWords ReadLinuxPermissionWords();
 bool HasLinuxDesktopSession();
 
 // Every admitted request that ReplyForAppOpen and ReplyForRoute did not
-// answer. Never forwards; never nullopt.
+// answer. Never forwards; never nullopt. POST /host/screen/capture captures
+// in process (os/linux/capture_linux.h) and POST /host/ax/* drives the
+// shared CuaDriver daemon (host_group4.h); both block this worker.
 RouteReply ReplyForLinuxHost(std::string_view method,
                              std::string_view path,
                              std::string_view body,
