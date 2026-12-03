@@ -64,6 +64,10 @@ void StopSelectedIrohPipe(Profile& profile);
 scoped_refptr<iroh::VerifiedPipeLease> GetSelectedIrohPipeLease(
     Profile& profile);
 
+// Magican profile sync: the selected Edge profile's pipe access, whichever
+// local profile is syncing (one device pairing per Mac). UI thread.
+std::optional<EdgeSyncPipeAccess> GetSyncPipeAccess();
+
 // The platform router forwards to the normal Desktop handler while Desktop
 // owns Edge, or opens the fixed local Settings URL after browser handover.
 bool RouteEdgeEnrollmentFromOs(

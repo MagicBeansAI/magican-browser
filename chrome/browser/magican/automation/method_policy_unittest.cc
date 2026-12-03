@@ -72,6 +72,14 @@ TEST(MagicanMethodPolicyTest, WhatsAppRingIsBrowserLevel) {
             ClassifySessionMethod("Magican.setWhatsAppRing"));
 }
 
+// Profile sync's local hub endpoint.
+TEST(MagicanMethodPolicyTest, SyncEndpointIsBrowserLevel) {
+  EXPECT_EQ(BrowserLevelAction::kSetSyncEndpoint,
+            ClassifyBrowserLevel("Magican.setSyncEndpoint"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Magican.setSyncEndpoint"));
+}
+
 TEST(MagicanMethodPolicyTest, LaneGrantsAreBrowserLevel) {
   EXPECT_EQ(BrowserLevelAction::kGrantLane,
             ClassifyBrowserLevel("Magican.grantLane"));

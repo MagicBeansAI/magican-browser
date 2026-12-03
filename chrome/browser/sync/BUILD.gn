@@ -250,6 +250,12 @@ source_set("sync") {
   if (enable_extensions) {
     deps += [ "//chrome/browser/web_applications" ]
   }
+
+  # Magican profile sync's transport to the Magican hub (sync_service_factory.cc).
+  # Built where Magican's automation is: mac and Linux.
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/sync" ]
+  }
   if (is_chromeos) {
     sources += [
       "desk_sync_service_factory.cc",

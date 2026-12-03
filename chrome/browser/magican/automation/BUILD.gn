@@ -201,6 +201,7 @@ source_set("automation") {
     "//chrome/browser/magican/overlay:lane_observer",
     "//chrome/browser/magican/purposes",
     "//chrome/browser/magican/signals",
+    "//chrome/browser/magican/sync:endpoint",
     "//chrome/browser/magican/wheel",
     "//chrome/browser/magican/wheel:controller",
     "//chrome/browser/profiles:profile",

@@ -176,6 +176,8 @@ class BrowserAutomationHost : public AutomationHost,
   bool SetWhatsAppRing(std::string_view phase,
                        std::string_view call_id,
                        std::string_view reason) override;
+  bool SetSyncEndpoint(std::string_view origin,
+                       std::string_view token) override;
   void OnControlSessionOpened(AutomationSession* session) override;
   void OnControlSessionClosed(AutomationSession* session) override;
   void NoteLaneEnd(const std::string& lane,

@@ -41,6 +41,7 @@
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
+#include "chrome/browser/magican/sync/magican_sync_endpoint.h"
 #include "chrome/browser/magican/tabs/tab_management.h"
 #include "chrome/browser/magican/wheel/wheel_controller.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
@@ -1060,6 +1061,19 @@ bool BrowserAutomationHost::SetWhatsAppRing(std::string_view phase,
     return false;
   }
   magican::signals::OnWhatsAppRingPushed(phase, call_id, reason);
+  return true;
+}
+
+bool BrowserAutomationHost::SetSyncEndpoint(std::string_view origin,
+                                            std::string_view token) {
+  // Profile sync's local hub (chrome/browser/magican/sync). Kept in memory
+  // only; an endpoint that is not a loopback origin and token is refused and
+  // changes nothing.
+  std::optional<magican::sync::LocalSyncEndpoint> endpoint;
+  if (!magican::sync::ParseLocalSyncEndpoint(origin, token, &endpoint)) {
+    return false;
+  }
+  magican::sync::SetLocalSyncEndpoint(std::move(endpoint));
   return true;
 }
 

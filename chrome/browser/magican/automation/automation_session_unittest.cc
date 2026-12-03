@@ -246,6 +246,17 @@ class FakeHost : public AutomationHost {
   std::set<TabKey> wheel_holds;
 
   bool ContextualAssistAvailable() override { return assist_available; }
+  bool SetSyncEndpoint(std::string_view origin,
+                       std::string_view token) override {
+    if (!sync_available) {
+      return false;
+    }
+    sync_endpoints.emplace_back(std::string(origin), std::string(token));
+    return true;
+  }
+  bool sync_available = false;
+  std::vector<std::pair<std::string, std::string>> sync_endpoints;
+
   bool SetWhatsAppRing(std::string_view phase,
                        std::string_view call_id,
                        std::string_view reason) override {
@@ -1289,6 +1300,61 @@ TEST_F(MagicanAutomationSessionTest, WhatsAppRingOnTheControlConnection) {
                            R"("params":{"phase":"refused","callId":"c-1",)"
                            R"("reason":1}})")));
   EXPECT_EQ(3u, host_.ring_phases.size());
+}
+
+// Profile sync: the local hub's endpoint, on the signed control connection
+// only.
+TEST_F(MagicanAutomationSessionTest, SyncEndpointNeedsAVerifiedControlPeer) {
+  host_.sync_available = true;
+  // The fixture's peer is unverified: refused, whatever the params.
+  Hello("magician", "null");
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.setSyncEndpoint",)"
+                           R"("params":{"origin":null,"token":null}})")));
+  EXPECT_TRUE(host_.sync_endpoints.empty());
+}
+
+TEST_F(MagicanAutomationSessionTest, SyncEndpointOnTheSignedControlConnection) {
+  host_.sync_available = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  base::DictValue reply =
+      Call(R"({"id":1,"method":"Magican.setSyncEndpoint",)"
+           R"("params":{"origin":"http://127.0.0.1:3002","token":"t"}})");
+  EXPECT_TRUE(reply.FindDict("result")) << reply;
+  reply = Call(R"({"id":2,"method":"Magican.setSyncEndpoint",)"
+               R"("params":{"origin":null,"token":null}})");
+  EXPECT_TRUE(reply.FindDict("result")) << reply;
+  ASSERT_EQ(2u, host_.sync_endpoints.size());
+  EXPECT_EQ("http://127.0.0.1:3002", host_.sync_endpoints[0].first);
+  EXPECT_EQ("t", host_.sync_endpoints[0].second);
+  EXPECT_EQ("", host_.sync_endpoints[1].first);
+  // -32602: one null, a missing field, a non-string, or empty strings.
+  for (const char* params :
+       {R"({"origin":null,"token":"t"})", R"({"origin":"http://x"})",
+        R"({"origin":3,"token":"t"})", R"({"origin":"","token":""})"}) {
+    EXPECT_EQ(-32602,
+              ErrorCode(Call(base::StrCat(
+                  {R"({"id":3,"method":"Magican.setSyncEndpoint","params":)",
+                   params, "}"}))))
+        << params;
+  }
+  EXPECT_EQ(2u, host_.sync_endpoints.size());
+  // A host that refuses the endpoint: -32602 too.
+  host_.sync_available = false;
+  EXPECT_EQ(-32602,
+            ErrorCode(Call(R"({"id":4,"method":"Magican.setSyncEndpoint",)"
+                           R"("params":{"origin":null,"token":null}})")));
+}
+
+TEST_F(MagicanAutomationSessionTest, SyncEndpointIsControlConnectionOnly) {
+  host_.sync_available = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", R"("thread-1")");
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.setSyncEndpoint",)"
+                           R"("params":{"origin":null,"token":null}})")));
+  EXPECT_TRUE(host_.sync_endpoints.empty());
 }
 
 TEST_F(MagicanAutomationSessionTest, WhatsAppRingIsControlConnectionOnly) {

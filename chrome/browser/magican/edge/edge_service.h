@@ -80,6 +80,22 @@ struct EdgeConfiguration {
   bool operator==(const EdgeConfiguration&) const = default;
 };
 
+// Magican profile sync on the device pipe (chrome/browser/magican/sync): the
+// live lease and the paired device's credential, so a sync request can pass
+// the pipe's per-request device check. Native code only: never logged, never
+// written anywhere. One device pairing covers every opted-in profile on this
+// Mac (C1 ruling).
+struct EdgeSyncPipeAccess {
+  EdgeSyncPipeAccess();
+  EdgeSyncPipeAccess(const EdgeSyncPipeAccess&);
+  EdgeSyncPipeAccess& operator=(const EdgeSyncPipeAccess&);
+  ~EdgeSyncPipeAccess();
+
+  scoped_refptr<iroh::VerifiedPipeLease> lease;
+  std::string device_id;
+  std::string bearer;
+};
+
 // The band-3 integration owns one instance per selected normal automation
 // profile. Configure on settings, credential, or host readiness changes.
 // Destruction or Configure(std::nullopt) cancels the socket and local calls.
@@ -135,6 +151,9 @@ class EdgeService final
   void SelectHttpsTransport();
   void ReportIrohRouteUnavailable();
   std::optional<GURL> EffectiveEngineBaseUrl() const;
+  // While the iroh route is selected, verified and live, and the device is
+  // enrolled; nullopt otherwise.
+  std::optional<EdgeSyncPipeAccess> GetSyncPipeAccess() const;
   void RevokeEnrollment();
   GURL GetEnrollmentSettingsUrl() const;
 

@@ -69,6 +69,9 @@
 #include "chrome/common/buildflags.h"
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_paths.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/sync/magican_sync_service.h"  // Magican
+#endif
 #include "components/autofill/core/browser/data_manager/addresses/address_data_manager.h"
 #include "components/autofill/core/browser/data_manager/personal_data_manager.h"
 #include "components/autofill/core/browser/webdata/autofill_webdata_service.h"
@@ -82,6 +85,7 @@
 #include "components/spellcheck/browser/pref_names.h"
 #include "components/sync/base/command_line_switches.h"
 #include "components/sync/base/features.h"
+#include "components/sync/base/sync_util.h"  // Magican
 #include "components/sync/engine/net/http_bridge.h"
 #include "components/sync/service/sync_service_impl.h"
 #include "components/sync_preferences/pref_service_syncable.h"
@@ -443,11 +447,32 @@ std::unique_ptr<KeyedService> BuildSyncService(
   // Only check the local sync backend pref on the supported platforms of
   // Windows, Mac and Linux.
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Magican: kEnableLocalSyncBackend is read once, here, and everything
+  // below decides from this value.
   syncer::SyncPrefs prefs(profile->GetPrefs());
   local_sync_backend_enabled = prefs.IsLocalSyncEnabled();
   base::UmaHistogramBoolean("Sync.Local.Enabled2", local_sync_backend_enabled);
 
+  // Magican: begin
+  // Profile sync with the Magican hub: Chromium's account-less local-sync
+  // engine, with every request sent to the hub through the Magican transport
+  // instead of the LoopbackServer file (design-C1arch-profile-sync.md §4).
+  // On only when local sync is on and the profile names a sync profile and a
+  // route; the decision holds for this run (toggling needs a relaunch).
+  bool magican_sync_enabled = false;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (local_sync_backend_enabled) {
+    init_params.create_magican_sync_transport =
+        magican::sync::CreateTransportFactory(
+            *profile, syncer::MakeUserAgentForSync(chrome::GetChannel()));
+    magican_sync_enabled = !init_params.create_magican_sync_transport.is_null();
+  }
+#endif
+  // Magican: end
+
+  // Magican: the hub, not a local folder, holds a Magican sync profile, so
+  // the folder check applies to plain local sync only.
+  if (local_sync_backend_enabled && !magican_sync_enabled) {
     base::FilePath local_sync_backend_folder =
         init_params.sync_client->GetLocalSyncBackendFolder();
 

@@ -1,0 +1,59 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"
+
+#include "base/strings/string_util.h"
+#include "components/pref_registry/pref_registry_syncable.h"
+#include "components/prefs/pref_service.h"
+
+namespace magican::sync {
+
+namespace {
+constexpr std::string_view kSyncProfileIdPrefix = "sp_";
+constexpr size_t kSyncProfileIdHexLength = 32;
+}  // namespace
+
+void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+  // Neither is syncable: Magican's own settings (server, route, pins) must
+  // never travel through sync (design §6).
+  registry->RegisterStringPref(kSyncProfileIdPref, std::string());
+  registry->RegisterStringPref(kSyncRoutePref, std::string());
+}
+
+bool IsValidSyncProfileId(std::string_view id) {
+  if (!id.starts_with(kSyncProfileIdPrefix)) {
+    return false;
+  }
+  const std::string_view hex = id.substr(kSyncProfileIdPrefix.size());
+  if (hex.size() != kSyncProfileIdHexLength) {
+    return false;
+  }
+  for (const char c : hex) {
+    if (!base::IsAsciiDigit(c) && !(c >= 'a' && c <= 'f')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::optional<SyncSettings> ReadSyncSettings(const PrefService& prefs) {
+  const std::string& id = prefs.GetString(kSyncProfileIdPref);
+  if (!IsValidSyncProfileId(id)) {
+    return std::nullopt;
+  }
+  const std::string& route = prefs.GetString(kSyncRoutePref);
+  SyncSettings settings;
+  settings.sync_profile_id = id;
+  if (route == kRouteLocal) {
+    settings.route = SyncRoute::kLocal;
+  } else if (route == kRoutePipe) {
+    settings.route = SyncRoute::kPipe;
+  } else {
+    return std::nullopt;
+  }
+  return settings;
+}
+
+}  // namespace magican::sync

@@ -1,0 +1,86 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Magican profile sync: the browser side of
+# plans/work/out/design-C1arch-profile-sync.md (slices F2 and F3).
+
+# The per-profile prefs. No browser dependencies, so browser_prefs.cc can
+# register them.
+source_set("prefs") {
+  sources = [
+    "magican_sync_prefs.cc",
+    "magican_sync_prefs.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//components/pref_registry",
+    "//components/prefs",
+  ]
+}
+
+# The local hub's endpoint, set by Magican.setSyncEndpoint on the browser.sock
+# control connection. No browser dependencies, so the automation host can set
+# it without depending on the transport (which depends on Edge, which depends
+# on automation).
+source_set("endpoint") {
+  sources = [
+    "magican_sync_endpoint.cc",
+    "magican_sync_endpoint.h",
+  ]
+  public_deps = [
+    "//base",
+    "//url",
+  ]
+}
+
+source_set("sync") {
+  sources = [
+    "magican_sync_routes.cc",
+    "magican_sync_routes.h",
+    "magican_sync_service.cc",
+    "magican_sync_service.h",
+    "magican_sync_transport.cc",
+    "magican_sync_transport.h",
+  ]
+  public_deps = [
+    ":prefs",
+    "//base",
+    "//components/sync/engine",
+    "//mojo/public/cpp/bindings",
+    "//net",
+    "//services/network/public/mojom",
+    "//url",
+  ]
+  deps = [
+    ":endpoint",
+    "//chrome/browser/profiles:profile",
+    "//components/prefs",
+    "//content/public/browser",
+    "//services/cert_verifier/public/mojom",
+    "//services/network/public/cpp",
+  ]
+  if (is_mac) {
+    deps += [
+      "//chrome/browser/magican/edge",
+      "//chrome/browser/magican/iroh:supervisor",
+    ]
+  }
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "magican_sync_endpoint_unittest.cc",
+    "magican_sync_prefs_unittest.cc",
+  ]
+  deps = [
+    ":endpoint",
+    ":prefs",
+    "//base",
+    "//components/pref_registry",
+    "//components/sync_preferences:test_support",
+    "//testing/gtest",
+    "//url",
+  ]
+}

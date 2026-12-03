@@ -417,6 +417,25 @@ const iroh::VerifiedPipeLease* EdgeService::CurrentPipeLease() const {
   return configuration_->pipe_lease.get();
 }
 
+EdgeSyncPipeAccess::EdgeSyncPipeAccess() = default;
+EdgeSyncPipeAccess::EdgeSyncPipeAccess(const EdgeSyncPipeAccess&) = default;
+EdgeSyncPipeAccess& EdgeSyncPipeAccess::operator=(const EdgeSyncPipeAccess&) =
+    default;
+EdgeSyncPipeAccess::~EdgeSyncPipeAccess() = default;
+
+std::optional<EdgeSyncPipeAccess> EdgeService::GetSyncPipeAccess() const {
+  const iroh::VerifiedPipeLease* lease = CurrentPipeLease();
+  if (!lease || !lease->IsLive() || profile_->device_id.empty() ||
+      profile_->bearer.empty()) {
+    return std::nullopt;
+  }
+  EdgeSyncPipeAccess access;
+  access.lease = configuration_->pipe_lease;
+  access.device_id = profile_->device_id;
+  access.bearer = profile_->bearer;
+  return access;
+}
+
 std::optional<GURL> EdgeService::EffectiveEngineBaseUrl() const {
   if (!configuration_ || !configuration_->engine_session_active) {
     return std::nullopt;
