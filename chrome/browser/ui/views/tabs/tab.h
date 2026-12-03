@@ -41,6 +41,10 @@ struct TabSizeInfo;
 class TabTitle;
 class TabStyleViewDelegate;
 
+namespace magican::wheel {
+class WheelChipView;
+}  // namespace magican::wheel
+
 namespace gfx {
 class Animation;
 class LinearAnimation;
@@ -316,6 +320,8 @@ class Tab : public gfx::AnimationDelegate,
   raw_ptr<TabIcon> icon_ = nullptr;
   raw_ptr<AlertIndicatorButton> alert_indicator_button_ = nullptr;
   raw_ptr<TabCloseButton> close_button_ = nullptr;
+  // The wheel driver chip, right of the title on a wide tab.
+  raw_ptr<magican::wheel::WheelChipView> wheel_chip_ = nullptr;
 
   raw_ptr<TabTitle> title_;
   // The title's bounds are animated when switching between showing and hiding

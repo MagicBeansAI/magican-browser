@@ -15,6 +15,17 @@
 namespace sessions {
 class SessionTabHelperDelegate;
 
+// Magican (P5-headless (a)): history of a tab-less lane must never reach
+// session restore or tab restore. A lane slot's contents (storage partition
+// domain "magicanlane") is excluded, and so is a contents explicitly marked,
+// such as a discard replacement that copied a lane tab's history into the
+// default partition. Excluded contents record no navigations, and their
+// tab-restore entry is empty, so neither restore path can reopen them.
+SESSIONS_EXPORT void ExcludeFromSessionPersistence(
+    content::WebContents* contents);
+SESSIONS_EXPORT bool IsExcludedFromSessionPersistence(
+    content::WebContents* contents);
+
 // This class keeps the extension API's windowID up to date with the current
 // window of the tab and observes navigation events.
 class SESSIONS_EXPORT SessionTabHelper

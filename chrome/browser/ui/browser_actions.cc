@@ -12,7 +12,6 @@
 
 #include "base/check_deref.h"
 #include "base/check_op.h"
-#include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -59,7 +58,7 @@
 #include "chrome/browser/ui/tabs/saved_tab_groups/tab_group_menu_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
-#include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/contextual_tasks/public/contextual_task.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
@@ -843,20 +842,16 @@ void BrowserActions::InitializeSidePanelActions() {
   }
 
   if (profile->IsRegularProfile() &&
-      base::CommandLine::ForCurrentProcess()->HasSwitch(
-          switches::kMagicanNativeAutomation)) {
+      base::FeatureList::IsEnabled(
+          chrome::features::kMagicanNativeAutomation)) {
+    // The Thread toggle (design: Study 4 scene 03). Pinned by default under
+    // kMagicanPhase3 (toolbar_pref_names.cc); the Magican star, never the
+    // "AI" sparkle.
     root_action_item_->AddChild(
-        actions::ActionItem::Builder(
-            CreateToggleSidePanelActionCallback(
-                SidePanelEntryKey(SidePanelEntryId::kMagican), bwi))
-            .SetActionId(kActionSidePanelShowMagican)
-            .SetText(u"Magican")
-            .SetTooltipText(u"Magican")
-            .SetImage(ui::ImageModel::FromVectorIcon(omnibox::kSparkIcon,
-                                                     ui::kColorIcon))
-            .SetProperty(actions::kActionItemPinnableKey,
-                         std::underlying_type_t<actions::ActionPinnableState>(
-                             actions::ActionPinnableState::kPinnable))
+        SidePanelAction(SidePanelEntryId::kMagican, IDS_MAGICAN_THREAD_TITLE,
+                        IDS_MAGICAN_THREAD_TOOLTIP, kMagicanStarIcon,
+                        kActionSidePanelShowMagican, bwi,
+                        /*is_pinnable=*/true)
             .Build());
   }
 }

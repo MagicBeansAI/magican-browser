@@ -26,6 +26,7 @@
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+#include "chrome/browser/magican/automation/group_color.h"
 #include "chrome/browser/magican/automation/method_policy.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
@@ -636,13 +637,17 @@ Result TabManagement::Snapshot::Apply(
       return base::unexpected(kUnavailable);
     }
     target_group = strip->AddToNewGroup(indices);
-    if (title && strip->group_model()->ContainsTabGroup(*target_group)) {
+    if (strip->group_model()->ContainsTabGroup(*target_group)) {
+      // Not Chromium's next colour: a group Magican makes stays off the
+      // driver hues. The title picks the colour, else the group's id.
       const auto* visual =
           strip->group_model()->GetTabGroup(*target_group)->visual_data();
+      const std::string color_key = title ? *title : target_group->ToString();
       strip->ChangeTabGroupVisuals(
-          *target_group, tab_groups::TabGroupVisualData(
-                             base::UTF8ToUTF16(*title), visual->color(),
-                             visual->is_collapsed()));
+          *target_group,
+          tab_groups::TabGroupVisualData(
+              title ? base::UTF8ToUTF16(*title) : visual->title(),
+              automation::GroupColorFor(color_key), visual->is_collapsed()));
     }
   }
   for (const Selected& item : selection) {

@@ -172,9 +172,9 @@ TEST(MagicanNativePackage, AvailabilityOrder) {
   AvailabilityProbe probe;
   probe.prefix = base::FilePath("/Users/a/.magician");
 
-  probe.arm64 = false;
+  probe.hardware.arm64 = false;
   EXPECT_FALSE(NativeAvailabilityFor(probe, is_file, is_dir).source);
-  probe.arm64 = true;
+  probe.hardware.arm64 = true;
 
   NativeAvailability none = NativeAvailabilityFor(probe, is_file, is_dir);
   EXPECT_FALSE(none.source);
@@ -210,6 +210,85 @@ TEST(MagicanNativePackage, AvailabilityOrder) {
   EXPECT_EQ(NativeAvailabilityFor(probe, is_file, is_dir).reason,
             "MAGICIAN_PACKAGE points to /pkg/gone, but that package does not "
             "exist");
+}
+
+// The hardware gate (C2 F-3): install-source-checkout.sh's three refusals,
+// in its order, before any package lookup.
+TEST(MagicanNativePackage, HardwareGate) {
+  HostHardware hardware;
+  hardware.arm64 = true;
+  hardware.macos_major = 14;
+  hardware.memory_bytes = 17179869184ull;
+  EXPECT_EQ(NativeHardwareRefusal(hardware), std::nullopt);
+
+  hardware.memory_bytes = 17179869184ull - 1;
+  EXPECT_EQ(NativeHardwareRefusal(hardware),
+            "Local setup requires at least 16 GB of memory");
+  hardware.memory_bytes = 8ull * 1024 * 1024 * 1024;
+  EXPECT_EQ(NativeHardwareRefusal(hardware), kNativeNeedsMemoryText);
+  hardware.memory_bytes = 64ull * 1024 * 1024 * 1024;
+  EXPECT_EQ(NativeHardwareRefusal(hardware), std::nullopt);
+
+  hardware.macos_major = 13;
+  EXPECT_EQ(NativeHardwareRefusal(hardware),
+            "Source installation needs macOS 14 or newer");
+  hardware.macos_major = 26;
+  EXPECT_EQ(NativeHardwareRefusal(hardware), std::nullopt);
+
+  hardware.arm64 = false;
+  EXPECT_EQ(NativeHardwareRefusal(hardware),
+            "Source installation supports Apple Silicon Macs on macOS 14 or "
+            "newer");
+  // The architecture is checked first, as the script does.
+  hardware.macos_major = 13;
+  hardware.memory_bytes = 0;
+  EXPECT_EQ(NativeHardwareRefusal(hardware), kNativeNeedsAppleSiliconText);
+  hardware.arm64 = true;
+  EXPECT_EQ(NativeHardwareRefusal(hardware), kNativeNeedsMacOS14Text);
+}
+
+// A refused Mac has no native source, whatever is installed or named, and
+// the refusal is the availability's reason (the Run page's
+// unavailable_reason and the apply/approve error).
+TEST(MagicanNativePackage, HardwareGateBeforeAnySource) {
+  std::set<std::string> files = {
+      "/Users/a/.magician/MANIFEST.yaml",
+      "/Users/a/.magician/magician.bin",
+      "/Users/a/.magician/magicutor.bin",
+      "/Users/a/.magician/magic-supervisor.bin",
+      "/src/magician/magician-bin/Cargo.toml",
+      "/src/magician/Makefile",
+      "/src/magician/scripts/install-source-checkout.sh"};
+  std::set<std::string> dirs = {"/pkg/dir"};
+  auto is_file = [&files](const base::FilePath& p) {
+    return files.contains(p.value());
+  };
+  auto is_dir = [&dirs](const base::FilePath& p) {
+    return dirs.contains(p.value());
+  };
+  AvailabilityProbe probe;
+  probe.prefix = base::FilePath("/Users/a/.magician");
+  probe.source_dir_env = "/src/magician";
+  ASSERT_TRUE(NativeAvailabilityFor(probe, is_file, is_dir).source);
+
+  probe.hardware.memory_bytes = kNativeMinimumMemoryBytes - 1;
+  NativeAvailability small = NativeAvailabilityFor(probe, is_file, is_dir);
+  EXPECT_FALSE(small.source);
+  EXPECT_EQ(small.reason, kNativeNeedsMemoryText);
+  probe.hardware.memory_bytes = kNativeMinimumMemoryBytes;
+  EXPECT_EQ(NativeAvailabilityFor(probe, is_file, is_dir).source->kind,
+            PackageSourceKind::kCheckout);
+
+  probe.hardware.macos_major = 13;
+  EXPECT_EQ(NativeAvailabilityFor(probe, is_file, is_dir).reason,
+            kNativeNeedsMacOS14Text);
+  probe.hardware.macos_major = 14;
+
+  probe.hardware.arm64 = false;
+  probe.package_env = "/pkg/dir";
+  NativeAvailability intel = NativeAvailabilityFor(probe, is_file, is_dir);
+  EXPECT_FALSE(intel.source);
+  EXPECT_EQ(intel.reason, kNativeNeedsAppleSiliconText);
 }
 
 TEST(MagicanNativePackage, InstallerArguments) {

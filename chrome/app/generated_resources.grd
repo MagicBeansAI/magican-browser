@@ -670,17 +670,35 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_ATTENTION_WINDOW_TITLE" desc="Title of the window that asks the user to take over an automation step.">
           Magican — Needs You
         </message>
-        <message name="IDS_MAGICAN_OMNIBOX_DO" desc="The Do mode in the Magican address bar for sending a task to Magician.">
+        <message name="IDS_MAGICAN_OMNIBOX_DO" desc="The Do mode in the Magican address bar for handing Magican a task. Magican is the product name.">
           Do
         </message>
         <message name="IDS_MAGICAN_OMNIBOX_TEACH" desc="The Teach mode in the Magican address bar for starting Tutor.">
           Teach
+        </message>
+        <message name="IDS_MAGICAN_OMNIBOX_VERBS" desc="Accessible name of the group of Go, Do and Teach buttons at the start of the Magican address bar. Keep the three words as translated in IDS_MAGICAN_OMNIBOX_GO, IDS_MAGICAN_OMNIBOX_DO and IDS_MAGICAN_OMNIBOX_TEACH.">
+          Go, Do or Teach
+        </message>
+        <message name="IDS_MAGICAN_OMNIBOX_GO_TOOLTIP" desc="Tooltip of the Go button in the Magican address bar. Says what typing in Go mode does, and that Tab switches mode.">
+          Browse or search. Tab switches.
+        </message>
+        <message name="IDS_MAGICAN_OMNIBOX_DO_TOOLTIP" desc="Tooltip of the Do button in the Magican address bar. Says what typing in Do mode does, and that Tab switches mode. Magican is the product name and is not translated.">
+          Hand Magican a task. Tab switches.
+        </message>
+        <message name="IDS_MAGICAN_OMNIBOX_TEACH_TOOLTIP" desc="Tooltip of the Teach button in the Magican address bar. Says what typing in Teach mode does, and that Tab switches mode. Tutor is the name of Magican's teaching agent and is not translated.">
+          Learn it with Tutor. Tab switches.
         </message>
         <message name="IDS_MAGICAN_OMNIBOX_ENTER_PROMPT" desc="An accessible announcement when the user tries to send an empty Do or Teach prompt.">
           Enter a prompt to send.
         </message>
         <message name="IDS_MAGICAN_OMNIBOX_SEND_FAILED" desc="An accessible announcement when the address bar could not send a Do or Teach prompt.">
           Could not send the prompt.
+        </message>
+        <message name="IDS_MAGICAN_THREAD_TITLE" desc="Name of the toolbar button and side panel where the user talks with Magican about what they are looking at. A Thread is a conversation bound to the current tab, selection or task. Magican is the product name.">
+          Thread
+        </message>
+        <message name="IDS_MAGICAN_THREAD_TOOLTIP" desc="Tooltip of the Thread toolbar button, which opens a conversation with Magican about what the user is looking at. Magican is the product name and is not translated.">
+          Talk with Magican about what you’re on
         </message>
         <message name="IDS_MAGICAN_PURPOSE_LOOSE" desc="The title of a tab group made from related browsing tabs.">
           Related tabs
@@ -724,23 +742,65 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_AUTOMATION_CONTROLS" desc="Title of the native Magican Browser controls for an automation run. Magican is the product name.">
           Magican run controls
         </message>
-        <message name="IDS_MAGICAN_AUTOMATION_RUNNING" desc="Status in the native Magican controls while automation is running.">
-          Automation is running
+        <message name="IDS_MAGICAN_AUTOMATION_RUNNING" desc="Status, actor first, in the Magican run controls and the page overlay while Magican is acting in the tab. Magican is the product name and is not translated.">
+          Magican is working
         </message>
-        <message name="IDS_MAGICAN_AUTOMATION_PAUSED" desc="Status in the native Magican controls while automation is paused.">
-          Automation is paused
+        <message name="IDS_MAGICAN_AUTOMATION_PAUSED" desc="Status, actor first, in the Magican run controls and the page overlay while the run is paused. Magican is the product name and is not translated.">
+          Magican paused
         </message>
-        <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_INPUT" desc="Status in the native Magican controls when the user must respond in Magician, the companion app.">
-          Input needed in Magican
+        <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_INPUT" desc="Status in the Magican run controls and the page overlay when the run waits for the user to answer a question Magican asked. Actor, state, then why. Magican is the product name and is not translated.">
+          Magican paused · waiting for your reply
         </message>
-        <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_CHILDREN" desc="Status in the native Magican controls while the automation waits for work it delegated.">
-          Waiting for delegated work
+        <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_CHILDREN" desc="Status in the Magican run controls and the page overlay while the run waits for work it handed to other agents. Magican is the product name and is not translated.">
+          Magican is waiting for delegated work
         </message>
-        <message name="IDS_MAGICAN_AUTOMATION_ESCALATED" desc="Status in the native Magican controls when the automation needs the user to intervene.">
-          Automation needs your help
+        <message name="IDS_MAGICAN_AUTOMATION_ESCALATED" desc="Status in the Magican run controls and the page overlay when the run cannot continue without the user acting in the tab. Actor, state, then why. Magican is the product name and is not translated.">
+          Magican paused · needs you
         </message>
-        <message name="IDS_MAGICAN_AUTOMATION_LOOP_DETECTED" desc="Status in the native Magican controls when the automation is repeating the same actions without progress.">
-          Automation is stuck in a loop
+        <message name="IDS_MAGICAN_AUTOMATION_LOOP_DETECTED" desc="Status in the Magican run controls and the page overlay when the run repeats the same actions without progress. Ends with what the user can do: keep trying, or take control of the tab (take the wheel). Magican is the product name and is not translated.">
+          Magican is repeating itself · keep trying or take the wheel
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_SUCCEEDED" desc="Status in the page overlay, shown briefly, when a Magican run in the tab finished. Magican is the product name and is not translated.">
+          Magican finished
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_FAILED" desc="Status in the page overlay, shown briefly, when a Magican run in the tab ended without finishing. Magican is the product name and is not translated.">
+          Magican couldn’t finish
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_CANCELLED" desc="Status in the page overlay, shown briefly, when a Magican run in the tab was cancelled. Magican is the product name and is not translated.">
+          Magican stopped
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_STEP_FAILED" desc="Status in the page overlay when one browser step of a Magican run (a click, typing, scrolling) did not work. Magican is the product name and is not translated.">
+          Magican couldn’t do that step
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_CURSOR_TAG" desc="Name tag next to the violet pointer that Magican moves on a web page, so the user can tell it from their own pointer. Magican is the product name and is not translated.">
+          Magican
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_ACTION_POINTER" desc="Status in the page overlay while Magican uses the mouse pointer in the tab. Magican is the product name and is not translated.">
+          Magican is using the pointer
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_ACTION_MOVE" desc="Status in the page overlay while Magican moves the mouse pointer in the tab. Magican is the product name and is not translated.">
+          Magican is moving the pointer
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_ACTION_CLICK" desc="Status in the page overlay while Magican clicks in the tab. Magican is the product name and is not translated.">
+          Magican is clicking
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_ACTION_DRAG" desc="Status in the page overlay while Magican drags with the mouse in the tab. Magican is the product name and is not translated.">
+          Magican is dragging
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_ACTION_SCROLL" desc="Status in the page overlay while Magican scrolls the tab. Magican is the product name and is not translated.">
+          Magican is scrolling
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_ACTION_TYPE" desc="Status in the page overlay while Magican types text in the tab. Magican is the product name and is not translated.">
+          Magican is typing
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_ACTION_KEY" desc="Status in the page overlay while Magican presses a keyboard key in the tab. Magican is the product name and is not translated.">
+          Magican is pressing a key
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_ACTION_NAVIGATE" desc="Status in the page overlay while Magican opens a web address in the tab. Magican is the product name and is not translated.">
+          Magican is opening a page
+        </message>
+        <message name="IDS_MAGICAN_OVERLAY_ACTION_SCREENSHOT" desc="Status in the page overlay while Magican takes a screenshot of the tab. Magican is the product name and is not translated.">
+          Magican is taking a screenshot
         </message>
         <message name="IDS_MAGICAN_WHEEL_YOU" desc="Browser automation wheel status when the user has control.">
           You have the wheel
@@ -749,6 +809,15 @@ are declared in tools/grit/grit_args.gni.
           Magican has the wheel
         </message>
         <message name="IDS_MAGICAN_WHEEL_NEEDS_YOU" desc="Browser automation wheel status when the tab is waiting for the user's help.">
+          Needs you
+        </message>
+        <message name="IDS_MAGICAN_WHEEL_CHIP_YOU" desc="Short label on a browser tab's driver chip when the user has control of the tab. Keep it to one or two words.">
+          You
+        </message>
+        <message name="IDS_MAGICAN_WHEEL_CHIP_MAGICAN" desc="Short label on a browser tab's driver chip when Magican drives the tab. Magican is the product name. Keep it to one word.">
+          Magican
+        </message>
+        <message name="IDS_MAGICAN_WHEEL_CHIP_NEEDS_YOU" desc="Short label on a browser tab's driver chip when the tab is waiting for the user's help. Keep it to one or two words.">
           Needs you
         </message>
         <message name="IDS_MAGICAN_WHEEL_STATUS_AND_TITLE" desc="Tab title followed by a browser automation status, such as the wheel driver or debugger attachment.">
@@ -763,14 +832,14 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_AUTOMATION_STOP" desc="Button that stops the running Magican automation and closes its automation tabs.">
           Stop
         </message>
-        <message name="IDS_MAGICAN_AUTOMATION_CANCEL" desc="Button that cancels a paused Magican automation.">
-          Cancel
+        <message name="IDS_MAGICAN_AUTOMATION_CANCEL" desc="Button in the Magican run controls that cancels a paused run. Says what happens next.">
+          Cancel run
         </message>
         <message name="IDS_MAGICAN_AUTOMATION_RESUME" desc="Button that resumes a paused Magican automation.">
           Resume
         </message>
-        <message name="IDS_MAGICAN_AUTOMATION_DONE" desc="Button that tells Magican the user completed a requested action.">
-          Done
+        <message name="IDS_MAGICAN_AUTOMATION_DONE" desc="Button in the Magican run controls that the user presses after doing what Magican asked, handing control of the tab back to Magican. Says what happens next. Magican is the product name and is not translated.">
+          Hand back to Magican
         </message>
         <message name="IDS_MAGICAN_AUTOMATION_KEEP_TRYING" desc="Button that asks Magican to try again when its automation gets stuck.">
           Keep trying

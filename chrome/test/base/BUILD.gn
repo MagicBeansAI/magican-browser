@@ -919,6 +919,7 @@ if (!is_android) {
       public_deps += [ "//ui/base:test_support" ]
       deps += [
         ":test_utils_mac",
+        "//chrome/browser/magican/shell",
         "//chrome/browser/ui/cocoa",
         "//chrome/browser/ui/tabs:tab_strip",
       ]

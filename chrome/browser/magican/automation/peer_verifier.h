@@ -20,10 +20,13 @@ class PeerVerifier {
  public:
   // With `allow_unverified` (the developer escape; the caller never sets it
   // in official builds) every same-uid peer is admitted unverified. Without
-  // it, peers must be signed with the browser's own Team ID and one of
-  // AdmittedSigningIdentifiers(); null if this browser cannot check that
-  // (it is unsigned or ad-hoc signed, or not macOS), in which case the
-  // socket must stay off.
+  // it, on macOS peers must be signed with the browser's own Team ID and one
+  // of AdmittedSigningIdentifiers(); on Linux their running executable must
+  // be one of linux_peer::kAdmittedBinaries, root-owned and read-only
+  // (peer_verifier_linux.cc). Null if this browser cannot check that (an
+  // unsigned or ad-hoc signed macOS browser, a Linux kernel without
+  // SO_PEERPIDFD or an admitted binary missing or writable by others, or
+  // another platform), in which case the socket must stay off.
   static std::unique_ptr<PeerVerifier> Create(bool allow_unverified);
 
   virtual ~PeerVerifier() = default;

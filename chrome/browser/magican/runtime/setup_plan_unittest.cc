@@ -16,6 +16,7 @@
 #include "base/json/json_reader.h"
 #include "base/test/bind.h"
 #include "base/values.h"
+#include "chrome/browser/magican/runtime/native_package.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -100,6 +101,19 @@ TEST(MagicanSetupPlan, ApproveAndFinishArguments) {
   EXPECT_TRUE(ParseFinishSetupArgs(&finish)->capabilities_completed);
   const base::Value bad_finish = Json(R"({"capabilitiesCompleted":1})");
   EXPECT_FALSE(ParseFinishSetupArgs(&bad_finish).has_value());
+}
+
+// A relay-hosted engine is reached at its label host, an ordinary HTTPS
+// origin with no port. Connect needs no other setting for it.
+TEST(MagicanSetupPlan, RemoteAcceptsAHostedLabelOrigin) {
+  const auto hosted = ConfiguredForSelection(
+      RuntimeConfig(), Select(SetupPlacement::kRemote,
+                              "https://uvgmhdcagkovedbf.a.test", std::nullopt));
+  ASSERT_TRUE(hosted.has_value());
+  EXPECT_EQ(hosted->engine_base_url, "https://uvgmhdcagkovedbf.a.test");
+  EXPECT_FALSE(hosted->manage_runtime_stack);
+  EXPECT_FALSE(hosted->expose_lan);
+  EXPECT_TRUE(IsRemoteEngine(*hosted));
 }
 
 // setup.rs:1399-1419 and the other branches of configured_for_selection.
@@ -536,6 +550,33 @@ TEST(MagicanSetupPlan, OptionsShape) {
       "recommended"));
   EXPECT_FALSE(*(*available.FindList("placements"))[1].GetDict().FindBool(
       "recommended"));
+}
+
+// The native hardware gate (C2 F-3) refuses only the native option, with
+// the script's text; the managed container stays available and becomes
+// the recommended one.
+TEST(MagicanSetupPlan, HardwareGateLeavesTheContainerAvailable) {
+  HostHardware small;
+  small.memory_bytes = kNativeMinimumMemoryBytes - 1;
+  const std::optional<std::string> refusal = NativeHardwareRefusal(small);
+  ASSERT_TRUE(refusal);
+  const base::DictValue options =
+      SetupOptionsValue(RuntimeConfig(), false, base::FilePath("/n"),
+                        NativeOption{false, refusal});
+  const base::ListValue& placements = *options.FindList("placements");
+  const base::DictValue& native = placements[0].GetDict();
+  EXPECT_EQ(*native.FindString("id"), "native_install");
+  EXPECT_FALSE(*native.FindBool("available"));
+  EXPECT_EQ(*native.FindString("unavailable_reason"),
+            "Local setup requires at least 16 GB of memory");
+  const base::DictValue& managed = placements[1].GetDict();
+  EXPECT_EQ(*managed.FindString("id"), "managed_container");
+  EXPECT_TRUE(*managed.FindBool("available"));
+  EXPECT_TRUE(*managed.FindBool("recommended"));
+  EXPECT_TRUE(managed.Find("unavailable_reason")->is_none());
+  for (size_t i = 2; i < placements.size(); ++i) {
+    EXPECT_TRUE(*placements[i].GetDict().FindBool("available"));
+  }
 }
 
 TEST(MagicanSetupPlan, ProgressIsSerdesExternallyTaggedStep) {

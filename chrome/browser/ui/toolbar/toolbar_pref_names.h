@@ -38,12 +38,22 @@ inline constexpr char kTabsFromOtherDevicesAutoPinnedMigration[] =
 inline constexpr char kTtcAutoPinnedMigration[] =
     "toolbar.ttc_auto_pinned_migration";
 
+// Magican: whether the Thread toggle has been auto-pinned for profiles that
+// existed before it was pinned by default. Not synced: the action exists only
+// in Magican.
+inline constexpr char kMagicanThreadAutoPinnedMigration[] =
+    "toolbar.magican_thread_auto_pinned_migration";
+
 }  // namespace prefs
 
 namespace toolbar {
 
 // Registers user preferences related to the toolbar.
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+
+// Magican: whether the Thread side-panel toggle is pinned by default (the
+// fused UI and native automation are both on).
+bool MagicanThreadPinnedByDefault();
 
 }  // namespace toolbar
 

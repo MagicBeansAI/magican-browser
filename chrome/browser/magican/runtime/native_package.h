@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_RUNTIME_NATIVE_PACKAGE_H_
 #define CHROME_BROWSER_MAGICAN_RUNTIME_NATIVE_PACKAGE_H_
 
+#include <stdint.h>
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -90,18 +92,52 @@ inline constexpr char kArchiveNotSupported[] =
     "Magican cannot unpack a native package archive yet. Set "
     "MAGICIAN_PACKAGE to the unpacked package directory.";
 
+// The native install's hardware gate (C2 F-3), as upstream Magician's
+// install-source-checkout.sh (wt/remote-sync-v1 :57-65) and Desktop's
+// local_setup_supported (setup.rs:81-83) refuse: Apple Silicon, macOS 14 or
+// newer, and at least 16 GiB of physical memory. Checked before approval,
+// so the Run page shows the refusal rather than failing mid-prepare. The
+// texts are the script's, word for word.
+inline constexpr char kNativeNeedsAppleSiliconText[] =
+    "Source installation supports Apple Silicon Macs on macOS 14 or newer";
+inline constexpr char kNativeNeedsMacOS14Text[] =
+    "Source installation needs macOS 14 or newer";
+inline constexpr char kNativeNeedsMemoryText[] =
+    "Local setup requires at least 16 GB of memory";
+// hw.memsize's floor, 17179869184 bytes (the script's `-ge 17179869184`).
+inline constexpr uint64_t kNativeMinimumMemoryBytes =
+    16ull * 1024 * 1024 * 1024;
+
+// What the gate reads of this Mac. The defaults pass it, so a test probe
+// that does not set them keeps the native install available.
+struct HostHardware {
+  bool arm64 = true;
+  int macos_major = 14;
+  uint64_t memory_bytes = kNativeMinimumMemoryBytes;
+};
+// This Mac's: ARCH_CPU_ARM64, base::mac::MacOSMajorVersion() and
+// base::SysInfo::AmountOfTotalPhysicalMemory() (hw.memsize).
+HostHardware ReadHostHardware();
+
+// nullopt when `hardware` passes the gate, else the script's refusal, in
+// its order: the architecture, then macOS, then memory.
+std::optional<std::string> NativeHardwareRefusal(const HostHardware& hardware);
+
 // What availability reads, injected for tests.
 struct AvailabilityProbe {
   std::optional<std::string> package_env;
   std::optional<std::string> source_dir_env;
   base::FilePath prefix;
-  bool arm64 = true;
+  HostHardware hardware;
 };
 
 // availability (native_runtime.rs:123-198) without Tauri's bundled
-// `native-backend` resource, which the browser does not ship: MAGICIAN_PACKAGE
-// (a directory; an archive is refused), then a source checkout named by
-// MAGICIAN_SOURCE_DIR, then the installed prefix.
+// `native-backend` resource, which the browser does not ship: the hardware
+// gate (NativeHardwareRefusal), then MAGICIAN_PACKAGE (a directory; an
+// archive is refused), then a source checkout named by MAGICIAN_SOURCE_DIR,
+// then the installed prefix. The gate covers every native source, as
+// Desktop's require_local_setup covers the whole native placement; the
+// container placements never read it.
 NativeAvailability NativeAvailabilityFor(
     const AvailabilityProbe& probe,
     base::FunctionRef<bool(const base::FilePath&)> is_file,

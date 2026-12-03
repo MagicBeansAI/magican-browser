@@ -11,9 +11,54 @@
 #include "components/sessions/core/serialized_user_agent_override.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_details.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/storage_partition.h"
+#include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/web_contents.h"
 
 namespace sessions {
+
+namespace {
+
+// Magican: see ExcludeFromSessionPersistence.
+class SessionPersistenceOptOut
+    : public content::WebContentsUserData<SessionPersistenceOptOut> {
+ public:
+  ~SessionPersistenceOptOut() override = default;
+
+ private:
+  friend class content::WebContentsUserData<SessionPersistenceOptOut>;
+  explicit SessionPersistenceOptOut(content::WebContents* contents)
+      : content::WebContentsUserData<SessionPersistenceOptOut>(*contents) {}
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(SessionPersistenceOptOut);
+
+}  // namespace
+
+void ExcludeFromSessionPersistence(content::WebContents* contents) {
+  if (contents) {
+    SessionPersistenceOptOut::CreateForWebContents(contents);
+  }
+}
+
+bool IsExcludedFromSessionPersistence(content::WebContents* contents) {
+  if (!contents) {
+    return false;
+  }
+  if (SessionPersistenceOptOut::FromWebContents(contents)) {
+    return true;
+  }
+  content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
+  content::StoragePartition* partition =
+      frame ? frame->GetStoragePartition() : nullptr;
+  // The automation code's tabless::kPartitionDomain; sessions does not
+  // depend on it.
+  return partition &&
+         partition->GetConfig().partition_domain() == "magicanlane";
+}
 
 SessionTabHelper::SessionTabHelper(content::WebContents* contents,
                                    DelegateLookup lookup)

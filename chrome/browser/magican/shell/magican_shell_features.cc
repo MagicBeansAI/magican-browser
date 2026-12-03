@@ -6,6 +6,6 @@
 
 namespace magican::shell {
 
-BASE_FEATURE(kMagicanMenuBarItem, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMagicanMenuBarItem, base::FEATURE_ENABLED_BY_DEFAULT);
 
 }  // namespace magican::shell

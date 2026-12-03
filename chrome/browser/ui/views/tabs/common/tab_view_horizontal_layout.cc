@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/views/tabs/common/tab_view_horizontal_layout.h"
 
 #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
+#include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
@@ -207,6 +208,7 @@ views::ProposedLayout TabViewHorizontalLayout::CalculateProposedLayout(
 
   // Size the title to fill the remaining width and use all available height.
   gfx::Rect title_bounds;
+  std::optional<gfx::Rect> wheel_chip_bounds;
   if (show_title) {
     int title_left = start;
     if (showing_icon) {
@@ -227,6 +229,9 @@ views::ProposedLayout TabViewHorizontalLayout::CalculateProposedLayout(
       // Allow the title to overlay the close button's empty border padding.
       title_right = close_x;
     }
+    // The wheel chip takes the title's end, or the tab paints a dot instead.
+    wheel_chip_bounds = TabView().wheel_chip_->PlaceAfterTitle(
+        width, height, title_left, title_right);
     const int title_width = std::max(title_right - title_left, 0);
     // The Label will automatically center the font's cap height within the
     // provided vertical space.
@@ -236,6 +241,12 @@ views::ProposedLayout TabViewHorizontalLayout::CalculateProposedLayout(
   }
   layouts.child_layouts.emplace_back(TabView().title_.get(), show_title,
                                      title_bounds);
+  if (!show_title) {
+    wheel_chip_bounds.reset();
+  }
+  layouts.child_layouts.emplace_back(TabView().wheel_chip_.get(),
+                                     wheel_chip_bounds.has_value(),
+                                     wheel_chip_bounds.value_or(gfx::Rect()));
 
   return layouts;
 }
