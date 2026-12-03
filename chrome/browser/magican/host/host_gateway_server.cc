@@ -42,6 +42,7 @@
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/host/forward_table.h"
+#include "chrome/browser/magican/host/host_automation_status.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
 #include "chrome/browser/magican/host/host_group2.h"
 #include "chrome/browser/magican/host/host_group3.h"
@@ -423,6 +424,9 @@ void ServeChecked(int fd, int wake, std::string_view request) {
   }
   if (!reply) {
     reply = ReplyForHostGroup4(head.method, head.path, body, wake);
+  }
+  if (!reply) {
+    reply = ReplyForAutomationStatus(head.method, head.path, wake);
   }
   if (!reply) {
     SendError(fd, wake, "502 Bad Gateway", "browser handler unavailable");

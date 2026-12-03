@@ -18,6 +18,8 @@ source_set("host") {
     "app_open_bridge.h",
     "forward_table.cc",
     "forward_table.h",
+    "host_automation_status.cc",
+    "host_automation_status.h",
     "host_gateway_request.cc",
     "host_gateway_request.h",
     "host_gateway_server.cc",
@@ -50,6 +52,7 @@ source_set("host") {
     "//chrome/browser/magican/os",
     "//chrome/browser/magican/os:browser_accessibility_control",
     "//chrome/browser/magican/settings:core",
+    "//components/version_info",
     "//crypto",
     "//url",
   ]
@@ -67,11 +70,13 @@ source_set("host") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "host_automation_status_unittest.cc",
     "host_gateway_unittest.cc",
     "host_routes_unittest.cc",
   ]
   deps = [
     ":host",
+    ":route_process",
     "//base",
     "//chrome/browser/magican/settings:core",
     "//testing/gtest",
