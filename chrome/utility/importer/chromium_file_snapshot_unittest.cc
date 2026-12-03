@@ -9,6 +9,7 @@
 
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/test/bind.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/common/importer/chromium_import_test_util.h"
@@ -91,6 +92,47 @@ TEST_F(ChromiumFileSnapshotTest, Errors) {
   small = snapshot.ReadSmallFile("Bookmarks", 64);
   ASSERT_TRUE(small.has_value());
   EXPECT_EQ("0123456789abcdefXYZ", *small);
+}
+
+TEST_F(ChromiumFileSnapshotTest, RetriesWhenACompanionChangesDuringCopy) {
+  ASSERT_TRUE(profile_->WriteHistory(
+      {{.url = "https://example.com/", .last_visit = base::Time::Now()}}));
+  ASSERT_TRUE(profile_->WriteRawFile("History-wal", ""));
+
+  ChromiumFileSnapshot snapshot(profile_->path());
+  ASSERT_TRUE(snapshot.Init(temp_root_.GetPath()));
+  int attempts = 0;
+  snapshot.set_copy_hook_for_testing(
+      base::BindLambdaForTesting([&](int attempt) {
+        ++attempts;
+        // The source checkpoints and drops its WAL during the first copy.
+        if (attempt == 0) {
+          ASSERT_TRUE(
+              base::DeleteFile(profile_->path().AppendASCII("History-wal")));
+        }
+      }));
+  auto db = snapshot.OpenSqliteCopy("History", 1024 * 1024);
+  EXPECT_TRUE(db.has_value());
+  EXPECT_EQ(2, attempts);
+  EXPECT_FALSE(base::PathExists(
+      snapshot.temp_dir_for_testing().AppendASCII("History-wal")));
+}
+
+TEST_F(ChromiumFileSnapshotTest, KeepsChangingSourceIsUnreadable) {
+  ASSERT_TRUE(profile_->WriteHistory(
+      {{.url = "https://example.com/", .last_visit = base::Time::Now()}}));
+
+  ChromiumFileSnapshot snapshot(profile_->path());
+  ASSERT_TRUE(snapshot.Init(temp_root_.GetPath()));
+  snapshot.set_copy_hook_for_testing(
+      base::BindLambdaForTesting([&](int attempt) {
+        // A companion appears or grows during every copy.
+        ASSERT_TRUE(profile_->WriteRawFile("History-journal",
+                                           std::string(attempt + 1, 'j')));
+      }));
+  auto db = snapshot.OpenSqliteCopy("History", 1024 * 1024);
+  ASSERT_FALSE(db.has_value());
+  EXPECT_EQ(Error::kUnreadable, db.error());
 }
 
 TEST_F(ChromiumFileSnapshotTest, NeedsAnExistingParent) {

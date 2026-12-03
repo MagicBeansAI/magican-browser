@@ -11,9 +11,11 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "base/files/file_path.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/callback.h"
 #include "base/types/expected.h"
 
 namespace sql {
@@ -55,8 +57,9 @@ class ChromiumFileSnapshot {
   // existing directory. Must succeed before any Open* call.
   bool Init(const base::FilePath& parent_dir);
 
-  // Copies the SQLite file `name` and its journal files, then opens the copy
-  // and runs `PRAGMA quick_check` on it.
+  // Copies the SQLite file `name` and its journal files as one consistent
+  // set (retried when the source changed during the copy), then opens the
+  // copy and runs `PRAGMA quick_check` on it.
   base::expected<std::unique_ptr<sql::Database>, Error> OpenSqliteCopy(
       std::string_view name,
       int64_t max_bytes);
@@ -69,9 +72,16 @@ class ChromiumFileSnapshot {
     return temp_dir_.GetPath();
   }
 
+  // Runs after each copy attempt, before the source is compared again, so a
+  // test can change the source "during" the copy.
+  void set_copy_hook_for_testing(base::RepeatingCallback<void(int)> hook) {
+    copy_hook_for_testing_ = std::move(hook);
+  }
+
  private:
   const base::FilePath profile_path_;
   base::ScopedTempDir temp_dir_;
+  base::RepeatingCallback<void(int)> copy_hook_for_testing_;
 };
 
 #endif  // CHROME_UTILITY_IMPORTER_CHROMIUM_FILE_SNAPSHOT_H_

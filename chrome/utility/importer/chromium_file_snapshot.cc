@@ -6,8 +6,10 @@
 
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "base/check.h"
+#include "base/files/file.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
@@ -28,6 +30,27 @@ constexpr base::FilePath::CharType kTempDirPrefix[] =
 // SQLite keeps uncommitted or un-checkpointed pages next to the database. A
 // copy without them can lose recent rows or look corrupt.
 constexpr std::string_view kSqliteCompanionSuffixes[] = {"-journal", "-wal"};
+
+// How often a copy is retried when the source changed while it was copied.
+constexpr int kMaxCopyAttempts = 3;
+
+// What a source file looked like, to tell whether it changed during a copy.
+struct FileState {
+  bool exists = false;
+  int64_t size = 0;
+  base::Time last_modified;
+
+  friend bool operator==(const FileState&, const FileState&) = default;
+};
+
+FileState GetFileState(const base::FilePath& path) {
+  base::File::Info info;
+  if (!base::GetFileInfo(path, &info)) {
+    return FileState();
+  }
+  return {
+      .exists = true, .size = info.size, .last_modified = info.last_modified};
+}
 
 // Copies `source` to `destination` if it exists and is at most `max_bytes`.
 base::expected<void, ChromiumFileSnapshot::Error> CopyCapped(
@@ -87,17 +110,45 @@ ChromiumFileSnapshot::OpenSqliteCopy(std::string_view name, int64_t max_bytes) {
   base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
                                                 base::BlockingType::MAY_BLOCK);
   CHECK(temp_dir_.IsValid());
-  const base::FilePath source = profile_path_.AppendASCII(name);
   const base::FilePath copy = temp_dir_.GetPath().AppendASCII(name);
-  RETURN_IF_ERROR(CopyCapped(source, copy, max_bytes));
+
+  // The database and its companions are copied one by one. If the source
+  // browser commits, checkpoints or deletes its WAL meanwhile, the copies
+  // don't belong together: an older but valid main file without the WAL
+  // would pass quick_check and silently lack recent rows. So every file is
+  // compared before and after; if anything changed, copy again, and after a
+  // few tries report the item unreadable ("quit X and import again").
+  std::vector<std::string> names = {std::string(name)};
   for (std::string_view suffix : kSqliteCompanionSuffixes) {
-    const std::string companion = base::StrCat({name, suffix});
-    base::expected<void, Error> copied =
-        CopyCapped(profile_path_.AppendASCII(companion),
-                   temp_dir_.GetPath().AppendASCII(companion), max_bytes);
-    if (!copied.has_value() && copied.error() != Error::kMissing) {
-      return base::unexpected(copied.error());
+    names.push_back(base::StrCat({name, suffix}));
+  }
+  bool stable = false;
+  for (int attempt = 0; attempt < kMaxCopyAttempts && !stable; ++attempt) {
+    std::vector<FileState> before;
+    for (const std::string& file : names) {
+      before.push_back(GetFileState(profile_path_.AppendASCII(file)));
+      std::ignore = base::DeleteFile(temp_dir_.GetPath().AppendASCII(file));
     }
+    RETURN_IF_ERROR(
+        CopyCapped(profile_path_.AppendASCII(name), copy, max_bytes));
+    for (size_t i = 1; i < names.size(); ++i) {
+      base::expected<void, Error> copied =
+          CopyCapped(profile_path_.AppendASCII(names[i]),
+                     temp_dir_.GetPath().AppendASCII(names[i]), max_bytes);
+      if (!copied.has_value() && copied.error() != Error::kMissing) {
+        return base::unexpected(copied.error());
+      }
+    }
+    if (copy_hook_for_testing_) {
+      copy_hook_for_testing_.Run(attempt);
+    }
+    stable = true;
+    for (size_t i = 0; i < names.size(); ++i) {
+      stable &= before[i] == GetFileState(profile_path_.AppendASCII(names[i]));
+    }
+  }
+  if (!stable) {
+    return base::unexpected(Error::kUnreadable);
   }
 
   // The copy is private, so it is opened read-write: SQLite needs to roll back
