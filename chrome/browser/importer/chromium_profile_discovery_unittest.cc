@@ -227,5 +227,30 @@ TEST_F(ChromiumProfileDiscoveryTest, FindByBundleId) {
   EXPECT_FALSE(FindChromiumBrowserByBundleId(""));
 }
 
+TEST_F(ChromiumProfileDiscoveryTest, ReadsCustomHomePageOnly) {
+  const base::FilePath dir = root_.GetPath().AppendASCII("profile");
+  ASSERT_TRUE(base::CreateDirectory(dir));
+  const base::FilePath prefs = dir.AppendASCII("Preferences");
+
+  EXPECT_FALSE(ReadChromiumProfileHomePage(dir));  // No Preferences.
+
+  ASSERT_TRUE(base::WriteFile(
+      prefs,
+      R"({"homepage":"https://home.example/","homepage_is_newtabpage":false})"));
+  EXPECT_EQ(ReadChromiumProfileHomePage(dir), GURL("https://home.example/"));
+
+  // The New Tab page (also Chromium's default when the flag is missing).
+  ASSERT_TRUE(
+      base::WriteFile(prefs, R"({"homepage":"https://home.example/"})"));
+  EXPECT_FALSE(ReadChromiumProfileHomePage(dir));
+
+  // Not http(s), and not JSON.
+  ASSERT_TRUE(base::WriteFile(
+      prefs, R"({"homepage":"file:///etc/","homepage_is_newtabpage":false})"));
+  EXPECT_FALSE(ReadChromiumProfileHomePage(dir));
+  ASSERT_TRUE(base::WriteFile(prefs, "{"));
+  EXPECT_FALSE(ReadChromiumProfileHomePage(dir));
+}
+
 }  // namespace
 }  // namespace importer

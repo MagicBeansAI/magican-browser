@@ -158,8 +158,8 @@ ImportPageHandler::Discovery& ImportPageHandler::Discovery::operator=(
     Discovery&&) = default;
 ImportPageHandler::Discovery::~Discovery() = default;
 
-ImportPageHandler::ImportPageHandler(Profile* profile) : profile_(profile) {
-  CHECK(profile_);
+ImportPageHandler::ImportPageHandler(Profile* profile)
+    : profile_(profile), profile_path_(profile->GetPath()) {
   ImportRunRegistry::Get().AddPage(this);
 }
 
@@ -186,13 +186,13 @@ void ImportPageHandler::OnJavascriptDisallowed() {
 }
 
 const base::FilePath& ImportPageHandler::GetPageProfilePath() const {
-  return profile_->GetPath();
+  return profile_path_;
 }
 
 browser_import::ImportRun* ImportPageHandler::OwnRun(
     const std::string* import_id) {
   ImportRun* run = ImportRunRegistry::Get().current();
-  if (!run || run->owner_profile_path() != profile_->GetPath() ||
+  if (!run || run->owner_profile_path() != profile_path_ ||
       (import_id && run->import_id() != *import_id)) {
     return nullptr;
   }
@@ -371,7 +371,7 @@ base::DictValue ImportPageHandler::SourcesValue() const {
 
 std::vector<TargetInfo> ImportPageHandler::ListTargets() const {
   std::vector<TargetInfo> targets;
-  const base::FilePath& current_path = profile_->GetPath();
+  const base::FilePath& current_path = profile_path_;
   ProfileManager* manager =
       g_browser_process ? g_browser_process->profile_manager() : nullptr;
   bool has_current = false;

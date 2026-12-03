@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/files/file_path.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
@@ -114,6 +115,8 @@ class ImportPageHandler : public content::WebUIMessageHandler,
   browser_import::ImportRun* OwnRun(const std::string* import_id);
 
   const raw_ptr<Profile> profile_;
+  // Profile::GetPath() returns a copy; GetPageProfilePath() returns this.
+  const base::FilePath profile_path_;
   // The last discovery this page document asked for. Plans pick source
   // profiles from it by id; nothing the page sends names a path.
   std::vector<user_data_importer::SourceProfile> discovered_;
