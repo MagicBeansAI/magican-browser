@@ -16,7 +16,6 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
-#include "base/no_destructor.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
@@ -633,8 +632,8 @@ struct PendingOperations {
 };
 
 PendingOperations& Pending() {
-  static base::NoDestructor<PendingOperations> operations;
-  return *operations;
+  static PendingOperations operations;
+  return operations;
 }
 
 void Finish(bool authorization, SettingsReply reply, base::DictValue result) {

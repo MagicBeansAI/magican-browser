@@ -303,14 +303,14 @@ std::optional<VerifiedReceipt> VerifyReceipt(
   // and proposal use the same subset, with the display digest appended only
   // to the proposal. The signed receipt starts with the proposal digest.
   std::array<std::string, kReceiptFieldCount> values;
+  auto encoded = base::span(values);
   for (size_t index = 0; index < values.size(); ++index) {
     const auto* string =
         document->FindString(base::span(kReceiptFields)[index]);
     if (string) {
-      base::span(values)[index] = EncodeString(*string);
+      encoded[index] = EncodeString(*string);
     }
   }
-  auto encoded = base::span(values);
   encoded[kPreviousDigest] =
       no_previous ? "null" : EncodeString(field(kPreviousDigest));
   encoded[kGeneration] = base::NumberToString(generation);

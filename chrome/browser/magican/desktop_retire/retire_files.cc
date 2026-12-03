@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
@@ -240,8 +241,9 @@ std::optional<std::string> ReadSmallRegularFile(const base::FilePath& path,
   std::string contents(static_cast<size_t>(info.st_size), '\0');
   size_t offset = 0;
   while (offset < contents.size()) {
-    const ssize_t n = HANDLE_EINTR(
-        read(fd.get(), contents.data() + offset, contents.size() - offset));
+    auto remaining = base::as_writable_byte_span(contents).subspan(offset);
+    const ssize_t n =
+        HANDLE_EINTR(read(fd.get(), remaining.data(), remaining.size()));
     if (n <= 0) {
       return std::nullopt;
     }

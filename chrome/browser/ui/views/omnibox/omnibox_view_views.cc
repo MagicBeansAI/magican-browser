@@ -2340,9 +2340,10 @@ bool OmniboxViewViews::HandleKeyEvent(views::Textfield* textfield,
             panel->SubmitOmniboxThreadAction(base::UTF16ToUTF8(prompt))) {
           ResetMagicanVerb();
         } else {
-          location_bar_view_->AnnounceAlert(l10n_util::GetStringUTF16(
-              prompt.empty() ? IDS_MAGICAN_OMNIBOX_ENTER_PROMPT
-                             : IDS_MAGICAN_OMNIBOX_SEND_FAILED));
+          location_bar_view_->GetViewAccessibility().AnnounceAlert(
+              l10n_util::GetStringUTF16(
+                  prompt.empty() ? IDS_MAGICAN_OMNIBOX_ENTER_PROMPT
+                                 : IDS_MAGICAN_OMNIBOX_SEND_FAILED));
         }
 #endif
         return true;

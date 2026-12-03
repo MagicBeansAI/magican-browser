@@ -552,7 +552,7 @@ void PopulateChromeFrameBinders(
 #endif
   map->Add<chrome::mojom::OfflinePageAutoFetcher>(
       &offline_pages::OfflinePageAutoFetcher::Create);
-  if (base::FeatureList::IsEnabled(features::kWebPayments)) {
+  if (base::FeatureList::IsEnabled(::features::kWebPayments)) {
     map->Add<payments::mojom::PaymentRequest>(
         &ForwardToJavaFrame<payments::mojom::PaymentRequest>);
   }

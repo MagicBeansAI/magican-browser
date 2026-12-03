@@ -488,7 +488,7 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
 
   // Only a window painting the baked supplier takes the row's color mode.
   // Web apps, overlay apps and tab-group focus keep the user's.
-  const auto* custom_theme = GetCustomTheme();
+  auto* const custom_theme = GetCustomTheme();
   const bool paints_magican_frame =
       custom_theme &&
       custom_theme == theme_service->GetPaintThemeSupplier();

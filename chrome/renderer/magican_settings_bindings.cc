@@ -101,7 +101,7 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   // owns the admitted document, path, origin and profile.
   weak_factory_.InvalidateWeakPtrs();
   remote_.reset();
-  context_.Reset(context->GetIsolate(), context);
+  context_.Reset(v8::Isolate::GetCurrent(), context);
   installed_ = false;
   Probe();
 }
@@ -127,7 +127,7 @@ void SettingsBindings::Probe() {
 void SettingsBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
                                                 int32_t world_id) {
   if (world_id == 0 && !context_.IsEmpty() &&
-      context_.Get(context->GetIsolate()) == context) {
+      context_.Get(v8::Isolate::GetCurrent()) == context) {
     weak_factory_.InvalidateWeakPtrs();
     remote_.reset();
     context_.Reset();

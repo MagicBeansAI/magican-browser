@@ -35,7 +35,7 @@ std::optional<GURL> EnrollmentQueryUrl(const GURL& link) {
   // Parse as a standard URL even in tests or embedders that have not
   // registered both custom schemes. This URL is never navigated or fetched.
   const std::string_view tail =
-      std::string_view(link.spec()).substr(link.scheme_piece().size() + 1);
+      std::string_view(link.spec()).substr(link.scheme().size() + 1);
   if (!tail.starts_with("//connect?") && !tail.starts_with("//connect/?")) {
     return std::nullopt;
   }

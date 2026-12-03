@@ -188,7 +188,7 @@ struct TabManagement::Snapshot : public base::RefCounted<Snapshot> {
 
   const base::WeakPtr<Profile> profile;
   const std::string request_id;
-  const std::string id = NewId();
+  const std::string snapshot_id = NewId();
   const base::TimeTicks expires = base::TimeTicks::Now() + kSnapshotLifetime;
   std::map<std::string, SessionID> windows;
   std::map<std::string, Tab> tab_entries;
@@ -268,7 +268,7 @@ base::DictValue TabManagement::Snapshot::Inventory() {
   }
 
   base::DictValue result;
-  result.Set("snapshotId", id);
+  result.Set("snapshotId", snapshot_id);
   result.Set("windows", std::move(window_values));
   return result;
 }
@@ -685,7 +685,8 @@ void TabManagement::HandleRequest(AutomationSession* session,
   const std::string* snapshot_id = params.FindString("snapshotId");
   auto it = snapshots_.find(SnapshotKey{session, *request_id});
   if (it == snapshots_.end() || !snapshot_id ||
-      it->second->profile.get() != profile || it->second->id != *snapshot_id ||
+      it->second->profile.get() != profile ||
+      it->second->snapshot_id != *snapshot_id ||
       it->second->request_id != *request_id ||
       base::TimeTicks::Now() >= it->second->expires) {
     std::move(reply).Run(base::unexpected(kUnavailable));

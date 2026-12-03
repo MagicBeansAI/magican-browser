@@ -901,10 +901,11 @@ void AutomationSession::HandleBrowserLevel(int id,
         SendError(id, kErrorMethodNotAllowed, "tab management unavailable");
         return;
       }
-      if (!pending_control_replies_.insert(id).second) {
+      if (pending_control_replies_.contains(id)) {
         SendError(id, kErrorInvalidRequest, "request already pending");
         return;
       }
+      pending_control_replies_.insert(id);
       host_->HandleTabManagementRequest(
           this, action, params,
           base::BindOnce(&AutomationSession::ReplyControl,
@@ -1377,8 +1378,8 @@ void AutomationSession::GetTargets(int id) {
     if (viewer_root_ && target.tab != *viewer_root_) {
       if (std::optional<TabKey> opener =
               host_->registry().PopupOpener(target.tab)) {
-        if (std::optional<std::string> id = host_->TargetIdFor(*opener)) {
-          opener_id = std::move(*id);
+        if (auto opener_target_id = host_->TargetIdFor(*opener)) {
+          opener_id = std::move(*opener_target_id);
           opener_field = &opener_id;
         }
       }
@@ -2084,13 +2085,14 @@ void AutomationSession::GrantFill(int id, const base::DictValue& params) {
       SendError(id, kErrorInvalidParams, "targetId is invalid");
       return;
     }
-    const std::string& id = target->GetString();
-    const std::optional<TabTarget> found = host_->FindTarget(id);
+    const std::string& requested_target_id = target->GetString();
+    const std::optional<TabTarget> found =
+        host_->FindTarget(requested_target_id);
     if (!found || !host_->registry().IsOwned(*lane, found->tab)) {
       SendError(id, kErrorInvalidParams, "targetId is invalid");
       return;
     }
-    target_id = id;
+    target_id = requested_target_id;
   }
   const std::string token = host_->registry().GrantFill(
       *lane, target_id, base::TimeTicks::Now());

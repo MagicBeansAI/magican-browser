@@ -222,7 +222,7 @@ void ClusterLooseTabs(TabStripModel& strip) {
     if (!CanInclude(*tab)) {
       continue;
     }
-    const auto& contents = *tab->GetContents();
+    auto& contents = *tab->GetContents();
     std::string title = base::UTF16ToUTF8(contents.GetTitle());
     entries.Append(
         base::DictValue()

@@ -33,7 +33,6 @@
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/magican/setup/setup_linux_os.h"
 #include "chrome/browser/magican/setup/setup_linux_rules.h"
-#include "chrome/browser/magican/setup/setup_resources.h"
 #include "chrome/browser/magican/setup/setup_shared.h"
 #include "chrome/browser/magican/setup/setup_ui.h"
 #include "chrome/browser/profiles/profile.h"
@@ -146,7 +145,7 @@ SetupUI::SetupUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
   }
   AddSetupSource(profile, kSetupHost);
 
-  if (kSetupJs.empty()) {
+  if (!HasSetupResources()) {
     return;
   }
   for (const auto& [message, action] : {

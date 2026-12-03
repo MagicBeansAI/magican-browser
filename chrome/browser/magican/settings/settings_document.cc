@@ -732,8 +732,8 @@ bool ApplyBool(const Doc& doc,
   if (field->is_string) {
     return false;
   }
-  const std::string raw =
-      base::TrimWhitespaceASCII(RawValue(doc, *field), base::TRIM_ALL);
+  const std::string raw(
+      base::TrimWhitespaceASCII(RawValue(doc, *field), base::TRIM_ALL));
   if (raw != "true" && raw != "false") {
     return false;
   }

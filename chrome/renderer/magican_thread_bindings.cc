@@ -123,7 +123,7 @@ void ThreadBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
   if (url.SchemeIsHTTPOrHTTPS() && url.path() == "/thread") {
     Reset();
-    context_.Reset(context->GetIsolate(), context);
+    context_.Reset(v8::Isolate::GetCurrent(), context);
     TryObserve();
   }
 }
@@ -141,7 +141,7 @@ void ThreadBindings::DidFinishLoad() {
 void ThreadBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
                                               int32_t world_id) {
   if (world_id == 0 && !context_.IsEmpty() &&
-      context_.Get(context->GetIsolate()) == context) {
+      context_.Get(v8::Isolate::GetCurrent()) == context) {
     Reset();
   }
 }

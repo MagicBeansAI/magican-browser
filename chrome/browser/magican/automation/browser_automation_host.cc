@@ -2064,13 +2064,13 @@ void BrowserAutomationHost::OnPopupOpened(
   if (std::optional<std::string> id = TargetIdFor(opener)) {
     opener_id = std::move(*id);
   }
-  if (std::optional<std::string> lane =
+  if (std::optional<std::string> claimed_lane =
           registry_.ClaimPopup(opener, popup_key, popup_id, opener_id)) {
     NoteLanePartitionTab(popup_key, popup);
-    TrackOwnedTarget(*lane, popup_key, popup);
+    TrackOwnedTarget(*claimed_lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
-    JoinLaneGroup(*lane, popup_tab);
+    JoinLaneGroup(*claimed_lane, popup_tab);
   }
 }
 

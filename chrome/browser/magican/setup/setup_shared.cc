@@ -117,6 +117,10 @@ void AddSetupSource(Profile* profile, const char* host) {
                                         "frame-src 'none';");
 }
 
+bool HasSetupResources() {
+  return !kSetupJs.empty();
+}
+
 void ShowSetupWindow(Profile* profile) {
   if (!LocalProfile(profile)) {
     return;
@@ -126,7 +130,7 @@ void ShowSetupWindow(Profile* profile) {
   collection->ForEach([&found](BrowserWindowInterface* window) {
     auto* tabs = window->GetTabStripModel();
     for (int index = 0; tabs && index < tabs->count(); ++index) {
-      const auto* tab = tabs->GetWebContentsAt(index);
+      auto* tab = tabs->GetWebContentsAt(index);
       if (tab->GetLastCommittedURL() == GURL(kSetupUrl) ||
           tab->GetVisibleURL() == GURL(kSetupUrl) ||
           tab->GetVisibleURL() == GURL(kSetupAlias)) {

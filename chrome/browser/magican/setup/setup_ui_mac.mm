@@ -33,7 +33,6 @@
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 #include "chrome/browser/magican/runtime/lifecycle_message_handler.h"
 #include "chrome/browser/magican/setup/setup_constants.h"
-#include "chrome/browser/magican/setup/setup_resources.h"
 #include "chrome/browser/magican/setup/setup_shared.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -253,7 +252,7 @@ SetupUI::SetupUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
   }
   AddSetupSource(profile, kSetupHost);
 
-  if (kSetupJs.empty()) {
+  if (!HasSetupResources()) {
     return;
   }
   for (const auto& [message, action] : {
@@ -471,7 +470,7 @@ RuntimeSetupUI::RuntimeSetupUI(content::WebUI* web_ui, Flow flow)
   }
   const bool run = flow == Flow::kRun;
   AddSetupSource(profile, run ? kRunSetupHost : kConnectSetupHost);
-  if (kSetupJs.empty()) {
+  if (!HasSetupResources()) {
     return;
   }
   // Tauri `invoke` for the runtime lifecycle (P2-02 D1), this flow's

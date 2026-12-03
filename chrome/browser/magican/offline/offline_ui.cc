@@ -684,12 +684,6 @@ std::string ThemeOverrideCss(const theme::FramePalette& palette) {
   const std::string frame = Hex(palette.frame);
   const std::string surface = Hex(palette.surface);
   const std::string text = Hex(palette.text);
-  const std::string accent = Hex(palette.accent);
-  // Pick the label colour for filled buttons by accent luminance.
-  const int luma = (SkColorGetR(palette.accent) * 299 +
-                    SkColorGetG(palette.accent) * 587 +
-                    SkColorGetB(palette.accent) * 114) / 1000;
-  const char* on_accent = luma > 150 ? "#1a1a1a" : "#ffffff";
   return base::StringPrintf(
       "\n:root {\n"
       "  color-scheme: %s;\n"
@@ -700,16 +694,11 @@ std::string ThemeOverrideCss(const theme::FramePalette& palette) {
       "  --border-default: color-mix(in srgb, %s 75%%, %s);\n"
       "  --text-primary: %s;\n"
       "  --text-secondary: color-mix(in srgb, %s 72%%, %s);\n"
-      "  --text-on-accent: %s;\n"
-      "  --accent-primary: %s;\n"
-      "  --accent-fill: %s;\n"
-      "  --accent-fill-hover: color-mix(in srgb, %s 85%%, %s);\n"
       "}\n",
       palette.mode == theme::FrameMode::kDark ? "dark" : "light",
       frame.c_str(), surface.c_str(), surface.c_str(), text.c_str(),
       surface.c_str(), text.c_str(), surface.c_str(), text.c_str(),
-      text.c_str(), text.c_str(), frame.c_str(), on_accent, accent.c_str(),
-      accent.c_str(), accent.c_str(), text.c_str());
+      text.c_str(), text.c_str(), frame.c_str());
 }
 
 }  // namespace

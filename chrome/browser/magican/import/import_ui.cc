@@ -75,10 +75,9 @@ ImportUI::ImportUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
   source->OverrideContentSecurityPolicy(Directive::FrameSrc,
                                         "frame-src 'none';");
 
-  if (kImportJs.empty()) {
-    return;
+  if (!kImportJs.empty()) {
+    web_ui->AddMessageHandler(std::make_unique<ImportPageHandler>(profile));
   }
-  web_ui->AddMessageHandler(std::make_unique<ImportPageHandler>(profile));
 }
 
 ImportUI::~ImportUI() = default;
