@@ -8,18 +8,14 @@
 #include "base/feature_list.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
-#include "build/buildflag.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/enterprise/browser_management/management_identity.h"
 #include "chrome/browser/glic/resources/glic_resources.h"
 #include "chrome/browser/glic/resources/grit/glic_browser_resources.h"
-#include "chrome/browser/policy/browser_signin_policy_handler.h"
-#include "chrome/browser/policy/chrome_browser_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_avatar_icon_util.h"
 #include "chrome/browser/profiles/profiles_state.h"
 #include "chrome/browser/regional_capabilities/regional_capabilities_service_factory.h"
-#include "chrome/browser/signin/account_consistency_mode_manager.h"
 #include "chrome/browser/signin/signin_util.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/managed_ui.h"
@@ -34,12 +30,8 @@
 #include "chrome/grit/profile_picker_resources.h"
 #include "chrome/grit/profile_picker_resources_map.h"
 #include "chrome/grit/signin_resources.h"
-#include "components/policy/core/common/policy_map.h"
-#include "components/policy/core/common/policy_service.h"
-#include "components/policy/policy_constants.h"
 #include "components/prefs/pref_service.h"
 #include "components/regional_capabilities/regional_capabilities_service.h"
-#include "components/signin/public/base/signin_buildflags.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/sync/base/features.h"
@@ -58,28 +50,6 @@ namespace {
 
 // Minimum size for the picker UI.
 constexpr int kMinimumPickerSizePx = 620;
-
-bool IsBrowserSigninAllowed() {
-#if BUILDFLAG(IS_CHROMEOS)
-  return true;
-#else
-  policy::PolicyService* policy_service = g_browser_process->policy_service();
-  CHECK(policy_service, base::NotFatalUntil::M162);
-  const policy::PolicyMap& policies = policy_service->GetPolicies(
-      policy::PolicyNamespace(policy::POLICY_DOMAIN_CHROME, std::string()));
-
-  const base::Value* browser_signin_value = policies.GetValue(
-      policy::key::kBrowserSignin, base::Value::Type::INTEGER);
-
-  if (!browser_signin_value) {
-    return true;
-  }
-
-  return static_cast<policy::BrowserSigninMode>(
-             browser_signin_value->GetInt()) !=
-         policy::BrowserSigninMode::kDisabled;
-#endif
-}
 
 std::string GetManagedDeviceDisclaimer() {
   std::optional<std::string> manager = GetDeviceManagerIdentity();
@@ -236,10 +206,10 @@ void AddFlags(content::WebUIDataSource* html_source,
   html_source->AddBoolean(
       "profilesReorderingEnabled",
       base::FeatureList::IsEnabled(switches::kProfilesReordering));
-  html_source->AddBoolean("signInProfileCreationFlowSupported",
-                          AccountConsistencyModeManager::IsDiceSignInAllowed());
-
-  html_source->AddBoolean("isBrowserSigninAllowed", IsBrowserSigninAllowed());
+  // Magican keeps Google sign-in off. Add profile goes to local
+  // customization; isProfileCreationAllowed below still follows policy.
+  html_source->AddBoolean("signInProfileCreationFlowSupported", false);
+  html_source->AddBoolean("isBrowserSigninAllowed", false);
   html_source->AddBoolean("isForceSigninEnabled",
                           signin_util::IsForceSigninEnabled());
   html_source->AddBoolean("isGuestModeEnabled", profiles::IsGuestModeEnabled());

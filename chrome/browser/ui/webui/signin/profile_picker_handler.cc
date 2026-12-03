@@ -820,23 +820,12 @@ void ProfilePickerHandler::OnProfileStatisticsReceived(
 }
 
 void ProfilePickerHandler::HandleSelectNewAccount(const base::ListValue& args) {
+  // Magican does not start Google sign-in from Add profile. Local profiles
+  // are created through continueWithoutAccount.
   AllowJavascript();
   CHECK_EQ(1U, args.size());
-  std::optional<SkColor> profile_color = args[0].GetIfInt();
-  if (signin_util::IsForceSigninEnabled()) {
-    // Force sign-in policy uses a separate flow that doesn't initialize the
-    // profile color. Generate a new profile color here.
-    profile_color = GenerateNewProfileColor().color;
-  }
-  std::vector<StepSwitchFinishedCallback> callbacks;
-  callbacks.emplace_back(base::BindOnce(
-      &ProfilePickerHandler::OnLoadSigninFinished, weak_factory_.GetWeakPtr()));
-  callbacks.emplace_back(base::BindOnce(
-      &ProfilePickerHandler::OnResetPickerButtons, weak_factory_.GetWeakPtr()));
-  ProfilePicker::SwitchToSignIn(
-      profile_color,
-      CombineCallbacks<StepSwitchFinishedCallback, bool>(std::move(callbacks))
-          .value());
+  OnLoadSigninFinished(false);
+  OnResetPickerButtons(false);
 }
 
 void ProfilePickerHandler::OnLoadSigninFinished(bool success) {
