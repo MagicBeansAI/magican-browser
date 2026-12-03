@@ -122,11 +122,13 @@ std::string HandlePageBrokerFetch(const base::DictValue& request,
                                   FetchTransport& transport);
 
 // Posts password login to the pinned loopback engine. The browser reads the
-// origin-bound setup item only after that endpoint asks for first-owner proof.
+// protected installation proof only after the local endpoint challenges for it.
+using ReadEnrollmentProof = base::OnceCallback<std::optional<std::string>()>;
 std::string HandleLocalEngineSignIn(const ApiOrigin& selected,
                                     std::string body,
                                     SessionSource& sessions,
-                                    FetchTransport& transport);
+                                    FetchTransport& transport,
+                                    ReadEnrollmentProof enrollment_proof = {});
 
 }  // namespace magican::credential
 

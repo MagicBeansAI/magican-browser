@@ -18,10 +18,18 @@ async function invoke(operation, args = {}) {
   return reply.value;
 }
 
+let snapshotRequest;
+function getSnapshot() {
+  snapshotRequest ??= invoke('getSnapshot').finally(() => {
+    snapshotRequest = undefined;
+  });
+  return snapshotRequest;
+}
+
 // Native snapshots are used for polling. The server also provides SSE for
 // clients with an authenticated streaming transport.
 const setup = Object.freeze({
-  getSnapshot: () => invoke('getSnapshot'),
+  getSnapshot,
   plan: request => invoke('plan', request),
   command: request => invoke('command', request),
   continueStep: request => invoke('continueStep', request),

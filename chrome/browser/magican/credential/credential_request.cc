@@ -195,7 +195,8 @@ base::expected<std::optional<std::string>, std::string> LoadSetup(
 std::string HandleFetch(const base::DictValue& request,
                         SessionSource& sessions,
                         FetchTransport& transport,
-                        bool retry_owner_bootstrap = false) {
+                        bool retry_owner_bootstrap = false,
+                        ReadEnrollmentProof enrollment_proof = {}) {
   const std::string* method = request.FindString("method");
   const std::string* url = request.FindString("url");
   const std::string* origin_text = request.FindString("origin");
@@ -317,7 +318,51 @@ std::string HandleFetch(const base::DictValue& request,
     const auto error =
         base::JSONReader::ReadDict(inbound->body, base::JSON_PARSE_RFC);
     const auto* code = error ? error->FindString("error") : nullptr;
-    if (code && *code == "owner_bootstrap_requires_loopback") {
+    if (code && *code == "owner_bootstrap_requires_claim" && enrollment_proof) {
+      auto proof = std::move(enrollment_proof).Run();
+      if (proof && proof->size() == 64 &&
+          std::ranges::all_of(*proof,
+                              [](char ch) { return base::IsHexDigit(ch); })) {
+        OutboundHttp challenge;
+        challenge.method = "POST";
+        challenge.url = CanonicalEngineOrigin(*origin) +
+                        "/api/magician/v2/auth/setup-claim";
+        challenge.headers.emplace_back("x-magician-setup-enrollment-proof",
+                                       *proof);
+        auto issued = transport.Send(challenge);
+        Wipe(&challenge.headers.front().second);
+        if (issued && issued->status == 201 && issued->body.size() <= 1024) {
+          auto grant =
+              base::JSONReader::ReadDict(issued->body, base::JSON_PARSE_RFC);
+          auto* claim = grant ? grant->FindString("claim") : nullptr;
+          if (claim && claim->size() == 38 && claim->starts_with("setup_") &&
+              std::ranges::all_of(
+                  std::string_view(*claim).substr(6),
+                  [](char ch) { return base::IsHexDigit(ch); })) {
+            outbound.headers.emplace_back("x-magician-setup-claim", *claim);
+            Wipe(&inbound->body);
+            inbound = transport.Send(outbound);
+            if (inbound && (inbound->body.find(*proof) != std::string::npos ||
+                            inbound->body.find(*claim) != std::string::npos)) {
+              Wipe(&inbound->body);
+              inbound = base::unexpected(std::string(kUnreachable));
+            }
+            if (inbound) {
+              inbound->headers.clear();
+            }
+          }
+          if (claim) {
+            Wipe(claim);
+          }
+        }
+        if (issued) {
+          Wipe(&issued->body);
+        }
+      }
+      if (proof) {
+        Wipe(&*proof);
+      }
+    } else if (code && *code == "owner_bootstrap_requires_loopback") {
       auto bootstrap_setup = LoadSetup(*origin, true, setup_account, sessions);
       if (bootstrap_setup.has_value() && bootstrap_setup->has_value()) {
         setup = std::move(bootstrap_setup);
@@ -423,8 +468,8 @@ std::string HandleAuthorize(const base::DictValue& request,
     return ErrorJson(kBadUrl);
   }
   const bool setup = *item == "setup_admin";
-  const std::string account = setup ? SetupKeychainAccount(*origin)
-                                    : EngineKeychainAccount(*origin);
+  const std::string account =
+      setup ? SetupKeychainAccount(*origin) : EngineKeychainAccount(*origin);
   if (!IsKeychainAccount(account)) {
     return ErrorJson(kMalformed);
   }
@@ -478,10 +523,8 @@ bool IsLoopbackHost(std::string_view host) {
 }
 
 bool IsSetupTokenFamily(std::string_view path) {
-  constexpr std::string_view kFamily =
-      "/api/magician/v2/secrets/setup-token";
-  return path == kFamily ||
-         base::StartsWith(path, std::string(kFamily) + "/");
+  constexpr std::string_view kFamily = "/api/magician/v2/secrets/setup-token";
+  return path == kFamily || base::StartsWith(path, std::string(kFamily) + "/");
 }
 
 // `%2f` stays a single segment in GURL. A server that decodes it can
@@ -495,8 +538,8 @@ std::string DecodeEncodedSlashes(std::string path) {
     next.reserve(path.size());
     bool changed = false;
     for (size_t i = 0; i < path.size();) {
-      const bool marked = i + 2 < path.size() && path[i] == '%' &&
-                          path[i + 1] == '2';
+      const bool marked =
+          i + 2 < path.size() && path[i] == '%' && path[i + 1] == '2';
       const char third = marked ? path[i + 2] : '\0';
       if (marked && (third == 'f' || third == 'F')) {
         next.push_back('/');
@@ -521,8 +564,7 @@ std::string DecodeEncodedSlashes(std::string path) {
   return path;
 }
 
-bool EncodedSlashReachesSetupToken(const GURL& url,
-                                   const ApiOrigin& selected) {
+bool EncodedSlashReachesSetupToken(const GURL& url, const ApiOrigin& selected) {
   const std::string decoded = DecodeEncodedSlashes(std::string(url.path()));
   if (decoded == url.path()) {
     return false;
@@ -714,7 +756,8 @@ std::string HandlePageBrokerFetch(const base::DictValue& request,
 std::string HandleLocalEngineSignIn(const ApiOrigin& selected,
                                     std::string body,
                                     SessionSource& sessions,
-                                    FetchTransport& transport) {
+                                    FetchTransport& transport,
+                                    ReadEnrollmentProof enrollment_proof) {
   if ((selected.scheme != "http" && selected.scheme != "https") ||
       !IsLoopbackHost(selected.host) || selected.port <= 0 ||
       selected.port > 65535) {
@@ -732,7 +775,8 @@ std::string HandleLocalEngineSignIn(const ApiOrigin& selected,
               base::DictValue().Set("content-type", "application/json"));
   request.Set("body", std::move(body));
   std::string result =
-      HandleFetch(request, sessions, transport, /*retry_owner_bootstrap=*/true);
+      HandleFetch(request, sessions, transport, /*retry_owner_bootstrap=*/true,
+                  std::move(enrollment_proof));
   Wipe(request.FindString("body"));
   return result;
 }

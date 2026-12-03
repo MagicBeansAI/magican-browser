@@ -70,6 +70,7 @@ source_set("settings_ui") {
     "//chrome/browser/magican/drop_lite",
     "//chrome/browser/magican/edge",
     "//chrome/browser/magican/host",
+    "//chrome/browser/magican/runtime:core",
     "//chrome/browser/magican/settings",
     "//chrome/browser/magican/sync",
     # The handler includes these headers directly. They are private deps of

@@ -11,6 +11,7 @@
 
 #include "base/command_line.h"
 #include "base/containers/span.h"
+#include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -29,6 +30,10 @@
 #include "chrome/browser/magican/edge/edge_native_platform.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
 #include "chrome/browser/magican/host/token_files.h"
+#include "chrome/browser/magican/runtime/lifecycle_owner.h"
+#include "chrome/browser/magican/runtime/runtime_paths.h"
+#include "chrome/browser/magican/runtime/runtime_status.h"
+#include "chrome/browser/magican/runtime/setup_plan.h"
 #include "chrome/browser/magican/settings/settings_server.h"
 #include "chrome/browser/magican/settings/settings_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -515,6 +520,24 @@ base::DictValue ReadEngineState(const std::optional<GURL>& origin,
   return state;
 }
 
+std::optional<std::string> ReadLocalEnrollmentProof(const GURL& selected) {
+  const auto document =
+      settings::ReadConfigFile(settings::SettingsConfigPath());
+  auto config =
+      document ? runtime::ParseRuntimeConfigStrictly(*document) : std::nullopt;
+  if (!config || edge::ReadSelectedSettingsEngine() != selected ||
+      !url::Origin::Create(GURL(runtime::EngineBaseUrl(*config)))
+           .IsSameOriginWith(url::Origin::Create(selected))) {
+    return std::nullopt;
+  }
+  auto env = base::Environment::Create();
+  const auto home = runtime::HomeDirectory();
+  const auto root = runtime::RuntimeRootDir(
+      [&env](std::string_view key) { return env->GetVar(std::string(key)); },
+      *config, home, runtime::SupportDirectory(home));
+  return runtime::ReadSetupEnrollmentProof(root);
+}
+
 base::DictValue RunBlocking(Command command,
                             base::DictValue args,
                             GURL browser_edge_origin,
@@ -535,7 +558,8 @@ base::DictValue RunBlocking(Command command,
     auto sessions = credential::CreateLoginKeychain();
     auto transport = credential::CreateUrlSessionTransport(/*direct=*/true);
     return DecodeServiceReply(credential::HandleLocalEngineSignIn(
-        *origin, std::move(*body), *sessions, *transport));
+        *origin, std::move(*body), *sessions, *transport,
+        base::BindOnce(&ReadLocalEnrollmentProof, *selected)));
   }
   const bool connected_caller =
       !caller_origin.is_empty() && !IsUiOriginOverride(caller_origin);

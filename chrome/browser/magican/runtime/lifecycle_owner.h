@@ -160,6 +160,10 @@ std::optional<std::string> ReadHostGatewayToken(
     const base::FilePath& runtime_root,
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
+// Like ReadHostGatewayToken, but for the protected first-admin setup handoff.
+std::optional<std::string> ReadSetupEnrollmentProof(
+    const base::FilePath& runtime_root);
+
 }  // namespace magican::runtime
 
 #endif  // CHROME_BROWSER_MAGICAN_RUNTIME_LIFECYCLE_OWNER_H_

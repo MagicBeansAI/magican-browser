@@ -211,8 +211,11 @@ std::string_view MutationRefusalText(MutationAdmission admission) {
   return kLeaseRefusedText;
 }
 
-std::optional<std::string> ReadHostGatewayToken(
+namespace {
+
+std::optional<std::string> ReadPrivateRunToken(
     const base::FilePath& runtime_root,
+    const char* filename,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const base::ScopedFD root = OpenAbsoluteDirectory(runtime_root);
@@ -224,9 +227,8 @@ std::optional<std::string> ReadHostGatewayToken(
     return std::nullopt;
   }
   // O_NONBLOCK: a FIFO planted under the token's name must not hang the read.
-  base::ScopedFD file(
-      HANDLE_EINTR(openat(run.get(), kHostGatewayTokenFile,
-                          O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)));
+  base::ScopedFD file(HANDLE_EINTR(openat(
+      run.get(), filename, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)));
   struct stat info = {};
   if (!file.is_valid() || fstat(file.get(), &info) != 0 ||
       !S_ISREG(info.st_mode) || info.st_uid != geteuid() ||
@@ -247,6 +249,19 @@ std::optional<std::string> ReadHostGatewayToken(
     return std::nullopt;
   }
   return token;
+}
+
+}  // namespace
+
+std::optional<std::string> ReadHostGatewayToken(
+    const base::FilePath& runtime_root,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume) {
+  return ReadPrivateRunToken(runtime_root, kHostGatewayTokenFile, stat_volume);
+}
+
+std::optional<std::string> ReadSetupEnrollmentProof(
+    const base::FilePath& runtime_root) {
+  return ReadPrivateRunToken(runtime_root, "setup-enrollment.proof", &fstatfs);
 }
 
 bool IsHostGatewayToken(std::string_view token) {
