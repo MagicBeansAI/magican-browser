@@ -17,7 +17,7 @@
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 
 #if BUILDFLAG(IS_MAC)
-#include "chrome/browser/magican/iroh/pipe_supervisor.h"
+#include "chrome/browser/magican/iroh/pipe_supervisor.h"  // nogncheck
 #endif
 
 namespace magican::sync {

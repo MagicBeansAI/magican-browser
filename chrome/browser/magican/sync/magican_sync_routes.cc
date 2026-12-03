@@ -22,8 +22,8 @@
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 
 #if BUILDFLAG(IS_MAC)
-#include "chrome/browser/magican/edge/edge_browser.h"
-#include "chrome/browser/magican/iroh/pipe_supervisor.h"
+#include "chrome/browser/magican/edge/edge_browser.h"  // nogncheck
+#include "chrome/browser/magican/iroh/pipe_supervisor.h"  // nogncheck
 #endif
 
 namespace magican::sync {

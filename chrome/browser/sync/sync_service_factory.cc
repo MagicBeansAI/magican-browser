@@ -70,8 +70,9 @@
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_paths.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-#include "chrome/browser/magican/sync/magican_sync_passphrase.h"  // Magican
-#include "chrome/browser/magican/sync/magican_sync_service.h"     // Magican
+// Magican
+#include "chrome/browser/magican/sync/magican_sync_passphrase.h"  // nogncheck
+#include "chrome/browser/magican/sync/magican_sync_service.h"  // nogncheck
 #endif
 #include "components/autofill/core/browser/data_manager/addresses/address_data_manager.h"
 #include "components/autofill/core/browser/data_manager/personal_data_manager.h"

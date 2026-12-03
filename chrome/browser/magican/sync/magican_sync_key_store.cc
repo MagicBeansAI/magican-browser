@@ -12,7 +12,7 @@
 #include "build/build_config.h"
 
 #if BUILDFLAG(IS_MAC)
-#include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/credential/credential_mac.h"  // nogncheck
 #endif
 
 namespace magican::sync {

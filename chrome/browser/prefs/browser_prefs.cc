@@ -516,7 +516,7 @@
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-#include "chrome/browser/magican/sync/magican_sync_prefs.h"
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"  // nogncheck
 #endif
 
 #if BUILDFLAG(IS_MAC)
