@@ -39,6 +39,11 @@ constexpr auto kRows = std::to_array<LinuxRow>({
      os::PermissionKind::kMicrophone, /*request=*/false,
      "Magician's cua-driver drives other apps through accessibility. This "
      "shows whether it is installed."},
+    {"browser_login_item", LinuxRowSource::kLoginItem,
+     os::PermissionKind::kMicrophone, /*request=*/false,
+     "Starts Magican in the background when you log in, so its tray item and "
+     "approval notifications are there. It needs a tray: without one the "
+     "browser closes again at once. Click the button to turn it on or off."},
 });
 
 constexpr char kCuaDriverName[] = "cua-driver";
@@ -52,6 +57,13 @@ base::span<const LinuxRow> LinuxRows() {
 const LinuxRow* FindLinuxRow(std::string_view id) {
   const auto it = std::ranges::find(kRows, id, &LinuxRow::id);
   return it == kRows.end() ? nullptr : &*it;
+}
+
+std::string LoginItemWord(std::optional<bool> enabled) {
+  if (!enabled.has_value()) {
+    return "unknown";
+  }
+  return *enabled ? "granted" : "missing";
 }
 
 std::string CredentialStoreWord(bool bus_known, bool owned, bool activatable) {

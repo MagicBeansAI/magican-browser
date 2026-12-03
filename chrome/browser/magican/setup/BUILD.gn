@@ -111,6 +111,8 @@ source_set("setup") {
       "//base",
       "//chrome/browser/magican/os",
       "//chrome/browser/magican/os/linux:desktop_bus",
+      "//chrome/browser/magican/os/linux:login_item",
+      "//chrome/browser/magican/os:login_item_mutation",
       "//chrome/browser/magican/os:permission_request",
       "//chrome/browser/profiles:profile",
       "//components/prefs",

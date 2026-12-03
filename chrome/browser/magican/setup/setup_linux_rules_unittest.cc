@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/setup/setup_linux_rules.h"
 
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -63,6 +64,20 @@ TEST(MagicanSetupLinuxRulesTest, CredentialStoreWord) {
   EXPECT_EQ(CredentialStoreWord(true, false, true), "granted");
   EXPECT_EQ(CredentialStoreWord(true, false, false), "missing");
   EXPECT_EQ(CredentialStoreWord(false, false, false), "unknown");
+}
+
+TEST(MagicanSetupLinuxRulesTest, LoginItemWord) {
+  EXPECT_EQ(LoginItemWord(true), "granted");
+  EXPECT_EQ(LoginItemWord(false), "missing");
+  EXPECT_EQ(LoginItemWord(std::nullopt), "unknown");
+}
+
+TEST(MagicanSetupLinuxRulesTest, LoginItemRowIsAToggleNotAnOsRequest) {
+  const LinuxRow* row = FindLinuxRow("browser_login_item");
+  ASSERT_NE(row, nullptr);
+  EXPECT_EQ(row->source, LinuxRowSource::kLoginItem);
+  EXPECT_FALSE(row->request);
+  EXPECT_NE(row->note.find("needs a tray"), std::string_view::npos);
 }
 
 TEST(MagicanSetupLinuxRulesTest, CuaDriverDirectoriesAreOrderedAndDeduped) {

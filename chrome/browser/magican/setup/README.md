@@ -41,7 +41,8 @@ The checklist also runs on Linux (P7-linux L14), at the same
 per-app grants, so the rows (`setup_linux_rules.h`) are a session switch, a
 service that is there or not, or a plain reading: Accessibility, Screen
 Recording, Input Monitoring, Microphone, the credential store (the Secret
-Service on the session bus) and CuaDriver (installed or not).
+Service on the session bus), CuaDriver (installed or not) and start at login
+(an XDG autostart entry, toggled by its button through `login_item_mutation`).
 
 Only Accessibility and Screen Recording have an action that asks the OS, and
 only on an explicit click of the checklist document, as on macOS. The

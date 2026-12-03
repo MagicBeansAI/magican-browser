@@ -9,12 +9,14 @@
 // browser or offers the macOS runtime flows (Run and Connect stay macOS).
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/base_paths.h"
+#include "base/check.h"
 #include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
@@ -23,9 +25,12 @@
 #include "base/task/thread_pool.h"
 #include "base/values.h"
 #include "chrome/browser/magican/os/linux/bus_name_linux.h"
+#include "chrome/browser/magican/os/linux/login_item_linux.h"
+#include "chrome/browser/magican/os/login_item_mutation.h"
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/magican/setup/setup_linux_os.h"
 #include "chrome/browser/magican/setup/setup_linux_rules.h"
+#include "chrome/browser/magican/setup/setup_resources.h"
 #include "chrome/browser/magican/setup/setup_shared.h"
 #include "chrome/browser/magican/setup/setup_ui.h"
 #include "chrome/browser/profiles/profile.h"
@@ -73,6 +78,25 @@ std::string CuaDriverStatus() {
   return CuaDriverWord(directories, &IsExecutableFile);
 }
 
+std::string LoginItemStatus() {
+  const os::OsResult<bool> enabled = os::BrowserLoginItem().Enabled();
+  return LoginItemWord(enabled ? std::optional<bool>(*enabled) : std::nullopt);
+}
+
+// The start-at-login button: flips the autostart entry, on a MayBlock worker,
+// and says what happened. Only ever reached by an explicit click.
+std::string ToggleLoginItem() {
+  const os::OsResult<bool> enabled = os::BrowserLoginItem().Enabled();
+  if (!enabled) {
+    return kLoginItemFailedMessage;
+  }
+  const bool turn_on = !*enabled;
+  if (!os::BrowserLoginItemMutation().SetEnabled(turn_on)) {
+    return kLoginItemFailedMessage;
+  }
+  return turn_on ? kLoginItemOnMessage : kLoginItemOffMessage;
+}
+
 // Reads every row on a MayBlock worker: the adapters may talk to the session
 // bus or the display. No row prompts and none changes anything.
 base::DictValue ReadLinuxStatus(LinuxSetupOs adapters) {
@@ -89,6 +113,9 @@ base::DictValue ReadLinuxStatus(LinuxSetupOs adapters) {
         break;
       case LinuxRowSource::kCuaDriver:
         result.Set(row.id, CuaDriverStatus());
+        break;
+      case LinuxRowSource::kLoginItem:
+        result.Set(row.id, LoginItemStatus());
         break;
     }
   }
@@ -174,6 +201,21 @@ void SetupUI::Handle(Action action, const base::ListValue& args) {
       break;
     case Action::kProbe: {
       const LinuxSetupOs& adapters = RegisteredOs();
+      if (row->source == LinuxRowSource::kLoginItem) {
+        busy_ = true;
+        if (!base::ThreadPool::PostTaskAndReplyWithResult(
+                FROM_HERE,
+                {base::MayBlock(),
+                 base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+                base::BindOnce(&ToggleLoginItem),
+                base::BindOnce(&SetupUI::FinishLoginItemToggle,
+                               weak_factory_.GetWeakPtr()))) {
+          message_ = kLoginItemFailedMessage;
+          busy_ = false;
+          ReadStatus();
+        }
+        break;
+      }
       if (!row->request) {
         ReadStatus();
         break;
@@ -233,6 +275,11 @@ void SetupUI::FinishRequest(std::string row,
   } else if (!granted) {
     message_ = "The request did not complete.";
   }
+  ReadStatus();
+}
+
+void SetupUI::FinishLoginItemToggle(std::string message) {
+  message_ = std::move(message);
   ReadStatus();
 }
 

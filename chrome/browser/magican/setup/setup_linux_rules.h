@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_SETUP_SETUP_LINUX_RULES_H_
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +29,9 @@ enum class LinuxRowSource {
   kCredentialStore,
   // Whether Magician's cua-driver is installed.
   kCuaDriver,
+  // Whether Magican starts when the user logs in (an XDG autostart entry).
+  // Its action toggles it, on an explicit click.
+  kLoginItem,
 };
 
 struct LinuxRow {
@@ -67,6 +71,18 @@ inline constexpr char kAccessibilityEnabledMessage[] =
     "Accessibility is now on for your whole desktop session.";
 inline constexpr char kAccessibilityFailedMessage[] =
     "Could not turn on accessibility for the desktop session.";
+
+// The start-at-login row's messages, said as it happened. The entry runs the
+// browser with no window, so it needs a tray to be of use.
+inline constexpr char kLoginItemOnMessage[] =
+    "Magican will start in the background when you log in.";
+inline constexpr char kLoginItemOffMessage[] =
+    "Magican will no longer start when you log in.";
+inline constexpr char kLoginItemFailedMessage[] =
+    "Could not change whether Magican starts when you log in.";
+
+// Pure: the word for the autostart read. A failed read is "unknown".
+std::string LoginItemWord(std::optional<bool> enabled);
 
 // Which secret-store state counts as "granted". Pure mapping from the bus
 // answers (os::BusNameState is Linux-only, so the three answers come in as

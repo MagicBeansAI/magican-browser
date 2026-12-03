@@ -39,6 +39,8 @@ class SetupUI : public content::WebUIController {
   // then re-reads every row.
   void FinishRequest(std::string row,
                      os::OsResult<os::PermissionGrant> grant);
+  // The start-at-login button's reply: says what happened, then re-reads.
+  void FinishLoginItemToggle(std::string message);
 #endif
 
   bool busy_ = false;
