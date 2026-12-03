@@ -650,7 +650,8 @@ BrowserAutomationHost::BrowserAutomationHost()
     popup_tab_tracker_.emplace(this, this);
     popup_tab_tracker_->Init();
   }
-  // Contract v1.3: tab-less lanes, behind their own default-off feature.
+  // Contract v1.3: tab-less lanes, behind their own feature (on by default
+  // on macOS, tabless_policy.cc).
   if (base::FeatureList::IsEnabled(tabless::kMagicanTablessLanes)) {
     tabless_ = std::make_unique<TablessLaneStore>(this);
     // A WeakPtr receiver cannot return a value: the host is an argument.

@@ -10,10 +10,24 @@
 #include <string_view>
 #include <vector>
 
+#include "base/feature_list.h"
+#include "build/build_config.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::automation::tabless {
 namespace {
+
+// X1 T5 r1 I-2: the signed Mac app takes no flags, so the feature T5's
+// engine cutover needs is on by default there (and only there).
+TEST(MagicanTablessPolicyTest, FeatureOnByDefaultOnMacOnly) {
+#if BUILDFLAG(IS_MAC)
+  EXPECT_EQ(base::FEATURE_ENABLED_BY_DEFAULT,
+            kMagicanTablessLanes.default_state);
+#else
+  EXPECT_EQ(base::FEATURE_DISABLED_BY_DEFAULT,
+            kMagicanTablessLanes.default_state);
+#endif
+}
 
 TEST(MagicanTablessPolicyTest, KeySpaceIsNegative) {
   EXPECT_TRUE(IsTablessKey(-1));

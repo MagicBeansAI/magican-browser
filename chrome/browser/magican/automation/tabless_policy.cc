@@ -10,12 +10,26 @@
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "build/build_config.h"
 
 namespace magican::automation::tabless {
 
+// On by default on macOS (X1 T5 r1 I-2): the signed desktop app takes no
+// launch flags, and T5's engine cutover (C1-approved, 4 Dec 03:30) sends
+// Mac Headless runs to tab-less lanes and Headed runs to isolated visible
+// lanes, both served only by the store this feature builds. Without it a
+// normal desktop launch answers magican_unavailable for both. The store
+// still exists only with --magican-native-automation (the host does), and
+// --disable-features=MagicanTablessLanes turns it off. Off elsewhere: the
+// Linux supervisor enables it in its argv until S6.
 BASE_FEATURE(kMagicanTablessLanes,
              "MagicanTablessLanes",
-             base::FEATURE_DISABLED_BY_DEFAULT);
+#if BUILDFLAG(IS_MAC)
+             base::FEATURE_ENABLED_BY_DEFAULT
+#else
+             base::FEATURE_DISABLED_BY_DEFAULT
+#endif
+);
 
 namespace {
 

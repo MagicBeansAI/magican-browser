@@ -449,8 +449,9 @@ class BrowserAutomationHost : public AutomationHost,
   std::vector<raw_ptr<AutomationSession>> lane_sessions_;
   base::RepeatingCallbackList<void(bool)> control_connection_observers_;
   std::unique_ptr<tabs_ui::TabManagement> tab_management_;
-  // Contract v1.3. Null unless kMagicanTablessLanes is on. Destroyed first
-  // in the destructor, while its contents' watchers can still run.
+  // Contract v1.3. Null unless kMagicanTablessLanes is on (by default on
+  // macOS). Destroyed first in the destructor, while its contents' watchers
+  // can still run.
   std::unique_ptr<TablessLaneStore> tabless_;
   // Promoted tab-less keys and the tab keys they became, for attachments
   // made before the promotion (their detach callback names the old key).
