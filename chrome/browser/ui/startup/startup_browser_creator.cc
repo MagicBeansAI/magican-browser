@@ -141,7 +141,7 @@
 
 #if BUILDFLAG(IS_LINUX)
 // Magican: magican: URLs from the .desktop file (P7-linux L12).
-#include "chrome/browser/magican/shell/magican_os_url.h"
+#include "chrome/browser/magican/shell/magican_os_url_hook.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
@@ -1079,10 +1079,12 @@ bool StartupBrowserCreator::ProcessCmdLineImpl(
 
 #if BUILDFLAG(IS_LINUX)
   // Magican: a magican: URL argument (the .desktop file's %U, or its Quick
-  // Automate action) is routed here, once per launch. magican: is not a web
-  // scheme, so the startup tabs below never take it.
-  magican::shell::RouteOsUrlsFromCommandLine(command_line,
-                                             profile_info.profile);
+  // Automate action) is handed on once per launch: queued while the browser
+  // starts, routed at once afterwards. magican: is not a web scheme, so the
+  // startup tabs below never take it.
+  magican::shell::QueueOsUrlsFromCommandLine(
+      command_line, profile_info.profile,
+      process_startup == chrome::startup::IsProcessStartup::kYes);
 #endif
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)

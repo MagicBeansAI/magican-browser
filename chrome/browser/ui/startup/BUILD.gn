@@ -334,7 +334,7 @@ source_set("impl") {
 
   if (is_linux) {
     # magican: URLs from the .desktop file (P7-linux L12).
-    deps += [ "//chrome/browser/magican/shell:os_url" ]
+    deps += [ "//chrome/browser/magican/shell:os_url_hook" ]
   }
 
   if (is_win || is_mac || is_linux || is_chromeos) {

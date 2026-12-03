@@ -7,13 +7,13 @@
 #include <optional>
 #include <utility>
 
-#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/logging.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
+#include "chrome/browser/magican/shell/magican_os_url_hook.h"
 #include "chrome/browser/magican/shell/magican_os_url_rules.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
 #include "chrome/browser/profiles/profile.h"
@@ -116,20 +116,9 @@ void RouteOsUrl(const GURL& url, Profile* profile) {
   }
 }
 
-void RouteOsUrlsFromCommandLine(const base::CommandLine& command_line,
-                                Profile* profile) {
-  for (const auto& arg : command_line.GetArgs()) {
-    // A launch argument is a file name or a URL; only a magican: URL is
-    // ours. An invalid string is not a URL.
-    const GURL url(arg);
-    if (url.is_valid() && url.SchemeIs(chrome::kMagicanScheme)) {
-      RouteOsUrl(url, profile);
-    }
-  }
-}
-
-void OnOsUrlStartupComplete() {
+void StartOsUrlRouting() {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  SetOsUrlRouterAndFlush(&RouteOsUrl);
   if (std::optional<GURL> held = OnBrowserStartupComplete()) {
     OpenTab(nullptr, *held, /*untrusted=*/true);
   }

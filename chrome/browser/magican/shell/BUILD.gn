@@ -51,6 +51,17 @@ source_set("os_url_rules") {
 }
 
 if (is_linux) {
+  # What StartupBrowserCreator calls: a leaf, so it does not pull the shell
+  # and Edge into //chrome/browser/ui/startup (P7-linux L12).
+  source_set("os_url_hook") {
+    sources = [
+      "magican_os_url_hook.cc",
+      "magican_os_url_hook.h",
+    ]
+    public_deps = [ "//url" ]
+    deps = [ "//base" ]
+  }
+
   # The router that acts on it: Edge enrollment, Quick Automate, the
   # attention window and tabs. macOS keeps its own handler in AppController.
   source_set("os_url") {
@@ -60,6 +71,7 @@ if (is_linux) {
     ]
     public_deps = [ "//url" ]
     deps = [
+      ":os_url_hook",
       ":os_url_rules",
       ":shell",
       "//base",
@@ -158,6 +170,7 @@ source_set("shell") {
     deps += [
       "//chrome/browser/magican/os/linux:desktop_bus",
       "//chrome/browser/magican/os/linux:notifications",
+      "//components/keep_alive_registry",
     ]
   }
 }

@@ -57,6 +57,8 @@
 #if BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/os/linux/notifications_linux.h"
 #include "chrome/browser/magican/os/linux/tray_linux.h"
+#include "components/keep_alive_registry/keep_alive_types.h"
+#include "components/keep_alive_registry/scoped_keep_alive.h"
 #endif
 
 namespace magican::shell {
@@ -205,9 +207,17 @@ class MagicanShellController::HotkeyRegistrar
 MagicanShellController::MagicanShellController() {
   // Restart and Quit are the browser's own: always owned. Desktop shows the
   // ⌘Q it binds for Quit (tray.rs:379-382).
+#if BUILDFLAG(IS_LINUX)
+  // Releases the keep-alive the tray holds first.
+  TrayItem quit(TraySlot::kApp,
+                l10n_util::GetStringUTF16(IDS_MAGICAN_TRAY_QUIT),
+                base::BindRepeating(&MagicanShellController::QuitFromTray,
+                                    base::Unretained(this)));
+#else
   TrayItem quit(TraySlot::kApp,
                 l10n_util::GetStringUTF16(IDS_MAGICAN_TRAY_QUIT),
                 base::BindRepeating(&QuitBrowser));
+#endif
 #if BUILDFLAG(IS_LINUX)
   quit.accelerator = ui::Accelerator(ui::VKEY_Q, ui::EF_CONTROL_DOWN);
 #else
@@ -359,11 +369,33 @@ void MagicanShellController::OpenApprovals() {
 }
 
 void MagicanShellController::OnTrayProbed() {
-  if (tray_ && tray_->Availability() == os::OsAvailability::kUnsupported) {
-    LOG(WARNING) << "Magican: no StatusNotifierWatcher on the session bus, so "
-                    "the tray item may not show; Open App stays reachable "
-                    "through the desktop actions and notifications";
+  if (!tray_) {
+    return;
   }
+  if (tray_->Availability() == os::OsAvailability::kSupported) {
+    // The item is the user's way back to the browser, so it must outlive the
+    // last window. Restart stays allowed. BACKGROUND_MODE_MANAGER is the
+    // origin for exactly this ("keep running in the background with a tray
+    // icon"); a Magican origin would need a histogram enum entry.
+    if (!keep_alive_) {
+      keep_alive_ = std::make_unique<ScopedKeepAlive>(
+          KeepAliveOrigin::BACKGROUND_MODE_MANAGER,
+          KeepAliveRestartOption::ENABLED);
+    }
+    return;
+  }
+  // No watcher: nothing shows the item, so a browser with no window would be
+  // an invisible process. It ends with its last window as usual.
+  keep_alive_.reset();
+  LOG(WARNING) << "Magican: no StatusNotifierWatcher on the session bus, so "
+                  "the tray item may not show and the browser will close with "
+                  "its last window; Open App stays reachable through the "
+                  "desktop actions and notifications";
+}
+
+void MagicanShellController::QuitFromTray() {
+  keep_alive_.reset();
+  QuitBrowser();
 }
 #endif
 
@@ -484,6 +516,8 @@ void MagicanShellController::Stop() {
   // They hold the profile, which goes with this Stop().
   notifications_.reset();
   tray_.reset();
+  // With no item left, nothing is a reason to keep the process up.
+  keep_alive_.reset();
 #endif
   HideStatusIcon();
   tray_menu_.RemoveDuty(shell_duty_);

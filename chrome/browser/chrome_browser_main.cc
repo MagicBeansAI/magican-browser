@@ -1801,16 +1801,15 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   }
   // P7-linux L12: Edge on Linux, as on macOS (messages_available stays false:
   // there is no Messages), and the desktop's default URL handler for the OS
-  // seam. A held magican: attention link is handed back now if the shell
-  // never got a profile, before the process singleton passes queued
-  // launches on.
+  // seam. Then magican: URLs from the launch (queued until now) are routed,
+  // before the process singleton passes queued launches on.
   if (auto* profiles = browser_process_->profile_manager()) {
     magican::edge::RegisterEdgeBrowserPlatform(
         magican::edge::CreateNativeEdgeBrowserPlatform());
     magican::edge::MaybeStartEdgeBrowser(*profiles);
   }
   magican::os::SetExternalUrlOpener(&platform_util::OpenExternal);
-  magican::shell::OnOsUrlStartupComplete();
+  magican::shell::StartOsUrlRouting();
 #endif
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)

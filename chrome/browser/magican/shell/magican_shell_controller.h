@@ -27,6 +27,7 @@
 
 class Profile;
 class ProfileManager;
+class ScopedKeepAlive;
 class ScopedProfileKeepAlive;
 class StatusIcon;
 
@@ -166,8 +167,13 @@ class MagicanShellController : public ProfileManagerObserver,
   void ApplyNotification(int previous_count);
   // The notification's Open action: the approvals in the attention window.
   void OpenApprovals();
-  // Notes whether the tray item has a StatusNotifierWatcher to show it.
+  // Notes whether the tray item has a StatusNotifierWatcher to show it. With
+  // one, the browser stays running after its last window closes, as the
+  // macOS menu-bar item does (the app stays up there); without one the
+  // process ends as any Linux browser does, since nothing would show it.
   void OnTrayProbed();
+  // The tray menu's Quit: releases that hold, then quits.
+  void QuitFromTray();
 #endif
   void ShowQuickBox();
   void ToggleQuickBox();
@@ -206,6 +212,8 @@ class MagicanShellController : public ProfileManagerObserver,
   // Created by Start() and gone by Stop(): they hold the profile.
   std::unique_ptr<os::LinuxNotifications> notifications_;
   std::unique_ptr<os::LinuxTray> tray_;
+  // Keeps the browser process alive with no window, while the tray shows.
+  std::unique_ptr<ScopedKeepAlive> keep_alive_;
 #endif
   // Opens not yet matched by a close: a reopen can arrive before the last
   // close's posted notification (self r2 M3).

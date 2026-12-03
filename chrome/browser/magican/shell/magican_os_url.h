@@ -9,17 +9,14 @@
 
 class Profile;
 
-namespace base {
-class CommandLine;
-}
-
 // Routing for the magican: URLs the OS hands the browser (P7-linux L12,
 // plans/work/out/design-C1impl-p7-linux.md §1). Linux only: macOS has its own
 // handler in AppController (-application:openURLs:) and keeps it.
 //
 // The .desktop file passes the URL as an argument (%U, or an Action's
-// Exec), and ProcessSingleton passes it on to a running browser. The
-// StartupBrowserCreator calls RouteOsUrlsFromCommandLine() for every launch.
+// Exec), and ProcessSingleton passes it on to a running browser.
+// StartupBrowserCreator hands every launch's arguments to the hook in
+// magican_os_url_hook.h, which queues them until StartOsUrlRouting().
 namespace magican::shell {
 
 // Acts on one URL on the UI thread, in this order:
@@ -38,14 +35,12 @@ namespace magican::shell {
 // Anything that is not a magican: URL is ignored.
 void RouteOsUrl(const GURL& url, Profile* profile);
 
-// RouteOsUrl() for each argument of `command_line` that is a magican: URL.
-// Tab opens are posted, so a window the launch itself creates is reused.
-void RouteOsUrlsFromCommandLine(const base::CommandLine& command_line,
-                                Profile* profile);
-
-// Called once startup has finished, from the browser's main parts. Opens a
-// held attention link as a tab when the shell never got a profile.
-void OnOsUrlStartupComplete();
+// Registers RouteOsUrl() with the launch hook (magican_os_url_hook.h), routes
+// the magican: URLs queued while the browser started, and hands a held
+// attention link back as a tab when the shell never got a profile. Called
+// once, on the UI thread, from the browser's main parts, after Edge and the
+// shell are up and before the process singleton passes on queued launches.
+void StartOsUrlRouting();
 
 }  // namespace magican::shell
 
