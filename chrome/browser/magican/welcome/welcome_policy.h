@@ -17,6 +17,8 @@ namespace magican::welcome {
 
 void RegisterWelcomePrefs(PrefRegistrySimple& registry);
 bool AllowsWelcomeOnStartup(const base::CommandLine& command_line);
+bool HasPendingWelcomeImportRelaunch(const PrefService& prefs);
+void SetPendingWelcomeImportRelaunch(PrefService& prefs, bool pending);
 
 // First-run Prepare arms this once. The first new tab consumes it so Home
 // can default that profile to Lite without changing an existing profile.

@@ -10,6 +10,8 @@ namespace magican::welcome {
 inline constexpr char kWelcomeAlias[] = "magican://welcome/";
 inline constexpr char kWelcomeHost[] = "magican-welcome";
 inline constexpr char kWelcomeUrl[] = "chrome://magican-welcome/";
+inline constexpr char kWelcomeImportResumeUrl[] =
+    "chrome://magican-welcome/#return-from-import";
 inline constexpr char kWelcomeDevUrlSwitch[] = "magican-onboarding-dev-url";
 
 }  // namespace magican::welcome

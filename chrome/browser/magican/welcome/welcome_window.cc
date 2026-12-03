@@ -129,13 +129,17 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     return tag ? tag->window.get() : nullptr;
   }
 
-  bool Show(const std::optional<GURL>& dev_url) {
+  bool Show(const std::optional<GURL>& dev_url, bool resume_import = false) {
     if (!profile_) {
       return false;
     }
     if (widget_ && !widget_->IsClosed()) {
       if (dev_url.has_value() != IsPreview()) {
         return false;
+      }
+      if (resume_import &&
+          contents_->GetLastCommittedURL() != GURL(kWelcomeImportResumeUrl)) {
+        LoadWindowUrl(GURL(kWelcomeImportResumeUrl));
       }
       widget_->Show();
       widget_->Activate();
@@ -186,10 +190,8 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     widget_->Init(std::move(params));
     widget_observation_.Observe(widget_.get());
 
-    content::NavigationController::LoadURLParams load{
-        dev_url.value_or(GURL(kWelcomeUrl))};
-    load.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-    contents_->GetController().LoadURLWithParams(load);
+    LoadWindowUrl(dev_url.value_or(
+        GURL(resume_import ? kWelcomeImportResumeUrl : kWelcomeUrl)));
     widget_->Show();
     web_view_->RequestFocus();
     return widget_->IsVisible();
@@ -292,6 +294,12 @@ class WelcomeWindow : public base::SupportsUserData::Data,
   }
 
  private:
+  void LoadWindowUrl(const GURL& url) {
+    content::NavigationController::LoadURLParams load{url};
+    load.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+    contents_->GetController().LoadURLWithParams(load);
+  }
+
   bool IsAllowedWindowUrl(const GURL& target) const {
     if (dev_origin_) {
       return target.SchemeIsHTTPOrHTTPS() && !target.has_username() &&
@@ -301,8 +309,12 @@ class WelcomeWindow : public base::SupportsUserData::Data,
   }
 
   void MaybeOpenBrowserLink(const GURL& target) {
-    if (!IsPackaged() ||
-        contents_->GetLastCommittedURL() != GURL(kWelcomeUrl)) {
+    if (!IsPackaged()) {
+      return;
+    }
+    const GURL& current = contents_->GetLastCommittedURL();
+    if (current != GURL(kWelcomeUrl) &&
+        current != GURL(kWelcomeImportResumeUrl)) {
       return;
     }
     const bool browse = target == GURL(kNewTabUrl);
@@ -464,6 +476,25 @@ void FocusWelcomeWindow(Profile& profile) {
   auto* window = static_cast<WelcomeWindow*>(profile.GetUserData(kWindowKey));
   if (window && window->IsPackaged()) {
     window->Show(std::nullopt);
+  }
+}
+
+void PrepareWelcomeImportRelaunch(Profile& profile) {
+  auto* window = static_cast<WelcomeWindow*>(profile.GetUserData(kWindowKey));
+  if (window && window->IsPackaged()) {
+    SetPendingWelcomeImportRelaunch(*profile.GetPrefs(), true);
+  }
+}
+
+void ResumeWelcomeAfterImport(Profile& profile) {
+  if (!HasPendingWelcomeImportRelaunch(*profile.GetPrefs())) {
+    FocusWelcomeWindow(profile);
+    return;
+  }
+  if (CanShow(profile, *base::CommandLine::ForCurrentProcess()) &&
+      HasWelcomeAssets() &&
+      GetOrCreateWindow(profile).Show(std::nullopt, /*resume_import=*/true)) {
+    SetPendingWelcomeImportRelaunch(*profile.GetPrefs(), false);
   }
 }
 

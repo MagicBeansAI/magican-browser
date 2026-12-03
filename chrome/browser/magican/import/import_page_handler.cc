@@ -31,9 +31,9 @@
 #include "chrome/browser/importer/chromium_profile_discovery.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/magican/import/import_constants.h"
-#include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/magican/import/safari_import_platform.h"
 #include "chrome/browser/magican/import/safari_zip_import_client.h"
+#include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -78,6 +78,13 @@ constexpr char kInvokeMessage[] = "magicanInvoke";
 constexpr char kChromiumSourcePrefix[] = "chromium:";
 constexpr char kSafariSource[] = "safari";
 constexpr char kSafariResumeUrl[] = "chrome://magican-import/#safari";
+
+void RestartForSafari(Profile& profile, const GURL& resume_url) {
+  if (resume_url == browser_import::SafariImportFromWelcomeUrl()) {
+    welcome::PrepareWelcomeImportRelaunch(profile);
+  }
+  chrome::AttemptRestart();
+}
 
 // A home page is shown, never followed; longer ones are not sent.
 constexpr size_t kMaxHomePageDisplayLength = 2048;
@@ -295,12 +302,20 @@ void ImportPageHandler::RegisterMessages() {
 
 void ImportPageHandler::HandleReturnToWelcome(const base::ListValue& args) {
   auto* frame = PageFrame();
-  if (!args.empty() || !frame || !frame->IsActive() ||
-      frame->GetLastCommittedURL() != browser_import::ImportFromWelcomeUrl() ||
+  if (!args.empty() || !frame || !frame->IsActive()) {
+    return;
+  }
+  const GURL& url = frame->GetLastCommittedURL();
+  const bool relaunched = url == browser_import::SafariImportFromWelcomeUrl();
+  if ((!relaunched && url != browser_import::ImportFromWelcomeUrl()) ||
       !frame->ConsumeTransientUserActivation()) {
     return;
   }
-  welcome::FocusWelcomeWindow(*profile_);
+  if (relaunched) {
+    welcome::ResumeWelcomeAfterImport(*profile_);
+  } else {
+    welcome::FocusWelcomeWindow(*profile_);
+  }
 }
 
 void ImportPageHandler::OnJavascriptDisallowed() {
@@ -431,7 +446,7 @@ void ImportPageHandler::HandleInvoke(const base::ListValue& args) {
 }
 
 void ImportPageHandler::RelaunchAndResume(const base::Value& callback_id,
-                                          content::RenderFrameHost* frame) {
+                                         content::RenderFrameHost* frame) {
   if (!frame->ConsumeTransientUserActivation()) {
     Reject(callback_id, ErrorCode::kNeedsUserActivation);
     return;
@@ -442,9 +457,14 @@ void ImportPageHandler::RelaunchAndResume(const base::Value& callback_id,
   }
   ResolveJavascriptCallback(callback_id, base::DictValue());
   content::WebContents* contents = web_ui()->GetWebContents();
-  const GURL resume(kSafariResumeUrl);
-  if (contents->GetLastCommittedURL() == resume) {
-    chrome::AttemptRestart();
+  const GURL& current = contents->GetLastCommittedURL();
+  const GURL welcome_resume = browser_import::SafariImportFromWelcomeUrl();
+  const bool from_welcome =
+      current == browser_import::ImportFromWelcomeUrl() ||
+      current == welcome_resume;
+  const GURL resume = from_welcome ? welcome_resume : GURL(kSafariResumeUrl);
+  if (current == resume) {
+    RestartForSafari(*profile_, resume);
     return;
   }
   Observe(contents);
@@ -458,9 +478,11 @@ void ImportPageHandler::DidFinishNavigation(
     return;
   }
   Observe(nullptr);
+  const GURL& url = navigation->GetURL();
   if (navigation->HasCommitted() && !navigation->IsErrorPage() &&
-      navigation->GetURL() == GURL(kSafariResumeUrl)) {
-    chrome::AttemptRestart();
+      (url == GURL(kSafariResumeUrl) ||
+       url == browser_import::SafariImportFromWelcomeUrl())) {
+    RestartForSafari(*profile_, url);
   }
 }
 

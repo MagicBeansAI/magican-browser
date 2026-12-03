@@ -13,6 +13,21 @@
 namespace magican::welcome {
 namespace {
 
+TEST(WelcomePolicyTest, SafariRelaunchContinuationBelongsToOneProfile) {
+  TestingPrefServiceSimple source;
+  TestingPrefServiceSimple other;
+  RegisterWelcomePrefs(*source.registry());
+  RegisterWelcomePrefs(*other.registry());
+
+  SetPendingWelcomeImportRelaunch(source, true);
+  EXPECT_TRUE(HasPendingWelcomeImportRelaunch(source));
+  EXPECT_FALSE(HasPendingWelcomeImportRelaunch(other));
+
+  SetPendingWelcomeImportRelaunch(source, false);
+  EXPECT_FALSE(HasPendingWelcomeImportRelaunch(source));
+  EXPECT_FALSE(HasPendingWelcomeImportRelaunch(other));
+}
+
 TEST(WelcomePolicyTest, ForwardedLaunchControlsPendingWelcome) {
   TestingPrefServiceSimple first_profile;
   TestingPrefServiceSimple other_profile;

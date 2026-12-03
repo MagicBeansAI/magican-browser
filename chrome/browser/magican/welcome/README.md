@@ -16,7 +16,10 @@ off to the first normal browser window in the same process or after a
 restart. Showing the packaged window completes the display state. Setup
 progress belongs to the setup engine. Headless, test, app and kiosk paths
 skip automatic display. Settings → Appearance → Welcome to Magican can
-reopen the frameless window. Browser import opens in a separate tab.
+reopen the frameless window. Browser import opens in a separate tab. When
+Safari's direct import relaunches Magican, the restored tab can return to
+the initiating profile's Welcome. The return checks setup readiness before
+showing Bring your stuff, including if Welcome has already been reopened.
 
 Non-official debug builds can open the Vite preview with
 `--magican-onboarding-dev-url=http://127.0.0.1:5173/`. The preview accepts

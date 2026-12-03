@@ -20,6 +20,10 @@ inline GURL ImportFromWelcomeUrl() {
   return GURL(kImportUrl).Resolve("#from-welcome");
 }
 
+inline GURL SafariImportFromWelcomeUrl() {
+  return GURL(kImportUrl).Resolve("#from-welcome-safari");
+}
+
 }  // namespace magican::browser_import
 
 #endif  // CHROME_BROWSER_MAGICAN_IMPORT_IMPORT_CONSTANTS_H_
