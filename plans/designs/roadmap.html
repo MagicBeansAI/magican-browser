@@ -74,8 +74,8 @@
       <tr><td>3 · Fused and branded</td><td><b>Go</b> (browse), <b>Do</b> (chat and task), <b>Teach</b> (Tutor). The contextual <b>Thread</b>. The <b>Loom</b> (crew and conversations). The new tab is the <b>feed</b>. <b>Tab purposes</b>. Full branding and theming.</td><td>Existing screens in side panels, the NTP and tabs. Three native pieces only.</td><td><span class="st s-v1">v1 path</span></td></tr>
       <tr><td>4 · Wheel</td><td>One driver per tab, enforced by the browser: you ⇄ Magican, input takeover and hand-back.</td><td>Phase 1 overlay and Stop controls. Today's hand-off rules become wheel moves.</td><td><span class="st s-v1">v1 complete</span></td></tr>
       <tr><td>Later</td><td>Tape (run record, Branch, Keep as routine), lanes as storage partitions, apps as top-level tabs, browser-side egress enforcement, Circle in the browser, native polish of the Loom and Thread.</td><td>Designed when each starts.</td><td><span class="st s-later">deferred</span></td></tr>
-      <tr><td>Iroh track</td><td>The existing milestones continue: m1 identity, peers and invites; m2 public relays; join-and-share (<code>magician-iroh</code>).</td><td>Stays in Magician (Rust). The browser shows peers through Magician's API.</td><td><span class="st s-track">parallel</span></td></tr>
-      <tr><td>R · Remote (optional)</td><td>Server Magician. The Mac is client, browser and controller.</td><td>A browser-owned helper (the Phase 2 Edge client plus <code>magician-iroh</code>) relays into <code>browser.sock</code>.</td><td><span class="st s-track">parallel</span></td></tr>
+      <tr><td>Iroh track</td><td>m1 (identity, peers, invites) and m2 (public relays) are merged into meetable_bot (30 Nov, <code>45227529b</code>). Still to build: reaching milestone 2 (device pipe, <code>peer_key</code>, phone pipe) and join-and-share slices 3 to 6.</td><td>Stays in Magician (Rust). The browser shows peers through Magician's API.</td><td><span class="st s-track">parallel</span></td></tr>
+      <tr><td>R · Remote (optional)</td><td>Server Magician. The Mac is client, browser and controller.</td><td>A browser-owned helper (iroh transport only; the Edge client lives in the browser process) relays into <code>browser.sock</code>. Plan: <code>work/phase-3-4-lanes.md</code>, "Setup split and remote reach (user decisions, 2 Dec 16:40)".</td><td><span class="st s-track">parallel</span></td></tr>
       <tr><td>Ship track</td><td>Single updater for browser and backend; signing and notarisation; Widevine, passkey and Safe Browsing applications.</td><td>Any time after Phase 2</td><td><span class="st s-track">parallel</span></td></tr>
     </table></div>
   </section>
@@ -134,12 +134,12 @@
     <div class="kicker">5 · Tracks, acceptance, kickoff</div>
     <h2>Running alongside</h2>
     <div class="grid3">
-      <div class="card"><h3>Iroh</h3><p>m1, m2 and join-and-share continue in <code>magician-iroh</code>. The browser only draws peers from Magician's API (Study 4's rule). Peers-wire compiled into Chromium stays parked.</p></div>
+      <div class="card"><h3>Iroh</h3><p>m1 and m2 are merged into meetable_bot (30 Nov 23:44 IST, <code>45227529b</code>); every server runs an iroh endpoint by default. Still not built: reaching milestone 2 (<code>/magican/device-pipe/1</code>, <code>peer_key</code>, phone pipe) and join-and-share slices 3 to 6 (<code>magician-iroh</code>). Audit: <code>work/out/tunnels-iroh-setup-audit.md</code>. The browser only draws peers from Magician's API (Study 4's rule). Peers-wire compiled into Chromium stays parked.</p></div>
       <div class="card"><h3>R · Remote backend (optional)</h3><p>Server side:</p><ul>
         <li>Magician on Linux in credentials auth mode behind TLS. <code>:8081</code> is never published.</li>
         <li>ONNX or hosted models in place of MLX. Hosted v2 embeddings with egress consent.</li>
         <li>R2 restore cutover, with one live writer per scope.</li>
-      </ul><p>Mac side: a browser-owned helper (the Edge client plus <code>magician-iroh</code>) connects over iroh, with no open ports, and relays into <code>browser.sock</code>. Each command costs one round trip, which still needs measuring.</p></div>
+      </ul><p>Mac side: a browser-owned helper (the iroh transport; the Edge client already lives in the browser process) connects over iroh, with no open ports, and relays into <code>browser.sock</code>. Each command costs one round trip, which still needs measuring.</p></div>
       <div class="card"><h3>Ship</h3><p>A single updater for browser and backend, signing and notarisation, and the Widevine, passkey and Safe Browsing applications (A has drafted the text). Can start any time after Phase 2.</p></div>
     </div>
     <div class="grid2" style="margin-top:12px">

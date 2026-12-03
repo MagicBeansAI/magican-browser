@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-76 -785 4452 1174" width="445" height="117" role="img" aria-label="Magican">
+<!-- PROPOSAL C (Drawn) for the Magican wordmark. Not approved: A or the user chooses.
+     Hand-drawn vector (no font); outlined (no font needed). Fredoka/Nunito: SIL Open Font License 1.1.
+     Ink follows the OS scheme; for fixed colours replace the fill. -->
+<style>svg{color:#2b2230;fill:currentColor}@media (prefers-color-scheme:dark){svg{color:#f6ecf4}}</style>
+<defs><radialGradient id="wm-orb-hi" cx=".34" cy=".3" r=".75"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".35"/></radialGradient></defs>
+<g fill="currentColor"><g transform="scale(12.5) translate(0 -60)"><path d="M0 20V60M0 33A13 13 0 0 1 26 33V60M26 33A13 13 0 0 1 52 33V60M92 20A20 20 0 1 0 92 60A20 20 0 1 0 92 20ZM112 20V60M152 20A20 20 0 1 0 152 60A20 20 0 1 0 152 20ZM172 20V63C172 77 163 85 152 85C145 85 140 82 137 78M191 20V60M243.1 25.9A20 20 0 1 0 243.1 54.1M278 20A20 20 0 1 0 278 60A20 20 0 1 0 278 20ZM298 20V60M318 20V60M318 33A13 13 0 0 1 344 33V60" fill="none" stroke="currentColor" style="fill:none;stroke:currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="191" cy="5" r="6.2"/><circle cx="137" cy="78" r="6.6"/></g></g>
+</svg>

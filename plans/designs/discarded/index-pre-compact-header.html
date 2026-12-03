@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magican browser · design</title>
+<!--
+  Single source of truth for Magican browser design.
+  Every design page (palettes, components, wireframes, screen mocks, architecture)
+  is listed in PAGES below and nowhere else. To add one: put the .html file in this
+  folder and add one entry to PAGES. Superseded work moves to discarded/ and leaves PAGES.
+  Deep links: #<id> opens a page; #<id>/<fragment> also passes #<fragment> to that page
+  (e.g. #s4/ask opens the Ask scene of Wheel & Tape).
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --plaster: #e7e0d2;
+    --ink: #1c1915;
+    --ink-soft: #5c564c;
+    --paper: #f7f3ea;
+    --line: #ddd4c4;
+    --accent: #8d4e22;
+    --serif: "Fraunces", Palatino, serif;
+    --sans: "Outfit", "Avenir Next", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    color: var(--ink);
+    background: var(--plaster);
+    font: 400 15px/1.4 var(--sans);
+  }
+  header {
+    display: flex;
+    align-items: flex-end;
+    gap: 22px;
+    flex-wrap: wrap;
+    padding: 10px 18px 12px;
+    border-bottom: 1px solid var(--line);
+    background: rgb(247 243 234 / 92%);
+  }
+  .brand { display: grid; gap: 1px; margin-right: auto; align-self: center; }
+  .brand strong { font: 560 18px/1.1 var(--serif); letter-spacing: -0.03em; }
+  .brand span { color: var(--ink-soft); font-size: 12px; }
+  nav { display: flex; flex-wrap: wrap; gap: 14px 18px; }
+  .group { display: grid; gap: 4px; }
+  .group > span {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+    padding-left: 2px;
+  }
+  .group > div { display: flex; flex-wrap: wrap; gap: 6px; }
+  nav button {
+    display: grid;
+    gap: 1px;
+    text-align: left;
+    padding: 6px 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: transparent;
+    cursor: pointer;
+    color: inherit;
+    font: inherit;
+    font-size: 14px;
+  }
+  nav button small { color: var(--ink-soft); font-size: 11.5px; }
+  nav button:hover { border-color: #c8bca8; }
+  nav button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  nav button[aria-pressed="true"] small { color: #c9c1b4; }
+  nav button:focus-visible, .solo:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .solo {
+    align-self: center;
+    font-size: 12px;
+    color: var(--ink-soft);
+    text-decoration: none;
+    border-bottom: 1px dotted currentColor;
+  }
+  .solo:hover { color: var(--ink); }
+  .stage { flex: 1; min-height: 0; position: relative; background: #ddd6c8; }
+  iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: var(--paper);
+  }
+  iframe[hidden] { display: none; }
+  @media (max-width: 640px) {
+    header { padding: 10px 16px 12px; gap: 12px; }
+    nav button small { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <strong>Magican browser</strong>
+    <span>Design · single source of truth</span>
+  </div>
+  <nav aria-label="Design pages"></nav>
+  <a class="solo" href="#" target="_blank" rel="noopener">Open alone ↗</a>
+</header>
+<div class="stage"></div>
+<script>
+(() => {
+  // Group order is fixed; a group appears only once it has a page.
+  const GROUPS = ["Foundations", "Components", "Wireframes", "Screens", "Architecture"];
+  const PAGES = [
+    { id: "lang", group: "Foundations",  title: "Design language", sub: "Principles, materials, colour, themes, elements", src: "design-language.html" },
+    { id: "brand", group: "Foundations", title: "Brand mark",      sub: "Approved star at every size · 3 wordmark proposals · 5 animated marks · usage", src: "brand-mark.html" },
+    { id: "motion", group: "Foundations", title: "Motion & delight", sub: "Proposal · 7 principles · tokens CSS ↔ C++ · 11 live moments · animated star · budget", src: "motion-and-delight.html" },
+    { id: "s4",   group: "Screens",      title: "Wheel & Tape",    sub: "Work & Power modes · 14 scenes · Go · Do · Teach · 40 tabs · one app",               src: "study4-wheel-and-tape.html" },
+    { id: "s5",   group: "Screens",      title: "Mobile",          sub: "iOS + Android · 11 scenes · intent-first · run pill · wheel on the phone", src: "study5-mobile.html" },
+    { id: "lite", group: "Screens",      title: "Drop · Lite",     sub: "DRAFT, in progress · Lite = Drop inside the fused browser · Lite / Work / Power switch · generative UI", src: "drop-lite.html" },
+    { id: "drop", group: "Screens",      title: "Drop · concept",  sub: "Original concept (reference) · phone + interactions · say it, then say yes · 9 scenes · kept until Study 5 absorbs it", src: "drop.html" },
+    { id: "fit",  group: "Architecture", title: "How it fits",     sub: "Verified review · phases · browser features & licences · 5 decisions incl. R2 backup", src: "how-it-fits.html" },
+    { id: "road", group: "Architecture", title: "Roadmap",         sub: "Phase 3 fused & branded · Phase 4 Wheel = v1 · tracks", src: "roadmap.html" },
+  ];
+  const DEFAULT = "s4";
+
+  const nav = document.querySelector("nav");
+  const stage = document.querySelector(".stage");
+  const solo = document.querySelector(".solo");
+  const frames = new Map();
+  const buttons = new Map();
+
+  for (const group of GROUPS) {
+    const pages = PAGES.filter((p) => p.group === group);
+    if (!pages.length) continue;
+    const wrap = document.createElement("div");
+    wrap.className = "group";
+    const label = document.createElement("span");
+    label.textContent = group;
+    const row = document.createElement("div");
+    for (const page of pages) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.page = page.id;
+      b.setAttribute("aria-pressed", "false");
+      b.append(page.title);
+      const small = document.createElement("small");
+      small.textContent = page.sub;
+      b.append(small);
+      row.append(b);
+      buttons.set(page.id, b);
+    }
+    wrap.append(label, row);
+    nav.append(wrap);
+  }
+
+  const show = (id, fragment) => {
+    const page = PAGES.find((p) => p.id === id) || PAGES.find((p) => p.id === DEFAULT);
+    const url = page.src + (fragment ? "#" + fragment : "");
+    let frame = frames.get(page.id);
+    if (!frame) {
+      // Pages load on first visit only.
+      frame = document.createElement("iframe");
+      frame.title = page.title;
+      frame.src = url;
+      stage.append(frame);
+      frames.set(page.id, frame);
+    } else if (fragment) {
+      frame.src = url;
+    }
+    for (const [pid, f] of frames) f.hidden = pid !== page.id;
+    for (const [pid, b] of buttons) b.setAttribute("aria-pressed", String(pid === page.id));
+    solo.href = url;
+    document.title = page.title + " · Magican browser design";
+    history.replaceState(null, "", "#" + page.id + (fragment ? "/" + fragment : ""));
+  };
+
+  nav.addEventListener("click", (event) => {
+    const b = event.target.closest("button[data-page]");
+    if (b) show(b.dataset.page);
+  });
+  const route = () => {
+    const [id, ...rest] = location.hash.slice(1).split("/");
+    show(id || DEFAULT, rest.join("/"));
+  };
+  window.addEventListener("hashchange", route);
+  route();
+})();
+</script>
+</body>
+</html>

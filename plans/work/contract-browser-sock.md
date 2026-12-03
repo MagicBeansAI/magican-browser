@@ -11,7 +11,7 @@ How the Rust core reaches the Magican browser's restricted automation client. De
 ## Framing
 - JSON CDP messages, each followed by one NUL byte (`\0`). This is exactly the JSON mode of Chromium's `--remote-debugging-pipe` (`S/content/browser/devtools/devtools_pipe_handler.cc:296`), so the browser side reuses that reader and writer. No CBOR in v0.
 - Messages are UTF-8 JSON objects in standard CDP shape: requests `{id, method, params?, sessionId?}`, responses `{id, result}` or `{id, error:{code,message}}`, events `{method, params, sessionId?}`.
-- Maximum message size: the mock enforces 64 MiB; C2 sets the real limit. Oversize closes the connection.
+- Maximum message size: 16 MiB inbound (client → browser), per C2 §4.4. Oversize inbound closes the connection. Outbound responses up to 64 MiB; a larger response is replaced with error -32003 "response too large".
 
 ## Handshake
 The first client message must be:

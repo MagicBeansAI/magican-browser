@@ -601,6 +601,116 @@
   html[data-ui="light"] .scene-btn[aria-current="step"] { border-color: rgb(107 79 224 / 50%); background: linear-gradient(180deg, rgb(143 114 255 / 10%), var(--ink-1)); }
   html[data-ui="light"] .t-frame { color: #5a3fd0; } html[data-ui="light"] .t-paper { color: #c43a3a; } html[data-ui="light"] .t-over { color: #157a55; }
   html[data-ui="light"] .bench { background: linear-gradient(180deg, var(--ink-1), var(--ink-2)); }
+  #mobileMode { justify-self: end; }
+  .ml-browser { display: flex; flex-direction: column; background: var(--mg-bg); color: var(--mg-ink); font-family: var(--mg-font); }
+  .ml-top { display: flex; gap: 7px; align-items: center; justify-content: space-between; padding: 5px 13px 8px; position: relative; z-index: 3; }
+  .ml-top h2 { margin: 0; font: 650 24px/1.1 var(--mg-display); }
+  .ml-top small, .ml-hint { color: var(--mg-ink-2); font-size: 11px; }
+  .ml-controls { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .ml-btn { border: 1px solid currentColor; border-radius: 99px; padding: 5px 8px; min-height: 32px; font-size: 11px; font-weight: 700; }
+  .ml-btn:hover, .ml-btn[aria-pressed="true"] { background: color-mix(in srgb, currentColor 10%, transparent); }
+  .ml-btn:disabled { opacity: .58; cursor: default; }
+  .ml-btn.ml-yes { border-color: transparent; color: #422449; background: #fff1f5; }
+  .ml-browser .ml-btn:focus-visible, .ml-system .ml-btn:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  .ml-feed { flex: 1; min-height: 0; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; scroll-padding-block: 5px; }
+  .ml-drop { color: #fff; display: flex; flex-direction: column; justify-content: space-between; min-height: calc(100% - 20px); gap: 8px; padding: 13px; margin: 5px 9px 13px; border-radius: 24px; scroll-snap-align: start; scroll-snap-stop: always; }
+  .ml-drop h3, .ml-panel h3 { margin: 0; font: 650 26px/1.03 var(--mg-display); }
+  .ml-drop h3 { max-width: 18ch; }
+  .ml-drop p { margin: 0; }
+  .ml-drop summary { cursor: pointer; }
+  .ml-drop .ml-proof { font-size: 10px; }
+  .ml-drop .ml-proof p { margin-top: 4px; }
+  .ml-drop small { display: block; font-size: 11px; }
+  .ml-drop[data-tone="rose"], .ml-rose { background: radial-gradient(ellipse at 100% 95%, #924975, #532c63 65%, #322344); }
+  .ml-drop[data-tone="blue"], .ml-blue { background: radial-gradient(ellipse at 96% 95%, #485db5, #252454 70%); }
+  .ml-drop[data-tone="green"], .ml-green { background: radial-gradient(ellipse at 94% 98%, #29735a, #143b31 72%); }
+  .ml-drop[data-tone="gold"], .ml-gold { background: radial-gradient(ellipse at 94% 98%, #78502b, #4b2a21 72%); }
+  .ml-drop[data-tone="end"] { background: radial-gradient(ellipse at 94% 98%, #403665, #221d36 72%); min-height: calc(100% - 18px); scroll-snap-align: end; }
+  .ml-visual { min-height: 90px; border-radius: 13px; padding: 9px; background: rgb(255 255 255 / 12%); display: grid; align-content: center; gap: 6px; }
+  .ml-picks { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; }
+  .ml-pick { border: 1px solid rgb(255 255 255 / 60%); border-radius: 9px; padding: 4px; display: grid; text-align: center; gap: 2px; font-size: 9px; min-width: 0; }
+  .ml-pick[aria-pressed="true"] { background: #f5dcf0; color: #37233f; }
+  .ml-obj { display: grid; align-items: center; min-height: 35px; border-radius: 6px; font-size: 19px; background: #e7cadb; color: #4e3055; }
+  .ml-inbox-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; padding: 6px 8px; border-radius: 7px; background: #ecf6ed; color: #1a3e2d; }
+  .ml-receipt { background: #f2edff; color: #392758; border-radius: 8px; padding: 9px; box-shadow: 0 8px 14px #17123060; }
+  .ml-receipt b { font-size: 22px; }
+  .ml-bars { display: flex; gap: 3px; }
+  .ml-bars i { flex: 1; height: 6px; background: #aeecc9; border-radius: 3px; }
+  .ml-wave { display: flex; height: 34px; gap: 3px; align-items: center; }
+  .ml-wave i { flex: 1; max-width: 4px; border-radius: 3px; background: #fdd7ea; }
+  .ml-bar { display: flex; align-items: center; gap: 6px; min-height: 35px; }
+  .ml-bar .omni, .ml-bar .dom { min-width: 0; flex: 1; justify-content: flex-start; padding-left: 8px; }
+  .ml-bar .orb { width: 32px; height: 32px; flex: none; }
+  .ml-bar [data-lite-hold] { touch-action: none; }
+  .ml-dock { position: relative; }
+  .ml-listen, .ml-echo { padding: 6px 12px; margin: 0; color: var(--mg-ink); background: var(--mg-surface); border-top: 1px solid var(--mg-line); font-size: 11px; }
+  .ml-listen p { margin: 0 0 4px; }
+  .ml-nav { display: flex; justify-content: space-between; padding: 3px 13px 6px; }
+  .ml-nav .ml-btn { min-height: 27px; padding: 3px 8px; }
+  .ml-panel { display: grid; align-content: start; gap: 9px; padding: 12px; overflow: auto; }
+  .ml-panel p, .ml-panel h4 { margin: 0; }
+  .ml-paper, .ml-paper-row { background: var(--mg-card); color: var(--mg-ink); border: 1px solid var(--mg-line); padding: 10px; border-radius: 13px; }
+  .ml-paper { display: grid; gap: 8px; }
+  .ml-paper-row { display: flex; gap: 8px; align-items: center; }
+  .ml-paper-row strong { flex: 1; }
+  .ml-system .ind { color: inherit; }
+  .ml-system .ml-overlay { position: absolute; inset: 52px 10px auto; z-index: 5; }
+  .ml-system .ml-showcase { position: absolute; left: 10px; right: 10px; bottom: 76px; display: grid; gap: 7px; }
+  .ml-system .ml-showcase h3 { margin: 0; font-size: 15px; }
+  .ml-system .lk-bot { left: 13px; right: 13px; align-items: center; gap: 7px; bottom: 23px; }
+  .ml-system .lk-bot .ml-btn { background: color-mix(in srgb, currentColor 12%, transparent); }
+  .ml-system .nt { width: 100%; text-align: left; }
+  .ml-system .ml-sys-art { padding: 8px; margin: 6px 0; border-radius: 11px; color: white; }
+  .ml-sys-art .ml-visual { min-height: 45px; }
+  .ml-auth { position: absolute; inset: auto 0 0; z-index: 95; background: var(--sys-1); color: var(--sys-fg); padding: 16px 13px 27px; border-radius: 21px 21px 0 0; box-shadow: 0 -10px 70px rgb(0 0 0 / 45%); display: grid; gap: 7px; }
+  .ml-auth h3, .ml-auth p { margin: 0; }
+  .ml-auth input { width: 100%; min-height: 34px; padding: 6px; background: var(--sys-bg); color: var(--sys-fg); border: 1px solid currentColor; border-radius: 7px; }
+  .ml-auth .ml-controls { justify-content: flex-end; }
+  .ml-island-run { display: flex; gap: 4px; align-items: center; justify-content: space-between; color: #fff; width: 100%; }
+  .ml-steps { padding-left: 19px; margin: 0; }
+  .ml-steps li + li { margin-top: 6px; }
+  .ml-roles { display: flex; flex-wrap: wrap; gap: 4px; }
+  .ml-lesson { background: #fffbf4; color: #322e41; display: grid; gap: 7px; padding: 10px; border-radius: 10px; }
+  .ml-triangle { width: 80px; height: 65px; background: linear-gradient(38deg, transparent 49%, #2653b6 50% 52%, transparent 53%); border-left: 4px solid #2f8f6a; border-bottom: 4px solid #2f8f6a; }
+  .ml-power { background: var(--ink-2); color: var(--fg); padding: 5px 8px; border-bottom: 1px solid var(--line); z-index: 72; }
+  .ml-power summary { cursor: pointer; font-size: 11px; font-weight: 700; }
+  .ml-power p { margin: 3px 0 0; font-size: 11px; }
+  @media (max-width: 980px) { #mobileMode { justify-self: start; } }
+  .ml-address input { width: 100%; min-width: 0; color: inherit; border: 0; background: transparent; font: inherit; }
+  .ml-address button { padding: 3px 6px; font-size: 14px; }
+  .ml-address { display: flex; align-items: center; }
+  .ml-address input::placeholder { color: var(--fg-2); opacity: 1; }
+  .ml-slides { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; }
+  .ml-slides span { background: #f4eaf7; border-radius: 4px; color: #4a2d58; padding: 12px 3px; text-align: center; font-size: 10px; font-weight: 750; }
+  .ml-page-explain { position: absolute; right: 8px; bottom: 8px; z-index: 4; border-radius: 9px; color: #fff; background: #624693; padding: 8px; }
+  html[data-ui="light"] { --fg-3: #6e685e; }
+  html[data-ui="dark"] { --fg-3: #a0a7b8; }
+  #next.btn.primary { background: #6a4ad0; }
+  #phones .stp.waiting { color: #805011; }
+  #phones:not(.lf) .stp.waiting { color: #ffcc81; }
+  #phones .sbar > .ph { color: var(--mg-ink); }
+  .ml-visual.ml-picks { min-height: 139px; align-content: center; }
+  .ml-pick .ml-obj { min-height: 66px; position: relative; overflow: hidden; background: radial-gradient(ellipse at 45% 75%,#cce0cd,#f5efee 80%); }
+  .ml-obj::before,.ml-obj::after { content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); }
+  [data-id="tea"] .ml-obj::before { width: 27px; height: 30px; border-radius: 4px 4px 6px 6px; background: linear-gradient(90deg,#21473d,#5e8d69 42%,#32594c); box-shadow: 5px 7px 9px #6d484a48; }
+  [data-id="tea"] .ml-obj::after { width: 24px; height: 9px; border-block: 1px solid #a7bc91; }
+  [data-id="mug"] .ml-obj { background: radial-gradient(ellipse at 45% 75%,#d6bde0,#f9f0f9 80%); }
+  [data-id="mug"] .ml-obj::before { width: 26px; height: 25px; border-radius: 3px 3px 11px 11px; background: linear-gradient(100deg,#553b79,#a58bc1 50%,#745b96); box-shadow: 4px 6px 8px #58436260; }
+  [data-id="mug"] .ml-obj::after { width: 9px; height: 13px; border: 3px solid #805caa; border-radius: 0 100% 100% 0; margin-left: 15px; }
+  [data-id="notes"] .ml-obj { background: radial-gradient(ellipse at 45% 75%,#ebc9be,#fff2ec 80%); }
+  [data-id="notes"] .ml-obj::before { width: 23px; height: 31px; border-radius: 3px; background: linear-gradient(90deg,#a1453b 15%,#cd7962 16%); transform: translate(-50%,-50%) rotate(-17deg); box-shadow: 4px 3px 0 #e8cbb4, 7px 7px 8px #65494455; }
+  .ml-system .isl.big { min-height: 58px; }
+  .ml-away { display: grid; gap: 5px; margin: 9px 24px; border-radius: 12px; background: rgb(127 127 127 / 18%); padding: 12px; font-size: 14px; font-weight: 700; }
+  .ml-away small { font-weight: 500; }
+  .ml-map { justify-items: center; gap: 0; padding: 12px 8px; }
+  .ml-map-root { border-radius: 9px; padding: 6px 12px; background: #ede8ff; color: #322859; }
+  .ml-map-branches { position: relative; width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; margin: 14px 0 0; padding: 0; list-style: none; }
+  .ml-map-branches::before { content: ""; position: absolute; inset-inline: 16.6667%; top: 0; border-top: 1px solid #c8c5ec; }
+  .ml-map-branches::after { content: ""; position: absolute; top: -14px; left: 50%; height: 14px; border-left: 1px solid #c8c5ec; }
+  .ml-map-branches li { display: grid; grid-template-rows: 9px 1fr; justify-items: center; padding-inline: 2px; min-width: 0; }
+  .ml-map-branches li::before { content: ""; width: 1px; height: 9px; background: #c8c5ec; }
+  .ml-map-node, .ml-map-branches .ml-btn { display: grid; place-items: center; width: 100%; padding: 5px 2px; min-height: 32px; border: 1px solid #acadd3; border-radius: 8px; color: #fff; background: #383566; font-size: 10px; text-align: center; }
+  .ml-map-branches .ml-btn:hover, .ml-map-branches .ml-btn[aria-pressed="true"] { background: #efeaff; color: #312657; }
 </style>
 </head>
 <body>
@@ -608,10 +718,11 @@
   <header class="head">
     <div>
       <div class="kicker"><i></i>Magican browser · Study 5 · mobile · iOS and Android</div>
-      <h1>Intent first. <em>Pages</em> when you Go.</h1>
-      <p class="lede">The phone half of Wheel &amp; Tape. Magican opens to <strong>what you want</strong>, with the address field already there: <strong>Go</strong> gives you a real browser, <strong>Do</strong> hands a job to the server, <strong>Teach</strong> puts Tutor on the page, and the <strong>Thread</strong> follows all three. Agents don't move onto the phone. They keep running on the server and through your Mac's browser; the phone watches, approves and takes the wheel. Every scene is drawn twice, each in its platform's own manners: sheets with detents, the edit menu and the Dynamic Island on iOS; Material 3 bars, bottom sheets and live updates on Android.</p>
+      <h1 id="mobileTitle">Intent first. <em>Pages</em> when you Go.</h1>
+      <p class="lede" id="mobileLede">The phone half of Wheel &amp; Tape. Magican opens to <strong>what you want</strong>, with the address field already there: <strong>Go</strong> gives you a real browser, <strong>Do</strong> hands a job to the server, <strong>Teach</strong> puts Tutor on the page, and the <strong>Thread</strong> follows all three. Agents don't move onto the phone. They keep running on the server and through your Mac's browser; the phone watches, approves and takes the wheel. Every scene is drawn twice, each in its platform's own manners: sheets with detents, the edit menu and the Dynamic Island on iOS; Material 3 bars, bottom sheets and live updates on Android.</p>
     </div>
     <div class="side">
+      <div class="seg" id="mobileMode" role="group" aria-label="Display mode"><button type="button" data-mobile-mode="lite">Lite</button><button type="button" data-mobile-mode="work">Work</button><button type="button" data-mobile-mode="power">Power</button></div>
       <div class="legend" aria-label="Driver colours">
         <span><b style="background:var(--you)"></b>You drive</span>
         <span><b style="background:var(--agent)"></b>Magican drives</span>
@@ -753,7 +864,7 @@
     set("--mg-bg", P.bg); set("--mg-surface", P.sf); set("--mg-card", P.cd); set("--mg-line", P.ln);
     set("--mg-ink", P.tp); set("--mg-ink-2", P.tm); set("--mg-coral", P.ap); set("--mg-teal", P.sg); set("--mg-plum", P.as);
     set("--mg-font", P.fp); set("--mg-display", P.fd);
-    r.setProperty("--mg-on-accent", lum(P.ap) > .45 ? "#111111" : "#ffffff");
+    r.setProperty("--mg-on-accent", lum(P.ap) > .179 ? "#000000" : "#ffffff");
     if (light) {
       // frame, light: the theme's own surfaces; wells are the surface pulled toward the ink
       const mixInk = pct => `color-mix(in srgb, ${P.sf} ${100 - pct}%, ${P.tp})`;
@@ -1234,6 +1345,509 @@
         </div></div></div><div class="dock">${goBar(os)}</div>`;
   }
 
+  /* Drop previews use the same phone frames and themes as the Work study. */
+  const lite = {
+    index: 0, focus: 0, selected: "mug", answers: new Map(), lock: "start", unlocked: false,
+    listening: false, recording: false, recorded: false, held: false, note: "", stopped: false,
+    expanded: false, rich: false, pending: null, reply: false, trust: false, sales: 0,
+    lesson: "Explain", topic: "Quicker", quiz: "", room: "Work", role: false,
+    sample: "rice", form: "ask", formStep: 0, attachment: "", typed: ""
+  };
+  const liteMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const tx = value => String(value).replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
+  const ml = (action, label, { id, primary = false, pressed, disabled = false } = {}) =>
+    `<button type="button" class="ml-btn${primary ? " ml-yes" : ""}" data-lite="${action}"
+      ${id ? `data-id="${id}"` : ""} ${typeof pressed === "boolean" ? `aria-pressed="${pressed}"` : ""}
+      ${disabled ? "disabled" : ""}>${label}</button>`;
+  const learnVerbs = ["Explain", "Teach", "Follow", "Guide", "Do"];
+  const rooms = ["Work", "Chats", "Crew", "Wishes", "Notes", "Apps", "Settings"];
+  const locks = [
+    ["start","Start a drop"], ["cook","Show cooking"], ["drops","Deliver drops"],
+    ["yes","Take a quick yes"], ["glance","Glance"]
+  ];
+  const giftOptions = [["tea","Jasmine tea","₹890"], ["mug","Studio mug","₹1,190"], ["notes","Linen notebook","₹1,390"]];
+  const feedDrops = [
+    { id:"gift", who:"Sleuth", tone:"rose", name:"A farewell gift under ₹1,500", why:"Neha leaves Friday. These arrive in time.",
+      yes:"Yes", proof:"Compared price, notes and delivery dates at three stores.", speech:"Sleuth found three gifts for Neha under fifteen hundred rupees." },
+    { id:"refund", who:"Vera", tone:"blue", name:"Send a refund request?", why:"Nimbus Plus renewed yesterday.",
+      yes:"Review and send", proof:"Found the seven-day refund rule and matched it to your receipt.", speech:"Vera drafted a refund for the twelve hundred and ninety-nine rupee renewal." },
+    { id:"muse", who:"Muse", tone:"rose", name:"Mad Tea-Party in Hindi", why:"Two audio renders from the same reading.",
+      yes:"Keep this take", proof:"Both previews use the original excerpt and Hindi script.", speech:"Muse made two Hindi readings of Mad Tea-Party. With music or without?" },
+    { id:"inbox", who:"Vera", tone:"green", name:"One inbox needs you", why:"The first inbox is done. The second Gmail session expired.",
+      yes:"Skip this inbox", proof:"Vera kept the three accelerator replies and paused at sign-in.", speech:"Vera kept three replies from the first inbox. Skip the second for today?" },
+    { id:"publish", who:"Forge", tone:"blue", name:"Choices v16 is ready", why:"The decision journal passed its tests.",
+      yes:"Publish", proof:"VibeDev sandbox · fourteen of fourteen tests pass.", speech:"Forge tested Choices version sixteen. Publish it?" },
+    { id:"stage", who:"Live Stage", tone:"gold", name:"Resume Photosynthesis", why:"You paused at the capture scene.",
+      yes:"Resume lesson", proof:"Session 1 of 3 finished. Transfer is ready for practice.", speech:"Your photosynthesis lesson is paused at the capture scene." },
+    { id:"deck", who:"Muse + Scribe", tone:"rose", name:"Fill the investor deck?", why:"Three placeholders for Arjun’s fund.",
+      yes:"Fill draft", proof:"The draft stays unsent until reviewed.", speech:"Fill the fund, partner and ask on the investor deck?" },
+    { id:"form", who:"Magican", tone:"gold", name:"Send the Oakfield enquiry?", why:"Magican filled the IELTS form and stopped at Submit.",
+      yes:"Send enquiry", proof:"Checked the required fields. The form has not been submitted.", speech:"The Oakfield IELTS enquiry is filled. Magican stopped at Submit." }
+  ];
+  const trustDrop = { id:"trust", who:"Magican", tone:"gold", name:"Submit these without asking?",
+    why:"You approved three unchanged Oakfield enquiries.", yes:"Allow up to 5 a day",
+    proof:"Oakfield only, this form only. Revoke in Settings.", speech:"You approved three unchanged enquiries. Allow up to five a day on this site?" };
+  const allMobileDrops = () => lite.sales >= 3 ? [...feedDrops, trustDrop] : feedDrops;
+  const byId = id => allMobileDrops().find(d => d.id === id);
+  const waitingDrops = () => allMobileDrops().filter(d => !lite.answers.has(d.id)).length;
+  const mobileSpeech = () => allMobileDrops()[lite.focus]?.speech || "That’s everything. Magican will bring the next result here.";
+  function mobileSpeak(text = mobileSpeech()) {
+    if (!window.speechSynthesis) return;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+  }
+  function mobileArt(id) {
+    if (id === "gift") return `<div class="ml-visual ml-picks" aria-label="Gift options">${giftOptions.map(([key,name,price]) =>
+      `<button type="button" class="ml-pick" data-lite="gift" data-id="${key}" aria-pressed="${lite.selected === key}"><span class="ml-obj" aria-hidden="true"></span><b>${name}</b>${price}</button>`).join("")}</div>`;
+    if (id === "refund") return `<div class="ml-visual"><div class="ml-receipt"><small>Nimbus Plus · 3 Dec</small><b>₹1,299</b><small>Receipt attached to renewal refund draft</small></div></div>`;
+    if (id === "muse") return `<div class="ml-visual"><div class="ml-wave" aria-label="Audio waveform">${[10,17,12,27,22,34,20,24,16,26,17,8,14,29,19,16,10,8].map(n => `<i style="height:${n}px"></i>`).join("")}</div>
+      <div class="ml-controls">${ml("take","With music",{id:"music",pressed:lite.take !== "plain"})}${ml("take","Without",{id:"plain",pressed:lite.take === "plain"})}</div></div>`;
+    if (id === "inbox") return `<div class="ml-visual"><div class="ml-inbox-row"><b>Accelerator replies</b><span>3 found</span></div><div class="ml-inbox-row"><b>Second inbox</b><span>Locked</span></div></div>`;
+    if (id === "publish") return `<div class="ml-visual"><b>Choices v16</b><div class="ml-bars" aria-hidden="true">${"<i></i>".repeat(14)}</div><small>14 of 14 tests passed</small></div>`;
+    if (id === "stage") return `<div class="ml-visual"><b>Photosynthesis · Capture</b><div class="ml-bars" aria-hidden="true"><i></i><i></i><i style="opacity:.35"></i></div><small>Session 2 of 3 · Energy transfer</small></div>`;
+    if (id === "deck") return `<div class="ml-visual"><div class="ml-slides"><span>[Fund]</span><span>[Partner]</span><span>[The ask]</span></div><small>Master deck · unsent draft</small></div>`;
+    if (id === "trust") return `<div class="ml-visual"><b>3 unchanged approvals</b><span>Oakfield only · up to 5 a day</span></div>`;
+    return `<div class="ml-visual"><b>Oakfield · IELTS enquiry</b><small>Programme · IELTS Academic</small><small>Start date · January</small><div class="ml-inbox-row"><span>Submit</span><b>Held</b></div></div>`;
+  }
+  function mobileCard(drop, index) {
+    const state = lite.answers.get(drop.id);
+    return `<article class="ml-drop" data-tone="${drop.tone}" data-drop-position="${index}"${index === lite.focus ? ' aria-current="true"' : ""}>
+      <div><small>${drop.who} · Reviewed</small><h3>${drop.name}</h3></div>
+      ${mobileArt(drop.id)}<p>${drop.why}</p>
+      <div class="ml-controls">${ml("yes",drop.yes,{id:drop.id,primary:true,disabled:state === "Confirmed in preview"})}
+        ${ml("later",drop.id === "trust" ? "Keep asking" : "Not this",{id:drop.id,disabled:state === "Confirmed in preview"})}
+        ${drop.id === "inbox" ? ml("signin","Sign in",{id:drop.id}) : ""}</div>
+      <details class="ml-proof"><summary>How it did it</summary><p>${drop.proof}</p></details>
+      ${state ? `<small role="status">${state}</small>` : ""}</article>`;
+  }
+  function mlBar(os, label = "Say it, or a URL") {
+    const mic = `<button type="button" class="orb" data-lite-hold aria-label="Hold to answer">${ic(os,"mic")}</button>`;
+    return `<div class="dock paper ml-dock"><div class="ml-bar">
+      <button type="button" class="iconbtn" data-lite="jump" data-id="browse" aria-label="Open Drops">${ic(os,"tabs")}</button>
+      <form class="ml-address ${os === "ios" ? "dom" : "omni"}" data-lite-address>
+        <input name="drop" aria-label="URL or drop" value="${tx(lite.typed)}" placeholder="${lite.held ? "Listening…" : label}" maxlength="120" autocomplete="off">
+        <button type="submit" aria-label="Open address or send drop">↗</button></form>
+      ${mic}<button type="button" class="iconbtn" data-lite="jump" data-id="doors" aria-label="Magican doors"><span class="mglogo">M</span></button></div>${ind}</div>`;
+  }
+  const mlNew = () => waitingDrops() ? waitingDrops() + " new" : "All caught up";
+  const mobileHeader = (title, buttons = "", sub = "") =>
+    `<header class="ml-top"><div><h2>${title}</h2>${sub ? `<small>${sub}</small>` : ""}</div>${buttons}</header>`;
+  const cookingNames = ["Muse · Mad Tea-Party", "Vera · Inbox sweep"];
+  function mobileFeed(os) {
+    const drops = allMobileDrops();
+    return `${sb(os,"paper")}<div class="main ml-browser">${mobileHeader("Drops", ml("listen",lite.listening ? "Stop Listen" : "Listen",{pressed:lite.listening}), mlNew())}
+      <div class="ml-feed" tabindex="0" aria-label="Drops. Swipe up for the next result.">
+        ${drops.map(mobileCard).join("")}
+        <article class="ml-drop" data-tone="end" data-drop-position="${drops.length}"${lite.focus === drops.length ? ' aria-current="true"' : ""}>
+          <small>Magican</small><h3>That’s everything.</h3><div class="ml-visual"><b>Still cooking</b>
+          <span>${lite.stopped ? "Muse · Stopped" : cookingNames[0]}</span><span>${cookingNames[1]}</span></div>
+          ${ml("jump","Show cooking",{id:"cooking"})}</article>
+      </div><div class="ml-nav">${ml("previous","↑ Previous",{disabled:lite.focus===0})}
+        <span class="ml-hint">Swipe up</span>${ml("next","Next ↓",{disabled:lite.focus===drops.length})}</div>
+      ${lite.listening ? `<div class="ml-listen"><p role="status">${mobileSpeech()}</p><div class="ml-controls" aria-label="Try a spoken reply">
+        ${ml("spoken-yes","Yes",{disabled:lite.focus===drops.length})}${ml("spoken-skip","Skip",{disabled:lite.focus===drops.length})}${ml("spoken-more","Tell me more")}</div></div>` : ""}
+      ${lite.note ? `<p class="ml-echo" role="status">${tx(lite.note)}</p>` : ""}</div>${mlBar(os)}${mobileAuth(os)}`;
+  }
+  function mobilePanel(os, title, body, top = "") {
+    return `${sb(os,"paper")}<div class="main ml-browser">${mobileHeader(title,top)}<section class="ml-panel">${body}</section></div>${mlBar(os)}${mobileAuth(os)}`;
+  }
+  function mobileAuth(os) {
+    if (lite.reply) return `<form class="ml-auth" data-lite-reply><b>${os === "ios" ? "Answer Forge" : "Direct reply to Forge"}</b>
+      <input name="answer" aria-label="Reply" maxlength="100" required placeholder="Publish after lunch"><div class="ml-controls">${ml("cancel","Cancel")}<button class="ml-btn" type="submit">Send reply</button></div></form>`;
+    if (!lite.pending) return "";
+    const drop = byId(lite.pending);
+    if (!drop) return "";
+    const consequential = ["gift","refund","publish","form","trust"].includes(drop.id);
+    return `<section class="ml-auth" aria-label="Review decision"><small>${consequential ? os === "ios" ? "Face ID · simulation" : "Device confirmation · simulation" : "Magican · Confirm action"}</small>
+      <h3>${drop.yes}</h3><p>${drop.name}</p><div class="ml-controls">${ml("cancel","Cancel")}${ml("confirm","Confirm in preview",{id:drop.id})}</div></section>`;
+  }
+  function lockCard(os, lock, unlocked) {
+    const activity = os === "ios" ? "Live Activity" : "Live Update";
+    const capture = os === "ios" ? "Lock-screen Control" : "Quick Settings tile";
+    if (lock === "start") return `<article class="la"><div class="hd"><b>Magican</b><span>${capture}</span></div>
+      <div class="row">${ring(lite.recording ? "rec" : "done", lite.recording ? .62 : 1)}<div class="tx"><b>${lite.recording ? "Listening…" : lite.recorded ? "Got it" : "Start a drop"}</b>
+      <small>${lite.recording ? "“Remind me to check the rice cooker in two minutes.”" : lite.recorded ? "Rice cooker · 8:14. Relay has it." : "One press to speak."}</small></div></div>
+      <div class="ml-controls">${ml(lite.recording ? "capture-end" : "capture-start",lite.recording ? "Stop" : os === "ios" ? "Press the Action button" : "Open assistant")}</div></article>`;
+    if (lock === "cook") {
+      if (os === "ios" && unlocked && !lite.expanded && !lite.stopped) return "";
+      return `<article class="la"><div class="hd"><b>${activity}</b><span>Magican</span></div>
+        <div class="row">${ring(lite.stopped ? "done" : "agent", .66)}<div class="tx"><b>${lite.stopped ? "Muse · Stopped" : "Muse · Mad Tea-Party"}</b><small>${lite.stopped ? "Nothing was sent." : "Rendering chapter 2 of 3 · 4 min left"}</small></div></div>
+        <div class="acts">${ml("stop-run","Stop",{disabled:lite.stopped})}${ml("jump","Open",{id:"cooking"})}</div></article>`;
+    }
+    if (lock === "glance") return `<article class="la"><div class="hd"><b>Magican</b><span>Accessory widget</span></div>
+      <button type="button" class="ml-paper-row" data-lite="jump" data-id="browse">${ring("agent",.66)}<strong>${lite.stopped ? 1 : 2} cooking · ${waitingDrops()} waiting</strong></button></article>`;
+    if (lock === "drops" && !lite.rich) return `<button type="button" class="nt" data-lite="expand-notification" data-lite-long aria-label="Expand grouped notifications"><div class="hd"><b>Magican</b><span>Grouped notifications</span></div><b>${waitingDrops()} drops</b><p>Forge · Choices v16 is ready</p><p>Press and hold for actions</p></button>`;
+    if (lite.answers.get("publish") === "Confirmed in preview") return `<article class="nt"><b>Forge · Published in preview</b><p>Choices v16</p>${ml("jump","Open Drops",{id:"browse"})}</article>`;
+    return `<article class="nt"><div class="hd"><b>Forge</b><span>Magican · now</span></div><b>Choices v16 is ready. Publish?</b>
+      <div class="ml-sys-art ml-blue">${mobileArt("publish")}</div>
+      <div class="ml-controls">${ml("yes","Publish",{id:"publish",primary:true})}${ml("notice-later","Later")}</div>
+      <div class="ml-controls">${ml("reply",os === "ios" ? "Answer…" : "Direct reply")}${ml("jump","Open Drops",{id:"browse"})}</div>
+      ${lite.note ? `<p role="status">${tx(lite.note)}</p>` : ""}</article>`;
+  }
+  function systemPreview(os, variant) {
+    const otherApp = variant === "activity" || lite.unlocked && ["start","cook"].includes(lite.lock);
+    const lock = variant === "activity" ? "cook" : variant === "notification" ? "drops" : lite.lock;
+    const activity = lock === "cook" && otherApp && !lite.stopped;
+    const lockStart = lock === "start" && otherApp && lite.recording;
+    const island = os === "ios" && (activity || lockStart) ? `!<span class="ml-island-run">
+      ${ring(activity ? "agent" : "rec", .66, "", 18)}<b>${activity ? "Muse · 2 of 3" : "Listening…"}</b>
+      ${activity ? '<button type="button" class="ml-btn" data-lite="jump" data-id="cooking" data-lite-long="activity-expand">Open</button>' : ml("capture-end","Stop")}</span>` : "";
+    const controls = variant === "lock" ? `<div class="ml-overlay ml-controls" aria-label="Lock-screen actions">${locks.map(([id,label]) =>
+      ml("lock",label,{id,pressed:lite.lock===id})).join("")}</div>` : "";
+    return `<div class="main ml-system"><div class="wall"></div>${sb(os,"clear",island,os === "android" && activity ? andChip : "")}
+      <div class="lockfg">${controls}<div class="lk-date" style="margin-top:${variant === "lock" ? 146 : 81}px">${otherApp ? "In another app" : "Wednesday 2 December"}</div>
+      ${otherApp ? '<div class="ml-away">Notes<small>IELTS trial lesson · Friday</small></div>' : '<div class="lk-time">8:14</div>'}<div class="ml-showcase">
+        ${lockCard(os,lock,otherApp)}${activity && os === "ios" && !lite.expanded ? `<article class="la"><b>Dynamic Island</b><div class="ml-controls">
+          <button type="button" class="ml-btn" data-lite="activity-expand" data-lite-long>Expand activity</button></div></article>` : ""}</div>
+      <div class="lk-bot">${ml("jump","Drops",{id:"browse"})}${variant === "lock" && ["start","cook"].includes(lite.lock)
+        ? ml("locked",lite.unlocked ? "Lock screen" : "In another app") : ""}
+      ${lock === "start" ? ml(lite.recording ? "capture-end" : "capture-start",os === "ios" ? "Control" : "QS tile") : ""}</div>${ind}</div>${mobileAuth(os)}</div>`;
+  }
+  const captureSamples = {
+    rice:["Rice cooker","Remind me in two minutes to check the rice cooker.","Rice cooker · 8:14. Relay has it."],
+    inbox:["Startup inboxes","Check all inboxes for emails about my startup applications.","Vera is checking two inboxes."],
+    budget:["Grocery budget","What’s my grocery budget?","₹3,000 a week. Healthy picks. An estimate comes first."]
+  };
+  function capturePreview(os, android = false) {
+    const sample = captureSamples[lite.sample];
+    const isAndroid = os === "android";
+    return mobilePanel(os, android && isAndroid ? "Android assistant" : "Say it", `
+      <article class="ml-paper"><h4>${isAndroid ? "Digital assistant app" : "Action button & App Shortcut"}</h4>
+        <p>${isAndroid ? lite.role ? "Magican selected. Open it from the assistant gesture or the Quick Settings tile." : "Choose Magican for the system assistant gesture." : "One press on the Action button or lock-screen Control starts a drop."}</p>
+        <div class="ml-controls">${isAndroid ? ml("role",lite.role ? "Use system default" : "Choose Magican",{pressed:lite.role}) : ""}
+          ${ml(lite.recording ? "capture-end" : "capture-start",lite.recording ? "Stop" : isAndroid ? "Open assistant" : "Press Action button")}
+          ${ml("jump",isAndroid ? "Quick Settings tile" : "Lock-screen Control",{id:"lock"})}</div></article>
+      <article class="ml-paper"><div class="ml-controls" aria-label="Sample dictation">${Object.entries(captureSamples).map(([id,c])=>ml("sample",c[0],{id,pressed:lite.sample===id})).join("")}</div>
+        <small>${lite.recording ? "Listening…" : lite.recorded ? "Got it" : "Try a drop"}</small>
+        <b>${lite.recorded && !lite.recording ? sample[2] : "“" + sample[1] + "”"}</b>
+        ${lite.recording ? ml("capture-end","Simulate a pause") : ""}</article>
+      ${isAndroid ? `<article class="ml-paper"><b>Android surfaces</b><div class="ml-controls">${ml("jump","Live Update",{id:"activity"})}${ml("quick-reply","Direct reply")}</div></article>` : ""}`);
+  }
+  function mobileCooking(os) {
+    return mobilePanel(os,"Cooking", `<button type="button" class="ml-paper-row" data-lite="run-details">
+      ${ring(lite.stopped ? "done" : "agent",.66)}<strong>${lite.stopped ? "Muse · Stopped" : cookingNames[0]}</strong><span>${lite.expanded ? "↑" : "↓"}</span></button>
+      <article class="ml-paper"><b>${lite.stopped ? "Nothing was sent" : "Rendering chapter 2 of 3"}</b>
+      ${lite.expanded ? `<ol class="ml-steps"><li>Hindi script ✓</li><li>Render both voices ✓</li><li>Audio render · ${lite.stopped ? "stopped" : "running"}</li><li>Mix and review</li></ol>` : ""}
+      <div class="ml-controls">${ml("stop-run","Stop",{disabled:lite.stopped})}${ml("jump",os === "ios" ? "Live Activity" : "Live Update",{id:"activity"})}</div></article>
+      <div class="ml-paper-row">${ring("agent",.5)}<strong>${cookingNames[1]}</strong><small>1 of 2</small></div>
+      ${ml("jump","Return to Drops",{id:"browse"})}`);
+  }
+  function widgetPreview(os) {
+    return `<div class="main ml-system"><div class="wall"></div>${sb(os,"clear")}<div class="grid">
+      <div class="widget"><div class="wh"><span class="mglogo s">M</span>Magican</div>
+      <div class="wr">${ring("agent",.66)}<b>${lite.stopped ? 1 : 2} cooking · ${waitingDrops()} waiting</b></div>
+      <div class="ml-controls">${ml("jump","Open Drops",{id:"browse"})}${ml("jump","Talk",{id:"say-it"})}</div></div>${appIcons(8)}</div>
+      <div class="lk-bot">${ml("jump","Lock-screen widget",{id:"glance"})}</div>${ind}</div>`;
+  }
+  function learnPreview(os) {
+    const options = learnVerbs.map(verb => ml("lesson",verb,{id:verb,pressed:lite.lesson===verb})).join("");
+    let content;
+    if (lite.lesson === "Explain") {
+      const tip = { Quicker: "The slanted side is the hypotenuse. Add the squares of the short sides.", Deeper: "Move four equal triangles inside a square. The leftover area is c² either way.", "Test me": "If the shorter sides are 3 and 4, how long is the hypotenuse?" };
+      content = `<div class="ml-lesson"><b>fieldnotes.example · Pythagoras</b><div class="ml-triangle" aria-label="Right triangle with the two legs marked in green"></div><small>3² + 4² = 5²</small>
+        <p>${tip[lite.topic]}</p>${lite.topic === "Test me" ? `<div class="ml-controls">${ml("quiz","5",{id:"right"})}${ml("quiz","7",{id:"try"})}</div><small role="status">${lite.quiz}</small>` : ""}</div>
+        <div class="ml-controls">${Object.keys(tip).map(t=>ml("topic",t,{id:t,pressed:lite.topic===t})).join("")}</div>`;
+    } else if (lite.lesson === "Teach") {
+      content = `<article class="ml-paper"><small>Live Stage · session 2 of 3</small><h4>Photosynthesis</h4><div class="ml-visual ml-green" style="color:#fff">Light → capture → transfer<br>☀︎ ───→ Leaf</div>
+        <p>Where does captured energy go next?</p><div class="ml-controls">${ml("quiz","ATP and NADPH",{id:"teach"})}${ml("quiz","Straight to glucose",{id:"try"})}</div><small role="status">${lite.quiz}</small></article>`;
+    } else if (lite.lesson === "Follow") {
+      content = `<article class="ml-paper"><small>In your document · read-only</small><h4>IELTS intake notes</h4><p>Magican follows while you work. It can point out an unanswered section when asked.</p>${ml("learn-step",lite.lessonStep ? "Pause following" : "Follow silently",{pressed:lite.lessonStep})}<p>${lite.lessonStep ? "Following · no edits" : "Paused"}</p></article>`;
+    } else if (lite.lesson === "Guide") {
+      content = `<article class="ml-paper"><small>In your browser · you act</small><h4>Set up a billing alert</h4><p>${lite.lessonStep ? "Step 2 · Set your monthly limit to ₹2,000." : "Step 1 · Open the Billing tab."}</p>${ml("learn-step",lite.lessonStep ? "Back a step" : "Next step")}</article>`;
+    } else {
+      content = `<article class="ml-paper"><small>Magican drives · Submit held</small><h4>Prepare an IELTS enquiry</h4><p>Magican can find the form and fill the fields. Review the prepared form before sending.</p>${ml("open-drop","Review draft",{id:"form"})}</article>`;
+    }
+    return mobilePanel(os,"Learn",`<div class="ml-roles" aria-label="Learning mode">${options}</div>${content}`);
+  }
+  const roomData = {
+    Work:["Mad Tea-Party · chapter 2", "Vera · inbox sweep"], Chats:["Vera · Renewal refund", "Neha · Farewell gift"],
+    Crew:["Magican · With you", "Muse · Rendering", "Vera · Checking mail"], Wishes:["10 IELTS students by March", "4 booked a trial"],
+    Notes:["Gift ideas for Neha", "IELTS intake dates"], Apps:["Choices v16", "Weekly study planner"],
+    Settings:["Approval rules", "Oakfield"]
+  };
+  function doorsPreview(os) {
+    return mobilePanel(os,"Behind the drops",`<div class="ml-roles" aria-label="Magican rooms">${rooms.map(room=>
+      ml("room",room,{id:room,pressed:lite.room===room})).join("")}</div>
+      <article class="ml-paper"><h4>${lite.room}</h4>${roomData[lite.room].map(row=>`<p>${row}</p>`).join("")}
+      ${lite.room === "Settings" ? `<p>${lite.trust ? "Up to 5 Oakfield submissions a day" : "Ask before submitting"}</p>
+        ${lite.trust ? ml("revoke","Revoke Oakfield policy") : ml("jump","See trust offer",{id:"trust"})}` : ""}</article>
+      ${ml("room","Show my chats with Vera",{id:"Chats"})}`);
+  }
+  function questionPreview(os) {
+    return mobilePanel(os,"Questions wait",`<article class="ml-drop" data-tone="green"><small>Vera · Inbox sweep</small>
+      <h3>One inbox needs you</h3>${mobileArt("inbox")}<p>Recommended: keep the first inbox’s results and skip the second today.</p>
+      <div class="ml-controls">${ml("yes","Skip this inbox",{id:"inbox",primary:true})}${ml("signin","Sign in")}</div></article>
+      ${lite.note ? `<p role="status">${tx(lite.note)}</p>` : ""}${ml("jump","Back to Drops",{id:"browse"})}`);
+  }
+  function trustPreview(os) {
+    return mobilePanel(os, "The line", `<article class="ml-paper"><small>Oakfield · Submit held</small>
+      <h4>IELTS enquiry ready for review</h4><p>${Math.min(lite.sales,3)} of 3 unchanged submissions confirmed.</p>
+      ${lite.sales < 3 ? ml("yes","Review and submit",{id:"form"}) : ""}
+      ${lite.trust ? `<p>Up to five submissions a day at Oakfield. Revoke in Settings.</p>${ml("revoke","Revoke policy")}` : ""}</article>
+      ${lite.sales >= 3 && !lite.trust ? mobileCard(trustDrop,-1) : ""}`);
+  }
+
+  const shapes = {
+    ask:{name:"Ask",tone:"blue",lines:["Three still take spring applications.","Techstars fits best. It asked for a demo.","Techstars reply drafted."]},
+    attach:{name:"Attach",tone:"rose",lines:["Add a sample to your drop.","Magican reads the sample you chose."]},
+    capture:{name:"Capture",tone:"green",lines:["Listen to this meeting","Recording on this phone","Three follow-ups ready for review."]},
+    think:{name:"Brainstorm",tone:"blue",lines:["How should I find my first IELTS students?","Three ways to find students","Referrals"]},
+    goal:{name:"Wishes",tone:"rose",lines:["Ten IELTS students by March","Trial lessons → enrolments","Draft wish saved"]},
+    progress:{name:"Progress",tone:"green",lines:["Four trial lessons booked","1 → 2 → 4 trials · three weeks","Needs you · open the referral draft"]},
+    work:{name:"Cooking",tone:"green",lines:["Mad Tea-Party · rendering chapter 2","See the run’s steps."]},
+    qset:{name:"Your rules",tone:"gold",lines:["Spend up to ₹30 a day on drafts?","Drafts only. Sending still requires approval."]},
+    qrev:{name:"Review",tone:"blue",lines:["Gift shortlist · checked against your rules","Budget ✓ · Friday delivery ✓","Reviewed draft kept"]},
+    memory:{name:"Memory",tone:"rose",lines:["Groceries · healthy picks, ₹3,000 a week","Memory removed","Memory restored"]},
+    routine:{name:"Routines",tone:"gold",lines:["Rice cooker · 8:14","Remind me in five minutes","Relay will bring it back at 8:19."]},
+    apps:{name:"Apps",tone:"blue",lines:["Choices v16 · 14 of 14 tests passed","Review this app before publishing."]},
+    crew:{name:"Crew & channels",tone:"green",lines:["Vera · Startup inboxes","WhatsApp · Vera found an accelerator reply","Open the in-app question"]},
+    signin:{name:"Sign-in",tone:"gold",lines:["Second Gmail inbox · sign-in expired","Continue in Gmail’s own sign-in flow."]},
+    models:{name:"Models & spend",tone:"blue",lines:["Today · ₹6.40 estimated","Light · Standard · Deep","Deep selected for the next draft"]},
+    settings:{name:"Settings",tone:"rose",lines:["“Quiet after 10 pm.”","Quiet until 7 am. Needs-you drops still arrive.","Quiet hours restored."]}
+  };
+  function exampleButtons() {
+    const key = lite.form, n = lite.formStep;
+    if (key === "attach" && !lite.attachment) return ["Photo","PDF","Voice memo","Screenshot"].map(kind=>ml("form-attach",kind,{id:kind})).join("");
+    const jumps = {work:["Open cooking","cooking"],crew:["Open Vera’s question","questions"],signin:["Review sign-in","questions"],apps:["Review app","browse"],qset:["Review trust rules","trust"]};
+    if (jumps[key] && n >= shapes[key].lines.length - 1) {
+      const [label,scene] = jumps[key];
+      return key === "apps" ? ml("open-drop",label,{id:"publish"}) : ml("jump",label,{id:scene});
+    }
+    const next = {
+      ask:["Which fits best?","Draft a reply"], attach:[], capture:["Record","Stop recording"],
+      think:["Make a map"], goal:["Review wish","Keep this draft"], progress:["Show weekly trend","What needs me?"],
+      qset:["See scope"], qrev:["Show review","Keep draft"], memory:["Forget","Undo"], routine:["Snooze 5 minutes","Confirm reminder"],
+      models:["Show tiers","Use Deep"], settings:["Set quiet hours","Undo"]
+    }[key]?.[n] || (n === 0 ? "Show details" : "");
+    return (next ? ml("form-next",next) : "") + (n > 0 ? ml("form-back",key === "attach" ? "Choose another sample" : "Back") : "");
+  }
+  function examplePreview(os) {
+    const shape = shapes[lite.form];
+    const index = Math.min(lite.formStep,shape.lines.length-1);
+    const sample = lite.attachment ? `<div class="ml-visual"><b>${tx(lite.attachment)} attached</b><small>Design sample · no upload</small></div>` : "";
+    return mobilePanel(os,"More Drops",`<div class="ml-roles" aria-label="Drop examples">${Object.entries(shapes).map(([id,form])=>
+      ml("form",form.name,{id,pressed:lite.form===id})).join("")}</div>
+      <article class="ml-drop" data-tone="${shape.tone}">
+        <small>Magican · ${shape.name}</small><h3>${shape.lines[index]}</h3>
+        ${lite.form === "ask" && lite.question ? `<p>“${tx(lite.question)}”</p>` : ""}${sample}
+        ${lite.form === "capture" && index === 1 ? '<div class="ml-visual" role="status">● Recording · stop to review the follow-ups.</div>' : ""}
+        ${lite.form === "think" && index > 0 ? `<div class="ml-visual ml-map" aria-label="IELTS intake thinking map">
+          <b class="ml-map-root">IELTS intake</b>
+          <ul class="ml-map-branches" aria-label="Branches">
+            <li><span class="ml-map-node">Trial lessons</span></li>
+            <li>${ml("form-referrals","Referrals",{pressed:index===2})}</li>
+            <li><span class="ml-map-node">Study groups</span></li>
+          </ul></div>` : ""}
+        ${lite.form === "think" && index === 2 ? "<p>Ask the four trial students for referrals after their lessons.</p>" : ""}
+        ${lite.form === "progress" && index === 1 ? '<div class="ml-visual"><span>Week 1 · 1</span><span>Week 2 · 2</span><b>Week 3 · 4 booked</b></div>' : ""}
+        <div class="ml-controls">${exampleButtons()}</div></article>`);
+  }
+  function webPreview(os) {
+    return `${sb(os)}<div class="main">${kyoto()}<button class="ml-page-explain" type="button" data-lite="jump" data-id="learn">Explain this page</button></div>${mlBar(os,tx(lite.site || "fieldnotes.example"))}`;
+  }
+  function liteScene(key, name, sub, screen, body, hint) {
+    return { key, name, sub, screen, title:name, body:`<p>${body}</p>`, hint, k:"Lite · " + name,
+      today:"Study 5 shares the existing phone chrome, theme and work model with Work and Power.",
+      under:"System capture, voice input and identity checks are simulated in this preview." };
+  }
+  const LITE_SCENES = [
+    liteScene("browse","Drops","Swipe the live feed",mobileFeed,
+      "Swipe through reviewed results and queued questions. An explicit Yes opens the bound decision. The last card shows what is still cooking.", "Swipe up or use Next."),
+    liteScene("say-it","Say it","Action button and Control",os=>capturePreview(os),
+      "One press opens capture. Stop or a pause ends it and the echo shows what Magican understood.", "Press the Action button or open the assistant."),
+    liteScene("lock","Lock screen","Five things",os=>systemPreview(os,"lock"),
+      "Start a drop, watch cooking, receive grouped Drops, take a quick Yes, or glance at the widget.", "Choose a lock-screen action."),
+    liteScene("cooking","Cooking","Steps while you wait",mobileCooking,
+      "Tap the running job to see its steps. Stop is available before a handoff or approval.", "Open the run and its Live Activity or Live Update."),
+    liteScene("activity","Live activity","Island and Live Updates",os=>systemPreview(os,"activity"),
+      "Tap the Dynamic Island to open the run, or expand it for Stop. Android uses a Live Update with the same run controls.", "Try Open or expand the activity."),
+    liteScene("notifications","Notifications","Grouped actions and Face ID",os=>systemPreview(os,"notification"),
+      "Press and hold the group to reveal its artifact and actions. Publish uses Face ID or Android device confirmation. Reply and Later stay separate.", "Press and hold the group, then try Publish or Reply."),
+    liteScene("widget","Widget","Glance and open",widgetPreview,
+      "The accessory and home widgets show the same waiting and cooking counts as Drops.", "Open Drops or see the lock-screen widget."),
+    liteScene("listen","Listen","Yes, skip, tell me more",mobileFeed,
+      "The same cards have a spoken form. Yes opens a confirmation, Skip saves the item for later, and Tell me more reads its proof.", "Try a spoken reply or hold the mic to preview an answer."),
+    liteScene("questions","Questions wait","Review in your next browse",questionPreview,
+      "Vera keeps the results from the first inbox and puts the second inbox’s sign-in question in the feed.", "Try the recommended Skip, or choose Sign in."),
+    liteScene("trust","The line","Bound approval and site trust",trustPreview,
+      "A separate offer follows three unchanged approvals. It is limited to this form at Oakfield, up to five times a day, and can be revoked.", "Review and confirm three sample enquiries to reveal the offer."),
+    liteScene("learn","Learn","Explain, Teach, Follow, Guide, Do",learnPreview,
+      "Explain marks the current page. Teach runs a lesson, Follow observes, Guide leaves the action to you, and Do prepares a draft for review.", "Change the learning drop."),
+    liteScene("doors","Behind the drops","Workspace rooms",doorsPreview,
+      "Open Work, Chats, Crew, Wishes, Notes, Apps and Settings from the same workspace.", "Open a room or try Vera’s chats."),
+    liteScene("examples","More Drops","Ask, capture, keep and settings",examplePreview,
+      "Open the original concept’s other Drop forms, from a question or attachment to a saved memory, app review or setting.", "Choose a Drop to see its next action."),
+    liteScene("web","Browser","Type an address or a drop",webPreview,
+      "The URL field and drop bar share the native phone chrome. This scene uses a sample browser page.", "Type a URL, say Explain, or open a new tab."),
+    liteScene("android","Android","Assistant, QS and direct reply",os=>capturePreview(os,true),
+      "On Android, choose Magican as the default assistant, open a Drop from Quick Settings, watch a Live Update and answer a group inline.", "Choose Android or Side by side to try the Android controls.")
+  ];
+  const liteIndex = key => LITE_SCENES.findIndex(s => s.key === key);
+  const liteCurrent = () => LITE_SCENES[lite.index];
+
+  let MODE = "lite", captureTimer, longPressTimer;
+  const feedScreens = () => document.querySelectorAll(".ml-feed");
+  function setMobileFocus(index, scroll = false) {
+    lite.focus = Math.max(0,Math.min(allMobileDrops().length,index));
+    for (const feed of feedScreens()) {
+      for (const card of feed.children) {
+        if (Number(card.dataset.dropPosition) === lite.focus) card.setAttribute("aria-current","true");
+        else card.removeAttribute("aria-current");
+      }
+      const browser = feed.parentElement;
+      browser.querySelector('[data-lite="previous"]').disabled = lite.focus === 0;
+      for (const control of browser.querySelectorAll('[data-lite="next"],[data-lite="spoken-yes"],[data-lite="spoken-skip"]')) control.disabled = lite.focus === allMobileDrops().length;
+      const transcript = browser.querySelector(".ml-listen p");
+      if (transcript) transcript.textContent = mobileSpeech();
+      if (scroll) scrollMobileFeed(feed, !liteMotion.matches);
+    }
+  }
+  function scrollMobileFeed(feed, smooth) {
+    const card = feed.children[lite.focus];
+    const top = card.getBoundingClientRect().top - feed.getBoundingClientRect().top + feed.scrollTop - 5;
+    feed.scrollTo({top:lite.focus === allMobileDrops().length ? feed.scrollHeight : top,behavior:smooth ? "smooth" : "instant"});
+  }
+  function wireMobileFeed() {
+    for (const feed of feedScreens()) {
+      scrollMobileFeed(feed,false);
+      feed.addEventListener("scrollend", () => {
+        const top = feed.getBoundingClientRect().top;
+        const cards = [...feed.children];
+        const atEnd = feed.scrollHeight-feed.clientHeight-feed.scrollTop < 2;
+        const current = atEnd ? cards.at(-1) : cards.findLast(card=>card.getBoundingClientRect().top <= top + 30) || cards[0];
+        const i = Number(current.dataset.dropPosition);
+        if (i === lite.focus) return;
+        setMobileFocus(i);
+        for (const peer of feedScreens()) if (peer !== feed) scrollMobileFeed(peer,false);
+        if (lite.listening) mobileSpeak();
+      });
+    }
+  }
+  function moveMobileFeed(delta) {
+    setMobileFocus(lite.focus + delta,true);
+    if (lite.listening) mobileSpeak();
+  }
+  function mobileLocation() {
+    const url = new URL(location.href);
+    url.searchParams.set("mode",MODE);
+    if (MODE === "lite") url.searchParams.set("drop",liteCurrent().key);
+    else url.searchParams.delete("drop");
+    url.hash = MODE === "lite" ? "" : SCENES[cur].key;
+    history.replaceState(null,"",url);
+  }
+  function mobileGo(i, preset) {
+    const next = Math.min(LITE_SCENES.length-1,Math.max(0,i));
+    if (next !== lite.index) {
+      clearTimeout(captureTimer);
+      window.speechSynthesis?.cancel();
+      Object.assign(lite,{index:next,note:"",reply:false,pending:null,held:false,recording:false,listening: LITE_SCENES[next].key === "listen"});
+    }
+    Object.assign(lite,preset || {});
+    mobileLocation();
+    render();
+  }
+  function mobileJump(key, preset) {
+    const i = liteIndex(key);
+    if (i >= 0) mobileGo(i,preset);
+  }
+  function stageMobileDecision(id) {
+    if (id && byId(id)) lite.pending = id;
+  }
+  function confirmMobileDecision(id) {
+    if (lite.pending !== id) return;
+    if (id === "form") lite.sales++;
+    if (id === "trust") lite.trust = true;
+    lite.answers.set(id,"Confirmed in preview");
+    lite.note = id === "publish" ? "Forge · Published in preview" : "Decision confirmed in preview.";
+    lite.pending = null;
+  }
+  function captureMobile() {
+    if (lite.recording) return;
+    lite.recording = true;
+    lite.recorded = false;
+    clearTimeout(captureTimer);
+    captureTimer = setTimeout(endMobileCapture,4500);
+  }
+  function endMobileCapture() {
+    clearTimeout(captureTimer);
+    if (!lite.recording) return;
+    lite.recording = false;
+    lite.recorded = true;
+    render();
+  }
+  const mobileActions = {
+    jump: id => mobileJump(id,id === "lock" ? {lock:"start",unlocked:false} : null),
+    lock: id => { clearTimeout(captureTimer); Object.assign(lite,{lock:id,note:"",recording:false,rich:false,expanded:false}); },
+    locked: () => { lite.unlocked = !lite.unlocked; },
+    "capture-start": captureMobile,
+    "capture-end": endMobileCapture,
+    "activity-expand": () => { lite.expanded = true; },
+    "run-details": () => { lite.expanded = !lite.expanded; },
+    "stop-run": () => { lite.stopped = true; },
+    "expand-notification": () => { lite.rich = true; },
+    "notice-later": () => { lite.answers.set("publish","Saved for later"); lite.rich = false; lite.note = "Forge waits in Drops."; },
+    reply: () => { lite.reply = true; },
+    "quick-reply": () => mobileJump("notifications",{rich:true,reply:true}),
+    yes: stageMobileDecision,
+    confirm: confirmMobileDecision,
+    cancel: () => { lite.pending = null; lite.reply = false; },
+    later: id => { lite.answers.set(id,id === "trust" ? "Keep asking" : "Dismissed. Nothing was approved."); },
+    signin: () => { lite.note = "Sign-in stays in Gmail. Vera is still waiting."; },
+    gift: id => { lite.selected = id; },
+    take: id => { lite.take = id; },
+    listen: () => {
+      lite.listening = !lite.listening;
+      if (lite.listening) mobileSpeak(); else window.speechSynthesis?.cancel();
+    },
+    "spoken-yes": () => stageMobileDecision(allMobileDrops()[lite.focus]?.id),
+    "spoken-more": () => {
+      const drop = allMobileDrops()[lite.focus];
+      if (drop) {
+        lite.note = drop.proof;
+        mobileSpeak(drop.proof);
+      }
+    },
+    role: () => { lite.role = !lite.role; },
+    sample: id => { lite.sample = id; lite.recorded = false; },
+    lesson: id => { Object.assign(lite,{lesson:id,lessonStep:false,quiz:""}); },
+    topic: id => { Object.assign(lite,{topic:id,quiz:""}); },
+    quiz: id => { lite.quiz = {right:"Right. The hypotenuse is 5.",teach:"Right. Next is the Calvin cycle.",try:"Try again."}[id]; },
+    "learn-step": () => { lite.lessonStep = !lite.lessonStep; },
+    "open-drop": id => mobileJump("browse",{focus:allMobileDrops().findIndex(d=>d.id === id)}),
+    form: id => { Object.assign(lite,{form:id,formStep:0,attachment:"",note:""}); },
+    "form-next": () => { lite.formStep++; },
+    "form-referrals": () => { lite.formStep = lite.formStep === 2 ? 1 : 2; },
+    "form-back": () => { lite.formStep = Math.max(0,lite.formStep-1); if (lite.form === "attach") lite.attachment = ""; },
+    "form-attach": id => { lite.attachment = id; lite.formStep = 1; },
+    room: id => { lite.room = id; },
+    revoke: () => { lite.trust = false; lite.answers.delete("trust"); },
+    glance: () => mobileJump("lock",{lock:"glance"})
+  };
+  function mobileInteract(button) {
+    const {lite:action,id} = button.dataset;
+    if (action === "next" || action === "previous") return moveMobileFeed(action === "next" ? 1 : -1);
+    if (action === "spoken-skip") {
+      const drop = allMobileDrops()[lite.focus];
+      if (drop && !lite.answers.has(drop.id)) lite.answers.set(drop.id,"Saved for later");
+      render();
+      return moveMobileFeed(1);
+    }
+    if (id === "glance") return mobileActions.glance();
+    mobileActions[action]?.(id);
+    render();
+  }
+  function restoreMobileControl(focused) {
+    if (!focused?.isConnected && focused?.matches("[data-lite],[data-lite-hold]")) {
+      const scr = $("#scr-" + focused.mobileOS);
+      const buttons = [...scr.querySelectorAll("[data-lite],[data-lite-hold]")];
+      const same = buttons.find(b=>b.dataset.lite === focused.dataset.lite && b.dataset.id===focused.dataset.id && !b.disabled);
+      (same || (lite.pending && scr.querySelector('[data-lite="confirm"]')) || scr.querySelector(".ml-feed"))?.focus({preventScroll:true});
+    }
+  }
+  const powerTrace = () => `<details class="ml-power"><summary>Expert trace · Northstar invoices</summary>
+    <p>Run northstar-41 · Vera · browser read · Standard tier · 17 s · ₹2.40 estimated</p>
+    <p>Read account → Open statements → Review download. Processing on Studio Mac mini.</p></details>`;
+
   /* ---------- state, render, wiring ---------- */
   let cur = 0, st = {}, OS = "ios", THUMB = "off";
   try {
@@ -1242,7 +1856,34 @@
     if (["ios", "android", "both"].includes(o)) OS = o;
     if (q.get("thumb") === "on") THUMB = "on";
   } catch (e) {}
-  setHTML($("#scenes"), SCENES.map((s, i) => `<button class="scene-btn" data-i="${i}"><strong>${s.name}</strong><small>${s.sub}</small></button>`).join(""));
+  const workHeading = $("#mobileTitle").innerHTML;
+  const workLede = $("#mobileLede").innerHTML;
+  const sceneList = () => MODE === "lite" ? LITE_SCENES : SCENES;
+  const currentScene = () => MODE === "lite" ? lite.index : cur;
+  function drawRail() {
+    const title = MODE === "lite" ? "Drops <em>on the phone.</em>" : workHeading;
+    const lede = MODE === "lite" ? "Say it, let Magican cook, then swipe through what’s ready. Lite, Work and Power share the same tasks and decision history across iOS and Android." : workLede;
+    setHTML($("#mobileTitle"),title);
+    setHTML($("#mobileLede"),lede);
+    setHTML($("#scenes"), sceneList().map((s,i) =>
+      `<button type="button" class="scene-btn" data-i="${i}"><strong>${s.name}</strong><small>${s.sub}</small></button>`).join(""));
+    for (const b of document.querySelectorAll("[data-mobile-mode]")) b.setAttribute("aria-pressed",String(b.dataset.mobileMode===MODE));
+  }
+  function selectMobileMode(mode) {
+    if (!["lite","work","power"].includes(mode) || MODE === mode) return;
+    clearTimeout(timer);
+    clearTimeout(captureTimer);
+    window.speechSynthesis?.cancel();
+    Object.assign(lite,{pending:null,reply:false,recording:false,held:false});
+    MODE = mode;
+    mobileLocation();
+    drawRail();
+    render();
+  }
+  $("#mobileMode").addEventListener("click", e => {
+    const button = e.target.closest("[data-mobile-mode]");
+    if (button) selectMobileMode(button.dataset.mobileMode);
+  });
   $("#scenes").addEventListener("click", e => { const b = e.target.closest(".scene-btn"); if (b) go(+b.dataset.i); });
 
   function applyOS() {
@@ -1256,20 +1897,42 @@
   $("#thumbSeg").addEventListener("click", e => { const b = e.target.closest("button[data-thumb]"); if (b) { THUMB = b.dataset.thumb; applyOS(); } });
 
   function render() {
-    const s = SCENES[cur];
-    for (const os of ["ios", "android"]) setHTML($("#scr-" + os), OS === "both" || OS === os ? s.screen(os, st) : "");
+    const isLite = MODE === "lite";
+    const s = isLite ? liteCurrent() : SCENES[cur];
+    const focused = document.activeElement;
+    if (focused?.closest(".phone")) focused.mobileOS = focused.closest(".phone").dataset.os;
+    for (const os of ["ios","android"]) {
+      const scr = $("#scr-" + os);
+      let markup = "";
+      if (OS === "both" || OS === os) {
+        markup = s.screen(os,isLite ? lite : st);
+      }
+      setHTML(scr,markup);
+      if (MODE === "power" && markup && ["home","run","wheel"].includes(s.key)) {
+        const trace = document.createElement("div");
+        trace.className = "ml-power-wrap";
+        setHTML(trace,powerTrace());
+        scr.insertBefore(trace,scr.querySelector(".main"));
+      }
+    }
+    if (isLite) {
+      wireMobileFeed();
+      if (lite.reply) $("#scr-" + (focused?.mobileOS || (OS === "both" ? "ios" : OS)) + " [data-lite-reply] input")?.focus({preventScroll:true});
+      else restoreMobileControl(focused);
+    }
     setHTML($("#hint"), `<b>Try:</b> ${s.hint}`);
     $("#nk").textContent = s.k;
     setHTML($("#nt"), s.title);
-    setHTML($("#nb"), s.body);
+    setHTML($("#nb"), s.body + (MODE === "power" ? "<p><b>Expert</b> shows the current run’s agent, tool, model tier, elapsed time and estimated cost.</p>" : ""));
     setHTML($("#ntoday"), s.today);
     setHTML($("#nu"), s.under);
-    document.querySelectorAll(".scene-btn").forEach((b, i) => { if (i === cur) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current"); });
-    $("#prev").disabled = cur === 0;
-    $("#next").disabled = cur === SCENES.length - 1;
+    document.querySelectorAll(".scene-btn").forEach((b,i) => { if (i === currentScene()) b.setAttribute("aria-current","step"); else b.removeAttribute("aria-current"); });
+    $("#prev").disabled = currentScene() === 0;
+    $("#next").disabled = currentScene() === sceneList().length - 1;
   }
   const idx = key => SCENES.findIndex(s => s.key === key);
   function go(i, preset) {
+    if (MODE === "lite") return mobileGo(i,preset);
     cur = Math.max(0, Math.min(SCENES.length - 1, i));
     clearTimeout(timer);
     st = Object.assign(SCENES[cur].init(), preset || {});
@@ -1286,6 +1949,15 @@
   };
   // one delegated handler for both phones: data-goto jumps scenes, data-act changes this scene's state
   $("#phones").addEventListener("click", e => {
+    if (MODE === "lite") {
+      const control = e.target.closest("[data-lite]");
+      if (control && !control.disabled) mobileInteract(control);
+      if (e.detail === 0 && e.target.closest("[data-lite-hold]")) {
+        lite.held = true;
+        finishHold();
+      }
+      return;
+    }
     const g = e.target.closest("[data-goto]");
     if (g) { jump(g.dataset.goto); return; }
     const a = e.target.closest("[data-act]");
@@ -1295,29 +1967,118 @@
   });
   // hold to talk: press the mic, let go to send; what you said is routed to a verb
   $("#phones").addEventListener("pointerdown", e => {
+    if (MODE === "lite") {
+      if (e.target.closest("[data-lite-hold]")) {
+        e.preventDefault();
+        lite.held = true;
+        render();
+      }
+      const press = e.target.closest("[data-lite-long]");
+      if (press) longPressTimer = setTimeout(() => {
+        const action = press.dataset.liteLong || press.dataset.lite;
+        mobileActions[action]?.();
+        render();
+      },450);
+      return;
+    }
     if (!e.target.closest("[data-talk]") || SCENES[cur].key !== "home") return;
     e.preventDefault(); st.talk = true; st.heard = ""; render();
   });
+  function finishHold() {
+    if (!lite.held) return;
+    lite.held = false;
+    const drop = allMobileDrops()[lite.focus];
+    if (liteCurrent().key === "doors") lite.room = "Chats";
+    else if (["browse","listen"].includes(liteCurrent().key) && drop?.id === "gift") {
+      lite.selected = "tea";
+      lite.note = "“The cheaper one.” Jasmine tea selected for review.";
+    } else lite.note = "Got it. Your answer is ready for review.";
+    render();
+  }
+  addEventListener("pointercancel", () => {
+    clearTimeout(longPressTimer);
+    if (MODE === "lite" && lite.held) { lite.held = false; render(); }
+  });
+  $("#phones").addEventListener("input", e => {
+    if (MODE === "lite" && e.target.matches("[data-lite-address] input")) lite.typed = e.target.value;
+  });
+  $("#phones").addEventListener("submit", e => {
+    if (MODE !== "lite") return;
+    if (e.target.matches("[data-lite-address]")) {
+      e.preventDefault();
+      const value = lite.typed.trim();
+      if (!value) return;
+      lite.typed = "";
+      if (/^[^ ]+\.[^ ]+$/.test(value))
+        return mobileJump("web",{site:value});
+      if (/vera|chat/i.test(value)) return mobileJump("doors",{room:"Chats"});
+      if (/explain|pythagoras/i.test(value)) return mobileJump("learn",{lesson:"Explain"});
+      return mobileJump("examples",{form:"ask",formStep:0,question:value});
+    }
+    if (!e.target.matches("[data-lite-reply]")) return;
+    e.preventDefault();
+    const message = String(new FormData(e.target).get("answer") || "").trim();
+    if (!message) return;
+    lite.reply = false;
+    lite.note = "Reply preview · “" + message + "”";
+    render();
+  });
   addEventListener("pointerup", () => {
+    clearTimeout(longPressTimer);
+    if (MODE === "lite") return finishHold();
     if (!st.talk) return;
     st.talk = false; st.heard = "pull the November statements from Northstar"; st.verb = "do"; render();
   });
-  $("#prev").onclick = () => go(cur - 1);
-  $("#next").onclick = () => go(cur + 1);
+  $("#prev").onclick = () => go(currentScene() - 1);
+  $("#next").onclick = () => go(currentScene() + 1);
   addEventListener("keydown", e => {
     if (e.target.closest && e.target.closest("input, textarea")) return;
-    if (e.key === "ArrowRight") go(cur + 1);
-    if (e.key === "ArrowLeft") go(cur - 1);
+    const modes = [...document.querySelectorAll("[data-mobile-mode]")];
+    if (modes.includes(e.target) && ["ArrowRight","ArrowLeft"].includes(e.key)) {
+      e.preventDefault();
+      const nextMode = modes[(modes.indexOf(e.target) + (e.key === "ArrowRight" ? 1 : 2)) % 3];
+      selectMobileMode(nextMode.dataset.mobileMode);
+      nextMode.focus();
+      return;
+    }
+    if (MODE === "lite" && e.target.closest(".ml-feed") && ["ArrowUp","ArrowDown","j","k","y","n"," "].includes(e.key)) {
+      if (e.key === " " && e.target.closest("button,summary")) return;
+      e.preventDefault();
+      if (e.key === "y") { mobileActions["spoken-yes"](); render(); }
+      else if (e.key === "n") mobileInteract({dataset:{lite:"spoken-skip"}});
+      else if (e.key === " ") { lite.held = true; finishHold(); }
+      else moveMobileFeed(["ArrowUp","k"].includes(e.key) ? -1 : 1);
+      return;
+    }
+    if (e.key === "ArrowRight") go(currentScene() + 1);
+    if (e.key === "ArrowLeft") go(currentScene() - 1);
   });
   // the hash may carry state too: #run?phase=live
-  addEventListener("hashchange", () => { const h = location.hash.slice(1); if (idx(h.split("?")[0]) >= 0 && h !== SCENES[cur].key) jump(h); });
+  addEventListener("hashchange", () => {
+    const h = location.hash.slice(1);
+    if (idx(h.split("?")[0]) >= 0 && (MODE === "lite" || h !== SCENES[cur].key)) {
+      if (MODE === "lite") selectMobileMode("work");
+      jump(h);
+    }
+  });
 
   let saved = "sorbet";
   try { saved = new URLSearchParams(location.search).get("theme") || localStorage.getItem("study5-theme") || "sorbet"; } catch (e) {}
   applyTheme(saved);
   applyOS();
   const h0 = location.hash.slice(1);
-  if (idx(h0.split("?")[0]) >= 0) jump(h0); else go(0);
+  const options = new URLSearchParams(location.search);
+  const initialMode = options.get("mode");
+  const originalScene = idx(h0.split("?")[0]) >= 0;
+  MODE = ["lite","work","power"].includes(initialMode) ? initialMode : originalScene ? "work" : "lite";
+  st = SCENES[0].init();
+  drawRail();
+  if (MODE === "lite") {
+    const target = options.get("drop");
+    if (target === "android" && !options.has("os")) { OS = "android"; applyOS(); }
+    mobileGo(Math.max(0,liteIndex(target)),{listening:target === "listen"});
+  } else if (originalScene) jump(h0);
+  else { go(0); mobileLocation(); }
 })();
 </script>
 </body>

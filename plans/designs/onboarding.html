@@ -1,0 +1,1289 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>First run · Magican</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath fill=%27%23bd4363%27 d=%27M12 1c1.2 6.4 4.6 9.8 11 11-6.4 1.2-9.8 4.6-11 11C10.8 16.6 7.4 13.2 1 12 7.4 10.8 10.8 7.4 12 1Z%27/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@300..700&amp;family=Nunito:wght@400..800&amp;display=swap">
+<style>
+:root {
+  color-scheme: light;
+  --frame: #f2ebe6; --paper: #fff9f4; --surface: #fff1e7; --card: #fffcfa;
+  --line: #e8d8cf; --ink: #2b2230; --soft: #655569; --dim: #6d5d70;
+  --accent: #a42d44; --action: #a92c45; --on-action: #fff7f5;
+  --pink: #ffe3e5; --lilac: #eee4ff; --plum: #624498; --green: #206950;
+  --mint: #e4f4e7; --alert: #8a3d24; --warning: #fff0d9;
+  --shade: 0 22px 58px -36px #63364d60;
+  --ma-font: 'Nunito', -apple-system, BlinkMacSystemFont, sans-serif;
+  --ma-display: 'Fredoka', 'Nunito', -apple-system, sans-serif;
+  --ma-mono: 'Geist Mono', 'JetBrains Mono', monospace;
+  --hero-size:clamp(3.2rem,6.2vw,6.15rem); --heading-size:clamp(2.2rem,4.1vw,4.1rem);
+  --hero-leading:1.05; --heading-leading:1.05; --heading-spacing:-.025em;
+  --mint-light:#e4f4e7; --mint-dark:#263c36; --warning-light:#fff0d9; --warning-dark:#493223;
+  --on-selected:var(--plum); --on-pink:var(--ink); --on-card:var(--ink); --on-disabled:var(--soft);
+  --muted-card:var(--dim); --focus:var(--plum); --on-mint:var(--green); --on-warning:var(--alert);
+  --dur-quick:160ms; --dur-base:280ms; --dur-handoff:350ms; --dur-slow:520ms; --dur-reward:900ms; --dur-star-flight:1720ms;
+  --spring-pop:cubic-bezier(.34,1.56,.64,1); --ease-settle:cubic-bezier(.22,1,.36,1);
+  --driver-you:#238561; --driver-agent:#7854ce; --driver-needs:#9a520c; --driver-done:#2266a8;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --frame: #18111c; --paper: #211827; --surface: #302234; --card: #2b2031;
+  --line: #4e3b50; --ink: #f7edf5; --soft: #ddc8de; --dim: #c1aac4;
+  --accent: #ff9da6; --action: #ffa3ab; --on-action: #481528;
+  --pink: #4b283e; --lilac: #372a51; --plum: #d6c0ff; --green: #a0e3c8;
+  --mint: #263c36; --alert: #ffd697; --warning: #493223;
+  --shade: 0 22px 58px -36px #000;
+  --driver-you:#70deb0; --driver-agent:#c1a4ff; --driver-needs:#ffd087; --driver-done:#a1cbff;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--frame); font: 700 15px/1.5 var(--ma-font); }
+button, select, textarea { font: inherit; color: inherit; }
+button, select { cursor: pointer; }
+button:disabled { cursor: default; }
+button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { line-height: 1.05; }
+h1, h2, h3 { font-family:var(--ma-display); overflow-wrap:anywhere; }
+h1, h2 { font-weight:500; }
+h1 { font-size:var(--hero-size); line-height:var(--hero-leading); letter-spacing:var(--heading-spacing); max-width:8ch; }
+h2 { font-size:var(--heading-size); line-height:var(--heading-leading); letter-spacing:var(--heading-spacing); }
+[data-palette="mario-8bit"] { --hero-size:clamp(1.8rem,4.6vw,4.25rem); --heading-size:clamp(1.4rem,2.9vw,2.7rem); --heading-leading:1.32; --hero-leading:1.21; --heading-spacing:0em; }
+h3 { font-size: 1rem; }
+svg { width: 20px; height: 20px; flex: none; vertical-align: middle; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+[hidden] { display: none !important; }
+.layout { width: min(1280px, calc(100% - 56px)); margin: auto; }
+.study { min-height: 80px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-block: 13px; font-family:var(--ma-font); }
+.study strong { font-size: 1.08rem; letter-spacing: -.035em; }
+.study .sub { color: var(--dim); font-size: .78rem; font-weight: 600; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 11px; align-items: center; }
+.control-group { display: flex; align-items: center; gap: 6px; }
+.controls label { color: var(--dim); font-size: .76rem; font-weight: 600; }
+.controls select, .theme { min-height: 36px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); padding: 4px 9px; font-size: .8rem; }
+.theme { display: inline-flex; align-items: center; gap: 6px; }
+.theme svg { width: 16px; height: 16px; }
+.browser { border: 1px solid var(--line); border-radius: 22px; background: var(--paper); box-shadow: var(--shade); }
+.window-title { display:flex; align-items:center; justify-content:center; gap:7px; padding:13px 16px; border-bottom:1px solid var(--line); font-weight:800; font-size:.94rem; }
+.chrome { background: var(--surface); border-radius: 21px 21px 0 0; border-bottom: 1px solid var(--line); padding: 8px 15px 0; }
+.tabstrip, .address { display: flex; align-items: center; gap: 11px; }
+.tabstrip { min-height: 36px; }
+.traffic { display: flex; gap: 6px; padding: 0 8px 5px 2px; }
+.traffic i { width: 9px; height: 9px; border-radius: 50%; background: #e58b94; }
+.traffic i:nth-child(2) { background: #deb56e; }
+.traffic i:nth-child(3) { background: #8ebca5; }
+.tab { border-radius: 11px 11px 0 0; background: var(--paper); min-width: 155px; padding: 9px 13px; font-size: .78rem; display: flex; align-items: center; gap: 8px; }
+.tab i { width: 13px; height: 15px; display: inline-block; border-radius: 55% 52% 62% 62%; background: linear-gradient(145deg,#e3b6ff,#f888a3 65%,#ffbd91); transform: rotate(16deg); }
+.address { margin-inline: -15px; border-top: 1px solid var(--line); background: var(--paper); padding: 8px 16px; color: var(--dim); }
+.address svg { width: 16px; height: 16px; }
+.address code { flex: 1; min-width: 0; background: var(--surface); border-radius: 8px; padding: 5px 11px; font: 500 .76rem/1.6 var(--ma-mono); overflow-wrap: anywhere; }
+.steps { list-style: none; margin: 0; padding: 15px clamp(20px, 4vw, 52px) 0; display: flex; flex-wrap: wrap; gap: 9px 17px; color: var(--dim); font-size: .78rem; }
+.steps li { display: flex; align-items: center; gap: 6px; }
+.steps li[aria-current] { color: var(--accent); }
+.steps li::before { content: ""; width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 100%; }
+.steps li[aria-current]::before, .steps li.complete::before { background: currentColor; }
+.stage { padding: clamp(25px, 4.3vw, 57px) clamp(20px, 4vw, 52px); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .91fr); gap: clamp(26px, 4.8vw, 70px); align-items: center; min-height: 478px; }
+.flow { min-width: 0; }
+.overline { font-size: .77rem; color: var(--accent); font-weight: 800; letter-spacing: .09em; text-transform: uppercase; margin-bottom: 14px; }
+.intro { color: var(--soft); font-size: clamp(1rem, 1.5vw, 1.19rem); margin: 15px 0 21px; max-width: 38ch; }
+.hero em { color: var(--accent); font-style: normal; }
+.route-list { display: grid; gap: 9px; max-width: 480px; }
+.route { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 15px; text-align: left; display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 12px; }
+.route.primary { background: var(--pink); color:var(--on-pink); border-color: color-mix(in srgb, var(--accent), var(--line) 72%); }
+.route:hover, .pill:hover, .btn.secondary:hover { border-color: var(--plum); }
+.route strong { display: block; font-size: .98rem; }
+.route small { display: block; margin-top: 1px; color:var(--muted-card); line-height: 1.35; font-size: .82rem; }
+.route.primary small, .route.primary .arrow { color:var(--on-pink); }
+.motion-icon { display:block; width:38px; height:38px; flex:none; overflow:visible; color:var(--plum); }
+.motion-icon.mint { color:var(--green); }
+.route.primary .motion-icon { color:var(--on-pink); }
+.motion-icon .ink, .motion-icon .trails { transform-box:fill-box; transform-origin:center; }
+.motion-icon .trails { opacity:.55; }
+.motion-icon.is-playing .ink { animation:icon-lift var(--dur-base) var(--spring-pop) both; }
+.motion-icon.is-playing .trails { animation:icon-trails var(--dur-handoff) var(--ease-settle) both; }
+.motion-icon[data-motion="spark"].is-playing .ink { animation:icon-spark var(--dur-handoff) var(--ease-settle) both; }
+.motion-icon[data-motion="check"].is-playing .ink { animation:none; }
+.motion-icon[data-motion="check"].is-playing path { animation:icon-check var(--dur-base) var(--ease-settle) both; }
+.welcome-mark.is-playing { animation:star-hello var(--dur-handoff) var(--ease-settle) both; }
+@keyframes icon-lift { from { transform:translateY(3px) scale(.82); opacity:.6; } }
+@keyframes icon-trails { from { transform:rotate(-50deg) scale(.6); opacity:0; } }
+@keyframes icon-spark { 0% { transform:rotate(-28deg) scale(.65); opacity:.6; } 70% { transform:rotate(5deg) scale(1.07); } }
+@keyframes icon-check { from { stroke-dashoffset:1; } }
+@keyframes star-hello { 0% { transform:translateY(8px) rotate(-9deg); opacity:.72; } 62% { transform:translateY(-3px) rotate(4deg); } }
+.arrow { color: var(--dim); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 8px 14px; border-radius: 11px; border: 1px solid transparent; background: var(--action); color: var(--on-action); font-weight: 800; text-align: center; }
+.btn:hover:not(:disabled) { border-color:var(--focus); }
+.btn.secondary { background:var(--card); color:var(--on-card); border-color:var(--control-border); }
+.btn:disabled { color:var(--on-disabled); background:var(--disabled); border:1px dashed var(--control-border); }
+.btn.quiet { background: transparent; color: var(--soft); padding-inline: 6px; }
+.btn.quiet:hover { color: var(--accent); text-decoration: underline; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.art { position: relative; isolation: isolate; min-width: 0; min-height: 425px; overflow: hidden; border: 1px solid var(--line); border-radius: 26px; display: grid; place-items: center; padding: 24px; background: radial-gradient(ellipse at 15% 10%, var(--lilac), transparent 63%), radial-gradient(ellipse at 85% 80%, var(--pink), transparent 64%), var(--surface); }
+.art::before { position: absolute; inset: 0; content: ""; pointer-events: none; background-image: radial-gradient(var(--plum) .7px, transparent .7px); background-size: 18px 18px; opacity: .16; z-index: -1; }
+.art.hello { min-height:485px; }
+.pointer-glow { position:absolute; z-index:-1; top:0; left:0; width:min(64%,270px); aspect-ratio:1; pointer-events:none;
+  background:radial-gradient(circle, var(--lilac) 0%, color-mix(in srgb,var(--pink) 65%,transparent) 35%,transparent 70%);
+  opacity:0; transition:opacity var(--dur-base) var(--ease-settle),transform var(--dur-quick) var(--ease-settle); }
+.art.is-pointer-lit .pointer-glow { opacity:.78; }
+.star-flight { position:absolute; inset:0; width:100%; height:100%; z-index:2; overflow:visible; pointer-events:none; opacity:0; }
+.star-flight.is-flying { opacity:1; }
+.star-flight.is-flying .traveler { animation:star-flight var(--dur-star-flight) linear both; }
+@keyframes star-flight {
+  0% { transform:translate(-32px,224px) rotate(-12deg) scale(.72); opacity:0; }
+  12% { opacity:.9; }
+  30% { transform:translate(112px,160px) rotate(-24deg) scale(1); }
+  54% { transform:translate(220px,79px) rotate(-10deg) scale(1.05); }
+  77% { transform:translate(339px,75px) rotate(5deg) scale(.86); }
+  91% { opacity:.65; }
+  100% { transform:translate(466px,26px) rotate(-25deg) scale(.72); opacity:0; }
+}
+@media (prefers-reduced-motion:reduce) { .star-flight,.pointer-glow { display:none!important; } }
+.art.hello::after { content: ""; position: absolute; inset: 15% 6%; border: 1px solid color-mix(in srgb, var(--plum) 28%, transparent); border-radius: 50%; transform: rotate(-25deg); z-index: -1; }
+.welcome-mark { width:min(66%,263px); aspect-ratio:1; object-fit:contain; }
+.window-title img { width:24px; height:24px; border-radius:6px; flex:none; }
+.driver { display:inline-flex; align-items:center; gap:6px; font-size:.76rem; font-weight:800; }
+.driver::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; }
+.driver.you { color:var(--driver-you); } .driver.agent { color:var(--driver-agent); }
+.driver.needs { color:var(--driver-needs); } .driver.done { color:var(--driver-done); }
+.driver-note { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+kbd { background:var(--surface); color:var(--ink); border:1px solid var(--line); padding:2px 5px; border-radius:5px; font:700 .74rem/1 var(--ma-mono); }
+.probe-reveal .facts div { animation:check-in var(--dur-base) var(--ease-settle) backwards; }
+.probe-reveal .facts div:nth-child(2) { animation-delay:30ms; } .probe-reveal .facts div:nth-child(3) { animation-delay:60ms; }
+@keyframes check-in { from { opacity:0; transform:translateY(6px); } }
+.dropcard.reward { animation:first-win var(--dur-reward) var(--ease-settle) both; }
+@keyframes first-win { 0% { opacity:.58; transform:translateY(9px) scale(.97); } 38% { opacity:1; transform:translateY(0) scale(1.025); } }
+.win-mark { display:block; width:118px; height:118px; object-fit:contain; margin:0 auto 13px; }
+.spark { position: absolute; color: var(--plum); width: 32px; height: 32px; }
+.spark.one { top: 21%; right: 19%; } .spark.two { bottom: 25%; left: 15%; width: 19px; height: 19px; } .spark.three { bottom: 16%; right: 31%; width: 15px; height: 15px; }
+.facts { margin: 0 0 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.facts div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; }
+.facts dt { font-size:.72rem; color:var(--muted-card); }
+.art-card .facts dt { color:var(--dim); }
+.facts dd { margin: 0; font-weight: 800; font-size: .89rem; }
+.status { background: var(--mint); color:var(--on-mint); border-radius: 12px; padding: 10px 12px; margin-top: 12px; font-size: .89rem; }
+.status.warn { background: var(--warning); color:var(--on-warning); }
+.status.info { background: var(--selected); color:var(--on-selected); }
+.status b { display: block; }
+.status p { line-height: 1.4; }
+.meter { width: min(76%, 225px); aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(var(--meter-color, var(--plum)) calc(var(--value) * 1%), color-mix(in srgb, var(--plum) 15%, var(--card)) 0); padding: 10px; box-shadow: 0 0 0 14px color-mix(in srgb, var(--card) 60%, transparent), var(--shade); }
+.meter > div { background: var(--card); width: 100%; height: 100%; border-radius: 50%; display: grid; place-content: center; text-align: center; }
+.meter strong { font:500 clamp(1.6rem,3.7vw,3.2rem)/1 var(--ma-display); }
+.meter strong .motion-icon { width:54px; height:54px; margin:auto; }
+.meter small { color:var(--muted-card); font-size: .78rem; margin-top: 5px; padding-inline: 9px; }
+.meter-art .art-caption { position: absolute; bottom: 22px; inset-inline: 12px; text-align: center; color: var(--soft); font-size: .82rem; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.pill { min-height: 35px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); padding: 5px 12px; font-weight: 800; font-size: .83rem; }
+.pill[aria-pressed="true"] { background: var(--selected); color:var(--on-selected); border-color: color-mix(in srgb, var(--plum) 28%, var(--line)); }
+.checks { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding-inline: 12px; }
+.check { display: flex; gap: 8px; min-height: 43px; align-items: center; border-bottom: 1px solid var(--line); padding: 7px 0; }
+.check:last-child { border-bottom: 0; }
+.check input { width: 16px; height: 16px; flex: none; accent-color: var(--plum); }
+.check span { flex: 1; font-size: .87rem; }
+.check small { display: block; color: var(--dim); font-size: .74rem; line-height: 1.28; }
+.check .btn { min-height: 30px; font-size: .75rem; padding: 3px 8px; }
+.check .checkmark { color: var(--green); font-size: .78rem; flex: none; }
+.note { color: var(--dim); font-size: .8rem; margin-top: 10px; }
+.art-card { width: min(100%, 322px); border: 1px solid var(--line); background: var(--card); border-radius: 17px; padding: 17px; box-shadow: var(--shade); }
+.art-card > .motion-icon { width:49px; height:49px; margin-bottom:10px; }
+.art-card h3 { font-size: 1.12rem; }
+.art-card p { font-size:.83rem; color:var(--muted-card); margin-top: 6px; }
+.art-card .facts { margin: 15px 0 0; grid-template-columns: 1fr 1fr; }
+.art-card .facts div { background: var(--paper); }
+.route[aria-pressed="true"] { border-color:var(--focus); background:var(--selected); color:var(--on-selected); }
+.route[aria-pressed="true"] :is(small,.arrow),.scope-row[aria-pressed="true"] span { color:var(--on-selected); }
+.stack { width: min(95%, 318px); display: grid; gap: 9px; }
+.stack .art-card:first-child { transform: rotate(-4deg); }
+.stack .art-card:nth-child(2) { transform: rotate(4deg); }
+.composer { border: 1px solid var(--line); background: var(--card); border-radius: 15px; padding: 10px; }
+.composer textarea { display: block; width: 100%; padding: 8px; min-height: 67px; resize: vertical; border: 0; background: transparent; line-height: 1.35; }
+.composer textarea::placeholder { color:var(--muted-card); }
+.composer-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding-top: 7px; }
+.composer-footer .btn { min-height: 35px; }
+.dropcard { width: min(100%, 358px); background: var(--card); border: 1px solid var(--line); border-radius: 19px; box-shadow: var(--shade); overflow: hidden; }
+.drop-picture { min-height: 134px; display: grid; place-items: center; background: radial-gradient(ellipse at 12% 80%, #ffd493, transparent 64%), linear-gradient(138deg, #fac7dc, #d3bbfa); color: #5b3678; }
+.drop-picture svg { width: 70px; height: 70px; transform: rotate(-10deg); stroke-width: 1; }
+.drop-body { padding:15px; color:var(--on-card); }
+.drop-body h3 { margin-bottom: 5px; }
+.drop-body p { font-size:.86rem; color:var(--muted-card); overflow-wrap: anywhere; }
+.drop-body .actions { margin-top: 10px; }
+.drop-body .btn { min-height: 34px; font-size: .8rem; }
+.ma-facts { margin-top:11px; padding:11px; border:1px solid var(--line); border-radius:12px; background:var(--card); }
+.ma-facts h3 { font-size:.85rem; }
+.ma-facts p { font-size:.82rem; color:var(--soft); margin-top:5px; }
+.ma-facts .btn { min-height:34px; font-size:.8rem; margin-top:6px; }
+.ma-fact-row { display:flex; justify-content:space-between; align-items:center; gap:7px; margin-top:6px; font-size:.8rem; }
+.scope { margin-top: 13px; display: grid; gap: 8px; }
+.scope-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 11px; text-align: left; }
+.scope-row span { color:var(--muted-card); font-size: .82rem; text-align: right; }
+dl.service-list { margin: 12px 0 0; }
+.service-list div { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; padding: 7px 0; border-top: 1px solid var(--line); }
+.service-list dd { margin: 0; color: var(--green); }
+.foot { min-height: 53px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 12px clamp(20px, 4vw, 52px); border-top: 1px solid var(--line); color: var(--dim); font-size: .8rem; }
+.foot .btn { min-height: 32px; }
+.theme-cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
+.theme-choice { min-width:0; display:grid; justify-items:start; gap:6px; color:var(--on-card); background:var(--card);
+  text-align:left; border:1px solid var(--control-border); border-radius:11px; padding:7px; }
+.theme-choice[aria-pressed="true"] { color:var(--on-selected); background:var(--selected); border-color:var(--focus); }
+.theme-choice-label { display:flex; justify-content:space-between; align-items:center; gap:3px; width:100%; overflow-wrap:anywhere; font-weight:800; font-size:.79rem; }
+.theme-choice-label svg { width:13px; height:13px; }
+.theme-swatch { width:100%; height:20px; display:flex; overflow:hidden; border:1px solid var(--control-border); border-radius:5px; }
+.theme-swatch i:nth-child(1) { flex:2; } .theme-swatch i:nth-child(2) { flex:1; } .theme-swatch i:nth-child(3) { flex:.75; }
+.appearance-preview { width:min(100%,356px); background:var(--paper); border:1px solid var(--control-border); border-radius:18px; box-shadow:var(--shade); overflow:hidden; }
+.appearance-preview header { display:flex; justify-content:space-between; align-items:center; gap:8px; background:var(--surface); color:var(--ink); border-bottom:1px solid var(--line); padding:9px 13px; font-size:.77rem; }
+.preview-body { padding:16px; text-align:center; }
+.preview-body img { display:block; width:88px; height:88px; object-fit:contain; margin:0 auto 11px; animation:check-in var(--dur-base) var(--ease-settle) both; }
+.preview-body h3 { font-size:clamp(.94rem,2vw,1.48rem); }
+.preview-body p { color:var(--soft); font-size:.81rem; margin:5px 0 11px; }
+.preview-label { display:inline-block; padding:5px 8px; border-radius:8px; background:var(--action); color:var(--on-action); font-size:.79rem; }
+.review { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; padding: 16px 0 23px; color: var(--dim); font:600 .78rem/1.5 var(--ma-font); }
+@media (max-width: 820px) { .layout { width: calc(100% - 32px); } .split { gap: 22px; } .art, .art.hello { min-height: 380px; padding: 14px; } }
+@media (max-width: 650px) { .layout { width: calc(100% - 20px); } .split { grid-template-columns: 1fr; min-height: auto; } .art, .art.hello { min-height:300px; } .art.appearance { min-height:240px; grid-row:1; } .art.hello { grid-row: 1; min-height: 190px; } .welcome-mark { width: 122px; } .art.hello::after { inset: 17% 26%; } .spark.one { right: 22%; } .spark.two { left: 24%; } h1 { max-width: none; } }
+@media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation:none!important; transition:none!important; } }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="spark" viewBox="0 0 24 24"><path d="M12 1c1.2 6.4 4.6 9.8 11 11-6.4 1.2-9.8 4.6-11 11-1.2-6.4-4.6-9.8-11-11C7.4 10.8 10.8 7.4 12 1Z"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-4 2v4"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M20.3 15A8.5 8.5 0 0 1 9 3.7 8.5 8.5 0 1 0 20.3 15Z"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="mac" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 20h20m-13-3 1 3h4l1-3"/></symbol>
+  <symbol id="cloud" viewBox="0 0 24 24"><path d="M7 18a5 5 0 1 1 1-10 6 6 0 0 1 11 3 3.5 3.5 0 1 1 0 7Z"/></symbol>
+  <symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="9" r="4"/><path d="m11 12 8 8m-3-3 2-2m-5-1 2-2"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="m10 13 4-4m-6 1-3 3a4 4 0 0 0 6 6l3-3m-4-8 3-3a4 4 0 0 1 6 6l-3 3"/></symbol>
+  <symbol id="chrome" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.2M9 13.7 4.9 6.6m10 7.1-4.1 7.2"/></symbol>
+  <symbol id="compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></symbol>
+  <symbol id="arc" viewBox="0 0 24 24"><path d="M5 16a7 7 0 0 1 13-7l3 7M3 14c3 7 11 7 15 1m-6-6 4 11"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-3 0h6"/></symbol>
+  <symbol id="gift" viewBox="0 0 24 24"><path d="M3 10h18v4H3zM5 14v7h14v-7M12 10v11m0-11C7 10 6 7 7 5c1-2 4-1 5 5Zm0 0c5 0 6-3 5-5-1-2-4-1-5 5Z"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/></symbol>
+</svg>
+<div class="layout">
+  <header class="study">
+    <div><strong>Magican / First run</strong><div class="sub">Interactive design preview</div></div>
+    <div class="controls">
+      <div class="control-group"><label for="palette">Preview theme</label><select id="palette"></select></div>
+      <div class="control-group"><label for="review-scene">Scene</label>
+      <select id="review-scene">
+        <option value="hello">Welcome</option><option value="credits">Credits sign-in</option><option value="mac">Your Mac</option>
+        <option value="advanced">Advanced</option><option value="harness">Tools you already use</option><option value="import">Import</option><option value="appearance">Choose a theme</option><option value="agent">Meet your agent</option><option value="drop">First Drop</option><option value="finish">Settings handoff</option>
+      </select></div>
+      <div class="control-group"><label for="fixture">Scenario</label>
+      <select id="fixture">
+        <option value="standard">32 GB Mac</option><option value="mid">16 GB Mac</option><option value="small">8 GB Mac</option>
+        <option value="disk">Low disk</option><option value="fills">Disk fills mid-download</option><option value="offline">Offline credits</option>
+        <option value="empty">No free credits</option><option value="key">That AI key didn’t work</option><option value="remote">Other computer is offline</option>
+        <option value="headless">Finish setup on another computer</option>
+      </select></div>
+      <button class="theme" id="theme" type="button"></button>
+    </div>
+  </header>
+  <main id="browser" class="browser">
+    <div class="window-title" id="welcome-window"><img src="brand/mark-onboarding-star.svg" alt="">Magican</div>
+    <div class="chrome" id="browser-chrome" aria-hidden="true" hidden>
+      <div class="tabstrip"><span class="traffic"><i></i><i></i><i></i></span><div class="tab"><i></i><span id="tab-name">Welcome to Magican</span></div></div>
+      <div class="address"><svg fill="none" stroke="currentColor" stroke-width="1.65"><use href="#back"/></svg><svg fill="none" stroke="currentColor" stroke-width="1.65"><use href="#arrow"/></svg><code id="address">magican://welcome</code></div>
+    </div>
+    <ol class="steps" id="steps" aria-label="Setup progress"></ol>
+    <div class="stage" id="stage"></div>
+    <footer class="foot" id="flow-footer"></footer>
+  </main>
+  <div class="review"><span>Design preview · Uses sample sign-in, downloads and requests.</span><span>Scene and Scenario controls are for design review.</span></div>
+</div>
+<div class="sr" id="announce" aria-live="polite"></div>
+<script src="meet-agent.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const icons = (name, className = "") => `<svg class="${className}" aria-hidden="true" fill="${name === "spark" ? "currentColor" : "none"}" stroke="${name === "spark" ? "none" : "currentColor"}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><use href="#${name}"/></svg>`;
+const motionIcon = (name, tone = "") => {
+  const drawing = name === "check" ? '<path pathLength="1" stroke-dasharray="1" d="m10 16 4 4 9-11"/>' :
+    name === "spark" ? '<use href="#spark" x="6" y="6" width="20" height="20" fill="currentColor" stroke="none"/>' :
+    `<use href="#${name}" x="6" y="6" width="20" height="20"/>`;
+  return `<svg class="motion-icon ${tone}" data-motion="${name}" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+    <g class="trails"><path d="M26 4v4m-2-2h4"/><circle cx="4.5" cy="24.5" r="1" fill="currentColor" stroke="none"/></g>
+    <g class="ink">${drawing}</g></svg>`;
+};
+const escapeText = value => String(value).replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
+const sample = "Find a farewell gift under ₹1,500";
+const tabsSample = "Give me the gist of my open tabs";
+const fixtures = {
+  standard: {ram: 32, free: 44, chip: "Apple M4 Pro"},
+  mid: {ram: 16, free: 10, chip: "Apple M3"},
+  small: {ram: 8, free: 28, chip: "Apple M1"},
+  disk: {ram: 32, free: 3, chip: "Apple M4 Pro"},
+  fills: {ram: 32, free: 23, chip: "Apple M4 Pro"},
+  offline: {ram: 32, free: 44, chip: "Apple M4 Pro"},
+  empty: {ram: 32, free: 44, chip: "Apple M4 Pro"},
+  key: {ram: 32, free: 44, chip: "Apple M4 Pro"},
+  remote: {ram: 32, free: 44, chip: "Apple M4 Pro"},
+  headless: {ram: 32, free: 44, chip: "Apple M4 Pro"}
+};
+const modelOptions = [
+  {id: "generation", name: "Chat on this Mac", min: 16, disk: 8, description: "Get answers and draft text right on this Mac."},
+  {id: "decision", name: "Smarter choices, right on this Mac", min: 16, disk: 5, description: "Check suggestions privately with Gemma 4."},
+  {id: "distillation", name: "Learns from your work, privately", min: 32, disk: 9, description: "Turn long notes into shorter summaries here on your Mac."}
+];
+const state = {
+  scene: "hello", history: [], fixture: "standard", route: "credits", advanced: "local",
+  credit: "idle", mac: "idle", progress: 0, diskRelieved: false, filled: false,
+  models: new Set(["generation"]), install: "idle", provisioned: new Set(), checks: {}, remoteEmbedding: false, decision: false,
+  peer: "idle", harnessChoices: {mac: new Set(), remote: new Set()}, harnessSignedIn: false, browser: "", imported: "", draft: "", drop: "idle", request: "",
+  profile: meetAgentPreview.defaults(""), learned: false, offerFact: false, reward: false, recording: false, micAllowed: false, kept: false,
+  palette: "sorbet", appearance: "light", mode: "Lite", settings: "This Mac", consent: "", theme: "light", service: "ready"
+};
+let timer, agentElement;
+let operation = 0;
+function later(ms, callback) {
+  const generation = operation;
+  setTimeout(() => { if (generation === operation) callback(); }, ms);
+}
+function hardware() {
+  const device = fixtures[state.fixture];
+  if (state.diskRelieved) return {...device, free: 46};
+  if (state.filled) return {...device, free: 1};
+  return device;
+}
+const baseDisk = 6;
+const modelDisk = () => modelOptions.filter(model => state.models.has(model.id) && !state.provisioned.has(model.id)).reduce((total, model) => total + model.disk, 0);
+const macReady = () => state.mac === "ready";
+const localCompatible = model => hardware().ram >= model.min;
+const usableLocal = () => modelOptions.some(model => model.id === "generation" && state.models.has(model.id) && localCompatible(model));
+const readyLocal = () => usableLocal() && [...state.models].every(model => state.provisioned.has(model));
+const byokReady = () => state.checks.provider === "ready" && (!state.remoteEmbedding || state.checks.embedding === "ready") && (!state.decision || state.checks.decision === "ready");
+const btn = (action, label, style = "", {disabled = false, glyph = "", pressed} = {}) =>
+  `<button type="button" class="btn ${style}" data-action="${action}" ${disabled ? "disabled" : ""} ${pressed === undefined ? "" : `aria-pressed="${pressed}"`}>${glyph ? icons(glyph) : ""}${label}</button>`;
+const routeCard = (action, title, detail, glyph, modifier = "", selected) =>
+  `<button type="button" class="route ${modifier}" data-action="${action}" ${selected === undefined ? "" : `aria-pressed="${selected}"`}>
+  ${motionIcon(glyph)}
+  <span><strong>${title}</strong><small>${detail}</small></span>${icons("arrow", "arrow")}</button>`;
+const subtitle = (label, title, detail, hero = false) =>
+  `<p class="overline">${label}</p><${hero ? 'h1' : 'h2'} id="scene-title" tabindex="-1" class="${hero ? "hero" : ""}">${title}</${hero ? 'h1' : 'h2'}><p class="intro">${detail}</p>`;
+const status = (title, detail, type = "") => `<div class="status ${type}"><b>${title}</b>${detail ? `<p>${detail}</p>` : ""}</div>`;
+const split = (body, art, style = "") => `<article class="split"><div class="flow">${body}</div><div class="art ${style}"><span class="pointer-glow" aria-hidden="true"></span>${art}</div></article>`;
+const artCard = (glyph, title, body, style = "lilac") => `<div class="art-card">${motionIcon(glyph,style)}<h3>${title}</h3>${body}</div>`;
+const pill = (prefix, value, label, active) => `<button type="button" class="pill" data-action="${prefix}:${value}" aria-pressed="${active}">${label}</button>`;
+function hello() {
+  return split(
+    subtitle("Welcome", "Ask for <em>anything.</em>", "Say what you need. See what Magican brings back.", true) +
+    `<div class="route-list">${routeCard("start-credits", "Just start", "Sign in and get started with Magican credits.", "spark", "primary")}
+    ${routeCard("start-advanced", "Advanced", "Use this Mac, your own AI keys, or another computer.", "sliders")}</div>`,
+    `<img class="welcome-mark" data-motion="star" src="brand/mark-onboarding-star.svg" alt="">${icons("spark", "spark one")}${icons("spark", "spark two")}${icons("spark", "spark three")}
+     <svg class="star-flight" aria-hidden="true" viewBox="0 0 440 315"><g class="traveler">
+       <path d="M-69 9q35 6 57-7" fill="none" stroke="var(--plum)" stroke-width="1.5" stroke-linecap="round" opacity=".36"/>
+       <path d="M-49 13q23 2 36-7" fill="none" stroke="var(--accent)" stroke-width="1" stroke-linecap="round" opacity=".32"/>
+       <use href="#spark" x="-60" y="0" width="7" height="7" fill="var(--plum)" opacity=".52"/>
+       <circle cx="-33" cy="11" r="1.5" fill="var(--accent)" opacity=".52"/>
+       <image href="brand/mark-onboarding-star.svg" x="-17" y="-17" width="34" height="34"/>
+     </g></svg>`,
+    "hello"
+  );
+}
+function credits() {
+  const result = {
+    checking: ["Checking your account…", "Finish signing in, then confirm this Mac.", "info"],
+    confirm: ["Use credits on this Mac?", "Let this Mac use the credits in your account.", "info"],
+    ready: ["Free credits are ready", "This Mac is connected to your Magican account."],
+    offline: ["Can’t reach Magican", "Check your internet connection and try again, or choose another way to use Magican.", "warn"],
+    empty: ["No free credits available", "You’re signed in. You can use your own AI keys or set up this Mac.", "warn"]
+  }[state.credit];
+  const explanation = state.credit === "ready" ? "Your credits cover the work Magican does online. Next, get your private memory ready on this Mac." : "Sign in to see if you have free credits to get started.";
+  return split(
+    subtitle("Magican credits", "A little head start.", explanation) +
+    (result ? status(...result) : "") +
+    `<div class="actions">${state.credit === "ready" ? btn("go-mac", "Continue", "", {glyph: "arrow"}) :
+      state.credit === "confirm" ? btn("allow-device", "Confirm this Mac") : state.credit === "empty" ? "" : btn("authorize", state.credit === "offline" ? "Try again" : "Continue with Google", "", {disabled: state.credit === "checking"})}
+      ${state.credit !== "ready" ? btn("start-advanced", "Choose another way", "secondary") : ""}</div>`,
+    artCard("spark", "Magican credits", "<p>Use credits when Magican does work online. See what you’ve used and what’s left in Workspace settings.</p>")
+  );
+}
+function startMac() {
+  if (state.mac !== "idle" && state.mac !== "space") return;
+  if (state.mac === "idle") {
+    state.mac = "checking";
+    later(420, beginDownload);
+  } else {
+    beginDownload();
+  }
+}
+function beginDownload() {
+  if (hardware().free < baseDisk) {
+    state.mac = "space";
+    announce("Private memory needs more space");
+  } else {
+    state.mac = "download";
+    timer = setInterval(() => {
+      state.progress = Math.min(100, state.progress + 7);
+      if (state.fixture === "fills" && !state.diskRelieved && state.progress >= 42) {
+        state.filled = true;
+        state.mac = "space";
+        clearInterval(timer);
+        announce("Download paused. Your disk is full.");
+      } else if (state.progress === 100) {
+        clearInterval(timer);
+        state.mac = "verify";
+        announce("Checking your private memory");
+        later(800, () => {
+          state.mac = "ready";
+          render();
+          announce("Your private memory is ready");
+        });
+      }
+      if (state.mac !== "download") {
+        render();
+      } else {
+        const meter = $("install-meter");
+        if (meter) {
+          meter.style.setProperty("--value", state.progress);
+          meter.setAttribute("aria-valuenow", state.progress);
+          meter.setAttribute("aria-valuetext", `Downloading, ${state.progress} percent`);
+          $("install-progress").textContent = `${state.progress}%`;
+        }
+      }
+    }, 230);
+  }
+  render();
+}
+function macSummary() {
+  const device = hardware();
+  if (state.mac === "space") {
+    return status(state.progress ? "Download paused. Your disk is full." : "Private memory needs more space",
+      `Macintosh HD has ${device.free} GB free. You need ${baseDisk} GB to continue. Free at least ${baseDisk - device.free} GB, then recheck.`, "warn") +
+      `<div class="actions">${btn("recheck", "Recheck disk space", "secondary")}</div>`;
+  }
+  if (state.mac === "ready") return status("Your private memory is ready", "Magican can find things faster here. Your private memory stays on this Mac.");
+  if (state.mac === "checking") return status("Checking this Mac…", "Making sure this Mac has what it needs.", "info");
+  if (state.mac === "paused") return status("Download paused", "Pick up where you left off to finish getting your private memory ready.", "info") + `<div class="actions">${btn("resume-download", "Resume download", "secondary")}</div>`;
+  if (state.mac === "verify") return status("Checking the download…", "Making sure everything downloaded correctly.", "info");
+  return status("Getting your private memory ready", "This can run while you look at other setup options.", "info") + `<div class="actions">${btn("pause-download", "Pause download", "quiet")}</div>`;
+}
+function mac() {
+  const device = hardware();
+  const checking = state.mac === "checking" || state.mac === "idle";
+  const paused = state.mac === "space";
+  const meterName = checking ? "Checking this Mac" : paused ? "Waiting for space" : state.mac === "verify" ? "Checking the download…" : state.mac === "paused" ? "Paused" : macReady() ? "Ready on your Mac" : "Downloading";
+  return split(
+    subtitle("Your Mac", "Let’s wake up your Mac.", "We’ll set up private memory on this Mac. Keeping it here helps Magican find things faster and keeps those records private.") +
+    (checking ? "" : `<dl class="facts"><div><dt>Chip</dt><dd>${device.chip}</dd></div><div><dt>Memory</dt><dd>${device.ram} GB</dd></div><div><dt>Free space</dt><dd>${device.free} GB</dd></div></dl>`) +
+    macSummary() +
+    `<div class="actions">${state.route === "credits" ? btn("meet-agent", "Continue", "", {glyph: "arrow", disabled: !macReady() || state.credit !== "ready"}) : ""}
+    ${btn("go-advanced", state.route === "credits" ? "Advanced" : "Choose what to set up", state.route === "credits" ? "secondary" : "", {disabled: paused})}</div>`,
+    `<div id="install-meter" class="meter" style="--value:${state.progress};--meter-color:var(--${paused ? "alert" : macReady() ? "green" : "plum"})" role="progressbar" aria-label="Private memory setup progress" ${checking ? "" : `aria-valuenow="${state.progress}"`} aria-valuetext="${meterName}${state.mac === "download" ? `, ${state.progress} percent` : ""}">
+    <div><strong id="install-progress">${checking ? "· · ·" : macReady() ? motionIcon("check","mint") : `${state.progress}%`}</strong><small>${meterName}</small></div></div>
+    <p class="art-caption">A one-time download for this Mac</p>`,
+    "meter-art"
+  ).replace('class="split"', `class="split ${state.progress === 0 && state.mac === "download" ? "probe-reveal" : ""}"`);
+}
+function localForm() {
+  const blocked = modelDisk() > hardware().free;
+  const controls = modelOptions.map(model => {
+    const supported = localCompatible(model);
+    const decisionMemory = model.id !== "decision" ? "" : hardware().ram < 24
+      ? " · About 3–4 GB of RAM with 1 saved question" : " · About 5–6 GB of RAM with 2 saved questions";
+    const description = supported ? `${model.description} · ${model.disk} GB to install${decisionMemory}` :
+      `Needs ${model.min} GB of memory. This Mac has ${hardware().ram} GB.`;
+    return `<label class="check"><input type="checkbox" data-change="model:${model.id}" ${state.models.has(model.id) && supported ? "checked" : ""} ${!supported || state.install === "checking" ? "disabled" : ""}>
+      <span><b>${model.name}</b><small>${description}</small></span></label>`;
+  }).join("");
+  const pending = state.install === "checking";
+  return `<div class="checks">${controls}</div>
+    ${blocked ? status("These choices need more space", `Macintosh HD has ${hardware().free} GB free. You need ${modelDisk()} GB to add these features. Turn one off or free some space, then check again.`, "warn") + `<div class="actions">${btn("recheck-models", "Recheck disk space", "secondary")}</div>` : ""}
+    ${pending ? status("Getting your choices ready…", "We’re downloading the files and checking that they work.", "info") : ""}
+    ${readyLocal() ? status("Your Mac is ready", "Magican can now answer and draft on this Mac.") : ""}
+    ${!usableLocal() ? '<p class="note">Turn on Chat on this Mac, or choose another way to get answers.</p>' : ""}
+    <div class="actions">${btn("install-local", readyLocal() ? "Continue" : "Install and continue", "", {glyph: "arrow", disabled: blocked || !usableLocal() || !macReady() || pending})}</div>`;
+}
+function validationRow(kind, title, detail) {
+  const result = state.checks[kind];
+  return `<div class="check"><span><b>${title}</b><small>${result === "rejected" ? "This key didn’t work. Try another." : detail}</small></span>
+    ${result === "ready" ? '<span class="checkmark">Ready</span>' : btn(`verify:${kind}`, result === "checking" ? "Checking…" : result === "rejected" ? "Replace" : kind === "decision" ? "Check it works" : "Check key", "secondary", {disabled: result === "checking" || kind === "decision" && state.checks.provider !== "ready"})}</div>`;
+}
+function byokForm() {
+  return `<div class="checks">
+    ${validationRow("provider", "AI service key", "Add a key from an AI service that can answer your requests.")}
+    <label class="check"><input type="checkbox" data-change="remoteEmbedding" ${state.remoteEmbedding ? "checked" : ""}><span><b>Let another computer search online</b><small>If the other computer can’t search on its own, it can send text to an online service for search.</small></span></label>
+    ${state.remoteEmbedding ? validationRow("embedding", "Key for online search", "Add the search key listed in Technical details.") : ""}
+    <label class="check"><input type="checkbox" data-change="decision" ${state.decision ? "checked" : ""}><span><b>Help Magican make better choices</b><small>Optional. You can still review its choices yourself.</small></span></label>
+    ${state.decision ? validationRow("decision", "AI for checking choices", "Choose one that can check Magican’s suggestions.") : ""}
+    </div>
+    <p class="note">Your AI service bills you for the work it does. This preview uses a sample key.</p>
+    <div class="actions">${btn("use-byok", "Continue with my keys", "", {glyph: "arrow", disabled: !byokReady() || !macReady()})}</div>`;
+}
+function peerForm() {
+  const peer = {
+    idle: ["Connect another computer", "Use an invite from your other computer, or from someone who shared access with you.", "info"],
+    checking: ["Checking the connection…", "Making sure the invite is for the right computer.", "info"],
+    approve: ["Link to Studio Mini?", "Check that this code matches the one on Studio Mini.", "info"],
+    failed: ["Can’t reach Studio Mini", "Make sure Studio Mini is online and your invite hasn’t expired.", "warn"],
+    setup: ["Studio Mini needs one more step", "Setup paused before Studio Mini could connect to an AI service.", "info"],
+    finishing: ["Checking Studio Mini’s AI service", "We’re making sure the service can answer requests.", "info"],
+    ready: ["Studio Mini linked", "You can now use your Home workspace on Studio Mini."]
+  }[state.peer];
+  const action = {
+    idle: btn("find-peer", "Use an invite", "secondary"),
+    checking: btn("find-peer", "Checking…", "secondary", {disabled: true}),
+    approve: btn("approve-peer", "The codes match", "secondary"),
+    failed: btn("find-peer", "Try again", "secondary"),
+    setup: btn("show-remote-setup", "Open Setup &amp; services", "secondary"),
+    finishing: btn("show-remote-setup", "View Setup &amp; services", "secondary"),
+    ready: btn("use-peer", "Continue with Studio Mini", "", {glyph: "arrow", disabled: !macReady()})
+  }[state.peer];
+  return status(...peer) + (state.peer === "approve" ? '<p class="note"><b>Pairing code</b> <code>842 170</code></p>' : "") + `<div class="actions">${action}</div>`;
+}
+function advanced() {
+  const body = {local: localForm, byok: byokForm, remote: peerForm}[state.advanced]();
+  const details = {
+    local: ["mac", "Runs on this Mac", "<p>Keep your private memory here. We’ll show what else this Mac has room to run.</p>"],
+    byok: ["key", "Use your own AI keys", "<p>Magican checks that your keys work and keeps them safe on the computer you choose.</p>"],
+    remote: ["link", "Use another computer", "<p>Magican can use a computer you’ve connected. It uses only the devices and AI services you’ve allowed.</p>"]
+  }[state.advanced];
+  return split(
+    subtitle("Advanced", "Choose how Magican works.", "You can change these choices in Settings.") +
+    `<div class="tabs" role="group" aria-label="How Magican works">
+      ${pill("source", "local", "On this Mac", state.advanced === "local")}
+      ${pill("source", "byok", "Use your own AI keys", state.advanced === "byok")}
+      ${pill("source", "remote", "Another computer", state.advanced === "remote")}
+    </div>${body}
+    <details class="note"><summary>Technical details</summary><p>Private memory uses the local pplx v2 embedding model. It must be installed on a supported Mac even when search is set up online elsewhere. Chat on this Mac uses Google Gemma when supported. The decision engine checks choices, and distillation shortens long text. Online search on a linked computer needs a compatible OpenRouter key for pplx v2.</p></details>
+    ${macReady() ? "" : macSummary()}${state.route === "credits" && macReady() && state.credit === "ready" ? `<div class="actions">${btn("meet-agent", "Keep Magican credits", "quiet")}</div>` : ""}`,
+    artCard(...details)
+  );
+}
+const harnessChoice = () => state.harnessChoices[state.route === "remote" ? "remote" : "mac"];
+function harnessScene() {
+  const remote = state.route === "remote";
+  const host = remote ? "Studio Mini" : "this Mac";
+  const ready = remote ? ["Codex"] : ["Claude Code", "Codex"];
+  const labels = {"Claude Code":"Coding and longer tasks", Codex:"Coding and command-line tasks"};
+  return split(
+    subtitle("Optional", "Use what you have.", `We found ${ready.join(" and ")} on ${host}. Let Magican use these tools when they’re a good fit. That can save you credits.`) +
+    `<div class="checks">${ready.map(name => `<label class="check"><input type="checkbox" data-change="harness:${name}" ${harnessChoice().has(name) ? "checked" : ""}>
+      <span><b>${name}</b><small>Signed in · ${labels[name]}</small></span></label>`).join("")}
+      ${remote ? "" : `<div class="check"><span><b>Grok</b><small>${state.harnessSignedIn ? "Signed in · Can help with tasks" : "Installed · Sign-in required"}</small></span>
+      ${state.harnessSignedIn ? `<input type="checkbox" aria-label="Use Grok for tasks" data-change="harness:Grok" ${harnessChoice().has("Grok") ? "checked" : ""}>` : btn("harness-sign-in", "Connect Grok", "secondary")}</div>`}
+    </div>
+    <details class="note"><summary>Other tools you can use</summary><p>Antigravity (agy) · Not found on ${host}. Manage these tools in Workspace settings.</p></details>
+    <div class="actions">${btn("leave-harness", harnessChoice().size ? "Use these tools" : "Continue", "", {glyph: "arrow"})}</div>`,
+    artCard("link", "Use what you already pay for", "<p>Each tool uses its own account and limits. Magican uses your chosen AI service for the rest.</p>", "mint")
+  );
+}
+function importScene() {
+  const sources = [["Chrome", "Bring over your bookmarks", "chrome"], ["Arc", "Bring over your bookmarks", "arc"], ["Safari", "Choose what to bring over", "compass"]];
+  const done = state.imported;
+  return split(
+    subtitle("Optional", "Bring what you like.", "Move over your bookmarks, or leave things where they are.") +
+    `<div class="route-list">${sources.map(([name, detail, icon]) => routeCard(`browser:${name}`, name, detail, icon, "local-brand", state.browser === name)).join("")}</div>
+    ${done ? status(`${done} bookmarks imported`, "You’ll find them in Bookmarks.") : state.importReview ? status(`Review ${state.browser} import`, "Bookmarks will be copied to Magican. You can leave this step and import later.", "info") : state.browser ? status(`Ready to import from ${state.browser}`, "Check what will be copied before you bring it over.", "info") : ""}
+    <div class="actions">${done ? btn("go-drop", "Continue", "", {glyph: "arrow"}) :
+      state.importReview ? btn("import-bookmarks", "Import bookmarks") : btn("confirm-import", "Review import", "", {disabled: !state.browser})}
+      ${!done ? btn("go-drop", "Skip for now", "quiet") : ""}</div>`,
+    `<div class="stack">${artCard("folder", "Your bookmarks", "<p>Keep the places you come back to.</p>", "mint")}
+    ${artCard("mac", "Your new tab", "<p>Start fresh or bring a few familiar places with you.</p>")}</div>`
+  );
+}
+function appearanceScene() {
+  const settings = state.history.at(-1) === "finish";
+  const cards = Object.entries(palette).map(([family,[label,light,dark]]) => {
+    const swatch = state.theme === "dark" ? dark : light;
+    const selected = state.palette === family;
+    return `<button type="button" class="theme-choice" data-action="pick-theme:${family}" aria-pressed="${selected}">
+      <span class="theme-swatch" aria-hidden="true"><i style="background:${swatch.bg}"></i><i style="background:${swatch.ap}"></i><i style="background:${swatch.as}"></i></span>
+      <span class="theme-choice-label"><span>${label}</span>${selected ? icons("check") : ""}</span>
+    </button>`;
+  }).join("");
+  return split(
+    subtitle("Appearance", "Make it feel like yours.", "Choose a theme and see it take over the window.") +
+    `<div class="tabs" role="group" aria-label="Appearance">
+      ${["light","dark","auto"].map(mode => pill("appearance",mode,{light:"Light",dark:"Dark",auto:"Auto"}[mode],state.appearance === mode)).join("")}
+    </div>
+    <div class="theme-cards" role="group" aria-label="Theme families">${cards}</div>
+    <div class="actions">${btn("save-theme", settings ? "Save appearance" : "Continue", "", {glyph:"arrow"})}</div>`,
+    `<div class="appearance-preview"><header><b>Magican</b><span>Preview · ${state.theme === "dark" ? "Dark" : "Light"}</span></header>
+      <div class="preview-body"><img src="brand/mark-onboarding-star.svg" alt=""><h3>${palette[state.palette][0]}</h3>
+        <p>See your type, colours and frame together.</p><span class="preview-label">Make a Drop</span></div>
+    </div>`,
+    "appearance"
+  );
+}
+const agentSetup = () => '<div id="agent-scene"></div>';
+function dropArtifact() {
+  const preview = state.drop === "idle" || state.drop === "working";
+  const gift = state.request === sample || preview;
+  const title = preview ? "Your first Drop" : gift ? "A small gift shortlist" : state.request === tabsSample ? "What’s in your tabs" : "Start with a quick plan";
+  const detail = preview ? "A result lands here when it’s ready. Open it or ask for a change." :
+    gift ? `${escapeText(meetAgentPreview.reply(state.profile,"gift"))} A ceramic tea set, an illustrated notebook, or a pour-over kit.` :
+    state.request === tabsSample ? "Your sample tabs cover a recipe, a map, and a reading list. Group them by what you want to do next." :
+    `Break “${escapeText(state.request)}” into a first step. Open this Drop to preview the plan.`;
+  const modeLine = {Lite: "Drop", Work: "Work · Delivered", Power: "Power · Result and steps"}[state.mode];
+  return `<div class="dropcard ${state.reward ? "reward" : ""}">
+    <div class="drop-picture">${icons(gift ? "gift" : "spark")}</div>
+    <div class="drop-body"><p class="driver ${state.kept ? "done" : state.drop === "working" ? "agent" : preview ? "you" : "needs"}">${state.kept ? "Done" : state.drop === "working" ? "Working" : preview ? "Your turn" : "Ready to review"}</p><p class="overline">${modeLine} · ${escapeText(state.profile.name)}</p><h3>${title}</h3><p>${detail}</p>
+    ${state.drop === "open" ? `<p><b>${gift ? "Top pick" : "First step"}</b> · ${gift ? "An illustrated notebook, ₹790. Pair it with a handwritten note." : "Check the details and decide what to do next."}</p>` : ""}
+    ${state.mode === "Power" && !preview ? "<p>Steps · Read request → Draft → Ready for review</p>" : ""}
+    ${state.drop === "result" ? `<div class="actions">${btn("open-drop", "Open Drop", "secondary", {glyph: "arrow"})}</div>` : ""}
+    ${state.drop === "open" && gift && !state.kept ? `<div class="actions">${btn("keep-drop","Yes, keep it")}${btn("finish","Not this","quiet")}</div><p>Say “yes”, or press <kbd>Y</kbd>.</p>` : ""}
+    ${state.kept ? '<p role="status">Saved to Drops.</p>' : ""}</div>
+  </div>`;
+}
+function drop() {
+  const consent = state.consent;
+  return split(
+    subtitle("First Drop", "Say what you need.", `Try one small thing. ${escapeText(state.profile.name)} will turn it into something you can open and use.`) +
+    `<div class="tabs" role="group" aria-label="Examples">
+      ${btn("sample-gift", "Find a gift", "secondary")}
+      ${btn("sample-tabs", "Summarize my tabs", "secondary")}
+    </div>
+    <form class="composer" id="composer"><div class="driver-note"><span class="driver you">${state.recording ? "Listening" : "Your turn"}</span><span><kbd>⌥</kbd> Hold Option to talk</span></div>
+      <label class="sr" for="prompt">What do you need done?</label>
+      <textarea maxlength="300" id="prompt" rows="2" placeholder="Say something you need done…">${escapeText(state.draft)}</textarea>
+      <div class="composer-footer">${btn("mic", state.recording ? "Finish speaking" : "Use voice", "secondary", {glyph: "mic"})}
+      <button class="btn" type="submit" id="make-drop" ${state.draft.trim() && state.drop !== "working" ? "" : "disabled"}>${state.drop === "working" ? "Making a Drop…" : "Make a Drop"} ${icons("arrow")}</button></div>
+    </form>
+    ${consent === "mic" || consent === "tabs" ? status(consent === "mic" ? "Allow microphone access?" : "Share these tabs with Magican?", consent === "mic" ? "Magican uses the microphone for this voice request. You can keep typing instead." : "Magican reads the tabs you choose to write your summary.", "info") +
+      `<div class="actions">${btn("allow", consent === "mic" ? "Allow microphone" : "Share selected tabs", "secondary")}${btn("decline", "Not now", "quiet")}</div>` : ""}
+    ${consent === "denied" ? status("You can keep typing", "Try a request that doesn’t need microphone or tab access.", "info") : ""}
+    <div class="actions">${btn("finish", state.drop === "result" || state.drop === "open" ? "Continue" : "Skip for now", state.drop === "result" || state.drop === "open" ? "" : "quiet")}</div>`,
+    `<div style="width:min(100%,358px)"><div class="tabs" role="group" aria-label="How much to show">${["Lite","Work","Power"].map(mode => pill("mode", mode, mode, state.mode === mode)).join("")}</div>${dropArtifact()}${["result","open"].includes(state.drop) ? meetAgentPreview.factsPanel(state.learned, state.offerFact, (action,label) => btn(action,label,"secondary")) : ""}</div>`
+  );
+}
+function finish() {
+  const paths = [
+    ["This Mac", "Downloads, appearance and permissions"],
+    ["Workspace", "AI, connected tools, keys and credits"],
+    ["Server", "What’s running and how to manage it"]
+  ];
+  const settingsView = {
+    "This Mac": ["mac", "This Mac", "<p>Change how Magican looks, what it downloads and what it can access.</p><dl class='facts'><div><dt>Browser mode</dt><dd>"+state.mode+"</dd></div><div><dt>Private memory</dt><dd>Ready</dd></div></dl>"],
+    "Workspace": ["spark", "Workspace", "<p>See which AI and tools you use and what you’ve spent.</p><dl class='facts'><div><dt>AI in use</dt><dd>"+({credits:"Magican credits",local:"This Mac",byok:"Use your own AI keys",remote:"Studio Mini"}[state.route])+"</dd></div><div><dt>Connected tools</dt><dd>"+(harnessChoice().size ? escapeText([...harnessChoice()].join(", ")) : "None enabled")+"</dd></div></dl>"],
+    "Server": ["sliders", "Setup &amp; services", "<p>Check what’s running, manage downloads and see logs with private details hidden.</p><dl class='service-list'><div><dt>Magician</dt><dd>Running</dd></div><div><dt>Private memory</dt><dd>"+(state.service === "restarting" ? "Restarting…" : "Ready")+"</dd></div></dl>"+btn("restart", "Restart private memory", "secondary", {disabled: state.service === "restarting"})]
+  }[state.settings];
+  return split(
+    subtitle("You’re set", state.kept ? "That’s your first win." : "Ready for what’s next.", state.kept ? "Your shortlist is in Drops. Ask for something else from any new tab." : "Your new tab is ready. You can change your setup in Settings.") +
+    `<div class="scope" role="group" aria-label="Settings sections">${paths.map(([name, detail]) =>
+      `<button type="button" class="scope-row pill" data-action="settings:${name}" aria-pressed="${state.settings === name}"><b>${name}</b><span>${detail}</span></button>`
+    ).join("")}</div><div class="actions">${btn("browse", "Open a new tab", "", {glyph: "arrow"})}</div>`,
+    state.kept && state.settings === "This Mac" ? artCard("check", "All done", '<img class="win-mark" src="brand/mark-onboarding-star.svg" alt=""><p>Saved to Drops.</p>' + btn("edit-theme","Change theme","secondary"), "mint") : artCard(settingsView[0],settingsView[1],settingsView[2] + (state.settings === "This Mac" ? btn("edit-theme","Change theme","secondary") : ""), "mint")
+  );
+}
+function remoteSetup() {
+  const ready = state.peer === "ready";
+  return split(
+    subtitle("Server · Studio Mini", "Setup &amp; services", "Finish the setup you started in Terminal on Studio Mini.") +
+    (ready ? status("Studio Mini is ready", "Your Home workspace is ready to use on Studio Mini.") :
+      status("Studio Mini needs an AI service", "Connect an AI service before you can finish setup on Studio Mini.", "info")) +
+    (!ready ? `<div class="actions">${btn("finish-remote-setup", state.peer === "finishing" ? "Checking…" : "Check the AI connection", "secondary", {disabled: state.peer === "finishing"})}</div>` :
+      `<div class="actions">${btn("return-remote-setup", "Return to onboarding", "", {glyph: "arrow"})}</div>`),
+    artCard("link", "Studio Mini · Home", "<p>Connected computer · Setup started in Terminal</p>", "mint")
+  );
+}
+function browse() {
+  const selectedReady = {credits: state.credit === "ready", local: readyLocal(), byok: byokReady(), remote: state.peer === "ready"}[state.route];
+  const done = macReady() && selectedReady;
+  return split(
+    subtitle("New tab", done ? "Where to next?" : "Ready when you are.", done ? "Open a site or make another Drop from your new tab." : "You can browse now. Finish setup when you’re ready to use Magican for a task.") +
+    `<div class="actions">${btn(done ? "review-drop" : "resume", done ? "Make a Drop" : "Resume setup", "", {glyph: "arrow"})}</div>`,
+    done && ["open","result"].includes(state.drop) ? dropArtifact() : artCard(done ? "spark" : "compass", done ? "Your new tab" : "Setup paused", done ? "<p>Lite opens with your Drops.</p>" : "<p>Come back to the setup step you left.</p>")
+  );
+}
+const scenes = {hello, credits, mac, advanced, harness: harnessScene, import: importScene, appearance: appearanceScene, agent: agentSetup, drop, finish, "remote-setup": remoteSetup, browse};
+function announce(message) {
+  $("announce").textContent = message;
+}
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const activeMarks = new Set();
+let lastMarkScene = "";
+let flightSeen = false;
+let pointerArt, pointerSample, pointerFrame = 0;
+function clearPointerLight() {
+  if (pointerFrame) cancelAnimationFrame(pointerFrame);
+  pointerFrame = 0;
+  pointerSample = null;
+  pointerArt?.classList.remove("is-pointer-lit");
+  pointerArt = null;
+}
+function updatePointerLight() {
+  pointerFrame = 0;
+  if (!pointerSample?.art.isConnected || reducedMotion.matches || document.hidden) {
+    clearPointerLight();
+    return;
+  }
+  const {art,x,y} = pointerSample;
+  if (art !== pointerArt) {
+    pointerArt?.classList.remove("is-pointer-lit");
+    pointerArt = art;
+  }
+  const bounds = art.getBoundingClientRect();
+  const glow = art.querySelector(".pointer-glow");
+  glow.style.transform = `translate(${Math.round(x-bounds.left)}px,${Math.round(y-bounds.top)}px) translate(-50%,-50%)`;
+  art.classList.add("is-pointer-lit");
+}
+$("browser").addEventListener("pointermove",event => {
+  if (event.pointerType === "touch" || reducedMotion.matches) return;
+  const art = event.composedPath().find(node => node instanceof Element && node.classList.contains("art"));
+  if (!art?.querySelector(".pointer-glow")) {
+    clearPointerLight();
+    return;
+  }
+  pointerSample = {art,x:event.clientX,y:event.clientY};
+  if (!pointerFrame) pointerFrame = requestAnimationFrame(updatePointerLight);
+});
+$("browser").addEventListener("pointerleave",clearPointerLight);
+window.addEventListener("blur",clearPointerLight);
+reducedMotion.addEventListener("change",clearPointerLight);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) clearPointerLight();
+  else playWelcomeFlight();
+});
+function playWelcomeFlight() {
+  const flight = $("stage").querySelector(".star-flight");
+  if (!flight || flightSeen || reducedMotion.matches || document.hidden) return false;
+  const bounds = flight.getBoundingClientRect();
+  if (bounds.bottom <= 0 || bounds.top >= innerHeight) return false;
+  flightSeen = true;
+  flight.classList.add("is-flying");
+  flight.addEventListener("animationend", () => flight.classList.remove("is-flying"), {once:true});
+  return true;
+}
+function playMark(mark) {
+  for (const active of activeMarks) if (!active.isConnected) activeMarks.delete(active);
+  if (!mark || reducedMotion.matches || document.hidden || activeMarks.has(mark) || activeMarks.size >= 2) return;
+  const bounds = mark.getBoundingClientRect();
+  if (bounds.bottom <= 0 || bounds.top >= innerHeight) return;
+  activeMarks.add(mark);
+  mark.classList.add("is-playing");
+  setTimeout(() => {
+    activeMarks.delete(mark);
+    mark.classList.remove("is-playing");
+  },350);
+}
+function cueMarks() {
+  const readyCheck = state.scene === "mac" && macReady();
+  const detail = {advanced:state.advanced, finish:state.settings, mac:readyCheck}[state.scene];
+  const sceneKey = `${state.scene}:${detail ?? ""}`;
+  if (sceneKey === lastMarkScene) return;
+  lastMarkScene = sceneKey;
+  const stage = $("stage");
+  const lead = stage.querySelector(".welcome-mark, .meter [data-motion], .art [data-motion]");
+  if (!playWelcomeFlight()) playMark(lead);
+  playMark(stage.querySelector(".route [data-motion]"));
+}
+for (const eventName of ["pointerover","focusin"]) {
+  $("stage").addEventListener(eventName,event => {
+    const route = event.target.closest(".route");
+    if (route && !route.contains(event.relatedTarget)) playMark(route.querySelector("[data-motion]"));
+  });
+}
+function render(focusHeading = false) {
+  const scene = state.scene;
+  const active = document.activeElement;
+  const action = active?.dataset.action;
+  const change = active?.dataset.change;
+  const showPath = !["browse", "finish", "remote-setup"].includes(scene);
+  const markers = [
+    ["Welcome", ["hello", "credits"]],
+    ["Your Mac", ["mac", "advanced"]],
+    ["Meet your agent", ["agent"]],
+    ["Bring your stuff", ["harness", "import"]],
+    ["Appearance", ["appearance"]],
+    ["First Drop", ["drop"]]
+  ];
+  const at = markers.findIndex(([, paths]) => paths.includes(scene));
+  $("steps").hidden = !showPath;
+  $("welcome-window").hidden = !showPath;
+  $("browser-chrome").hidden = showPath;
+  $("steps").innerHTML = showPath ? markers.map(([label], index) =>
+    `<li ${index === at ? 'aria-current="step"' : index < at ? 'class="complete"' : ""}>${label}</li>`
+  ).join("") : "";
+  $("address").textContent = scene === "browse" ? "magican://newtab" : scene === "remote-setup" ? "magican://setup" : scene === "finish" ? (state.settings === "Server" ? "magican://setup" : "magican://settings") : "magican://welcome";
+  $("tab-name").textContent = scene === "browse" ? "New tab" : scene === "remote-setup" ? "Setup & services" : scene === "finish" ? "Magican Settings" : "Welcome to Magican";
+  $("flow-footer").innerHTML = scene === "browse" ? '<span>Magican</span>' :
+    `${state.history.length ? btn("back", "Back", "quiet", {glyph: "back"}) : "<span>Magican</span>"}
+    ${scene === "finish" ? "<span>Settings are always here when you need them.</span>" : btn("browse", "Browse for now", "quiet")}`;
+  if ([...$("review-scene").options].some(option => option.value === scene)) $("review-scene").value = scene;
+  $("stage").innerHTML = scenes[scene]();
+  if (scene === "agent") {
+    if (!agentElement) {
+      agentElement = document.createElement("magican-meet-agent");
+      if (state.credit === "ready") agentElement.setAttribute("given-name", "Alex");
+      agentElement.addEventListener("agent-ready", event => {
+        state.profile = event.detail;
+        navigate("harness");
+      });
+    }
+    $("agent-scene").append(agentElement);
+  }
+  if (focusHeading) {
+    ($("scene-title") || agentElement?.shadowRoot.querySelector("h2"))?.focus({preventScroll: true});
+    $("browser").scrollIntoView({block: "start"});
+  } else if (action || change) {
+    const attr = action ? "action" : "change";
+    const value = action || change;
+    const next = [...document.querySelectorAll(`[data-${attr}]`)].find(item => item.dataset[attr] === value);
+    if (next && !next.disabled) next.focus({preventScroll: true});
+    else $("scene-title")?.focus({preventScroll: true});
+  }
+  cueMarks();
+}
+function navigate(scene) {
+  if (state.scene === scene) return;
+  state.recording = false;
+  state.history.push(state.scene);
+  state.scene = scene;
+  if (scene === "mac" || scene === "advanced") startMac();
+  render(true);
+}
+function goBack() {
+  if (!state.history.length) return;
+  state.scene = state.history.pop();
+  render(true);
+}
+function reset(fixture) {
+  operation++;
+  clearInterval(timer);
+  agentElement = null;
+  Object.assign(state, {
+    fixture, history: [], route: "credits", advanced: "local", credit: "idle", mac: "idle",
+    progress: 0, diskRelieved: false, filled: false, checks: {}, remoteEmbedding: false,
+    decision: false, peer: "idle", harnessChoices: {mac: new Set(), remote: new Set()}, harnessSignedIn: false, browser: "", importReview: false, imported: "", draft: "",
+    request: "", drop: "idle", reward: false, recording: false, kept: false, micAllowed: false, profile: meetAgentPreview.defaults(""), learned: false, offerFact: false, mode: "Lite", settings: "This Mac", consent: "",
+    models: new Set(fixtures[fixture].ram >= 16 ? ["generation"] : []), install: "idle", provisioned: new Set(),
+    service: "ready"
+  });
+}
+function loadScene(scene, focus = true) {
+  reset(state.fixture);
+  if (["harness", "import", "appearance", "agent", "drop", "finish"].includes(scene)) {
+    state.credit = "ready";
+    state.mac = "ready";
+    state.progress = 100;
+  }
+  if (scene === "mac") {
+    state.credit = "ready";
+    startMac();
+  }
+  if (scene === "advanced") {
+    state.route = "advanced";
+    startMac();
+  }
+  if (scene !== "hello") state.history.push("hello");
+  state.scene = scene;
+  render(focus);
+}
+const palette = {
+  "sorbet": ["Sorbet",{"bg":"#fff9f4","sf":"#fff4ec","cd":"#ffffff","ln":"#f1e4dc","tp":"#2b2230","ts":"#5a4e60","tm":"#716577","ap":"#e8505f","as":"#7a5cf0","sg":"#2f9e78","fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Fredoka', 'Nunito', -apple-system, sans-serif","id":"sorbet","fm":"'Geist Mono', 'JetBrains Mono', monospace"},{"bg":"#1d1622","sf":"#251c2b","cd":"#2c2233","ln":"#3a2d40","tp":"#f6ecf4","ts":"#d6c6d6","tm":"#b3a2b6","ap":"#ff8a94","as":"#b9a3ff","sg":"#6fd6ae","fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Fredoka', 'Nunito', -apple-system, sans-serif","id":"sorbet-dark","fm":"'Geist Mono', 'JetBrains Mono', monospace"}],
+  "sky": ["Sky",{"bg":"#f7f9ff","sf":"#eef3ff","cd":"#ffffff","ln":"#e1e7f5","tp":"#1e2440","ts":"#454d6e","tm":"#5a6283","ap":"#5a68f0","as":"#3d8fe0","sg":"#1f9e93","fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Outfit', 'Nunito', -apple-system, sans-serif","id":"sky","fm":"'Geist Mono', 'JetBrains Mono', monospace"},{"bg":"#0f1424","sf":"#161d33","cd":"#1c2440","ln":"#262e4a","tp":"#eef1ff","ts":"#c3cae6","tm":"#9ea7c8","ap":"#8e9aff","as":"#8cc4ff","sg":"#6fe0d2","fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Outfit', 'Nunito', -apple-system, sans-serif","id":"sky-dark","fm":"'Geist Mono', 'JetBrains Mono', monospace"}],
+  "candy": ["Candy",{"bg":"#fffdf8","sf":"#fff6fb","cd":"#ffffff","ln":"#f5e3ec","tp":"#2a1a2e","ts":"#5a4560","tm":"#6d5872","ap":"#e0418f","as":"#8a5cf0","sg":"#1fa37a","fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Baloo 2', 'Fredoka', 'Nunito', sans-serif","id":"candy","fm":"'Geist Mono', 'JetBrains Mono', monospace"},{"bg":"#1a1020","sf":"#23152b","cd":"#2b1a35","ln":"#3a2544","tp":"#fbeef6","ts":"#dcc6d8","tm":"#bba2b9","ap":"#ff8fc7","as":"#c3a8ff","sg":"#6fe6be","fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Baloo 2', 'Fredoka', 'Nunito', sans-serif","id":"candy-dark","fm":"'Geist Mono', 'JetBrains Mono', monospace"}],
+  "longhand": ["Longhand",{"bg":"#f3ead6","sf":"#ede1c4","cd":"#faf3e0","ln":"rgba(26, 22, 18, 0.14)","tp":"#1a1612","ts":"#3a2f24","tm":"#6a5944","ap":"#a04020","as":"#4a6a3a","sg":"#4a6a3a","fp":"'Manrope', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Outfit', -apple-system, BlinkMacSystemFont, sans-serif","id":"longhand","fm":"'Geist Mono', 'JetBrains Mono', 'Fira Code', monospace"},{"bg":"#1a1612","sf":"#221d18","cd":"#2a241e","ln":"rgba(243, 234, 214, 0.12)","tp":"#f3ead6","ts":"#d6c8a8","tm":"#97836b","ap":"#d8602e","as":"#6dbf7c","sg":"#6dbf7c","fp":"'Manrope', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Outfit', -apple-system, BlinkMacSystemFont, sans-serif","id":"longhand-dark","fm":"'Geist Mono', 'JetBrains Mono', 'Fira Code', monospace"}],
+  "arcane-terminal": ["Arcane terminal",{"bg":"#f6f8fa","sf":"#eef1f4","cd":"#ffffff","ln":"rgba(10, 10, 15, 0.10)","tp":"#0a0a0f","ts":"#2a2a35","tm":"#5a5a68","ap":"#007a66","as":"#6929c4","sg":"#6929c4","fp":"'IBM Plex Mono', 'JetBrains Mono', monospace","fd":"'Fira Code', 'JetBrains Mono', monospace","id":"arcane-terminal-light","fm":"'Fira Code', 'JetBrains Mono', monospace"},{"bg":"#0a0a0f","sf":"#12121a","cd":"#12121a","ln":"#2a2a3e","tp":"#e0e0e0","ts":"#b0b0b0","tm":"#6a6a7a","ap":"#00d4aa","as":"#9d4edd","sg":"#9d4edd","fp":"'IBM Plex Mono', 'JetBrains Mono', monospace","fd":"'Fira Code', 'JetBrains Mono', monospace","id":"arcane-terminal","fm":"'Fira Code', 'JetBrains Mono', monospace"}],
+  "retro-16bit": ["Retro 16-bit",{"bg":"#f5f5f0","sf":"#ebebe6","cd":"#f5f5f0","ln":"#1a1a1a","tp":"#1a1a1a","ts":"#333333","tm":"#666666","ap":"#1a1a1a","as":"#333333","sg":"#333333","fp":"'JetBrains Mono', 'Courier New', Courier, monospace","fd":"'IBM Plex Mono', 'JetBrains Mono', monospace","id":"retro-16bit-light","fm":"'JetBrains Mono', 'Courier New', monospace"},{"bg":"#0c0a08","sf":"#14110d","cd":"#0c0a08","ln":"#ffb000","tp":"#ffb000","ts":"#ffcc00","tm":"#c89040","ap":"#ffb000","as":"#ffb000","sg":"#ffb000","fp":"'JetBrains Mono', 'Fira Code', monospace","fd":"'IBM Plex Mono', 'JetBrains Mono', monospace","id":"retro-16bit","fm":"'IBM Plex Mono', 'JetBrains Mono', monospace"}],
+  "mario-8bit": ["8-bit",{"bg":"#5c94fc","sf":"#88b8fc","cd":"#ffffff","ln":"#000000","tp":"#000000","ts":"#1a1a1a","tm":"#444444","ap":"#e40000","as":"#fbd000","sg":"#00a800","fp":"'Pixelify Sans', 'Press Start 2P', monospace","fd":"'Press Start 2P', 'IBM Plex Mono', 'JetBrains Mono', monospace","id":"mario-8bit","fm":"'Press Start 2P', 'IBM Plex Mono', 'JetBrains Mono', monospace"},{"bg":"#000000","sf":"#181818","cd":"#181818","ln":"#ffffff","tp":"#ffffff","ts":"#e0e0e0","tm":"#a0a0a0","ap":"#fbd000","as":"#e40000","sg":"#00fcfc","fp":"'Pixelify Sans', 'Press Start 2P', monospace","fd":"'Press Start 2P', 'IBM Plex Mono', 'JetBrains Mono', monospace","id":"mario-8bit-dark","fm":"'Press Start 2P', 'IBM Plex Mono', 'JetBrains Mono', monospace"}],
+  "risograph": ["Risograph",{"bg":"#f5efe1","sf":"#ede5d2","cd":"#fbf6e8","ln":"rgba(26, 22, 18, 0.18)","tp":"#1a1612","ts":"#2d2820","tm":"#6b5d44","ap":"#ff48b0","as":"#3d5588","sg":"#3d8e69","fp":"'Manrope', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif","id":"risograph","fm":"'JetBrains Mono', 'Fira Code', monospace"},{"bg":"#14110d","sf":"#1f1a14","cd":"#1f1a14","ln":"rgba(244, 239, 225, 0.16)","tp":"#f4efe1","ts":"#d8d2c1","tm":"#998d75","ap":"#ff48b0","as":"#6d92d8","sg":"#4dbe85","fp":"'Manrope', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif","id":"risograph-dark","fm":"'JetBrains Mono', 'Fira Code', monospace"}],
+  "mixtape": ["Mixtape",{"bg":"#e9d59f","sf":"#dcc692","cd":"#f4e4b3","ln":"rgba(42, 26, 14, 0.20)","tp":"#2a1a0e","ts":"#3e2a18","tm":"#6e5a48","ap":"#c8362a","as":"#3e2a18","sg":"#4a6638","fp":"'Special Elite', 'IBM Plex Mono', 'Courier Prime', monospace","fd":"'Permanent Marker', 'Special Elite', cursive","id":"mixtape","fm":"'IBM Plex Mono', 'JetBrains Mono', monospace"},{"bg":"#0f0e0c","sf":"#1a1815","cd":"#1a1815","ln":"rgba(232, 198, 106, 0.20)","tp":"#e8c66a","ts":"#d8b358","tm":"#8a7340","ap":"#ff5040","as":"#e8c66a","sg":"#6a9c4d","fp":"'Special Elite', 'IBM Plex Mono', monospace","fd":"'Permanent Marker', 'Special Elite', cursive","id":"mixtape-dark","fm":"'IBM Plex Mono', 'JetBrains Mono', monospace"}],
+  "mono": ["Mono",{"bg":"#f4f4f5","sf":"#e4e4e7","cd":"#ffffff","ln":"rgba(0, 0, 0, 0.08)","tp":"#000000","ts":"#1a1a1a","tm":"#6b6b6b","ap":"#000000","as":"#6b6b6b","sg":"#6b6b6b","fp":"'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Space Grotesk', 'Inter', -apple-system, sans-serif","id":"mono","fm":"'JetBrains Mono', 'Fira Code', monospace"},{"bg":"#000000","sf":"#0a0a0a","cd":"#0a0a0a","ln":"rgba(255, 255, 255, 0.10)","tp":"#ffffff","ts":"#e5e5e5","tm":"#999999","ap":"#ffffff","as":"#999999","sg":"#999999","fp":"'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Space Grotesk', 'Inter', -apple-system, sans-serif","id":"mono-dark","fm":"'JetBrains Mono', 'Fira Code', monospace"}],
+  "cartoon": ["Cartoon",{"bg":"#9dd5ff","sf":"#84c8ff","cd":"#ffffff","ln":"rgba(10, 10, 8, 0.40)","tp":"#0a0a08","ts":"#1a1a14","tm":"#5e5a48","ap":"#ff5499","as":"#4ec0ff","sg":"#5fd687","fp":"'Fredoka', 'Quicksand', system-ui, sans-serif","fd":"'Lilita One', 'Bagel Fat One', 'Fredoka', sans-serif","id":"cartoon","fm":"'JetBrains Mono', 'Fira Code', monospace"},{"bg":"#1a1830","sf":"#25224a","cd":"#2c2956","ln":"rgba(255, 245, 225, 0.30)","tp":"#fff5e1","ts":"#ede4ce","tm":"#a8a193","ap":"#ff7eb6","as":"#8fdcff","sg":"#98e6b8","fp":"'Fredoka', 'Quicksand', system-ui, sans-serif","fd":"'Lilita One', 'Bagel Fat One', 'Fredoka', sans-serif","id":"cartoon-dark","fm":"'JetBrains Mono', 'Fira Code', monospace"}],
+  "jarvis": ["Jarvis",{"bg":"#f0f7ff","sf":"#e6f1fa","cd":"rgba(255, 255, 255, 0.78)","ln":"rgba(0, 153, 204, 0.18)","tp":"#062035","ts":"#2d4a6b","tm":"#5e7a98","ap":"#0099cc","as":"#00b87a","sg":"#00b87a","fp":"'Manrope', 'Rajdhani', -apple-system, sans-serif","fd":"'Rajdhani', 'Space Grotesk', sans-serif","id":"jarvis-light","fm":"'JetBrains Mono', 'Fira Code', 'IBM Plex Mono', monospace"},{"bg":"#050a14","sf":"#0a1220","cd":"rgba(14, 24, 40, 0.72)","ln":"rgba(0, 212, 255, 0.18)","tp":"#d8ecff","ts":"#98b6d6","tm":"#6488ad","ap":"#00d4ff","as":"#2dffaa","sg":"#2dffaa","fp":"'Manrope', 'Rajdhani', -apple-system, sans-serif","fd":"'Rajdhani', 'Space Grotesk', sans-serif","id":"jarvis","fm":"'JetBrains Mono', 'Fira Code', 'IBM Plex Mono', monospace"}]
+};
+const schemeQuery = matchMedia("(prefers-color-scheme: dark)");
+const appearances = ["light","dark","auto"];
+const themeStorageKey = "magican-theme";
+const autoThemeStorageKey = "magican-theme-auto";
+const fontRequests = {
+  "Baloo 2":"Baloo+2:wght@400..800",
+  "Bricolage Grotesque":"Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,200..800",
+  "Fira Code":"Fira+Code:wght@400..700",
+  "Geist Mono":"Geist+Mono:wght@400..700",
+  "IBM Plex Mono":"IBM+Plex+Mono:wght@400;500;600;700",
+  Inter:"Inter:wght@400..800",
+  "JetBrains Mono":"JetBrains+Mono:wght@400..700",
+  "Lilita One":"Lilita+One",
+  Manrope:"Manrope:wght@400..800",
+  Outfit:"Outfit:wght@400..800",
+  "Permanent Marker":"Permanent+Marker",
+  "Pixelify Sans":"Pixelify+Sans:wght@400..700",
+  "Press Start 2P":"Press+Start+2P",
+  Rajdhani:"Rajdhani:wght@400;500;600;700",
+  "Space Grotesk":"Space+Grotesk:wght@400..700",
+  "Special Elite":"Special+Elite"
+};
+const requestedFonts = new Set(["Fredoka","Nunito"]);
+function ensureThemeFonts(tokens) {
+  const families = new Set([tokens.fp,tokens.fd,tokens.fm].map(stack => stack.split(",")[0].replaceAll("'","").trim()));
+  for (const family of families) {
+    if (!fontRequests[family] || requestedFonts.has(family)) continue;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = `https://fonts.googleapis.com/css2?family=${fontRequests[family]}&display=swap`;
+    requestedFonts.add(family);
+    document.head.append(link);
+  }
+}
+function themeTokens(family, appearance) {
+  const dark = appearance === "dark" || (appearance === "auto" && schemeQuery.matches);
+  return palette[family][dark ? 2 : 1];
+}
+function readTheme() {
+  try {
+    const stored = localStorage.getItem(themeStorageKey);
+    const auto = JSON.parse(localStorage.getItem(autoThemeStorageKey) || "null");
+    for (const [family,[,light,dark]] of Object.entries(palette)) {
+      if (stored === light.id || stored === dark.id) {
+        const appearance = auto?.family === family && auto?.resolved === stored ? "auto" : stored === dark.id ? "dark" : "light";
+        return {family,appearance};
+      }
+    }
+  } catch {
+    // Storage may be disabled for the embedded study.
+  }
+  return {family:"sorbet",appearance:"light"};
+}
+let savedTheme = readTheme();
+function saveTheme(family, appearance) {
+  savedTheme = {family,appearance};
+  const resolved = themeTokens(family,appearance).id;
+  try {
+    localStorage.setItem(themeStorageKey,resolved);
+    if (appearance === "auto") localStorage.setItem(autoThemeStorageKey, JSON.stringify({family,resolved}));
+    else localStorage.removeItem(autoThemeStorageKey);
+  } catch {
+    // The current preview still uses the chosen appearance without storage.
+  }
+}
+function rgb(color) {
+  if (color.startsWith("#")) {
+    const hex = color.slice(1);
+    const full = hex.length === 3 ? Array.from(hex,letter => letter + letter).join("") : hex;
+    return [0,2,4].map(index => parseInt(full.slice(index,index+2),16));
+  }
+  return [...color.matchAll(/[\d.]+/g)].map(match => Number(match[0]));
+}
+const mix = (base, tint, amount) => base.map((channel,index) => channel * (1-amount) + tint[index] * amount);
+const solid = (color, base) => {
+  const [red,green,blue,alpha=1] = rgb(color);
+  return mix(base,[red,green,blue],alpha);
+};
+const cssRgb = color => `rgb(${color.map(Math.round).join(" ")})`;
+function luminance(color) {
+  const linear = color.map(channel => channel/255)
+    .map(value => value <= .04045 ? value/12.92 : ((value+.055)/1.055)**2.4);
+  return linear[0]*.2126 + linear[1]*.7152 + linear[2]*.0722;
+}
+function foreground(preferred, backgrounds, threshold = 4.65) {
+  const score = color => Math.min(...backgrounds.map(background => {
+    const left = luminance(color), right = luminance(background);
+    return (Math.max(left,right)+.05)/(Math.min(left,right)+.05);
+  }));
+  if (score(preferred) >= threshold) return preferred;
+  const black = [0,0,0], white = [255,255,255];
+  const target = score(black) >= score(white) ? black : white;
+  for (let blend = .1; blend < 1; blend += .1) {
+    const candidate = mix(preferred,target,blend);
+    if (score(candidate) >= threshold) return candidate;
+  }
+  return target;
+}
+function theme() {
+  const tokens = themeTokens(state.palette,state.appearance);
+  state.theme = tokens === palette[state.palette][2] ? "dark" : "light";
+  const paper = rgb(tokens.bg), ink = solid(tokens.tp,paper), surface = solid(tokens.sf,paper);
+  const card = solid(tokens.cd,paper), accentFill = solid(tokens.ap,paper);
+  const sorbet = state.palette === "sorbet";
+  const action = sorbet ? rgb(state.theme === "dark" ? "#c03550" : "#ad2742") : accentFill;
+  const secondary = solid(tokens.as,surface), pink = mix(surface,accentFill,.17), selected = mix(surface,secondary,.19);
+  const shade = mix(paper,ink,.06), disabled = mix(surface,ink,.09);
+  const neutral = [paper,surface,card,shade], art = [surface,pink,selected,paper];
+  const mint = rgb(getComputedStyle(document.documentElement).getPropertyValue(state.theme === "dark" ? "--mint-dark" : "--mint-light").trim());
+  const warning = rgb(getComputedStyle(document.documentElement).getPropertyValue(state.theme === "dark" ? "--warning-dark" : "--warning-light").trim());
+  const values = {
+    frame:shade, paper, surface, card, ink:foreground(ink,neutral),
+    soft:foreground(solid(tokens.ts,paper),[...neutral,...art]),
+    dim:foreground(solid(tokens.tm,paper),[...neutral,...art]),
+    line:solid(tokens.ln,paper), action, "on-action":sorbet ? [255,255,255] : foreground(ink,[action]),
+    accent:foreground(mix(accentFill,ink,.47),[paper,card]),
+    plum:foreground(mix(secondary,ink,.43),[...neutral,...art]),
+    pink, lilac:selected, selected, "on-selected":foreground(secondary,[selected]),
+    "on-card":foreground(ink,[card]), "muted-card":foreground(solid(tokens.tm,card),[card]),
+    "on-pink":foreground(ink,[pink]), disabled, "on-disabled":foreground(ink,[disabled]),
+    mint, warning, "on-mint":foreground(solid(tokens.sg,mint),[mint]), "on-warning":foreground(rgb(state.theme === "dark" ? "#ffd697" : "#8a3d24"),[warning]),
+    green:foreground(solid(tokens.sg,paper),neutral), alert:foreground(rgb(state.theme === "dark" ? "#ffd697" : "#8a3d24"),neutral),
+    focus:foreground(secondary,[paper,card,surface,selected],3.1),
+    "control-border":foreground(solid(tokens.ln,paper),[paper,card,surface],3.1),
+    "driver-you":foreground(rgb(state.theme === "dark" ? "#70deb0" : "#238561"),neutral),
+    "driver-agent":foreground(secondary,neutral),
+    "driver-needs":foreground(rgb(state.theme === "dark" ? "#ffd087" : "#9a520c"),neutral),
+    "driver-done":foreground(rgb(state.theme === "dark" ? "#a1cbff" : "#2266a8"),neutral)
+  };
+  const root = document.documentElement;
+  for (const [key,value] of Object.entries(values)) root.style.setProperty(`--${key}`,cssRgb(value));
+  root.style.setProperty("--ma-font",tokens.fp);
+  root.style.setProperty("--ma-display",tokens.fd);
+  root.style.setProperty("--ma-mono",tokens.fm);
+  root.dataset.theme = state.theme;
+  root.dataset.palette = state.palette;
+  ensureThemeFonts(tokens);
+  $("palette").value = state.palette;
+  $("theme").innerHTML = icons(state.theme === "light" ? "moon" : "sun") + (state.theme === "light" ? "Dark" : "Light");
+  $("theme").setAttribute("aria-label", `Switch to ${state.theme === "light" ? "dark" : "light"} theme`);
+}
+$("palette").innerHTML = Object.entries(palette).map(([value,[label]]) => `<option value="${value}">${label}</option>`).join("");
+$("palette").addEventListener("change", event => {
+  state.palette = event.target.value;
+  theme();
+  if (state.scene === "appearance") render();
+});
+$("theme").addEventListener("click", () => {
+  state.appearance = state.theme === "light" ? "dark" : "light";
+  theme();
+  if (state.scene === "appearance") render();
+});
+schemeQuery.addEventListener("change", () => {
+  if (savedTheme.appearance === "auto") saveTheme(savedTheme.family,"auto");
+  if (state.appearance !== "auto") return;
+  theme();
+  if (state.scene === "appearance") render();
+});
+$("review-scene").addEventListener("change", event => loadScene(event.target.value));
+$("fixture").addEventListener("change", event => {
+  state.fixture = event.target.value;
+  const defaults = {disk:"mac", fills:"mac", mid:"advanced", small:"advanced", offline:"credits", empty:"credits", key:"advanced", remote:"advanced", headless:"advanced"};
+  loadScene(defaults[state.fixture] || state.scene);
+  if (["key", "remote", "headless"].includes(state.fixture)) {
+    state.advanced = state.fixture === "key" ? "byok" : "remote";
+    render();
+  }
+});
+document.addEventListener("change", event => {
+  const field = event.target.dataset.change;
+  if (!field) return;
+  if (field.startsWith("model:")) {
+    const model = field.split(":")[1];
+    if (event.target.checked) state.models.add(model);
+    else state.models.delete(model);
+  } else if (field.startsWith("harness:")) {
+    const name = field.slice("harness:".length);
+    if (event.target.checked) harnessChoice().add(name);
+    else harnessChoice().delete(name);
+  } else {
+    state[field] = event.target.checked;
+  }
+  render();
+});
+function verify(kind) {
+  state.checks[kind] = "checking";
+  render();
+  later(620, () => {
+    const fail = state.fixture === "key" && kind === "provider";
+    state.checks[kind] = fail ? "rejected" : "ready";
+    render();
+    announce(fail ? "That AI key didn’t work" : "Your AI connection is ready");
+  });
+}
+function installLocal() {
+  if (!macReady() || !usableLocal() || modelDisk() > hardware().free) return;
+  if (readyLocal()) return navigate("agent");
+  state.install = "checking";
+  render();
+  later(750, () => {
+    state.install = "idle";
+    state.provisioned = new Set([...state.provisioned, ...state.models]);
+    state.route = "local";
+    render();
+    announce("Your choices are ready on this Mac");
+  });
+}
+function draft(text) {
+  state.draft = text;
+  state.consent = "";
+  render();
+  $("prompt").focus();
+}
+function makeDrop() {
+  if (!state.draft.trim() || state.drop === "working") return;
+  state.request = state.draft.trim();
+  state.offerFact = state.request === sample && !state.learned;
+  state.kept = false;
+  state.reward = false;
+  state.consent = "";
+  state.drop = "working";
+  render();
+  announce("Making your Drop");
+  later(750, () => {
+    state.drop = "result";
+    state.reward = state.scene === "drop";
+    render();
+    later(900, () => {
+      state.reward = false;
+      document.querySelector(".dropcard.reward")?.classList.remove("reward");
+    });
+    announce("Your Drop is ready to open");
+    if (state.scene === "drop" && document.activeElement === document.body) {
+      document.querySelector('[data-action="open-drop"]')?.focus({preventScroll: true});
+    }
+  });
+}
+const actions = {
+  "start-credits": () => { state.route = "credits"; navigate("credits"); },
+  "start-advanced": () => { state.route = "advanced"; navigate("mac"); },
+  authorize: () => {
+    state.credit = "checking";
+    render();
+    later(650, () => {
+      state.credit = ({offline: "offline", empty: "empty"})[state.fixture] || "confirm";
+      render();
+      announce(({offline: "Can’t reach Magican", empty: "No free credits available"})[state.credit] || "Confirm this Mac for credits");
+    });
+  },
+  "allow-device": () => { state.credit = "ready"; render(); announce("Free credits are ready"); },
+  "go-mac": () => navigate("mac"),
+  "go-advanced": () => navigate("advanced"),
+  "meet-agent": () => { if (macReady() && state.credit === "ready") { state.route = "credits"; navigate("agent"); } },
+  "pause-download": () => { clearInterval(timer); state.mac = "paused"; render(); announce("Download paused"); },
+  "resume-download": beginDownload,
+  "recheck": () => { state.diskRelieved = true; startMac(); },
+  "recheck-models": () => { state.diskRelieved = true; render(); },
+  "install-local": installLocal,
+  "use-byok": () => { if (macReady() && byokReady()) { state.route = "byok"; navigate("agent"); } },
+  "find-peer": () => {
+    state.peer = "checking";
+    render();
+    later(700, () => { state.peer = state.fixture === "remote" ? "failed" : "approve"; render(); announce(state.peer === "failed" ? "Can’t reach Studio Mini" : "Compare the pairing code"); });
+  },
+  "approve-peer": () => {
+    state.peer = state.fixture === "headless" ? "setup" : "ready";
+    render();
+    announce(state.peer === "setup" ? "Studio Mini needs one more step" : "Studio Mini linked");
+  },
+  "show-remote-setup": () => navigate("remote-setup"),
+  "finish-remote-setup": () => {
+    if (state.peer !== "setup") return;
+    state.peer = "finishing";
+    render();
+    later(750, () => { state.peer = "ready"; render(); announce("Studio Mini linked"); });
+  },
+  "return-remote-setup": goBack,
+  "use-peer": () => { if (macReady() && state.peer === "ready") { state.route = "remote"; navigate("agent"); } },
+  "leave-harness": () => navigate("import"),
+  "harness-sign-in": () => { state.harnessSignedIn = true; render(); announce("Grok ready to enable"); },
+  "confirm-import": () => { state.importReview = true; render(); document.querySelector('[data-action="import-bookmarks"]')?.focus(); },
+  "import-bookmarks": () => { state.imported = state.browser; render(); announce(`${state.imported} bookmarks imported`); },
+  "go-drop": () => navigate("appearance"),
+  "edit-theme": () => navigate("appearance"),
+  "save-theme": () => {
+    saveTheme(state.palette,state.appearance);
+    if (state.history.at(-1) === "finish") goBack();
+    else navigate("drop");
+  },
+  "sample-gift": () => draft(sample),
+  "sample-tabs": () => draft(tabsSample),
+  mic: () => {
+    if (state.recording) return endOptionCapture();
+    if (state.micAllowed) return startOptionCapture();
+    state.consent = "mic";
+    render();
+    document.querySelector('[data-action="allow"]')?.focus();
+  },
+  allow: () => { if (state.consent === "mic") { state.micAllowed = true; draft(sample); } else if (state.consent === "tabs") makeDrop(); },
+  decline: () => { state.consent = "denied"; render(); $("prompt").focus(); },
+  "open-drop": () => { state.drop = "open"; render(); },
+  "keep-drop": () => { state.kept = true; navigate("finish"); announce("Your first Drop is saved"); },
+  "remember-fact": () => { state.learned = true; state.offerFact = false; render(); announce("Gift budget saved"); },
+  "forget-fact": () => { state.learned = false; state.offerFact = false; render(); announce("Gift budget deleted"); },
+  finish: () => navigate("finish"),
+  browse: () => navigate("browse"),
+  resume: goBack,
+  back: goBack,
+  "review-drop": () => navigate("drop"),
+  restart: () => {
+    state.service = "restarting";
+    render();
+    later(800, () => { state.service = "ready"; render(); announce("Private memory is ready again"); });
+  }
+};
+const selections = {
+  "pick-theme": value => { state.palette = value; theme(); render(); },
+  appearance: value => { state.appearance = value; theme(); render(); },
+  source: value => { state.advanced = value; render(); },
+  verify,
+  browser: value => { state.browser = value; state.importReview = false; state.imported = ""; render(); },
+  mode: value => { state.mode = value; render(); },
+  settings: value => { state.settings = value; render(); }
+};
+document.addEventListener("click", event => {
+  const action = event.target.closest("[data-action]")?.dataset.action;
+  if (!action) return;
+  const [name, value] = action.split(":");
+  if (value) selections[name]?.(value);
+  else actions[name]?.();
+});
+document.addEventListener("input", event => {
+  if (event.target.id !== "prompt") return;
+  state.draft = event.target.value;
+  $("make-drop").disabled = !state.draft.trim() || state.drop === "working";
+});
+document.addEventListener("submit", event => {
+  if (event.target.id !== "composer") return;
+  event.preventDefault();
+  if (state.draft.trim() === tabsSample) {
+    state.consent = "tabs";
+    render();
+    document.querySelector('[data-action="allow"]')?.focus();
+  } else {
+    makeDrop();
+  }
+});
+let optionHold, optionTriggered = false;
+function startOptionCapture() {
+  if (state.recording || state.scene !== "drop") return;
+  state.consent = "";
+  state.recording = true;
+  render();
+  announce("Listening");
+}
+function endOptionCapture() {
+  if (!state.recording) return;
+  state.recording = false;
+  if (state.scene === "drop") draft(sample);
+}
+window.addEventListener("keydown", event => {
+  if (state.scene !== "drop" || event.repeat || event.isComposing) return;
+  if (event.key === "Alt" && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    optionTriggered = false;
+    optionHold = setTimeout(() => { optionTriggered = true; if (state.micAllowed) startOptionCapture(); }, 260);
+    return;
+  }
+  clearTimeout(optionHold);
+  if (!state.recording) optionTriggered = false;
+  if (event.key.toLowerCase() === "y" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.target.matches("textarea,input,button") &&
+      state.drop === "open" && state.request === sample && !state.kept) actions["keep-drop"]();
+});
+window.addEventListener("keyup", event => {
+  if (event.key !== "Alt" || optionHold === undefined) return;
+  clearTimeout(optionHold);
+  optionHold = undefined;
+  if (state.scene !== "drop" || !optionTriggered) return;
+  optionTriggered = false;
+  if (state.recording) { event.preventDefault(); endOptionCapture(); }
+  else if (!state.micAllowed && state.consent !== "mic") actions.mic();
+});
+window.addEventListener("blur", () => {
+  clearTimeout(optionHold);
+  optionHold = undefined;
+  optionTriggered = false;
+  if (state.recording) { state.recording = false; render(); }
+});
+const query = new URLSearchParams(location.search);
+if (Object.hasOwn(fixtures, query.get("scenario"))) state.fixture = query.get("scenario");
+$("fixture").value = state.fixture;
+state.appearance = appearances.includes(query.get("theme")) ? query.get("theme") : savedTheme.appearance;
+state.palette = Object.hasOwn(palette,query.get("palette")) ? query.get("palette") : savedTheme.family;
+theme();
+const initialScene = [...$("review-scene").options].some(option => option.value === query.get("scene")) ? query.get("scene") : "hello";
+loadScene(initialScene, false);
+</script>
+</body>
+</html>

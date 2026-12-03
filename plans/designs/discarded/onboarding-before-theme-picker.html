@@ -1,0 +1,965 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>First run · Magican</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath fill=%27%23bd4363%27 d=%27M12 1c1.2 6.4 4.6 9.8 11 11-6.4 1.2-9.8 4.6-11 11C10.8 16.6 7.4 13.2 1 12 7.4 10.8 10.8 7.4 12 1Z%27/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600&family=Instrument+Sans:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  color-scheme: light;
+  --frame: #f2ebe6; --paper: #fff9f4; --surface: #fff1e7; --card: #fffcfa;
+  --line: #e8d8cf; --ink: #2b2230; --soft: #655569; --dim: #6d5d70;
+  --accent: #a42d44; --action: #a92c45; --on-action: #fff7f5;
+  --pink: #ffe3e5; --lilac: #eee4ff; --plum: #624498; --green: #206950;
+  --mint: #e4f4e7; --alert: #8a3d24; --warning: #fff0d9;
+  --shade: 0 22px 58px -36px #63364d60;
+  --dur-quick:160ms; --dur-base:280ms; --dur-handoff:350ms; --dur-slow:520ms; --dur-reward:900ms;
+  --spring-pop:cubic-bezier(.34,1.56,.64,1); --ease-settle:cubic-bezier(.22,1,.36,1);
+  --driver-you:#238561; --driver-agent:#7854ce; --driver-needs:#9a520c; --driver-done:#2266a8;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --frame: #18111c; --paper: #211827; --surface: #302234; --card: #2b2031;
+  --line: #4e3b50; --ink: #f7edf5; --soft: #ddc8de; --dim: #c1aac4;
+  --accent: #ff9da6; --action: #ffa3ab; --on-action: #481528;
+  --pink: #4b283e; --lilac: #372a51; --plum: #d6c0ff; --green: #a0e3c8;
+  --mint: #263c36; --alert: #ffd697; --warning: #493223;
+  --shade: 0 22px 58px -36px #000;
+  --driver-you:#70deb0; --driver-agent:#c1a4ff; --driver-needs:#ffd087; --driver-done:#a1cbff;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--frame); font: 700 15px/1.5 var(--ma-font,"Nunito",system-ui,sans-serif); }
+button, select, textarea { font: inherit; color: inherit; }
+button, select { cursor: pointer; }
+button:disabled { cursor: default; opacity: .62; }
+button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 3px solid var(--plum); outline-offset: 4px; }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { line-height: 1.05; }
+h1, h2 { font-family: var(--ma-display,"Fredoka","Nunito",system-ui,sans-serif); font-weight: 500; }
+h1 { font-size: clamp(3.2rem, 6.2vw, 6.15rem); letter-spacing: -.045em; max-width: 8ch; }
+h2 { font-size: clamp(2.25rem, 4.1vw, 4.1rem); letter-spacing: -.025em; }
+h3 { font-size: 1rem; }
+svg { width: 20px; height: 20px; flex: none; vertical-align: middle; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+[hidden] { display: none !important; }
+.layout { width: min(1280px, calc(100% - 56px)); margin: auto; }
+.study { min-height: 80px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-block: 13px; font-family: "Instrument Sans", system-ui, sans-serif; }
+.study strong { font-size: 1.08rem; letter-spacing: -.035em; }
+.study .sub { color: var(--dim); font-size: .78rem; font-weight: 600; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 11px; align-items: center; }
+.control-group { display: flex; align-items: center; gap: 6px; }
+.controls label { color: var(--dim); font-size: .76rem; font-weight: 600; }
+.controls select, .theme { min-height: 36px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); padding: 4px 9px; font-size: .8rem; }
+.theme { display: inline-flex; align-items: center; gap: 6px; }
+.theme svg { width: 16px; height: 16px; }
+.browser { border: 1px solid var(--line); border-radius: 22px; background: var(--paper); box-shadow: var(--shade); }
+.window-title { display:flex; align-items:center; justify-content:center; gap:7px; padding:13px 16px; border-bottom:1px solid var(--line); font-weight:800; font-size:.94rem; }
+.chrome { background: var(--surface); border-radius: 21px 21px 0 0; border-bottom: 1px solid var(--line); padding: 8px 15px 0; }
+.tabstrip, .address { display: flex; align-items: center; gap: 11px; }
+.tabstrip { min-height: 36px; }
+.traffic { display: flex; gap: 6px; padding: 0 8px 5px 2px; }
+.traffic i { width: 9px; height: 9px; border-radius: 50%; background: #e58b94; }
+.traffic i:nth-child(2) { background: #deb56e; }
+.traffic i:nth-child(3) { background: #8ebca5; }
+.tab { border-radius: 11px 11px 0 0; background: var(--paper); min-width: 155px; padding: 9px 13px; font-size: .78rem; display: flex; align-items: center; gap: 8px; }
+.tab i { width: 13px; height: 15px; display: inline-block; border-radius: 55% 52% 62% 62%; background: linear-gradient(145deg,#e3b6ff,#f888a3 65%,#ffbd91); transform: rotate(16deg); }
+.address { margin-inline: -15px; border-top: 1px solid var(--line); background: var(--paper); padding: 8px 16px; color: var(--dim); }
+.address svg { width: 16px; height: 16px; }
+.address code { flex: 1; min-width: 0; background: var(--surface); border-radius: 8px; padding: 5px 11px; font: 500 .76rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+.steps { list-style: none; margin: 0; padding: 15px clamp(20px, 4vw, 52px) 0; display: flex; flex-wrap: wrap; gap: 9px 17px; color: var(--dim); font-size: .78rem; }
+.steps li { display: flex; align-items: center; gap: 6px; }
+.steps li[aria-current] { color: var(--accent); }
+.steps li::before { content: ""; width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 100%; }
+.steps li[aria-current]::before, .steps li.complete::before { background: currentColor; }
+.stage { padding: clamp(25px, 4.3vw, 57px) clamp(20px, 4vw, 52px); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .91fr); gap: clamp(26px, 4.8vw, 70px); align-items: center; min-height: 478px; }
+.flow { min-width: 0; }
+.overline { font-size: .77rem; color: var(--accent); font-weight: 800; letter-spacing: .09em; text-transform: uppercase; margin-bottom: 14px; }
+.intro { color: var(--soft); font-size: clamp(1rem, 1.5vw, 1.19rem); margin: 15px 0 21px; max-width: 38ch; }
+.hero em { color: var(--accent); font-style: normal; }
+.route-list { display: grid; gap: 9px; max-width: 480px; }
+.route { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 15px; text-align: left; display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 12px; }
+.route.primary { background: var(--pink); border-color: color-mix(in srgb, var(--accent), var(--line) 72%); }
+.route:hover, .pill:hover, .btn.secondary:hover { border-color: var(--plum); }
+.route strong { display: block; font-size: .98rem; }
+.route small { display: block; margin-top: 1px; color: var(--soft); line-height: 1.35; font-size: .82rem; }
+.tile { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--pink); color: var(--accent); }
+.tile.lilac, .route.primary .tile { background: var(--lilac); color: var(--plum); }
+.tile.mint { background: var(--mint); color: var(--green); }
+.arrow { color: var(--dim); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 8px 14px; border-radius: 11px; border: 1px solid transparent; background: var(--action); color: var(--on-action); font-weight: 800; text-align: center; }
+.btn:hover:not(:disabled) { filter: brightness(.94); }
+.btn.secondary { background: var(--card); color: var(--ink); border-color: var(--line); }
+.btn.quiet { background: transparent; color: var(--soft); padding-inline: 6px; }
+.btn.quiet:hover { color: var(--accent); text-decoration: underline; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.art { position: relative; isolation: isolate; min-width: 0; min-height: 425px; overflow: hidden; border: 1px solid var(--line); border-radius: 26px; display: grid; place-items: center; padding: 24px; background: radial-gradient(ellipse at 15% 10%, var(--lilac), transparent 63%), radial-gradient(ellipse at 85% 80%, var(--pink), transparent 64%), var(--surface); }
+.art::before { position: absolute; inset: 0; content: ""; pointer-events: none; background-image: radial-gradient(var(--plum) .7px, transparent .7px); background-size: 18px 18px; opacity: .16; z-index: -1; }
+.art.hello { min-height: 485px; }
+.art.hello::after { content: ""; position: absolute; inset: 15% 6%; border: 1px solid color-mix(in srgb, var(--plum) 28%, transparent); border-radius: 50%; transform: rotate(-25deg); z-index: -1; }
+.welcome-mark { width:min(68%,288px); aspect-ratio:1; border-radius:24%; box-shadow:0 24px 45px -15px #a948835e; }
+.window-title img { width:24px; height:24px; border-radius:6px; flex:none; }
+.driver { display:inline-flex; align-items:center; gap:6px; font-size:.76rem; font-weight:800; }
+.driver::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; }
+.driver.you { color:var(--driver-you); } .driver.agent { color:var(--driver-agent); }
+.driver.needs { color:var(--driver-needs); } .driver.done { color:var(--driver-done); }
+.driver-note { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+kbd { background:var(--surface); border:1px solid var(--line); padding:2px 5px; border-radius:5px; font:700 .74rem/1 ui-monospace,monospace; }
+.probe-reveal .facts div { animation:check-in var(--dur-base) var(--ease-settle) backwards; }
+.probe-reveal .facts div:nth-child(2) { animation-delay:30ms; } .probe-reveal .facts div:nth-child(3) { animation-delay:60ms; }
+@keyframes check-in { from { opacity:0; transform:translateY(6px); } }
+.dropcard.reward { animation:first-win var(--dur-reward) var(--ease-settle) both; }
+@keyframes first-win { 0% { opacity:.58; transform:translateY(9px) scale(.97); } 38% { opacity:1; transform:translateY(0) scale(1.025); } }
+.win-mark { display:block; width:118px; height:118px; border-radius:25%; margin:0 auto 13px; }
+.spark { position: absolute; color: var(--plum); width: 32px; height: 32px; }
+.spark.one { top: 21%; right: 19%; } .spark.two { bottom: 25%; left: 15%; width: 19px; height: 19px; } .spark.three { bottom: 16%; right: 31%; width: 15px; height: 15px; }
+.float { position: absolute; background: var(--card); color: var(--ink); border: 1px solid var(--line); box-shadow: var(--shade); border-radius: 13px; padding: 9px 13px; font-size: .82rem; transform: rotate(-6deg); }
+.float.top { top: 14%; left: 9%; transform: rotate(-7deg); } .float.bottom { right: 8%; bottom: 11%; transform: rotate(5deg); }
+.float svg { height: 16px; width: 16px; margin-right: 5px; color: var(--accent); }
+.facts { margin: 0 0 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.facts div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; }
+.facts dt { font-size: .72rem; color: var(--dim); }
+.facts dd { margin: 0; font-weight: 800; font-size: .89rem; }
+.status { background: var(--mint); color: var(--green); border-radius: 12px; padding: 10px 12px; margin-top: 12px; font-size: .89rem; }
+.status.warn { background: var(--warning); color: var(--alert); }
+.status.info { background: var(--lilac); color: var(--plum); }
+.status b { display: block; }
+.status p { line-height: 1.4; }
+.meter { width: min(76%, 225px); aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(var(--meter-color, var(--plum)) calc(var(--value) * 1%), color-mix(in srgb, var(--plum) 15%, var(--card)) 0); padding: 10px; box-shadow: 0 0 0 14px color-mix(in srgb, var(--card) 60%, transparent), var(--shade); }
+.meter > div { background: var(--card); width: 100%; height: 100%; border-radius: 50%; display: grid; place-content: center; text-align: center; }
+.meter strong { font: 500 clamp(2rem, 4vw, 3.45rem)/1 "Fredoka", system-ui, sans-serif; }
+.meter strong svg { width: 44px; height: 44px; color: var(--green); }
+.meter small { color: var(--soft); font-size: .78rem; margin-top: 5px; padding-inline: 9px; }
+.meter-art .art-caption { position: absolute; bottom: 22px; inset-inline: 12px; text-align: center; color: var(--soft); font-size: .82rem; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.pill { min-height: 35px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); padding: 5px 12px; font-weight: 800; font-size: .83rem; }
+.pill[aria-pressed="true"] { background: var(--lilac); color: var(--plum); border-color: color-mix(in srgb, var(--plum) 28%, var(--line)); }
+.checks { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding-inline: 12px; }
+.check { display: flex; gap: 8px; min-height: 43px; align-items: center; border-bottom: 1px solid var(--line); padding: 7px 0; }
+.check:last-child { border-bottom: 0; }
+.check input { width: 16px; height: 16px; flex: none; accent-color: var(--plum); }
+.check span { flex: 1; font-size: .87rem; }
+.check small { display: block; color: var(--dim); font-size: .74rem; line-height: 1.28; }
+.check .btn { min-height: 30px; font-size: .75rem; padding: 3px 8px; }
+.check .checkmark { color: var(--green); font-size: .78rem; flex: none; }
+.note { color: var(--dim); font-size: .8rem; margin-top: 10px; }
+.art-card { width: min(100%, 322px); border: 1px solid var(--line); background: var(--card); border-radius: 17px; padding: 17px; box-shadow: var(--shade); }
+.art-card > .tile { margin-bottom: 12px; }
+.art-card h3 { font-size: 1.12rem; }
+.art-card p { font-size: .83rem; color: var(--soft); margin-top: 6px; }
+.art-card .facts { margin: 15px 0 0; grid-template-columns: 1fr 1fr; }
+.art-card .facts div { background: var(--paper); }
+.route.local-brand .tile { font-weight: 800; }
+.chrome-icon { background: conic-gradient(#df4d49 0deg 120deg,#e7b348 120deg 240deg,#4c9d6f 240deg); border-radius: 50%; width: 21px; height: 21px; display: grid; place-items: center; transform: rotate(-30deg); }
+.chrome-icon::before { content: ""; width: 10px; height: 10px; background: #4488df; border: 1px solid white; border-radius: 50%; }
+.route[aria-pressed="true"] { border-color: var(--plum); background: var(--lilac); }
+.stack { width: min(95%, 318px); display: grid; gap: 9px; }
+.stack .art-card:first-child { transform: rotate(-4deg); }
+.stack .art-card:nth-child(2) { transform: rotate(4deg); }
+.composer { border: 1px solid var(--line); background: var(--card); border-radius: 15px; padding: 10px; }
+.composer textarea { display: block; width: 100%; padding: 8px; min-height: 67px; resize: vertical; border: 0; background: transparent; line-height: 1.35; }
+.composer textarea::placeholder { color: var(--dim); }
+.composer-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding-top: 7px; }
+.composer-footer .btn { min-height: 35px; }
+.dropcard { width: min(100%, 358px); background: var(--card); border: 1px solid var(--line); border-radius: 19px; box-shadow: var(--shade); overflow: hidden; }
+.drop-picture { min-height: 134px; display: grid; place-items: center; background: radial-gradient(ellipse at 12% 80%, #ffd493, transparent 64%), linear-gradient(138deg, #fac7dc, #d3bbfa); color: #5b3678; }
+.drop-picture svg { width: 70px; height: 70px; transform: rotate(-10deg); stroke-width: 1; }
+.drop-body { padding: 15px; }
+.drop-body h3 { margin-bottom: 5px; }
+.drop-body p { font-size: .86rem; color: var(--soft); overflow-wrap: anywhere; }
+.drop-body .actions { margin-top: 10px; }
+.drop-body .btn { min-height: 34px; font-size: .8rem; }
+.ma-facts { margin-top:11px; padding:11px; border:1px solid var(--line); border-radius:12px; background:var(--card); }
+.ma-facts h3 { font-size:.85rem; }
+.ma-facts p { font-size:.82rem; color:var(--soft); margin-top:5px; }
+.ma-facts .btn { min-height:34px; font-size:.8rem; margin-top:6px; }
+.ma-fact-row { display:flex; justify-content:space-between; align-items:center; gap:7px; margin-top:6px; font-size:.8rem; }
+.scope { margin-top: 13px; display: grid; gap: 8px; }
+.scope-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 11px; text-align: left; }
+.scope-row span { color: var(--dim); font-size: .82rem; text-align: right; }
+dl.service-list { margin: 12px 0 0; }
+.service-list div { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; padding: 7px 0; border-top: 1px solid var(--line); }
+.service-list dd { margin: 0; color: var(--green); }
+.foot { min-height: 53px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 12px clamp(20px, 4vw, 52px); border-top: 1px solid var(--line); color: var(--dim); font-size: .8rem; }
+.foot .btn { min-height: 32px; }
+.review { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; padding: 16px 0 23px; color: var(--dim); font: 600 .78rem/1.5 "Instrument Sans", system-ui, sans-serif; }
+@media (max-width: 820px) { .layout { width: calc(100% - 32px); } .split { gap: 22px; } .art, .art.hello { min-height: 380px; padding: 14px; } .float.top { left: 5%; } .float.bottom { right: 5%; } }
+@media (max-width: 650px) { .layout { width: calc(100% - 20px); } .split { grid-template-columns: 1fr; min-height: auto; } .art, .art.hello { min-height: 300px; } .art.hello { grid-row: 1; min-height: 190px; } .welcome-mark { width: 122px; } .art.hello::after { inset: 17% 26%; } .float { font-size: .69rem; padding: 6px 8px; } .spark.one { right: 22%; } .spark.two { left: 24%; } h1 { max-width: none; } }
+@media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation:none!important; transition:none!important; } }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="spark" viewBox="0 0 24 24"><path d="M12 1c1.2 6.4 4.6 9.8 11 11-6.4 1.2-9.8 4.6-11 11-1.2-6.4-4.6-9.8-11-11C7.4 10.8 10.8 7.4 12 1Z"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-4 2v4"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M20.3 15A8.5 8.5 0 0 1 9 3.7 8.5 8.5 0 1 0 20.3 15Z"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="mac" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 20h20m-13-3 1 3h4l1-3"/></symbol>
+  <symbol id="cloud" viewBox="0 0 24 24"><path d="M7 18a5 5 0 1 1 1-10 6 6 0 0 1 11 3 3.5 3.5 0 1 1 0 7Z"/></symbol>
+  <symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="9" r="4"/><path d="m11 12 8 8m-3-3 2-2m-5-1 2-2"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="m10 13 4-4m-6 1-3 3a4 4 0 0 0 6 6l3-3m-4-8 3-3a4 4 0 0 1 6 6l-3 3"/></symbol>
+  <symbol id="compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></symbol>
+  <symbol id="arc" viewBox="0 0 24 24"><path d="M5 16a7 7 0 0 1 13-7l3 7M3 14c3 7 11 7 15 1m-6-6 4 11"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-3 0h6"/></symbol>
+  <symbol id="gift" viewBox="0 0 24 24"><path d="M3 10h18v4H3zM5 14v7h14v-7M12 10v11m0-11C7 10 6 7 7 5c1-2 4-1 5 5Zm0 0c5 0 6-3 5-5-1-2-4-1-5 5Z"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/></symbol>
+</svg>
+<div class="layout">
+  <header class="study">
+    <div><strong>Magican / First run</strong><div class="sub">Interactive design preview</div></div>
+    <div class="controls">
+      <div class="control-group"><label for="palette">Theme</label><select id="palette"></select></div>
+      <div class="control-group"><label for="review-scene">Scene</label>
+      <select id="review-scene">
+        <option value="hello">Welcome</option><option value="credits">Credits sign-in</option><option value="mac">Your Mac</option>
+        <option value="advanced">Advanced</option><option value="harness">Existing harnesses</option><option value="import">Import</option><option value="agent">Meet your agent</option><option value="drop">First Drop</option><option value="finish">Settings handoff</option>
+      </select></div>
+      <div class="control-group"><label for="fixture">Scenario</label>
+      <select id="fixture">
+        <option value="standard">32 GB Mac</option><option value="mid">16 GB Mac</option><option value="small">8 GB Mac</option>
+        <option value="disk">Low disk</option><option value="fills">Disk fills mid-download</option><option value="offline">Offline credits</option>
+        <option value="empty">No free credits</option><option value="key">Provider key rejected</option><option value="remote">Remote unreachable</option>
+        <option value="headless">Terminal setup pending</option>
+      </select></div>
+      <button class="theme" id="theme" type="button"></button>
+    </div>
+  </header>
+  <main id="browser" class="browser">
+    <div class="window-title" id="welcome-window"><img src="brand/mark-onboarding-still.svg" alt="">Magican</div>
+    <div class="chrome" id="browser-chrome" aria-hidden="true" hidden>
+      <div class="tabstrip"><span class="traffic"><i></i><i></i><i></i></span><div class="tab"><i></i><span id="tab-name">Welcome to Magican</span></div></div>
+      <div class="address"><svg fill="none" stroke="currentColor" stroke-width="1.65"><use href="#back"/></svg><svg fill="none" stroke="currentColor" stroke-width="1.65"><use href="#arrow"/></svg><code id="address">magican://welcome</code></div>
+    </div>
+    <ol class="steps" id="steps" aria-label="Setup progress"></ol>
+    <div class="stage" id="stage"></div>
+    <footer class="foot" id="flow-footer"></footer>
+  </main>
+  <div class="review"><span>Browser prototype · Sign-in, downloads, keys and permissions are simulated.</span><span>Scene and Scenario controls are for design review.</span></div>
+</div>
+<div class="sr" id="announce" aria-live="polite"></div>
+<script src="meet-agent.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const icons = (name, className = "") => `<svg class="${className}" aria-hidden="true" fill="${name === "spark" ? "currentColor" : "none"}" stroke="${name === "spark" ? "none" : "currentColor"}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><use href="#${name}"/></svg>`;
+const escapeText = value => String(value).replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
+const sample = "Find a farewell gift under ₹1,500";
+const tabsSample = "Give me the gist of my open tabs";
+const fixtures = {
+  standard: {ram: 32, free: 44, chip: "Apple M4 Pro"},
+  mid: {ram: 16, free: 10, chip: "Apple M3"},
+  small: {ram: 8, free: 28, chip: "Apple M1"},
+  disk: {ram: 32, free: 3, chip: "Apple M4 Pro"},
+  fills: {ram: 32, free: 23, chip: "Apple M4 Pro"},
+  offline: {ram: 32, free: 44, chip: "Apple M4 Pro"},
+  empty: {ram: 32, free: 44, chip: "Apple M4 Pro"},
+  key: {ram: 32, free: 44, chip: "Apple M4 Pro"},
+  remote: {ram: 32, free: 44, chip: "Apple M4 Pro"},
+  headless: {ram: 32, free: 44, chip: "Apple M4 Pro"}
+};
+const modelOptions = [
+  {id: "generation", name: "Google Gemma · local chat", min: 16, disk: 8, description: "Generate and work with text on this Mac."},
+  {id: "decision", name: "Decision engine", min: 16, disk: 5, description: "Use a compatible on-device reviewer."},
+  {id: "distillation", name: "Distillation", min: 32, disk: 9, description: "Condense long inputs with a local model."}
+];
+const state = {
+  scene: "hello", history: [], fixture: "standard", route: "credits", advanced: "local",
+  credit: "idle", mac: "idle", progress: 0, diskRelieved: false, filled: false,
+  models: new Set(["generation"]), install: "idle", provisioned: new Set(), checks: {}, remoteEmbedding: false, decision: false,
+  peer: "idle", harnessChoices: {mac: new Set(), remote: new Set()}, harnessSignedIn: false, browser: "", imported: "", draft: "", drop: "idle", request: "",
+  profile: meetAgentPreview.defaults(""), learned: false, offerFact: false, reward: false, recording: false, micAllowed: false, kept: false,
+  palette: "sorbet", mode: "Lite", settings: "This Mac", consent: "", theme: "light", service: "ready"
+};
+let timer, agentElement;
+let operation = 0;
+function later(ms, callback) {
+  const generation = operation;
+  setTimeout(() => { if (generation === operation) callback(); }, ms);
+}
+function hardware() {
+  const device = fixtures[state.fixture];
+  if (state.diskRelieved) return {...device, free: 46};
+  if (state.filled) return {...device, free: 1};
+  return device;
+}
+const baseDisk = 6;
+const modelDisk = () => modelOptions.filter(model => state.models.has(model.id) && !state.provisioned.has(model.id)).reduce((total, model) => total + model.disk, 0);
+const macReady = () => state.mac === "ready";
+const localCompatible = model => hardware().ram >= model.min;
+const usableLocal = () => modelOptions.some(model => model.id === "generation" && state.models.has(model.id) && localCompatible(model));
+const readyLocal = () => usableLocal() && [...state.models].every(model => state.provisioned.has(model));
+const byokReady = () => state.checks.provider === "ready" && (!state.remoteEmbedding || state.checks.embedding === "ready") && (!state.decision || state.checks.decision === "ready");
+const btn = (action, label, style = "", {disabled = false, glyph = "", pressed} = {}) =>
+  `<button type="button" class="btn ${style}" data-action="${action}" ${disabled ? "disabled" : ""} ${pressed === undefined ? "" : `aria-pressed="${pressed}"`}>${glyph ? icons(glyph) : ""}${label}</button>`;
+const routeCard = (action, title, detail, glyph, modifier = "", selected) =>
+  `<button type="button" class="route ${modifier}" data-action="${action}" ${selected === undefined ? "" : `aria-pressed="${selected}"`}>
+  <span class="tile">${glyph === "chrome" ? '<i class="chrome-icon" aria-hidden="true"></i>' : icons(glyph)}</span>
+  <span><strong>${title}</strong><small>${detail}</small></span>${icons("arrow", "arrow")}</button>`;
+const subtitle = (label, title, detail, hero = false) =>
+  `<p class="overline">${label}</p><${hero ? 'h1' : 'h2'} id="scene-title" tabindex="-1" class="${hero ? "hero" : ""}">${title}</${hero ? 'h1' : 'h2'}><p class="intro">${detail}</p>`;
+const status = (title, detail, type = "") => `<div class="status ${type}"><b>${title}</b>${detail ? `<p>${detail}</p>` : ""}</div>`;
+const split = (body, art, style = "") => `<article class="split"><div class="flow">${body}</div><div class="art ${style}">${art}</div></article>`;
+const artCard = (glyph, title, body, style = "lilac") => `<div class="art-card"><div class="tile ${style}">${icons(glyph)}</div><h3>${title}</h3>${body}</div>`;
+const pill = (prefix, value, label, active) => `<button type="button" class="pill" data-action="${prefix}:${value}" aria-pressed="${active}">${label}</button>`;
+function hello() {
+  return split(
+    subtitle("Welcome", "Ask for <em>anything.</em>", "Say what you need. See what Magican brings back.", true) +
+    `<div class="route-list">${routeCard("start-credits", "Just start", "Sign in to use Magican credits.", "spark", "primary")}
+    ${routeCard("start-advanced", "Advanced", "Use this Mac, your own keys, or another engine.", "sliders")}</div>`,
+    `<img class="welcome-mark" src="brand/mark-onboarding-still.svg" alt="">${icons("spark", "spark one")}${icons("spark", "spark two")}${icons("spark", "spark three")}
+     <span class="float top">${icons("mac")} Your browser</span><span class="float bottom">${icons("spark")} Your first Drop</span>`,
+    "hello"
+  );
+}
+function credits() {
+  const result = {
+    checking: ["Checking your account…", "Finish confirming this Mac in the sign-in tab.", "info"],
+    confirm: ["Use credits on this Mac?", "Confirm this device to use your account’s eligible credits.", "info"],
+    ready: ["Free credits are ready", "This Mac is connected to your Magican account."],
+    offline: ["Can’t reach Magican", "Check your connection and try again. You can also set up this Mac or choose another source.", "warn"],
+    empty: ["No free credits available", "You’re signed in. Choose another model source to set up Magican now.", "warn"]
+  }[state.credit];
+  const explanation = state.credit === "ready" ? "Generation uses your Magican credits. Your Mac prepares local embeddings for search." : "Connect your Magican account to claim any free credits available to you.";
+  return split(
+    subtitle("Magican credits", "A little head start.", explanation) +
+    (result ? status(...result) : "") +
+    `<div class="actions">${state.credit === "ready" ? btn("go-mac", "Continue", "", {glyph: "arrow"}) :
+      state.credit === "confirm" ? btn("allow-device", "Confirm this Mac") : state.credit === "empty" ? "" : btn("authorize", state.credit === "offline" ? "Try again" : "Continue with Google", "", {disabled: state.credit === "checking"})}
+      ${state.credit !== "ready" ? btn("start-advanced", "Choose another way", "secondary") : ""}</div>`,
+    artCard("spark", "Magican credits", "<p>Use a credit balance for eligible models. You can see your balance and usage under Workspace.</p>")
+  );
+}
+function startMac() {
+  if (state.mac !== "idle" && state.mac !== "space") return;
+  if (state.mac === "idle") {
+    state.mac = "checking";
+    later(420, beginDownload);
+  } else {
+    beginDownload();
+  }
+}
+function beginDownload() {
+  if (hardware().free < baseDisk) {
+    state.mac = "space";
+    announce("Local embeddings need more space");
+  } else {
+    state.mac = "download";
+    timer = setInterval(() => {
+      state.progress = Math.min(100, state.progress + 7);
+      if (state.fixture === "fills" && !state.diskRelieved && state.progress >= 42) {
+        state.filled = true;
+        state.mac = "space";
+        clearInterval(timer);
+        announce("Download paused for space");
+      } else if (state.progress === 100) {
+        clearInterval(timer);
+        state.mac = "verify";
+        announce("Verifying local embeddings");
+        later(800, () => {
+          state.mac = "ready";
+          render();
+          announce("Local embeddings ready");
+        });
+      }
+      if (state.mac !== "download") {
+        render();
+      } else {
+        const meter = $("install-meter");
+        if (meter) {
+          meter.style.setProperty("--value", state.progress);
+          meter.setAttribute("aria-valuenow", state.progress);
+          meter.setAttribute("aria-valuetext", `Downloading, ${state.progress} percent`);
+          $("install-progress").textContent = `${state.progress}%`;
+        }
+      }
+    }, 230);
+  }
+  render();
+}
+function macSummary() {
+  const device = hardware();
+  if (state.mac === "space") {
+    return status(state.progress ? "Download paused for space" : "Local embeddings need more space",
+      `Macintosh HD has ${device.free} GB free. You need ${baseDisk} GB to continue. Free at least ${baseDisk - device.free} GB, then recheck.`, "warn") +
+      `<div class="actions">${btn("recheck", "Recheck disk space", "secondary")}</div>`;
+  }
+  if (state.mac === "ready") return status("Local embeddings ready", "Setup has verified the model on this Mac.");
+  if (state.mac === "checking") return status("Checking this Mac…", "Checking your chip, memory and storage.", "info");
+  if (state.mac === "paused") return status("Download paused", "Verified progress is saved. Resume to finish local embeddings.", "info") + `<div class="actions">${btn("resume-download", "Resume download", "secondary")}</div>`;
+  if (state.mac === "verify") return status("Verifying local embeddings…", "Checking the download and getting it ready.", "info");
+  return status("Downloading local embeddings", "You can look at Advanced while this runs.", "info") + `<div class="actions">${btn("pause-download", "Pause download", "quiet")}</div>`;
+}
+function mac() {
+  const device = hardware();
+  const checking = state.mac === "checking" || state.mac === "idle";
+  const paused = state.mac === "space";
+  const meterName = checking ? "Checking this Mac" : paused ? "Waiting for space" : state.mac === "verify" ? "Verifying…" : state.mac === "paused" ? "Paused" : macReady() ? "Ready on your Mac" : "Downloading";
+  return split(
+    subtitle("Your Mac", "Let’s wake up your Mac.", "A quick check, then a local download for search.") +
+    (checking ? "" : `<dl class="facts"><div><dt>Chip</dt><dd>${device.chip}</dd></div><div><dt>Memory</dt><dd>${device.ram} GB</dd></div><div><dt>Free space</dt><dd>${device.free} GB</dd></div></dl>`) +
+    macSummary() +
+    `<div class="actions">${state.route === "credits" ? btn("go-import", "Continue", "", {glyph: "arrow", disabled: !macReady() || state.credit !== "ready"}) : ""}
+    ${btn("go-advanced", state.route === "credits" ? "Advanced" : "Choose your models", state.route === "credits" ? "secondary" : "", {disabled: paused})}</div>`,
+    `<div id="install-meter" class="meter" style="--value:${state.progress};--meter-color:var(--${paused ? "alert" : macReady() ? "green" : "plum"})" role="progressbar" aria-label="Local embeddings installation" ${checking ? "" : `aria-valuenow="${state.progress}"`} aria-valuetext="${meterName}${state.mac === "download" ? `, ${state.progress} percent` : ""}">
+    <div><strong id="install-progress">${checking ? "· · ·" : macReady() ? icons("check") : `${state.progress}%`}</strong><small>${meterName}</small></div></div>
+    <p class="art-caption">pplx v2 · required on this Mac</p>`,
+    "meter-art"
+  ).replace('class="split"', `class="split ${state.progress === 0 && state.mac === "download" ? "probe-reveal" : ""}"`);
+}
+function localForm() {
+  const blocked = modelDisk() > hardware().free;
+  const controls = modelOptions.map(model => {
+    const supported = localCompatible(model);
+    const description = supported ? `${model.description} · ${model.disk} GB install space` :
+      `Requires ${model.min} GB RAM. This Mac has ${hardware().ram} GB.`;
+    return `<label class="check"><input type="checkbox" data-change="model:${model.id}" ${state.models.has(model.id) && supported ? "checked" : ""} ${!supported || state.install === "checking" ? "disabled" : ""}>
+      <span><b>${model.name}</b><small>${description}</small></span></label>`;
+  }).join("");
+  const pending = state.install === "checking";
+  return `<div class="checks">${controls}</div>
+    ${blocked ? status("Insufficient space for this plan", `Macintosh HD has ${hardware().free} GB free. Your selection needs ${modelDisk()} GB of additional install space. Unselect a model or free space and recheck.`, "warn") + `<div class="actions">${btn("recheck-models", "Recheck disk space", "secondary")}</div>` : ""}
+    ${pending ? status("Installing selected models…", "Verifying model files and checking that they’re ready.", "info") : ""}
+    ${readyLocal() ? status("Local models ready", "Generation will run on this Mac.") : ""}
+    ${!usableLocal() ? '<p class="note">Choose a compatible local chat model, or use another source for generation.</p>' : ""}
+    <div class="actions">${btn("install-local", readyLocal() ? "Continue" : "Install and continue", "", {glyph: "arrow", disabled: blocked || !usableLocal() || !macReady() || pending})}</div>`;
+}
+function validationRow(kind, title, detail) {
+  const result = state.checks[kind];
+  return `<div class="check"><span><b>${title}</b><small>${result === "rejected" ? "Key rejected. Try a replacement." : detail}</small></span>
+    ${result === "ready" ? '<span class="checkmark">Verified</span>' : btn(`verify:${kind}`, result === "checking" ? "Checking…" : result === "rejected" ? "Replace" : kind === "decision" ? "Check model" : "Check key", "secondary", {disabled: result === "checking" || kind === "decision" && state.checks.provider !== "ready"})}</div>`;
+}
+function byokForm() {
+  return `<div class="checks">
+    ${validationRow("provider", "Generation provider", "One provider key with an available chat model.")}
+    <label class="check"><input type="checkbox" data-change="remoteEmbedding" ${state.remoteEmbedding ? "checked" : ""}><span><b>Allow remote embeddings</b><small>Use a compatible remote pplx route where the engine needs one.</small></span></label>
+    ${state.remoteEmbedding ? validationRow("embedding", "OpenRouter · remote pplx", "One key with access to compatible pplx v2 embeddings.") : ""}
+    <label class="check"><input type="checkbox" data-change="decision" ${state.decision ? "checked" : ""}><span><b>Enable decision optimization</b><small>Optional. Manual review is available either way.</small></span></label>
+    ${state.decision ? validationRow("decision", "Decision model", "One compatible, ready model for optimization.") : ""}
+    </div>
+    <p class="note">Provider usage is billed by your provider. Only a test credential is used in this preview.</p>
+    <div class="actions">${btn("use-byok", "Continue with my keys", "", {glyph: "arrow", disabled: !byokReady() || !macReady()})}</div>`;
+}
+function peerForm() {
+  const peer = {
+    idle: ["Find your engine", "Use an invite from an engine you control or one you were invited to use.", "info"],
+    checking: ["Checking the connection…", "Looking up the engine and verifying the invitation.", "info"],
+    approve: ["Link to Studio Mini?", "Compare the pairing code with the code on Studio Mini.", "info"],
+    failed: ["Studio Mini is unreachable", "Check that the engine is online and that your invitation is still valid.", "warn"],
+    setup: ["Studio Mini linked · Setup pending", "The terminal setup job is waiting for a generation provider.", "info"],
+    finishing: ["Studio Mini linked · Verifying provider", "The shared setup job is checking the provider connection.", "info"],
+    ready: ["Studio Mini linked", "This Mac is approved to use the Home workspace on Studio Mini."]
+  }[state.peer];
+  const action = {
+    idle: btn("find-peer", "Use pairing invite", "secondary"),
+    checking: btn("find-peer", "Checking…", "secondary", {disabled: true}),
+    approve: btn("approve-peer", "Codes match · Link", "secondary"),
+    failed: btn("find-peer", "Try again", "secondary"),
+    setup: btn("show-remote-setup", "Open Setup &amp; services", "secondary"),
+    finishing: btn("show-remote-setup", "View Setup &amp; services", "secondary"),
+    ready: btn("use-peer", "Continue with Studio Mini", "", {glyph: "arrow", disabled: !macReady()})
+  }[state.peer];
+  return status(...peer) + (state.peer === "approve" ? '<p class="note"><b>Pairing code</b> <code>842 170</code></p>' : "") + `<div class="actions">${action}</div>`;
+}
+function advanced() {
+  const body = {local: localForm, byok: byokForm, remote: peerForm}[state.advanced]();
+  const details = {
+    local: ["mac", "Runs on this Mac", "<p>Required local embeddings stay here. The model picker checks memory, compatible runtimes and installation space.</p>"],
+    byok: ["key", "Use your own provider", "<p>Magican checks access for the models you choose. The selected engine stores your keys securely.</p>"],
+    remote: ["link", "Your engine, wherever it is", "<p>A linked engine uses approved personal devices for work they can do. Its authorized model sources cover the rest.</p>"]
+  }[state.advanced];
+  return split(
+    subtitle("Advanced", "Choose what powers Magican.", "You can change models and connections in Settings.") +
+    `<div class="tabs" role="group" aria-label="Model source">
+      ${pill("source", "local", "On this Mac", state.advanced === "local")}
+      ${pill("source", "byok", "My API keys", state.advanced === "byok")}
+      ${pill("source", "remote", "Another engine", state.advanced === "remote")}
+    </div>${body}${macReady() ? "" : macSummary()}${state.route === "credits" && macReady() && state.credit === "ready" ? `<div class="actions">${btn("go-import", "Keep Magican credits", "quiet")}</div>` : ""}`,
+    artCard(...details)
+  );
+}
+const harnessChoice = () => state.harnessChoices[state.route === "remote" ? "remote" : "mac"];
+function harnessScene() {
+  const remote = state.route === "remote";
+  const host = remote ? "Studio Mini" : "this Mac";
+  const ready = remote ? ["Codex"] : ["Claude Code", "Codex"];
+  const labels = {"Claude Code":"Coding and multi-step agent work", Codex:"Coding and terminal work"};
+  return split(
+    subtitle("Optional", "Use what you have.", `We found ${ready.join(" and ")} on ${host}. Use your existing harnesses for eligible work to save Magican credits.`) +
+    `<div class="checks">${ready.map(name => `<label class="check"><input type="checkbox" data-change="harness:${name}" ${harnessChoice().has(name) ? "checked" : ""}>
+      <span><b>${name}</b><small>Signed in · ${labels[name]}</small></span></label>`).join("")}
+      ${remote ? "" : `<div class="check"><span><b>Grok</b><small>${state.harnessSignedIn ? "Signed in · Agent work" : "Installed · Sign-in required"}</small></span>
+      ${state.harnessSignedIn ? `<input type="checkbox" aria-label="Use Grok for agent work" data-change="harness:Grok" ${harnessChoice().has("Grok") ? "checked" : ""}>` : btn("harness-sign-in", "Connect Grok", "secondary")}</div>`}
+    </div>
+    <details class="note"><summary>Other supported harnesses</summary><p>Antigravity (agy) · Not found on ${host}. Manage available harnesses from Workspace settings.</p></details>
+    <div class="actions">${btn("leave-harness", harnessChoice().size ? "Use selected harnesses" : "Continue", "", {glyph: "arrow"})}</div>`,
+    artCard("link", "Use your existing plans", "<p>Harness work uses the harness’s own sign-in and limits. Eligible Magican model calls still use your chosen model source.</p>", "mint")
+  );
+}
+function importScene() {
+  const sources = [["Chrome", "Profiles and bookmarks", "chrome"], ["Arc", "Profiles and bookmarks", "arc"], ["Safari", "Choose what to bring over", "compass"]];
+  const done = state.imported;
+  return split(
+    subtitle("Optional", "Bring what you like.", "Move over your bookmarks, or leave things where they are.") +
+    `<div class="route-list">${sources.map(([name, detail, icon]) => routeCard(`browser:${name}`, name, detail, icon, "local-brand", state.browser === name)).join("")}</div>
+    ${done ? status(`${done} bookmarks imported`, "You’ll find them in Bookmarks.") : state.importReview ? status(`Review ${state.browser} import`, "Bookmarks will be copied to Magican. You can leave this step and import later.", "info") : state.browser ? status(`Ready to import from ${state.browser}`, "Review opens the native import flow.", "info") : ""}
+    <div class="actions">${done ? btn("go-drop", "Continue", "", {glyph: "arrow"}) :
+      state.importReview ? btn("import-bookmarks", "Import bookmarks") : btn("confirm-import", "Review import", "", {disabled: !state.browser})}
+      ${!done ? btn("go-drop", "Skip for now", "quiet") : ""}</div>`,
+    `<div class="stack">${artCard("folder", "Your bookmarks", "<p>Keep the places you come back to.</p>", "mint")}
+    ${artCard("mac", "Your new tab", "<p>Start fresh or bring a few familiar places with you.</p>")}</div>`
+  );
+}
+const agentSetup = () => '<div id="agent-scene"></div>';
+function dropArtifact() {
+  const preview = state.drop === "idle" || state.drop === "working";
+  const gift = state.request === sample || preview;
+  const title = preview ? "Your first Drop" : gift ? "A small gift shortlist" : state.request === tabsSample ? "A gist of your tabs" : "Start with a quick plan";
+  const detail = preview ? "A result lands here when it’s ready. Open it or ask for a change." :
+    gift ? `${escapeText(meetAgentPreview.reply(state.profile,"gift"))} A ceramic tea set, an illustrated notebook, or a pour-over kit.` :
+    state.request === tabsSample ? "Your sample tabs cover a recipe, a map, and a reading list. Group them by what you want to do next." :
+    `Break “${escapeText(state.request)}” into a first step. Open this Drop to preview the plan.`;
+  const modeLine = {Lite: "Drop", Work: "Work · Delivered", Power: "Power · Result and steps"}[state.mode];
+  return `<div class="dropcard ${state.reward ? "reward" : ""}">
+    <div class="drop-picture">${icons(gift ? "gift" : "spark")}</div>
+    <div class="drop-body"><p class="driver ${state.kept ? "done" : state.drop === "working" ? "agent" : preview ? "you" : "needs"}">${state.kept ? "Done" : state.drop === "working" ? "Working" : preview ? "Your turn" : "Ready to review"}</p><p class="overline">${modeLine} · ${escapeText(state.profile.name)}</p><h3>${title}</h3><p>${detail}</p>
+    ${state.drop === "open" ? `<p><b>${gift ? "Top pick" : "First step"}</b> · ${gift ? "An illustrated notebook, ₹790. Pair it with a handwritten note." : "Check the details and decide what to do next."}</p>` : ""}
+    ${state.mode === "Power" && !preview ? "<p>Steps · Read request → Draft → Ready for review</p>" : ""}
+    ${state.drop === "result" ? `<div class="actions">${btn("open-drop", "Open Drop", "secondary", {glyph: "arrow"})}</div>` : ""}
+    ${state.drop === "open" && gift && !state.kept ? `<div class="actions">${btn("keep-drop","Yes, keep it")}${btn("finish","Not this","quiet")}</div><p>Say “yes”, or press <kbd>Y</kbd>.</p>` : ""}
+    ${state.kept ? '<p role="status">Saved to Drops.</p>' : ""}</div>
+  </div>`;
+}
+function drop() {
+  const consent = state.consent;
+  return split(
+    subtitle("First Drop", "Say what you need.", `Try one small thing. ${escapeText(state.profile.name)} will turn it into something you can open and use.`) +
+    `<div class="tabs" role="group" aria-label="Examples">
+      ${btn("sample-gift", "Find a gift", "secondary")}
+      ${btn("sample-tabs", "Summarize my tabs", "secondary")}
+    </div>
+    <form class="composer" id="composer"><div class="driver-note"><span class="driver you">${state.recording ? "Listening" : "Your turn"}</span><span><kbd>⌥</kbd> Hold Option to talk</span></div>
+      <label class="sr" for="prompt">What do you need done?</label>
+      <textarea maxlength="300" id="prompt" rows="2" placeholder="Say something you need done…">${escapeText(state.draft)}</textarea>
+      <div class="composer-footer">${btn("mic", state.recording ? "Finish speaking" : "Use voice", "secondary", {glyph: "mic"})}
+      <button class="btn" type="submit" id="make-drop" ${state.draft.trim() && state.drop !== "working" ? "" : "disabled"}>${state.drop === "working" ? "Making a Drop…" : "Make a Drop"} ${icons("arrow")}</button></div>
+    </form>
+    ${consent === "mic" || consent === "tabs" ? status(consent === "mic" ? "Allow microphone access?" : "Share these sample tabs?", consent === "mic" ? "Magican uses the microphone for this voice request. You can keep typing instead." : "Only the selected sample tabs will be shared for this summary.", "info") +
+      `<div class="actions">${btn("allow", consent === "mic" ? "Allow microphone" : "Share selected tabs", "secondary")}${btn("decline", "Not now", "quiet")}</div>` : ""}
+    ${consent === "denied" ? status("You can keep typing", "Try a request that doesn’t need microphone or tab access.", "info") : ""}
+    <div class="actions">${btn("finish", state.drop === "result" || state.drop === "open" ? "Continue" : "Skip for now", state.drop === "result" || state.drop === "open" ? "" : "quiet")}</div>`,
+    `<div style="width:min(100%,358px)"><div class="tabs" role="group" aria-label="Browser mode">${["Lite","Work","Power"].map(mode => pill("mode", mode, mode, state.mode === mode)).join("")}</div>${dropArtifact()}${["result","open"].includes(state.drop) ? meetAgentPreview.factsPanel(state.learned, state.offerFact, (action,label) => btn(action,label,"secondary")) : ""}</div>`
+  );
+}
+function finish() {
+  const paths = [
+    ["This Mac", "Downloads, appearance and permissions"],
+    ["Workspace", "Models, harnesses, keys and credits"],
+    ["Server", "Engine health, models and service controls"]
+  ];
+  const settingsView = {
+    "This Mac": ["mac", "This Mac", "<p>Manage browser modes, downloads, and site and device permissions.</p><dl class='facts'><div><dt>Browser mode</dt><dd>"+state.mode+"</dd></div><div><dt>Local embeddings</dt><dd>Ready</dd></div></dl>"],
+    "Workspace": ["spark", "Workspace", "<p>Review the workspace model source, harnesses and credit usage.</p><dl class='facts'><div><dt>Active source</dt><dd>"+({credits:"Magican credits",local:"This Mac",byok:"My API keys",remote:"Studio Mini"}[state.route])+"</dd></div><div><dt>Harnesses</dt><dd>"+(harnessChoice().size ? escapeText([...harnessChoice()].join(", ")) : "None enabled")+"</dd></div></dl>"],
+    "Server": ["sliders", "Setup &amp; services", "<p>Versions, model downloads and redacted logs for engines you administer.</p><dl class='service-list'><div><dt>Magician</dt><dd>Running</dd></div><div><dt>pplx v2</dt><dd>"+(state.service === "restarting" ? "Restarting…" : "Ready")+"</dd></div></dl>"+btn("restart", "Restart embeddings service", "secondary", {disabled: state.service === "restarting"})]
+  }[state.settings];
+  return split(
+    subtitle("You’re set", state.kept ? "That’s your first win." : "Ready for what’s next.", state.kept ? "Your shortlist is in Drops. Ask for something else from any new tab." : "Your new tab is ready. You can change your setup in Settings.") +
+    `<div class="scope" role="group" aria-label="Settings sections">${paths.map(([name, detail]) =>
+      `<button type="button" class="scope-row pill" data-action="settings:${name}" aria-pressed="${state.settings === name}"><b>${name}</b><span>${detail}</span></button>`
+    ).join("")}</div><div class="actions">${btn("browse", "Open a new tab", "", {glyph: "arrow"})}</div>`,
+    state.kept && state.settings === "This Mac" ? artCard("check", "All done", '<img class="win-mark" src="brand/mark-onboarding-still.svg" alt=""><p>Saved to Drops.</p>', "mint") : artCard(...settingsView, "mint")
+  );
+}
+function remoteSetup() {
+  const ready = state.peer === "ready";
+  return split(
+    subtitle("Server · Studio Mini", "Setup &amp; services", "Resume the setup job started in the terminal on Studio Mini.") +
+    (ready ? status("Studio Mini is ready", "Your Home workspace can use this engine.") :
+      status("Generation provider needed", "Verify a provider connection to finish setup on Studio Mini.", "info")) +
+    (!ready ? `<div class="actions">${btn("finish-remote-setup", state.peer === "finishing" ? "Checking…" : "Verify provider connection", "secondary", {disabled: state.peer === "finishing"})}</div>` :
+      `<div class="actions">${btn("return-remote-setup", "Return to onboarding", "", {glyph: "arrow"})}</div>`),
+    artCard("link", "Studio Mini · Home", "<p>Paired engine · Setup started in terminal</p>", "mint")
+  );
+}
+function browse() {
+  const selectedReady = {credits: state.credit === "ready", local: readyLocal(), byok: byokReady(), remote: state.peer === "ready"}[state.route];
+  const done = macReady() && selectedReady;
+  return split(
+    subtitle("New tab", done ? "Where to next?" : "Ready when you are.", done ? "Open a site or make another Drop from your new tab." : "You can browse now. Finish setup when you’re ready to use Magican for a task.") +
+    `<div class="actions">${btn(done ? "review-drop" : "resume", done ? "Make a Drop" : "Resume setup", "", {glyph: "arrow"})}</div>`,
+    done && ["open","result"].includes(state.drop) ? dropArtifact() : artCard(done ? "spark" : "compass", done ? "Your new tab" : "Setup paused", done ? "<p>Lite opens with your Drops.</p>" : "<p>Come back to the setup step you left.</p>")
+  );
+}
+const scenes = {hello, credits, mac, advanced, harness: harnessScene, import: importScene, agent: agentSetup, drop, finish, "remote-setup": remoteSetup, browse};
+function announce(message) {
+  $("announce").textContent = message;
+}
+function render(focusHeading = false) {
+  const scene = state.scene;
+  const active = document.activeElement;
+  const action = active?.dataset.action;
+  const change = active?.dataset.change;
+  const showPath = !["browse", "finish", "remote-setup"].includes(scene);
+  const markers = [
+    ["Welcome", ["hello", "credits"]],
+    ["Your Mac", ["mac", "advanced"]],
+    ["Bring your stuff", ["harness", "import"]],
+    ["Meet your agent", ["agent"]],
+    ["First Drop", ["drop"]]
+  ];
+  const at = markers.findIndex(([, paths]) => paths.includes(scene));
+  $("steps").hidden = !showPath;
+  $("welcome-window").hidden = !showPath;
+  $("browser-chrome").hidden = showPath;
+  $("steps").innerHTML = showPath ? markers.map(([label], index) =>
+    `<li ${index === at ? 'aria-current="step"' : index < at ? 'class="complete"' : ""}>${label}</li>`
+  ).join("") : "";
+  $("address").textContent = scene === "browse" ? "magican://newtab" : scene === "remote-setup" ? "magican://setup" : scene === "finish" ? (state.settings === "Server" ? "magican://setup" : "magican://settings") : "magican://welcome";
+  $("tab-name").textContent = scene === "browse" ? "New tab" : scene === "remote-setup" ? "Setup & services" : scene === "finish" ? "Magican Settings" : "Welcome to Magican";
+  $("flow-footer").innerHTML = scene === "browse" ? '<span>Magican</span>' :
+    `${state.history.length ? btn("back", "Back", "quiet", {glyph: "back"}) : "<span>Magican</span>"}
+    ${scene === "finish" ? "<span>Settings are always here when you need them.</span>" : btn("browse", "Browse for now", "quiet")}`;
+  if ([...$("review-scene").options].some(option => option.value === scene)) $("review-scene").value = scene;
+  $("stage").innerHTML = scenes[scene]();
+  if (scene === "agent") {
+    if (!agentElement) {
+      agentElement = document.createElement("magican-meet-agent");
+      if (state.credit === "ready") agentElement.setAttribute("given-name", "Alex");
+      agentElement.addEventListener("agent-ready", event => {
+        state.profile = event.detail;
+        navigate("drop");
+      });
+    }
+    $("agent-scene").append(agentElement);
+  }
+  if (focusHeading) {
+    ($("scene-title") || agentElement?.shadowRoot.querySelector("h2"))?.focus({preventScroll: true});
+    $("browser").scrollIntoView({block: "start"});
+  } else if (action || change) {
+    const attr = action ? "action" : "change";
+    const value = action || change;
+    const next = [...document.querySelectorAll(`[data-${attr}]`)].find(item => item.dataset[attr] === value);
+    if (next && !next.disabled) next.focus({preventScroll: true});
+    else $("scene-title").focus({preventScroll: true});
+  }
+}
+function navigate(scene) {
+  if (state.scene === scene) return;
+  state.recording = false;
+  state.history.push(state.scene);
+  state.scene = scene;
+  if (scene === "mac" || scene === "advanced") startMac();
+  render(true);
+}
+function goBack() {
+  if (!state.history.length) return;
+  state.scene = state.history.pop();
+  render(true);
+}
+function reset(fixture) {
+  operation++;
+  clearInterval(timer);
+  agentElement = null;
+  Object.assign(state, {
+    fixture, history: [], route: "credits", advanced: "local", credit: "idle", mac: "idle",
+    progress: 0, diskRelieved: false, filled: false, checks: {}, remoteEmbedding: false,
+    decision: false, peer: "idle", harnessChoices: {mac: new Set(), remote: new Set()}, harnessSignedIn: false, browser: "", importReview: false, imported: "", draft: "",
+    request: "", drop: "idle", reward: false, recording: false, kept: false, micAllowed: false, profile: meetAgentPreview.defaults(""), learned: false, offerFact: false, mode: "Lite", settings: "This Mac", consent: "",
+    models: new Set(fixtures[fixture].ram >= 16 ? ["generation"] : []), install: "idle", provisioned: new Set(),
+    service: "ready"
+  });
+}
+function loadScene(scene, focus = true) {
+  reset(state.fixture);
+  if (["harness", "import", "agent", "drop", "finish"].includes(scene)) {
+    state.credit = "ready";
+    state.mac = "ready";
+    state.progress = 100;
+  }
+  if (scene === "mac") {
+    state.credit = "ready";
+    startMac();
+  }
+  if (scene === "advanced") {
+    state.route = "advanced";
+    startMac();
+  }
+  if (scene !== "hello") state.history.push("hello");
+  state.scene = scene;
+  render(focus);
+}
+const palette = {
+  "sorbet": ["Sorbet",{"bg":"#fff9f4","sf":"#fff4ec","cd":"#ffffff","ln":"#f1e4dc","tp":"#2b2230","ts":"#5a4e60","tm":"#716577","ap":"#e8505f","as":"#7a5cf0","sg":"#2f9e78","fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Fredoka', 'Nunito', -apple-system, sans-serif"},{"bg":"#1d1622","sf":"#251c2b","cd":"#2c2233","ln":"#3a2d40","tp":"#f6ecf4","ts":"#d6c6d6","tm":"#b3a2b6","ap":"#ff8a94","as":"#b9a3ff","sg":"#6fd6ae","fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Fredoka', 'Nunito', -apple-system, sans-serif"}],
+  "sky": ["Sky",{"bg":"#f7f9ff","sf":"#eef3ff","cd":"#ffffff","ln":"#e1e7f5","tp":"#1e2440","ts":"#454d6e","tm":"#5a6283","ap":"#5a68f0","as":"#3d8fe0","sg":"#1f9e93","fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Outfit', 'Nunito', -apple-system, sans-serif"},{"bg":"#0f1424","sf":"#161d33","cd":"#1c2440","ln":"#262e4a","tp":"#eef1ff","ts":"#c3cae6","tm":"#9ea7c8","ap":"#8e9aff","as":"#8cc4ff","sg":"#6fe0d2","fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Outfit', 'Nunito', -apple-system, sans-serif"}],
+  "candy": ["Candy",{"bg":"#fffdf8","sf":"#fff6fb","cd":"#ffffff","ln":"#f5e3ec","tp":"#2a1a2e","ts":"#5a4560","tm":"#6d5872","ap":"#e0418f","as":"#8a5cf0","sg":"#1fa37a","fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Baloo 2', 'Fredoka', 'Nunito', sans-serif"},{"bg":"#1a1020","sf":"#23152b","cd":"#2b1a35","ln":"#3a2544","tp":"#fbeef6","ts":"#dcc6d8","tm":"#bba2b9","ap":"#ff8fc7","as":"#c3a8ff","sg":"#6fe6be","fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Baloo 2', 'Fredoka', 'Nunito', sans-serif"}],
+  "longhand": ["Longhand",{"bg":"#f3ead6","sf":"#ede1c4","cd":"#faf3e0","ln":"rgba(26, 22, 18, 0.14)","tp":"#1a1612","ts":"#3a2f24","tm":"#6a5944","ap":"#a04020","as":"#4a6a3a","sg":"#4a6a3a","fp":"'Manrope', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Outfit', -apple-system, BlinkMacSystemFont, sans-serif"},{"bg":"#1a1612","sf":"#221d18","cd":"#2a241e","ln":"rgba(243, 234, 214, 0.12)","tp":"#f3ead6","ts":"#d6c8a8","tm":"#97836b","ap":"#d8602e","as":"#6dbf7c","sg":"#6dbf7c","fp":"'Manrope', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Outfit', -apple-system, BlinkMacSystemFont, sans-serif"}],
+  "arcane-terminal": ["Arcane terminal",{"bg":"#f6f8fa","sf":"#eef1f4","cd":"#ffffff","ln":"rgba(10, 10, 15, 0.10)","tp":"#0a0a0f","ts":"#2a2a35","tm":"#5a5a68","ap":"#007a66","as":"#6929c4","sg":"#6929c4","fp":"'IBM Plex Mono', 'JetBrains Mono', monospace","fd":"'Fira Code', 'JetBrains Mono', monospace"},{"bg":"#0a0a0f","sf":"#12121a","cd":"#12121a","ln":"#2a2a3e","tp":"#e0e0e0","ts":"#b0b0b0","tm":"#6a6a7a","ap":"#00d4aa","as":"#9d4edd","sg":"#9d4edd","fp":"'IBM Plex Mono', 'JetBrains Mono', monospace","fd":"'Fira Code', 'JetBrains Mono', monospace"}],
+  "retro-16bit": ["Retro 16-bit",{"bg":"#f5f5f0","sf":"#ebebe6","cd":"#f5f5f0","ln":"#1a1a1a","tp":"#1a1a1a","ts":"#333333","tm":"#666666","ap":"#1a1a1a","as":"#333333","sg":"#333333","fp":"'JetBrains Mono', 'Courier New', Courier, monospace","fd":"'IBM Plex Mono', 'JetBrains Mono', monospace"},{"bg":"#0c0a08","sf":"#14110d","cd":"#0c0a08","ln":"#ffb000","tp":"#ffb000","ts":"#ffcc00","tm":"#c89040","ap":"#ffb000","as":"#ffb000","sg":"#ffb000","fp":"'JetBrains Mono', 'Fira Code', monospace","fd":"'IBM Plex Mono', 'JetBrains Mono', monospace"}],
+  "mario-8bit": ["8-bit",{"bg":"#5c94fc","sf":"#88b8fc","cd":"#ffffff","ln":"#000000","tp":"#000000","ts":"#1a1a1a","tm":"#444444","ap":"#e40000","as":"#fbd000","sg":"#00a800","fp":"'Pixelify Sans', 'Press Start 2P', monospace","fd":"'Press Start 2P', 'IBM Plex Mono', 'JetBrains Mono', monospace"},{"bg":"#000000","sf":"#181818","cd":"#181818","ln":"#ffffff","tp":"#ffffff","ts":"#e0e0e0","tm":"#a0a0a0","ap":"#fbd000","as":"#e40000","sg":"#00fcfc","fp":"'Pixelify Sans', 'Press Start 2P', monospace","fd":"'Press Start 2P', 'IBM Plex Mono', 'JetBrains Mono', monospace"}],
+  "risograph": ["Risograph",{"bg":"#f5efe1","sf":"#ede5d2","cd":"#fbf6e8","ln":"rgba(26, 22, 18, 0.18)","tp":"#1a1612","ts":"#2d2820","tm":"#6b5d44","ap":"#ff48b0","as":"#3d5588","sg":"#3d8e69","fp":"'Manrope', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif"},{"bg":"#14110d","sf":"#1f1a14","cd":"#1f1a14","ln":"rgba(244, 239, 225, 0.16)","tp":"#f4efe1","ts":"#d8d2c1","tm":"#998d75","ap":"#ff48b0","as":"#6d92d8","sg":"#4dbe85","fp":"'Manrope', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif"}],
+  "mixtape": ["Mixtape",{"bg":"#e9d59f","sf":"#dcc692","cd":"#f4e4b3","ln":"rgba(42, 26, 14, 0.20)","tp":"#2a1a0e","ts":"#3e2a18","tm":"#6e5a48","ap":"#c8362a","as":"#3e2a18","sg":"#4a6638","fp":"'Special Elite', 'IBM Plex Mono', 'Courier Prime', monospace","fd":"'Permanent Marker', 'Special Elite', cursive"},{"bg":"#0f0e0c","sf":"#1a1815","cd":"#1a1815","ln":"rgba(232, 198, 106, 0.20)","tp":"#e8c66a","ts":"#d8b358","tm":"#8a7340","ap":"#ff5040","as":"#e8c66a","sg":"#6a9c4d","fp":"'Special Elite', 'IBM Plex Mono', monospace","fd":"'Permanent Marker', 'Special Elite', cursive"}],
+  "mono": ["Mono",{"bg":"#f4f4f5","sf":"#e4e4e7","cd":"#ffffff","ln":"rgba(0, 0, 0, 0.08)","tp":"#000000","ts":"#1a1a1a","tm":"#6b6b6b","ap":"#000000","as":"#6b6b6b","sg":"#6b6b6b","fp":"'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Space Grotesk', 'Inter', -apple-system, sans-serif"},{"bg":"#000000","sf":"#0a0a0a","cd":"#0a0a0a","ln":"rgba(255, 255, 255, 0.10)","tp":"#ffffff","ts":"#e5e5e5","tm":"#999999","ap":"#ffffff","as":"#999999","sg":"#999999","fp":"'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Space Grotesk', 'Inter', -apple-system, sans-serif"}],
+  "cartoon": ["Cartoon",{"bg":"#9dd5ff","sf":"#84c8ff","cd":"#ffffff","ln":"rgba(10, 10, 8, 0.40)","tp":"#0a0a08","ts":"#1a1a14","tm":"#5e5a48","ap":"#ff5499","as":"#4ec0ff","sg":"#5fd687","fp":"'Fredoka', 'Quicksand', system-ui, sans-serif","fd":"'Lilita One', 'Bagel Fat One', 'Fredoka', sans-serif"},{"bg":"#1a1830","sf":"#25224a","cd":"#2c2956","ln":"rgba(255, 245, 225, 0.30)","tp":"#fff5e1","ts":"#ede4ce","tm":"#a8a193","ap":"#ff7eb6","as":"#8fdcff","sg":"#98e6b8","fp":"'Fredoka', 'Quicksand', system-ui, sans-serif","fd":"'Lilita One', 'Bagel Fat One', 'Fredoka', sans-serif"}],
+  "jarvis": ["Jarvis",{"bg":"#f0f7ff","sf":"#e6f1fa","cd":"rgba(255, 255, 255, 0.78)","ln":"rgba(0, 153, 204, 0.18)","tp":"#062035","ts":"#2d4a6b","tm":"#5e7a98","ap":"#0099cc","as":"#00b87a","sg":"#00b87a","fp":"'Manrope', 'Rajdhani', -apple-system, sans-serif","fd":"'Rajdhani', 'Space Grotesk', sans-serif"},{"bg":"#050a14","sf":"#0a1220","cd":"rgba(14, 24, 40, 0.72)","ln":"rgba(0, 212, 255, 0.18)","tp":"#d8ecff","ts":"#98b6d6","tm":"#6488ad","ap":"#00d4ff","as":"#2dffaa","sg":"#2dffaa","fp":"'Manrope', 'Rajdhani', -apple-system, sans-serif","fd":"'Rajdhani', 'Space Grotesk', sans-serif"}]
+};
+$("palette").innerHTML = Object.entries(palette).map(([value,[label]]) => `<option value="${value}">${label}</option>`).join("");
+$("palette").addEventListener("change", event => { state.palette = event.target.value; theme(); });
+function theme() {
+  const [,light,dark] = palette[state.palette];
+  const tokens = state.theme === "dark" ? dark : light;
+  const actionInk = color => {
+    if (!/^#[0-9a-f]{6}$/i.test(color)) return "#20172a";
+    const rgb = [1,3,5].map(index => parseInt(color.slice(index,index+2),16)/255)
+      .map(value => value <= .04045 ? value/12.92 : ((value+.055)/1.055)**2.4);
+    return rgb[0]*.2126 + rgb[1]*.7152 + rgb[2]*.0722 > .179 ? "#17131b" : "#ffffff";
+  };
+  const values = {
+    frame: `color-mix(in srgb,${tokens.bg} 94%,${tokens.tp})`, paper:tokens.bg, surface:tokens.sf, card:tokens.cd,
+    line:tokens.ln, ink:tokens.tp, soft:tokens.ts, dim:tokens.tm,
+    accent:`color-mix(in srgb,${tokens.ap} 53%,${tokens.tp})`, action:tokens.ap, "on-action":actionInk(tokens.ap),
+    pink:`color-mix(in srgb,${tokens.ap} 17%,${tokens.sf})`, lilac:`color-mix(in srgb,${tokens.as} 19%,${tokens.sf})`,
+    plum:`color-mix(in srgb,${tokens.as} 57%,${tokens.tp})`, "ma-font":tokens.fp, "ma-display":tokens.fd
+  };
+  for (const [key,value] of Object.entries(values)) document.documentElement.style.setProperty(`--${key}`,value);
+  document.documentElement.dataset.theme = state.theme;
+  $("theme").innerHTML = icons(state.theme === "light" ? "moon" : "sun") + (state.theme === "light" ? "Dark" : "Light");
+  $("theme").setAttribute("aria-label", `Switch to ${state.theme === "light" ? "dark" : "light"} theme`);
+}
+$("theme").addEventListener("click", () => {
+  state.theme = state.theme === "light" ? "dark" : "light";
+  theme();
+});
+$("review-scene").addEventListener("change", event => loadScene(event.target.value));
+$("fixture").addEventListener("change", event => {
+  state.fixture = event.target.value;
+  const defaults = {disk:"mac", fills:"mac", mid:"advanced", small:"advanced", offline:"credits", empty:"credits", key:"advanced", remote:"advanced", headless:"advanced"};
+  loadScene(defaults[state.fixture] || state.scene);
+  if (["key", "remote", "headless"].includes(state.fixture)) {
+    state.advanced = state.fixture === "key" ? "byok" : "remote";
+    render();
+  }
+});
+document.addEventListener("change", event => {
+  const field = event.target.dataset.change;
+  if (!field) return;
+  if (field.startsWith("model:")) {
+    const model = field.split(":")[1];
+    if (event.target.checked) state.models.add(model);
+    else state.models.delete(model);
+  } else if (field.startsWith("harness:")) {
+    const name = field.slice("harness:".length);
+    if (event.target.checked) harnessChoice().add(name);
+    else harnessChoice().delete(name);
+  } else {
+    state[field] = event.target.checked;
+  }
+  render();
+});
+function verify(kind) {
+  state.checks[kind] = "checking";
+  render();
+  later(620, () => {
+    const fail = state.fixture === "key" && kind === "provider";
+    state.checks[kind] = fail ? "rejected" : "ready";
+    render();
+    announce(fail ? "Provider key rejected" : "Model connection verified");
+  });
+}
+function installLocal() {
+  if (!macReady() || !usableLocal() || modelDisk() > hardware().free) return;
+  if (readyLocal()) return navigate("harness");
+  state.install = "checking";
+  render();
+  later(750, () => {
+    state.install = "idle";
+    state.provisioned = new Set([...state.provisioned, ...state.models]);
+    state.route = "local";
+    render();
+    announce("Selected local models ready");
+  });
+}
+function draft(text) {
+  state.draft = text;
+  state.consent = "";
+  render();
+  $("prompt").focus();
+}
+function makeDrop() {
+  if (!state.draft.trim() || state.drop === "working") return;
+  state.request = state.draft.trim();
+  state.offerFact = state.request === sample && !state.learned;
+  state.kept = false;
+  state.reward = false;
+  state.consent = "";
+  state.drop = "working";
+  render();
+  announce("Making your Drop");
+  later(750, () => {
+    state.drop = "result";
+    state.reward = state.scene === "drop";
+    render();
+    later(900, () => {
+      state.reward = false;
+      document.querySelector(".dropcard.reward")?.classList.remove("reward");
+    });
+    announce("Your Drop is ready to open");
+    if (state.scene === "drop" && document.activeElement === document.body) {
+      document.querySelector('[data-action="open-drop"]')?.focus({preventScroll: true});
+    }
+  });
+}
+const actions = {
+  "start-credits": () => { state.route = "credits"; navigate("credits"); },
+  "start-advanced": () => { state.route = "advanced"; navigate("mac"); },
+  authorize: () => {
+    state.credit = "checking";
+    render();
+    later(650, () => {
+      state.credit = ({offline: "offline", empty: "empty"})[state.fixture] || "confirm";
+      render();
+      announce(({offline: "Credits gateway unavailable", empty: "No free credits available"})[state.credit] || "Confirm this Mac for credits");
+    });
+  },
+  "allow-device": () => { state.credit = "ready"; render(); announce("Free credits are ready"); },
+  "go-mac": () => navigate("mac"),
+  "go-advanced": () => navigate("advanced"),
+  "go-import": () => { if (macReady() && state.credit === "ready") { state.route = "credits"; navigate("harness"); } },
+  "pause-download": () => { clearInterval(timer); state.mac = "paused"; render(); announce("Download paused"); },
+  "resume-download": beginDownload,
+  "recheck": () => { state.diskRelieved = true; startMac(); },
+  "recheck-models": () => { state.diskRelieved = true; render(); },
+  "install-local": installLocal,
+  "use-byok": () => { if (macReady() && byokReady()) { state.route = "byok"; navigate("harness"); } },
+  "find-peer": () => {
+    state.peer = "checking";
+    render();
+    later(700, () => { state.peer = state.fixture === "remote" ? "failed" : "approve"; render(); announce(state.peer === "failed" ? "Studio Mini is unreachable" : "Compare the pairing code"); });
+  },
+  "approve-peer": () => { state.peer = state.fixture === "headless" ? "setup" : "ready"; render(); announce("Studio Mini linked"); },
+  "show-remote-setup": () => navigate("remote-setup"),
+  "finish-remote-setup": () => {
+    if (state.peer !== "setup") return;
+    state.peer = "finishing";
+    render();
+    later(750, () => { state.peer = "ready"; render(); announce("Studio Mini is ready"); });
+  },
+  "return-remote-setup": goBack,
+  "use-peer": () => { if (macReady() && state.peer === "ready") { state.route = "remote"; navigate("harness"); } },
+  "leave-harness": () => navigate("import"),
+  "harness-sign-in": () => { state.harnessSignedIn = true; render(); announce("Grok ready to enable"); },
+  "confirm-import": () => { state.importReview = true; render(); document.querySelector('[data-action="import-bookmarks"]')?.focus(); },
+  "import-bookmarks": () => { state.imported = state.browser; render(); announce(`${state.imported} bookmarks imported`); },
+  "go-drop": () => navigate("agent"),
+  "sample-gift": () => draft(sample),
+  "sample-tabs": () => draft(tabsSample),
+  mic: () => {
+    if (state.recording) return endOptionCapture();
+    if (state.micAllowed) return startOptionCapture();
+    state.consent = "mic";
+    render();
+    document.querySelector('[data-action="allow"]')?.focus();
+  },
+  allow: () => { if (state.consent === "mic") { state.micAllowed = true; draft(sample); } else if (state.consent === "tabs") makeDrop(); },
+  decline: () => { state.consent = "denied"; render(); $("prompt").focus(); },
+  "open-drop": () => { state.drop = "open"; render(); },
+  "keep-drop": () => { state.kept = true; navigate("finish"); announce("Your first Drop is saved"); },
+  "remember-fact": () => { state.learned = true; state.offerFact = false; render(); announce("Gift budget saved"); },
+  "forget-fact": () => { state.learned = false; state.offerFact = false; render(); announce("Gift budget deleted"); },
+  finish: () => navigate("finish"),
+  browse: () => navigate("browse"),
+  resume: goBack,
+  back: goBack,
+  "review-drop": () => navigate("drop"),
+  restart: () => {
+    state.service = "restarting";
+    render();
+    later(800, () => { state.service = "ready"; render(); announce("Embeddings service ready"); });
+  }
+};
+const selections = {
+  source: value => { state.advanced = value; render(); },
+  verify,
+  browser: value => { state.browser = value; state.importReview = false; state.imported = ""; render(); },
+  mode: value => { state.mode = value; render(); },
+  settings: value => { state.settings = value; render(); }
+};
+document.addEventListener("click", event => {
+  const action = event.target.closest("[data-action]")?.dataset.action;
+  if (!action) return;
+  const [name, value] = action.split(":");
+  if (value) selections[name]?.(value);
+  else actions[name]?.();
+});
+document.addEventListener("input", event => {
+  if (event.target.id !== "prompt") return;
+  state.draft = event.target.value;
+  $("make-drop").disabled = !state.draft.trim() || state.drop === "working";
+});
+document.addEventListener("submit", event => {
+  if (event.target.id !== "composer") return;
+  event.preventDefault();
+  if (state.draft.trim() === tabsSample) {
+    state.consent = "tabs";
+    render();
+    document.querySelector('[data-action="allow"]')?.focus();
+  } else {
+    makeDrop();
+  }
+});
+let optionHold, optionTriggered = false;
+function startOptionCapture() {
+  if (state.recording || state.scene !== "drop") return;
+  state.consent = "";
+  state.recording = true;
+  render();
+  announce("Listening");
+}
+function endOptionCapture() {
+  if (!state.recording) return;
+  state.recording = false;
+  if (state.scene === "drop") draft(sample);
+}
+window.addEventListener("keydown", event => {
+  if (state.scene !== "drop" || event.repeat || event.isComposing) return;
+  if (event.key === "Alt" && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    optionTriggered = false;
+    optionHold = setTimeout(() => { optionTriggered = true; if (state.micAllowed) startOptionCapture(); }, 260);
+    return;
+  }
+  clearTimeout(optionHold);
+  if (!state.recording) optionTriggered = false;
+  if (event.key.toLowerCase() === "y" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.target.matches("textarea,input,button") &&
+      state.drop === "open" && state.request === sample && !state.kept) actions["keep-drop"]();
+});
+window.addEventListener("keyup", event => {
+  if (event.key !== "Alt" || optionHold === undefined) return;
+  clearTimeout(optionHold);
+  optionHold = undefined;
+  if (state.scene !== "drop" || !optionTriggered) return;
+  optionTriggered = false;
+  if (state.recording) { event.preventDefault(); endOptionCapture(); }
+  else if (!state.micAllowed && state.consent !== "mic") actions.mic();
+});
+window.addEventListener("blur", () => {
+  clearTimeout(optionHold);
+  optionHold = undefined;
+  optionTriggered = false;
+  if (state.recording) { state.recording = false; render(); }
+});
+const query = new URLSearchParams(location.search);
+if (Object.hasOwn(fixtures, query.get("scenario"))) state.fixture = query.get("scenario");
+$("fixture").value = state.fixture;
+state.theme = query.get("theme") === "dark" || (!query.has("theme") && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+if (Object.hasOwn(palette, query.get("palette"))) state.palette = query.get("palette");
+$("palette").value = state.palette;
+theme();
+const initialScene = [...$("review-scene").options].some(option => option.value === query.get("scene")) ? query.get("scene") : "hello";
+loadScene(initialScene, false);
+</script>
+</body>
+</html>
