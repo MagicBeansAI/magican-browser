@@ -35,7 +35,15 @@ The generated page exposes `window.magicanWelcome.setup` with the same
 `getSnapshot`, `plan`, `command`, `continueStep`, and `watch` interface as
 the unified-ui `SetupClient`. The native boundary admits the active main frame
 of the dedicated packaged window and checks the operation and typed payload.
-Optional native voice, permission and sign-in operations require a gesture
-and return explicit unavailable errors until their services are connected.
-The standalone onboarding bundle continues to use its fixtures. No stub
-claims installation readiness or saves first-run completion.
+The `speech` port attaches one visible composer to the same document. The
+mic button consumes a user activation and a held Left Option must come from
+an AppKit event in the key Welcome window. Both use the signed local speech
+helper, which checks microphone access on capture. A short tap leaves the
+mic idle. The renderer receives only the released capture's transcript.
+Removing the composer, moving focus away or closing the window cancels
+capture. The port does not register a wake phrase or start background audio.
+
+Optional voice preview, explicit permission and sign-in operations return
+unavailable until their services are connected. The standalone onboarding
+bundle continues to use its fixtures. No stub claims installation readiness
+or saves first-run completion.

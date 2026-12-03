@@ -60,9 +60,31 @@ const setup = Object.freeze({
   },
 });
 
+const speech = Object.freeze({
+  connect(onEvent) {
+    const targetId = crypto.randomUUID();
+    const listener = addWebUiListener('magican-welcome-speech-event', event => {
+      if (event?.targetId === targetId) {
+        onEvent(event);
+      }
+    });
+    return Object.freeze({
+      ready: invoke('speechAttach', {targetId}),
+      start: () => invoke('speechStart', {targetId}),
+      release: captureId => invoke('speechRelease', {targetId, captureId}),
+      cancel: captureId => invoke('speechCancel', {targetId, captureId}),
+      disconnect() {
+        removeWebUiListener(listener);
+        void invoke('speechDetach', {targetId}).catch(() => {});
+      },
+    });
+  },
+});
+
 Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
+    speech,
     getAppearance: () => invoke('getAppearance'),
     setAppearance: (theme, autoFamily) =>
         invoke('setAppearance', {theme, autoFamily}),

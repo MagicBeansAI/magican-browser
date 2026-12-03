@@ -13,10 +13,12 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/ref_counted_memory.h"
+#include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_resources.h"
+#include "chrome/browser/magican/welcome/welcome_speech_mac.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/render_frame_host.h"
@@ -121,7 +123,19 @@ bool IsPlan(const base::Value* value) {
   return true;
 }
 
+bool IsSpeechId(const std::string* id) {
+  return id && id->size() == 36 && base::Uuid::ParseLowercase(*id).is_valid();
+}
+
 bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
+  if (operation == "speechAttach" || operation == "speechDetach" ||
+      operation == "speechStart") {
+    return args.size() == 1 && IsSpeechId(args.FindString("targetId"));
+  }
+  if (operation == "speechRelease" || operation == "speechCancel") {
+    return args.size() == 2 && IsSpeechId(args.FindString("targetId")) &&
+           IsSpeechId(args.FindString("captureId"));
+  }
   if (operation == "getAppearance") {
     return args.empty();
   }
@@ -176,6 +190,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   }
 
  private:
+  void OnJavascriptDisallowed() override { speech_.reset(); }
+
+  void EmitSpeech(base::DictValue event) {
+    if (IsJavascriptAllowed()) {
+      FireWebUIListener("magican-welcome-speech-event", event);
+    }
+  }
+
   void ReplyError(const base::Value& callback_id,
                   std::string_view code,
                   std::string_view message) {
@@ -215,6 +237,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
 
     const std::string& operation = values[1].GetString();
+    if (operation.starts_with("speech")) {
+      HandleSpeech(values[0], operation, values[2].GetDict(), *frame,
+                   *contents);
+      return;
+    }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
     if (operation == "getAppearance") {
       const auto preference = theme::ReadAppearance(*profile);
@@ -259,6 +286,46 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     ReplyError(values[0], "setup_api_unavailable",
                "The native setup service is not connected yet.");
   }
+
+  void HandleSpeech(const base::Value& callback_id,
+                    std::string_view operation,
+                    const base::DictValue& args,
+                    content::RenderFrameHost& frame,
+                    content::WebContents& contents) {
+    const auto& target = *args.FindString("targetId");
+    if (operation == "speechAttach") {
+      if (!speech_) {
+        speech_ = std::make_unique<WelcomeSpeech>(
+            &contents, base::BindRepeating(&WelcomeMessageHandler::EmitSpeech,
+                                           base::Unretained(this)));
+      }
+      speech_->Attach(target);
+    } else if (operation == "speechStart") {
+      if (!frame.ConsumeTransientUserActivation()) {
+        ReplyError(callback_id, "interaction_required",
+                   "Select the microphone to speak.");
+        return;
+      }
+      if (!speech_ || !speech_->Start(target)) {
+        ReplyError(callback_id, "voice_unavailable",
+                   "The microphone is unavailable. You can type here.");
+        return;
+      }
+    } else if (speech_) {
+      if (operation == "speechDetach") {
+        speech_->Detach(target);
+      } else if (operation == "speechRelease") {
+        speech_->Release(target, *args.FindString("captureId"));
+      } else if (operation == "speechCancel") {
+        speech_->Cancel(target, *args.FindString("captureId"));
+      }
+    }
+    ResolveJavascriptCallback(
+        callback_id,
+        base::DictValue().Set("ok", true).Set("value", base::Value()));
+  }
+
+  std::unique_ptr<WelcomeSpeech> speech_;
 };
 
 WelcomeMessageHandler::WelcomeMessageHandler() = default;

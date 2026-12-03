@@ -51,6 +51,8 @@ action("welcome_resources") {
 
 source_set("welcome") {
   sources = [
+    "welcome_speech_mac.h",
+    "welcome_speech_mac.mm",
     "welcome_ui.cc",
     "welcome_ui.h",
     "welcome_window.cc",
@@ -65,6 +67,7 @@ source_set("welcome") {
     ":welcome_resources",
     "//base",
     "//chrome/browser/magican/common:headless_gate",
+    "//chrome/browser/magican/helpers:drop_speech",
     "//chrome/browser/magican/import:constants",
     "//chrome/browser/magican/theme",
     "//chrome/browser/profiles:profile",
@@ -83,6 +86,7 @@ source_set("welcome") {
     "//ui/views/controls/webview",
     "//url",
   ]
+  frameworks = [ "AppKit.framework" ]
   if (is_debug && !is_official_build) {
     defines = [ "MAGICAN_ENABLE_WELCOME_DEV_URL" ]
   }
