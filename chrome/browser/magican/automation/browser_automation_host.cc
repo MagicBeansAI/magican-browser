@@ -10,7 +10,6 @@
 
 #include "base/auto_reset.h"
 #include "base/command_line.h"
-#include "base/containers/contains.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -2870,7 +2869,7 @@ void BrowserAutomationHost::CloseNoticedTabs() {
       continue;
     }
     const NoticeTarget target = node.mapped();
-    if (!base::Contains(retiring, target.partition)) {
+    if (!std::ranges::contains(retiring, target.partition)) {
       retiring.push_back(target.partition);
     }
     tabs::TabInterface* tab = tabs::TabHandle(key).Get();
