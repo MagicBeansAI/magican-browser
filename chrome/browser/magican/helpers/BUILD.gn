@@ -123,6 +123,7 @@ source_set("supervisor") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//content/public/browser",
+    "//content/public/common",
     "//crypto",
     "//url",
   ]

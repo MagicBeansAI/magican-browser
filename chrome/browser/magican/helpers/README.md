@@ -1,7 +1,11 @@
 # Magican desktop helper
 
-The Mac browser can launch its embedded `Contents/Helpers/Magican Desktop Helper.app`
-with `--magican-desktop-helper`. The helper is an accessory application with
+An ordinary packaged Mac browser starts its embedded
+`Contents/Helpers/Magican Desktop Helper.app` when present. The idle worker
+serves foreground Welcome and Lite dictation. Capture and permission prompts
+require a user gesture. Auxiliary windows, global gestures, wake and explicit
+voice duties are configured with `--magican-desktop-helper`. An explicit
+voice duty retains exclusive use of voice. The helper is an accessory application with
 the signing identifier `ai.magicbeans.magican.desktop-helper`. The browser
 must match the build's `MAC_BUNDLE_ID` and have the same Apple Team and
 certificate class. The helper is signed before the outer browser bundle.
