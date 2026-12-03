@@ -1691,11 +1691,15 @@ source_set("core") {
   }
 
   # Credential socket: macOS, and Linux (not ChromeOS) since P7-linux L5. It
-  # is not the :3017 host gateway. Its Linux store is the Secret Service over
-  # D-Bus, so a Linux build with use_dbus=false omits the bridge
-  # (chrome_browser_main.cc checks BUILDFLAG(USE_DBUS)).
+  # is not the :3017 host gateway, which Linux gains in P7-linux L9. Its
+  # Linux store is the Secret Service over D-Bus, and the gateway's Linux
+  # adapters read the session bus too, so a Linux build with use_dbus=false
+  # omits both (chrome_browser_main.cc checks BUILDFLAG(USE_DBUS)).
   if (is_linux && use_dbus) {
-    deps += [ "//chrome/browser/magican/credential" ]
+    deps += [
+      "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/host",
+    ]
   }
   if (is_linux) {
     deps += [
