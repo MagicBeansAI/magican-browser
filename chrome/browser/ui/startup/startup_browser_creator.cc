@@ -45,6 +45,9 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/startup_helper.h"
 #include "chrome/browser/first_run/first_run.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/welcome/welcome_window.h"
+#endif
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/policy/chrome_browser_policy_connector.h"
@@ -772,7 +775,17 @@ void StartupBrowserCreator::LaunchBrowser(
   if (!IsSilentLaunchEnabled(command_line, profile)) {
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
     auto* fre_service = FirstRunServiceFactory::GetForBrowserContext(profile);
-    if (fre_service && fre_service->ShouldOpenFirstRun()) {
+    bool use_chromium_first_run = true;
+#if BUILDFLAG(IS_MAC)
+    // Prefer Welcome for a packaged first run or an explicit debug preview.
+    use_chromium_first_run =
+        process_startup != chrome::startup::IsProcessStartup::kYes ||
+        !magican::welcome::ShouldShowWelcomeOnStartup(
+            *profile, command_line,
+            is_first_run == chrome::startup::IsFirstRun::kYes);
+#endif
+    if (use_chromium_first_run && fre_service &&
+        fre_service->ShouldOpenFirstRun()) {
       // Show the FRE and let `OpenNewWindowForFirstRun()` handle the browser
       // launch. This `StartupBrowserCreator` will get destroyed when the method
       // returns so the relevant data is copied over and passed to the callback.

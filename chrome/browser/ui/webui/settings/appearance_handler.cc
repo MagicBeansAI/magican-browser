@@ -9,6 +9,9 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/welcome/welcome_window.h"
+#endif
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
@@ -22,6 +25,12 @@
 #include "chrome/browser/ui/webui/settings/settings_utils.h"
 #include "chrome/common/pref_names.h"
 #include "content/public/browser/web_ui.h"
+#if BUILDFLAG(IS_MAC)
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "url/gurl.h"
+#include "url/origin.h"
+#endif
 #include "ui/actions/actions.h"
 
 namespace settings {
@@ -35,6 +44,12 @@ void AppearanceHandler::OnJavascriptAllowed() {}
 void AppearanceHandler::OnJavascriptDisallowed() {}
 
 void AppearanceHandler::RegisterMessages() {
+#if BUILDFLAG(IS_MAC)
+  web_ui()->RegisterMessageCallback(
+      "openMagicanWelcome",
+      base::BindRepeating(&AppearanceHandler::OpenMagicanWelcome,
+                          base::Unretained(this)));
+#endif
   web_ui()->RegisterMessageCallback(
       "useDefaultTheme",
       base::BindRepeating(&AppearanceHandler::HandleUseTheme,
@@ -81,6 +96,22 @@ void AppearanceHandler::HandleUseTheme(ui::SystemTheme system_theme,
   settings_utils::MaybeNotifySettingsCustomEvent(
       web_ui(), settings::kAppearanceThemeChangedId);
 }
+
+#if BUILDFLAG(IS_MAC)
+void AppearanceHandler::OpenMagicanWelcome(const base::ListValue& args) {
+  auto* frame = web_ui()->GetRenderFrameHost();
+  auto* contents = web_ui()->GetWebContents();
+  if (!args.empty() || !frame || !contents ||
+      frame != contents->GetPrimaryMainFrame() || !frame->IsActive() ||
+      frame->GetWebUI() != web_ui() ||
+      !frame->GetLastCommittedOrigin().IsSameOriginWith(
+          GURL("chrome://settings/")) ||
+      !frame->ConsumeTransientUserActivation()) {
+    return;
+  }
+  magican::welcome::ShowWelcomeWindow(*profile_);
+}
+#endif
 
 void AppearanceHandler::OpenCustomizeChrome(const base::ListValue& args) {
   BrowserWindowInterface* browser =

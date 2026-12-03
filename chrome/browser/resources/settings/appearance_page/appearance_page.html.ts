@@ -62,6 +62,12 @@ export function getHtml(this: SettingsAppearancePageElement) {
         </cr-button>
       ` : ''}
     </div>
+<if expr="is_macosx">
+    <cr-link-row id="magicanWelcome" label="Welcome to Magican"
+        sub-label="Reopen the setup window"
+        @click="${this.onMagicanWelcomeClick_}" external>
+    </cr-link-row>
+</if>
     <div id="colorSchemeModeRow" class="cr-row"
         ?hidden="${!this.showColorSchemeMode_()}">
       <div id="colorSchemeModeLabel" class="flex cr-padded-text"

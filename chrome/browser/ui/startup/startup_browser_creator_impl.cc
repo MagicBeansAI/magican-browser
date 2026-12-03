@@ -25,6 +25,9 @@
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/browser/headless/headless_command_processor.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/welcome/welcome_window.h"
+#endif
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -283,6 +286,16 @@ void StartupBrowserCreatorImpl::Launch(
   }
 
   MaybeToggleFullscreen(browser);
+
+#if BUILDFLAG(IS_MAC)
+  if (process_startup == chrome::startup::IsProcessStartup::kYes &&
+      browser->GetProfile() == profile_ &&
+      browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
+    magican::welcome::MaybeShowWelcomeOnStartup(
+        *profile_, *command_line_,
+        is_first_run_ == chrome::startup::IsFirstRun::kYes);
+  }
+#endif
 }
 
 BrowserWindowInterface* StartupBrowserCreatorImpl::OpenURLsInBrowser(
