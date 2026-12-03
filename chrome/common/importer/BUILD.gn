@@ -67,12 +67,16 @@ mojom("interfaces") {
         "profile_import_process_param_mojom_traits.h",
         "profile_import_process_param_traits_macros.h",
       ]
-      traits_sources = [ "profile_import_process_param_mojom_traits.cc" ]
+      traits_sources = [
+        "profile_import_process_param_mojom_traits.cc",
+        "profile_import_process_param_traits_macros.h",
+      ]
       traits_public_deps = [
         "//chrome/common",
         "//components/autofill/core/common",
         "//components/favicon_base",
         "//components/user_data_importer/common",
+        "//content/public/common",
         "//ipc",
       ]
     },

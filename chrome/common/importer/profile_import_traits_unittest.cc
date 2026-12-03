@@ -5,6 +5,7 @@
 #include "base/files/file_path.h"
 #include "base/time/time.h"
 #include "chrome/common/importer/profile_import.mojom.h"
+#include "chrome/common/importer/profile_import_process_param_traits_macros.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
 #include "components/user_data_importer/common/importer_data_types.h"
 #include "mojo/public/cpp/test_support/test_utils.h"
