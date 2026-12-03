@@ -15,7 +15,9 @@
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/types/expected.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/magican/android_observation/android_observation_approval.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/browser_thread.h"
@@ -58,10 +60,25 @@ constexpr std::string_view kHtml = R"HTML(
 constexpr std::string_view kJs = R"JS(
 'use strict';
 const byId = (id) => document.getElementById(id);
+// The request this document shows. Approve and Cancel name it, so a click
+// never applies to a request the page has not displayed.
+let shown = '';
+// A request replaced on screen keeps the buttons inert for a moment, so a
+// click aimed at the old one does not land on its replacement.
+let settleUntil = 0;
 for (const id of ['approve', 'cancel']) {
-  byId(id).addEventListener('click', () => chrome.send(id));
+  byId(id).addEventListener('click', () => {
+    if (shown && Date.now() >= settleUntil) {
+      chrome.send(id, [shown]);
+    }
+  });
 }
 window.androidObservationStatus = (state) => {
+  const request = state.request || '';
+  if (request && shown && request !== shown) {
+    settleUntil = Date.now() + 1000;
+  }
+  shown = request;
   byId('mode').textContent = state.trustLabel ?
       `${state.trustLabel} selected in Web Settings.` : '';
   byId('mode').hidden = !state.trustLabel;
@@ -81,6 +98,9 @@ window.androidObservationStatus = (state) => {
   byId('generation').textContent = state.generation || '';
   byId('approve').hidden = state.phase !== 'requested';
   byId('cancel').hidden = state.phase !== 'requested';
+  const settling = Date.now() < settleUntil;
+  byId('approve').disabled = settling;
+  byId('cancel').disabled = settling;
 };
 chrome.send('status');
 window.setInterval(() => chrome.send('status'), 1000);
@@ -97,9 +117,16 @@ button { font: inherit; margin: .25rem .25rem .25rem 0; padding: .5rem .75rem; }
 
 enum class Phase { kNone, kRequested, kWorking, kApproved, kFailed };
 
+// An unanswered request lapses after this long.
+constexpr auto kRequestLifetime = base::Minutes(10);
+
 // UI thread only.
 struct ApprovalState {
   Phase phase = Phase::kNone;
+  // A fresh unguessable nonce per request. The page echoes it with Approve
+  // and Cancel, and the approval reply must still match it.
+  std::string request;
+  base::TimeTicks requested_at;
   std::string trust_mode;
   std::string message;
   std::string fingerprint;
@@ -110,6 +137,25 @@ ApprovalState& State() {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   static base::NoDestructor<ApprovalState> state;
   return *state;
+}
+
+// Live approval pages. When the last one goes, an unanswered request goes
+// with it: it can no longer be the request a user is looking at.
+int& OpenPages() {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  static int pages = 0;
+  return pages;
+}
+
+void ExpireStaleRequest() {
+  ApprovalState& state = State();
+  if (state.phase == Phase::kRequested &&
+      base::TimeTicks::Now() - state.requested_at > kRequestLifetime) {
+    state = ApprovalState();
+    state.message =
+        "The request expired. Start Android observation in Web Settings "
+        "again.";
+  }
 }
 
 const char* PhaseName(Phase phase) {
@@ -138,9 +184,13 @@ std::string_view TrustLabel(std::string_view trust_mode) {
 }
 
 base::DictValue StatusDict() {
+  ExpireStaleRequest();
   const ApprovalState& state = State();
   base::DictValue status;
   status.Set("phase", PhaseName(state.phase));
+  if (state.phase == Phase::kRequested) {
+    status.Set("request", state.request);
+  }
   status.Set("trustLabel", TrustLabel(state.trust_mode));
   status.Set("message", state.message);
   if (state.phase == Phase::kApproved) {
@@ -150,9 +200,10 @@ base::DictValue StatusDict() {
   return status;
 }
 
-void FinishApproval(base::expected<ApprovedOwner, std::string> result) {
+void FinishApproval(const std::string& request,
+                    base::expected<ApprovedOwner, std::string> result) {
   ApprovalState& state = State();
-  if (state.phase != Phase::kWorking) {
+  if (state.phase != Phase::kWorking || state.request != request) {
     return;
   }
   if (result.has_value()) {
@@ -196,14 +247,19 @@ bool RequestApproval(std::string_view trust_mode) {
   if (state.phase == Phase::kWorking) {
     return true;
   }
+  // A newer request always replaces an older one, and with it the nonce an
+  // open page would have to echo.
   state = ApprovalState();
   state.phase = Phase::kRequested;
+  state.request = base::UnguessableToken::Create().ToString();
+  state.requested_at = base::TimeTicks::Now();
   state.trust_mode = std::string(trust_mode);
   return true;
 }
 
 AndroidObservationUI::AndroidObservationUI(content::WebUI* web_ui)
     : content::WebUIController(web_ui) {
+  ++OpenPages();
   Profile* profile =
       LocalProfile(web_ui->GetWebContents()->GetBrowserContext());
   if (!profile) {
@@ -230,7 +286,11 @@ AndroidObservationUI::AndroidObservationUI(content::WebUI* web_ui)
   }
 }
 
-AndroidObservationUI::~AndroidObservationUI() = default;
+AndroidObservationUI::~AndroidObservationUI() {
+  if (--OpenPages() == 0 && State().phase == Phase::kRequested) {
+    State() = ApprovalState();
+  }
+}
 
 AndroidObservationUIConfig::AndroidObservationUIConfig()
     : content::DefaultWebUIConfig<AndroidObservationUI>(
@@ -253,7 +313,10 @@ void AndroidObservationUI::SendStatus(const base::ListValue&) {
 
 void AndroidObservationUI::HandleAction(Action action,
                                         const base::ListValue& args) {
-  if (!args.empty()) {
+  // Exactly the nonce of the request this document displayed.
+  const std::string* request =
+      args.size() == 1 ? args[0].GetIfString() : nullptr;
+  if (!request || request->empty()) {
     return;
   }
   auto* frame = web_ui()->GetWebContents()->GetPrimaryMainFrame();
@@ -262,8 +325,11 @@ void AndroidObservationUI::HandleAction(Action action,
       !frame->ConsumeTransientUserActivation()) {
     return;
   }
+  ExpireStaleRequest();
   ApprovalState& state = State();
-  if (state.phase != Phase::kRequested) {
+  // A stale page, a replaced request or an expired one approves nothing.
+  if (state.phase != Phase::kRequested || state.request != *request) {
+    SendStatus(base::ListValue());
     return;
   }
   switch (action) {
@@ -281,13 +347,13 @@ void AndroidObservationUI::HandleAction(Action action,
                 return ApproveAndroidObservation(
                     AppsOwnerAppData(base::GetHomeDir()));
               }),
-              base::BindOnce(&FinishApproval))) {
+              base::BindOnce(&FinishApproval, state.request))) {
         state.phase = Phase::kFailed;
         state.message = "The approval could not start.";
       }
       break;
   }
-  SendStatus(args);
+  SendStatus(base::ListValue());
 }
 
 }  // namespace magican::android_observation

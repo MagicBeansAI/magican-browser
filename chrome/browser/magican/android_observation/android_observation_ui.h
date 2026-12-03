@@ -17,16 +17,18 @@ inline constexpr char kAndroidObservationHost[] = "magican-android-observation";
 inline constexpr char kAndroidObservationUrl[] =
     "chrome://magican-android-observation/";
 
-// UI thread. Records the trust mode Web Settings selected, replacing an
-// earlier unanswered request, and leaves an approval already in progress
-// alone. The page never takes the mode from its URL. Returns false for an
-// unreviewed mode.
+// UI thread. Records the trust mode Web Settings selected under a fresh
+// request nonce, replacing an earlier unanswered request, and leaves an
+// approval already in progress alone. The page never takes the mode from its
+// URL. An unanswered request lapses after 10 minutes or when the last
+// approval page closes. Returns false for an unreviewed mode.
 bool RequestApproval(std::string_view trust_mode);
 
 // The browser's trusted Android observation approval page. Approve and
 // Cancel act only on the page's own committed URL with a consumed user
 // activation, which a web page, the host gateway or the restricted
-// automation client cannot supply (automation refuses chrome:// targets).
+// automation client cannot supply (automation refuses chrome:// targets),
+// and only on the request whose nonce the page displayed and echoes.
 class AndroidObservationUI : public content::WebUIController {
  public:
   explicit AndroidObservationUI(content::WebUI* web_ui);
