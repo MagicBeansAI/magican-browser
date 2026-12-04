@@ -22,7 +22,7 @@ inline constexpr char kPackagedMagicanUiOrigin[] =
 
 inline bool IsPackagedMagicanUiUrl(const GURL& url) {
   return url.is_valid() && url.SchemeIs("chrome-untrusted") &&
-         url.host_piece() == kPackagedMagicanUiHost && !url.has_port() &&
+         url.host() == kPackagedMagicanUiHost && !url.has_port() &&
          !url.has_username() && !url.has_password();
 }
 
