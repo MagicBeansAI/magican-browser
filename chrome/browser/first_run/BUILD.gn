@@ -208,6 +208,11 @@ source_set("browser_tests") {
     sources += [ "first_run_internal_posix_browsertest.cc" ]
   }
   if (!is_android) {
-    deps += [ "//chrome/browser/importer" ]
+    deps += [
+      "//chrome/browser/importer",
+      "//net:test_support",
+      "//ui/base",
+      "//url",
+    ]
   }
 }

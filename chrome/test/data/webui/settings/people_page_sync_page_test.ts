@@ -96,12 +96,15 @@ suite('SyncSettings', function() {
 
     webUIListenerCallback('page-status-changed', PageStatus.CONFIGURE);
     await microtasksFinished();
-    assertFalse(
-        syncPage.shadowRoot
-            .querySelector<HTMLElement>('#' + PageStatus.CONFIGURE)!.hidden);
-    assertTrue(
-        syncPage.shadowRoot
-            .querySelector<HTMLElement>('#' + PageStatus.SPINNER)!.hidden);
+    // Magican renders the Magican Sync link when Google sign-in is off.
+    if (loadTimeData.getBoolean('signinAllowed')) {
+      assertFalse(
+          syncPage.shadowRoot
+              .querySelector<HTMLElement>('#' + PageStatus.CONFIGURE)!.hidden);
+      assertTrue(
+          syncPage.shadowRoot
+              .querySelector<HTMLElement>('#' + PageStatus.SPINNER)!.hidden);
+    }
 
     // Start with Sync All with no encryption selected. Also, ensure
     // that this is not a supervised user, so that Sync Passphrase is
@@ -808,6 +811,9 @@ suite('SyncSettings', function() {
     loadTimeData.overrideValues({signinAllowed: false});
     await setupSyncPage();
 
+    assertTrue(!!syncPage.shadowRoot.querySelector('#magican-sync'));
+    assertFalse(
+        !!syncPage.shadowRoot.querySelector('#' + PageStatus.CONFIGURE));
     assertFalse(
         !!syncPage.shadowRoot.querySelector('settings-sync-account-control'));
     webUIListenerCallback('sync-status-changed', {
