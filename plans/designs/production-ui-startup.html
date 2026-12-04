@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Production startup · Magican browser</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --ink: #0c0d10;
+    --chrome: #15171c;
+    --slot: #20232b;
+    --line: #30333e;
+    --fg: #eef0f4;
+    --muted: #aaaebd;
+    --paper: #fff9f4;
+    --paper-strong: #fff4ec;
+    --paper-line: #eadbd4;
+    --text: #29212c;
+    --soft-text: #6e616f;
+    --violet: #6844ca;
+    --mint: #187858;
+    --amber: #8d5408;
+    --coral: #ff8586;
+    font-family: "Instrument Sans", Avenir, system-ui, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ink); color: var(--fg); }
+  button { font: inherit; cursor: pointer; }
+  button:focus-visible { outline: 2px solid #9f83ff; outline-offset: 3px; }
+  button:disabled { cursor: default; opacity: .5; }
+  [hidden] { display: none !important; }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .wrap { width: min(1120px, calc(100% - 40px)); margin: 0 auto; }
+  .intro { padding: 40px 0 23px; }
+  h1, .article h2 { font: 400 clamp(34px, 6vw, 60px)/1 "Instrument Serif", "Iowan Old Style", Georgia, serif; }
+  h1 { margin: 0 0 12px; letter-spacing: -.04em; }
+  .intro p, .note { color: var(--muted); line-height: 1.55; }
+  .intro p, .note { margin: 0; }
+  .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 10px; }
+  .controls > span, .preview-actions > span { min-width: 72px; color: var(--muted); font-size: .8rem; }
+  .choices, .preview-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .choices button, .preview-actions button {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--chrome);
+    color: var(--fg);
+    padding: 7px 11px;
+    font-size: .8rem;
+  }
+  .choices button[aria-pressed="true"] {
+    background: #2b2243;
+    border-color: #8360dc;
+    color: #f3eaff;
+  }
+  #state-description { min-height: 2.9em; padding: 4px 0 12px; font-size: .82rem; }
+
+  /* Browser chrome stays steady as the Magican pane changes state. */
+  .browser {
+    border: 1px solid #383b46;
+    border-radius: 13px;
+    overflow: hidden;
+    background: var(--chrome);
+    box-shadow: 0 24px 55px #0005;
+  }
+  .titlebar, .toolbar { display: flex; align-items: center; gap: 14px; padding: 0 14px; }
+  .titlebar { height: 36px; background: var(--ink); }
+  .traffic { display: flex; gap: 5px; }
+  .traffic i { width: 8px; height: 8px; border-radius: 50%; background: #464752; }
+  .traffic i:first-child { background: var(--coral); }
+  .tab {
+    border-radius: 8px 8px 0 0;
+    align-self: end;
+    padding: 8px 13px;
+    color: var(--muted);
+    font-size: .75rem;
+    white-space: nowrap;
+  }
+  .tab.current { background: var(--chrome); color: var(--fg); }
+  .toolbar { height: 43px; font-size: .75rem; }
+  .browser-arrows { color: var(--muted); letter-spacing: .08em; white-space: nowrap; }
+  .address {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 12px;
+    border-radius: 20px;
+    background: var(--slot);
+    color: #d6d7df;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .verbs { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
+  .chrome-wheel {
+    display: inline-grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 1px solid #9082b5;
+    color: #e3d7ff;
+    font-size: 9px;
+  }
+  .split { display: grid; grid-template-columns: minmax(245px, 1fr) minmax(320px, 395px); }
+  .article {
+    min-width: 0;
+    background: #eeeee9;
+    color: #272c27;
+    padding: clamp(22px, 5vw, 62px) clamp(22px, 5vw, 62px) 32px;
+  }
+  .article .site { font-size: .8rem; font-weight: 650; }
+  .article h2 { margin: 22px 0 12px; font-size: clamp(30px, 5vw, 52px); }
+  .article p { max-width: 36ch; color: #535b53; font-size: .9rem; line-height: 1.65; }
+  .article .sections { margin-top: 32px; padding-top: 12px; border-top: 1px solid #d2d6cd; }
+  .sections strong { display: block; margin-top: 9px; font-weight: 550; font-size: .88rem; }
+
+  .pane { min-width: 0; color-scheme: light; color: var(--text); background: var(--paper); border-left: 1px solid #d7cec9; }
+  .pane-head { height: 67px; display: flex; align-items: center; gap: 12px; padding: 0 15px; border-bottom: 1px solid var(--paper-line); }
+  .wheel {
+    display: grid;
+    place-items: center;
+    isolation: isolate;
+    position: relative;
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    border: 1px solid #ded0f7;
+    border-radius: 50%;
+    background: #f1e7fc;
+    color: var(--violet);
+    font-size: 17px;
+  }
+  .wheel::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    z-index: -1;
+    border: 1px solid #8f72ff;
+    border-radius: inherit;
+    opacity: .18;
+  }
+  .pane-name { display: grid; gap: 3px; flex: 1; min-width: 0; }
+  .pane-name strong { font-size: .93rem; }
+  .pane-name small { color: var(--soft-text); font-size: .7rem; }
+  .pill, .pane-action {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 14px;
+    font-size: .68rem;
+    white-space: nowrap;
+    min-height: 22px;
+    padding: 2px 7px;
+  }
+  .pill { color: var(--soft-text); background: #eee5f5; }
+  .pane-action { border: 1px solid #e3d7cf; background: white; color: var(--violet); }
+  #header-slot { min-width: 78px; display: flex; justify-content: end; gap: 4px; align-items: center; }
+  .right-body { padding: 0 15px; }
+  .section-title {
+    position: relative;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    color: var(--soft-text);
+    font-size: .73rem;
+    font-weight: 650;
+  }
+  .tape { padding: 0; margin: 0; list-style: none; }
+  .tape li {
+    position: relative;
+    height: 41px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 9px;
+    border-top: 1px solid var(--paper-line);
+    font-size: .77rem;
+  }
+  .tape li span:last-child { margin-left: auto; color: var(--soft-text); font-size: .68rem; white-space: nowrap; }
+  .tape-mark { width: 7px; height: 7px; border-radius: 50%; background: #8f72ff; flex-shrink: 0; }
+  .tape li:nth-child(2) .tape-mark { background: #22c58b; }
+  .skeleton .tape-mark { background: #e8ded9 !important; }
+  .skeleton .item-name {
+    width: 55%;
+    height: 8px;
+    background: #e8ded9;
+    border-radius: 4px;
+  }
+  #preview[data-view="seam"][data-saved="true"] .tape li:not(.notice) { border-left: 2px dotted #ac91cf; padding-left: 7px; }
+  .notice, .line-slot { color: var(--soft-text); font-size: .71rem; }
+  .notice .row-text, .line-slot .row-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .notice .pane-action, .line-slot .pane-action { margin-left: auto; }
+  .thread { position: relative; border-top: 1px solid var(--paper-line); }
+  .thread .section-title::before {
+    content: "";
+    position: absolute;
+    left: -5px;
+    width: 2px;
+    height: 17px;
+    border-radius: 2px;
+    background: #8f72ff;
+    opacity: 0;
+  }
+  .thread-note {
+    height: 38px;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    font-size: .78rem;
+    color: var(--soft-text);
+  }
+  .line-slot { height: 35px; display: flex; align-items: center; gap: 5px; }
+  .thread .line-slot[data-kind="queue"] > .row-text { margin-left: auto; background: #eee5fb; padding: 4px 7px; border-radius: 8px; }
+  .composer { border-top: 1px solid var(--paper-line); background: var(--paper-strong); padding: 0 15px 12px; }
+  .composer-row { display: flex; align-items: center; gap: 7px; height: 36px; }
+  .draft {
+    min-width: 0;
+    flex: 1;
+    padding: 6px 9px;
+    border: 1px solid var(--paper-line);
+    border-radius: 7px;
+    background: var(--paper);
+    color: var(--soft-text);
+    font-size: .73rem;
+  }
+  .submit { border: 0; border-radius: 7px; padding: 6px 9px; background: #6441c0; color: white; font-size: .72rem; }
+  #preview [data-kind="failure"] > .row-text, .limited { color: var(--amber); }
+  #preview [data-kind="failure"] > .row-text { font-weight: 650; }
+
+  /* Each study animates just its own indicator, with geometry held in place. */
+  #preview[data-view="seam"] .tape li:first-child::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -1px;
+    height: 1px;
+    background: #8f72ff;
+    opacity: .24;
+  }
+  #preview[data-view="edge"] .thread .section-title::before { opacity: .24; }
+  #preview[data-view="dot"] .chrome-wheel { background: #483c65; }
+  #preview[data-view="halo"][data-motion="connect"] .wheel::after { animation: halo-breath 4200ms ease-in-out 180ms both; }
+  #preview[data-view="seam"][data-motion="connect"] .tape li:first-child::before { animation: seam-breath 4600ms cubic-bezier(.45,0,.55,1) 180ms both; }
+  #preview[data-view="edge"][data-motion="connect"] .thread .section-title::before { animation: edge-breath 4000ms ease-in-out 180ms both; }
+  #preview[data-view="dot"][data-motion="connect"] .chrome-wheel { animation: dot-breath 4800ms ease-in-out 180ms both; }
+  #preview[data-view="halo"][data-motion="ready"] .wheel::after { animation: halo-ready 440ms cubic-bezier(.2,.8,.2,1); }
+  #preview[data-view="seam"][data-motion="ready"] .tape li:first-child::before { animation: seam-ready 360ms ease-out; }
+  #preview[data-view="edge"][data-motion="ready"] .thread .section-title::before { animation: edge-ready 400ms ease-out; }
+  #preview[data-view="dot"][data-motion="ready"] .chrome-wheel { animation: dot-ready 320ms ease-out; }
+  @keyframes halo-breath { 0%, 100% { opacity: .18; transform: scale(1); } 50% { opacity: .48; transform: scale(1.1); } }
+  @keyframes seam-breath { 0%, 100% { opacity: .24; } 50% { opacity: .58; } }
+  @keyframes edge-breath { 0%, 100% { opacity: .24; transform: scaleY(1); } 50% { opacity: .52; transform: scaleY(1.12); } }
+  @keyframes dot-breath { 0%, 100% { background: #483c65; } 50% { background: #6c529a; } }
+  @keyframes halo-ready { 0%, 100% { opacity: .18; transform: scale(1); } 40% { opacity: .6; transform: scale(1.13); } }
+  @keyframes seam-ready { 0%, 100% { opacity: .24; } 45% { opacity: .68; } }
+  @keyframes edge-ready { 0%, 100% { opacity: .24; } 45% { opacity: .64; transform: scaleY(1.1); } }
+  @keyframes dot-ready { 0%, 100% { background: #483c65; } 42% { background: #785da6; } }
+  @media (prefers-reduced-motion: reduce) {
+    #preview[data-motion] *, #preview[data-motion] *::before, #preview[data-motion] *::after { animation: none !important; }
+  }
+
+  .preview-actions { margin: 13px 0 24px; align-items: center; }
+  .motion-note { color: var(--muted); line-height: 1.5; font-size: .82rem; min-height: 3.2em; }
+  .decision { margin: 22px 0 36px; }
+  h2 { font-size: 1.1rem; margin: 0 0 12px; }
+  .table-scroll { overflow-x: auto; }
+  table { width: 100%; border-spacing: 0; font-size: .8rem; line-height: 1.5; }
+  th, td { border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; padding: 9px 12px; min-width: 122px; }
+  th[scope="row"] { min-width: 95px; }
+  td { color: var(--muted); }
+  .decision .note { margin-top: 13px; font-size: .82rem; }
+  @media (max-width: 660px) {
+    .wrap { width: min(100% - 24px, 1120px); }
+    .intro { padding-top: 24px; }
+    .split { grid-template-columns: 1fr; }
+    .article { padding: 16px 17px; }
+    .article h2 { margin: 6px 0; font-size: 27px; }
+    .article p { margin: 0; }
+    .article .sections { display: none; }
+    .pane { border-left: 0; border-top: 1px solid var(--paper-line); }
+    .titlebar, .toolbar { gap: 8px; padding: 0 9px; }
+    .tab { padding: 8px; }
+    .verbs span:not(.chrome-wheel) { display: none; }
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="intro">
+    <h1>A quiet start</h1>
+    <p>Compare four ways to start Magican while the browser is already usable.</p>
+  </header>
+
+  <div class="controls">
+    <span id="design-label">Design</span>
+    <div class="choices" role="group" aria-labelledby="design-label">
+      <button type="button" data-view="halo" aria-pressed="true">Wheel halo</button>
+      <button type="button" data-view="seam" aria-pressed="false">Tape seam</button>
+      <button type="button" data-view="edge" aria-pressed="false">Thread edge</button>
+      <button type="button" data-view="dot" aria-pressed="false">Rail dot</button>
+    </div>
+  </div>
+  <div class="controls">
+    <span id="state-label">Startup state</span>
+    <div class="choices" role="group" aria-labelledby="state-label">
+      <button type="button" data-state="cold" aria-pressed="false">Cold</button>
+      <button type="button" data-state="connecting" aria-pressed="false">Connecting</button>
+      <button type="button" data-state="snapshot" aria-pressed="true">Snapshot</button>
+      <button type="button" data-state="ready" aria-pressed="false">Ready</button>
+      <button type="button" data-state="degraded" aria-pressed="false">Degraded</button>
+      <button type="button" data-state="failed" aria-pressed="false">Failed</button>
+    </div>
+  </div>
+  <p id="state-description" class="note" aria-live="polite"></p>
+
+  <section id="preview" class="browser" aria-label="Browser startup preview">
+    <div class="titlebar" aria-hidden="true">
+      <span class="traffic"><i></i><i></i><i></i></span>
+      <span class="tab current">Studio handbook</span>
+      <span class="tab">Launch notes</span>
+    </div>
+    <div class="toolbar" aria-hidden="true">
+      <span class="browser-arrows">← → ↻</span>
+      <span class="address">studio.example/handbook</span>
+      <div class="verbs"><span class="chrome-wheel">✦</span><span>Go</span><span>Do</span><span>Teach</span></div>
+    </div>
+
+    <div class="split">
+      <article class="article">
+        <span class="site">Studio handbook</span>
+        <h2>Project handoff</h2>
+        <p>Everyone should know what shipped, what’s next, and which decisions still need an owner.</p>
+        <div class="sections">
+          <strong>Gather the source material</strong>
+          <strong>Write the handoff</strong>
+          <strong>Confirm owners</strong>
+        </div>
+      </article>
+
+      <aside class="pane" aria-label="Magican pane">
+        <header class="pane-head">
+          <span class="wheel" aria-hidden="true">✦</span>
+          <div class="pane-name"><strong>Magican</strong><small id="pane-status"></small></div>
+          <div id="header-slot"></div>
+        </header>
+        <div class="right-body">
+          <section aria-label="Tape">
+            <div class="section-title"><span>Tape <span id="tape-saved"></span></span><button type="button" id="apply-updates" class="pane-action" hidden>2 new</button></div>
+            <ul class="tape">
+              <li><i class="tape-mark" aria-hidden="true"></i><span class="item-name"></span><span class="item-time"></span></li>
+              <li><i class="tape-mark" aria-hidden="true"></i><span class="item-name"></span><span class="item-time"></span></li>
+              <li class="notice" id="tape-slot"></li>
+            </ul>
+          </section>
+          <section class="thread" aria-label="Thread">
+            <div class="section-title"><span>Thread</span><span id="thread-saved"></span></div>
+            <p id="thread-note" class="thread-note"></p>
+            <div class="line-slot" id="thread-slot"></div>
+          </section>
+        </div>
+        <div class="composer">
+          <span id="request-status" class="sr-only" role="status"></span>
+          <div class="line-slot" id="composer-slot"></div>
+          <div class="composer-row">
+            <span class="draft">Summarize this page</span>
+            <button type="button" class="submit" data-request="intent" aria-label="Send sample typed request">Send</button>
+            <button type="button" class="pane-action" data-request="drop" aria-label="Drop this page">Drop page</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <div class="preview-actions">
+    <span>Preview</span>
+    <button type="button" id="replay">Replay motion</button>
+    <button type="button" id="hold" aria-pressed="false">Hold Tape updates</button>
+    <button type="button" id="reset">Reset sample requests</button>
+  </div>
+  <p id="motion-note" class="motion-note"></p>
+
+  <section class="decision">
+    <h2>Compare the four treatments</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">Design</th><th scope="col">Connecting and ready</th><th scope="col">Saved snapshot</th><th scope="col">Queued requests</th><th scope="col">Confirmed failure</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Wheel halo</th><td>Ring breath and soft bloom. Keeps the cue near the Wheel.</td><td>Saved view pill in the pane header.</td><td>Receipt above the composer.</td><td>Offline message and retry in the pane footer.</td></tr>
+          <tr><th scope="row">Tape seam</th><td>Tape rule brightens and settles. Keeps attention on updates.</td><td>Saved label and dotted rule on cached rows.</td><td>Waiting row on the Tape.</td><td>Offline row in the Tape.</td></tr>
+          <tr><th scope="row">Thread edge</th><td>Thread accent breathes and pulses. Keeps the cue near the conversation.</td><td>Last session label in the Thread heading.</td><td>Outgoing bubble with queue status.</td><td>Offline reply inside the Thread.</td></tr>
+          <tr><th scope="row">Rail dot</th><td>The toolbar Wheel pin brightens briefly. Visible while reading the current tab.</td><td>Last seen marker in the Tape heading.</td><td>Count next to the composer with inline details.</td><td>Offline label and retry in the pane header.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">The production UI aims to render within 100 ms of the window appearing. The login service stays on between browser sessions, so a warm launch can paint live and still. On a cold launch, the pane keeps the same layout for a profile-matched saved view or empty placeholders. The API makes the pane useful, memory and indexes enable search, and model weights warm in the background.</p>
+    <p class="note">The browser keeps its current tab and focus throughout. The pane acknowledges Drop and typed requests in place, keeps them queued until the needed capability is ready, and shows acceptance separately from completion. Tape edits and scrolling may hold incoming rows until the user moves on or selects “2 new”. Warming and a failed probe leave the pane usable. Offline appears in an open pane only after the supervisor exhausts its restart attempts.</p>
+  </section>
+</main>
+<script>
+  // These controls stage sample states for design comparison.
+  const options = {
+    halo: {
+      queue: "composer", failure: "composer", saved: "Saved view",
+      motion: "Wheel halo · Ring opacity .18 → .48 with 10% growth over 4,200 ms (ease-in-out). Ready blooms once over 440 ms (cubic-bezier(.2,.8,.2,1)).",
+    },
+    seam: {
+      queue: "tape", failure: "tape", saved: "· Saved",
+      motion: "Tape seam · Rule opacity .24 → .58 over 4,600 ms (cubic-bezier(.45,0,.55,1)). Ready brightens and settles over 360 ms (ease-out).",
+    },
+    edge: {
+      queue: "thread", failure: "thread", saved: "From last session",
+      motion: "Thread edge · Accent opacity .24 → .52 with 12% height growth over 4,000 ms (ease-in-out). Ready settles over 400 ms (ease-out).",
+    },
+    dot: {
+      queue: "composer", failure: "header", saved: "Last seen 09:41",
+      motion: "Rail dot · Pin tint #483c65 → #6c529a over 4,800 ms (ease-in-out). Ready brightens once over 320 ms (ease-out).",
+    },
+  };
+
+  const states = {
+    cold: ["Starting", "The window and pane paint immediately. A first session uses placeholders."],
+    connecting: ["Connecting", "The pane is connecting to the engine. This profile has no saved view."],
+    snapshot: ["Connecting", "The pane shows a saved view from this profile while it connects."],
+    ready: ["Live", "The pane can use the live API. Memory and model-dependent requests wait for their own readiness."],
+    degraded: ["Limited · reconnecting", "Browsing stays available while part of the engine recovers. The pane retains this profile’s saved data."],
+    failed: ["Offline", "The supervisor has exhausted its restart attempts. The open pane keeps its saved data and queue, with an inline retry."],
+  };
+
+  const byId = (id) => document.getElementById(id);
+  const preview = byId("preview");
+  const designButtons = document.querySelectorAll(".choices [data-view]");
+  const stateButtons = document.querySelectorAll(".choices [data-state]");
+  const slots = {
+    header: byId("header-slot"),
+    tape: byId("tape-slot"),
+    thread: byId("thread-slot"),
+    composer: byId("composer-slot"),
+  };
+  const sampleRequests = { intent: "Summarize this page", drop: "Drop page" };
+  let view = "halo";
+  let state = "snapshot";
+  let holdUpdates = false;
+  let queueExpanded = false;
+  let queue = ["drop"];
+
+  function isConnecting() {
+    return state === "connecting" || state === "snapshot";
+  }
+
+  function pulse(motion) {
+    preview.removeAttribute("data-motion");
+    // Flush styles when the preview asks to replay the same animation.
+    if (motion) {
+      void preview.offsetWidth;
+      preview.dataset.motion = motion;
+    }
+  }
+
+  function put(slot, kind, label, action) {
+    slot.dataset.kind = kind;
+    const copy = document.createElement("span");
+    copy.className = "row-text";
+    copy.textContent = label;
+    slot.append(copy);
+    if (action) slot.append(action);
+  }
+
+  function action(label, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pane-action";
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  function render() {
+    const option = options[view];
+    const hasData = !["cold", "connecting"].includes(state);
+    const isSaved = hasData && state !== "ready";
+    const tapeIsSaved = hasData && (isSaved || holdUpdates);
+    const liveRows = hasData && !tapeIsSaved;
+    preview.dataset.view = view;
+    preview.dataset.saved = String(tapeIsSaved);
+
+    for (const button of designButtons) button.setAttribute("aria-pressed", button.dataset.view === view);
+    for (const button of stateButtons) button.setAttribute("aria-pressed", button.dataset.state === state);
+    const slotFocus = Object.values(slots).find((slot) => slot.contains(document.activeElement));
+    for (const slot of Object.values(slots)) {
+      slot.replaceChildren();
+      delete slot.dataset.kind;
+    }
+
+    byId("pane-status").textContent = state === "failed" && view === "dot" ? "Saved view" : states[state][0];
+    byId("pane-status").classList.toggle("limited", ["failed", "degraded"].includes(state));
+    byId("state-description").textContent = states[state][1];
+    byId("motion-note").textContent = option.motion
+      + " The breath starts after 180 ms and runs once per connection attempt. A warm launch can paint live without motion. Reduced motion keeps the status text steady.";
+    byId("replay").disabled = !isConnecting() && state !== "ready";
+    byId("tape-saved").textContent = tapeIsSaved && ["seam", "dot"].includes(view) ? option.saved : "";
+    byId("thread-saved").textContent = isSaved && view === "edge" ? option.saved : "";
+    if (isSaved && view === "halo") {
+      put(slots.header, "saved", option.saved);
+      slots.header.firstElementChild.classList.add("pill");
+    }
+
+    const itemNames = liveRows ? ["Handoff outline updated", "Launch notes linked"] : ["Draft handoff outline", "Launch notes"];
+    document.querySelectorAll(".tape li:not(.notice)").forEach((row, index) => {
+      row.classList.toggle("skeleton", !hasData);
+      row.querySelector(".item-name").textContent = hasData ? itemNames[index] : "";
+      row.querySelector(".item-time").textContent = hasData ? (liveRows ? "Just now" : "09:41") : "";
+    });
+    byId("thread-note").textContent = state === "ready" ? "Your thread is live. Models are warming."
+      : hasData ? "Open the handoff outline for context." : "Requests can be added while Magican starts.";
+    byId("hold").setAttribute("aria-pressed", holdUpdates);
+    byId("apply-updates").hidden = !holdUpdates || state !== "ready";
+
+    const failureSlot = state === "failed" ? slots[option.failure] : null;
+    if (failureSlot) {
+      put(failureSlot, "failure", view === "dot" ? "Offline" : "Magican is offline",
+        action("Retry", () => {
+          selectState("snapshot");
+          document.querySelector('.choices [data-state="snapshot"]').focus();
+        }));
+    }
+
+    if (queue.length) {
+      const queueSlot = slots[option.queue];
+      const receiptSlot = queueSlot !== failureSlot ? queueSlot
+        : failureSlot === slots.composer ? slots.thread : slots.composer;
+      const accepted = state === "ready" ? queue.filter((request) => request === "drop").length : 0;
+      const queued = queue.length - accepted;
+      const waitingLabel = view === "seam" ? "waiting" : "queued";
+      const counts = [
+        queued ? queued + " " + waitingLabel : "",
+        accepted ? accepted + " accepted" : "",
+      ].filter(Boolean).join(" · ");
+      const receipt = queue.length === 1
+        ? sampleRequests[queue[0]] + " · " + (accepted ? "accepted" : waitingLabel)
+        : counts;
+      if (view === "dot") {
+        const details = action(counts, () => {
+          queueExpanded = !queueExpanded;
+          render();
+        });
+        details.setAttribute("aria-expanded", queueExpanded);
+        const requestNames = [...new Set(queue)].map((request) => sampleRequests[request]).join(", ");
+        put(receiptSlot, "queue", queueExpanded ? requestNames : "", details);
+      } else {
+        put(receiptSlot, "queue", receipt);
+      }
+    }
+    if (slotFocus) slotFocus.querySelector("button")?.focus();
+  }
+
+  function selectState(next) {
+    if (state === next) return;
+    const wasConnecting = isConnecting();
+    const wasLive = state === "degraded";
+    state = next;
+    render();
+    if (isConnecting() && !wasConnecting) pulse("connect");
+    else if (state === "ready" && !wasLive) pulse("ready");
+    else if (!isConnecting()) pulse("");
+  }
+
+  designButtons.forEach((button) => button.addEventListener("click", () => {
+    if (view === button.dataset.view) return;
+    view = button.dataset.view;
+    queueExpanded = false;
+    render();
+    pulse(isConnecting() ? "connect" : "");
+  }));
+  stateButtons.forEach((button) => button.addEventListener("click", () => selectState(button.dataset.state)));
+  document.querySelectorAll("[data-request]").forEach((button) => button.addEventListener("click", () => {
+    const request = button.dataset.request;
+    queue.push(request);
+    render();
+    const status = state === "ready" && request === "drop" ? "accepted" : "queued";
+    byId("request-status").textContent = sampleRequests[request] + " " + status
+      + ". " + queue.length + (queue.length === 1 ? " request." : " requests.");
+  }));
+  byId("hold").addEventListener("click", () => {
+    holdUpdates = !holdUpdates;
+    render();
+  });
+  byId("apply-updates").addEventListener("click", () => {
+    holdUpdates = false;
+    render();
+    byId("hold").focus();
+  });
+  byId("reset").addEventListener("click", () => {
+    queue = [];
+    queueExpanded = false;
+    render();
+  });
+  byId("replay").addEventListener("click", () => pulse(state === "ready" ? "ready" : "connect"));
+
+  render();
+  pulse("connect");
+</script>
+</body>
+</html>
