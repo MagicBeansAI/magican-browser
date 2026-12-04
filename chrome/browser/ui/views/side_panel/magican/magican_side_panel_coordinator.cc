@@ -23,6 +23,8 @@
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
 #include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
+#include "components/performance_manager/public/graph/page_node.h"
+#include "components/performance_manager/public/performance_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
@@ -697,10 +699,25 @@ MagicanSidePanelCoordinator::CreateMagicanWebView(
   MagicanSidePanelTag::CreateForWebContents(contents,
                                             weak_factory_.GetWeakPtr());
   Observe(contents);
-  performance_manager::priority::MarkAsSidePanel(contents);
   web_view->LoadInitialURL(initial_url,
                            views::WebView::HttpsUpgradePolicy::kNoUpgrade);
+  MaybeMarkSidePanel(contents);
   return web_view;
+}
+
+void MagicanSidePanelCoordinator::MaybeMarkSidePanel(
+    content::WebContents* contents) {
+  if (side_panel_marked_ || !contents) {
+    return;
+  }
+  base::WeakPtr<performance_manager::PageNode> page =
+      performance_manager::PerformanceManager::
+          GetPrimaryPageNodeForWebContents(contents);
+  if (!page || !page->GetPrimaryMainFrameNode()) {
+    return;
+  }
+  performance_manager::priority::MarkAsSidePanel(contents);
+  side_panel_marked_ = true;
 }
 
 GURL MagicanSidePanelCoordinator::GetUiOrigin() const {
@@ -804,6 +821,11 @@ void MagicanSidePanelCoordinator::DidGetUserInteraction(
 
 void MagicanSidePanelCoordinator::RenderFrameCreated(
     content::RenderFrameHost* render_frame_host) {
+  if (render_frame_host &&
+      render_frame_host == render_frame_host->GetOutermostMainFrame()) {
+    MaybeMarkSidePanel(
+        content::WebContents::FromRenderFrameHost(render_frame_host));
+  }
   // A change in the panel's frame tree cancels the armed approval (re-check,
   // Important): a child that took input and then went away must not leave
   // it behind.
@@ -957,6 +979,7 @@ void MagicanSidePanelCoordinator::DetachObservedWebContents() {
 #if BUILDFLAG(IS_MAC)
   thread_document_ = content::WeakDocumentPtr();
 #endif
+  side_panel_marked_ = false;
   if (content::WebContents* contents = web_contents()) {
     contents->RemoveUserData(MagicanSidePanelTag::UserDataKey());
     Observe(nullptr);

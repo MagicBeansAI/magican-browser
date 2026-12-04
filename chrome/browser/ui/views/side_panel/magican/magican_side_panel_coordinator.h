@@ -229,6 +229,10 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
  private:
   std::unique_ptr<views::View> CreateMagicanWebView(
       SidePanelEntryScope& scope);
+  // MarkAsSidePanel CHECKs a primary frame node. The page node exists as
+  // soon as the WebContents does; the frame node arrives in
+  // RenderFrameCreated.
+  void MaybeMarkSidePanel(content::WebContents* contents);
 
   GURL GetUiOrigin() const;
   GURL BuildSidePanelUrl(std::string_view fragment) const;
@@ -326,6 +330,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   uint64_t thread_panel_navigation_ = 0;
   uint64_t thread_revision_ = 0;
 #endif
+  bool side_panel_marked_ = false;
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};
 };
 
