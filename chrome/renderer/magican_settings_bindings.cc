@@ -46,6 +46,7 @@ constexpr char kCreateBridge[] = R"js(
           nextEvent: () => invoke('dropLite.nextEvent', {}),
           speak: args => invoke('dropLite.speak', args),
           stopSpeaking: () => invoke('dropLite.stopSpeaking', {}),
+          spokenClaim: args => invoke('dropLite.spokenClaim', args),
           frame: Object.freeze({
             set: args => invoke('dropLite.frame.set', args),
           }),
