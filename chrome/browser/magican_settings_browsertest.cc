@@ -147,6 +147,8 @@ IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
                        LocalStateScopesAndCompareAndSet) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
                                            GURL("chrome://magican-settings/")));
+  // The bundled page assigns magicanHost after load stop.
+  ASSERT_NO_FATAL_FAILURE(WaitForBridge());
   EXPECT_EQ(true, content::EvalJs(Tab(), R"(
     (async () => {
       const {sendWithPromise} = await import('chrome://resources/js/cr.js');

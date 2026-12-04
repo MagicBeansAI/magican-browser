@@ -82,3 +82,6 @@ export const magicanHost = Object.freeze({
 });
 
 Object.defineProperty(window, 'magicanHost', {value: magicanHost});
+// The bundled This Mac page imports this module after load stop. Native
+// bindings announce the same event when they install the global.
+window.dispatchEvent(new Event('magicanhostready'));
