@@ -118,7 +118,7 @@ const voicePreview = Object.freeze({
       enable: () => invoke('voicePreviewEnable', {targetId}),
       play: (requestId, text, voiceId) =>
           invoke('voicePreviewPlay', {targetId, requestId, text, voiceId}),
-      stop: () => invoke('voicePreviewStop', {targetId}),
+      stop: requestId => invoke('voicePreviewStop', {targetId, requestId}),
       disable,
       disconnect() {
         removeWebUiListener(listener);

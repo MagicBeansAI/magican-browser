@@ -163,9 +163,12 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   if (operation == "getSnapshot") {
     return args.empty();
   }
-  if (operation == "voicePreviewEnable" || operation == "voicePreviewStop" ||
-      operation == "voicePreviewDisable") {
+  if (operation == "voicePreviewEnable" || operation == "voicePreviewDisable") {
     return args.size() == 1 && IsSpeechId(args.FindString("targetId"));
+  }
+  if (operation == "voicePreviewStop") {
+    return args.size() == 2 && IsSpeechId(args.FindString("targetId")) &&
+           IsSpeechId(args.FindString("requestId"));
   }
   if (operation == "voicePreviewPlay") {
     const auto* voice = args.FindString("voiceId");
@@ -525,7 +528,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
     } else if (speech_) {
       if (operation == "voicePreviewStop") {
-        speech_->StopPreview(target);
+        speech_->StopPreview(target, *args.FindString("requestId"));
       } else if (operation == "voicePreviewDisable") {
         speech_->DisablePreview(target);
       }

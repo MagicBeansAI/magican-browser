@@ -494,8 +494,9 @@ bool WelcomeSpeech::PlayPreview(std::string_view target_id,
   return state_->PlayPreview(target_id, std::move(request_id), text, voice_id);
 }
 
-void WelcomeSpeech::StopPreview(std::string_view target_id) {
-  if (state_->preview_target == target_id) {
+void WelcomeSpeech::StopPreview(std::string_view target_id,
+                                std::string_view request_id) {
+  if (state_->preview_target == target_id && state_->preview_id == request_id) {
     state_->StopPreview();
   }
 }

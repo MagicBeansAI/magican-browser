@@ -41,7 +41,7 @@ class WelcomeSpeech {
                    std::string request_id,
                    std::string_view text,
                    std::string_view voice_id);
-  void StopPreview(std::string_view target_id);
+  void StopPreview(std::string_view target_id, std::string_view request_id);
   void DisablePreview(std::string_view target_id);
 
  private:
