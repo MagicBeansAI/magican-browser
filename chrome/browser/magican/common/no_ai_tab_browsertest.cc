@@ -127,10 +127,15 @@ IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, NewTabsAndNoOpenerPopupsInherit) {
       window, embedded_test_server()->GetURL("/title1.html")));
   auto* opener = window->GetTabStripModel()->GetActiveWebContents();
   SetNoAiTab(opener, true);
-  content::WebContentsAddedObserver opened;
-  ASSERT_TRUE(content::ExecJs(
-      opener, "window.open('/title2.html', '_blank', 'noopener')"));
-  auto* popup = opened.GetWebContents();
+  // The observer records one contents and stays registered until it dies.
+  // chrome::NewTab below creates another, so the observer has to be gone first.
+  content::WebContents* popup = nullptr;
+  {
+    content::WebContentsAddedObserver opened;
+    ASSERT_TRUE(content::ExecJs(
+        opener, "window.open('/title2.html', '_blank', 'noopener')"));
+    popup = opened.GetWebContents();
+  }
   ASSERT_NE(opener, popup);
   EXPECT_TRUE(NoAiTab(popup));
 
