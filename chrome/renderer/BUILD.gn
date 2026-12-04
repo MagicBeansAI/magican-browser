@@ -135,6 +135,7 @@ static_library("renderer") {
     "//chrome:strings",
     "//chrome/common",
     "//chrome/common:magican_features",
+    "//chrome/common:magican_ui_origin",
     "//chrome/common:mojo_bindings",
     "//chrome/common/net",
     "//chrome/common/request_header_integrity:buildflags",

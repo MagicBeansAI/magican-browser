@@ -72,9 +72,7 @@ chrome::mojom::ThreadTabPurposePtr SnapshotPurpose(tabs::TabInterface& tab) {
 }
 
 GURL ResolvedUiOrigin() {
-  return chrome::ResolveMagicanUiOrigin(
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          switches::kMagicanUiOrigin));
+  return chrome::GetMagicanUiOrigin();
 }
 
 }  // namespace

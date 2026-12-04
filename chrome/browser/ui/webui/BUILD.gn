@@ -107,6 +107,10 @@ source_set("configs") {
     ]
   }
 
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/browser_ui" ]
+  }
+
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/android_observation",

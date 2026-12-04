@@ -1,0 +1,192 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/browser_ui/browser_ui.h"
+
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "base/containers/span.h"
+#include "base/files/file_path.h"
+#include "base/json/json_reader.h"
+#include "base/memory/ref_counted_memory.h"
+#include "base/no_destructor.h"
+#include "base/strings/strcat.h"
+#include "base/values.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "chrome/grit/browser_resources.h"
+#include "content/public/browser/url_data_source.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_ui.h"
+#include "content/public/common/url_constants.h"
+#include "net/base/mime_util.h"
+#include "services/network/public/mojom/content_security_policy.mojom.h"
+#include "ui/base/resource/resource_bundle.h"
+#include "url/gurl.h"
+
+namespace magican::browser_ui {
+
+std::string_view ResolveAssetPath(std::string_view path, bool asset_exists) {
+  if (asset_exists) {
+    return path;
+  }
+  const std::string_view leaf = path.substr(path.rfind('/') + 1);
+  if (path == "api" || path.starts_with("api/") || path == "health" ||
+      path == "_app" || path.starts_with("_app/") || leaf.contains('.')) {
+    return {};
+  }
+  return "index.html";
+}
+
+namespace {
+
+class Assets {
+ public:
+  Assets()
+      : bytes_(ui::ResourceBundle::GetSharedInstance().LoadDataResourceBytes(
+            IDR_MAGICAN_BROWSER_UI_ASSETS)) {
+    auto metadata = base::JSONReader::ReadDict(
+        ui::ResourceBundle::GetSharedInstance().GetRawDataResource(
+            IDR_MAGICAN_BROWSER_UI_INDEX),
+        base::JSON_PARSE_RFC);
+    if (!metadata) {
+      return;
+    }
+    if (auto* index = metadata->FindDict("assets")) {
+      index_ = std::move(*index);
+    }
+    if (const auto* hashes = metadata->FindList("scripts")) {
+      for (const auto& hash : *hashes) {
+        const auto* value = hash.GetIfString();
+        if (value && value->starts_with("sha256-") && value->size() == 51) {
+          script_sources_ += base::StrCat({" '", *value, "'"});
+        }
+      }
+    }
+  }
+
+  std::string_view Path(const GURL& url) const {
+    std::string_view path = url.path_piece();
+    if (!path.starts_with('/')) {
+      return {};
+    }
+    path.remove_prefix(1);
+    return ResolveAssetPath(path, index_.contains(path));
+  }
+
+  scoped_refptr<base::RefCountedMemory> Read(std::string_view path) const {
+    const auto* range = index_.FindList(path);
+    if (!bytes_ || !range || range->size() != 2 || !(*range)[0].is_int() ||
+        !(*range)[1].is_int()) {
+      return nullptr;
+    }
+    const int offset = (*range)[0].GetInt();
+    const int length = (*range)[1].GetInt();
+    if (offset < 0 || length < 0) {
+      return nullptr;
+    }
+    const base::span<const uint8_t> bytes = base::span(*bytes_);
+    const size_t start = static_cast<size_t>(offset);
+    const size_t count = static_cast<size_t>(length);
+    if (start > bytes.size() || count > bytes.size() - start) {
+      return nullptr;
+    }
+    return base::MakeRefCounted<base::RefCountedStaticMemory>(
+        bytes.subspan(start, count));
+  }
+
+  const std::string& script_sources() const { return script_sources_; }
+
+ private:
+  scoped_refptr<base::RefCountedMemory> bytes_;
+  base::DictValue index_;
+  std::string script_sources_;
+};
+
+const Assets& GetAssets() {
+  static const base::NoDestructor<Assets> assets;
+  return *assets;
+}
+
+class BrowserAppSource final : public content::URLDataSource {
+ public:
+  std::string GetSource() override {
+    return base::StrCat({chrome::kPackagedMagicanUiOrigin, "/"});
+  }
+
+  void StartDataRequest(const GURL& url,
+                        const content::WebContents::Getter&,
+                        GotDataCallback reply) override {
+    std::move(reply).Run(GetAssets().Read(GetAssets().Path(url)));
+  }
+
+  std::string GetMimeType(const GURL& url) override {
+    std::string mime;
+    if (net::GetWellKnownMimeTypeFromFile(
+            base::FilePath::FromUTF8Unsafe(GetAssets().Path(url)), &mime)) {
+      return mime;
+    }
+    return "application/octet-stream";
+  }
+
+  bool ShouldServeMimeTypeAsContentTypeHeader() override { return true; }
+  bool ShouldReplaceExistingSource() override { return false; }
+
+  std::string GetContentSecurityPolicy(
+      network::mojom::CSPDirectiveName directive) override {
+    using CSP = network::mojom::CSPDirectiveName;
+    switch (directive) {
+      case CSP::ScriptSrc:
+        return "script-src 'self' 'wasm-unsafe-eval'" +
+               GetAssets().script_sources() + ";";
+      case CSP::ConnectSrc:
+        return base::StrCat({"connect-src 'self' ",
+                             chrome::kMagicianEngineOrigin,
+                             " ws://127.0.0.1:3002 http://127.0.0.1:3017;"});
+      case CSP::StyleSrc:
+        return "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;";
+      case CSP::FontSrc:
+        return "font-src 'self' data: https://fonts.gstatic.com;";
+      case CSP::ImgSrc:
+        return "img-src 'self' data: blob: http://127.0.0.1:3002;";
+      case CSP::MediaSrc:
+        return "media-src 'self' blob: http://127.0.0.1:3002;";
+      case CSP::FrameSrc:
+        return "frame-src 'self' blob: http://127.0.0.1:3002;";
+      case CSP::WorkerSrc:
+        return "worker-src 'self' blob:;";
+      case CSP::DefaultSrc:
+        return "default-src 'self';";
+      case CSP::BaseURI:
+        return "base-uri 'none';";
+      case CSP::RequireTrustedTypesFor:
+        // The untrusted app uses Svelte's DOM renderer and has no WebUI
+        // JavaScript bindings. Executable code still needs the script CSP.
+        return {};
+      default:
+        return URLDataSource::GetContentSecurityPolicy(directive);
+    }
+  }
+};
+
+}  // namespace
+
+BrowserUI::BrowserUI(content::WebUI* web_ui)
+    : content::WebUIController(web_ui) {
+  content::URLDataSource::Add(web_ui->GetWebContents()->GetBrowserContext(),
+                              std::make_unique<BrowserAppSource>());
+}
+
+BrowserUIConfig::BrowserUIConfig()
+    : DefaultWebUIConfig(content::kChromeUIUntrustedScheme,
+                         chrome::kPackagedMagicanUiHost) {}
+
+bool BrowserUIConfig::IsWebUIEnabled(content::BrowserContext* context) {
+  const auto* profile = Profile::FromBrowserContext(context);
+  return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord();
+}
+
+}  // namespace magican::browser_ui

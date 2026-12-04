@@ -15,7 +15,9 @@
 #include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
 #include "base/values.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace magican::host {
 namespace {
@@ -124,6 +126,9 @@ std::optional<std::string> TrustedLocalSettingsOrigin(
           *origin, [](unsigned char c) { return c > ' ' && c < 0x7f; })) {
     return std::nullopt;
   }
+  if (*origin == chrome::kPackagedMagicanUiOrigin) {
+    return std::string(*origin);
+  }
   const GURL url(*origin);
   if (!url.is_valid() || !url.SchemeIs("http") || url.has_username() ||
       url.has_password() || url.path() != "/" || url.has_query() ||
@@ -135,10 +140,10 @@ std::optional<std::string> TrustedLocalSettingsOrigin(
     return std::nullopt;
   }
   const int port = url.EffectiveIntPort();
-  const GURL ui_url(base::TrimWhitespaceASCII(settings.ui_url, base::TRIM_ALL));
-  const bool ui_port = ui_url.is_valid() && ui_url.EffectiveIntPort() > 0 &&
-                       ui_url.EffectiveIntPort() == port;
-  if (port <= 0 || (port != settings.magician_port && !ui_port)) {
+  const GURL ui_url = chrome::GetMagicanUiOrigin();
+  const bool preview = chrome::IsValidMagicanUiOrigin(ui_url) &&
+                       url::Origin::Create(ui_url).IsSameOriginWith(url);
+  if (port <= 0 || (port != settings.magician_port && !preview)) {
     return std::nullopt;
   }
   return std::string(*origin);

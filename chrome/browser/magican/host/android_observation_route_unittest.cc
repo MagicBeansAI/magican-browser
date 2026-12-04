@@ -33,13 +33,14 @@ std::string Head(std::string_view origin) {
 }
 
 // Desktop's own case list (host_gateway.rs:4520-4558).
-TEST(AndroidObservationRouteTest, AcceptsOnlyConfiguredLoopbackWebOrigins) {
-  for (const char* origin : {"http://localhost:4173", "http://127.0.0.1:4102",
+TEST(AndroidObservationRouteTest, AcceptsPackagedAppAndEngineOrigins) {
+  for (const char* origin : {"chrome-untrusted://magican-app", "http://127.0.0.1:4102",
                              "http://[::1]:4102"}) {
     EXPECT_EQ(origin, TrustedLocalSettingsOrigin(Head(origin), Configured()));
   }
   for (const char* origin :
-       {"https://localhost:4173", "http://evil.example:4173",
+       {"http://localhost:4173", "https://localhost:4173", "http://evil.example:4173",
+        "chrome-untrusted://magican-app.evil",
         "http://localhost:4103", "http://localhost:9999",
         "http://localhost:4173/path", "http://user@localhost:4173",
         "http://localhost:4173?x", "null", ""}) {
@@ -103,10 +104,10 @@ TEST_F(AndroidObservationReplyTest, OpensTheReviewedTrustMode) {
   for (const char* mode : {kPlayIntegrityTrust, kOwnerPinnedTrust}) {
     const auto reply =
         Post(base::StrCat({"/host/ui/android-observation?trust=", mode}),
-             "http://localhost:4173");
+             "chrome-untrusted://magican-app");
     ASSERT_TRUE(reply);
     EXPECT_EQ(200, reply->status);
-    EXPECT_EQ("http://localhost:4173", reply->allow_origin);
+    EXPECT_EQ("chrome-untrusted://magican-app", reply->allow_origin);
     const auto body =
         base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
     ASSERT_TRUE(body);
@@ -151,12 +152,12 @@ TEST_F(AndroidObservationReplyTest, RefusesUnreviewedModesAndBodies) {
 TEST_F(AndroidObservationReplyTest, NoWindowIsUnavailable) {
   Capture().posted = false;
   auto reply = Post("/host/ui/android-observation?trust=play_integrity",
-                    "http://localhost:4173");
+                    "chrome-untrusted://magican-app");
   ASSERT_TRUE(reply);
   EXPECT_EQ(503, reply->status);
   SetAndroidObservationOpener({});
   reply = Post("/host/ui/android-observation?trust=play_integrity",
-               "http://localhost:4173");
+               "chrome-untrusted://magican-app");
   ASSERT_TRUE(reply);
   EXPECT_EQ(503, reply->status);
 }

@@ -47,9 +47,7 @@ std::string SiteKey(const GURL& url) {
   if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
     return {};
   }
-  const auto origin = chrome::ResolveMagicanUiOrigin(
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          switches::kMagicanUiOrigin));
+  const auto origin = chrome::GetMagicanUiOrigin();
   if (automation::IsMagicianUiUrl(url, origin)) {
     return {};
   }

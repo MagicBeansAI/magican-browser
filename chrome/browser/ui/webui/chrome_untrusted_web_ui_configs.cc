@@ -44,6 +44,10 @@
 #include "chrome/browser/ui/android/lens/lens_overlay_untrusted_ui_android.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/browser_ui/browser_ui.h"
+#endif
+
 void RegisterChromeUntrustedWebUIConfigs() {
   // Don't add calls to `AddUntrustedWebUIConfig()` for ash-specific UIs here.
   // Add them to `AshWebUIConfigManager::RegisterUntrustedWebUIConfigs()` in
@@ -62,10 +66,14 @@ void RegisterChromeUntrustedWebUIConfigs() {
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if defined(TOOLKIT_VIEWS) || BUILDFLAG(ENABLE_PRINT_PREVIEW) || \
-    BUILDFLAG(IS_ANDROID)
+    BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   auto& map = content::WebUIConfigMap::GetInstance();
-#endif  // defined(TOOLKIT_VIEWS) || BUILDFLAG(ENABLE_PRINT_PREVIEW) ||
-        // BUILDFLAG(IS_ANDROID)
+#endif
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  map.AddUntrustedWebUIConfig(
+      std::make_unique<magican::browser_ui::BrowserUIConfig>());
+#endif
 
 #if defined(TOOLKIT_VIEWS)
   map.AddUntrustedWebUIConfig(

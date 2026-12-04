@@ -7,9 +7,24 @@
 
 #include <string_view>
 
+#include "base/command_line.h"
+#include "build/build_config.h"
+#include "chrome/common/chrome_switches.h"
 #include "url/gurl.h"
 
 namespace chrome {
+
+inline constexpr int kMagicianEnginePort = 3002;
+inline constexpr char kMagicianEngineOrigin[] = "http://127.0.0.1:3002";
+inline constexpr char kPackagedMagicanUiHost[] = "magican-app";
+inline constexpr char kPackagedMagicanUiOrigin[] =
+    "chrome-untrusted://magican-app";
+
+inline bool IsPackagedMagicanUiUrl(const GURL& url) {
+  return url.is_valid() && url.SchemeIs("chrome-untrusted") &&
+         url.host_piece() == kPackagedMagicanUiHost && !url.has_port() &&
+         !url.has_username() && !url.has_password();
+}
 
 // The Magican display alias and UI policy accept an explicit HTTP(S) origin
 // on these two hostnames. Callers decide whether an absent override falls
@@ -22,9 +37,35 @@ inline bool IsValidMagicanUiOrigin(const GURL& origin) {
          !origin.has_query() && !origin.has_ref();
 }
 
-inline GURL ResolveMagicanUiOrigin(std::string_view override_url) {
+inline GURL ResolveMagicanUiOrigin(std::string_view override_url,
+                                   bool allow_preview) {
   const GURL origin(override_url);
-  return IsValidMagicanUiOrigin(origin) ? origin : GURL("http://127.0.0.1:3002");
+  if (allow_preview && IsValidMagicanUiOrigin(origin)) {
+    return origin;
+  }
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return GURL(kPackagedMagicanUiOrigin);
+#else
+  return GURL(kMagicianEngineOrigin);
+#endif
+}
+
+inline GURL ResolveMagicanUiOrigin(std::string_view override_url) {
+#if defined(OFFICIAL_BUILD)
+  return ResolveMagicanUiOrigin(override_url, false);
+#else
+  return ResolveMagicanUiOrigin(override_url, true);
+#endif
+}
+
+inline GURL GetMagicanUiOrigin() {
+  const auto* command_line = base::CommandLine::ForCurrentProcess();
+  const auto preview =
+      command_line->GetSwitchValueASCII(switches::kMagicanUiDevUrl);
+  return ResolveMagicanUiOrigin(
+      preview.empty()
+          ? command_line->GetSwitchValueASCII(switches::kMagicanUiOrigin)
+          : preview);
 }
 
 }  // namespace chrome

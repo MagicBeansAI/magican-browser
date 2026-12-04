@@ -142,7 +142,9 @@ struct RouteSettings {
   int gateway_port = 3017;
   std::string runtime_url = "http://127.0.0.1:3017";
   std::string local_url = "http://127.0.0.1:3017";
-  std::string ui_url = "http://127.0.0.1:5173";
+  // Retained for compatibility with older settings files. The browser's
+  // effective UI origin is resolved from its build and preview flag.
+  std::string ui_url;
   int magician_port = 3002;
   int magicutor_port = 3003;
   std::string engine_base_url;

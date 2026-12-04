@@ -200,9 +200,7 @@ bool DropLiteDocument::IsCandidate(content::RenderFrameHost& frame) {
   }
   const auto& url = frame.GetLastCommittedURL();
   const auto path = url.path();
-  const auto origin = chrome::ResolveMagicanUiOrigin(
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          switches::kMagicanUiOrigin));
+  const auto origin = chrome::GetMagicanUiOrigin();
   return !url.has_username() && !url.has_password() &&
          (path == "/home" || path == "/home/" || path == "/feed" ||
           path == "/feed/") &&

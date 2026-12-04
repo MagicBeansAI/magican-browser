@@ -9,7 +9,6 @@
 #include <utility>
 
 #include "base/auto_reset.h"
-#include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -60,7 +59,6 @@
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
-#include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican/native_control.mojom.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -815,9 +813,7 @@ void BrowserAutomationHost::PrepareNativeControl(
     return;
   }
   const GURL& url = frame->GetLastCommittedURL();
-  const GURL ui_origin = chrome::ResolveMagicanUiOrigin(
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          switches::kMagicanUiOrigin));
+  const GURL ui_origin = chrome::GetMagicanUiOrigin();
   if (!url.SchemeIsHTTPOrHTTPS() || IsMagicianUiUrl(url, ui_origin) ||
       IsMagicianUiUrl(contents->GetVisibleURL(), ui_origin)) {
     std::move(reply).Run(base::unexpected(Error::kUnavailable));
@@ -1685,9 +1681,7 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   // its committed URL is the rewritten loopback one (contract v1 §4.6,
   // amendment 5a).
   const GURL& committed = contents->GetLastCommittedURL();
-  const GURL ui_origin = chrome::ResolveMagicanUiOrigin(
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          switches::kMagicanUiOrigin));
+  const GURL ui_origin = chrome::GetMagicanUiOrigin();
   if (IsMagicianUiUrl(committed, ui_origin) ||
       IsMagicianUiUrl(contents->GetVisibleURL(), ui_origin)) {
     return base::unexpected(BindRefusal::kMagicianPage);
