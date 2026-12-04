@@ -2554,6 +2554,12 @@ bool ChromeContentBrowserClient::ShouldAllowMojoJsBindingsForFrame(
 }
 
 bool ChromeContentBrowserClient::IsHandledURL(const GURL& url) {
+  // Desktop and enrollment links are not documents. The magican scheme is
+  // otherwise handled, and a web renderer that navigates to one is rewritten
+  // to about:blank#blocked before HandleExternalProtocol can route it.
+  if (url.is_valid() && chrome::IsMagicanDesktopLink(url)) {
+    return false;
+  }
   return ProfileIOData::IsHandledURL(url);
 }
 

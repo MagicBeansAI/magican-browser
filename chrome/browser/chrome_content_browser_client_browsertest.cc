@@ -1306,6 +1306,10 @@ IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
   const GURL page_url = embedded_test_server()->GetURL("/title1.html");
   content::WebContents* web_contents =
       browser()->tab_strip_model()->GetActiveWebContents();
+  // Ordinary UI aliases stay documents. A desktop link must not, or the
+  // renderer navigation is rewritten to about:blank#blocked.
+  EXPECT_TRUE(content::GetContentClientForTesting()->browser()->IsHandledURL(
+      GURL("magican://home")));
 
   for (const GURL& link :
        {GURL("magican-desktop://connect?kind=desktop&id=example"),
@@ -1317,6 +1321,8 @@ IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
     scheme.SetSchemeStr(chrome::kMagicanDesktopScheme);
     const GURL desktop_url = link.ReplaceComponents(scheme);
     ASSERT_TRUE(desktop_url.SchemeIs(chrome::kMagicanDesktopScheme));
+    ASSERT_FALSE(
+        content::GetContentClientForTesting()->browser()->IsHandledURL(link));
     ASSERT_FALSE(
         content::GetContentClientForTesting()->browser()->IsHandledURL(
             desktop_url));
