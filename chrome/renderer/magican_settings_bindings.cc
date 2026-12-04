@@ -19,6 +19,7 @@
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "url/gurl.h"
+#include "v8/include/v8-microtask-queue.h"
 #include "v8/include/v8.h"
 
 namespace magican {
@@ -165,6 +166,10 @@ void SettingsBindings::Install(bool admitted) {
       render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
   v8::HandleScope handles(isolate);
   const auto context = context_.Get(isolate);
+  // Mojo delivers this outside V8. Blink's scoped microtask policy rejects
+  // Script::Run unless a MicrotasksScope is already active.
+  v8::MicrotasksScope microtasks_scope(
+      context, v8::MicrotasksScope::kDoNotRunMicrotasks);
   v8::Context::Scope entered(context);
   v8::TryCatch try_catch(isolate);
   v8::Local<v8::Function> native;
@@ -247,6 +252,10 @@ void SettingsBindings::Reply(v8::Global<v8::Promise::Resolver> resolver,
       render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
   v8::HandleScope handles(isolate);
   const auto context = context_.Get(isolate);
+  // Resolving the page promise queues a reaction. Run it before returning
+  // to the Mojo watcher, or the caller waits forever.
+  v8::MicrotasksScope microtasks_scope(context,
+                                       v8::MicrotasksScope::kRunMicrotasks);
   v8::Context::Scope entered(context);
   v8::Local<v8::Value> response;
   if (v8::JSON::Parse(context, gin::StringToV8(isolate, json))

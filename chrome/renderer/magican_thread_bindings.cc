@@ -22,6 +22,7 @@
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "url/gurl.h"
+#include "v8/include/v8-microtask-queue.h"
 
 namespace magican {
 namespace {
@@ -192,6 +193,13 @@ void ThreadBindings::OnInitial(chrome::mojom::ThreadBindingUpdatePtr update) {
       render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
   v8::HandleScope handles(isolate);
   const auto context = context_.Get(isolate);
+  if (context.IsEmpty()) {
+    return;
+  }
+  // Mojo delivers this outside V8. Blink's scoped microtask policy rejects
+  // Script::Run unless a MicrotasksScope is already active.
+  v8::MicrotasksScope microtasks_scope(
+      context, v8::MicrotasksScope::kDoNotRunMicrotasks);
   v8::Context::Scope entered(context);
   v8::TryCatch try_catch(isolate);
   v8::Local<v8::Function> get_binding;
@@ -332,10 +340,16 @@ void ThreadBindings::ReportThreadPurpose(gin::Arguments* args) {
 
 void ThreadBindings::ReplyWithAction(v8::Global<v8::Promise::Resolver> resolver,
                                      chrome::mojom::ThreadActionPtr action) {
+  if (context_.IsEmpty()) {
+    return;
+  }
   v8::Isolate* isolate =
       render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
   v8::HandleScope handles(isolate);
   const auto context = context_.Get(isolate);
+  // Resolving the page promise queues a reaction. Run it before returning.
+  v8::MicrotasksScope microtasks_scope(context,
+                                       v8::MicrotasksScope::kRunMicrotasks);
   v8::Context::Scope entered(context);
   if (!action) {
     (void)resolver.Get(isolate)->Resolve(context, v8::Null(isolate));
@@ -364,10 +378,15 @@ void ThreadBindings::ReplyWithAction(v8::Global<v8::Promise::Resolver> resolver,
 
 void ThreadBindings::Reply(v8::Global<v8::Promise::Resolver> resolver,
                            chrome::mojom::ThreadBindingUpdatePtr update) {
+  if (context_.IsEmpty()) {
+    return;
+  }
   v8::Isolate* isolate =
       render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
   v8::HandleScope handles(isolate);
   const auto context = context_.Get(isolate);
+  v8::MicrotasksScope microtasks_scope(context,
+                                       v8::MicrotasksScope::kRunMicrotasks);
   v8::Context::Scope entered(context);
   if (!update) {
     (void)resolver.Get(isolate)->Resolve(context, v8::Null(isolate));
@@ -383,10 +402,15 @@ void ThreadBindings::Publish() {
   if (publisher_.IsEmpty()) {
     return;
   }
+  if (context_.IsEmpty()) {
+    return;
+  }
   v8::Isolate* isolate =
       render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
   v8::HandleScope handles(isolate);
   const auto context = context_.Get(isolate);
+  v8::MicrotasksScope microtasks_scope(context,
+                                       v8::MicrotasksScope::kRunMicrotasks);
   v8::Context::Scope entered(context);
   v8::TryCatch try_catch(isolate);
   v8::Local<v8::Value> argument =

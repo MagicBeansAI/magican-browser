@@ -22,6 +22,7 @@
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "url/gurl.h"
+#include "v8/include/v8-microtask-queue.h"
 #include "v8/include/v8.h"
 
 namespace magican {
@@ -134,6 +135,10 @@ void ThemeBindings::Install(bool admitted) {
       render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
   v8::HandleScope handles(isolate);
   const auto context = context_.Get(isolate);
+  // Mojo delivers this outside V8. Blink's scoped microtask policy rejects
+  // Script::Run unless a MicrotasksScope is already active.
+  v8::MicrotasksScope microtasks_scope(
+      context, v8::MicrotasksScope::kDoNotRunMicrotasks);
   v8::Context::Scope entered(context);
   v8::TryCatch try_catch(isolate);
   v8::Local<v8::Function> set_theme;
@@ -220,6 +225,9 @@ void ThemeBindings::ReplyWithPreference(v8::Global<v8::Function> callback,
       render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
   v8::HandleScope handles(isolate);
   const auto context = context_.Get(isolate);
+  // The preference callback is page script. Run its reactions before return.
+  v8::MicrotasksScope microtasks_scope(context,
+                                       v8::MicrotasksScope::kRunMicrotasks);
   v8::Context::Scope entered(context);
   v8::TryCatch try_catch(isolate);
   std::array<v8::Local<v8::Value>, 2> args = {
