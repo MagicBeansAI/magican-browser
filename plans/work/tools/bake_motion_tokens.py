@@ -10,14 +10,20 @@ Usage:
 
 motion.json is the source. --write refreshes the marked blocks in
 chrome/browser/magican/theme/magican_motion.h and in APP_CSS. --check
-fails when those blocks, or the design page's :root values, disagree
-with the JSON. One-shots are zeroed in the reduced-motion block. Tokens
-with keep=true (halo, think, shimmer, delay-think) are not.
+fails when those blocks, the design page's :root values, or the design
+page's TOKENS table disagree with the JSON. The token block must sit in
+the :root fallback. The reduced block must sit in an unqualified
+prefers-reduced-motion: reduce rule that covers :root and [data-theme].
+--check also replays three edits that must fail: a table-only duration
+change, a regenerated native spring that drifts from the table, and a
+width-qualified reduced-motion rule. One-shots are zeroed in the reduced
+block. Tokens with keep=true (halo, think, shimmer, delay-think) are not.
 
 The design page is plans/designs/motion-and-delight.html.
 """
 
 import argparse
+import copy
 import difflib
 import json
 import os
@@ -186,11 +192,239 @@ def compare(label, got, want):
   return ['%s does not match motion.json\n%s' % (label, diff)]
 
 
-def check(spec, css_path):
+def read_object(text, start):
+  """Object at `start`, including braces that sit inside its strings."""
+  if text[start] != '{':
+    raise SystemExit('TOKENS object does not open')
+  i = start + 1
+  depth = 1
+  while i < len(text) and depth:
+    if text[i] in ('"', "'"):
+      quote = text[i]
+      i += 1
+      while i < len(text):
+        if text[i] == '\\':
+          i += 2
+          continue
+        if text[i] == quote:
+          i += 1
+          break
+        i += 1
+      continue
+    if text[i] == '{':
+      depth += 1
+    elif text[i] == '}':
+      depth -= 1
+    i += 1
+  if depth:
+    raise SystemExit('unclosed TOKENS object')
+  return text[start:i], i
+
+
+def token_rows(design):
+  start = design.find('const TOKENS = [')
+  if start < 0:
+    raise SystemExit('design page has no TOKENS table')
+  end = design.find('\n];', start)
+  if end < 0:
+    raise SystemExit('design TOKENS table does not close')
+  body = design[start:end]
+  rows = {}
+  i = 0
+  while i < len(body):
+    if body[i] != '{':
+      i += 1
+      continue
+    obj, i = read_object(body, i)
+    name = re.search(r'\bn:\s*"(--[^"]+)"', obj)
+    if name:
+      rows[name.group(1)] = obj
+  return rows
+
+
+def field_number(raw, key):
+  match = re.search(r'\b%s:\s*(-?\d+(?:\.\d+)?)' % re.escape(key), raw)
+  if not match:
+    return None
+  return float(match.group(1))
+
+
+def field_string(raw, key):
+  match = re.search(r'\b%s:\s*"([^"]*)"' % re.escape(key), raw)
+  if not match:
+    return None
+  return match.group(1)
+
+
+def field_numbers(raw, key):
+  match = re.search(r'\b%s:\s*\[([^\]]+)\]' % re.escape(key), raw)
+  if not match:
+    return None
+  return [float(part.strip()) for part in match.group(1).split(',')]
+
+
+def check_design_table(spec, design):
+  """The TOKENS array, not only the stylesheet it mirrors."""
   errors = []
-  header = open(HEADER, encoding='utf-8').read()
-  css = open(css_path, encoding='utf-8').read()
-  design = open(DESIGN, encoding='utf-8').read()
+  rows = token_rows(design)
+  for item in spec['times']:
+    raw = rows.get(item['css'])
+    if raw is None:
+      errors.append('design table has no %s' % item['css'])
+      continue
+    got = field_number(raw, 'v')
+    if got != item['ms']:
+      errors.append('design table %s is %r, motion.json says %s' %
+                    (item['css'], got, item['ms']))
+    keep = bool(re.search(r'\bkeep:\s*true\b', raw))
+    if keep != bool(item['keep']):
+      errors.append('design table %s keep is %s, motion.json says %s' %
+                    (item['css'], keep, bool(item['keep'])))
+  rise = spec['rise']
+  raw = rows.get(rise['css'])
+  if raw is None:
+    errors.append('design table has no %s' % rise['css'])
+  elif field_string(raw, 'v') != '%dpx' % rise['px']:
+    errors.append('design table %s is %r, motion.json says %dpx' %
+                  (rise['css'], field_string(raw, 'v'), rise['px']))
+  for curve in spec['curves']:
+    raw = rows.get(curve['css'])
+    if raw is None:
+      errors.append('design table has no %s' % curve['css'])
+      continue
+    got = field_numbers(raw, 'curve')
+    want = [float(part.strip()) for part in curve['bezier'].split(',')]
+    if got != want:
+      errors.append('design table %s curve is %r, motion.json says %s' %
+                    (curve['css'], got, curve['bezier']))
+  for spring in spec['springs']:
+    raw = rows.get(spring['css'])
+    if raw is None:
+      errors.append('design table has no %s' % spring['css'])
+      continue
+    got = field_numbers(raw, 'spring')
+    if not got or len(got) != 2:
+      errors.append('design table %s has no native spring pair' % spring['css'])
+      continue
+    # spring: [damping ratio, response in seconds]. The header stores ms.
+    if got[0] != float(spring['zeta']):
+      errors.append('design table %s damping is %s, motion.json says %s' %
+                    (spring['css'], got[0], spring['zeta']))
+    response_ms = int(round(got[1] * 1000))
+    if response_ms != spring['response_ms']:
+      errors.append('design table %s response is %sms, motion.json says %sms' %
+                    (spring['css'], response_ms, spring['response_ms']))
+  return errors
+
+
+def scan_rules(css, index):
+  """Rule headers open at `index`, comments and strings ignored."""
+  stack = []
+  i = 0
+  header_at = 0
+  limit = min(index, len(css))
+  while i < limit:
+    if css.startswith('/*', i):
+      end = css.find('*/', i + 2)
+      if end < 0:
+        break
+      i = end + 2
+      continue
+    char = css[i]
+    if char in ('"', "'"):
+      end = i + 1
+      while end < limit:
+        if css[end] == '\\':
+          end += 2
+          continue
+        if css[end] == char:
+          end += 1
+          break
+        end += 1
+      i = end
+      continue
+    if char == '{':
+      header = re.sub(r'/\*.*?\*/', ' ', css[header_at:i], flags=re.S)
+      stack.append(' '.join(header.split()))
+      header_at = i + 1
+    elif char == '}':
+      if stack:
+        stack.pop()
+      header_at = i + 1
+    i += 1
+  return stack
+
+
+def match_brace(css, open_brace):
+  depth = 0
+  i = open_brace
+  while i < len(css):
+    if css.startswith('/*', i):
+      end = css.find('*/', i + 2)
+      if end < 0:
+        break
+      i = end + 2
+      continue
+    char = css[i]
+    if char in ('"', "'"):
+      end = i + 1
+      while end < len(css):
+        if css[end] == '\\':
+          end += 2
+          continue
+        if css[end] == char:
+          end += 1
+          break
+        end += 1
+      i = end
+      continue
+    if char == '{':
+      depth += 1
+    elif char == '}':
+      depth -= 1
+      if depth == 0:
+        return i
+    i += 1
+  raise SystemExit('unbalanced css near %d' % open_brace)
+
+
+def check_placement(css):
+  """Base tokens in the :root fallback. Reduced tokens on the system preference."""
+  errors = []
+  base_at = css.find(CSS_BEGIN)
+  red_at = css.find(RED_BEGIN)
+  if base_at < 0 or red_at < 0:
+    return ['generated markers missing']
+  if scan_rules(css, base_at) != [':root']:
+    errors.append('token block is not in the :root fallback (enclosing %r)' %
+                  scan_rules(css, base_at))
+  root = re.search(r':root\s*\{', css)
+  if not root:
+    errors.append('app.css has no :root fallback')
+  else:
+    open_brace = root.end() - 1
+    close_brace = match_brace(css, open_brace)
+    if not open_brace < base_at < close_brace:
+      errors.append('token block is outside the first :root fallback')
+  rules = scan_rules(css, red_at)
+  if len(rules) != 2:
+    errors.append('reduced block enclosing rules are %r' % (rules,))
+    return errors
+  media, selector = rules
+  if media != '@media (prefers-reduced-motion: reduce)':
+    errors.append(
+        'reduced-motion block is not the unqualified '
+        'prefers-reduced-motion: reduce rule (%r)' % media)
+  selectors = [part.strip() for part in selector.split(',')]
+  if ':root' not in selectors or '[data-theme]' not in selectors:
+    errors.append(
+        'reduced-motion block does not cover :root and [data-theme] (%r)' %
+        selector)
+  return errors
+
+
+def check_texts(spec, header, css, design):
+  errors = []
   errors += compare('magican_motion.h', between(header, BEGIN, END),
                     header_body(spec))
   errors += compare('app.css tokens', between(css, CSS_BEGIN, CSS_END),
@@ -246,7 +480,60 @@ def check(spec, css_path):
     errors.append('header is missing kHaloSlowAfter')
   if 'kHaloSlowPeriods = %d' % spec['halo_slow_periods'] not in between(header, BEGIN, END):
     errors.append('header is missing kHaloSlowPeriods')
+  errors += check_design_table(spec, design)
+  errors += check_placement(css)
   return errors
+
+
+def check(spec, css_path):
+  header = open(HEADER, encoding='utf-8').read()
+  css = open(css_path, encoding='utf-8').read()
+  design = open(DESIGN, encoding='utf-8').read()
+  return check_texts(spec, header, css, design)
+
+
+def _must_fail(label, errors, needle):
+  if any(needle in error for error in errors):
+    return []
+  found = '\n'.join(errors) if errors else '(no error)'
+  return ['negative check did not fail: %s\n%s' % (label, found)]
+
+
+def negative_checks(spec, header, css, design):
+  """Edits that must not pass. Each one leaves the CSS declaration text alone."""
+  problems = []
+  think = '{ n: "--dur-think", v: 1200,'
+  if think not in design:
+    return ['negative check could not find the design think row']
+  drifted_table = design.replace(think, '{ n: "--dur-think", v: 1210,', 1)
+  problems += _must_fail(
+      'table-only --dur-think',
+      check_texts(spec, header, css, drifted_table),
+      'design table --dur-think')
+
+  spec2 = copy.deepcopy(spec)
+  for spring in spec2['springs']:
+    if spring['cpp'] == 'kSpringSnappy':
+      spring['response_ms'] = 161
+  regenerated = splice(header, BEGIN, END, header_body(spec2))
+  problems += _must_fail(
+      'regenerated snappy response',
+      check_texts(spec2, regenerated, css, design),
+      'design table --spring-snappy response')
+
+  marker = css.find(RED_BEGIN)
+  prelude = '@media (prefers-reduced-motion: reduce) {\n  :root, [data-theme] {'
+  qualified = ('@media (prefers-reduced-motion: reduce) and (min-width: 2400px) {'
+               '\n  :root, [data-theme] {')
+  at = css.rfind(prelude, 0, marker)
+  if at < 0:
+    return problems + ['negative check could not find the reduced-motion rule']
+  widened = css[:at] + qualified + css[at + len(prelude):]
+  problems += _must_fail(
+      'width-qualified reduced motion',
+      check_texts(spec, header, widened, design),
+      'reduced-motion block is not the unqualified')
+  return problems
 
 
 def write(spec, css_path):
@@ -276,7 +563,14 @@ def main():
   if errors:
     sys.stderr.write('\n'.join(errors) + '\n')
     return 1
-  print('motion tokens agree: json, header, css, design page')
+  header = open(HEADER, encoding='utf-8').read()
+  css = open(args.css, encoding='utf-8').read()
+  design = open(DESIGN, encoding='utf-8').read()
+  errors = negative_checks(spec, header, css, design)
+  if errors:
+    sys.stderr.write('\n'.join(errors) + '\n')
+    return 1
+  print('motion tokens agree: json, header, css, design page, design table')
   return 0
 
 
