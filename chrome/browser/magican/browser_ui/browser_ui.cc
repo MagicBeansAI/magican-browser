@@ -69,7 +69,7 @@ class Assets {
   }
 
   std::string_view Path(const GURL& url) const {
-    std::string_view path = url.path_piece();
+    std::string_view path = url.path();
     if (!path.starts_with('/')) {
       return {};
     }
