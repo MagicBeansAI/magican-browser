@@ -362,8 +362,21 @@ void DropLiteDocument::Invoke(std::string_view method,
       std::move(reply).Run(Accepted());
       return;
     }
-    if (method == "dropLite.speak" && Speak(args)) {
+    if (method == "dropLite.spokenClaim" && SetSpokenClaim(args)) {
       std::move(reply).Run(Accepted());
+      return;
+    }
+    if (method == "dropLite.speak") {
+      const auto outcome = Speak(args);
+      if (outcome == SpeakOutcome::kRefused) {
+        std::move(reply).Run(Refused());
+        return;
+      }
+      auto accepted = Accepted();
+      if (outcome == SpeakOutcome::kDropped) {
+        accepted.Set("dropped", true);
+      }
+      std::move(reply).Run(std::move(accepted));
       return;
     }
   }
@@ -441,6 +454,7 @@ void DropLiteDocument::StartCapture() {
   StopSpeaking();
   released_ = false;
   last_capture_id_ = base::NumberToString(++capture_generation_);
+  capture_claim_ = spoken_claim_;
   capture_ = helpers::BeginDropSpeech(base::BindOnce(
       &DropLiteDocument::FinishCapture, GetWeakPtr(), capture_generation_));
   if (!capture_) {
@@ -475,7 +489,10 @@ void DropLiteDocument::CancelCapture() {
   if (!last_capture_id_.empty()) {
     auto payload = CapturePayload();
     last_capture_id_.clear();
+    capture_claim_.reset();
     Emit("talk.release", std::move(payload));
+  } else {
+    capture_claim_.reset();
   }
 }
 
@@ -483,6 +500,11 @@ base::DictValue DropLiteDocument::CapturePayload() const {
   auto payload = base::DictValue().Set("captureId", last_capture_id_);
   payload.Set("cardId",
               card_id_.empty() ? base::Value() : base::Value(card_id_));
+  if (capture_claim_) {
+    payload.Set("requestId", capture_claim_->request_id);
+    payload.Set("principal", capture_claim_->principal);
+    payload.Set("workspace", capture_claim_->workspace);
+  }
   return payload;
 }
 
@@ -498,6 +520,7 @@ void DropLiteDocument::FinishCapture(uint64_t generation,
   capture_.reset();
   const bool released = std::exchange(released_, false);
   auto payload = CapturePayload();
+  capture_claim_.reset();
   transcript =
       std::string(base::TrimWhitespaceASCII(transcript, base::TRIM_ALL));
   if (released && ValidText(transcript, kMaxText)) {
@@ -507,15 +530,22 @@ void DropLiteDocument::FinishCapture(uint64_t generation,
   Notify();
 }
 
-bool DropLiteDocument::Speak(const base::DictValue& args) {
+DropLiteDocument::SpeakOutcome DropLiteDocument::Speak(
+    const base::DictValue& args) {
   if (!Foreground() || capture_ || media_->utterance) {
-    return false;
+    return SpeakOutcome::kRefused;
   }
   const auto* text = args.FindString("text");
+  const auto* call_id = args.FindString("callId");
   const auto* follow_up = args.FindList("followUp");
-  if (!text || args.size() != (follow_up ? 2u : 1u) ||
+  const std::string origin =
+      call_id
+          ? std::string(base::TrimWhitespaceASCII(*call_id, base::TRIM_ALL))
+          : std::string();
+  if (!text || !ValidText(origin, 128) ||
+      args.size() != (follow_up ? 3u : 2u) ||
       (follow_up && follow_up->size() >= kMaxListenItems)) {
-    return false;
+    return SpeakOutcome::kRefused;
   }
   std::deque<std::string> queue;
   auto append = [&queue](std::string_view line) {
@@ -527,17 +557,17 @@ bool DropLiteDocument::Speak(const base::DictValue& args) {
     return true;
   };
   if (!append(*text)) {
-    return false;
+    return SpeakOutcome::kRefused;
   }
   if (follow_up) {
     for (const auto& line : *follow_up) {
       if (!line.is_string() || !append(line.GetString())) {
-        return false;
+        return SpeakOutcome::kRefused;
       }
     }
   }
   if (!render_frame_host().ConsumeTransientUserActivation()) {
-    return false;
+    return SpeakOutcome::kRefused;
   }
   if (!media_->synthesizer) {
     media_->synthesizer = [[AVSpeechSynthesizer alloc] init];
@@ -554,16 +584,18 @@ bool DropLiteDocument::Speak(const base::DictValue& args) {
     media_->synthesizer.delegate = media_->delegate;
   }
   media_->speech_queue = std::move(queue);
+  speech_call_id_ = origin;
   if (!PlayNextUtterance()) {
     media_->speech_queue.clear();
-    Emit("listen.state", base::DictValue().Set("state", "unavailable"));
-    return false;
+    EmitListen("unavailable");
+    speech_call_id_.clear();
+    return SpeakOutcome::kRefused;
   }
   media_->listen_deadline.Start(
       FROM_HERE, kListenTimeout,
       base::BindOnce(&DropLiteDocument::StopSpeaking, GetWeakPtr()));
-  Emit("listen.state", base::DictValue().Set("state", "speaking"));
-  return true;
+  const bool queued = EmitListen("speaking");
+  return queued ? SpeakOutcome::kAccepted : SpeakOutcome::kDropped;
 }
 
 bool DropLiteDocument::PlayNextUtterance() {
@@ -594,7 +626,8 @@ void DropLiteDocument::StopSpeaking() {
     [media_->synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
   }
   if (was_playing) {
-    Emit("listen.state", base::DictValue().Set("state", "idle"));
+    EmitListen("idle");
+    speech_call_id_.clear();
   }
 }
 
@@ -611,15 +644,111 @@ void DropLiteDocument::OnSpeechEnded(bool finished) {
     return;
   }
   media_->listen_deadline.Stop();
-  Emit("listen.state", base::DictValue().Set("state", "finished"));
+  EmitListen("finished");
+  speech_call_id_.clear();
+}
+
+bool DropLiteDocument::SetSpokenClaim(const base::DictValue& args) {
+  const auto* request = args.Find("requestId");
+  if (!request) {
+    return false;
+  }
+  if (request->is_none()) {
+    if (args.size() != 1) {
+      return false;
+    }
+    spoken_claim_.reset();
+    return true;
+  }
+  const auto* principal = args.FindString("principal");
+  const auto* workspace = args.FindString("workspace");
+  if (!request->is_string() || !principal || !workspace || args.size() != 3 ||
+      !ValidText(request->GetString(), 256) || !ValidText(*principal, 256) ||
+      !ValidText(*workspace, 256)) {
+    return false;
+  }
+  spoken_claim_ = SpokenClaim{request->GetString(), *principal, *workspace};
+  return true;
+}
+
+bool DropLiteDocument::EmitListen(const char* state) {
+  if (!state || speech_call_id_.empty()) {
+    return false;
+  }
+  auto payload =
+      base::DictValue().Set("state", state).Set("callId", speech_call_id_);
+  if (!lost_listen_calls_.empty()) {
+    base::ListValue lost;
+    for (const auto& id : lost_listen_calls_) {
+      lost.Append(id);
+    }
+    payload.Set("lostCallIds", std::move(lost));
+  }
+  if (!Emit("listen.state", std::move(payload))) {
+    RememberLost(speech_call_id_);
+    return false;
+  }
+  lost_listen_calls_.clear();
+  return true;
+}
+
+void DropLiteDocument::RememberLost(const std::string& call_id) {
+  if (call_id.empty()) {
+    return;
+  }
+  for (const auto& id : lost_listen_calls_) {
+    if (id == call_id) {
+      return;
+    }
+  }
+  lost_listen_calls_.push_back(call_id);
+  while (lost_listen_calls_.size() > kMaxEvents) {
+    lost_listen_calls_.pop_front();
+  }
+}
+
+void DropLiteDocument::RememberDiscardedListen() {
+  for (const auto& event : events_) {
+    const auto* type = event.FindString("type");
+    if (!type || *type != "listen.state") {
+      continue;
+    }
+    const auto* payload = event.FindDict("payload");
+    if (!payload) {
+      continue;
+    }
+    if (const auto* call_id = payload->FindString("callId")) {
+      RememberLost(*call_id);
+    }
+    const auto* lost = payload->FindList("lostCallIds");
+    if (!lost) {
+      continue;
+    }
+    for (const auto& id : *lost) {
+      if (id.is_string()) {
+        RememberLost(id.GetString());
+      }
+    }
+  }
+}
+
+void DropLiteDocument::FlushLostListen() {
+  if (lost_listen_calls_.empty() || !speech_call_id_.empty()) {
+    return;
+  }
+  speech_call_id_ = lost_listen_calls_.back();
+  EmitListen("idle");
+  speech_call_id_.clear();
 }
 
 void DropLiteDocument::Interrupt() {
+  RememberDiscardedListen();
   events_.clear();
   InterruptSpeech();
 }
 
 void DropLiteDocument::InterruptSpeech() {
+  RememberDiscardedListen();
   std::erase_if(events_, [](const auto& event) {
     const auto* type = event.FindString("type");
     return !type || *type != "omnibar.submit";
@@ -631,6 +760,7 @@ void DropLiteDocument::InterruptSpeech() {
   }
   CancelCapture();
   StopSpeaking();
+  FlushLostListen();
 }
 
 }  // namespace magican::drop_lite

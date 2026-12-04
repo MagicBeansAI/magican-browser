@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -77,12 +78,29 @@ class DropLiteDocument final
   void CancelCapture();
   base::DictValue CapturePayload() const;
   void FinishCapture(uint64_t generation, std::string transcript);
-  bool Speak(const base::DictValue& args);
+  // kDropped means playback started and the opening listen event was not queued.
+  enum class SpeakOutcome { kRefused, kAccepted, kDropped };
+  SpeakOutcome Speak(const base::DictValue& args);
   bool PlayNextUtterance();
   void StopSpeaking();
   void OnSpeechEnded(bool finished);
   void Interrupt();
   void InterruptSpeech();
+  bool SetSpokenClaim(const base::DictValue& args);
+  // Tags the active speak. A failed emit records that call so the next
+  // listen event can close it without borrowing another call's state.
+  bool EmitListen(const char* state);
+  void RememberLost(const std::string& call_id);
+  // A cleared queue is a dropped event. Record every call it carried.
+  void RememberDiscardedListen();
+  // Playback already stopped, so the next listen event has to carry the loss.
+  void FlushLostListen();
+
+  struct SpokenClaim {
+    std::string request_id;
+    std::string principal;
+    std::string workspace;
+  };
 
   bool active_ = false;
   std::deque<base::DictValue> events_;
@@ -94,6 +112,10 @@ class DropLiteDocument final
   bool released_ = false;
   uint64_t capture_generation_ = 0;
   std::string last_capture_id_;
+  std::string speech_call_id_;
+  std::deque<std::string> lost_listen_calls_;
+  std::optional<SpokenClaim> spoken_claim_;
+  std::optional<SpokenClaim> capture_claim_;
   base::CallbackListSubscription tab_deactivation_subscription_;
   base::CallbackListSubscription no_ai_subscription_;
   base::WeakPtrFactory<DropLiteDocument> weak_factory_{this};
