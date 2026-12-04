@@ -73,6 +73,9 @@ class DropLiteDocument final
   // Delivers one queued event. When the queue is empty, a recorded listen
   // loss is emitted first so a dropped terminal event still reaches the page.
   void RequestEvent(Reply reply);
+  // Active tab of this Lite document's window. Uses the thread-binding
+  // capture gate and does not publish a purpose. Allowed before setActive.
+  void RequestPageSnapshot(Reply reply);
   void SetActive(bool active);
   bool SetFrame(const base::DictValue& args);
   void StartCapture();

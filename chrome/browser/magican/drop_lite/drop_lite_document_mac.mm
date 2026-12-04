@@ -21,7 +21,9 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/helpers/drop_speech.h"
+#include "chrome/browser/magican/thread_binding/binding_capture.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/tabs/public/tab_interface.h"
@@ -346,9 +348,60 @@ void DropLiteDocument::RequestEvent(Reply reply) {
   pending_ = std::move(reply);
 }
 
+void DropLiteDocument::RequestPageSnapshot(Reply reply) {
+  content::WebContents* home =
+      content::WebContents::FromRenderFrameHost(&render_frame_host());
+  auto* tab = home ? tabs::TabInterface::MaybeGetFromContents(home) : nullptr;
+  auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  auto* active = window ? window->GetActiveTabInterface() : nullptr;
+  content::WebContents* contents = active ? active->GetContents() : nullptr;
+  if (!contents) {
+    std::move(reply).Run(Accepted());
+    return;
+  }
+  // CanCaptureThreadBinding refuses No-AI, the Magician UI, and the other
+  // existing gates. The Home tab itself therefore comes back empty.
+  magican::CaptureBindingForAction(
+      *contents,
+      base::BindOnce(
+          [](base::WeakPtr<DropLiteDocument> weak, Reply reply,
+             std::unique_ptr<magican::ThreadBindingCapture> capture) {
+            if (!weak) {
+              std::move(reply).Run(Refused());
+              return;
+            }
+            const auto* snapshot = capture ? capture->snapshot() : nullptr;
+            if (!snapshot || snapshot->url.empty()) {
+              std::move(reply).Run(Accepted());
+              return;
+            }
+            // No purpose. The Lite page asks before it attaches this snapshot.
+            base::DictValue fields;
+            fields.Set("url", snapshot->url);
+            fields.Set("windowTitle", snapshot->window_title);
+            fields.Set("tabId", static_cast<int>(snapshot->tab_id));
+            fields.Set("hasSelection", snapshot->context_text.has_value());
+            fields.Set("selectedTextLength",
+                       static_cast<int>(snapshot->selected_text_length));
+            if (snapshot->context_text) {
+              fields.Set("contextText", *snapshot->context_text);
+            }
+            if (snapshot->frame_url) {
+              fields.Set("frameUrl", *snapshot->frame_url);
+            }
+            std::move(reply).Run(Accepted().Set("snapshot", std::move(fields)));
+          },
+          weak_factory_.GetWeakPtr(), std::move(reply)));
+}
+
 void DropLiteDocument::Invoke(std::string_view method,
                               const base::DictValue& args,
                               Reply reply) {
+  if (IsCandidate(render_frame_host()) && method == "dropLite.pageSnapshot" &&
+      args.empty()) {
+    RequestPageSnapshot(std::move(reply));
+    return;
+  }
   if (IsCandidate(render_frame_host()) && method == "dropLite.setActive" &&
       args.size() == 1) {
     if (auto active = args.FindBool("active")) {
