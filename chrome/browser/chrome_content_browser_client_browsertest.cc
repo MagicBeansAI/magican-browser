@@ -1376,7 +1376,18 @@ class TestEdgePlatform : public magican::edge::EdgeBrowserPlatform {
 
 }  // namespace
 
-IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
+class MagicanDevicesEnrollmentBrowserTest
+    : public ChromeContentBrowserClientBrowserTest {
+ public:
+  void SetUpOnMainThread() override {
+    // The test body runs after DisableModifications. A rule added there
+    // CHECK-fails in RuleBasedHostResolverProc.
+    host_resolver()->AddRule("*", "127.0.0.1");
+    ChromeContentBrowserClientBrowserTest::SetUpOnMainThread();
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(MagicanDevicesEnrollmentBrowserTest,
                        MagicanDevicesEnrollmentUsesSelectedOrigin) {
   base::ScopedAllowBlockingForTesting allow_blocking;
   base::ScopedTempDir runtime_root;
@@ -1387,7 +1398,6 @@ IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
   ASSERT_TRUE(base::WriteFile(marker, "browser\n"));
   ASSERT_TRUE(base::SetPosixFilePermissions(marker, 0600));
 
-  host_resolver()->AddRule("*", "127.0.0.1");
   net::EmbeddedTestServer https_server(net::EmbeddedTestServer::TYPE_HTTPS);
   https_server.SetSSLConfig(net::EmbeddedTestServer::CERT_TEST_NAMES);
   https_server.AddDefaultHandlers(GetChromeTestDataDir());
