@@ -247,7 +247,9 @@ source_set("browser_tests") {
     deps += [
       "//base",
       "//base/test:test_support",
+      "//chrome/browser/magican/common",
       "//chrome/browser/magican/thread_binding",
+      "//chrome/browser/profiles:profile",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/common",

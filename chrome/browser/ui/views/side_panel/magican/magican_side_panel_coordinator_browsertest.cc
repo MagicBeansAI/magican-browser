@@ -8,10 +8,13 @@
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
@@ -32,6 +35,31 @@
 #include "url/origin.h"
 
 namespace {
+
+// CanCaptureThreadBinding fail-closes unless this profile is the automation
+// profile. The socket host is what registers that in a normal launch.
+class ThreadPanelAutomationLink : public magican::AutomationLink {
+ public:
+  explicit ThreadPanelAutomationLink(Profile* profile) : profile_(profile) {
+    magican::SetAutomationLink(this);
+  }
+
+  ~ThreadPanelAutomationLink() override {
+    if (magican::GetAutomationLink() == this) {
+      magican::SetAutomationLink(nullptr);
+    }
+  }
+
+  bool SendControlEvent(std::string_view,
+                        const base::DictValue&) override {
+    return false;
+  }
+
+  Profile* GetAutomationProfile() override { return profile_; }
+
+ private:
+  const raw_ptr<Profile> profile_;
+};
 
 class MagicanThreadPanelBrowserTest : public InProcessBrowserTest {
  public:
@@ -55,10 +83,18 @@ class MagicanThreadPanelBrowserTest : public InProcessBrowserTest {
     base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(
         "magican-ui-origin",
         url::Origin::Create(embedded_test_server()->base_url()).Serialize());
+    automation_link_ =
+        std::make_unique<ThreadPanelAutomationLink>(browser()->profile());
+  }
+
+  void TearDownOnMainThread() override {
+    automation_link_.reset();
+    InProcessBrowserTest::TearDownOnMainThread();
   }
 
  private:
   base::test::ScopedFeatureList feature_list_;
+  std::unique_ptr<ThreadPanelAutomationLink> automation_link_;
 };
 
 IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest, PopupHasNoPanelOpener) {
