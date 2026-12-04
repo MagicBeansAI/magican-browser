@@ -296,6 +296,8 @@
 .request-strip { height: 28px; flex: 0 0 28px; background: var(--ink-1); border-bottom: 1px solid var(--line-soft); display: flex; align-items: center; justify-content: end; gap: 10px; padding-inline: 12px; font-size: 11px; color: var(--fg-2); }
 .request-strip button { font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
 .body { grid-template-columns: auto minmax(0, 1fr); }
+.body > .loom { grid-area: 1 / 1; }
+.body > .stage { grid-area: 1 / 2; }
 .stage-inner { animation: none; }
 .stage-inner.paper { background: var(--mg-bg); scrollbar-gutter: stable; }
 .loom { padding-inline: 8px; width: 35px; transition: none; gap: 6px; }
@@ -333,6 +335,11 @@
 .feed-meta { display: flex; align-items: center; gap: 8px; height: 35px; color: var(--mg-ink-2); font-size: 12px; }
 .feed-meta [data-new], .drop-meta [data-new] { margin-left: auto; }
 .drop-head { padding-block: 10px; }
+.drop-head-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.drop-name { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr 1fr; column-gap: 8px; }
+.drop-name .launch-mark { grid-row: span 2; width: 68px; }
+.drop-name h2 { align-self: end; }
+.drop-name .drop-count { align-self: start; white-space: nowrap; font-size: 11px; }
 .drop-meta { height: 35px; flex-wrap: nowrap; }
 .drop-cooking { font-size: 12px; }
 .drop-count { min-height: 21px; }
@@ -406,8 +413,8 @@ body:has(#win:not([data-state="ready"])) .stp.working::before { background: tran
 @media (max-width: 730px) {
   .startup-deck { padding-inline: 12px; }
   .intro { align-items: start; }
+  #win .body { grid-template-columns: 35px minmax(0, 1fr); }
   #win .loom.open { position: absolute; z-index: 3; inset-block: 0; overflow: auto; box-shadow: 3px 0 18px #0003; }
-  #win .loom.open + .stage { margin-left: 35px; }
   .win .navbar { gap: 4px; padding-inline: 5px; }
   .navbar .navbtn { display: none; }
   .mbtn .lbl, .tabs .drv, .circle { display: none; }
@@ -419,7 +426,9 @@ body:has(#win:not([data-state="ready"])) .stp.working::before { background: tran
   .launch-mark { width: 54px; flex-basis: 54px; }
   .verbs button, .omni-chip, .mbtn { padding-inline: 4px; }
   .nt { padding-inline: 10px; }
-  .drop-head-row { gap: 2px; }
+  .drop-head-row { gap: 6px; }
+  .drop-name .launch-mark { width: 54px; }
+  .drop-name { column-gap: 6px; }
 }
 :root {
   --spring-bouncy: linear(0, 0.25 5%, 0.75 13%, 1.08 22%, 1.12 28%, 1.02 40%, 0.98 50%, 1.01 62%, 1);
