@@ -83,8 +83,9 @@ class MagicanThreadPanelBrowserTest : public InProcessBrowserTest {
     base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(
         "magican-ui-origin",
         url::Origin::Create(embedded_test_server()->base_url()).Serialize());
-    automation_link_ =
-        std::make_unique<ThreadPanelAutomationLink>(browser()->profile());
+    Profile* profile = browser()->GetProfile();
+    ASSERT_TRUE(profile);
+    automation_link_ = std::make_unique<ThreadPanelAutomationLink>(profile);
   }
 
   void TearDownOnMainThread() override {
