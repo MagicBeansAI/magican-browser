@@ -21,6 +21,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/current_thread.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/scoped_command_line.h"
 #include "base/threading/thread_restrictions.h"
 #include "build/build_config.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
@@ -32,6 +33,7 @@
 #include "chrome/browser/metrics/chrome_metrics_service_accessor.h"
 #include "chrome/browser/prefs/chrome_pref_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_paths.h"
@@ -50,12 +52,21 @@
 #include "components/variations/pref_names.h"
 #include "components/variations/seed_reader_writer.h"
 #include "components/variations/variations_switches.h"
+#include "content/public/browser/page_navigator.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_launcher.h"
+#include "content/public/test/test_navigation_observer.h"
+#include "net/test/embedded_test_server/embedded_test_server.h"
+#include "net/test/embedded_test_server/http_request.h"
+#include "net/test/embedded_test_server/http_response.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
+#include "url/gurl.h"
+#include "url/origin.h"
 
 typedef InProcessBrowserTest FirstRunBrowserTest;
 
@@ -234,10 +245,46 @@ typedef FirstRunInitialPrefsBrowserTestT<kImportNothing>
 IN_PROC_BROWSER_TEST_F(FirstRunInitialPrefsImportNothing,
                        ImportNothingAndShowNewTabPage) {
   EXPECT_EQ(AUTO_IMPORT_CALLED, auto_import_state());
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
-                                           chrome::ChromeUINewTabURLAsGURL()));
-  content::WebContents* tab = browser()->tab_strip_model()->GetWebContentsAt(0);
-  EXPECT_TRUE(WaitForLoadStop(tab));
+
+  // The browser-test defaults turn off Phase 3, so a desktop New Tab opens
+  // Magican Home. Serve that page without requiring a running Magician engine.
+  embedded_test_server()->RegisterRequestHandler(base::BindRepeating(
+      [](const net::test_server::HttpRequest& request)
+          -> std::unique_ptr<net::test_server::HttpResponse> {
+        if (request.GetURL().path() != "/home") {
+          return nullptr;
+        }
+        auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+        response->set_content_type("text/html");
+        response->set_content("<!doctype html><title>Magican Home</title>");
+        return response;
+      }));
+  ASSERT_TRUE(embedded_test_server()->Start());
+  base::test::ScopedCommandLine command_line;
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(
+      switches::kMagicanUiOrigin,
+      url::Origin::Create(embedded_test_server()->base_url()).Serialize());
+
+  content::WebContents* tab =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  ASSERT_TRUE(tab);
+  content::WaitForLoadStop(tab);
+  // Observe the commit directly because the generic navigation helper matches
+  // the stock initial URL without the browser-initiated rewrite scope.
+  content::TestNavigationObserver observer(tab);
+  ASSERT_EQ(tab,
+            browser()->OpenURL(content::OpenURLParams::CreateBrowserInitiated(
+                                   chrome::ChromeUINewTabURLAsGURL(),
+                                   WindowOpenDisposition::kCurrentTab,
+                                   ui::PAGE_TRANSITION_TYPED),
+                               /*navigation_handle_callback=*/{}));
+  observer.Wait();
+  ASSERT_TRUE(observer.last_navigation_succeeded());
+  GURL::Replacements page_only;
+  page_only.ClearQuery();
+  page_only.ClearRef();
+  EXPECT_EQ(embedded_test_server()->GetURL("/home"),
+            observer.last_navigation_url().ReplaceComponents(page_only));
 }
 
 // Test first run with some tracked preferences.
