@@ -7,7 +7,7 @@
 
 #include <string_view>
 
-#include "content/public/browser/web_ui_config.h"
+#include "content/public/browser/webui_config.h"
 #include "content/public/browser/web_ui_controller.h"
 
 namespace magican::browser_ui {
