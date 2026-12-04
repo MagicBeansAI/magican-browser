@@ -16,7 +16,9 @@ source_set("drop_lite") {
   deps = [
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/helpers:drop_speech",
+    "//chrome/browser/magican/thread_binding",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
     "//chrome/common:constants",
     "//chrome/common:magican_ui_origin",
     "//components/tabs:public",
