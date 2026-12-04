@@ -70,6 +70,8 @@ class DropLiteDocument final
   bool Current() const;
   bool Foreground() const;
   bool Emit(std::string_view name, base::DictValue payload = {});
+  // Delivers one queued event. When the queue is empty, a recorded listen
+  // loss is emitted first so a dropped terminal event still reaches the page.
   void RequestEvent(Reply reply);
   void SetActive(bool active);
   bool SetFrame(const base::DictValue& args);
@@ -94,6 +96,8 @@ class DropLiteDocument final
   // A cleared queue is a dropped event. Record every call it carried.
   void RememberDiscardedListen();
   // Playback already stopped, so the next listen event has to carry the loss.
+  // RequestEvent emits that event before parking on an empty queue, and
+  // again after a pop opens a slot.
   void FlushLostListen();
 
   struct SpokenClaim {

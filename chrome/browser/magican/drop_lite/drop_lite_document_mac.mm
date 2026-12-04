@@ -327,13 +327,23 @@ bool DropLiteDocument::Emit(std::string_view name, base::DictValue payload) {
 void DropLiteDocument::RequestEvent(Reply reply) {
   if (pending_) {
     std::move(reply).Run(Refused());
-  } else if (events_.empty()) {
-    pending_ = std::move(reply);
-  } else {
+    return;
+  }
+  // A terminal listen emit can fail once the eight slots are full. The call
+  // id is already cleared, so the next read has to deliver that loss before
+  // this reply parks on an empty queue.
+  if (events_.empty()) {
+    FlushLostListen();
+  }
+  if (!events_.empty()) {
     auto event = std::move(events_.front());
     events_.pop_front();
     std::move(reply).Run(Accepted().Set("event", std::move(event)));
+    // The pop opened a slot. A loss that could not be queued rides the next read.
+    FlushLostListen();
+    return;
   }
+  pending_ = std::move(reply);
 }
 
 void DropLiteDocument::Invoke(std::string_view method,
