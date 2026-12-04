@@ -848,8 +848,12 @@ void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
   }
   ++Pending().normal;
   auto replies = base::SplitOnceCallback(std::move(reply));
+  // UrlSessionTransport::Send waits on a WaitableEvent. MayBlock alone
+  // still disallows that wait.
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
-          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
           base::BindOnce(
               [](GURL origin, GURL browser_edge_origin) {
                 return IsConnectedSettingsOrigin(
@@ -994,7 +998,9 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
   if (edge_action) {
     auto replies = base::SplitOnceCallback(std::move(reply));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
-            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
             base::BindOnce(
                 [](GURL origin, GURL caller_origin, GURL browser_edge_origin) {
                   if (!caller_origin.is_empty() &&
@@ -1017,7 +1023,9 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
 
   auto replies = base::SplitOnceCallback(std::move(reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
-          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
           base::BindOnce(&RunBlocking, *command, std::move(args),
                          browser_edge_origin, caller_origin, *surface,
                          Profile::FromBrowserContext(frame.GetBrowserContext())
