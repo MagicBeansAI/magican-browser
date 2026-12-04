@@ -72,7 +72,7 @@ class HostSpeechJob : public base::RefCountedThreadSafe<HostSpeechJob> {
 };
 
 // The signed connection has independent, bounded queues for status,
-// transcription and synthesis. Only checked HTTP handlers may submit work.
+// transcription and synthesis. Callers enforce their own surface and scope.
 scoped_refptr<HostSpeechJob> SubmitHostSpeech(HostSpeechOperation operation,
                                               std::string_view body);
 

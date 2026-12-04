@@ -44,10 +44,20 @@ mic idle. The renderer receives only the released capture's transcript.
 Removing the composer, moving focus away or closing the window cancels
 capture. The port does not register a wake phrase or start background audio.
 
-Optional voice preview, explicit permission and sign-in operations return
-unavailable until their services are connected. The standalone onboarding
-bundle continues to use its fixtures. No stub claims installation readiness
-or saves first-run completion.
+The `voicePreview` port uses the same signed helper connection for local voice
+status and synthesis. The active packaged main frame must consume a user
+activation to enable an individual preview target. The browser exposes up to
+four installed English voices and accepts a bounded caption and one of those
+voice IDs or the system default. It plays synthesized audio in the browser
+process and emits playback state for the current request. An explicit stop
+matches both the preview target and request IDs. A new sample, mute,
+microphone capture, focus loss, scene exit or document teardown stops active
+audio and cancels pending work. The preview does not request microphone access.
+The separate Apple Speech executable is built for macOS 14 and later.
+The UI keeps captions usable on systems where the helper cannot run.
+
+The explicit permission stub returns unavailable. The standalone onboarding
+preview continues to use its fixtures.
 
 ## Appearance
 

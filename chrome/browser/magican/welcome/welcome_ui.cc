@@ -163,9 +163,22 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   if (operation == "getSnapshot") {
     return args.empty();
   }
-  if (operation == "previewVoice") {
-    return args.size() == 2 && IsShortString(args.Find("voice_id")) &&
-           IsShortString(args.Find("text"), 1000);
+  if (operation == "voicePreviewEnable" || operation == "voicePreviewDisable") {
+    return args.size() == 1 && IsSpeechId(args.FindString("targetId"));
+  }
+  if (operation == "voicePreviewStop") {
+    return args.size() == 2 && IsSpeechId(args.FindString("targetId")) &&
+           IsSpeechId(args.FindString("requestId"));
+  }
+  if (operation == "voicePreviewPlay") {
+    const auto* voice = args.FindString("voiceId");
+    const auto* text = args.FindString("text");
+    return args.size() == 4 && IsSpeechId(args.FindString("targetId")) &&
+           IsSpeechId(args.FindString("requestId")) && voice &&
+           voice->size() <= 200 && text &&
+           IsShortString(args.Find("text"), 700) && base::IsStringUTF8(*text) &&
+           text->find_first_of("\r\n") == std::string::npos &&
+           text->find('\0') == std::string::npos;
   }
   if (operation == "requestPermission") {
     return args.size() == 1 && IsOneOf(args.Find("permission"), {"microphone"});
@@ -317,6 +330,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
   }
 
+  WelcomeSpeech& EnsureSpeech(content::WebContents& contents) {
+    if (!speech_) {
+      speech_ = std::make_unique<WelcomeSpeech>(
+          &contents, base::BindRepeating(&WelcomeMessageHandler::EmitSpeech,
+                                         base::Unretained(this)));
+    }
+    return *speech_;
+  }
+
   void ReplyError(const base::Value& callback_id,
                   std::string_view code,
                   std::string_view message) {
@@ -361,6 +383,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                    *contents);
       return;
     }
+    if (operation.starts_with("voicePreview")) {
+      HandleVoicePreview(values[0], operation, values[2].GetDict(), *frame,
+                         *contents);
+      return;
+    }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
     if (operation == "getAppearance") {
       if (!appearance_observation_) {
@@ -393,14 +420,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
               .Set("value", theme::ProfileAppearanceValue(*profile)));
       return;
     }
-    if ((operation == "previewVoice" || operation == "requestPermission" ||
-         operation == "continueStep" || operation == "command") &&
+    if ((operation == "requestPermission" || operation == "continueStep" ||
+         operation == "command") &&
         !frame->ConsumeTransientUserActivation()) {
       ReplyError(values[0], "interaction_required",
                  "Select that action in Welcome to continue.");
       return;
     }
-    if (operation == "previewVoice" || operation == "requestPermission") {
+    if (operation == "requestPermission") {
       ReplyError(values[0], "setup_api_unavailable",
                  "Use the device’s settings to continue.");
       return;
@@ -447,12 +474,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                     content::WebContents& contents) {
     const auto& target = *args.FindString("targetId");
     if (operation == "speechAttach") {
-      if (!speech_) {
-        speech_ = std::make_unique<WelcomeSpeech>(
-            &contents, base::BindRepeating(&WelcomeMessageHandler::EmitSpeech,
-                                           base::Unretained(this)));
-      }
-      speech_->Attach(target);
+      EnsureSpeech(contents).Attach(target);
     } else if (operation == "speechStart") {
       if (!frame.ConsumeTransientUserActivation()) {
         ReplyError(callback_id, "interaction_required",
@@ -471,6 +493,44 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         speech_->Release(target, *args.FindString("captureId"));
       } else if (operation == "speechCancel") {
         speech_->Cancel(target, *args.FindString("captureId"));
+      }
+    }
+    ResolveJavascriptCallback(
+        callback_id,
+        base::DictValue().Set("ok", true).Set("value", base::Value()));
+  }
+
+  void HandleVoicePreview(const base::Value& callback_id,
+                          std::string_view operation,
+                          const base::DictValue& args,
+                          content::RenderFrameHost& frame,
+                          content::WebContents& contents) {
+    const auto& target = *args.FindString("targetId");
+    if (operation == "voicePreviewEnable") {
+      if (!frame.ConsumeTransientUserActivation()) {
+        ReplyError(callback_id, "interaction_required",
+                   "Select Hear a voice to play a preview.");
+        return;
+      }
+      if (!EnsureSpeech(contents).EnablePreview(target)) {
+        ReplyError(callback_id, "voice_unavailable",
+                   "Voice preview is unavailable. You can read the captions.");
+        return;
+      }
+    } else if (operation == "voicePreviewPlay") {
+      if (!speech_ ||
+          !speech_->PlayPreview(target, *args.FindString("requestId"),
+                                *args.FindString("text"),
+                                *args.FindString("voiceId"))) {
+        ReplyError(callback_id, "voice_unavailable",
+                   "Voice preview is unavailable. You can read the captions.");
+        return;
+      }
+    } else if (speech_) {
+      if (operation == "voicePreviewStop") {
+        speech_->StopPreview(target, *args.FindString("requestId"));
+      } else if (operation == "voicePreviewDisable") {
+        speech_->DisablePreview(target);
       }
     }
     ResolveJavascriptCallback(
