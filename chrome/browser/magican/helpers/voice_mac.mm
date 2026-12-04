@@ -377,7 +377,7 @@ Message VoiceSessionMac::Handle(const Message& request) {
       return Error(request, "voice_owned");
     }
     auto runtime = HelperSpeechAudio().CreateVoiceRuntime();
-    if (!runtime) {
+    if (!runtime.has_value()) {
       return Error(request, "voice_unavailable");
     }
     runtime_ = std::move(*runtime);
@@ -595,8 +595,9 @@ std::optional<Message> VoiceSessionMac::TakeEvent() {
     recording_ = false;
     note_file_ =
         base::File(note_path_, base::File::FLAG_OPEN | base::File::FLAG_READ);
-    const int64_t size = note_file_.GetLength();
-    if (size <= 44 || size > static_cast<int64_t>(kMaxVoiceNoteBytes)) {
+    const int64_t note_length = note_file_.GetLength();
+    if (note_length <= 44 ||
+        note_length > static_cast<int64_t>(kMaxVoiceNoteBytes)) {
       RemoveNoteFile();
       return Message{Message::Kind::kEvent, 0, "voice.error",
                      base::DictValue()
@@ -604,7 +605,7 @@ std::optional<Message> VoiceSessionMac::TakeEvent() {
                          .Set("code", "recording_size_invalid")};
     }
     note_offset_ = 0;
-    note_bytes_ = size;
+    note_bytes_ = note_length;
     return ReadNoteChunk();
   }
   if (*name == "voice.recording.ready" && *duty_ == Duty::kSpeech) {
