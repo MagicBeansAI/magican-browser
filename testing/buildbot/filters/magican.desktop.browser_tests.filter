@@ -1,0 +1,3 @@
+# Magican desktop verification uses --test-launcher-filter-file with this file.
+# Magican desktop New Tab opens loopback Home or Feed instead of the stock NTP.
+-FirstRunInitialPrefsImportNothing.ImportNothingAndShowNewTabPage
