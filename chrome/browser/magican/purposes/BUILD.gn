@@ -34,6 +34,7 @@ source_set("purposes") {
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common:constants",
     "//chrome/common:magican_features",
+    "//chrome/common:magican_ui_origin",
     "//components/sync/service",
     "//components/tab_groups",
     "//components/tabs:public",

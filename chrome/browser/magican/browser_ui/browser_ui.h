@@ -1,0 +1,32 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_BROWSER_UI_BROWSER_UI_H_
+#define CHROME_BROWSER_MAGICAN_BROWSER_UI_BROWSER_UI_H_
+
+#include <string_view>
+
+#include "content/public/browser/web_ui_config.h"
+#include "content/public/browser/web_ui_controller.h"
+
+namespace magican::browser_ui {
+
+// An exact asset wins. Unknown paths can fall back to the SPA document only
+// when they look like a client route, never an API or generated asset path.
+std::string_view ResolveAssetPath(std::string_view path, bool asset_exists);
+
+class BrowserUI : public content::WebUIController {
+ public:
+  explicit BrowserUI(content::WebUI* web_ui);
+};
+
+class BrowserUIConfig : public content::DefaultWebUIConfig<BrowserUI> {
+ public:
+  BrowserUIConfig();
+  bool IsWebUIEnabled(content::BrowserContext* browser_context) override;
+};
+
+}  // namespace magican::browser_ui
+
+#endif  // CHROME_BROWSER_MAGICAN_BROWSER_UI_BROWSER_UI_H_

@@ -42,12 +42,7 @@ namespace {
 constexpr size_t kThemeCallsPerSecond = 8;
 
 GURL ResolvedUiOrigin() {
-  const GURL requested(
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          switches::kMagicanUiOrigin));
-  return chrome::IsValidMagicanUiOrigin(requested)
-             ? requested
-             : GURL("http://127.0.0.1:3002");
+  return chrome::GetMagicanUiOrigin();
 }
 
 // Primary main frame of the validated UI origin, on a regular profile.
@@ -69,7 +64,9 @@ bool IsAdmittedThemeDocument(content::RenderFrameHost& frame) {
     return false;
   }
   const GURL& url = frame.GetLastCommittedURL();
-  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
+  if (!url.is_valid() ||
+      (!url.SchemeIsHTTPOrHTTPS() && !chrome::IsPackagedMagicanUiUrl(url)) ||
+      url.has_username() ||
       url.has_password()) {
     return false;
   }

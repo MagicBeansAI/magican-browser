@@ -4,6 +4,8 @@
 
 #include "chrome/renderer/magican_settings_bindings.h"
 
+#include "chrome/common/magican_ui_origin.h"
+
 #include <array>
 #include <string>
 #include <utility>
@@ -31,8 +33,9 @@ constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 
 bool IsDropLiteCandidate(const GURL& url) {
   const auto path = url.path();
-  return url.SchemeIsHTTPOrHTTPS() && (path == "/home" || path == "/home/" ||
-                                       path == "/feed" || path == "/feed/");
+  return (url.SchemeIsHTTPOrHTTPS() || chrome::IsPackagedMagicanUiUrl(url)) &&
+         (path == "/home" || path == "/home/" || path == "/feed" ||
+          path == "/feed/");
 }
 
 // The native function is captured by the public methods. The privileged
@@ -110,7 +113,7 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
   const auto path = url.path();
   const bool server_candidate =
-      url.SchemeIsHTTPOrHTTPS() &&
+      (url.SchemeIsHTTPOrHTTPS() || chrome::IsPackagedMagicanUiUrl(url)) &&
       (path == "/settings" || path == "/settings/" || path == "/hud" ||
        path == "/hud/" || path == "/login" || path == "/login/");
   const bool setup_candidate =

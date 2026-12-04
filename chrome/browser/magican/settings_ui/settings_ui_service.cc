@@ -159,8 +159,7 @@ bool AllowsCommand(SettingsSurface surface, Command command) {
 }
 
 std::optional<GURL> UiOriginOverride() {
-  GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-      "magican-ui-origin"));
+  GURL origin = chrome::GetMagicanUiOrigin();
   return chrome::IsValidMagicanUiOrigin(origin) ? std::make_optional(origin)
                                                 : std::nullopt;
 }
@@ -343,8 +342,11 @@ std::unique_ptr<credential::FetchTransport> HealthTransport(
 bool IsConnectedSettingsOrigin(const GURL& caller_origin,
                                const std::optional<GURL>& selected,
                                const GURL& browser_edge_origin) {
+  const GURL effective_origin = chrome::IsPackagedMagicanUiUrl(caller_origin)
+                                   ? GURL(chrome::kMagicianEngineOrigin)
+                                   : caller_origin;
   return selected &&
-         url::Origin::Create(*selected).IsSameOriginWith(caller_origin) &&
+         url::Origin::Create(*selected).IsSameOriginWith(effective_origin) &&
          EngineConnected(*selected,
                          *HealthTransport(*selected, browser_edge_origin)) &&
          edge::ReadSelectedSettingsEngine() == selected;
@@ -549,8 +551,11 @@ base::DictValue RunBlocking(Command command,
                             base::FilePath profile_path) {
   const auto selected = edge::ReadSelectedSettingsEngine();
   if (command == Command::kEngineSignIn) {
+    const GURL effective_origin = chrome::IsPackagedMagicanUiUrl(caller_origin)
+                                     ? GURL(chrome::kMagicianEngineOrigin)
+                                     : caller_origin;
     if (!selected || !IsLoopback(*selected) ||
-        !url::Origin::Create(*selected).IsSameOriginWith(caller_origin)) {
+        !url::Origin::Create(*selected).IsSameOriginWith(effective_origin)) {
       return SettingsUiError(kEngineUnavailable).Set("useWebLogin", true);
     }
     const auto origin = credential::ParseApiOrigin(selected->spec());
@@ -819,7 +824,9 @@ void FinishEdgeAction(content::WeakDocumentPtr document,
 }  // namespace
 
 bool IsServerSettingsUrl(const GURL& url) {
-  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && !url.has_username() &&
+  return url.is_valid() &&
+         (url.SchemeIsHTTPOrHTTPS() || chrome::IsPackagedMagicanUiUrl(url)) &&
+         !url.has_username() &&
          !url.has_password() &&
          (url.path() == "/settings" || url.path() == "/settings/");
 }
@@ -837,6 +844,10 @@ void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
     return;
   }
   const GURL origin = frame.GetLastCommittedOrigin().GetURL();
+  if (chrome::IsPackagedMagicanUiUrl(origin) && frame.GetWebUI()) {
+    std::move(reply).Run(true);
+    return;
+  }
   if (*surface == SettingsSurface::kServerSettings &&
       IsUiOriginOverride(origin)) {
     std::move(reply).Run(true);
@@ -913,7 +924,9 @@ std::optional<SettingsSurface> GetSettingsSurface(
   if (IsServerSettingsUrl(url)) {
     return SettingsSurface::kServerSettings;
   }
-  if (url.SchemeIsHTTPOrHTTPS() && IsLoopback(url) && !url.has_username() &&
+  if (((url.SchemeIsHTTPOrHTTPS() && IsLoopback(url)) ||
+       (chrome::IsPackagedMagicanUiUrl(url) && frame.GetWebUI())) &&
+      !url.has_username() &&
       !url.has_password() &&
       (url.path() == "/login" || url.path() == "/login/")) {
     return SettingsSurface::kLocalLogin;
@@ -949,7 +962,9 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
                                  ? frame.GetLastCommittedOrigin().GetURL()
                                  : GURL();
   if (*command == Command::kEngineSignIn &&
-      (!IsLoopback(caller_origin) || !frame.ConsumeTransientUserActivation())) {
+      ((!IsLoopback(caller_origin) &&
+        !chrome::IsPackagedMagicanUiUrl(caller_origin)) ||
+       !frame.ConsumeTransientUserActivation())) {
     std::move(reply).Run(SettingsUiError("Select Sign in on this Mac"));
     return;
   }

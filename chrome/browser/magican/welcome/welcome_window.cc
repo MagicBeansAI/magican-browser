@@ -63,10 +63,7 @@ bool preview_auto_opened = false;
 FirstRunWelcomePolicy first_run_policy;
 
 GURL HarnessSettingsUrl() {
-  const auto& command_line = *base::CommandLine::ForCurrentProcess();
-  return chrome::ResolveMagicanUiOrigin(
-             command_line.GetSwitchValueASCII(switches::kMagicanUiOrigin))
-      .Resolve("/settings#harness-auth");
+  return chrome::GetMagicanUiOrigin().Resolve("/settings#harness-auth");
 }
 
 std::optional<GURL> DevUrl(const base::CommandLine& command_line) {
@@ -75,9 +72,7 @@ std::optional<GURL> DevUrl(const base::CommandLine& command_line) {
   }
 #if defined(MAGICAN_ENABLE_WELCOME_DEV_URL)
   const GURL url(command_line.GetSwitchValueASCII(kWelcomeDevUrlSwitch));
-  const GURL live_ui = chrome::ResolveMagicanUiOrigin(
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          switches::kMagicanUiOrigin));
+  const GURL live_ui = chrome::GetMagicanUiOrigin();
   if (IsIsolatedWelcomePreviewUrl(url, live_ui)) {
     return url;
   }

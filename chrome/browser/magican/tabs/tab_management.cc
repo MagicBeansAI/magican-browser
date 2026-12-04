@@ -12,7 +12,6 @@
 #include <utility>
 #include <vector>
 
-#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
 #include "base/i18n/time_formatting.h"
@@ -43,7 +42,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
-#include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_utils.h"
@@ -107,9 +106,7 @@ bool IsEligibleContents(content::WebContents* contents,
       contents->GetBrowserContext() != profile || !Resolver()) {
     return false;
   }
-  const GURL ui_origin(
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          switches::kMagicanUiOrigin));
+  const GURL ui_origin = chrome::GetMagicanUiOrigin();
   const GURL& url = contents->GetLastCommittedURL();
   return url.is_valid() && !url.SchemeIs("data") &&
          !automation::IsMagicianUiUrl(url, ui_origin) &&

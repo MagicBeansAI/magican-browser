@@ -958,11 +958,9 @@ bool IsIsolatedWebAppUrl(const GURL& url) {
 }
 #endif
 
-// Magican: Ordinary UI aliases resolve to the loopback app origin.
+// Magican: Ordinary UI aliases resolve to the packaged app or a dev preview.
 GURL GetMagicanUiOrigin() {
-  return chrome::ResolveMagicanUiOrigin(
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          switches::kMagicanUiOrigin));
+  return chrome::GetMagicanUiOrigin();
 }
 
 #if BUILDFLAG(IS_MAC)
@@ -1072,7 +1070,8 @@ bool HandleMagicanURLReverseRewrite(GURL* url,
 
   // Returning true with the URL as-is also clears the old virtual URL on a
   // redirect away from the UI origin.
-  if (!url->SchemeIsHTTPOrHTTPS() || url->has_username() ||
+  if ((!url->SchemeIsHTTPOrHTTPS() && !chrome::IsPackagedMagicanUiUrl(*url)) ||
+      url->has_username() ||
       url->has_password() ||
       !url::Origin::Create(GetMagicanUiOrigin()).IsSameOriginWith(*url) ||
       url->path() == "/") {
@@ -8710,6 +8709,13 @@ content::ContentBrowserClient::LocalNetworkAccessRequestPolicyOverride
 ChromeContentBrowserClient::ShouldOverrideLocalNetworkAccessRequestPolicy(
     content::BrowserContext* browser_context,
     const url::Origin& origin) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // The app's CSP pins its local services. The generic chrome-untrusted
+  // classification is public and would prompt for the loopback engine.
+  if (!origin.opaque() && chrome::IsPackagedMagicanUiUrl(origin.GetURL())) {
+    return LocalNetworkAccessRequestPolicyOverride::kForceAllow;
+  }
+#endif
 #if BUILDFLAG(IS_ANDROID)
   if (base::android::device_info::is_automotive()) {
     return content::ContentBrowserClient::

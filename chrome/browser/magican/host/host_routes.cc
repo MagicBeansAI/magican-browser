@@ -18,6 +18,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -71,9 +72,13 @@ std::string StripTrailingSlashes(std::string value) {
 std::optional<std::string> EngineBase(const settings::RouteSettings& settings) {
   const std::string raw =
       StripTrailingSlashes(Trimmed(settings.engine_base_url));
-  const GURL url(raw.empty() ? "http://127.0.0.1:" +
-                                   std::to_string(settings.magician_port)
-                             : raw);
+  GURL url(raw.empty() ? chrome::kMagicianEngineOrigin : raw);
+  if (raw.empty() && settings.magician_port != chrome::kMagicianEnginePort) {
+    const std::string port = std::to_string(settings.magician_port);
+    GURL::Replacements override_port;
+    override_port.SetPortStr(port);
+    url = url.ReplaceComponents(override_port);
+  }
   if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || !url.has_host() ||
       url.has_username() || url.has_password() || url.path() != "/" ||
       url.has_query() || url.has_ref() || url.EffectiveIntPort() <= 0) {
@@ -84,22 +89,6 @@ std::optional<std::string> EngineBase(const settings::RouteSettings& settings) {
     return std::nullopt;
   }
   return url::Origin::Create(url).Serialize();
-}
-
-std::string AppUrl(const settings::RouteSettings& settings) {
-  std::string base = Trimmed(settings.ui_url);
-  if (base.empty()) {
-    base = "http://127.0.0.1:5173";
-  }
-  base = StripTrailingSlashes(std::move(base));
-  for (const char* suffix : {"/today", "/home", "/desk"}) {
-    if (base.size() >= std::char_traits<char>::length(suffix) &&
-        base.ends_with(suffix)) {
-      base.resize(base.size() - std::char_traits<char>::length(suffix));
-      break;
-    }
-  }
-  return base + "/home";
 }
 
 std::string HealthBody() {
@@ -130,8 +119,9 @@ std::string StatusBody(const settings::RouteSettings& settings) {
   gateway.Set("port", settings.gateway_port);
   gateway.Set("local_url", settings.local_url);
   gateway.Set("runtime_url", settings.runtime_url);
-  gateway.Set("ui_url", settings.ui_url);
-  gateway.Set("app_url", AppUrl(settings));
+  const GURL ui_origin = chrome::GetMagicanUiOrigin();
+  gateway.Set("ui_url", url::Origin::Create(ui_origin).Serialize());
+  gateway.Set("app_url", ui_origin.Resolve("/home").spec());
   base::DictValue body;
   body.Set("gateway", std::move(gateway));
 #if BUILDFLAG(IS_LINUX)

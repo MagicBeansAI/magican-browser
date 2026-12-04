@@ -490,8 +490,10 @@ inline constexpr char kMagicanNativeAutomation[] = "magican-native-automation";
 // Makes Chrome default browser
 inline constexpr char kMakeDefaultBrowser[] = "make-default-browser";
 
-// Magican: Use a different UI origin on localhost or 127.0.0.1.
+// Magican: preview a different UI origin on localhost or 127.0.0.1 in
+// non-official builds. kMagicanUiOrigin is the legacy alias.
 inline constexpr char kMagicanUiOrigin[] = "magican-ui-origin";
+inline constexpr char kMagicanUiDevUrl[] = "magican-ui-dev-url";
 
 // Requests a native messaging connection be established between the native
 // messaging host named by this switch and the extension with ID specified by

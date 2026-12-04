@@ -56,7 +56,6 @@
 namespace magican::offline {
 namespace {
 
-constexpr char kDefaultUiOrigin[] = "http://127.0.0.1:3002";
 constexpr char kDefaultTargetPath[] = "/feed";
 constexpr auto kHealthProbeTimeout = base::Seconds(2);
 constexpr size_t kMaxHealthBodyBytes = 8192;
@@ -298,11 +297,7 @@ StartMagicianCallback GetStartMagicianHandler() {
 }
 
 GURL GetUiOrigin() {
-  const GURL origin(
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          switches::kMagicanUiOrigin));
-  return chrome::IsValidMagicanUiOrigin(origin) ? origin
-                                                : GURL(kDefaultUiOrigin);
+  return chrome::GetMagicanUiOrigin();
 }
 
 Profile* LocalProfile(content::BrowserContext* context) {
@@ -495,7 +490,7 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
       return;
     }
     auto request = std::make_unique<network::ResourceRequest>();
-    request->url = GetUiOrigin().Resolve("/health");
+    request->url = GURL(chrome::kMagicianEngineOrigin).Resolve("/health");
     request->method = "GET";
     request->load_flags = net::LOAD_BYPASS_PROXY | net::LOAD_DISABLE_CACHE;
     request->credentials_mode = network::mojom::CredentialsMode::kOmit;
@@ -606,7 +601,7 @@ std::optional<std::string> SanitizeOfflineTargetPath(std::string_view raw_path) 
     }
   }
   // Parse against an inert origin and verify it stays strictly on that origin.
-  const GURL base("http://127.0.0.1:3002");
+  const GURL base(chrome::kMagicianEngineOrigin);
   const GURL candidate = base.Resolve(trimmed);
   if (!candidate.is_valid() ||
       !url::Origin::Create(base).IsSameOriginWith(candidate)) {
@@ -626,9 +621,10 @@ GURL BuildOfflinePageUrl(std::string_view target_path) {
 
 GURL ResolveOfflineTargetUrl(const GURL& ui_origin,
                              std::string_view raw_target) {
-  const GURL base = chrome::IsValidMagicanUiOrigin(ui_origin)
+  const GURL base = (chrome::IsValidMagicanUiOrigin(ui_origin) ||
+                     chrome::IsPackagedMagicanUiUrl(ui_origin))
                         ? ui_origin
-                        : GURL(kDefaultUiOrigin);
+                        : GURL(chrome::kMagicianEngineOrigin);
   std::optional<std::string> clean = SanitizeOfflineTargetPath(raw_target);
   const std::string path = clean.value_or(kDefaultTargetPath);
   const GURL resolved = base.Resolve(path);
@@ -752,6 +748,9 @@ void MaybeAddNavigationThrottle(content::NavigationThrottleRegistry& registry) {
     return;
   }
   const GURL ui_origin = GetUiOrigin();
+  if (chrome::IsPackagedMagicanUiUrl(ui_origin)) {
+    return;
+  }
   if (!IsAllowedOfflineThrottleInitiator(handle.IsRendererInitiated(),
                                          handle.GetInitiatorOrigin(),
                                          ui_origin)) {

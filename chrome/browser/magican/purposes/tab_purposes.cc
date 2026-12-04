@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <utility>
 
-#include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -22,7 +21,7 @@
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
-#include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
@@ -49,9 +48,7 @@ bool EnabledForProfile(Profile& profile) {
 }
 
 bool IsEligiblePage(content::WebContents& contents) {
-  const GURL ui_origin(
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          switches::kMagicanUiOrigin));
+  const GURL ui_origin = chrome::GetMagicanUiOrigin();
   return !NoAiTab(&contents) &&
          contents.GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
          !automation::IsMagicianUiUrl(contents.GetLastCommittedURL(),

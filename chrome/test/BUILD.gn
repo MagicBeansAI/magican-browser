@@ -3703,7 +3703,10 @@ test("unit_tests") {
     ]
   }
   if (is_mac || is_linux) {
-    deps += [ "//chrome/browser/magican/shell:unit_tests" ]
+    deps += [
+      "//chrome/browser/magican/browser_ui:unit_tests",
+      "//chrome/browser/magican/shell:unit_tests",
+    ]
   }
 
   fuzztests = [

@@ -91,7 +91,7 @@ bool IsMagicianUiUrl(const GURL& url, const GURL& ui_origin) {
 bool IsMagicianUiUrl(const GURL& url) {
   static constexpr auto kMagicianLoopbackPorts =
       std::to_array<int>({3002, 3003, 3013, 3017, 3027});
-  if (url.SchemeIs("magican")) {
+  if (url.SchemeIs("magican") || chrome::IsPackagedMagicanUiUrl(url)) {
     return true;
   }
   return url.SchemeIsHTTPOrHTTPS() && net::IsLocalhost(url) &&

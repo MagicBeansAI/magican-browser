@@ -92,6 +92,10 @@
       </if>
     </structures>
     <includes>
+      <if expr="is_macosx or is_linux">
+        <include name="IDR_MAGICAN_BROWSER_UI_ASSETS" file="${root_gen_dir}/chrome/browser/magican/browser_ui/assets.bin" use_base_dir="false" type="BINDATA" compress="false" />
+        <include name="IDR_MAGICAN_BROWSER_UI_INDEX" file="${root_gen_dir}/chrome/browser/magican/browser_ui/index.json" use_base_dir="false" type="BINDATA" />
+      </if>
       <if expr="is_macosx">
         <include name="IDR_MAGICAN_SETTINGS_HTML" file="resources/magican_settings/settings.html" type="BINDATA" />
         <include name="IDR_MAGICAN_SETTINGS_JS" file="resources/magican_settings/settings.js" type="BINDATA" />
