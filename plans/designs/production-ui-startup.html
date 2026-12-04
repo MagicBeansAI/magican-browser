@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Production startup · Magican browser</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="launch-mark.css">
+<link rel="stylesheet" href="production-startup.css">
+</head>
+<body>
+<main class="startup-deck">
+  <header class="intro">
+    <div>
+      <h1>When Magican opens</h1>
+      <p>Replay the first seconds of the whole window. Try a request or switch to the web tab while it runs.</p>
+    </div>
+    <span id="theme-name" class="theme-name"></span>
+  </header>
+
+  <div class="preview-toolbar">
+    <div class="choice-group" role="group" aria-label="Startup design">
+      <button type="button" data-option="feed">Feed first</button>
+      <button type="button" data-option="loom">Crew check-in</button>
+      <button type="button" data-option="orb">Orb only</button>
+    </div>
+    <div class="choice-group" role="group" aria-label="Display mode">
+      <button type="button" data-mode="lite">Lite</button>
+      <button type="button" data-mode="work">Work</button>
+    </div>
+    <button type="button" id="replay" class="replay">↻ Replay startup</button>
+    <button type="button" id="pause" disabled>Pause</button>
+  </div>
+  <div class="preview-states" role="group" aria-label="Startup state">
+    <button type="button" data-jump="cold">Cold</button>
+    <button type="button" data-jump="connecting">Connecting</button>
+    <button type="button" data-jump="snapshot">Snapshot</button>
+    <button type="button" data-jump="ready">Ready</button>
+    <button type="button" data-jump="degraded">Degraded</button>
+    <button type="button" data-jump="failed">Failed</button>
+  </div>
+  <p id="state-caption" aria-live="polite"></p>
+
+  <div class="win" id="win" aria-label="Magican browser window">
+    <div class="topbar">
+      <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="tabs" role="group" aria-label="Browser tabs">
+        <button class="tab" type="button" data-tab="home"><span class="mglogo" aria-hidden="true">M</span><span class="t">New tab</span></button>
+        <button class="tab" type="button" data-tab="drops"><span class="orb-mark" aria-hidden="true"></span><span class="t">Drops</span></button>
+        <button class="tab" type="button" data-tab="web"><span class="fav" aria-hidden="true">🌿</span><span class="t">Fieldnotes · Kyoto</span><span class="drv you">You</span></button>
+      </div>
+      <button class="newtab" type="button" data-tab="home" aria-label="Open New Tab">+</button>
+      <div class="circle" aria-label="Your circle"><span class="face me">GD</span></div>
+    </div>
+
+    <div class="navbar">
+      <button type="button" class="navbtn" id="back" aria-label="Back">←</button>
+      <button type="button" class="navbtn" id="forward" aria-label="Forward">→</button>
+      <form class="omni" id="omniform">
+        <div class="verbs" role="group" aria-label="Go, Do, Teach">
+          <button type="button" data-verb="go">Go</button>
+          <button type="button" data-verb="do">Do</button>
+          <button type="button" data-verb="teach">Teach</button>
+        </div>
+        <label class="url"><span class="sr-only">Magican omnibar</span><input id="sentence" autocomplete="off"></label>
+        <button class="omni-chip" type="submit" id="send">Go</button>
+      </form>
+      <button class="mbtn" id="quick-drop" type="button">Drop page</button>
+      <button class="mbtn" id="loom-toggle" type="button" aria-controls="loom" aria-expanded="false" aria-label="Toggle Loom"><span aria-hidden="true">▦</span><span class="lbl">Loom</span></button>
+    </div>
+    <div class="request-strip" aria-label="Request receipt">
+      <span id="queue-label" role="status"></span>
+      <button id="queue-toggle" type="button" aria-controls="queue-details" aria-expanded="false" hidden>Requests</button>
+    </div>
+    <div class="body">
+      <aside class="loom" id="loom" aria-label="Loom" inert>
+        <div class="rooms">
+          <button type="button" class="room rm" data-tab="home"><span class="ic">⌂</span><span class="lab">Home</span></button>
+          <button type="button" class="room rm" data-tab="drops"><span class="ic">◉</span><span class="lab">Drops</span></button>
+        </div>
+        <div class="lsect row"><span>Crew</span><span class="loom-led" aria-hidden="true"></span></div>
+        <div class="loom-status" id="loom-status"></div>
+        <div class="crew" id="crew" aria-label="Agent presence"></div>
+        <div class="lsect">Conversations</div>
+        <label class="convo-search"><span class="sr-only">Search conversations</span><input id="search" type="search" placeholder="⌕ Search conversations"></label>
+        <p class="search-origin" id="search-origin"></p>
+        <ul class="convs" id="conversations"></ul>
+        <div class="loom-recovery recovery" id="loom-recovery" hidden><span>Magican is offline</span><button type="button" data-retry>Retry</button></div>
+      </aside>
+
+      <section class="stage" aria-label="Browser page">
+        <div class="stage-inner paper" id="magican-page">
+          <div class="nt" id="work-feed">
+            <div class="nt-col">
+              <header class="feed-head">
+                <div class="launch-mark" id="work-mark"></div>
+                <div><h2 class="nt-greet">Good morning, Gourav</h2><p class="nt-sub" id="feed-subtitle"></p></div>
+              </header>
+              <div class="fakebox">
+                <div class="feed-prompts" aria-label="Quick starts">
+                  <button type="button" data-prompt="go"><b>Go</b> Open Fieldnotes</button>
+                  <button type="button" data-prompt="do"><b>Do</b> Collect November statements</button>
+                  <button type="button" data-prompt="teach"><b>Teach</b> Explain budget alerts</button>
+                </div>
+              </div>
+              <div class="feed-h" aria-label="Feed categories">
+                <span class="on">All</span><span>Discussing</span><span>Working</span><span>Waiting on you</span><span>Delivered</span>
+              </div>
+              <div class="feed-meta">
+                <div id="work-recovery" class="recovery" hidden><span>Magican is offline</span><button type="button" data-retry>Retry</button></div>
+                <span id="work-source"></span>
+                <button type="button" class="mgbtn" data-new hidden>2 new</button>
+              </div>
+              <div id="work-cards"></div>
+            </div>
+          </div>
+
+          <div class="live-drops" id="drop-feed" hidden>
+            <div class="drop-column">
+              <header class="drop-head">
+                <div class="drop-head-row">
+                  <div class="drop-name">
+                    <div class="launch-mark" id="drop-mark"></div>
+                    <h2>Drops</h2><span class="drop-count" id="drop-count"></span>
+                  </div>
+                  <button type="button" class="paper-btn" id="listen">◖ Listen</button>
+                </div>
+                <div class="drop-meta">
+                <div id="drop-recovery" class="recovery" hidden><span>Magican is offline</span><button type="button" data-retry>Retry</button></div>
+                  <span class="drop-cooking"><span class="cook-rim" aria-hidden="true"></span><span id="cooking"></span></span>
+                  <button type="button" class="mgbtn" data-new hidden>2 new</button>
+                </div>
+              </header>
+              <div class="drop-stack" id="drop-cards" aria-label="Drops feed"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-inner" id="web-page" hidden>
+          <article class="fieldnotes">
+            <p class="web-site">FIELDNOTES</p>
+            <h2>Kyoto on foot</h2>
+            <p class="web-deck">A quiet morning along the Higashiyama canal.</p>
+            <div class="web-art" role="img" aria-label="Layers of hills behind the Kyoto canal"></div>
+            <h3>Keage to Nanzen-ji</h3>
+            <p>Start by the canal before the shops open. The stone lanes get quieter as you head north toward the old aqueduct, where early mist clings to the temple roofs.</p>
+            <p>Start at Keage Station at 7:30, reach the Nanzen-ji gardens by 8:15 and finish on the Philosopher’s Path before ten.</p>
+            <h3>Along the Philosopher’s Path</h3>
+            <p>By ten, the cafés along the water start roasting. Take a seat overlooking the canal garden before the midday groups arrive.</p>
+          </article>
+        </div>
+
+        <div class="queue-panel" id="queue-details" hidden><h3>Requests</h3><ul id="request-list"></ul></div>
+      </section>
+      <button class="ear" id="orb-toggle" type="button" aria-controls="orb-panel" aria-expanded="false" aria-label="Toggle Orb"><span class="orb-mark"></span></button>
+      <aside class="orb-panel" id="orb-panel" aria-label="Orb" hidden>
+        <h3>Orb</h3><p id="orb-status"></p>
+        <div id="orb-recovery" class="recovery" hidden><button type="button" data-retry>Retry</button></div>
+      </aside>
+    </div>
+  </div>
+
+  <div class="under-window">
+    <button type="button" id="saved-view" aria-pressed="true">Use saved view</button>
+    <button type="button" id="hold" aria-pressed="false">Hold feed updates</button>
+    <span id="motion-caption"></span>
+  </div>
+
+  <section class="compare">
+    <h2>Where startup is visible</h2>
+    <div class="compare-grid">
+      <article><h3>Feed first</h3><p>The opening mark returns to rest, then the status beside it takes one breath. A single saved-view label covers all cards. The queue receipt names the request. Recovery lives with the feed.</p></article>
+      <article><h3>Crew check-in</h3><p>One Loom light marks connection. Crew rows show the last reported state for each agent, and cards carry individual Saved tags. Requests collect in a counter. Retry sits in the open Loom, or in the feed when Loom is closed.</p></article>
+      <article><h3>Orb only</h3><p>The side notch breathes once in either tab. The feed keeps a quiet From last session label, and Crew uses hollow presence dots. The receipt stays near the request controls. Recovery is available in the open Orb or feed.</p></article>
+    </div>
+    <p>Lite opens on Drops with Loom folded. Work opens on the Study 4 feed with Loom expanded. Both keep Go available immediately and queue Do, Teach and Drop. The API unlocks live Feed and Crew data, memory and indexes unlock live search, and models warm in the background. The Orb keeps its own voice-readiness label.</p>
+    <p>The feed aims to be visible within 100 ms of the browser window appearing. Profile-matched saved cards are available from the first frame. Turn off “Use saved view” to preview local starter cards on an opening without a snapshot. Degraded mode keeps saved material and requests accessible. Only a confirmed restart failure shows Retry. The preview advances through both outcomes so they can be compared without closing the window.</p>
+  </section>
+</main>
+<script src="launch-mark.js"></script>
+<script src="production-startup-theme.js"></script>
+<script src="production-startup.js"></script>
+</body>
+</html>
