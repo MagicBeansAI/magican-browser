@@ -31,8 +31,11 @@ if (magican_helper_assets_dir != "") {
 
 if (magican_helper_voice_dir != "") {
   source_set("microphone_permission_request") {
-    # mac_app_bundle forwards the sources and deps to this executable.
-    visibility = [ ":helper_app_executable" ]
+    # mac_app_bundle forwards deps to the bundle and the executable.
+    visibility = [
+      ":helper_app",
+      ":helper_app_executable",
+    ]
     sources = [
       "microphone_request_mac.h",
       "microphone_request_mac.mm",
