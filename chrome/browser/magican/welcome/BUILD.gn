@@ -70,6 +70,7 @@ source_set("welcome") {
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/edge:selected_engine",
     "//chrome/browser/magican/helpers:drop_speech",
+    "//chrome/browser/magican/helpers:supervisor",
     "//chrome/browser/magican/import:constants",
     "//chrome/browser/magican/theme",
     "//chrome/browser/profiles:profile",
@@ -88,7 +89,10 @@ source_set("welcome") {
     "//ui/views/controls/webview",
     "//url",
   ]
-  frameworks = [ "AppKit.framework" ]
+  frameworks = [
+    "AVFoundation.framework",
+    "AppKit.framework",
+  ]
   if (is_debug && !is_official_build) {
     defines = [ "MAGICAN_ENABLE_WELCOME_DEV_URL" ]
   }

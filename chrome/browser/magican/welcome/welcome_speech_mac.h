@@ -34,6 +34,16 @@ class WelcomeSpeech {
   void Release(std::string_view target_id, std::string_view capture_id);
   void Cancel(std::string_view target_id, std::string_view capture_id);
 
+  // Playback has a separate document-local target and never opens the mic.
+  // The WebUI consumes a user gesture before enabling this target.
+  bool EnablePreview(std::string target_id);
+  bool PlayPreview(std::string_view target_id,
+                   std::string request_id,
+                   std::string_view text,
+                   std::string_view voice_id);
+  void StopPreview(std::string_view target_id);
+  void DisablePreview(std::string_view target_id);
+
  private:
   struct State;
   std::unique_ptr<State> state_;

@@ -105,10 +105,34 @@ const speech = Object.freeze({
   },
 });
 
+const voicePreview = Object.freeze({
+  connect(onEvent) {
+    const targetId = crypto.randomUUID();
+    const listener = addWebUiListener('magican-welcome-speech-event', event => {
+      if (event?.targetId === targetId && !event.captureId) {
+        onEvent(event);
+      }
+    });
+    const disable = () => invoke('voicePreviewDisable', {targetId});
+    return Object.freeze({
+      enable: () => invoke('voicePreviewEnable', {targetId}),
+      play: (requestId, text, voiceId) =>
+          invoke('voicePreviewPlay', {targetId, requestId, text, voiceId}),
+      stop: () => invoke('voicePreviewStop', {targetId}),
+      disable,
+      disconnect() {
+        removeWebUiListener(listener);
+        void disable().catch(() => {});
+      },
+    });
+  },
+});
+
 Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
     speech,
+    voicePreview,
     getAppearance: () => invoke('getAppearance'),
     observeAppearance(onChange) {
       const listener = addWebUiListener(
@@ -119,7 +143,6 @@ Object.defineProperty(window, 'magicanWelcome', {
         invoke('setAppearance', {theme, autoFamily}),
     getSystemChecks: async () => (await setup.getSnapshot()).host,
     beginSignIn: request => setup.continueStep({...request, step_id: 'account'}),
-    previewVoice: request => invoke('previewVoice', request),
     requestPermission: request => invoke('requestPermission', request),
   }),
 });
