@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="launch-mark.css">
 <link rel="stylesheet" href="shell-frame.css">
 <link rel="stylesheet" href="production-startup.css">
+<link rel="stylesheet" href="shell-study4.css">
 </head>
 <body>
 <main class="startup-deck">
@@ -42,7 +43,7 @@
   </div>
   <p id="state-caption" aria-live="polite"></p>
 
-  <div class="win" id="win" aria-label="Magican browser window">
+  <div class="win shell-study4 v-omni" id="win" aria-label="Magican browser window">
     <template data-shell-content="tabs">
         <button class="tab" type="button" data-tab="home"><span class="mglogo" aria-hidden="true">M</span><span class="t">New tab</span></button>
         <button class="tab" type="button" data-tab="drops"><span class="orb-mark" aria-hidden="true"></span><span class="t">Drops</span></button>
@@ -58,15 +59,17 @@
         <div class="rooms">
           <button type="button" class="room rm" data-tab="home"><span class="ic">⌂</span><span class="lab">Home</span></button>
           <button type="button" class="room rm" data-tab="drops"><span class="ic">◉</span><span class="lab">Drops</span></button>
-          <button type="button" class="room rm" id="quick-drop" data-slot="stage.shortcuts"><span class="ic">▤</span><span class="lab">Drop page</span></button>
         </div>
         <div class="lsect row"><span>Crew</span><span class="loom-led" aria-hidden="true"></span></div>
         <div class="loom-status" id="loom-status"></div>
         <div class="crew" id="crew" aria-label="Agent presence"></div>
+        <div class="lsect startup-work-depth">Lanes · running</div><div id="startup-lanes" class="startup-work-depth"></div>
         <div class="lsect">Conversations</div>
         <label class="convo-search"><span class="sr-only">Search conversations</span><input id="search" type="search" placeholder="⌕ Search conversations"></label>
         <p class="search-origin" id="search-origin"></p>
         <ul class="convs" id="conversations"></ul>
+        <div class="lsect startup-work-depth">Apps</div>
+        <div class="appsrow startup-work-depth"><span class="appicon" title="Notes">✎</span><span class="appicon" title="Lessons">◇</span></div>
         <div class="loom-recovery recovery" id="loom-recovery" hidden><span>Magican is offline</span><button type="button" data-retry>Retry</button></div>
 
     </template>
@@ -142,6 +145,7 @@
     </template>
   </div>
   <script src="shell-registry.js"></script>
+  <script src="shell-study4.js"></script>
   <script src="shell-frame.js"></script>
   <script>MagicanShellFrame.mountDesktop(document.getElementById("win"), "startup");</script>
 

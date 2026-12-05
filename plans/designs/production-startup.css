@@ -434,3 +434,12 @@ body:has(#win:not([data-state="ready"])) .stp.working::before { background: tran
   --spring-bouncy: linear(0, 0.25 5%, 0.75 13%, 1.08 22%, 1.12 28%, 1.02 40%, 0.98 50%, 1.01 62%, 1);
 }
 .starter-icon { background: var(--mg-plum); }
+
+/* The Study 4 icon rail stays visible on Work web tabs. Lite retains its
+   compact startup rail and the same readiness light. */
+#win[data-mode="work"] .loom:not(.open) { width: 58px; }
+#win[data-mode="work"] .loom:not(.open) > :is(.rooms, .crew, .lsect, .appsrow, #startup-lanes) { display: grid; }
+#win[data-mode="work"] .loom:not(.open) > .lsect.row { display: flex; }
+#win[data-mode="lite"] .startup-work-depth { display: none; }
+#win .crew .agentrow { width: 100%; }
+#win .crew .agentrow .st { line-height: 1; }

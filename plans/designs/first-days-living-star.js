@@ -107,7 +107,7 @@
     .first-days-work:not(.lf) #stage { --mg-ui-accent: #ffa7ad; --mg-ui-on: #2a1420; }
     .first-days-work #stage .drop-name h3, .first-days-work #stage .surface-frame h4 { margin: 0; }
     .first-days-work .room .lab { white-space: normal; }
-    .first-days-work .loom.open .rooms { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    #win.first-days-work .loom.open .rooms { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
     .empty-drops { margin-block: 16px 10px; display: grid; justify-items: start; }
     .empty-drops h4 { margin: 0; font: 550 24px/1.15 var(--mg-display); }
@@ -150,8 +150,8 @@
         width: min(320px, 90%);
         max-width: none;
       }
-      .first-days-work .loom.open { width: 122px; }
-      .first-days-work .loom.open .rooms { grid-template-columns: 1fr; }
+      #win.first-days-work .loom.open { width: 142px; }
+      #win.first-days-work .loom.open .rooms { grid-template-columns: 1fr; }
       .omni-chip.echo { display: none; }
       .first-days-work .first-days-room { padding: 10px; }
     }
@@ -181,7 +181,7 @@
       $("#flow-footer", shell).hidden = true;
     } else if (key === "work") {
       // Keep Study 4's chrome. Use Drop-Lite's actual stage and composer styles in their own scopes.
-      shell.classList.add("first-days-work");
+      shell.classList.add("first-days-work", "shell-study4");
       const stageStart = lite.styles.indexOf(".stage-inner { scrollbar-width");
       const composeStart = lite.styles.indexOf(".url { display: flex; align-items");
       const composeEnd = lite.styles.indexOf(".orb-mark {", composeStart);
@@ -208,13 +208,16 @@
         frame.classList.add("v-omni");
         const tabMark = key === "lite" ? '<span class="orb-mark" aria-hidden="true"></span>' :
           '<span class="mglogo" aria-hidden="true">M</span>';
-        $("#tabs", doc).innerHTML = `<button type="button" class="tab active" data-action="drops">${tabMark}<span class="t">New tab</span></button>`;
+        $("#tabs", doc).innerHTML = key === "work" ?
+          MagicanStudy4.tab({ t: "New tab", mg: true, d: "app", action: "drops" }, true) :
+          `<button type="button" class="tab active" data-action="drops">${tabMark}<span class="t">New tab</span></button>`;
         // First-day Drops use Doors and the omnibar; this story has no bound Thread or active run.
-        for (const selector of ["#wheelbar", "#capbar", "#tapebar", "#thread", "#threadBtn", "#doors"]) {
+        for (const selector of ["#wheelbar", "#capbar", "#tapebar", "#thread", "#doors"]) {
           const node = $(selector, doc);
           if (node) node.hidden = true;
         }
-        for (const node of all(".navbtn, #faces", doc)) node.disabled = true;
+        $(".circle", doc).hidden = false;
+        for (const node of all(".navbtn, #faces, #threadBtn", doc)) node.disabled = true;
         $(".topbar .newtab", doc).dataset.action = "drops";
         for (const node of all("[data-verb]", doc)) {
           node.dataset.action = "verb";
@@ -226,6 +229,7 @@
       doc.addEventListener("click", onClick);
       doc.addEventListener("submit", onSubmit);
       doc.addEventListener("input", onInput);
+      doc.addEventListener("input", MagicanStudy4.filterConversations);
       doc.addEventListener("keydown", onKey);
       doc.addEventListener("visibilitychange", armIdle);
       preview.hidden = false;
@@ -235,7 +239,7 @@
     preview.srcdoc = `<!doctype html><html lang="en" data-ui="${appearance}"${key === "welcome" ? ` data-theme="${appearance}"` : ""}>
       <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
       <title>${key === "welcome" ? "End of onboarding" : `${state.mode} · Drops`}</title>
-      ${source.links}<link rel="stylesheet" href="shell-frame.css"><link rel="stylesheet" href="launch-mark.css"><style>${source.styles}</style><style>${extraStyles}${layoutCSS}</style>
+      ${source.links}<link rel="stylesheet" href="shell-frame.css"><link rel="stylesheet" href="launch-mark.css"><style>${source.styles}</style><link rel="stylesheet" href="shell-study4.css"><style>${extraStyles}${layoutCSS}</style>
       </head><body>${shell.outerHTML}</body></html>`;
   }
 
@@ -430,13 +434,28 @@
     const panel = state.panel;
     const content = panel === "abilities" ? abilitiesBody() : panel === "connections" ? connectionsBody() : "";
     if (work) {
-      const room = (id, icon, label) => `<button type="button" class="room rm ${id === (panel || "drops") ? "on" : ""}" data-action="${id}" aria-pressed="${id === (panel || "drops")}">
-        <span class="ic" aria-hidden="true">${icon}</span><span class="lab">${label}</span></button>`;
+      const roomItems = [
+        { id: "drops", ic: "▤", t: "Drops", action: "drops" },
+        { id: "abilities", ic: "✧", t: "What I can do", action: "abilities" },
+        { id: "connections", ic: "⌁", t: "Connections", action: "connections" }
+      ];
       const loom = $("#loom", doc);
+      const query = $(".conv.search input", loom)?.value || "";
       loom.classList.toggle("open", !state.loomFolded);
       $("#doorsButton", doc).setAttribute("aria-expanded", String(!state.loomFolded));
-      loom.innerHTML = `<div class="lsect">Rooms</div><div class="rooms">
-        ${room("drops", "▤", "Drops")}${room("abilities", "✧", "What I can do")}${room("connections", "⌁", "Connections")}</div>`;
+      const history = state.drops.filter(drop => drop.status === "done").map(drop =>
+        ({ id: drop.id, t: prompts[drop.id].title, i: "", m: "Drop" }));
+      loom.innerHTML = MagicanStudy4.loom({
+        open: !state.loomFolded, roomItems, activeRoom: panel || "drops",
+        crew: [{ k: "M", n: "Mira", r: "your assistant" }],
+        statuses: { M: ["Available", "var(--you-dim)", "var(--fg)"] },
+        history, apps: [], foldAttributes: 'data-action="workspace"'
+      });
+      if (query) {
+        const search = $(".conv.search input", loom);
+        search.value = query;
+        MagicanStudy4.filterConversations({ target: search });
+      }
       if (panel) stage.innerHTML = `<div class="stage-inner first-days-room">${content}</div>`;
     } else {
       // Drop-Lite's Doors side sheet, in the same Chrome body grid as the Drops stage.
@@ -593,6 +612,11 @@
   }
 
   function onClick(event) {
+    if (event.target.closest(".convicon")) {
+      state.loomFolded = false;
+      show(".conv.search input");
+      return;
+    }
     const button = event.target.closest("[data-action]");
     if (!button || button.disabled) return;
     const { action, id } = button.dataset;

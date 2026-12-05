@@ -12,6 +12,7 @@ const MagicanShellRegistry = (() => {
     "title.tabs": ["Top tab strip", Infinity],
     "title.add": ["New tab", 1],
     "title.context": ["Title bar context", 1],
+    "title.identity": ["Workspace owner identity", 1],
     "rail.tabs": ["Left tab strip", Infinity],
     "command.navigation": ["Browser navigation", 1],
     "command.leading": ["Leading command entry", 1],
@@ -69,8 +70,16 @@ const MagicanShellRegistry = (() => {
 
   // Surface ownership is separate from runtime readiness and from display depth.
   const elements = {};
+  const nativeShims = new Set([
+    "window-controls", "tabs", "new-tab", "brand-tab", "purpose-chips", "tab-badges", "tab-overview", "circle", "owner-avatar",
+    "history", "omnibar", "verbs", "echo", "mic", "doors", "thread-trigger", "browser-menu", "drop-page",
+    "wheel", "submit-guard", "capture", "page", "coach", "cursor", "context-menu",
+    "orb", "system-menu", "system-alert", "system-capture", "system-live", "system-widget", "system-auth",
+    "phone-status", "phone-dock", "phone-tabs", "phone-run"
+  ]);
   function element(id, name, slot, owner, rule, options = {}) {
-    elements[id] = { id, name, slot, owner, rule, modes: allModes, ...options };
+    elements[id] = { id, name, slot, owner, rule, modes: allModes,
+      implementation: id === "design-controls" ? "design-only" : nativeShims.has(id) ? "native-shim" : "svelte", ...options };
   }
   const base = { base: true };
   element("window-controls", "Window controls", "title.window", "Chromium / OS", "Native window controls; use the platform’s placement and glyphs.", base);
@@ -81,6 +90,7 @@ const MagicanShellRegistry = (() => {
   element("tab-badges", "Tab state badges", "title.tabs", "Browser run / capture state", "Attach driver, purpose, step, REC and peer state to their owning tab. Move with Tabs.");
   element("tab-overview", "Tab overview", "overlay.search", "Tab purposes", "Open on demand from a purpose chip or tab search.");
   element("circle", "Circle", "title.context", "Peer devices and sharing", "Use this slot when Circle ships and has an available scope. An avatar never substitutes for peer access.");
+  element("owner-avatar", "Workspace owner", "title.identity", "Browser identity display", "Show the signed-in owner in the startup Work fixture. Account settings stay in Svelte.");
   element("history", "Back, Forward, Reload", "command.navigation", "Chromium", "Available from the first browser frame. Disabled state follows browser history.", base);
   element("omnibar", "Omnibar", "command.address", "Chromium / native intent", "Go remains available independently of Magician readiness.", base);
   element("verbs", "Go · Do · Teach", "command.intent", "Native intent router", "Keep the active verb discernible. Lite uses a compact selector; opting into title or inferred presentation moves the same control.", base);
@@ -190,24 +200,25 @@ const MagicanShellRegistry = (() => {
   // show/hide/move choices and the pre-consolidation evidence are in shell.js.
   const pages = {
     "study4-wheel-and-tape.html": { profile: "study4", overrides: [
-      { element: "circle", op: "show", when: "Circle scene", reason: "Only the peer fixture exercises discovery and remote handoff." },
+      { element: "circle", op: "show", when: "Study 4 peer-connected fixtures", reason: "The original title bar exposes device and peer discovery across the study." },
       { element: "tabs", op: "move", when: "Left-tabs preference", reason: "Purpose and driver badges move with the same strip." },
       { element: "verbs", op: "move", when: "Title or inferred preference", reason: "The study compares intent placement with the same actions." },
       { element: "mic", op: "hide", reason: "System voice is illustrated separately in One app." }
     ] },
     "drop-lite.html": { profile: "lite", overrides: [
-      { element: "circle", op: "hide", reason: "The study has no peer workflow." },
+      { element: "circle", op: "show", when: "Drop-Lite browser fixtures", reason: "Keep the original workspace Circle faces. The fixture shows identity only." },
       { element: "thread-trigger", op: "hide", reason: "Chats are reachable through Doors. This sample has no context-bound Thread panel." },
       { element: "wheel", op: "show", when: "Run or held submit", reason: "Users need visible input authority at every depth." }
     ] },
     "production-ui-startup.html": { profile: "startup", overrides: [
-      { element: "circle", op: "hide", reason: "A single owner avatar cannot stand in for peer discovery." },
+      { element: "owner-avatar", op: "show", when: "Work", reason: "Keep the original signed-in owner face in its own title identity slot." },
       { element: "thread-trigger", op: "hide", reason: "This fixture compares Home, Drops and a web tab during readiness changes." },
-      { element: "drop-page", op: "move", slot: "stage.shortcuts", reason: "Keep page capture inside the workspace opened by Doors." },
+      { element: "drop-page", op: "move", slot: "command.context", reason: "Keep the original direct Drop page action in startup. This scene has no contextual Thread pill." },
       { element: "mic", op: "hide", reason: "The study’s Orb carries voice-readiness cues." }
     ] },
     "first-days-living-star.html": { profile: "lite / study4 / setup", overrides: [
-      { element: "thread-trigger", op: "hide", reason: "The sample demonstrates Drops and account access; it has no bound Thread." },
+      { element: "thread-trigger", op: "hide", when: "Lite", reason: "Lite uses the original Drop frame. The Work fixture keeps the visual Thread pill; first-day Drops have no bound Thread in this scene." },
+      { element: "circle", op: "show", when: "Drops scenes", reason: "The original Work and Lite chrome carries its Circle specimen without establishing a live peer session." },
       { element: "empty-star", op: "show", when: "Empty feed", reason: "The first card hands the mark slot back to the settled brand." },
       { element: "abilities", op: "move", when: "Lite / Work", reason: "Doors sheet or Loom room opens the same ability catalog." },
       { element: "connections", op: "move", when: "Lite / Work", reason: "Doors sheet or Loom room opens the same account list." }
@@ -217,7 +228,7 @@ const MagicanShellRegistry = (() => {
       { element: "omnibar", op: "show", when: "Finish, remote setup or browse", reason: "The original settings/browse chrome is one tab and its visible address." }
     ] },
     "drop.html": { profile: "compact-reference", overrides: [
-      { element: "doors", op: "move", slot: "command.workspace", reason: "The compact desktop study uses the common Doors entry for rooms." },
+      { element: "doors", op: "move", slot: "command.leading", reason: "The compact concept keeps its original orange workspace orb and directs it to the same rooms." },
       { element: "orb", op: "show", when: "Outside the window", reason: "The concept also illustrates a separate OS voice and presence notch." }
     ] },
     "study5-mobile.html": { profile: "ios / android", overrides: [

@@ -129,17 +129,22 @@
   function renderLoom() {
     const live = state === "ready";
     $("loom").classList.toggle("open", loomOpen);
-    $("loom").inert = !loomOpen;
+    $("loom").inert = !loomOpen && mode === "lite";
     $("loom-toggle").setAttribute("aria-expanded", loomOpen);
+    $("loom-toggle").classList.toggle("on", loomOpen);
     $("loom-status").textContent = state === "failed" && option === "loom" ? "Presence unavailable"
       : live ? "Live presence" : hasCaptured ? "Presence unconfirmed · 09:41" : "Waiting for presence";
     const entries = hasCaptured ? crew : [];
-    useCards("crew", [hasCaptured, live, option].join(), entries.map(([mark, color, name, role, saved, now]) =>
-      '<div class="agentrow" data-agent-live="' + live + '"><span class="av" style="background:' + color + '">' + mark +
-      '</span><span class="nm">' + name + '<small>' + role + '</small></span>' +
-      '<span class="st"><i class="presence" aria-hidden="true"></i>' +
-      (live ? now : option === "loom" ? "Last: " + saved : option === "orb" ? "Unconfirmed" : "Seen 09:41") + '</span></div>').join("") ||
+    const agents = entries.map(([k, color, n, r]) => ({ k, color, n, r }));
+    const statuses = Object.fromEntries(entries.map(([mark, , , , saved, now]) => [mark,
+      live ? [now, now === "Working" ? "var(--done)" : "var(--you)", "#102e27"] :
+      [option === "loom" ? "Last: " + saved : option === "orb" ? "Unconfirmed" : "Seen 09:41", "var(--ink-3)", "var(--fg-2)", false]
+    ]));
+    useCards("crew", [hasCaptured, live, option].join(), MagicanStudy4.crewRows(agents, statuses) ||
       '<p class="search-origin">Crew appears once connected.</p>');
+    const lanes = live ? [MagicanStudy4.L.sleuth] : [];
+    useCards("startup-lanes", [live, loomOpen].join(), lanes.map(item => MagicanStudy4.lane(item, loomOpen)).join("") ||
+      '<p class="search-origin">Run status appears when confirmed.</p>');
     const query = $("search").value.trim().toLowerCase();
     const matches = hasCaptured ? conversations.filter(([title]) => title.toLowerCase().includes(query)) : [];
     $("search-origin").textContent = live && stage !== "api" ? "Memory index online" : hasCaptured ? "Searching saved conversations" : "No saved conversations on this device";
