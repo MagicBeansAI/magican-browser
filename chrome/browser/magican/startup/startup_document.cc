@@ -13,6 +13,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/startup/startup_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/document_service.h"
@@ -118,6 +119,9 @@ class FeedFirstDocument final
     const StartupDocument document = Current();
     std::move(reply).Run(IsStartupSurface(document, AllowDevOrigin()),
                          IsFeedFirstDocument(document, AllowDevOrigin()));
+    if (IsFeedFirstDocument(document, AllowDevOrigin())) {
+      StartOfflineGrantExchange(profile_key_);
+    }
   }
 
   void Admit(AdmitCallback reply) override {

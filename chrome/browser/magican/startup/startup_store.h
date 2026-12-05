@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "chrome/browser/magican/startup/startup_types.h"
 
@@ -47,6 +48,20 @@ class StartupCipher {
   virtual KeyStatus status() const = 0;
   virtual std::optional<std::string> Encrypt(std::string_view plaintext) = 0;
   virtual std::optional<std::string> Decrypt(std::string_view ciphertext) = 0;
+};
+
+// Process cipher. Starts unqualified. Install takes a 32-byte AES-256-GCM
+// key. Decrypt does not paint a saved view.
+class SealingCipher : public StartupCipher {
+ public:
+  KeyStatus status() const override;
+  std::optional<std::string> Encrypt(std::string_view plaintext) override;
+  std::optional<std::string> Decrypt(std::string_view ciphertext) override;
+  void Install(KeyKind kind, std::string key_id, std::vector<uint8_t> key);
+
+ private:
+  KeyStatus status_;
+  std::vector<uint8_t> key_;
 };
 
 class MemoryStartupStore : public StartupStore {

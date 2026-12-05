@@ -58,6 +58,31 @@ class StartupSession {
                    uint64_t observed_publish_generation,
                    base::Time now);
 
+  // Parses an authenticated envelope. Wire `key_id` must already equal
+  // the qualified browser cipher. A mismatch is `kRejected` and does not
+  // retire. A different session generation, engine key id, or install id
+  // retires the profile and does not publish that body. `{"grant": null}`
+  // is `kWithheld` and is not a retry.
+  enum class GrantConsumeResult { kPublished, kRejected, kRetired, kWithheld };
+  GrantConsumeResult ConsumeAuthenticatedGrant(
+      uintptr_t profile_key,
+      const GrantEnvelope& grant,
+      uint64_t observed_publish_generation,
+      base::Time now);
+  GrantConsumeResult CompleteOfflineGrant(uintptr_t profile_key,
+                                          uint64_t observed_publish_generation,
+                                          std::string_view response_json,
+                                          base::Time now);
+
+  struct OfflineGrantAttempt {
+    bool ready = false;
+    uint64_t observed_publish_generation = 0;
+    std::string body;
+  };
+  OfflineGrantAttempt PrepareOfflineGrantAttempt(uintptr_t profile_key);
+  bool TryStartExchange(uintptr_t profile_key);
+  void FinishExchange(uintptr_t profile_key);
+
   bool AllowsSaved(const StartupDocument& document,
                    bool allow_dev,
                    std::string_view authority,
@@ -92,6 +117,10 @@ class StartupSession {
   uint64_t epoch_for_testing(uintptr_t profile_key) const;
   uint64_t publish_generation_for_testing(uintptr_t profile_key) const;
   std::string authority_for_testing(uintptr_t profile_key);
+  std::string installation_id_for_testing() const;
+  std::string engine_session_generation_for_testing(uintptr_t profile_key) const;
+  std::string engine_key_id_for_testing(uintptr_t profile_key) const;
+  std::string mac_for_testing(uintptr_t profile_key) const;
   bool local_error_for_testing(uintptr_t profile_key) const;
   std::string generation_for_testing(uintptr_t profile_key) const;
   RecoveryState recovery_for_testing(uintptr_t profile_key) const;
@@ -108,6 +137,10 @@ class StartupSession {
     std::string profile_nonce;
     std::string installation_id;
     std::string key_id;
+    std::string engine_session_generation;
+    std::string engine_key_id;
+    std::string mac;
+    std::string boot_id;
   };
 
   struct Profile {
@@ -126,6 +159,8 @@ class StartupSession {
     KeyStatus key;
     bool saw_key = false;
     bool local_error = false;
+    bool exchange_in_flight = false;
+    int exchange_attempts = 0;
   };
 
   Profile* Find(uintptr_t profile_key);
@@ -155,6 +190,7 @@ class StartupSession {
 };
 
 StartupSession& GetStartupSession();
+SealingCipher& GetProcessSealingCipher();
 
 }  // namespace magican::startup
 

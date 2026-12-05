@@ -4,7 +4,48 @@
 
 #include "chrome/browser/magican/startup/startup_store.h"
 
+#include "base/containers/span.h"
+#include "base/strings/string_number_conversions.h"
+#include "crypto/aead.h"
+#include "crypto/random.h"
+
 namespace magican::startup {
+
+KeyStatus SealingCipher::status() const {
+  return status_;
+}
+
+void SealingCipher::Install(KeyKind kind,
+                            std::string key_id,
+                            std::vector<uint8_t> key) {
+  if (!KeyQualifies(kind) || key_id.empty() ||
+      key.size() != crypto::aead::KeySizeFor(crypto::aead::AES_256_GCM)) {
+    return;
+  }
+  status_ = KeyStatus{kind, std::move(key_id)};
+  key_ = std::move(key);
+}
+
+std::optional<std::string> SealingCipher::Encrypt(std::string_view plaintext) {
+  if (!KeyQualifies(status_.kind) ||
+      key_.size() != crypto::aead::KeySizeFor(crypto::aead::AES_256_GCM)) {
+    return std::nullopt;
+  }
+  std::vector<uint8_t> packed = crypto::RandBytesAsVector(
+      crypto::aead::NonceSizeFor(crypto::aead::AES_256_GCM));
+  const std::vector<uint8_t> sealed = crypto::aead::Seal(
+      crypto::aead::AES_256_GCM, key_, base::as_byte_span(plaintext), packed,
+      base::span<const uint8_t>());
+  if (sealed.empty()) {
+    return std::nullopt;
+  }
+  packed.insert(packed.end(), sealed.begin(), sealed.end());
+  return base::HexEncodeLower(packed);
+}
+
+std::optional<std::string> SealingCipher::Decrypt(std::string_view) {
+  return std::nullopt;
+}
 
 std::optional<StartupRecord> MemoryStartupStore::Read(
     std::string_view profile_id) {

@@ -21,17 +21,6 @@
 namespace magican::startup {
 namespace {
 
-class ClosedCipher : public StartupCipher {
- public:
-  KeyStatus status() const override { return KeyStatus(); }
-  std::optional<std::string> Encrypt(std::string_view) override {
-    return std::nullopt;
-  }
-  std::optional<std::string> Decrypt(std::string_view) override {
-    return std::nullopt;
-  }
-};
-
 bool SameBytes(std::string_view left, std::string_view right) {
   return left.size() == right.size() &&
          crypto::SecureMemEqual(base::as_byte_span(left),
@@ -222,6 +211,10 @@ bool StartupSession::AcceptGrant(uintptr_t profile_key,
   stored.profile_nonce = profile->profile_nonce;
   stored.installation_id = installation_id_;
   stored.key_id = key.key_id;
+  stored.engine_session_generation = grant.engine_session_generation;
+  stored.engine_key_id = grant.engine_key_id;
+  stored.mac = grant.mac;
+  stored.boot_id = grant.boot_id;
   profile->grant = std::move(stored);
   profile->ciphertext = std::move(*ciphertext);
   profile->publish_generation++;
@@ -232,6 +225,116 @@ bool StartupSession::AcceptGrant(uintptr_t profile_key,
   }
   Persist(profile);
   return profile->grant.has_value();
+}
+
+StartupSession::GrantConsumeResult StartupSession::ConsumeAuthenticatedGrant(
+    uintptr_t profile_key,
+    const GrantEnvelope& grant,
+    uint64_t observed_publish_generation,
+    base::Time now) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Ensure(profile_key);
+  if (!profile || observed_publish_generation != profile->publish_generation ||
+      grant.installation_id.empty() || grant.mac.empty() ||
+      grant.engine_key_id.empty() || grant.boot_id.empty() ||
+      grant.engine_session_generation.empty() ||
+      grant.engine_session_generation.size() > 128 ||
+      grant.schema != kProjectionSchema || grant.expiry.is_null() ||
+      grant.expiry <= now || grant.epoch != profile->epoch ||
+      !SameBytes(grant.process_nonce, process_nonce_hex_) ||
+      !SameBytes(grant.profile_nonce, profile->profile_nonce) ||
+      !IsValidScope(grant.scope) ||
+      (profile->scope && grant.scope != *profile->scope) ||
+      grant.projection_json.size() > kMaxProjectionBytes ||
+      !SameBytes(DigestHex(grant.projection_json), grant.digest) ||
+      !ParseProjection(grant.projection_json)) {
+    return GrantConsumeResult::kRejected;
+  }
+  const KeyStatus key = cipher_->status();
+  if (!KeyQualifies(key.kind) || key.key_id.empty() ||
+      !SameBytes(grant.key_id, key.key_id)) {
+    return GrantConsumeResult::kRejected;
+  }
+  if (!installation_id_.empty() &&
+      !SameBytes(grant.installation_id, installation_id_)) {
+    SetInstallationId(grant.installation_id);
+    return GrantConsumeResult::kRetired;
+  }
+  if (profile->grant &&
+      !profile->grant->engine_session_generation.empty() &&
+      !SameBytes(profile->grant->engine_session_generation,
+                 grant.engine_session_generation)) {
+    Retire(profile_key, profile, profile->scope);
+    return GrantConsumeResult::kRetired;
+  }
+  if (profile->grant && !profile->grant->engine_key_id.empty() &&
+      !SameBytes(profile->grant->engine_key_id, grant.engine_key_id)) {
+    Retire(profile_key, profile, profile->scope);
+    return GrantConsumeResult::kRetired;
+  }
+  if (installation_id_.empty()) {
+    installation_id_ = grant.installation_id;
+  }
+  if (!AcceptGrant(profile_key, grant, observed_publish_generation, now)) {
+    return GrantConsumeResult::kRejected;
+  }
+  return GrantConsumeResult::kPublished;
+}
+
+StartupSession::GrantConsumeResult StartupSession::CompleteOfflineGrant(
+    uintptr_t profile_key,
+    uint64_t observed_publish_generation,
+    std::string_view response_json,
+    base::Time now) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const GrantBody body = ParseGrantBody(response_json);
+  if (body.kind == GrantBodyKind::kWithheld) {
+    return GrantConsumeResult::kWithheld;
+  }
+  if (body.kind != GrantBodyKind::kGrant) {
+    return GrantConsumeResult::kRejected;
+  }
+  return ConsumeAuthenticatedGrant(profile_key, body.envelope,
+                                   observed_publish_generation, now);
+}
+
+StartupSession::OfflineGrantAttempt
+StartupSession::PrepareOfflineGrantAttempt(uintptr_t profile_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  OfflineGrantAttempt attempt;
+  Profile* profile = Ensure(profile_key);
+  if (!profile) {
+    return attempt;
+  }
+  const KeyStatus key = cipher_->status();
+  if (!KeyQualifies(key.kind) || key.key_id.empty() ||
+      profile->profile_nonce.empty()) {
+    return attempt;
+  }
+  attempt.ready = true;
+  attempt.observed_publish_generation = profile->publish_generation;
+  attempt.body = GrantRequestBody(profile->epoch, profile->profile_nonce,
+                                  process_nonce_hex_, key.key_id);
+  return attempt;
+}
+
+bool StartupSession::TryStartExchange(uintptr_t profile_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(profile_key);
+  if (!profile || profile->exchange_in_flight || profile->grant ||
+      profile->exchange_attempts >= 2) {
+    return false;
+  }
+  profile->exchange_in_flight = true;
+  profile->exchange_attempts++;
+  return true;
+}
+
+void StartupSession::FinishExchange(uintptr_t profile_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (Profile* profile = Find(profile_key)) {
+    profile->exchange_in_flight = false;
+  }
 }
 
 bool StartupSession::AllowsSaved(const StartupDocument& document,
@@ -432,6 +535,40 @@ std::string StartupSession::authority_for_testing(uintptr_t profile_key) {
   return profile ? Authority(*profile) : std::string();
 }
 
+std::string StartupSession::installation_id_for_testing() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return installation_id_;
+}
+
+std::string StartupSession::engine_session_generation_for_testing(
+    uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  if (!profile || !profile->grant) {
+    return std::string();
+  }
+  return profile->grant->engine_session_generation;
+}
+
+std::string StartupSession::engine_key_id_for_testing(
+    uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  if (!profile || !profile->grant) {
+    return std::string();
+  }
+  return profile->grant->engine_key_id;
+}
+
+std::string StartupSession::mac_for_testing(uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  if (!profile || !profile->grant) {
+    return std::string();
+  }
+  return profile->grant->mac;
+}
+
 bool StartupSession::local_error_for_testing(uintptr_t profile_key) const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const Profile* profile = Find(profile_key);
@@ -603,13 +740,17 @@ StartupRecord StartupSession::ToRecord(const Profile& profile) const {
   return record;
 }
 
+SealingCipher& GetProcessSealingCipher() {
+  static base::NoDestructor<SealingCipher> cipher;
+  return *cipher;
+}
+
 StartupSession& GetStartupSession() {
   static base::NoDestructor<MemoryStartupStore> store;
-  static base::NoDestructor<ClosedCipher> cipher;
   static base::NoDestructor<std::array<uint8_t, 32>> nonce(
       crypto::RandBytesAsArray<32>());
-  static base::NoDestructor<StartupSession> session(store.get(), cipher.get(),
-                                                    std::string(), *nonce);
+  static base::NoDestructor<StartupSession> session(
+      store.get(), &GetProcessSealingCipher(), std::string(), *nonce);
   return *session;
 }
 

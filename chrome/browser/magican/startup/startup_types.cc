@@ -5,11 +5,13 @@
 #include "chrome/browser/magican/startup/startup_types.h"
 
 #include <cmath>
+#include <limits>
 #include <set>
 #include <string>
 #include <utility>
 
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/values.h"
 #include "chrome/common/magican_feed_first_url.h"
@@ -222,6 +224,326 @@ bool IsFeedFirstDocument(const StartupDocument& document, bool allow_dev) {
     return false;
   }
   return chrome::IsMagicanFeedFirstUrl(DocumentUrl(document), allow_dev);
+}
+
+namespace {
+
+bool IsLowerHex(std::string_view value, size_t exact) {
+  if (value.size() != exact) {
+    return false;
+  }
+  for (const char c : value) {
+    if ((c < '0' || c > '9') && (c < 'a' || c > 'f')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool IsToken(std::string_view value) {
+  if (value.empty() || value.size() > 128) {
+    return false;
+  }
+  for (const char c : value) {
+    const bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                    (c >= 'A' && c <= 'Z') || c == '-' || c == '_';
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::optional<std::string> OneString(const base::DictValue& dict,
+                                     const char* name) {
+  if (!name) {
+    return std::nullopt;
+  }
+  const std::string* value = dict.FindString(name);
+  if (!value) {
+    return std::nullopt;
+  }
+  return *value;
+}
+
+bool AgreedString(const base::DictValue& dict,
+                  const char* camel,
+                  const char* snake,
+                  std::string* out) {
+  const std::optional<std::string> left = OneString(dict, camel);
+  const std::optional<std::string> right = OneString(dict, snake);
+  if (left && right && *left != *right) {
+    return false;
+  }
+  if (!left && !right) {
+    return false;
+  }
+  *out = left ? *left : *right.value();
+  return true;
+}
+
+std::optional<uint64_t> AsU64(const base::Value* value) {
+  if (!value) {
+    return std::nullopt;
+  }
+  if (value->is_int()) {
+    const int number = value->GetInt();
+    if (number < 0) {
+      return std::nullopt;
+    }
+    return static_cast<uint64_t>(number);
+  }
+  if (!value->is_double()) {
+    return std::nullopt;
+  }
+  const double number = value->GetDouble();
+  if (!std::isfinite(number) || number < 0 || std::floor(number) != number ||
+      number > static_cast<double>(std::numeric_limits<uint64_t>::max())) {
+    return std::nullopt;
+  }
+  return static_cast<uint64_t>(number);
+}
+
+bool AgreedU64(const base::DictValue& dict,
+               const char* camel,
+               const char* snake,
+               uint64_t* out) {
+  const base::Value* left = camel ? dict.Find(camel) : nullptr;
+  const base::Value* right = snake ? dict.Find(snake) : nullptr;
+  const std::optional<uint64_t> left_n = AsU64(left);
+  const std::optional<uint64_t> right_n = AsU64(right);
+  if (left && !left_n) {
+    return false;
+  }
+  if (right && !right_n) {
+    return false;
+  }
+  if (left_n && right_n && *left_n != *right_n) {
+    return false;
+  }
+  if (!left_n && !right_n) {
+    return false;
+  }
+  *out = left_n ? *left_n : *right_n;
+  return true;
+}
+
+GrantBody Malformed() { return GrantBody(); }
+
+GrantBody ParseEnvelopeDict(const base::DictValue& dict) {
+  GrantEnvelope envelope;
+  if (!AgreedString(dict, nullptr, "digest", &envelope.digest) ||
+      !IsLowerHex(envelope.digest, 64) ||
+      !AgreedString(dict, "profileNonce", "profile_nonce",
+                    &envelope.profile_nonce) ||
+      !AgreedString(dict, "processNonce", "process_nonce",
+                    &envelope.process_nonce) ||
+      !AgreedString(dict, "bootId", "boot_id", &envelope.boot_id) ||
+      !IsToken(envelope.boot_id) ||
+      !AgreedString(dict, "installId", "installation_id",
+                    &envelope.installation_id) ||
+      !IsToken(envelope.installation_id) ||
+      !AgreedString(dict, "sessionGeneration", "engine_session_generation",
+                    &envelope.engine_session_generation) ||
+      !IsToken(envelope.engine_session_generation) ||
+      !AgreedString(dict, "keyId", "key_id", &envelope.key_id) ||
+      !IsToken(envelope.key_id) ||
+      !AgreedString(dict, "engineKeyId", "engine_key_id",
+                    &envelope.engine_key_id) ||
+      !IsLowerHex(envelope.engine_key_id, 64) ||
+      !AgreedString(dict, "projectionJson", "projection_json",
+                    &envelope.projection_json) ||
+      envelope.projection_json.size() > kMaxProjectionBytes ||
+      !AgreedString(dict, nullptr, "mac", &envelope.mac) ||
+      !IsLowerHex(envelope.mac, 64)) {
+    return Malformed();
+  }
+  uint64_t epoch = 0;
+  uint64_t expiry = 0;
+  uint64_t schema = 0;
+  if (!AgreedU64(dict, "browserEpoch", "epoch", &epoch) ||
+      !AgreedU64(dict, "expiresAtUnix", "expiry", &expiry) ||
+      !AgreedU64(dict, nullptr, "schema", &schema) ||
+      schema > static_cast<uint64_t>(std::numeric_limits<int>::max())) {
+    return Malformed();
+  }
+  envelope.epoch = epoch;
+  envelope.schema = static_cast<int>(schema);
+  envelope.expiry =
+      base::Time::UnixEpoch() + base::Seconds(static_cast<int64_t>(expiry));
+  std::string principal;
+  std::string workspace;
+  if (const base::DictValue* scope = dict.FindDict("scope")) {
+    const std::string* scope_principal = scope->FindString("principal");
+    const std::string* scope_workspace = scope->FindString("workspace");
+    if (!scope_principal || !scope_workspace) {
+      return Malformed();
+    }
+    principal = *scope_principal;
+    workspace = *scope_workspace;
+  }
+  if (const std::string* top = dict.FindString("principal")) {
+    if (!principal.empty() && *top != principal) {
+      return Malformed();
+    }
+    principal = *top;
+  }
+  if (const std::string* top = dict.FindString("workspace")) {
+    if (!workspace.empty() && *top != workspace) {
+      return Malformed();
+    }
+    workspace = *top;
+  }
+  envelope.scope = Scope{principal, workspace};
+  if (!IsValidScope(envelope.scope)) {
+    return Malformed();
+  }
+  GrantBody body;
+  body.kind = GrantBodyKind::kGrant;
+  body.envelope = std::move(envelope);
+  return body;
+}
+
+bool IsNonce(std::string_view value) {
+  return value.size() >= 16 && IsToken(value);
+}
+
+bool ClaimOrigin(std::string_view origin, bool allow_dev) {
+  if (origin.find('@') != std::string_view::npos) {
+    return false;
+  }
+  if (origin == chrome::kPackagedMagicanUiOrigin) {
+    return true;
+  }
+  return allow_dev &&
+         chrome::IsDevLoopbackMagicanUrl(GURL(std::string(origin)));
+}
+
+std::optional<std::string> ClaimPath(std::string_view path) {
+  if (path.find('\\') != std::string_view::npos ||
+      path.find("..") != std::string_view::npos) {
+    return std::nullopt;
+  }
+  if (path.size() > 1 && path.back() == '/') {
+    path.remove_suffix(1);
+  }
+  if (path == "/home" || path == "/feed" || path == "/drops") {
+    return std::string(path);
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+GrantBody ParseGrantBody(std::string_view json) {
+  std::optional<base::DictValue> root =
+      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  if (!root) {
+    return Malformed();
+  }
+  if (const base::Value* grant = root->Find("grant")) {
+    if (grant->is_none()) {
+      GrantBody withheld;
+      withheld.kind = GrantBodyKind::kWithheld;
+      return withheld;
+    }
+    if (!grant->is_dict()) {
+      return Malformed();
+    }
+    return ParseEnvelopeDict(grant->GetDict());
+  }
+  return ParseEnvelopeDict(*root);
+}
+
+std::string GrantRequestBody(uint64_t epoch,
+                             std::string_view profile_nonce,
+                             std::string_view process_nonce,
+                             std::string_view key_id) {
+  base::DictValue body;
+  if (epoch <= static_cast<uint64_t>(std::numeric_limits<int>::max())) {
+    body.Set("browserEpoch", static_cast<int>(epoch));
+  } else {
+    body.Set("browserEpoch", static_cast<double>(epoch));
+  }
+  body.Set("profileNonce", std::string(profile_nonce));
+  body.Set("processNonce", std::string(process_nonce));
+  body.Set("keyId", std::string(key_id));
+  return base::WriteJson(body).value_or(std::string());
+}
+
+std::optional<DocumentClaim> MintDocumentClaim(
+    const StartupDocument& document,
+    bool allow_dev,
+    std::string_view principal,
+    std::string_view workspace,
+    std::string_view process_nonce,
+    std::string_view profile_nonce,
+    std::string_view request_id,
+    std::string_view operation,
+    std::string_view intent_text) {
+  const std::optional<std::string> path = ClaimPath(document.path);
+  std::string_view query = document.query;
+  while (!query.empty() && query.front() == '?') {
+    query.remove_prefix(1);
+  }
+  if (document.profile_key == 0 || document.off_the_record ||
+      !document.primary_main_frame || !path ||
+      document.navigation_id <= 0 || !ClaimOrigin(document.origin, allow_dev) ||
+      chrome::MagicanQueryBlocksFeedFirst(query) || !IsNonce(process_nonce) ||
+      !IsNonce(profile_nonce) || !IsToken(request_id) ||
+      (operation != "do" && operation != "teach" && operation != "drop") ||
+      !IsValidScope(Scope{std::string(principal), std::string(workspace)})) {
+    return std::nullopt;
+  }
+  DocumentClaim claim;
+  claim.origin = document.origin;
+  claim.path = *path;
+  claim.query = std::string(query);
+  claim.source = claim.origin + claim.path;
+  if (!claim.query.empty()) {
+    claim.source.push_back('?');
+    claim.source.append(claim.query);
+  }
+  if (claim.source.size() > 512) {
+    return std::nullopt;
+  }
+  claim.navigation_id = base::NumberToString(document.navigation_id);
+  claim.process_nonce = std::string(process_nonce);
+  claim.profile_nonce = std::string(profile_nonce);
+  claim.principal = std::string(principal);
+  claim.workspace = std::string(workspace);
+  claim.request_id = std::string(request_id);
+  claim.operation = std::string(operation);
+  claim.intent_digest = DigestHex(intent_text);
+  return claim;
+}
+
+std::string DocumentClaimJson(const DocumentClaim& claim) {
+  base::DictValue body;
+  body.Set("processNonce", claim.process_nonce);
+  body.Set("profileNonce", claim.profile_nonce);
+  body.Set("origin", claim.origin);
+  body.Set("path", claim.path);
+  if (!claim.query.empty()) {
+    body.Set("query", claim.query);
+  }
+  body.Set("navigationId", claim.navigation_id);
+  body.Set("principal", claim.principal);
+  body.Set("workspace", claim.workspace);
+  body.Set("requestId", claim.request_id);
+  body.Set("operation", claim.operation);
+  body.Set("intentDigest", claim.intent_digest);
+  return base::WriteJson(body).value_or(std::string());
+}
+
+bool DocumentClaimMatches(const DocumentClaim& claim,
+                          std::string_view operation,
+                          std::string_view intent_text,
+                          std::string_view source,
+                          std::string_view request_id) {
+  return claim.operation == operation && claim.source == source &&
+         claim.request_id == request_id &&
+         claim.intent_digest == DigestHex(intent_text);
 }
 
 }  // namespace magican::startup

@@ -12,9 +12,13 @@
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/types/expected.h"
 #include "base/values.h"
+#include "chrome/browser/magican/credential/credential_request.h"
+#include "chrome/browser/magican/startup/startup_exchange.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
 
 namespace magican::startup {
 namespace {
@@ -446,6 +450,136 @@ TEST_F(FeedFirstSessionTest, ModeDefaultsToWorkUntilSet) {
   EXPECT_NE(Context().find("\"lite\""), std::string::npos);
 }
 
+std::string Hex64(char digit) { return std::string(64, digit); }
+
+GrantEnvelope WireGrant(StartupSession* session,
+                        std::string json,
+                        std::string engine_key,
+                        std::string generation,
+                        std::string install) {
+  GrantEnvelope grant;
+  grant.process_nonce = session->process_nonce();
+  grant.installation_id = std::move(install);
+  grant.profile_nonce = session->profile_nonce_for_testing(kProfile);
+  grant.scope = Scope{"ada", "studio"};
+  grant.engine_session_generation = std::move(generation);
+  grant.epoch = session->epoch_for_testing(kProfile);
+  grant.schema = kProjectionSchema;
+  grant.expiry = Now() + base::Hours(2);
+  grant.key_id = "key-1";
+  grant.engine_key_id = std::move(engine_key);
+  grant.mac = Hex64('c');
+  grant.boot_id = "boot-1";
+  grant.digest = DigestHex(json);
+  grant.projection_json = std::move(json);
+  return grant;
+}
+
+std::string CamelHttp(const GrantEnvelope& grant) {
+  const int expiry =
+      static_cast<int>((grant.expiry - base::Time::UnixEpoch()).InSeconds());
+  base::DictValue scope;
+  scope.Set("principal", grant.scope.principal);
+  scope.Set("workspace", grant.scope.workspace);
+  base::DictValue envelope;
+  envelope.Set("digest", grant.digest);
+  envelope.Set("browserEpoch", static_cast<int>(grant.epoch));
+  envelope.Set("profileNonce", grant.profile_nonce);
+  envelope.Set("processNonce", grant.process_nonce);
+  envelope.Set("bootId", grant.boot_id);
+  envelope.Set("installId", grant.installation_id);
+  envelope.Set("principal", grant.scope.principal);
+  envelope.Set("workspace", grant.scope.workspace);
+  envelope.Set("schema", grant.schema);
+  envelope.Set("sessionGeneration", grant.engine_session_generation);
+  envelope.Set("expiresAtUnix", expiry);
+  envelope.Set("keyId", grant.key_id);
+  envelope.Set("engineKeyId", grant.engine_key_id);
+  envelope.Set("projectionJson", grant.projection_json);
+  envelope.Set("mac", grant.mac);
+  envelope.Set("scope", std::move(scope));
+  return "{\"grant\":" + base::WriteJson(envelope).value_or(std::string()) + "}";
+}
+
+class FakeSessionSource : public credential::SessionSource {
+ public:
+  std::string item =
+      R"({"origin":"http://127.0.0.1:3002","token":"sekret-token"})";
+
+  base::expected<std::optional<std::string>, std::string> Read(
+      std::string_view,
+      std::string_view) override {
+    return std::optional<std::string>(item);
+  }
+
+  base::expected<std::optional<std::string>, std::string> Authorize(
+      std::string_view,
+      std::string_view) override {
+    return std::optional<std::string>();
+  }
+};
+
+class FakeGrantTransport : public credential::FetchTransport {
+ public:
+  int sends = 0;
+  std::string authorization;
+  std::string url;
+  std::string body;
+
+  base::expected<credential::InboundHttp, std::string> Send(
+      const credential::OutboundHttp& request) override {
+    ++sends;
+    url = request.url;
+    body = request.body;
+    if (!request.headers.empty()) {
+      authorization = request.headers.front().second;
+    }
+    credential::InboundHttp http;
+    http.status = 200;
+    http.body = R"({"grant":null})";
+    return http;
+  }
+};
+
+class MapKeyStore : public PlatformKeyStore {
+ public:
+  KeyReadResult Read() override {
+    KeyReadResult result;
+    if (fail_read) {
+      result.kind = KeyReadKind::kError;
+      return result;
+    }
+    if (!value) {
+      result.kind = KeyReadKind::kMissing;
+      return result;
+    }
+    result.kind = KeyReadKind::kValue;
+    result.value = *value;
+    return result;
+  }
+
+  bool Write(std::string_view hex_key) override {
+    if (!write_ok) {
+      return false;
+    }
+    value = std::string(hex_key);
+    return true;
+  }
+
+  std::optional<std::string> value;
+  bool write_ok = true;
+  bool fail_read = false;
+};
+
+TEST_F(FeedFirstSessionTest, GrantRequestCarriesTheBrowserKeyId) {
+  const StartupSession::OfflineGrantAttempt attempt =
+      session_->PrepareOfflineGrantAttempt(kProfile);
+  EXPECT_TRUE(attempt.ready);
+  EXPECT_NE(attempt.body.find("\"keyId\":\"key-1\""), std::string::npos);
+  EXPECT_EQ(attempt.body.find("principal"), std::string::npos);
+  EXPECT_EQ(attempt.body.find("workspace"), std::string::npos);
+}
+
 TEST_F(FeedFirstSessionTest, QualifiedLinuxKeyCanGrant) {
   cipher_.key = {KeyKind::kSecretService, "secret-service"};
   SyncKey();
@@ -455,6 +589,291 @@ TEST_F(FeedFirstSessionTest, QualifiedLinuxKeyCanGrant) {
   SyncKey();
   EXPECT_TRUE(Accept(Envelope(ProjectionJson(kTitle), "kwallet")));
   EXPECT_EQ(SavedTitle(Context()), kTitle);
+}
+
+TEST_F(FeedFirstSessionTest, CamelCaseGrantPublishesTheSavedView) {
+  std::string raw = ProjectionJson(kTitle);
+  raw.insert(1, "\"token\":\"SECRET_TOKEN\",");
+  const GrantEnvelope wire =
+      WireGrant(session_.get(), std::move(raw), Hex64('a'), "gen-a", "install-1");
+  EXPECT_EQ(session_->CompleteOfflineGrant(
+                kProfile, session_->publish_generation_for_testing(kProfile),
+                CamelHttp(wire), Now()),
+            StartupSession::GrantConsumeResult::kPublished);
+  const std::string json = Context();
+  EXPECT_EQ(SavedTitle(json), kTitle);
+  EXPECT_EQ(json.find("SECRET_TOKEN"), std::string::npos);
+  EXPECT_EQ(session_->engine_key_id_for_testing(kProfile), Hex64('a'));
+  EXPECT_EQ(session_->mac_for_testing(kProfile), Hex64('c'));
+  EXPECT_EQ(session_->engine_session_generation_for_testing(kProfile), "gen-a");
+  EXPECT_EQ(session_->generation_for_testing(kProfile), "0");
+  const StartupRecord* saved = store_.Find("profile-a");
+  ASSERT_NE(saved, nullptr);
+  EXPECT_EQ(saved->ciphertext.find(kTitle), std::string::npos);
+}
+
+TEST_F(FeedFirstSessionTest, WrongDigestAndEmptyMacDoNotPublish) {
+  GrantEnvelope wire =
+      WireGrant(session_.get(), ProjectionJson(kTitle), Hex64('a'), "gen-a",
+                "install-1");
+  wire.digest = Hex64('b');
+  const uint64_t epoch = session_->epoch_for_testing(kProfile);
+  EXPECT_EQ(session_->CompleteOfflineGrant(
+                kProfile, session_->publish_generation_for_testing(kProfile),
+                CamelHttp(wire), Now()),
+            StartupSession::GrantConsumeResult::kRejected);
+  EXPECT_EQ(SavedTitle(Context()), "");
+  EXPECT_EQ(session_->epoch_for_testing(kProfile), epoch);
+
+  wire = WireGrant(session_.get(), ProjectionJson(kTitle), Hex64('a'), "gen-a",
+                   "install-1");
+  wire.mac.clear();
+  EXPECT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, wire,
+                session_->publish_generation_for_testing(kProfile), Now()),
+            StartupSession::GrantConsumeResult::kRejected);
+  EXPECT_EQ(ParseGrantBody(R"({"grant":null})").kind, GrantBodyKind::kWithheld);
+  EXPECT_EQ(session_->CompleteOfflineGrant(
+                kProfile, session_->publish_generation_for_testing(kProfile),
+                R"({"grant":null})", Now()),
+            StartupSession::GrantConsumeResult::kWithheld);
+  EXPECT_EQ(session_->epoch_for_testing(kProfile), epoch);
+  wire = WireGrant(session_.get(), ProjectionJson(kTitle), Hex64('a'), "gen-a",
+                   "install-1");
+  std::string disagreed = CamelHttp(wire);
+  const size_t key_at = disagreed.find("\"keyId\":\"key-1\"");
+  ASSERT_NE(key_at, std::string::npos);
+  disagreed.insert(key_at, "\"key_id\":\"other-key\",");
+  EXPECT_EQ(ParseGrantBody(disagreed).kind, GrantBodyKind::kMalformed);
+  disagreed = CamelHttp(wire);
+  const size_t engine_at = disagreed.find("\"engineKeyId\":");
+  ASSERT_NE(engine_at, std::string::npos);
+  disagreed.insert(engine_at,
+                   "\"engine_key_id\":\"" + Hex64('b') + "\",");
+  EXPECT_EQ(ParseGrantBody(disagreed).kind, GrantBodyKind::kMalformed);
+  const GrantBody parsed = ParseGrantBody(CamelHttp(wire));
+  EXPECT_EQ(parsed.kind, GrantBodyKind::kGrant);
+  EXPECT_EQ(parsed.envelope.key_id, "key-1");
+  EXPECT_EQ(parsed.envelope.engine_key_id, Hex64('a'));
+
+  wire = WireGrant(session_.get(), ProjectionJson(kTitle), Hex64('a'), "gen-a",
+                   "install-1");
+  wire.key_id = "other-key";
+  EXPECT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, wire,
+                session_->publish_generation_for_testing(kProfile), Now()),
+            StartupSession::GrantConsumeResult::kRejected);
+  EXPECT_EQ(session_->epoch_for_testing(kProfile), epoch);
+  EXPECT_EQ(SavedTitle(Context()), "");
+}
+
+TEST_F(FeedFirstSessionTest, SessionGenerationChangeRetiresAndRefusesTheBody) {
+  const GrantEnvelope first =
+      WireGrant(session_.get(), ProjectionJson(kTitle), Hex64('a'), "gen-a",
+                "install-1");
+  ASSERT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, first,
+                session_->publish_generation_for_testing(kProfile), Now()),
+            StartupSession::GrantConsumeResult::kPublished);
+  const uint64_t epoch = session_->epoch_for_testing(kProfile);
+  GrantEnvelope next = first;
+  next.engine_session_generation = "gen-b";
+  next.epoch = epoch;
+  EXPECT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, next,
+                session_->publish_generation_for_testing(kProfile), Now()),
+            StartupSession::GrantConsumeResult::kRetired);
+  EXPECT_GT(session_->epoch_for_testing(kProfile), epoch);
+  EXPECT_EQ(SavedTitle(Context()), "");
+  next.epoch = session_->epoch_for_testing(kProfile);
+  EXPECT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, next,
+                session_->publish_generation_for_testing(kProfile), Now()),
+            StartupSession::GrantConsumeResult::kPublished);
+  EXPECT_EQ(session_->engine_session_generation_for_testing(kProfile), "gen-b");
+}
+
+TEST_F(FeedFirstSessionTest, DifferentInstallIdRetiresAndRefusesTheBody) {
+  const GrantEnvelope first =
+      WireGrant(session_.get(), ProjectionJson(kTitle), Hex64('a'), "gen-a",
+                "install-1");
+  ASSERT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, first,
+                session_->publish_generation_for_testing(kProfile), Now()),
+            StartupSession::GrantConsumeResult::kPublished);
+  GrantEnvelope next = first;
+  next.installation_id = "install-2";
+  next.epoch = session_->epoch_for_testing(kProfile);
+  EXPECT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, next,
+                session_->publish_generation_for_testing(kProfile), Now()),
+            StartupSession::GrantConsumeResult::kRetired);
+  EXPECT_EQ(session_->installation_id_for_testing(), "install-2");
+  EXPECT_EQ(SavedTitle(Context()), "");
+  EXPECT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, next,
+                session_->publish_generation_for_testing(kProfile), Now()),
+            StartupSession::GrantConsumeResult::kRejected);
+}
+
+TEST_F(FeedFirstSessionTest, FirstInstallIdPinsWithoutRetiring) {
+  MemoryStartupStore store;
+  FakeCipher cipher;
+  StartupSession session(&store, &cipher, "", Nonce(3));
+  session.Touch(kProfile, "profile-c");
+  const uint64_t epoch = session.epoch_for_testing(kProfile);
+  GrantEnvelope grant =
+      WireGrant(&session, ProjectionJson(kTitle), Hex64('d'), "gen-a",
+                "install-9");
+  EXPECT_EQ(session.ConsumeAuthenticatedGrant(
+                kProfile, grant, session.publish_generation_for_testing(kProfile),
+                Now()),
+            StartupSession::GrantConsumeResult::kPublished);
+  EXPECT_EQ(session.epoch_for_testing(kProfile), epoch);
+  EXPECT_EQ(session.installation_id_for_testing(), "install-9");
+  EXPECT_EQ(SavedTitle(session.ContextJson(Doc(), true, Now())), kTitle);
+}
+
+TEST_F(FeedFirstSessionTest, EngineKeyChangeRetiresTheOldView) {
+  const GrantEnvelope first =
+      WireGrant(session_.get(), ProjectionJson(kTitle), Hex64('a'), "gen-a",
+                "install-1");
+  ASSERT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, first,
+                session_->publish_generation_for_testing(kProfile), Now()),
+            StartupSession::GrantConsumeResult::kPublished);
+  GrantEnvelope next = first;
+  next.engine_key_id = Hex64('b');
+  next.epoch = session_->epoch_for_testing(kProfile);
+  EXPECT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, next,
+                session_->publish_generation_for_testing(kProfile), Now()),
+            StartupSession::GrantConsumeResult::kRetired);
+  EXPECT_EQ(SavedTitle(Context()), "");
+  EXPECT_TRUE(session_->engine_key_id_for_testing(kProfile).empty());
+}
+
+TEST_F(FeedFirstSessionTest, DocumentClaimUsesNavigationIdAndNoReferer) {
+  const char* kProcess = "process-nonce-0001";
+  const char* kProfileNonce = "profile-nonce-0001";
+  StartupDocument document = Doc();
+  document.query = "?view=goals";
+  const std::optional<DocumentClaim> claim = MintDocumentClaim(
+      document, true, "ada", "studio", kProcess, kProfileNonce, "req-1", "do",
+      "open the notes");
+  ASSERT_TRUE(claim);
+  EXPECT_EQ(claim->source, "chrome-untrusted://magican-app/home?view=goals");
+  EXPECT_EQ(claim->navigation_id, "11");
+  EXPECT_EQ(claim->query, "view=goals");
+  const std::string json = DocumentClaimJson(*claim);
+  EXPECT_EQ(json.find("nav:"), std::string::npos);
+  EXPECT_EQ(json.find("\"source\""), std::string::npos);
+  EXPECT_NE(json.find("\"processNonce\":\"" + std::string(kProcess) + "\""),
+            std::string::npos);
+  EXPECT_NE(json.find("\"profileNonce\":\"" + std::string(kProfileNonce) + "\""),
+            std::string::npos);
+  EXPECT_NE(json.find("\"query\":\"view=goals\""), std::string::npos);
+  EXPECT_EQ(json.find("referer"), std::string::npos);
+  EXPECT_EQ(json.find("Referer"), std::string::npos);
+  EXPECT_EQ(json.find("open the notes"), std::string::npos);
+  EXPECT_FALSE(DocumentClaimMatches(*claim, "teach", "open the notes",
+                                    claim->source, "req-1"));
+  EXPECT_TRUE(DocumentClaimMatches(*claim, "do", "open the notes",
+                                   claim->source, "req-1"));
+  EXPECT_FALSE(MintDocumentClaim(Doc(), true, "ada", "studio", kProcess,
+                                 kProfileNonce, "req-1", "wish",
+                                 "open the notes"));
+  StartupDocument child = Doc();
+  child.primary_main_frame = false;
+  EXPECT_FALSE(MintDocumentClaim(child, true, "ada", "studio", kProcess,
+                                 kProfileNonce, "req-1", "do",
+                                 "open the notes"));
+  EXPECT_TRUE(MintDocumentClaim(Doc("/drops"), true, "ada", "studio", kProcess,
+                                kProfileNonce, "req-1", "drop", "a note"));
+  EXPECT_TRUE(MintDocumentClaim(Doc("/home/"), true, "ada", "studio", kProcess,
+                                kProfileNonce, "req-1", "do", "a note"));
+  StartupDocument blocked = Doc();
+  blocked.query = "embed=1";
+  EXPECT_FALSE(MintDocumentClaim(blocked, true, "ada", "studio", kProcess,
+                                 kProfileNonce, "req-1", "do", "a note"));
+  EXPECT_FALSE(MintDocumentClaim(Doc("/settings"), true, "ada", "studio",
+                                 kProcess, kProfileNonce, "req-1", "do",
+                                 "a note"));
+  EXPECT_FALSE(session_->AllowsSaved(Doc("/drops"), true, "ada", "rev-1",
+                                     Now()));
+}
+
+TEST_F(FeedFirstSessionTest, GrantPostStaysOnLoopbackAndWipesTheBody) {
+  FakeSessionSource source;
+  FakeGrantTransport transport;
+  const GURL engine("http://127.0.0.1:3002");
+  const std::optional<std::string> body = FetchOfflineGrantBody(
+      engine, "{\"browserEpoch\":0}", &source, &transport);
+  ASSERT_TRUE(body);
+  EXPECT_EQ(transport.sends, 1);
+  EXPECT_EQ(transport.authorization, "Bearer sekret-token");
+  EXPECT_EQ(transport.body.find("sekret-token"), std::string::npos);
+  EXPECT_EQ(transport.url,
+            "http://127.0.0.1:3002/api/magician/v2/startup/snapshot");
+
+  FakeGrantTransport again;
+  EXPECT_FALSE(FetchOfflineGrantBody(GURL("https://evil.example/"),
+                                     "{\"browserEpoch\":0}", &source, &again));
+  EXPECT_EQ(again.sends, 0);
+  EXPECT_FALSE(FetchOfflineGrantBody(engine, "sekret-token", &source, &again));
+  EXPECT_EQ(again.sends, 0);
+
+  const std::optional<DocumentClaim> claim = MintDocumentClaim(
+      Doc(), true, "ada", "studio", "process-nonce-0001", "profile-nonce-0001",
+      "req-1", "drop", "a note");
+  ASSERT_TRUE(claim);
+  const std::optional<int> status =
+      PostDocumentClaim(engine, DocumentClaimJson(*claim), &source, &again);
+  ASSERT_TRUE(status);
+  EXPECT_EQ(*status, 200);
+  EXPECT_NE(again.url.find("/api/magician/v2/startup/document"),
+            std::string::npos);
+  EXPECT_EQ(again.url.find("/startup/accept"), std::string::npos);
+}
+
+TEST_F(FeedFirstSessionTest, PlatformKeyDoesNotUseAFileFallback) {
+  MapKeyStore store;
+  store.fail_read = true;
+  EXPECT_FALSE(LoadOrCreatePlatformKey(&store).ok);
+  store.fail_read = false;
+  store.write_ok = false;
+  EXPECT_FALSE(LoadOrCreatePlatformKey(&store).ok);
+  store.write_ok = true;
+  const PlatformKeyMaterial created = LoadOrCreatePlatformKey(&store);
+  EXPECT_TRUE(created.ok);
+  EXPECT_EQ(created.key.size(), 32u);
+  EXPECT_EQ(created.key_id.size(), 64u);
+  const PlatformKeyMaterial again = LoadOrCreatePlatformKey(&store);
+  EXPECT_EQ(again.key_id, created.key_id);
+  EXPECT_EQ(again.key, created.key);
+
+  SealingCipher sealing;
+  sealing.Install(created.kind, created.key_id, created.key);
+  MemoryStartupStore memory;
+  StartupSession session(&memory, &sealing, "install-1", Nonce(8));
+  session.Touch(kProfile, "sealed");
+  const GrantEnvelope grant =
+      WireGrant(&session, ProjectionJson(kTitle), Hex64('e'), "gen-a",
+                "install-1");
+  // WireGrant reads the test fixture session unless we pass this session.
+  GrantEnvelope sealed = grant;
+  sealed.process_nonce = session.process_nonce();
+  sealed.profile_nonce = session.profile_nonce_for_testing(kProfile);
+  sealed.epoch = session.epoch_for_testing(kProfile);
+  sealed.key_id = created.key_id;
+  EXPECT_EQ(session.ConsumeAuthenticatedGrant(
+                kProfile, sealed,
+                session.publish_generation_for_testing(kProfile), Now()),
+            StartupSession::GrantConsumeResult::kPublished);
+  const StartupRecord* row = memory.Find("sealed");
+  ASSERT_NE(row, nullptr);
+  EXPECT_EQ(row->ciphertext.find(kTitle), std::string::npos);
+  EXPECT_EQ(sealing.Decrypt(row->ciphertext), std::nullopt);
 }
 
 }  // namespace

@@ -8,6 +8,8 @@ source_set("startup") {
   sources = [
     "startup_document.cc",
     "startup_document.h",
+    "startup_exchange.cc",
+    "startup_exchange.h",
     "startup_session.cc",
     "startup_session.h",
     "startup_store.cc",
@@ -15,8 +17,12 @@ source_set("startup") {
     "startup_types.cc",
     "startup_types.h",
   ]
+  public_deps = [
+    "//chrome/browser/magican/credential:core",
+  ]
   deps = [
     "//base",
+    "//chrome/browser/magican/credential:credential",
     "//chrome/browser/profiles:profile",
     "//chrome/common:magican_ui_origin",
     "//chrome/common:mojo_bindings",
@@ -32,8 +38,10 @@ source_set("unit_tests") {
   deps = [
     ":startup",
     "//base",
+    "//chrome/browser/magican/credential:core",
     "//chrome/common:magican_ui_origin",
     "//crypto",
     "//testing/gtest",
+    "//url",
   ]
 }
