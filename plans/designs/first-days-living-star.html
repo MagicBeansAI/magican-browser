@@ -68,6 +68,7 @@
 </main>
 <script src="production-startup-theme.js"></script>
 <script src="launch-mark.js"></script>
+<script src="first-days-design-frames.js"></script>
 <script>
 (() => {
   "use strict";
@@ -77,8 +78,6 @@
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const ms = (name) => Number.parseFloat(token(name));
-  const PATHS = { lite: "drop-lite.html", work: "study4-wheel-and-tape.html", welcome: "onboarding.html" };
-  const sources = new Map();
   const book = { title: "Your Reading List", body: "Mira · 3 imported bookmarks, grouped for your next reading session." };
   const paired = { title: "Your WhatsApp reading thread", body: "Mira · 3 links from the chat you picked, saved as a reading list." };
   const readyResult = {
@@ -210,6 +209,8 @@
     .story-card-list { display: grid; gap: 10px; margin-block: 10px; }
     .story-card-list.compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .story-card-list .post { margin: 0; }
+    .story-card-list .drop-unit .surface-frame h4 { font-size: clamp(19px, 2vw, 24px); line-height: 1.15; }
+    .story-group .story-card-list .drop-unit .surface-frame h4 { font-size: clamp(17px, 1.6vw, 20px); }
     .story-group { margin-block: 14px; }
     .story-group > h4, .story-group > summary { color: var(--mg-ink); font: 650 15px/1.4 var(--mg-font); }
     .story-group > summary { cursor: pointer; }
@@ -240,17 +241,14 @@
     @media(max-width: 570px) { .story-card-list.compact { grid-template-columns: 1fr; } .story-mark { width: 56px; height: 56px; } }
   `;
 
-  function sourceLinks(source) {
-    return all('link[rel="stylesheet"], style', source).map((node) => node.outerHTML).join("");
-  }
   function resize() {
     const doc = iframe.contentDocument;
     const height = doc && Math.ceil($("#win, #browser", doc)?.getBoundingClientRect().height + 16);
     if (height > 0) iframe.style.height = height + "px";
   }
   function setupFrame(key) {
-    const source = sources.get(key);
-    const shell = $(key === "welcome" ? "#browser" : "#win", source).cloneNode(true);
+    const source = MagicanFirstDaysFrames[key];
+    const shell = new DOMParser().parseFromString(source.markup, "text/html").body.firstElementChild;
     if (key === "welcome") {
       shell.classList.add("story-welcome");
       $("#welcome-window", shell).hidden = true;
@@ -262,7 +260,8 @@
     iframe.srcdoc = '<!doctype html><html lang="en" data-ui="' + document.documentElement.dataset.ui +
       '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' +
       (key === "welcome" ? "End of onboarding" : mode + " · Drops") +
-      '</title>' + sourceLinks(source) + '<link rel="stylesheet" href="launch-mark.css"><style>' +
+      '</title>' + source.links + '<style>' + source.styles + '</style>' +
+      '<link rel="stylesheet" href="launch-mark.css"><style>' +
       inFrameCSS + '</style></head><body>' + shell.outerHTML + '</body></html>';
     currentFrame = key;
     iframe.onload = () => {
@@ -558,13 +557,8 @@
     timers = steps.map(([time, step]) => setTimeout(step, time));
   }
 
-  async function boot() {
-    await Promise.all(Object.entries(PATHS).map(async ([key, path]) => {
-      const response = await fetch(path);
-      if (!response.ok) throw new Error("Cannot read " + path);
-      sources.set(key, new DOMParser().parseFromString(await response.text(), "text/html"));
-    }));
-    $("#study-style").textContent = all("style", sources.get("lite")).map((node) => node.textContent).join("");
+  function boot() {
+    $("#study-style").textContent = MagicanFirstDaysFrames.lite.styles;
     for (const b of all("[data-step]")) b.addEventListener("click", () => { stop(); go(b.dataset.step); });
     for (const b of all("[data-mode]")) b.addEventListener("click", () => {
       stop();
@@ -578,7 +572,7 @@
     document.addEventListener("visibilitychange", armIdle);
     change("welcome");
   }
-  boot().catch(() => setStatus("The source designs could not load. Open this page through the design server."));
+  boot();
 })();
 </script>
 <template id="portrait">
