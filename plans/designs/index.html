@@ -128,6 +128,7 @@
     { id: "motion", group: "Foundations", title: "Motion & delight", sub: "Proposal · 7 principles · tokens CSS ↔ C++ · 11 live moments · animated star · budget", src: "motion-and-delight.html" },
     { id: "s4",   group: "Screens",      title: "Wheel & Tape",    sub: "Work & Power modes · 14 scenes · Go · Do · Teach · 40 tabs · one app",               src: "study4-wheel-and-tape.html" },
     { id: "startup", group: "Screens", title: "Production startup", sub: "Three whole-window starts · Lite and Work · replay all six states", src: "production-ui-startup.html" },
+    { id: "living-star", group: "Screens", title: "First days and the living star", sub: "Drops-led first days · abilities and connections · Lite and Work", src: "first-days-living-star.html" },
     { id: "s5",   group: "Screens",      title: "Mobile",          sub: "iOS + Android · Lite / Work / Power · Drops on the phone · 15 scenes · lock screen, Live Activity, Listen", src: "study5-mobile.html" },
     { id: "lite", group: "Screens",      title: "Drop · Lite",     sub: "Lite = Drop inside the fused browser · live Drops feed · Lite / Work / Power switch · 14 scenes · generative UI · concept coverage", src: "drop-lite.html" },
     { id: "onboard", group: "Screens",   title: "Onboarding",      sub: "Laptop first · magican://welcome · Just start vs Advanced · Mac check · meet your agent (name, voice, personality) · first drop", src: "onboarding.html" },
@@ -170,7 +171,7 @@
   const show = (id, fragment) => {
     const page = PAGES.find((p) => p.id === id) || PAGES.find((p) => p.id === DEFAULT);
     const theme = new URLSearchParams(location.search).get("theme");
-    const query = page.id === "startup" && theme ? "?theme=" + encodeURIComponent(theme) : "";
+    const query = ["startup", "living-star"].includes(page.id) && theme ? "?theme=" + encodeURIComponent(theme) : "";
     const url = page.src + query + (fragment ? "#" + fragment : "");
     let frame = frames.get(page.id);
     if (!frame) {
