@@ -7,8 +7,34 @@ const MagicanWorkspace = (() => {
   const escape = value => String(value).replace(/[&<>"']/g, char =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   const field = study.feedText;
-  const emptyWorkspace = { items: [], crew: [], statuses: {}, history: [], lanes: [], apps: [], tabs: [], starters: [], inbox: 0, projects: 0 };
+  const emptyWorkspace = { items: [], crew: [], statuses: {}, history: [], lanes: [], apps: [], starters: [], inbox: 0, projects: 0 };
   const mira = { k: "M", n: "Mira", r: "your assistant" };
+  const homeTab = { id: "home", t: "New tab", mg: true, action: "new-tab" };
+  const readingTab = { id: "k", t: "Fieldnotes · Kyoto", f: "🌿", action: "web" };
+  const browserProfiles = {
+    established: [{ id: "mg", t: "Magican", pin: true, action: "new-tab" }, readingTab,
+      { id: "l", t: "Linear · Roadmap", f: "◆" }, homeTab],
+    fresh: [homeTab]
+  };
+  const isWebScene = scene => ["s4-browse", "s4-thread", "s4-left", "s4-inferred", "startup-web", "mobile-go"].includes(scene.id);
+  const hasBrowserTabs = scene => !scene.audit && !scene.proposed.some(change => change.id === "tabs" && change.op === "hide" && !change.modes);
+  const browserProfile = key => key === "onboarded" || key === "first-days" ? "fresh" : "established";
+
+  function tabsFor(scene, profile, openedReading = false) {
+    if (!hasBrowserTabs(scene)) return [];
+    const tabs = browserProfiles[profile];
+    const web = isWebScene(scene);
+    const opened = profile === "fresh" && (web || openedReading) ? [...tabs, readingTab] : tabs;
+    return opened.map(tab => ({ ...tab, active: tab.id === (web ? "k" : "home") }));
+  }
+
+  function browserTabs(scene, entries, profile, openedReading) {
+    const tabs = tabsFor(scene, profile, openedReading).map(tab => study.tab({ ...tab, browser: true,
+      d: tab.id === "home" ? profile === "established" ? "app" : null : entries["tab-badges"].visible ? "you" : null }, tab.active));
+    if (entries["purpose-chips"].visible)
+      tabs.push(study.tab({ chip: true, c: "#4ecdc4", n: 3, t: "Kyoto", action: "tab-overview" }));
+    return tabs.join("");
+  }
 
   function starterItem(id) {
     const prompt = prompts[id];
@@ -27,11 +53,12 @@ const MagicanWorkspace = (() => {
   const established = {
     label: "Established workspace", greeting: "Good morning, Gourav",
     items: study.FEED, crew: study.CREW, statuses: study.crewState({ lanes: [] }), history: study.CONVS,
-    lanes: [study.L.sleuth, study.L.digest], apps: study.APPS, starters: [], inbox: 2, projects: 7,
-    tabs: [
-      { id: "k", t: "Fieldnotes · Kyoto", f: "🌿", action: "web" },
-      { id: "l", t: "Linear · Roadmap", f: "◆" }
-    ]
+    lanes: [study.L.sleuth, study.L.digest], apps: study.APPS, starters: [], inbox: 2, projects: 7
+  };
+  const saved = {
+    ...established, saved: true,
+    statuses: Object.fromEntries(established.crew.map(agent => [agent.k,
+      ["Last seen · 09:41", "var(--ink-3)", "var(--fg-2)", false]]))
   };
   const fixtures = {
     established,
@@ -47,15 +74,10 @@ const MagicanWorkspace = (() => {
       starters: ["gift", "trip", "whatsapp", "telegram"], inbox: 2
     },
     connecting: {
-      ...emptyWorkspace, label: "Engine connecting", greeting: "Connecting to Magician",
-      readiness: "The browser is ready. Workspace items will appear when Magician connects."
+      ...saved, label: "Engine connecting", readiness: "Connecting · saved at 09:41"
     },
     snapshot: {
-      ...established, label: "Saved snapshot", greeting: "Good morning, Gourav",
-      readiness: "Saved workspace · 09:41. Live presence and new results are still connecting.",
-      items: study.FEED.slice(0, 4), crew: study.CREW.slice(0, 3), history: study.CONVS.slice(0, 3),
-      statuses: Object.fromEntries(study.CREW.slice(0, 3).map(agent => [agent.k, ["Last seen · 09:41", "var(--ink-3)", "var(--fg-2)", false]])),
-      lanes: [], apps: [], projects: 0, inbox: 1
+      ...saved, label: "Saved snapshot", readiness: "Saved workspace · 09:41"
     }
   };
 
@@ -78,7 +100,7 @@ const MagicanWorkspace = (() => {
       return item;
     });
     return {
-      ...fixture, key, items,
+      ...fixture, key, items, browserProfile: browserProfile(key),
       history: [...fixture.history, ...additions.map(item => ({ id: item.id, t: item.title, m: "Drop" }))],
       inbox: fixture.inbox + Number(busy) + addedWaiting - confirmedWaiting,
       capture: key === "established" && scene.id === "s4-capture",
@@ -138,7 +160,7 @@ const MagicanWorkspace = (() => {
   function feed(model, mode, interaction = {}, section = {}) {
     if (model.readiness) interaction = { ...interaction, readOnly: true };
     const working = model.items.filter(item => item.kind === "working").length;
-    const status = model.readiness ? escape(model.readiness)
+    const status = model.saved ? `<span class="workspace-startup-cue" role="status"><span class="workspace-saved">Saved</span> ${escape(model.readiness)}</span>`
       : model.key === "established" ? `New tab · <b>magican://home</b> · ${model.inbox} ${model.inbox === 1 ? "thing waits" : "things wait"} on you, ${working} ${working === 1 ? "is" : "are"} working`
       : model.items.length ? `${model.items.length} Drops in this workspace` : "No Drops yet";
     const suggestions = section.starters === false ? "" : starters(model, section.star !== false);
@@ -160,7 +182,7 @@ const MagicanWorkspace = (() => {
         <div class="drop-head-row"><div class="drop-name">${mark}
           <h3>Drops</h3>${count ? `<span class="drop-count"><i></i>${count}</span>` : ""}</div><div class="drop-controls">${listen}</div></div>
         ${current ? `<div class="drop-meta"><span class="drop-live" role="status">${escape(current.title)}. ${escape(current.summary)}</span>
-          ${button("Next Drop", "listen-next")}</div>` : model.readiness ? `<p class="drop-live" role="status">${status}</p>` : ""}
+          ${button("Next Drop", "listen-next")}</div>` : model.saved ? `<p class="drop-live">${status}</p>` : ""}
       </header><div class="drop-stack" aria-label="Drops">${model.items.map(item => liteCard(item, interaction)).join("")}${suggestions}</div>
     </div></div>`;
   }
@@ -170,9 +192,10 @@ const MagicanWorkspace = (() => {
     const roomItems = study.ROOMS.map(item => ({
       ...item, action: roomActions[item.id], count: item.id === "projects" ? model.projects : undefined
     }));
-    return study.loom({ roomItems, counts: { inbox: model.inbox, capture: model.capture },
+    const savedLabel = model.saved ? '<p class="lsect workspace-saved-loom"><span class="workspace-saved">Saved</span> · 09:41</p>' : "";
+    return savedLabel + study.loom({ roomItems, counts: { inbox: model.inbox, capture: model.capture },
       crew: model.crew, statuses: model.statuses, lanes: model.lanes, history: model.history, apps: model.apps, ...opts });
   }
 
-  return { fixtures, workspace, isHome, initialState, feed, loom, prompts };
+  return { fixtures, workspace, isHome, isWebScene, hasBrowserTabs, tabsFor, browserTabs, initialState, feed, loom, prompts };
 })();

@@ -253,7 +253,8 @@ const MagicanStudy4 = (() => {
   function tab(item, active, runDriver) {
     const action = item.action ? ` data-action="${escape(item.action)}"` : "";
     const tag = action ? "button" : "div";
-    const attrs = action ? ' type="button"' + action : "";
+    const attrs = (action ? ' type="button"' + action : "") +
+      (item.browser ? ` data-browser-tab="${escape(item.id)}"${active ? ' aria-current="page"' : ""}` : "");
     if (item.pin) return `<${tag}${attrs} class="tab pin ${active ? "active" : ""}" title="Magican" aria-label="Magican"><span class="mglogo">M</span></${tag}>`;
     if (item.chip) return `<${tag}${attrs} class="tab pchip ${item.cur ? "cur" : ""}" title="${escape(item.t)}"><i style="background:${item.c}"></i>${escape(item.t)}<b>${item.n}</b></${tag}>`;
     const driver = item.run && runDriver ? runDriver : item.d;

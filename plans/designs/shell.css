@@ -72,6 +72,10 @@ select, input[type="search"]:not(#win input) {
 #win .side-panel .doors { padding: 12px; width: 236px; border-left: 1px solid var(--mg-line); }
 #win .edge { position: absolute; top: 38%; right: 0; display: flex; align-items: center; gap: 5px; z-index: 2; }
 #win .ear { padding: 10px 5px; border-radius: 16px 0 0 16px; background: var(--ink-2); border: 1px solid var(--line); }
+#win .workspace-orb-panel {
+  width: min(220px, 45vw); padding: 10px; border-radius: 10px 0 0 10px;
+  border: 1px solid var(--mg-line); background: var(--mg-card); color: var(--mg-ink);
+}
 #win .reel { min-width: 0; }
 #win .handset-row, #win .system-surfaces {
   border-top: 1px solid var(--line-soft); padding: 8px; background: var(--ink-2); display: flex; flex-wrap: wrap; gap: 5px 9px;
@@ -143,6 +147,26 @@ thead th { position: sticky; top: 0; z-index: 2; }
 }
 #win .workspace-feed-mark { display: block; width: 22px; height: 22px; margin-inline: auto; }
 #win .workspace-feed-mark img { display: block; width: 100%; height: 100%; }
+#win .workspace-saved {
+  display: inline-block; border: 1px solid var(--mg-line); border-radius: 999px; padding: 1px 6px;
+  color: var(--mg-ink-2); background: var(--mg-surface); font: 650 10.5px/1.4 var(--mg-font);
+}
+#win .workspace-startup-cue { display: inline-block; position: relative; color: var(--mg-ink-2); }
+#win .loom:not(.open) .workspace-saved-loom { display: none; }
+#win:is([data-user-state="connecting"], [data-user-state="snapshot"]) .stp.working::before {
+  animation: none; background: var(--mg-ink-2);
+}
+#win .workspace-receipt-strip {
+  padding: 5px 12px; border-bottom: 1px solid var(--line-soft); background: var(--ink-1);
+  color: var(--fg-2); font-size: 12px; overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #win .workspace-startup-cue[data-breathing]::after {
+    content: ""; position: absolute; inset: -2px -6px; border: 1px solid var(--mg-plum);
+    border-radius: 8px; opacity: 0; pointer-events: none;
+    animation: startup-breath var(--dur-halo) var(--ease-inout) var(--breath-delay, 0ms) 1;
+  }
+}
 #win .workspace-feed .auth, #win .workspace-feed .workspace-item-details { flex: 1 0 100%; min-width: 0; }
 #win .workspace-feed .workspace-receipt { color: var(--mg-ink-2); }
 #win .workspace-feed .workspace-run {

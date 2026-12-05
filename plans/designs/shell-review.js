@@ -17,8 +17,13 @@
   const workspace = MagicanWorkspace;
   const activity = Object.fromEntries(Object.keys(workspace.fixtures).map(key =>
     [key, { added: [], confirmed: new Set(), deferred: new Set() }]));
+  const browser = { visits: [], index: 0, drafts: {}, openedReading: new Set(), breathStarted: null };
+  const queues = { established: [], fresh: [] };
   const interaction = () => activity[state.userState];
-  const activeModel = scene => workspace.workspace(scene, state.userState, interaction());
+  function activeModel(scene) {
+    const model = workspace.workspace(scene, state.userState, interaction());
+    return { ...model, queue: queues[model.browserProfile] };
+  }
   const modeLetter = { lite: "L", work: "W", power: "P" };
 
   const action = (label, id, css = "", extra = "") =>
@@ -47,54 +52,51 @@
 
   const study = MagicanStudy4;
   const frame = MagicanShellFrame;
-  const webScene = scene => ["s4-browse", "s4-thread", "s4-left", "s4-inferred", "startup-web", "mobile-go"].includes(scene.id);
+  const webScene = workspace.isWebScene;
   const foldedLoom = scene => webScene(scene) || ["s4-wheel", "s4-tape", "s4-capture", "s4-teach", "s4-tabs"].includes(scene.id);
-
-  function browserTabs(scene, entries, model) {
-    const web = webScene(scene);
-    const values = model.tabs.length ? [{ id: "mg", pin: true, action: "new-tab" }] : [];
-    const openTabs = web && !model.tabs.length ? workspace.fixtures.established.tabs.slice(0, 1) : model.tabs;
-    values.push(...openTabs.map(tab => ({ ...tab, d: entries["tab-badges"].visible ? "you" : null })));
-    if (!web) values.push({ id: "home", t: "New tab", mg: true, d: model.tabs.length ? "app" : null, action: "new-tab" });
-    if (entries["purpose-chips"].visible)
-      values.push({ id: "kyoto", chip: true, c: "#4ecdc4", n: 3, t: "Kyoto", action: "tab-overview" });
-    return values.map(item => study.tab(item, item.id === (web ? "k" : "home"))).join("");
-  }
+  const renderTabs = (scene, entries, model) => workspace.browserTabs(scene, entries, model.browserProfile,
+    browser.openedReading.has(model.browserProfile));
 
   function renderPart(entry, scene, entries, model) {
     const modesLabel = Object.entries(modes).map(([key, label]) =>
       action(label, "mode:" + key, "paper-btn", `aria-pressed="${state.mode === key}"`)).join(" ");
     switch (entry.id) {
       case "window-controls": return frame.lights;
-      case "tabs": return browserTabs(scene, entries, model);
+      case "tabs": return renderTabs(scene, entries, model);
       case "new-tab": return action("+", "new-tab", "newtab", 'aria-label="New tab"');
       case "brand-tab": return "";
       case "purpose-chips": return "";
       case "tab-badges": return "";
       case "circle": return scene.source.startsWith("drop-lite.html") ? frame.liteCircle() : frame.circle(false);
       case "owner-avatar": return frame.owner();
-      case "history": return frame.direction("Back", "←", 'data-action="back"') +
-        frame.direction("Forward", "→", 'data-action="forward"') + frame.direction("Reload", "↻", 'data-action="reload"');
+      case "history": return frame.direction("Back", "←", `data-action="back"${browser.index === 0 ? " disabled" : ""}`) +
+        frame.direction("Forward", "→", `data-action="forward"${browser.index === browser.visits.length - 1 ? " disabled" : ""}`) +
+        frame.direction("Reload", "↻", 'data-action="reload"');
       case "verbs": return '<div class="verbs" role="group" aria-label="Go, Do, Teach">' +
         ["go", "do", "teach"].map(verb => action(verb[0].toUpperCase() + verb.slice(1),
           "verb:" + verb, state.verb === verb ? "on " + verb : verb, `aria-pressed="${state.verb === verb}"`)).join("") + "</div>";
       case "omnibar": return webScene(scene) && state.verb === "go" ?
         '<div class="url"><b>fieldnotes.example</b>/walks/kyoto</div>' :
-        `<label class="url"><input id="address" aria-label="Omnibar" placeholder="${state.verb === "go" ? "Type a URL, or tell Magican what to do" : state.verb === "do" ? "Describe a task" : "What should Tutor show you?"}" autocomplete="off" form="command"></label>`;
-      case "echo": return `<span class="omni-chip">${webScene(scene) ? "Reader" : state.verb === "go" ? "New tab" : "↵ Review"}</span>`;
+        `<label class="url"><input id="address" aria-label="Omnibar" value="${secure(browser.drafts[state.verb] || "")}" placeholder="${state.verb === "go" ? "Type a URL, or tell Magican what to do" : state.verb === "do" ? "Describe a task" : "What should Tutor show you?"}" autocomplete="off" form="command"></label>`;
+      case "echo": return `<span class="omni-chip">${state.verb === "go" ? webScene(scene) ? "Reader" : "New tab" : model.saved ? "↵ Queue" : "↵ Review"}</span>`;
       case "mic": return action("●", "mic", "mic", 'aria-label="Hold to talk"');
       case "doors": return frame.doors("review-doors", state.mode === "lite" ? "review-side" : "loom", 'data-action="doors"');
       case "thread-trigger": return frame.thread(webScene(scene) ? "Thread · this tab" : "Thread · new",
         `data-action="thread" aria-controls="review-thread" aria-expanded="${entries.thread.visible}"`);
       case "browser-menu": return action("⋯", "settings", "navbtn", 'aria-label="Browser menu"');
-      case "drop-page": return action("Drop page", "drop-page", entry.slot === "command.context" ? "mbtn" : "paper-btn");
+      case "drop-page": return action("Drop page", "drop-page", entry.slot.startsWith("command.") ? "mbtn" : "paper-btn");
       case "loom-trigger": return action("‹ Fold Loom", "doors", "paper-btn");
       case "wheel": return `<div class="strip show agent"><div class="msg"><b>Magican holds the wheel.</b><span>Downloading statements.</span></div>
         <div class="wheel" data-held="agent"><span class="knob"></span>${action("YOU", "wheel")}${action("MAGICAN", "wheel", "held")}</div></div>`;
       case "submit-guard": return '<div class="strip show needs"><div class="msg"><b>Submit held</b><span>Waiting on you</span></div>' + action("Review", "guard", "sbtn") + '</div>';
       case "capture": return '<div class="strip show rec"><span class="recdot"></span><div class="msg"><b>Listening · this tab</b></div>' +
         action("Pause", "capture", "sbtn") + action("Stop", "capture", "sbtn") + '</div>';
-      case "receipt": return '<p class="minor" role="status">Requests stay with the place you started them.</p>';
+      case "receipt": {
+        const last = model.queue.at(-1);
+        if (!last) return "";
+        return `<p class="workspace-receipt-strip" role="status"><b>${last.kind} queued here</b> · ${secure(last.title)}
+          ${model.queue.length > 1 ? ` · ${model.queue.length} requests queued` : ""}</p>`;
+      }
       case "loom": return title("Loom");
       case "rooms":
       case "crew":
@@ -141,8 +143,9 @@
       case "context-menu": return entries.thread.visible ? "" : study.contextMenu('data-action="thread"');
       case "approval": return '<aside class="auth"><h4>Review this decision</h4><p>Confirm the action shown in the selected Drop.</p>' +
         action("Confirm in preview", "confirm", "paper-btn primary") + '</aside>';
-      case "orb": return action('<span class="dotmark doors-mark" aria-hidden="true"></span>', "orb", "orb-notch", 'aria-label="Orb side notch"');
-      case "orb-drawer": return `<div class="sheetlet"><b>Orb</b><p>${secure(model.readiness || "Voice readiness")}</p></div>`;
+      case "orb": return action('<span class="orb-mark" aria-hidden="true"></span>', "orb", "ear",
+        `aria-label="Orb side notch" aria-controls="review-orb" aria-expanded="${entries["orb-drawer"].visible}"`);
+      case "orb-drawer": return `<aside class="workspace-orb-panel" id="review-orb" aria-label="Orb"><b>Orb</b><p>${secure(model.readiness || "Voice readiness")}</p></aside>`;
       case "phone-dock": return '<span class="minor">Native browser dock</span>';
       case "phone-tabs": return chip("Tabs · 2");
       case "phone-status": return chip("9:41 · OS status");
@@ -177,10 +180,12 @@
     const selected = chosen(state.sceneId);
     const scene = selected;
     const model = activeModel(scene);
+    if (webScene(scene) && workspace.hasBrowserTabs(scene)) browser.openedReading.add(model.browserProfile);
     const authored = compose(scene, state.mode, "proposed", trial("proposed"), model);
     const { entries } = withPreviewPanel(authored, scene, model);
     const win = $("#win");
     const inner = $(".stage-inner", win);
+    const readingScroll = win.dataset.scene === scene.id && webScene(scene) ? inner.scrollTop : 0;
     inner.classList.remove("packaged-ui");
     win.dataset.mode = state.mode;
     win.dataset.userState = state.userState;
@@ -225,7 +230,7 @@
         else loom.insertAdjacentHTML("beforeend", link);
       }
       const left = loom.querySelector("#ltabs");
-      if (left && entries.tabs.slot === "rail.tabs" && entries.tabs.visible) left.innerHTML = browserTabs(scene, entries, model);
+      if (left && entries.tabs.slot === "rail.tabs" && entries.tabs.visible) left.innerHTML = renderTabs(scene, entries, model);
     } else loom.replaceChildren();
     const doorsButton = $("#review-doors", win);
     doorsButton?.setAttribute("aria-expanded", String(openLoom || entries["doors-sheet"].visible));
@@ -253,6 +258,8 @@
     $("#frame-status").textContent = [message, issue || (state.hidden ? "This screen’s dependencies still pass." : "Design preview.")].filter(Boolean).join(" ");
     $("#user-state").value = state.userState;
     renderOverrides(selected, model);
+    inner.scrollTop = readingScroll;
+    renderStartupBreath();
     if (restoreAction) {
       const replacement = all("[data-action]", win).find(button => button.dataset.action === restoreAction);
       replacement?.focus({ preventScroll: true });
@@ -354,8 +361,14 @@
         '<tr><td colspan="6">No matching elements.</td></tr>'}</tbody>`;
   }
 
-  function selectScene(id, mode = state.mode) {
-    if (state.sceneId !== id) state.panel = null;
+  function selectScene(id, mode = state.mode, recordVisit = true) {
+    if (state.sceneId !== id) {
+      state.panel = null;
+      if (recordVisit) {
+        browser.visits.splice(browser.index + 1, Infinity, id);
+        browser.index++;
+      }
+    }
     state.sceneId = id;
     state.mode = mode;
     syncLocation();
@@ -370,8 +383,27 @@
     history.replaceState(null, "", url);
   }
 
+  function renderStartupBreath() {
+    const cue = $("#win .workspace-startup-cue");
+    if (state.userState !== "connecting" || !cue || document.hidden) {
+      // Leaving the visible feed ends the current breath. It can start again on the next connection attempt.
+      if (browser.breathStarted !== null) browser.breathStarted = -Infinity;
+      cue?.removeAttribute("data-breathing");
+      return;
+    }
+    const now = performance.now();
+    browser.breathStarted ??= now;
+    const elapsed = now - browser.breathStarted;
+    const duration = Number.parseFloat(getComputedStyle(cue).getPropertyValue("--dur-halo"));
+    if (elapsed >= duration) return;
+    cue.style.setProperty("--breath-delay", `${-elapsed}ms`);
+    cue.dataset.breathing = "true";
+  }
+  document.addEventListener("visibilitychange", renderStartupBreath);
+
   all("#modes [data-mode]").forEach(button => button.addEventListener("click", () => selectScene(state.sceneId, button.dataset.mode)));
   $("#user-state").addEventListener("change", event => {
+    if (event.target.value === "connecting" && state.userState !== "connecting") browser.breathStarted = null;
     state.userState = event.target.value;
     syncLocation();
     renderFrame();
@@ -406,7 +438,7 @@
   });
 
   const navigation = {
-    "new-tab": "base", web: "startup-web", back: "base", forward: "startup-web",
+    "new-tab": "base", web: "startup-web",
     "tab-overview": "s4-tabs", drops: "lite-feed", reminder: "first-yes", cooking: "lite-cooking", questions: "lite-question",
     abilities: "first-rooms", connections: "first-rooms", settings: "onboard-finish",
     circle: "s4-circle", guard: "lite-guard"
@@ -420,6 +452,16 @@
     listen: "Listen reads the same reviewed Drops shown here."
   };
   $("#win").addEventListener("input", study.filterConversations);
+  $("#win").addEventListener("input", event => {
+    if (event.target.id === "address") browser.drafts[state.verb] = event.target.value;
+  });
+
+  function queueRequest(kind, title) {
+    const model = activeModel(chosen(state.sceneId));
+    model.queue.push({ kind, title });
+    renderFrame(`${kind} queued here.`, kind === "Drop" ? "drop-page" : "");
+    if (kind !== "Drop") $("#address")?.focus();
+  }
   function actOnWorkspace(control) {
     const { workspaceAction: action, item: id } = control.dataset;
     const history = interaction();
@@ -478,8 +520,14 @@
       return;
     }
     const button = event.target.closest("[data-action]");
-    if (!button) return;
+    if (!button || button.disabled) return;
     const id = button.dataset.action;
+    if (id === "back" || id === "forward") {
+      browser.index += id === "back" ? -1 : 1;
+      return selectScene(browser.visits[browser.index], state.mode, false);
+    }
+    if (id === "drop-page" && activeModel(chosen(state.sceneId)).saved)
+      return queueRequest("Drop", webScene(chosen(state.sceneId)) ? "Fieldnotes · Kyoto" : "Current page");
     if (id.startsWith("mode:")) return selectScene(state.sceneId, id.slice(5));
     if (id.startsWith("verb:")) {
       state.verb = id.slice(5);
@@ -509,7 +557,14 @@
     event.preventDefault();
     const address = $("#address");
     const utterance = address?.value.trim().toLowerCase();
-    const starter = activeModel(chosen(state.sceneId)).starters.find(id => workspace.prompts[id].say.toLowerCase() === utterance);
+    const model = activeModel(chosen(state.sceneId));
+    if (state.verb !== "go" && model.saved) {
+      const request = address?.value.trim();
+      if (!request) return;
+      browser.drafts[state.verb] = "";
+      return queueRequest(state.verb === "do" ? "Do" : "Teach", request);
+    }
+    const starter = model.starters.find(id => workspace.prompts[id].say.toLowerCase() === utterance);
     if (starter) return actOnWorkspace({ dataset: { workspaceAction: "starter", item: starter } });
     if (state.verb === "go") selectScene("startup-web");
     else $("#frame-status").textContent = state.verb === "do" ?
@@ -548,6 +603,7 @@
 
   const query = new URLSearchParams(location.search);
   if (chosen(query.get("scene"))) state.sceneId = query.get("scene");
+  browser.visits.push(state.sceneId);
   if (Object.hasOwn(modes, query.get("mode"))) state.mode = query.get("mode");
   state.userState = Object.hasOwn(workspace.fixtures, query.get("state")) ? query.get("state") : workspace.initialState(chosen(state.sceneId));
   for (const [id, fixture] of Object.entries(workspace.fixtures)) {

@@ -1,13 +1,14 @@
-/* Compare the data emitted by the shell's actual feed and Loom renderers. */
+/* Compare the data emitted by the shell's actual workspace and tab renderers. */
 const MagicanWorkspaceParity = (() => {
   "use strict";
   const { screens, modes, compose } = MagicanShell;
-  const { fixtures, workspace, isHome, feed, loom } = MagicanWorkspace;
+  const { fixtures, workspace, isHome, feed, loom, tabsFor, browserTabs } = MagicanWorkspace;
   const fields = ["title", "summary", "author", "status"];
   const text = node => node?.textContent.trim() || "";
   const escape = value => String(value).replace(/[&<>"']/g, char =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   const fallback = screens.find(scene => scene.id === "base");
+  const needsSavedView = key => key === "connecting" || key === "snapshot";
 
   function compare(expected, actual, label) {
     const problems = [];
@@ -33,9 +34,17 @@ const MagicanWorkspaceParity = (() => {
     ]);
   }
 
-  function manifest(model) {
+  function readTabs(root) {
+    return Array.from(root.querySelectorAll("[data-browser-tab]"), node => [
+      node.dataset.browserTab, text(node.querySelector(".t")) || node.getAttribute("aria-label"), node.classList.contains("active")
+    ]);
+  }
+
+  function manifest(scene, model) {
+    const source = needsSavedView(model.key) ? workspace(scene, "established") : model;
     return {
-      item: model.items.map(item => [item.id, ...fields.map(key => item[key])]),
+      item: source.items.map(item => [item.id, ...fields.map(key => item[key])]),
+      tab: tabsFor(scene, source.browserProfile).map(tab => [tab.id, tab.t, tab.active]),
       starter: model.starters.map(id => [id, MagicanWorkspace.prompts[id].say]),
       crew: model.crew.map(agent => [agent.n, agent.r, model.statuses[agent.k]?.[0] || "", Boolean(model.statuses[agent.k] && model.statuses[agent.k][3] !== false)]),
       conversation: model.history.map(item => [item.id, item.t, item.m]),
@@ -50,6 +59,7 @@ const MagicanWorkspaceParity = (() => {
     const map = (selector, project) => Array.from(root.querySelectorAll(selector), project);
     return {
       item: readFeed(root),
+      tab: readTabs(root),
       starter: map("[data-workspace-action=starter]", node => [node.dataset.item, text(node)]),
       crew: map(".agentrow", node => [node.title, text(node.querySelector(".nm small")), text(node.querySelector(".st")), Boolean(node.querySelector(".wk"))]),
       conversation: map("[data-conversation]", node => [node.dataset.conversation, text(node.querySelector(".conversation-title")), text(node.querySelector(".cm"))]),
@@ -67,7 +77,9 @@ const MagicanWorkspaceParity = (() => {
       listen: entries.listen.visible, starters: entries["empty-prompts"].visible,
       star: entries["empty-star"].visible, mark: entries["launch-mark"].visible
     })).join("");
-    return markup + loom(model, { open: true, sections: { tabs: false, fold: false } });
+    const chrome = target === scene ? entries : compose(scene, mode, "proposed", [], model).entries;
+    const tabs = chrome.tabs.visible ? browserTabs(scene, chrome, model.browserProfile) : "";
+    return tabs + markup + loom(model, { open: true, sections: { tabs: false, fold: false } });
   }
 
   function audit(render = views) {
@@ -76,16 +88,18 @@ const MagicanWorkspaceParity = (() => {
     for (const scene of screens) {
       for (const [key, fixture] of Object.entries(fixtures)) {
         const model = workspace(scene, key);
-        const expected = manifest(model);
+        const expected = manifest(scene, model);
         const results = Object.entries(modes).map(([mode, label]) => {
           root.innerHTML = render(scene, mode, model);
           const actual = inspect(root.content);
           const findings = Object.keys(expected).flatMap(kind => compare(expected[kind], actual[kind], kind));
           const feeds = root.content.querySelectorAll(".workspace-feed");
           if (feeds.length !== 1 || feeds[0].dataset.source !== key) findings.push("Workspace feed missing, duplicated, or bound to a different state");
+          if (needsSavedView(key) && text(feeds[0]?.querySelector(".workspace-saved")) !== "Saved") findings.push("Missing Saved label");
           return { label, findings };
         });
-        rows.push({ scene: scene.label, surface: isHome(scene) ? "Feed in view" : "Workspace via Home", key, state: fixture.label, count: model.items.length, results });
+        rows.push({ scene: scene.label, surface: isHome(scene) ? "Feed in view" : "Workspace via Home", key, state: fixture.label,
+          count: expected.item.length, tabCount: expected.tab.length, results });
       }
     }
     return rows;
@@ -107,11 +121,11 @@ const MagicanWorkspaceParity = (() => {
       <th scope="row">${escape(row.scene)}<p class="coverage-route">${row.surface}</p></th><td>${escape(row.state)}</td>
       ${row.results.map(result => result.findings.length
         ? `<td class="issue"><b>Blocked</b><p>${result.findings.map(escape).join(" · ")}</p></td>`
-        : `<td>${row.count} ${row.count === 1 ? "item" : "items"} · match</td>`).join("")}</tr>`).join("") ||
+        : `<td>${row.count} ${row.count === 1 ? "item" : "items"} · ${row.tabCount} ${row.tabCount === 1 ? "tab" : "tabs"}</td>`).join("")}</tr>`).join("") ||
       '<tr><td colspan="5">No differing items.</td></tr>';
   }
   stateFilter.addEventListener("change", render);
   blockedFilter.addEventListener("change", render);
   render();
-  return { audit, views, readFeed };
+  return { audit, views, readFeed, readTabs };
 })();

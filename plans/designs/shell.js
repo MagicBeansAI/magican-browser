@@ -373,6 +373,15 @@ const MagicanShell = (() => {
   function workspaceOverrides(scene, mode, model) {
     if (scene.audit || !model) return [];
     const changes = [];
+    if (mode === "lite") changes.push(...["tabs", "purpose-chips", "tab-badges"].map(id =>
+      move(id, "title.tabs", "Lite keeps the browser tabs visible above the workspace sheet.")));
+    if (model.saved && MagicanWorkspace.hasBrowserTabs(scene)) {
+      changes.push(show("drop-page", "Page requests can queue during engine attachment."),
+        move("drop-page", "command.leading", "Keep Drop page available alongside navigation during attachment."),
+        hide("orb-drawer", "The Orb notch stays available while browsing. Its readiness drawer opens on request."));
+    }
+    if ((model.saved || model.queue?.length) && MagicanWorkspace.hasBrowserTabs(scene))
+      changes.push(show("receipt", "Queued Do, Teach and Drop requests keep a receipt near the command bar."));
     if (!scene.proposed.some(change => change.id === "loom" && change.op === "hide")) {
       changes.push(...showAll("rooms crew lanes conversations apps", "The shared fixture is available through Loom or Doors."));
       if (mode === "lite") {

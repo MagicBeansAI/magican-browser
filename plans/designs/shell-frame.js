@@ -147,6 +147,7 @@ const MagicanShellFrame = (() => {
         <form id="command" class="omni">${wells("command.intent", "command.address", "command.feedback", "command.mic")}</form>
         ${wells("command.workspace", "command.context", "command.menu")}
       </div>
+      ${wells("overlay.receipt")}
       <div class="strips">${wells("status.wheel", "status.capture")}</div>
       <div class="body browser-body">
         <aside class="loom" id="loom" aria-label="Loom">${wells("left.rail", "rail.tabs", "left.rooms", "left.crew", "left.jobs", "left.conversations", "left.apps", "left.fold")}</aside>
@@ -155,7 +156,7 @@ const MagicanShellFrame = (() => {
             ${wells("setup.title", "setup.progress")}
             <div class="stage-heading">${wells("stage.mark", "stage.content")}</div>
             ${wells("stage.status", "stage.listen", "stage.result", "stage.review", "stage.shortcuts", "setup.navigation",
-              "overlay.receipt", "overlay.search", "overlay.decision")}
+              "overlay.search", "overlay.decision")}
           </div>
           <div class="handset-row">${wells("handset.status", "handset.tabs", "handset.activity", "handset.navigation")}</div>
         </section>
