@@ -1,47 +1,9 @@
-/* Authoring-time excerpts of the approved design frames. A classic script
+/* Authoring-time stylesheet excerpts of the approved design frames. A classic script
    include lets the design index open the preview from file://. Refresh the
-   corresponding frame, styles, and links when the source designs change. */
+   corresponding styles and links when the source designs change. */
 const MagicanFirstDaysFrames = {
-  // drop-lite.html: #win, the source styles, and stylesheet links.
+  // drop-lite.html: source styles and stylesheet links.
   lite: {
-    markup: String.raw`<div class="win" id="win" aria-label="Magican Browser prototype">
-      <div class="topbar" id="topbar">
-        <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
-        <div class="tabs" id="tabs" aria-label="Browser tabs"></div>
-        <button type="button" class="newtab" data-action="home" aria-label="Open Magican new tab">+</button>
-        <div class="circle" aria-label="Workspace circle"><span class="circle-label">Circle</span><div class="faces"><span class="face me">G</span><span class="face pri">V</span></div></div>
-      </div>
-      <div class="navbar" id="navbar">
-        <button type="button" class="navbtn" data-action="back" aria-label="Previous scene">←</button>
-        <button type="button" class="navbtn" data-action="forward" aria-label="Next scene">→</button>
-        <div class="omni" id="omni">
-          <div class="verbs" id="verbs" role="group" aria-label="Go, Do, Teach">
-            <button type="button" data-verb="go">Go</button><button type="button" data-verb="do">Do</button><button type="button" data-verb="teach">Teach</button>
-          </div>
-          <form class="url" id="omniform"><input id="sentence" type="text" aria-label="Magican omnibar" autocomplete="off"></form>
-          <span class="omni-chip echo" id="omniChip" hidden></span>
-          <button type="button" class="mic" id="mic" aria-label="Simulate holding the mic to talk" title="Hold to talk · Left Option on Mac">●</button>
-        </div>
-        <button type="button" class="mbtn" id="orbButton" data-action="doors" aria-expanded="false" aria-controls="doors" aria-label="Open Magican doors"><span class="orb-mark" aria-hidden="true"></span><span class="lbl">Doors</span></button>
-      </div>
-      <div class="strip" id="wheelbar">
-        <div class="msg" id="wheelmsg"></div>
-        <div class="wheel" id="wheelctl" data-held="agent" role="group" aria-label="Who holds the wheel">
-          <span class="knob" aria-hidden="true"></span>
-          <button type="button" data-action="takeover" id="wheelYou">YOU</button>
-          <button type="button" data-action="resume" id="wheelAgent">MAGICAN</button>
-        </div>
-      </div>
-      <div class="body">
-        <aside class="loom" id="loom" aria-label="Loom" hidden></aside>
-        <section class="stage" id="stage" aria-label="Browser page"></section>
-        <aside class="doors" id="doors" aria-label="Magican doors" hidden></aside>
-      </div>
-      <div class="tape" id="tapebar">
-        <div class="tape-head"><span class="t" id="tapeTitle"></span><span class="cap" id="tapecap"></span></div>
-        <div class="reel" id="reel" role="group" aria-label="Tape steps"></div>
-      </div>
-    </div>`,
     styles: String.raw`
   :root {
     --ink-0: #0c0d10; --ink-1: #121318; --ink-2: #181a21; --ink-3: #20232c; --ink-4: #2a2e39;
@@ -836,69 +798,8 @@ const MagicanFirstDaysFrames = {
 `,
     links: String.raw`<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Quicksand:wght@400;500;600;700&family=Fredoka:wght@500;600&family=Nunito:wght@400..800&family=Outfit:wght@400..700&family=Baloo+2:wght@400..800&family=Fira+Code:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&family=Pixelify+Sans:wght@400..700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Permanent+Marker&family=Special+Elite&family=Space+Grotesk:wght@400..700&family=Lilita+One&family=Rajdhani:wght@400..700&family=Manrope:wght@400..800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">`,
   },
-  // study4-wheel-and-tape.html: #win, the source styles, and stylesheet links.
+  // study4-wheel-and-tape.html: source styles and stylesheet links.
   work: {
-    markup: String.raw`<div class="win" id="win">
-      <div class="topbar">
-        <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
-        <div class="modesw" id="modesw" aria-label="Go, Do, Teach"><span data-v="go">Go</span><span data-v="do" class="do">Do</span><span data-v="teach" class="teach">Teach</span></div>
-        <div class="tabs" id="tabs"></div>
-        <button class="newtab" id="newtab" aria-label="New tab opens Magican Home">+</button>
-        <div class="circle">
-          <span class="circle-label">Circle</span>
-          <button class="faces" id="faces" aria-label="Your circle of peers">
-            <span class="face me">GD<span class="on"></span></span>
-            <span class="face mini">MM<span class="on"></span></span>
-            <span class="face pri">PR<span class="on sleep"></span></span>
-          </button>
-        </div>
-      </div>
-
-      <div class="navbar">
-        <button class="navbtn" aria-label="Back">←</button>
-        <button class="navbtn" aria-label="Forward">→</button>
-        <button class="navbtn" aria-label="Reload">↻</button>
-        <div class="omni" id="omni">
-          <div class="verbs" id="verbs"><span data-v="go">Go</span><span data-v="do" class="do">Do</span><span data-v="teach" class="teach">Teach</span></div>
-          <span class="infer" id="infer"></span>
-          <div class="url" id="url"></div>
-          <span class="omni-chip" id="omniChip"></span>
-        </div>
-        <button class="mbtn" id="threadBtn" title="Thread panel (Chat) · ⌘\"><span class="mglogo">M</span><span class="lbl">Thread</span></button>
-      </div>
-
-      <div class="strip" id="wheelbar">
-        <div class="msg" id="wheelmsg"></div>
-        <div class="wheel" id="wheelctl" data-held="agent" role="group" aria-label="Who holds the wheel">
-          <span class="knob"></span>
-          <button data-who="you">YOU</button>
-          <button data-who="agent" id="wheelAgent">MAGICAN</button>
-        </div>
-      </div>
-      <div class="strip rec" id="capbar">
-        <span class="recdot"></span>
-        <div class="msg"><b>Listening · Weekly finance sync</b><span>this tab's audio only · notes go to the thread, then to Notes</span></div>
-        <button class="sbtn">Pause</button><button class="sbtn">Stop</button>
-      </div>
-
-      <div class="body">
-        <aside class="loom" id="loom" aria-label="Loom: rooms, lanes and apps"></aside>
-        <section class="stage" id="stage"></section>
-        <aside class="thread" id="thread" aria-label="Thread"></aside>
-      </div>
-
-      <div class="tape" id="tapebar">
-        <div class="tape-head">
-          <span class="t">Tape · Collect November invoices</span>
-          <span class="cap" id="tapecap"></span>
-          <button class="btn" id="branchBtn">⑂ Branch from here</button>
-          <button class="btn primary" id="keepBtn">Keep as routine</button>
-        </div>
-        <div class="reel" id="reel"></div>
-      </div>
-
-      <div id="overlay"></div>
-    </div>`,
     styles: String.raw`
   :root {
     --ink-0: #0c0d10; --ink-1: #121318; --ink-2: #181a21; --ink-3: #20232c; --ink-4: #2a2e39;
@@ -1643,18 +1544,8 @@ const MagicanFirstDaysFrames = {
 `,
     links: String.raw`<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Quicksand:wght@400;500;600;700&family=Fredoka:wght@500;600&family=Nunito:wght@400..800&family=Outfit:wght@400..700&family=Baloo+2:wght@400..800&family=Fira+Code:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&family=Pixelify+Sans:wght@400..700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Permanent+Marker&family=Special+Elite&family=Space+Grotesk:wght@400..700&family=Lilita+One&family=Rajdhani:wght@400..700&family=Manrope:wght@400..800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">`,
   },
-  // onboarding.html: #browser, the source styles, and stylesheet links.
+  // onboarding.html: source styles and stylesheet links.
   welcome: {
-    markup: String.raw`<main id="browser" class="browser">
-    <div class="window-title" id="welcome-window"><img src="brand/mark-onboarding-star.svg" alt="">Magican</div>
-    <div class="chrome" id="browser-chrome" aria-hidden="true" hidden>
-      <div class="tabstrip"><span class="traffic"><i></i><i></i><i></i></span><div class="tab"><i></i><span id="tab-name">Welcome to Magican</span></div></div>
-      <div class="address"><svg fill="none" stroke="currentColor" stroke-width="1.65"><use href="#back"/></svg><svg fill="none" stroke="currentColor" stroke-width="1.65"><use href="#arrow"/></svg><code id="address">magican://welcome</code></div>
-    </div>
-    <ol class="steps" id="steps" aria-label="Setup progress"></ol>
-    <div class="stage" id="stage"></div>
-    <footer class="foot" id="flow-footer"></footer>
-  </main>`,
     styles: String.raw`
 :root {
   color-scheme: light;

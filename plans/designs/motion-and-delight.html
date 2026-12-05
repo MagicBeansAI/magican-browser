@@ -718,6 +718,8 @@ bouncy  ζ 0.56  response 242ms  ↔ --dur-slow</pre></div>
 </main>
 
 <script src="launch-mark.js"></script>
+<script src="shell-registry.js"></script>
+<script src="shell-frame.js"></script>
 <script>
 (() => {
 "use strict";
@@ -930,8 +932,24 @@ function card(o) {
   el.className = "demo" + (o.wide ? " wide" : "");
   el.id = "m-" + o.id;
   const tags = o.tags.map(([c, t]) => `<span class="tag ${c}">${t}</span>`).join("");
+  // Each moment keeps its animation nodes and uses the relevant subset of shell slots.
+  const stage = MagicanShellFrame.sampleMarkup(o.stage, {
+    "title.tabs": ".tabs",
+    "command.address": ".omni",
+    "command.intent": ".verbs",
+    "status.wheel": ".strip",
+    "status.capture": ".strip.rec",
+    "left.rail": ".loom",
+    "stage.content": ".web",
+    "stage.result": ".m4",
+    "right.context": ".m8",
+    "bottom.tape": ".tape",
+    "edge.presence": ".ear",
+    "system.menu": ".mb",
+    "setup.title": ".m11"
+  });
   setHTML(el, `<div class="demo-h"><span class="n">${o.n}</span><h3>${o.title}</h3><div class="tags">${tags}<span class="tag prop">design proposal</span></div></div>
-    <div>${o.stage}</div>
+    <div>${stage}</div>
     <div class="ctl">${o.ctl}</div>
     ${o.steps ? `<div class="score"></div>` : ""}
     <dl class="spec">${o.spec.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`);

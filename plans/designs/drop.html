@@ -3,6 +3,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shell-frame.css">
 <style>
 /* The stage stays light so the phones glow; an explicit data-theme=dark is honoured.
    VOICE a launch film for a real product: bold, alive, few words
@@ -1282,7 +1283,7 @@ button.mitem::after{content:"";position:absolute;inset:-8px -2px}
       <div class="fwb" id="fDk"></div>
     </div>
   </div>
-  <p class="fnote">The desktop app is the browser now: Magican fused into a Chromium fork. Its own frame is designed separately, so this one stays plain and shows only how drops behave. On iPhone and Android, Magican is the same fused browser, with its bar at the bottom.</p>
+  <p class="fnote">The desktop app is the browser now: Magican fused into a Chromium fork. These compact shell examples keep the same browser slots as the full window. On iPhone and Android, Magican is the same fused browser, with its bar at the bottom.</p>
 </div></section>
 
 
@@ -1376,6 +1377,26 @@ button.mitem::after{content:"";position:absolute;inset:-8px -2px}
   </details>
 </div></section>
 
+<script src="shell-registry.js"></script>
+<script src="shell-frame.js"></script>
+<script>
+  // The concept windows keep the original content and voice fixtures. Their
+  // compact frame leaves out contextual Thread, Loom and native status strips.
+  for (const frame of document.querySelectorAll(".bwin")) {
+    MagicanShellFrame.mountCompact(frame, {
+      "stage.content": "#wDk, #bBody, #fDk, #bhDk",
+      "overlay.receipt": ".toast",
+      "overlay.search": "#bhAt, #bhK",
+      "command.mic": "#bMic, #fMic"
+    });
+  }
+  MagicanShellFrame.attach(document, {
+    "handset.status": ".phone .stat",
+    "handset.navigation": ".phone .chrome",
+    "stage.content": ".phone .aview",
+    "edge.presence": "#snEar"
+  });
+</script>
 <script>
 {
 const $=id=>document.getElementById(id);

@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@300..700&amp;family=Nunito:wght@400..800&amp;display=swap">
+<link rel="stylesheet" href="shell-frame.css">
 <style>
 :root {
   color-scheme: light;
@@ -285,16 +286,10 @@ dl.service-list { margin: 12px 0 0; }
       <button class="theme" id="theme" type="button"></button>
     </div>
   </header>
-  <main id="browser" class="browser">
-    <div class="window-title" id="welcome-window"><img src="brand/mark-onboarding-star.svg" alt="">Magican</div>
-    <div class="chrome" id="browser-chrome" aria-hidden="true" hidden>
-      <div class="tabstrip"><span class="traffic"><i></i><i></i><i></i></span><div class="tab"><i></i><span id="tab-name">Welcome to Magican</span></div></div>
-      <div class="address"><svg fill="none" stroke="currentColor" stroke-width="1.65"><use href="#back"/></svg><svg fill="none" stroke="currentColor" stroke-width="1.65"><use href="#arrow"/></svg><code id="address">magican://welcome</code></div>
-    </div>
-    <ol class="steps" id="steps" aria-label="Setup progress"></ol>
-    <div class="stage" id="stage"></div>
-    <footer class="foot" id="flow-footer"></footer>
-  </main>
+  <main id="browser" class="browser" data-shell-profile="setup"></main>
+  <script src="shell-registry.js"></script>
+  <script src="shell-frame.js"></script>
+  <script>document.getElementById("browser").innerHTML = MagicanShellFrame.setupWindow();</script>
   <div class="review"><span>Design preview · Uses sample sign-in, downloads and requests.</span><span>Scene and Scenario controls are for design review.</span></div>
 </div>
 <div class="sr" id="announce" aria-live="polite"></div>

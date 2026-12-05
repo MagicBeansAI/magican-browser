@@ -124,6 +124,7 @@
   const GROUPS = ["Foundations", "Components", "Wireframes", "Screens", "Architecture"];
   const PAGES = [
     { id: "lang", group: "Foundations",  title: "Design language", sub: "Principles, materials, colour, themes, elements", src: "design-language.html" },
+    { id: "shell", group: "Foundations", title: "Browser & Magican shell", sub: "Shared shell · named slots · display modes · dependency and conflict matrix", src: "shell.html" },
     { id: "brand", group: "Foundations", title: "Brand mark",      sub: "Approved star at every size · 3 wordmark proposals · 5 animated marks · usage", src: "brand-mark.html" },
     { id: "motion", group: "Foundations", title: "Motion & delight", sub: "Proposal · 7 principles · tokens CSS ↔ C++ · 11 live moments · animated star · budget", src: "motion-and-delight.html" },
     { id: "s4",   group: "Screens",      title: "Wheel & Tape",    sub: "Work & Power modes · 14 scenes · Go · Do · Teach · 40 tabs · one app",               src: "study4-wheel-and-tape.html" },
@@ -171,7 +172,7 @@
   const show = (id, fragment) => {
     const page = PAGES.find((p) => p.id === id) || PAGES.find((p) => p.id === DEFAULT);
     const theme = new URLSearchParams(location.search).get("theme");
-    const query = ["startup", "living-star"].includes(page.id) && theme ? "?theme=" + encodeURIComponent(theme) : "";
+    const query = ["startup", "living-star", "shell"].includes(page.id) && theme ? "?theme=" + encodeURIComponent(theme) : "";
     const url = page.src + query + (fragment ? "#" + fragment : "");
     let frame = frames.get(page.id);
     if (!frame) {
