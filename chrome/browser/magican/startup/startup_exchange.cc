@@ -237,6 +237,7 @@ std::optional<int> PostDocumentClaim(const GURL& engine,
 }
 
 void StartOfflineGrantExchange(uintptr_t profile_key) {
+  // Refuses while offline grants are off, before any key load or POST.
   if (!GetStartupSession().TryStartExchange(profile_key)) {
     return;
   }

@@ -318,11 +318,18 @@ StartupSession::PrepareOfflineGrantAttempt(uintptr_t profile_key) {
   return attempt;
 }
 
+void StartupSession::SetOfflineGrantsForTesting(bool enabled) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  offline_grants_enabled_ = enabled;
+}
+
 bool StartupSession::TryStartExchange(uintptr_t profile_key) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(profile_key);
-  if (!profile || profile->exchange_in_flight || profile->grant ||
-      profile->exchange_attempts >= 2) {
+  // The engine's OFFLINE_GRANTS stays false in production. Do not post,
+  // and do not count the refusal as an attempt.
+  if (!offline_grants_enabled_ || !profile || profile->exchange_in_flight ||
+      profile->grant || profile->exchange_attempts >= 2) {
     return false;
   }
   profile->exchange_in_flight = true;
@@ -347,10 +354,11 @@ bool StartupSession::AllowsSaved(const StartupDocument& document,
     return false;
   }
   Profile* profile = Ensure(document.profile_key);
-  if (!profile) {
+  if (!profile || profile->display_handle.empty() ||
+      !SameBytes(authority, profile->display_handle)) {
     return false;
   }
-  return GrantAllows(*profile, authority, revision, now);
+  return GrantAllows(*profile, Authority(*profile), revision, now);
 }
 
 bool StartupSession::ClaimLaunch(const StartupDocument& document,
@@ -463,7 +471,7 @@ std::string StartupSession::ContextJson(const StartupDocument& document,
       profile->grant &&
       GrantAllows(*profile, Authority(*profile), profile->grant->revision, now);
   base::DictValue root;
-  root.Set("authority", Authority(*profile));
+  root.Set("authority", profile->display_handle);
   if (profile->scope) {
     root.Set("scope", base::DictValue()
                           .Set("principal", profile->scope->principal)
@@ -533,6 +541,12 @@ std::string StartupSession::authority_for_testing(uintptr_t profile_key) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Ensure(profile_key);
   return profile ? Authority(*profile) : std::string();
+}
+
+std::string StartupSession::display_handle_for_testing(uintptr_t profile_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Ensure(profile_key);
+  return profile ? profile->display_handle : std::string();
 }
 
 std::string StartupSession::installation_id_for_testing() const {
@@ -610,6 +624,7 @@ StartupSession::Profile* StartupSession::Ensure(uintptr_t profile_key) {
 }
 
 void StartupSession::Load(Profile* profile) {
+  RotateDisplayHandle(profile);
   profile->key = cipher_->status();
   profile->saw_key = true;
   std::optional<StartupRecord> record = store_->Read(profile->stable_id);
@@ -665,6 +680,7 @@ bool StartupSession::Retire(uintptr_t profile_key,
   profile->scope = std::move(scope);
   profile->epoch++;
   profile->publish_generation++;
+  RotateDisplayHandle(profile);
   Notify(profile_key, true);
   return Persist(profile);
 }
@@ -684,6 +700,7 @@ void StartupSession::SyncKey(uintptr_t profile_key, Profile* profile) {
   profile->ciphertext.clear();
   profile->epoch++;
   profile->publish_generation++;
+  RotateDisplayHandle(profile);
   Notify(profile_key, true);
   Persist(profile);
 }
@@ -699,6 +716,15 @@ void StartupSession::Notify(uintptr_t profile_key, bool auth_lost) {
       listener.Run(profile_key, auth_lost);
     }
   }
+}
+
+void StartupSession::RotateDisplayHandle(Profile* profile) {
+  std::string handle;
+  do {
+    handle = base::StrCat(
+        {"h1:", base::HexEncodeLower(crypto::RandBytesAsArray<32>())});
+  } while (handle.find(process_nonce_hex_) != std::string::npos);
+  profile->display_handle = std::move(handle);
 }
 
 std::string StartupSession::Authority(const Profile& profile) const {

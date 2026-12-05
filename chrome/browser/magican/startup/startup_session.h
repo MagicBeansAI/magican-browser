@@ -22,6 +22,7 @@
 namespace magican::startup {
 
 // One browser process. Display grants and the process nonce stay in memory.
+// The renderer receives an opaque display handle, not the process nonce.
 // Disk is metadata plus ciphertext and is never startup authority.
 // `store` and `cipher` outlive the session. UI thread.
 class StartupSession {
@@ -80,6 +81,9 @@ class StartupSession {
     std::string body;
   };
   OfflineGrantAttempt PrepareOfflineGrantAttempt(uintptr_t profile_key);
+  // Production stays off, matching the engine's OFFLINE_GRANTS default.
+  // A test opens the gate. Document claims stay unwired either way.
+  void SetOfflineGrantsForTesting(bool enabled);
   bool TryStartExchange(uintptr_t profile_key);
   void FinishExchange(uintptr_t profile_key);
 
@@ -103,8 +107,8 @@ class StartupSession {
   bool ReplaceServer(uintptr_t profile_key);
 
   // Empty when the document may not see the session. Otherwise a
-  // NativeContext object. `saved` is null unless AllowsSaved would pass
-  // for this document at `now`.
+  // NativeContext object. `authority` is the display handle. `saved` is
+  // null unless the browser-side grant check would pass at `now`.
   std::string ContextJson(const StartupDocument& document,
                           bool allow_dev,
                           base::Time now);
@@ -117,6 +121,7 @@ class StartupSession {
   uint64_t epoch_for_testing(uintptr_t profile_key) const;
   uint64_t publish_generation_for_testing(uintptr_t profile_key) const;
   std::string authority_for_testing(uintptr_t profile_key);
+  std::string display_handle_for_testing(uintptr_t profile_key);
   std::string installation_id_for_testing() const;
   std::string engine_session_generation_for_testing(uintptr_t profile_key) const;
   std::string engine_key_id_for_testing(uintptr_t profile_key) const;
@@ -161,6 +166,8 @@ class StartupSession {
     bool local_error = false;
     bool exchange_in_flight = false;
     int exchange_attempts = 0;
+    // In memory only. Rotates when the epoch changes. Never the process nonce.
+    std::string display_handle;
   };
 
   Profile* Find(uintptr_t profile_key);
@@ -171,6 +178,8 @@ class StartupSession {
   bool Retire(uintptr_t profile_key, Profile* profile, std::optional<Scope> scope);
   void SyncKey(uintptr_t profile_key, Profile* profile);
   void Notify(uintptr_t profile_key, bool auth_lost);
+  void RotateDisplayHandle(Profile* profile);
+  // Browser-process grant binding. Contains the process nonce.
   std::string Authority(const Profile& profile) const;
   bool GrantAllows(const Profile& profile,
                    std::string_view authority,
@@ -182,6 +191,7 @@ class StartupSession {
   raw_ptr<StartupCipher> cipher_;
   std::string installation_id_;
   std::string process_nonce_hex_;
+  bool offline_grants_enabled_ = false;
   bool launch_claimed_ = false;
   std::map<uintptr_t, Profile> profiles_;
   std::map<uint64_t, Listener> listeners_;

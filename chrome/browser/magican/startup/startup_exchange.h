@@ -61,7 +61,8 @@ std::optional<int> PostDocumentClaim(const GURL& engine,
                                      credential::FetchTransport* transport);
 
 // UI sequence. Loads the platform key off-thread, then posts the grant.
-// At most two posts per profile. A withheld grant is not retried.
+// Refuses before that work while offline grants are off. At most two posts
+// per profile once the gate is open. A withheld grant is not retried.
 void StartOfflineGrantExchange(uintptr_t profile_key);
 
 }  // namespace magican::startup

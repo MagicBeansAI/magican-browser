@@ -147,6 +147,10 @@ class FeedFirstSessionTest : public testing::Test {
     return session_->ContextJson(document, true, Now());
   }
 
+  std::string Handle() {
+    return session_->display_handle_for_testing(kProfile);
+  }
+
   std::string SavedTitle(const std::string& json) {
     std::optional<base::DictValue> root =
         base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
@@ -189,6 +193,7 @@ TEST_F(FeedFirstSessionTest, FreshProcessShowsStartersFromAnIntactRecord) {
   const std::string json = restarted.ContextJson(Doc(), true, Now());
   EXPECT_EQ(SavedTitle(json), "");
   EXPECT_EQ(json.find(kTitle), std::string::npos);
+  EXPECT_EQ(json.find(restarted.process_nonce()), std::string::npos);
   EXPECT_EQ(cipher_.decrypts, 0);
   EXPECT_NE(json.find("\"unknown\""), std::string::npos);
   EXPECT_NE(json.find("\"work\""), std::string::npos);
@@ -202,14 +207,20 @@ TEST_F(FeedFirstSessionTest, AcceptGrantPublishesTheValidatedView) {
   const std::string json = Context();
   EXPECT_EQ(SavedTitle(json), kTitle);
   EXPECT_EQ(json.find("SECRET_TOKEN"), std::string::npos);
-  EXPECT_TRUE(session_->AllowsSaved(Doc(), true, session_->authority_for_testing(kProfile),
-                                    "rev-1", Now()));
+  EXPECT_EQ(json.find(session_->process_nonce()), std::string::npos);
+  EXPECT_EQ(json.find(session_->authority_for_testing(kProfile)),
+            std::string::npos);
+  EXPECT_TRUE(session_->AllowsSaved(Doc(), true, Handle(), "rev-1", Now()));
   EXPECT_FALSE(session_->AllowsSaved(Doc(), true, "v1:other:0", "rev-1", Now()));
-  EXPECT_FALSE(session_->AllowsSaved(Doc(), true, session_->authority_for_testing(kProfile),
-                                     grant.digest, Now()));
-  EXPECT_FALSE(session_->AllowsSaved(
-      Doc(), true, session_->authority_for_testing(kProfile), "rev-1",
-      Now() + base::Hours(3)));
+  EXPECT_FALSE(session_->AllowsSaved(Doc(), true,
+                                     session_->authority_for_testing(kProfile),
+                                     "rev-1", Now()));
+  EXPECT_FALSE(session_->AllowsSaved(Doc(), true, session_->process_nonce(),
+                                     "rev-1", Now()));
+  EXPECT_FALSE(
+      session_->AllowsSaved(Doc(), true, Handle(), grant.digest, Now()));
+  EXPECT_FALSE(session_->AllowsSaved(Doc(), true, Handle(), "rev-1",
+                                     Now() + base::Hours(3)));
 }
 
 TEST_F(FeedFirstSessionTest, RejectsTamperWrongBindingAndUnqualifiedKeys) {
@@ -263,8 +274,8 @@ TEST_F(FeedFirstSessionTest, RejectsTamperWrongBindingAndUnqualifiedKeys) {
 TEST_F(FeedFirstSessionTest, KeyChangeDropsTheCopyWithoutDecrypting) {
   EXPECT_TRUE(Accept(Envelope()));
   cipher_.key = {KeyKind::kKWallet, "key-2"};
-  EXPECT_FALSE(session_->AllowsSaved(Doc(), true, session_->authority_for_testing(kProfile),
-                                     "rev-1", Now()));
+  EXPECT_FALSE(
+      session_->AllowsSaved(Doc(), true, Handle(), "rev-1", Now()));
   const StartupRecord* saved = store_.Find("profile-a");
   ASSERT_NE(saved, nullptr);
   EXPECT_TRUE(saved->ciphertext.empty());
@@ -343,13 +354,16 @@ TEST_F(FeedFirstSessionTest, LateGrantCannotRepublish) {
 
 TEST_F(FeedFirstSessionTest, ScopeChangeRejectsTheOldGrant) {
   EXPECT_TRUE(Accept(Envelope()));
+  const std::string before = Handle();
   EXPECT_TRUE(session_->ChangeScope(kProfile, Scope{"ada", "other"}));
-  EXPECT_FALSE(session_->AllowsSaved(Doc(), true, session_->authority_for_testing(kProfile),
-                                     "rev-1", Now()));
+  EXPECT_NE(Handle(), before);
+  EXPECT_FALSE(session_->AllowsSaved(Doc(), true, before, "rev-1", Now()));
+  EXPECT_FALSE(session_->AllowsSaved(Doc(), true, Handle(), "rev-1", Now()));
   GrantEnvelope next = Envelope();
   next.scope = Scope{"ada", "other"};
   EXPECT_TRUE(Accept(next));
   EXPECT_EQ(SavedTitle(Context()), kTitle);
+  EXPECT_TRUE(session_->AllowsSaved(Doc(), true, Handle(), "rev-1", Now()));
 }
 
 TEST_F(FeedFirstSessionTest, LaunchClaimIsOnceAndVisible) {
@@ -411,8 +425,7 @@ TEST_F(FeedFirstSessionTest, RetireCredentialMatchesTheNotedBearer) {
   EXPECT_TRUE(Accept(Envelope()));
   session_->NoteBearer(kProfile, std::string("sekret"));
   EXPECT_FALSE(session_->RetireCredential(Doc(), true, "other"));
-  EXPECT_TRUE(session_->AllowsSaved(Doc(), true, session_->authority_for_testing(kProfile),
-                                    "rev-1", Now()));
+  EXPECT_TRUE(session_->AllowsSaved(Doc(), true, Handle(), "rev-1", Now()));
   EXPECT_TRUE(session_->RetireCredential(Doc(), true, "sekret"));
   EXPECT_EQ(SavedTitle(Context()), "");
   EXPECT_FALSE(session_->RetireCredential(Doc(), true, "sekret"));
@@ -570,6 +583,39 @@ class MapKeyStore : public PlatformKeyStore {
   bool write_ok = true;
   bool fail_read = false;
 };
+
+TEST_F(FeedFirstSessionTest, RendererSeesAHandleAndNotTheProcessNonce) {
+  EXPECT_TRUE(Accept(Envelope()));
+  const std::string nonce = session_->process_nonce();
+  const std::string internal = session_->authority_for_testing(kProfile);
+  const std::string handle = Handle();
+  const std::string json = Context();
+  EXPECT_EQ(handle.find(nonce), std::string::npos);
+  EXPECT_EQ(json.find(nonce), std::string::npos);
+  EXPECT_EQ(json.find(internal), std::string::npos);
+  EXPECT_NE(json.find(handle), std::string::npos);
+  EXPECT_TRUE(session_->AllowsSaved(Doc(), true, handle, "rev-1", Now()));
+  EXPECT_FALSE(session_->AllowsSaved(Doc(), true, nonce, "rev-1", Now()));
+  EXPECT_FALSE(session_->AllowsSaved(Doc(), true, internal, "rev-1", Now()));
+  EXPECT_TRUE(session_->SignOut(Doc(), true));
+  EXPECT_NE(Handle(), handle);
+  EXPECT_EQ(Context().find(nonce), std::string::npos);
+  EXPECT_FALSE(session_->AllowsSaved(Doc(), true, handle, "rev-1", Now()));
+}
+
+TEST_F(FeedFirstSessionTest, OfflineExchangeStaysOffUntilTheGateOpens) {
+  EXPECT_FALSE(session_->TryStartExchange(kProfile));
+  session_->SetOfflineGrantsForTesting(true);
+  EXPECT_TRUE(session_->TryStartExchange(kProfile));
+  EXPECT_FALSE(session_->TryStartExchange(kProfile));
+  session_->FinishExchange(kProfile);
+  EXPECT_TRUE(session_->TryStartExchange(kProfile));
+  session_->FinishExchange(kProfile);
+  EXPECT_FALSE(session_->TryStartExchange(kProfile));
+  session_->Touch(kOtherProfile, "profile-b");
+  session_->SetOfflineGrantsForTesting(false);
+  EXPECT_FALSE(session_->TryStartExchange(kOtherProfile));
+}
 
 TEST_F(FeedFirstSessionTest, GrantRequestCarriesTheBrowserKeyId) {
   const StartupSession::OfflineGrantAttempt attempt =
