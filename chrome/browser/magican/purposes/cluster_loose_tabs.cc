@@ -280,6 +280,10 @@ void ClusterLooseTabs(TabStripModel& strip, base::OnceClosure on_settled) {
                      std::move(on_settled)));
 }
 
+void ClusterLooseTabs(TabStripModel& strip) {
+  ClusterLooseTabs(strip, base::OnceClosure());
+}
+
 void HoldLooseFilingForTest(bool hold) {
   FilingIsHeldForTest() = hold;
 }

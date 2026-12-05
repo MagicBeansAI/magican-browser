@@ -26,6 +26,8 @@ std::string LooseFilingDeclineReason(const TabStripModel& strip);
 // `on_settled` runs on the UI thread after the job ends, including a
 // failure or a no-op, and after the in-flight flag is cleared.
 void ClusterLooseTabs(TabStripModel& strip, base::OnceClosure on_settled);
+// The tab menu has no overview to republish.
+void ClusterLooseTabs(TabStripModel& strip);
 
 using LooseTabClusters = std::vector<std::vector<size_t>>;
 std::optional<LooseTabClusters> ParseLooseTabClusters(std::string_view response,
