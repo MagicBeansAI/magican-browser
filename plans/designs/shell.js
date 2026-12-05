@@ -19,6 +19,7 @@ const MagicanShell = (() => {
     ...showAll("drop-feed listen drop-review", "This tab shows the shared Drops collection."),
     ...showAll("feed-status launch-mark", "Keep the status with the selected feed.")
   ];
+  const sourceDrops = [...drops, hide("launch-mark", "The Drop-Lite specimen owns its Drops header.")];
   const run = [
     ...showAll("tab-badges wheel", "This tab has an active browser driver."),
     show("lanes", "A selected lane is listed when the Loom is on screen.", deeper),
@@ -62,8 +63,7 @@ const MagicanShell = (() => {
     hide("thread-trigger", "The sample compares Home, web and Drop page first."),
     hide("mic", "Startup uses Orb for voice readiness."),
     hide("browser-menu", "The study omits native browser menus."),
-    show("circle", "Only the owner avatar is drawn in the Circle container."),
-    name("circle", "Owner avatar", "The aria label says Circle but only an owner face is rendered."),
+    show("owner-avatar", "The original startup Work scene shows the signed-in owner.", ["work"]),
     ...showAll("drop-page loom-trigger", "Drop page and Loom use the trailing toolbar cluster."),
     move("drop-page", "command.context", "This study promotes page capture into the trailing command position."),
     move("loom-trigger", "command.context", "This study places Loom alongside Drop page in the same trailing cluster."),
@@ -103,7 +103,7 @@ const MagicanShell = (() => {
   screen("base", "Base browser", "shell.html", "Core", {
     features: ["browse", "intents"], description: "One window with a page, stable entry points and a rail at deeper display levels.",
     proposed: [
-      ...showAll("rooms crew conversations loom-trigger", "The base opens the workspace rail in Work and Power.", deeper)
+      ...showAll("rooms crew conversations lanes apps loom-trigger work-feed", "The base opens the Study 4 Home feed and full workspace rail in Work and Power.", deeper)
     ],
     observed: [
       ...showAll("rooms crew conversations loom-trigger", "Compare against the base with the rail open at deeper levels.", deeper)
@@ -111,20 +111,20 @@ const MagicanShell = (() => {
   });
   screen("s4-browse", "Wheel & Tape · Browse", "study4-wheel-and-tape.html#browse", "Wheel & Tape", {
     modes: deeper, features: ["browse", "intents", "bound"],
-    proposed: [hide("loom", "Web browsing starts with the rail folded."),
+    proposed: [...showAll("rooms crew conversations lanes apps loom-trigger echo tab-badges", "Web browsing keeps the Study 4 icon rail and Reader context."),
       show("context-menu", "The example selection exposes Ask and Save.")],
     observed: [...s4Frame, show("context-menu", "The Browser scene shows Chromium’s menu and Magican actions."),
       show("tab-badges", "Every tab shows its current driver.")]
   });
   screen("s4-home", "Wheel & Tape · New tab", "study4-wheel-and-tape.html#home", "Wheel & Tape", {
     modes: deeper, features: ["browse", "work", "crew", "apps"],
-    proposed: [...home, ...room, show("apps", "App shortcuts are available on Home when configured.")],
+    proposed: [...home, ...room, ...showAll("apps lanes echo tab-badges", "The full Loom and Home command context.")],
     observed: [...s4Frame, show("work-feed", "Study 4 shows the full paper feed; no startup readiness line.")]
   });
   screen("s4-thread", "Wheel & Tape · Thread and Do", "study4-wheel-and-tape.html#ask", "Wheel & Tape", {
     modes: deeper, features: ["bound", "ask", "intents"],
-    proposed: [...showAll("thread context-menu", "Contextual Thread and Ask operate on the same binding.")],
-    observed: [...s4Frame, show("thread", "The right panel includes binding, sources, model, composer and plan."), show("context-menu", "The Ask scene shows selection-bound entry.")]
+    proposed: [...showAll("thread rooms crew conversations lanes apps loom-trigger echo tab-badges", "Thread follows its Study 4 tab and the browser keeps the folded Loom.")],
+    observed: [...s4Frame, show("thread", "The right panel includes binding, sources, model, composer and plan.")]
   });
   screen("s4-wheel", "Wheel & Tape · Lane and Wheel", "study4-wheel-and-tape.html#wheel", "Wheel & Tape", {
     modes: deeper, features: ["run", "driver", "bound"],
@@ -173,7 +173,7 @@ const MagicanShell = (() => {
       show("echo", "An inferred Do or Teach indicator is shown; Go is implicit.")]
   });
   screen("lite-feed", "Drop · Lite · Front doors", "drop-lite.html?scene=front-doors", "Drop · Lite", {
-    features: ["browse", "intents", "drops"], proposed: drops,
+    features: ["browse", "intents", "drops"], proposed: sourceDrops,
     observed: [...liteFrame, ...showAll("drop-feed drop-review listen tab-badges", "Lite uses Drops with Listen, cooking tabs and keyboard hints.", ["lite"]),
       show("work-feed", "Work and Power have their own card feed at the deeper depths.", deeper)]
   });
@@ -188,7 +188,7 @@ const MagicanShell = (() => {
     observed: [...liteFrame, show("echo", "The Drop bar echoes the transcript and interpreted action.")]
   });
   screen("lite-review", "Drop · Lite · Say yes", "drop-lite.html?scene=say-yes", "Drop · Lite", {
-    features: ["drops", "approve"], proposed: [...drops, ...approval],
+    features: ["drops", "approve"], proposed: [...sourceDrops, ...approval],
     observed: [...liteFrame, ...approval, show("drop-review", "The saved review context is shown at every depth."),
       ...showAll("drop-feed listen", "Only Lite uses the scrollable Drops feed and Listen here.", ["lite"]),
       show("system-auth", "The study shows Touch ID during gift approval.")]
@@ -200,7 +200,7 @@ const MagicanShell = (() => {
   });
   screen("lite-question", "Drop · Lite · Questions / generated surfaces", "drop-lite.html?scene=questions", "Drop · Lite", {
     features: ["approve", "connect"],
-    proposed: [...drops, ...approval, ...showAll("connection-ask connections", "The result frame carries the pending decision and scoped sign-in.")],
+    proposed: [...sourceDrops, ...approval, ...showAll("connection-ask connections", "The result frame carries the pending decision and scoped sign-in.")],
     observed: [...liteFrame, ...approval, ...showAll("drop-review connection-ask", "The card holds sign-in and recommendation; generated controls stay in the middle.")]
   });
   screen("lite-guard", "Drop · Lite · Submit waits", "drop-lite.html?scene=the-line", "Drop · Lite", {
@@ -223,7 +223,7 @@ const MagicanShell = (() => {
   });
   screen("lite-linux", "Linux browser and tray", "drop-lite.html?scene=linux", "Platform surfaces", {
     features: ["browse", "systemFallback", "approve"],
-    proposed: [...androidOrLinux, ...drops, ...approval],
+    proposed: [...androidOrLinux, ...sourceDrops, ...approval],
     observed: [...liteFrame, hide("doors", "The study hides the labelled orb button in Linux."), ...androidOrLinux, ...drops, ...approval]
   });
   screen("startup-home", "Production startup · Home", "production-ui-startup.html", "Production startup", {
@@ -235,7 +235,7 @@ const MagicanShell = (() => {
   screen("startup-web", "Production startup · Browsing", "production-ui-startup.html", "Production startup", {
     modes: ["lite", "work"], features: ["browse", "dropPage", "startupWeb"],
     proposed: [
-      hide("loom", "Plain browsing has the Loom folded until the user opens it."),
+      ...showAll("rooms crew conversations lanes apps loom-trigger", "Plain browsing has the same Loom in folded form.", deeper),
       ...showAll("drop-page receipt orb orb-drawer", "The web page stays active; readiness can be read through Orb.")
     ],
     observed: [...startupFrame, hide("loom", "Normal web browsing starts with the rail folded."),
@@ -353,9 +353,20 @@ const MagicanShell = (() => {
 
   function pageOverrides(scene) {
     const source = scene.source.split(/[?#]/)[0];
-    return (pages[source]?.overrides || [])
+    const changes = (pages[source]?.overrides || [])
       .filter(change => change.op === "hide" && !change.when)
       .map(change => hide(change.element, change.reason));
+    if (source === "study4-wheel-and-tape.html" && scene.id !== "s4-oneapp")
+      changes.push(show("circle", "The Study 4 peer-connected fixtures retain their title-bar Circle."));
+    if (source === "drop-lite.html" && scene.id !== "lite-mac")
+      changes.push(show("circle", "Drop-Lite retains the original Circle faces in its browser frame."));
+    if (source === "production-ui-startup.html")
+      changes.push(show("owner-avatar", "Startup Work retains the signed-in owner.", ["work"]),
+        move("drop-page", "command.context", "Startup retains the direct Drop page button and has no Thread pill."));
+    if (source === "first-days-living-star.html")
+      changes.push(hide("thread-trigger", "Lite uses the original Drops toolbar.", ["lite"]),
+        show("circle", "The original Drops fixture retains its visual Circle."));
+    return changes;
   }
 
   function compose(scene, mode, view = "proposed", extra = []) {
@@ -413,7 +424,7 @@ const MagicanShell = (() => {
 
   // Review decisions describe distinct controls and cite the current assignments.
   const decisions = [
-    ["Circle and the owner avatar", "Reserve the title-bar context slot for Circle in a peer-enabled workspace. When unavailable, the slot is empty; account identity remains in Settings. The Circle scene previews peer access explicitly.",
+    ["Circle and the owner avatar", "Keep Circle in the title-bar context slot on peer-enabled fixtures. Startup keeps the signed-in owner in a dedicated identity slot. Account settings stay in Svelte.",
       "Wheel & Tape has device and peer faces; Drop-Lite has a face cluster; Startup draws an owner avatar inside the same container; onboarding has no Circle. Roadmap marks Circle and remote wheel deferred."],
     ["Doors, Loom, Thread and Drop page", "Doors has its own toolbar slot and opens the workspace sheet in Lite or the Loom in Work/Power. Thread has its own context slot. Drop page is contextual and lives in the workspace or page menu.",
       "Wheel & Tape has Thread; Drop-Lite relabels Doors to Loom; Startup places Loom and Drop page together; First days uses Doors to open What I can do. Drop concept places an Orb-labelled rooms button before the field."],

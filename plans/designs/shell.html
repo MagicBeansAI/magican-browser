@@ -3,10 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Browser &amp; Magican shell · Phase 1</title>
+<title>Browser &amp; Magican shell</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="shell-frame.css">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Quicksand:wght@400;500;600;700&family=Fredoka:wght@500;600&family=Nunito:wght@400..800&family=Outfit:wght@400..700&family=Baloo+2:wght@400..800&family=Fira+Code:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&family=Pixelify+Sans:wght@400..700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Permanent+Marker&family=Special+Elite&family=Space+Grotesk:wght@400..700&family=Lilita+One&family=Rajdhani:wght@400..700&family=Manrope:wght@400..800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="shell-study4.css">
+<link rel="stylesheet" href="shell-drop-lite.css">
 </head>
 <body>
 <main class="deck">
@@ -69,6 +72,29 @@
     <div id="cell-detail" class="inspect" tabindex="-1" aria-live="polite"></div>
   </section>
 
+  <section id="coverage" aria-labelledby="coverage-title">
+    <div class="section-head">
+      <div><h2 id="coverage-title">Existing feature coverage</h2>
+        <p>Every Unified UI route and audited feature must have a home. Svelte owns the screens and the shell names their entries.</p>
+        <p id="coverage-host">Local design previews show fixtures. Existing Svelte screens load from the browser’s packaged UI.</p>
+      </div>
+      <div class="review-controls">
+        <label>Find route or feature <input id="coverage-search" type="search" placeholder="Settings, crew, /skills, …"></label>
+        <label>Implementation <select id="coverage-owner">
+          <option value="">All</option><option value="svelte">Svelte</option><option value="native-shim">Native shim</option>
+        </select></label>
+        <label class="check"><input id="coverage-blocked" type="checkbox"> Missing homes only</label>
+      </div>
+    </div>
+    <p id="coverage-result" role="status"></p>
+    <p id="coverage-count"></p>
+    <div class="registry-scroll" tabindex="0" aria-label="Existing feature coverage">
+      <table id="coverage-table"><thead><tr><th scope="col">Existing feature and route</th><th scope="col">Lite entry and home</th>
+        <th scope="col">Work entry and home</th><th scope="col">Power entry and home</th><th scope="col">Implementation</th>
+      </tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+
   <section aria-labelledby="decisions-title">
     <h2 id="decisions-title">Decisions for review</h2>
     <div id="decisions"></div>
@@ -85,10 +111,12 @@
   </section>
 </main>
 <script src="production-startup-theme.js"></script>
+<script src="shell-coverage-data.js"></script>
 <script src="shell-registry.js"></script>
+<script src="shell-study4.js"></script>
 <script src="shell-frame.js"></script>
-<script>MagicanShellFrame.mountReview(document.getElementById("win"));</script>
 <script src="shell.js"></script>
 <script src="shell-review.js"></script>
+<script src="shell-coverage.js"></script>
 </body>
 </html>

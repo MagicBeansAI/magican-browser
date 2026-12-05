@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Quicksand:wght@400;500;600;700&family=Fredoka:wght@500;600&family=Nunito:wght@400..800&family=Outfit:wght@400..700&family=Baloo+2:wght@400..800&family=Fira+Code:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&family=Pixelify+Sans:wght@400..700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Permanent+Marker&family=Special+Elite&family=Space+Grotesk:wght@400..700&family=Lilita+One&family=Rajdhani:wght@400..700&family=Manrope:wght@400..800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shell-frame.css">
+<link rel="stylesheet" href="shell-study4.css">
 <style>
   :root {
     --ink-0: #0c0d10; --ink-1: #121318; --ink-2: #181a21; --ink-3: #20232c; --ink-4: #2a2e39;
@@ -48,6 +49,10 @@
     content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .05; z-index: 100;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
+  html[data-design-frame="stage"] :is(.deck > :not(.studio), .studio > :not(#win), #win > :not(.body), .body > :not(#stage)) { display: none !important; }
+  html[data-design-frame="stage"] .deck { margin: 0; padding: 0; max-width: none; }
+  html[data-design-frame="stage"] .studio { display: block; }
+  html[data-design-frame="stage"] #win { height: 100dvh; border: 0; border-radius: 0; box-shadow: none; }
   button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
   button:focus-visible { outline: 2px solid var(--agent); outline-offset: 2px; }
   code { font-family: var(--mono); font-size: .88em; background: var(--ink-3); padding: 1px 5px; border-radius: 4px; color: #cfd3dd; }
@@ -829,6 +834,7 @@
   <div class="studio">
     <div class="win" id="win" aria-label="Magican Browser prototype"></div>
     <script src="shell-registry.js"></script>
+    <script src="shell-study4.js"></script>
     <script src="shell-frame.js"></script>
     <script>MagicanShellFrame.mountDesktop(document.getElementById("win"), "lite");</script>
 
@@ -1474,10 +1480,10 @@
   };
 
   const ringTab = (n, line, clazz, action, active, run = activeRun()) =>
-    `<button type="button" class="tab ${clazz}${active ? " active" : ""}" data-action="${action}"${active ? ' aria-current="page"' : ""}>
-      ${line ? '<span class="cook-rim" aria-hidden="true"></span>' : '<span class="orb-mark" aria-hidden="true"></span>'}
-      <span class="t">${n}${line && state.mode === "lite" ? `<span class="step-line">${line}</span>` : ""}</span>
-      ${line && state.mode !== "lite" ? `<span class="drv ${run.driver === "you" ? "you" : "agent"}">${run.stopped ? "Stopped" : run.driver === "you" ? "You" : "Magican"}</span>` : ""}</button>`;
+    MagicanShellFrame.dropTab(n, state.mode === "lite" ? line : "", action, { active, css: clazz,
+      driver: line && state.mode !== "lite" ? run.driver === "you" ? "you" : "agent" : "",
+      driverLabel: run.stopped ? "Stopped" : run.driver === "you" ? "You" : "Magican"
+    });
 
   function renderChrome(s) {
     const lite = state.mode === "lite";
@@ -1485,6 +1491,8 @@
     const win = $("#win");
     win.dataset.scene = s.id;
     win.dataset.mode = state.mode;
+    win.classList.toggle("shell-study4", !lite);
+    win.classList.toggle("v-omni", !lite);
     const showRun = !!s.run;
     const showStrip = !s.outside && (s.guard || showRun);
     const showTape = !s.outside && !lite && showRun;
@@ -1494,6 +1502,7 @@
     const loomOpen = !lite && (state.loomOpen ?? (!s.site || s.site.startsWith("magican://")));
     $("#orbButton").setAttribute("aria-expanded", String(lite ? !!state.door : loomOpen));
     $("#orbButton").setAttribute("aria-controls", lite ? "doors" : "loom");
+    $("#orbButton").classList.toggle("on", lite ? !!state.door : loomOpen);
     for (const button of $("#verbs").querySelectorAll("button")) {
       button.setAttribute("aria-pressed", String(button.dataset.verb === (state.verb || s.verb || "go")));
     }
@@ -1542,9 +1551,20 @@
     const loom = $("#loom");
     loom.hidden = lite || s.outside;
     loom.classList.toggle("open", loomOpen);
-    setHTML(loom, choices.map(([id, icon, label]) =>
-      `<button type="button" class="room${state.door === id ? " on" : ""}" data-action="door" data-id="${id}" aria-label="${label}">
-       <span class="ic" aria-hidden="true">${icon}</span><span class="lab">${label}</span></button>`).join(""));
+    const study = MagicanStudy4;
+    if (!lite) {
+      const query = $(".conv.search input", loom)?.value || "";
+      const roomItems = choices.map(([id, ic, t]) => ({ id, ic, t, action: "door", attributes: `data-id="${id}" aria-label="${t}"` }));
+      const lanes = showRun ? [study.L.run, study.L.sleuth] : [study.L.sleuth, study.L.digest];
+      setHTML(loom, study.loom({ open: loomOpen, roomItems, activeRoom: state.door,
+        statuses: study.crewState({ lanes: showRun ? ["run"] : [] }), lanes, foldAttributes: 'data-action="doors"'
+      }));
+      if (query) {
+        const search = $(".conv.search input", loom);
+        search.value = query;
+        study.filterConversations({ target: search });
+      }
+    } else loom.replaceChildren();
 
     const panel = $("#doors");
     panel.hidden = !state.door || !!s.outside;
@@ -1827,7 +1847,16 @@
     "cancel-confirm": () => { state.pending = null; }
   };
 
+  $("#loom").addEventListener("input", MagicanStudy4.filterConversations);
+  $("#loom").addEventListener("click", event => {
+    if (!event.target.closest(".convicon")) return;
+    state.loomOpen = true;
+    render();
+    $("#loom .conv.search input").focus();
+  });
+
   const params = new URLSearchParams(location.search);
+  if (params.get("specimen") === "stage") document.documentElement.dataset.designFrame = "stage";
   const selectedScene = scenes.findIndex(s => s.id === params.get("scene"));
   if (selectedScene >= 0) state.scene = selectedScene;
   const selectedMode = params.get("mode");

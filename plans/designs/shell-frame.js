@@ -21,13 +21,21 @@ const MagicanShellFrame = (() => {
     `id="${id}" type="button" class="mbtn" ${attrs}`, "button");
   const doors = (id, control, attrs = "") => entry(id, "Doors", "command.workspace", "orb-mark",
     `aria-label="Magican Doors" aria-controls="${control}" aria-expanded="false" ${attrs}`);
-  const thread = () => entry("threadBtn", "Thread", "command.context", "mglogo", 'aria-controls="thread" aria-expanded="false"');
-  const circle = () => box("title.context", `<span class="circle-label">Circle</span>
+  const thread = (label = "Thread", attrs = 'aria-controls="thread" aria-expanded="false"') => entry("threadBtn", label, "command.context", "mglogo", attrs);
+  const circle = (hidden = true) => box("title.context", `<span class="circle-label">Circle</span>
     <button class="faces" id="faces" type="button" aria-label="Your circle of peers">
       <span class="face me">GD<span class="on"></span></span>
       <span class="face mini">MM<span class="on"></span></span>
       <span class="face pri">PR<span class="on sleep"></span></span>
-    </button>`, 'class="circle" hidden');
+    </button>`, `class="circle"${hidden ? " hidden" : ""}`);
+  const liteCircle = () => box("title.context", '<span class="circle-label">Circle</span><div class="faces"><span class="face me">G</span><span class="face pri">V</span></div>',
+    'class="circle" aria-label="Workspace circle"');
+  const owner = () => box("title.identity", '<span class="face me">GD</span>', 'class="circle" aria-label="Workspace owner"');
+  const dropTab = (label, step, action, { active, css = "", driver = "", driverLabel = "" } = {}) =>
+    `<button type="button" class="tab ${css}${active ? " active" : ""}" data-action="${action}"${active ? ' aria-current="page"' : ""}>
+      <span class="${step || driver ? "cook-rim" : "orb-mark"}" aria-hidden="true"></span>
+      <span class="t">${label}${step ? `<span class="step-line">${step}</span>` : ""}</span>
+      ${driver ? `<span class="drv ${driver}">${driverLabel}</span>` : ""}</button>`;
   const mic = () => box("command.mic", "●", 'type="button" class="mic" id="mic" aria-label="Simulate holding the mic to talk" title="Hold to talk · Left Option on Mac"', "button");
 
   // See the exported page data for the reason behind each frame exception.
@@ -98,11 +106,12 @@ const MagicanShellFrame = (() => {
     return `<div class="topbar" id="topbar">${lights}
       ${profile.titleIntent ? box("title.intent", verbs("span", "v"), 'class="modesw" id="modesw" aria-label="Go, Do, Teach"') : ""}
       ${box("title.tabs", content.tabs, 'class="tabs" id="tabs" aria-label="Browser tabs"')}
-      ${tabAdd(newTabAttrs)}${profile.circle ? circle() : ""}</div>
+      ${tabAdd(newTabAttrs)}${profile.circle ? circle() : submitted ? owner() : liteCircle()}</div>
       <div class="navbar" id="navbar">
         <div class="shell-flow" ${key("command.navigation")}>${direction(illustrated || submitted ? "Back" : "Previous scene", "←", navBack)}
           ${direction(illustrated || submitted ? "Forward" : "Next scene", "→", navForward)}${illustrated ? direction("Reload", "↻") : ""}</div>
         ${command(profile)}
+        ${submitted ? box("command.context", "Drop page", 'id="quick-drop" type="button" class="mbtn"', "button") : ""}
         ${doors(doorsId, profile.doorsSheet ? "doors" : "loom", doorsAttrs)}
         ${profile.thread ? thread() : ""}
       </div>
@@ -131,21 +140,22 @@ const MagicanShellFrame = (() => {
 
   const wells = (...names) => names.map(name => box(name)).join("");
   function mountReview(root) {
-    root.innerHTML = `<div class="topbar shell-band">${wells("title.window", "title.intent", "title.tabs", "title.add", "title.context")}</div>
-      <div class="navbar shell-band">
+    root.innerHTML = `<div class="topbar">${wells("title.window", "title.intent")}${box("title.tabs", "", 'class="tabs"')}
+      ${wells("title.add", "title.context", "title.identity")}</div>
+      <div class="navbar">
         ${wells("command.navigation", "command.leading")}
         <form id="command" class="omni">${wells("command.intent", "command.address", "command.feedback", "command.mic")}</form>
         ${wells("command.workspace", "command.context", "command.menu")}
       </div>
       <div class="strips">${wells("status.wheel", "status.capture")}</div>
-      <div class="browser-body">
-        <aside class="loom" aria-label="Loom">${wells("left.rail", "rail.tabs", "left.rooms", "left.crew", "left.jobs", "left.conversations", "left.apps", "left.fold")}</aside>
+      <div class="body browser-body">
+        <aside class="loom" id="loom" aria-label="Loom">${wells("left.rail", "rail.tabs", "left.rooms", "left.crew", "left.jobs", "left.conversations", "left.apps", "left.fold")}</aside>
         <section class="stage" aria-label="Page stage">
           <div class="stage-inner">
             ${wells("setup.title", "setup.progress")}
             <div class="stage-heading">${wells("stage.mark", "stage.content")}</div>
             ${wells("stage.status", "stage.listen", "stage.result", "stage.review", "stage.shortcuts", "setup.navigation",
-              "overlay.receipt", "overlay.search", "overlay.context", "overlay.decision")}
+              "overlay.receipt", "overlay.search", "overlay.decision")}
           </div>
           <div class="handset-row">${wells("handset.status", "handset.tabs", "handset.activity", "handset.navigation")}</div>
         </section>
@@ -153,8 +163,11 @@ const MagicanShellFrame = (() => {
         <div class="edge">${wells("edge.presence", "edge.drawer")}</div>
       </div>
       ${wells("bottom.tape")}
+      ${box("overlay.context", "", 'id="overlay"')}
       <div class="system-surfaces" aria-label="Platform surfaces">${wells("system.menu", "system.alert", "system.capture", "system.activity", "system.glance", "system.confirm")}</div>`;
     root.dataset.shellProfile = "review";
+    root.classList.add("win", "shell-study4");
+    for (const slot of root.querySelectorAll("[data-slot]:not(.tabs)")) slot.classList.add("shell-flow");
   }
 
   function setupChrome() {
@@ -183,10 +196,14 @@ const MagicanShellFrame = (() => {
     const field = oldBar.querySelector("form, .wbar");
     const door = oldBar.querySelector("#bhOrb");
     const brand = oldBar.querySelector(".appic");
+    if (door) {
+      door.dataset.slot = "command.leading";
+      door.setAttribute("aria-controls", "bhDk");
+    }
     const columns = [
+      door?.outerHTML,
       brand ? box("command.leading", brand.outerHTML, 'class="shell-flow"') : "",
-      box("command.address", field.outerHTML, 'class="shell-flow"'),
-      door ? doors(door.id, "bhDk", 'data-n="orb"') : ""
+      box("command.address", field.outerHTML, 'class="shell-flow"')
     ].join("");
     oldTabs.outerHTML = box("title.tabs", oldTabs.innerHTML, `class="tabs" id="${oldTabs.id}"`);
     oldBar.outerHTML = `<div class="abar">${columns}</div>`;
@@ -226,5 +243,5 @@ const MagicanShellFrame = (() => {
     }
   }
 
-  return { variants, key, box, desktop, mountDesktop, mountReview, setupWindow, mountCompact, sampleMarkup, handset, attach };
+  return { variants, key, box, lights, direction, doors, thread, circle, liteCircle, owner, dropTab, desktop, mountDesktop, mountReview, setupWindow, mountCompact, sampleMarkup, handset, attach };
 })();

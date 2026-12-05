@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Quicksand:wght@400;500;600;700&family=Fredoka:wght@500;600&family=Nunito:wght@400..800&family=Outfit:wght@400..700&family=Baloo+2:wght@400..800&family=Fira+Code:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&family=Pixelify+Sans:wght@400..700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Permanent+Marker&family=Special+Elite&family=Space+Grotesk:wght@400..700&family=Lilita+One&family=Rajdhani:wght@400..700&family=Manrope:wght@400..800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shell-frame.css">
+<link rel="stylesheet" href="shell-study4.css">
 <style>
   :root {
     --ink-0: #0c0d10; --ink-1: #121318; --ink-2: #181a21; --ink-3: #20232c; --ink-4: #2a2e39;
@@ -783,8 +784,9 @@
   <nav class="scenes" id="scenes" aria-label="Scenes"></nav>
 
   <div class="studio">
-    <div class="win" id="win"></div>
+    <div class="win shell-study4" id="win"></div>
     <script src="shell-registry.js"></script>
+    <script src="shell-study4.js"></script>
     <script src="shell-frame.js"></script>
     <script>MagicanShellFrame.mountDesktop(document.getElementById("win"), "study4");</script>
 
@@ -945,129 +947,10 @@
   const $ = (s, r = document) => r.querySelector(s);
   // All markup below is static and authored in this file; parse it as a fragment.
   const setHTML = (el, html) => el.replaceChildren(document.createRange().createContextualFragment(html));
-  const RING_C = 2 * Math.PI * 14;
-  const ring = (state, pct, label, where) => `
-    <span class="ring ${state}">
-      <svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/>
-      <circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="${RING_C}" stroke-dashoffset="${RING_C * (1 - pct)}"/></svg>
-      ${label}${where ? `<span class="where">${where}</span>` : ""}
-    </span>`;
+  const { ring, kyoto, home, AVC } = MagicanStudy4;
   const arrow = (fill, tag, cls = "", style = "") => `<div class="cursor ${cls}" style="${style}"><svg viewBox="0 0 20 20" width="20" height="20"><path d="M2 2l6 16 2.5-6.5L17 9z" fill="${fill}" stroke="#fff" stroke-width="1.3"/></svg><span class="tag">${tag}</span></div>`;
 
   /* ---------- page bodies ---------- */
-  const kyoto = (mark = false) => `
-    <article class="kyoto">
-      <div class="cat">Japan travel · Walking guides</div>
-      <h3>A quiet morning in eastern Kyoto</h3>
-      <div class="by">By Elena Vance · Updated November 2026 · 8 min read</div>
-      <p>Start by the canal before the shops open. The stone lanes get quieter as you head north toward the old aqueduct, where early mist clings to the temple roofs.</p>
-      <div class="hero"></div>
-      <p><span class="${mark ? "src" : ""}">Start at Keage Station at 7:30, reach the Nanzen-ji gardens by 8:15 and finish on the Philosopher's Path before ten.</span> Unlike the bus corridors of central Gion, the eastern canal route keeps a walking pace.</p>
-      <p>By ten, the small kissaten along the water begin roasting. Take a seat overlooking the canal garden before the midday groups arrive.</p>
-    </article>`;
-
-  const AVC = { M: "#ff6b6b", S: "#8b7ec8", E: "#3aa39a", P: "#e29a3b", V: "#5b7fd6", PR: "#3f8f6e" };
-  const avs = (...ks) => `<span class="avs">${ks.map(k => `<i style="background:${AVC[k]}">${k[0]}</i>`).join("")}</span>`;
-  const home = () => `
-    <div class="nt"><div class="nt-col">
-      <div class="nt-greet">Good morning, Gourav</div>
-      <div class="nt-sub">New tab · <b>magican://home</b> · 2 things wait on you, 1 is working</div>
-      <div class="fakebox">
-        <div class="fb-verbs"><span class="on">Go</span><span>Do</span><span>Teach</span></div>
-        <div class="ph">Type a URL, ask Magican anything, or give it a job…</div>
-        <div class="fb-sugg">
-          <button data-goto="3"><b>Do</b>collect the missing Northstar statements</button>
-          <button><b>Do</b>why did AWS egress jump?</button>
-          <button data-goto="9"><b>Teach</b>budget alerts in Northstar</button>
-        </div>
-      </div>
-
-      <div class="feed-h"><span class="on">All</span><span>Waiting on you<em>2</em></span><span>Working</span><span>For you</span><span>Worth a look</span></div>
-      <div class="updates"><button>↑ Show 2 updates</button></div>
-
-      <div class="post">
-        <span class="pav" style="background:${AVC.M}">M</span>
-        <div>
-          <div class="head"><b>Magican</b>· Close November books · 8:55<span class="sp"></span><span class="stp discuss">Discussing</span></div>
-          <strong>What's still missing for November?</strong>
-          <div class="xch"><div><b>You</b>What's still missing for November?</div><div><b>Magican</b>Only Northstar's statements. Linear and Atlas Hosting are already in Results. I can fetch them from the portal; you'd need to sign in once.</div></div>
-          <div class="work"><div class="sum">2 of 3 vendors in Results</div>
-            <div class="wrow"><span class="s">✓</span><span>Linear · team seats</span><span class="m">Results</span></div>
-            <div class="wrow"><span class="s">✓</span><span>Atlas Hosting · compute</span><span class="m">Results</span></div>
-            <div class="wrow"><span class="s">○</span><span>Northstar · 3 statements</span><span class="m">not started</span></div>
-          </div>
-          <div class="foot">${avs("M")}<span class="meta">$0.01 · 2m</span><span class="sp"></span><button class="mgbtn primary" data-goto="3">Do it</button><button class="mgbtn">Reply</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-
-      <div class="post needs">
-        <span class="pav" style="background:${AVC.E}">E</span>
-        <div>
-          <div class="head"><b>Envoy</b>· Mail · Arjun Mehta · 8:31<span class="sp"></span><span class="stp waiting">Waiting on you</span></div>
-          <strong>Approve the reply to Arjun about the Q4 budget</strong>
-          <blockquote>“Thanks Arjun. Holding Q4 at $41k works if we move the egress spend to the committed-use plan. I'll confirm numbers after Thursday's close.”</blockquote>
-          <div class="foot">${avs("E")}<span class="meta">$0.02 · drafted 24m ago</span><span class="sp"></span><button class="mgbtn primary">Approve &amp; send</button><button class="mgbtn">Edit</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-
-      <div class="post">
-        <span class="pav" style="background:${AVC.S}">S</span>
-        <div>
-          <div class="head"><b>Sleuth</b>· Cheaper egress options · started 9:02<span class="sp"></span><span class="stp working">Working</span></div>
-          <strong>Comparing egress pricing across 3 providers</strong>
-          <p>Now reading <b>cloud.google.com/vpc/network-pricing</b> · step 4 of 7</p>
-          <div class="work"><div class="sum">1 of 3 tasks finished</div>
-            <div class="wrow"><span class="s">✓</span><span>Pull last 4 AWS invoices</span><span class="m">$0.03</span></div>
-            <div class="wrow"><span class="s">◐</span><span>Compare egress pricing</span><span class="lanechip">lane · no tab</span></div>
-            <div class="wrow"><span class="s">○</span><span>Write recommendation</span><span class="m">queued</span></div>
-          </div>
-          <div class="foot">${avs("S", "M")}<span class="meta">$0.09 · 11m</span><span class="sp"></span><button class="mgbtn">Watch lane</button><button class="mgbtn">Reply</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-
-      <div class="post">
-        <span class="pav" style="background:${AVC.S}">S</span>
-        <div>
-          <div class="head"><b>Sleuth</b>· Weekly SaaS spend · 7:00<span class="sp"></span><span class="stp delivered">Delivered</span></div>
-          <strong>AWS data egress is up 38% this week</strong>
-          <p>The nightly export job started copying full tables on 24 Nov. Everything else is flat.</p>
-          <svg class="spark" viewBox="0 0 300 44" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="#e8505b" stroke-width="2" points="0,34 40,32 80,33 120,31 160,30 200,29 230,18 260,12 300,8"/><line x1="230" y1="0" x2="230" y2="44" stroke="#f0e6da" stroke-dasharray="3 3"/></svg>
-          <div class="foot">${avs("S")}<span class="meta">Briefing · 4 receipts · $0.06</span><span class="sp"></span><button class="mgbtn">Read</button><button class="mgbtn">Reply</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-
-      <div class="post">
-        <span class="pav" style="background:#2b2522">◷</span>
-        <div>
-          <div class="head"><b>Calendar</b>· in 40 min<span class="sp"></span><span class="stp look">Upcoming</span></div>
-          <strong>Weekly finance sync · 11:00 · Google Meet</strong>
-          <p>Priya, Arjun and 2 others. Capture can listen to that tab only.</p>
-          <div class="foot"><span class="sp"></span><button class="mgbtn teal" data-goto="8">Join &amp; capture</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-
-      <div class="post">
-        <span class="pav" style="background:${AVC.M}">M</span>
-        <div>
-          <div class="head"><b>Magican</b>· from your tabs<span class="sp"></span><span class="stp look">Worth a look</span></div>
-          <strong>One Kyoto walking route fits before your 10:30 call</strong>
-          <p>You read three Kyoto guides yesterday. Keage → Nanzen-ji → Philosopher's Path, done by 9:45.</p>
-          <span class="why">Made from your browsing · stays on this device · turn off in Settings</span>
-          <div class="foot"><span class="sp"></span><button class="mgbtn" data-goto="2">Open thread</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-
-      <div class="post">
-        <span class="pav" style="background:${AVC.PR}">PR</span>
-        <div>
-          <div class="head"><b>Priya's Magican</b>· shared with you · yesterday<span class="sp"></span><span class="stp look">Peer</span></div>
-          <strong>Vendor shortlist tape · 9 steps</strong>
-          <p>Priya shared the run that built her vendor shortlist. You can watch and comment on it, but not run it.</p>
-          <div class="foot"><span class="sp"></span><button class="mgbtn" data-goto="11">Watch tape</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-    </div></div>`;
-
   const invoiceRows = (got) => `
     <table class="inv"><thead><tr><th>Invoice</th><th>Service</th><th>Date</th><th>Amount</th><th></th></tr></thead><tbody>
       <tr class="${got > 0 ? "got" : ""}"><td><b>INV-1102</b></td><td>Compute cluster</td><td>Nov 2</td><td>$1,420.00</td><td class="dl">${got > 0 ? "✓ In Results" : "PDF"}</td></tr>
@@ -1106,101 +989,12 @@
     </div>`;
 
   /* ---------- thread panel bodies (Chat, docked) ---------- */
-  const threadAsk = () => `
-    <div class="th-wrap">
-      <div class="th-head"><span class="ctx">🌿 Fieldnotes · this tab</span><span class="sp"></span><button class="ib" title="History">🕘</button><button class="ib" title="Pop out to magican://chat">↗</button></div>
-      ${bindRow("tab")}
-      <div class="th-body">
-        <div class="bub me">What's the walking route, and is it doable before a 10:30 call?</div>
-        <div class="bub ai">Yes, with about 40 minutes to spare. From the highlighted paragraph:<ol><li><b>Keage Station</b> · 7:30</li><li><b>Nanzen-ji gardens</b> · 8:15</li><li><b>Philosopher's Path</b> · done by 9:45</li></ol></div>
-        <div class="acts"><button class="mgbtn">Save to Notes</button><button class="mgbtn">Add to Kyoto map</button><button class="mgbtn teal">Make it a task</button></div>
-        <div class="bub ai" style="font-size:12px;color:var(--mg-ink-2)">Answers that cite the page underline their source in it. Selecting text and pressing ⌘\ starts a thread scoped to that selection.</div>
-      </div>
-      <div class="th-comp"><div class="box"><span>Reply, or @sleuth to research…</span><span class="tc"><i class="on">Talk</i><i>Code</i></span></div></div>
-    </div>`;
-  const threadCapture = () => `
-    <div class="th-wrap">
-      <div class="th-head"><span class="ctx"><span class="recdot" style="width:7px;height:7px"></span> Weekly finance sync · live</span><span class="sp"></span><button class="ib" title="Pop out">↗</button></div>
-      ${bindRow("meeting")}
-      <div class="th-body">
-        <div class="note-live"><div class="k">Live notes</div><p>Close November on Thursday if Northstar statements arrive by Wednesday.</p><p>AWS egress spike: Arjun to check the data export job.</p></div>
-        <div class="note-live"><div class="k">Action items</div>
-          <div class="todo"><i></i><span>Pull Northstar statements by Wed</span><button class="mgbtn teal" data-goto="3">Do it</button></div>
-          <div class="todo"><i></i><span>Arjun: check export job</span><button class="mgbtn">Assign</button></div>
-          <div class="todo"><i></i><span>Book close review, Thu 3pm</span><button class="mgbtn">Schedule</button></div>
-        </div>
-        <div class="bub ai" style="font-size:12px;color:var(--mg-ink-2)">When the call ends, the notes go to <b>Notes</b> and the meeting thread, the same places <code>/observe</code> uses today.</div>
-      </div>
-      <div class="th-comp"><div class="box"><span>Ask about this meeting…</span></div></div>
-    </div>`;
-
-  const bindRow = (on) => `<div class="th-bind">bound to ${["tab", "selection", "task", "meeting", "lesson", "app", "nothing"].filter(b => b === on || ["selection", "nothing"].includes(b) || (on === "tab" && b === "task")).map(b => `<span class="${b === on ? "on" : ""}">${{ tab: "this tab", selection: "a selection", task: "the task", meeting: "the meeting", lesson: "the lesson", app: "this app", nothing: "nothing (new)" }[b]}</span>`).join("")}</div>`;
-  const threadTask = () => `
-    <div class="th-wrap">
-      <div class="th-head"><span class="ctx">✦ Collect Nov invoices · task</span><span class="sp"></span><button class="ib" title="Open the tape">▤</button><button class="ib" title="Pop out">↗</button></div>
-      ${bindRow("task")}
-      <div class="th-body">
-        <div class="bub me">collect November statements from Northstar and file them</div>
-        <div class="bub ai">Running in a lane on your <b>work</b> worktree. Step 3 of 6. I'll stop at any sign-in or if there are more than 10 files.</div>
-        <div class="acts"><button class="mgbtn">Take the wheel</button><button class="mgbtn">Pause</button><button class="mgbtn teal" data-goto="6">Open the tape</button></div>
-        <div class="bub ai" style="font-size:12px;color:var(--mg-ink-2)">Same Thread as everywhere else. Opened on a lane, it's the task's conversation: plan, progress, and replies that change the run.</div>
-      </div>
-      <div class="th-comp"><div class="box"><span>Change the plan, or ask about the run…</span><span class="tc"><i class="on">Talk</i><i>Code</i></span></div></div>
-    </div>`;
-  const threadLesson = () => `
-    <div class="th-wrap">
-      <div class="th-head"><span class="ctx">◇ Budget alerts · lesson 2/5</span><span class="sp"></span><button class="ib" title="Pop out">↗</button></div>
-      ${bindRow("lesson")}
-      <div class="th-body">
-        <div class="bub me">teach me to set a budget alert in Northstar</div>
-        <div class="bub ai"><ol><li>Open Alerts</li><li><b>Click “New alert”</b> ← you're here</li><li>Pick a threshold</li><li>Choose who's notified</li><li>Save and test</li></ol></div>
-        <div class="acts"><button class="mgbtn">Show me</button><button class="mgbtn">Copilot: do it</button><button class="mgbtn">Why here?</button></div>
-      </div>
-      <div class="th-comp"><div class="box"><span>Ask Tutor anything about this step…</span><span class="tc"><i class="on">Tutor</i><i>Copilot</i></span></div></div>
-    </div>`;
-  const threadApp = () => `
-    <div class="th-wrap">
-      <div class="th-head"><span class="ctx">▤ Invoices · app</span><span class="sp"></span><button class="ib" title="Pop out">↗</button></div>
-      ${bindRow("app")}
-      <div class="th-body">
-        <div class="bub me">why is November higher than October?</div>
-        <div class="bub ai">Compute went from $1,180 to $1,420 (INV-1102). Everything else is flat. The app's data comes from the kept tape, frame 05.</div>
-        <div class="acts"><button class="mgbtn">Show INV-1102</button><button class="mgbtn teal">Collect now</button></div>
-      </div>
-      <div class="th-comp"><div class="box"><span>Ask about this app's data…</span></div></div>
-    </div>`;
-  const threadHome = () => `
-    <div class="th-wrap">
-      <div class="th-head"><span class="ctx">💬 New conversation</span><span class="sp"></span><button class="ib" title="History">🕘</button></div>
-      ${bindRow("nothing")}
-      <div class="th-body">
-        <div class="bub ai" style="font-size:12.5px;color:var(--mg-ink-2)">Opened on the new tab there's nothing to bind to, so the Thread starts a fresh conversation. It's saved under <b>Conversations</b> in the Loom like any other.</div>
-      </div>
-      <div class="th-comp"><div class="box"><span>Ask anything, or @sleuth to research…</span><span class="tc"><i class="on">Talk</i><i>Code</i></span></div></div>
-    </div>`;
   const CTXKIND = { k: "tab", l: "tab", home: "home", run: "task", meet: "meeting", alerts: "lesson", inv: "app" };
   const CTXLABEL = { tab: "this tab", home: "new", task: "task", meeting: "meeting", lesson: "lesson", app: "app" };
-  const threadFor = kind => ({ tab: threadAsk, home: threadHome, task: threadTask, meeting: threadCapture, lesson: threadLesson, app: threadApp })[kind]();
+  const threadFor = kind => MagicanStudy4.threads[kind]();
 
   /* ---------- Loom content ---------- */
-  const ROOMS = [
-    { id: "home", ic: "⌂", t: "Home" }, { id: "projects", ic: "▦", t: "Projects" },
-    { id: "capture", ic: "◉", t: "Capture" }, { id: "inbox", ic: "✉", t: "Inbox" },
-  ];
-  const L = {
-    sleuth: { s: "done", p: 1, l: "S", t: "Weekly SaaS briefing", d: "Sleuth · in Briefing" },
-    digest: { s: "sleep", p: .3, l: "⟳", t: "Spend digest", d: "Routine · Fri 08:00" },
-    run: { s: "agent", p: .35, l: "M", t: "Collect Nov invoices", d: "Running · step 3 of 6 · worktree: work", thumb: true },
-    needs: { s: "needs", p: .4, l: "M", t: "Collect Nov invoices", d: "Paused · needs your sign-in" },
-    drive: { s: "you", p: .45, l: "M", t: "Collect Nov invoices", d: "You hold the wheel" },
-    go: { s: "agent", p: .8, l: "M", t: "Collect Nov invoices", d: "Running · downloading 3 PDFs", thumb: true },
-    done: { s: "done", p: 1, l: "M", t: "Collect Nov invoices", d: "Completed · 3 PDFs in Results" },
-    monthly: { s: "sleep", p: .1, l: "⟳", t: "Northstar invoices", d: "Routine · 1st, 09:00 · Mac mini", where: "MM" },
-    cap: { s: "rec", p: .5, l: "◉", t: "Weekly finance sync", d: "Capture · this tab · 23 min" },
-    tutor: { s: "you", p: .4, l: "T", t: "Lesson: budget alerts", d: "Tutor · step 2 of 5 · you drive" },
-    remote: { s: "needs", p: .4, l: "M", t: "Northstar invoices · Dec", d: "On Studio Mac mini · needs you", where: "MM" },
-    priya: { s: "agent", p: .6, l: "P", t: "Vendor shortlist", d: "Priya's Magican · shared tape", where: "PR" },
-  };
+  const { L, CONVS, crewState } = MagicanStudy4;
 
   /* ---------- tape frames ---------- */
   const FRAMES = [
@@ -1239,14 +1033,7 @@
       tabs: [T.mg, T.k, T.l], active: "k", verb: "go", url: `<b>fieldnotes.example</b>/walks/kyoto`, chip: "Reader",
       loom: false, room: null, lanes: ["sleuth", "digest"], counts: { inbox: 2 },
       stage: () => kyoto(true),
-      overlay: () => `
-        <div class="ctxmenu" style="left:34%;top:46%" role="menu" aria-label="Right-click menu">
-          <div class="dim"><span>Copy</span><span>⌘C</span></div><div class="dim"><span>Look Up “Keage Station…”</span></div><div class="dim"><span>Search the web for “Keage Station…”</span></div><hr>
-          <button class="mgi first" data-goto="2"><span class="l"><span class="mglogo">M</span>Ask Magican about this page</span><span>⌘\\</span></button>
-          <div class="mgi"><span class="l"><span class="mglogo">M</span>Magican</span><span>▸</span></div>
-          <div class="mgi"><span class="l"><span class="mglogo">M</span>Save selection to Magican Notes</span></div><hr>
-          <div class="dim"><span>Inspect</span></div>
-        </div>`,
+      overlay: () => MagicanStudy4.contextMenu(),
       k: "01 · Browse", title: "Chrome stays <em>Chrome</em>",
       body: `<p>Tabs, omnibar and bookmarks work as in Study 3. Nothing is drawn on the page. The only Magican you meet inside a page is the <strong>right-click menu</strong>: the three items the extension adds today (Ask about this page, Magican ▸, Save to Notes), now native. Ask opens the Thread on this tab.</p><p>Magican lives in the frame. The pinned coral tab is Magican itself. The <strong>Loom</strong> on the left is your current sidebar folded to an icon rail: the four rooms (Inbox shows 2), your crew's avatars (dots mark who is working), running lanes, conversations and apps. It opens by itself on Magican pages and folds again on web pages. Each tab has a chip saying who is driving it. Right now that's you, on every tab.</p>`,
       today: `The top bar's Home / Projects / Capture / Inbox tabs become the four rooms. The sidebar (crew roster, Conversations, pages) becomes the Loom, with lanes added. The ⌘K palette becomes the omnibar.`,
@@ -1621,86 +1408,37 @@
   setHTML(scenesNav, SCENES.map((s, i) => `<button class="scene-btn" data-i="${i}"><strong>${s.name}</strong><small>${s.sub}</small></button>`).join(""));
   scenesNav.addEventListener("click", e => { const b = e.target.closest(".scene-btn"); if (b) go(+b.dataset.i); });
 
-  const DRV_LABEL = { you: "You", agent: "Magican", needs: "Needs you", done: "Done", peer: "MM", app: "App", rec: "REC" };
   function renderTabs(s, runDriver) {
-    const html = s.tabs.map(t => {
-      if (t.pin) return `<div class="tab pin ${s.active === t.id ? "active" : ""}" title="Magican"><span class="mglogo">M</span></div>`;
-      if (t.chip) return `<div class="tab pchip ${t.cur ? "cur" : ""}" title="${t.t}"><i style="background:${t.c}"></i>${t.t}<b>${t.n}</b></div>`;
-      const d = (t.run && runDriver) ? runDriver : t.d;
-      return `<div class="tab ${t.id === s.active ? "active" : ""} ${t.run ? "run" : ""} ${d === "needs" ? "needs-state" : ""}">
-        ${t.mg ? `<span class="mglogo">M</span>` : `<span class="fav">${t.f}</span>`}<span class="t">${t.t}</span><span class="drv ${d}">${DRV_LABEL[d]}</span></div>`;
-    }).join("");
+    const html = s.tabs.map(t => MagicanStudy4.tab(t, s.active === t.id, runDriver)).join("");
     const top = $("#tabs"), left = $("#ltabs");
     const useLeft = LAY.tabs === "left" && left;
     setHTML(top, useLeft ? "" : html);
     if (left) setHTML(left, useLeft ? html : "");
   }
 
-  const CREW = [
-    { k: "M", n: "Magican", r: "your assistant" },
-    { k: "S", n: "Sleuth", r: "research" },
-    { k: "E", n: "Envoy", r: "mail & messages" },
-    { k: "P", n: "Pilot", r: "phone & Mac apps" },
-    { k: "V", n: "VibeDev", r: "builds things" },
-  ];
-  const CONVS = [
-    { id: "kyoto", t: "Kyoto morning route", i: "🌿", m: "tab" },
-    { id: "books", t: "Close November books", i: "", m: "8:55" },
-    { id: "northstar", t: "Northstar statements", i: "✦", m: "lane" },
-    { id: "egress", t: "Cheaper egress options", i: "", m: "9:02" },
-    { id: "landing", t: "Landing page copy", i: "", m: "Mon" },
-  ];
-  function crewState(s, laneKeys) {
-    const keys = laneKeys || s.lanes;
-    const m = keys.some(k => k === "needs" || k === "remote") ? ["needs you", "var(--needs)", "#2a1a00"]
-      : keys.some(k => k === "run" || k === "go") ? ["working", "var(--agent)", "#fff"]
-      : keys.includes("drive") ? ["you drive", "var(--you)", "#04241a"]
-      : keys.includes("cap") ? ["listening", "var(--rec)", "#fff"] : null;
-    return {
-      M: m, S: ["working", "var(--done)", "#06203d"], E: ["1 waiting", "var(--needs)", "#2a1a00"],
-      P: null, V: null,
+  function renderLoom(s, laneKeys) {
+    const loom = $("#loom");
+    const query = $(".conv.search input", loom)?.value || "";
+    const history = s.liveConv ? [{ id: "meet", t: "Weekly finance sync", i: "◉", m: "live", live: true }, ...CONVS] : CONVS;
+    loom.className = "loom" + (s.loom ? " open" : "");
+    setHTML(loom, MagicanStudy4.loom({
+      open: s.loom, activeRoom: s.room, counts: { ...s.counts, projects: 7 },
+      statuses: crewState(s, laneKeys), lanes: (laneKeys || s.lanes).map(key => L[key]),
+      history, activeConversation: s.conv
+    }));
+    if (query) {
+      const search = $(".conv.search input", loom);
+      search.value = query;
+      MagicanStudy4.filterConversations({target: search});
+    }
+    $("#loomToggle").onclick = () => { s.loom = !s.loom; render(); };
+    $(".convicon", loom).onclick = () => {
+      s.loom = true;
+      render();
+      $(".conv.search input", loom)?.focus();
     };
   }
-  function renderLoom(s, laneKeys) {
-    const lanes = (laneKeys || s.lanes).map(k => L[k]);
-    const c = s.counts || {};
-    const st = crewState(s, laneKeys);
-    const loom = $("#loom");
-    loom.className = "loom" + (s.loom ? " open" : "");
-    const roomCnt = r => r.id === "inbox" && c.inbox ? `<span class="cnt warn">${c.inbox}</span>` : r.id === "capture" && c.capture ? `<span class="cnt rec">REC</span>` : r.id === "projects" ? `<span class="cnt">7</span>` : `<span></span>`;
-    const roomDot = r => r.id === "inbox" && c.inbox ? `<span class="dotc" style="background:var(--needs)"></span>` : r.id === "capture" && c.capture ? `<span class="dotc" style="background:var(--rec)"></span>` : "";
-    const convs = s.liveConv ? [{ id: "meet", t: "Weekly finance sync", i: "◉", m: "live", live: true }, ...CONVS] : CONVS;
-    setHTML(loom, `
-      <div class="lsect">Tabs</div><div class="ltabs" id="ltabs" data-slot="rail.tabs"></div>
-      <div class="lsect">Rooms</div>
-      <div class="rooms">${ROOMS.map(r => `<button class="room rm ${s.room === r.id ? "on" : ""}" title="${r.t}"><span class="ic">${r.ic}</span><span class="lab">${r.t}</span>${roomCnt(r)}${roomDot(r)}</button>`).join("")}</div>
-      <div class="lsect row">Crew<b title="All agents">⋯</b></div>
-      ${CREW.map(a => {
-        const x = st[a.k];
-        return `<button class="agentrow" title="${a.n}">
-          <span class="av" style="background:${AVC[a.k]};color:#fff">${a.k}${x ? `<span class="wk" style="background:${x[1]}"></span>` : ""}</span>
-          <span class="nm">${a.n}<small>${a.r}</small></span>
-          ${x ? `<span class="st" style="background:${x[1]};color:${x[2]}">${x[0]}</span>` : `<span></span>`}</button>`;
-      }).join("")}
-      <div class="lsect">Lanes · running</div>
-      ${lanes.map(l => `
-        <div class="lane" title="${l.t}">
-          ${ring(l.s, l.p, l.l, l.where)}
-          <div class="lane-info"><strong>${l.t}</strong><span>${l.d}</span>
-            ${l.thumb && s.loom ? `<div class="thumb"><div class="tb" style="top:10px;width:40%"></div><div class="tb" style="top:26px"></div><div class="tb" style="top:38px;right:30%"></div><div class="tb" style="top:50px;right:45%"></div><div class="cur"></div></div>` : ""}
-          </div>
-        </div>`).join("")}
-      <div class="lsect row">Conversations<b title="New conversation">+</b></div>
-      <button class="room convicon" title="Conversations"><span class="ic">💬</span><span class="lab"></span><span></span></button>
-      <div class="convs">
-        ${convs.map(v => `<button class="conv ${s.conv === v.id ? "on" : ""}"><span class="ct">${v.i ? `<i>${v.i}</i>` : ""}${v.t}</span><span class="cm ${v.live ? "live" : ""}">${v.m}</span></button>`).join("")}
-        <button class="conv search"><span class="ct">⌕ Search conversations</span><span></span></button>
-      </div>
-      <div class="lsect">Apps</div>
-      <div class="appsrow"><span class="appicon" title="Invoices">▤</span><span class="appicon" title="Notes">✎</span><span class="appicon" title="VibeDev">⌘</span><span class="appicon" title="Lessons">◇</span></div>
-      <button class="loom-toggle" id="loomToggle">${s.loom ? "‹  Fold" : "›"}</button>`);
-    $("#loomToggle").onclick = () => { s.loom = !s.loom; render(); };
-  }
+  $("#loom").addEventListener("input", MagicanStudy4.filterConversations);
 
   function renderWheel(s) {
     const bar = $("#wheelbar"), w = $("#wheelctl");
@@ -1747,7 +1485,7 @@
 
     renderLoom(s, laneKeys);
     $("#doorsButton").setAttribute("aria-expanded", String(s.loom));
-    $("#win .circle").hidden = s.key !== "circle";
+    $("#win .circle").hidden = false;
     renderTabs(s, runDriver);
     renderWheel(s);
     renderTape(s);
@@ -1767,6 +1505,7 @@
     $("#threadBtn").classList.toggle("on", open);
     $("#threadBtn").setAttribute("aria-expanded", String(open));
     $("#threadBtn").setAttribute("aria-label", "Thread · " + CTXLABEL[kind]);
+    $("#threadBtn .lbl").textContent = "Thread · " + CTXLABEL[kind];
     setHTML(th, open ? threadFor(kind) : "");
 
     const html = live ? portal(wheelState) : (s.key === "tape" || s.key === "keep") ? portal(FRAMES[frameSel].mode) : s.stage();
