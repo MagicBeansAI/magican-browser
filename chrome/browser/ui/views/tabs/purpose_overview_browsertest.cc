@@ -7,7 +7,17 @@
 #include "base/json/json_reader.h"
 #include "base/run_loop.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/purposes/purpose_strip.h"
+#if BUILDFLAG(IS_MAC)
+#include "base/test/scoped_feature_list.h"
+#include "chrome/browser/magican/purposes/cluster_loose_tabs.h"
+#include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
+#include "chrome/browser/ui/tabs/saved_tab_groups/tab_group_sync_service_initialized_observer.h"
+#include "chrome/common/magican_features.h"
+#include "chrome/test/base/ui_test_utils.h"
+#include "ui/base/window_open_disposition.h"
+#endif
 #include "chrome/browser/ui/views/bubble/webui_bubble_dialog_view.h"
 #include "chrome/browser/ui/views/bubble/webui_bubble_manager.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -129,5 +139,115 @@ IN_PROC_BROWSER_TEST_F(PurposeOverviewBrowserTest,
   EXPECT_NE(nullptr, magican::TabOverviewHost::GetForTesting(browser()));
   EXPECT_NE(nullptr, manager->GetBubbleWidget());
 }
+
+#if BUILDFLAG(IS_MAC)
+class LooseFilingOverviewTest : public InProcessBrowserTest {
+ public:
+  LooseFilingOverviewTest() {
+    feature_list_.InitAndEnableFeature(chrome::features::kMagicanPhase3);
+  }
+
+  void SetUpOnMainThread() override {
+    InProcessBrowserTest::SetUpOnMainThread();
+    ASSERT_TRUE(embedded_test_server()->Start());
+    auto observer =
+        std::make_unique<tab_groups::TabGroupSyncServiceInitializedObserver>(
+            tab_groups::TabGroupSyncServiceFactory::GetForProfile(
+                browser()->GetProfile()));
+    observer->Wait();
+    const GURL first = embedded_test_server()->GetURL("/title1.html");
+    const GURL second = embedded_test_server()->GetURL("/title2.html");
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), first));
+    ui_test_utils::NavigateToURLWithDisposition(
+        browser(), second, WindowOpenDisposition::kNewForegroundTab,
+        ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
+  }
+
+  void TearDownOnMainThread() override {
+    magican::purposes::HoldLooseFilingForTest(false);
+    InProcessBrowserTest::TearDownOnMainThread();
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+std::optional<base::DictValue> FilingSnapshot(magican::TabOverviewHost* host) {
+  const std::optional<std::string> json =
+      magican::purposes::OverviewSnapshotJson(
+          host->document_url_for_testing().ref());
+  if (!json) {
+    return std::nullopt;
+  }
+  return base::JSONReader::ReadDict(*json, base::JSON_PARSE_RFC);
+}
+
+void ExpectInProgress(const base::DictValue& snapshot) {
+  EXPECT_FALSE(snapshot.FindBool("fileLoose").value_or(true));
+  const std::string* reason = snapshot.FindString("fileLooseReason");
+  ASSERT_TRUE(reason);
+  EXPECT_EQ(*reason, "Filing matches is already in progress.");
+}
+
+IN_PROC_BROWSER_TEST_F(LooseFilingOverviewTest,
+                       PendingFilingRepublishesAfterFailure) {
+  magican::purposes::HoldLooseFilingForTest(true);
+  magican::TabOverviewHost::Show(browser());
+  magican::TabOverviewHost* host =
+      magican::TabOverviewHost::GetForTesting(browser());
+  ASSERT_TRUE(host);
+  EXPECT_TRUE(magican::purposes::CanClusterLooseTabs(
+      *browser()->GetTabStripModel()));
+  host->ConfirmLooseForTesting();
+  std::optional<base::DictValue> pending = FilingSnapshot(host);
+  ASSERT_TRUE(pending);
+  ExpectInProgress(*pending);
+
+  magican::purposes::CompleteLooseFilingForTest(*browser()->GetTabStripModel(),
+                                                std::nullopt);
+  EXPECT_EQ(host, magican::TabOverviewHost::GetForTesting(browser()));
+  std::optional<base::DictValue> failed = FilingSnapshot(host);
+  ASSERT_TRUE(failed);
+  const std::string* reason = failed->FindString("fileLooseReason");
+  ASSERT_TRUE(reason);
+  EXPECT_NE(*reason, "Filing matches is already in progress.");
+  EXPECT_TRUE(failed->FindBool("fileLoose").value_or(false));
+  EXPECT_TRUE(browser()
+                  ->GetTabStripModel()
+                  ->group_model()
+                  ->ListTabGroups()
+                  .empty());
+}
+
+IN_PROC_BROWSER_TEST_F(LooseFilingOverviewTest,
+                       PendingFilingRepublishesAfterSuccess) {
+  magican::purposes::HoldLooseFilingForTest(true);
+  magican::TabOverviewHost::Show(browser());
+  magican::TabOverviewHost* host =
+      magican::TabOverviewHost::GetForTesting(browser());
+  ASSERT_TRUE(host);
+  EXPECT_TRUE(magican::purposes::CanClusterLooseTabs(
+      *browser()->GetTabStripModel()));
+  host->ConfirmLooseForTesting();
+  std::optional<base::DictValue> pending = FilingSnapshot(host);
+  ASSERT_TRUE(pending);
+  ExpectInProgress(*pending);
+
+  magican::purposes::CompleteLooseFilingForTest(
+      *browser()->GetTabStripModel(),
+      magican::purposes::LooseTabClusters{{0, 1}});
+  EXPECT_EQ(host, magican::TabOverviewHost::GetForTesting(browser()));
+  std::optional<base::DictValue> done = FilingSnapshot(host);
+  ASSERT_TRUE(done);
+  const std::string* reason = done->FindString("fileLooseReason");
+  ASSERT_TRUE(reason);
+  EXPECT_NE(*reason, "Filing matches is already in progress.");
+  EXPECT_FALSE(browser()
+                   ->GetTabStripModel()
+                   ->group_model()
+                   ->ListTabGroups()
+                   .empty());
+}
+#endif
 
 }  // namespace

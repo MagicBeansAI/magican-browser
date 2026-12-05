@@ -44,6 +44,7 @@ class TabOverviewHost : public views::WidgetDelegate,
 
   static TabOverviewHost* GetForTesting(BrowserWindowInterface* browser);
   const GURL& document_url_for_testing() const { return document_url_; }
+  void ConfirmLooseForTesting();
   void CloseForTesting();
 
   TabOverviewHost(const TabOverviewHost&) = delete;

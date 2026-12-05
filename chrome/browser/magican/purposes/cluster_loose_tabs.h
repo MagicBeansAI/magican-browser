@@ -11,6 +11,8 @@
 #include <string_view>
 #include <vector>
 
+#include "base/functional/callback_forward.h"
+
 class TabStripModel;
 
 namespace magican::purposes {
@@ -19,12 +21,21 @@ namespace magican::purposes {
 bool CanClusterLooseTabs(const TabStripModel& strip);
 // Empty when filing can run. Otherwise the sentence the overview shows
 // instead of a live File button. CanClusterLooseTabs is this being empty.
+// The same editability check gates the offer and the start of the job.
 std::string LooseFilingDeclineReason(const TabStripModel& strip);
-void ClusterLooseTabs(TabStripModel& strip);
+// `on_settled` runs on the UI thread after the job ends, including a
+// failure or a no-op, and after the in-flight flag is cleared.
+void ClusterLooseTabs(TabStripModel& strip, base::OnceClosure on_settled);
 
 using LooseTabClusters = std::vector<std::vector<size_t>>;
 std::optional<LooseTabClusters> ParseLooseTabClusters(std::string_view response,
                                                       size_t tab_count);
+
+// Tests pause the worker so an open overview can read the in-flight
+// snapshot, then deliver success or failure on the thread that asked.
+void HoldLooseFilingForTest(bool hold);
+void CompleteLooseFilingForTest(TabStripModel& strip,
+                                std::optional<LooseTabClusters> clusters);
 
 }  // namespace magican::purposes
 

@@ -32,6 +32,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/purposes/cluster_loose_tabs.h"
+#include "components/sessions/core/session_id.h"
 #endif
 
 namespace magican {
@@ -57,6 +58,26 @@ tabs::TabInterface* FindSessionTab(TabStripModel& model, int32_t session_id) {
   }
   return nullptr;
 }
+
+#if BUILDFLAG(IS_MAC)
+// The filing job can outlive the window. Look the window up again instead
+// of keeping the pointer that started the job.
+void PublishOverviewIfOpen(SessionID session) {
+  GlobalBrowserCollection* windows = GlobalBrowserCollection::GetInstance();
+  if (!windows) {
+    return;
+  }
+  BrowserWindowInterface* browser = windows->FindBrowserWithID(session);
+  if (!browser) {
+    return;
+  }
+  const auto it = Hosts().find(browser);
+  if (it == Hosts().end() || it->second->closing_) {
+    return;
+  }
+  it->second->Publish();
+}
+#endif
 
 gfx::Rect OverviewBounds(BrowserView* browser_view) {
   constexpr int kWidth = 760;
@@ -295,11 +316,18 @@ void TabOverviewHost::CloseFromDocument() {
   }
 }
 
+void TabOverviewHost::ConfirmLooseForTesting() {
+  ApplyConfirmLoose();
+  Publish();
+}
+
 void TabOverviewHost::ApplyConfirmLoose() {
 #if BUILDFLAG(IS_MAC)
   TabStripModel* model = browser_ ? browser_->GetTabStripModel() : nullptr;
   if (model && purposes::CanClusterLooseTabs(*model)) {
-    purposes::ClusterLooseTabs(*model);
+    const SessionID session = browser_->GetSessionID();
+    purposes::ClusterLooseTabs(
+        *model, base::BindOnce(&PublishOverviewIfOpen, session));
   }
 #else
   // ClusterLooseTabs is Mac-only in purposes/BUILD.gn. Confirm is still a

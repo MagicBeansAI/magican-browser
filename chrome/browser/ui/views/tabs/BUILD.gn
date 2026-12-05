@@ -736,6 +736,10 @@ source_set("browser_tests") {
     "//url",
   ]
 
+  if (is_mac) {
+    deps += [ "//chrome/common:magican_features" ]
+  }
+
   if (is_chromeos) {
     deps += [
       "//chrome/browser/ash/boca/on_task",
