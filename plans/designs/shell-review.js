@@ -54,7 +54,7 @@
       case "circle": return action('<span class="circle-label">Circle</span><span class="faces" aria-hidden="true"><i>GD</i><i>MM</i><i>PR</i></span>',
         "circle", "circle", 'aria-label="Circle, nearby devices and peers"');
       case "history": return `<div class="nav-buttons">
-        ${action("←", "back", "", 'aria-label="Back"')}${action("→", "forward", "", 'aria-label="Forward"')}${action("↻", "reload", "", 'aria-label="Reload')}</div>`;
+        ${action("←", "back", "", 'aria-label="Back"')}${action("→", "forward", "", 'aria-label="Forward"')}${action("↻", "reload", "", 'aria-label="Reload"')}</div>`;
       case "verbs": return '<div class="verbs" role="group" aria-label="Go, Do, Teach">' +
         ["go", "do", "teach"].map(verb => action(verb[0].toUpperCase() + verb.slice(1),
           "verb:" + verb, "", `aria-pressed="${state.verb === verb}"`)).join("") + "</div>";
