@@ -61,7 +61,8 @@ const MagicanShellRegistry = (() => {
     "handset.navigation": ["Phone browser dock", Infinity],
     "handset.tabs": ["Phone tabs and overview", Infinity],
     "handset.activity": ["Phone run entry", 1],
-    "setup.title": ["Setup title and progress", 1],
+    "setup.title": ["Setup title", 1],
+    "setup.progress": ["Setup progress", 1],
     "setup.navigation": ["Setup step navigation", 1],
     "review.controls": ["Design review controls", Infinity]
   };
@@ -185,7 +186,55 @@ const MagicanShellRegistry = (() => {
       feature.needs.some(requirement => [requirement].flat().includes(item.id))).map(feature => feature.name);
   }
 
-  return { modes, allModes, deeper, slots, elements, features };
+  // Page-level exceptions describe the actual consolidation. Per-scene
+  // show/hide/move choices and the pre-consolidation evidence are in shell.js.
+  const pages = {
+    "study4-wheel-and-tape.html": { profile: "study4", overrides: [
+      { element: "circle", op: "show", when: "Circle scene", reason: "Only the peer fixture exercises discovery and remote handoff." },
+      { element: "tabs", op: "move", when: "Left-tabs preference", reason: "Purpose and driver badges move with the same strip." },
+      { element: "verbs", op: "move", when: "Title or inferred preference", reason: "The study compares intent placement with the same actions." },
+      { element: "mic", op: "hide", reason: "System voice is illustrated separately in One app." }
+    ] },
+    "drop-lite.html": { profile: "lite", overrides: [
+      { element: "circle", op: "hide", reason: "The study has no peer workflow." },
+      { element: "thread-trigger", op: "hide", reason: "Chats are reachable through Doors. This sample has no context-bound Thread panel." },
+      { element: "wheel", op: "show", when: "Run or held submit", reason: "Users need visible input authority at every depth." }
+    ] },
+    "production-ui-startup.html": { profile: "startup", overrides: [
+      { element: "circle", op: "hide", reason: "A single owner avatar cannot stand in for peer discovery." },
+      { element: "thread-trigger", op: "hide", reason: "This fixture compares Home, Drops and a web tab during readiness changes." },
+      { element: "drop-page", op: "move", slot: "stage.shortcuts", reason: "Keep page capture inside the workspace opened by Doors." },
+      { element: "mic", op: "hide", reason: "The study’s Orb carries voice-readiness cues." }
+    ] },
+    "first-days-living-star.html": { profile: "lite / study4 / setup", overrides: [
+      { element: "thread-trigger", op: "hide", reason: "The sample demonstrates Drops and account access; it has no bound Thread." },
+      { element: "empty-star", op: "show", when: "Empty feed", reason: "The first card hands the mark slot back to the settled brand." },
+      { element: "abilities", op: "move", when: "Lite / Work", reason: "Doors sheet or Loom room opens the same ability catalog." },
+      { element: "connections", op: "move", when: "Lite / Work", reason: "Doors sheet or Loom room opens the same account list." }
+    ] },
+    "onboarding.html": { profile: "setup", overrides: [
+      { element: "setup-progress", op: "show", when: "Setup path", reason: "Use the setup title and progress until entering a full browser page." },
+      { element: "omnibar", op: "show", when: "Finish, remote setup or browse", reason: "The original settings/browse chrome is one tab and its visible address." }
+    ] },
+    "drop.html": { profile: "compact-reference", overrides: [
+      { element: "doors", op: "move", slot: "command.workspace", reason: "The compact desktop study uses the common Doors entry for rooms." },
+      { element: "orb", op: "show", when: "Outside the window", reason: "The concept also illustrates a separate OS voice and presence notch." }
+    ] },
+    "study5-mobile.html": { profile: "ios / android", overrides: [
+      { element: "omnibar", op: "move", slot: "handset.navigation", reason: "Keep platform-native bottom navigation." },
+      { element: "thread-trigger", op: "move", slot: "handset.navigation", when: "Work and Power browser scenes", reason: "The same contextual entry sits next to the native address." },
+      { element: "system-live", op: "show", when: "Active platform run", reason: "Live Activity and Live Update reflect the same run state." }
+    ] },
+    "design-language.html": { profile: "component-samples", reason: "Illustrates specific shell regions and the window anatomy." },
+    "motion-and-delight.html": { profile: "component-samples", reason: "Animates only the relevant slot in each moment." },
+    "brand-mark.html": { profile: "asset-samples", reason: "Uses brand specimens and favicon samples without a mock browser window." },
+    "reference/mobile-onboarding-prototype.html": { profile: "external-reference", reason: "External mobile setup reference retains its own host and controls." },
+    "how-it-fits.html": { profile: "architecture-reference", reason: "Diagrams and ownership notes, with no product browser frame." },
+    "roadmap.html": { profile: "architecture-reference", reason: "Phase and capability notes, with no product browser frame." },
+    "shell.html": { profile: "review", reason: "One composed window with a registry and matrix outside the frame." }
+  };
+
+  return { modes, allModes, deeper, slots, elements, features, pages };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = MagicanShellRegistry;

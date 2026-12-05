@@ -2,7 +2,7 @@
    scene content and behavior. This file owns placement, stable entries and slot IDs. */
 const MagicanShellFrame = (() => {
   "use strict";
-  const { slots } = MagicanShellRegistry;
+  const { slots, pages } = MagicanShellRegistry;
   const key = (slot, attrs = "") => {
     if (!Object.hasOwn(slots, slot)) throw new Error("Unknown shell slot " + slot);
     return `data-slot="${slot}"${attrs ? " " + attrs : ""}`;
@@ -30,36 +30,20 @@ const MagicanShellFrame = (() => {
     </button>`, 'class="circle" hidden');
   const mic = () => box("command.mic", "●", 'type="button" class="mic" id="mic" aria-label="Simulate holding the mic to talk" title="Hold to talk · Left Option on Mac"', "button");
 
-  // These declarations explain page-specific differences. The layout below consumes
-  // their hooks with the same title, command, status, body and history slots.
+  // See the exported page data for the reason behind each frame exception.
   const variants = {
     study4: {
+      spec: pages["study4-wheel-and-tape.html"],
       titleIntent: true, circle: true, address: "illustrated", wheel: true, capture: true, tape: "review",
-      loom: "rooms, lanes and apps", thread: true, overlay: true,
-      overrides: [
-        ["show", "circle", "The peer fixture enables Circle only on the Circle scene."],
-        ["move", "tabs", "The left-tab preference moves tabs and their purpose/state badges together."],
-        ["move", "verbs", "The Study 4 layout selector demonstrates title, omnibar and inferred intent."],
-        ["hide", "mic", "The original scenario has no browser mic fixture; One app shows system voice."]
-      ]
+      loom: true, thread: true, overlay: true
     },
     lite: {
-      address: "drop", wheel: true, tape: "reel", doorsSheet: true,
-      overrides: [
-        ["hide", "circle", "The face cluster has no peer workflow on this page."],
-        ["hide", "thread-trigger", "Chats remain under Doors in this study; it has no bound Thread implementation."],
-        ["show", "verbs", "Compact verbs keep the active intent visible in Lite."],
-        ["show", "wheel", "An active run and a guarded submit need visible input authority."]
-      ]
+      spec: pages["drop-lite.html"],
+      address: "drop", wheel: true, tape: "reel", doorsSheet: true
     },
     startup: {
-      address: "submit", loom: "workspace", receipt: true, edge: true,
-      overrides: [
-        ["hide", "circle", "An owner avatar is not peer discovery."],
-        ["hide", "thread-trigger", "This study compares startup in Home, Drops and regular browsing."],
-        ["move", "drop-page", "Page capture sits in Doors; the toolbar entry stays stable."],
-        ["hide", "mic", "The Orb fixture shows voice readiness for this startup study."]
-      ]
+      spec: pages["production-ui-startup.html"],
+      address: "submit", loom: true, receipt: true, edge: true
     }
   };
 
@@ -145,6 +129,34 @@ const MagicanShellFrame = (() => {
     root.dataset.shellProfile = profileId;
   }
 
+  const wells = (...names) => names.map(name => box(name)).join("");
+  function mountReview(root) {
+    root.innerHTML = `<div class="topbar shell-band">${wells("title.window", "title.intent", "title.tabs", "title.add", "title.context")}</div>
+      <div class="navbar shell-band">
+        ${wells("command.navigation", "command.leading")}
+        <form id="command" class="omni">${wells("command.intent", "command.address", "command.feedback", "command.mic")}</form>
+        ${wells("command.workspace", "command.context", "command.menu")}
+      </div>
+      <div class="strips">${wells("status.wheel", "status.capture")}</div>
+      <div class="browser-body">
+        <aside class="loom" aria-label="Loom">${wells("left.rail", "rail.tabs", "left.rooms", "left.crew", "left.jobs", "left.conversations", "left.apps", "left.fold")}</aside>
+        <section class="stage" aria-label="Page stage">
+          <div class="stage-inner">
+            ${wells("setup.title", "setup.progress")}
+            <div class="stage-heading">${wells("stage.mark", "stage.content")}</div>
+            ${wells("stage.status", "stage.listen", "stage.result", "stage.review", "stage.shortcuts", "setup.navigation",
+              "overlay.receipt", "overlay.search", "overlay.context", "overlay.decision")}
+          </div>
+          <div class="handset-row">${wells("handset.status", "handset.tabs", "handset.activity", "handset.navigation")}</div>
+        </section>
+        <aside class="side-panel" aria-label="Magican panels">${wells("right.context", "right.workspace", "right.rooms", "right.crew", "right.conversations", "right.expert")}</aside>
+        <div class="edge">${wells("edge.presence", "edge.drawer")}</div>
+      </div>
+      ${wells("bottom.tape")}
+      <div class="system-surfaces" aria-label="Platform surfaces">${wells("system.menu", "system.alert", "system.capture", "system.activity", "system.glance", "system.confirm")}</div>`;
+    root.dataset.shellProfile = "review";
+  }
+
   function setupChrome() {
     const address = '<svg fill="none" stroke="currentColor" stroke-width="1.65"><use href="#back"/></svg>' +
       '<svg fill="none" stroke="currentColor" stroke-width="1.65"><use href="#arrow"/></svg>' +
@@ -158,7 +170,7 @@ const MagicanShellFrame = (() => {
     const mark = '<img src="brand/mark-onboarding-star.svg" alt="">Magican';
     return `${box("setup.title", mark, 'class="window-title" id="welcome-window"')}
       <div class="chrome" id="browser-chrome" aria-hidden="true" hidden>${setupChrome()}</div>
-      ${box("setup.title", "", 'class="steps" id="steps" aria-label="Setup progress"', "ol")}
+      ${box("setup.progress", "", 'class="steps" id="steps" aria-label="Setup progress"', "ol")}
       ${box("stage.content", "", 'class="stage" id="stage"')}
       ${box("setup.navigation", "", 'class="foot" id="flow-footer"', "footer")}`;
   }
@@ -214,5 +226,5 @@ const MagicanShellFrame = (() => {
     }
   }
 
-  return { variants, key, box, desktop, mountDesktop, setupWindow, mountCompact, sampleMarkup, handset, attach };
+  return { variants, key, box, desktop, mountDesktop, mountReview, setupWindow, mountCompact, sampleMarkup, handset, attach };
 })();

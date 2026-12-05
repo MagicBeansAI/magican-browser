@@ -30,87 +30,7 @@
         </div>
       </div>
     </div>
-    <div class="window" id="win" aria-label="Browser and Magican shell">
-      <div class="topbar shell-band">
-        <div data-slot="title.window"></div>
-        <div data-slot="title.intent"></div>
-        <div data-slot="title.tabs"></div>
-        <div data-slot="title.add"></div>
-        <div data-slot="title.context"></div>
-      </div>
-      <div class="navbar shell-band">
-        <div data-slot="command.navigation"></div>
-        <div data-slot="command.leading"></div>
-        <form id="command" class="omni">
-          <div data-slot="command.intent"></div>
-          <div data-slot="command.address"></div>
-          <div data-slot="command.feedback"></div>
-          <div data-slot="command.mic"></div>
-        </form>
-        <div data-slot="command.workspace"></div>
-        <div data-slot="command.context"></div>
-        <div data-slot="command.menu"></div>
-      </div>
-      <div class="strips"><div data-slot="status.wheel"></div><div data-slot="status.capture"></div></div>
-      <div class="browser-body">
-        <aside class="loom" aria-label="Loom">
-          <div data-slot="left.rail"></div>
-          <div data-slot="rail.tabs"></div>
-          <div data-slot="left.rooms"></div>
-          <div data-slot="left.crew"></div>
-          <div data-slot="left.jobs"></div>
-          <div data-slot="left.conversations"></div>
-          <div data-slot="left.apps"></div>
-          <div data-slot="left.fold"></div>
-        </aside>
-        <section class="stage" aria-label="Page stage">
-          <div class="stage-inner">
-            <div data-slot="setup.title"></div>
-            <div class="stage-heading">
-              <div data-slot="stage.mark"></div>
-              <div data-slot="stage.content"></div>
-            </div>
-            <div data-slot="stage.status"></div>
-            <div data-slot="stage.listen"></div>
-            <div data-slot="stage.result"></div>
-            <div data-slot="stage.review"></div>
-            <div data-slot="stage.shortcuts"></div>
-            <div data-slot="setup.navigation"></div>
-            <div data-slot="overlay.receipt"></div>
-            <div data-slot="overlay.search"></div>
-            <div data-slot="overlay.context"></div>
-            <div data-slot="overlay.decision"></div>
-          </div>
-          <div class="handset-row">
-            <div data-slot="handset.status"></div>
-            <div data-slot="handset.tabs"></div>
-            <div data-slot="handset.activity"></div>
-            <div data-slot="handset.navigation"></div>
-          </div>
-        </section>
-        <aside class="side-panel" aria-label="Magican panels">
-          <div data-slot="right.context"></div>
-          <div data-slot="right.workspace"></div>
-          <div data-slot="right.rooms"></div>
-          <div data-slot="right.crew"></div>
-          <div data-slot="right.conversations"></div>
-          <div data-slot="right.expert"></div>
-        </aside>
-        <div class="edge">
-          <div data-slot="edge.presence"></div>
-          <div data-slot="edge.drawer"></div>
-        </div>
-      </div>
-      <div data-slot="bottom.tape"></div>
-      <div class="system-surfaces" aria-label="Platform surfaces">
-        <div data-slot="system.menu"></div>
-        <div data-slot="system.alert"></div>
-        <div data-slot="system.capture"></div>
-        <div data-slot="system.activity"></div>
-        <div data-slot="system.glance"></div>
-        <div data-slot="system.confirm"></div>
-      </div>
-    </div>
+    <div class="window" id="win" aria-label="Browser and Magican shell"></div>
     <div class="preview-meta">
       <p id="frame-status" role="status"></p>
       <a id="source-link" href="index.html" target="_blank" rel="noopener">View source design ↗</a>
@@ -129,7 +49,7 @@
         <p>Compare screen and mode combinations. Open a cell for its slot, reasons and affected features.</p>
       </div>
       <div class="review-controls">
-        <label>View <select id="matrix-view"><option value="observed">Current designs</option><option value="proposed">Proposed shell</option></select></label>
+        <label>View <select id="matrix-view"><option value="observed">Before consolidation</option><option value="proposed">Proposed shell</option></select></label>
         <label>Screens <select id="matrix-group"><option value="comparison">Window comparison</option><option value="all">All</option></select></label>
         <label>Find element <input id="matrix-search" type="search" placeholder="Circle, Thread, …"></label>
         <label class="check"><input id="only-findings" type="checkbox" checked> Findings only</label>
@@ -165,6 +85,8 @@
 </main>
 <script src="production-startup-theme.js"></script>
 <script src="shell-registry.js"></script>
+<script src="shell-frame.js"></script>
+<script>MagicanShellFrame.mountReview(document.getElementById("win"));</script>
 <script src="shell.js"></script>
 <script src="shell-review.js"></script>
 </body>
