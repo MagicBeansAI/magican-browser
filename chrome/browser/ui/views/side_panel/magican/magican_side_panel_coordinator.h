@@ -235,6 +235,13 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void RenderFrameDeleted(content::RenderFrameHost* render_frame_host) override;
   void WebContentsDestroyed() override;
 
+  // Doors, trusted Work or Power only. Shows this panel on /loom. This is the
+  // one caller that replaces a committed Thread or /side-panel. A Doors
+  // document that has not reached that response does not call it.
+  void FocusLoom();
+
+  GURL CommittedPanelUrlForTesting() const;
+
  private:
   std::unique_ptr<views::View> CreateMagicanWebView(
       SidePanelEntryScope& scope);
@@ -244,6 +251,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void MaybeMarkSidePanel(content::WebContents* contents);
 
   GURL BuildSidePanelUrl(std::string_view fragment) const;
+  GURL LoomUrl() const;
+  void LoadLoom();
   std::string CurrentTabFragment() const;
   void UpdateTabFragment();
   void ClearPendingPush();
@@ -339,6 +348,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   uint64_t thread_revision_ = 0;
 #endif
   bool side_panel_marked_ = false;
+  // Set by FocusLoom until the panel document is /loom. CreateMagicanWebView
+  // reads it when the panel is not up yet.
+  bool focus_loom_ = false;
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};
 };
 

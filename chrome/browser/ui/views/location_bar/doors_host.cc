@@ -1,0 +1,279 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/ui/views/location_bar/doors_host.h"
+
+#include <map>
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/no_destructor.h"
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/location_bar/doors_request.h"
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/web_contents.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/views/controls/webview/webview.h"
+#include "ui/views/focus/focus_manager.h"
+#include "ui/views/layout/fill_layout.h"
+
+namespace magican {
+namespace {
+
+std::map<BrowserWindowInterface*, std::unique_ptr<DoorsHost>>& Hosts() {
+  static base::NoDestructor<
+      std::map<BrowserWindowInterface*, std::unique_ptr<DoorsHost>>>
+      hosts;
+  return *hosts;
+}
+
+gfx::Rect DoorsBounds(BrowserView* browser_view) {
+  constexpr int kWidth = 420;
+  constexpr int kHeight = 520;
+  const gfx::Rect window =
+      browser_view->GetWidget()->GetWindowBoundsInScreen();
+  return gfx::Rect(window.x() + (window.width() - kWidth) / 2,
+                   window.y() + (window.height() - kHeight) / 2, kWidth,
+                   kHeight);
+}
+
+}  // namespace
+
+void DoorsHost::Show(BrowserWindowInterface* browser) {
+  if (!browser) {
+    return;
+  }
+  Profile* profile = browser->GetProfile();
+  if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord()) {
+    return;
+  }
+  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+  if (!browser_view || !browser_view->GetWidget()) {
+    return;
+  }
+  auto& hosts = Hosts();
+  const auto it = hosts.find(browser);
+  if (it != hosts.end() && !it->second->closing_ && it->second->widget_) {
+    it->second->widget_->Activate();
+    if (it->second->web_view_) {
+      it->second->web_view_->RequestFocus();
+    }
+    return;
+  }
+  auto host = std::make_unique<DoorsHost>(browser_view);
+  DoorsHost* raw = host.get();
+  hosts[browser] = std::move(host);
+  raw->Open();
+}
+
+DoorsHost* DoorsHost::GetForTesting(BrowserWindowInterface* browser) {
+  const auto it = Hosts().find(browser);
+  if (it == Hosts().end() || it->second->closing_) {
+    return nullptr;
+  }
+  return it->second.get();
+}
+
+void DoorsHost::CloseForTesting() {
+  if (widget_) {
+    widget_->Close();
+  }
+}
+
+DoorsHost::DoorsHost(BrowserView* browser_view)
+    : browser_view_(browser_view), browser_(browser_view->browser()) {}
+
+DoorsHost::~DoorsHost() = default;
+
+std::u16string DoorsHost::GetWindowTitle() const {
+  return u"Doors";
+}
+
+views::View* DoorsHost::GetContentsView() {
+  return contents_;
+}
+
+void DoorsHost::Open() {
+  if (browser_view_ && browser_view_->GetWidget() &&
+      browser_view_->GetWidget()->GetFocusManager()) {
+    focus_.SetView(browser_view_->GetWidget()->GetFocusManager()->GetFocusedView());
+  }
+  browser_widget_observation_.Observe(browser_view_->GetWidget());
+
+  auto contents = std::make_unique<views::View>();
+  contents->SetLayoutManager(std::make_unique<views::FillLayout>());
+  web_view_ = contents->AddChildView(
+      std::make_unique<views::WebView>(browser_->GetProfile()));
+  contents_ = SetContentsView(std::move(contents));
+
+  widget_ = std::make_unique<views::Widget>();
+  views::Widget::InitParams params(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+      views::Widget::InitParams::TYPE_WINDOW);
+  params.delegate = this;
+  params.parent = browser_view_->GetWidget()->GetNativeView();
+  params.name = "Doors";
+  params.bounds = DoorsBounds(browser_view_);
+  widget_->Init(std::move(params));
+  widget_->MakeCloseSynchronous(
+      base::BindOnce(&DoorsHost::OnClose, base::Unretained(this)));
+  LoadDocument();
+  widget_->Show();
+  widget_->Activate();
+  web_view_->RequestFocus();
+}
+
+void DoorsHost::LoadDocument() {
+  if (!browser_ || !web_view_ || closing_) {
+    return;
+  }
+  document_url_ = DoorsDocumentUrl();
+  last_fragment_.clear();
+  content::WebContents* contents = web_view_->GetWebContents(document_url_);
+  if (!contents) {
+    return;
+  }
+  if (!web_contents()) {
+    Observe(contents);
+  }
+  content::NavigationController::LoadURLParams params(document_url_);
+  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  contents->GetController().LoadURLWithParams(params);
+}
+
+void DoorsHost::DidFinishNavigation(
+    content::NavigationHandle* navigation_handle) {
+  if (!navigation_handle->HasCommitted() ||
+      !navigation_handle->IsInPrimaryMainFrame() || closing_) {
+    return;
+  }
+  const GURL& url = navigation_handle->GetURL();
+  if (!chrome::IsPackagedMagicanUiUrl(url) || url.path() != "/doors") {
+    return;
+  }
+  if (url.ref() == last_fragment_) {
+    return;
+  }
+  last_fragment_ = std::string(url.ref());
+  HandleRequest(url);
+}
+
+void DoorsHost::HandleRequest(const GURL& url) {
+  const DoorsRequest request = ParseDoorsFragment(url.ref());
+  switch (request.kind) {
+    case DoorsRequestKind::kOpen:
+    case DoorsRequestKind::kIgnore:
+      return;
+    case DoorsRequestKind::kFocusLoom:
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&DoorsHost::FocusLoomFromDocument,
+                                    base::Unretained(this)));
+      return;
+    case DoorsRequestKind::kOpenRoute:
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&DoorsHost::OpenRouteFromDocument,
+                                    base::Unretained(this), request.route));
+      return;
+    case DoorsRequestKind::kClose:
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&DoorsHost::CloseFromDocument,
+                                    base::Unretained(this)));
+      return;
+  }
+}
+
+void DoorsHost::FocusLoomFromDocument() {
+  if (closing_ || !browser_) {
+    return;
+  }
+  // The one path that changes the side panel. The page sends it only after
+  // a trusted Work or Power response. Simple, and a document that has not
+  // reached that response, never assign this fragment.
+  if (MagicanSidePanelCoordinator* coordinator =
+          MagicanSidePanelCoordinator::From(browser_)) {
+    coordinator->FocusLoom();
+  }
+  CloseFromDocument();
+}
+
+void DoorsHost::OpenRouteFromDocument(std::string route) {
+  if (closing_ || !browser_) {
+    return;
+  }
+  const GURL url = DoorsRouteUrl(route);
+  if (!url.is_valid()) {
+    return;
+  }
+  // A new Magican tab. The web tab that was open stays in the strip.
+  NavigateParams params(browser_, url, ui::PAGE_TRANSITION_LINK);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  ::Navigate(&params);
+}
+
+void DoorsHost::CloseFromDocument() {
+  if (widget_ && !closing_) {
+    widget_->Close();
+  }
+}
+
+void DoorsHost::RestoreFocus() {
+  if (views::View* view = focus_.view()) {
+    view->RequestFocus();
+  }
+  if (browser_view_ && browser_view_->GetWidget() &&
+      !browser_view_->GetWidget()->IsClosed()) {
+    browser_view_->GetWidget()->Activate();
+  }
+}
+
+void DoorsHost::OnClose(views::Widget::ClosedReason reason) {
+  if (closing_) {
+    return;
+  }
+  closing_ = true;
+  RestoreFocus();
+  BrowserWindowInterface* browser = browser_;
+  DoorsHost* self = this;
+  widget_.reset();
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](BrowserWindowInterface* browser, DoorsHost* self) {
+                       auto& hosts = Hosts();
+                       const auto it = hosts.find(browser);
+                       if (it != hosts.end() && it->second.get() == self) {
+                         hosts.erase(it);
+                       }
+                     },
+                     browser, self));
+}
+
+void DoorsHost::OnWidgetDestroying(views::Widget* widget) {
+  if (!browser_view_ || widget != browser_view_->GetWidget()) {
+    return;
+  }
+  browser_widget_observation_.Reset();
+  browser_view_ = nullptr;
+  if (widget_ && !closing_) {
+    widget_->Close();
+  }
+}
+
+void DoorsHost::WidgetIsZombie(views::Widget* widget) {
+  if (widget == widget_.get()) {
+    OnClose(views::Widget::ClosedReason::kUnspecified);
+  }
+}
+
+}  // namespace magican
