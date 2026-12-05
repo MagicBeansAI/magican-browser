@@ -165,7 +165,13 @@
   function setupFrame(key) {
     const source = MagicanFirstDaysFrames[key];
     const lite = MagicanFirstDaysFrames.lite;
-    const shell = new DOMParser().parseFromString(source.markup, "text/html").body.firstElementChild;
+    const shell = document.createElement(key === "welcome" ? "main" : "div");
+    shell.id = key === "welcome" ? "browser" : "win";
+    shell.className = key === "welcome" ? "browser" : "win";
+    if (key === "welcome") {
+      shell.dataset.shellProfile = "setup";
+      shell.innerHTML = MagicanShellFrame.setupWindow();
+    } else MagicanShellFrame.mountDesktop(shell, key === "lite" ? "lite" : "study4");
     let extraStyles = "";
     if (key === "welcome") {
       $("#welcome-window", shell).hidden = true;
@@ -181,9 +187,9 @@
       const composeEnd = lite.styles.indexOf(".orb-mark {", composeStart);
       extraStyles = `@scope (#stage) { ${lite.styles.slice(stageStart)} }
         @scope (#omni) { ${lite.styles.slice(composeStart, composeEnd)} }`;
-      const liteShell = new DOMParser().parseFromString(lite.markup, "text/html");
-      $("#url", shell).replaceWith($("#omniform", liteShell));
-      $("#omniChip", shell).replaceWith($("#omniChip", liteShell), $("#mic", liteShell));
+      const liteShell = document.createElement("div");
+      MagicanShellFrame.mountDesktop(liteShell, "lite");
+      $("#omni", shell).replaceWith($("#omni", liteShell));
     }
     state.previewFrame = key;
     preview.onload = () => {
@@ -203,18 +209,19 @@
         const tabMark = key === "lite" ? '<span class="orb-mark" aria-hidden="true"></span>' :
           '<span class="mglogo" aria-hidden="true">M</span>';
         $("#tabs", doc).innerHTML = `<button type="button" class="tab active" data-action="drops">${tabMark}<span class="t">New tab</span></button>`;
-        $("#verbs", doc).hidden = key === "lite";
-        for (const selector of ["#wheelbar", "#capbar", "#tapebar", "#thread", "#doors"]) {
+        // First-day Drops use Doors and the omnibar; this story has no bound Thread or active run.
+        for (const selector of ["#wheelbar", "#capbar", "#tapebar", "#thread", "#threadBtn", "#doors"]) {
           const node = $(selector, doc);
           if (node) node.hidden = true;
         }
-        for (const node of all(".navbtn, #faces, #threadBtn", doc)) node.disabled = true;
+        for (const node of all(".navbtn, #faces", doc)) node.disabled = true;
         $(".topbar .newtab", doc).dataset.action = "drops";
-        for (const node of all("[data-verb]", doc)) node.disabled = true;
-        $('[data-verb="do"]', doc)?.setAttribute("aria-pressed", "true");
+        for (const node of all("[data-verb]", doc)) {
+          node.dataset.action = "verb";
+          node.dataset.id = node.dataset.verb;
+        }
         $("#mic", doc).dataset.action = "mic";
-        $("#orbButton", doc)?.setAttribute("data-action", "abilities");
-        $("#orbButton", doc)?.setAttribute("aria-label", "Open What I can do");
+        $("#orbButton, #doorsButton", doc).setAttribute("data-action", "workspace");
       }
       doc.addEventListener("click", onClick);
       doc.addEventListener("submit", onSubmit);
@@ -228,7 +235,7 @@
     preview.srcdoc = `<!doctype html><html lang="en" data-ui="${appearance}"${key === "welcome" ? ` data-theme="${appearance}"` : ""}>
       <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
       <title>${key === "welcome" ? "End of onboarding" : `${state.mode} · Drops`}</title>
-      ${source.links}<link rel="stylesheet" href="launch-mark.css"><style>${source.styles}</style><style>${extraStyles}${layoutCSS}</style>
+      ${source.links}<link rel="stylesheet" href="shell-frame.css"><link rel="stylesheet" href="launch-mark.css"><style>${source.styles}</style><style>${extraStyles}${layoutCSS}</style>
       </head><body>${shell.outerHTML}</body></html>`;
   }
 
@@ -426,7 +433,8 @@
       const room = (id, icon, label) => `<button type="button" class="room rm ${id === (panel || "drops") ? "on" : ""}" data-action="${id}" aria-pressed="${id === (panel || "drops")}">
         <span class="ic" aria-hidden="true">${icon}</span><span class="lab">${label}</span></button>`;
       const loom = $("#loom", doc);
-      loom.classList.add("open");
+      loom.classList.toggle("open", !state.loomFolded);
+      $("#doorsButton", doc).setAttribute("aria-expanded", String(!state.loomFolded));
       loom.innerHTML = `<div class="lsect">Rooms</div><div class="rooms">
         ${room("drops", "▤", "Drops")}${room("abilities", "✧", "What I can do")}${room("connections", "⌁", "Connections")}</div>`;
       if (panel) stage.innerHTML = `<div class="stage-inner first-days-room">${content}</div>`;
@@ -434,7 +442,7 @@
       // Drop-Lite's Doors side sheet, in the same Chrome body grid as the Drops stage.
       const doors = $("#doors", doc);
       doors.classList.add("first-days-sheet");
-      doors.setAttribute("aria-label", panel ? chapterNames[panel] : "Magican doors");
+      doors.setAttribute("aria-label", chapterNames[panel] || "Magican doors");
       doors.hidden = !panel;
       $("#orbButton", doc).setAttribute("aria-expanded", String(Boolean(panel)));
       if (panel) doors.innerHTML = `<div class="inline"><span class="orb-mark" aria-hidden="true"></span><b>Magican rooms</b></div>
@@ -466,6 +474,8 @@
         scroller.style.top = `${$(".drop-toolbar", stage).offsetHeight}px`;
         scroller.style.setProperty("--drop-viewport", `${scroller.clientHeight}px`);
       }
+      for (const node of all("[data-verb]", doc))
+        node.setAttribute("aria-pressed", String(node.dataset.verb === (state.verb || "do")));
       const input = $("#sentence", doc);
       input.value = state.draft;
       input.placeholder = "Say or type what you need…";
@@ -601,6 +611,16 @@
         status(chapterNames[action]);
         show(".first-days-panel button");
         break;
+      case "workspace":
+        if (state.mode === "work") {
+          state.loomFolded = !state.loomFolded;
+          show("#doorsButton");
+        } else {
+          state.panel = state.panel ? null : "doors";
+          show(state.panel ? ".door-list button" : "#orbButton");
+        }
+        break;
+      case "verb": state.verb = id; show("#sentence"); break;
       case "say": say(id); break;
       case "listen": state.listening = !state.listening; show(); break;
       case "mic": {
@@ -723,6 +743,8 @@
     state.page = chapter === "welcome" ? "welcome" : "drops";
     state.panel = ["abilities", "connections"].includes(chapter) ? chapter : null;
     state.disconnect = null;
+    state.loomFolded = false;
+    state.verb = "do";
     state.drops = [];
     state.accounts = {};
     state.draft = "";
