@@ -7,6 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Quicksand:wght@400;500;600;700&family=Fredoka:wght@500;600&family=Nunito:wght@400..800&family=Outfit:wght@400..700&family=Baloo+2:wght@400..800&family=Fira+Code:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&family=Pixelify+Sans:wght@400..700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Permanent+Marker&family=Special+Elite&family=Space+Grotesk:wght@400..700&family=Lilita+One&family=Rajdhani:wght@400..700&family=Manrope:wght@400..800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shell-frame.css">
 <style>
   :root {
     --ink-0: #0c0d10; --ink-1: #121318; --ink-2: #181a21; --ink-3: #20232c; --ink-4: #2a2e39;
@@ -782,67 +783,10 @@
   <nav class="scenes" id="scenes" aria-label="Scenes"></nav>
 
   <div class="studio">
-    <div class="win" id="win">
-      <div class="topbar">
-        <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
-        <div class="modesw" id="modesw" aria-label="Go, Do, Teach"><span data-v="go">Go</span><span data-v="do" class="do">Do</span><span data-v="teach" class="teach">Teach</span></div>
-        <div class="tabs" id="tabs"></div>
-        <button class="newtab" id="newtab" aria-label="New tab opens Magican Home">+</button>
-        <div class="circle">
-          <span class="circle-label">Circle</span>
-          <button class="faces" id="faces" aria-label="Your circle of peers">
-            <span class="face me">GD<span class="on"></span></span>
-            <span class="face mini">MM<span class="on"></span></span>
-            <span class="face pri">PR<span class="on sleep"></span></span>
-          </button>
-        </div>
-      </div>
-
-      <div class="navbar">
-        <button class="navbtn" aria-label="Back">←</button>
-        <button class="navbtn" aria-label="Forward">→</button>
-        <button class="navbtn" aria-label="Reload">↻</button>
-        <div class="omni" id="omni">
-          <div class="verbs" id="verbs"><span data-v="go">Go</span><span data-v="do" class="do">Do</span><span data-v="teach" class="teach">Teach</span></div>
-          <span class="infer" id="infer"></span>
-          <div class="url" id="url"></div>
-          <span class="omni-chip" id="omniChip"></span>
-        </div>
-        <button class="mbtn" id="threadBtn" title="Thread panel (Chat) · ⌘\"><span class="mglogo">M</span><span class="lbl">Thread</span></button>
-      </div>
-
-      <div class="strip" id="wheelbar">
-        <div class="msg" id="wheelmsg"></div>
-        <div class="wheel" id="wheelctl" data-held="agent" role="group" aria-label="Who holds the wheel">
-          <span class="knob"></span>
-          <button data-who="you">YOU</button>
-          <button data-who="agent" id="wheelAgent">MAGICAN</button>
-        </div>
-      </div>
-      <div class="strip rec" id="capbar">
-        <span class="recdot"></span>
-        <div class="msg"><b>Listening · Weekly finance sync</b><span>this tab's audio only · notes go to the thread, then to Notes</span></div>
-        <button class="sbtn">Pause</button><button class="sbtn">Stop</button>
-      </div>
-
-      <div class="body">
-        <aside class="loom" id="loom" aria-label="Loom: rooms, lanes and apps"></aside>
-        <section class="stage" id="stage"></section>
-        <aside class="thread" id="thread" aria-label="Thread"></aside>
-      </div>
-
-      <div class="tape" id="tapebar">
-        <div class="tape-head">
-          <span class="t">Tape · Collect November invoices</span>
-          <span class="cap" id="tapecap"></span>
-          <button class="btn" id="branchBtn">⑂ Branch from here</button>
-          <button class="btn primary" id="keepBtn">Keep as routine</button>
-        </div>
-        <div class="reel" id="reel"></div>
-      </div>
-
-      <div id="overlay"></div>
-    </div>
+    <div class="win" id="win"></div>
+    <script src="shell-registry.js"></script>
+    <script src="shell-frame.js"></script>
+    <script>MagicanShellFrame.mountDesktop(document.getElementById("win"), "study4");</script>
 
     <aside class="narr" aria-live="polite">
       <div class="card">
@@ -1753,7 +1697,7 @@
       <div class="lsect">Apps</div>
       <div class="appsrow"><span class="appicon" title="Invoices">▤</span><span class="appicon" title="Notes">✎</span><span class="appicon" title="VibeDev">⌘</span><span class="appicon" title="Lessons">◇</span></div>
       <button class="loom-toggle" id="loomToggle">${s.loom ? "‹  Fold" : "›"}</button>`);
-    $("#loomToggle").onclick = () => { s.loom = !s.loom; renderLoom(s, laneKeys); renderTabs(s, laneKeys ? wheelState : null); };
+    $("#loomToggle").onclick = () => { s.loom = !s.loom; render(); };
   }
 
   function renderWheel(s) {
@@ -1800,6 +1744,8 @@
     const laneKeys = live ? [{ needs: "needs", you: "drive", agent: "go", done: "done" }[wheelState], "sleuth", "digest"] : null;
 
     renderLoom(s, laneKeys);
+    $("#doorsButton").setAttribute("aria-expanded", String(s.loom));
+    $("#win .circle").hidden = s.key !== "circle";
     renderTabs(s, runDriver);
     renderWheel(s);
     renderTape(s);
@@ -1817,7 +1763,8 @@
     const open = threadOverride === null ? !!s.thread : threadOverride;
     th.classList.toggle("open", open);
     $("#threadBtn").classList.toggle("on", open);
-    $("#threadBtn .lbl").textContent = "Thread · " + CTXLABEL[kind];
+    $("#threadBtn").setAttribute("aria-expanded", String(open));
+    $("#threadBtn").setAttribute("aria-label", "Thread · " + CTXLABEL[kind]);
     setHTML(th, open ? threadFor(kind) : "");
 
     const html = live ? portal(wheelState) : (s.key === "tape" || s.key === "keep") ? portal(FRAMES[frameSel].mode) : s.stage();
@@ -1851,6 +1798,7 @@
     document.querySelectorAll("#overlay [data-goto], #stage [data-goto], #thread [data-goto]").forEach(b => b.onclick = () => go(+b.dataset.goto));
     $("#faces").onclick = () => go(11);
     $("#newtab").onclick = () => go(1);
+    $("#doorsButton").onclick = () => { s.loom = !s.loom; render(); };
     $("#threadBtn").onclick = () => { const s0 = SCENES[cur]; threadOverride = !(threadOverride === null ? !!s0.thread : threadOverride); render(); };
 
     const rt = $("#remoteTake");
