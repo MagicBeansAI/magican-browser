@@ -1,0 +1,54 @@
+{
+  "design": "plans/designs/motion-and-delight.html",
+  "times": [
+    {"css": "--dur-press", "cpp": "kDurPress", "ms": 120, "keep": false},
+    {"css": "--dur-quick", "cpp": "kDurQuick", "ms": 160, "keep": false},
+    {"css": "--dur-base", "cpp": "kDurBase", "ms": 280, "keep": false},
+    {"css": "--dur-handoff", "cpp": "kDurHandoff", "ms": 350, "keep": false},
+    {"css": "--dur-slow", "cpp": "kDurSlow", "ms": 520, "keep": false},
+    {"css": "--dur-reward", "cpp": "kDurReward", "ms": 900, "keep": false},
+    {"css": "--dur-launch", "cpp": "kDurLaunch", "ms": 1000, "keep": false},
+    {"css": "--dur-intro", "cpp": "kDurIntro", "ms": 2400, "keep": false},
+    {"css": "--dur-halo", "cpp": "kDurHalo", "ms": 1600, "keep": true},
+    {"css": "--dur-think", "cpp": "kDurThink", "ms": 1200, "keep": true},
+    {"css": "--dur-shimmer", "cpp": "kDurShimmer", "ms": 1400, "keep": true},
+    {"css": "--stagger", "cpp": "kStagger", "ms": 40, "keep": false},
+    {"css": "--stagger-tight", "cpp": "kStaggerTight", "ms": 24, "keep": false},
+    {"css": "--delay-think", "cpp": "kDelayThink", "ms": 300, "keep": true}
+  ],
+  "rise": {"css": "--rise", "cpp": "kRise", "px": 8},
+  "halo_slow_after_s": 20,
+  "halo_slow_periods": 4,
+  "curves": [
+    {"css": "--ease-settle", "cpp": "EaseSettle", "bezier": "0.22, 1, 0.36, 1"},
+    {"css": "--ease-exit", "cpp": "EaseExit", "bezier": "0.4, 0, 1, 1"},
+    {"css": "--ease-inout", "cpp": "EaseInOut", "bezier": "0.45, 0, 0.55, 1"},
+    {"css": "--spring-pop", "cpp": "SpringPop", "bezier": "0.34, 1.56, 0.64, 1"}
+  ],
+  "springs": [
+    {
+      "css": "--spring-snappy",
+      "cpp": "kSpringSnappy",
+      "linear": "linear(0, 0.2 6%, 0.6 14%, 0.93 24%, 1.04 32%, 1.03 40%, 1 52%, 1)",
+      "zeta": "0.72",
+      "response_ms": 160,
+      "note": "k 1537, c 56.4"
+    },
+    {
+      "css": "--spring-gentle",
+      "cpp": "kSpringGentle",
+      "linear": "linear(0, 0.12 8%, 0.45 20%, 0.8 34%, 0.97 48%, 1.01 62%, 1)",
+      "zeta": "0.83",
+      "response_ms": 194,
+      "note": "k 1050, c 53.8"
+    },
+    {
+      "css": "--spring-bouncy",
+      "cpp": "kSpringBouncy",
+      "linear": "linear(0, 0.25 5%, 0.75 13%, 1.08 22%, 1.12 28%, 1.02 40%, 0.98 50%, 1.01 62%, 1)",
+      "zeta": "0.56",
+      "response_ms": 242,
+      "note": "k 676, c 29.1"
+    }
+  ]
+}
