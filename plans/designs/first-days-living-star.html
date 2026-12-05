@@ -5,285 +5,583 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>First days and the living star · Magican</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="launch-mark.css">
+<style id="study-style"></style>
 <style>
   :root {
-    color-scheme: light;
-    --ink: #1d312a; --secondary: #53655b; --paper: #f6f1e7; --white: #fffdf7;
-    --green: #285443; --dark: #172924; --line: #dbdfd4; --mint: #e3ece1;
-    --gold: #f0e1ae; --brass: #866935;
-    --dur-quick: 160ms; --dur-base: 280ms; --dur-handoff: 350ms; --dur-launch: 1000ms;
-    --dur-reward: 900ms; --dur-think: 1200ms; --delay-think: 300ms; --stagger: 40ms;
+    --dur-press: 120ms; --dur-quick: 160ms; --dur-base: 280ms; --dur-handoff: 350ms; --dur-slow: 520ms;
+    --dur-reward: 900ms; --dur-launch: 1000ms; --dur-intro: 2400ms;
+    --dur-halo: 1600ms; --dur-think: 1200ms; --dur-shimmer: 1400ms;
+    --stagger: 40ms; --stagger-tight: 24ms; --delay-think: 300ms;
+    --rise: 8px;
     --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-exit: cubic-bezier(0.4, 0, 1, 1);
     --ease-inout: cubic-bezier(0.45, 0, 0.55, 1);
     --spring-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --spring-snappy: linear(0, 0.2 6%, 0.6 14%, 0.93 24%, 1.04 32%, 1.03 40%, 1 52%, 1);
+    --spring-gentle: linear(0, 0.12 8%, 0.45 20%, 0.8 34%, 0.97 48%, 1.01 62%, 1);
     --spring-bouncy: linear(0, 0.25 5%, 0.75 13%, 1.08 22%, 1.12 28%, 1.02 40%, 0.98 50%, 1.01 62%, 1);
-    --serif: "Georgia", serif;
   }
-  * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
-  button, input { font: inherit; }
-  button { cursor: pointer; color: inherit; }
-  button:focus-visible, input:focus-visible { outline: 2px solid #a97813; outline-offset: 3px; }
-  button:disabled { cursor: default; opacity: .55; }
-  .deck { max-width: 1220px; margin: auto; padding: 34px clamp(14px, 4vw, 52px) 60px; }
-  .intro { display: flex; gap: 22px; justify-content: space-between; align-items: end; margin-bottom: 25px; }
-  .intro h1 { margin: 0 0 4px; font: 400 clamp(32px, 5.5vw, 61px)/1.04 var(--serif); letter-spacing: -.05em; }
-  .intro p { margin: 7px 0 0; color: var(--secondary); font-size: 15px; }
-  .options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-bottom: 14px; }
-  .option {
-    display: grid; grid-template-columns: 32px 1fr; gap: 10px; text-align: left;
-    background: #fff9ee; border: 1px solid var(--line); border-radius: 11px; padding: 12px;
-  }
-  .option[aria-pressed="true"] { background: var(--mint); border-color: #6f9483; }
-  .option strong, .option small { display: block; }
-  .option small { color: var(--secondary); margin-top: 2px; }
-  .letter { align-self: start; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--dark); color: white; font-family: var(--serif); }
-  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; margin: 0 0 12px; }
-  .group { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
-  .warm { display: flex; gap: 4px; align-items: center; font-size: 12px; }
-  .control, .journey button { background: transparent; border: 1px solid #cbd2c6; border-radius: 7px; padding: 5px 10px; }
-  .control:hover, .journey button:hover { background: var(--mint); }
-  .journey button[aria-pressed="true"], .control[aria-pressed="true"] { color: #fff; background: var(--green); border-color: var(--green); }
-  #replay { color: #fff; background: var(--dark); border-color: var(--dark); }
-  .window { overflow: hidden; background: var(--white); border: 1px solid #20312b; border-radius: 15px; box-shadow: 0 24px 54px #233b2d24; }
-  .chrome { background: var(--dark); color: #edf5ea; }
-  .tabbar, .address { display: flex; gap: 8px; align-items: center; padding: 9px 13px; }
-  .tabbar { padding-bottom: 0; }
-  .lights { display: flex; gap: 5px; margin: 0 10px 0 1px; }
-  .lights i { width: 9px; height: 9px; border-radius: 50%; background: #a66c5f; }
-  .lights i:nth-child(2) { background: #b29359; } .lights i:nth-child(3) { background: #74977b; }
-  .tab, .chrome-button { border: 0; background: transparent; color: #dde9dd; padding: 6px 10px; border-radius: 7px; white-space: nowrap; }
-  .tab { border-radius: 7px 7px 0 0; }
-  .tab[aria-pressed="true"], .tab:hover, .chrome-button:hover { background: #334e42; color: white; }
-  .tab:disabled { visibility: hidden; }
-  .address { border-top: 1px solid #31463d; background: #243b32; }
-  .omni { display: flex; min-width: 0; flex: 1; padding: 3px; gap: 4px; border: 1px solid #5d7065; border-radius: 8px; background: #152822; }
-  .omni .group { flex: 0 0 auto; flex-wrap: nowrap; }
-  .omni input { width: 100%; min-width: 60px; background: transparent; color: white; border: 0; padding: 2px 7px; }
-  .omni input::placeholder { color: #a9bcaf; }
-  .verb { border: 0; padding: 3px 6px; border-radius: 5px; color: #d7e6d8; background: transparent; }
-  .verb[aria-pressed="true"] { background: #466453; color: white; }
-  .surface { min-height: 528px; position: relative; }
-  .welcome { min-height: 528px; display: grid; place-content: center; text-align: center; padding: 24px; background: radial-gradient(ellipse at 50% 30%, #faeac5, transparent 62%), var(--white); }
-  .brand-slot { width: 78px; height: 78px; }
-  .welcome .brand-slot { width: 115px; height: 115px; margin: 0 auto 12px; }
-  .mascot { width: 100%; height: 100%; display: block; position: relative; border: 0; background: none; padding: 0; }
-  .mascot .portrait, .mascot .logo { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .mascot .shadow { fill: #66472b; opacity: .15; }
-  .mascot :is(.limbs, .bridge, .smile) { fill: none; stroke: #442935; stroke-linecap: round; stroke-width: 3.1; }
-  .mascot .limbs { stroke-width: 5; }
-  .mascot .body { stroke: #d88f37; stroke-width: 1.5; }
-  .mascot .sheen { fill: none; stroke: #fff9d9; opacity: .71; stroke-width: 3; stroke-linecap: round; }
-  .mascot .lens { fill: #fff7e4; stroke: #442935; stroke-width: 3.1; }
-  .mascot .eyes { fill: #442935; transform-box: fill-box; transform-origin: center; }
-  .mascot .glint { fill: #fffdf7; }
-  .mascot .cheeks { fill: #f58c92; opacity: .85; }
-  .mascot .mouth, .mascot .spark { display: none; }
-  .mascot .spark { fill: #5d6650; }
-  .mascot .spark path { fill: none; stroke: #5d6650; stroke-linecap: round; stroke-width: 1.9; }
-  .mascot[data-state="thinking"] .portrait { animation: think var(--dur-think) var(--ease-inout) infinite; }
-  .mascot[data-state="thinking"] .thinking, .mascot[data-state="listening"] .listening { display: inline; }
-  html[data-background] .mascot .portrait { animation-play-state: paused; }
-  @keyframes think { 50% { transform: translateY(-3%); } }
-  .welcome h2, .greeting h2, .article h2 { margin: 0; font: 400 clamp(29px, 4vw, 47px)/1.06 var(--serif); letter-spacing: -.045em; }
-  .welcome p { margin: 9px auto 18px; max-width: 330px; color: var(--secondary); }
-  .primary { background: var(--green); color: white; border: 1px solid var(--green); padding: 7px 12px; border-radius: 7px; }
-  .primary:hover { background: #1e4737; }
-  .feed-layout { display: grid; min-height: 528px; grid-template-columns: 178px minmax(0, 1fr); }
-  .feed-layout.rail-closed { grid-template-columns: minmax(0, 1fr); }
-  .rail { padding: 20px 13px; background: #eaf0e7; border-right: 1px solid #d2ddd1; }
-  .rail h2 { margin: 0 0 12px; font: 400 23px var(--serif); }
-  .rail h3 { margin: 18px 0 5px; font: 650 12px system-ui; color: var(--secondary); }
-  .rail button { display: block; width: 100%; padding: 6px 4px; border: 0; background: transparent; text-align: left; border-radius: 5px; }
-  .rail button:hover { background: #dce9de; }
-  .rail .presence { color: #3b6650; font-size: 12px; }
-  .feed { min-width: 0; padding: 20px clamp(15px, 4vw, 48px) 24px; }
-  .feed[data-mode="lite"] > * { max-width: 685px; margin-left: auto; margin-right: auto; }
-  .greeting { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 12px; }
-  .greeting p { color: var(--secondary); margin: 4px 0 0; }
-  .whisper { font-size: 13px; min-height: 20px; color: #3c684f; margin: 0; }
-  .star-actions { display: flex; gap: 5px; flex-wrap: wrap; padding: 4px 0; margin: 2px 0 3px 90px; }
-  .star-actions[hidden] { display: flex !important; visibility: hidden; }
-  .star-actions button { padding: 4px 8px; }
-  .feed-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 8px; align-items: start; }
-  .feed[data-mode="work"] .feed-grid { grid-template-columns: minmax(0, 1fr) minmax(140px, 34%); }
-  .result, .starter { width: 100%; border: 1px solid #c9d6c7; border-radius: 10px; background: #f0f5eb; text-align: left; padding: 12px 15px; }
-  .result:hover, .starter:hover { border-color: #77a28d; }
-  .result strong, .starter strong { display: block; }
-  .result strong { font: 400 clamp(19px, 2.3vw, 26px)/1.12 var(--serif); }
-  .result small, .starter small { color: var(--secondary); }
-  .result .by { display: block; margin-bottom: 5px; color: #38664f; font-size: 11px; font-weight: 650; letter-spacing: .02em; }
-  .result { margin-bottom: 6px; }
-  .actions h3 { margin: 0 0 5px; font: 650 12px system-ui; color: var(--secondary); }
-  .starter { background: transparent; padding: 7px 9px; margin-bottom: 5px; font-size: 13px; }
-  .starter small { display: block; }
-  .detail { background: #f6efe0; border: 1px solid #e3d6b9; border-radius: 8px; padding: 9px 11px; margin: 7px 0 0; }
-  .detail h3 { margin: 0 0 5px; font: 600 15px var(--serif); }
-  .detail p { margin: 0 0 5px; }
-  .inline-form { display: flex; gap: 5px; margin: 9px 0 0; }
-  .inline-form input { width: 100%; min-width: 0; border: 1px solid #c9d6c7; border-radius: 8px; padding: 7px 9px; background: var(--white); color: var(--ink); }
-  .feed-footer { margin-top: 7px; display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
-  .feed-footer label { display: flex; align-items: center; gap: 4px; font-size: 12px; }
-  .article { min-height: 528px; padding: clamp(25px, 6vw, 65px); color: #293b2d; background: #eff0db; }
-  .article p { max-width: 540px; }
-  .article h2 { max-width: 600px; }
-  .article .origin { color: #55634c; margin: 0 0 12px; font-weight: 650; }
-  .annotation { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: 8px; margin: 13px 0 0; color: var(--secondary); }
-  .annotation p { margin: 0; max-width: 780px; }
-  .annotation button { white-space: nowrap; }
-  .mechanics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 11px; margin: 23px 0 0; }
-  .mechanics div { border-top: 1px solid #bfcbbe; padding-top: 8px; }
-  .mechanics strong { font-family: var(--serif); font-size: 17px; font-weight: 400; }
-  .mechanics p { margin: 4px 0 0; color: var(--secondary); }
-  @media (max-width: 760px) {
-    .feed-layout { grid-template-columns: 122px minmax(0, 1fr); }
-    .tabbar, .address { gap: 4px; padding-left: 6px; padding-right: 6px; }
-    .tab, .chrome-button { padding-left: 6px; padding-right: 6px; }
-  }
-  @media (max-width: 575px) {
-    .options, .mechanics { grid-template-columns: 1fr; }
-    .option { padding: 7px; } .option small { margin-top: 0; }
-    .lights, #drop-page { display: none; }
-    .feed-layout, .feed[data-mode="work"] .feed-grid { grid-template-columns: minmax(0, 1fr); }
-    .rail { padding: 9px 14px; border-right: 0; display: flex; flex-wrap: wrap; gap: 5px 13px; align-items: center; }
-    .rail h2, .rail h3, .rail button { margin: 0; width: auto; }
-    .rail h2 { font-size: 17px; } .rail h3 { display: none; }
-    .greeting { grid-template-columns: 60px minmax(0, 1fr); gap: 8px; }
-    .greeting .brand-slot { width: 60px; height: 60px; }
-    .star-actions { margin-left: 68px; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .mascot[data-state="thinking"] .portrait { animation: none; }
-  }
+  .journey { align-items: center; }
+  .journey h1 { font-family: var(--mg-display); }
+  .journey .scene-btn::before { content: none; }
+  .journey .modepick { grid-template-columns: repeat(2, 1fr); }
+  .journey .frame-theme { color: var(--fg-2); margin-top: 8px; }
+  #preview { display: block; width: 100%; border: 0; min-height: 660px; }
+  .review-notes { margin-top: 12px; display: grid; gap: 4px; color: var(--fg-2); }
 </style>
 </head>
 <body>
-<main class="deck">
-  <header class="intro">
+<main class="deck journey">
+  <div id="win" hidden></div>
+  <header class="head">
     <div>
       <h1>First days and the living star</h1>
-      <p>From Mira’s first Drop to the browser you’ll open every day. Compare three motion policies.</p>
+      <p class="lede">Start with Drops. Connect a service when you pick something that needs it.</p>
+    </div>
+    <div>
+      <div class="modepick" role="group" aria-label="Display mode">
+        <button type="button" data-mode="lite" aria-pressed="true">Lite</button>
+        <button type="button" data-mode="work" aria-pressed="false">Work</button>
+      </div>
+      <p id="theme-name" class="frame-theme">Sorbet · light</p>
     </div>
   </header>
-
-  <div class="options" role="group" aria-label="Star motion options">
-    <button class="option" type="button" data-option="reactive"><span class="letter">A</span><span><strong>Reactive only</strong><small>Rests until you act or work changes.</small></span></button>
-    <button class="option" type="button" data-option="blink"><span class="letter">B</span><span><strong>Rare blink</strong><small>One small idle cue as an exception.</small></span></button>
-    <button class="option" type="button" data-option="choice"><span class="letter">C</span><span><strong>Your choice</strong><small>Reactive by default, with an opt-in.</small></span></button>
+  <nav class="scenes" aria-label="Preview chapters">
+    <button type="button" class="scene-btn" data-step="welcome">End of onboarding</button>
+    <button type="button" class="scene-btn" data-step="empty">First Drops</button>
+    <button type="button" class="scene-btn" data-step="abilities">What I can do</button>
+    <button type="button" class="scene-btn" data-step="connect">Connect WhatsApp</button>
+    <button type="button" class="scene-btn" data-step="first-result">First result</button>
+    <button type="button" class="scene-btn" data-step="launch-two">Launch 2</button>
+    <button type="button" class="scene-btn" data-step="launch-ten">Launch 10</button>
+    <button type="button" class="btn primary" id="replay">Replay</button>
+    <button type="button" class="btn" id="stop" disabled>Stop replay</button>
+  </nav>
+  <p id="journey-status" role="status">Loading the source designs…</p>
+  <iframe id="preview" title="Magican onboarding and Drops preview" hidden></iframe>
+  <div class="review-notes">
+    <p><strong>One motion exception.</strong> The lively portrait belongs to the empty Drops feed only. It reacts to you and blinks once after a quiet interval. Your first completed Drop brings back the regular still mark and the existing interaction cues.</p>
+    <p><strong>Unbuilt.</strong> The post-onboarding ability picker, in-context connection handoff, empty-feed mascot policy and return-to-Drops flow are proposed. Connection steps and results use sample data and never contact an account.</p>
   </div>
-
-  <div class="toolbar">
-    <div class="group journey" role="group" aria-label="Journey stage">
-      <button type="button" data-phase="welcome">Welcome</button>
-      <button type="button" data-phase="first">First feed</button>
-      <button type="button" data-phase="second">Launch 2</button>
-      <button type="button" data-phase="tenth">Launch 10</button>
-    </div>
-    <div class="group" role="group" aria-label="Display mode">
-      <button type="button" class="control" data-mode="lite">Lite</button>
-      <button type="button" class="control" data-mode="work">Work</button>
-      <label class="warm"><input id="warm" type="checkbox"> Warm engine</label>
-      <button type="button" class="control" id="replay">Replay</button>
-      <button type="button" class="control" id="pause" disabled>Stop replay</button>
-    </div>
-  </div>
-
-  <div class="window" aria-label="Magican browser preview">
-    <header class="chrome">
-      <div class="tabbar" role="group" aria-label="Browser tabs">
-        <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
-        <button type="button" class="tab" data-tab="home" id="home-tab">New tab</button>
-        <button type="button" class="tab" data-tab="web">Reading list</button>
-      </div>
-      <div class="address">
-        <form id="omni" class="omni">
-          <div class="group" role="group" aria-label="Omnibar action">
-            <button type="button" class="verb" data-verb="go">Go</button>
-            <button type="button" class="verb" data-verb="do">Do</button>
-            <button type="button" class="verb" data-verb="teach">Teach</button>
-          </div>
-          <input id="address-input" aria-label="Magican omnibar" autocomplete="off">
-          <button type="submit" class="verb" aria-label="Run omnibar action">↵</button>
-        </form>
-        <button class="chrome-button" type="button" id="drop-page">Drop page</button>
-        <button class="chrome-button" type="button" id="loom-toggle" aria-controls="loom">Loom</button>
-      </div>
-    </header>
-
-    <div class="surface">
-      <section class="welcome" id="welcome">
-        <div class="brand-slot" id="welcome-star"></div>
-        <h2>Your first Drop is ready</h2>
-        <p>Mira found three starting points in the Reading List you imported. Your result and Mira are coming with you.</p>
-        <button class="primary" type="button" id="continue">Open my feed</button>
-      </section>
-
-      <div class="feed-layout" id="feed-layout" hidden>
-        <aside class="rail" id="loom" aria-label="Loom">
-          <h2>Loom</h2>
-          <h3>Crew</h3>
-          <button type="button" id="crew">Mira <span id="presence" class="presence">· Here</span></button>
-          <h3>Recent</h3>
-          <button type="button" id="recent">Reading List Drop</button>
-        </aside>
-
-        <section class="feed" id="feed" aria-label="Feed">
-          <header class="greeting">
-            <div class="brand-slot" id="feed-star"></div>
-            <div>
-              <h2 id="feed-title">Drops</h2>
-              <p id="feed-subtitle">Your first result from Mira.</p>
-              <p class="whisper" id="star-status" role="status"></p>
-            </div>
-          </header>
-          <div class="star-actions" id="star-actions" hidden>
-            <button class="control" type="button" id="talk">Talk to Mira</button>
-            <button class="control" type="button" id="drop">Make a Drop</button>
-          </div>
-          <div class="feed-grid">
-            <section aria-label="Results" id="results"></section>
-            <section class="actions" aria-labelledby="starter-heading" id="starters">
-              <h3 id="starter-heading">From your setup</h3>
-              <div id="starter-list"></div>
-            </section>
-          </div>
-          <section class="detail" id="detail" aria-live="polite" hidden>
-            <h3 id="detail-title"></h3>
-            <p id="detail-body"></p>
-            <button type="button" class="control" id="close-detail">Close</button>
-          </section>
-          <form class="inline-form" id="composer">
-            <input id="drop-input" aria-label="Drop request" placeholder="A task for Mira…" autocomplete="off">
-            <button type="submit" class="primary" id="submit-drop">Drop</button>
-          </form>
-          <div class="feed-footer">
-            <label id="idle-setting" hidden><input id="idle-choice" type="checkbox"> Allow an occasional idle blink</label>
-          </div>
-        </section>
-      </div>
-
-      <article class="article" id="web" hidden>
-        <p class="origin">Imported Safari bookmark · Fieldnotes</p>
-        <h2>Three ways to look more closely</h2>
-        <p>From your Reading List. This is a regular browser tab. The feed can update in the background and leave this page where you put it.</p>
-        <button class="control" type="button" id="return-feed">Return to feed</button>
-      </article>
-    </div>
-  </div>
-
-  <div class="annotation">
-    <p id="policy" aria-live="polite"></p>
-    <button class="control" type="button" id="idle-preview">Preview idle behaviour</button>
-  </div>
-  <section class="mechanics" aria-label="Behaviour shared by all three options">
-    <div><strong>The same home</strong><p>The Welcome star lands beside the feed mark. Launches 2 and 10 keep that anchor. A cold launch uses the 1 s mark once. A warm launch rests.</p></div>
-    <div><strong>Useful from the first visit</strong><p>The onboarding Drop is the first result. Cards act on the imported Reading List and the chosen reading routine, then give way as they’re used or results arrive.</p></div>
-    <div><strong>Motion follows the work</strong><p>Look and perk use the 160 ms cue. Thinking appears after 300 ms and runs only during work. A finished result earns one 900 ms hop. Reduced motion keeps the state labels.</p></div>
-  </section>
+  <noscript>This interactive design requires JavaScript.</noscript>
 </main>
-<template id="star-portrait">
+<script src="production-startup-theme.js"></script>
+<script src="launch-mark.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const all = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const iframe = $("#preview");
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const ms = (name) => Number.parseFloat(token(name));
+  const PATHS = { lite: "drop-lite.html", work: "study4-wheel-and-tape.html", welcome: "onboarding.html" };
+  const sources = new Map();
+  const book = { title: "Your Reading List", body: "Mira · 3 imported bookmarks, grouped for your next reading session." };
+  const paired = { title: "Your WhatsApp reading thread", body: "Mira · 3 links from the chat you picked, saved as a reading list." };
+  const readyResult = {
+    bookmarks: book,
+    tab: { title: "A note from this tab", body: "Mira · Three points from the page you chose." },
+    office: { title: "Your local reading plan", body: "Mira · A document created with the installed OfficeCLI." }
+  };
+  const groups = [
+    { name: "Keep track of things", items: [
+      ["bookmarks", "Organize imported bookmarks", "Works now", "Use the bookmarks already imported into Magican."],
+      ["tab", "Summarize the tab I choose", "Works now", "Work with the page you select."],
+      ["office", "Make a document from my notes", "Works with OfficeCLI installed", "Use local files. OfficeCLI needs no service login."]
+    ] },
+    { name: "Catch up and reply", items: [
+      ["whatsapp", "Pull useful links from a WhatsApp chat", "Connect personal WhatsApp", "Choose a chat after you link your phone."],
+      ["telegram", "Find links in my Telegram chats", "Connect personal Telegram", "Scan from Telegram after the personal profile is set up."],
+      ["gws", "Find the emails I need to reply to", "Connect Google Workspace", "Choose the mailbox and review what Google grants."]
+    ] },
+    { name: "Plan and shop", items: [
+      ["calendar", "See what’s on my calendar", "Connect Google Workspace", "Review the calendars on the account you choose."],
+      ["swiggy", "Compare dinner options", "Connect Swiggy", "Browse with your account before deciding whether to order."],
+      ["zepto", "Plan a grocery basket", "Connect Zepto", "Check the basket before approving any checkout."],
+      ["mcp", "Use a tool from my workspace", "Check Workspace Connectors", "See tools offered by your server catalog and enabled in this workspace."]
+    ] },
+    { name: "Advanced", items: [
+      ["telegram-bot", "Answer a Drop through a Telegram bot", "Set up a Telegram bot", "Uses the bot’s identity and its allowed chats."],
+      ["kapso", "Review a business WhatsApp inbox", "Set up Kapso", "Uses the business number you configured."],
+      ["agentmail", "Review the agent’s inbox", "Set up AgentMail", "Uses the agent’s mailbox."],
+      ["developer", "Prepare a personal Telegram or Google connection", "Developer setup", "Set credentials up in Settings before returning to QR or Google sign-in."]
+    ] }
+  ];
+  const connections = {
+    whatsapp: {
+      name: "Personal WhatsApp", engine: "WhatsApp · wu CLI",
+      access: "Link this workspace as a WhatsApp companion device. The session can access chats and contacts and act as your account. This Drop reads links from one chat you choose. Sending remains a separate action with its own approval rules.",
+      disconnect: "On your phone, open WhatsApp → Settings → Linked devices and log out this device. Then stop the WhatsApp channel in Magican if it’s running.",
+      action: "Show QR", method: "qr", prompt: "On your phone, open WhatsApp → Settings → Linked devices → Link a device. Scan the QR there.",
+      result: paired
+    },
+    telegram: {
+      name: "Personal Telegram", engine: "Telegram · tgcli",
+      access: "The personal session can search chats and download media as you. Sending acts as your account and follows the outward-action gate.",
+      disconnect: "In Telegram → Settings → Devices, terminate the Magican session. Stop Telegram Self in Magican’s Channels if it’s running.",
+      action: "Show QR", method: "qr", prompt: "For a configured Telegram Self connection, use Telegram → Settings → Devices → Link Desktop Device. If it’s not configured, open Advanced for developer setup.",
+      result: { title: "Links from your Telegram chat", body: "Mira · Saved the links from your chosen conversation." }
+    },
+    gws: {
+      name: "Google Workspace", engine: "Google Workspace · gws",
+      access: "This managed profile requests Gmail, Drive, Calendar, Docs, Sheets, Tasks and Pub/Sub access, plus basic account identity. Google shows the exact grant. This Drop only reads the selected mailbox.",
+      disconnect: "Remove Magican’s access in your Google account’s connected apps and stop that account’s Gmail channel if it’s running. Linking Google to sign in to Magican is a separate setting.",
+      action: "Continue to Google", method: "oauth", prompt: "Choose the intended Google account and review its permissions on Google. If the profile lacks an OAuth client, open Advanced in Connected services.",
+      result: { title: "Three emails to reply to", body: "Mira · Prioritized three messages from your selected mailbox." }
+    },
+    swiggy: {
+      name: "Swiggy", engine: "Swiggy · Auth Broker",
+      access: "Your Swiggy account can supply menus, available items and your account’s shopping context. This Drop compares options. Orders require separate approval.",
+      disconnect: "Manage the scoped skill’s sign-in in Settings. Check Swiggy for any provider-side access you want to revoke.",
+      action: "Continue to Swiggy", method: "oauth", prompt: "Sign in on Swiggy and review the requested access.",
+      result: { title: "Three dinner options", body: "Mira · Three menus compared. Nothing ordered." }
+    },
+    zepto: {
+      name: "Zepto", engine: "Zepto · Auth Broker",
+      access: "The provider can grant access to product, basket and order tools. This Drop prepares a basket. Checkout and payment require separate approval.",
+      disconnect: "Manage the scoped skill’s sign-in in Settings. Check Zepto for any provider-side access you want to revoke.",
+      action: "Continue to Zepto", method: "oauth", prompt: "Sign in on Zepto and review the requested access.",
+      result: { title: "Your grocery basket plan", body: "Mira · Items and alternatives ready for review. Nothing ordered." }
+    },
+    mcp: {
+      name: "Workspace Connectors", engine: "MCP · this workspace",
+      access: "Catalog entries are published by this server. This workspace installs an entry with its own authorization and selects the tools it allows. Review the endpoint and requested access first.",
+      disconnect: "In Settings → Workspace → Connectors, disconnect the account or uninstall the connector. Check the provider if it could not confirm token revocation.",
+      action: "View available tools", method: "catalog", prompt: "No server catalog entry is assumed in this preview. Installed entries can offer OAuth or other configured authentication."
+    },
+    "telegram-bot": {
+      name: "Telegram bot", engine: "Telegram Bot API · Advanced",
+      access: "The bot receives messages it can see and acts in its own name. Configure allowed chats and the owner identity before using it for approvals.",
+      disconnect: "Stop the Telegram bot in Channels and revoke its token through BotFather.",
+      action: "Show setup path", method: "advanced", prompt: "Create the bot through BotFather, then store its token in the workspace’s protected settings. Keep tokens out of Drops."
+    },
+    kapso: {
+      name: "Kapso WhatsApp", engine: "Business WhatsApp · Advanced",
+      access: "Uses the configured Kapso project and business number, separate from your personal WhatsApp session.",
+      disconnect: "Stop the Kapso channel and revoke the project key in Kapso.",
+      action: "Show setup path", method: "advanced", prompt: "An administrator configures the business number and scoped API key in Settings."
+    },
+    agentmail: {
+      name: "AgentMail", engine: "Agent inbox · Advanced",
+      access: "Uses the agent’s configured mailbox. The connected inbox and sending permissions are set by the workspace administrator.",
+      disconnect: "Stop the AgentMail channel and revoke the dedicated API key with AgentMail.",
+      action: "Show setup path", method: "advanced", prompt: "Configure the mailbox and scoped key in the workspace’s protected settings."
+    },
+    developer: {
+      name: "Developer setup", engine: "Advanced",
+      access: "A new personal Telegram profile can need Telegram developer credentials. A new managed Google profile can need its own Cloud OAuth client and approved setup. Existing working profiles can continue directly to authorization.",
+      disconnect: "Remove credentials from the workspace and revoke provider-side access for the affected profile.",
+      action: "Show setup path", method: "advanced", prompt: "Set up Telegram at my.telegram.org or the Google OAuth client in Google Cloud, then return to the ability. The preview does not collect credentials."
+    }
+  };
+  connections.calendar = {
+    ...connections.gws,
+    access: "This managed profile requests Gmail, Drive, Calendar, Docs, Sheets, Tasks and Pub/Sub access, plus basic account identity. Google shows the exact grant. This Drop reads the calendar you choose.",
+    result: { title: "Your next three calendar events", body: "Mira · A brief from your selected calendar. No events changed." }
+  };
+
+  let mode = "lite", page = "welcome", currentFrame = null, request = null;
+  let results = [], used = new Set(), linked = new Set(), phase = "empty", timers = [], idle = 0, launchTimer = 0;
+  let didBlink = false, openedFrom = "drops";
+  const setStatus = (label) => { $("#journey-status").textContent = label; };
+  const button = (label, action, prominent = false, id = "") =>
+    '<button type="button" class="' + (mode === "lite" ? "paper-btn" : "mgbtn") +
+    (prominent ? " primary" : "") + '" data-action="' + action + '" data-id="' + id + '">' + label + '</button>';
+  const card = (title, body, actions = "", meta = "") => mode === "lite" ?
+    '<article class="drop-unit"><div class="surface-frame"><header><p class="byline">' + meta + '</p><h4>' +
+      title + '</h4><p>' + body + '</p></header><div class="drop-controls">' + actions + '</div></div></article>' :
+    '<article class="post"><span class="pav" aria-hidden="true">M</span><div><div class="head"><b>' + meta +
+      '</b></div><strong>' + title + '</strong><div class="xch"><div>' + body +
+      '</div></div><div class="foot">' + actions + '</div></div></article>';
+
+  const inFrameCSS = `
+    [hidden] { display: none !important; }
+    body { padding: 8px; min-height: auto; }
+    body::before { display: none; }
+    #win { height: min(715px, calc(100vh - 16px)); min-height: 610px; }
+    .stage-inner { animation: none; }
+    .first-days-column { width: min(100%, 700px); margin-inline: auto; }
+    .story-scroll { overflow: auto; }
+    .story-intro { display: grid; gap: 10px; margin-bottom: 12px; }
+    .story-intro .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .story-card-list { display: grid; gap: 10px; margin-block: 10px; }
+    .story-card-list.compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .story-card-list .post { margin: 0; }
+    .story-group { margin-block: 14px; }
+    .story-group > h4, .story-group > summary { color: var(--mg-ink); font: 650 15px/1.4 var(--mg-font); }
+    .story-group > summary { cursor: pointer; }
+    .story-mark { display: block; width: 66px; height: 66px; position: relative; }
+    .story-mark > :is(svg,img,.logo) { width: 100%; height: 100%; display: block; }
+    .story-mark.large { width: 97px; height: 97px; }
+    .story-mark .eyes { transform-box: fill-box; transform-origin: center; }
+    .story-mark img { object-fit: contain; }
+    .story-head { display: flex; gap: 9px; align-items: center; min-height: 72px; }
+    .story-status { min-height: 19px; color: var(--mg-ink-2); }
+    .appt { display: flex; gap: 12px; align-items: center; }
+    .appt .lbl { display: block; color: var(--mg-ink-2); }
+    .pair-box { border: 1px solid var(--mg-line); border-radius: var(--r-md); padding: 10px; margin: 6px 0; max-width: 30rem; }
+    .choice { padding-block: 6px; display: block; }
+    .post .pav { background: var(--mg-plum); color: var(--mg-on-accent); }
+    .story-mark .lens { fill: var(--mg-card); stroke: var(--mg-ink); stroke-width: 3.1; }
+    .story-mark .eyes { fill: var(--mg-ink); }
+    .story-mark .glint { fill: var(--mg-card); }
+    .story-mark :is(.limbs,.bridge,.smile,.sheen) { fill: none; stroke: var(--mg-ink); stroke-linecap: round; stroke-width: 3.1; }
+    .story-mark :is(.shadow,.mouth,.spark) { display: none; }
+    .story-mark .cheeks { fill: var(--mg-coral); opacity: .65; }
+    .story-mark .sheen { stroke: var(--mg-card); }
+    .story-look { position: static; margin: 0; }
+    .browser.story-welcome .steps { display: none; }
+    .browser.story-welcome .art { min-height: 350px; }
+    .browser.story-welcome .art .story-mark { width: 140px; height: 140px; margin: 0 auto 15px; }
+    .story-header-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    @media(max-width: 570px) { .story-card-list.compact { grid-template-columns: 1fr; } .story-mark { width: 56px; height: 56px; } }
+  `;
+
+  function sourceLinks(source) {
+    return all('link[rel="stylesheet"], style', source).map((node) => node.outerHTML).join("");
+  }
+  function resize() {
+    const doc = iframe.contentDocument;
+    const height = doc && Math.ceil($("#win, #browser", doc)?.getBoundingClientRect().height + 16);
+    if (height > 0) iframe.style.height = height + "px";
+  }
+  function setupFrame(key) {
+    const source = sources.get(key);
+    const shell = $(key === "welcome" ? "#browser" : "#win", source).cloneNode(true);
+    if (key === "welcome") {
+      shell.classList.add("story-welcome");
+      $("#welcome-window", shell).hidden = true;
+      $("#browser-chrome", shell).hidden = false;
+      $("#browser-chrome", shell).removeAttribute("aria-hidden");
+      $("#tab-name", shell).textContent = "Welcome to Magican";
+      $("#flow-footer", shell).hidden = true;
+    }
+    iframe.srcdoc = '<!doctype html><html lang="en" data-ui="' + document.documentElement.dataset.ui +
+      '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' +
+      (key === "welcome" ? "End of onboarding" : mode + " · Drops") +
+      '</title>' + sourceLinks(source) + '<link rel="stylesheet" href="launch-mark.css"><style>' +
+      inFrameCSS + '</style></head><body>' + shell.outerHTML + '</body></html>';
+    currentFrame = key;
+    iframe.onload = () => {
+      const doc = iframe.contentDocument;
+      const props = $("#win").style;
+      if (key === "welcome") {
+        const frame = $("#browser", doc);
+        for (const [name, sourceName] of Object.entries({ "--paper": "--mg-bg", "--card": "--mg-card", "--ink": "--mg-ink", "--line": "--mg-line", "--soft": "--mg-ink-2", "--dim": "--mg-ink-2" })) {
+          frame.style.setProperty(name, props.getPropertyValue(sourceName));
+        }
+      } else {
+        const frame = $("#win", doc);
+        frame.style.cssText = props.cssText;
+        frame.classList.toggle("lf", document.documentElement.dataset.ui === "light");
+        frame.classList.add("v-omni");
+        const tabs = $("#tabs", doc);
+        tabs.innerHTML = '<button type="button" class="tab active" data-action="drops"><span class="mglogo">M</span><span class="t">New tab</span></button>';
+        const loom = $("#loom", doc);
+        if (key === "work") {
+          loom.classList.add("open");
+          loom.innerHTML = '<div class="lsect">Rooms</div><div class="rooms"><button class="room rm on" data-action="drops"><span class="ic">▤</span><span class="lab">Drops</span></button><button class="room rm" data-action="abilities"><span class="ic">✧</span><span class="lab">What I can do</span></button></div><div class="lsect row">Crew</div><div class="agentrow"><span class="av">M</span><span class="nm">Mira<small>Personal assistant</small></span></div>';
+        }
+        for (const name of ["#wheelbar", "#capbar", "#tapebar", "#thread", "#doors"]) {
+          const node = $(name, doc);
+          if (node) node.hidden = true;
+        }
+        for (const item of all(".navbtn, #faces, #threadBtn, #mic, #orbButton", doc)) item.disabled = true;
+        $(".topbar .newtab", doc).dataset.action = "drops";
+        const controls = $("#verbs", doc);
+        controls.removeAttribute("role");
+        controls.setAttribute("aria-label", "Go, Do, Teach");
+        for (const control of all("button", controls)) control.disabled = true;
+        const address = $("#sentence", doc) || $(".navbar .url", doc);
+        if (address.tagName === "INPUT") { address.value = "magican://home"; address.readOnly = true; }
+        else address.textContent = "magican://home";
+      }
+      doc.addEventListener("click", clicked);
+      doc.addEventListener("input", typed);
+      doc.addEventListener("visibilitychange", armIdle);
+      iframe.hidden = false;
+      renderInside();
+      resize();
+    };
+  }
+
+  function portrait() {
+    return document.getElementById("portrait").innerHTML;
+  }
+  function portraitControl(welcome) {
+    if (welcome) return '<span class="story-mark large" aria-hidden="true">' + portrait() + '</span>';
+    return '<button type="button" class="story-mark" data-action="star" aria-label="Mira’s star">' +
+      (results.length ? '<img src="brand/mark-onboarding-still.svg" alt="">' : portrait()) + '</button>';
+  }
+  function welcomeBody() {
+    return '<div class="split"><section><span class="eyebrow">First Drop</span><h2>Take your first Drop</h2>' +
+      '<p>Start with the tabs and bookmarks you brought over. You can make a Drop now or open your workspace as it is.</p>' +
+      '<div class="actions"><button type="button" class="btn" data-action="welcome-empty">Open Drops</button>' +
+      '<button type="button" class="btn secondary" data-action="welcome-result">Make my first Drop</button></div></section>' +
+      '<div class="art mint"><div class="art-card">' + portraitControl(true) +
+      '<h3>Mira</h3><p>Imported bookmarks are ready when you want to use them.</p></div></div></div>';
+  }
+  function dropsBody() {
+    const starter = [
+      ["bookmarks", "Organize imported bookmarks", "From the bookmarks you chose to bring over."],
+      ["tab", "Summarize a tab", "From the first request you tried in Welcome."]
+    ].filter(([id]) => !used.has(id));
+    const heading = '<div class="story-head">' + portraitControl(false) +
+      (mode === "lite" ? '<div class="drop-name"><h3>Drops</h3></div>' : '<div class="nt-greet">Drops</div>') +
+      '</div><p class="story-status" role="status" id="star-state">' + (phase === "launch-two" || phase === "launch-ten" ? "Saved view · connecting" : "") + '</p>';
+    return '<div class="story-intro">' + heading +
+      '<div class="actions">' + button("What I can do", "abilities", !results.length) +
+      button("Make a Drop", "compose") + '</div></div>' +
+      (results.length ? '<div class="story-card-list">' + results.map((r) => card(r.title, r.body, "", "Ready · Mira")).join("") + '</div>' : "") +
+      (starter.length && results.length < 2 ? '<section class="story-group"><h4>Try a Drop</h4><div class="story-card-list compact">' +
+       starter.map(([id, label, source]) => card(label, source, button("Make this Drop", "pick", false, id), "From your setup")).join("") +
+       '</div></section>' : '');
+  }
+  function abilitiesBody() {
+    const renderGroup = (group) => '<div class="story-card-list compact">' +
+      group.items.map(([id, title, requirement, detail]) => {
+        const connected = linked.has(id) || (["gws", "calendar"].includes(id) && linked.has("google"));
+        return card(title, detail, button(readyResult[id] ? "Try it" : connected ? "Use this connection" : "See what it needs", "pick", false, id),
+          connected ? "Connected · " + connections[id].name : requirement);
+      }).join("") + '</div>';
+    return '<div class="story-intro"><div class="story-header-row"><h3 class="nt-greet">What I can do</h3>' +
+      button("Back to Drops", "drops") + '</div><p>Pick something useful. You can use the rest of Magican while these services stay disconnected.</p></div>' +
+      groups.map((group) => group.name === "Advanced" ?
+        '<details class="story-group"><summary>Advanced</summary>' + renderGroup(group) + '</details>' :
+        '<section class="story-group"><h4>' + group.name + '</h4>' + renderGroup(group) + '</section>').join("");
+  }
+  function connectBody() {
+    const service = connections[request.id];
+    const connected = request.stage === "connected";
+    const screen = request.stage === "authorize";
+    const scope = request.id === "whatsapp" || request.id === "telegram" ? "Use the chat you choose" : "Use the selected account";
+    // The app + status block follows the connection Drop in drop.html.
+    let body = '<div class="appt"><span class="orb-mark" aria-hidden="true"></span><div><b>' + service.name +
+      '</b><span class="lbl">' + (connected ? 'Connected' : screen ? 'Waiting for authorization' : 'Connection needed') +
+      '</span></div></div><p>' + service.access + '</p><details class="choice"><summary>Where to disconnect</summary><p>' + service.disconnect + '</p></details>';
+    if (screen) body += '<div class="pair-box"><p>' + service.prompt + '</p>' +
+      (service.method === "qr" ? '<p><strong>QR preview</strong> · the live code would appear here.</p>' :
+      service.method === "oauth" ? '<p><strong>Browser sign-in preview</strong> · your password stays with the provider.</p>' : '') + '</div>';
+    if (connected) body += '<div class="pair-box"><p><strong>Connected.</strong> Try this capability when you’re ready.</p>' +
+      (request.id === "whatsapp" ? '<label class="choice">Chat to read <select id="chat"><option>Reading group</option><option>Saved links</option></select></label>' : '') + '</div>';
+    const actions = connected ? button(scope, "make-result", true) + button("Disconnect", "disconnect-review") :
+      screen && ["qr","oauth"].includes(service.method) ? button("Simulate successful authorization", "authorized", true) :
+      !screen ? button(service.action, "authorize", true) : "";
+    return '<div class="story-intro"><div class="story-header-row"><h3 class="nt-greet">Connection for this Drop</h3>' + button("Back to abilities", "abilities") + '</div></div>' +
+      card(service.name, body, actions + button(connected ? "Back to Drops" : "Not now", "skip"), service.engine);
+  }
+  function renderInside() {
+    const doc = iframe.contentDocument;
+    if (!doc || !$("#stage", doc)) return;
+    clearTimeout(launchTimer);
+    const stage = $("#stage", doc);
+    const focused = doc.activeElement?.dataset.action;
+    const focusedId = doc.activeElement?.dataset.id;
+    if (page === "welcome") stage.innerHTML = welcomeBody();
+    else {
+      const content = page === "abilities" ? abilitiesBody() : page === "connect" ? connectBody() :
+        page === "disconnect" ? card("Disconnect " + connections[request.id].name + "?", connections[request.id].disconnect,
+          button("Remove in this preview", "disconnect", true) + button("Keep connection", "keep"), "This workspace") :
+        page === "compose" ? '<div class="story-head">' + portraitControl(false) + '</div>' + card("Make a Drop", '<label class="choice">What do you need done? <input id="draft" autocomplete="off"></label><p id="star-state" class="story-status" role="status"></p>',
+          button("Make a sample Drop", "draft-result", true) + button("Back", "drops"), "Mira") : dropsBody();
+      stage.innerHTML = '<div class="stage-inner story-scroll"><div class="nt"><div class="nt-col first-days-column">' +
+        content + '</div></div></div>';
+      const star = $(".story-mark", doc);
+      if (star && page === "drops") star.addEventListener("pointerenter", () => react("Mira is here."));
+      if ((phase === "launch-two" || phase === "launch-ten") && page === "drops") {
+        if (!reduced.matches && star) {
+          star.innerHTML = '<span class="launch-star"></span>';
+          const launch = $(".launch-star", star);
+          MagicanLaunchMark.buildLogo(launch, (node, markup) => { node.innerHTML = markup; });
+          MagicanLaunchMark.play(MagicanLaunchMark.parts(launch), 66, {
+            at: (n) => n * ms("--dur-launch") / 1000, ms,
+            A: (node, frames, opts) => node.animate(frames, {
+              duration: opts.dur, delay: opts.delay || 0, fill: "both",
+              easing: opts.ease.startsWith("--") ? token(opts.ease) : opts.ease
+            })
+          });
+        }
+        launchTimer = setTimeout(() => {
+          if (star) star.innerHTML = '<img src="brand/mark-onboarding-still.svg" alt="">';
+          const status = $("#star-state", doc);
+          if (status) status.textContent = "";
+        }, ms("--dur-launch"));
+      }
+    }
+    const same = all("[data-action]", doc).find((item) => item.dataset.action === focused && item.dataset.id === focusedId);
+    if (same) same.focus({ preventScroll: true });
+    resize();
+    armIdle();
+  }
+
+  function change(next) {
+    page = next;
+    const key = next === "welcome" ? "welcome" : mode;
+    if (key !== currentFrame) setupFrame(key);
+    else renderInside();
+    const label = next === "welcome" ? "End of onboarding" : next === "abilities" ? "What I can do" :
+      next === "connect" ? "Connection for a selected ability" : next === "disconnect" ? "Manage connection" :
+      next === "compose" ? "Make a Drop" :
+      phase === "launch-two" ? "Launch 2" : phase === "launch-ten" ? "Launch 10" :
+      results.length ? "A completed Drop" : "First Drops · empty feed";
+    setStatus(label);
+    const stage = next === "drops" ? (phase === "empty" ? "empty" : phase === "first-result" ? "first-result" : phase) : next;
+    for (const b of all("[data-step]")) {
+      if (b.dataset.step === stage) b.setAttribute("aria-current", "step");
+      else b.removeAttribute("aria-current");
+    }
+  }
+  function react(message) {
+    const star = $(".story-mark", iframe.contentDocument);
+    if (!star || !["drops", "compose"].includes(page)) return;
+    const status = $("#star-state", iframe.contentDocument);
+    if (status) status.textContent = message;
+    if (!results.length && !reduced.matches) star.animate([
+      { transform: "none" }, { transform: "translateY(-4%) rotate(3deg)" }, { transform: "none" }
+    ], { duration: ms("--dur-quick"), easing: token("--ease-settle") });
+    armIdle();
+  }
+  function armIdle() {
+    clearTimeout(idle);
+    if (page !== "drops" || results.length || reduced.matches || document.hidden || didBlink) return;
+    idle = setTimeout(() => {
+      const eyes = $(".story-mark .eyes", iframe.contentDocument);
+      if (!eyes || page !== "drops" || results.length || document.hidden) return;
+      didBlink = true;
+      eyes.animate([{ transform: "scaleY(1)" }, { transform: "scaleY(.2)" }, { transform: "scaleY(1)" }],
+        { duration: ms("--dur-quick"), easing: token("--ease-inout") });
+    }, 12000);
+  }
+  function typed(event) {
+    if (event.target.id !== "draft" || results.length) return;
+    react(/\bmira\b/i.test(event.target.value) ? "Mira heard her name." : "Mira is following your draft.");
+  }
+  function linkedKey(id) { return id === "gws" || id === "calendar" ? "google" : id; }
+  function selectAbility(id) {
+    if (readyResult[id]) { finishDrop(id, readyResult[id]); return; }
+    request = { id, stage: linked.has(linkedKey(id)) ? "connected" : "review" };
+    change("connect");
+  }
+  function finishDrop(id, value) {
+    used.add(id);
+    results.unshift(value);
+    phase = "first-result";
+    change("drops");
+  }
+  function clicked(event) {
+    const target = event.target.closest("button[data-action]");
+    if (!target || target.disabled) return;
+    stop();
+    const { action, id } = target.dataset;
+    if (action === "star") {
+      if (page !== "compose") change("compose");
+      if (!results.length) react("Mira is ready when you are.");
+      $("#draft", iframe.contentDocument)?.focus();
+    }
+    if (action === "welcome-empty") go("empty");
+    if (action === "welcome-result") finishDrop("bookmarks", book);
+    if (action === "drops" || action === "abilities") change(action);
+    if (action === "compose") { change("compose"); $("#draft", iframe.contentDocument)?.focus(); }
+    if (action === "draft-result") {
+      const draft = $("#draft", iframe.contentDocument);
+      const title = draft.value.trim();
+      if (!title) { draft.focus(); return; }
+      const safe = document.createElement("span");
+      safe.textContent = title;
+      finishDrop("draft", { title: safe.innerHTML, body: "Mira · Saved as a Drop in this preview." });
+    }
+    if (action === "pick") { openedFrom = page; selectAbility(id); }
+    if (action === "authorize") { request.stage = "authorize"; change("connect"); }
+    if (action === "authorized") { linked.add(linkedKey(request.id)); request.stage = "connected"; change("connect"); }
+    if (action === "skip") change(request.stage === "connected" ? "drops" : openedFrom);
+    if (action === "make-result") {
+      const chat = $("#chat", iframe.contentDocument);
+      const service = connections[request.id];
+      const value = chat && chat.value === "Saved links" ?
+        { title: "Your saved WhatsApp links", body: "Mira · Saved three links from the chat you selected." } : service.result;
+      if (value) finishDrop(request.id, value);
+    }
+    if (action === "disconnect-review") change("disconnect");
+    if (action === "keep") change("connect");
+    if (action === "disconnect") {
+      linked.delete(linkedKey(request.id));
+      request.stage = "review";
+      change("connect");
+    }
+  }
+  function go(next) {
+    if (next === "welcome" || next === "empty") {
+      phase = "empty";
+      results = [];
+      linked = new Set();
+      used = new Set();
+      didBlink = false;
+      change(next === "empty" ? "drops" : "welcome");
+      return;
+    }
+    if (next === "abilities") { openedFrom = "abilities"; change(next); return; }
+    if (next === "connect") { openedFrom = "abilities"; selectAbility("whatsapp"); return; }
+    if (next === "first-result") {
+      linked.add("whatsapp");
+      if (!results.length) finishDrop("whatsapp", paired);
+      else { phase = next; change("drops"); }
+      return;
+    }
+    if (!results.length) { results.unshift(paired); linked.add("whatsapp"); }
+    if (next === "launch-ten" && results.length < 3) {
+      results.push(book, { title: "Notes from your selected tab", body: "Mira · Your reading notes are ready." });
+      used.add("bookmarks");
+      used.add("tab");
+    }
+    phase = next;
+    change("drops");
+  }
+  function stop() {
+    timers.forEach(clearTimeout);
+    timers = [];
+    $("#stop").disabled = true;
+  }
+  function replay() {
+    stop();
+    go("welcome");
+    $("#stop").disabled = false;
+    const steps = [
+      [1400, () => go("empty")], [3300, () => go("abilities")],
+      [5300, () => go("connect")], [7400, () => { request.stage = "authorize"; change("connect"); }],
+      [9500, () => { linked.add("whatsapp"); request.stage = "connected"; change("connect"); }],
+      [11200, () => go("first-result")], [13000, () => go("launch-two")],
+      [15000, () => { go("launch-ten"); stop(); }]
+    ];
+    timers = steps.map(([time, step]) => setTimeout(step, time));
+  }
+
+  async function boot() {
+    await Promise.all(Object.entries(PATHS).map(async ([key, path]) => {
+      const response = await fetch(path);
+      if (!response.ok) throw new Error("Cannot read " + path);
+      sources.set(key, new DOMParser().parseFromString(await response.text(), "text/html"));
+    }));
+    $("#study-style").textContent = all("style", sources.get("lite")).map((node) => node.textContent).join("");
+    for (const b of all("[data-step]")) b.addEventListener("click", () => { stop(); go(b.dataset.step); });
+    for (const b of all("[data-mode]")) b.addEventListener("click", () => {
+      stop();
+      mode = b.dataset.mode;
+      for (const item of all("[data-mode]")) item.setAttribute("aria-pressed", String(item === b));
+      change(page);
+    });
+    $("#replay").addEventListener("click", replay);
+    $("#stop").addEventListener("click", stop);
+    addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", armIdle);
+    change("welcome");
+  }
+  boot().catch(() => setStatus("The source designs could not load. Open this page through the design server."));
+})();
+</script>
+<template id="portrait">
 <svg class="portrait" viewBox="0 0 176 170" aria-hidden="true">
 <defs>
 <linearGradient id="mira-portrait" x1="28%" y1="0%" x2="68%" y2="100%">
@@ -312,407 +610,5 @@
 <g class="spark thinking"><circle cx="145" cy="40" r="2.3" /><circle cx="153" cy="34" r="2.7" /><circle cx="162" cy="30" r="3" /></g>
 </svg>
 </template>
-<script src="launch-mark.js"></script>
-<script>
-(() => {
-  "use strict";
-  const $ = (id) => document.getElementById(id);
-  const all = (selector) => Array.from(document.querySelectorAll(selector));
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  const ms = (name) => Number.parseFloat(token(name));
-  const policy = {
-    reactive: "A · Idle stays still. The star reacts to hover, its name, typing, live work and completed Drops. The four approved loops stay unchanged.",
-    blink: "B · A named exception to idle staying still. One 160 ms blink after 45 quiet seconds, once per foreground visit. No repeating animation.",
-    choice: "C · Rest by default. The user can allow the same once-per-visit blink. The preview keeps the setting through later launches. Reduced motion suppresses the blink."
-  };
-  const first = {
-    title: "Three places to start reading", author: "Mira · Your onboarding Drop",
-    note: "Your imported Reading List starts with Fieldnotes, The Margin and The Public Domain Review."
-  };
-  const settled = [
-    { title: "Five essays to read offline", author: "Mira · This morning", note: "The essays you saved yesterday are grouped in one reading list." },
-    { title: "Your Friday reading routine", author: "Mira · Last Friday", note: "Open the Reading List, pick one long read, and send the rest back to the list." }
-  ];
-  const starterItems = [
-    { id: "resume", title: "Reopen Fieldnotes", source: "From your imported tabs" },
-    { id: "sort", title: "Sort Reading List bookmarks", source: "From your Safari import" },
-    { id: "teach", title: "Teach a reading routine", source: "You chose reading in setup" }
-  ];
-
-  let option = "reactive", mode = "lite", phase = "welcome", tab = "home", verb = "go";
-  let loom = false, idleSetting = false, blinked = false, working = false, inputKind = "drop";
-  let userResults = [], retired = new Set(), playback = [], job = [], idle = 0, statusTimer = 0;
-  let launchAnimations = [], gesture, lastTypeCue = 0, attachTimer = 0;
-  const mascot = document.createElement("button");
-  mascot.type = "button";
-  mascot.className = "mascot";
-  mascot.setAttribute("aria-label", "Mira’s star");
-  mascot.setAttribute("aria-controls", "star-actions");
-  mascot.setAttribute("aria-expanded", "false");
-  const face = $("star-portrait").content.firstElementChild.cloneNode(true);
-  const eyes = face.querySelector(".eyes");
-  const launch = document.createElement("span");
-  launch.hidden = true;
-  mascot.append(face, launch);
-  MagicanLaunchMark.buildLogo(launch, (el, markup) => { el.innerHTML = markup; });
-  $("welcome-star").append(mascot);
-
-  function gestureOnce(frames, duration, easing) {
-    if (reduced.matches) return;
-    gesture?.cancel();
-    gesture = face.animate(frames, { duration: ms(duration), easing: token(easing) });
-  }
-  function cue(label, frames) {
-    if (working || tab !== "home" || phase === "welcome") return;
-    $("star-status").textContent = label;
-    clearTimeout(statusTimer);
-    statusTimer = setTimeout(() => {
-      if (!working && mascot.dataset.state !== "listening") $("star-status").textContent = "";
-    }, ms("--dur-launch"));
-    gestureOnce(frames, "--dur-quick", "--ease-settle");
-    armIdle();
-  }
-  const perk = () => cue("Mira is here.", [{ transform: "none" }, { transform: "translateY(-5%)" }, { transform: "none" }]);
-  function stopLaunchMark() {
-    for (const a of launchAnimations) a.cancel();
-    launchAnimations = [];
-    launch.hidden = true;
-    face.removeAttribute("hidden");
-  }
-  function launchMark() {
-    stopLaunchMark();
-    launch.hidden = reduced.matches;
-    face.toggleAttribute("hidden", !reduced.matches);
-    if (reduced.matches) return;
-    const epoch = launchAnimations;
-    const scale = ms("--dur-launch") / 1000;
-    const timings = { at: (value) => value * scale, ms, A: (el, frames, config) => {
-      const a = el.animate(frames, { duration: config.dur, delay: config.delay || 0, fill: "both",
-        easing: config.ease.startsWith("--") ? token(config.ease) : config.ease });
-      epoch.push(a);
-      return a;
-    } };
-    MagicanLaunchMark.play(MagicanLaunchMark.parts(launch), 78, timings);
-    Promise.all(epoch.map((a) => a.finished.catch(() => {}))).then(() => {
-      if (launchAnimations !== epoch) return;
-      launch.hidden = true;
-      face.removeAttribute("hidden");
-    });
-  }
-  function moveStar(target, before, animate) {
-    if (mascot.parentNode === target) return;
-    target.append(mascot);
-    const after = mascot.getBoundingClientRect();
-    if (animate && before.width && after.width && !reduced.matches) {
-      mascot.animate([
-        { transformOrigin: "top left", transform: "translate(" + (before.x - after.x) + "px," +
-            (before.y - after.y) + "px) scale(" + before.width / after.width + ")" },
-        { transform: "none" }
-      ], { duration: ms("--dur-handoff"), easing: token("--ease-settle") });
-    }
-  }
-  function allowsBlink() { return option === "blink" || (option === "choice" && idleSetting); }
-  function armIdle() {
-    clearTimeout(idle);
-    if (!allowsBlink() || blinked || working || phase === "welcome" || tab !== "home" ||
-        reduced.matches || document.hidden || $("star-actions").hidden === false) return;
-    idle = setTimeout(blink, 45000);
-  }
-  function blink() {
-    if (!allowsBlink() || blinked || working || phase === "welcome" || tab !== "home" ||
-        reduced.matches || document.hidden || mascot.dataset.state === "listening") return false;
-    blinked = true;
-    eyes.animate([{ transform: "scaleY(1)" }, { transform: "scaleY(.18)" }, { transform: "scaleY(1)" }],
-      { duration: ms("--dur-quick"), easing: token("--ease-inout") });
-    return true;
-  }
-  function setActions(open) {
-    $("star-actions").hidden = !open;
-    mascot.setAttribute("aria-expanded", String(open));
-    armIdle();
-  }
-  function renderOptions() {
-    for (const b of all("[data-option]")) b.setAttribute("aria-pressed", String(option === b.dataset.option));
-    $("idle-setting").hidden = option !== "choice";
-    $("idle-choice").checked = idleSetting;
-    $("policy").textContent = policy[option];
-    armIdle();
-  }
-  function renderView() {
-    $("welcome").hidden = phase !== "welcome";
-    $("feed-layout").hidden = phase === "welcome" || tab !== "home";
-    $("web").hidden = tab !== "web";
-    $("home-tab").textContent = phase === "welcome" ? "Welcome" : "New tab";
-    $("loom").hidden = !loom;
-    $("feed-layout").classList.toggle("rail-closed", !loom);
-    $("loom-toggle").setAttribute("aria-expanded", String(loom && tab === "home" && phase !== "welcome"));
-    $("loom-toggle").disabled = phase === "welcome";
-    $("drop-page").disabled = phase === "welcome";
-    for (const b of all("[data-tab]")) {
-      b.disabled = phase === "welcome" && b.dataset.tab === "web";
-      b.setAttribute("aria-pressed", String(tab === b.dataset.tab));
-    }
-    for (const b of all("[data-phase]")) b.setAttribute("aria-pressed", String(phase === b.dataset.phase));
-    for (const b of all("[data-mode]")) b.setAttribute("aria-pressed", String(mode === b.dataset.mode));
-    $("feed").dataset.mode = mode;
-    $("feed-title").textContent = mode === "lite" ? "Drops" : "Feed";
-    $("feed-subtitle").textContent = phase === "first" ? "Your first result from Mira." : "Your reading work, in the same place.";
-    armIdle();
-  }
-  function button(label, type, activate) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = type;
-    b.addEventListener("click", activate);
-    const title = document.createElement("strong");
-    title.textContent = label;
-    b.append(title);
-    return b;
-  }
-  function openDetail(title, note) {
-    $("detail-title").textContent = title;
-    $("detail-body").textContent = note;
-    $("detail").hidden = false;
-  }
-  function chooseStarter(id) {
-    retired.add(id);
-    if (id === "resume") selectTab("web");
-    if (id === "sort") requestDrop("Sort the imported Reading List bookmarks", "Drop", {
-      title: "Reading List bookmarks grouped",
-      note: "Essays · Fieldnotes and The Margin. Archives · The Public Domain Review."
-    });
-    if (id === "teach") {
-      openComposer("teach");
-      $("drop-input").value = "When I save essays, group them by theme";
-    }
-    renderContent();
-    if (id === "sort") $("drop-input").focus();
-  }
-  function renderContent() {
-    const shown = phase === "tenth" ? [first, ...userResults, ...settled] : [first, ...userResults];
-    $("results").replaceChildren(...shown.map((result) => {
-      const b = button(result.title, "result", () => openDetail(result.title, result.note));
-      const by = document.createElement("span");
-      by.className = "by";
-      by.textContent = result.author;
-      b.prepend(by);
-      return b;
-    }));
-    const suggestions = phase === "tenth" ? [] : starterItems.filter(({ id }) => !retired.has(id)).slice(0, phase === "second" ? 2 : 3);
-    $("starters").hidden = !suggestions.length;
-    $("starter-list").replaceChildren(...suggestions.map((item) => {
-      const b = button(item.title, "starter", () => chooseStarter(item.id));
-      const source = document.createElement("small");
-      source.textContent = item.source;
-      b.append(source);
-      return b;
-    }));
-  }
-  function cancelReplay() {
-    playback.forEach(clearTimeout);
-    playback = [];
-    $("pause").disabled = true;
-  }
-  function startStage(next, animate = true) {
-    const before = mascot.getBoundingClientRect();
-    const continues = (phase === "first" && next === "second") || (phase === "second" && next === "tenth");
-    clearTimeout(attachTimer);
-    clearTimeout(statusTimer);
-    stopLaunchMark();
-    for (const timer of job) clearTimeout(timer);
-    job = [];
-    working = false;
-    mascot.dataset.state = "rest";
-    $("star-status").textContent = "";
-    $("presence").textContent = phase === "welcome" ? "· Here" : "· Ready";
-    $("submit-drop").disabled = false;
-    $("drop-input").value = "";
-    setActions(false);
-    $("detail").hidden = true;
-    if (!continues) {
-      userResults = [];
-      retired = new Set();
-    }
-    if (next === "second") retired.add("resume");
-    blinked = false;
-    tab = "home";
-    phase = next;
-    selectVerb("go");
-    setComposerKind("drop");
-    renderView();
-    moveStar($(phase === "welcome" ? "welcome-star" : "feed-star"), before, animate && next === "first");
-    renderContent();
-    if (!animate) return;
-    if (phase === "welcome") launchMark();
-    if ((phase === "second" || phase === "tenth") && !$("warm").checked) {
-      const saved = "Saved view · connecting";
-      $("star-status").textContent = saved;
-      launchMark();
-      attachTimer = setTimeout(() => {
-        if ($("star-status").textContent === saved) $("star-status").textContent = "";
-        armIdle();
-      }, ms("--dur-launch"));
-    }
-  }
-  function replay() {
-    cancelReplay();
-    startStage("welcome");
-    $("pause").disabled = false;
-    playback.push(
-      setTimeout(() => startStage("first"), 1500),
-      setTimeout(() => startStage("second"), 3800),
-      setTimeout(() => { startStage("tenth"); cancelReplay(); }, 6500)
-    );
-  }
-  function selectTab(next) {
-    if (phase === "welcome" && next === "web") return;
-    tab = next;
-    renderView();
-  }
-  function selectVerb(next) {
-    verb = next;
-    for (const b of all("[data-verb]")) b.setAttribute("aria-pressed", String(verb === b.dataset.verb));
-    $("address-input").placeholder = { go: "Search or go to a page", do: "Ask Mira to do something", teach: "Show Mira a routine" }[verb];
-  }
-  function setComposerKind(kind) {
-    inputKind = kind;
-    $("drop-input").placeholder = kind === "teach" ? "Describe the routine…" : "A task for Mira…";
-    $("submit-drop").textContent = kind === "teach" ? "Teach" : "Drop";
-  }
-  function openComposer(kind) {
-    setActions(false);
-    selectTab("home");
-    setComposerKind(kind);
-    $("drop-input").focus();
-  }
-  function requestDrop(text, label, result) {
-    if (working || phase === "welcome" || !text.trim()) return false;
-    working = true;
-    $("submit-drop").disabled = true;
-    $("star-status").textContent = label + " queued";
-    mascot.dataset.state = "rest";
-    armIdle();
-    job = [
-      setTimeout(() => {
-        if (reduced.matches) mascot.dataset.state = "rest";
-        else mascot.dataset.state = "thinking";
-        $("star-status").textContent = "Mira is thinking";
-        $("presence").textContent = "· Working";
-      }, ms("--delay-think")),
-      setTimeout(() => {
-        working = false;
-        $("submit-drop").disabled = false;
-        mascot.dataset.state = "rest";
-        $("star-status").textContent = "A new result from Mira";
-        $("presence").textContent = "· Here";
-        userResults.unshift({
-          title: result?.title ?? text.trim(), author: "Mira · Just now",
-          note: result?.note ?? "Your " + label.toLowerCase() + " is saved with the rest of your work."
-        });
-        const nextStarter = starterItems.find((item) => !retired.has(item.id));
-        if (nextStarter) retired.add(nextStarter.id);
-        renderContent();
-        if (tab === "home") gestureOnce([{ transform: "none" }, { transform: "translateY(-12%) rotate(-4deg)", offset: .32 },
-          { transform: "translateY(2%) scale(1.04,.96)", offset: .64 }, { transform: "none" }], "--dur-reward", "--ease-settle");
-        job = [];
-        armIdle();
-      }, ms("--dur-launch") + ms("--dur-think"))
-    ];
-    return true;
-  }
-
-  for (const b of all("[data-option]")) b.addEventListener("click", () => {
-    option = b.dataset.option; blinked = false; renderOptions();
-  });
-  for (const b of all("[data-mode]")) b.addEventListener("click", () => {
-    mode = b.dataset.mode; loom = mode === "work"; renderView();
-  });
-  for (const b of all("[data-phase]")) b.addEventListener("click", () => { cancelReplay(); startStage(b.dataset.phase); });
-  for (const b of all("[data-tab]")) b.addEventListener("click", () => { cancelReplay(); selectTab(b.dataset.tab); });
-  for (const b of all("[data-verb]")) b.addEventListener("click", () => { selectVerb(b.dataset.verb); $("address-input").focus(); });
-  $("continue").addEventListener("click", () => { cancelReplay(); startStage("first"); mascot.focus({ preventScroll: true }); });
-  $("replay").addEventListener("click", replay);
-  $("pause").addEventListener("click", cancelReplay);
-  $("warm").addEventListener("change", () => {
-    if ($("warm").checked) {
-      clearTimeout(attachTimer);
-      stopLaunchMark();
-      if ($("star-status").textContent === "Saved view · connecting") $("star-status").textContent = "";
-    }
-  });
-  $("loom-toggle").addEventListener("click", () => { selectTab("home"); loom = !loom; renderView(); });
-  $("crew").addEventListener("click", () => { setActions(true); mascot.focus({ preventScroll: true }); });
-  $("recent").addEventListener("click", () => openDetail(first.title, first.note));
-  $("return-feed").addEventListener("click", () => selectTab("home"));
-  $("close-detail").addEventListener("click", () => { $("detail").hidden = true; $("results").firstElementChild?.focus(); });
-  $("omni").addEventListener("submit", (event) => {
-    event.preventDefault();
-    cancelReplay();
-    if (phase === "welcome") return;
-    const text = $("address-input").value;
-    if (verb === "go") selectTab("web");
-    else if (requestDrop(text, verb === "teach" ? "Teach" : "Do")) $("address-input").value = "";
-  });
-  $("drop-page").addEventListener("click", () => {
-    cancelReplay();
-    requestDrop(tab === "web" ? "Save Fieldnotes to Drops" : "Save the current feed to Drops", "Drop");
-  });
-  for (const id of ["drop-input", "address-input"]) {
-    $(id).addEventListener("input", (event) => {
-      const called = /\bmira\b/i.test(event.target.value);
-      if (!called && performance.now() - lastTypeCue < ms("--dur-base")) return;
-      lastTypeCue = performance.now();
-      if (mascot.dataset.state === "listening") return;
-      const look = id === "address-input" ? "translateY(-3%) rotate(-4deg)" : "translateY(3%) rotate(4deg)";
-      cue(called ? "Mira heard her name." : "Mira is following your draft.",
-        [{ transform: "none" }, { transform: look }, { transform: "none" }]);
-    });
-  }
-  $("composer").addEventListener("submit", (event) => {
-    event.preventDefault();
-    cancelReplay();
-    if (requestDrop($("drop-input").value, inputKind === "teach" ? "Teach" : "Drop")) $("drop-input").value = "";
-  });
-  mascot.addEventListener("pointerenter", perk);
-  mascot.addEventListener("click", () => {
-    if (phase !== "welcome") { cancelReplay(); setActions($("star-actions").hidden); }
-    else { cancelReplay(); startStage("first"); mascot.focus({ preventScroll: true }); }
-  });
-  $("talk").addEventListener("click", () => {
-    openComposer("drop");
-    mascot.dataset.state = "listening";
-    $("star-status").textContent = "Listening preview · type what you’d say";
-    clearTimeout(idle);
-  });
-  $("drop").addEventListener("click", () => {
-    mascot.dataset.state = "rest";
-    openComposer("drop");
-  });
-  $("idle-choice").addEventListener("change", (event) => {
-    idleSetting = event.target.checked;
-    blinked = false;
-    renderOptions();
-  });
-  $("idle-preview").addEventListener("click", () => {
-    if (phase === "welcome" || tab !== "home") { cancelReplay(); startStage("first", false); }
-    if (working) return;
-    blinked = false;
-    $("policy").textContent = blink()
-      ? policy[option] + " The preview played the foreground cue once."
-      : policy[option] + " The preview stayed still.";
-    clearTimeout(idle);
-  });
-  document.addEventListener("visibilitychange", () => {
-    document.documentElement.toggleAttribute("data-background", document.hidden);
-    armIdle();
-  });
-  renderOptions();
-  renderView();
-  renderContent();
-  selectVerb("go");
-  launchMark();
-})();
-</script>
 </body>
 </html>
