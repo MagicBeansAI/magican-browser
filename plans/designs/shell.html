@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser &amp; Magican shell · Phase 1</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="shell.css">
+</head>
+<body>
+<main class="deck">
+  <header class="intro">
+    <div>
+      <h1>Browser &amp; Magican shell</h1>
+      <p>One window. Screens use the same named slots and declare what they show, hide or move.</p>
+    </div>
+    <span id="theme-name" class="theme-name">Sorbet · light</span>
+  </header>
+
+  <section aria-labelledby="preview-title">
+    <div class="section-head">
+      <div><h2 id="preview-title">Shell preview</h2><p id="preview-copy"></p></div>
+      <div class="review-controls">
+        <label>Screen <select id="screen"></select></label>
+        <label>Try hiding <select id="trial-hide"><option value="">None</option></select></label>
+        <div class="modepick" id="modes" role="group" aria-label="Display mode">
+          <button type="button" data-mode="lite" aria-pressed="true">Lite</button>
+          <button type="button" data-mode="work" aria-pressed="false">Work</button>
+          <button type="button" data-mode="power" aria-pressed="false">Power</button>
+        </div>
+      </div>
+    </div>
+    <div class="window" id="win" aria-label="Browser and Magican shell">
+      <div class="topbar shell-band">
+        <div data-slot="title.window"></div>
+        <div data-slot="title.intent"></div>
+        <div data-slot="title.tabs"></div>
+        <div data-slot="title.add"></div>
+        <div data-slot="title.context"></div>
+      </div>
+      <div class="navbar shell-band">
+        <div data-slot="command.navigation"></div>
+        <div data-slot="command.leading"></div>
+        <form id="command" class="omni">
+          <div data-slot="command.intent"></div>
+          <div data-slot="command.address"></div>
+          <div data-slot="command.feedback"></div>
+          <div data-slot="command.mic"></div>
+        </form>
+        <div data-slot="command.workspace"></div>
+        <div data-slot="command.context"></div>
+        <div data-slot="command.menu"></div>
+      </div>
+      <div class="strips"><div data-slot="status.wheel"></div><div data-slot="status.capture"></div></div>
+      <div class="browser-body">
+        <aside class="loom" aria-label="Loom">
+          <div data-slot="left.rail"></div>
+          <div data-slot="rail.tabs"></div>
+          <div data-slot="left.rooms"></div>
+          <div data-slot="left.crew"></div>
+          <div data-slot="left.jobs"></div>
+          <div data-slot="left.conversations"></div>
+          <div data-slot="left.apps"></div>
+          <div data-slot="left.fold"></div>
+        </aside>
+        <section class="stage" aria-label="Page stage">
+          <div class="stage-inner">
+            <div data-slot="setup.title"></div>
+            <div class="stage-heading">
+              <div data-slot="stage.mark"></div>
+              <div data-slot="stage.content"></div>
+            </div>
+            <div data-slot="stage.status"></div>
+            <div data-slot="stage.listen"></div>
+            <div data-slot="stage.result"></div>
+            <div data-slot="stage.review"></div>
+            <div data-slot="stage.shortcuts"></div>
+            <div data-slot="setup.navigation"></div>
+            <div data-slot="overlay.receipt"></div>
+            <div data-slot="overlay.search"></div>
+            <div data-slot="overlay.context"></div>
+            <div data-slot="overlay.decision"></div>
+          </div>
+          <div class="handset-row">
+            <div data-slot="handset.status"></div>
+            <div data-slot="handset.tabs"></div>
+            <div data-slot="handset.activity"></div>
+            <div data-slot="handset.navigation"></div>
+          </div>
+        </section>
+        <aside class="side-panel" aria-label="Magican panels">
+          <div data-slot="right.context"></div>
+          <div data-slot="right.workspace"></div>
+          <div data-slot="right.rooms"></div>
+          <div data-slot="right.crew"></div>
+          <div data-slot="right.conversations"></div>
+          <div data-slot="right.expert"></div>
+        </aside>
+        <div class="edge">
+          <div data-slot="edge.presence"></div>
+          <div data-slot="edge.drawer"></div>
+        </div>
+      </div>
+      <div data-slot="bottom.tape"></div>
+      <div class="system-surfaces" aria-label="Platform surfaces">
+        <div data-slot="system.menu"></div>
+        <div data-slot="system.alert"></div>
+        <div data-slot="system.capture"></div>
+        <div data-slot="system.activity"></div>
+        <div data-slot="system.glance"></div>
+        <div data-slot="system.confirm"></div>
+      </div>
+    </div>
+    <div class="preview-meta">
+      <p id="frame-status" role="status"></p>
+      <a id="source-link" href="index.html" target="_blank" rel="noopener">View source design ↗</a>
+    </div>
+    <div data-slot="review.controls" id="review-slot"></div>
+    <details id="override-details">
+      <summary id="override-summary">Scene overrides</summary>
+      <div id="overrides"></div>
+    </details>
+  </section>
+
+  <section id="matrix" aria-labelledby="matrix-title">
+    <div class="section-head matrix-head">
+      <div>
+        <h2 id="matrix-title">Dependency and conflict matrix</h2>
+        <p>Compare screen and mode combinations. Open a cell for its slot, reasons and affected features.</p>
+      </div>
+      <div class="review-controls">
+        <label>View <select id="matrix-view"><option value="observed">Current designs</option><option value="proposed">Proposed shell</option></select></label>
+        <label>Screens <select id="matrix-group"><option value="comparison">Window comparison</option><option value="all">All</option></select></label>
+        <label>Find element <input id="matrix-search" type="search" placeholder="Circle, Thread, …"></label>
+        <label class="check"><input id="only-findings" type="checkbox" checked> Findings only</label>
+      </div>
+    </div>
+    <p class="matrix-key" id="matrix-key">
+      <span><b>Visible</b> In the slot</span>
+      <span><b>Reachable</b> Through a closed surface’s entry</span>
+      <span><b>Hidden</b> Absent from the scene</span>
+      <span><b>—</b> Mode outside the study</span>
+    </p>
+    <p id="matrix-status" role="status"></p>
+    <div class="matrix-scroll" tabindex="0" aria-label="Element matrix" aria-describedby="matrix-key">
+      <table id="matrix-table"></table>
+    </div>
+    <div id="cell-detail" class="inspect" tabindex="-1" aria-live="polite"></div>
+  </section>
+
+  <section aria-labelledby="decisions-title">
+    <h2 id="decisions-title">Decisions for review</h2>
+    <div id="decisions"></div>
+  </section>
+
+  <section aria-labelledby="registry-title">
+    <div class="section-head">
+      <div><h2 id="registry-title">Element registry</h2><p>Each element has one owner, default slot and visibility rule.</p></div>
+      <label>Find in registry <input id="registry-search" type="search" placeholder="Element, feature, slot, …"></label>
+    </div>
+    <div class="registry-scroll" tabindex="0" aria-label="Element registry">
+      <table id="registry"></table>
+    </div>
+  </section>
+</main>
+<script src="production-startup-theme.js"></script>
+<script src="shell-registry.js"></script>
+<script src="shell.js"></script>
+<script src="shell-review.js"></script>
+</body>
+</html>
