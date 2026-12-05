@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Quicksand:wght@400;500;600;700&family=Fredoka:wght@500;600&family=Nunito:wght@400..800&family=Outfit:wght@400..700&family=Baloo+2:wght@400..800&family=Fira+Code:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&family=Pixelify+Sans:wght@400..700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Permanent+Marker&family=Special+Elite&family=Space+Grotesk:wght@400..700&family=Lilita+One&family=Rajdhani:wght@400..700&family=Manrope:wght@400..800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shell-frame.css">
 <style>
   :root {
     --ink-0: #0c0d10; --ink-1: #121318; --ink-2: #181a21; --ink-3: #20232c; --ink-4: #2a2e39;
@@ -826,44 +827,10 @@
   <nav class="scenes" id="scenes" aria-label="Scenes"></nav>
 
   <div class="studio">
-    <div class="win" id="win" aria-label="Magican Browser prototype">
-      <div class="topbar" id="topbar">
-        <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
-        <div class="tabs" id="tabs" aria-label="Browser tabs"></div>
-        <button type="button" class="newtab" data-action="home" aria-label="Open Magican new tab">+</button>
-        <div class="circle" aria-label="Workspace circle"><span class="circle-label">Circle</span><div class="faces"><span class="face me">G</span><span class="face pri">V</span></div></div>
-      </div>
-      <div class="navbar" id="navbar">
-        <button type="button" class="navbtn" data-action="back" aria-label="Previous scene">←</button>
-        <button type="button" class="navbtn" data-action="forward" aria-label="Next scene">→</button>
-        <div class="omni" id="omni">
-          <div class="verbs" id="verbs" role="group" aria-label="Go, Do, Teach">
-            <button type="button" data-verb="go">Go</button><button type="button" data-verb="do">Do</button><button type="button" data-verb="teach">Teach</button>
-          </div>
-          <form class="url" id="omniform"><input id="sentence" type="text" aria-label="Magican omnibar" autocomplete="off"></form>
-          <span class="omni-chip echo" id="omniChip" hidden></span>
-          <button type="button" class="mic" id="mic" aria-label="Simulate holding the mic to talk" title="Hold to talk · Left Option on Mac">●</button>
-        </div>
-        <button type="button" class="mbtn" id="orbButton" data-action="doors" aria-expanded="false" aria-controls="doors" aria-label="Open Magican doors"><span class="orb-mark" aria-hidden="true"></span><span class="lbl">Doors</span></button>
-      </div>
-      <div class="strip" id="wheelbar">
-        <div class="msg" id="wheelmsg"></div>
-        <div class="wheel" id="wheelctl" data-held="agent" role="group" aria-label="Who holds the wheel">
-          <span class="knob" aria-hidden="true"></span>
-          <button type="button" data-action="takeover" id="wheelYou">YOU</button>
-          <button type="button" data-action="resume" id="wheelAgent">MAGICAN</button>
-        </div>
-      </div>
-      <div class="body">
-        <aside class="loom" id="loom" aria-label="Loom" hidden></aside>
-        <section class="stage" id="stage" aria-label="Browser page"></section>
-        <aside class="doors" id="doors" aria-label="Magican doors" hidden></aside>
-      </div>
-      <div class="tape" id="tapebar">
-        <div class="tape-head"><span class="t" id="tapeTitle"></span><span class="cap" id="tapecap"></span></div>
-        <div class="reel" id="reel" role="group" aria-label="Tape steps"></div>
-      </div>
-    </div>
+    <div class="win" id="win" aria-label="Magican Browser prototype"></div>
+    <script src="shell-registry.js"></script>
+    <script src="shell-frame.js"></script>
+    <script>MagicanShellFrame.mountDesktop(document.getElementById("win"), "lite");</script>
 
     <aside class="narr" aria-label="Scene notes">
       <article class="card"><div class="n-k" id="nk"></div><h2 id="nt"></h2><p id="nb"></p></article>
@@ -1519,16 +1486,14 @@
     win.dataset.scene = s.id;
     win.dataset.mode = state.mode;
     const showRun = !!s.run;
-    const showStrip = !s.outside && (s.guard || (!lite && showRun));
+    const showStrip = !s.outside && (s.guard || showRun);
     const showTape = !s.outside && !lite && showRun;
     $("#topbar").hidden = !!s.outside;
     $("#navbar").hidden = !!s.outside;
-    $("#verbs").hidden = lite;
     $("#win .lights").style.visibility = s.linux ? "hidden" : "";
-    $("#orbButton").hidden = !!s.linux;
-    $("#orbButton").setAttribute("aria-expanded", String(!!state.door));
-    $("#orbButton").setAttribute("aria-label", state.door ? "Close Magican doors" : "Open Magican doors");
-    $("#orbButton .lbl").textContent = lite ? "Doors" : "Loom";
+    const loomOpen = !lite && (state.loomOpen ?? (!s.site || s.site.startsWith("magican://")));
+    $("#orbButton").setAttribute("aria-expanded", String(lite ? !!state.door : loomOpen));
+    $("#orbButton").setAttribute("aria-controls", lite ? "doors" : "loom");
     for (const button of $("#verbs").querySelectorAll("button")) {
       button.setAttribute("aria-pressed", String(button.dataset.verb === (state.verb || s.verb || "go")));
     }
@@ -1576,18 +1541,18 @@
     const choices = power ? [...doors, ["operator", "⌁", "Operator"]] : doors;
     const loom = $("#loom");
     loom.hidden = lite || s.outside;
-    loom.classList.toggle("open", !lite && (!s.site || s.site.startsWith("magican://")));
+    loom.classList.toggle("open", loomOpen);
     setHTML(loom, choices.map(([id, icon, label]) =>
       `<button type="button" class="room${state.door === id ? " on" : ""}" data-action="door" data-id="${id}" aria-label="${label}">
        <span class="ic" aria-hidden="true">${icon}</span><span class="lab">${label}</span></button>`).join(""));
 
     const panel = $("#doors");
-    panel.hidden = !state.door || !!s.outside || !!s.linux;
+    panel.hidden = !state.door || !!s.outside;
     if (!panel.hidden) {
       const [title, ...copy] = doorText[state.door];
       setHTML(panel, `<div class="inline"><span class="orb-mark" aria-hidden="true"></span><b>Magican rooms</b></div>
-        <nav class="door-list" aria-label="Rooms">${choices.map(([id, , label]) =>
-          `<button type="button" data-action="door" data-id="${id}" aria-pressed="${state.door === id}">${label}</button>`).join("")}</nav>
+        ${lite ? `<nav class="door-list" aria-label="Rooms">${choices.map(([id, , label]) =>
+          `<button type="button" data-action="door" data-id="${id}" aria-pressed="${state.door === id}">${label}</button>`).join("")}</nav>` : ""}
         <div class="door-copy"><h3>${title}</h3>${copy.map(line => `<p>${line}</p>`).join("")}</div>
         ${state.door === "operator" ? '<button type="button" class="mbtn" data-action="go-expert">Open Expert trace</button>' : ""}`);
     }
@@ -1653,6 +1618,7 @@
     state.mic = null;
     state.echo = "";
     state.door = scenes[next].id === "doors" ? "work" : null;
+    state.loomOpen = null;
     $("#sentence").value = "";
     updateLocation();
     render(false);
@@ -1840,7 +1806,13 @@
     takeover: () => { activeRun().driver = "you"; },
     resume: () => { activeRun().driver = "agent"; activeRun().stopped = false; },
     frame: id => { activeRun().frame = Number(id); },
-    doors: () => { state.door = state.door ? null : "work"; },
+    doors: () => {
+      if (state.mode === "lite") state.door = state.door ? null : "work";
+      else {
+        state.loomOpen = !$("#loom").classList.contains("open");
+        if (!state.loomOpen) state.door = null;
+      }
+    },
     door: id => { state.door = id; },
     vera: () => { state.door = "chats"; state.echo = "Opened Vera’s chats."; },
     tutor: id => { state.topic = id; },
