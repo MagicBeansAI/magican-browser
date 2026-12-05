@@ -6,8 +6,10 @@
 
 #include <algorithm>
 
+#include "base/functional/bind.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/trace_event/trace_event.h"
+#include "base/values.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/glic/resources/grit/glic_browser_resources.h"
 #include "chrome/browser/profiles/profile.h"
@@ -18,6 +20,7 @@
 #include "chrome/browser/ui/webui/plural_string_handler.h"
 #include "chrome/browser/ui/webui/tab_search/search_handler.h"
 #include "chrome/browser/ui/webui/tab_search/tab_search_page_handler.h"
+#include "chrome/browser/ui/views/tabs/tab_overview_host.h"
 #include "chrome/browser/ui/webui/tab_search/tab_search_sync_handler.h"
 #include "chrome/browser/ui/webui/theme_source.h"
 #include "chrome/common/webui_url_constants.h"
@@ -32,12 +35,40 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
+#include "content/public/browser/web_ui_message_handler.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/webui/web_ui_util.h"
 #include "ui/views/style/platform_style.h"
 #include "ui/webui/webui_util.h"
+
+namespace {
+
+// Opens the packaged tab overview. The bubble stays open: this does not
+// replace search, close, media tabs, recently closed, or split view.
+class TabOverviewMessageHandler : public content::WebUIMessageHandler {
+ public:
+  TabOverviewMessageHandler() = default;
+  TabOverviewMessageHandler(const TabOverviewMessageHandler&) = delete;
+  TabOverviewMessageHandler& operator=(const TabOverviewMessageHandler&) =
+      delete;
+  ~TabOverviewMessageHandler() override = default;
+
+  void RegisterMessages() override {
+    web_ui()->RegisterMessageCallback(
+        "openTabOverview",
+        base::BindRepeating(&TabOverviewMessageHandler::HandleOpen,
+                            base::Unretained(this)));
+  }
+
+ private:
+  void HandleOpen(const base::ListValue&) {
+    magican::TabOverviewHost::ShowLastActive();
+  }
+};
+
+}  // namespace
 
 TabSearchUIConfig::TabSearchUIConfig()
     : DefaultTopChromeWebUIConfig(content::kChromeUIScheme,
@@ -147,6 +178,7 @@ TabSearchUI::TabSearchUI(content::WebUI* web_ui)
   web_ui->AddMessageHandler(std::move(plural_string_handler));
 
   web_ui->AddMessageHandler(std::make_unique<TabSearchSyncHandler>(profile));
+  web_ui->AddMessageHandler(std::make_unique<TabOverviewMessageHandler>());
 
   page_handler_timer_ = base::ElapsedTimer();
   TRACE_EVENT_BEGIN("browser", "TabSearchPageHandlerConstructionDelay",

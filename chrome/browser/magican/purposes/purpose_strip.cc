@@ -1,0 +1,257 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/purposes/purpose_strip.h"
+
+#include <array>
+
+#include "base/json/json_writer.h"
+#include "base/strings/escape.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/values.h"
+#include "chrome/common/magican_ui_origin.h"
+
+namespace magican::purposes {
+namespace {
+
+constexpr std::string_view kSnapshotPrefix = "snapshot=";
+
+std::string_view KindToken(tab_groups::TabGroupPurposeKind kind) {
+  switch (kind) {
+    case tab_groups::TabGroupPurposeKind::kThread:
+      return "thread";
+    case tab_groups::TabGroupPurposeKind::kTask:
+      return "task";
+    case tab_groups::TabGroupPurposeKind::kLesson:
+      return "lesson";
+    case tab_groups::TabGroupPurposeKind::kLoose:
+      return "loose";
+  }
+  return "loose";
+}
+
+int KindIndex(tab_groups::TabGroupPurposeKind kind) {
+  switch (kind) {
+    case tab_groups::TabGroupPurposeKind::kThread:
+      return 0;
+    case tab_groups::TabGroupPurposeKind::kTask:
+      return 1;
+    case tab_groups::TabGroupPurposeKind::kLesson:
+      return 2;
+    case tab_groups::TabGroupPurposeKind::kLoose:
+      return 3;
+  }
+  return 3;
+}
+
+tab_groups::TabGroupPurposeKind ExpandedPurpose(
+    base::span<const PurposeTab> tabs) {
+  for (const PurposeTab& tab : tabs) {
+    if (tab.active && tab.session_id > 0) {
+      return tab.purpose;
+    }
+  }
+  return tab_groups::TabGroupPurposeKind::kLoose;
+}
+
+std::string KindLabel(tab_groups::TabGroupPurposeKind kind) {
+  switch (kind) {
+    case tab_groups::TabGroupPurposeKind::kThread:
+      return "Thread";
+    case tab_groups::TabGroupPurposeKind::kTask:
+      return "Task";
+    case tab_groups::TabGroupPurposeKind::kLesson:
+      return "Lesson";
+    case tab_groups::TabGroupPurposeKind::kLoose:
+      return "Loose";
+  }
+  return "Loose";
+}
+
+std::string PurposeIdOf(const PurposeTab& tab) {
+  if (!tab.purpose_id.empty()) {
+    return tab.purpose_id;
+  }
+  if (tab.purpose == tab_groups::TabGroupPurposeKind::kLoose) {
+    return "loose";
+  }
+  return std::string(KindToken(tab.purpose)) + ":" +
+         base::NumberToString(tab.session_id);
+}
+
+std::string PurposeLabelOf(const PurposeTab& tab) {
+  if (!tab.purpose_label.empty()) {
+    return tab.purpose_label;
+  }
+  return KindLabel(tab.purpose);
+}
+
+// The active tab's purpose id. Kind is not enough when two threads are open.
+std::string ExpandedPurposeId(base::span<const PurposeTab> tabs) {
+  for (const PurposeTab& tab : tabs) {
+    if (tab.active && tab.session_id > 0) {
+      return PurposeIdOf(tab);
+    }
+  }
+  return "loose";
+}
+
+std::string SnapshotJson(base::span<const PurposeTab> tabs,
+                         const LooseFilingOffer& filing) {
+  base::DictValue root;
+  root.Set("expanded", ExpandedPurposeId(tabs));
+  root.Set("fileLoose", filing.available);
+  root.Set("fileLooseReason", filing.reason);
+  base::ListValue list;
+  for (const PurposeTab& tab : tabs) {
+    if (tab.session_id <= 0) {
+      continue;
+    }
+    base::DictValue item;
+    item.Set("id", static_cast<int>(tab.session_id));
+    item.Set("purpose", KindToken(tab.purpose));
+    item.Set("purposeId", PurposeIdOf(tab));
+    item.Set("purposeLabel", PurposeLabelOf(tab));
+    item.Set("title", tab.title);
+    item.Set("pinned", tab.pinned);
+    item.Set("discarded", tab.discarded);
+    list.Append(std::move(item));
+  }
+  root.Set("tabs", std::move(list));
+  return base::WriteJson(root).value_or("{}");
+}
+
+bool ParseSessionId(std::string_view text, int32_t* id) {
+  int parsed = 0;
+  if (!base::StringToInt(text, &parsed) || parsed <= 0) {
+    return false;
+  }
+  *id = parsed;
+  return true;
+}
+
+}  // namespace
+
+PurposeStripLayout LayoutPurposeStrip(base::span<const PurposeTab> tabs) {
+  PurposeStripLayout layout;
+  layout.expanded = ExpandedPurpose(tabs);
+  std::array<int, 4> folded = {};
+  int resting = 0;
+  for (const PurposeTab& tab : tabs) {
+    if (tab.session_id <= 0) {
+      continue;
+    }
+    if (tab.discarded) {
+      ++resting;
+      continue;
+    }
+    if (tab.pinned || tab.purpose == layout.expanded) {
+      layout.visible_session_ids.push_back(tab.session_id);
+    }
+    if (!tab.pinned) {
+      ++folded[KindIndex(tab.purpose)];
+    }
+  }
+  const tab_groups::TabGroupPurposeKind kOrder[] = {
+      tab_groups::TabGroupPurposeKind::kThread,
+      tab_groups::TabGroupPurposeKind::kTask,
+      tab_groups::TabGroupPurposeKind::kLesson,
+      tab_groups::TabGroupPurposeKind::kLoose,
+  };
+  const PurposeChipKind kChip[] = {
+      PurposeChipKind::kThread,
+      PurposeChipKind::kTask,
+      PurposeChipKind::kLesson,
+      PurposeChipKind::kLoose,
+  };
+  for (tab_groups::TabGroupPurposeKind kind : kOrder) {
+    if (kind == layout.expanded) {
+      continue;
+    }
+    const int count = folded[KindIndex(kind)];
+    if (count <= 0) {
+      continue;
+    }
+    layout.chips.push_back(PurposeChip{kChip[KindIndex(kind)], count});
+  }
+  if (resting > 0) {
+    layout.chips.push_back(PurposeChip{PurposeChipKind::kResting, resting});
+  }
+  return layout;
+}
+
+bool CanRestTab(const PurposeTab& tab) {
+  return tab.session_id > 0 && !tab.pinned && !tab.discarded;
+}
+
+bool MarkRested(PurposeTab& tab) {
+  if (!CanRestTab(tab)) {
+    return false;
+  }
+  tab.discarded = true;
+  return true;
+}
+
+bool BackgroundGroupCollapsed(tab_groups::TabGroupPurposeKind expanded,
+                              tab_groups::TabGroupPurposeKind group) {
+  return group != expanded;
+}
+
+GURL OverviewDocumentUrl(base::span<const PurposeTab> tabs,
+                         const LooseFilingOffer& filing) {
+  const std::string json = SnapshotJson(tabs, filing);
+  const std::string escaped = base::EscapeQueryParamValue(json, /*use_plus=*/false);
+  return GURL(std::string(chrome::kPackagedMagicanUiOrigin) + "/tab-overview#" +
+              std::string(kSnapshotPrefix) + escaped);
+}
+
+OverviewRequest ParseOverviewFragment(std::string_view fragment) {
+  OverviewRequest request;
+  if (fragment.empty() || fragment.starts_with(kSnapshotPrefix)) {
+    request.kind = OverviewRequestKind::kOpen;
+    return request;
+  }
+  if (fragment == "confirm-loose") {
+    request.kind = OverviewRequestKind::kConfirmLoose;
+    return request;
+  }
+  if (fragment == "leave-loose") {
+    request.kind = OverviewRequestKind::kLeaveLoose;
+    return request;
+  }
+  if (fragment == "close") {
+    request.kind = OverviewRequestKind::kClose;
+    return request;
+  }
+  const std::string_view kRest = "rest:";
+  const std::string_view kFocus = "focus:";
+  if (fragment.starts_with(kRest) &&
+      ParseSessionId(fragment.substr(kRest.size()), &request.session_id)) {
+    request.kind = OverviewRequestKind::kRest;
+    return request;
+  }
+  if (fragment.starts_with(kFocus) &&
+      ParseSessionId(fragment.substr(kFocus.size()), &request.session_id)) {
+    request.kind = OverviewRequestKind::kFocus;
+    return request;
+  }
+  request.kind = OverviewRequestKind::kIgnore;
+  return request;
+}
+
+std::optional<std::string> OverviewSnapshotJson(std::string_view fragment) {
+  if (!fragment.starts_with(kSnapshotPrefix)) {
+    return std::nullopt;
+  }
+  std::string json = base::UnescapeURLComponent(
+      fragment.substr(kSnapshotPrefix.size()),
+      base::UnescapeRule::SPACES | base::UnescapeRule::PATH_SEPARATORS |
+          base::UnescapeRule::URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS);
+  if (json.empty() || !json.starts_with('{')) {
+    return std::nullopt;
+  }
+  return json;
+}
+
+}  // namespace magican::purposes

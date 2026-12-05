@@ -9,8 +9,10 @@
 #include <string>
 #include <utility>
 
+#include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
@@ -60,6 +62,25 @@ base::flat_set<SessionID>& InFlight() {
   return *windows;
 }
 
+struct PendingFiling {
+  std::vector<Candidate> candidates;
+  base::OnceClosure on_settled;
+};
+
+base::flat_map<SessionID, PendingFiling>& HeldFilings() {
+  static base::NoDestructor<base::flat_map<SessionID, PendingFiling>> held;
+  return *held;
+}
+
+bool& FilingIsHeldForTest() {
+  static bool held = false;
+  return held;
+}
+
+bool TabStripIsEditable(const TabStripModel& strip) {
+  return strip.delegate()->IsTabStripEditable();
+}
+
 bool CanInclude(tabs::TabInterface& tab) {
   return IsLooseTabEligible(tab) &&
          net::IsCanonicalizedHostCompliant(
@@ -106,16 +127,17 @@ std::optional<LooseTabClusters> FetchClusters(base::ListValue entries) {
 
 void ApplyClusters(SessionID session,
                    std::vector<Candidate> candidates,
+                   base::OnceClosure on_settled,
                    std::optional<LooseTabClusters> clusters) {
   InFlight().erase(session);
+  base::ScopedClosureRunner settled(std::move(on_settled));
   auto* window =
       GlobalBrowserCollection::GetInstance()->FindBrowserWithID(session);
   if (!clusters || !window || !CanWritePurposes(*window->GetProfile())) {
     return;
   }
   auto* strip = window->GetTabStripModel();
-  if (!strip || !strip->SupportsTabGroups() ||
-      !strip->delegate()->IsTabStripEditable()) {
+  if (!strip || !strip->SupportsTabGroups() || !TabStripIsEditable(*strip)) {
     return;
   }
   auto* service =
@@ -193,25 +215,36 @@ std::optional<LooseTabClusters> ParseLooseTabClusters(std::string_view response,
   return clusters;
 }
 
-bool CanClusterLooseTabs(const TabStripModel& strip) {
+std::string LooseFilingDeclineReason(const TabStripModel& strip) {
   auto* window = strip.delegate()->GetBrowserWindowInterface();
   if (!window || window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
-      window->GetTabStripModel() != &strip ||
-      InFlight().contains(window->GetSessionID()) ||
-      !CanWritePurposes(*strip.profile())) {
-    return false;
+      window->GetTabStripModel() != &strip) {
+    return "Filing matches is unavailable in this window.";
+  }
+  if (InFlight().contains(window->GetSessionID())) {
+    return "Filing matches is already in progress.";
+  }
+  if (!TabStripIsEditable(strip)) {
+    return "The tab strip cannot be edited right now.";
+  }
+  if (!CanWritePurposes(*strip.profile())) {
+    return "Filing matches is unavailable while purposes cannot be saved.";
   }
   size_t eligible = 0;
   for (auto* tab : *window->GetTabStripModel()) {
     if (CanInclude(*tab) && ++eligible == 2) {
-      return true;
+      return std::string();
     }
   }
-  return false;
+  return "Need at least two loose tabs to file.";
 }
 
-void ClusterLooseTabs(TabStripModel& strip) {
-  if (!CanClusterLooseTabs(strip) || !strip.delegate()->IsTabStripEditable()) {
+bool CanClusterLooseTabs(const TabStripModel& strip) {
+  return LooseFilingDeclineReason(strip).empty();
+}
+
+void ClusterLooseTabs(TabStripModel& strip, base::OnceClosure on_settled) {
+  if (!CanClusterLooseTabs(strip)) {
     return;
   }
   const auto session =
@@ -235,10 +268,42 @@ void ClusterLooseTabs(TabStripModel& strip) {
     }
   }
   InFlight().insert(session);
+  if (FilingIsHeldForTest()) {
+    HeldFilings().insert(std::make_pair(
+        session, PendingFiling{std::move(candidates), std::move(on_settled)}));
+    return;
+  }
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
       base::BindOnce(&FetchClusters, std::move(entries)),
-      base::BindOnce(&ApplyClusters, session, std::move(candidates)));
+      base::BindOnce(&ApplyClusters, session, std::move(candidates),
+                     std::move(on_settled)));
+}
+
+void ClusterLooseTabs(TabStripModel& strip) {
+  ClusterLooseTabs(strip, base::OnceClosure());
+}
+
+void HoldLooseFilingForTest(bool hold) {
+  FilingIsHeldForTest() = hold;
+}
+
+void CompleteLooseFilingForTest(TabStripModel& strip,
+                                std::optional<LooseTabClusters> clusters) {
+  auto* window = strip.delegate()->GetBrowserWindowInterface();
+  if (!window) {
+    return;
+  }
+  const SessionID session = window->GetSessionID();
+  auto& held = HeldFilings();
+  auto it = held.find(session);
+  if (it == held.end()) {
+    return;
+  }
+  PendingFiling pending = std::move(it->second);
+  held.erase(it);
+  ApplyClusters(session, std::move(pending.candidates),
+                std::move(pending.on_settled), std::move(clusters));
 }
 
 }  // namespace magican::purposes

@@ -809,6 +809,11 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
     }
   }
 
+  /** Opens the packaged tab overview. Leaves this bubble and its lists up. */
+  protected onOpenPurposeOverview_(): void {
+    chrome.send('openTabOverview');
+  }
+
   /**
    * Handles key events when the search field has focus.
    */

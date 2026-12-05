@@ -1,0 +1,181 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/purposes/purpose_strip.h"
+
+#include "base/json/json_reader.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::purposes {
+namespace {
+
+using tab_groups::TabGroupPurposeKind;
+
+PurposeTab Tab(int32_t id,
+               TabGroupPurposeKind purpose,
+               bool active,
+               bool pinned = false,
+               bool discarded = false) {
+  PurposeTab tab;
+  tab.session_id = id;
+  tab.purpose = purpose;
+  tab.purpose_id = purpose == TabGroupPurposeKind::kLoose
+                       ? "loose"
+                       : "purpose-" + std::to_string(id);
+  tab.purpose_label = "Label " + std::to_string(id);
+  tab.title = "t" + std::to_string(id);
+  tab.pinned = pinned;
+  tab.discarded = discarded;
+  tab.active = active;
+  return tab;
+}
+
+TEST(PurposeStripTest, TwoPurposesPaintOneBackgroundChip) {
+  const PurposeTab tabs[] = {
+      Tab(1, TabGroupPurposeKind::kThread, /*active=*/true),
+      Tab(2, TabGroupPurposeKind::kThread, /*active=*/false),
+      Tab(3, TabGroupPurposeKind::kTask, /*active=*/false),
+      Tab(4, TabGroupPurposeKind::kTask, /*active=*/false, /*pinned=*/true),
+  };
+  const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
+  EXPECT_EQ(layout.expanded, TabGroupPurposeKind::kThread);
+  EXPECT_FALSE(BackgroundGroupCollapsed(layout.expanded,
+                                        TabGroupPurposeKind::kThread));
+  EXPECT_TRUE(BackgroundGroupCollapsed(layout.expanded,
+                                       TabGroupPurposeKind::kTask));
+  ASSERT_EQ(layout.chips.size(), 1u);
+  EXPECT_EQ(layout.chips[0].kind, PurposeChipKind::kTask);
+  EXPECT_EQ(layout.chips[0].count, 1);
+  EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{1, 2, 4}));
+}
+
+TEST(PurposeStripTest, DiscardKeepsSessionIdAndPinnedIsNotDiscarded) {
+  PurposeTab rested = Tab(9, TabGroupPurposeKind::kLesson, /*active=*/false);
+  EXPECT_TRUE(MarkRested(rested));
+  EXPECT_EQ(rested.session_id, 9);
+  EXPECT_TRUE(rested.discarded);
+  EXPECT_FALSE(MarkRested(rested));
+
+  PurposeTab pinned = Tab(8, TabGroupPurposeKind::kLesson, /*active=*/false,
+                          /*pinned=*/true);
+  const int32_t pinned_id = pinned.session_id;
+  EXPECT_FALSE(CanRestTab(pinned));
+  EXPECT_FALSE(MarkRested(pinned));
+  EXPECT_FALSE(pinned.discarded);
+  EXPECT_EQ(pinned.session_id, pinned_id);
+
+  PurposeTab unknown;
+  unknown.session_id = 0;
+  EXPECT_FALSE(MarkRested(unknown));
+
+  const PurposeTab tabs[] = {rested, pinned};
+  const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
+  EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{8}));
+  ASSERT_EQ(layout.chips.size(), 1u);
+  EXPECT_EQ(layout.chips[0].kind, PurposeChipKind::kResting);
+  EXPECT_EQ(layout.chips[0].count, 1);
+}
+
+TEST(PurposeStripTest, OpeningTheOverviewIsNotLooseConfirm) {
+  const PurposeTab tabs[] = {
+      Tab(12, TabGroupPurposeKind::kLoose, /*active=*/true),
+      Tab(13, TabGroupPurposeKind::kThread, /*active=*/false),
+  };
+  const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
+  const GURL url = OverviewDocumentUrl(base::span(tabs), {});
+  EXPECT_EQ(url.path(), "/tab-overview");
+  EXPECT_TRUE(url.SchemeIs("chrome-untrusted"));
+  EXPECT_EQ(url.host(), "magican-app");
+  const OverviewRequest opened = ParseOverviewFragment(url.ref());
+  EXPECT_EQ(opened.kind, OverviewRequestKind::kOpen);
+  EXPECT_EQ(url.ref().find("confirm-loose"), std::string::npos);
+
+  const std::optional<std::string> json = OverviewSnapshotJson(url.ref());
+  ASSERT_TRUE(json);
+  const std::optional<base::DictValue> parsed =
+      base::JSONReader::ReadDict(*json, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(parsed);
+  const base::ListValue* listed = parsed->FindList("tabs");
+  ASSERT_TRUE(listed);
+  ASSERT_EQ(listed->size(), 2u);
+  const std::optional<int> first_id = (*listed)[0].GetDict().FindInt("id");
+  ASSERT_TRUE(first_id);
+  EXPECT_EQ(*first_id, 12);
+
+  EXPECT_EQ(ParseOverviewFragment("confirm-loose").kind,
+            OverviewRequestKind::kConfirmLoose);
+  EXPECT_EQ(ParseOverviewFragment("leave-loose").kind,
+            OverviewRequestKind::kLeaveLoose);
+  const OverviewRequest rest = ParseOverviewFragment("rest:13");
+  EXPECT_EQ(rest.kind, OverviewRequestKind::kRest);
+  EXPECT_EQ(rest.session_id, 13);
+  EXPECT_EQ(ParseOverviewFragment("rest:0").kind, OverviewRequestKind::kIgnore);
+  EXPECT_EQ(ParseOverviewFragment("focus:13").kind, OverviewRequestKind::kFocus);
+  EXPECT_EQ(ParseOverviewFragment("close").kind, OverviewRequestKind::kClose);
+}
+
+TEST(PurposeStripTest, SnapshotKeepsTwoPurposesAndTheFilingOffer) {
+  PurposeTab kyoto = Tab(3, TabGroupPurposeKind::kThread, /*active=*/true);
+  kyoto.purpose_id = "conv-kyoto";
+  kyoto.purpose_label = "Kyoto March";
+  PurposeTab books = Tab(4, TabGroupPurposeKind::kThread, /*active=*/false);
+  books.purpose_id = "conv-books";
+  books.purpose_label = "November books";
+  PurposeTab rested = Tab(9, TabGroupPurposeKind::kLesson, /*active=*/false);
+  rested.discarded = true;
+  rested.purpose_id = "lesson-1";
+  rested.purpose_label = "Budget alerts";
+
+  const PurposeTab blocked_tabs[] = {kyoto, books, rested};
+  LooseFilingOffer unavailable;
+  unavailable.available = false;
+  unavailable.reason = "Need at least two loose tabs to file.";
+  const GURL blocked =
+      OverviewDocumentUrl(base::span(blocked_tabs), unavailable);
+  EXPECT_EQ(ParseOverviewFragment(blocked.ref()).kind,
+            OverviewRequestKind::kOpen);
+  EXPECT_EQ(blocked.ref().find("confirm-loose"), std::string::npos);
+  const std::optional<base::DictValue> first =
+      base::JSONReader::ReadDict(*OverviewSnapshotJson(blocked.ref()),
+                                 base::JSON_PARSE_RFC);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(*first->FindString("expanded"), "conv-kyoto");
+  EXPECT_FALSE(first->FindBool("fileLoose").value_or(true));
+  EXPECT_EQ(*first->FindString("fileLooseReason"),
+            "Need at least two loose tabs to file.");
+  const base::ListValue* listed = first->FindList("tabs");
+  ASSERT_TRUE(listed);
+  ASSERT_EQ(listed->size(), 3u);
+  EXPECT_EQ(*(*listed)[0].GetDict().FindString("purposeId"), "conv-kyoto");
+  EXPECT_EQ(*(*listed)[0].GetDict().FindString("purposeLabel"), "Kyoto March");
+  EXPECT_EQ(*(*listed)[0].GetDict().FindInt("id"), 3);
+  EXPECT_EQ(*(*listed)[1].GetDict().FindString("purposeId"), "conv-books");
+  EXPECT_EQ(*(*listed)[1].GetDict().FindString("purposeLabel"),
+            "November books");
+  EXPECT_TRUE((*listed)[2].GetDict().FindBool("discarded").value_or(false));
+  EXPECT_EQ(*(*listed)[2].GetDict().FindInt("id"), 9);
+
+  kyoto.active = false;
+  books.active = true;
+  const PurposeTab open_tabs[] = {kyoto, books, rested};
+  LooseFilingOffer ready;
+  ready.available = true;
+  const GURL open = OverviewDocumentUrl(base::span(open_tabs), ready);
+  EXPECT_EQ(ParseOverviewFragment(open.ref()).kind, OverviewRequestKind::kOpen);
+  const std::optional<base::DictValue> second =
+      base::JSONReader::ReadDict(*OverviewSnapshotJson(open.ref()),
+                                 base::JSON_PARSE_RFC);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(*second->FindString("expanded"), "conv-books");
+  EXPECT_TRUE(second->FindBool("fileLoose").value_or(false));
+  EXPECT_EQ(*second->FindString("fileLooseReason"), "");
+  const base::ListValue* still = second->FindList("tabs");
+  ASSERT_TRUE(still);
+  ASSERT_EQ(still->size(), 3u);
+  EXPECT_EQ(*(*still)[0].GetDict().FindString("purposeId"), "conv-kyoto");
+  EXPECT_EQ(*(*still)[1].GetDict().FindString("purposeId"), "conv-books");
+}
+
+}  // namespace
+}  // namespace magican::purposes

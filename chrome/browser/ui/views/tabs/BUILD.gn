@@ -573,6 +573,7 @@ source_set("unit_tests") {
     ":tab_strip_button",
     ":tab_style_views",
     ":test_support",
+    "//chrome/browser/magican/purposes:unit_tests",
     "//base",
     "//base/i18n:test_support",
     "//base/test:test_support",
@@ -629,6 +630,36 @@ source_set("unit_tests") {
   }
 }
 
+source_set("purpose_chips") {
+  sources = [
+    "purpose_chip_row.cc",
+    "purpose_chip_row.h",
+    "tab_overview_host.cc",
+    "tab_overview_host.h",
+  ]
+
+  deps = [
+    "//base",
+    "//build:buildflag_header_h",
+    "//chrome/browser/magican/purposes",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/tab_list",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/common:magican_ui_origin",
+    "//components/sessions",
+    "//components/tab_groups",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/gfx/geometry",
+    "//ui/views",
+    "//ui/views/controls/webview",
+    "//url",
+  ]
+}
+
 source_set("browser_tests") {
   testonly = true
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
@@ -639,14 +670,17 @@ source_set("browser_tests") {
 
   sources = [
     "browser_tab_strip_controller_browsertest.cc",
+    "purpose_overview_browsertest.cc",
     "tab_strip_action_container_browsertest.cc",
     "tab_strip_browsertest.cc",
   ]
 
   deps = [
+    ":purpose_chips",
     "//base",
     "//base/test:test_support",
     "//chrome/app:command_ids",
+    "//chrome/browser/ui/views:tab_search_bubble_host",
     "//chrome/app:generated_resources",
     "//chrome/browser:browser_process",
     "//chrome/browser/actor",
@@ -657,6 +691,7 @@ source_set("browser_tests") {
     "//chrome/browser/glic/browser_ui",
     "//chrome/browser/glic/suggestions",
     "//chrome/browser/glic/test_support",
+    "//chrome/browser/magican/purposes",
     "//chrome/browser/optimization_guide:test_support",
     "//chrome/browser/tab_group_sync:factories",
     "//chrome/browser/ui:browser_command_controller",
@@ -701,6 +736,10 @@ source_set("browser_tests") {
     "//ui/views:test_support",
     "//url",
   ]
+
+  if (is_mac) {
+    deps += [ "//chrome/common:magican_features" ]
+  }
 
   if (is_chromeos) {
     deps += [
