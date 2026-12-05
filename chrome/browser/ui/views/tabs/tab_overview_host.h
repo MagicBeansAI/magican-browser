@@ -10,12 +10,17 @@
 
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
+#include "build/build_config.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/views/view_tracker.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
 #include "ui/views/widget/widget_observer.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "components/sessions/core/session_id.h"
+#endif
 
 class BrowserView;
 class BrowserWindowInterface;
@@ -60,6 +65,10 @@ class TabOverviewHost : public views::WidgetDelegate,
   void ApplyRest(int32_t session_id);
   void ApplyFocus(int32_t session_id);
   void ApplyConfirmLoose();
+#if BUILDFLAG(IS_MAC)
+  // The filing job can outlive the window. Look it up by session again.
+  static void PublishOverviewIfOpen(SessionID session);
+#endif
   // Posted so a document close does not destroy the WebContents inside
   // DidFinishNavigation.
   void CloseFromDocument();

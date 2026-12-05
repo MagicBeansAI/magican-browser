@@ -59,26 +59,6 @@ tabs::TabInterface* FindSessionTab(TabStripModel& model, int32_t session_id) {
   return nullptr;
 }
 
-#if BUILDFLAG(IS_MAC)
-// The filing job can outlive the window. Look the window up again instead
-// of keeping the pointer that started the job.
-void PublishOverviewIfOpen(SessionID session) {
-  GlobalBrowserCollection* windows = GlobalBrowserCollection::GetInstance();
-  if (!windows) {
-    return;
-  }
-  BrowserWindowInterface* browser = windows->FindBrowserWithID(session);
-  if (!browser) {
-    return;
-  }
-  const auto it = Hosts().find(browser);
-  if (it == Hosts().end() || it->second->closing_) {
-    return;
-  }
-  it->second->Publish();
-}
-#endif
-
 gfx::Rect OverviewBounds(BrowserView* browser_view) {
   constexpr int kWidth = 760;
   constexpr int kHeight = 640;
@@ -321,13 +301,34 @@ void TabOverviewHost::ConfirmLooseForTesting() {
   Publish();
 }
 
+#if BUILDFLAG(IS_MAC)
+// The filing job can outlive the window. Look the window up again instead
+// of keeping the pointer that started the job.
+void TabOverviewHost::PublishOverviewIfOpen(SessionID session) {
+  GlobalBrowserCollection* windows = GlobalBrowserCollection::GetInstance();
+  if (!windows) {
+    return;
+  }
+  BrowserWindowInterface* browser = windows->FindBrowserWithID(session);
+  if (!browser) {
+    return;
+  }
+  const auto it = Hosts().find(browser);
+  if (it == Hosts().end() || it->second->closing_) {
+    return;
+  }
+  it->second->Publish();
+}
+#endif
+
 void TabOverviewHost::ApplyConfirmLoose() {
 #if BUILDFLAG(IS_MAC)
   TabStripModel* model = browser_ ? browser_->GetTabStripModel() : nullptr;
   if (model && purposes::CanClusterLooseTabs(*model)) {
     const SessionID session = browser_->GetSessionID();
     purposes::ClusterLooseTabs(
-        *model, base::BindOnce(&PublishOverviewIfOpen, session));
+        *model,
+        base::BindOnce(&TabOverviewHost::PublishOverviewIfOpen, session));
   }
 #else
   // ClusterLooseTabs is Mac-only in purposes/BUILD.gn. Confirm is still a
