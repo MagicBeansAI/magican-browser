@@ -691,6 +691,7 @@ source_set("browser_tests") {
     "//chrome/browser/glic/browser_ui",
     "//chrome/browser/glic/suggestions",
     "//chrome/browser/glic/test_support",
+    "//chrome/browser/magican/purposes",
     "//chrome/browser/optimization_guide:test_support",
     "//chrome/browser/tab_group_sync:factories",
     "//chrome/browser/ui:browser_command_controller",

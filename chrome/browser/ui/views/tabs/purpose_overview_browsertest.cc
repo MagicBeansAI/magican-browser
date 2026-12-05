@@ -14,6 +14,7 @@
 #include "chrome/browser/magican/purposes/cluster_loose_tabs.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/tab_group_sync_service_initialized_observer.h"
+#include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "ui/base/window_open_disposition.h"
