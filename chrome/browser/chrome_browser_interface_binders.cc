@@ -169,6 +169,10 @@
 #include "components/spellcheck/common/spellcheck.mojom.h"
 #endif
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/startup_document.h"
+#include "chrome/common/magican_feed_first.mojom.h"
+#endif
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/settings_ui/server_settings_document.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
@@ -493,6 +497,24 @@ void PopulateChromeFrameBinders(
         &MagicanSidePanelCoordinator::BindThreadBinding);
     if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
       map->Add<chrome::mojom::MagicanTheme>(&magican::theme::BindTheme);
+    }
+  }
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  {
+    bool feed_first = true;
+#if BUILDFLAG(IS_MAC)
+    content::WebContents* feed_contents =
+        content::WebContents::FromRenderFrameHost(render_frame_host);
+    // Fixture preview contents never receive the production Magican binders.
+    if (!feed_contents ||
+        magican::welcome::IsWelcomePreviewWindow(*feed_contents)) {
+      feed_first = false;
+    }
+#endif
+    if (feed_first) {
+      map->Add<chrome::mojom::MagicanFeedFirst>(
+          &magican::startup::BindFeedFirst);
     }
   }
 #endif

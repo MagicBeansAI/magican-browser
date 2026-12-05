@@ -57,6 +57,9 @@
 #include "chrome/renderer/browser_exposed_renderer_interfaces.h"
 #include "chrome/renderer/chrome_content_settings_agent_delegate.h"
 #include "chrome/renderer/chrome_render_frame_observer.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/renderer/magican_feed_first_bindings.h"
+#endif
 #if BUILDFLAG(IS_MAC)
 #include "chrome/renderer/magican_settings_bindings.h"
 #include "chrome/renderer/magican_theme_bindings.h"
@@ -664,6 +667,13 @@ void ChromeContentRendererClient::RenderFrameCreated(
       new ChromeRenderFrameObserver(render_frame, web_cache_impl_.get());
   service_manager::BinderRegistry* registry = render_frame_observer->registry();
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Feed-first is constructed before the Mac settings binder so Install can
+  // copy feedFirst and authRetirement into the host object it freezes.
+  if (render_frame->IsMainFrame()) {
+    new magican::FeedFirstBindings(render_frame);
+  }
+#endif
 #if BUILDFLAG(IS_MAC)
   // Magican: install the JS API only after the browser admits this document.
   if (render_frame->IsMainFrame()) {

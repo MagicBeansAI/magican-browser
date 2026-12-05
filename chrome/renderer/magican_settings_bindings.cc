@@ -5,6 +5,7 @@
 #include "chrome/renderer/magican_settings_bindings.h"
 
 #include "chrome/common/magican_ui_origin.h"
+#include "chrome/renderer/magican_feed_first_bindings.h"
 
 #include <array>
 #include <string>
@@ -41,9 +42,14 @@ bool IsDropLiteCandidate(const GURL& url) {
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite) => {
+  (invoke, dropLite, feedFirst, authRetirement) => {
+    function withStartup(host) {
+      if (authRetirement) host.authRetirement = authRetirement;
+      if (feedFirst) host.feedFirst = feedFirst;
+      return Object.freeze(host);
+    }
     if (dropLite) {
-      return Object.freeze({
+      return withStartup({
         dropLite: Object.freeze({
           setActive: args => invoke('dropLite.setActive', args),
           nextEvent: () => invoke('dropLite.nextEvent', {}),
@@ -74,7 +80,7 @@ constexpr char kCreateBridge[] = R"js(
       });
     }
 
-    return Object.freeze({
+    return withStartup({
       settingsGet: () => invoke('settingsGet', {}),
       settingsSet: document => invoke('settingsSet', {document}),
       credentialStatus: () => invoke('credentialStatus', {}),
@@ -97,6 +103,30 @@ constexpr char kCreateBridge[] = R"js(
     });
   }
 )js";
+
+// Feed-first defines window.magicanHost before this reply, ReadOnly, so a
+// second DefineOwnProperty cannot replace it. Copy the settings or drop-lite
+// methods onto that object and freeze it. The feed-first keys are already
+// there; this copy refreshes them from the browser's Admit result.
+bool CopyOntoExistingHost(v8::Local<v8::Context> context,
+                          v8::Local<v8::Object> from,
+                          v8::Local<v8::Object> to) {
+  v8::Local<v8::Array> names;
+  if (!from->GetOwnPropertyNames(context).ToLocal(&names)) {
+    return false;
+  }
+  for (uint32_t i = 0; i < names->Length(); ++i) {
+    v8::Local<v8::Value> key;
+    v8::Local<v8::Value> value;
+    if (!names->Get(context, i).ToLocal(&key) ||
+        !from->Get(context, key).ToLocal(&value) ||
+        !to->Set(context, key, value).FromMaybe(false)) {
+      return false;
+    }
+  }
+  return to->SetIntegrityLevel(context, v8::IntegrityLevel::kFrozen)
+      .FromMaybe(false);
+}
 
 }  // namespace
 
@@ -193,18 +223,36 @@ void SettingsBindings::Install(bool admitted) {
     return;
   }
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
-  std::array<v8::Local<v8::Value>, 2> args = {
-      native, v8::Boolean::New(isolate, IsDropLiteCandidate(url))};
+  v8::Local<v8::Value> feed_first = v8::Null(isolate);
+  v8::Local<v8::Value> auth_retirement = v8::Null(isolate);
+  if (FeedFirstBindings* feed = FeedFirstBindings::From(render_frame())) {
+    feed->CopyHostValues(context, &feed_first, &auth_retirement);
+  }
+  std::array<v8::Local<v8::Value>, 4> args = {
+      native, v8::Boolean::New(isolate, IsDropLiteCandidate(url)), feed_first,
+      auth_retirement};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())
            .ToLocal(&bridge) ||
-      !context->Global()
-           ->DefineOwnProperty(context, gin::StringToV8(isolate, "magicanHost"),
-                               bridge,
-                               static_cast<v8::PropertyAttribute>(
-                                   v8::ReadOnly | v8::DontDelete))
-           .FromMaybe(false)) {
+      !bridge->IsObject()) {
+    return;
+  }
+  v8::Local<v8::Value> existing;
+  if (context->Global()
+          ->Get(context, gin::StringToV8(isolate, "magicanHost"))
+          .ToLocal(&existing) &&
+      existing->IsObject()) {
+    if (!CopyOntoExistingHost(context, bridge.As<v8::Object>(),
+                             existing.As<v8::Object>())) {
+      return;
+    }
+  } else if (!context->Global()
+                  ->DefineOwnProperty(
+                      context, gin::StringToV8(isolate, "magicanHost"), bridge,
+                      static_cast<v8::PropertyAttribute>(v8::ReadOnly |
+                                                         v8::DontDelete))
+                  .FromMaybe(false)) {
     return;
   }
   installed_ = true;

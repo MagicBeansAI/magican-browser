@@ -279,6 +279,13 @@ static_library("renderer") {
     ]
   }
 
+  if (is_mac || is_linux) {
+    sources += [
+      "magican_feed_first_bindings.cc",
+      "magican_feed_first_bindings.h",
+    ]
+  }
+
   if (enable_plugins) {
     sources += [
       "plugins/chrome_plugin_placeholder.cc",
