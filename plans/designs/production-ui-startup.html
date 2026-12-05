@@ -6,6 +6,7 @@
 <title>Production startup · Magican browser</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="launch-mark.css">
+<link rel="stylesheet" href="shell-frame.css">
 <link rel="stylesheet" href="production-startup.css">
 </head>
 <body>
@@ -42,41 +43,22 @@
   <p id="state-caption" aria-live="polite"></p>
 
   <div class="win" id="win" aria-label="Magican browser window">
-    <div class="topbar">
-      <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
-      <div class="tabs" role="group" aria-label="Browser tabs">
+    <template data-shell-content="tabs">
         <button class="tab" type="button" data-tab="home"><span class="mglogo" aria-hidden="true">M</span><span class="t">New tab</span></button>
         <button class="tab" type="button" data-tab="drops"><span class="orb-mark" aria-hidden="true"></span><span class="t">Drops</span></button>
         <button class="tab" type="button" data-tab="web"><span class="fav" aria-hidden="true">🌿</span><span class="t">Fieldnotes · Kyoto</span><span class="drv you">You</span></button>
-      </div>
-      <button class="newtab" type="button" data-tab="home" aria-label="Open New Tab">+</button>
-      <div class="circle" aria-label="Your circle"><span class="face me">GD</span></div>
-    </div>
 
-    <div class="navbar">
-      <button type="button" class="navbtn" id="back" aria-label="Back">←</button>
-      <button type="button" class="navbtn" id="forward" aria-label="Forward">→</button>
-      <form class="omni" id="omniform">
-        <div class="verbs" role="group" aria-label="Go, Do, Teach">
-          <button type="button" data-verb="go">Go</button>
-          <button type="button" data-verb="do">Do</button>
-          <button type="button" data-verb="teach">Teach</button>
-        </div>
-        <label class="url"><span class="sr-only">Magican omnibar</span><input id="sentence" autocomplete="off"></label>
-        <button class="omni-chip" type="submit" id="send">Go</button>
-      </form>
-      <button class="mbtn" id="quick-drop" type="button">Drop page</button>
-      <button class="mbtn" id="loom-toggle" type="button" aria-controls="loom" aria-expanded="false" aria-label="Toggle Loom"><span aria-hidden="true">▦</span><span class="lbl">Loom</span></button>
-    </div>
-    <div class="request-strip" aria-label="Request receipt">
+    </template>
+    <template data-shell-content="receipt">
       <span id="queue-label" role="status"></span>
       <button id="queue-toggle" type="button" aria-controls="queue-details" aria-expanded="false" hidden>Requests</button>
-    </div>
-    <div class="body">
-      <aside class="loom" id="loom" aria-label="Loom" inert>
+
+    </template>
+    <template data-shell-content="loom">
         <div class="rooms">
           <button type="button" class="room rm" data-tab="home"><span class="ic">⌂</span><span class="lab">Home</span></button>
           <button type="button" class="room rm" data-tab="drops"><span class="ic">◉</span><span class="lab">Drops</span></button>
+          <button type="button" class="room rm" id="quick-drop" data-slot="stage.shortcuts"><span class="ic">▤</span><span class="lab">Drop page</span></button>
         </div>
         <div class="lsect row"><span>Crew</span><span class="loom-led" aria-hidden="true"></span></div>
         <div class="loom-status" id="loom-status"></div>
@@ -86,9 +68,9 @@
         <p class="search-origin" id="search-origin"></p>
         <ul class="convs" id="conversations"></ul>
         <div class="loom-recovery recovery" id="loom-recovery" hidden><span>Magican is offline</span><button type="button" data-retry>Retry</button></div>
-      </aside>
 
-      <section class="stage" aria-label="Browser page">
+    </template>
+    <template data-shell-content="stage">
         <div class="stage-inner paper" id="magican-page">
           <div class="nt" id="work-feed">
             <div class="nt-col">
@@ -151,14 +133,17 @@
         </div>
 
         <div class="queue-panel" id="queue-details" hidden><h3>Requests</h3><ul id="request-list"></ul></div>
-      </section>
-      <button class="ear" id="orb-toggle" type="button" aria-controls="orb-panel" aria-expanded="false" aria-label="Toggle Orb"><span class="orb-mark"></span></button>
-      <aside class="orb-panel" id="orb-panel" aria-label="Orb" hidden>
+
+    </template>
+    <template data-shell-content="drawer">
         <h3>Orb</h3><p id="orb-status"></p>
         <div id="orb-recovery" class="recovery" hidden><button type="button" data-retry>Retry</button></div>
-      </aside>
-    </div>
+
+    </template>
   </div>
+  <script src="shell-registry.js"></script>
+  <script src="shell-frame.js"></script>
+  <script>MagicanShellFrame.mountDesktop(document.getElementById("win"), "startup");</script>
 
   <div class="under-window">
     <button type="button" id="saved-view" aria-pressed="true">Use saved view</button>
