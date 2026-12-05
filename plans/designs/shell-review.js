@@ -1,7 +1,7 @@
 /* Interactive review of the static shell contract. This page composes design fixtures. */
 (() => {
   "use strict";
-  const { modes, slots, elements, screens, decisions, compose } = MagicanShell;
+  const { modes, slots, elements, screens, decisions, compose, pageOverrides } = MagicanShell;
   const $ = (selector, root = document) => root.querySelector(selector);
   const all = (selector, root = document) => [...root.querySelectorAll(selector)];
   const secure = value => String(value).replace(/[&<>"']/g, char =>
@@ -202,7 +202,7 @@
     const applies = change => !change.modes || change.modes.includes(state.mode);
     $("#override-summary").textContent = `Scene overrides · ${modes[state.mode]}`;
     $("#overrides").innerHTML = !scene.modes.includes(state.mode) ? "<p>This mode is outside the source study.</p>" :
-      overrideList([...scene.proposed.filter(applies), ...trial("proposed")], "Proposed") +
+      overrideList([...pageOverrides(scene), ...scene.proposed.filter(applies), ...trial("proposed")], "Proposed") +
       '<div class="source-overrides">' + overrideList(scene.observed.filter(applies), "As seen in source") + '</div>';
   }
 

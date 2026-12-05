@@ -1,7 +1,7 @@
 /* Design contract. A scene composes this registry into named slots. See shell.html. */
 const MagicanShell = (() => {
   "use strict";
-  const { modes, allModes, deeper, slots, elements, features } = MagicanShellRegistry;
+  const { modes, allModes, deeper, slots, elements, features, pages } = MagicanShellRegistry;
 
   const show = (id, reason, modes) => ({ id, op: "show", reason, modes });
   const hide = (id, reason, modes) => ({ id, op: "hide", reason, modes });
@@ -227,7 +227,7 @@ const MagicanShell = (() => {
     observed: [...liteFrame, hide("doors", "The study hides the labelled orb button in Linux."), ...androidOrLinux, ...drops, ...approval]
   });
   screen("startup-home", "Production startup · Home", "production-ui-startup.html", "Production startup", {
-    modes: ["lite", "work"], features: ["browse", "startup", "crew", "voice", "dropPage"],
+    modes: ["lite", "work"], features: ["browse", "startup", "crew", "dropPage"],
     proposed: [...home, ...room, ...showAll("echo receipt drop-page orb orb-drawer", "Readiness and queued work stay in their existing regions.")],
     observed: [...startupFrame, ...home, show("echo", "Submit control doubles as the trailing in-field label."),
       name("echo", "Submit · Go / Do / Teach", "Startup uses a send button in the same in-field space.")]
@@ -351,6 +351,13 @@ const MagicanShell = (() => {
       proposed: [reviewControl, ...showAll(samples[id], "This component is referenced independently of the window.")]
     });
 
+  function pageOverrides(scene) {
+    const source = scene.source.split(/[?#]/)[0];
+    return (pages[source]?.overrides || [])
+      .filter(change => change.op === "hide" && !change.when)
+      .map(change => hide(change.element, change.reason));
+  }
+
   function compose(scene, mode, view = "proposed", extra = []) {
     if (!scene.modes.includes(mode)) return null;
     // Preserve a hidden element’s last slot and label so the inspector can explain what moved.
@@ -359,7 +366,8 @@ const MagicanShell = (() => {
       visible: !scene.audit && !!item.base && item.modes.includes(mode),
       changes: []
     }]));
-    for (const change of [...scene[view], ...extra]) {
+    const pageChanges = view === "proposed" && !scene.audit ? pageOverrides(scene) : [];
+    for (const change of [...pageChanges, ...scene[view], ...extra]) {
       if (change.modes && !change.modes.includes(mode)) continue;
       const item = entries[change.id];
       item.changes.push(change);
@@ -425,5 +433,5 @@ const MagicanShell = (() => {
       "Study 4 and Drop-Lite show macOS external surfaces. Mobile has iOS Island/Live Activity and Android Live Update, assistant and Quick Settings. Reference pages remain reference material."]
   ];
 
-  return { modes, slots, elements, features, screens, decisions, compose };
+  return { modes, slots, elements, features, screens, decisions, compose, pageOverrides };
 })();
