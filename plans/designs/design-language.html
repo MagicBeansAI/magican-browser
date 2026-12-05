@@ -581,9 +581,9 @@
           <rect x="1" y="1" width="998" height="468" rx="16" fill="#121318" stroke="#2c303c"/>
           <rect x="1" y="1" width="998" height="40" rx="16" fill="#181a21"/>
           <text x="24" y="26" fill="#eef0f4" font-weight="600">Tabs + driver chips</text><text x="190" y="26" fill="#6b7284">35px · pinned Magican tab first · lane tabs dashed</text>
-          <text x="976" y="26" fill="#ff9a9a" text-anchor="end">Circle faces</text>
+          <text x="976" y="26" fill="#ff9a9a" text-anchor="end">Circle · when available</text>
           <rect x="1" y="41" width="998" height="44" fill="#121318" stroke="#1f222b"/>
-          <text x="24" y="68" fill="#eef0f4" font-weight="600">Verb bar</text><text x="100" y="68" fill="#6b7284">34px · Go · Do · Teach · Thread toggle</text>
+          <text x="24" y="68" fill="#eef0f4" font-weight="600">Verb bar</text><text x="100" y="68" fill="#6b7284">34px · Go · Do · Teach · Doors · Thread</text>
           <rect x="1" y="85" width="998" height="34" fill="#2a1d07"/>
           <text x="24" y="107" fill="#fde7b8" font-weight="600">Strips</text><text x="80" y="107" fill="#c9a76a">42px · wheel / capture · max two · browser-owned</text>
           <rect x="1" y="119" width="200" height="270" fill="#181a21" stroke="#1f222b"/>
@@ -638,6 +638,26 @@
   </section>
 </main>
 <div class="uitoggle" role="group" aria-label="Page theme"><button type="button" data-ui="light">Light</button><button type="button" data-ui="dark">Dark</button></div>
+<script src="shell-registry.js"></script>
+<script src="shell-frame.js"></script>
+<script>
+  // Anatomy and component examples use the same slot IDs without adding a full
+  // desktop frame to specimens that each describe a single control.
+  for (const sample of document.querySelectorAll(".stagebox")) {
+    sample.innerHTML = MagicanShellFrame.sampleMarkup(sample.innerHTML, {
+      "command.address": ".omni",
+      "command.intent": ".verbs",
+      "status.wheel": ".strip:not(.rec)",
+      "status.capture": ".strip.rec",
+      "left.jobs": ".ringlab",
+      "left.crew": ".agentrow",
+      "stage.review": ".post",
+      "bottom.tape": ".frame",
+      "overlay.context": ".cursor, .coach, .target",
+      "overlay.decision": ".pill.ok, .pill.no, .pill.ask"
+    });
+  }
+</script>
 <script>
 (() => {
   const root = document.documentElement, box = document.querySelector(".uitoggle");
