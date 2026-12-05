@@ -67,6 +67,10 @@ class ToolbarDivider;
 class OverflowButton;
 class PerformanceInterventionButton;
 
+namespace magican::wheel {
+class WheelStripPresenter;
+}  // namespace magican::wheel
+
 namespace views {
 class FlexLayout;
 class LabelButton;
@@ -507,6 +511,10 @@ class ToolbarView : public views::AccessiblePaneView,
   bool should_display_vertical_tabs_ = false;
   bool should_show_glic_button_ = false;
   bool should_show_glic_actor_ = false;
+
+  // status.wheel. Not a layout child: LayoutCommon would put it in the
+  // button row.
+  std::unique_ptr<magican::wheel::WheelStripPresenter> wheel_strip_;
 
   bool was_mouse_down_ = false;
 };

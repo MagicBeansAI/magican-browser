@@ -1,0 +1,63 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STRIP_VIEW_H_
+#define CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STRIP_VIEW_H_
+
+#include <string>
+
+#include "base/functional/callback.h"
+#include "base/time/time.h"
+#include "chrome/browser/magican/wheel/wheel_strip_model.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/gfx/animation/animation_delegate.h"
+#include "ui/gfx/animation/linear_animation.h"
+#include "ui/views/view.h"
+
+namespace views {
+class Label;
+class LabelButton;
+}  // namespace views
+
+namespace magican::wheel {
+
+inline constexpr int kWheelStripViewId = 90413015;
+
+// The one status.wheel strip. The chip stays the chip. This view paints the
+// decision from DecideWheelStrip and invokes the enabled action only.
+class WheelStripView : public views::View, public gfx::AnimationDelegate {
+  METADATA_HEADER(WheelStripView, views::View)
+
+ public:
+  using ActionCallback = base::RepeatingCallback<void(WheelStripCall)>;
+
+  explicit WheelStripView(ActionCallback action);
+  WheelStripView(const WheelStripView&) = delete;
+  WheelStripView& operator=(const WheelStripView&) = delete;
+  ~WheelStripView() override;
+
+  void SetDecision(const WheelStripDecision& decision);
+  const WheelStripDecision& decision() const { return decision_; }
+
+  // gfx::AnimationDelegate:
+  void AnimationProgressed(const gfx::Animation* animation) override;
+
+  // views::View:
+  void OnThemeChanged() override;
+
+ private:
+  void OnAction();
+  void ApplyColors();
+  std::u16string ActionLabel() const;
+
+  WheelStripDecision decision_;
+  ActionCallback action_;
+  raw_ptr<views::Label> message_ = nullptr;
+  raw_ptr<views::LabelButton> button_ = nullptr;
+  gfx::LinearAnimation handover_;
+};
+
+}  // namespace magican::wheel
+
+#endif  // CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STRIP_VIEW_H_

@@ -2070,6 +2070,45 @@ TEST_F(MagicanAutomationSessionTest, SetLaneStatusChecksItsParams) {
   EXPECT_FALSE(host_.registry().observers().GetStatus("thread-1"));
 }
 
+TEST_F(MagicanAutomationSessionTest, SetLaneStatusStoresASubmissionRequestId) {
+  host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(
+      Call(R"({"id":7,"method":"Magican.setLaneStatus","params":)"
+           R"({"lane":"thread-1","executionId":"e1","status":"running",)"
+           R"("submissionRequestId":"sub-1"}})")
+          .FindDict("result"));
+  const LaneStatus* stored = host_.registry().observers().GetStatus("thread-1");
+  ASSERT_TRUE(stored);
+  EXPECT_EQ(stored->submission_request_id, "sub-1");
+
+  ASSERT_TRUE(Call(R"({"id":8,"method":"Magican.setLaneStatus","params":)"
+                   R"({"lane":"thread-1","executionId":"e1",)"
+                   R"("status":"waiting_user"}})")
+                  .FindDict("result"));
+  stored = host_.registry().observers().GetStatus("thread-1");
+  ASSERT_TRUE(stored);
+  EXPECT_FALSE(stored->submission_request_id);
+
+  ASSERT_TRUE(
+      Call(R"({"id":9,"method":"Magican.setLaneStatus","params":)"
+           R"({"lane":"thread-1","executionId":"e1","status":"paused",)"
+           R"("inputType":"browser_handoff",)"
+           R"("submissionRequestId":""}})")
+          .FindDict("result"));
+  stored = host_.registry().observers().GetStatus("thread-1");
+  ASSERT_TRUE(stored);
+  EXPECT_EQ(stored->input_type, "browser_handoff");
+  EXPECT_FALSE(stored->submission_request_id);
+
+  EXPECT_TRUE(
+      Call(R"({"id":10,"method":"Magican.setLaneStatus","params":)"
+           R"({"lane":"thread-1","executionId":"e1","status":"running",)"
+           R"("submissionRequestId":3}})")
+          .FindDict("error"));
+}
+
 TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionSetsStatus) {
   host_.registry().GrantLane("thread-1");
   const std::string token = host_.registry().GrantLane("thread-1");

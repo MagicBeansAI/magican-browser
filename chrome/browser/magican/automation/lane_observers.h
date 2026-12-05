@@ -87,6 +87,9 @@ struct LaneStatus {
   std::optional<std::string> control_request_id;
   // Only the exact browser target of a secure-fill handoff, when available.
   std::optional<std::string> handoff_target_id;
+  // Set only while a browser submission card is open. needs_user and
+  // browser_handoff do not fill this in.
+  std::optional<std::string> submission_request_id;
 };
 
 // Display-only classification of a pointer command's CDP subtype.

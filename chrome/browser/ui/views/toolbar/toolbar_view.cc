@@ -36,6 +36,7 @@
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
 #include "chrome/browser/glic/public/service/legacy_glic_activity_manager.h"
+#include "chrome/browser/magican/wheel/wheel_strip_presenter.h"
 #include "chrome/browser/media/router/media_router_feature.h"
 #include "chrome/browser/performance_manager/public/user_tuning/user_tuning_utils.h"
 #include "chrome/browser/profiles/profile.h"
@@ -712,6 +713,9 @@ void ToolbarView::Init() {
     toolbar_webview_->ToolbarInitialized();
   }
 
+  wheel_strip_ =
+      std::make_unique<magican::wheel::WheelStripPresenter>(browser_, this);
+
   initialized_ = true;
 }
 
@@ -1220,6 +1224,10 @@ void ToolbarView::Update(WebContents* tab) {
     reload_control->SetDevToolsStatus(
         chrome::IsDebuggerAttachedToCurrentTab(browser_));
   }
+
+  if (wheel_strip_) {
+    wheel_strip_->OnToolbarLaidOut();
+  }
 }
 
 bool ToolbarView::UpdateSecurityState() {
@@ -1506,6 +1514,10 @@ void ToolbarView::Layout(PassKey) {
   // Call super implementation to ensure layout manager and child layouts
   // happen.
   LayoutSuperclass<AccessiblePaneView>(this);
+
+  if (wheel_strip_) {
+    wheel_strip_->OnToolbarLaidOut();
+  }
 }
 
 void ToolbarView::OnThemeChanged() {

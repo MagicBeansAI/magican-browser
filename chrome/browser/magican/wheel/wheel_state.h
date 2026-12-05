@@ -40,6 +40,9 @@ class WheelStateProvider {
 // Core installs the provider while running and clears it before destruction.
 void SetWheelStateProvider(WheelStateProvider* provider);
 
+// The strip stays hidden until Core has installed a provider.
+bool HasWheelStateProvider();
+
 bool IsWheelUiEnabled();
 
 // Reads through the provider's synchronous initial snapshot. Native action

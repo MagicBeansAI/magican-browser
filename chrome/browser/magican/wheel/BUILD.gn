@@ -6,6 +6,8 @@ source_set("wheel") {
   sources = [
     "wheel_state.cc",
     "wheel_state.h",
+    "wheel_strip_model.cc",
+    "wheel_strip_model.h",
   ]
   public_deps = [
     "//base",
@@ -29,6 +31,8 @@ source_set("presentation") {
   sources = [
     "wheel_presentation.cc",
     "wheel_presentation.h",
+    "wheel_strip_view.cc",
+    "wheel_strip_view.h",
     "window_occlusion_watcher.cc",
     "window_occlusion_watcher.h",
   ]
@@ -68,7 +72,10 @@ source_set("test_support") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "wheel_state_unittest.cc" ]
+  sources = [
+    "wheel_state_unittest.cc",
+    "wheel_strip_model_unittest.cc",
+  ]
   deps = [
     ":test_support",
     "//base/test:test_support",
@@ -97,5 +104,28 @@ source_set("controller_unit_tests") {
     "//base/test:test_support",
     "//testing/gmock",
     "//testing/gtest",
+  ]
+}
+
+# The strip widget. Toolbar owns it. Presentation must not depend on
+# automation: overlay depends on presentation, and automation depends on
+# overlay.
+source_set("strip") {
+  sources = [
+    "wheel_strip_presenter.cc",
+    "wheel_strip_presenter.h",
+  ]
+  public_deps = [
+    ":wheel",
+    "//chrome/browser/magican/automation:core",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+  deps = [
+    ":controller",
+    ":presentation",
+    "//chrome/browser/magican/automation",
+    "//chrome/browser/ui/browser_window",
+    "//components/tabs:public",
   ]
 }
