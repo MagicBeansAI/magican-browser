@@ -5,72 +5,7 @@
   const preview = $("#preview");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const stillMark = '<img src="brand/mark-onboarding-still.svg" alt="">';
-  const prompts = {
-    reminder: {
-      say: "Remind me at 6 to call Mom", who: "Mira", title: "Call Mom at 6:00 pm",
-      summary: "Ready to set one reminder for today at 6:00 pm.",
-      result: ["Today · 6:00 pm", "Call Mom", "One reminder on this device."],
-      yes: "Yes, set reminder", confirm: "Set a reminder for today", receipt: "Reminder set for today at 6:00 pm."
-    },
-    learn: {
-      say: "Teach me how compound interest works", who: "Mira", title: "How compound interest works",
-      summary: "A two-minute lesson with a small example.",
-      result: ["₹1,000 at 10% a year", "₹1,100 after year one. ₹1,210 after year two.", "The second year earns ₹110 because interest is calculated on the new balance."]
-    },
-    gift: {
-      say: "Find a farewell gift under ₹1,500", who: "Sleuth", title: "Three farewell gifts under ₹1,500",
-      summary: "Three ideas for a colleague, with room for a handwritten note.",
-      result: ["Gift shortlist", "Jasmine tea tin · ₹890", "Studio mug · ₹1,180 • Pocket notebook set · ₹740"],
-      yes: "Yes, keep shortlist", confirm: "Keep the gift shortlist in Drops", receipt: "Shortlist kept in Drops."
-    },
-    trip: {
-      say: "Plan a weekend trip to Pondicherry", who: "Sleuth", title: "A weekend in Pondicherry",
-      summary: "A two-day outline you can adapt before choosing travel dates.",
-      result: ["Weekend itinerary", "Saturday in White Town and along the promenade", "Sunday at the botanical garden and a long lunch before heading home."],
-      yes: "Yes, keep itinerary", confirm: "Keep the itinerary in Drops", receipt: "Itinerary kept in Drops."
-    },
-    inbox: {
-      say: "Check my inbox for anything urgent", who: "Vera", service: "google",
-      title: "One email needs you today", summary: "Vera checked the sample inbox and found one time-sensitive message.",
-      result: ["School office · Today, 10:04 am", "Pickup moved to 4:30 pm", "Please confirm today’s revised pickup time by 2:00 pm."],
-      receipt: "Mailbox checked. No messages sent."
-    },
-    whatsapp: {
-      say: "Tell me when Riya replies on WhatsApp", who: "Vera", service: "whatsapp",
-      title: "Watch for Riya’s next reply", summary: "The sample chat with Riya is ready to watch.",
-      result: ["Riya · Personal WhatsApp", "Notify me when Riya replies", "Watch this chat until her next reply."],
-      yes: "Yes, watch for her reply", confirm: "Start watching the Riya chat", receipt: "Watching Riya’s chat. Stop it in Connections."
-    },
-    telegram: {
-      say: "Message the team on Telegram", who: "Vera", service: "telegram",
-      title: "Add a message for the team", summary: "The sample Team chat is selected. Add a message to review before sending.",
-      result: ["Team · Personal Telegram", "What would you like to say?", "You’ll review the recipient and message before sending."],
-      yes: "Yes, send to Team", confirm: "Send this message to Team", receipt: "Message sent to Team in this preview."
-    }
-  };
-  const services = {
-    google: {
-      name: "Google Workspace", how: "Continue to Google",
-      why: "Vera paused before checking your inbox. Sign in to check it now, or skip this Drop.",
-      grant: "The managed Google profile may access Gmail, Drive, Calendar, Docs, Sheets, Tasks and Pub/Sub, plus basic account identity. Review the exact grant on Google. This Drop checks your selected inbox for urgent mail.",
-      signIn: "Choose the mailbox you want checked and review the access on Google.",
-      revoke: "Disconnect here, then remove Magican in your Google account’s connected apps to revoke its access."
-    },
-    whatsapp: {
-      name: "personal WhatsApp", how: "Show WhatsApp QR",
-      why: "Vera needs access to the Riya chat to watch for her reply.",
-      grant: "Linking a device to your personal account with wu CLI can give it access to chats and contacts and let it act as you. This Drop asks for a separate yes to watch Riya’s chat.",
-      signIn: "In WhatsApp on your phone, open Linked devices, tap Link a device and scan the QR.",
-      revoke: "Disconnect here to stop watching, then remove the linked device in WhatsApp on your phone."
-    },
-    telegram: {
-      name: "personal Telegram", how: "Show Telegram QR",
-      why: "Vera needs to connect your personal Telegram account before you can choose the team chat.",
-      grant: "The personal tgcli session can read chats and act as you. This Drop waits for you to write and approve the message before sending it to the team.",
-      signIn: "In Telegram on your phone, open Settings → Devices → Link Desktop Device and scan the QR.",
-      revoke: "Disconnect here, then end the session under Settings → Devices in Telegram."
-    }
-  };
+  const { prompts, services, portrait } = MagicanFirstDaysData;
   const groups = [
     ["Remember", ["reminder"]],
     ["Learn", ["learn"]],
@@ -293,7 +228,7 @@
 
   function emptyFeed() {
     return `<section class="drop-unit sheetlet empty-drops" aria-label="Start a Drop">
-      <button type="button" class="story-mark" data-action="star" aria-label="Say hello to the star">${$("#portrait").innerHTML}</button>
+      <button type="button" class="story-mark" data-action="star" aria-label="Say hello to the star">${portrait}</button>
       <h4>Say what you need.</h4><p>Say one of these or type it in the omnibar.</p>
       <div class="first-days-prompt-list">${Object.entries(prompts).map(([id, prompt]) =>
         `<button type="button" class="paper-btn first-days-prompt" data-action="say" data-id="${id}">${prompt.say}</button>`).join("")}</div></section>`;
