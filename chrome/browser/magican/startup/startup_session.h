@@ -1,0 +1,161 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_SESSION_H_
+#define CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_SESSION_H_
+
+#include <stdint.h>
+
+#include <array>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
+#include "base/sequence_checker.h"
+#include "chrome/browser/magican/startup/startup_store.h"
+#include "chrome/browser/magican/startup/startup_types.h"
+
+namespace magican::startup {
+
+// One browser process. Display grants and the process nonce stay in memory.
+// Disk is metadata plus ciphertext and is never startup authority.
+// `store` and `cipher` outlive the session. UI thread.
+class StartupSession {
+ public:
+  using Listener =
+      base::RepeatingCallback<void(uintptr_t profile_key, bool auth_lost)>;
+
+  StartupSession(StartupStore* store,
+                 StartupCipher* cipher,
+                 std::string installation_id,
+                 std::array<uint8_t, 32> process_nonce);
+  StartupSession(const StartupSession&) = delete;
+  StartupSession& operator=(const StartupSession&) = delete;
+  ~StartupSession();
+
+  void SetInstallationId(std::string installation_id);
+  // Loads metadata for `stable_id`. A reused profile address does not inherit
+  // the previous grant.
+  void Touch(uintptr_t profile_key, std::string_view stable_id);
+  void ForgetProfile(uintptr_t profile_key);
+  // Stores only a hash of `bearer`, then wipes the buffer.
+  void NoteBearer(uintptr_t profile_key, std::string bearer);
+  void SetMode(uintptr_t profile_key, DisplayMode mode);
+  void SetRecovery(uintptr_t profile_key,
+                   RecoveryState state,
+                   std::string generation);
+
+  // Validates the envelope for this process nonce and the current epoch.
+  // `observed_publish_generation` is the generation captured when the
+  // exchange started. A late completion after sign-out or scope change
+  // fails and does not publish.
+  bool AcceptGrant(uintptr_t profile_key,
+                   const GrantEnvelope& grant,
+                   uint64_t observed_publish_generation,
+                   base::Time now);
+
+  bool AllowsSaved(const StartupDocument& document,
+                   bool allow_dev,
+                   std::string_view authority,
+                   std::string_view revision,
+                   base::Time now);
+  // True once per process, for the first eligible visible New Tab.
+  bool ClaimLaunch(const StartupDocument& document, bool allow_dev);
+  bool Retry(const StartupDocument& document,
+             bool allow_dev,
+             std::string_view generation);
+  bool SignOut(const StartupDocument& document, bool allow_dev);
+  bool RetireCredential(const StartupDocument& document,
+                        bool allow_dev,
+                        std::string_view expected_bearer);
+  // Browser-side transitions. They do not require a renderer document.
+  bool ChangeScope(uintptr_t profile_key, std::optional<Scope> scope);
+  bool ConfirmRevocation(uintptr_t profile_key);
+  bool ReplaceServer(uintptr_t profile_key);
+
+  // Empty when the document may not see the session. Otherwise a
+  // NativeContext object. `saved` is null unless AllowsSaved would pass
+  // for this document at `now`.
+  std::string ContextJson(const StartupDocument& document,
+                          bool allow_dev,
+                          base::Time now);
+
+  uint64_t AddListener(Listener listener);
+  void RemoveListener(uint64_t id);
+
+  std::string process_nonce() const;
+  std::string profile_nonce_for_testing(uintptr_t profile_key) const;
+  uint64_t epoch_for_testing(uintptr_t profile_key) const;
+  uint64_t publish_generation_for_testing(uintptr_t profile_key) const;
+  std::string authority_for_testing(uintptr_t profile_key);
+  bool local_error_for_testing(uintptr_t profile_key) const;
+  std::string generation_for_testing(uintptr_t profile_key) const;
+  RecoveryState recovery_for_testing(uintptr_t profile_key) const;
+
+ private:
+  struct Grant {
+    Projection projection;
+    std::string revision;
+    std::string digest;
+    Scope scope;
+    base::Time expiry;
+    uint64_t epoch = 0;
+    std::string process_nonce;
+    std::string profile_nonce;
+    std::string installation_id;
+    std::string key_id;
+  };
+
+  struct Profile {
+    std::string stable_id;
+    std::string profile_nonce;
+    uint64_t epoch = 0;
+    uint64_t publish_generation = 0;
+    std::optional<Scope> scope;
+    std::optional<Grant> grant;
+    RecoveryState recovery = RecoveryState::kUnknown;
+    std::string generation = "0";
+    uint64_t generation_clock = 0;
+    DisplayMode mode = DisplayMode::kWork;
+    std::optional<std::array<uint8_t, 32>> bearer_tag;
+    std::string ciphertext;
+    KeyStatus key;
+    bool saw_key = false;
+    bool local_error = false;
+  };
+
+  Profile* Find(uintptr_t profile_key);
+  const Profile* Find(uintptr_t profile_key) const;
+  Profile* Ensure(uintptr_t profile_key);
+  void Load(Profile* profile);
+  bool Persist(Profile* profile);
+  bool Retire(uintptr_t profile_key, Profile* profile, std::optional<Scope> scope);
+  void SyncKey(uintptr_t profile_key, Profile* profile);
+  void Notify(uintptr_t profile_key, bool auth_lost);
+  std::string Authority(const Profile& profile) const;
+  bool GrantAllows(const Profile& profile,
+                   std::string_view authority,
+                   std::string_view revision,
+                   base::Time now) const;
+  StartupRecord ToRecord(const Profile& profile) const;
+
+  raw_ptr<StartupStore> store_;
+  raw_ptr<StartupCipher> cipher_;
+  std::string installation_id_;
+  std::string process_nonce_hex_;
+  bool launch_claimed_ = false;
+  std::map<uintptr_t, Profile> profiles_;
+  std::map<uint64_t, Listener> listeners_;
+  uint64_t next_listener_ = 1;
+  SEQUENCE_CHECKER(sequence_checker_);
+};
+
+StartupSession& GetStartupSession();
+
+}  // namespace magican::startup
+
+#endif  // CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_SESSION_H_

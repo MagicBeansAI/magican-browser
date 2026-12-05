@@ -1682,6 +1682,7 @@ source_set("core") {
     deps += [
       "//chrome/browser/magican/automation",
       "//chrome/browser/magican/settings",
+      "//chrome/browser/magican/startup",
     ]
   }
   # Edge: macOS, and Linux (not ChromeOS) since P7-linux L12. On Linux it

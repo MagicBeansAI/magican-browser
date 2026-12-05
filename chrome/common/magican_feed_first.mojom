@@ -1,0 +1,44 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module chrome.mojom;
+
+// Pushed when the browser's in-memory startup session changes. The page
+// re-reads. These are not sync: a sync reply must not re-enter the renderer.
+interface MagicanFeedFirstClient {
+  ContextChanged();
+  AuthLost();
+};
+
+// Document-scoped Feed-first bridge. Read, AllowsSaved, ClaimLaunch, SignOut
+// and RetireCredential are sync because the packaged page calls them as
+// ordinary functions. Handlers touch only the in-memory session.
+interface MagicanFeedFirst {
+  // Registers the event sink for this committed document.
+  Attach(pending_remote<MagicanFeedFirstClient> client)
+      => (bool surface, bool feed_first);
+
+  // Sync admission for a host object that another binder is about to freeze.
+  [Sync]
+  Admit() => (bool surface, bool feed_first);
+
+  [Sync]
+  Read() => (string context_json);
+
+  [Sync]
+  AllowsSaved(string authority, string revision) => (bool allowed);
+
+  [Sync]
+  ClaimLaunch() => (bool claimed);
+
+  [Sync]
+  SignOut() => ();
+
+  [Sync]
+  RetireCredential(string expected_bearer) => (bool retired);
+
+  // Async. The page awaits a generation-checked request. This is not a
+  // supervisor-control channel.
+  Retry(string generation) => (bool accepted);
+};

@@ -1,0 +1,39 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(is_mac || is_linux)
+
+source_set("startup") {
+  sources = [
+    "startup_document.cc",
+    "startup_document.h",
+    "startup_session.cc",
+    "startup_session.h",
+    "startup_store.cc",
+    "startup_store.h",
+    "startup_types.cc",
+    "startup_types.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//chrome/common:magican_ui_origin",
+    "//chrome/common:mojo_bindings",
+    "//content/public/browser",
+    "//crypto",
+    "//url",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "startup_session_unittest.cc" ]
+  deps = [
+    ":startup",
+    "//base",
+    "//chrome/common:magican_ui_origin",
+    "//crypto",
+    "//testing/gtest",
+  ]
+}

@@ -1,0 +1,113 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_COMMON_MAGICAN_FEED_FIRST_URL_H_
+#define CHROME_COMMON_MAGICAN_FEED_FIRST_URL_H_
+
+#include <string>
+#include <string_view>
+
+#include "chrome/common/magican_ui_origin.h"
+#include "url/gurl.h"
+
+namespace chrome {
+
+// Shared by the browser session and the renderer host install. The packaged
+// page decides whether to skip its login redirect by looking for the host
+// object, so both sides have to agree before any script runs.
+
+inline bool IsDevLoopbackMagicanUrl(const GURL& url) {
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || !url.has_port() ||
+      url.has_username() || url.has_password()) {
+    return false;
+  }
+  if (url.host() != "127.0.0.1" && url.host() != "localhost") {
+    return false;
+  }
+  const int port = url.IntPort();
+  return port > 0 && port <= 65535;
+}
+
+// Packaged origin, or a dev loopback when `allow_dev` is set. Any path.
+// Not a suffix match, so chrome-untrusted://magican-app.evil fails.
+inline bool IsMagicanStartupUrl(const GURL& url, bool allow_dev) {
+  return IsPackagedMagicanUiUrl(url) ||
+         (allow_dev && IsDevLoopbackMagicanUrl(url));
+}
+
+inline bool IsMagicanFeedPath(const GURL& url) {
+  std::string_view path = url.path();
+  if (path.size() > 1 && path.back() == '/') {
+    path.remove_suffix(1);
+  }
+  return path == "/home" || path == "/feed";
+}
+
+inline int MagicanQueryHexNibble(char c) {
+  if (c >= '0' && c <= '9') {
+    return c - '0';
+  }
+  if (c >= 'a' && c <= 'f') {
+    return c - 'a' + 10;
+  }
+  if (c >= 'A' && c <= 'F') {
+    return c - 'A' + 10;
+  }
+  return -1;
+}
+
+// URLSearchParams decodes %XX and turns '+' into a space. Block the decoded
+// key, not a value that happens to contain the word.
+inline std::string DecodeMagicanQueryComponent(std::string_view raw) {
+  std::string out;
+  out.reserve(raw.size());
+  for (size_t i = 0; i < raw.size(); ++i) {
+    if (raw[i] == '+') {
+      out.push_back(' ');
+      continue;
+    }
+    if (raw[i] == '%' && i + 2 < raw.size()) {
+      const int hi = MagicanQueryHexNibble(raw[i + 1]);
+      const int lo = MagicanQueryHexNibble(raw[i + 2]);
+      if (hi >= 0 && lo >= 0) {
+        out.push_back(static_cast<char>((hi << 4) | lo));
+        i += 2;
+        continue;
+      }
+    }
+    out.push_back(raw[i]);
+  }
+  return out;
+}
+
+inline bool MagicanQueryBlocksFeedFirst(std::string_view query) {
+  if (!query.empty() && query.front() == '?') {
+    query.remove_prefix(1);
+  }
+  while (!query.empty()) {
+    const size_t amp = query.find('&');
+    const std::string_view part = query.substr(0, amp);
+    const size_t eq = part.find('=');
+    const std::string key = DecodeMagicanQueryComponent(
+        eq == std::string_view::npos ? part : part.substr(0, eq));
+    if (key == "embed" || key == "native_attention" || key == "feed_item" ||
+        key == "selected_item" || key == "full_feed") {
+      return true;
+    }
+    if (amp == std::string_view::npos) {
+      break;
+    }
+    query.remove_prefix(amp + 1);
+  }
+  return false;
+}
+
+inline bool IsMagicanFeedFirstUrl(const GURL& url, bool allow_dev) {
+  return IsMagicanStartupUrl(url, allow_dev) && IsMagicanFeedPath(url) &&
+         !MagicanQueryBlocksFeedFirst(url.query());
+}
+
+}  // namespace chrome
+
+#endif  // CHROME_COMMON_MAGICAN_FEED_FIRST_URL_H_
