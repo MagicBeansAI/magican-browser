@@ -829,6 +829,8 @@
   </section>
 </main>
 
+<script src="shell-registry.js"></script>
+<script src="shell-frame.js"></script>
 <script>
 (() => {
   const $ = s => document.querySelector(s);
@@ -1907,10 +1909,17 @@
       if (OS === "both" || OS === os) {
         markup = s.screen(os,isLite ? lite : st);
       }
-      setHTML(scr,markup);
+      // Platform override: the phone retains its native status indicators, dock,
+      // tabs and OS sheets. They use the shared browser and Magican slot roles.
+      MagicanShellFrame.handset(scr, markup, os, {
+        "command.workspace": '[data-lite="jump"][data-id="doors"]',
+        "right.context": ".threadsheet, .threads",
+        "overlay.decision": ".ml-auth"
+      });
       if (MODE === "power" && markup && ["home","run","wheel"].includes(s.key)) {
         const trace = document.createElement("div");
         trace.className = "ml-power-wrap";
+        trace.dataset.slot = "right.expert";
         setHTML(trace,powerTrace());
         scr.insertBefore(trace,scr.querySelector(".main"));
       }
