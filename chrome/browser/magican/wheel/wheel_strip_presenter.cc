@@ -54,7 +54,9 @@ WheelStripPresenter::~WheelStripPresenter() {
 }
 
 bool WheelStripPresenter::CanActivate() const {
-  return true;
+  // A click must leave the browser window key. Take over checks that
+  // window after the click, and an activatable strip would be key first.
+  return false;
 }
 
 void WheelStripPresenter::OnToolbarLaidOut() {
@@ -132,7 +134,7 @@ void WheelStripPresenter::EnsureWidget() {
       views::Widget::InitParams::TYPE_POPUP);
   params.delegate = this;
   params.child = true;
-  params.activatable = views::Widget::InitParams::Activatable::kYes;
+  params.activatable = views::Widget::InitParams::Activatable::kNo;
   params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
   params.name = "WheelStrip";
   params.parent = anchor_->GetWidget()->GetNativeView();
