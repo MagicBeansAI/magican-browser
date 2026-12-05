@@ -11,6 +11,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/renderer/magican_thread_admission.h"
 #include "content/public/renderer/render_frame.h"
 #include "gin/arguments.h"
 #include "gin/converter.h"
@@ -122,11 +123,12 @@ void ThreadBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
     return;
   }
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
-  if (url.SchemeIsHTTPOrHTTPS() && url.path() == "/thread") {
-    Reset();
-    context_.Reset(v8::Isolate::GetCurrent(), context);
-    TryObserve();
+  if (!IsAdmittedThreadDocument(url)) {
+    return;
   }
+  Reset();
+  context_.Reset(v8::Isolate::GetCurrent(), context);
+  TryObserve();
 }
 
 void ThreadBindings::DidFinishLoad() {

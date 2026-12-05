@@ -14,6 +14,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "chrome/common/magican_thread_binding.mojom.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "url/gurl.h"
@@ -90,6 +91,17 @@ class ThreadBindingCapture : public content::WebContentsObserver {
 
 // Reads the one feature shared by all Phase 3 surfaces.
 bool IsThreadBindingEnabled();
+
+// A committed magican:// page, or the packaged UI origin, with no userinfo.
+// A loopback engine URL is not trusted. Capture uses the primary frame's
+// committed URL, returns that snapshot, and does not run an assist script.
+inline bool IsTrustedMagicanTopLevel(const GURL& url) {
+  if (!url.is_valid() || url.has_username() || url.has_password()) {
+    return false;
+  }
+  return url.SchemeIs("magican") || chrome::IsPackagedMagicanUiUrl(url);
+}
+
 bool CanCaptureThreadBinding(content::WebContents& source);
 
 // Native Thread and omnibox actions. Call from the action handler, using its

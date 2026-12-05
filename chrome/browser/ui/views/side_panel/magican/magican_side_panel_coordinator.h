@@ -28,7 +28,7 @@
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/memory/ref_counted.h"
 #include "chrome/common/magican_thread_binding.mojom-forward.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -195,7 +195,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void OnTabChangedAt(tabs::TabInterface* tab,
                       TabChangeType change_type) override;
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   static void BindThreadBinding(
       content::RenderFrameHost* frame,
       mojo::PendingReceiver<chrome::mojom::MagicanThreadBinding> receiver);
@@ -269,7 +269,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void OpenInBrowserTab(const GURL& url, bool user_gesture);
   void DetachObservedWebContents();
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   struct PendingThreadAction;
   struct DeliveredThreadAction;
   using RetainedThreadCapture =
@@ -320,7 +320,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   mutable uint64_t generation_ = 0;
   ui::ScopedUnownedUserData<MagicanSidePanelCoordinator>
       scoped_unowned_user_data_;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   base::ScopedObservation<SidePanelEntry, SidePanelEntryObserver>
       entry_observation_{this};
   std::unique_ptr<magican::menus::ThreadAskHandler> thread_ask_handler_;

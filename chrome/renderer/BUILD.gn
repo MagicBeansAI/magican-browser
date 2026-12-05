@@ -268,14 +268,20 @@ static_library("renderer") {
     ]
   }
 
+  if (is_mac || is_linux) {
+    sources += [
+      "magican_thread_admission.h",
+      "magican_thread_bindings.cc",
+      "magican_thread_bindings.h",
+    ]
+  }
+
   if (is_mac) {
     sources += [
       "magican_settings_bindings.cc",
       "magican_settings_bindings.h",
       "magican_theme_bindings.cc",
       "magican_theme_bindings.h",
-      "magican_thread_bindings.cc",
-      "magican_thread_bindings.h",
     ]
   }
 
@@ -642,6 +648,7 @@ source_set("unit_tests") {
     "chrome_content_renderer_client_unittest.cc",
     "chrome_render_frame_observer_unittest.cc",
     "instant_restricted_id_cache_unittest.cc",
+    "magican_thread_admission_unittest.cc",
     "media/flash_embed_rewrite_unittest.cc",
     "net/net_error_helper_core_unittest.cc",
     "tab_context_decryption_token_extension_unittest.cc",
@@ -651,6 +658,7 @@ source_set("unit_tests") {
     ":renderer",
     "//base:base_stack_sampling_profiler_test_util",
     "//base/test:test_support",
+    "//chrome/common:magican_ui_origin",
     "//chrome/test:test_support",
     "//chrome/test/base:chrome_render_view_test",
     "//components/sync_tab_context:constants",
@@ -658,6 +666,7 @@ source_set("unit_tests") {
     "//gin",
     "//gin:gin_test",
     "//testing/gtest",
+    "//url",
   ]
 
   if (enable_bound_session_credentials) {

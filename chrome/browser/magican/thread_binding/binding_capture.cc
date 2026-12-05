@@ -15,10 +15,10 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/url_policy.h"
-#include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_switches.h"
@@ -214,12 +214,16 @@ bool IsThreadBindingEnabled() {
 
 bool CanCaptureThreadBinding(content::WebContents& source) {
   auto* frame = source.GetPrimaryMainFrame();
+  Profile* profile = Profile::FromBrowserContext(source.GetBrowserContext());
   if (NoAiTab(&source) || !IsThreadBindingEnabled() || !frame ||
-      !frame->IsActive() || !frame->IsRenderFrameLive() ||
-      !IsAutomationProfile(source.GetBrowserContext())) {
+      !frame->IsActive() || !frame->IsRenderFrameLive() || !profile ||
+      !profile->IsRegularProfile() || profile->IsOffTheRecord()) {
     return false;
   }
   const GURL& url = frame->GetLastCommittedURL();
+  if (IsTrustedMagicanTopLevel(url)) {
+    return true;
+  }
   const GURL ui_origin = ResolvedUiOrigin();
   return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && !url.has_username() &&
          !url.has_password() && !menus::IsWebstorePage(url) &&
@@ -246,13 +250,30 @@ void CaptureThreadBinding(content::WebContents& source,
     std::move(callback).Run(nullptr);
     return;
   }
+  auto* main_frame = source.GetPrimaryMainFrame();
+  if (!main_frame) {
+    std::move(callback).Run(nullptr);
+    return;
+  }
+  // The primary frame's committed URL is the document. WebContents'
+  // GetLastCommittedURL is the virtual URL and can differ. A focused child
+  // does not choose this, and a trusted document does not run the assist
+  // script even when a selection is required.
+  const bool trusted_top_level =
+      IsTrustedMagicanTopLevel(main_frame->GetLastCommittedURL());
   auto snapshot = chrome::mojom::ThreadBindingSnapshot::New();
-  snapshot->url = source.GetLastCommittedURL().spec();
+  snapshot->url = (trusted_top_level ? main_frame->GetLastCommittedURL()
+                                     : source.GetLastCommittedURL())
+                      .spec();
   snapshot->window_title = base::UTF16ToUTF8(source.GetTitle());
   snapshot->tab_id = tab_id.id();
   snapshot->purpose = SnapshotPurpose(*tab);
   auto capture = std::unique_ptr<ThreadBindingCapture>(new ThreadBindingCapture(
-      *source.GetPrimaryMainFrame(), *window, std::move(snapshot)));
+      *main_frame, *window, std::move(snapshot)));
+  if (trusted_top_level) {
+    std::move(callback).Run(std::move(capture));
+    return;
+  }
   if (!selection_frame || !selection_frame->IsActive() ||
       content::WebContents::FromRenderFrameHost(selection_frame) != &source ||
       !menus::IsScriptableFrame(*selection_frame) ||

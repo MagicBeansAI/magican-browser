@@ -1,0 +1,71 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/renderer/magican_thread_admission.h"
+
+#include "build/build_config.h"
+#include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
+
+namespace magican {
+namespace {
+
+TEST(MagicanThreadAdmissionTest, AdmitsThePackagedThreadDocument) {
+  EXPECT_TRUE(IsAdmittedThreadDocument(
+      GURL("chrome-untrusted://magican-app/thread")));
+  EXPECT_TRUE(IsAdmittedThreadDocument(
+      GURL("chrome-untrusted://magican-app/thread?session=1")));
+}
+
+TEST(MagicanThreadAdmissionTest, AdmitsAnHttpThreadDocument) {
+  EXPECT_TRUE(IsAdmittedThreadDocument(GURL("https://example.com/thread")));
+  EXPECT_TRUE(IsAdmittedThreadDocument(GURL("http://127.0.0.1:3002/thread")));
+}
+
+TEST(MagicanThreadAdmissionTest, RefusesOtherChromeUntrustedPages) {
+  EXPECT_FALSE(IsAdmittedThreadDocument(
+      GURL("chrome-untrusted://magican-app/side-panel")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(
+      GURL("chrome-untrusted://magican-app/thread/")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(
+      GURL("chrome-untrusted://magican-app/thread/extra")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(
+      GURL("chrome-untrusted://other-host/thread")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(
+      GURL("chrome-untrusted://magican-app:443/thread")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(GURL("magican://thread")));
+}
+
+TEST(MagicanThreadAdmissionTest, RefusesUserinfo) {
+  EXPECT_FALSE(IsAdmittedThreadDocument(
+      GURL("chrome-untrusted://user@magican-app/thread")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(
+      GURL("https://user:pass@example.com/thread")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(GURL()));
+}
+
+// RenderFrameCreated constructs ThreadBindings for a Mac or Linux main frame
+// in the same commit as these sources. SettingsBindings and ThemeBindings
+// stay inside the Mac guard. DidFinishLoad retries TryObserve only after
+// DidCreateScriptContext has stored an admitted context. GetBinding returns
+// an empty update when its remote is not connected. Those renderer paths
+// were not executed in this slice.
+
+TEST(MagicanThreadAdmissionTest, InstallFlagsMatchThePlatformGuards) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  EXPECT_TRUE(kInstallThreadBindings);
+#else
+  EXPECT_FALSE(kInstallThreadBindings);
+#endif
+#if BUILDFLAG(IS_MAC)
+  EXPECT_TRUE(kInstallSettingsBindings);
+  EXPECT_TRUE(kInstallThemeBindings);
+#else
+  EXPECT_FALSE(kInstallSettingsBindings);
+  EXPECT_FALSE(kInstallThemeBindings);
+#endif
+}
+
+}  // namespace
+}  // namespace magican

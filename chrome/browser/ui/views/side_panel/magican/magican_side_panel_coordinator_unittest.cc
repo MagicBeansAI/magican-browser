@@ -4,8 +4,11 @@
 
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 
+#include "chrome/browser/ui/views/side_panel/magican/magican_panel_document_path.h"
+
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/test/scoped_command_line.h"
 #include "build/build_config.h"
@@ -26,10 +29,12 @@ GURL DefaultUiOrigin() {
 
 }  // namespace
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/test/scoped_feature_list.h"
-#include "chrome/browser/ui/views/side_panel/magican/magican_thread_action_state.h"
 #include "chrome/common/magican_features.h"
+#endif
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/views/side_panel/magican/magican_thread_action_state.h"
 #endif
 
 TEST(MagicanSidePanelCoordinatorTest, ResolveUiOriginAcceptsLoopbackHttpOnly) {
@@ -336,7 +341,14 @@ TEST(MagicanSidePanelCoordinatorTest, FormatsTheBindTicketMessage) {
             MagicanSidePanelCoordinator::BindTicketMessage(42, "", ""));
 }
 
-#if BUILDFLAG(IS_MAC)
+TEST(MagicanPanelDocumentPathTest, SelectsTheThreadDocumentWhenEnabled) {
+  EXPECT_EQ(std::string_view("/thread"),
+            magican::MagicanPanelDocumentPath(true));
+  EXPECT_EQ(std::string_view("/side-panel"),
+            magican::MagicanPanelDocumentPath(false));
+}
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
   const GURL origin("http://localhost:5173");
   const GURL thread("http://localhost:5173/thread?session=existing");

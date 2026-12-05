@@ -2,7 +2,9 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-assert(is_mac)
+# Linux browser tests already depend on this target. Android cannot: menus
+# and purposes assert !is_android.
+assert(!is_android)
 
 source_set("thread_binding") {
   sources = [
@@ -11,22 +13,32 @@ source_set("thread_binding") {
   ]
   public_deps = [
     "//base",
+    "//chrome/common:magican_ui_origin",
     "//chrome/common:mojo_bindings",
     "//content/public/browser",
     "//url",
   ]
   deps = [
     "//chrome/browser/magican/automation:core",
-    "//chrome/browser/magican/common",
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/menus",
     "//chrome/browser/magican/purposes",
+    "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common",
     "//chrome/common:magican_features",
-    "//chrome/common:magican_ui_origin",
     "//components/sessions",
     "//components/tabs:public",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "binding_capture_unittest.cc" ]
+  deps = [
+    ":thread_binding",
+    "//testing/gtest",
+    "//url",
   ]
 }

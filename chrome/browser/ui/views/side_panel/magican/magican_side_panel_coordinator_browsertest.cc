@@ -36,8 +36,9 @@
 
 namespace {
 
-// CanCaptureThreadBinding fail-closes unless this profile is the automation
-// profile. The socket host is what registers that in a normal launch.
+// Capture accepts this regular browser profile. This link is the older
+// automation fixture; it is not what admits the page. An off-the-record
+// profile stays refused.
 class ThreadPanelAutomationLink : public magican::AutomationLink {
  public:
   explicit ThreadPanelAutomationLink(Profile* profile) : profile_(profile) {

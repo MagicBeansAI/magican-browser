@@ -33,6 +33,7 @@
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/side_panel/magican/magican_panel_document_path.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/sessions/content/session_tab_helper.h"
@@ -57,7 +58,7 @@
 #include "ui/views/controls/webview/webview.h"
 #include "url/origin.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/memory/self_deleting.h"
 #include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
@@ -75,9 +76,12 @@ constexpr char kSidePanelPath[] = "/side-panel";
 constexpr char kOfflineUiHost[] = "magican-offline";
 constexpr char kEmptyTabFragment[] = "tab=";
 constexpr char kThreadPath[] = "/thread";
+static_assert(magican::kMagicanSidePanelPath ==
+              std::string_view(kSidePanelPath));
+static_assert(magican::kMagicanThreadPath == std::string_view(kThreadPath));
 
 bool ThreadBindingEnabled() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   return magican::IsThreadBindingEnabled();
 #else
   return false;
@@ -444,7 +448,7 @@ std::string MagicanSidePanelCoordinator::FormatTabFragment(
   return base::StrCat({"tab=", base::NumberToString(tab_id)});
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 struct MagicanSidePanelCoordinator::PendingThreadAction {
   uint64_t generation = 0;
   chrome::mojom::ThreadActionKind kind;
@@ -471,7 +475,7 @@ MagicanSidePanelCoordinator::MagicanSidePanelCoordinator(
       base::BindRepeating(&MagicanSidePanelCoordinator::CreateMagicanWebView,
                           base::Unretained(this)),
       /*default_content_width_callback=*/base::NullCallback()));
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (ThreadBindingEnabled()) {
     entry_observation_.Observe(registry->GetEntryForKey(
         SidePanelEntry::Key(SidePanelEntry::Id::kMagican)));
@@ -493,7 +497,7 @@ MagicanSidePanelCoordinator::MagicanSidePanelCoordinator(
 }
 
 MagicanSidePanelCoordinator::~MagicanSidePanelCoordinator() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   entry_observation_.Reset();
   thread_ask_handler_.reset();
 #endif
@@ -526,7 +530,7 @@ void MagicanSidePanelCoordinator::OnTabStripModelChanged(
     TabStripModel* tab_strip_model,
     const TabStripModelChange& change,
     const TabStripSelectionChange& selection) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (ThreadBindingEnabled()) {
     if (change.type() == TabStripModelChange::kRemoved) {
       for (const auto& removed : change.GetRemove()->contents) {
@@ -637,7 +641,7 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   if (own_push) {
     ClearPendingPush();
   }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (!navigation_handle->IsSameDocument() &&
       (!navigation_handle->HasCommitted() ||
        navigation_handle->IsErrorPage())) {
@@ -656,7 +660,7 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   if (!navigation_handle->HasCommitted() && !own_push) {
     return;
   }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (ThreadBindingEnabled() && navigation_handle->HasCommitted()) {
     UpdateThreadDocument(*navigation_handle);
   }
@@ -682,7 +686,7 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
 }
 
 void MagicanSidePanelCoordinator::WebContentsDestroyed() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   thread_document_ = content::WeakDocumentPtr();
   ClearThreadBindings();
 #endif
@@ -731,7 +735,8 @@ GURL MagicanSidePanelCoordinator::GetUiOrigin() {
 GURL MagicanSidePanelCoordinator::BuildSidePanelUrl(
     std::string_view fragment) const {
   GURL::Replacements replacements;
-  replacements.SetPathStr(ThreadBindingEnabled() ? kThreadPath : kSidePanelPath);
+  replacements.SetPathStr(
+      magican::MagicanPanelDocumentPath(ThreadBindingEnabled()));
   replacements.SetRefStr(fragment);
   return GetUiOrigin().ReplaceComponents(replacements);
 }
@@ -833,7 +838,7 @@ void MagicanSidePanelCoordinator::RenderFrameCreated(
   // it behind.
   if (render_frame_host && render_frame_host->GetParentOrOuterDocument()) {
     click_.reset();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     if (ThreadBindingEnabled()) {
       // A same-origin child could access the parent's JS API. Revoke this
       // snapshot for the panel before a new child can use it.
@@ -847,7 +852,7 @@ void MagicanSidePanelCoordinator::RenderFrameDeleted(
     content::RenderFrameHost* render_frame_host) {
   if (render_frame_host && render_frame_host->GetParentOrOuterDocument()) {
     click_.reset();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     if (ThreadBindingEnabled()) {
       // Re-evaluate after the child is out of the primary frame tree.
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
@@ -888,7 +893,7 @@ void MagicanSidePanelCoordinator::HandleBindTicketRequest(
   std::string ticket;
   int tab_id = 0;
   bool admitted_path = true;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (navigation_handle->GetURL().path() == kThreadPath) {
     admitted_path = IsThreadPanelShowing() && IsThreadDocument(*frame);
   }
@@ -978,7 +983,7 @@ void MagicanSidePanelCoordinator::OpenInBrowserTab(const GURL& url,
 }
 
 void MagicanSidePanelCoordinator::DetachObservedWebContents() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   thread_document_ = content::WeakDocumentPtr();
 #endif
   side_panel_marked_ = false;
@@ -990,7 +995,7 @@ void MagicanSidePanelCoordinator::DetachObservedWebContents() {
   click_.reset();
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
 namespace {
 
@@ -1550,4 +1555,4 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
   }
   NotifyThreadBindingChanged();
 }
-#endif  // BUILDFLAG(IS_MAC)
+#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
