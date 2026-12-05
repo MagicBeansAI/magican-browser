@@ -228,6 +228,8 @@ TEST_F(WheelControllerTest, UserTakeoverHoldsOnlyThisTabAndRun) {
   const auto other = Read(kOtherTab);
 
   controller_.TakeWheelOnUserInput(kTab);
+  EXPECT_TRUE(controller_.HasUserHold(kTab));
+  EXPECT_FALSE(controller_.HasUserHold(kOtherTab));
   const auto held = Read(kTab);
   EXPECT_EQ(held.driver, WheelDriver::kYou);
   EXPECT_EQ(registry_.GetControl(kTab), Control::kAgent);

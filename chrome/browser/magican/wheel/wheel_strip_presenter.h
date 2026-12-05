@@ -1,0 +1,77 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STRIP_PRESENTER_H_
+#define CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STRIP_PRESENTER_H_
+
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "base/memory/raw_ptr.h"
+#include "chrome/browser/magican/automation/lane_observers.h"
+#include "chrome/browser/magican/automation/tab_key.h"
+#include "chrome/browser/magican/wheel/wheel_strip_model.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/views/widget/widget_delegate.h"
+
+class BrowserWindowInterface;
+
+namespace views {
+class View;
+class Widget;
+}  // namespace views
+
+namespace magican::wheel {
+
+class WheelStripView;
+
+// Owns the status.wheel strip. The strip is not a toolbar child: the toolbar
+// layout manager would place it in the button row. A child popup follows the
+// toolbar's screen bounds instead. It does not approve, deny, or release a
+// hold.
+class WheelStripPresenter : public views::WidgetDelegate,
+                            public automation::LaneStatusObserver {
+ public:
+  WheelStripPresenter(BrowserWindowInterface* browser, views::View* anchor);
+  WheelStripPresenter(const WheelStripPresenter&) = delete;
+  WheelStripPresenter& operator=(const WheelStripPresenter&) = delete;
+  ~WheelStripPresenter() override;
+
+  void OnToolbarLaidOut();
+
+  // views::WidgetDelegate:
+  bool CanActivate() const override;
+
+  // automation::LaneStatusObserver:
+  void OnLaneStatusChanged(const automation::LaneStatus& status) override;
+  void OnLaneStatusCleared(const std::string& lane) override;
+  void OnLaneRevoked(const std::string& lane) override;
+  void OnLaneRunEnded(const std::string& lane) override;
+
+ private:
+  void Refresh();
+  void EnsureWidget();
+  void EnsureStatusObserver();
+  void WatchTab(automation::TabKey tab);
+  void OnWheelChanged();
+  void OnStripCall(WheelStripCall call);
+  gfx::Rect StripBounds() const;
+
+  const raw_ptr<BrowserWindowInterface> browser_;
+  const raw_ptr<views::View> anchor_;
+  std::unique_ptr<views::Widget> widget_;
+  raw_ptr<WheelStripView> strip_ = nullptr;
+  std::optional<automation::TabKey> tab_key_;
+  std::optional<std::string> lane_;
+  std::string execution_id_;
+  WheelStripDecision decision_;
+  std::unique_ptr<WheelStateObservation> wheel_watch_;
+  bool refreshing_ = false;
+  bool observing_status_ = false;
+};
+
+}  // namespace magican::wheel
+
+#endif  // CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STRIP_PRESENTER_H_

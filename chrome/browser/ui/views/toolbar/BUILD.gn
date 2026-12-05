@@ -255,6 +255,7 @@ source_set("impl") {
     "//chrome/browser/glic/browser_ui/activity_list_bubble:controller",
     "//chrome/browser/glic/browser_ui/activity_list_bubble:ui",
     "//chrome/browser/lifetime",
+    "//chrome/browser/magican/wheel:strip",
     "//chrome/browser/media/router:media_router_feature",
     "//chrome/browser/performance_manager/public/user_tuning",
     "//chrome/browser/prefs",

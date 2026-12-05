@@ -131,6 +131,11 @@ class BrowserAutomationHost : public AutomationHost,
 
   // AutomationHost:
   LaneRegistry& registry() override;
+  // The strip calls TakeWheelOnUserInput and RequestResume. It does not
+  // release a hold.
+  wheel::WheelController* wheel_controller() {
+    return wheel_controller_.get();
+  }
   std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override;
   bool HasNativeScroll() const override;
   PreparedNativeScroll PrepareNativeScroll(const std::string& lane,

@@ -1,0 +1,99 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/wheel/wheel_strip_model.h"
+
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::wheel {
+namespace {
+
+WheelStripInput Driving() {
+  WheelStripInput input;
+  input.wheel_ui_enabled = true;
+  input.provider_installed = true;
+  input.driver = WheelDriver::kMagican;
+  input.window_active = true;
+  input.tab_visible = true;
+  return input;
+}
+
+TEST(WheelStripModelTest, HiddenWithoutPhase3OrAProvider) {
+  WheelStripInput input = Driving();
+  input.wheel_ui_enabled = false;
+  EXPECT_FALSE(DecideWheelStrip(input).visible);
+  input.wheel_ui_enabled = true;
+  input.provider_installed = false;
+  EXPECT_FALSE(DecideWheelStrip(input).visible);
+}
+
+TEST(WheelStripModelTest, TakeOverCallsOnlyWhenTheWindowAndTabAreReady) {
+  const WheelStripDecision ready = DecideWheelStrip(Driving());
+  EXPECT_EQ(ready.action, WheelStripAction::kTakeOver);
+  EXPECT_TRUE(ready.action_enabled);
+  EXPECT_EQ(CallFor(ready), WheelStripCall::kTakeOver);
+  EXPECT_EQ(ready.message, "Magican has the wheel");
+
+  WheelStripInput inactive = Driving();
+  inactive.window_active = false;
+  const WheelStripDecision denied = DecideWheelStrip(inactive);
+  EXPECT_EQ(denied.action, WheelStripAction::kTakeOver);
+  EXPECT_FALSE(denied.action_enabled);
+  EXPECT_EQ(denied.disabled_reason, "The window is not active");
+  EXPECT_EQ(CallFor(denied), WheelStripCall::kNone);
+
+  WheelStripInput hidden = Driving();
+  hidden.tab_visible = false;
+  const WheelStripDecision tab = DecideWheelStrip(hidden);
+  EXPECT_FALSE(tab.action_enabled);
+  EXPECT_EQ(tab.disabled_reason, "The tab is not visible");
+  EXPECT_EQ(CallFor(tab), WheelStripCall::kNone);
+}
+
+TEST(WheelStripModelTest, HandBackAndResumeAreTheResumeCall) {
+  WheelStripInput held = Driving();
+  held.driver = WheelDriver::kYou;
+  held.user_hold = true;
+  const WheelStripDecision hand = DecideWheelStrip(held);
+  EXPECT_EQ(hand.action, WheelStripAction::kHandBack);
+  EXPECT_EQ(CallFor(hand), WheelStripCall::kResume);
+  EXPECT_EQ(hand.message, "You have control");
+
+  held.user_hold = false;
+  const WheelStripDecision resume = DecideWheelStrip(held);
+  EXPECT_EQ(resume.action, WheelStripAction::kResume);
+  EXPECT_EQ(CallFor(resume), WheelStripCall::kResume);
+}
+
+TEST(WheelStripModelTest, NeedsYouDoesNotTakeTheWheelOrShowTheGuard) {
+  WheelStripInput input = Driving();
+  input.driver = WheelDriver::kNeedsYou;
+  const WheelStripDecision decision = DecideWheelStrip(input);
+  EXPECT_FALSE(decision.guard);
+  EXPECT_EQ(decision.message, "Needs you");
+  EXPECT_EQ(decision.action, WheelStripAction::kTakeOver);
+  EXPECT_FALSE(decision.action_enabled);
+  EXPECT_EQ(decision.disabled_reason, "Magican is waiting on you");
+  EXPECT_EQ(CallFor(decision), WheelStripCall::kNone);
+}
+
+TEST(WheelStripModelTest, SubmissionGuardHidesTheWheelControls) {
+  WheelStripInput input = Driving();
+  input.submission_request_id = "req-1";
+  const WheelStripDecision guard = DecideWheelStrip(input);
+  EXPECT_TRUE(guard.visible);
+  EXPECT_TRUE(guard.guard);
+  EXPECT_EQ(guard.action, WheelStripAction::kNone);
+  EXPECT_EQ(CallFor(guard), WheelStripCall::kNone);
+  EXPECT_EQ(guard.message, "Submission guard · Agent stopped at Submit");
+
+  input.submission_request_id = "";
+  EXPECT_FALSE(DecideWheelStrip(input).guard);
+  input.submission_request_id = std::nullopt;
+  input.driver = WheelDriver::kNeedsYou;
+  EXPECT_FALSE(DecideWheelStrip(input).guard);
+}
+
+}  // namespace
+}  // namespace magican::wheel

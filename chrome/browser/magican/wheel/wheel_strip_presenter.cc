@@ -1,0 +1,231 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/wheel/wheel_strip_presenter.h"
+
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/wheel/wheel_controller.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
+#include "chrome/browser/magican/wheel/wheel_strip_view.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "components/tabs/public/tab_interface.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/views/view.h"
+#include "ui/views/widget/widget.h"
+
+namespace magican::wheel {
+namespace {
+
+constexpr int kStripHeight = 36;
+
+}  // namespace
+
+WheelStripPresenter::WheelStripPresenter(BrowserWindowInterface* browser,
+                                         views::View* anchor)
+    : browser_(browser), anchor_(anchor) {
+  // A framed window would paint a title bar over this strip, and Show()
+  // would take activation. Take over stays disabled while the browser window
+  // is inactive, so the strip stays inactive until the button is clicked.
+  SetCanResize(false);
+  SetCanMaximize(false);
+  SetCanMinimize(false);
+  SetShowCloseButton(false);
+  SetShowTitle(false);
+  SetTitle(u"Wheel");
+}
+
+WheelStripPresenter::~WheelStripPresenter() {
+  if (observing_status_) {
+    if (automation::BrowserAutomationHost* host =
+            automation::GetBrowserAutomationHost()) {
+      host->registry().observers().RemoveStatusObserver(this);
+    }
+    observing_status_ = false;
+  }
+  // The widget owns the contents view. Clear the pointer before that view
+  // is freed, or the raw_ptr is dangling when this object finishes.
+  strip_ = nullptr;
+  widget_.reset();
+}
+
+bool WheelStripPresenter::CanActivate() const {
+  // A click must leave the browser window key. Take over checks that
+  // window after the click, and an activatable strip would be key first.
+  return false;
+}
+
+void WheelStripPresenter::OnToolbarLaidOut() {
+  Refresh();
+}
+
+void WheelStripPresenter::OnLaneStatusChanged(
+    const automation::LaneStatus& status) {
+  Refresh();
+}
+
+void WheelStripPresenter::OnLaneStatusCleared(const std::string& lane) {
+  Refresh();
+}
+
+void WheelStripPresenter::OnLaneRevoked(const std::string& lane) {
+  Refresh();
+}
+
+void WheelStripPresenter::OnLaneRunEnded(const std::string& lane) {
+  Refresh();
+}
+
+void WheelStripPresenter::EnsureStatusObserver() {
+  if (observing_status_) {
+    return;
+  }
+  automation::BrowserAutomationHost* host =
+      automation::GetBrowserAutomationHost();
+  if (!host) {
+    return;
+  }
+  host->registry().observers().AddStatusObserver(this);
+  observing_status_ = true;
+}
+
+void WheelStripPresenter::WatchTab(automation::TabKey tab) {
+  if (wheel_watch_ && tab_key_ == tab) {
+    return;
+  }
+  // The first snapshot is delivered before WatchWheel returns. Refresh ignores
+  // that re-entry and then reads the provider itself.
+  wheel_watch_ = std::make_unique<WheelStateObservation>(
+      tab, base::BindRepeating(&WheelStripPresenter::OnWheelChanged,
+                               base::Unretained(this)));
+}
+
+void WheelStripPresenter::OnWheelChanged() {
+  Refresh();
+}
+
+gfx::Rect WheelStripPresenter::StripBounds() const {
+  if (!anchor_) {
+    return gfx::Rect();
+  }
+  const gfx::Rect toolbar = anchor_->GetBoundsInScreen();
+  if (toolbar.IsEmpty()) {
+    return gfx::Rect();
+  }
+  return gfx::Rect(toolbar.x(), toolbar.bottom(), toolbar.width(),
+                   kStripHeight);
+}
+
+void WheelStripPresenter::EnsureWidget() {
+  if (widget_ || !anchor_ || !anchor_->GetWidget()) {
+    return;
+  }
+  auto strip = std::make_unique<WheelStripView>(base::BindRepeating(
+      &WheelStripPresenter::OnStripCall, base::Unretained(this)));
+  strip_ = SetContentsView(std::move(strip));
+
+  widget_ = std::make_unique<views::Widget>();
+  views::Widget::InitParams params(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+      views::Widget::InitParams::TYPE_POPUP);
+  params.delegate = this;
+  params.child = true;
+  params.activatable = views::Widget::InitParams::Activatable::kNo;
+  params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
+  params.name = "WheelStrip";
+  params.parent = anchor_->GetWidget()->GetNativeView();
+  params.bounds = StripBounds();
+  widget_->Init(std::move(params));
+  widget_->MakeCloseSynchronous(
+      base::BindOnce([](views::Widget::ClosedReason) {}));
+}
+
+void WheelStripPresenter::Refresh() {
+  if (refreshing_) {
+    return;
+  }
+  refreshing_ = true;
+  EnsureStatusObserver();
+
+  WheelStripInput input;
+  input.wheel_ui_enabled = IsWheelUiEnabled();
+  input.provider_installed = HasWheelStateProvider();
+  lane_.reset();
+  execution_id_.clear();
+  tabs::TabInterface* tab =
+      browser_ ? browser_->GetActiveTabInterface() : nullptr;
+  if (tab) {
+    const automation::TabKey key = tab->GetHandle().raw_value();
+    input.window_active = browser_->IsActive();
+    input.tab_visible = tab->IsVisible();
+    WatchTab(key);
+    tab_key_ = key;
+    input.driver = ReadWheelState(key).driver;
+    if (automation::BrowserAutomationHost* host =
+            automation::GetBrowserAutomationHost()) {
+      if (WheelController* controller = host->wheel_controller()) {
+        input.user_hold = controller->HasUserHold(key);
+      }
+      if (std::optional<std::string> lane = host->registry().LaneOf(key);
+          lane && host->registry().RunIsOpen(*lane)) {
+        lane_ = lane;
+        if (const automation::LaneStatus* status =
+                host->registry().observers().GetStatus(*lane)) {
+          execution_id_ = status->execution_id;
+          if (status->submission_request_id &&
+              !status->submission_request_id->empty()) {
+            input.submission_request_id = status->submission_request_id;
+          }
+        }
+      }
+    }
+  } else {
+    wheel_watch_.reset();
+    tab_key_.reset();
+  }
+
+  decision_ = DecideWheelStrip(input);
+  if (!StripBounds().IsEmpty()) {
+    EnsureWidget();
+  }
+  if (widget_ && strip_) {
+    strip_->SetDecision(decision_);
+    const gfx::Rect bounds = StripBounds();
+    if (!bounds.IsEmpty()) {
+      widget_->SetBounds(bounds);
+    }
+    const bool show = decision_.visible && !bounds.IsEmpty();
+    if (show && !widget_->IsVisible()) {
+      widget_->ShowInactive();
+    } else if (!show && widget_->IsVisible()) {
+      widget_->Hide();
+    }
+  }
+  refreshing_ = false;
+}
+
+void WheelStripPresenter::OnStripCall(WheelStripCall requested) {
+  Refresh();
+  if (CallFor(decision_) != requested || !tab_key_) {
+    return;
+  }
+  automation::BrowserAutomationHost* host =
+      automation::GetBrowserAutomationHost();
+  if (!host || !host->wheel_controller()) {
+    return;
+  }
+  WheelController* controller = host->wheel_controller();
+  if (requested == WheelStripCall::kTakeOver) {
+    controller->TakeWheelOnUserInput(*tab_key_);
+  } else if (requested == WheelStripCall::kResume && lane_ &&
+             !execution_id_.empty()) {
+    controller->RequestResume(*tab_key_, *lane_, execution_id_);
+  }
+  Refresh();
+}
+
+}  // namespace magican::wheel

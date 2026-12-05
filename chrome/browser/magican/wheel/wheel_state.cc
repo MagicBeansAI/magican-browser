@@ -35,6 +35,10 @@ void SetWheelStateProvider(WheelStateProvider* provider) {
   Slot().changed.Notify();
 }
 
+bool HasWheelStateProvider() {
+  return Slot().provider != nullptr;
+}
+
 bool IsWheelUiEnabled() {
   return base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3);
 }

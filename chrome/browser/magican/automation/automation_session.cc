@@ -2166,10 +2166,13 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
       FindOptional(params, "controlRequestId");
   const base::Value* handoff_target_id =
       FindOptional(params, "handoffTargetId");
+  const base::Value* submission_request_id =
+      FindOptional(params, "submissionRequestId");
   if ((escalation && !escalation->is_string()) ||
       (input_type && !input_type->is_string()) ||
       (control_request_id && !control_request_id->is_string()) ||
-      (handoff_target_id && !handoff_target_id->is_string())) {
+      (handoff_target_id && !handoff_target_id->is_string()) ||
+      (submission_request_id && !submission_request_id->is_string())) {
     SendError(id, kErrorInvalidParams,
               "optional status fields must be strings");
     return;
@@ -2193,6 +2196,13 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
     }
     if (handoff_target_id) {
       lane_status.handoff_target_id = handoff_target_id->GetString();
+    }
+    // Empty and missing leave the field unset. needs_user and
+    // browser_handoff do not invent a submission id.
+    if (submission_request_id &&
+        !submission_request_id->GetString().empty()) {
+      lane_status.submission_request_id =
+          submission_request_id->GetString();
     }
     if (host_->AcceptsLaneStatus(lane_status)) {
       host_->registry().observers().SetStatus(std::move(lane_status));
