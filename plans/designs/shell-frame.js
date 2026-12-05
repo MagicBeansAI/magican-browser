@@ -154,6 +154,15 @@ const MagicanShellFrame = (() => {
       ${box("command.address", address, 'class="address"')}`;
   }
 
+  function setupWindow() {
+    const mark = '<img src="brand/mark-onboarding-star.svg" alt="">Magican';
+    return `${box("setup.title", mark, 'class="window-title" id="welcome-window"')}
+      <div class="chrome" id="browser-chrome" aria-hidden="true" hidden>${setupChrome()}</div>
+      ${box("setup.title", "", 'class="steps" id="steps" aria-label="Setup progress"', "ol")}
+      ${box("stage.content", "", 'class="stage" id="stage"')}
+      ${box("setup.navigation", "", 'class="foot" id="flow-footer"', "footer")}`;
+  }
+
   // Isolated chrome examples and platform adaptations keep their scene-authored
   // children. These helpers mount them using the same registered slots.
   function attach(root, mapping) {
@@ -163,5 +172,5 @@ const MagicanShellFrame = (() => {
     }
   }
 
-  return { variants, key, box, desktop, mountDesktop, setupChrome, attach };
+  return { variants, key, box, desktop, mountDesktop, setupWindow, attach };
 })();
