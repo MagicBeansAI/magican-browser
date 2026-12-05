@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>First days and the living star · Magican</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="launch-mark.css">
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1d312a; --secondary: #53655b; --paper: #f6f1e7; --white: #fffdf7;
+    --green: #285443; --dark: #172924; --line: #dbdfd4; --mint: #e3ece1;
+    --gold: #f0e1ae; --brass: #866935;
+    --dur-quick: 160ms; --dur-base: 280ms; --dur-handoff: 350ms; --dur-launch: 1000ms;
+    --dur-reward: 900ms; --dur-think: 1200ms; --delay-think: 300ms; --stagger: 40ms;
+    --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-inout: cubic-bezier(0.45, 0, 0.55, 1);
+    --spring-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --spring-bouncy: linear(0, 0.25 5%, 0.75 13%, 1.08 22%, 1.12 28%, 1.02 40%, 0.98 50%, 1.01 62%, 1);
+    --serif: "Georgia", serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+  button, input { font: inherit; }
+  button { cursor: pointer; color: inherit; }
+  button:focus-visible, input:focus-visible { outline: 2px solid #a97813; outline-offset: 3px; }
+  button:disabled { cursor: default; opacity: .55; }
+  .deck { max-width: 1220px; margin: auto; padding: 34px clamp(14px, 4vw, 52px) 60px; }
+  .intro { display: flex; gap: 22px; justify-content: space-between; align-items: end; margin-bottom: 25px; }
+  .intro h1 { margin: 0 0 4px; font: 400 clamp(32px, 5.5vw, 61px)/1.04 var(--serif); letter-spacing: -.05em; }
+  .intro p { margin: 7px 0 0; color: var(--secondary); font-size: 15px; }
+  .options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-bottom: 14px; }
+  .option {
+    display: grid; grid-template-columns: 32px 1fr; gap: 10px; text-align: left;
+    background: #fff9ee; border: 1px solid var(--line); border-radius: 11px; padding: 12px;
+  }
+  .option[aria-pressed="true"] { background: var(--mint); border-color: #6f9483; }
+  .option strong, .option small { display: block; }
+  .option small { color: var(--secondary); margin-top: 2px; }
+  .letter { align-self: start; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--dark); color: white; font-family: var(--serif); }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; margin: 0 0 12px; }
+  .group { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .warm { display: flex; gap: 4px; align-items: center; font-size: 12px; }
+  .control, .journey button { background: transparent; border: 1px solid #cbd2c6; border-radius: 7px; padding: 5px 10px; }
+  .control:hover, .journey button:hover { background: var(--mint); }
+  .journey button[aria-pressed="true"], .control[aria-pressed="true"] { color: #fff; background: var(--green); border-color: var(--green); }
+  #replay { color: #fff; background: var(--dark); border-color: var(--dark); }
+  .window { overflow: hidden; background: var(--white); border: 1px solid #20312b; border-radius: 15px; box-shadow: 0 24px 54px #233b2d24; }
+  .chrome { background: var(--dark); color: #edf5ea; }
+  .tabbar, .address { display: flex; gap: 8px; align-items: center; padding: 9px 13px; }
+  .tabbar { padding-bottom: 0; }
+  .lights { display: flex; gap: 5px; margin: 0 10px 0 1px; }
+  .lights i { width: 9px; height: 9px; border-radius: 50%; background: #a66c5f; }
+  .lights i:nth-child(2) { background: #b29359; } .lights i:nth-child(3) { background: #74977b; }
+  .tab, .chrome-button { border: 0; background: transparent; color: #dde9dd; padding: 6px 10px; border-radius: 7px; white-space: nowrap; }
+  .tab { border-radius: 7px 7px 0 0; }
+  .tab[aria-pressed="true"], .tab:hover, .chrome-button:hover { background: #334e42; color: white; }
+  .tab:disabled { visibility: hidden; }
+  .address { border-top: 1px solid #31463d; background: #243b32; }
+  .omni { display: flex; min-width: 0; flex: 1; padding: 3px; gap: 4px; border: 1px solid #5d7065; border-radius: 8px; background: #152822; }
+  .omni .group { flex: 0 0 auto; flex-wrap: nowrap; }
+  .omni input { width: 100%; min-width: 60px; background: transparent; color: white; border: 0; padding: 2px 7px; }
+  .omni input::placeholder { color: #a9bcaf; }
+  .verb { border: 0; padding: 3px 6px; border-radius: 5px; color: #d7e6d8; background: transparent; }
+  .verb[aria-pressed="true"] { background: #466453; color: white; }
+  .surface { min-height: 528px; position: relative; }
+  .welcome { min-height: 528px; display: grid; place-content: center; text-align: center; padding: 24px; background: radial-gradient(ellipse at 50% 30%, #faeac5, transparent 62%), var(--white); }
+  .brand-slot { width: 78px; height: 78px; }
+  .welcome .brand-slot { width: 115px; height: 115px; margin: 0 auto 12px; }
+  .mascot { width: 100%; height: 100%; display: block; position: relative; border: 0; background: none; padding: 0; }
+  .mascot .portrait, .mascot .logo { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .mascot .shadow { fill: #66472b; opacity: .15; }
+  .mascot :is(.limbs, .bridge, .smile) { fill: none; stroke: #442935; stroke-linecap: round; stroke-width: 3.1; }
+  .mascot .limbs { stroke-width: 5; }
+  .mascot .body { stroke: #d88f37; stroke-width: 1.5; }
+  .mascot .sheen { fill: none; stroke: #fff9d9; opacity: .71; stroke-width: 3; stroke-linecap: round; }
+  .mascot .lens { fill: #fff7e4; stroke: #442935; stroke-width: 3.1; }
+  .mascot .eyes { fill: #442935; transform-box: fill-box; transform-origin: center; }
+  .mascot .glint { fill: #fffdf7; }
+  .mascot .cheeks { fill: #f58c92; opacity: .85; }
+  .mascot .mouth, .mascot .spark { display: none; }
+  .mascot .spark { fill: #5d6650; }
+  .mascot .spark path { fill: none; stroke: #5d6650; stroke-linecap: round; stroke-width: 1.9; }
+  .mascot[data-state="thinking"] .portrait { animation: think var(--dur-think) var(--ease-inout) infinite; }
+  .mascot[data-state="thinking"] .thinking, .mascot[data-state="listening"] .listening { display: inline; }
+  html[data-background] .mascot .portrait { animation-play-state: paused; }
+  @keyframes think { 50% { transform: translateY(-3%); } }
+  .welcome h2, .greeting h2, .article h2 { margin: 0; font: 400 clamp(29px, 4vw, 47px)/1.06 var(--serif); letter-spacing: -.045em; }
+  .welcome p { margin: 9px auto 18px; max-width: 330px; color: var(--secondary); }
+  .primary { background: var(--green); color: white; border: 1px solid var(--green); padding: 7px 12px; border-radius: 7px; }
+  .primary:hover { background: #1e4737; }
+  .feed-layout { display: grid; min-height: 528px; grid-template-columns: 178px minmax(0, 1fr); }
+  .feed-layout.rail-closed { grid-template-columns: minmax(0, 1fr); }
+  .rail { padding: 20px 13px; background: #eaf0e7; border-right: 1px solid #d2ddd1; }
+  .rail h2 { margin: 0 0 12px; font: 400 23px var(--serif); }
+  .rail h3 { margin: 18px 0 5px; font: 650 12px system-ui; color: var(--secondary); }
+  .rail button { display: block; width: 100%; padding: 6px 4px; border: 0; background: transparent; text-align: left; border-radius: 5px; }
+  .rail button:hover { background: #dce9de; }
+  .rail .presence { color: #3b6650; font-size: 12px; }
+  .feed { min-width: 0; padding: 20px clamp(15px, 4vw, 48px) 24px; }
+  .feed[data-mode="lite"] > * { max-width: 685px; margin-left: auto; margin-right: auto; }
+  .greeting { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 12px; }
+  .greeting p { color: var(--secondary); margin: 4px 0 0; }
+  .whisper { font-size: 13px; min-height: 20px; color: #3c684f; margin: 0; }
+  .star-actions { display: flex; gap: 5px; flex-wrap: wrap; padding: 4px 0; margin: 2px 0 3px 90px; }
+  .star-actions[hidden] { display: flex !important; visibility: hidden; }
+  .star-actions button { padding: 4px 8px; }
+  .feed-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 8px; align-items: start; }
+  .feed[data-mode="work"] .feed-grid { grid-template-columns: minmax(0, 1fr) minmax(140px, 34%); }
+  .result, .starter { width: 100%; border: 1px solid #c9d6c7; border-radius: 10px; background: #f0f5eb; text-align: left; padding: 12px 15px; }
+  .result:hover, .starter:hover { border-color: #77a28d; }
+  .result strong, .starter strong { display: block; }
+  .result strong { font: 400 clamp(19px, 2.3vw, 26px)/1.12 var(--serif); }
+  .result small, .starter small { color: var(--secondary); }
+  .result .by { display: block; margin-bottom: 5px; color: #38664f; font-size: 11px; font-weight: 650; letter-spacing: .02em; }
+  .result { margin-bottom: 6px; }
+  .actions h3 { margin: 0 0 5px; font: 650 12px system-ui; color: var(--secondary); }
+  .starter { background: transparent; padding: 7px 9px; margin-bottom: 5px; font-size: 13px; }
+  .starter small { display: block; }
+  .detail { background: #f6efe0; border: 1px solid #e3d6b9; border-radius: 8px; padding: 9px 11px; margin: 7px 0 0; }
+  .detail h3 { margin: 0 0 5px; font: 600 15px var(--serif); }
+  .detail p { margin: 0 0 5px; }
+  .inline-form { display: flex; gap: 5px; margin: 9px 0 0; }
+  .inline-form input { width: 100%; min-width: 0; border: 1px solid #c9d6c7; border-radius: 8px; padding: 7px 9px; background: var(--white); color: var(--ink); }
+  .feed-footer { margin-top: 7px; display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
+  .feed-footer label { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+  .article { min-height: 528px; padding: clamp(25px, 6vw, 65px); color: #293b2d; background: #eff0db; }
+  .article p { max-width: 540px; }
+  .article h2 { max-width: 600px; }
+  .article .origin { color: #55634c; margin: 0 0 12px; font-weight: 650; }
+  .annotation { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: 8px; margin: 13px 0 0; color: var(--secondary); }
+  .annotation p { margin: 0; max-width: 780px; }
+  .annotation button { white-space: nowrap; }
+  .mechanics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 11px; margin: 23px 0 0; }
+  .mechanics div { border-top: 1px solid #bfcbbe; padding-top: 8px; }
+  .mechanics strong { font-family: var(--serif); font-size: 17px; font-weight: 400; }
+  .mechanics p { margin: 4px 0 0; color: var(--secondary); }
+  @media (max-width: 760px) {
+    .feed-layout { grid-template-columns: 122px minmax(0, 1fr); }
+    .tabbar, .address { gap: 4px; padding-left: 6px; padding-right: 6px; }
+    .tab, .chrome-button { padding-left: 6px; padding-right: 6px; }
+  }
+  @media (max-width: 575px) {
+    .options, .mechanics { grid-template-columns: 1fr; }
+    .option { padding: 7px; } .option small { margin-top: 0; }
+    .lights, #drop-page { display: none; }
+    .feed-layout, .feed[data-mode="work"] .feed-grid { grid-template-columns: minmax(0, 1fr); }
+    .rail { padding: 9px 14px; border-right: 0; display: flex; flex-wrap: wrap; gap: 5px 13px; align-items: center; }
+    .rail h2, .rail h3, .rail button { margin: 0; width: auto; }
+    .rail h2 { font-size: 17px; } .rail h3 { display: none; }
+    .greeting { grid-template-columns: 60px minmax(0, 1fr); gap: 8px; }
+    .greeting .brand-slot { width: 60px; height: 60px; }
+    .star-actions { margin-left: 68px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mascot[data-state="thinking"] .portrait { animation: none; }
+  }
+</style>
+</head>
+<body>
+<main class="deck">
+  <header class="intro">
+    <div>
+      <h1>First days and the living star</h1>
+      <p>From Mira’s first Drop to the browser you’ll open every day. Compare three motion policies.</p>
+    </div>
+  </header>
+
+  <div class="options" role="group" aria-label="Star motion options">
+    <button class="option" type="button" data-option="reactive"><span class="letter">A</span><span><strong>Reactive only</strong><small>Rests until you act or work changes.</small></span></button>
+    <button class="option" type="button" data-option="blink"><span class="letter">B</span><span><strong>Rare blink</strong><small>One small idle cue as an exception.</small></span></button>
+    <button class="option" type="button" data-option="choice"><span class="letter">C</span><span><strong>Your choice</strong><small>Reactive by default, with an opt-in.</small></span></button>
+  </div>
+
+  <div class="toolbar">
+    <div class="group journey" role="group" aria-label="Journey stage">
+      <button type="button" data-phase="welcome">Welcome</button>
+      <button type="button" data-phase="first">First feed</button>
+      <button type="button" data-phase="second">Launch 2</button>
+      <button type="button" data-phase="tenth">Launch 10</button>
+    </div>
+    <div class="group" role="group" aria-label="Display mode">
+      <button type="button" class="control" data-mode="lite">Lite</button>
+      <button type="button" class="control" data-mode="work">Work</button>
+      <label class="warm"><input id="warm" type="checkbox"> Warm engine</label>
+      <button type="button" class="control" id="replay">Replay</button>
+      <button type="button" class="control" id="pause" disabled>Stop replay</button>
+    </div>
+  </div>
+
+  <div class="window" aria-label="Magican browser preview">
+    <header class="chrome">
+      <div class="tabbar" role="group" aria-label="Browser tabs">
+        <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+        <button type="button" class="tab" data-tab="home" id="home-tab">New tab</button>
+        <button type="button" class="tab" data-tab="web">Reading list</button>
+      </div>
+      <div class="address">
+        <form id="omni" class="omni">
+          <div class="group" role="group" aria-label="Omnibar action">
+            <button type="button" class="verb" data-verb="go">Go</button>
+            <button type="button" class="verb" data-verb="do">Do</button>
+            <button type="button" class="verb" data-verb="teach">Teach</button>
+          </div>
+          <input id="address-input" aria-label="Magican omnibar" autocomplete="off">
+          <button type="submit" class="verb" aria-label="Run omnibar action">↵</button>
+        </form>
+        <button class="chrome-button" type="button" id="drop-page">Drop page</button>
+        <button class="chrome-button" type="button" id="loom-toggle" aria-controls="loom">Loom</button>
+      </div>
+    </header>
+
+    <div class="surface">
+      <section class="welcome" id="welcome">
+        <div class="brand-slot" id="welcome-star"></div>
+        <h2>Your first Drop is ready</h2>
+        <p>Mira found three starting points in the Reading List you imported. Your result and Mira are coming with you.</p>
+        <button class="primary" type="button" id="continue">Open my feed</button>
+      </section>
+
+      <div class="feed-layout" id="feed-layout" hidden>
+        <aside class="rail" id="loom" aria-label="Loom">
+          <h2>Loom</h2>
+          <h3>Crew</h3>
+          <button type="button" id="crew">Mira <span id="presence" class="presence">· Here</span></button>
+          <h3>Recent</h3>
+          <button type="button" id="recent">Reading List Drop</button>
+        </aside>
+
+        <section class="feed" id="feed" aria-label="Feed">
+          <header class="greeting">
+            <div class="brand-slot" id="feed-star"></div>
+            <div>
+              <h2 id="feed-title">Drops</h2>
+              <p id="feed-subtitle">Your first result from Mira.</p>
+              <p class="whisper" id="star-status" role="status"></p>
+            </div>
+          </header>
+          <div class="star-actions" id="star-actions" hidden>
+            <button class="control" type="button" id="talk">Talk to Mira</button>
+            <button class="control" type="button" id="drop">Make a Drop</button>
+          </div>
+          <div class="feed-grid">
+            <section aria-label="Results" id="results"></section>
+            <section class="actions" aria-labelledby="starter-heading" id="starters">
+              <h3 id="starter-heading">From your setup</h3>
+              <div id="starter-list"></div>
+            </section>
+          </div>
+          <section class="detail" id="detail" aria-live="polite" hidden>
+            <h3 id="detail-title"></h3>
+            <p id="detail-body"></p>
+            <button type="button" class="control" id="close-detail">Close</button>
+          </section>
+          <form class="inline-form" id="composer">
+            <input id="drop-input" aria-label="Drop request" placeholder="A task for Mira…" autocomplete="off">
+            <button type="submit" class="primary" id="submit-drop">Drop</button>
+          </form>
+          <div class="feed-footer">
+            <label id="idle-setting" hidden><input id="idle-choice" type="checkbox"> Allow an occasional idle blink</label>
+          </div>
+        </section>
+      </div>
+
+      <article class="article" id="web" hidden>
+        <p class="origin">Imported Safari bookmark · Fieldnotes</p>
+        <h2>Three ways to look more closely</h2>
+        <p>From your Reading List. This is a regular browser tab. The feed can update in the background and leave this page where you put it.</p>
+        <button class="control" type="button" id="return-feed">Return to feed</button>
+      </article>
+    </div>
+  </div>
+
+  <div class="annotation">
+    <p id="policy" aria-live="polite"></p>
+    <button class="control" type="button" id="idle-preview">Preview idle behaviour</button>
+  </div>
+  <section class="mechanics" aria-label="Behaviour shared by all three options">
+    <div><strong>The same home</strong><p>The Welcome star lands beside the feed mark. Launches 2 and 10 keep that anchor. A cold launch uses the 1 s mark once. A warm launch rests.</p></div>
+    <div><strong>Useful from the first visit</strong><p>The onboarding Drop is the first result. Cards act on the imported Reading List and the chosen reading routine, then give way as they’re used or results arrive.</p></div>
+    <div><strong>Motion follows the work</strong><p>Look and perk use the 160 ms cue. Thinking appears after 300 ms and runs only during work. A finished result earns one 900 ms hop. Reduced motion keeps the state labels.</p></div>
+  </section>
+</main>
+<template id="star-portrait">
+<svg class="portrait" viewBox="0 0 176 170" aria-hidden="true">
+<defs>
+<linearGradient id="mira-portrait" x1="28%" y1="0%" x2="68%" y2="100%">
+<stop stop-color="#fff2b4" offset="0" />
+<stop stop-color="#ffd971" offset=".58" />
+<stop stop-color="#f3ad49" offset="1" />
+</linearGradient>
+</defs>
+<ellipse class="shadow" cx="88" cy="156" rx="39" ry="5.5" />
+<g class="face">
+<path class="limbs" d="M52 103q-12 13-21 9m94-9q16 3 21-10m-82 35-2 21q-3 5-10 5m59-25 2 21q3 4 10 4" />
+<path class="body" fill="url(#mira-portrait)" d="M88 12C98 12 103 36 113 48C121 57 143 51 151 60C161 72 139 85 128 98C118 109 137 132 127 142C116 152 99 132 88 132C76 132 59 152 48 142C38 132 56 110 47 99C37 86 16 74 22 63C28 52 53 57 63 48C74 37 78 12 88 12Z" />
+<path class="sheen" d="M81 26q-6 16-14 25M34 66q12 4 27 1" />
+<g class="cheeks"><ellipse cx="56" cy="101" rx="8" ry="4.6" /><ellipse cx="120" cy="101" rx="8" ry="4.6" /></g>
+<path class="bridge" d="M79 77q9-8 18 0" />
+<circle class="lens" cx="65" cy="78" r="16" />
+<circle class="lens" cx="111" cy="78" r="16" />
+<g class="eyes">
+<circle cx="65" cy="79" r="7.6" /><circle cx="111" cy="79" r="7.6" />
+<g class="glint"><circle cx="62.7" cy="76.6" r="2.9" /><circle cx="108.7" cy="76.6" r="2.9" /><circle cx="67.3" cy="81.1" r="1.2" /><circle cx="113.3" cy="81.1" r="1.2" /></g>
+</g>
+<path class="smile" d="M79 99q9 12 18 0" />
+<g class="mouth"><path d="M79 98q9 4 18 0c0 15-18 15-18 0Z" /><path class="cheeks" d="M84 106q4-4 8 0-4 4-8 0Z" /></g>
+</g>
+<g class="spark listening"><path d="M149 51q7-8 8-16m-3 20q8-5 12-13" /><circle cx="150" cy="28" r="2" /></g>
+<g class="spark thinking"><circle cx="145" cy="40" r="2.3" /><circle cx="153" cy="34" r="2.7" /><circle cx="162" cy="30" r="3" /></g>
+</svg>
+</template>
+<script src="launch-mark.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const all = (selector) => Array.from(document.querySelectorAll(selector));
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const ms = (name) => Number.parseFloat(token(name));
+  const policy = {
+    reactive: "A · Idle stays still. The star reacts to hover, its name, typing, live work and completed Drops. The four approved loops stay unchanged.",
+    blink: "B · A named exception to idle staying still. One 160 ms blink after 45 quiet seconds, once per foreground visit. No repeating animation.",
+    choice: "C · Rest by default. The user can allow the same once-per-visit blink. The preview keeps the setting through later launches. Reduced motion suppresses the blink."
+  };
+  const first = {
+    title: "Three places to start reading", author: "Mira · Your onboarding Drop",
+    note: "Your imported Reading List starts with Fieldnotes, The Margin and The Public Domain Review."
+  };
+  const settled = [
+    { title: "Five essays to read offline", author: "Mira · This morning", note: "The essays you saved yesterday are grouped in one reading list." },
+    { title: "Your Friday reading routine", author: "Mira · Last Friday", note: "Open the Reading List, pick one long read, and send the rest back to the list." }
+  ];
+  const starterItems = [
+    { id: "resume", title: "Reopen Fieldnotes", source: "From your imported tabs" },
+    { id: "sort", title: "Sort Reading List bookmarks", source: "From your Safari import" },
+    { id: "teach", title: "Teach a reading routine", source: "You chose reading in setup" }
+  ];
+
+  let option = "reactive", mode = "lite", phase = "welcome", tab = "home", verb = "go";
+  let loom = false, idleSetting = false, blinked = false, working = false, inputKind = "drop";
+  let userResults = [], retired = new Set(), playback = [], job = [], idle = 0, statusTimer = 0;
+  let launchAnimations = [], gesture, lastTypeCue = 0, attachTimer = 0;
+  const mascot = document.createElement("button");
+  mascot.type = "button";
+  mascot.className = "mascot";
+  mascot.setAttribute("aria-label", "Mira’s star");
+  mascot.setAttribute("aria-controls", "star-actions");
+  mascot.setAttribute("aria-expanded", "false");
+  const face = $("star-portrait").content.firstElementChild.cloneNode(true);
+  const eyes = face.querySelector(".eyes");
+  const launch = document.createElement("span");
+  launch.hidden = true;
+  mascot.append(face, launch);
+  MagicanLaunchMark.buildLogo(launch, (el, markup) => { el.innerHTML = markup; });
+  $("welcome-star").append(mascot);
+
+  function gestureOnce(frames, duration, easing) {
+    if (reduced.matches) return;
+    gesture?.cancel();
+    gesture = face.animate(frames, { duration: ms(duration), easing: token(easing) });
+  }
+  function cue(label, frames) {
+    if (working || tab !== "home" || phase === "welcome") return;
+    $("star-status").textContent = label;
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(() => {
+      if (!working && mascot.dataset.state !== "listening") $("star-status").textContent = "";
+    }, ms("--dur-launch"));
+    gestureOnce(frames, "--dur-quick", "--ease-settle");
+    armIdle();
+  }
+  const perk = () => cue("Mira is here.", [{ transform: "none" }, { transform: "translateY(-5%)" }, { transform: "none" }]);
+  function stopLaunchMark() {
+    for (const a of launchAnimations) a.cancel();
+    launchAnimations = [];
+    launch.hidden = true;
+    face.removeAttribute("hidden");
+  }
+  function launchMark() {
+    stopLaunchMark();
+    launch.hidden = reduced.matches;
+    face.toggleAttribute("hidden", !reduced.matches);
+    if (reduced.matches) return;
+    const epoch = launchAnimations;
+    const scale = ms("--dur-launch") / 1000;
+    const timings = { at: (value) => value * scale, ms, A: (el, frames, config) => {
+      const a = el.animate(frames, { duration: config.dur, delay: config.delay || 0, fill: "both",
+        easing: config.ease.startsWith("--") ? token(config.ease) : config.ease });
+      epoch.push(a);
+      return a;
+    } };
+    MagicanLaunchMark.play(MagicanLaunchMark.parts(launch), 78, timings);
+    Promise.all(epoch.map((a) => a.finished.catch(() => {}))).then(() => {
+      if (launchAnimations !== epoch) return;
+      launch.hidden = true;
+      face.removeAttribute("hidden");
+    });
+  }
+  function moveStar(target, before, animate) {
+    if (mascot.parentNode === target) return;
+    target.append(mascot);
+    const after = mascot.getBoundingClientRect();
+    if (animate && before.width && after.width && !reduced.matches) {
+      mascot.animate([
+        { transformOrigin: "top left", transform: "translate(" + (before.x - after.x) + "px," +
+            (before.y - after.y) + "px) scale(" + before.width / after.width + ")" },
+        { transform: "none" }
+      ], { duration: ms("--dur-handoff"), easing: token("--ease-settle") });
+    }
+  }
+  function allowsBlink() { return option === "blink" || (option === "choice" && idleSetting); }
+  function armIdle() {
+    clearTimeout(idle);
+    if (!allowsBlink() || blinked || working || phase === "welcome" || tab !== "home" ||
+        reduced.matches || document.hidden || $("star-actions").hidden === false) return;
+    idle = setTimeout(blink, 45000);
+  }
+  function blink() {
+    if (!allowsBlink() || blinked || working || phase === "welcome" || tab !== "home" ||
+        reduced.matches || document.hidden || mascot.dataset.state === "listening") return false;
+    blinked = true;
+    eyes.animate([{ transform: "scaleY(1)" }, { transform: "scaleY(.18)" }, { transform: "scaleY(1)" }],
+      { duration: ms("--dur-quick"), easing: token("--ease-inout") });
+    return true;
+  }
+  function setActions(open) {
+    $("star-actions").hidden = !open;
+    mascot.setAttribute("aria-expanded", String(open));
+    armIdle();
+  }
+  function renderOptions() {
+    for (const b of all("[data-option]")) b.setAttribute("aria-pressed", String(option === b.dataset.option));
+    $("idle-setting").hidden = option !== "choice";
+    $("idle-choice").checked = idleSetting;
+    $("policy").textContent = policy[option];
+    armIdle();
+  }
+  function renderView() {
+    $("welcome").hidden = phase !== "welcome";
+    $("feed-layout").hidden = phase === "welcome" || tab !== "home";
+    $("web").hidden = tab !== "web";
+    $("home-tab").textContent = phase === "welcome" ? "Welcome" : "New tab";
+    $("loom").hidden = !loom;
+    $("feed-layout").classList.toggle("rail-closed", !loom);
+    $("loom-toggle").setAttribute("aria-expanded", String(loom && tab === "home" && phase !== "welcome"));
+    $("loom-toggle").disabled = phase === "welcome";
+    $("drop-page").disabled = phase === "welcome";
+    for (const b of all("[data-tab]")) {
+      b.disabled = phase === "welcome" && b.dataset.tab === "web";
+      b.setAttribute("aria-pressed", String(tab === b.dataset.tab));
+    }
+    for (const b of all("[data-phase]")) b.setAttribute("aria-pressed", String(phase === b.dataset.phase));
+    for (const b of all("[data-mode]")) b.setAttribute("aria-pressed", String(mode === b.dataset.mode));
+    $("feed").dataset.mode = mode;
+    $("feed-title").textContent = mode === "lite" ? "Drops" : "Feed";
+    $("feed-subtitle").textContent = phase === "first" ? "Your first result from Mira." : "Your reading work, in the same place.";
+    armIdle();
+  }
+  function button(label, type, activate) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = type;
+    b.addEventListener("click", activate);
+    const title = document.createElement("strong");
+    title.textContent = label;
+    b.append(title);
+    return b;
+  }
+  function openDetail(title, note) {
+    $("detail-title").textContent = title;
+    $("detail-body").textContent = note;
+    $("detail").hidden = false;
+  }
+  function chooseStarter(id) {
+    retired.add(id);
+    if (id === "resume") selectTab("web");
+    if (id === "sort") requestDrop("Sort the imported Reading List bookmarks", "Drop", {
+      title: "Reading List bookmarks grouped",
+      note: "Essays · Fieldnotes and The Margin. Archives · The Public Domain Review."
+    });
+    if (id === "teach") {
+      openComposer("teach");
+      $("drop-input").value = "When I save essays, group them by theme";
+    }
+    renderContent();
+    if (id === "sort") $("drop-input").focus();
+  }
+  function renderContent() {
+    const shown = phase === "tenth" ? [first, ...userResults, ...settled] : [first, ...userResults];
+    $("results").replaceChildren(...shown.map((result) => {
+      const b = button(result.title, "result", () => openDetail(result.title, result.note));
+      const by = document.createElement("span");
+      by.className = "by";
+      by.textContent = result.author;
+      b.prepend(by);
+      return b;
+    }));
+    const suggestions = phase === "tenth" ? [] : starterItems.filter(({ id }) => !retired.has(id)).slice(0, phase === "second" ? 2 : 3);
+    $("starters").hidden = !suggestions.length;
+    $("starter-list").replaceChildren(...suggestions.map((item) => {
+      const b = button(item.title, "starter", () => chooseStarter(item.id));
+      const source = document.createElement("small");
+      source.textContent = item.source;
+      b.append(source);
+      return b;
+    }));
+  }
+  function cancelReplay() {
+    playback.forEach(clearTimeout);
+    playback = [];
+    $("pause").disabled = true;
+  }
+  function startStage(next, animate = true) {
+    const before = mascot.getBoundingClientRect();
+    const continues = (phase === "first" && next === "second") || (phase === "second" && next === "tenth");
+    clearTimeout(attachTimer);
+    clearTimeout(statusTimer);
+    stopLaunchMark();
+    for (const timer of job) clearTimeout(timer);
+    job = [];
+    working = false;
+    mascot.dataset.state = "rest";
+    $("star-status").textContent = "";
+    $("presence").textContent = phase === "welcome" ? "· Here" : "· Ready";
+    $("submit-drop").disabled = false;
+    $("drop-input").value = "";
+    setActions(false);
+    $("detail").hidden = true;
+    if (!continues) {
+      userResults = [];
+      retired = new Set();
+    }
+    if (next === "second") retired.add("resume");
+    blinked = false;
+    tab = "home";
+    phase = next;
+    selectVerb("go");
+    setComposerKind("drop");
+    renderView();
+    moveStar($(phase === "welcome" ? "welcome-star" : "feed-star"), before, animate && next === "first");
+    renderContent();
+    if (!animate) return;
+    if (phase === "welcome") launchMark();
+    if ((phase === "second" || phase === "tenth") && !$("warm").checked) {
+      const saved = "Saved view · connecting";
+      $("star-status").textContent = saved;
+      launchMark();
+      attachTimer = setTimeout(() => {
+        if ($("star-status").textContent === saved) $("star-status").textContent = "";
+        armIdle();
+      }, ms("--dur-launch"));
+    }
+  }
+  function replay() {
+    cancelReplay();
+    startStage("welcome");
+    $("pause").disabled = false;
+    playback.push(
+      setTimeout(() => startStage("first"), 1500),
+      setTimeout(() => startStage("second"), 3800),
+      setTimeout(() => { startStage("tenth"); cancelReplay(); }, 6500)
+    );
+  }
+  function selectTab(next) {
+    if (phase === "welcome" && next === "web") return;
+    tab = next;
+    renderView();
+  }
+  function selectVerb(next) {
+    verb = next;
+    for (const b of all("[data-verb]")) b.setAttribute("aria-pressed", String(verb === b.dataset.verb));
+    $("address-input").placeholder = { go: "Search or go to a page", do: "Ask Mira to do something", teach: "Show Mira a routine" }[verb];
+  }
+  function setComposerKind(kind) {
+    inputKind = kind;
+    $("drop-input").placeholder = kind === "teach" ? "Describe the routine…" : "A task for Mira…";
+    $("submit-drop").textContent = kind === "teach" ? "Teach" : "Drop";
+  }
+  function openComposer(kind) {
+    setActions(false);
+    selectTab("home");
+    setComposerKind(kind);
+    $("drop-input").focus();
+  }
+  function requestDrop(text, label, result) {
+    if (working || phase === "welcome" || !text.trim()) return false;
+    working = true;
+    $("submit-drop").disabled = true;
+    $("star-status").textContent = label + " queued";
+    mascot.dataset.state = "rest";
+    armIdle();
+    job = [
+      setTimeout(() => {
+        if (reduced.matches) mascot.dataset.state = "rest";
+        else mascot.dataset.state = "thinking";
+        $("star-status").textContent = "Mira is thinking";
+        $("presence").textContent = "· Working";
+      }, ms("--delay-think")),
+      setTimeout(() => {
+        working = false;
+        $("submit-drop").disabled = false;
+        mascot.dataset.state = "rest";
+        $("star-status").textContent = "A new result from Mira";
+        $("presence").textContent = "· Here";
+        userResults.unshift({
+          title: result?.title ?? text.trim(), author: "Mira · Just now",
+          note: result?.note ?? "Your " + label.toLowerCase() + " is saved with the rest of your work."
+        });
+        const nextStarter = starterItems.find((item) => !retired.has(item.id));
+        if (nextStarter) retired.add(nextStarter.id);
+        renderContent();
+        if (tab === "home") gestureOnce([{ transform: "none" }, { transform: "translateY(-12%) rotate(-4deg)", offset: .32 },
+          { transform: "translateY(2%) scale(1.04,.96)", offset: .64 }, { transform: "none" }], "--dur-reward", "--ease-settle");
+        job = [];
+        armIdle();
+      }, ms("--dur-launch") + ms("--dur-think"))
+    ];
+    return true;
+  }
+
+  for (const b of all("[data-option]")) b.addEventListener("click", () => {
+    option = b.dataset.option; blinked = false; renderOptions();
+  });
+  for (const b of all("[data-mode]")) b.addEventListener("click", () => {
+    mode = b.dataset.mode; loom = mode === "work"; renderView();
+  });
+  for (const b of all("[data-phase]")) b.addEventListener("click", () => { cancelReplay(); startStage(b.dataset.phase); });
+  for (const b of all("[data-tab]")) b.addEventListener("click", () => { cancelReplay(); selectTab(b.dataset.tab); });
+  for (const b of all("[data-verb]")) b.addEventListener("click", () => { selectVerb(b.dataset.verb); $("address-input").focus(); });
+  $("continue").addEventListener("click", () => { cancelReplay(); startStage("first"); mascot.focus({ preventScroll: true }); });
+  $("replay").addEventListener("click", replay);
+  $("pause").addEventListener("click", cancelReplay);
+  $("warm").addEventListener("change", () => {
+    if ($("warm").checked) {
+      clearTimeout(attachTimer);
+      stopLaunchMark();
+      if ($("star-status").textContent === "Saved view · connecting") $("star-status").textContent = "";
+    }
+  });
+  $("loom-toggle").addEventListener("click", () => { selectTab("home"); loom = !loom; renderView(); });
+  $("crew").addEventListener("click", () => { setActions(true); mascot.focus({ preventScroll: true }); });
+  $("recent").addEventListener("click", () => openDetail(first.title, first.note));
+  $("return-feed").addEventListener("click", () => selectTab("home"));
+  $("close-detail").addEventListener("click", () => { $("detail").hidden = true; $("results").firstElementChild?.focus(); });
+  $("omni").addEventListener("submit", (event) => {
+    event.preventDefault();
+    cancelReplay();
+    if (phase === "welcome") return;
+    const text = $("address-input").value;
+    if (verb === "go") selectTab("web");
+    else if (requestDrop(text, verb === "teach" ? "Teach" : "Do")) $("address-input").value = "";
+  });
+  $("drop-page").addEventListener("click", () => {
+    cancelReplay();
+    requestDrop(tab === "web" ? "Save Fieldnotes to Drops" : "Save the current feed to Drops", "Drop");
+  });
+  for (const id of ["drop-input", "address-input"]) {
+    $(id).addEventListener("input", (event) => {
+      const called = /\bmira\b/i.test(event.target.value);
+      if (!called && performance.now() - lastTypeCue < ms("--dur-base")) return;
+      lastTypeCue = performance.now();
+      if (mascot.dataset.state === "listening") return;
+      const look = id === "address-input" ? "translateY(-3%) rotate(-4deg)" : "translateY(3%) rotate(4deg)";
+      cue(called ? "Mira heard her name." : "Mira is following your draft.",
+        [{ transform: "none" }, { transform: look }, { transform: "none" }]);
+    });
+  }
+  $("composer").addEventListener("submit", (event) => {
+    event.preventDefault();
+    cancelReplay();
+    if (requestDrop($("drop-input").value, inputKind === "teach" ? "Teach" : "Drop")) $("drop-input").value = "";
+  });
+  mascot.addEventListener("pointerenter", perk);
+  mascot.addEventListener("click", () => {
+    if (phase !== "welcome") { cancelReplay(); setActions($("star-actions").hidden); }
+    else { cancelReplay(); startStage("first"); mascot.focus({ preventScroll: true }); }
+  });
+  $("talk").addEventListener("click", () => {
+    openComposer("drop");
+    mascot.dataset.state = "listening";
+    $("star-status").textContent = "Listening preview · type what you’d say";
+    clearTimeout(idle);
+  });
+  $("drop").addEventListener("click", () => {
+    mascot.dataset.state = "rest";
+    openComposer("drop");
+  });
+  $("idle-choice").addEventListener("change", (event) => {
+    idleSetting = event.target.checked;
+    blinked = false;
+    renderOptions();
+  });
+  $("idle-preview").addEventListener("click", () => {
+    if (phase === "welcome" || tab !== "home") { cancelReplay(); startStage("first", false); }
+    if (working) return;
+    blinked = false;
+    $("policy").textContent = blink()
+      ? policy[option] + " The preview played the foreground cue once."
+      : policy[option] + " The preview stayed still.";
+    clearTimeout(idle);
+  });
+  document.addEventListener("visibilitychange", () => {
+    document.documentElement.toggleAttribute("data-background", document.hidden);
+    armIdle();
+  });
+  renderOptions();
+  renderView();
+  renderContent();
+  selectVerb("go");
+  launchMark();
+})();
+</script>
+</body>
+</html>
