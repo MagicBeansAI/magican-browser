@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -16,6 +17,9 @@ namespace magican::purposes {
 
 // Call from the native tab-strip menu on the UI thread.
 bool CanClusterLooseTabs(const TabStripModel& strip);
+// Empty when filing can run. Otherwise the sentence the overview shows
+// instead of a live File button. CanClusterLooseTabs is this being empty.
+std::string LooseFilingDeclineReason(const TabStripModel& strip);
 void ClusterLooseTabs(TabStripModel& strip);
 
 using LooseTabClusters = std::vector<std::vector<size_t>>;

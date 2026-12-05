@@ -24,10 +24,21 @@ namespace magican::purposes {
 struct PurposeTab {
   int32_t session_id = 0;
   tab_groups::TabGroupPurposeKind purpose = tab_groups::TabGroupPurposeKind::kLoose;
+  // Stable across tabs of one purpose. Loose tabs share "loose". Two groups
+  // of the same kind keep different ids, so the overview does not merge them.
+  std::string purpose_id;
+  std::string purpose_label;
   std::string title;
   bool pinned = false;
   bool discarded = false;
   bool active = false;
+};
+
+// Whether "File the matches" can run. `reason` is shown when it cannot.
+// Leave stays a separate action. Dispatch still checks CanClusterLooseTabs.
+struct LooseFilingOffer {
+  bool available = false;
+  std::string reason;
 };
 
 enum class PurposeChipKind {
@@ -84,9 +95,10 @@ struct OverviewRequest {
 };
 
 // `chrome-untrusted://magican-app/tab-overview#snapshot=` plus the tab list.
+// `expanded` in that JSON is the active tab's purpose id, not the kind.
 // Opening this URL is `kOpen` and does not confirm Loose.
 GURL OverviewDocumentUrl(base::span<const PurposeTab> tabs,
-                         tab_groups::TabGroupPurposeKind expanded);
+                         const LooseFilingOffer& filing);
 
 OverviewRequest ParseOverviewFragment(std::string_view fragment);
 

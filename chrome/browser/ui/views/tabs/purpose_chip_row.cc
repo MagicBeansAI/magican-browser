@@ -23,6 +23,59 @@
 namespace magican {
 namespace {
 
+std::string KindLabel(tab_groups::TabGroupPurposeKind kind) {
+  switch (kind) {
+    case tab_groups::TabGroupPurposeKind::kThread:
+      return "Thread";
+    case tab_groups::TabGroupPurposeKind::kTask:
+      return "Task";
+    case tab_groups::TabGroupPurposeKind::kLesson:
+      return "Lesson";
+    case tab_groups::TabGroupPurposeKind::kLoose:
+      return "Loose";
+  }
+  return "Loose";
+}
+
+// One purpose id per saved purpose. Ungrouped loose tabs share "loose".
+void FillPurposeIdentity(TabStripModel& model,
+                         tabs::TabInterface& tab,
+                         purposes::PurposeTab& record) {
+  record.purpose = tab_groups::TabGroupPurposeKind::kLoose;
+  record.purpose_id = "loose";
+  record.purpose_label = "Loose";
+  const std::optional<tab_groups::TabGroupPurpose> purpose =
+      purposes::PurposeForTab(tab);
+  if (purpose) {
+    record.purpose = purpose->kind;
+  }
+  if (record.purpose != tab_groups::TabGroupPurposeKind::kLoose) {
+    record.purpose_id.clear();
+    record.purpose_label = KindLabel(record.purpose);
+  }
+  if (purpose && purpose->id.has_value() && !purpose->id->empty()) {
+    record.purpose_id = *purpose->id;
+  }
+  if (const std::optional<tab_groups::TabGroupId> group = tab.GetGroup()) {
+    if (record.purpose_id.empty()) {
+      record.purpose_id = group->ToString();
+    }
+    if (record.purpose != tab_groups::TabGroupPurposeKind::kLoose) {
+      if (auto* groups = model.group_model()) {
+        const TabGroup* saved = groups->GetTabGroup(*group);
+        const tab_groups::TabGroupVisualData* visual =
+            saved ? saved->visual_data() : nullptr;
+        if (visual && !visual->title().empty()) {
+          record.purpose_label = base::UTF16ToUTF8(visual->title());
+        }
+      }
+    }
+  }
+  if (record.purpose_id.empty()) {
+    record.purpose_id = base::NumberToString(record.session_id);
+  }
+}
+
 std::u16string ChipText(const purposes::PurposeChip& chip) {
   std::u16string name;
   switch (chip.kind) {
@@ -64,12 +117,7 @@ std::vector<purposes::PurposeTab> CollectPurposeTabs(TabStripModel& model) {
     record.discarded = contents->WasDiscarded();
     record.active = model.active_index() == i;
     record.title = base::UTF16ToUTF8(tab->GetTitle());
-    if (std::optional<tab_groups::TabGroupPurpose> purpose =
-            purposes::PurposeForTab(*tab)) {
-      record.purpose = purpose->kind;
-    } else {
-      record.purpose = tab_groups::TabGroupPurposeKind::kLoose;
-    }
+    FillPurposeIdentity(model, *tab, record);
     tabs.push_back(std::move(record));
   }
   return tabs;

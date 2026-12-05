@@ -20,6 +20,10 @@ PurposeTab Tab(int32_t id,
   PurposeTab tab;
   tab.session_id = id;
   tab.purpose = purpose;
+  tab.purpose_id = purpose == TabGroupPurposeKind::kLoose
+                       ? "loose"
+                       : "purpose-" + std::to_string(id);
+  tab.purpose_label = "Label " + std::to_string(id);
   tab.title = "t" + std::to_string(id);
   tab.pinned = pinned;
   tab.discarded = discarded;
@@ -79,7 +83,7 @@ TEST(PurposeStripTest, OpeningTheOverviewIsNotLooseConfirm) {
       Tab(13, TabGroupPurposeKind::kThread, /*active=*/false),
   };
   const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
-  const GURL url = OverviewDocumentUrl(base::span(tabs), layout.expanded);
+  const GURL url = OverviewDocumentUrl(base::span(tabs), {});
   EXPECT_EQ(url.path(), "/tab-overview");
   EXPECT_TRUE(url.SchemeIs("chrome-untrusted"));
   EXPECT_EQ(url.host(), "magican-app");
@@ -109,6 +113,68 @@ TEST(PurposeStripTest, OpeningTheOverviewIsNotLooseConfirm) {
   EXPECT_EQ(ParseOverviewFragment("rest:0").kind, OverviewRequestKind::kIgnore);
   EXPECT_EQ(ParseOverviewFragment("focus:13").kind, OverviewRequestKind::kFocus);
   EXPECT_EQ(ParseOverviewFragment("close").kind, OverviewRequestKind::kClose);
+}
+
+TEST(PurposeStripTest, SnapshotKeepsTwoPurposesAndTheFilingOffer) {
+  PurposeTab kyoto = Tab(3, TabGroupPurposeKind::kThread, /*active=*/true);
+  kyoto.purpose_id = "conv-kyoto";
+  kyoto.purpose_label = "Kyoto March";
+  PurposeTab books = Tab(4, TabGroupPurposeKind::kThread, /*active=*/false);
+  books.purpose_id = "conv-books";
+  books.purpose_label = "November books";
+  PurposeTab rested = Tab(9, TabGroupPurposeKind::kLesson, /*active=*/false);
+  rested.discarded = true;
+  rested.purpose_id = "lesson-1";
+  rested.purpose_label = "Budget alerts";
+
+  const PurposeTab blocked_tabs[] = {kyoto, books, rested};
+  LooseFilingOffer unavailable;
+  unavailable.available = false;
+  unavailable.reason = "Need at least two loose tabs to file.";
+  const GURL blocked =
+      OverviewDocumentUrl(base::span(blocked_tabs), unavailable);
+  EXPECT_EQ(ParseOverviewFragment(blocked.ref()).kind,
+            OverviewRequestKind::kOpen);
+  EXPECT_EQ(blocked.ref().find("confirm-loose"), std::string::npos);
+  const std::optional<base::DictValue> first =
+      base::JSONReader::ReadDict(*OverviewSnapshotJson(blocked.ref()),
+                                 base::JSON_PARSE_RFC);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(*first->FindString("expanded"), "conv-kyoto");
+  EXPECT_FALSE(first->FindBool("fileLoose").value_or(true));
+  EXPECT_EQ(*first->FindString("fileLooseReason"),
+            "Need at least two loose tabs to file.");
+  const base::ListValue* listed = first->FindList("tabs");
+  ASSERT_TRUE(listed);
+  ASSERT_EQ(listed->size(), 3u);
+  EXPECT_EQ(*(*listed)[0].GetDict().FindString("purposeId"), "conv-kyoto");
+  EXPECT_EQ(*(*listed)[0].GetDict().FindString("purposeLabel"), "Kyoto March");
+  EXPECT_EQ(*(*listed)[0].GetDict().FindInt("id"), 3);
+  EXPECT_EQ(*(*listed)[1].GetDict().FindString("purposeId"), "conv-books");
+  EXPECT_EQ(*(*listed)[1].GetDict().FindString("purposeLabel"),
+            "November books");
+  EXPECT_TRUE((*listed)[2].GetDict().FindBool("discarded").value_or(false));
+  EXPECT_EQ(*(*listed)[2].GetDict().FindInt("id"), 9);
+
+  kyoto.active = false;
+  books.active = true;
+  const PurposeTab open_tabs[] = {kyoto, books, rested};
+  LooseFilingOffer ready;
+  ready.available = true;
+  const GURL open = OverviewDocumentUrl(base::span(open_tabs), ready);
+  EXPECT_EQ(ParseOverviewFragment(open.ref()).kind, OverviewRequestKind::kOpen);
+  const std::optional<base::DictValue> second =
+      base::JSONReader::ReadDict(*OverviewSnapshotJson(open.ref()),
+                                 base::JSON_PARSE_RFC);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(*second->FindString("expanded"), "conv-books");
+  EXPECT_TRUE(second->FindBool("fileLoose").value_or(false));
+  EXPECT_EQ(*second->FindString("fileLooseReason"), "");
+  const base::ListValue* still = second->FindList("tabs");
+  ASSERT_TRUE(still);
+  ASSERT_EQ(still->size(), 3u);
+  EXPECT_EQ(*(*still)[0].GetDict().FindString("purposeId"), "conv-kyoto");
+  EXPECT_EQ(*(*still)[1].GetDict().FindString("purposeId"), "conv-books");
 }
 
 }  // namespace

@@ -193,21 +193,29 @@ std::optional<LooseTabClusters> ParseLooseTabClusters(std::string_view response,
   return clusters;
 }
 
-bool CanClusterLooseTabs(const TabStripModel& strip) {
+std::string LooseFilingDeclineReason(const TabStripModel& strip) {
   auto* window = strip.delegate()->GetBrowserWindowInterface();
   if (!window || window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
-      window->GetTabStripModel() != &strip ||
-      InFlight().contains(window->GetSessionID()) ||
-      !CanWritePurposes(*strip.profile())) {
-    return false;
+      window->GetTabStripModel() != &strip) {
+    return "Filing matches is unavailable in this window.";
+  }
+  if (InFlight().contains(window->GetSessionID())) {
+    return "Filing matches is already in progress.";
+  }
+  if (!CanWritePurposes(*strip.profile())) {
+    return "Filing matches is unavailable while purposes cannot be saved.";
   }
   size_t eligible = 0;
   for (auto* tab : *window->GetTabStripModel()) {
     if (CanInclude(*tab) && ++eligible == 2) {
-      return true;
+      return std::string();
     }
   }
-  return false;
+  return "Need at least two loose tabs to file.";
+}
+
+bool CanClusterLooseTabs(const TabStripModel& strip) {
+  return LooseFilingDeclineReason(strip).empty();
 }
 
 void ClusterLooseTabs(TabStripModel& strip) {

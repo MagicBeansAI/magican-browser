@@ -55,10 +55,54 @@ tab_groups::TabGroupPurposeKind ExpandedPurpose(
   return tab_groups::TabGroupPurposeKind::kLoose;
 }
 
+std::string KindLabel(tab_groups::TabGroupPurposeKind kind) {
+  switch (kind) {
+    case tab_groups::TabGroupPurposeKind::kThread:
+      return "Thread";
+    case tab_groups::TabGroupPurposeKind::kTask:
+      return "Task";
+    case tab_groups::TabGroupPurposeKind::kLesson:
+      return "Lesson";
+    case tab_groups::TabGroupPurposeKind::kLoose:
+      return "Loose";
+  }
+  return "Loose";
+}
+
+std::string PurposeIdOf(const PurposeTab& tab) {
+  if (!tab.purpose_id.empty()) {
+    return tab.purpose_id;
+  }
+  if (tab.purpose == tab_groups::TabGroupPurposeKind::kLoose) {
+    return "loose";
+  }
+  return std::string(KindToken(tab.purpose)) + ":" +
+         base::NumberToString(tab.session_id);
+}
+
+std::string PurposeLabelOf(const PurposeTab& tab) {
+  if (!tab.purpose_label.empty()) {
+    return tab.purpose_label;
+  }
+  return KindLabel(tab.purpose);
+}
+
+// The active tab's purpose id. Kind is not enough when two threads are open.
+std::string ExpandedPurposeId(base::span<const PurposeTab> tabs) {
+  for (const PurposeTab& tab : tabs) {
+    if (tab.active && tab.session_id > 0) {
+      return PurposeIdOf(tab);
+    }
+  }
+  return "loose";
+}
+
 std::string SnapshotJson(base::span<const PurposeTab> tabs,
-                         tab_groups::TabGroupPurposeKind expanded) {
+                         const LooseFilingOffer& filing) {
   base::DictValue root;
-  root.Set("expanded", KindToken(expanded));
+  root.Set("expanded", ExpandedPurposeId(tabs));
+  root.Set("fileLoose", filing.available);
+  root.Set("fileLooseReason", filing.reason);
   base::ListValue list;
   for (const PurposeTab& tab : tabs) {
     if (tab.session_id <= 0) {
@@ -67,6 +111,8 @@ std::string SnapshotJson(base::span<const PurposeTab> tabs,
     base::DictValue item;
     item.Set("id", static_cast<int>(tab.session_id));
     item.Set("purpose", KindToken(tab.purpose));
+    item.Set("purposeId", PurposeIdOf(tab));
+    item.Set("purposeLabel", PurposeLabelOf(tab));
     item.Set("title", tab.title);
     item.Set("pinned", tab.pinned);
     item.Set("discarded", tab.discarded);
@@ -153,8 +199,8 @@ bool BackgroundGroupCollapsed(tab_groups::TabGroupPurposeKind expanded,
 }
 
 GURL OverviewDocumentUrl(base::span<const PurposeTab> tabs,
-                         tab_groups::TabGroupPurposeKind expanded) {
-  const std::string json = SnapshotJson(tabs, expanded);
+                         const LooseFilingOffer& filing) {
+  const std::string json = SnapshotJson(tabs, filing);
   const std::string escaped = base::EscapeQueryParamValue(json, /*use_plus=*/false);
   return GURL(std::string(chrome::kPackagedMagicanUiOrigin) + "/tab-overview#" +
               std::string(kSnapshotPrefix) + escaped);

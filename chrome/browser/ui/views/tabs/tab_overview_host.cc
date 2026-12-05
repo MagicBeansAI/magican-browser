@@ -163,6 +163,24 @@ void TabOverviewHost::Open() {
   web_view_->RequestFocus();
 }
 
+namespace {
+
+purposes::LooseFilingOffer FilingOffer(const TabStripModel& model) {
+  purposes::LooseFilingOffer offer;
+#if BUILDFLAG(IS_MAC)
+  offer.reason = purposes::LooseFilingDeclineReason(model);
+  offer.available = offer.reason.empty();
+#else
+  // ClusterLooseTabs is Mac-only in purposes/BUILD.gn. The button must not
+  // look live on Linux, where ApplyConfirmLoose does not cluster.
+  offer.available = false;
+  offer.reason = "Filing matches is not available on this computer.";
+#endif
+  return offer;
+}
+
+}  // namespace
+
 void TabOverviewHost::Publish() {
   if (!browser_ || !web_view_ || closing_) {
     return;
@@ -172,8 +190,7 @@ void TabOverviewHost::Publish() {
     return;
   }
   const std::vector<purposes::PurposeTab> tabs = CollectPurposeTabs(*model);
-  const purposes::PurposeStripLayout layout = purposes::LayoutPurposeStrip(tabs);
-  document_url_ = purposes::OverviewDocumentUrl(tabs, layout.expanded);
+  document_url_ = purposes::OverviewDocumentUrl(tabs, FilingOffer(*model));
   last_fragment_ = std::string(document_url_.ref());
   content::WebContents* contents = web_view_->GetWebContents(document_url_);
   if (!contents) {
