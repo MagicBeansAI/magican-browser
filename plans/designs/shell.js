@@ -370,8 +370,37 @@ const MagicanShell = (() => {
     return changes;
   }
 
-  function compose(scene, mode, view = "proposed", extra = []) {
-    if (!scene.modes.includes(mode)) return null;
+  function workspaceOverrides(scene, mode, model) {
+    if (scene.audit || !model) return [];
+    const changes = [];
+    if (!scene.proposed.some(change => change.id === "loom" && change.op === "hide")) {
+      changes.push(...showAll("rooms crew lanes conversations apps", "The shared fixture is available through Loom or Doors."));
+      if (mode === "lite") {
+        changes.push(hide("loom", "Lite opens workspace data through Doors."));
+        changes.push(...[["rooms", "right.rooms"], ["crew", "right.crew"], ["lanes", "right.rooms"],
+          ["conversations", "right.conversations"], ["apps", "right.rooms"]].map(([id, slot]) =>
+          move(id, slot, "Lite opens the same workspace in a sheet.")));
+      } else changes.push(show("loom-trigger", "The same rail can be opened or folded."));
+    }
+    if (!MagicanWorkspace.isHome(scene)) return changes;
+    if (mode === "lite") changes.push(hide("doors-sheet", "Lite keeps the feed in view until Doors is opened."));
+    const showIf = (id, condition, reason) => (condition ? show : hide)(id, reason);
+    return [...changes,
+      showIf("drop-feed", mode === "lite", "Lite presents the shared workspace items as Drops."),
+      showIf("work-feed", mode !== "lite", "Work and Power present the shared workspace items as work cards."),
+      show("feed-status", "The selected fixture supplies the same readiness and item counts."),
+      showIf("launch-mark", Boolean(model.readiness) || scene.id === "startup-home" || (model.key !== "established" && model.items.length > 0),
+        "The settled mark accompanies readiness and visible first-day items."),
+      showIf("empty-star", model.key === "onboarded" && !model.items.length, "The lively star belongs to the empty new workspace."),
+      showIf("empty-prompts", model.starters.length > 0, "The current fixture supplies the remaining starter prompts."),
+      showIf("listen", mode === "lite" && model.items.length > 0 && !model.readiness, "Listen reads the same Drops in their feed order."),
+      showIf("drop-review", model.items.length > 0, "Review is inside the card for the same record in every mode."),
+      showIf("connection-ask", model.items.some(item => item.connection), "A connection request appears only on the item that needs it."),
+      showIf("approval", model.items.some(item => item.confirm), "A decision stays bound to its item when presentation changes.")];
+  }
+
+  function compose(scene, mode, view = "proposed", extra = [], model) {
+    if (view === "observed" && !scene.modes.includes(mode)) return null;
     // Preserve a hidden element’s last slot and label so the inspector can explain what moved.
     const entries = Object.fromEntries(Object.values(elements).map(item => [item.id, {
       id: item.id, label: item.name, slot: item.slot,
@@ -379,7 +408,8 @@ const MagicanShell = (() => {
       changes: []
     }]));
     const pageChanges = view === "proposed" && !scene.audit ? pageOverrides(scene) : [];
-    for (const change of [...pageChanges, ...scene[view], ...extra]) {
+    const fixtureChanges = view === "proposed" ? workspaceOverrides(scene, mode, model) : [];
+    for (const change of [...pageChanges, ...scene[view], ...fixtureChanges, ...extra]) {
       if (change.modes && !change.modes.includes(mode)) continue;
       const item = entries[change.id];
       item.changes.push(change);
@@ -402,6 +432,10 @@ const MagicanShell = (() => {
     };
     const issues = [];
     for (const id of scene.features) {
+      if (view === "proposed" && model && MagicanWorkspace.isHome(scene) &&
+          ((id === "empty" && (model.key !== "onboarded" || model.items.length)) || (id === "drops" && !model.items.length) ||
+          (id === "approve" && !model.items.some(item => item.confirm)) ||
+          (id === "connect" && !model.items.some(item => item.connection)))) continue;
       for (const requirement of features[id].needs) {
         const alternatives = [requirement].flat();
         if (!alternatives.some(id => entries[id].visible || reachable(id)))
@@ -445,5 +479,5 @@ const MagicanShell = (() => {
       "Study 4 and Drop-Lite show macOS external surfaces. Mobile has iOS Island/Live Activity and Android Live Update, assistant and Quick Settings. Reference pages remain reference material."]
   ];
 
-  return { modes, slots, elements, features, screens, decisions, compose, pageOverrides };
+  return { modes, slots, elements, features, screens, decisions, compose, pageOverrides, workspaceOverrides };
 })();

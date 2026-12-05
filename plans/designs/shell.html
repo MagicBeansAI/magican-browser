@@ -26,6 +26,7 @@
       <div><h2 id="preview-title">Shell preview</h2><p id="preview-copy"></p></div>
       <div class="review-controls">
         <label>Screen <select id="screen"></select></label>
+        <label>User state <select id="user-state"></select></label>
         <label>Try hiding <select id="trial-hide"><option value="">None</option></select></label>
         <div class="modepick" id="modes" role="group" aria-label="Display mode">
           <button type="button" data-mode="lite" aria-pressed="true">Lite</button>
@@ -50,7 +51,8 @@
     <div class="section-head matrix-head">
       <div>
         <h2 id="matrix-title">Dependency and conflict matrix</h2>
-        <p>Compare screen and mode combinations. Open a cell for its slot, reasons and affected features.</p>
+        <p>Compare screen and mode combinations for the selected user state. Open a cell for its slot and dependencies.</p>
+        <p><a href="#workspace-parity">Check workspace parity across modes ↓</a></p>
       </div>
       <div class="review-controls">
         <label>View <select id="matrix-view"><option value="observed">Before consolidation</option><option value="proposed">Proposed shell</option></select></label>
@@ -70,6 +72,21 @@
       <table id="matrix-table"></table>
     </div>
     <div id="cell-detail" class="inspect" tabindex="-1" aria-live="polite"></div>
+  </section>
+
+  <section id="workspace-parity" aria-labelledby="workspace-parity-title">
+    <div class="section-head">
+      <div><h2 id="workspace-parity-title">Workspace parity across modes</h2>
+        <p>For each screen and state, compare rendered items and their fields against the shared workspace fixture.</p></div>
+      <div class="review-controls">
+        <label>User state <select id="parity-state"><option value="">All states</option></select></label>
+        <label class="check"><input type="checkbox" id="parity-blocked"> Findings only</label>
+      </div>
+    </div>
+    <p id="parity-status" role="status"></p>
+    <div class="registry-scroll" tabindex="0" aria-label="Workspace parity matrix">
+      <table id="parity-table"><thead><tr><th scope="col">Screen</th><th scope="col">User state</th><th scope="col">Lite</th><th scope="col">Work</th><th scope="col">Power</th></tr></thead><tbody></tbody></table>
+    </div>
   </section>
 
   <section id="coverage" aria-labelledby="coverage-title">
@@ -114,9 +131,12 @@
 <script src="shell-coverage-data.js"></script>
 <script src="shell-registry.js"></script>
 <script src="shell-study4.js"></script>
+<script src="first-days-workspace-data.js"></script>
+<script src="shell-workspace.js"></script>
 <script src="shell-frame.js"></script>
 <script src="shell.js"></script>
 <script src="shell-review.js"></script>
+<script src="shell-workspace-parity.js"></script>
 <script src="shell-coverage.js"></script>
 </body>
 </html>

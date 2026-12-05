@@ -114,7 +114,7 @@ const MagicanShellRegistry = (() => {
   element("page", "Page stage", "stage.content", "Browser page host", "Exactly one active page or room. Never replace a browsing tab due to a readiness event.", base);
   element("feed-status", "Readiness and new items", "stage.status", "Home feed", "Surface quiet startup status and pending updates beside the feed, in the region in use.");
   element("launch-mark", "Launch mark", "stage.mark", "Home feed / brand", "Place within the feed heading’s status group. The same mark settles across launches.");
-  element("empty-star", "Empty-feed star", "stage.mark", "First days / Home", "Only while Drops is empty. The still brand mark takes the same slot after the first card.", { modes: ["lite", "work"] });
+  element("empty-star", "Empty-feed star", "stage.mark", "First days / Home", "Only in a newly onboarded workspace with an empty feed. The first card settles the mark in every mode.");
   element("drop-feed", "Drops", "stage.result", "Home / Drop review", "Lite Home shows Drops. Work and Power can open the same collection.");
   element("work-feed", "Work feed", "stage.result", "Home / work review", "Work and Power Home show work cards. They share results with Drops.", { modes: deeper });
   element("listen", "Listen to Drops", "stage.listen", "Drop playback", "Only on Drops. Spoken Yes opens the same decision as the visible card.");
@@ -172,9 +172,9 @@ const MagicanShellRegistry = (() => {
     teach: { name: "Teach against the current page", needs: ["verbs", "coach", "page"] },
     startup: { name: "Progressive startup", needs: ["page", "omnibar", "launch-mark", "feed-status", "receipt"] },
     startupWeb: { name: "Startup while browsing", needs: ["omnibar", "page", "orb", "receipt"] },
-    empty: { name: "Start a first Drop", needs: ["drop-feed", "empty-prompts", "omnibar", "empty-star"] },
-    drops: { name: "Review Drops", needs: ["drop-feed", "drop-review", "listen"] },
-    work: { name: "Review the Work feed", needs: ["work-feed", "feed-status"] },
+    empty: { name: "Start a first Drop", needs: [["drop-feed", "work-feed"], "empty-prompts", "omnibar", "empty-star"] },
+    drops: { name: "Review Drops", needs: [["drop-feed", "work-feed"], "drop-review"] },
+    work: { name: "Review the Work feed", needs: [["work-feed", "drop-feed"], "feed-status"] },
     dropPage: { name: "Capture this page", needs: ["drop-page", "page", "receipt"] },
     approve: { name: "Review and say yes", needs: ["drop-review", "approval"] },
     guard: { name: "Stop at the consequence boundary", needs: ["submit-guard", "approval"] },
