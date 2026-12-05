@@ -183,6 +183,10 @@
 #include "chrome/common/magican_theme.mojom.h"
 #include "chrome/common/magican_thread_binding.mojom.h"
 #endif
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+#include "chrome/common/magican_thread_binding.mojom.h"
+#endif
 
 namespace chrome::internal {
 
@@ -516,6 +520,14 @@ void PopulateChromeFrameBinders(
       map->Add<chrome::mojom::MagicanFeedFirst>(
           &magican::startup::BindFeedFirst);
     }
+  }
+#endif
+#if BUILDFLAG(IS_LINUX)
+  // Welcome preview is Mac-only, so this registration does not call it.
+  // Settings and theme stay in the Mac block above.
+  if (content::WebContents::FromRenderFrameHost(render_frame_host)) {
+    map->Add<chrome::mojom::MagicanThreadBinding>(
+        &MagicanSidePanelCoordinator::BindThreadBinding);
   }
 #endif
   map->Add<glic::mojom::WebClientHandler>(&glic::BindGlicWebClientHandler);

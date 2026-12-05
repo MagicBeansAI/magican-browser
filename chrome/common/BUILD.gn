@@ -718,11 +718,14 @@ mojom("mojo_bindings") {
     "trusted_vault_encryption_keys_extension.mojom",
   ]
 
+  if (is_mac || is_linux) {
+    sources += [ "magican_thread_binding.mojom" ]
+  }
+
   if (is_mac) {
     sources += [
       "magican_settings.mojom",
       "magican_theme.mojom",
-      "magican_thread_binding.mojom",
     ]
   }
 

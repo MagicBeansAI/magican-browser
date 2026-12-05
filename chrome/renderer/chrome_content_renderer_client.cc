@@ -60,9 +60,12 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/renderer/magican_feed_first_bindings.h"
 #endif
+#include "chrome/renderer/magican_thread_admission.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/renderer/magican_settings_bindings.h"
 #include "chrome/renderer/magican_theme_bindings.h"
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/renderer/magican_thread_bindings.h"
 #endif
 #include "chrome/renderer/chrome_render_thread_observer.h"
@@ -674,14 +677,32 @@ void ChromeContentRendererClient::RenderFrameCreated(
     new magican::FeedFirstBindings(render_frame);
   }
 #endif
-#if BUILDFLAG(IS_MAC)
+
+#if !BUILDFLAG(IS_MAC)
+static_assert(!magican::kInstallSettingsBindings);
+static_assert(!magican::kInstallThemeBindings);
+#endif
+#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_LINUX)
+static_assert(!magican::kInstallThreadBindings);
+#endif
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Magican: install the JS API only after the browser admits this document.
+  // Settings and theme stay on Mac. Thread is constructed here for a Linux
+  // main frame in the same commit as its renderer sources.
   if (render_frame->IsMainFrame()) {
+#if BUILDFLAG(IS_MAC)
+    static_assert(magican::kInstallSettingsBindings);
     new magican::SettingsBindings(render_frame);
+#endif
+    static_assert(magican::kInstallThreadBindings);
     new magican::ThreadBindings(render_frame);
+#if BUILDFLAG(IS_MAC)
+    static_assert(magican::kInstallThemeBindings);
     if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
       new magican::ThemeBindings(render_frame);
     }
+#endif
   }
 #endif
 

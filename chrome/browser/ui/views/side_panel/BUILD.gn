@@ -25,6 +25,7 @@ source_set("side_panel") {
     "history_clusters/history_clusters_side_panel_coordinator.h",
     "history_clusters/history_clusters_tab_helper.cc",
     "history_clusters/history_clusters_tab_helper.h",
+    "magican/magican_panel_document_path.h",
     "magican/magican_side_panel_coordinator.cc",
     "magican/magican_side_panel_coordinator.h",
     "magican/magican_thread_action_state.cc",
@@ -187,7 +188,7 @@ source_set("side_panel") {
     "//ui/webui",
   ]
 
-  if (is_mac) {
+  if (is_mac || is_linux) {
     public_deps += [
       "//chrome/common:mojo_bindings",
       "//mojo/public/cpp/bindings",
