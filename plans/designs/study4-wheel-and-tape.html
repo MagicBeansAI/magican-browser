@@ -1630,8 +1630,10 @@
       return `<div class="tab ${t.id === s.active ? "active" : ""} ${t.run ? "run" : ""} ${d === "needs" ? "needs-state" : ""}">
         ${t.mg ? `<span class="mglogo">M</span>` : `<span class="fav">${t.f}</span>`}<span class="t">${t.t}</span><span class="drv ${d}">${DRV_LABEL[d]}</span></div>`;
     }).join("");
-    setHTML($("#tabs"), html);
-    const lt = $("#ltabs"); if (lt) setHTML(lt, html);
+    const top = $("#tabs"), left = $("#ltabs");
+    const useLeft = LAY.tabs === "left" && left;
+    setHTML(top, useLeft ? "" : html);
+    if (left) setHTML(left, useLeft ? html : "");
   }
 
   const CREW = [
@@ -1669,7 +1671,7 @@
     const roomDot = r => r.id === "inbox" && c.inbox ? `<span class="dotc" style="background:var(--needs)"></span>` : r.id === "capture" && c.capture ? `<span class="dotc" style="background:var(--rec)"></span>` : "";
     const convs = s.liveConv ? [{ id: "meet", t: "Weekly finance sync", i: "◉", m: "live", live: true }, ...CONVS] : CONVS;
     setHTML(loom, `
-      <div class="lsect">Tabs</div><div class="ltabs" id="ltabs"></div>
+      <div class="lsect">Tabs</div><div class="ltabs" id="ltabs" data-slot="rail.tabs"></div>
       <div class="lsect">Rooms</div>
       <div class="rooms">${ROOMS.map(r => `<button class="room rm ${s.room === r.id ? "on" : ""}" title="${r.t}"><span class="ic">${r.ic}</span><span class="lab">${r.t}</span>${roomCnt(r)}${roomDot(r)}</button>`).join("")}</div>
       <div class="lsect row">Crew<b title="All agents">⋯</b></div>
