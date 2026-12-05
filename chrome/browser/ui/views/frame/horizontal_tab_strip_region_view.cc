@@ -36,6 +36,7 @@
 #include "chrome/browser/ui/views/tabs/shared/new_tab_button.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_combo_button.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h"
+#include "chrome/browser/ui/views/tabs/purpose_chip_row.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/tabs/tab_strip_action_container.h"
 #include "chrome/browser/ui/views/tabs/tab_strip_control_button.h"
@@ -208,6 +209,16 @@ HorizontalTabStripRegionViewOld::HorizontalTabStripRegionViewOld(
                                views::MaximumFlexSizeRule::kPreferred);
   tab_strip_->SetProperty(views::kFlexBehaviorKey, tab_strip_flex_spec);
 
+  purpose_chips_ =
+      AddChildView(std::make_unique<magican::PurposeChipRow>(browser_view));
+  purpose_chips_->SetProperty(views::kCrossAxisAlignmentKey,
+                              views::LayoutAlignment::kCenter);
+  purpose_chips_->SetProperty(
+      views::kFlexBehaviorKey,
+      views::FlexSpecification(views::LayoutOrientation::kHorizontal,
+                               views::MinimumFlexSizeRule::kPreferred,
+                               views::MaximumFlexSizeRule::kPreferred));
+
   if (ShouldShowNewTabButton(browser)) {
     std::unique_ptr<TabStripControlButton> tab_strip_control_button =
         std::make_unique<NewTabButton>(
@@ -263,6 +274,9 @@ HorizontalTabStripRegionViewOld::~HorizontalTabStripRegionViewOld() {
   if (new_tab_button_) {
     RemoveChildViewT(std::exchange(new_tab_button_, nullptr));
   }
+  if (purpose_chips_) {
+    RemoveChildViewT(std::exchange(purpose_chips_, nullptr));
+  }
 }
 
 bool HorizontalTabStripRegionViewOld::IsPositionInWindowCaption(
@@ -315,6 +329,10 @@ views::View::Views HorizontalTabStripRegionViewOld::GetChildrenInZOrder() {
 
   if (combo_button_) {
     children.emplace_back(combo_button_.get());
+  }
+
+  if (purpose_chips_) {
+    children.emplace_back(purpose_chips_.get());
   }
 
   if (tab_strip_action_container_) {
@@ -766,6 +784,16 @@ HorizontalTabStripRegionViewNew::HorizontalTabStripRegionViewNew(
         AddChildView(std::move(tab_strip_action_container));
   }
 
+  purpose_chips_ =
+      AddChildView(std::make_unique<magican::PurposeChipRow>(browser_view));
+  purpose_chips_->SetProperty(views::kCrossAxisAlignmentKey,
+                              views::LayoutAlignment::kCenter);
+  purpose_chips_->SetProperty(
+      views::kFlexBehaviorKey,
+      views::FlexSpecification(views::LayoutOrientation::kHorizontal,
+                               views::MinimumFlexSizeRule::kPreferred,
+                               views::MaximumFlexSizeRule::kPreferred));
+
   UpdateButtonBorders();
 }
 
@@ -779,10 +807,16 @@ HorizontalTabStripRegionViewNew::~HorizontalTabStripRegionViewNew() {
   if (new_tab_button_) {
     RemoveChildViewT(std::exchange(new_tab_button_, nullptr));
   }
+  if (purpose_chips_) {
+    RemoveChildViewT(std::exchange(purpose_chips_, nullptr));
+  }
 }
 
 bool HorizontalTabStripRegionViewNew::IsPositionInWindowCaption(
     const gfx::Point& point) {
+  if (purpose_chips_ && IsHitInView(purpose_chips_, point)) {
+    return false;
+  }
   if (new_tab_button_ && IsHitInView(new_tab_button_, point)) {
     return false;
   }
@@ -819,6 +853,9 @@ views::View::Views HorizontalTabStripRegionViewNew::GetChildrenInZOrder() {
   }
   if (tab_strip_action_container_) {
     children.emplace_back(tab_strip_action_container_.get());
+  }
+  if (purpose_chips_) {
+    children.emplace_back(purpose_chips_.get());
   }
   return children;
 }

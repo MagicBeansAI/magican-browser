@@ -33,6 +33,8 @@ export function getHtml(this: TabSearchPageElement) {
           aria-controls="tabsList" aria-owns="tabsList">
     </div>
   </div>
+  <button id="purposeOverview" type="button"
+      @click="${this.onOpenPurposeOverview_}">Tab overview</button>
   <div id="divider"></div>
   <div ?hidden="${!this.filteredItems_.length}">
     <selectable-lazy-list id="tabsList" max-height="${this.listMaxHeight_}"

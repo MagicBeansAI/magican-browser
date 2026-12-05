@@ -507,6 +507,7 @@ source_set("horizontal_tab_strip_region_view") {
     "//chrome/browser/ui/views:tab_search_bubble_host",
     "//chrome/browser/ui/views/tabs:base",
     "//chrome/browser/ui/views/tabs:new_tab_button",
+    "//chrome/browser/ui/views/tabs:purpose_chips",
     "//chrome/browser/ui/views/tabs:tab_strip_button",
     "//chrome/browser/ui/views/tabs:tab_style_views",
     "//chrome/browser/ui/views/tabs/common",

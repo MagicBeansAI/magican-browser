@@ -6,6 +6,8 @@ assert(!is_android)
 
 source_set("purposes") {
   sources = [
+    "purpose_strip.cc",
+    "purpose_strip.h",
     "tab_purposes.cc",
     "tab_purposes.h",
   ]
@@ -55,12 +57,13 @@ source_set("purposes") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = []
+  sources = [ "purpose_strip_unittest.cc" ]
+  deps = [
+    ":purposes",
+    "//base",
+    "//testing/gtest",
+  ]
   if (is_mac) {
     sources += [ "cluster_loose_tabs_unittest.cc" ]
-    deps = [
-      ":purposes",
-      "//testing/gtest",
-    ]
   }
 }

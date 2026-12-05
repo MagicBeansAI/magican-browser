@@ -1,0 +1,342 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/ui/views/tabs/tab_overview_host.h"
+
+#include <map>
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/no_destructor.h"
+#include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
+#include "chrome/browser/magican/purposes/purpose_strip.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/tab_list/tab_list_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/tabs/purpose_chip_row.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "components/sessions/content/session_tab_helper.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/web_contents.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/views/controls/webview/webview.h"
+#include "ui/views/focus/focus_manager.h"
+#include "ui/views/layout/fill_layout.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/purposes/cluster_loose_tabs.h"
+#endif
+
+namespace magican {
+namespace {
+
+std::map<BrowserWindowInterface*, std::unique_ptr<TabOverviewHost>>& Hosts() {
+  static base::NoDestructor<
+      std::map<BrowserWindowInterface*, std::unique_ptr<TabOverviewHost>>>
+      hosts;
+  return *hosts;
+}
+
+tabs::TabInterface* FindSessionTab(TabStripModel& model, int32_t session_id) {
+  for (int i = 0; i < model.count(); ++i) {
+    tabs::TabInterface* tab = model.GetTabAtIndex(i);
+    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+    if (!contents) {
+      continue;
+    }
+    if (sessions::SessionTabHelper::IdForTab(contents).id() == session_id) {
+      return tab;
+    }
+  }
+  return nullptr;
+}
+
+gfx::Rect OverviewBounds(BrowserView* browser_view) {
+  constexpr int kWidth = 760;
+  constexpr int kHeight = 640;
+  const gfx::Rect window =
+      browser_view->GetWidget()->GetWindowBoundsInScreen();
+  return gfx::Rect(window.x() + (window.width() - kWidth) / 2,
+                   window.y() + (window.height() - kHeight) / 2, kWidth,
+                   kHeight);
+}
+
+}  // namespace
+
+void TabOverviewHost::Show(BrowserWindowInterface* browser) {
+  if (!browser) {
+    return;
+  }
+  Profile* profile = browser->GetProfile();
+  if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord()) {
+    return;
+  }
+  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+  if (!browser_view || !browser_view->GetWidget()) {
+    return;
+  }
+  auto& hosts = Hosts();
+  const auto it = hosts.find(browser);
+  if (it != hosts.end() && !it->second->closing_ && it->second->widget_) {
+    it->second->Publish();
+    it->second->widget_->Activate();
+    return;
+  }
+  auto host = std::make_unique<TabOverviewHost>(browser_view);
+  TabOverviewHost* raw = host.get();
+  hosts[browser] = std::move(host);
+  raw->Open();
+}
+
+void TabOverviewHost::ShowLastActive() {
+  if (GlobalBrowserCollection* windows = GlobalBrowserCollection::GetInstance()) {
+    Show(windows->GetLastActiveBrowser());
+  }
+}
+
+TabOverviewHost* TabOverviewHost::GetForTesting(BrowserWindowInterface* browser) {
+  const auto it = Hosts().find(browser);
+  if (it == Hosts().end() || it->second->closing_) {
+    return nullptr;
+  }
+  return it->second.get();
+}
+
+void TabOverviewHost::CloseForTesting() {
+  if (widget_) {
+    widget_->Close();
+  }
+}
+
+TabOverviewHost::TabOverviewHost(BrowserView* browser_view)
+    : browser_view_(browser_view), browser_(browser_view->browser()) {}
+
+TabOverviewHost::~TabOverviewHost() {
+  browser_widget_observation_.Reset();
+  if (web_contents()) {
+    Observe(nullptr);
+  }
+}
+
+std::u16string TabOverviewHost::GetWindowTitle() const {
+  return u"Tab overview";
+}
+
+views::View* TabOverviewHost::GetContentsView() {
+  return contents_;
+}
+
+void TabOverviewHost::Open() {
+  if (views::FocusManager* focus =
+          browser_view_->GetWidget()->GetFocusManager()) {
+    focus_.SetView(focus->GetFocusedView());
+  }
+  browser_widget_observation_.Observe(browser_view_->GetWidget());
+
+  auto contents = std::make_unique<views::View>();
+  contents->SetLayoutManager(std::make_unique<views::FillLayout>());
+  web_view_ = contents->AddChildView(
+      std::make_unique<views::WebView>(browser_->GetProfile()));
+  contents_ = SetContentsView(std::move(contents));
+
+  widget_ = std::make_unique<views::Widget>();
+  views::Widget::InitParams params(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+      views::Widget::InitParams::TYPE_WINDOW);
+  params.delegate = this;
+  params.parent = browser_view_->GetWidget()->GetNativeView();
+  params.name = "TabOverview";
+  params.bounds = OverviewBounds(browser_view_);
+  widget_->Init(std::move(params));
+  widget_->MakeCloseSynchronous(
+      base::BindOnce(&TabOverviewHost::OnClose, base::Unretained(this)));
+  Publish();
+  widget_->Show();
+  widget_->Activate();
+  web_view_->RequestFocus();
+}
+
+void TabOverviewHost::Publish() {
+  if (!browser_ || !web_view_ || closing_) {
+    return;
+  }
+  TabStripModel* model = browser_->GetTabStripModel();
+  if (!model) {
+    return;
+  }
+  const std::vector<purposes::PurposeTab> tabs = CollectPurposeTabs(*model);
+  const purposes::PurposeStripLayout layout = purposes::LayoutPurposeStrip(tabs);
+  document_url_ = purposes::OverviewDocumentUrl(tabs, layout.expanded);
+  last_fragment_ = std::string(document_url_.ref());
+  content::WebContents* contents = web_view_->GetWebContents(document_url_);
+  if (!contents) {
+    return;
+  }
+  if (!web_contents()) {
+    Observe(contents);
+  }
+  content::NavigationController::LoadURLParams params(document_url_);
+  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  contents->GetController().LoadURLWithParams(params);
+}
+
+void TabOverviewHost::DidFinishNavigation(
+    content::NavigationHandle* navigation_handle) {
+  if (!navigation_handle->HasCommitted() ||
+      !navigation_handle->IsInPrimaryMainFrame() || closing_) {
+    return;
+  }
+  const GURL& url = navigation_handle->GetURL();
+  if (!chrome::IsPackagedMagicanUiUrl(url) || url.path() != "/tab-overview") {
+    return;
+  }
+  if (url.ref() == last_fragment_) {
+    return;
+  }
+  last_fragment_ = std::string(url.ref());
+  HandleRequest(url);
+}
+
+void TabOverviewHost::HandleRequest(const GURL& url) {
+  const purposes::OverviewRequest request =
+      purposes::ParseOverviewFragment(url.ref());
+  switch (request.kind) {
+    case purposes::OverviewRequestKind::kOpen:
+    case purposes::OverviewRequestKind::kIgnore:
+      return;
+    case purposes::OverviewRequestKind::kLeaveLoose:
+      Publish();
+      return;
+    case purposes::OverviewRequestKind::kConfirmLoose:
+      ApplyConfirmLoose();
+      Publish();
+      return;
+    case purposes::OverviewRequestKind::kRest:
+      ApplyRest(request.session_id);
+      Publish();
+      return;
+    case purposes::OverviewRequestKind::kFocus:
+      ApplyFocus(request.session_id);
+      Publish();
+      return;
+    case purposes::OverviewRequestKind::kClose:
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&TabOverviewHost::CloseFromDocument,
+                                    base::Unretained(this)));
+      return;
+  }
+}
+
+void TabOverviewHost::ApplyRest(int32_t session_id) {
+  TabStripModel* model = browser_ ? browser_->GetTabStripModel() : nullptr;
+  if (!model) {
+    return;
+  }
+  tabs::TabInterface* tab = FindSessionTab(*model, session_id);
+  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  if (!tab || !contents) {
+    return;
+  }
+  purposes::PurposeTab record;
+  record.session_id = session_id;
+  record.pinned = tab->IsPinned();
+  record.discarded = contents->WasDiscarded();
+  if (!purposes::CanRestTab(record)) {
+    return;
+  }
+  // Discard keeps the tab, its session id, and its saved group.
+  if (TabListInterface* list = TabListInterface::From(browser_)) {
+    list->DiscardTab(tab->GetHandle());
+  }
+}
+
+void TabOverviewHost::ApplyFocus(int32_t session_id) {
+  TabStripModel* model = browser_ ? browser_->GetTabStripModel() : nullptr;
+  if (!model) {
+    return;
+  }
+  tabs::TabInterface* tab = FindSessionTab(*model, session_id);
+  if (!tab) {
+    return;
+  }
+  const int index = model->GetIndexOfTab(tab);
+  if (index != TabStripModel::kNoTab) {
+    model->ActivateTabAt(index);
+  }
+}
+
+void TabOverviewHost::CloseFromDocument() {
+  if (widget_ && !closing_) {
+    widget_->Close();
+  }
+}
+
+void TabOverviewHost::ApplyConfirmLoose() {
+#if BUILDFLAG(IS_MAC)
+  TabStripModel* model = browser_ ? browser_->GetTabStripModel() : nullptr;
+  if (model && purposes::CanClusterLooseTabs(*model)) {
+    purposes::ClusterLooseTabs(*model);
+  }
+#else
+  // ClusterLooseTabs is Mac-only in purposes/BUILD.gn. Confirm is still a
+  // separate action from opening. Linux does not cluster until that helper
+  // exists on Linux.
+#endif
+}
+
+void TabOverviewHost::RestoreFocus() {
+  if (views::View* view = focus_.view()) {
+    view->RequestFocus();
+  }
+  if (browser_view_ && browser_view_->GetWidget() &&
+      !browser_view_->GetWidget()->IsClosed()) {
+    browser_view_->GetWidget()->Activate();
+  }
+}
+
+void TabOverviewHost::OnClose(views::Widget::ClosedReason reason) {
+  if (closing_) {
+    return;
+  }
+  closing_ = true;
+  RestoreFocus();
+  BrowserWindowInterface* browser = browser_;
+  TabOverviewHost* self = this;
+  widget_.reset();
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](BrowserWindowInterface* browser, TabOverviewHost* self) {
+                       auto& hosts = Hosts();
+                       const auto it = hosts.find(browser);
+                       if (it != hosts.end() && it->second.get() == self) {
+                         hosts.erase(it);
+                       }
+                     },
+                     browser, self));
+}
+
+void TabOverviewHost::OnWidgetDestroying(views::Widget* widget) {
+  if (!browser_view_ || widget != browser_view_->GetWidget()) {
+    return;
+  }
+  browser_widget_observation_.Reset();
+  browser_view_ = nullptr;
+  if (widget_ && !closing_) {
+    widget_->Close();
+  }
+}
+
+void TabOverviewHost::WidgetIsZombie(views::Widget* widget) {
+  if (widget == widget_.get()) {
+    OnClose(views::Widget::ClosedReason::kUnspecified);
+  }
+}
+
+}  // namespace magican

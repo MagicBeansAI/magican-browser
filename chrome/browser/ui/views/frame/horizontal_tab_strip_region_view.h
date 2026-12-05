@@ -21,6 +21,10 @@
 
 class BrowserView;
 
+namespace magican {
+class PurposeChipRow;
+}
+
 namespace views {
 class ActionViewController;
 class Button;
@@ -130,6 +134,7 @@ class HorizontalTabStripRegionViewOld : public TabStripRegionView {
   raw_ptr<TabStripScrollContainer> tab_strip_scroll_container_ = nullptr;
   raw_ptr<TabStripComboButton> combo_button_ = nullptr;
   raw_ptr<views::Button> new_tab_button_ = nullptr;
+  raw_ptr<magican::PurposeChipRow> purpose_chips_ = nullptr;
 
   std::unique_ptr<views::ActionViewController> action_view_controller_;
 
@@ -181,6 +186,7 @@ class HorizontalTabStripRegionViewNew : public BaseTabStripRegionView {
   raw_ptr<views::View> reserved_grab_handle_space_ = nullptr;
   raw_ptr<TabStripComboButton> combo_button_ = nullptr;
   raw_ptr<views::Button> new_tab_button_ = nullptr;
+  raw_ptr<magican::PurposeChipRow> purpose_chips_ = nullptr;
 
   std::unique_ptr<views::ActionViewController> action_view_controller_;
 

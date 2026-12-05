@@ -63,6 +63,7 @@ source_set("tab_search") {
     "//chrome/browser/ui/webui:webui_load_timer",
     "//chrome/browser/ui/webui:webui_util",
     "//chrome/browser/ui/webui/metrics_reporter",
+    "//chrome/browser/ui/views/tabs:purpose_chips",
     "//chrome/browser/ui/webui/top_chrome",
     "//chrome/browser/ui/webui/util",
     "//chrome/browser/user_education",
