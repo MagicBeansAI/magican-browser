@@ -99,7 +99,7 @@ const MagicanShellRegistry = (() => {
   element("doors", "Doors", "command.workspace", "Workspace navigation", "Stable workspace entry at every depth. Opens the Lite sheet or the Loom on desktop.", base);
   element("thread-trigger", "Thread", "command.context", "Contextual chat", "Persistent named entry. Open the Thread when requested; keep the active tab bound.", base);
   element("browser-menu", "Browser menu", "command.menu", "Chromium", "Stable access to Browser settings independently of Magician.", base);
-  element("drop-page", "Drop page", "stage.shortcuts", "Page capture", "Contextual browser action. Can live in Doors or the page context menu without taking the Thread entry.");
+  element("drop-page", "Drop page", "command.leading", "Page capture", "Keep this action beside browser navigation in every mode and state that has a browser tab. During attachment, queue it with a receipt.");
   element("loom-trigger", "Loom toggle", "left.fold", "Workspace navigation", "Fold the rail from within the Loom. Doors remains the reopen path.");
   element("wheel", "Wheel strip", "status.wheel", "Browser input authority", "Show when authority changes, a driver is active or takeover is needed, in every mode.");
   element("submit-guard", "Submission guard", "status.wheel", "Browser input authority", "Use the driver strip’s guard state with approval access. Guard and ordinary Wheel have one strip, with guard taking priority.");
@@ -117,7 +117,7 @@ const MagicanShellRegistry = (() => {
   element("empty-star", "Empty-feed star", "stage.mark", "First days / Home", "Only in a newly onboarded workspace with an empty feed. The first card settles the mark in every mode.");
   element("drop-feed", "Drops", "stage.result", "Home / Drop review", "Lite Home shows Drops. Work and Power can open the same collection.");
   element("work-feed", "Work feed", "stage.result", "Home / work review", "Work and Power Home show work cards. They share results with Drops.", { modes: deeper });
-  element("listen", "Listen to Drops", "stage.listen", "Drop playback", "Only on Drops. Spoken Yes opens the same decision as the visible card.");
+  element("listen", "Listen to Drops", "stage.listen", "Drop playback", "Keep Listen in the Drops heading. Show why it is unavailable while the engine is connecting or the feed is empty. Spoken Yes opens the same decision as the visible card.");
   element("empty-prompts", "Empty Drops starters", "stage.shortcuts", "First days / Home", "Offer sample utterances while the feed is empty; show the living star only in that state.");
   element("drop-review", "Drop card and review", "stage.review", "Drop review", "Inline within the actual Drop. A generated middle stays inside the host’s review boundary.");
   element("connection-ask", "Connection request", "stage.shortcuts", "Connections", "Ask inside the Drop that needs it; keep access, skip and disconnect discoverable.");
@@ -213,7 +213,6 @@ const MagicanShellRegistry = (() => {
     "production-ui-startup.html": { profile: "startup", overrides: [
       { element: "owner-avatar", op: "show", when: "Work", reason: "Keep the original signed-in owner face in its own title identity slot." },
       { element: "thread-trigger", op: "hide", reason: "This fixture compares Home, Drops and a web tab during readiness changes." },
-      { element: "drop-page", op: "move", slot: "command.context", reason: "Keep the original direct Drop page action in startup. This scene has no contextual Thread pill." },
       { element: "mic", op: "hide", reason: "The study’s Orb carries voice-readiness cues." }
     ] },
     "first-days-living-star.html": { profile: "lite / study4 / setup", overrides: [

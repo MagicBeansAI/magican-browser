@@ -111,6 +111,9 @@ const MagicanWorkspace = (() => {
   }
   const button = (label, action, { id = "", css = "paper-btn", extra = "" } = {}) =>
     `<button type="button" class="${css}" data-workspace-action="${action}"${id ? ` data-item="${escape(id)}"` : ""}${extra ? " " + extra : ""}>${escape(label)}</button>`;
+  const dropPage = () => '<button type="button" class="mbtn" data-action="drop-page" data-chrome-control="drop-page">Drop page</button>';
+  const listenUnavailable = model => model.saved ? "Available when Magican connects." :
+    model.items.length ? "" : "Available after your first Drop.";
   const still = '<img src="brand/mark-onboarding-still.svg" alt="">';
 
   function starters(model, showStar) {
@@ -174,13 +177,18 @@ const MagicanWorkspace = (() => {
     }
 
     const count = model.readiness ? "" : model.inbox ? model.inbox + " waiting" : model.items.length ? model.items.length + " Drops" : "No Drops yet";
-    const current = model.items.find(item => item.id === interaction.listening);
-    const listen = section.listen !== false && model.items.length && !model.readiness
-      ? button(current ? "◖ Stop Listen" : "◖ Listen", "listen", { extra: `aria-pressed="${!!current}"` }) : "";
+    const listening = section.listen?.visible && !section.listen.disabled;
+    const current = listening && model.items.find(item => item.id === interaction.listening);
+    const listen = section.listen?.visible ?
+      button(current ? "◖ Stop Listen" : "◖ Listen", "listen", { extra: `data-chrome-control="listen" aria-pressed="${!!current}"${
+        section.listen.disabled ? ' disabled aria-describedby="workspace-listen-reason"' : ""}` }) : "";
+    const listenReason = section.listen?.visible && section.listen.disabled ?
+      `<small id="workspace-listen-reason">${escape(section.listen.disabledReason)}</small>` : "";
     return `<div class="live-drops workspace-feed" data-source="${model.key}"><div class="drop-column">
       <header class="drop-head">
         <div class="drop-head-row"><div class="drop-name">${mark}
-          <h3>Drops</h3>${count ? `<span class="drop-count"><i></i>${count}</span>` : ""}</div><div class="drop-controls">${listen}</div></div>
+          <h3>Drops</h3>${count ? `<span class="drop-count"><i></i>${count}</span>` : ""}</div>
+          <div class="drop-controls workspace-listen" data-slot="stage.listen">${listen}${listenReason}</div></div>
         ${current ? `<div class="drop-meta"><span class="drop-live" role="status">${escape(current.title)}. ${escape(current.summary)}</span>
           ${button("Next Drop", "listen-next")}</div>` : model.saved ? `<p class="drop-live">${status}</p>` : ""}
       </header><div class="drop-stack" aria-label="Drops">${model.items.map(item => liteCard(item, interaction)).join("")}${suggestions}</div>
@@ -197,5 +205,5 @@ const MagicanWorkspace = (() => {
       crew: model.crew, statuses: model.statuses, lanes: model.lanes, history: model.history, apps: model.apps, ...opts });
   }
 
-  return { fixtures, workspace, isHome, isWebScene, hasBrowserTabs, tabsFor, browserTabs, initialState, feed, loom, prompts };
+  return { fixtures, workspace, isHome, isWebScene, hasBrowserTabs, tabsFor, browserTabs, initialState, feed, loom, prompts, dropPage, listenUnavailable };
 })();

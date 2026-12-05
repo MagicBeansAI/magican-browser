@@ -178,6 +178,8 @@ thead th { position: sticky; top: 0; z-index: 2; }
 #win .workspace-sheet-loom.loom.open { width: 100%; max-height: 62vh; border: 0; padding: 6px 0; }
 #win .doors:has(.workspace-sheet-loom) { width: 262px; max-width: 44vw; }
 #win .workspace-feed { min-height: 100%; background: var(--mg-bg); color: var(--mg-ink); }
+#win .workspace-listen { justify-content: flex-end; }
+#win .workspace-listen small { color: var(--mg-ink-2); font-size: 11px; }
 #workspace-parity .registry-scroll { max-height: 420px; }
 #parity-status[data-blocking="true"], #parity-table .issue { color: var(--finding); }
 #parity-table td p { margin-top: 4px; }

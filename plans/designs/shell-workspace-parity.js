@@ -1,8 +1,8 @@
-/* Compare the data emitted by the shell's actual workspace and tab renderers. */
+/* Compare the rendered workspace and the shell chrome across states. */
 const MagicanWorkspaceParity = (() => {
   "use strict";
-  const { screens, modes, compose } = MagicanShell;
-  const { fixtures, workspace, isHome, feed, loom, tabsFor, browserTabs } = MagicanWorkspace;
+  const { screens, modes, elements, compose, workspaceStateOverrides } = MagicanShell;
+  const { fixtures, workspace, isHome, hasBrowserTabs, feed, loom, tabsFor, browserTabs, dropPage, listenUnavailable } = MagicanWorkspace;
   const fields = ["title", "summary", "author", "status"];
   const text = node => node?.textContent.trim() || "";
   const escape = value => String(value).replace(/[&<>"']/g, char =>
@@ -40,6 +40,47 @@ const MagicanWorkspaceParity = (() => {
     ]);
   }
 
+  function readControls(root) {
+    return Array.from(root.querySelectorAll("[data-chrome-control]"), node => [
+      node.dataset.chromeControl, node.closest("[data-slot]")?.dataset.slot,
+      text(node).replace(/^◖\s*/, ""), node.disabled,
+      text(root.querySelector(`[id=${JSON.stringify(node.getAttribute("aria-describedby") || "")}]`))
+    ]);
+  }
+
+  const chromeEntry = entry => [entry.id, entry.visible, entry.slot, entry.label, entry.disabled, entry.disabledReason];
+
+  function compareChrome(scene, mode, model, baseline, entries) {
+    const projected = new Map(Object.values(baseline).map(entry => [entry.id, { ...entry }]));
+    const exceptions = [];
+    const findings = [];
+    for (const rule of workspaceStateOverrides(scene, mode, model)) {
+      const entry = projected.get(rule.id);
+      const original = JSON.stringify(chromeEntry(entry));
+      if (rule.op === "show" || rule.op === "hide") entry.visible = rule.op === "show";
+      if (rule.op === "disable" || rule.op === "enable") {
+        entry.disabled = rule.op === "disable";
+        entry.disabledReason = entry.disabled ? rule.reason : "";
+      }
+      if (original !== JSON.stringify(chromeEntry(entry))) {
+        if (rule.reason?.trim()) exceptions.push(`${entry.label} · ${rule.op} · ${rule.reason}`);
+        else findings.push(`State override for ${entry.label} needs a reason`);
+      }
+    }
+    findings.push(...compare([...projected.values()].map(chromeEntry), Object.values(entries).map(chromeEntry), "chrome element"));
+    return { exceptions, findings };
+  }
+
+  function expectedControls(scene, mode, model) {
+    const controls = [];
+    if (hasBrowserTabs(scene)) controls.push(["drop-page", elements["drop-page"].slot, "Drop page", false, ""]);
+    if (mode === "lite") {
+      const reason = listenUnavailable(model);
+      controls.push(["listen", elements.listen.slot, "Listen", Boolean(reason), reason]);
+    }
+    return controls;
+  }
+
   function manifest(scene, model) {
     const source = needsSavedView(model.key) ? workspace(scene, "established") : model;
     return {
@@ -74,18 +115,23 @@ const MagicanWorkspaceParity = (() => {
     const { entries } = compose(target, mode, "proposed", [], model);
     const mountedFeeds = ["drop-feed", "work-feed"].filter(id => entries[id].visible);
     const markup = mountedFeeds.map(() => feed(model, mode, {}, {
-      listen: entries.listen.visible, starters: entries["empty-prompts"].visible,
+      listen: entries.listen, starters: entries["empty-prompts"].visible,
       star: entries["empty-star"].visible, mark: entries["launch-mark"].visible
     })).join("");
     const chrome = target === scene ? entries : compose(scene, mode, "proposed", [], model).entries;
     const tabs = chrome.tabs.visible ? browserTabs(scene, chrome, model.browserProfile) : "";
-    return tabs + markup + loom(model, { open: true, sections: { tabs: false, fold: false } });
+    const pageAction = chrome["drop-page"];
+    const action = pageAction.visible ? `<div data-slot="${pageAction.slot}">${dropPage()}</div>` : "";
+    return tabs + action + markup + loom(model, { open: true, sections: { tabs: false, fold: false } });
   }
 
-  function audit(render = views) {
+  function audit(render = views, composeChrome = compose) {
     const root = document.createElement("template");
     const rows = [];
     for (const scene of screens) {
+      const established = workspace(scene, "established");
+      const baseline = Object.fromEntries(Object.keys(modes).map(mode =>
+        [mode, compose(scene, mode, "proposed", [], established).entries]));
       for (const [key, fixture] of Object.entries(fixtures)) {
         const model = workspace(scene, key);
         const expected = manifest(scene, model);
@@ -93,10 +139,13 @@ const MagicanWorkspaceParity = (() => {
           root.innerHTML = render(scene, mode, model);
           const actual = inspect(root.content);
           const findings = Object.keys(expected).flatMap(kind => compare(expected[kind], actual[kind], kind));
+          const chrome = composeChrome(scene, mode, "proposed", [], model).entries;
+          const compared = compareChrome(scene, mode, model, baseline[mode], chrome);
+          findings.push(...compared.findings, ...compare(expectedControls(scene, mode, model), readControls(root.content), "control"));
           const feeds = root.content.querySelectorAll(".workspace-feed");
           if (feeds.length !== 1 || feeds[0].dataset.source !== key) findings.push("Workspace feed missing, duplicated, or bound to a different state");
           if (needsSavedView(key) && text(feeds[0]?.querySelector(".workspace-saved")) !== "Saved") findings.push("Missing Saved label");
-          return { label, findings };
+          return { label, findings, exceptions: compared.exceptions };
         });
         rows.push({ scene: scene.label, surface: isHome(scene) ? "Feed in view" : "Workspace via Home", key, state: fixture.label,
           count: expected.item.length, tabCount: expected.tab.length, results });
@@ -111,7 +160,7 @@ const MagicanWorkspaceParity = (() => {
   result.dataset.blocking = String(Boolean(failures.length));
   result.textContent = failures.length
     ? `BLOCKED · ${failures.length} mode presentations differ from their shared fixture.`
-    : `PASS · ${rows.length} screen and user-state pairs match in Lite, Work, and Power.`;
+    : `PASS · ${rows.length} screen and user-state pairs match in Lite, Work, and Power. Chrome matches across user states.`;
   const stateFilter = document.querySelector("#parity-state");
   const blockedFilter = document.querySelector("#parity-blocked");
   function render() {
@@ -121,11 +170,13 @@ const MagicanWorkspaceParity = (() => {
       <th scope="row">${escape(row.scene)}<p class="coverage-route">${row.surface}</p></th><td>${escape(row.state)}</td>
       ${row.results.map(result => result.findings.length
         ? `<td class="issue"><b>Blocked</b><p>${result.findings.map(escape).join(" · ")}</p></td>`
-        : `<td>${row.count} ${row.count === 1 ? "item" : "items"} · ${row.tabCount} ${row.tabCount === 1 ? "tab" : "tabs"}</td>`).join("")}</tr>`).join("") ||
-      '<tr><td colspan="5">No differing items.</td></tr>';
+        : `<td>${row.count} ${row.count === 1 ? "item" : "items"} · ${row.tabCount} ${row.tabCount === 1 ? "tab" : "tabs"}
+          ${result.exceptions.length ? `<details><summary>Chrome · ${result.exceptions.length} declared ${result.exceptions.length === 1 ? "override" : "overrides"}</summary>
+            <ul>${result.exceptions.map(reason => `<li>${escape(reason)}</li>`).join("")}</ul></details>` : "<p>Same chrome</p>"}</td>`).join("")}</tr>`).join("") ||
+      '<tr><td colspan="5">No parity findings.</td></tr>';
   }
   stateFilter.addEventListener("change", render);
   blockedFilter.addEventListener("change", render);
   render();
-  return { audit, views, readFeed, readTabs };
+  return { audit, views, readFeed, readTabs, readControls };
 })();

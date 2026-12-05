@@ -1,7 +1,7 @@
 /* Interactive review of the static shell contract. This page composes design fixtures. */
 (() => {
   "use strict";
-  const { modes, slots, elements, screens, decisions, compose, pageOverrides, workspaceOverrides } = MagicanShell;
+  const { modes, slots, elements, screens, decisions, compose, pageOverrides, workspaceOverrides, workspaceStateOverrides } = MagicanShell;
   const $ = (selector, root = document) => root.querySelector(selector);
   const all = (selector, root = document) => [...root.querySelectorAll(selector)];
   MagicanShellFrame.mountReview($("#win"));
@@ -84,7 +84,7 @@
       case "thread-trigger": return frame.thread(webScene(scene) ? "Thread · this tab" : "Thread · new",
         `data-action="thread" aria-controls="review-thread" aria-expanded="${entries.thread.visible}"`);
       case "browser-menu": return action("⋯", "settings", "navbtn", 'aria-label="Browser menu"');
-      case "drop-page": return action("Drop page", "drop-page", entry.slot.startsWith("command.") ? "mbtn" : "paper-btn");
+      case "drop-page": return workspace.dropPage();
       case "loom-trigger": return action("‹ Fold Loom", "doors", "paper-btn");
       case "wheel": return `<div class="strip show agent"><div class="msg"><b>Magican holds the wheel.</b><span>Downloading statements.</span></div>
         <div class="wheel" data-held="agent"><span class="knob"></span>${action("YOU", "wheel")}${action("MAGICAN", "wheel", "held")}</div></div>`;
@@ -94,8 +94,9 @@
       case "receipt": {
         const last = model.queue.at(-1);
         if (!last) return "";
-        return `<p class="workspace-receipt-strip" role="status"><b>${last.kind} queued here</b> · ${secure(last.title)}
-          ${model.queue.length > 1 ? ` · ${model.queue.length} requests queued` : ""}</p>`;
+        const queued = model.queue.filter(request => request.status === "queued").length;
+        return `<p class="workspace-receipt-strip" role="status"><b>${last.kind} ${last.status} here</b> · ${secure(last.title)}
+          ${queued > Number(last.status === "queued") ? ` · ${queued} ${queued === 1 ? "request" : "requests"} queued` : ""}</p>`;
       }
       case "loom": return title("Loom");
       case "rooms":
@@ -118,7 +119,7 @@
       case "listen": return "";
       case "drop-feed":
       case "work-feed": return workspace.feed(model, state.mode, interaction(), {
-        listen: entries.listen.visible, starters: entries["empty-prompts"].visible,
+        listen: entries.listen, starters: entries["empty-prompts"].visible,
         star: entries["empty-star"].visible, mark: entries["launch-mark"].visible
       });
       case "connection-ask": return '<div class="sheetlet"><b>Google Workspace · Needs sign-in</b><p>Review the account access for this Drop.</p>' +
@@ -280,7 +281,8 @@
     const applies = change => !change.modes || change.modes.includes(state.mode);
     $("#override-summary").textContent = `Scene overrides · ${modes[state.mode]}`;
     $("#overrides").innerHTML = overrideList([...pageOverrides(scene), ...scene.proposed.filter(applies),
-      ...workspaceOverrides(scene, state.mode, model), ...trial("proposed")], "Proposed") + '<div class="source-overrides">' +
+      ...workspaceOverrides(scene, state.mode, model), ...trial("proposed")], "Proposed") +
+      overrideList(workspaceStateOverrides(scene, state.mode, model), "User state") + '<div class="source-overrides">' +
       (scene.modes.includes(state.mode) ? overrideList(scene.observed.filter(applies), "As seen in source") :
         "<p>The source study illustrated other modes.</p>") + '</div>';
   }
@@ -308,7 +310,7 @@
         if (!result) return `<div class="matrix-cell" aria-label="${modes[mode]} outside this study">${modeLetter[mode]} · —</div>`;
         const entry = result.entries[item.id];
         const messages = [...new Set(result.issues.filter(issue => issue.ids.includes(item.id)).map(issue => issue.type))];
-        const visibility = entry.visible ? scene.audit ? "Sample" : "Visible" : result.reachable(item.id) ? "Reachable" : "Hidden";
+      const visibility = entry.visible ? scene.audit ? "Sample" : entry.disabled ? "Disabled" : "Visible" : result.reachable(item.id) ? "Reachable" : "Hidden";
         return `<button type="button" class="matrix-cell${messages.length ? " issue" : ""}" data-scene="${scene.id}" data-mode="${mode}" data-element="${item.id}"
           aria-label="${secure(item.name)}, ${secure(scene.label)}, ${modes[mode]}, ${visibility}${messages.length ? ", " + messages.join(", ") : ""}">
           <b>${modeLetter[mode]}</b> · ${visibility}${messages.length ? " · " + messages.join(", ") : ""}</button>`;
@@ -341,7 +343,7 @@
     const entry = result.entries[id];
     const finding = result.issues.filter(issue => issue.ids.includes(id));
     $("#cell-detail").innerHTML = `<b>${secure(elements[id].name)} · ${secure(scene.label)} · ${modes[mode]}</b>
-      <p><code>${entry.slot}</code> · ${entry.visible ? scene.audit ? "Sample" : "Visible as “" + secure(entry.label) + "”" :
+      <p><code>${entry.slot}</code> · ${entry.visible ? scene.audit ? "Sample" : entry.disabled ? "Disabled · " + secure(entry.disabledReason) : "Visible as “" + secure(entry.label) + "”" :
         result.reachable(id) ? "Reachable" : "Hidden"}</p>
       ${entry.changes.length ? `<ul>${entry.changes.map(change => `<li>${secure(change.reason)}</li>`).join("")}</ul>` : ""}
       ${finding.length ? `<ul class="issue-label">${finding.map(issue => `<li>${secure(issue.type)} · ${secure(issue.message)}</li>`).join("")}</ul>` : ""}
@@ -445,7 +447,6 @@
   };
   const examples = {
     mic: "Voice input can start from its own control. This preview uses sample states.",
-    "drop-page": "Drop page keeps the selected browser tab as its source.",
     confirm: "The selected decision would be recorded in the same Drop.",
     wheel: "The handoff stays scoped to the selected tab.",
     capture: "Recording controls remain visible while this tab is capturing.",
@@ -456,13 +457,15 @@
     if (event.target.id === "address") browser.drafts[state.verb] = event.target.value;
   });
 
-  function queueRequest(kind, title) {
+  function submitRequest(kind, title) {
     const model = activeModel(chosen(state.sceneId));
-    model.queue.push({ kind, title });
-    renderFrame(`${kind} queued here.`, kind === "Drop" ? "drop-page" : "");
+    const status = model.saved ? "queued" : "accepted";
+    model.queue.push({ kind, title, status });
+    renderFrame(`${kind} ${status} here.`, kind === "Drop" ? "drop-page" : "");
     if (kind !== "Drop") $("#address")?.focus();
   }
   function actOnWorkspace(control) {
+    if (control.disabled) return;
     const { workspaceAction: action, item: id } = control.dataset;
     const history = interaction();
     const model = activeModel(chosen(state.sceneId));
@@ -475,8 +478,12 @@
         if (!model.starters.includes(id)) return;
         history.added.push(id);
         break;
-      case "listen": history.listening = history.listening ? null : model.items[0]?.id; break;
+      case "listen":
+        if (workspace.listenUnavailable(model)) return;
+        history.listening = history.listening ? null : model.items[0]?.id;
+        break;
       case "listen-next": {
+        if (workspace.listenUnavailable(model)) return;
         const index = model.items.findIndex(entry => entry.id === history.listening);
         history.listening = model.items[index + 1]?.id ?? null;
         break;
@@ -526,8 +533,8 @@
       browser.index += id === "back" ? -1 : 1;
       return selectScene(browser.visits[browser.index], state.mode, false);
     }
-    if (id === "drop-page" && activeModel(chosen(state.sceneId)).saved)
-      return queueRequest("Drop", webScene(chosen(state.sceneId)) ? "Fieldnotes · Kyoto" : "Current page");
+    if (id === "drop-page")
+      return submitRequest("Drop", webScene(chosen(state.sceneId)) ? "Fieldnotes · Kyoto" : "Current page");
     if (id.startsWith("mode:")) return selectScene(state.sceneId, id.slice(5));
     if (id.startsWith("verb:")) {
       state.verb = id.slice(5);
@@ -562,7 +569,7 @@
       const request = address?.value.trim();
       if (!request) return;
       browser.drafts[state.verb] = "";
-      return queueRequest(state.verb === "do" ? "Do" : "Teach", request);
+      return submitRequest(state.verb === "do" ? "Do" : "Teach", request);
     }
     const starter = model.starters.find(id => workspace.prompts[id].say.toLowerCase() === utterance);
     if (starter) return actOnWorkspace({ dataset: { workspaceAction: "starter", item: starter } });

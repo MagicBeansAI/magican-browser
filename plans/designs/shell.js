@@ -362,8 +362,7 @@ const MagicanShell = (() => {
     if (source === "drop-lite.html" && scene.id !== "lite-mac")
       changes.push(show("circle", "Drop-Lite retains the original Circle faces in its browser frame."));
     if (source === "production-ui-startup.html")
-      changes.push(show("owner-avatar", "Startup Work retains the signed-in owner.", ["work"]),
-        move("drop-page", "command.context", "Startup retains the direct Drop page button and has no Thread pill."));
+      changes.push(show("owner-avatar", "Startup Work retains the signed-in owner.", ["work"]));
     if (source === "first-days-living-star.html")
       changes.push(hide("thread-trigger", "Lite uses the original Drops toolbar.", ["lite"]),
         show("circle", "The original Drops fixture retains its visual Circle."));
@@ -375,13 +374,11 @@ const MagicanShell = (() => {
     const changes = [];
     if (mode === "lite") changes.push(...["tabs", "purpose-chips", "tab-badges"].map(id =>
       move(id, "title.tabs", "Lite keeps the browser tabs visible above the workspace sheet.")));
-    if (model.saved && MagicanWorkspace.hasBrowserTabs(scene)) {
-      changes.push(show("drop-page", "Page requests can queue during engine attachment."),
-        move("drop-page", "command.leading", "Keep Drop page available alongside navigation during attachment."),
+    if (MagicanWorkspace.hasBrowserTabs(scene)) {
+      changes.push(show("drop-page", "Drop page is a base browser action in its registered slot."),
+        show("receipt", "The command bar has a receipt slot for submitted requests."),
         hide("orb-drawer", "The Orb notch stays available while browsing. Its readiness drawer opens on request."));
     }
-    if ((model.saved || model.queue?.length) && MagicanWorkspace.hasBrowserTabs(scene))
-      changes.push(show("receipt", "Queued Do, Teach and Drop requests keep a receipt near the command bar."));
     if (!scene.proposed.some(change => change.id === "loom" && change.op === "hide")) {
       changes.push(...showAll("rooms crew lanes conversations apps", "The shared fixture is available through Loom or Doors."));
       if (mode === "lite") {
@@ -398,11 +395,19 @@ const MagicanShell = (() => {
       showIf("drop-feed", mode === "lite", "Lite presents the shared workspace items as Drops."),
       showIf("work-feed", mode !== "lite", "Work and Power present the shared workspace items as work cards."),
       show("feed-status", "The selected fixture supplies the same readiness and item counts."),
+      showIf("listen", mode === "lite", "The playback control stays in the Lite Drops heading.")];
+  }
+
+  function workspaceStateOverrides(scene, mode, model) {
+    if (!model || !MagicanWorkspace.isHome(scene)) return [];
+    const showIf = (id, condition, reason) => (condition ? show : hide)(id, reason);
+    const listenReason = MagicanWorkspace.listenUnavailable(model);
+    return [
       showIf("launch-mark", Boolean(model.readiness) || scene.id === "startup-home" || (model.key !== "established" && model.items.length > 0),
         "The settled mark accompanies readiness and visible first-day items."),
       showIf("empty-star", model.key === "onboarded" && !model.items.length, "The lively star belongs to the empty new workspace."),
       showIf("empty-prompts", model.starters.length > 0, "The current fixture supplies the remaining starter prompts."),
-      showIf("listen", mode === "lite" && model.items.length > 0 && !model.readiness, "Listen reads the same Drops in their feed order."),
+      ...(mode === "lite" ? [{ id: "listen", op: listenReason ? "disable" : "enable", reason: listenReason || "The connected feed has Drops to play." }] : []),
       showIf("drop-review", model.items.length > 0, "Review is inside the card for the same record in every mode."),
       showIf("connection-ask", model.items.some(item => item.connection), "A connection request appears only on the item that needs it."),
       showIf("approval", model.items.some(item => item.confirm), "A decision stays bound to its item when presentation changes.")];
@@ -413,11 +418,11 @@ const MagicanShell = (() => {
     // Preserve a hidden element’s last slot and label so the inspector can explain what moved.
     const entries = Object.fromEntries(Object.values(elements).map(item => [item.id, {
       id: item.id, label: item.name, slot: item.slot,
-      visible: !scene.audit && !!item.base && item.modes.includes(mode),
+      visible: !scene.audit && !!item.base && item.modes.includes(mode), disabled: false, disabledReason: "",
       changes: []
     }]));
     const pageChanges = view === "proposed" && !scene.audit ? pageOverrides(scene) : [];
-    const fixtureChanges = view === "proposed" ? workspaceOverrides(scene, mode, model) : [];
+    const fixtureChanges = view === "proposed" ? [...workspaceOverrides(scene, mode, model), ...workspaceStateOverrides(scene, mode, model)] : [];
     for (const change of [...pageChanges, ...scene[view], ...fixtureChanges, ...extra]) {
       if (change.modes && !change.modes.includes(mode)) continue;
       const item = entries[change.id];
@@ -426,6 +431,10 @@ const MagicanShell = (() => {
       if (change.op === "hide") item.visible = false;
       if (change.op === "move") item.slot = change.slot;
       if (change.op === "name") item.label = change.label;
+      if (change.op === "disable" || change.op === "enable") {
+        item.disabled = change.op === "disable";
+        item.disabledReason = item.disabled ? change.reason : "";
+      }
     }
     const removed = new Set(extra.filter(change => change.test).map(change => change.id));
     const reachable = (id) => {
@@ -470,7 +479,7 @@ const MagicanShell = (() => {
   const decisions = [
     ["Circle and the owner avatar", "Keep Circle in the title-bar context slot on peer-enabled fixtures. Startup keeps the signed-in owner in a dedicated identity slot. Account settings stay in Svelte.",
       "Wheel & Tape has device and peer faces; Drop-Lite has a face cluster; Startup draws an owner avatar inside the same container; onboarding has no Circle. Roadmap marks Circle and remote wheel deferred."],
-    ["Doors, Loom, Thread and Drop page", "Doors has its own toolbar slot and opens the workspace sheet in Lite or the Loom in Work/Power. Thread has its own context slot. Drop page is contextual and lives in the workspace or page menu.",
+    ["Doors, Loom, Thread and Drop page", "Doors opens the workspace sheet in Lite or Loom in Work and Power. Thread keeps its context slot. Drop page belongs beside browser navigation across user states and display modes.",
       "Wheel & Tape has Thread; Drop-Lite relabels Doors to Loom; Startup places Loom and Drop page together; First days uses Doors to open What I can do. Drop concept places an Orb-labelled rooms button before the field."],
     ["Orb and Listen", "Orb is the OS-side presence and voice notch. Listen belongs to the Drops feed. The mic starts input, while Listen reads reviewed results.",
       "Startup simulates the notch on the window edge. Drop-Lite uses the orb glyph for Doors and separately shows the macOS notch. Mobile uses native capture entry points and a feed Listen control."],
@@ -488,5 +497,5 @@ const MagicanShell = (() => {
       "Study 4 and Drop-Lite show macOS external surfaces. Mobile has iOS Island/Live Activity and Android Live Update, assistant and Quick Settings. Reference pages remain reference material."]
   ];
 
-  return { modes, slots, elements, features, screens, decisions, compose, pageOverrides, workspaceOverrides };
+  return { modes, slots, elements, features, screens, decisions, compose, pageOverrides, workspaceOverrides, workspaceStateOverrides };
 })();
