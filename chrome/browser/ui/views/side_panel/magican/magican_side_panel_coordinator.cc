@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <utility>
 
-#include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -34,7 +33,6 @@
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/sessions/content/session_tab_helper.h"
@@ -73,7 +71,6 @@
 
 namespace {
 
-constexpr char kUiOriginSwitch[] = "magican-ui-origin";
 constexpr char kSidePanelPath[] = "/side-panel";
 constexpr char kOfflineUiHost[] = "magican-offline";
 constexpr char kEmptyTabFragment[] = "tab=";
@@ -727,10 +724,8 @@ void MagicanSidePanelCoordinator::MaybeMarkSidePanel(
   side_panel_marked_ = true;
 }
 
-GURL MagicanSidePanelCoordinator::GetUiOrigin() const {
-  return ResolveUiOrigin(
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          kUiOriginSwitch));
+GURL MagicanSidePanelCoordinator::GetUiOrigin() {
+  return chrome::GetMagicanUiOrigin();
 }
 
 GURL MagicanSidePanelCoordinator::BuildSidePanelUrl(

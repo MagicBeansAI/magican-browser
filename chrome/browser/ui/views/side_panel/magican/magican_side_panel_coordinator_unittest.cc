@@ -7,7 +7,9 @@
 #include <optional>
 #include <string>
 
+#include "base/test/scoped_command_line.h"
 #include "build/build_config.h"
+#include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -65,6 +67,56 @@ TEST(MagicanSidePanelCoordinatorTest, ResolveUiOriginAcceptsLoopbackHttpOnly) {
             chrome::ResolveMagicanUiOrigin("http://127.0.0.1:3002", true));
   EXPECT_EQ(fallback, chrome::ResolveMagicanUiOrigin(
                           "http://localhost:5173/path", true));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, PanelOriginFollowsTheDocumentedDevSwitch) {
+  const GURL fallback = DefaultUiOrigin();
+  const GURL vite("http://127.0.0.1:5173");
+  const GURL alias("http://127.0.0.1:3002");
+
+  {
+    base::test::ScopedCommandLine command_line;
+    command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        switches::kMagicanUiDevUrl, "http://127.0.0.1:5173");
+#if defined(OFFICIAL_BUILD)
+    EXPECT_EQ(MagicanSidePanelCoordinator::GetUiOrigin(), fallback);
+#else
+    EXPECT_EQ(MagicanSidePanelCoordinator::GetUiOrigin(), vite);
+#endif
+  }
+
+  {
+    base::test::ScopedCommandLine command_line;
+    base::CommandLine* process = command_line.GetProcessCommandLine();
+    process->AppendSwitchASCII(switches::kMagicanUiDevUrl,
+                               "http://127.0.0.1:5173");
+    process->AppendSwitchASCII(switches::kMagicanUiOrigin,
+                               "http://127.0.0.1:3002");
+#if defined(OFFICIAL_BUILD)
+    EXPECT_EQ(MagicanSidePanelCoordinator::GetUiOrigin(), fallback);
+#else
+    EXPECT_EQ(MagicanSidePanelCoordinator::GetUiOrigin(), vite);
+    EXPECT_NE(MagicanSidePanelCoordinator::GetUiOrigin(), alias);
+#endif
+  }
+
+  {
+    base::test::ScopedCommandLine command_line;
+    command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        switches::kMagicanUiOrigin, "http://127.0.0.1:3002");
+#if defined(OFFICIAL_BUILD)
+    EXPECT_EQ(MagicanSidePanelCoordinator::GetUiOrigin(), fallback);
+#else
+    EXPECT_EQ(MagicanSidePanelCoordinator::GetUiOrigin(), alias);
+#endif
+  }
+
+  {
+    base::test::ScopedCommandLine command_line;
+    command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        switches::kMagicanUiDevUrl, "https://evil.example");
+    EXPECT_EQ(MagicanSidePanelCoordinator::GetUiOrigin(), fallback);
+  }
 }
 
 TEST(MagicanSidePanelCoordinatorTest, ConfinesNavigationsToPackagedUiOrigin) {
