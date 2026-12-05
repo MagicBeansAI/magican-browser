@@ -357,7 +357,8 @@ const MagicanShell = (() => {
       .filter(change => change.op === "hide" && !change.when)
       .map(change => hide(change.element, change.reason));
     if (source === "study4-wheel-and-tape.html" && scene.id !== "s4-oneapp")
-      changes.push(show("circle", "The Study 4 peer-connected fixtures retain their title-bar Circle."));
+      changes.push(show("circle", "The Study 4 peer-connected fixtures retain their title-bar Circle."),
+        show("rooms", "The Study 4 Loom keeps its four rooms and their badges in the open and folded rail."));
     if (source === "drop-lite.html" && scene.id !== "lite-mac")
       changes.push(show("circle", "Drop-Lite retains the original Circle faces in its browser frame."));
     if (source === "production-ui-startup.html")

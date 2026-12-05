@@ -1422,7 +1422,7 @@
     const history = s.liveConv ? [{ id: "meet", t: "Weekly finance sync", i: "◉", m: "live", live: true }, ...CONVS] : CONVS;
     loom.className = "loom" + (s.loom ? " open" : "");
     setHTML(loom, MagicanStudy4.loom({
-      open: s.loom, activeRoom: s.room, counts: { ...s.counts, projects: 7 },
+      open: s.loom, activeRoom: s.room, counts: s.counts,
       statuses: crewState(s, laneKeys), lanes: (laneKeys || s.lanes).map(key => L[key]),
       history, activeConversation: s.conv
     }));

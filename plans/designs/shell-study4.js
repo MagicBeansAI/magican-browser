@@ -201,7 +201,7 @@ const MagicanStudy4 = (() => {
           <div class="dim"><span>Inspect</span></div>
         </div>`;
   const ROOMS = [
-    { id: "home", ic: "⌂", t: "Home" }, { id: "projects", ic: "▦", t: "Projects" },
+    { id: "home", ic: "⌂", t: "Home" }, { id: "projects", ic: "▦", t: "Projects", count: 7 },
     { id: "capture", ic: "◉", t: "Capture" }, { id: "inbox", ic: "✉", t: "Inbox" },
   ];
   const L = {
@@ -329,9 +329,8 @@ const MagicanStudy4 = (() => {
   }) {
     const enabled = name => sections[name] !== false;
     const listedRooms = roomItems.map(item => {
-      if (item.id === "inbox") return { ...item, count: counts.inbox, kind: "warn" };
+      if (item.id === "inbox" && counts.inbox) return { ...item, count: counts.inbox, kind: "warn" };
       if (item.id === "capture" && counts.capture) return { ...item, count: "REC", kind: "rec" };
-      if (item.id === "projects" && counts.projects) return { ...item, count: counts.projects };
       return item;
     });
     return `${enabled("tabs") ? '<div class="lsect">Tabs</div><div class="ltabs" data-slot="rail.tabs" id="ltabs"></div>' : ""}

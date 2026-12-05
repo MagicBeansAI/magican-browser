@@ -43,6 +43,7 @@
   const study = MagicanStudy4;
   const frame = MagicanShellFrame;
   const webScene = scene => ["s4-browse", "s4-thread", "s4-left", "s4-inferred", "startup-web", "mobile-go"].includes(scene.id);
+  const foldedLoom = scene => webScene(scene) || ["s4-wheel", "s4-tape", "s4-capture", "s4-teach", "s4-tabs"].includes(scene.id);
   const roomActions = { home: "new-tab", projects: "directory:Projects", capture: "directory:Capture", inbox: "directory:/attention" };
 
   function browserTabs(scene, entries) {
@@ -178,7 +179,7 @@
     if (state.panel === "doors") {
       const selected = state.mode === "lite" ? ["doors-sheet", "rooms", "crew", "conversations"] :
         ["loom", "loom-trigger", "rooms", "crew", "conversations"];
-      const closing = (state.mode === "lite" || !webScene(scene)) && composition.entries[selected[0]].visible;
+      const closing = (state.mode === "lite" || !foldedLoom(scene)) && composition.entries[selected[0]].visible;
       for (const id of selected) {
         if (id !== state.hidden) extra.push({ id, op: closing ? "hide" : "show", reason: "Doors was toggled in the preview." });
       }
@@ -225,9 +226,9 @@
     for (const node of all(".topbar, .navbar, .strips, .loom, .side-panel, .edge, .handset-row, .system-surfaces, .omni", win))
       node.hidden = !node.querySelector("[data-slot]:not([hidden])");
     const loom = $("#loom", win);
-    const openLoom = entries.loom.visible && (!webScene(scene) || state.panel === "doors");
+    const openLoom = entries.loom.visible && (!foldedLoom(scene) || state.panel === "doors");
     const folded = !scene.audit && !openLoom && state.mode !== "lite" && state.hidden !== "loom" &&
-      (webScene(scene) || authored.entries.loom.visible);
+      (foldedLoom(scene) || authored.entries.loom.visible);
     loom.hidden = !openLoom && !folded;
     loom.classList.toggle("open", openLoom);
     if (!loom.hidden) {
@@ -236,7 +237,8 @@
       const statuses = study.crewState({lanes: entries.wheel.visible ? ["run"] : []});
       const railEntries = folded ? authored.entries : entries;
       const roomItems = study.ROOMS.map(item => ({ ...item, action: roomActions[item.id] }));
-      loom.innerHTML = study.loom({ open: openLoom, roomItems, activeRoom, counts: { inbox: 2 },
+      const inbox = scene.id === "s4-wheel" || scene.id === "s4-circle" ? 3 : 2;
+      loom.innerHTML = study.loom({ open: openLoom, roomItems, activeRoom, counts: { inbox, capture: entries.capture.visible },
         statuses, lanes, foldAttributes: 'data-action="doors"',
         sections: {
           tabs: true, rooms: railEntries.rooms.visible, crew: railEntries.crew.visible, lanes: railEntries.lanes.visible,
@@ -431,7 +433,7 @@
   $("#win").addEventListener("input", study.filterConversations);
   $("#win").addEventListener("click", event => {
     if (event.target.closest(".convicon")) {
-      state.panel = webScene(chosen($("#win").dataset.scene)) ? "doors" : null;
+      state.panel = foldedLoom(chosen($("#win").dataset.scene)) ? "doors" : null;
       renderFrame();
       $("#loom .conv.search input")?.focus();
       return;
