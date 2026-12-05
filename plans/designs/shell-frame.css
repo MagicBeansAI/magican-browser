@@ -1,5 +1,13 @@
 /* The source prototypes retain scene styles. These declarations give the
    shared frame the same slot ordering and controls in each source. */
+[data-shell-profile] {
+  --shell-tab-row: 44px;
+  --shell-command-row: 48px;
+  --shell-address-height: 34px;
+}
+[data-shell-profile] .topbar { min-height: var(--shell-tab-row); }
+[data-shell-profile] .navbar { min-height: var(--shell-command-row); }
+[data-shell-profile] .navbar .omni { min-height: var(--shell-address-height); }
 .shell-flow { display: contents; }
 [data-shell-profile] .navbar [data-slot="command.workspace"] .orb-mark {
   width: 16px;
