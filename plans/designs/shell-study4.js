@@ -21,11 +21,92 @@ const MagicanStudy4 = (() => {
 
   const AVC = { M: "#ff6b6b", S: "#8b7ec8", E: "#3aa39a", P: "#e29a3b", V: "#5b7fd6", PR: "#3f8f6e" };
   const avs = (...ks) => `<span class="avs">${ks.map(k => `<i style="background:${AVC[k]}">${k[0]}</i>`).join("")}</span>`;
-  const home = () => `
+  const FEED = [
+    {
+      id: "november-books", author: "Magican", mark: "M", source: "Close November books · 8:55", kind: "discuss", status: "Discussing",
+      title: "What's still missing for November?",
+      summary: "Only Northstar's statements. Linear and Atlas Hosting are already in Results. I can fetch them from the portal; you'd need to sign in once.",
+      progress: "2 of 3 vendors in Results",
+      steps: [["✓", "Linear · team seats", "Results"], ["✓", "Atlas Hosting · compute", "Results"], ["○", "Northstar · 3 statements", "not started"]],
+      meta: "$0.01 · 2m", avatars: ["M"], run: { progress: "2 of 3 vendors in Results", budget: "$0.01 · 2m" },
+      controls: [["Do it", "primary", 3, "review"], ["Reply", "", null, "reply"], ["Later", "", null, "later"]],
+      confirm: "Fetch the three Northstar statements. Magican will pause for your sign-in."
+    },
+    {
+      id: "arjun-budget-reply", author: "Envoy", mark: "E", source: "Mail · Arjun Mehta · 8:31", kind: "waiting", status: "Waiting on you",
+      title: "Approve the reply to Arjun about the Q4 budget",
+      summary: "“Thanks Arjun. Holding Q4 at $41k works if we move the egress spend to the committed-use plan. I'll confirm numbers after Thursday's close.”",
+      meta: "$0.02 · drafted 24m ago", avatars: ["E"], run: { progress: "Draft ready for review", budget: "$0.02" },
+      quote: true, controls: [["Approve & send", "primary", null, "review"], ["Edit", "", null, "reply"], ["Later", "", null, "later"]],
+      confirm: "Send the shown reply to Arjun Mehta."
+    },
+    {
+      id: "egress-comparison", author: "Sleuth", mark: "S", source: "Cheaper egress options · started 9:02", kind: "working", status: "Working",
+      title: "Comparing egress pricing across 3 providers", summary: "Now reading cloud.google.com/vpc/network-pricing · step 4 of 7", emphasis: "cloud.google.com/vpc/network-pricing",
+      progress: "1 of 3 tasks finished",
+      steps: [["✓", "Pull last 4 AWS invoices", "$0.03"], ["◐", "Compare egress pricing", "lane · no tab"], ["○", "Write recommendation", "queued"]],
+      meta: "$0.09 · 11m", avatars: ["S", "M"], run: { progress: "Step 4 of 7 · comparing provider pricing", budget: "$0.09 · 11m" },
+      controls: [["Watch lane", "", null, "details"], ["Reply", "", null, "reply"], ["Later", "", null, "later"]]
+    },
+    {
+      id: "egress-briefing", author: "Sleuth", mark: "S", source: "Weekly SaaS spend · 7:00", kind: "delivered", status: "Delivered",
+      title: "AWS data egress is up 38% this week", summary: "The nightly export job started copying full tables on 24 Nov. Everything else is flat.",
+      meta: "Briefing · 4 receipts · $0.06", avatars: ["S"], spark: true,
+      run: { progress: "Briefing delivered · 4 receipts", budget: "$0.06" },
+      controls: [["Read", "", null, "details"], ["Reply", "", null, "reply"], ["Later", "", null, "later"]]
+    },
+    {
+      id: "weekly-finance-sync", author: "Calendar", mark: "◷", source: "in 40 min", kind: "look", status: "Upcoming",
+      title: "Weekly finance sync · 11:00 · Google Meet", summary: "Priya, Arjun and 2 others. Capture can listen to that tab only.",
+      controls: [["Join & capture", "teal", 8, "review"], ["Later", "", null, "later"]],
+      confirm: "Join the finance sync and start capture for that tab."
+    },
+    {
+      id: "kyoto-walk", author: "Magican", mark: "M", source: "from your tabs", kind: "look", status: "Worth a look",
+      title: "One Kyoto walking route fits before your 10:30 call",
+      summary: "You read three Kyoto guides yesterday. Keage → Nanzen-ji → Philosopher's Path, done by 9:45.",
+      why: "Made from your browsing · stays on this device · turn off in Settings",
+      controls: [["Open thread", "", 2, "details"], ["Later", "", null, "later"]]
+    },
+    {
+      id: "vendor-shortlist", author: "Priya's Magican", mark: "PR", source: "shared with you · yesterday", kind: "look", status: "Peer",
+      title: "Vendor shortlist tape · 9 steps",
+      summary: "Priya shared the run that built her vendor shortlist. You can watch and comment on it, but not run it.",
+      run: { progress: "Shared tape · 9 steps · watch access" },
+      controls: [["Watch tape", "", 11, "details"], ["Later", "", null, "later"]]
+    }
+  ];
+
+  const feedText = (field, value, tag = "span") => `<${tag} data-workspace-field="${field}">${escape(value)}</${tag}>`;
+  function workCard(item, { controls, power = false } = {}) {
+    const { id, title, summary, author, status, kind, mark, source, meta, avatars, progress, steps, quote, spark, why } = item;
+    const description = item.emphasis ? `<p data-workspace-field="summary">${escape(summary).replace(escape(item.emphasis), `<b>${escape(item.emphasis)}</b>`)}</p>`
+      : feedText("summary", summary, quote ? "blockquote" : "p");
+    return `<article class="post${kind === "waiting" ? " needs" : ""}" data-workspace-item="${escape(id)}">
+      <span class="pav" style="background:${AVC[mark] || "#2b2522"}">${escape(mark)}</span>
+      <div>
+        <div class="head">${feedText("author", author, "b")}· ${escape(source)}<span class="sp"></span><span class="stp ${kind}">${feedText("status", status)}</span></div>
+        ${feedText("title", title, "strong")}
+        ${kind === "discuss" ? `<div class="xch"><div><b>You</b>${escape(title)}</div><div><b>Magican</b>${feedText("summary", summary)}</div></div>` : description}
+        ${steps ? `<div class="work"><div class="sum">${escape(progress)}</div>${steps.map(([symbol, label, value]) =>
+          `<div class="wrow"><span class="s">${symbol}</span><span>${escape(label)}</span><span class="${value === "lane · no tab" ? "lanechip" : "m"}">${escape(value)}</span></div>`).join("")}</div>` : ""}
+        ${spark ? '<svg class="spark" viewBox="0 0 300 44" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="#e8505b" stroke-width="2" points="0,34 40,32 80,33 120,31 160,30 200,29 230,18 260,12 300,8"/><line x1="230" y1="0" x2="230" y2="44" stroke="#f0e6da" stroke-dasharray="3 3"/></svg>' : ""}
+        ${why ? `<span class="why">${escape(why)}</span>` : ""}
+        ${power && item.run ? `<dl class="workspace-run"><dt>Run detail</dt><dd>${escape(item.run.progress)}</dd>${item.run.budget ? `<dt>Budget and time</dt><dd>${escape(item.run.budget)}</dd>` : ""}</dl>` : ""}
+        <div class="foot">${avatars ? avs(...avatars) : ""}${meta ? `<span class="meta">${escape(meta)}</span>` : ""}<span class="sp"></span>
+          ${controls ? controls(item) : item.controls.map(([label, css, goto]) => `<button class="mgbtn${css ? " " + css : ""}"${goto === null ? "" : ` data-goto="${goto}"`}>${escape(label)}</button>`).join("")}</div>
+      </div>
+    </article>`;
+  }
+
+  const home = ({ items = FEED, controls, power, greeting = "Good morning, Gourav",
+    subtitle = 'New tab · <b>magican://home</b> · 2 things wait on you, 1 is working',
+    top, starters = "", mark = "", inbox = 2 } = {}) => `
     <div class="nt"><div class="nt-col">
-      <div class="nt-greet">Good morning, Gourav</div>
-      <div class="nt-sub">New tab · <b>magican://home</b> · 2 things wait on you, 1 is working</div>
-      <div class="fakebox">
+      ${mark}
+      <div class="nt-greet">${escape(greeting)}</div>
+      <div class="nt-sub">${subtitle}</div>
+      ${top ?? `<div class="fakebox">
         <div class="fb-verbs"><span class="on">Go</span><span>Do</span><span>Teach</span></div>
         <div class="ph">Type a URL, ask Magican anything, or give it a job…</div>
         <div class="fb-sugg">
@@ -34,91 +115,10 @@ const MagicanStudy4 = (() => {
           <button data-goto="9"><b>Teach</b>budget alerts in Northstar</button>
         </div>
       </div>
-
-      <div class="feed-h"><span class="on">All</span><span>Waiting on you<em>2</em></span><span>Working</span><span>For you</span><span>Worth a look</span></div>
-      <div class="updates"><button>↑ Show 2 updates</button></div>
-
-      <div class="post">
-        <span class="pav" style="background:${AVC.M}">M</span>
-        <div>
-          <div class="head"><b>Magican</b>· Close November books · 8:55<span class="sp"></span><span class="stp discuss">Discussing</span></div>
-          <strong>What's still missing for November?</strong>
-          <div class="xch"><div><b>You</b>What's still missing for November?</div><div><b>Magican</b>Only Northstar's statements. Linear and Atlas Hosting are already in Results. I can fetch them from the portal; you'd need to sign in once.</div></div>
-          <div class="work"><div class="sum">2 of 3 vendors in Results</div>
-            <div class="wrow"><span class="s">✓</span><span>Linear · team seats</span><span class="m">Results</span></div>
-            <div class="wrow"><span class="s">✓</span><span>Atlas Hosting · compute</span><span class="m">Results</span></div>
-            <div class="wrow"><span class="s">○</span><span>Northstar · 3 statements</span><span class="m">not started</span></div>
-          </div>
-          <div class="foot">${avs("M")}<span class="meta">$0.01 · 2m</span><span class="sp"></span><button class="mgbtn primary" data-goto="3">Do it</button><button class="mgbtn">Reply</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-
-      <div class="post needs">
-        <span class="pav" style="background:${AVC.E}">E</span>
-        <div>
-          <div class="head"><b>Envoy</b>· Mail · Arjun Mehta · 8:31<span class="sp"></span><span class="stp waiting">Waiting on you</span></div>
-          <strong>Approve the reply to Arjun about the Q4 budget</strong>
-          <blockquote>“Thanks Arjun. Holding Q4 at $41k works if we move the egress spend to the committed-use plan. I'll confirm numbers after Thursday's close.”</blockquote>
-          <div class="foot">${avs("E")}<span class="meta">$0.02 · drafted 24m ago</span><span class="sp"></span><button class="mgbtn primary">Approve &amp; send</button><button class="mgbtn">Edit</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-
-      <div class="post">
-        <span class="pav" style="background:${AVC.S}">S</span>
-        <div>
-          <div class="head"><b>Sleuth</b>· Cheaper egress options · started 9:02<span class="sp"></span><span class="stp working">Working</span></div>
-          <strong>Comparing egress pricing across 3 providers</strong>
-          <p>Now reading <b>cloud.google.com/vpc/network-pricing</b> · step 4 of 7</p>
-          <div class="work"><div class="sum">1 of 3 tasks finished</div>
-            <div class="wrow"><span class="s">✓</span><span>Pull last 4 AWS invoices</span><span class="m">$0.03</span></div>
-            <div class="wrow"><span class="s">◐</span><span>Compare egress pricing</span><span class="lanechip">lane · no tab</span></div>
-            <div class="wrow"><span class="s">○</span><span>Write recommendation</span><span class="m">queued</span></div>
-          </div>
-          <div class="foot">${avs("S", "M")}<span class="meta">$0.09 · 11m</span><span class="sp"></span><button class="mgbtn">Watch lane</button><button class="mgbtn">Reply</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-
-      <div class="post">
-        <span class="pav" style="background:${AVC.S}">S</span>
-        <div>
-          <div class="head"><b>Sleuth</b>· Weekly SaaS spend · 7:00<span class="sp"></span><span class="stp delivered">Delivered</span></div>
-          <strong>AWS data egress is up 38% this week</strong>
-          <p>The nightly export job started copying full tables on 24 Nov. Everything else is flat.</p>
-          <svg class="spark" viewBox="0 0 300 44" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="#e8505b" stroke-width="2" points="0,34 40,32 80,33 120,31 160,30 200,29 230,18 260,12 300,8"/><line x1="230" y1="0" x2="230" y2="44" stroke="#f0e6da" stroke-dasharray="3 3"/></svg>
-          <div class="foot">${avs("S")}<span class="meta">Briefing · 4 receipts · $0.06</span><span class="sp"></span><button class="mgbtn">Read</button><button class="mgbtn">Reply</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-
-      <div class="post">
-        <span class="pav" style="background:#2b2522">◷</span>
-        <div>
-          <div class="head"><b>Calendar</b>· in 40 min<span class="sp"></span><span class="stp look">Upcoming</span></div>
-          <strong>Weekly finance sync · 11:00 · Google Meet</strong>
-          <p>Priya, Arjun and 2 others. Capture can listen to that tab only.</p>
-          <div class="foot"><span class="sp"></span><button class="mgbtn teal" data-goto="8">Join &amp; capture</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-
-      <div class="post">
-        <span class="pav" style="background:${AVC.M}">M</span>
-        <div>
-          <div class="head"><b>Magican</b>· from your tabs<span class="sp"></span><span class="stp look">Worth a look</span></div>
-          <strong>One Kyoto walking route fits before your 10:30 call</strong>
-          <p>You read three Kyoto guides yesterday. Keage → Nanzen-ji → Philosopher's Path, done by 9:45.</p>
-          <span class="why">Made from your browsing · stays on this device · turn off in Settings</span>
-          <div class="foot"><span class="sp"></span><button class="mgbtn" data-goto="2">Open thread</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
-
-      <div class="post">
-        <span class="pav" style="background:${AVC.PR}">PR</span>
-        <div>
-          <div class="head"><b>Priya's Magican</b>· shared with you · yesterday<span class="sp"></span><span class="stp look">Peer</span></div>
-          <strong>Vendor shortlist tape · 9 steps</strong>
-          <p>Priya shared the run that built her vendor shortlist. You can watch and comment on it, but not run it.</p>
-          <div class="foot"><span class="sp"></span><button class="mgbtn" data-goto="11">Watch tape</button><button class="mgbtn">Later</button></div>
-        </div>
-      </div>
+      <div class="feed-h"><span class="on">All</span><span>Waiting on you${inbox ? `<em>${inbox}</em>` : ""}</span><span>Working</span><span>For you</span><span>Worth a look</span></div>
+      <div class="updates"><button>↑ Show 2 updates</button></div>`}
+      ${items.map(item => workCard(item, { controls, power })).join("")}
+      ${starters}
     </div></div>`;
   const threadAsk = () => `
     <div class="th-wrap">
@@ -253,7 +253,8 @@ const MagicanStudy4 = (() => {
   function tab(item, active, runDriver) {
     const action = item.action ? ` data-action="${escape(item.action)}"` : "";
     const tag = action ? "button" : "div";
-    const attrs = action ? ' type="button"' + action : "";
+    const attrs = (action ? ' type="button"' + action : "") +
+      (item.browser ? ` data-browser-tab="${escape(item.id)}"${active ? ' aria-current="page"' : ""}` : "");
     if (item.pin) return `<${tag}${attrs} class="tab pin ${active ? "active" : ""}" title="Magican" aria-label="Magican"><span class="mglogo">M</span></${tag}>`;
     if (item.chip) return `<${tag}${attrs} class="tab pchip ${item.cur ? "cur" : ""}" title="${escape(item.t)}"><i style="background:${item.c}"></i>${escape(item.t)}<b>${item.n}</b></${tag}>`;
     const driver = item.run && runDriver ? runDriver : item.d;
@@ -298,7 +299,7 @@ const MagicanStudy4 = (() => {
 
   function conversation(item, active) {
     return `<button type="button" class="conv ${active === item.id ? "on" : ""}" data-conversation="${escape(item.id)}">
-      <span class="ct">${item.i ? `<i>${escape(item.i)}</i>` : ""}${escape(item.t)}</span>
+      <span class="ct">${item.i ? `<i>${escape(item.i)}</i>` : ""}<span class="conversation-title">${escape(item.t)}</span></span>
       <span class="cm ${item.live ? "live" : ""}">${escape(item.m)}</span></button>`;
   }
 
@@ -344,5 +345,5 @@ const MagicanStudy4 = (() => {
   }
 
   const threads = { tab: threadAsk, home: threadHome, task: threadTask, meeting: threadCapture, lesson: threadLesson, app: threadApp };
-  return { AVC, ROOMS, L, CREW, CONVS, ring, kyoto, home, contextMenu, threads, tab, rooms, crewRows, lane, conversation, loom, filterConversations, crewState };
+  return { AVC, ROOMS, L, CREW, CONVS, FEED, APPS, feedText, ring, kyoto, home, contextMenu, threads, tab, rooms, crewRows, lane, conversation, loom, filterConversations, crewState };
 })();

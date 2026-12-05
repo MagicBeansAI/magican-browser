@@ -1,0 +1,9 @@
+/* Shared Feed-first timing for the startup specimen and the shell review. */
+:root {
+  --dur-halo: 1600ms;
+  --ease-inout: cubic-bezier(0.45, 0, 0.55, 1);
+}
+@keyframes startup-breath {
+  0%, 100% { opacity: .28; transform: scale(1); }
+  50% { opacity: .75; transform: scale(1.15); }
+}

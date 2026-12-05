@@ -102,8 +102,6 @@
   .drop-unit .product-art.notes::before { transform: translate(-50%, -50%) rotate(-17deg) scale(2.25); }
   .stage-inner { scrollbar-width: thin; overscroll-behavior: auto; }
   .stage-inner:focus { outline-offset: -4px; }
-  .nt { padding: 24px 24px 30px; }
-  .nt-col { max-width: 704px; }
   .panel-head { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 13px; }
   .panel-head h3 { font: 550 clamp(24px, 2.6vw, 34px)/1.1 var(--mg-display); }
   .panel-head p { color: var(--mg-ink-2); font-size: 13px; }

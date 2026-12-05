@@ -261,12 +261,11 @@
 :root {
     --dur-press: 120ms; --dur-quick: 160ms; --dur-base: 280ms; --dur-handoff: 350ms; --dur-slow: 520ms;
     --dur-reward: 900ms; --dur-launch: 1000ms; --dur-intro: 2400ms;
-    --dur-halo: 1600ms; --dur-think: 1200ms; --dur-shimmer: 1400ms;
+    --dur-think: 1200ms; --dur-shimmer: 1400ms;
     --stagger: 40ms; --stagger-tight: 24ms; --delay-think: 300ms;
     --rise: 8px;
     --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-exit: cubic-bezier(0.4, 0, 1, 1);
-    --ease-inout: cubic-bezier(0.45, 0, 0.55, 1);
     --spring-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
@@ -389,7 +388,6 @@ body:has(#win:not([data-state="ready"])) .stp.working::before { background: tran
 .compare > p + p { margin-top: 6px; }
 
 /* The run owns one indicator. Its pulse uses the motion study's token values. */
-@keyframes startup-breath { 0%, 100% { opacity: .28; transform: scale(1); } 50% { opacity: .75; transform: scale(1.15); } }
 @keyframes startup-ready { 0%, 100% { opacity: .45; } 42% { opacity: 1; } }
 #win[data-option="feed"] :is(.nt-sub, .drop-count).startup-cue {
   position: relative;
