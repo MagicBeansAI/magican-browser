@@ -1,0 +1,13 @@
+/* The source prototypes retain scene styles. These declarations give the
+   shared frame the same slot ordering and controls in each source. */
+.shell-flow { display: contents; }
+[data-shell-profile] .navbar [data-slot="command.workspace"] .orb-mark {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  display: inline-block;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 29%, #ecfff4 0 8%, #71f2ba 21%, #309e80 58%, #2f285b 90%);
+  box-shadow: 0 0 0 1px #16a77455;
+}
+[data-shell-profile] [hidden] { display: none !important; }
