@@ -163,6 +163,48 @@ const MagicanShellFrame = (() => {
       ${box("setup.navigation", "", 'class="foot" id="flow-footer"', "footer")}`;
   }
 
+  // Reference and motion panels show only the roles relevant to a specimen.
+  // Compact desktop uses the same tab and command slots with a smaller frame.
+  function mountCompact(root, overrides) {
+    const oldTabs = root.querySelector(":scope > .tabs");
+    const oldBar = root.querySelector(":scope > .abar");
+    const field = oldBar.querySelector("form, .wbar");
+    const door = oldBar.querySelector("#bhOrb");
+    const brand = oldBar.querySelector(".appic");
+    const columns = [
+      brand ? box("command.leading", brand.outerHTML, 'class="shell-flow"') : "",
+      box("command.address", field.outerHTML, 'class="shell-flow"'),
+      door ? doors(door.id, "bhDk", 'data-n="orb"') : ""
+    ].join("");
+    oldTabs.outerHTML = box("title.tabs", oldTabs.innerHTML, `class="tabs" id="${oldTabs.id}"`);
+    oldBar.outerHTML = `<div class="abar">${columns}</div>`;
+    root.dataset.shellProfile = "compact-reference";
+    attach(root, overrides);
+  }
+
+  function sampleMarkup(html, mapping) {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    attach(template.content, mapping);
+    return template.innerHTML;
+  }
+
+  function handset(root, html, os, mapping) {
+    root.innerHTML = sampleMarkup(html, {
+      "handset.status": ".sb, .stat",
+      "stage.content": ".main, .aview, .fview",
+      "handset.navigation": ".dock, .chrome",
+      "handset.tabs": '[data-act="tabs"], .ctab',
+      "handset.activity": ".runpill, .ml-activity",
+      "command.context": '[data-act="thread"]',
+      "command.intent": ".dial, .segb",
+      "command.address": ".dom, .sbar, .omni, .ml-address",
+      "command.mic": "[data-talk], [data-lite-hold]",
+      ...mapping
+    });
+    root.dataset.shellProfile = os;
+  }
+
   // Isolated chrome examples and platform adaptations keep their scene-authored
   // children. These helpers mount them using the same registered slots.
   function attach(root, mapping) {
@@ -172,5 +214,5 @@ const MagicanShellFrame = (() => {
     }
   }
 
-  return { variants, key, box, desktop, mountDesktop, setupWindow, attach };
+  return { variants, key, box, desktop, mountDesktop, setupWindow, mountCompact, sampleMarkup, handset, attach };
 })();
