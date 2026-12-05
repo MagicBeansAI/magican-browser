@@ -279,11 +279,18 @@ GURL MagicanSidePanelCoordinator::ResolveUiOrigin(std::string_view raw_origin) {
 // static
 bool MagicanSidePanelCoordinator::IsAllowedNavigationUrl(const GURL& ui_origin,
                                                          const GURL& url) {
-  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
-      url.has_password()) {
+  if (!url.is_valid() || url.has_username() || url.has_password()) {
     return false;
   }
-  return url::Origin::Create(ui_origin).IsSameOriginWith(url);
+  if (!url::Origin::Create(ui_origin).IsSameOriginWith(url)) {
+    return false;
+  }
+  // The packaged panel loads chrome-untrusted://magican-app. Rejecting every
+  // non-HTTP(S) URL cancels that navigation, including the panel's own page.
+  if (chrome::IsPackagedMagicanUiUrl(ui_origin)) {
+    return chrome::IsPackagedMagicanUiUrl(url);
+  }
+  return url.SchemeIsHTTPOrHTTPS();
 }
 
 // static

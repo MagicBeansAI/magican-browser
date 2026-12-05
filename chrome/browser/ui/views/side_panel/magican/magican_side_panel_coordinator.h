@@ -93,12 +93,16 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   static void MaybeAddNavigationThrottle(
       content::NavigationThrottleRegistry& registry);
 
-  // Resolves `--magican-ui-origin` if valid HTTP(S) loopback (127.0.0.1 or
-  // localhost without userinfo/path/query/ref), otherwise defaults to
-  // http://127.0.0.1:3002.
+  // Resolves `--magican-ui-origin`. Official builds ignore the override.
+  // Other builds keep a valid HTTP(S) loopback origin (127.0.0.1 or
+  // localhost, no userinfo, path, query, or ref). The fallback is the
+  // packaged chrome-untrusted://magican-app origin on Mac and Linux, and
+  // http://127.0.0.1:3002 elsewhere.
   static GURL ResolveUiOrigin(std::string_view raw_origin);
 
-  // True iff `url` stays on `ui_origin` over HTTP(S) without userinfo.
+  // True iff `url` stays on `ui_origin` without userinfo. An HTTP(S) origin
+  // accepts only HTTP(S). The packaged chrome-untrusted://magican-app origin
+  // accepts only that packaged origin.
   static bool IsAllowedNavigationUrl(const GURL& ui_origin, const GURL& url);
 
   // True iff `IsAllowedNavigationUrl(ui_origin, url)` holds, or

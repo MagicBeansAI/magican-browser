@@ -7,8 +7,22 @@
 #include <optional>
 #include <string>
 
+#include "build/build_config.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
+
+namespace {
+
+GURL DefaultUiOrigin() {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return GURL(chrome::kPackagedMagicanUiOrigin);
+#else
+  return GURL(chrome::kMagicianEngineOrigin);
+#endif
+}
+
+}  // namespace
 
 #if BUILDFLAG(IS_MAC)
 #include "base/test/scoped_feature_list.h"
@@ -17,24 +31,70 @@
 #endif
 
 TEST(MagicanSidePanelCoordinatorTest, ResolveUiOriginAcceptsLoopbackHttpOnly) {
+  const GURL fallback = DefaultUiOrigin();
+  EXPECT_EQ(MagicanSidePanelCoordinator::ResolveUiOrigin(""), fallback);
+#if defined(OFFICIAL_BUILD)
   EXPECT_EQ(
-      MagicanSidePanelCoordinator::ResolveUiOrigin(""),
-      GURL("http://127.0.0.1:3002"));
+      MagicanSidePanelCoordinator::ResolveUiOrigin("http://localhost:5173"),
+      fallback);
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::ResolveUiOrigin("https://127.0.0.1:3002"),
+      fallback);
+#else
   EXPECT_EQ(
       MagicanSidePanelCoordinator::ResolveUiOrigin("http://localhost:5173"),
       GURL("http://localhost:5173"));
   EXPECT_EQ(
       MagicanSidePanelCoordinator::ResolveUiOrigin("https://127.0.0.1:3002"),
       GURL("https://127.0.0.1:3002"));
+#endif
   EXPECT_EQ(
       MagicanSidePanelCoordinator::ResolveUiOrigin("https://evil.example"),
-      GURL("http://127.0.0.1:3002"));
+      fallback);
   EXPECT_EQ(
       MagicanSidePanelCoordinator::ResolveUiOrigin("http://user@127.0.0.1:3002"),
-      GURL("http://127.0.0.1:3002"));
+      fallback);
   EXPECT_EQ(
       MagicanSidePanelCoordinator::ResolveUiOrigin("http://127.0.0.1:3002/path"),
-      GURL("http://127.0.0.1:3002"));
+      fallback);
+
+  // Loopback is kept only when preview is allowed. Official builds pass false.
+  EXPECT_EQ(fallback,
+            chrome::ResolveMagicanUiOrigin("http://127.0.0.1:3002", false));
+  EXPECT_EQ(GURL("http://127.0.0.1:3002"),
+            chrome::ResolveMagicanUiOrigin("http://127.0.0.1:3002", true));
+  EXPECT_EQ(fallback, chrome::ResolveMagicanUiOrigin(
+                          "http://localhost:5173/path", true));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, ConfinesNavigationsToPackagedUiOrigin) {
+  const GURL ui_origin(chrome::kPackagedMagicanUiOrigin);
+
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("chrome-untrusted://magican-app/side-panel#tab=42")));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin,
+      GURL("chrome-untrusted://magican-app/login?redirectTo=/side-panel")));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      ui_origin, GURL("chrome-untrusted://magican-app/side-panel"),
+      /*allow_offline_ui=*/false));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("http://127.0.0.1:3002/side-panel")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("chrome-untrusted://evil.example/side-panel")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("chrome-untrusted://magican-app:9/side-panel")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("chrome-untrusted://user@magican-app/side-panel")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("chrome://magican-app/side-panel")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("javascript:alert(1)")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("chrome://magican-offline/?target=%2Fthread")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      GURL("http://127.0.0.1:3002"),
+      GURL("chrome-untrusted://magican-app/side-panel")));
 }
 
 TEST(MagicanSidePanelCoordinatorTest, ConfinesNavigationsToUiOrigin) {
