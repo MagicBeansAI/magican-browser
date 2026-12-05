@@ -14,6 +14,9 @@ source_set("location_bar") {
   if (toolkit_views) {
     public += [
       "content_setting_image_view.h",
+      "doors_button.h",
+      "doors_host.h",
+      "doors_request.h",
       "custom_tab_bar_view.h",
       "lens_overlay_homework_page_action_controller.h",
       "location_bar_bubble_delegate_view.h",
@@ -86,6 +89,7 @@ source_set("impl") {
     public += [ "zoom_bubble_manager_views.h" ]
     sources += [
       "content_setting_image_view.cc",
+      "doors_host.cc",
       "custom_tab_bar_view.cc",
       "lens_overlay_homework_page_action_controller.cc",
       "location_bar_bubble_delegate_view.cc",
@@ -114,7 +118,11 @@ source_set("impl") {
 
     deps += [
       "//chrome/app:generated_resources",
+      "//chrome/browser/ui/navigator",
+      "//chrome/browser/ui/views/side_panel",
+      "//chrome/common:magican_ui_origin",
       "//components/vector_icons",
+      "//ui/views/controls/webview",
       "//chrome/app/vector_icons",
       "//chrome/browser:primitives",
       "//chrome/browser/actor/ui",
@@ -277,6 +285,7 @@ source_set("browser_tests") {
   sources = [
     "content_setting_bubble_dialog_browsertest.cc",
     "custom_tab_bar_view_browsertest.cc",
+    "doors_browsertest.cc",
     "intent_chip_button_browsertest.cc",
     "intent_chip_button_test_base.cc",
     "intent_chip_button_test_base.h",
@@ -288,6 +297,10 @@ source_set("browser_tests") {
   deps = [
     ":location_bar",
     "//chrome/browser:chrome_content_browser_client",
+    "//chrome/browser/ui/side_panel",
+    "//chrome/browser/ui/views/side_panel",
+    "//chrome/common:magican_features",
+    "//chrome/common:magican_ui_origin",
     "//chrome/browser/apps/app_service",
     "//chrome/browser/apps/app_service:app_registry_cache_waiter",
     "//chrome/browser/apps/link_capturing",
@@ -342,6 +355,7 @@ source_set("browser_tests") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "doors_request_unittest.cc",
     "icon_label_bubble_view_unittest.cc",
     "location_icon_state_helper_unittest.cc",
     "location_icon_view_unittest.cc",
@@ -353,6 +367,7 @@ source_set("unit_tests") {
     ":icon_label_bubble",
     ":location_bar",
     "//chrome/app:generated_resources",
+    "//chrome/common:magican_ui_origin",
     "//chrome/browser/ui/views/page_info",
     "//chrome/browser/ui/webui/top_chrome",
     "//chrome/test:test_support",

@@ -65,6 +65,8 @@
 #include "chrome/browser/ui/views/chrome_typography.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/location_bar/content_setting_image_view.h"
+#include "chrome/browser/ui/views/location_bar/doors_button.h"
+#include "chrome/browser/ui/views/location_bar/doors_host.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_layout.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_util.h"
 #include "chrome/browser/ui/views/location_bar/location_icon_state_helper.h"
@@ -631,6 +633,24 @@ void LocationBarView::Init() {
   }
 #endif
 
+  magican::DoorsButtonContext doors_context;
+  doors_context.has_browser = browser_ != nullptr;
+  doors_context.normal_window =
+      browser_ &&
+      browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL;
+  doors_context.regular_profile =
+      profile_ && profile_->IsRegularProfile() && !profile_->IsOffTheRecord();
+  doors_context.popup = is_popup_mode_;
+  doors_context.full_webui_omnibox = is_full_webui_omnibox_;
+  if (magican::ShouldShowDoorsButton(doors_context)) {
+    doors_button_ = AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&LocationBarView::OnDoorsPressed,
+                            base::Unretained(this)),
+        u"Doors"));
+    doors_button_->SetID(magican::kDoorsButtonViewId);
+    doors_button_->GetViewAccessibility().SetName(u"Doors");
+  }
+
   SkColor icon_color = color_provider->GetColor(kColorOmniboxResultsIcon);
 
   std::vector<std::unique_ptr<ContentSettingImageModel>> models =
@@ -1095,6 +1115,16 @@ void LocationBarView::Layout(PassKey) {
     }
   }
 #endif
+
+  if (doors_button_) {
+    doors_button_->SetVisible(!ShouldShowKeywordBubble());
+    if (doors_button_->GetVisible()) {
+      leading_decorations.AddDecoration(
+          vertical_padding, location_height, /*auto_collapse=*/true,
+          /*max_fraction=*/0, /*intra_item_padding=*/0, icon_left,
+          doors_button_);
+    }
+  }
 
   auto add_trailing_decoration = [&](View* view, int intra_item_padding,
                                      int edge_padding) {
@@ -2420,6 +2450,18 @@ void LocationBarView::UpdateMagicanVerbChip(size_t verb_index, bool announce) {
   if (announce) {
     AnnounceAlert(l10n_util::GetStringUTF16(kMagicanVerbLabelIds[verb_index]));
   }
+}
+
+bool LocationBarView::has_magican_verb_chip_for_testing() const {
+  return magican_verb_chip_ != nullptr;
+}
+
+views::LabelButton* LocationBarView::doors_button_for_testing() const {
+  return doors_button_;
+}
+
+void LocationBarView::OnDoorsPressed() {
+  magican::DoorsHost::Show(browser_);
 }
 
 void LocationBarView::OnMagicanVerbPressed(size_t verb_index) {

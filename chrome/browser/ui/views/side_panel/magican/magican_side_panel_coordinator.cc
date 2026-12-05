@@ -695,7 +695,11 @@ std::unique_ptr<views::View>
 MagicanSidePanelCoordinator::CreateMagicanWebView(
     SidePanelEntryScope& scope) {
   DetachObservedWebContents();
-  const GURL initial_url = BuildSidePanelUrl(CurrentTabFragment());
+  const GURL initial_url =
+      focus_loom_ ? LoomUrl() : BuildSidePanelUrl(CurrentTabFragment());
+  if (focus_loom_) {
+    focus_loom_ = false;
+  }
 
   auto web_view = std::make_unique<MagicanSidePanelWebView>(
       browser_->GetProfile(), weak_factory_.GetWeakPtr());
@@ -726,6 +730,51 @@ void MagicanSidePanelCoordinator::MaybeMarkSidePanel(
 
 GURL MagicanSidePanelCoordinator::GetUiOrigin() {
   return chrome::GetMagicanUiOrigin();
+}
+
+GURL MagicanSidePanelCoordinator::LoomUrl() const {
+  GURL::Replacements replacements;
+  replacements.SetPathStr("/loom");
+  replacements.ClearQuery();
+  replacements.ClearRef();
+  return GetUiOrigin().ReplaceComponents(replacements);
+}
+
+void MagicanSidePanelCoordinator::FocusLoom() {
+  focus_loom_ = true;
+  if (SidePanelUI* panel = SidePanelUI::From(browser_)) {
+    panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
+  }
+  LoadLoom();
+}
+
+void MagicanSidePanelCoordinator::LoadLoom() {
+  if (!focus_loom_) {
+    return;
+  }
+  content::WebContents* contents = web_contents();
+  if (!contents) {
+    return;
+  }
+  const GURL loom = LoomUrl();
+  const GURL& committed = contents->GetLastCommittedURL();
+  const GURL& visible = contents->GetVisibleURL();
+  focus_loom_ = false;
+  if ((committed.path() == "/loom" &&
+       IsAllowedNavigationUrl(GetUiOrigin(), committed)) ||
+      (visible.path() == "/loom" &&
+       IsAllowedNavigationUrl(GetUiOrigin(), visible))) {
+    return;
+  }
+  content::NavigationController::LoadURLParams params(loom);
+  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  params.force_no_https_upgrade = true;
+  contents->GetController().LoadURLWithParams(params);
+}
+
+GURL MagicanSidePanelCoordinator::CommittedPanelUrlForTesting() const {
+  content::WebContents* contents = web_contents();
+  return contents ? contents->GetLastCommittedURL() : GURL();
 }
 
 GURL MagicanSidePanelCoordinator::BuildSidePanelUrl(

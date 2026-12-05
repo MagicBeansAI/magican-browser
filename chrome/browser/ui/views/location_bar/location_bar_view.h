@@ -303,6 +303,10 @@ class LocationBarView
   BrowserWindowInterface* browser() { return browser_; }
 
   bool CanUseMagicanVerbs() const;
+  // The Doors button is outside CanUseMagicanVerbs. These exist so a test can
+  // see that a normal window still has Doors when the verb chip was not built.
+  bool has_magican_verb_chip_for_testing() const;
+  views::LabelButton* doors_button_for_testing() const;
   bool IsDropLite();
   bool SubmitDropLite(std::string text);
   // Highlights the verb at `verb_index` (OmniboxViewViews::MagicanVerb order:
@@ -347,6 +351,8 @@ class LocationBarView
   // A Go · Do · Teach segment was pressed: focuses the box if needed and
   // selects that verb through the omnibox's existing verb state.
   void OnMagicanVerbPressed(size_t verb_index);
+  // Shows the browser-owned Doors document. Does not change the side panel.
+  void OnDoorsPressed();
 
   void SetRunOmniboxContextMenuForTesting(
       base::RepeatingCallback<void(OmniboxContextMenu*, gfx::Point)> callback) {
@@ -611,6 +617,9 @@ class LocationBarView
   // Magican Go · Do · Teach trio: the group, and its three segments in
   // OmniboxViewViews::MagicanVerb order. Null unless CanUseMagicanVerbs().
   raw_ptr<views::View> magican_verb_chip_ = nullptr;
+  // command.workspace. Present on a normal window on Mac and Linux, including
+  // when the verb chip was not created. Null on a popup.
+  raw_ptr<views::LabelButton> doors_button_ = nullptr;
 #if BUILDFLAG(IS_MAC)
   void RefreshDropLite(bool tab_changed = false);
   raw_ptr<views::View> drop_lite_chip_ = nullptr;
