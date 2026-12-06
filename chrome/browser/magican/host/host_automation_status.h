@@ -9,8 +9,6 @@
 #include <string>
 #include <string_view>
 
-#include "base/types/expected.h"
-#include "chrome/browser/magican/host/host_route_process.h"
 #include "chrome/browser/magican/host/native_route_reply.h"
 
 namespace magican::host {
@@ -35,10 +33,6 @@ struct AutomationStatusFacts {
   std::string version;
 };
 
-// The Apple Events row for one run of the read-only Reminders probe.
-AutomationGrant AppleEventsFromProbe(
-    const base::expected<HostCommandResult, std::string>& probe);
-
 // The Accessibility row. Only macOS has a per-app grant to report.
 AutomationGrant AccessibilityStatus(std::string_view platform, bool trusted);
 
@@ -47,12 +41,10 @@ AutomationGrant AccessibilityStatus(std::string_view platform, bool trusted);
 std::string AutomationStatusBody(const AutomationStatusFacts& facts);
 
 // GET /host/automation/status. nullopt for every other method and path.
-// The probes run on the gateway worker and report this browser's own TCC
-// grants, which is the identity that runs the automation once the route is
-// checked in. The route stays out of kCheckedRoutes until P2-12.
+// Reads status on the gateway worker without prompting. Availability
+// reflects the checked routes and this browser's grants.
 std::optional<RouteReply> ReplyForAutomationStatus(std::string_view method,
-                                                   std::string_view path,
-                                                   int wake_fd = -1);
+                                                   std::string_view path);
 
 }  // namespace magican::host
 

@@ -5,8 +5,7 @@
 #include "chrome/browser/magican/host/host_routes.h"
 
 #include <algorithm>
-#include <iterator>
-#include <set>
+#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -38,14 +37,6 @@ std::string Word(std::string_view word) {
     return std::string(word);
   }
   return "unknown";
-}
-
-std::string RestrictiveGrant(std::string_view desktop,
-                             std::string_view browser) {
-  if (desktop == "missing" || browser == "missing") {
-    return "missing";
-  }
-  return desktop == "granted" && browser == "granted" ? "granted" : "unknown";
 }
 
 void AddRow(base::ListValue* rows,
@@ -97,18 +88,17 @@ std::string HealthBody() {
   return Json(body);
 }
 
-std::string RuntimeBody(const settings::RouteSettings& settings,
-                        std::string_view engine) {
-  const std::string magicutor =
-      "http://127.0.0.1:" + std::to_string(settings.magicutor_port);
+std::string RuntimeBody(std::string_view engine,
+                        [[maybe_unused]] uint16_t magicutor_port) {
   base::DictValue body;
   body.Set("schemaVersion", 1);
   body.Set("magicianApiBase", std::string(engine) + "/api/magician/v2");
   body.Set("magicianHealthUrl", std::string(engine) + "/health");
-  body.Set("magicutorApiBase", magicutor);
-  body.Set("magicutorBridgeUrl",
-           "ws://127.0.0.1:" + std::to_string(settings.magicutor_port) +
-               "/bridge/native");
+#if BUILDFLAG(IS_LINUX)
+  const std::string port = std::to_string(magicutor_port);
+  body.Set("magicutorApiBase", "http://127.0.0.1:" + port);
+  body.Set("magicutorBridgeUrl", "ws://127.0.0.1:" + port + "/bridge/native");
+#endif
   return Json(body);
 }
 
@@ -175,86 +165,6 @@ bool PathBytesAreVisible(std::string_view path) {
 }
 
 }  // namespace
-
-BrowserPermissionRows BrowserOwnedPermissionRows(CheckedRouteFn is_checked) {
-  return {
-      .screen_recording = is_checked("POST", "/host/screen/capture"),
-      .full_disk_access = is_checked("POST", "/host/imessage/query"),
-      .speech_recognition = is_checked("POST", "/host/speech/transcribe"),
-  };
-}
-
-PermissionWords MergePermissionWords(PermissionWords desktop,
-                                     const PermissionWords& browser,
-                                     BrowserPermissionRows browser_rows) {
-  if (browser_rows.screen_recording) {
-    // Desktop still captures Contextual Assist screenshots.
-    desktop.screen_recording =
-        RestrictiveGrant(desktop.screen_recording, browser.screen_recording);
-  }
-  if (browser_rows.full_disk_access) {
-    // Desktop still reads Messages for its container relay and Edge routes.
-    desktop.full_disk_access =
-        RestrictiveGrant(desktop.full_disk_access, browser.full_disk_access);
-  }
-  if (browser_rows.speech_recognition) {
-    // The separately checked speech status is served by the signed child.
-    // This aggregate has no child status source yet.
-    desktop.speech_recognition =
-        RestrictiveGrant(desktop.speech_recognition, "unknown");
-  }
-  // Voice and Assist need the accessory's grant, and CUA needs the driver's.
-  // The browser's own grant never stands in for those identities.
-  return desktop;
-}
-
-std::optional<PermissionWords> ParseDesktopPermissionReply(
-    std::string_view response) {
-  // This is the fixed HTTP framing written by Desktop's gateway write_json.
-  constexpr std::string_view kPrefix =
-      "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ";
-  constexpr std::string_view kHeaderEnd = "\r\nConnection: close\r\n\r\n";
-  if (!response.starts_with(kPrefix)) {
-    return std::nullopt;
-  }
-  response.remove_prefix(kPrefix.size());
-  const size_t length_end = response.find("\r\n");
-  size_t body_size = 0;
-  if (length_end == std::string_view::npos ||
-      !base::StringToSizeT(response.substr(0, length_end), &body_size)) {
-    return std::nullopt;
-  }
-  response.remove_prefix(length_end);
-  if (!response.starts_with(kHeaderEnd)) {
-    return std::nullopt;
-  }
-  response.remove_prefix(kHeaderEnd.size());
-  if (response.size() != body_size) {
-    return std::nullopt;
-  }
-  const auto rows = base::JSONReader::ReadList(response, base::JSON_PARSE_RFC);
-  if (!rows || rows->size() != std::size(kPermissionFields)) {
-    return std::nullopt;
-  }
-  PermissionWords words;
-  std::set<std::string_view> seen;
-  for (const base::Value& row : *rows) {
-    const base::DictValue* item = row.GetIfDict();
-    const std::string* key = item ? item->FindString("key") : nullptr;
-    const std::string* state = item ? item->FindString("state") : nullptr;
-    if (!key || !state) {
-      return std::nullopt;
-    }
-    const auto* field =
-        std::ranges::find(kPermissionFields, std::string_view(*key),
-                          [](const auto& entry) { return entry.first; });
-    if (field == std::end(kPermissionFields) || !seen.insert(*key).second) {
-      return std::nullopt;
-    }
-    words.*(field->second) = Word(*state);
-  }
-  return words;
-}
 
 std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
                                           std::string_view path,
@@ -339,10 +249,15 @@ std::optional<RouteReply> ReplyForRoute(
   }
   if (method == "GET" && path == "/host/runtime/endpoints") {
     const auto engine = settings ? EngineBase(*settings) : std::nullopt;
-    if (!engine || settings->magicutor_port == 0) {
+    if (!engine) {
       return Fail(503, "Service Unavailable", "runtime endpoints unavailable");
     }
-    return Ok(RuntimeBody(*settings, *engine));
+#if BUILDFLAG(IS_LINUX)
+    if (settings->magicutor_port == 0) {
+      return Fail(503, "Service Unavailable", "runtime endpoints unavailable");
+    }
+#endif
+    return Ok(RuntimeBody(*engine, settings->magicutor_port));
   }
   if (method == "GET" &&
       (path == "/host/status" || path == "/host/presence/status")) {
@@ -351,6 +266,13 @@ std::optional<RouteReply> ReplyForRoute(
     }
     return Ok(StatusBody(*settings));
   }
+#if BUILDFLAG(IS_MAC)
+  if (method == "GET" && (path == "/host/presence/start" ||
+                          path == "/host/presence/stop" ||
+                          path == "/host/presence/restart")) {
+    return Fail(405, "Method Not Allowed", "use POST for process mutations");
+  }
+#endif
   if (method == "GET" && path == "/host/permissions/status") {
     if (!peer_is_loopback) {
       RouteReply reply;

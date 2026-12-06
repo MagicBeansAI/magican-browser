@@ -412,6 +412,12 @@ void MagicanShellController::UpdateKeepAlive() {
   }
 }
 
+void MagicanShellController::QuitFromTray() {
+  keep_alive_.reset();
+  QuitBrowser();
+}
+#endif
+
 void MagicanShellController::SetPendingApprovalCountIfCurrent(
     uint64_t generation,
     uint32_t count) {
@@ -420,12 +426,6 @@ void MagicanShellController::SetPendingApprovalCountIfCurrent(
     SetPendingApprovalCount(count);
   }
 }
-
-void MagicanShellController::QuitFromTray() {
-  keep_alive_.reset();
-  QuitBrowser();
-}
-#endif
 
 void MagicanShellController::Start(Profile* profile) {
   profile_ = profile;
@@ -505,10 +505,7 @@ void MagicanShellController::Start(Profile* profile) {
   // (X1 r2 I6). The accept thread only copies the WeakPtr; it is
   // dereferenced on the UI thread, where the task runs.
   ++app_open_generation_;
-#if BUILDFLAG(IS_LINUX)
-  // The engine's count of approvals waiting reaches this shell through the
-  // gateway; macOS gets it from the notify overlay instead. Tied to this
-  // registration, like /host/app/open.
+  // Tie gateway badge updates to this registration, like /host/app/open.
   magican::host::SetPendingApprovalsHandler(base::BindRepeating(
       [](base::WeakPtr<MagicanShellController> controller,
          uint64_t generation, unsigned int count) {
@@ -521,7 +518,6 @@ void MagicanShellController::Start(Profile* profile) {
                       : magican::host::AppOpenResult::kShellAbsent;
       },
       weak_factory_.GetWeakPtr(), app_open_generation_));
-#endif
   magican::host::SetOpenAppPathHandler(base::BindRepeating(
       [](base::WeakPtr<MagicanShellController> controller, uint64_t generation,
          std::string_view path) {
@@ -596,11 +592,11 @@ void MagicanShellController::Stop() {
   // open still in flight from this registration is dropped (X1 r2 I6).
   ++app_open_generation_;
   magican::host::SetOpenAppPathHandler({});
+  magican::host::SetPendingApprovalsHandler({});
 #if BUILDFLAG(IS_MAC)
   magican::host::SetAndroidObservationOpener({});
 #endif
 #if BUILDFLAG(IS_LINUX)
-  magican::host::SetPendingApprovalsHandler({});
   // They hold the profile, which goes with this Stop().
   notifications_.reset();
   tray_.reset();

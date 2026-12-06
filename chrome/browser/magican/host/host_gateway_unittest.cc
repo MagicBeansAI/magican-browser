@@ -149,11 +149,19 @@ TEST(HostGatewayTest, PreservesExactExemptionsAndBothMessagesHeaders) {
             admit("POST /host/imessage/query HTTP/1.1\r\n"
                   "x-magician-host-token: host\r\n"
                   "x-magician-imessage-token: messages\r\n\r\n"));
-  EXPECT_FALSE(IsCheckedHostRoute("GET", "/health"));
+  for (auto path : {"/host/permissions/status", "/host/automation/status",
+                    "/host/status", "/host/presence/status"}) {
+    EXPECT_TRUE(IsCheckedHostRoute("GET", path));
+  }
+  EXPECT_EQ(RequestAdmission::kHostToken,
+            admit("GET /host/permissions/status HTTP/1.1\r\n\r\n"));
+  EXPECT_EQ(RequestAdmission::kHostToken,
+            admit("POST /host/app/pending-approvals HTTP/1.1\r\n\r\n"));
+  EXPECT_TRUE(IsCheckedHostRoute("GET", "/health"));
   EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/imessage/query"));
 }
 
-TEST(HostGatewayTest, SpeechRoutesStayForwardedAndTokenGated) {
+TEST(HostGatewayTest, SpeechRoutesStayUncheckedAndTokenGated) {
   for (const auto& [method, path] :
        {std::pair{"GET", "/host/speech/status"},
         std::pair{"POST", "/host/speech/transcribe"},
@@ -168,7 +176,7 @@ TEST(HostGatewayTest, SpeechRoutesStayForwardedAndTokenGated) {
   }
 }
 
-TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesForwarded) {
+TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesUnchecked) {
   EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/imessage/status"));
   EXPECT_FALSE(ReplyForHostGroup3("POST", "/host/imessage/status", {}));
   EXPECT_FALSE(ReplyForHostGroup3("GET", "/health", {}));
@@ -209,7 +217,7 @@ TEST(HostGatewayTest, ReminderCommandKeepsOptionsAndDataInOrder) {
   EXPECT_EQ("2026-12-02", args[8]);
 }
 
-TEST(HostGatewayTest, LegacyAxStaysForwardedAndRejectsInvalidInput) {
+TEST(HostGatewayTest, LegacyAxStaysUncheckedAndRejectsInvalidInput) {
   EXPECT_FALSE(ReplyForHostGroup4("GET", "/host/ax/status", {}));
   EXPECT_FALSE(ReplyForHostGroup4("POST", "/host/apps/macos/action", "{}"));
   EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ax/status"));

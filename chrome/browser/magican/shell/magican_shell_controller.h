@@ -188,12 +188,12 @@ class MagicanShellController : public ProfileManagerObserver,
   // owns its name now. Otherwise the process ends as any Linux browser does,
   // since nothing would show it.
   void UpdateKeepAlive();
-  // The gateway's /host/app/pending-approvals, on the UI thread, if
-  // `generation` is still the current registration.
-  void SetPendingApprovalCountIfCurrent(uint64_t generation, uint32_t count);
   // The tray menu's Quit: releases that hold, then quits.
   void QuitFromTray();
 #endif
+  // The gateway's /host/app/pending-approvals, on the UI thread, if
+  // `generation` is still the current registration.
+  void SetPendingApprovalCountIfCurrent(uint64_t generation, uint32_t count);
   void ShowQuickBox();
   void ToggleQuickBox();
   void OpenApp();
