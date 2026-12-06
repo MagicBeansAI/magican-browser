@@ -36,6 +36,8 @@ class WidgetDelegate;
 
 namespace magican::shell {
 
+class HudSession;
+
 // Magican: the quick box (Quick Automate). A borderless floating panel that
 // hosts the web UI's existing /hud page through the magican:// alias, in the
 // profile's default storage partition, so it uses the same sign-in and API
@@ -77,6 +79,11 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void Show();
   void Hide();
   bool IsShowing() const;
+
+  // The shell's HUD session, or null. Not owned. Show, Hide, and the file
+  // chooser report through it. A Show that the session refuses does not
+  // open the panel.
+  void SetHudSession(HudSession* session);
 
   // Hides the box and opens `url` in a regular tab of the box's profile.
   void OpenInBrowser(const GURL& url);
@@ -148,6 +155,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void EnsureWidget();
   void LoadHud();
   void HideIfInactive();
+  // The chooser's own flag, or the session's, holds the panel up.
+  bool FileChooserBlocksHide() const;
   void LeaveHud(const GURL& url);
   void ResetWebContents();
   // True for any http(s) URL whose path is /hud.
@@ -172,6 +181,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   // The page left /hud or died; load it again on the next show.
   bool reload_on_show_ = false;
   bool file_chooser_open_ = false;
+  raw_ptr<HudSession> hud_session_ = nullptr;
   // When the box last hid itself on losing key status.
   base::TimeTicks last_auto_hide_;
 

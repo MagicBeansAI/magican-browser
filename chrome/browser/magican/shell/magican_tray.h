@@ -11,6 +11,7 @@
 
 #include "base/functional/callback.h"
 #include "base/types/id_type.h"
+#include "base/values.h"
 #include "ui/base/accelerators/accelerator.h"
 
 // Magican: the pure parts of the menu-bar item: the composition of its menu
@@ -59,6 +60,9 @@ struct TrayItem {
   base::RepeatingClosure action;
   // Shown next to the label, and a key equivalent while the menu is open.
   std::optional<ui::Accelerator> accelerator;
+  // Status rows are disabled. Every other item starts enabled, so a menu
+  // built before this flag existed stays clickable.
+  bool enabled = true;
 };
 
 // A row of the composed menu that is a separator, not an item.
@@ -85,11 +89,16 @@ class TrayMenu {
   void RemoveDuty(DutyId duty);
   // Shows (owned) or hides the duty's items. Returns whether the menu changed.
   bool SetOwned(DutyId duty, bool owned);
+  // Command ids of `duty`, in add order. Empty when `duty` is unknown.
+  std::vector<int> CommandIdsFor(DutyId duty) const;
 
   // The menu's rows: item command ids, and kTraySeparator for separators.
   std::vector<int> Layout() const;
   // The shown item with `command_id`, or null.
   const TrayItem* FindItem(int command_id) const;
+  // Rewrites the label of `command_id` in any duty, hidden or shown.
+  // False when the id is unknown or the text is unchanged.
+  bool SetLabel(int command_id, std::u16string label);
   // Runs the action of the shown item with `command_id`. Returns false when
   // no shown item has that id. The action may change this menu.
   bool Execute(int command_id) const;
@@ -113,6 +122,56 @@ std::u16string PendingApprovalTitle(int count);
 // The menu-bar item's tooltip, which VoiceOver reads as its help:
 // "Magican", plus the pending approvals when there are any.
 std::u16string TrayToolTip(int count);
+
+// The status and runtime rows, from a get_status dict. Missing fields
+// fail closed. "Native services" matches runtime_paths.h
+// kNativeRuntimeName; this target does not depend on the runtime.
+struct TrayStatusLabels {
+  std::u16string status;
+  std::u16string runtime;
+};
+TrayStatusLabels TrayLabelsFromStatus(const base::DictValue& status);
+
+// Orb, screen, and dev-service rows. The handler refuses until the lane
+// that owns the action exists. Tauri ran the service rows through make;
+// this menu does not.
+enum class TrayAction {
+  kOrbToggle,
+  kOrbTalk,
+  kOrbPause,
+  kScreenAsk,
+  kScreenRegion,
+  kScreenClip,
+  kScreenWatch,
+  kRestartMagicianBackend,
+  kStopMagicianBackend,
+  kRestartSupervisor,
+  kStopSupervisor,
+  kRestartUiDevServer,
+  kStopUiDevServer,
+};
+
+class TrayActionHandler {
+ public:
+  virtual ~TrayActionHandler() = default;
+  // False: the action was not performed.
+  virtual bool Run(TrayAction action) = 0;
+};
+
+class StubTrayActionHandler : public TrayActionHandler {
+ public:
+  StubTrayActionHandler() = default;
+  ~StubTrayActionHandler() override;
+
+  bool Run(TrayAction action) override;
+
+  std::optional<TrayAction> last() const { return last_; }
+  int run_count() const { return run_count_; }
+
+ private:
+  std::optional<TrayAction> last_;
+  int run_count_ = 0;
+};
 
 }  // namespace magican::shell
 

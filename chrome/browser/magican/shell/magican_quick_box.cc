@@ -16,6 +16,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
+#include "chrome/browser/magican/shell/hud_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -196,6 +197,16 @@ void MagicanQuickBox::Toggle() {
 }
 
 void MagicanQuickBox::Show() {
+  // The signed overlay is lane H. The session still records the show, and
+  // the stub declines that window. This panel is the browser presentation.
+  if (hud_session_ &&
+      hud_session_->Show(HudScope::Desktop()) != HudResult::kOk) {
+    return;
+  }
+  // Show() clears the picker bit. A chooser already open still holds.
+  if (hud_session_ && file_chooser_open_) {
+    hud_session_->SetFilePickerOpen(HudScope::Desktop(), true);
+  }
   EnsureWebContents();
   if (reload_on_show_) {
     LoadHud();
@@ -208,9 +219,16 @@ void MagicanQuickBox::Show() {
 }
 
 void MagicanQuickBox::Hide() {
+  if (hud_session_) {
+    hud_session_->Hide();
+  }
   if (widget_ && !widget_->IsClosed()) {
     widget_->Hide();
   }
+}
+
+void MagicanQuickBox::SetHudSession(HudSession* session) {
+  hud_session_ = session;
 }
 
 bool MagicanQuickBox::IsShowing() const {
@@ -230,10 +248,17 @@ void MagicanQuickBox::OpenInBrowser(const GURL& url) {
 
 void MagicanQuickBox::OnFileChooserOpened() {
   file_chooser_open_ = true;
+  // A refusal leaves the local flag, which already blocks auto-hide.
+  if (hud_session_) {
+    hud_session_->SetFilePickerOpen(HudScope::Desktop(), true);
+  }
 }
 
 void MagicanQuickBox::OnFileChooserClosed() {
   file_chooser_open_ = false;
+  if (hud_session_) {
+    hud_session_->SetFilePickerOpen(HudScope::Desktop(), false);
+  }
 }
 
 content::WebContents* MagicanQuickBox::OpenURLFromTab(
@@ -416,7 +441,7 @@ void MagicanQuickBox::PrimaryMainFrameRenderProcessGone(
 
 void MagicanQuickBox::OnWidgetActivationChanged(views::Widget* widget,
                                                 bool active) {
-  if (active || file_chooser_open_) {
+  if (active || FileChooserBlocksHide()) {
     return;
   }
   // Click-outside dismiss, as Desktop's HUD does. Activation can flicker
@@ -427,8 +452,17 @@ void MagicanQuickBox::OnWidgetActivationChanged(views::Widget* widget,
 }
 
 void MagicanQuickBox::OnWidgetDestroying(views::Widget* widget) {
-  // The platform window closed (for example Command+W). The WebView goes with
-  // it; the contents survive and the widget is rebuilt on the next show.
+  // Command-W closes the platform window. Hide the session here so the
+  // scope drops and the signed window is released once. Hide() would also
+  // hide this widget, which is already going away. The chooser flag must
+  // not return on the next show: the widget that hosted it is gone.
+  if (widget != widget_.get()) {
+    return;
+  }
+  if (hud_session_) {
+    hud_session_->Hide();
+  }
+  file_chooser_open_ = false;
   widget_observation_.Reset();
   web_view_ = nullptr;
 }
@@ -507,8 +541,13 @@ void MagicanQuickBox::LoadHud() {
   web_contents_->GetController().LoadURLWithParams(load_params);
 }
 
+bool MagicanQuickBox::FileChooserBlocksHide() const {
+  return file_chooser_open_ ||
+         (hud_session_ && hud_session_->file_picker_open());
+}
+
 void MagicanQuickBox::HideIfInactive() {
-  if (!IsShowing() || widget_->IsActive() || file_chooser_open_) {
+  if (!IsShowing() || widget_->IsActive() || FileChooserBlocksHide()) {
     return;
   }
   // A bubble owned by the box (a permission prompt) has taken key status;
