@@ -14,7 +14,6 @@
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
-#include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/magican_settings.mojom.h"
@@ -98,12 +97,6 @@ class ServerSettingsDocument final
 
  private:
   ~ServerSettingsDocument() override {
-    if (helpers::Supervisor* supervisor = helpers::Supervisor::Get()) {
-      const content::GlobalRenderFrameHostId global =
-          render_frame_host().GetGlobalId();
-      supervisor->SetShortcutRecording(
-          false, {global.child_id.GetUnsafeValue(), global.frame_routing_id});
-    }
     weak_factory_.InvalidateWeakPtrs();
     if (drop_document_) {
       drop_document_->Disconnect();

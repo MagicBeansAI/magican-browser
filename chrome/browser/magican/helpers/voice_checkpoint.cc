@@ -846,14 +846,28 @@ bool VoiceCheckpoint::AbortRecordingTest(const Request& request) {
     return false;
   }
   const std::string* code = ReplyCode(reply);
+  if (code && *code == "recording_runtime_retired") {
+    // Clear() dropped the helper runtime. Completing here leaves the
+    // callback finished, and the same duty acquires again before any
+    // later command uses the old lease. A failed acquire ends this
+    // helper attempt so the supervisor starts a fresh one.
+    CompleteRecordingTest(RecordingTestError("The recording test timed out."));
+    active_ = false;
+    wake_armed_ = false;
+    capturing_ = false;
+    microphone_prompt_ = false;
+    if (!ReclaimMicrophone(request) || !active_) {
+      return false;
+    }
+    return true;
+  }
   if (code && *code == "recording_test_settled") {
     CompleteRecordingTest(RecordingTestError("The recording test timed out."));
     return true;
   }
   if (Accepted(reply)) {
     // Cancel is queued in the voice runtime. The callback stays until the
-    // correlated terminal event, or a later settled reply after the helper
-    // retires that runtime. Another test is not admitted yet.
+    // correlated terminal event. Another test is not admitted yet.
     recording_test_phase_ = RecordingTestPhase::kAborting;
     recording_test_deadline_ = base::TimeTicks::Now() + kRecordingTestDuration;
     return true;

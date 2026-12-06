@@ -12,6 +12,7 @@
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/test/bind.h"
+#include "base/test/task_environment.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::helpers {
@@ -191,7 +192,17 @@ TEST_F(WakeCheckpointTest, RestartDoesNotResetWakeFailure) {
 
 class RecordingCheckpointTest : public testing::Test {
  protected:
-  enum class Reply { kAccept, kMissing, kSettled, kUnavailable, kMismatch };
+  enum class Reply {
+    kAccept,
+    kMissing,
+    kSettled,
+    kUnavailable,
+    kMismatch,
+    kRetired
+  };
+
+  base::test::TaskEnvironment task_environment_{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
 
   void SetUp() override {
     checkpoint_.OnMicrophoneStatus("granted");
@@ -238,6 +249,12 @@ class RecordingCheckpointTest : public testing::Test {
             1,
             {},
             base::DictValue().Set("code", "recording_test_mismatch")};
+      case Reply::kRetired:
+        return Message{
+            Message::Kind::kError,
+            1,
+            {},
+            base::DictValue().Set("code", "recording_runtime_retired")};
     }
     return std::nullopt;
   }
@@ -370,6 +387,34 @@ TEST_F(RecordingCheckpointTest, AcceptedAbortWaitsForTheCorrelatedEvent) {
   EXPECT_FALSE(last_ok_);
   EXPECT_EQ(last_error_, "The recording test timed out.");
   ASSERT_TRUE(Begin());
+}
+
+TEST_F(RecordingCheckpointTest, RetiredAbortReacquiresBeforeTheNextCommand) {
+  ASSERT_TRUE(Begin());
+  ASSERT_TRUE(Poll());
+  const auto acquires = std::ranges::count(methods_, "voice.acquire");
+  ui_->ExpireRecordingTest(test_id_);
+  stop_reply_ = Reply::kMismatch;
+  abort_reply_ = Reply::kAccept;
+  ASSERT_TRUE(Poll());
+  ASSERT_TRUE(Poll());
+  EXPECT_EQ(completions_, 0);
+  EXPECT_FALSE(Begin());
+
+  task_environment_.FastForwardBy(base::Seconds(3));
+  abort_reply_ = Reply::kRetired;
+  ASSERT_TRUE(Poll());
+  EXPECT_EQ(completions_, 1);
+  EXPECT_FALSE(last_ok_);
+  EXPECT_EQ(last_error_, "The recording test timed out.");
+  EXPECT_EQ(std::ranges::count(methods_, "voice.acquire"), acquires + 1);
+
+  ASSERT_TRUE(Begin());
+  ASSERT_TRUE(Poll());
+  EXPECT_EQ(started_id_, test_id_);
+  Ready(test_id_);
+  EXPECT_EQ(completions_, 2);
+  EXPECT_TRUE(last_ok_);
 }
 
 TEST_F(RecordingCheckpointTest, BeginRefusesWhileACallbackIsOutstanding) {

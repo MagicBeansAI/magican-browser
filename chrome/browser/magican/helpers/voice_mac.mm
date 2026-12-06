@@ -667,9 +667,11 @@ Message VoiceSessionMac::Handle(const Message& request) {
     }
     // The first cancel only enqueues. A repeat means that event never
     // arrived, so retire the runtime before another test can consume it.
+    // This is not a normal settle: the lease's runtime is gone, and the
+    // browser must acquire again before the next command.
     if (recording_attempt_.cancel_queued()) {
       Clear();
-      return Error(request, "recording_test_settled");
+      return Error(request, "recording_runtime_retired");
     }
     if (recording_ &&
         !Submit(base::DictValue()

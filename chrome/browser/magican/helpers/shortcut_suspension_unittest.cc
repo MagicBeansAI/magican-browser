@@ -28,6 +28,18 @@ TEST(ShortcutSuspensionTest, AnotherDocumentCannotClearTheHolder) {
   EXPECT_FALSE(suspensions.Release(first));
 }
 
+TEST(ShortcutSuspensionTest, TeardownOfOneDocumentLeavesTheOtherSuspended) {
+  ShortcutSuspensions suspensions;
+  const ShortcutDocumentId first{3, 10};
+  const ShortcutDocumentId second{4, 10};
+  EXPECT_TRUE(suspensions.Hold(first));
+  EXPECT_FALSE(suspensions.Hold(second));
+  EXPECT_FALSE(suspensions.Release(first));
+  EXPECT_TRUE(suspensions.suspended());
+  EXPECT_TRUE(suspensions.Release(second));
+  EXPECT_FALSE(suspensions.suspended());
+}
+
 TEST(ShortcutSuspensionTest, ReplacementStillSeesTheHeldSuspension) {
   ShortcutSuspensions suspensions;
   const ShortcutDocumentId document{4, 8};
