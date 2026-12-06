@@ -805,6 +805,80 @@
     .drop-art { padding: 8px; gap: 6px; }
     .receipt-slip, .receipt-letter { padding: 6px; transform: none; }
   }
+
+  /* ---------- Motion v0.2 (motion-and-delight.html), page-scoped. Runtime: magic-motion.js ----------
+     Playful: Drops, generative surfaces, Magican pages, the star. Premium: Touch ID / system confirmation,
+     the wheel strip, the Submit line and the trust offer (--ease-settle, no overshoot, no flourishes).
+     Web pages (Roam Goods, Studyroom, Oakfield) only crossfade in; nothing inside them moves. */
+  #win .wheel .knob { transition: transform var(--dur-base, 320ms) var(--ease-settle, ease), background 1ms, width var(--dur-base, 320ms) var(--ease-settle, ease), left var(--dur-base, 320ms) var(--ease-settle, ease); }
+  #stage .stage-inner { animation: none; }
+  .mm-ov { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 60; }
+  .mm-star { display: inline-block; flex: none; vertical-align: middle; }
+  .drop-name .mm-star { width: 46px; height: 44px; margin: -12px -4px -8px -8px; }
+  .drop-finale .mm-star { width: 78px; height: 76px; margin: -10px 0 -6px -10px; }
+  .desk .ear .mm-star { width: 34px; height: 33px; }
+  .sheetlet:has(> .mm-cook-star) { position: relative; padding-right: 84px; }
+  .sheetlet > .mm-cook-star { position: absolute; right: 12px; top: 10px; width: 62px; height: 60px; }
+  .mm-odo { display: inline-flex; overflow: hidden; height: 1.2em; line-height: 1.2em; vertical-align: bottom; font-variant-numeric: tabular-nums; }
+  .mm-odo .col { display: flex; flex-direction: column; transition: transform 700ms var(--spring-bouncy, ease); }
+  .mm-odo .col span { height: 1.2em; text-align: center; }
+  .dl-meta { display: inline-flex; gap: 6px; align-items: center; font: 600 11px/1.2 var(--mono); color: var(--mg-ink-2); }
+  .dl-judged { font-size: 11px; color: var(--mg-ink-2); margin: 0; }
+  .surface-middle { position: relative; }
+  .dl-judge { position: absolute; inset: -2px; z-index: 3; display: grid; align-content: center; gap: 10px; padding: 12px; border-radius: 12px; background: var(--mg-card); }
+  .dl-judge .eyebrow { display: flex; gap: 5px; align-items: center; }
+  .dl-ideas { display: flex; flex-wrap: wrap; gap: 6px; }
+  .dl-idea { padding: 6px 11px; border-radius: 99px; border: 1px solid var(--paper-edge); background: var(--mg-surface); color: var(--mg-ink); font-size: 12px; font-weight: 700; transition: opacity 280ms var(--ease-settle), transform 280ms var(--ease-settle), border-color 200ms, box-shadow 200ms; }
+  .dl-idea.out { opacity: 0; transform: scale(.72) translateY(6px); text-decoration: line-through; }
+  .dl-idea.kept { border-color: var(--mg-ui-accent); box-shadow: inset 0 0 0 1px var(--mg-ui-accent); }
+  .mm-stage-line { font: 600 11px/1.3 var(--mono); color: var(--mg-ink-2); }
+  .mm-elastic { height: 5px; border-radius: 3px; background: color-mix(in srgb, currentColor 14%, transparent); overflow: hidden; margin: 4px 0 2px; }
+  .mm-elastic i { display: block; height: 100%; width: 72%; border-radius: inherit; background: var(--agent); transform-origin: left; animation: mmElastic 2.6s var(--spring-gentle, ease) infinite alternate; }
+  @keyframes mmElastic { from { transform: scaleX(.86); } to { transform: scaleX(1); } }
+  /* feed cards tilt under the cursor and catch light (Full only) */
+  .drop-unit .surface-frame { position: relative; }
+  .drop-unit .surface-frame::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(420px circle at var(--sx, 50%) var(--sy, 0%), rgb(255 255 255 / 30%), transparent 46%); opacity: var(--sheen, 0); transition: opacity 300ms; mix-blend-mode: soft-light; }
+  /* premium confirmation: the fingerprint scans, a calm Done-blue check. No bounce, no sparkle */
+  .auth { display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-items: center; }
+  .auth > :not(.mm-touchid) { grid-column: 2; }
+  .auth > .mm-touchid { grid-row: 1 / span 3; }
+  .auth .paper-btn { justify-self: start; transition: transform var(--dur-press, 110ms) var(--ease-settle), box-shadow var(--dur-press, 110ms) var(--ease-settle); }
+  .auth .paper-btn:active { transform: translateY(1px) scale(.98); box-shadow: inset 0 1px 3px rgb(0 0 0 / 22%); }
+  .auth-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .mm-touchid { width: 44px; height: 44px; color: var(--mg-ink); }
+  .mm-touchid path, .mm-touchid line { fill: none; stroke: currentColor; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+  .mm-touchid .chk { stroke: var(--done); stroke-dasharray: 32; stroke-dashoffset: 32; opacity: 0; }
+  .mm-touchid .scan { stroke: var(--done); opacity: 0; }
+  .mm-touchid.scanning .scan { animation: mmScan 460ms var(--ease-settle) both; }
+  .mm-touchid.ok .face { opacity: 0; transition: opacity 140ms var(--ease-settle); }
+  .mm-touchid.ok .frame { stroke: var(--done); }
+  .mm-touchid.ok .chk { opacity: 1; stroke-dashoffset: 0; transition: stroke-dashoffset 360ms var(--ease-settle) 60ms, opacity 1ms 60ms; }
+  @keyframes mmScan { 0% { opacity: .9; transform: translateY(-12px); } 100% { opacity: 0; transform: translateY(12px); } }
+  /* the rare golden drop: one shimmer pass, at most once a day */
+  .drop-finale.golden { position: relative; overflow: hidden; background: radial-gradient(ellipse at 92% 100%, #ffd76a, #c98a1c 52%, #5b3510); color: #fff8e6; }
+  .drop-finale.golden p { color: #ffeccc; }
+  .drop-finale.golden::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 50%) 50%, transparent 65%); transform: translateX(-120%); animation: dlShimmer 1400ms var(--ease-settle) 350ms 1 forwards; }
+  @keyframes dlShimmer { to { transform: translateX(120%); } }
+  .golden-k { font: 700 10px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: #fff1c7; }
+  /* the Lite / Work / Power switch: the thumb slides, the browser stage morphs */
+  .modepick { position: relative; }
+  .modepick button { position: relative; z-index: 1; }
+  .modepick.mm-thumbed button[aria-pressed="true"] { background: transparent; box-shadow: none; }
+  .mm-segthumb { position: absolute; top: 4px; bottom: 4px; left: 0; width: 0; border-radius: 8px; background: var(--ink-1); box-shadow: 0 1px 3px #0002; z-index: 0; transition: transform 560ms var(--spring-bouncy, ease), width 560ms var(--spring-bouncy, ease); }
+  /* hold to answer: a live waveform beside the control while it is held */
+  .mm-wave { display: inline-flex; align-items: center; gap: 2px; height: 16px; margin-left: 6px; vertical-align: middle; }
+  .mm-wave i { width: 3px; height: 14px; border-radius: 2px; background: var(--rec); transform: scaleY(.3); animation: mmWave .7s ease-in-out infinite alternate; }
+  .mm-wave i:nth-child(2n) { animation-duration: .55s; } .mm-wave i:nth-child(3n) { animation-duration: .82s; } .mm-wave i:nth-child(4n) { animation-delay: -.3s; }
+  @keyframes mmWave { to { transform: scaleY(1); } }
+  html[data-motion="still"] .mm-wave i { transform: scaleY(.65); }
+  /* the Motion setting, in the Doors panel’s Settings room */
+  .mm-motion { display: grid; gap: 5px; margin-top: 10px; }
+  .mm-motion .opt { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 1px 8px; align-items: center; text-align: left; padding: 7px 9px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); color: inherit; }
+  .mm-motion .opt[aria-checked="true"] { border-color: currentColor; background: color-mix(in srgb, currentColor 8%, transparent); }
+  .mm-motion .opt i { grid-row: span 2; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; opacity: .55; }
+  .mm-motion .opt[aria-checked="true"] i { opacity: 1; background: radial-gradient(circle, currentColor 42%, transparent 48%); }
+  .mm-motion .opt b { font-size: 12px; } .mm-motion .opt small { font-size: 10.5px; opacity: .75; }
+  .mm-motion-note { font-size: 10.5px; opacity: .75; margin: 6px 0 0; }
 </style>
 </head>
 <body>
@@ -833,6 +907,8 @@
 
   <div class="studio">
     <div class="win" id="win" aria-label="Magican Browser prototype"></div>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
+    <script src="magic-motion.js"></script>
     <script src="shell-registry.js"></script>
     <script src="shell-study4.js"></script>
     <script src="shell-frame.js"></script>
@@ -1138,6 +1214,18 @@
   const money = value => "₹" + value.toLocaleString("en-IN");
   const escape = value => String(value).replace(/[&<>"']/g, char =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+  /* motion v0.2 hosts: MOT mounts the living star (magic-motion.js) and rolls odometers after each render */
+  const mm = { kept: 3, streak: 4, judged: false, golden: false };
+  const star = (state, key, cls = "", extra = "") => `<span class="mm-star ${cls}" data-star="${state}" data-star-key="${key}"${extra} aria-hidden="true"></span>`;
+  const odo = (key, n, digits = 1) => `<span class="mm-odo" data-odo="${key}" data-n="${n}" data-digits="${digits}">${n}</span>`;
+  const mmWave = `<span class="mm-wave" aria-hidden="true">${"<i></i>".repeat(8)}</span>`;
+  const MOTION_OPTS = [["full", "Full", "Everything alive"], ["calm", "Calm", "Gentle: springs settle, no flourishes"], ["still", "Still", "No movement; expressions and colour stay"]];
+  const motionSetting = () => {
+    const now = window.MagicMotion ? MagicMotion.level() : "full";
+    return `<div class="mm-motion" role="radiogroup" aria-label="Motion"><b>Motion</b>${MOTION_OPTS.map(([id, name, sub]) =>
+      `<button type="button" class="opt" role="radio" aria-checked="${now === id}" data-motion-level="${id}"><i></i><b>${name}${id === "full" ? " · default" : ""}</b><small>${sub}</small></button>`).join("")}
+      <p class="mm-motion-note">Battery saver switches to Calm. The system’s Reduce motion setting starts in Still.</p></div>`;
+  };
   const press = (action, label, options = {}) => `<button type="button" class="paper-btn${options.primary ? " primary" : ""}"
     data-action="${action}"${options.id ? ` data-id="${options.id}"` : ""}${typeof options.pressed === "boolean" ? ` aria-pressed="${options.pressed}"` : ""}
     ${options.disabled ? "disabled" : ""}>${label}</button>`;
@@ -1160,7 +1248,7 @@
       ${approval ? `<div class="decision"><div class="actions">${press("yes", label, { id: item.request, primary: true,
         disabled: state.approved.has(item.request) || state.dismissed.has(item.request) || (item === gift && !selectedGift()) })}
         ${press("dismiss", "Not this", { id: item.request, disabled: state.approved.has(item.request) })}
-        <button type="button" class="paper-btn" data-hold="answer" aria-label="Simulate holding to answer">Hold to answer</button>${aside}</div>
+        <button type="button" class="paper-btn" data-hold="answer" aria-label="Simulate holding to answer">${state.mic === "answer" ? "Listening" + mmWave : "Hold to answer"}</button>${aside}</div>
         ${message ? `<p class="status" role="status">${message}</p>` : ""}</div>` : ""}
       ${proof ? `<details><summary>How it did it</summary><p>${item.proof}</p></details>` : ""}
     </article>`;
@@ -1170,6 +1258,7 @@
     const within = inBudget();
     return `<label class="price-control" for="price"><span>Price range</span><input id="price" type="range" min="800" max="1500" step="10"
       value="${state.budget}"><output for="price">Up to ${money(state.budget)}</output></label>
+      <p class="dl-judged">Sleuth judged 8 ideas down to these 3.</p>
       <div class="products" role="group" aria-label="Gift options">${options.map(item =>
         `<button type="button" class="product" data-action="gift-option" data-id="${item.id}" aria-pressed="${state.giftId === item.id}" ${within.includes(item) ? "" : "hidden"}>
           <span class="product-art ${item.id}" aria-hidden="true"></span><b>${item.name}</b><span>${money(item.price)}</span><small>${item.shop}</small></button>`).join("")}</div>
@@ -1223,11 +1312,11 @@
   function dropToolbar({ graduate, phone }) {
     const waiting = drops.filter(item => !status(item)).length;
     return `<div class="drop-toolbar live-drops${phone ? " with-phone" : ""}"><header class="drop-head">
-        <div class="drop-head-row"><div class="drop-name"><h3>Drops</h3><span class="drop-count"><i></i>${waiting ? `${waiting} new` : "All caught up"}</span></div>
+        <div class="drop-head-row"><div class="drop-name">${star("idle", "toolbar", "", ' data-star-swing="1"')}<h3>Drops</h3><span class="drop-count"><i></i>${waiting ? `${waiting} new` : "All caught up"} · ${odo("kept", mm.kept, 2)} kept · ${mm.streak}-day streak</span></div>
           <div class="drop-controls">${press("toggle-listen", state.listening ? "◖ Stop Listen" : "◖ Listen", { pressed: state.listening })}
           ${graduate ? press("more", "Show me more", { primary: true }) : ""}</div></div>
         <div class="drop-meta">${state.listening
-          ? `<span class="drop-live" role="status">${dropSpeech[state.dropIndex]}</span>
+          ? `<span class="dl-meta">Listen · drop ${odo("listen-i", Math.min(state.dropIndex + 1, drops.length), 1)} of ${drops.length} · ${odo("listen-s", 0, 2)} s</span><span class="drop-live" role="status">${dropSpeech[state.dropIndex]}</span>
              <div class="drop-controls" aria-label="Try a spoken reply">${press("listen-yes", "Yes", { disabled: !drops[state.dropIndex] })}
              ${press("listen-skip", "Skip", { disabled: !drops[state.dropIndex] })}${press("listen-more", "Tell me more")}</div>`
           : `${cookingPills()}<span class="drop-keys" aria-label="J and K move, Y says yes, N saves for later, hold Space to answer"><kbd>J</kbd><kbd>K</kbd> move <kbd>Y</kbd> yes <kbd>N</kbd> later <kbd>Space</kbd> hold</span>`}</div>
@@ -1239,9 +1328,12 @@
       <div class="drop-stack" aria-label="Live Drops feed">
         ${drops.map((item, index) => `<div class="drop-unit ${["gift-drop","refund-drop","inbox-drop"][index]}"
           data-drop="${index}">${dropContent(item)}${approvalPane(item)}</div>`).join("")}
-        <article class="drop-unit drop-finale" data-drop="${drops.length}"><span class="finale-orb" aria-hidden="true"></span>
+        ${mm.golden ? `<article class="drop-unit drop-finale golden" data-drop="${drops.length}">${star("delight", "finale")}
+          <span class="golden-k">Golden drop · rare</span><h4>One more, a rare one.</h4><p>Kettle & Leaf engraves the jasmine tin for free on orders before Thursday.</p>
+          <div class="actions">${press("compare", "Open the gift drop", { primary: true })}</div><b>Still cooking</b>${cookingPills()}</article>`
+        : `<article class="drop-unit drop-finale" data-drop="${drops.length}">${star("present", "finale")}
           <h4>That’s everything.</h4><p>We’ll put the next reviewed result here.</p>
-          <b>Still cooking</b>${cookingPills()}</article>
+          <b>Still cooking</b>${cookingPills()}</article>`}
       </div></div>
       ${phone ? phonePeek() : ""}</div>`;
   }
@@ -1328,8 +1420,8 @@
     const profile = activeProfile();
     const done = run.stopped ? "Stopped" : run.driver === "you" ? "You have control" : profile.remaining;
     const showSteps = run.runOpen || state.mode !== "lite";
-    const info = `<article class="sheetlet" data-work="${profile.id}"><div class="inline"><span class="cook-rim" aria-hidden="true"></span><h4>${profile.name} · 3 of 4 steps</h4></div>
-      <p>${done}</p>${showSteps ? `<ol class="steps">${profile.steps.map((row, i) =>
+    const info = `<article class="sheetlet" data-work="${profile.id}">${star(run.stopped || run.driver === "you" ? "idle" : "think", "cook", "mm-cook-star")}<div class="inline"><span class="cook-rim" aria-hidden="true"></span><h4>${profile.name} · 3 of 4 steps</h4></div>
+      <p>${done}</p>${run.stopped || run.driver === "you" ? "" : `<span class="mm-stage-line">${profile.steps.map((row, i) => i < 2 ? row[0] + " ✓" : i === 2 ? row[0] : "").filter(Boolean).join(" · ")}</span><div class="mm-elastic" aria-hidden="true"><i></i></div>`}${showSteps ? `<ol class="steps">${profile.steps.map((row, i) =>
         `<li${run.frame === i ? ' aria-current="step"' : ""}>${row[0]} ${i < 2 ? "✓" : ""}</li>`).join("")}</ol>` : ""}
       <div class="actions">${press("run-details", showSteps && state.mode === "lite" ? "Hide steps" : "Show steps", { pressed: showSteps, disabled: state.mode !== "lite" })}
         ${press("stop", "Stop", { disabled: run.stopped })}${press(run.driver === "you" || run.stopped ? "resume" : "takeover", run.driver === "you" || run.stopped ? "Resume run" : "Take over")}
@@ -1369,13 +1461,17 @@
 
   function approvalPane(item, platform) {
     if (state.pending !== item.request) return "";
+    const glyph = platform === "linux"
+      ? '<path class="frame" d="M8 20V14a6 6 0 0 1 6-6h16a6 6 0 0 1 6 6v6"/><g class="face"><path d="M12 20h20v15a3 3 0 0 1-3 3H15a3 3 0 0 1-3-3zM22 26v6"/></g>'
+      : '<path class="frame" d="M22 3a19 19 0 1 1 0 38 19 19 0 0 1 0-38"/><g class="face"><path d="M14 26q0-12 8-12t8 9M18 32q-1-4-1-8 0-5 5-5t5 6q0 4 2 7M22 24q0 6 3 10"/></g>';
+    const mark = `<svg class="mm-touchid" viewBox="0 0 44 44" aria-hidden="true">${glyph}<line class="scan" x1="9" y1="22" x2="35" y2="22"/><path class="chk" d="M13 23l6 6 12-13"/></svg>`;
     if (item === wish || item === question || item === trustOffer) {
       return `<aside class="auth"><b>${item === trustOffer ? "Confirm the site-only policy" : "Review this decision"}</b>
-        <p>Applies to ${item.title}</p>${press("confirm", "Confirm", { id: item.request, primary: true })} ${press("cancel-confirm", "Cancel")}</aside>`;
+        <p>Applies to ${item.title}</p><div class="auth-actions">${press("confirm", "Confirm", { id: item.request, primary: true })} ${press("cancel-confirm", "Cancel")}</div></aside>`;
     }
     const title = platform === "linux" ? "System password or platform passkey" : "Confirm with Touch ID";
-    return `<aside class="auth" aria-label="Simulated system confirmation"><b>${title}</b><p>Preview of the platform confirmation for this request.</p>
-      ${press("confirm", "Confirm in preview", { id: item.request, primary: true })} ${press("cancel-confirm", "Cancel")}</aside>`;
+    return `<aside class="auth" aria-label="Simulated system confirmation">${mark}<b>${title}</b><p>Preview of the platform confirmation for this request.</p>
+      <div class="auth-actions">${press("confirm", "Confirm in preview", { id: item.request, primary: true })} ${press("cancel-confirm", "Cancel")}</div></aside>`;
   }
 
   function formPage(linux = false) {
@@ -1438,7 +1534,7 @@
     const caption = state.mic ? "Listening… · Remind me to check the IELTS replies at four." : "Got it · check the IELTS replies at 4:00";
     return `<div class="desk">
       <div class="mb"><b>Finder</b><span>File</span><span>View</span><span class="sp"></span><button type="button" data-action="mac-ask" aria-expanded="${state.macAsk}">Magican · 2 cooking · 1 waiting</button><time>10:42</time></div>
-      <button type="button" class="ear" data-action="mac-ask" aria-label="Toggle the Mac Ask drawer" aria-expanded="${state.macAsk}"><span class="orb-mark" aria-hidden="true"></span></button>
+      <button type="button" class="ear" data-action="mac-ask" aria-label="Toggle the Mac Ask drawer" aria-expanded="${state.macAsk}">${star(state.mic ? "notice" : state.macAsk ? "present" : "sleepy", "ear")}</button>
       <p class="desktop-note">Hold Left Option to talk · Alt+Space opens the orb</p>
       <div class="desk-content"><article class="sheetlet"><p class="eyebrow">${state.mode === "lite" ? "Side-notch ear" : modes[state.mode] + " · side-notch ear"}</p><h4>${caption}</h4>
         <p>IELTS leads · Checked another listing.</p><button type="button" class="paper-btn" data-hold="mic">Hold to talk</button></article>
@@ -1573,12 +1669,13 @@
       setHTML(panel, `<div class="inline"><span class="orb-mark" aria-hidden="true"></span><b>Magican rooms</b></div>
         ${lite ? `<nav class="door-list" aria-label="Rooms">${choices.map(([id, , label]) =>
           `<button type="button" data-action="door" data-id="${id}" aria-pressed="${state.door === id}">${label}</button>`).join("")}</nav>` : ""}
-        <div class="door-copy"><h3>${title}</h3>${copy.map(line => `<p>${line}</p>`).join("")}</div>
+        <div class="door-copy"><h3>${title}</h3>${copy.map(line => `<p>${line}</p>`).join("")}${state.door === "settings" ? motionSetting() : ""}</div>
         ${state.door === "operator" ? '<button type="button" class="mbtn" data-action="go-expert">Open Expert trace</button>' : ""}`);
     }
   }
 
   function render(keepScroll = true) {
+    MOT.before();
     const s = scenes[state.scene];
     const view = $("#stage");
     const oldScroll = keepScroll ? $(".stage-inner", view)?.scrollTop || 0 : 0;
@@ -1619,6 +1716,7 @@
     }
     const announcement = `${modes[state.mode]}, scene ${state.scene + 1} of ${scenes.length}. ${s.title}.`;
     if ($("#live").textContent !== announcement) $("#live").textContent = announcement;
+    MOT.after();
   }
 
   function updateLocation() {
@@ -1709,7 +1807,7 @@
       scroller.scrollTop - 13;
     scroller.scrollTo({
       top: state.dropIndex === drops.length ? scroller.scrollHeight : top,
-      behavior: smooth && !reduceMotion.matches ? "smooth" : "instant"
+      behavior: smooth && !reduceMotion.matches && MOT.level() !== "still" ? "smooth" : "instant"
     });
     for (const unit of scroller.querySelectorAll("[data-drop]")) {
       if (unit === card) unit.setAttribute("aria-current", "true");
@@ -1728,6 +1826,7 @@
       if (card === best) card.setAttribute("aria-current", "true");
       else card.removeAttribute("aria-current");
     }
+    MOT.atDrop(index);
     if (state.listening) {
       $(".drop-live").textContent = dropSpeech[index];
       for (const button of document.querySelectorAll('[data-action="listen-yes"], [data-action="listen-skip"]')) {
@@ -1754,8 +1853,10 @@
       speakDrop();
     }
     moveToDrop(scroller, true);
+    MOT.atDrop(next);
   }
   function speakDrop(text = dropSpeech[state.dropIndex]) {
+    MOT.say(text);
     if (!window.speechSynthesis) return;
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
@@ -1804,6 +1905,329 @@
     if (id === trustOffer.request) state.trust = true;
     state.pending = null;
   }
+
+  /* ---------- motion v0.2 (motion-and-delight.html): the shared runtime is magic-motion.js ----------
+     Playful on Magican paper: the live Drops feed (cascade, tilt, the swinging star), generative
+     surfaces (assemble inside the fixed surface-frame), ideas judged down 8 → 3, Keep and Not this.
+     Premium on trust surfaces: Touch ID / system confirmation, the wheel strip, the Submit line and
+     the trust offer (--ease-settle only; a calm Done-blue check; no confetti, no jumping star).
+     Web pages only crossfade in. Full / Calm / Still come from MagicMotion.level(). */
+  const MOT = (() => {
+    const MM = window.MagicMotion;
+    const lvl = () => MM ? MM.level() : "still";
+    const isFull = () => lvl() === "full", isStill = () => lvl() === "still";
+    const CURVE = {
+      bouncy: "linear(0,.25 5%,.75 13%,1.08 22%,1.12 28%,1.02 40%,.98 50%,1.01 62%,1)",
+      jelly: "linear(0,.32 6%,.92 14%,1.18 22%,1.08 30%,.95 40%,1.03 52%,.99 66%,1)",
+      gentle: "linear(0,.12 8%,.45 20%,.8 34%,.97 48%,1.01 62%,1)",
+      settle: "cubic-bezier(.22,1,.36,1)", exit: "cubic-bezier(.4,0,1,1)"
+    };
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const win = $("#win");
+    // enter: springs in Full, settle in Calm, a 120 ms crossfade with no travel in Still. Premium always settles.
+    function play(el, frames, { dur = 520, curve = "bouncy", delay = 0, premium = false } = {}) {
+      if (!el?.animate) return null;
+      if (isStill()) return "opacity" in frames[0] ? el.animate([{ opacity: frames[0].opacity }, { opacity: 1 }], { duration: 120, fill: "backwards" }) : null;
+      const calm = lvl() === "calm";
+      return el.animate(frames, { duration: calm && !premium ? Math.min(dur, 380) : dur, delay, easing: premium || calm ? CURVE.settle : CURVE[curve] || curve, fill: "backwards" });
+    }
+    function leave(el, frames, dur = 240) {
+      if (!el?.animate || isStill()) return Promise.resolve();
+      return el.animate(frames, { duration: dur, easing: CURVE.exit, fill: "forwards" }).finished.catch(() => {});
+    }
+    function overlay() {
+      let ov = win.querySelector(":scope > .mm-ov");
+      if (!ov) { ov = document.createElement("div"); ov.className = "mm-ov"; ov.setAttribute("aria-hidden", "true"); win.appendChild(ov); }
+      return ov;
+    }
+    const centre = el => { const r = el.getBoundingClientRect(), o = overlay().getBoundingClientRect(); return [r.left - o.left + r.width / 2, r.top - o.top + r.height / 2]; };
+
+    /* the living star: one rig per host key, moved into its new host after each render */
+    const stars = new Map();
+    function mountStars() {
+      if (!MM) return;
+      const seen = new Set();
+      for (const host of win.querySelectorAll("[data-star]")) {
+        const k = host.dataset.starKey;
+        seen.add(k);
+        let s = stars.get(k);
+        if (s) { if (s.svg.parentNode !== host) host.appendChild(s.svg); s.host = host; }
+        else { s = new MM.Star(host, { noOrb: host.offsetWidth < 40, swing: host.dataset.starSwing === "1" }); s.wanted = null; stars.set(k, s); }
+        const want = host.dataset.star;
+        if (s.wanted !== want && !s.busy) { s.wanted = want; s.play(want); }
+      }
+      for (const [k, s] of stars) if (!seen.has(k)) { clearTimeout(s.timer); s.destroy(); stars.delete(k); }
+    }
+    function react(key, state, ms = 1500) {
+      const s = stars.get(key);
+      if (!s) return;
+      s.busy = true; s.play(state); clearTimeout(s.timer);
+      s.timer = setTimeout(() => { s.busy = false; s.wanted = s.host?.dataset.star || "idle"; s.play(s.wanted); }, ms);
+    }
+
+    /* odometers: kept today, Listen progress, the judged-down count */
+    const odoPrev = new Map();
+    function buildOdo(el) {
+      const digits = +el.dataset.digits || 1;
+      el.replaceChildren();
+      for (let i = 0; i < digits; i++) {
+        const col = document.createElement("span"); col.className = "col";
+        for (let d = 0; d < 10; d++) { const n = document.createElement("span"); n.textContent = d; col.appendChild(n); }
+        el.appendChild(col);
+      }
+    }
+    function setOdo(el, n, instant = false) {
+      const cols = [...el.children];
+      if (!cols.length) return;
+      const str = String(Math.max(0, n)).padStart(cols.length, "0").slice(-cols.length);
+      cols.forEach((c, i) => {
+        c.style.transition = instant ? "none" : "";
+        c.style.transitionDelay = instant ? "" : `${(cols.length - 1 - i) * 40}ms`;
+        c.style.transform = `translateY(${-(+str[i]) * 1.2}em)`;
+        c.style.display = i < cols.length - String(n).length ? "none" : "";
+      });
+      el.setAttribute("aria-label", String(n)); el.dataset.n = n;
+    }
+    function mountOdos() {
+      for (const el of win.querySelectorAll("[data-odo]")) {
+        const key = el.dataset.odo, n = +el.dataset.n;
+        buildOdo(el);
+        const prev = odoPrev.has(key) ? odoPrev.get(key) : n;
+        setOdo(el, prev, true); odoPrev.set(key, n);
+        if (prev !== n) requestAnimationFrame(() => requestAnimationFrame(() => setOdo(el, n)));
+      }
+    }
+
+    /* what appeared since the last render gets its entrance */
+    const ENTER = [[".auth", "premium"], ["#doors:not([hidden])", "doors"], [".replay[role=status]", "rise"], ["#thinking-map", "rise"],
+      [".sheetlet .steps", "steps"], [".drop-stack", "cascade"], [".drop-finale.golden", "golden"], [".dl-meta", "rise"]];
+    const sceneKey = () => state.mode + ":" + scenes[state.scene].id;
+    const presence = () => { const set = new Set(), k = sceneKey(); for (const [sel] of ENTER) if (win.querySelector(sel)) set.add(sel + "|" + k); return set; };
+    let seen = new Set(), lastScene = "", lastMode = "", prevGift = "", press = null;
+    const giftKey = () => [state.giftId, state.wrap, state.voiceEdit].join("/");
+    function enter(el, kind) {
+      const rise = (n, i, y = 16, d = 70) => play(n, [{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: "none" }], { dur: 560, delay: i * d });
+      if (kind === "premium") play(el, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { dur: 300, premium: true });
+      else if (kind === "doors") play(el, [{ opacity: 0, transform: "translateX(28px)" }, { opacity: 1, transform: "none" }], { dur: 520, curve: "gentle" });
+      else if (kind === "rise") rise(el, 0);
+      else if (kind === "steps") [...el.children].forEach((li, i) => rise(li, i, 10, 60));
+      else if (kind === "cascade") [...el.children].slice(0, 3).forEach((u, i) =>
+        play(u, [{ opacity: 0, transform: "translateY(34px) rotate(-1.6deg) scale(.98)" }, { opacity: 1, transform: "none" }], { dur: 720, delay: i * 80 }));
+      else if (kind === "golden") {
+        play(el, [{ opacity: 0, transform: "scale(.94)" }, { opacity: 1, transform: "none" }], { dur: 640, curve: "jelly" });
+        setTimeout(() => { if (el.isConnected && MM) { const [x, y] = centre(el); MM.burst(overlay(), x, y - 40, "confetti", 360); } react("finale", "delight", 1800); }, 240);
+      }
+    }
+    function before() { seen = presence(); prevGift = giftKey(); }
+    function after() {
+      const s = scenes[state.scene], scene = sceneKey();
+      const modeChanged = lastMode && state.mode !== lastMode, sceneChanged = lastScene && scene !== lastScene;
+      mountStars(); mountOdos();
+      const now = presence(), inner = $("#stage .stage-inner");
+      if (modeChanged) {
+        // Lite / Work / Power is one container changing depth: the stage morphs, it does not cut
+        play($("#stage"), [{ clipPath: "inset(5% 7% round 22px)", opacity: .5, transform: "scale(.985)" }, { clipPath: "inset(0 0 0 0 round 0px)", opacity: 1, transform: "none" }], { dur: 640, curve: "jelly" });
+      } else if (sceneChanged && inner && !showsDropFeed()) {
+        const web = s.outside || (s.site && !s.site.startsWith("magican://"));
+        if (web) play(inner, [{ opacity: 0 }, { opacity: 1 }], { dur: 200, curve: "settle" }); // a page loads; nothing inside it moves
+        else [...inner.querySelectorAll(".nt-col > *")].forEach((n, i) => play(n, [{ opacity: 0, transform: "translateY(16px)" }, { opacity: 1, transform: "none" }], { dur: 560, delay: i * 70 }));
+      }
+      for (const [sel, kind] of ENTER) {
+        const key = sel + "|" + scene;
+        if (now.has(key) && !seen.has(key)) { const el = win.querySelector(sel); if (el) enter(el, kind); }
+      }
+      // a generative surface patch: the voice edit re-assembles the middle; a pick pops just that option
+      if (!sceneChanged && !modeChanged && prevGift && prevGift !== giftKey()) {
+        const [pg, pw, pv] = prevGift.split("/");
+        for (const mid of win.querySelectorAll('.surface-frame[data-work="gift-1042"] .surface-middle')) {
+          if (String(state.wrap) !== pw || String(state.voiceEdit) !== pv) [...mid.children].forEach((n, i) => play(n, [{ opacity: 0, transform: "translateY(10px) scale(.97)" }, { opacity: 1, transform: "none" }], { dur: 560, delay: i * 70 }));
+          else if (state.giftId !== pg) play(mid.querySelector('.product[aria-pressed="true"]'), [{ transform: "scale(.92)" }, { transform: "none" }], { dur: 520, curve: "jelly" });
+        }
+      }
+      if (showsDropFeed() && !mm.judged && state.dropIndex === 0) judge();
+      echoPress();
+      holdGoo();
+      segThumb(!lastMode);
+      lastScene = scene; lastMode = state.mode;
+    }
+
+    /* 1–10 s: ideas judged down in front of you before the drop shows its three */
+    async function judge() {
+      mm.judged = true;
+      const mid = win.querySelector(".gift-drop .surface-middle");
+      if (!mid || isStill()) return;
+      const box = document.createElement("div"); box.className = "dl-judge"; box.setAttribute("aria-hidden", "true");
+      const eb = document.createElement("p"); eb.className = "eyebrow";
+      const cnt = document.createElement("span"); cnt.className = "mm-odo"; cnt.dataset.digits = "1"; buildOdo(cnt); setOdo(cnt, 8, true);
+      eb.append("Sleuth is judging ", cnt, " ideas for Neha");
+      const wrap = document.createElement("div"); wrap.className = "dl-ideas";
+      const ideas = [["Scented candle"], ["Studio mug", 1], ["Desk plant"], ["Jasmine tea tin", 1], ["Silk scarf"], ["Linen notebook", 1], ["Fountain pen"], ["Gift card"]];
+      const chips = ideas.map(([t, k]) => { const c = document.createElement("span"); c.className = "dl-idea"; c.textContent = t; if (k) c.dataset.keep = "1"; wrap.appendChild(c); return c; });
+      box.append(eb, wrap); mid.appendChild(box);
+      react("toolbar", "think", 3600);
+      chips.forEach((c, i) => play(c, [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "none" }], { dur: 420, delay: i * 45 }));
+      await sleep(760);
+      let left = 8;
+      for (const c of chips.filter(c => !c.dataset.keep)) {
+        if (!box.isConnected) return;
+        c.classList.add("out"); setOdo(cnt, --left);
+        if (MM) { const [x, y] = centre(c); MM.burst(overlay(), x, y, "puff", 90); }
+        await sleep(lvl() === "calm" ? 170 : 250);
+      }
+      chips.filter(c => c.dataset.keep).forEach(c => c.classList.add("kept"));
+      await sleep(480);
+      if (!box.isConnected) return;
+      await box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, fill: "forwards" }).finished.catch(() => {});
+      box.remove();
+      mid.querySelectorAll(".product:not([hidden])").forEach((p, i) => play(p, [{ opacity: 0, transform: "translateY(14px) scale(.94)" }, { opacity: 1, transform: "none" }], { dur: 560, delay: i * 80 }));
+      react("toolbar", "present", 1400);
+    }
+
+    /* 0–100 ms: the press answers on the next frame, even though the stage re-rendered */
+    win.addEventListener("pointerdown", e => {
+      const b = e.target.closest("[data-action],[data-motion-level]");
+      if (!b) return;
+      const sel = ["action", "id", "motionLevel"].filter(k => b.dataset[k] !== undefined)
+        .map(k => `[data-${k.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}="${CSS.escape(b.dataset[k])}"]`).join("");
+      press = { sel, t: performance.now() };
+    }, true);
+    function echoPress() {
+      if (!press || performance.now() - press.t > 1200) return;
+      const b = win.querySelector(press.sel);
+      press = null;
+      if (!b || b.closest(".shop, .teach-sheet, .form-page")) return; // never inside a web page
+      const premium = !!b.closest(".auth, .strip, .wheel, .guard");
+      play(b, [{ transform: "scale(.93)" }, { transform: "none" }], { dur: premium ? 200 : 420, premium });
+    }
+
+    /* hold to answer: goo grows at the control while it is held (Full); the star notices, then thinks */
+    let goo = null;
+    function holdGoo() {
+      const mic = state.mic;
+      if (mic && !goo) {
+        const el = mic === "answer" ? win.querySelector(`[data-drop="${state.dropIndex}"] [data-hold="answer"]`) || win.querySelector('[data-hold="answer"]')
+          : mic === "preview" ? win.querySelector('[data-hold="mic"]') || $("#mic") : $("#mic");
+        if (el && MM) { const [x, y] = centre(el); goo = MM.gooAt(overlay(), x, y); }
+        react("toolbar", "notice", 900); react("ear", "notice", 900);
+      } else if (!mic && goo) {
+        goo.done(); goo = null;
+        react("toolbar", "think", 800); setTimeout(() => react("toolbar", "present", 1300), 800);
+      }
+    }
+
+    /* the feed tilts under the cursor and catches light (Full only, mouse only) */
+    let tiltEl = null;
+    function resetTilt() {
+      if (!tiltEl) return;
+      const f = tiltEl, from = f.style.transform; tiltEl = null;
+      f.style.transform = ""; f.style.setProperty("--sheen", "0");
+      play(f, [{ transform: from || "none" }, { transform: "none" }], { dur: 520, curve: "jelly" });
+    }
+    $("#stage").addEventListener("pointermove", e => {
+      const f = e.pointerType === "mouse" && !e.buttons && isFull() ? e.target.closest(".drop-unit .surface-frame") : null;
+      if (tiltEl && tiltEl !== f) resetTilt();
+      if (!f) return;
+      const r = f.getBoundingClientRect(), px = (e.clientX - r.left) / r.width - .5, py = (e.clientY - r.top) / r.height - .5;
+      f.style.transform = `perspective(1200px) rotateX(${(-py * 2.4).toFixed(2)}deg) rotateY(${(px * 3).toFixed(2)}deg)`;
+      f.style.setProperty("--sx", `${((px + .5) * 100).toFixed(1)}%`); f.style.setProperty("--sy", `${((py + .5) * 100).toFixed(1)}%`); f.style.setProperty("--sheen", "1");
+      tiltEl = f;
+    });
+    $("#stage").addEventListener("pointerleave", resetTilt);
+
+    // never a dead end: the next drop slides in
+    function nextDrop(wait = 0) {
+      setTimeout(() => {
+        if (!showsDropFeed() || state.dropIndex >= drops.length) return;
+        changeDrop(1);
+        const u = win.querySelector(`[data-drop="${state.dropIndex}"]`);
+        play(u, [{ opacity: .35, transform: "translateY(44px) scale(.96)" }, { opacity: 1, transform: "none" }], { dur: 680 });
+        react("toolbar", "notice", 800);
+      }, wait);
+    }
+    /* premium confirmation: the fingerprint scans, a calm Done-blue check. Then the paper drop celebrates. */
+    async function confirm(button, id) {
+      const auth = button.closest(".auth");
+      auth.querySelectorAll("button").forEach(b => { b.disabled = true; });
+      const g = auth.querySelector(".mm-touchid");
+      if (g) { g.classList.add("scanning"); await sleep(isStill() ? 0 : 440); g.classList.add("ok"); await sleep(isStill() ? 160 : 520); }
+      else await sleep(isStill() ? 0 : 160);
+      const inFeed = showsDropFeed() && !!button.closest("[data-drop]");
+      if (inFeed) mm.kept++;
+      actions.confirm(id); render();
+      if (!inFeed) return;
+      react("toolbar", "delight", 1600);
+      const f = win.querySelector(`[data-drop="${state.dropIndex}"] .surface-frame`);
+      if (f && MM) { const [x, y] = centre(f); MM.burst(overlay(), x, y - 30, "confetti", 320); } // confetti: Keep, on paper, Full only
+      nextDrop(1300);
+    }
+    async function dismiss(button, id) {
+      const unit = button.closest("[data-drop]");
+      react("toolbar", "shrug", 1300);
+      if (MM) { const [x, y] = centre(button); MM.burst(overlay(), x, y, "puff", 120); }
+      await leave(unit?.querySelector(".surface-frame"), [{ transform: "none", opacity: 1 }, { transform: "translateX(-70px) rotate(-3deg)", opacity: .25 }], 260);
+      actions.dismiss(id); render();
+      nextDrop(140);
+    }
+    function intercept(button, action) {
+      if (action === "confirm" && button.closest(".auth")) { confirm(button, button.dataset.id); return true; }
+      if (action === "dismiss" && showsDropFeed() && button.closest("[data-drop]")) { dismiss(button, button.dataset.id); return true; }
+      if (action === "cancel-confirm" && button.closest(".auth")) {
+        leave(button.closest(".auth"), [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(6px)" }], 180).then(() => { actions["cancel-confirm"](); render(); });
+        return true;
+      }
+      return false;
+    }
+
+    /* Listen: the star reads the drop aloud (lip-sync placeholder); an odometer counts the seconds */
+    let sayTimer = null;
+    const MOUTHS = ["o", "grin", "flat", "o", "smile", "wobble", "o", "flat"];
+    function say(text) {
+      clearInterval(sayTimer);
+      const words = String(text).split(/\s+/).filter(Boolean).length, dur = Math.max(1400, words * 330), t0 = performance.now();
+      let i = 0;
+      sayTimer = setInterval(() => {
+        const t = performance.now() - t0, done = t >= dur, s = stars.get("toolbar");
+        if (s) s.setExpr(done ? { mouth: "smile", eyes: "happy" } : isStill() ? { mouth: "o", eyes: "open" } : { mouth: MOUTHS[i % MOUTHS.length], eyes: "open" });
+        for (const o of win.querySelectorAll('[data-odo="listen-s"]')) if (+o.dataset.n !== Math.floor(t / 1000)) setOdo(o, Math.min(99, Math.floor(t / 1000)));
+        i++;
+        if (done) { clearInterval(sayTimer); sayTimer = null; }
+      }, 120);
+    }
+    // reaching the end of the feed after a keep may reveal the rare golden drop (at most once a day)
+    function atDrop(index) {
+      for (const o of win.querySelectorAll('[data-odo="listen-i"]')) setOdo(o, Math.min(index + 1, drops.length));
+      if (index !== drops.length || mm.golden || mm.kept <= 3) return;
+      let ok = new URLSearchParams(location.search).get("golden") === "1";
+      const today = new Date().toISOString().slice(0, 10);
+      try { ok = ok || localStorage.getItem("magican.golden") !== today; localStorage.setItem("magican.golden", today); } catch (_) { ok = true; }
+      if (!ok) return;
+      mm.golden = true;
+      setTimeout(render, 260);
+    }
+    function levelClick(e) {
+      const b = e.target.closest("[data-motion-level]");
+      if (!b || !MM) return false;
+      MM.setLevel(b.dataset.motionLevel);
+      return true;
+    }
+    function segThumb(first) {
+      const seg = $("#modepick");
+      let th = seg.querySelector(".mm-segthumb");
+      if (!th) { th = document.createElement("span"); th.className = "mm-segthumb"; th.setAttribute("aria-hidden", "true"); seg.prepend(th); seg.classList.add("mm-thumbed"); }
+      const b = seg.querySelector('[aria-pressed="true"]');
+      if (!b) return;
+      if (first) th.style.transition = "none";
+      th.style.width = b.offsetWidth + "px";
+      th.style.transform = `translateX(${b.offsetLeft}px)`;
+      if (first) requestAnimationFrame(() => requestAnimationFrame(() => { th.style.transition = ""; }));
+    }
+    let shownLevel = lvl();
+    // follow level changes; falls back to watching html[data-motion] if the runtime lacks onLevel
+    const onLevel = fn => typeof MM?.onLevel === "function" ? MM.onLevel(fn)
+      : new MutationObserver(() => fn(document.documentElement.dataset.motion)).observe(document.documentElement, { attributes: true, attributeFilter: ["data-motion"] });
+    if (MM) onLevel(l => { if (l === shownLevel) return; shownLevel = l; if (goo) { goo.done(); goo = null; } resetTilt(); render(); });
+    return { before, after, say, intercept, atDrop, levelClick, level: lvl };
+  })();
 
   const actions = {
     home: () => goNamed("front-doors"),
@@ -1884,6 +2308,7 @@
   });
 
   $("#win").addEventListener("click", event => {
+    if (MOT.levelClick(event)) return;
     const button = event.target.closest("[data-action]");
     if (!button || button.disabled) return;
     const action = button.dataset.action;
@@ -1892,6 +2317,7 @@
     if (action === "listen-more") return explainDrop();
     const card = button.closest("[data-drop]");
     if (card) state.dropIndex = Number(card.dataset.drop);
+    if (MOT.intercept(button, action)) return;
     actions[action]?.(button.dataset.id);
     render();
   });

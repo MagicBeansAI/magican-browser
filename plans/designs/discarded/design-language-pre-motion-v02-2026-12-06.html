@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magican Design Language</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Fredoka:wght@500;600&family=Nunito:wght@400..800&family=Outfit:wght@400..700&family=Baloo+2:wght@400..800&family=Fira+Code:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&family=Pixelify+Sans:wght@400..700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Permanent+Marker&family=Space+Grotesk:wght@400..700&family=Lilita+One&family=Rajdhani:wght@400..700&family=Manrope:wght@400..800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink-0: #0c0d10; --ink-1: #121318; --ink-2: #181a21; --ink-3: #20232c; --ink-4: #2a2e39;
+    --line: #2c303c; --line-soft: #1f222b;
+    --fg: #eef0f4; --fg-2: #a3a9b8; --fg-3: #6b7284;
+    --agent: #8f72ff; --agent-dim: rgb(143 114 255 / 16%);
+    --needs: #f5a524; --needs-dim: rgb(245 165 36 / 15%);
+    --you: #22c58b;   --you-dim: rgb(34 197 139 / 15%);
+    --done: #5aa9ff;  --done-dim: rgb(90 169 255 / 15%);
+    --peer: #ff6b6b;  --peer-dim: rgb(255 107 107 / 14%);
+    --rec: #ff4d5e;
+    --mg-bg: #fdfcf8; --mg-surface: #fff8f2; --mg-line: #f0e6da; --mg-ink: #2b2522; --mg-ink-2: #7a6e66;
+    --mg-coral: #ff6b6b; --mg-coral-ink: #e8505b; --mg-teal: #4ecdc4; --mg-sun: #ffe66d; --mg-plum: #8b7ec8;
+    --ui: "Instrument Sans", system-ui, sans-serif;
+    --display: "Instrument Serif", Georgia, serif;
+    --mono: "JetBrains Mono", ui-monospace, monospace;
+    --read: "Newsreader", Georgia, serif;
+    --mg-font: "Nunito", system-ui, sans-serif;
+    --mg-display: "Fredoka", "Nunito", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: radial-gradient(1100px 520px at 10% -10%, rgb(143 114 255 / 8%), transparent 60%), var(--ink-0); color: var(--fg); font: 400 14px/1.55 var(--ui); -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; background: none; border: 0; }
+  code { font-family: var(--mono); font-size: .88em; background: var(--ink-3); padding: 1px 5px; border-radius: 4px; color: #cfd3dd; }
+  .deck { max-width: 1240px; margin: 0 auto; padding: 44px 24px 110px; }
+  .kicker { font: 500 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--fg-3); display: flex; gap: 10px; align-items: center; }
+  .kicker i { width: 18px; height: 1px; background: var(--fg-3); display: inline-block; }
+  h1 { font: 400 clamp(40px, 5.4vw, 68px)/1 var(--display); margin: 14px 0 18px; letter-spacing: -.01em; }
+  h1 em, h2 em { font-style: italic; color: #cbbcff; }
+  .stance { font: 400 clamp(20px, 2.2vw, 26px)/1.4 var(--display); color: #d9dce4; max-width: 900px; }
+  .stance b { font-weight: 400; color: #fff; background: linear-gradient(transparent 62%, rgb(143 114 255 / 35%) 62%); }
+  section { margin-top: 76px; }
+  h2 { font: 400 40px/1.05 var(--display); margin: 10px 0 10px; }
+  .lede { color: var(--fg-2); max-width: 760px; font-size: 15px; margin-bottom: 26px; }
+  .lede strong { color: var(--fg); font-weight: 600; }
+  .card { background: var(--ink-1); border: 1px solid var(--line-soft); border-radius: 16px; padding: 20px; }
+
+  /* principles */
+  .principles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; counter-reset: p; }
+  .pr { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 14px; }
+  .pr::before { counter-increment: p; content: counter(p, decimal-leading-zero); font: 400 30px/1 var(--display); color: var(--fg-3); }
+  .pr h3 { font-size: 17px; font-weight: 600; margin-bottom: 4px; }
+  .pr p { color: var(--fg-2); font-size: 13.5px; }
+  .pr .test, .pr .anti { font-size: 12.5px; margin-top: 8px; padding-left: 10px; border-left: 2px solid; }
+  .pr .test { border-color: var(--you); color: #bfeedd; }
+  .pr .anti { border-color: var(--peer); color: #ffc9c9; }
+  .pr .test b, .pr .anti b { font: 600 10px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; display: block; margin-bottom: 3px; opacity: .8; }
+
+  /* materials */
+  .materials { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .mat { border-radius: 16px; overflow: hidden; border: 1px solid var(--line-soft); }
+  .mat .sw { height: 150px; padding: 18px; display: flex; flex-direction: column; justify-content: flex-end; }
+  .mat .sw strong { font-size: 22px; font-weight: 600; }
+  .mat .meta { background: var(--ink-1); padding: 16px 18px; font-size: 13px; color: var(--fg-2); }
+  .mat .meta b { color: var(--fg); font-weight: 600; }
+  .mat .meta ul { margin-top: 8px; padding-left: 16px; display: grid; gap: 4px; }
+
+  /* color */
+  .swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+  .swc { border-radius: 14px; overflow: hidden; border: 1px solid var(--line-soft); background: var(--ink-1); }
+  .swc .chip { height: 80px; position: relative; }
+  .swc .chip::after { content: ""; position: absolute; left: 12px; bottom: 12px; width: 26px; height: 6px; border-radius: 3px; background: rgb(255 255 255 / 40%); }
+  .swc .tx { padding: 10px 12px 12px; font-size: 12px; color: var(--fg-2); }
+  .swc .tx strong { display: block; color: var(--fg); font-size: 13px; }
+  .swc .tx code { font-size: 10.5px; }
+  .rules { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+  .rules .card p { color: var(--fg-2); font-size: 13px; }
+  .rules .card h4 { font-size: 14px; margin-bottom: 4px; }
+  .neutrals { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
+  .neutrals span { flex: 1; min-width: 90px; height: 54px; border-radius: 10px; border: 1px solid var(--line); font: 500 10px/1 var(--mono); color: var(--fg-3); padding: 8px; display: flex; align-items: flex-end; }
+  .neutrals.paper span { border-color: var(--mg-line); color: var(--mg-ink-2); }
+
+  /* type */
+  .type { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .type .card .spec { font: 500 10.5px/1 var(--mono); color: var(--fg-3); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 12px; }
+  .type .card .big { font-size: 30px; line-height: 1.1; margin-bottom: 10px; }
+  .type .card p { color: var(--fg-2); font-size: 13px; }
+
+  /* elements */
+  .els { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .el { display: grid; gap: 14px; }
+  .el.wide { grid-column: 1 / -1; }
+  .el .stagebox { background: var(--ink-2); border: 1px solid var(--line-soft); border-radius: 12px; padding: 18px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; min-height: 92px; }
+  .el .stagebox.paper { background: var(--mg-bg); border-color: var(--mg-line); }
+  .el .stagebox.page { background: #f6f8fb; border-color: #e2e8f0; }
+  .el h3 { font-size: 16px; font-weight: 600; display: flex; align-items: baseline; gap: 10px; }
+  .el h3 small { font: 500 10.5px/1 var(--mono); color: var(--fg-3); letter-spacing: .08em; text-transform: uppercase; }
+  .el .rule { font-size: 13px; color: var(--fg-2); }
+  .el .rule b { color: var(--fg); font-weight: 600; }
+  .dd { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12.5px; }
+  .dd div { padding: 8px 10px; border-radius: 9px; }
+  .dd .do { background: rgb(34 197 139 / 8%); color: #bfeedd; }
+  .dd .dont { background: rgb(255 107 107 / 8%); color: #ffc9c9; }
+  .dd b { font: 600 10px/1 var(--mono); letter-spacing: .1em; display: block; margin-bottom: 3px; }
+
+  /* specimen components (same as Study 4) */
+  .drv { height: 18px; padding: 0 7px 0 5px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; font: 600 10px/1 var(--ui); background: var(--ink-3); color: var(--fg-2); }
+  .drv::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .drv.you { color: var(--you); background: var(--you-dim); } .drv.agent { color: var(--agent); background: var(--agent-dim); }
+  .drv.needs { color: var(--needs); background: var(--needs-dim); } .drv.done { color: var(--done); background: var(--done-dim); }
+  .drv.peer { color: var(--peer); background: var(--peer-dim); } .drv.rec { color: var(--rec); background: rgb(255 77 94 / 15%); }
+  .tabx { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; border-radius: 9px 9px 0 0; background: var(--ink-1); border: 1px solid var(--line-soft); border-bottom: 0; font-size: 12.5px; }
+  .tabx.run { border-style: dashed; border-color: rgb(143 114 255 / 45%); }
+  .wheel { display: inline-grid; grid-template-columns: 1fr 1fr; position: relative; background: rgb(0 0 0 / 35%); border-radius: 999px; padding: 3px; border: 1px solid rgb(255 255 255 / 10%); }
+  .wheel span.b { position: relative; z-index: 1; padding: 5px 13px; font-size: 11.5px; font-weight: 700; border-radius: 999px; letter-spacing: .03em; color: rgb(255 255 255 / 60%); text-align: center; }
+  .wheel .knob { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 999px; }
+  .wheel.you .knob { background: var(--you); } .wheel.you span.b:first-of-type { color: #0c0d10; }
+  .wheel.agent .knob { background: var(--agent); transform: translateX(100%); } .wheel.agent span.b:last-of-type { color: #fff; }
+  .wheel.none .knob { background: var(--needs); width: 14px; left: calc(50% - 7px); }
+  .ring { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; position: relative; font: 700 11px/1 var(--ui); }
+  .ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .ring .track { stroke: var(--ink-4); } .ring .arc { stroke-linecap: round; }
+  .ring.agent { color: var(--agent); } .ring.agent .arc { stroke: var(--agent); }
+  .ring.needs { color: var(--needs); } .ring.needs .arc { stroke: var(--needs); }
+  .ring.needs::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid var(--needs); animation: halo 1.6s infinite; }
+  @keyframes halo { from { transform: scale(.9); opacity: .9; } to { transform: scale(1.25); opacity: 0; } }
+  .ring.done { color: var(--done); } .ring.done .arc { stroke: var(--done); }
+  .ring.sleep { color: var(--fg-3); } .ring.sleep .arc { stroke: var(--fg-3); stroke-dasharray: 2 4 !important; }
+  .ring.you { color: var(--you); } .ring.you .arc { stroke: var(--you); }
+  .ring.rec { color: var(--rec); } .ring.rec .arc { stroke: var(--rec); }
+  .ring .where { position: absolute; right: -3px; bottom: -3px; width: 14px; height: 14px; border-radius: 50%; background: #3a2026; color: var(--peer); font: 700 7.5px/10px var(--ui); text-align: center; border: 2px solid var(--ink-2); }
+  .ringlab { display: grid; justify-items: center; gap: 6px; font: 500 10px/1 var(--mono); color: var(--fg-3); }
+  .strip { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 10px; font-size: 12.5px; width: 100%; border: 1px solid; }
+  .strip .msg { flex: 1; } .strip .msg b { font-weight: 600; } .strip .msg span { opacity: .75; margin-left: 6px; }
+  .strip.needs { background: linear-gradient(90deg, #2a1d07, #1a150c); border-color: rgb(245 165 36 / 40%); color: #fde7b8; }
+  .strip.you { background: linear-gradient(90deg, #072a1e, #0d1a16); border-color: rgb(34 197 139 / 40%); color: #c9f7e3; }
+  .strip.agent { background: linear-gradient(90deg, #1d1538, #15131f); border-color: rgb(143 114 255 / 40%); color: #e3dcff; }
+  .strip.rec { background: linear-gradient(90deg, #2e0f14, #1a1113); border-color: rgb(255 77 94 / 35%); color: #ffd8dc; }
+  .recdot { width: 9px; height: 9px; border-radius: 50%; background: var(--rec); box-shadow: 0 0 0 4px rgb(255 77 94 / 20%); }
+  .omni { flex: 1; min-width: 280px; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 6px; background: var(--ink-1); border: 1px solid var(--agent); box-shadow: 0 0 0 3px var(--agent-dim); border-radius: 10px; font-size: 13px; }
+  .verbs { display: flex; gap: 2px; background: var(--ink-0); padding: 2px; border-radius: 7px; }
+  .verbs span { font: 600 10.5px/1 var(--ui); padding: 5px 7px; border-radius: 5px; color: var(--fg-3); }
+  .verbs span.on { background: var(--agent); color: #fff; }
+  .pill { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .pill.ok { background: var(--you-dim); color: var(--you); } .pill.no { background: rgb(255 255 255 / 5%); color: var(--fg-3); text-decoration: line-through; } .pill.ask { background: var(--needs-dim); color: var(--needs); }
+  .frame { width: 128px; height: 46px; border-radius: 7px; background: var(--ink-1); border: 1px solid var(--line-soft); display: grid; align-content: space-between; padding: 6px 8px 6px 11px; position: relative; overflow: hidden; }
+  .frame::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--agent); }
+  .frame.h::before { background: var(--you); } .frame.f::before { background: var(--done); }
+  .frame small { font: 500 9.5px/1 var(--mono); color: var(--fg-3); } .frame span { font-size: 11.5px; color: var(--fg-2); }
+  .frame.sel { border-color: var(--fg-2); background: var(--ink-3); }
+  .stp { font: 700 10.5px/1 var(--mg-font); padding: 4px 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px; }
+  .stp.discuss { background: #efeaff; color: #5a45b0; } .stp.working { background: #e6f8f6; color: #1d6d67; }
+  .stp.waiting { background: #fff1d6; color: #8a4b00; } .stp.delivered { background: #e8f1ff; color: #2456a6; } .stp.look { background: var(--mg-surface); color: var(--mg-ink-2); border: 1px solid var(--mg-line); }
+  .post { background: #fff; border: 1px solid var(--mg-line); border-radius: 16px; padding: 14px 16px; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; color: var(--mg-ink); font-family: var(--mg-font); width: 100%; box-shadow: inset 3px 0 0 var(--needs); }
+  .post .pav { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font: 700 12px/1 var(--mg-display); color: #fff; background: #3aa39a; }
+  .post .head { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--mg-ink-2); }
+  .post .head b { color: var(--mg-ink); } .post .head .sp { flex: 1; }
+  .post strong { display: block; font: 600 15px/1.3 var(--mg-display); margin: 3px 0; }
+  .post p { font-size: 13px; color: #5b524c; }
+  .mgbtn { height: 28px; padding: 0 11px; border-radius: 999px; font: 600 12px/1 var(--mg-font); border: 1px solid var(--mg-line); background: #fff; color: var(--mg-ink); display: inline-flex; align-items: center; }
+  .mgbtn.primary { background: var(--mg-coral-ink); border-color: var(--mg-coral-ink); color: #fff; }
+  .foot { display: flex; gap: 6px; margin-top: 10px; align-items: center; }
+  .foot .meta { font: 600 11px/1 var(--mg-font); color: var(--mg-ink-2); flex: 1; }
+  .coach { width: 290px; background: #0f1a16; color: #dff8ee; border: 1px solid rgb(34 197 139 / 50%); border-radius: 14px; padding: 14px; }
+  .coach .k { font: 500 10px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--you); }
+  .coach strong { display: block; font-size: 14px; margin: 6px 0 4px; } .coach p { font-size: 12.5px; color: #a9d9c5; }
+  .target { padding: 9px 14px; border-radius: 8px; background: #1e293b; color: #fff; font-size: 12.5px; font-weight: 600; box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--you), 0 0 0 11px rgb(34 197 139 / 18%); }
+  .cursor { display: inline-flex; align-items: flex-start; gap: 2px; }
+  .cursor .tag { font: 700 10px/1 var(--ui); padding: 4px 7px; border-radius: 999px; background: var(--agent); color: #fff; margin-top: 12px; }
+  .cursor.ghost .tag { background: var(--you); color: #04241a; }
+  .cursor.peerc .tag { background: var(--peer); color: #2b0910; }
+  .agentrow { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; align-items: center; height: 34px; padding: 0 8px; border-radius: 9px; width: 250px; }
+  .agentrow.on { background: var(--ink-3); }
+  .av { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 700 11px/1 var(--ui); position: relative; color: #fff; }
+  .av .wk { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--ink-2); }
+  .agentrow .nm { font-size: 13px; } .agentrow .nm small { display: block; font-size: 11px; color: var(--fg-3); line-height: 1.2; }
+  .agentrow .st { font: 600 10px/1 var(--ui); padding: 3px 6px; border-radius: 999px; }
+
+  .themegrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .thm { border-radius: 14px; overflow: hidden; border: 1px solid var(--line-soft); background: var(--ink-1); }
+  .thm-frame { display: flex; align-items: flex-end; gap: 6px; padding: 10px 10px 0; height: 46px; flex-wrap: nowrap; overflow: hidden; }
+  .thm-frame .drv { margin-bottom: 7px; }
+  .thm-tab { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border-radius: 8px 8px 0 0; font-size: 11.5px; white-space: nowrap; }
+  .thm-paper { padding: 14px 12px; display: grid; gap: 8px; min-height: 104px; align-content: start; }
+  .thm-paper strong { font-size: 16px; font-weight: 600; line-height: 1.15; }
+  .thm-btn { justify-self: start; font-size: 12px; font-weight: 700; padding: 6px 12px; }
+  .thm-sw { display: flex; gap: 4px; } .thm-sw i { width: 18px; height: 8px; border-radius: 3px; display: block; border: 1px solid rgb(0 0 0 / 10%); }
+  .thm-meta { padding: 9px 12px 11px; font-size: 12px; display: grid; gap: 2px; }
+  .thm-meta b { font-weight: 600; } .thm-meta span { font: 400 10.5px/1.3 var(--mono); color: var(--fg-3); } .thm-meta em { font-style: normal; font-size: 11px; color: #ffd28a; }
+  @media (max-width: 980px) { .themegrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  /* anatomy */
+  .anat svg { width: 100%; height: auto; display: block; }
+  .tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .tbl th, .tbl td { text-align: left; padding: 10px 12px; border-top: 1px solid var(--line-soft); vertical-align: top; color: var(--fg-2); }
+  .tbl th { font: 500 10.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--fg-3); border-top: 0; }
+  .tbl td:first-child { color: var(--fg); font-weight: 600; white-space: nowrap; }
+  .copy { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .copy .card ul { list-style: none; display: grid; gap: 8px; font-size: 13px; color: var(--fg-2); }
+  .copy .card li span { display: block; font-family: var(--mono); font-size: 12px; color: var(--fg); background: var(--ink-2); border-radius: 7px; padding: 6px 9px; margin-top: 3px; }
+  .copy .card li span.x { color: #ffc9c9; text-decoration: line-through; text-decoration-color: rgb(255 107 107 / 50%); }
+
+  @media (max-width: 980px) {
+    .principles, .els, .copy { grid-template-columns: 1fr; }
+    .materials, .type, .rules { grid-template-columns: 1fr; }
+    .swatches { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 560px) {
+    .deck { padding: 28px 16px 70px; }
+    .swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .dd { grid-template-columns: 1fr; }
+    .tbl-wrap { overflow-x: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+
+  /* ---------- light / dark page (toggle top-right; frame specimens stay on the dark frame material) ---------- */
+  html[data-ui="light"] { --ink-0: #f5f3ee; --ink-1: #ffffff; --ink-2: #f0ede7; --ink-3: #e8e4dc; --ink-4: #dcd7cd; --line: #d6d0c5; --line-soft: #e6e1d8; --fg: #1b1a17; --fg-2: #55524b; --fg-3: #8a857b; }
+  html[data-ui="light"] body { background: radial-gradient(1100px 520px at 10% -10%, rgb(143 114 255 / 6%), transparent 60%), var(--ink-0); }
+  html[data-ui="light"] code { color: var(--fg-2); }
+  .uitoggle { position: fixed; top: 14px; right: 16px; z-index: 50; display: inline-flex; padding: 2px; border-radius: 9px; background: var(--ink-2); border: 1px solid var(--line); box-shadow: 0 6px 18px -10px rgb(0 0 0 / 40%); }
+  .uitoggle button { font: 600 11.5px/1 var(--ui); padding: 6px 11px; border-radius: 7px; border: 0; background: none; color: var(--fg-3); cursor: pointer; }
+  .uitoggle button[aria-pressed="true"] { background: var(--ink-4); color: var(--fg); }
+  .uitoggle .ut-sep { width: 1px; margin: 3px 4px; background: var(--line); }
+  .uitoggle button:disabled { opacity: .4; cursor: default; }
+  .uitoggle button:focus-visible { outline: 2px solid var(--agent); outline-offset: 1px; }
+  html[data-ui="light"] :is(h1 em, h2 em) { color: #5a3fd0; }
+  html[data-ui="light"] .stance { color: var(--fg-2); }
+  html[data-ui="light"] .stance b { color: var(--fg); background: linear-gradient(transparent 62%, rgb(143 114 255 / 22%) 62%); }
+  html[data-ui="light"] :is(.pr .test, .dd .do) { color: #157a55; }
+  html[data-ui="light"] :is(.pr .anti, .dd .dont, .copy .card li span.x) { color: #b83a3a; }
+  html[data-ui="light"] .thm-meta em { color: #8a5a00; }
+
+  /* light theme → light frame: frame specimens follow the page mode */
+  html[data-ui="light"] .strip { --d: var(--fg-3); background: linear-gradient(90deg, color-mix(in srgb, var(--d) 16%, var(--ink-1)), var(--ink-1)); border-color: color-mix(in srgb, var(--d) 40%, transparent); color: color-mix(in srgb, var(--d) 45%, var(--fg)); }
+  html[data-ui="light"] .strip.needs { --d: var(--needs); } html[data-ui="light"] .strip.you { --d: var(--you); } html[data-ui="light"] .strip.agent { --d: var(--agent); } html[data-ui="light"] .strip.rec { --d: var(--rec); }
+  html[data-ui="light"] .wheel { background: rgb(0 0 0 / 6%); border-color: rgb(0 0 0 / 10%); }
+  html[data-ui="light"] .wheel span.b { color: rgb(0 0 0 / 50%); }
+  html[data-ui="light"] .wheel.you span.b:first-of-type { color: #0c0d10; } html[data-ui="light"] .wheel.agent span.b:last-of-type { color: #fff; }
+  html[data-ui="light"] .ring .where { background: #ffe3e3; }
+  html[data-ui="light"] .pill.no { background: rgb(0 0 0 / 5%); }
+  html[data-ui="light"] .pill.ok { background: color-mix(in srgb, var(--you) 20%, #fff); color: color-mix(in srgb, var(--you) 58%, #000); }
+  html[data-ui="light"] .pill.ask { background: color-mix(in srgb, var(--needs) 20%, #fff); color: color-mix(in srgb, var(--needs) 58%, #000); }
+  html[data-ui="light"] .coach { background: #f1fbf6; color: #0f3a2a; } html[data-ui="light"] .coach p { color: #3d6b58; }
+  html[data-ui="light"] .anat svg [fill="#121318"] { fill: var(--ink-1); }
+  html[data-ui="light"] .anat svg [stroke="#121318"] { stroke: var(--ink-1); }
+  html[data-ui="light"] .anat svg [fill="#181a21"] { fill: var(--ink-2); }
+  html[data-ui="light"] .anat svg [stroke="#181a21"] { stroke: var(--ink-2); }
+  html[data-ui="light"] .anat svg [fill="#20232c"] { fill: var(--ink-3); }
+  html[data-ui="light"] .anat svg [stroke="#20232c"] { stroke: var(--ink-3); }
+  html[data-ui="light"] .anat svg [fill="#eef0f4"] { fill: var(--fg); }
+  html[data-ui="light"] .anat svg [stroke="#eef0f4"] { stroke: var(--fg); }
+  html[data-ui="light"] .anat svg [fill="#a3a9b8"] { fill: var(--fg-2); }
+  html[data-ui="light"] .anat svg [stroke="#a3a9b8"] { stroke: var(--fg-2); }
+  html[data-ui="light"] .anat svg [fill="#6b7284"] { fill: var(--fg-3); }
+  html[data-ui="light"] .anat svg [stroke="#6b7284"] { stroke: var(--fg-3); }
+  html[data-ui="light"] .anat svg [fill="#2c303c"] { fill: var(--line); }
+  html[data-ui="light"] .anat svg [stroke="#2c303c"] { stroke: var(--line); }
+  html[data-ui="light"] .anat svg [fill="#1f222b"] { fill: var(--line-soft); }
+  html[data-ui="light"] .anat svg [stroke="#1f222b"] { stroke: var(--line-soft); }
+  html[data-ui="light"] .anat svg [fill="#cbbcff"] { fill: #5a3fd0; }
+  html[data-ui="light"] .anat svg [stroke="#cbbcff"] { stroke: #5a3fd0; }
+  html[data-ui="light"] .anat svg [fill="#8ff0c9"] { fill: #157a55; }
+  html[data-ui="light"] .anat svg [stroke="#8ff0c9"] { stroke: #157a55; }
+  html[data-ui="light"] .anat svg [fill="#ffd9d9"] { fill: #b83a3a; }
+  html[data-ui="light"] .anat svg [stroke="#ffd9d9"] { stroke: #b83a3a; }
+  html[data-ui="light"] .anat svg [fill="#ff9a9a"] { fill: #b83a3a; }
+  html[data-ui="light"] .anat svg [stroke="#ff9a9a"] { stroke: #b83a3a; }
+  html[data-ui="light"] .anat svg [fill="#d9a3a3"] { fill: #b83a3a; }
+  html[data-ui="light"] .anat svg [stroke="#d9a3a3"] { stroke: #b83a3a; }
+  html[data-ui="light"] .anat svg [fill="#fde7b8"] { fill: #8a5a00; }
+  html[data-ui="light"] .anat svg [stroke="#fde7b8"] { stroke: #8a5a00; }
+  html[data-ui="light"] .anat svg [fill="#a9cdff"] { fill: #2263b8; }
+  html[data-ui="light"] .anat svg [stroke="#a9cdff"] { stroke: #2263b8; }
+  html[data-ui="light"] .anat svg [fill="#2a1d07"] { fill: #fff1d6; }
+  html[data-ui="light"] .anat svg [stroke="#2a1d07"] { stroke: #fff1d6; }
+  html[data-ui="light"] .anat svg [fill="#c9a76a"] { fill: #7a5a1a; }
+  html[data-ui="light"] .drv.you { --d: var(--you); } html[data-ui="light"] .drv.agent { --d: var(--agent); } html[data-ui="light"] .drv.needs { --d: var(--needs); }
+  html[data-ui="light"] .drv.done { --d: var(--done); } html[data-ui="light"] .drv.peer { --d: var(--peer); } html[data-ui="light"] .drv.rec { --d: var(--rec); }
+  html[data-ui="light"] :is(.drv.you, .drv.agent, .drv.needs, .drv.done, .drv.peer, .drv.rec) { background: color-mix(in srgb, var(--d) 20%, #fff); color: color-mix(in srgb, var(--d) 58%, #000); }
+</style>
+<script>try{document.documentElement.dataset.ui=new URLSearchParams(location.search).get("ui")||localStorage.getItem("magican-design-ui")||"light"}catch(e){document.documentElement.dataset.ui="light"}</script>
+</head>
+<body>
+<main class="deck">
+  <div class="kicker"><i></i>Magican browser · design language · v0.1</div>
+  <h1>Who is <em>acting</em>, and what did they <em>do</em>?</h1>
+  <p class="stance">A browser in which several agents and a person share one window. It holds up only if three things are always true: you <b>never wonder who is acting</b>, you <b>never face an empty screen</b>, and nothing done on your behalf is <b>ever out of sight</b>. Every rule below serves one of those three.</p>
+
+  <!-- ============ PRINCIPLES ============ -->
+  <section>
+    <div class="kicker"><i></i>Principles</div>
+    <h2>Ten rules</h2>
+    <p class="lede">Each rule comes with a test you can run on a screenshot and the anti-pattern it rules out. When two rules conflict, the lower number wins.</p>
+    <div class="principles">
+      <div class="card pr"><div><h3>Say who's driving</h3><p>Every tab shows its driver: you, Magican, Tutor or a peer. Cursors, chips and strips use the driver's color. Only one driver at a time.</p><div class="test"><b>Test</b>Pause on any frame. Can you name who last acted on every tab?</div><div class="anti"><b>Rules out</b>Agent clicks that look identical to yours.</div></div></div>
+      <div class="card pr"><div><h3>The frame is trusted, the page is not</h3><p>Anything that grants, warns, asks or records lives in browser chrome, which pages can't draw on. Pages can imitate anything inside the page, so nothing trusted goes there.</p><div class="test"><b>Test</b>Could a malicious site render a pixel-perfect copy of this prompt? If yes, it's in the wrong place.</div><div class="anti"><b>Rules out</b>Permission or sign-in prompts injected into web content.</div></div></div>
+      <div class="card pr"><div><h3>Beside you, not on you</h3><p>Agents work in their own lanes, with their own session worktrees. They never move your tab, steal focus or scroll what you're reading.</p><div class="test"><b>Test</b>Start three runs while reading. Has your tab moved?</div><div class="anti"><b>Rules out</b>Agents taking over the active tab.</div></div></div>
+      <div class="card pr"><div><h3>The plan is the permission</h3><p>Show the steps and the limits together: which sites, which actions, and where it will stop and ask. Show them once, in plain language, before anything runs.</p><div class="test"><b>Test</b>After approving, are there zero surprise prompts except the stops the plan named?</div><div class="anti"><b>Rules out</b>A stream of yes/no modals in the middle of a run.</div></div></div>
+      <div class="card pr"><div><h3>Everything leaves a tape</h3><p>Every action is recorded with its target, a snapshot and its driver. Anything recorded can be audited, branched, kept or taught.</p><div class="test"><b>Test</b>Can you show what happened at step 4 with a picture, not a sentence?</div><div class="anti"><b>Rules out</b>"screenshot captured" with no screenshot.</div></div></div>
+      <div class="card pr"><div><h3>Verbs over features</h3><p>Go, Do, Teach are the whole vocabulary. Every feature is reached through a verb, not its own button or menu.</p><div class="test"><b>Test</b>Can a new feature ship without adding a toolbar button?</div><div class="anti"><b>Rules out</b>A toolbar that grows one icon per feature.</div></div></div>
+      <div class="card pr"><div><h3>Never blank</h3><p>Every empty state suggests a next action. The new tab is the feed. An empty Loom shows suggestions. A finished run offers "keep".</p><div class="test"><b>Test</b>Is there any screen with nothing to do?</div><div class="anti"><b>Rules out</b>A blank new tab with a search box and nothing else.</div></div></div>
+      <div class="card pr"><div><h3>Logins stay home</h3><p>Intents, tapes and results can travel between peers. Sessions and credentials stay on the device they belong to. Every lane shows where it is running.</p><div class="test"><b>Test</b>For any lane, can you see which device holds its login?</div><div class="anti"><b>Rules out</b>Syncing cookies to "make it work" on another machine.</div></div></div>
+      <div class="card pr"><div><h3>Three materials, one theme</h3><p>The <b>frame</b> belongs to the browser and wears your theme in the same mode: a light frame for a light theme, a dark frame for a dark one. <b>Paper</b> is Magican's own pages, wearing the theme fully. The <b>page</b> is the web, shown as it is and never themed. Each one tells you whose content you're looking at.</p><div class="test"><b>Test</b>Cover the URL. Can you still tell whether you're on the web or in Magican?</div><div class="anti"><b>Rules out</b>Themes that recolor websites, or costume fonts in the trusted frame.</div></div></div>
+      <div class="card pr"><div><h3>Alive, never noisy</h3><p>Magican is proactive and answers in about a second, so it has to feel like a companion, not a machine. Everything it makes is alive at rest: the star breathes and glances, every action answers back, and small wins are celebrated. Trust surfaces (approvals, the Wheel, the plan, permissions, anything that sends, pays or deletes) stay premium: tactile and settled, never bouncy, never confetti. Driver colours keep their meanings, amber stays the only alarm, and the web page is never animated by us. Loops are budgeted and pause when nobody can see them. Rules, tokens and budget: <a href="motion-and-delight.html">Motion &amp; delight v0.2</a>.</p><div class="test"><b>Test</b>Does every action answer back within 100ms, and does anything on a trust surface bounce?</div><div class="anti"><b>Rules out</b>Dead, mechanical UI; bounce or confetti on approvals; motion inside web pages; flashing above 3 Hz.</div></div></div>
+    </div>
+  </section>
+
+  <!-- ============ MATERIALS ============ -->
+  <section>
+    <div class="kicker"><i></i>Materials</div>
+    <h2>Frame, paper, page</h2>
+    <p class="lede">The first two studies taught us that when the page, the run and the assistant all look alike, people lose track of who is doing what. Each one gets its own material. The material tells you whose content you're looking at before you read a word.</p>
+    <div class="materials">
+      <div class="mat"><div class="sw" style="background:linear-gradient(160deg,var(--ink-3),var(--ink-1));color:var(--fg);border-bottom:1px solid var(--line-soft)"><span style="font:500 10.5px/1 var(--mono);color:var(--fg-3);letter-spacing:.1em">FRAME</span><strong>Native chrome</strong></div>
+        <div class="meta"><b>The browser itself.</b> Trusted, native, always present.<ul><li>Tabs, verb bar, Loom, strips, tape, sheets</li><li>Driver colors appear only here and in overlays</li><li>Native Views in the fork, not web content</li></ul></div></div>
+      <div class="mat"><div class="sw" style="background:linear-gradient(160deg,#fff8f2,#fdfcf8);color:var(--mg-ink)"><span style="font:700 10.5px/1 var(--mg-font);color:var(--mg-ink-2);letter-spacing:.1em">PAPER</span><strong style="font-family:var(--mg-display)">Magican</strong></div>
+        <div class="meta"><b>Magican's own pages.</b> Warm and friendly; it's your existing UI.<ul><li>Feed, Projects, Notes, Apps, the Thread panel</li><li>The theme's own fonts and colours (default Sorbet: Nunito and Fredoka, coral and teal), from <code>app.css</code></li><li>Served as <code>magican://</code> tabs</li></ul></div></div>
+      <div class="mat"><div class="sw" style="background:#fff;color:#1a1815;border-bottom:1px solid #eee"><span style="font:700 10.5px/1 var(--ui);color:#8d4e22;letter-spacing:.1em">PAGE</span><strong style="font-family:var(--read);font-weight:500">The web</strong></div>
+        <div class="meta"><b>Websites, shown as they are.</b> Untrusted, and never restyled.<ul><li>Magican never draws trusted UI inside a page</li><li>Agent cursor and Tutor marks sit in an overlay above the page</li><li>Reader and summary views are opt-in transforms</li></ul></div></div>
+    </div>
+  </section>
+
+  <!-- ============ COLOR ============ -->
+  <section>
+    <div class="kicker"><i></i>Color</div>
+    <h2>Six colors that each mean one thing</h2>
+    <p class="lede">Driver colors are <strong>meanings, not decoration</strong>. Each one marks one kind of actor or state, everywhere: the tab chip, the Loom ring, the cursor, the strip, the tape frame. If violet appears, an agent is acting. No exceptions, so brand accents never use these.</p>
+    <div class="swatches">
+      <div class="swc"><div class="chip" style="background:var(--you)"></div><div class="tx"><strong>You</strong>you hold the wheel<br><code>--you #22C58B</code></div></div>
+      <div class="swc"><div class="chip" style="background:var(--agent)"></div><div class="tx"><strong>Agent</strong>Magican / crew acting<br><code>--agent #8F72FF</code></div></div>
+      <div class="swc"><div class="chip" style="background:var(--needs)"></div><div class="tx"><strong>Needs you</strong>paused, waiting<br><code>--needs #F5A524</code></div></div>
+      <div class="swc"><div class="chip" style="background:var(--done)"></div><div class="tx"><strong>Done</strong>finished, in Results<br><code>--done #5AA9FF</code></div></div>
+      <div class="swc"><div class="chip" style="background:var(--peer)"></div><div class="tx"><strong>Peer</strong>another device/person<br><code>--peer #FF6B6B</code></div></div>
+      <div class="swc"><div class="chip" style="background:var(--rec)"></div><div class="tx"><strong>Capturing</strong>audio/screen live<br><code>--rec #FF4D5E</code></div></div>
+    </div>
+    <div class="neutrals"><span style="background:var(--ink-0);color:var(--fg-3)">ink-0</span><span style="background:var(--ink-1);color:var(--fg-3)">ink-1</span><span style="background:var(--ink-2);color:var(--fg-3)">ink-2</span><span style="background:var(--ink-3);color:var(--fg-3)">ink-3</span><span style="background:var(--ink-4);color:var(--fg-2)">ink-4</span><span style="background:var(--line);color:var(--fg-2)">line</span><span style="background:var(--fg-2);color:var(--ink-1)">fg-2</span><span style="background:var(--fg);color:var(--ink-1)">fg</span></div>
+    <div class="neutrals paper"><span style="background:#fdfcf8">mg-bg</span><span style="background:#fff8f2">mg-surface</span><span style="background:#f0e6da">mg-line</span><span style="background:#ff6b6b;color:#fff">coral</span><span style="background:#4ecdc4;color:#0d3d3a">teal</span><span style="background:#ffe66d">sun</span><span style="background:#8b7ec8;color:#fff">plum</span><span style="background:#2b2522;color:#fff">mg-ink</span></div>
+    <div class="rules">
+      <div class="card"><h4>Peer coral ≠ brand coral</h4><p>Magican's coral is a <em>paper</em> color. Peer coral appears only in the frame. Because they never share a material, they never get confused.</p></div>
+      <div class="card"><h4>Amber is the only alarm</h4><p>Red-pink means capture is live, which is a fact, not an alarm. Errors use the paper's own error color inside Magican pages and never a driver color.</p></div>
+      <div class="card"><h4>Dim versions are 14–16% alpha</h4><p>Chip and strip backgrounds use the same hue at about 15% alpha, so the meaning reads at a glance even in peripheral vision.</p></div>
+    </div>
+  </section>
+
+  <!-- ============ TYPE ============ -->
+  <section>
+    <div class="kicker"><i></i>Typography</div>
+    <h2>One typeface per material</h2>
+    <div class="type">
+      <div class="card"><div class="spec">Frame · system UI</div><div class="big" style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui">Northstar · Collect</div><p>Ship the frame in the <b>system font</b> (SF Pro on macOS) so it feels native next to other apps. The studies use Instrument Sans as a stand-in. Sizes: 12.5 tabs and Loom, 13 omnibar, 10–10.5 chips.</p></div>
+      <div class="card"><div class="spec">Paper · the theme's own fonts</div><div class="big" style="font-family:'Fredoka'">Your day, in motion</div><p>Each theme brings its own pair (Sorbet: Fredoka and Nunito; Jarvis: Rajdhani and Manrope; 8-bit: Press Start 2P). These faces stay on pages and never appear in the frame.</p></div>
+      <div class="card"><div class="spec">Record · JetBrains Mono</div><div class="big" style="font-family:var(--mono);font-size:22px">04 · Filter: Nov</div><p>For things that are records: tape frame numbers, parameters like <code>{{month}}</code>, device ids, section labels. The mono face tells you you're looking at a record.</p></div>
+    </div>
+  </section>
+
+  <!-- ============ THEMES ============ -->
+  <section>
+    <div class="kicker"><i></i>Themes</div>
+    <h2>Your themes, carried into the browser</h2>
+    <p class="lede"><code>unified-ui</code> already ships <strong>12 theme families (24 themes), each with light and dark</strong> (Sorbet is the default). The browser doesn't add a theme system. It extends this one to the frame, with four rules so themes never break the meaning of colors. Try it live with the theme switcher in Study 4.</p>
+    <div class="themegrid">
+      <div class="thm">
+        <div class="thm-frame" style="background:#251c2b;color:#f6ecf4">
+          <span class="thm-tab" style="background:#1d1622;color:#f6ecf4">Northstar <span class="drv agent">Magican</span></span>
+          <span class="drv needs">Needs you</span><span class="drv you">You</span>
+        </div>
+        <div class="thm-paper" style="background:#fff9f4;color:#2b2230;font-family:'Nunito', -apple-system, BlinkMacSystemFont, sans-serif">
+          <strong style="font-family:'Fredoka', 'Nunito', -apple-system, sans-serif">Your day, in motion</strong>
+          <span class="thm-btn" style="background:#e8505f;color:#fff;border-radius:8px">Do it</span>
+          <span class="thm-sw"><i style="background:#7a5cf0"></i><i style="background:#2f9e78"></i><i style="background:#fff4ec"></i></span>
+        </div>
+        <div class="thm-meta"><b>Sorbet</b><span>sorbet · sorbet-dark</span></div>
+      </div><div class="thm">
+        <div class="thm-frame" style="background:#161d33;color:#eef1ff">
+          <span class="thm-tab" style="background:#0f1424;color:#eef1ff">Northstar <span class="drv agent">Magican</span></span>
+          <span class="drv needs">Needs you</span><span class="drv you">You</span>
+        </div>
+        <div class="thm-paper" style="background:#f7f9ff;color:#1e2440;font-family:'Nunito', -apple-system, BlinkMacSystemFont, sans-serif">
+          <strong style="font-family:'Outfit', 'Nunito', -apple-system, sans-serif">Your day, in motion</strong>
+          <span class="thm-btn" style="background:#5a68f0;color:#fff;border-radius:8px">Do it</span>
+          <span class="thm-sw"><i style="background:#3d8fe0"></i><i style="background:#1f9e93"></i><i style="background:#eef3ff"></i></span>
+        </div>
+        <div class="thm-meta"><b>Sky</b><span>sky · sky-dark</span></div>
+      </div><div class="thm">
+        <div class="thm-frame" style="background:#23152b;color:#fbeef6">
+          <span class="thm-tab" style="background:#1a1020;color:#fbeef6">Northstar <span class="drv agent">Magican</span></span>
+          <span class="drv needs">Needs you</span><span class="drv you">You</span>
+        </div>
+        <div class="thm-paper" style="background:#fffdf8;color:#2a1a2e;font-family:'Nunito', -apple-system, BlinkMacSystemFont, sans-serif">
+          <strong style="font-family:'Baloo 2', 'Fredoka', 'Nunito', sans-serif">Your day, in motion</strong>
+          <span class="thm-btn" style="background:#e0418f;color:#fff;border-radius:8px">Do it</span>
+          <span class="thm-sw"><i style="background:#8a5cf0"></i><i style="background:#1fa37a"></i><i style="background:#fff6fb"></i></span>
+        </div>
+        <div class="thm-meta"><b>Candy</b><span>candy · candy-dark</span></div>
+      </div><div class="thm">
+        <div class="thm-frame" style="background:#221d18;color:#f3ead6">
+          <span class="thm-tab" style="background:#1a1612;color:#f3ead6">Northstar <span class="drv agent">Magican</span></span>
+          <span class="drv needs">Needs you</span><span class="drv you">You</span>
+        </div>
+        <div class="thm-paper" style="background:#f3ead6;color:#1a1612;font-family:'Manrope', -apple-system, BlinkMacSystemFont, sans-serif">
+          <strong style="font-family:'Outfit', -apple-system, BlinkMacSystemFont, sans-serif">Your day, in motion</strong>
+          <span class="thm-btn" style="background:#a04020;color:#fff;border-radius:8px">Do it</span>
+          <span class="thm-sw"><i style="background:#4a6a3a"></i><i style="background:#4a6a3a"></i><i style="background:#ede1c4"></i></span>
+        </div>
+        <div class="thm-meta"><b>Longhand</b><span>longhand · longhand-dark</span></div>
+      </div><div class="thm">
+        <div class="thm-frame" style="background:#12121a;color:#e0e0e0">
+          <span class="thm-tab" style="background:#0a0a0f;color:#e0e0e0">Northstar <span class="drv agent">Magican</span></span>
+          <span class="drv needs">Needs you</span><span class="drv you">You</span>
+        </div>
+        <div class="thm-paper" style="background:#0a0a0f;color:#e0e0e0;font-family:'IBM Plex Mono', 'JetBrains Mono', monospace">
+          <strong style="font-family:'Fira Code', 'JetBrains Mono', monospace">Your day, in motion</strong>
+          <span class="thm-btn" style="background:#00d4aa;color:#111;border-radius:6px">Do it</span>
+          <span class="thm-sw"><i style="background:#9d4edd"></i><i style="background:#9d4edd"></i><i style="background:#12121a"></i></span>
+        </div>
+        <div class="thm-meta"><b>Arcane terminal</b><span>arcane-terminal · arcane-terminal-light</span></div>
+      </div><div class="thm">
+        <div class="thm-frame" style="background:#14110d;color:color-mix(in srgb, #ffb000 22%, #eef0f4)">
+          <span class="thm-tab" style="background:#0c0a08;color:color-mix(in srgb, #ffb000 22%, #eef0f4)">Northstar <span class="drv agent">Magican</span></span>
+          <span class="drv needs">Needs you</span><span class="drv you">You</span>
+        </div>
+        <div class="thm-paper" style="background:#0c0a08;color:#ffb000;font-family:'JetBrains Mono', 'Fira Code', monospace">
+          <strong style="font-family:'IBM Plex Mono', 'JetBrains Mono', monospace">Your day, in motion</strong>
+          <span class="thm-btn" style="background:#ffb000;color:#111;border-radius:0px">Do it</span>
+          <span class="thm-sw"><i style="background:#ffb000"></i><i style="background:#ffb000"></i><i style="background:#14110d"></i></span>
+        </div>
+        <div class="thm-meta"><b>Retro 16-bit</b><span>retro-16bit · retro-16bit-light</span><em>frame yields amber</em></div>
+      </div><div class="thm">
+        <div class="thm-frame" style="background:#181818;color:#ffffff">
+          <span class="thm-tab" style="background:#000000;color:#ffffff">Northstar <span class="drv agent">Magican</span></span>
+          <span class="drv needs">Needs you</span><span class="drv you">You</span>
+        </div>
+        <div class="thm-paper" style="background:#5c94fc;color:#000000;font-family:'Pixelify Sans', 'Press Start 2P', monospace">
+          <strong style="font-family:'Press Start 2P', 'IBM Plex Mono', 'JetBrains Mono', monospace">Your day, in motion</strong>
+          <span class="thm-btn" style="background:#e40000;color:#fff;border-radius:0px">Do it</span>
+          <span class="thm-sw"><i style="background:#fbd000"></i><i style="background:#00a800"></i><i style="background:#88b8fc"></i></span>
+        </div>
+        <div class="thm-meta"><b>8-bit</b><span>mario-8bit · mario-8bit-dark</span></div>
+      </div><div class="thm">
+        <div class="thm-frame" style="background:#1f1a14;color:#f4efe1">
+          <span class="thm-tab" style="background:#14110d;color:#f4efe1">Northstar <span class="drv agent">Magican</span></span>
+          <span class="drv needs">Needs you</span><span class="drv you">You</span>
+        </div>
+        <div class="thm-paper" style="background:#f5efe1;color:#1a1612;font-family:'Manrope', -apple-system, BlinkMacSystemFont, sans-serif">
+          <strong style="font-family:'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif">Your day, in motion</strong>
+          <span class="thm-btn" style="background:#ff48b0;color:#fff;border-radius:4px">Do it</span>
+          <span class="thm-sw"><i style="background:#3d5588"></i><i style="background:#3d8e69"></i><i style="background:#ede5d2"></i></span>
+        </div>
+        <div class="thm-meta"><b>Risograph</b><span>risograph · risograph-dark</span></div>
+      </div><div class="thm">
+        <div class="thm-frame" style="background:#1a1815;color:color-mix(in srgb, #e8c66a 22%, #eef0f4)">
+          <span class="thm-tab" style="background:#0f0e0c;color:color-mix(in srgb, #e8c66a 22%, #eef0f4)">Northstar <span class="drv agent">Magican</span></span>
+          <span class="drv needs">Needs you</span><span class="drv you">You</span>
+        </div>
+        <div class="thm-paper" style="background:#e9d59f;color:#2a1a0e;font-family:'Special Elite', 'IBM Plex Mono', 'Courier Prime', monospace">
+          <strong style="font-family:'Permanent Marker', 'Special Elite', cursive">Your day, in motion</strong>
+          <span class="thm-btn" style="background:#c8362a;color:#fff;border-radius:1px">Do it</span>
+          <span class="thm-sw"><i style="background:#3e2a18"></i><i style="background:#4a6638"></i><i style="background:#dcc692"></i></span>
+        </div>
+        <div class="thm-meta"><b>Mixtape</b><span>mixtape · mixtape-dark</span><em>frame yields amber</em></div>
+      </div><div class="thm">
+        <div class="thm-frame" style="background:#0a0a0a;color:#ffffff">
+          <span class="thm-tab" style="background:#000000;color:#ffffff">Northstar <span class="drv agent">Magican</span></span>
+          <span class="drv needs">Needs you</span><span class="drv you">You</span>
+        </div>
+        <div class="thm-paper" style="background:#f4f4f5;color:#000000;font-family:'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif">
+          <strong style="font-family:'Space Grotesk', 'Inter', -apple-system, sans-serif">Your day, in motion</strong>
+          <span class="thm-btn" style="background:#000000;color:#fff;border-radius:8px">Do it</span>
+          <span class="thm-sw"><i style="background:#6b6b6b"></i><i style="background:#6b6b6b"></i><i style="background:#e4e4e7"></i></span>
+        </div>
+        <div class="thm-meta"><b>Mono</b><span>mono · mono-dark</span></div>
+      </div><div class="thm">
+        <div class="thm-frame" style="background:#25224a;color:#fff5e1">
+          <span class="thm-tab" style="background:#1a1830;color:#fff5e1">Northstar <span class="drv agent">Magican</span></span>
+          <span class="drv needs">Needs you</span><span class="drv you">You</span>
+        </div>
+        <div class="thm-paper" style="background:#9dd5ff;color:#0a0a08;font-family:'Fredoka', 'Nunito', system-ui, sans-serif">
+          <strong style="font-family:'Lilita One', 'Bagel Fat One', 'Fredoka', sans-serif">Your day, in motion</strong>
+          <span class="thm-btn" style="background:#ff5499;color:#fff;border-radius:16px">Do it</span>
+          <span class="thm-sw"><i style="background:#4ec0ff"></i><i style="background:#5fd687"></i><i style="background:#84c8ff"></i></span>
+        </div>
+        <div class="thm-meta"><b>Cartoon</b><span>cartoon · cartoon-dark</span></div>
+      </div><div class="thm">
+        <div class="thm-frame" style="background:#0a1220;color:#d8ecff">
+          <span class="thm-tab" style="background:#050a14;color:#d8ecff">Northstar <span class="drv agent">Magican</span></span>
+          <span class="drv needs">Needs you</span><span class="drv you">You</span>
+        </div>
+        <div class="thm-paper" style="background:#050a14;color:#d8ecff;font-family:'Manrope', 'Rajdhani', -apple-system, sans-serif">
+          <strong style="font-family:'Rajdhani', 'Space Grotesk', sans-serif">Your day, in motion</strong>
+          <span class="thm-btn" style="background:#00d4ff;color:#111;border-radius:10px">Do it</span>
+          <span class="thm-sw"><i style="background:#2dffaa"></i><i style="background:#2dffaa"></i><i style="background:#0a1220"></i></span>
+        </div>
+        <div class="thm-meta"><b>Jarvis</b><span>jarvis · jarvis-light</span></div>
+      </div>
+    </div>
+    <div class="rules" style="margin-top:12px;grid-template-columns:repeat(4,minmax(0,1fr))">
+      <div class="card"><h4>1 · Pages wear the theme, whole</h4><p>Every <code>magican://</code> page uses the theme exactly as it does today: tokens, fonts, radii, patterns, character. Nothing in <code>app.css</code> changes.</p></div>
+      <div class="card"><h4>2 · The frame follows the theme's mode</h4><p>Light theme, light frame. Dark theme, dark frame. The frame takes its surfaces, lines and text from the theme itself. What marks it as the trusted material is construction, not darkness: it's native, it uses the system font (costume fonts stay on pages), it carries the driver colours, and it's the only place permission and sign-in prompts appear. A hairline and a tinted surface separate it from a white web page.</p></div>
+      <div class="card"><h4>3 · Driver hues are reserved</h4><p>If a theme color sits within about 18° of a driver hue at high saturation (Retro's amber, Mixtape's gold), it gives way to neutral <b>in the frame only</b>. "Needs you" must stay the only amber in the frame.</p></div>
+      <div class="card"><h4>4 · The web is never themed</h4><p>Websites render exactly as their authors made them. A theme that recolored web pages would blur the line between Magican and the page, the one line principle 9 protects.</p></div>
+    </div>
+    <div class="card" style="margin-top:12px"><h4 style="font-size:14px;margin-bottom:4px">One source of truth</h4><p style="color:var(--fg-2);font-size:13px">The theme tokens in <code>ui/unified-ui/src/app.css</code> stay canonical. A build step exports each theme's tokens to JSON. The fork feeds that JSON to a Chromium <code>ColorProvider</code> mixer, so native frame Views (tabs, omnibox, Loom, strips) recolor from the same values. The existing <code>ThemeSwitcher</code> and the <code>ui_preferences.theme</code> setting drive both sides: change the theme once and the pages and frame switch together.</p></div>
+  </section>
+
+  <!-- ============ ELEMENTS ============ -->
+  <section>
+    <div class="kicker"><i></i>Elements</div>
+    <h2>The parts</h2>
+    <p class="lede">Every element answers one of three questions: <strong>who</strong> is acting, <strong>what</strong> is happening, or <strong>what was done</strong>. If a new element doesn't answer one of them, it probably belongs on a Magican page instead.</p>
+    <div class="els">
+      <div class="card el"><h3>Driver chip <small>who · tab</small></h3>
+        <div class="stagebox"><span class="tabx">🌿 Fieldnotes <span class="drv you">You</span></span><span class="tabx run">✦ Northstar <span class="drv agent">Magican</span></span><span class="tabx run">✦ Northstar <span class="drv needs">Needs you</span></span><span class="tabx">🎥 Meet <span class="drv rec">REC</span></span><span class="tabx">✦ Portal <span class="drv peer">MM</span></span></div>
+        <p class="rule">Sits on the right of every tab title. <b>A lane tab has a dashed border</b>, which goes solid when you focus it. The label is the driver's name, never an icon on its own.</p>
+        <div class="dd"><div class="do"><b>DO</b>Update the chip the instant the wheel changes hands.</div><div class="dont"><b>DON'T</b>Hide the chip on a narrow tab. Shrink it to just the dot.</div></div></div>
+
+      <div class="card el"><h3>Wheel <small>who · control</small></h3>
+        <div class="stagebox"><span class="wheel you"><span class="knob"></span><span class="b">YOU</span><span class="b">MAGICAN</span></span><span class="wheel none"><span class="knob"></span><span class="b">YOU</span><span class="b">MAGICAN</span></span><span class="wheel agent"><span class="knob"></span><span class="b">YOU</span><span class="b">MAGICAN</span></span></div>
+        <p class="rule">A physical two-position switch. When nobody holds it, the knob shrinks to an amber bead in the middle. Moving it is the only way control changes hands. <b>Spring, 350ms.</b></p>
+        <div class="dd"><div class="do"><b>DO</b>Name the other side: TUTOR in lessons, MM for a remote device. Your input takes the wheel visibly (never silently).</div><div class="dont"><b>DON'T</b>Let the wheel change hands with no visible change.</div></div></div>
+
+      <div class="card el"><h3>Lane ring <small>what · Loom</small></h3>
+        <div class="stagebox">
+          <div class="ringlab"><span class="ring agent"><svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="57"/></svg>M</span>running</div>
+          <div class="ringlab"><span class="ring needs"><svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="53"/></svg>M</span>needs you</div>
+          <div class="ringlab"><span class="ring you"><svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="48"/></svg>T</span>you drive</div>
+          <div class="ringlab"><span class="ring done"><svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="0"/></svg>S</span>done</div>
+          <div class="ringlab"><span class="ring sleep"><svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="70"/></svg>⟳</span>routine</div>
+          <div class="ringlab"><span class="ring rec"><svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="44"/></svg>◉</span>capture</div>
+          <div class="ringlab"><span class="ring needs"><svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="53"/></svg>M<span class="where">MM</span></span>remote</div>
+        </div>
+        <p class="rule">The arc is <b>real step progress</b> from the task, never an estimate. The letter is the agent. The corner badge says where the lane runs. Only "needs you" has a halo.</p></div>
+
+      <div class="card el"><h3>Strips <small>what · frame</small></h3>
+        <div class="stagebox" style="flex-direction:column;align-items:stretch">
+          <div class="strip needs"><div class="msg"><b>Magican paused: Northstar wants a sign-in.</b><span>Nobody holds the wheel.</span></div></div>
+          <div class="strip you"><div class="msg"><b>You hold the wheel.</b><span>What you type stays out of the tape.</span></div></div>
+          <div class="strip rec"><span class="recdot"></span><div class="msg"><b>Listening · Weekly finance sync</b><span>this tab's audio only</span></div></div>
+        </div>
+        <p class="rule">A full-width band between the toolbar and the page, owned by the browser. <b>Actor, then state, then why.</b> At most two strips at once (wheel, capture). Everything else goes to the Loom or the feed.</p></div>
+
+      <div class="card el"><h3>Verb bar <small>intent · omnibar</small></h3>
+        <div class="stagebox"><div class="omni"><div class="verbs"><span>Go</span><span class="on">Do</span><span>Teach</span></div><span style="color:var(--fg)">collect November statements from Northstar</span></div></div>
+        <p class="rule">The omnibar with three verbs. <b>Tab</b> cycles them, and Magican guesses the verb but you can always see it. The new tab's box is the same bar, mirrored. <b>Do</b> never runs on Enter: Enter shows the plan.</p></div>
+
+      <div class="card el"><h3>Plan envelope <small>intent · permission</small></h3>
+        <div class="stagebox"><span class="pill ok">portal.northstar.example</span><span class="pill no">everything else</span><span class="pill ok">download</span><span class="pill no">pay</span><span class="pill no">send</span><span class="pill ask">any sign-in</span></div>
+        <p class="rule">Three kinds of pill: <b>green may</b>, <b>struck-through may not</b>, <b>amber will ask</b>. Comes from your existing consequence classes and enforced by the host, not by the model.</p></div>
+
+      <div class="card el wide"><h3>Tape <small>what was done</small></h3>
+        <div class="stagebox"><span class="frame"><small>01 · magican</small><span>Open portal</span></span><span class="frame h"><small>02 · you</small><span>•••• sign-in</span></span><span class="frame sel"><small>03 · magican</small><span>Billing</span></span><span class="frame"><small>04 · magican</small><span>Filter: Nov</span></span><span class="frame"><small>05 · magican</small><span>3 × PDF</span></span><span class="frame f"><small>06 · filed</small><span>→ Results</span></span></div>
+        <p class="rule">One frame per step. <b>The left edge is the driver's color.</b> Your frames are always redacted. Selecting a frame shows its snapshot on the stage. Every tape offers the same three actions: Branch from here, Keep as routine, Teach.</p></div>
+
+      <div class="card el"><h3>Cursors &amp; marks <small>who · overlay</small></h3>
+        <div class="stagebox page"><span class="cursor"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M2 2l6 16 2.5-6.5L17 9z" fill="#8f72ff" stroke="#fff" stroke-width="1.3"/></svg><span class="tag">Magican</span></span><span class="cursor ghost"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M2 2l6 16 2.5-6.5L17 9z" fill="#22c58b" stroke="#fff" stroke-width="1.3"/></svg><span class="tag">here</span></span><span class="cursor peerc"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M2 2l6 16 2.5-6.5L17 9z" fill="#ff6b6b" stroke="#fff" stroke-width="1.3"/></svg><span class="tag">Priya</span></span><span class="target">+ New alert</span></div>
+        <p class="rule">Drawn in a <b>browser-owned layer above the page</b>, so a site can't detect, restyle or fake them. Agent cursors always carry a name tag. Tutor marks are green because you're the one driving.</p></div>
+
+      <div class="card el"><h3>Coach card <small>teach · overlay</small></h3>
+        <div class="stagebox page"><div class="coach"><div class="k">Tutor · step 2 of 5</div><strong>Click “New alert”</strong><p>Alerts live under billing, not Team. Your turn.</p></div></div>
+        <p class="rule">Anchored to the target, never to a screen position. Order of contents: <b>step count, instruction, why</b>, then Show me / Copilot: do it / Why?</p></div>
+
+      <div class="card el"><h3>Crew row <small>who · Loom</small></h3>
+        <div class="stagebox" style="flex-direction:column;align-items:flex-start;gap:2px">
+          <div class="agentrow on"><span class="av" style="background:#ff6b6b">M<span class="wk" style="background:var(--agent)"></span></span><span class="nm">Magican<small>your assistant</small></span><span class="st" style="background:var(--agent);color:#fff">working</span></div>
+          <div class="agentrow"><span class="av" style="background:#3aa39a">E<span class="wk" style="background:var(--needs)"></span></span><span class="nm">Envoy<small>mail &amp; messages</small></span><span class="st" style="background:var(--needs);color:#2a1a00">1 waiting</span></div>
+          <div class="agentrow"><span class="av" style="background:#e29a3b">P</span><span class="nm">Pilot<small>phone &amp; Mac apps</small></span><span></span></div>
+        </div>
+        <p class="rule">Today's sidebar roster. Avatars use <b>paper colors</b> (they're identities). Status dots use <b>driver colors</b> (they're states). Folded, only the avatar and dot remain.</p></div>
+
+      <div class="card el"><h3>Feed card <small>what · paper</small></h3>
+        <div class="stagebox paper"><div class="post"><span class="pav">E</span><div><div class="head"><b>Envoy</b>· Mail · 8:31<span class="sp"></span><span class="stp waiting">Waiting on you</span></div><strong>Approve the reply to Arjun</strong><p>Holding Q4 at $41k works if we move egress…</p><div class="foot"><span class="meta">$0.02 · 24m</span><button class="mgbtn primary">Approve &amp; send</button><button class="mgbtn">Later</button></div></div></div></div>
+        <div class="stagebox paper" style="min-height:0;padding:12px"><span class="stp discuss">Discussing</span><span class="stp working">Working</span><span class="stp waiting">Waiting on you</span><span class="stp delivered">Delivered</span><span class="stp look">Worth a look</span></div>
+        <p class="rule">Follows your <code>home-feed-work-cards</code> design. In the paper world, state pills are softer versions of the driver colors (waiting → amber, delivered → blue), so the meanings carry across materials.</p></div>
+    </div>
+  </section>
+
+  <!-- ============ ANATOMY ============ -->
+  <section>
+    <div class="kicker"><i></i>Layout</div>
+    <h2>Window anatomy</h2>
+    <div class="card anat">
+      <svg viewBox="0 0 1000 470" role="img" aria-label="Window anatomy: tab strip and circle at top, verb bar below, then optional wheel and capture strips, then the Loom on the left, the page stage in the middle, the Thread panel on the right, and the tape along the bottom.">
+        <g font-family="Instrument Sans, sans-serif" font-size="12">
+          <rect x="1" y="1" width="998" height="468" rx="16" fill="#121318" stroke="#2c303c"/>
+          <rect x="1" y="1" width="998" height="40" rx="16" fill="#181a21"/>
+          <text x="24" y="26" fill="#eef0f4" font-weight="600">Tabs + driver chips</text><text x="190" y="26" fill="#6b7284">35px · pinned Magican tab first · lane tabs dashed</text>
+          <text x="976" y="26" fill="#ff9a9a" text-anchor="end">Circle · when available</text>
+          <rect x="1" y="41" width="998" height="44" fill="#121318" stroke="#1f222b"/>
+          <text x="24" y="68" fill="#eef0f4" font-weight="600">Verb bar</text><text x="100" y="68" fill="#6b7284">34px · Go · Do · Teach · Doors · Thread</text>
+          <rect x="1" y="85" width="998" height="34" fill="#2a1d07"/>
+          <text x="24" y="107" fill="#fde7b8" font-weight="600">Strips</text><text x="80" y="107" fill="#c9a76a">42px · wheel / capture · max two · browser-owned</text>
+          <rect x="1" y="119" width="200" height="270" fill="#181a21" stroke="#1f222b"/>
+          <text x="20" y="146" fill="#eef0f4" font-weight="600">Loom</text>
+          <text x="20" y="166" fill="#6b7284">58px folded · 262px open</text>
+          <text x="20" y="196" fill="#a3a9b8">Rooms</text><text x="20" y="216" fill="#a3a9b8">Crew</text><text x="20" y="236" fill="#a3a9b8">Lanes</text><text x="20" y="256" fill="#a3a9b8">Conversations</text><text x="20" y="276" fill="#a3a9b8">Apps</text>
+          <text x="20" y="310" fill="#6b7284">open on paper,</text><text x="20" y="326" fill="#6b7284">folded on pages</text>
+          <rect x="201" y="119" width="560" height="270" fill="#ffffff"/>
+          <text x="481" y="240" fill="#1a1815" text-anchor="middle" font-weight="600" font-size="14">Stage</text>
+          <text x="481" y="260" fill="#716b61" text-anchor="middle">page or paper · overlay layer above it</text>
+          <rect x="761" y="119" width="238" height="270" fill="#fdfcf8" stroke="#f0e6da"/>
+          <text x="880" y="240" fill="#2b2522" text-anchor="middle" font-weight="600" font-size="14">Thread</text>
+          <text x="880" y="260" fill="#7a6e66" text-anchor="middle">330px · bound to tab or lane</text>
+          <rect x="1" y="389" width="998" height="80" rx="0" fill="#181a21"/>
+          <text x="24" y="416" fill="#eef0f4" font-weight="600">Tape</text><text x="70" y="416" fill="#6b7284">~76px · appears for a finished or selected lane · Branch · Keep · Teach</text>
+          <g transform="translate(24 428)"><rect width="140" height="30" rx="6" fill="#121318" stroke="#1f222b"/><rect width="3" height="30" fill="#8f72ff"/><rect x="148" width="140" height="30" rx="6" fill="#121318" stroke="#1f222b"/><rect x="148" width="3" height="30" fill="#22c58b"/><rect x="296" width="140" height="30" rx="6" fill="#20232c" stroke="#a3a9b8"/><rect x="296" width="3" height="30" fill="#8f72ff"/><rect x="444" width="140" height="30" rx="6" fill="#121318" stroke="#1f222b"/><rect x="444" width="3" height="30" fill="#5aa9ff"/></g>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ============ MOTION + COPY ============ -->
+  <section>
+    <div class="kicker"><i></i>Motion and voice</div>
+    <h2>How it moves, how it speaks</h2>
+    <div class="tbl-wrap">
+    <table class="tbl card" style="padding:0">
+      <thead><tr><th>Motion</th><th>Duration</th><th>Rule</th></tr></thead>
+      <tbody>
+        <tr><td>Hover, press</td><td>110ms</td><td>Acknowledged within 100ms. Magican-made controls squash and ripple from the touch point; trust surfaces press with a tactile settle, never a bounce.</td></tr>
+        <tr><td>Panels: Loom, Thread, sheets</td><td>280–350ms cubic-bezier(.2,.9,.3,1)</td><td>Slide in from the edge they belong to. Content inside doesn't move on its own.</td></tr>
+        <tr><td>Wheel handover</td><td>350ms spring</td><td>The single most physical motion in the product. It should feel like flipping a switch.</td></tr>
+        <tr><td>New tab or lane appears</td><td>350ms rise</td><td>Springs into place (18px on paper, 8px in the frame). Never flashes.</td></tr>
+        <tr><td>Needs you</td><td>1.6s halo loop</td><td>Amber is the only alarm. Other loops (the star at rest, ambient drift) are budgeted, stay below 3 Hz and pause when hidden. The halo stops the instant someone acts.</td></tr>
+        <tr><td>Working</td><td>real progress</td><td>No spinner. The star thinks only while a turn is in flight; past 10s, named stages and the arc move when a real step completes.</td></tr>
+        <tr><td>Reduced motion</td><td>Still</td><td>Every state stays readable with no travel. Expressions and colour changes stay; the halo becomes a solid ring. Users can also pick Full, Calm or Still.</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="copy" style="margin-top:12px">
+      <div class="card"><h3 style="font-size:15px;margin-bottom:10px">Voice: actor, verb, object, why</h3><ul>
+        <li>Name who acted. Never say "AI".<span>Magican paused: Northstar wants a sign-in.</span><span class="x">AI needs your attention!</span></li>
+        <li>State comes before the action you can take.<span>Nobody holds the wheel. Take it to sign in.</span></li>
+        <li>Buttons say what happens next.<span>Approve &amp; run · Take the wheel · Keep as routine</span><span class="x">OK · Continue · Submit</span></li>
+      </ul></div>
+      <div class="card"><h3 style="font-size:15px;margin-bottom:10px">Honesty rules</h3><ul>
+        <li>Only real activity pulses (from your feed spec).<span>Running · step 3 of 6</span><span class="x">Thinking… (with nothing running)</span></li>
+        <li>Say where, not just what.<span>On Studio Mac mini · needs you</span></li>
+        <li>No exclamation marks, and no apologizing for agents.<span>Couldn't open Billing. The page changed. Retry or take the wheel.</span></li>
+      </ul></div>
+    </div>
+  </section>
+</main>
+<div class="uitoggle" role="group" aria-label="Page theme"><button type="button" data-ui="light">Light</button><button type="button" data-ui="dark">Dark</button></div>
+<script src="shell-registry.js"></script>
+<script src="shell-frame.js"></script>
+<script>
+  // Anatomy and component examples use the same slot IDs without adding a full
+  // desktop frame to specimens that each describe a single control.
+  for (const sample of document.querySelectorAll(".stagebox")) {
+    sample.innerHTML = MagicanShellFrame.sampleMarkup(sample.innerHTML, {
+      "command.address": ".omni",
+      "command.intent": ".verbs",
+      "status.wheel": ".strip:not(.rec)",
+      "status.capture": ".strip.rec",
+      "left.jobs": ".ringlab",
+      "left.crew": ".agentrow",
+      "stage.review": ".post",
+      "bottom.tape": ".frame",
+      "overlay.context": ".cursor, .coach, .target",
+      "overlay.decision": ".pill.ok, .pill.no, .pill.ask"
+    });
+  }
+</script>
+<script>
+(() => {
+  const root = document.documentElement, box = document.querySelector(".uitoggle");
+  const set = v => {
+    root.dataset.ui = v;
+    for (const b of box.querySelectorAll("button[data-ui]")) b.setAttribute("aria-pressed", String(b.dataset.ui === v));
+    try { localStorage.setItem("magican-design-ui", v); } catch (e) {}
+  };
+  set(root.dataset.ui === "dark" ? "dark" : "light");
+  box.addEventListener("click", e => { const b = e.target.closest("button[data-ui]"); if (b) set(b.dataset.ui); });
+})();
+</script>
+</body>
+</html>

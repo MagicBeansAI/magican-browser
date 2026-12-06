@@ -711,6 +711,96 @@
   .ml-map-branches li::before { content: ""; width: 1px; height: 9px; background: #c8c5ec; }
   .ml-map-node, .ml-map-branches .ml-btn { display: grid; place-items: center; width: 100%; padding: 5px 2px; min-height: 32px; border: 1px solid #acadd3; border-radius: 8px; color: #fff; background: #383566; font-size: 10px; text-align: center; }
   .ml-map-branches .ml-btn:hover, .ml-map-branches .ml-btn[aria-pressed="true"] { background: #efeaff; color: #312657; }
+
+  /* ---------- Motion v0.2 (motion-and-delight.html), page-scoped. Runtime: magic-motion.js ----------
+     Playful: Drops, feed, Magican sheets, the star. Premium: Face ID / device confirmation, the Wheel,
+     the plan, consent, lock-screen approvals (--ease-settle, no overshoot, no flourishes). The web page never moves. */
+  .wsw .knob { transition: transform var(--dur-base, 320ms) var(--ease-settle, ease), background 1ms, width var(--dur-base, 320ms) var(--ease-settle, ease), left var(--dur-base, 320ms) var(--ease-settle, ease); }
+  .hw { isolation: isolate; }
+  /* entrances run once, when a surface first appears (MOT diffs renders), not again on every tap inside it */
+  #phones :is(.sheet, .sysheet, .mgsheet, .runpill, .loom, .ios-push) { animation: none; }
+  /* a sheet pulled past its top detent rubber-bands; a solid shadow fills the gap below it */
+  #phones .sheet { box-shadow: 0 -16px 40px -18px rgb(0 0 0 / 45%), 0 70px 0 0 var(--mg-bg); }
+  #phones .sheet.f { box-shadow: 0 -16px 40px -18px rgb(0 0 0 / 45%), 0 70px 0 0 var(--ink-1); }
+  #phones .mm-settings { box-shadow: 0 -16px 40px -16px rgb(0 0 0 / 55%), 0 70px 0 0 var(--ink-2); }
+  .mm-ov { position: absolute; inset: 10px; border-radius: 42px; overflow: hidden; pointer-events: none; z-index: 110; }
+  .phone.android .mm-ov { inset: 8px; border-radius: 30px; }
+  .mm-star { display: inline-block; flex: none; vertical-align: middle; }
+  .ml-top h2 .mm-star { width: 34px; height: 33px; margin: -8px 3px -6px -5px; }
+  .ml-top h2 .mm-kept { display: block; }
+  .paper.home { position: relative; }
+  .paper.home .mm-star { position: absolute; right: 12px; top: 2px; width: 58px; height: 56px; }
+  .ml-listen { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 3px 9px; align-items: center; }
+  .ml-listen > .mm-star { width: 50px; height: 48px; grid-row: span 3; }
+  .ml-listen .ml-controls { grid-column: 2; }
+  .mm-meta { display: flex; gap: 8px; align-items: center; font: 600 10px/1.2 var(--mono); letter-spacing: .02em; color: var(--mg-ink-2); }
+  .mm-odo { display: inline-flex; overflow: hidden; height: 1.2em; line-height: 1.2em; vertical-align: bottom; font-variant-numeric: tabular-nums; }
+  .mm-odo .col { display: flex; flex-direction: column; transition: transform 700ms var(--spring-bouncy, ease); }
+  .mm-odo .col span { height: 1.2em; text-align: center; }
+  .ml-drop[data-tone="end"] .mm-star { width: 64px; height: 62px; align-self: flex-start; margin: -4px 0 -6px -6px; }
+  .mm-isl-star { width: 22px; height: 21px; margin: -3px 0; }
+  .isl.wide .mm-isl-star { width: 20px; height: 19px; }
+  .la .mm-star.mm-la-star { width: 34px; height: 33px; margin: -4px -2px -4px 0; }
+  .ml-paper:has(.mm-card-star) { position: relative; padding-right: 60px; }
+  .ml-paper .mm-star.mm-card-star { position: absolute; right: 8px; top: 6px; width: 46px; height: 44px; }
+  .mm-island-demo .ml-controls { margin-top: 6px; }
+  /* swipe: Keep (right) opens the bound decision; Not this (left) shrugs and the next drop slides in */
+  #phones .ml-drop { position: relative; touch-action: pan-y; }
+  .mm-stamp { position: absolute; top: 12px; z-index: 6; padding: 4px 9px; border-radius: 9px; border: 2px solid currentColor; font: 800 13px/1 var(--mg-display); letter-spacing: .02em; opacity: 0; pointer-events: none; }
+  .mm-stamp.keep { left: 12px; color: #ffe08a; transform: rotate(-8deg); }
+  .mm-stamp.not { right: 12px; color: #eadfff; transform: rotate(8deg); }
+  .mm-tilt { transform-style: preserve-3d; }
+  /* hold to speak: live waveform in the drop bar while the mic is held */
+  .mm-wave { display: inline-flex; align-items: center; gap: 2px; height: 18px; margin-right: 6px; flex: none; }
+  .mm-wave i { width: 3px; height: 16px; border-radius: 2px; background: var(--rec); transform-origin: center; animation: mmWave .7s ease-in-out infinite alternate; transform: scaleY(.3); }
+  .mm-wave i:nth-child(2n) { animation-duration: .55s; } .mm-wave i:nth-child(3n) { animation-duration: .82s; } .mm-wave i:nth-child(4n) { animation-delay: -.3s; }
+  @keyframes mmWave { to { transform: scaleY(1); } }
+  html[data-motion="still"] .mm-wave i { transform: scaleY(.65); }
+  .ml-address.mm-held { position: relative; }
+  .ml-address.mm-held .mm-wave { position: absolute; right: 34px; top: 50%; margin-top: -9px; }
+  /* premium: Face ID / device confirmation. Settle easing, a calm Done-blue check, no bounce, no sparkle */
+  .mm-faceid { width: 46px; height: 46px; justify-self: center; color: var(--sys-fg); }
+  .mm-faceid path, .mm-faceid line { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  .mm-faceid .chk { stroke: var(--done); stroke-dasharray: 32; stroke-dashoffset: 32; opacity: 0; }
+  .mm-faceid .scan { stroke: var(--done); opacity: 0; }
+  .mm-faceid.scanning .scan { animation: mmScan 480ms var(--ease-settle) both; }
+  .mm-faceid.ok .face { opacity: 0; transition: opacity 140ms var(--ease-settle); }
+  .mm-faceid.ok .frame { stroke: var(--done); transition: stroke 1ms; }
+  .mm-faceid.ok .chk { opacity: 1; stroke-dashoffset: 0; transition: stroke-dashoffset 360ms var(--ease-settle) 60ms, opacity 1ms 60ms; }
+  @keyframes mmScan { 0% { opacity: .9; transform: translateY(-12px); } 100% { opacity: 0; transform: translateY(12px); } }
+  .ml-auth .ml-btn { transition: transform var(--dur-press, 110ms) var(--ease-settle), box-shadow var(--dur-press, 110ms) var(--ease-settle); }
+  .ml-auth .ml-btn:active { transform: translateY(1px) scale(.98); box-shadow: inset 0 1px 3px rgb(0 0 0 / 28%); }
+  .resolved i { transition: background 1ms; }
+  /* the Lite / Work / Power switch: the thumb slides, the phone screen morphs */
+  #mobileMode { position: relative; }
+  #mobileMode button { position: relative; z-index: 1; }
+  #mobileMode.mm-thumbed button[aria-pressed="true"] { background: transparent; }
+  .mm-segthumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: 0; border-radius: 7px; background: var(--ink-4); z-index: 0; transition: transform 560ms var(--spring-bouncy, ease), width 560ms var(--spring-bouncy, ease); }
+  /* haptics annotation: where motion lands on a real phone, which haptic plays */
+  .mm-haptic { position: absolute; z-index: 130; pointer-events: none; display: inline-flex; gap: 5px; align-items: center; transform: translate(-50%, -100%); padding: 3px 7px 3px 6px; border-radius: 99px; background: rgb(12 12 14 / 86%); color: #f4f0ea; border: 1px dashed rgb(255 255 255 / 38%); font: 600 9px/1.2 var(--mono); letter-spacing: .03em; white-space: nowrap; }
+  .mm-haptic i { width: 6px; height: 6px; border-radius: 50%; background: #f4f0ea; box-shadow: 0 0 0 2px rgb(255 255 255 / 18%); }
+  .mm-haptic.success i { background: var(--done); } .mm-haptic.medium i { width: 7px; height: 7px; }
+  /* the Motion setting (Settings room in Lite, Settings sheet from the Loom in Work and Power) */
+  .mm-motion { display: grid; gap: 5px; }
+  .mm-motion .opt { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 1px 8px; align-items: center; text-align: left; padding: 7px 9px; border-radius: 11px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); color: inherit; }
+  .mm-motion .opt[aria-checked="true"] { border-color: currentColor; background: color-mix(in srgb, currentColor 7%, transparent); }
+  .mm-motion .opt i { grid-row: span 2; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; opacity: .55; }
+  .mm-motion .opt[aria-checked="true"] i { opacity: 1; background: radial-gradient(circle, currentColor 42%, transparent 48%); }
+  .mm-motion .opt b { font-size: 12px; font-weight: 700; } .mm-motion .opt small { font-size: 10.5px; opacity: .75; }
+  .mm-motion-note { font-size: 10.5px; opacity: .75; margin: 0; }
+  .mm-settings { position: absolute; inset: auto 0 0; z-index: 70; display: grid; gap: 8px; padding: 6px 14px 26px; border-radius: 26px 26px 0 0; background: var(--ink-2); color: var(--fg); box-shadow: 0 -16px 40px -16px rgb(0 0 0 / 55%); }
+  .android .mm-settings { border-radius: 28px 28px 0 0; }
+  .mm-settings h5 { margin: 0; font-size: 15px; }
+  .lm-foot button { font: inherit; color: inherit; flex: 1; text-align: left; }
+  /* unlock: connecting an app is celebrated on paper once the sign-in (premium, Gmail's own) is done */
+  .mm-unlock { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; align-items: center; padding: 10px; border-radius: 13px; background: var(--mg-card); color: var(--mg-ink); border: 1px solid var(--mg-line); }
+  .mm-unlock > [data-token] { grid-row: span 2; display: inline-grid; }
+  .mm-unlock small { color: var(--mg-ink-2); }
+  .mm-words span { display: inline-block; white-space: pre; }
+  .mm-elastic { height: 5px; border-radius: 3px; background: color-mix(in srgb, currentColor 14%, transparent); overflow: hidden; }
+  .mm-elastic i { display: block; height: 100%; width: 66%; border-radius: inherit; background: var(--agent); transform-origin: left; animation: mmElastic 2.6s var(--spring-gentle, ease) infinite alternate; }
+  @keyframes mmElastic { from { transform: scaleX(.86); } to { transform: scaleX(1); } }
+  .mm-stage-line { font: 600 10.5px/1.3 var(--mono); color: var(--mg-ink-2); }
 </style>
 </head>
 <body>
@@ -829,6 +919,8 @@
   </section>
 </main>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
+<script src="magic-motion.js"></script>
 <script src="shell-registry.js"></script>
 <script src="shell-frame.js"></script>
 <script>
@@ -925,7 +1017,19 @@
   // status bar: iOS has the Dynamic Island (isl: "" | html for compact | "!html" for expanded); Android has the punch hole and status-bar chips
   const sb = (os, tone = "frame", isl = "", chip = "") => `<div class="sb tone-${tone}"><span class="l">9:41${os === "android" ? chip : ""}</span>${os === "ios" ? `<span class="isl ${isl ? (isl.startsWith("!") ? "big" : "wide") : ""}">${isl.replace(/^!/, "")}</span>` : `<span class="punch"></span>`}<span class="sys"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="bat"><i></i></span></span></div>`;
   const ind = `<i class="ind"></i>`;
-  const islRun = `<span class="mglogo s">M</span>${ring("agent", .5, "", 18)}`;
+  /* motion v0.2 hosts: MOT mounts the living star (magic-motion.js) and rolls odometers after each render */
+  const star = (state, key, cls = "", extra = "") => `<span class="mm-star ${cls}" data-star="${state}" data-star-key="${key}"${extra} aria-hidden="true"></span>`;
+  const odo = (key, n, digits = 1) => `<span class="mm-odo" data-odo="${key}" data-n="${n}" data-digits="${digits}">${n}</span>`;
+  const mmWave = `<span class="mm-wave" aria-hidden="true">${"<i></i>".repeat(9)}</span>`;
+  const MOTION_OPTS = [["full", "Full", "Everything alive"], ["calm", "Calm", "Gentle: springs settle, no flourishes"], ["still", "Still", "No movement; expressions and colour stay"]];
+  const motionSetting = os => {
+    const now = window.MagicMotion ? MagicMotion.level() : "full";
+    return `<div class="mm-motion" role="radiogroup" aria-label="Motion">${MOTION_OPTS.map(([id, name, sub]) =>
+      `<button type="button" class="opt" role="radio" aria-checked="${now === id}" data-motion-level="${id}"><i></i><b>${name}${id === "full" ? " · default" : ""}</b><small>${sub}</small></button>`).join("")}</div>
+      <p class="mm-motion-note">Battery saver switches to Calm. ${os === "android" ? "Android’s Remove animations" : "iOS Reduce Motion"} starts in Still.</p>`;
+  };
+  // the island's compact run: the living star thinks while Magican drives (the M tile stays for brand uses)
+  const islRun = `${star("think", "isl-run", "mm-isl-star")}${ring("agent", .5, "", 18)}`;
   const andChip = ` <span class="sbchip">${ring("agent", .5, "", 12, "#fff")} 3/6</span>`;
   const AV = { M: "#ff6b6b", E: "#3aa39a", S: "#8b7ec8", D: "#5b7fd6", T: "#3f8f6e" };
   const av = (l, wk) => `<span class="av" style="background:${AV[l]}">${l}${wk ? `<span class="wk" style="background:var(--${wk})"></span>` : ""}</span>`;
@@ -955,7 +1059,7 @@
   }
 
   /* ---------- paper and page content ---------- */
-  const feed = () => `<div class="paper home">
+  const feed = () => `<div class="paper home">${star("idle", "home", "", ' data-star-swing="1"')}
       <div class="h-date">Monday · 1 December</div>
       <h2 class="h-hi">Good morning</h2>
       <p class="h-sum">1 needs you · 2 working · 1 delivered</p>
@@ -1127,9 +1231,9 @@
     {
       key: "loom", name: "Loom", sub: "Crew from the edge",
       init: () => ({ open: true }),
-      hint: "Tap the page to close the Loom; the edge tab opens it.",
+      hint: "Tap the page to close the Loom; the edge tab opens it. Settings at the foot sets Motion.",
       screen: (os, st) => loomScreen(os, st),
-      act: (a, st) => { if (a === "close") st.open = false; if (a === "open") st.open = true; if (a === "expand") return "run?phase=live"; if (a === "thread" || a === "tabs") st.open = false; },
+      act: (a, st) => { if (a === "settings") { st.settings = !st.settings; return; } if (a === "close") { st.open = false; st.settings = false; } if (a === "open") st.open = true; if (a === "expand") return "run?phase=live"; if (a === "thread" || a === "tabs") st.open = false; },
       k: "09 · Loom", title: "The Loom <em>slides in</em> from the left",
       body: `<p>Everything that was a bottom tab lives here: the four rooms (Home, Work, Capture, Inbox with its count), your <strong>crew</strong> with who is working and who is waiting, and your <strong>conversations</strong>. Status dots use driver colours; avatars stay identities.</p><p>On <strong>iOS</strong> it's the side drawer magios already has: the page slides aside. On <strong>Android</strong> it's a Material modal navigation drawer over a scrim. Both open from the left edge inside the bottom band, so pages keep the rest of the edge for Back.</p>`,
       today: `The crew roster and conversations exist: <code>magios/Magios/MobileCrewView.swift:3</code>, <code>APP/ui/MobileCrew.kt</code>; the iOS slide-out drawer is <code>AppTabView.swift:248</code>. The rooms are today's tabs: Work (<code>Work/WorkView.swift:4</code>, <code>APP/ui/WorkScreen.kt</code>), Capture (<code>ObserveView.swift:19</code>, <code>APP/ui/ObserveScreen.kt:207</code>), Inbox (<code>AttentionView.swift:3</code>, <code>APP/ui/AttentionScreen.kt</code>).`,
@@ -1293,13 +1397,17 @@
         <div class="lsect">Conversations</div>
         <div class="conv"><span>Kyoto in December</span><small>9:02</small></div>
         <div class="conv"><span>Q4 egress budget</span><small>Fri</small></div>
-        <div class="lm-foot"><span style="flex:1">Settings</span><span class="chip c-you">online</span></div>
+        <div class="lm-foot"><button type="button" data-act="settings" aria-haspopup="dialog">Settings</button><span class="chip c-you">online</span></div>
       </aside>`;
     const pageView = withPill => `${sb(os)}<div class="main">${kyoto()}${st.open ? "" : `<button class="edgetab" data-act="open" aria-label="Open the Loom"></button>`}</div><div class="dock">${goBar(os, "fieldnotes.example", 12, withPill ? pill() : "")}</div>`;
+    // Settings · Motion: a compact sheet over the Loom (Full is the default)
+    const settings = st.settings ? `<section class="mm-settings" role="dialog" aria-label="Settings"><div class="grab"></div>
+        <div style="display:flex;align-items:center;gap:8px"><h5 style="flex:1">Settings · Motion</h5><button class="fbtn ghost" data-act="settings" style="height:28px;padding:0 10px">Done</button></div>
+        ${motionSetting(os)}</section>` : "";
     if (os === "ios") return st.open
-      ? `<div class="main" style="background:var(--ink-1)"><span class="isl"></span>${panel("box-shadow:none;animation:none;padding-top:58px")}<div class="ios-push" data-act="close"><div style="position:absolute;inset:0;display:flex;flex-direction:column;background:var(--ink-1);pointer-events:none">${pageView(false)}</div></div></div>${ind}`
+      ? `<div class="main" style="background:var(--ink-1)"><span class="isl"></span>${panel("box-shadow:none;animation:none;padding-top:58px")}<div class="ios-push" data-act="close"><div style="position:absolute;inset:0;display:flex;flex-direction:column;background:var(--ink-1);pointer-events:none">${pageView(false)}</div></div>${settings}</div>${ind}`
       : pageView(true);
-    return `${pageView(!st.open)}${st.open ? `<div class="scrim" data-act="close" style="z-index:59"></div>${panel()}` : ""}`;
+    return `${pageView(!st.open)}${st.open ? `<div class="scrim" data-act="close" style="z-index:59"></div>${panel()}` : ""}${settings}`;
   }
   const appIcons = n => ["Mail", "Messages", "Calendar", "Photos", "Maps", "Notes", "Clock", "Settings"].slice(0, n).map(a => `<span class="app"><i></i>${a}</span>`).join("");
   const dockIcons = () => `<span class="app"><i></i></span><span class="app"><i></i></span><button class="app" data-act="launch" aria-label="Open Magican"><i class="mgi">M</i></button><span class="app"><i></i></span>`;
@@ -1348,6 +1456,8 @@
   }
 
   /* Drop previews use the same phone frames and themes as the Work study. */
+  // motion v0.2 momentum: kept today and the streak roll on an odometer; the island demo state; app unlocks
+  const mm = { kept: 3, streak: 4, island: "think", connected: false, connecting: false };
   const lite = {
     index: 0, focus: 0, selected: "mug", answers: new Map(), lock: "start", unlocked: false,
     listening: false, recording: false, recorded: false, held: false, note: "", stopped: false,
@@ -1394,6 +1504,7 @@
   const waitingDrops = () => allMobileDrops().filter(d => !lite.answers.has(d.id)).length;
   const mobileSpeech = () => allMobileDrops()[lite.focus]?.speech || "That’s everything. Magican will bring the next result here.";
   function mobileSpeak(text = mobileSpeech()) {
+    MOT.say(text);
     if (!window.speechSynthesis) return;
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
@@ -1414,6 +1525,7 @@
   function mobileCard(drop, index) {
     const state = lite.answers.get(drop.id);
     return `<article class="ml-drop" data-tone="${drop.tone}" data-drop-position="${index}"${index === lite.focus ? ' aria-current="true"' : ""}>
+      <span class="mm-stamp keep" aria-hidden="true">Keep</span><span class="mm-stamp not" aria-hidden="true">Not this</span>
       <div><small>${drop.who} · Reviewed</small><h3>${drop.name}</h3></div>
       ${mobileArt(drop.id)}<p>${drop.why}</p>
       <div class="ml-controls">${ml("yes",drop.yes,{id:drop.id,primary:true,disabled:state === "Confirmed in preview"})}
@@ -1426,7 +1538,7 @@
     const mic = `<button type="button" class="orb" data-lite-hold aria-label="Hold to answer">${ic(os,"mic")}</button>`;
     return `<div class="dock paper ml-dock"><div class="ml-bar">
       <button type="button" class="iconbtn" data-lite="jump" data-id="browse" aria-label="Open Drops">${ic(os,"tabs")}</button>
-      <form class="ml-address ${os === "ios" ? "dom" : "omni"}" data-lite-address>
+      <form class="ml-address ${os === "ios" ? "dom" : "omni"}${lite.held ? " mm-held" : ""}" data-lite-address>${lite.held ? mmWave : ""}
         <input name="drop" aria-label="URL or drop" value="${tx(lite.typed)}" placeholder="${lite.held ? "Listening…" : label}" maxlength="120" autocomplete="off">
         <button type="submit" aria-label="Open address or send drop">↗</button></form>
       ${mic}<button type="button" class="iconbtn" data-lite="jump" data-id="doors" aria-label="Magican doors"><span class="mglogo">M</span></button></div>${ind}</div>`;
@@ -1437,16 +1549,17 @@
   const cookingNames = ["Muse · Mad Tea-Party", "Vera · Inbox sweep"];
   function mobileFeed(os) {
     const drops = allMobileDrops();
-    return `${sb(os,"paper")}<div class="main ml-browser">${mobileHeader("Drops", ml("listen",lite.listening ? "Stop Listen" : "Listen",{pressed:lite.listening}), mlNew())}
+    const sub = `${mlNew()} · ${odo("kept", mm.kept, 2)} kept · ${mm.streak}-day streak`;
+    return `${sb(os,"paper")}<div class="main ml-browser">${mobileHeader(`${star(lite.listening ? "idle" : "idle", "feed")}Drops`, ml("listen",lite.listening ? "Stop Listen" : "Listen",{pressed:lite.listening}), sub)}
       <div class="ml-feed" tabindex="0" aria-label="Drops. Swipe up for the next result.">
         ${drops.map(mobileCard).join("")}
         <article class="ml-drop" data-tone="end" data-drop-position="${drops.length}"${lite.focus === drops.length ? ' aria-current="true"' : ""}>
-          <small>Magican</small><h3>That’s everything.</h3><div class="ml-visual"><b>Still cooking</b>
+          ${star("present", "end")}<small>Magican</small><h3>That’s everything.</h3><div class="ml-visual"><b>Still cooking</b>
           <span>${lite.stopped ? "Muse · Stopped" : cookingNames[0]}</span><span>${cookingNames[1]}</span></div>
           ${ml("jump","Show cooking",{id:"cooking"})}</article>
       </div><div class="ml-nav">${ml("previous","↑ Previous",{disabled:lite.focus===0})}
         <span class="ml-hint">Swipe up</span>${ml("next","Next ↓",{disabled:lite.focus===drops.length})}</div>
-      ${lite.listening ? `<div class="ml-listen"><p role="status">${mobileSpeech()}</p><div class="ml-controls" aria-label="Try a spoken reply">
+      ${lite.listening ? `<div class="ml-listen">${star("idle", "listen")}<div class="mm-meta">Listen · drop ${odo("listen-i", Math.min(lite.focus + 1, drops.length), 1)} of ${drops.length} · ${odo("listen-s", 0, 2)} s</div><p role="status">${mobileSpeech()}</p><div class="ml-controls" aria-label="Try a spoken reply">
         ${ml("spoken-yes","Yes",{disabled:lite.focus===drops.length})}${ml("spoken-skip","Skip",{disabled:lite.focus===drops.length})}${ml("spoken-more","Tell me more")}</div></div>` : ""}
       ${lite.note ? `<p class="ml-echo" role="status">${tx(lite.note)}</p>` : ""}</div>${mlBar(os)}${mobileAuth(os)}`;
   }
@@ -1460,20 +1573,24 @@
     const drop = byId(lite.pending);
     if (!drop) return "";
     const consequential = ["gift","refund","publish","form","trust"].includes(drop.id);
-    return `<section class="ml-auth" aria-label="Review decision"><small>${consequential ? os === "ios" ? "Face ID · simulation" : "Device confirmation · simulation" : "Magican · Confirm action"}</small>
+    const glyph = os === "ios"
+      ? '<path class="frame" d="M4 14V8a4 4 0 0 1 4-4h6M32 4h6a4 4 0 0 1 4 4v6M42 32v6a4 4 0 0 1-4 4h-6M14 42H8a4 4 0 0 1-4-4v-6"/><g class="face"><path d="M16 17v3M30 17v3M23 18v8h-2M17 31q6 5 12 0"/></g>'
+      : '<path class="frame" d="M23 4a19 19 0 1 1 0 38 19 19 0 0 1 0-38"/><g class="face"><path d="M15 27q0-12 8-12t8 9M19 33q-1-4-1-8 0-5 5-5t5 6q0 4 2 7M23 25q0 6 3 10"/></g>';
+    const mark = `<svg class="mm-faceid" viewBox="0 0 46 46" aria-hidden="true">${glyph}<line class="scan" x1="9" y1="23" x2="37" y2="23"/><path class="chk" d="M14 24l6 6 12-13"/></svg>`;
+    return `<section class="ml-auth" aria-label="Review decision">${consequential ? mark : ""}<small>${consequential ? os === "ios" ? "Face ID · simulation" : "Device confirmation · simulation" : "Magican · Confirm action"}</small>
       <h3>${drop.yes}</h3><p>${drop.name}</p><div class="ml-controls">${ml("cancel","Cancel")}${ml("confirm","Confirm in preview",{id:drop.id})}</div></section>`;
   }
   function lockCard(os, lock, unlocked) {
     const activity = os === "ios" ? "Live Activity" : "Live Update";
     const capture = os === "ios" ? "Lock-screen Control" : "Quick Settings tile";
     if (lock === "start") return `<article class="la"><div class="hd"><b>Magican</b><span>${capture}</span></div>
-      <div class="row">${ring(lite.recording ? "rec" : "done", lite.recording ? .62 : 1)}<div class="tx"><b>${lite.recording ? "Listening…" : lite.recorded ? "Got it" : "Start a drop"}</b>
+      <div class="row">${star(lite.recording ? "notice" : lite.recorded ? "present" : "sleepy", "lock-start", "mm-la-star")}${ring(lite.recording ? "rec" : "done", lite.recording ? .62 : 1)}<div class="tx"><b>${lite.recording ? "Listening…" : lite.recorded ? "Got it" : "Start a drop"}</b>
       <small>${lite.recording ? "“Remind me to check the rice cooker in two minutes.”" : lite.recorded ? "Rice cooker · 8:14. Relay has it." : "One press to speak."}</small></div></div>
       <div class="ml-controls">${ml(lite.recording ? "capture-end" : "capture-start",lite.recording ? "Stop" : os === "ios" ? "Press the Action button" : "Open assistant")}</div></article>`;
     if (lock === "cook") {
       if (os === "ios" && unlocked && !lite.expanded && !lite.stopped) return "";
       return `<article class="la"><div class="hd"><b>${activity}</b><span>Magican</span></div>
-        <div class="row">${ring(lite.stopped ? "done" : "agent", .66)}<div class="tx"><b>${lite.stopped ? "Muse · Stopped" : "Muse · Mad Tea-Party"}</b><small>${lite.stopped ? "Nothing was sent." : "Rendering chapter 2 of 3 · 4 min left"}</small></div></div>
+        <div class="row">${star(lite.stopped ? "idle" : mm.island === "done" ? "delight" : mm.island, "lock-cook", "mm-la-star")}${ring(lite.stopped || mm.island !== "think" ? "done" : "agent", mm.island === "think" ? .66 : 1)}<div class="tx"><b>${lite.stopped ? "Muse · Stopped" : "Muse · Mad Tea-Party"}</b><small>${lite.stopped ? "Nothing was sent." : { think: "Rendering chapter 2 of 3 · 4 min left", present: "Ready to review · 2 takes", done: "Done · 3 of 3 chapters" }[mm.island]}</small></div></div>
         <div class="acts">${ml("stop-run","Stop",{disabled:lite.stopped})}${ml("jump","Open",{id:"cooking"})}</div></article>`;
     }
     if (lock === "glance") return `<article class="la"><div class="hd"><b>Magican</b><span>Accessory widget</span></div>
@@ -1491,8 +1608,9 @@
     const lock = variant === "activity" ? "cook" : variant === "notification" ? "drops" : lite.lock;
     const activity = lock === "cook" && otherApp && !lite.stopped;
     const lockStart = lock === "start" && otherApp && lite.recording;
+    const isl = { think: ["agent", .66, "Muse · 2 of 3"], present: ["done", 1, "Muse · ready to review"], done: ["done", 1, "Muse · done"] }[mm.island];
     const island = os === "ios" && (activity || lockStart) ? `!<span class="ml-island-run">
-      ${ring(activity ? "agent" : "rec", .66, "", 18)}<b>${activity ? "Muse · 2 of 3" : "Listening…"}</b>
+      ${activity ? star(mm.island === "done" ? "delight" : mm.island, "isl-lite", "mm-isl-star") : ""}${ring(activity ? isl[0] : "rec", activity ? isl[1] : .66, "", 18)}<b>${activity ? isl[2] : "Listening…"}</b>
       ${activity ? '<button type="button" class="ml-btn" data-lite="jump" data-id="cooking" data-lite-long="activity-expand">Open</button>' : ml("capture-end","Stop")}</span>` : "";
     const controls = variant === "lock" ? `<div class="ml-overlay ml-controls" aria-label="Lock-screen actions">${locks.map(([id,label]) =>
       ml("lock",label,{id,pressed:lite.lock===id})).join("")}</div>` : "";
@@ -1500,7 +1618,9 @@
       <div class="lockfg">${controls}<div class="lk-date" style="margin-top:${variant === "lock" ? 146 : 81}px">${otherApp ? "In another app" : "Wednesday 2 December"}</div>
       ${otherApp ? '<div class="ml-away">Notes<small>IELTS trial lesson · Friday</small></div>' : '<div class="lk-time">8:14</div>'}<div class="ml-showcase">
         ${lockCard(os,lock,otherApp)}${activity && os === "ios" && !lite.expanded ? `<article class="la"><b>Dynamic Island</b><div class="ml-controls">
-          <button type="button" class="ml-btn" data-lite="activity-expand" data-lite-long>Expand activity</button></div></article>` : ""}</div>
+          <button type="button" class="ml-btn" data-lite="activity-expand" data-lite-long>Expand activity</button></div></article>` : ""}
+        ${variant === "activity" ? `<article class="la mm-island-demo"><b>Compact star · ${os === "ios" ? "Island" : "Live Update"}</b><div class="ml-controls" aria-label="Compact star states">
+          ${[["think","Cooking"],["present","Ready"],["done","Done"]].map(([id,label]) => ml("island",label,{id,pressed:mm.island===id})).join("")}</div></article>` : ""}</div>
       <div class="lk-bot">${ml("jump","Drops",{id:"browse"})}${variant === "lock" && ["start","cook"].includes(lite.lock)
         ? ml("locked",lite.unlocked ? "Lock screen" : "In another app") : ""}
       ${lock === "start" ? ml(lite.recording ? "capture-end" : "capture-start",os === "ios" ? "Control" : "QS tile") : ""}</div>${ind}</div>${mobileAuth(os)}</div>`;
@@ -1520,15 +1640,16 @@
           ${ml(lite.recording ? "capture-end" : "capture-start",lite.recording ? "Stop" : isAndroid ? "Open assistant" : "Press Action button")}
           ${ml("jump",isAndroid ? "Quick Settings tile" : "Lock-screen Control",{id:"lock"})}</div></article>
       <article class="ml-paper"><div class="ml-controls" aria-label="Sample dictation">${Object.entries(captureSamples).map(([id,c])=>ml("sample",c[0],{id,pressed:lite.sample===id})).join("")}</div>
-        <small>${lite.recording ? "Listening…" : lite.recorded ? "Got it" : "Try a drop"}</small>
-        <b>${lite.recorded && !lite.recording ? sample[2] : "“" + sample[1] + "”"}</b>
+        <small>${star(lite.recording ? "notice" : lite.recorded ? "present" : "idle", "say", "mm-card-star")}${lite.recording ? mmWave : ""}${lite.recording ? "Listening…" : lite.recorded ? "Got it" : "Try a drop"}</small>
+        <b class="${lite.recorded && !lite.recording ? "mm-words" : ""}">${lite.recorded && !lite.recording ? sample[2].split(" ").map(w => `<span>${w} </span>`).join("") : "“" + sample[1] + "”"}</b>
         ${lite.recording ? ml("capture-end","Simulate a pause") : ""}</article>
       ${isAndroid ? `<article class="ml-paper"><b>Android surfaces</b><div class="ml-controls">${ml("jump","Live Update",{id:"activity"})}${ml("quick-reply","Direct reply")}</div></article>` : ""}`);
   }
   function mobileCooking(os) {
     return mobilePanel(os,"Cooking", `<button type="button" class="ml-paper-row" data-lite="run-details">
       ${ring(lite.stopped ? "done" : "agent",.66)}<strong>${lite.stopped ? "Muse · Stopped" : cookingNames[0]}</strong><span>${lite.expanded ? "↑" : "↓"}</span></button>
-      <article class="ml-paper"><b>${lite.stopped ? "Nothing was sent" : "Rendering chapter 2 of 3"}</b>
+      <article class="ml-paper">${star(lite.stopped ? "idle" : "think", "cook", "mm-card-star")}<b>${lite.stopped ? "Nothing was sent" : "Rendering chapter 2 of 3"}</b>
+      ${lite.stopped ? "" : '<span class="mm-stage-line">Understanding ✓ · Sketching ✓ · Rendering · Testing</span><div class="mm-elastic" aria-hidden="true"><i></i></div>'}
       ${lite.expanded ? `<ol class="ml-steps"><li>Hindi script ✓</li><li>Render both voices ✓</li><li>Audio render · ${lite.stopped ? "stopped" : "running"}</li><li>Mix and review</li></ol>` : ""}
       <div class="ml-controls">${ml("stop-run","Stop",{disabled:lite.stopped})}${ml("jump",os === "ios" ? "Live Activity" : "Live Update",{id:"activity"})}</div></article>
       <div class="ml-paper-row">${ring("agent",.5)}<strong>${cookingNames[1]}</strong><small>1 of 2</small></div>
@@ -1573,12 +1694,15 @@
       <article class="ml-paper"><h4>${lite.room}</h4>${roomData[lite.room].map(row=>`<p>${row}</p>`).join("")}
       ${lite.room === "Settings" ? `<p>${lite.trust ? "Up to 5 Oakfield submissions a day" : "Ask before submitting"}</p>
         ${lite.trust ? ml("revoke","Revoke Oakfield policy") : ml("jump","See trust offer",{id:"trust"})}` : ""}</article>
+      ${lite.room === "Settings" ? `<article class="ml-paper"><h4>Motion</h4>${motionSetting(os)}</article>` : ""}
       ${ml("room","Show my chats with Vera",{id:"Chats"})}`);
   }
   function questionPreview(os) {
     return mobilePanel(os,"Questions wait",`<article class="ml-drop" data-tone="green"><small>Vera · Inbox sweep</small>
       <h3>One inbox needs you</h3>${mobileArt("inbox")}<p>Recommended: keep the first inbox’s results and skip the second today.</p>
-      <div class="ml-controls">${ml("yes","Skip this inbox",{id:"inbox",primary:true})}${ml("signin","Sign in")}</div></article>
+      <div class="ml-controls">${ml("yes","Skip this inbox",{id:"inbox",primary:true})}${ml("signin",mm.connected ? "Signed in" : "Sign in",{disabled:mm.connected || mm.connecting})}</div></article>
+      ${mm.connecting ? `<article class="ml-paper">${star("think", "unlock", "mm-card-star")}<b>Waiting for Gmail’s sign-in</b><small>Your password goes to Google, not to Magican.</small></article>` : ""}
+      ${mm.connected ? `<article class="mm-unlock" data-unlock>${'<span class="mm-tok-host" data-token="connect"></span>'}<b>Unlocked · second inbox</b><small>Vera can sweep both inboxes every morning. Turn it off in Settings › Apps.</small></article>` : ""}
       ${lite.note ? `<p role="status">${tx(lite.note)}</p>` : ""}${ml("jump","Back to Drops",{id:"browse"})}`);
   }
   function trustPreview(os) {
@@ -1701,7 +1825,7 @@
       for (const control of browser.querySelectorAll('[data-lite="next"],[data-lite="spoken-yes"],[data-lite="spoken-skip"]')) control.disabled = lite.focus === allMobileDrops().length;
       const transcript = browser.querySelector(".ml-listen p");
       if (transcript) transcript.textContent = mobileSpeech();
-      if (scroll) scrollMobileFeed(feed, !liteMotion.matches);
+      if (scroll) scrollMobileFeed(feed, !liteMotion.matches && MOT.level() !== "still");
     }
   }
   function scrollMobileFeed(feed, smooth) {
@@ -1794,7 +1918,13 @@
     confirm: confirmMobileDecision,
     cancel: () => { lite.pending = null; lite.reply = false; },
     later: id => { lite.answers.set(id,id === "trust" ? "Keep asking" : "Dismissed. Nothing was approved."); },
-    signin: () => { lite.note = "Sign-in stays in Gmail. Vera is still waiting."; },
+    // Sign-in happens in Gmail’s own flow (premium); coming back connected is celebrated on paper
+    signin: () => {
+      if (mm.connected || mm.connecting) return;
+      mm.connecting = true; lite.note = "Opening Gmail’s own sign-in. Vera is still waiting.";
+      setTimeout(() => { mm.connecting = false; mm.connected = true; lite.note = "Second inbox connected. Vera can sweep both."; render(); }, 1700);
+    },
+    island: id => { mm.island = id; },
     gift: id => { lite.selected = id; },
     take: id => { lite.take = id; },
     listen: () => {
@@ -1850,6 +1980,432 @@
     <p>Run northstar-41 · Vera · browser read · Standard tier · 17 s · ₹2.40 estimated</p>
     <p>Read account → Open statements → Review download. Processing on Studio Mac mini.</p></details>`;
 
+  /* ---------- motion v0.2 (motion-and-delight.html): the shared runtime is magic-motion.js ----------
+     Playful on Magican paper: Drops, the feed, Magican sheets, the living star (springs, flourishes in Full).
+     Premium on trust surfaces: Face ID / device confirmation, the Wheel, the plan, consent, lock-screen
+     approvals (--ease-settle only, no overshoot, no confetti, no jumping star). The web page never moves.
+     Full / Calm / Still come from MagicMotion.level(): battery saver → Calm, Reduce Motion → Still.
+     Phone screens are re-rendered on every change, so MOT diffs what appeared and moves the living
+     star rigs into their new hosts instead of rebuilding them. */
+  const MOT = (() => {
+    const MM = window.MagicMotion;
+    const lvl = () => MM ? MM.level() : "still";
+    const isFull = () => lvl() === "full", isStill = () => lvl() === "still";
+    const CURVE = {
+      bouncy: "linear(0,.25 5%,.75 13%,1.08 22%,1.12 28%,1.02 40%,.98 50%,1.01 62%,1)",
+      jelly: "linear(0,.32 6%,.92 14%,1.18 22%,1.08 30%,.95 40%,1.03 52%,.99 66%,1)",
+      gentle: "linear(0,.12 8%,.45 20%,.8 34%,.97 48%,1.01 62%,1)",
+      settle: "cubic-bezier(.22,1,.36,1)", exit: "cubic-bezier(.4,0,1,1)"
+    };
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const phones = $("#phones");
+    // enter: springs in Full, settle in Calm, a 120 ms crossfade with no travel in Still. Premium always settles.
+    function play(el, frames, { dur = 520, curve = "bouncy", delay = 0, premium = false } = {}) {
+      if (!el?.animate) return null;
+      if (isStill()) return "opacity" in frames[0] ? el.animate([{ opacity: frames[0].opacity }, { opacity: 1 }], { duration: 120, fill: "backwards" }) : null;
+      const calm = lvl() === "calm";
+      return el.animate(frames, { duration: calm && !premium ? Math.min(dur, 380) : dur, delay, easing: premium || calm ? CURVE.settle : CURVE[curve] || curve, fill: "backwards" });
+    }
+    // leave: never in Still (the next state simply appears)
+    function leave(el, frames, dur = 260) {
+      if (!el?.animate || isStill()) return Promise.resolve();
+      return el.animate(frames, { duration: dur, easing: CURVE.exit, fill: "forwards" }).finished.catch(() => {});
+    }
+    const osOf = el => el?.closest?.(".phone")?.dataset.os || "ios";
+    const scrOf = os => document.getElementById("scr-" + os);
+    function overlay(os) {
+      const hw = document.querySelector(`.phone[data-os="${os}"] .hw`);
+      let ov = hw.querySelector(".mm-ov");
+      if (!ov) { ov = document.createElement("div"); ov.className = "mm-ov"; ov.setAttribute("aria-hidden", "true"); hw.appendChild(ov); }
+      return ov;
+    }
+    const centre = (el, ov) => { const r = el.getBoundingClientRect(), o = ov.getBoundingClientRect(); return [r.left - o.left + r.width / 2, r.top - o.top + r.height / 2]; };
+
+    /* haptics: an annotation where the motion lands, naming the platform haptic */
+    const HAP = {
+      ios: { light: "UIImpact .light", medium: "UIImpact .medium", rigid: "UIImpact .rigid", success: "UINotification .success", selection: "UISelection" },
+      android: { light: "CLOCK_TICK", medium: "CONTEXT_CLICK", rigid: "KEYBOARD_TAP", success: "CONFIRM", selection: "SEGMENT_TICK" }
+    };
+    function haptic(el, kind = "light") {
+      const hw = el?.isConnected && el.closest(".hw");
+      if (!hw) return;
+      const r = el.getBoundingClientRect(), h = hw.getBoundingClientRect();
+      const tag = document.createElement("span");
+      tag.className = "mm-haptic " + kind; tag.setAttribute("aria-hidden", "true");
+      tag.append(document.createElement("i"), document.createTextNode("haptic · " + HAP[osOf(el)][kind]));
+      tag.style.left = `${clamp(r.left - h.left + r.width / 2, 78, h.width - 78)}px`;
+      tag.style.top = `${clamp(r.top - h.top - 4, 22, h.height - 20)}px`;
+      hw.appendChild(tag);
+      play(tag, [{ opacity: 0, transform: "translate(-50%,-55%) scale(.8)" }, { opacity: 1, transform: "translate(-50%,-100%) scale(1)" }], { dur: 380 });
+      setTimeout(() => { tag.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 280, fill: "forwards" }).onfinish = () => tag.remove(); }, 1600);
+    }
+
+    /* the living star: one rig per host key and phone, moved into its new host after each render */
+    const stars = new Map();
+    function mountStars() {
+      if (!MM) return;
+      const seen = new Set();
+      for (const host of phones.querySelectorAll("[data-star]")) {
+        const k = osOf(host) + ":" + host.dataset.starKey;
+        seen.add(k);
+        let s = stars.get(k);
+        if (s) { if (s.svg.parentNode !== host) host.appendChild(s.svg); s.host = host; }
+        else { s = new MM.Star(host, { noOrb: host.offsetWidth < 30, swing: host.dataset.starSwing === "1" }); s.wanted = null; stars.set(k, s); }
+        const want = host.dataset.star;
+        if (s.wanted !== want && !s.busy) { s.wanted = want; s.play(want); }
+      }
+      for (const [k, s] of stars) if (!seen.has(k)) { clearTimeout(s.timer); s.destroy(); stars.delete(k); }
+    }
+    // a momentary reaction, then back to what the host asks for
+    function react(key, state, ms = 1500) {
+      for (const [k, s] of stars) {
+        if (!k.endsWith(":" + key)) continue;
+        s.busy = true; s.play(state); clearTimeout(s.timer);
+        s.timer = setTimeout(() => { s.busy = false; s.wanted = s.host?.dataset.star || "idle"; s.play(s.wanted); }, ms);
+      }
+    }
+
+    /* odometers: momentum you can see (kept today, Listen progress) */
+    const odoPrev = new Map();
+    function buildOdo(el) {
+      const digits = +el.dataset.digits || 1;
+      el.replaceChildren();
+      for (let i = 0; i < digits; i++) {
+        const col = document.createElement("span"); col.className = "col";
+        for (let d = 0; d < 10; d++) { const n = document.createElement("span"); n.textContent = d; col.appendChild(n); }
+        el.appendChild(col);
+      }
+    }
+    function setOdo(el, n, instant = false) {
+      const cols = [...el.children];
+      if (!cols.length) return;
+      const str = String(Math.max(0, n)).padStart(cols.length, "0").slice(-cols.length);
+      cols.forEach((c, i) => {
+        c.style.transition = instant ? "none" : "";
+        c.style.transitionDelay = instant ? "" : `${(cols.length - 1 - i) * 40}ms`;
+        c.style.transform = `translateY(${-(+str[i]) * 1.2}em)`;
+        c.style.display = i < cols.length - String(n).length ? "none" : "";
+      });
+      el.setAttribute("aria-label", String(n)); el.dataset.n = n;
+    }
+    function mountOdos() {
+      for (const el of phones.querySelectorAll("[data-odo]")) {
+        const key = osOf(el) + ":" + el.dataset.odo, n = +el.dataset.n;
+        buildOdo(el);
+        const prev = odoPrev.has(key) ? odoPrev.get(key) : n;
+        setOdo(el, prev, true); odoPrev.set(key, n);
+        if (prev !== n) requestAnimationFrame(() => requestAnimationFrame(() => setOdo(el, n)));
+      }
+      for (const el of phones.querySelectorAll("[data-token]")) if (!el.firstChild && MM) el.appendChild(MM.token(el.dataset.token, 30));
+    }
+
+    /* what appeared since the last render gets its entrance; nothing re-animates on every click */
+    const ENTER = [
+      [".ml-auth", "premium"], [".mm-settings", "sheet"], [".mgsheet", "sheet"], [".sysheet", "sheet"],
+      [".sheet:has(.bubs)", "sheet"], [".sheet.f", "premium"], [".ml-listen", "rise"], [".ml-echo", "rise"],
+      [".mm-unlock", "unlock"], [".isl.big", "island"], [".resolved", "resolved"], [".ml-feed", "cascade"],
+      [".paper.home", "cascadeHome"], [".ml-panel", "assemble"], [".mm-words", "words"], [".mm-island-demo", "none"],
+      [".runpill", "pill"], [".loom", "drawer"], [".ios-push", "push"]
+    ];
+    const sceneKey = () => MODE + ":" + (MODE === "lite" ? liteCurrent().key : SCENES[cur].key);
+    function presence() {
+      const set = new Set(), scene = sceneKey();
+      for (const os of ["ios", "android"]) {
+        const scr = scrOf(os);
+        if (scr?.firstElementChild) for (const [sel] of ENTER) if (scr.querySelector(sel)) set.add(os + sel + "|" + scene);
+      }
+      return set;
+    }
+    let seenBefore = new Set(), lastScene = "", lastMode = "", lastIndex = 0, press = null;
+    function enter(el, kind) {
+      const rise = (n, i, y = 18, d = 80) => play(n, [{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: "none" }], { dur: 560, delay: i * d });
+      if (kind === "premium") play(el, [{ transform: "translateY(100%)" }, { transform: "none" }], { dur: 340, premium: true });
+      else if (kind === "sheet") play(el, [{ transform: "translateY(100%)" }, { transform: "none" }], { dur: 560, curve: "gentle" });
+      else if (kind === "rise") rise(el, 0);
+      // the run pill is a driver surface: it rises 8px and settles (premium), it never bounces
+      else if (kind === "pill") play(el, [{ opacity: 0, transform: "translate(-50%, 8px)" }, { opacity: 1, transform: "translateX(-50%)" }], { dur: 340, premium: true });
+      else if (kind === "drawer") play(el, [{ transform: "translateX(-100%)" }, { transform: "none" }], { dur: 560, curve: "gentle" });
+      else if (kind === "push") play(el, [{ transform: "translateX(0)" }, { transform: "translateX(84%)" }], { dur: 560, curve: "gentle" });
+      else if (kind === "island") play(el, [{ transform: "translateX(-50%) scale(.4,.45)" }, { transform: "translateX(-50%) scale(1)" }], { dur: 620, curve: "jelly" });
+      else if (kind === "resolved") { play(el, [{ opacity: 0 }, { opacity: 1 }], { dur: 320, premium: true }); haptic(el, "success"); }
+      else if (kind === "cascade") [...el.children].slice(0, 3).forEach((card, i) =>
+        play(card, [{ opacity: 0, transform: "translateY(30px) rotate(-2.5deg) scale(.97)" }, { opacity: 1, transform: "none" }], { dur: 700, delay: i * 80 }));
+      else if (kind === "cascadeHome") [...el.children].filter(n => !n.matches(".mm-star")).forEach((n, i) => rise(n, i, 18, 60));
+      else if (kind === "assemble") [...el.children].forEach((n, i) => rise(n, i, 14, 70));
+      else if (kind === "words") [...el.children].forEach((n, i) => play(n, [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { dur: 420, delay: i * 45 }));
+      else if (kind === "unlock") {
+        play(el, [{ opacity: 0, transform: "scale(.7)" }, { opacity: 1, transform: "none" }], { dur: 620, curve: "jelly" });
+        const tok = el.querySelector("[data-token]"), os = osOf(el);
+        setTimeout(() => { if (tok?.isConnected && MM) { const ov = overlay(os), [x, y] = centre(tok, ov); MM.burst(ov, x, y, "ring", 150); } haptic(tok || el, "success"); }, 140);
+      }
+    }
+    const prevHeld = {};
+    function before() {
+      seenBefore = presence();
+      for (const os of ["ios", "android"]) prevHeld[os] = scrOf(os)?.querySelector(".wsw")?.dataset.held;
+    }
+    function after() {
+      const scene = sceneKey(), modeChanged = lastMode && MODE !== lastMode, changed = lastScene && scene !== lastScene;
+      const dir = Math.sign(currentScene() - lastIndex) || 1;
+      mountStars(); mountOdos();
+      const now = presence();
+      for (const os of ["ios", "android"]) {
+        const scr = scrOf(os);
+        if (!scr?.firstElementChild) continue;
+        for (const [sel, kind] of ENTER) {
+          const key = os + sel + "|" + scene;
+          if (now.has(key) && !seenBefore.has(key) && !(changed && kind === "premium")) { const el = scr.querySelector(sel); if (el) enter(el, kind); }
+        }
+        if (modeChanged) {
+          // Lite / Work / Power is one container changing depth: the screen morphs, it does not cut
+          const r = os === "ios" ? 42 : 30;
+          play(scr, [{ clipPath: `inset(8% 10% round ${r - 8}px)`, transform: "scale(.96)", opacity: .55 }, { clipPath: `inset(0 0 round ${r}px)`, transform: "none", opacity: 1 }], { dur: 640, curve: "jelly" });
+        } else if (changed) {
+          const main = scr.querySelector(".main");
+          if (main?.matches(".ml-system") || !main) play(scr, [{ opacity: .35 }, { opacity: 1 }], { dur: 260, curve: "settle" });
+          else play(main, [{ opacity: .3, transform: `translateX(${dir * 30}px)` }, { opacity: 1, transform: "none" }], { dur: 480 });
+        }
+        // the Wheel: the new driver's hue wipes across the knob and the strip in one beat (premium, never blends)
+        const wsw = scr.querySelector(".wsw");
+        if (wsw && prevHeld[os] && prevHeld[os] !== wsw.dataset.held) {
+          const from = wsw.dataset.held === "you" ? "inset(0 0 0 100% round 999px)" : "inset(0 100% 0 0 round 999px)";
+          play(wsw.querySelector(".knob"), [{ clipPath: from }, { clipPath: "inset(0 0 0 0 round 999px)" }], { dur: 350, premium: true });
+          play(scr.querySelector(".lstrip"), [{ clipPath: "inset(0 100% 0 0 round 12px)" }, { clipPath: "inset(0 0 0 0 round 12px)" }], { dur: 350, premium: true });
+        }
+        echoPress(scr, os);
+      }
+      holdGoo();
+      segThumb(!lastMode);
+      lastScene = scene; lastMode = MODE; lastIndex = currentScene();
+    }
+
+    /* 0–100 ms: the press answers on the next frame, even though the screen re-rendered */
+    phones.addEventListener("pointerdown", e => {
+      const b = e.target.closest("[data-lite],[data-act],[data-goto],[data-motion-level],[data-lite-hold],[data-talk]");
+      if (!b) return;
+      const attrs = ["lite", "act", "goto", "id", "motionLevel"].filter(k => b.dataset[k] !== undefined)
+        .map(k => `[data-${k.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}="${CSS.escape(b.dataset[k])}"]`).join("");
+      press = { os: osOf(b), sel: attrs || null, t: performance.now() };
+    }, true);
+    function echoPress(scr, os) {
+      if (!press || press.os !== os || !press.sel || performance.now() - press.t > 1200) return;
+      const b = scr.querySelector(press.sel);
+      press = null;
+      if (!b) return;
+      const premium = !!b.closest(".ml-auth, .wsw, .sheet.f, .consent, .nt, .la");
+      play(b, [{ transform: "scale(.92)" }, { transform: "none" }], { dur: premium ? 200 : 420, premium });
+    }
+
+    /* hold to speak: goo grows at the mic while it is held (Full), the star notices, then thinks */
+    const goo = {};
+    function holdGoo() {
+      const held = MODE === "lite" ? lite.held : !!st.talk;
+      for (const os of ["ios", "android"]) {
+        const scr = scrOf(os), mic = scr?.querySelector(MODE === "lite" ? "[data-lite-hold]" : "[data-talk]");
+        if (held && mic && !goo[os]) {
+          const ov = overlay(os), [x, y] = centre(mic, ov);
+          goo[os] = MM ? MM.gooAt(ov, x, y) : null;
+          haptic(mic, "medium"); react("feed", "notice", 900);
+        } else if (!held && goo[os]) {
+          goo[os]?.done(); delete goo[os];
+          react("feed", "think", 900); setTimeout(() => react("feed", "present", 1300), 900);
+        }
+      }
+    }
+
+    /* swipe a drop: right = Keep (opens the bound decision, never approves alone); left = Not this */
+    let drag = null, eat = false;
+    phones.addEventListener("pointerdown", e => {
+      if (MODE !== "lite" || e.button !== 0) return;
+      const card = e.target.closest(".ml-feed > .ml-drop");
+      if (!card || card.dataset.tone === "end" || e.target.closest("button, summary, input, a, details, label")) return;
+      drag = { card, x0: e.clientX, y0: e.clientY, dx: 0, on: false, pid: e.pointerId, side: 0 };
+    });
+    addEventListener("pointermove", e => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+      if (!drag.on) {
+        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.2) { drag.on = true; try { drag.card.setPointerCapture(drag.pid); } catch (_) {} }
+        else if (Math.abs(dy) > 10) { drag = null; return; } else return;
+      }
+      drag.dx = dx;
+      const { card } = drag, k = clamp(dx / 90, -1, 1);
+      card.style.transform = isStill() ? "" : `translateX(${dx}px) rotate(${dx / 24}deg)`;
+      card.querySelector(".mm-stamp.keep").style.opacity = Math.max(0, k);
+      card.querySelector(".mm-stamp.not").style.opacity = Math.max(0, -k);
+      const side = dx > 90 ? 1 : dx < -90 ? -1 : 0;
+      if (side !== drag.side) { drag.side = side; if (side) haptic(card, "light"); }
+    });
+    function springBack(card, dx) {
+      const from = `translateX(${dx}px) rotate(${dx / 24}deg)`;
+      card.style.transform = "";
+      for (const s of card.querySelectorAll(".mm-stamp")) s.style.opacity = 0;
+      play(card, [{ transform: from }, { transform: "none" }], { dur: 620, curve: "jelly" });
+    }
+    addEventListener("pointerup", () => {
+      if (!drag) return;
+      const d = drag; drag = null;
+      if (!d.on) return;
+      eat = true; setTimeout(() => { eat = false; }, 60);
+      const yes = d.card.querySelector('[data-lite="yes"]'), later = d.card.querySelector('[data-lite="later"]');
+      if (d.dx > 90 && yes && !yes.disabled) { springBack(d.card, d.dx); haptic(d.card, "medium"); react("feed", "notice", 900); mobileInteract({ dataset: { lite: "yes", id: yes.dataset.id } }); }
+      else if (d.dx < -90 && later && !later.disabled) dismiss(d.card, later.dataset.id, d.dx);
+      else springBack(d.card, d.dx);
+    });
+    async function dismiss(card, id, dx = 0) {
+      haptic(card, "light");
+      react("feed", "shrug", 1300);
+      await leave(card, [{ transform: dx ? `translateX(${dx}px) rotate(${dx / 24}deg)` : "none", opacity: 1 }, { transform: "translateX(-118%) rotate(-14deg)", opacity: .2 }], 280);
+      mobileActions.later(id); lite.note = ""; render();
+      nextDrop(160);
+    }
+    // never a dead end: the next drop slides in
+    function nextDrop(wait = 0) {
+      setTimeout(() => {
+        if (!["browse", "listen"].includes(liteCurrent().key) || lite.focus >= allMobileDrops().length) return;
+        moveMobileFeed(1);
+        for (const c of phones.querySelectorAll('.ml-feed > [aria-current="true"]')) play(c, [{ opacity: .35, transform: "translateY(46px) scale(.95)" }, { opacity: 1, transform: "none" }], { dur: 640 });
+        react("feed", "notice", 800);
+      }, wait);
+    }
+    // rubber band at either end of the feed (wheel); springs back from where it is
+    let rb = 0, rbTimer;
+    phones.addEventListener("wheel", e => {
+      const feed = e.target.closest(".ml-feed");
+      if (!feed || isStill()) return;
+      const top = feed.scrollTop <= 0 && e.deltaY < 0, end = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 2 && e.deltaY > 0;
+      if (!top && !end) return;
+      rb = clamp(rb - e.deltaY * .35, -90, 90);
+      feed.style.transform = `translateY(${(46 * Math.tanh(rb / 70)).toFixed(1)}px)`;
+      clearTimeout(rbTimer);
+      rbTimer = setTimeout(() => { const from = feed.style.transform; feed.style.transform = ""; rb = 0; play(feed, [{ transform: from }, { transform: "none" }], { dur: 560, curve: "jelly" }); }, 130);
+    }, { passive: true });
+
+    /* sheets with detents (Thread: playful) and rubber-banding; the plan sheet is premium: it settles */
+    let sh = null;
+    phones.addEventListener("pointerdown", e => {
+      if (MODE === "lite" || e.button !== 0) return;
+      const sheet = e.target.closest(".sheet:has(.bubs), .sheet.f, .mm-settings");
+      if (!sheet) return;
+      const r = sheet.getBoundingClientRect();
+      if (e.clientY - r.top > 30) return;
+      e.preventDefault();
+      const parent = sheet.parentElement.getBoundingClientRect().height, H = r.height;
+      const premium = !sheet.matches(".sheet:has(.bubs)");
+      const detents = premium ? [0] : [0, Math.max(0, H - parent * .5), Math.max(0, H - 132)]; // large · medium · peek, as translateY
+      sh = { sheet, y0: e.clientY, base: 0, y: 0, H, detents, premium, pid: e.pointerId, os: osOf(sheet) };
+      try { sheet.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    addEventListener("pointermove", e => {
+      if (!sh) return;
+      const raw = sh.base + e.clientY - sh.y0, max = sh.detents.at(-1) + 60;
+      // past the top or the last detent the sheet resists (rubber band)
+      sh.y = raw < 0 ? -26 * Math.tanh(-raw / 90) : raw > max ? max + 26 * Math.tanh((raw - max) / 90) : raw;
+      sh.sheet.style.transform = isStill() ? "" : `translateY(${sh.y.toFixed(1)}px)`;
+    });
+    addEventListener("pointerup", () => {
+      if (!sh) return;
+      const s = sh; sh = null;
+      const close = !s.premium && s.y > s.detents.at(-1) + 40;
+      if (close && SCENES[cur].key === "thread") { haptic(s.sheet, "light"); st.open = false; render(); return; }
+      if (s.sheet.matches(".mm-settings") && s.y > 90) { haptic(s.sheet, "light"); st.settings = false; render(); return; }
+      const target = s.detents.reduce((a, b) => Math.abs(b - s.y) < Math.abs(a - s.y) ? b : a);
+      const from = `translateY(${s.y}px)`, to = target ? `translateY(${target}px)` : "none";
+      s.sheet.style.transform = target ? to : "";
+      play(s.sheet, [{ transform: from }, { transform: to }], { dur: s.premium ? 300 : 560, curve: "bouncy", premium: s.premium });
+      const labels = s.sheet.querySelectorAll(".detents span");
+      if (labels.length === 3) labels.forEach((l, i) => l.classList.toggle("on", i === [2, 1, 0][s.detents.indexOf(target)]));
+      if (Math.abs(s.y - target) > 6) haptic(s.sheet.querySelector(".grab") || s.sheet, "light");
+    });
+
+    /* Listen: the star reads the drop aloud (lip-sync placeholder) while an odometer counts the seconds */
+    let sayTimer = null;
+    const MOUTHS = ["o", "grin", "flat", "o", "smile", "wobble", "o", "flat"];
+    function say(text) {
+      clearInterval(sayTimer);
+      const words = String(text).split(/\s+/).filter(Boolean).length, dur = Math.max(1400, words * 330), t0 = performance.now();
+      let i = 0;
+      sayTimer = setInterval(() => {
+        const t = performance.now() - t0, done = t >= dur;
+        for (const [k, s] of stars) {
+          if (!k.endsWith(":listen")) continue;
+          s.setExpr(done ? { mouth: "smile", eyes: "happy" } : isStill() ? { mouth: "o", eyes: "open" } : { mouth: MOUTHS[i % MOUTHS.length], eyes: "open" });
+        }
+        for (const o of phones.querySelectorAll('[data-odo="listen-s"]')) if (+o.dataset.n !== Math.floor(t / 1000)) setOdo(o, Math.min(99, Math.floor(t / 1000)));
+        i++;
+        if (done) { clearInterval(sayTimer); sayTimer = null; }
+      }, 120);
+    }
+
+    /* premium confirmation: the glyph scans, a calm Done-blue check, a success haptic. No confetti here. */
+    async function confirm(control, id) {
+      const auth = control.closest(".ml-auth");
+      auth.querySelectorAll("button").forEach(b => { b.disabled = true; });
+      const g = auth.querySelector(".mm-faceid");
+      if (g) { g.classList.add("scanning"); await sleep(isStill() ? 0 : 440); g.classList.add("ok"); }
+      haptic(g || control, "success");
+      await sleep(isStill() ? 180 : 520);
+      await leave(auth, [{ transform: "none" }, { transform: "translateY(100%)" }], 240);
+      const card = ["browse", "listen"].includes(liteCurrent().key);
+      if (card) mm.kept++;
+      mobileInteract({ dataset: { lite: "confirm", id } });
+      // then the paper card celebrates the keep: the star cheers; confetti on paper, Full only
+      react("feed", "delight", 1600);
+      if (!card) return;
+      for (const c of phones.querySelectorAll('.ml-feed > [aria-current="true"]')) {
+        const os = osOf(c), ov = overlay(os), [x, y] = centre(c, ov);
+        if (MM) MM.burst(ov, x, y - 40, "confetti", 280);
+      }
+      nextDrop(1300);
+    }
+    function intercept(control) {
+      const { lite: action, id } = control.dataset;
+      if (action === "later" && control.closest(".ml-feed")) { dismiss(control.closest(".ml-drop"), id); return true; }
+      if (action === "confirm" && control.closest(".ml-auth")) { confirm(control, id); return true; }
+      if (action === "cancel" && control.closest(".ml-auth")) {
+        leave(control.closest(".ml-auth"), [{ transform: "none" }, { transform: "translateY(100%)" }], 220).then(() => mobileInteract({ dataset: { lite: "cancel" } }));
+        return true;
+      }
+      if (action === "island") setTimeout(() => { const isl = phones.querySelector(".isl.big, .la .mm-la-star"); if (isl) haptic(isl, "light"); }, 0);
+      return false;
+    }
+    // the Wheel (premium) and lock-screen approvals answer with haptics, never bounce
+    function workAct(a) {
+      setTimeout(() => {
+        if (/^(take|give|wheel:)/.test(a)) for (const k of phones.querySelectorAll(".wsw .knob")) haptic(k, "medium");
+      }, 0);
+      if (a === "settings") setTimeout(() => { for (const s of phones.querySelectorAll(".mm-settings .grab")) haptic(s, "light"); }, isStill() ? 0 : 480);
+    }
+    function levelClick(e) {
+      const b = e.target.closest("[data-motion-level]");
+      if (!b || !MM) return false;
+      MM.setLevel(b.dataset.motionLevel);
+      setTimeout(() => { const same = phones.querySelector(`[data-motion-level="${b.dataset.motionLevel}"]`); if (same) haptic(same, "selection"); }, 0);
+      return true;
+    }
+    function segThumb(first) {
+      const seg = $("#mobileMode");
+      let th = seg.querySelector(".mm-segthumb");
+      if (!th) { th = document.createElement("span"); th.className = "mm-segthumb"; th.setAttribute("aria-hidden", "true"); seg.prepend(th); seg.classList.add("mm-thumbed"); }
+      const b = seg.querySelector('[aria-pressed="true"]');
+      if (!b) return;
+      if (first) th.style.transition = "none";
+      th.style.width = b.offsetWidth + "px";
+      th.style.transform = `translateX(${b.offsetLeft - 2}px)`;
+      if (first) requestAnimationFrame(() => { th.style.transition = ""; });
+    }
+    function unlocked() {
+      react("unlock", "delight", 1400);
+    }
+    let shownLevel = lvl();
+    // follow level changes; falls back to watching html[data-motion] if the runtime lacks onLevel
+    const onLevel = fn => typeof MM?.onLevel === "function" ? MM.onLevel(fn)
+      : new MutationObserver(() => fn(document.documentElement.dataset.motion)).observe(document.documentElement, { attributes: true, attributeFilter: ["data-motion"] });
+    if (MM) onLevel(l => { if (l === shownLevel) return; shownLevel = l; for (const os in goo) { goo[os]?.done(); delete goo[os]; } render(); });
+    return { before, after, say, intercept, workAct, levelClick, unlocked, eatClick: () => eat, level: lvl };
+  })();
+
   /* ---------- state, render, wiring ---------- */
   let cur = 0, st = {}, OS = "ios", THUMB = "off";
   try {
@@ -1858,15 +2414,19 @@
     if (["ios", "android", "both"].includes(o)) OS = o;
     if (q.get("thumb") === "on") THUMB = "on";
   } catch (e) {}
-  const workHeading = $("#mobileTitle").innerHTML;
-  const workLede = $("#mobileLede").innerHTML;
+  // keep the authored Work heading as nodes (cloned back in), so no markup is re-parsed
+  const workHeading = [...$("#mobileTitle").childNodes].map(n => n.cloneNode(true));
+  const workLede = [...$("#mobileLede").childNodes].map(n => n.cloneNode(true));
   const sceneList = () => MODE === "lite" ? LITE_SCENES : SCENES;
   const currentScene = () => MODE === "lite" ? lite.index : cur;
   function drawRail() {
-    const title = MODE === "lite" ? "Drops <em>on the phone.</em>" : workHeading;
-    const lede = MODE === "lite" ? "Say it, let Magican cook, then swipe through what’s ready. Lite, Work and Power share the same tasks and decision history across iOS and Android." : workLede;
-    setHTML($("#mobileTitle"),title);
-    setHTML($("#mobileLede"),lede);
+    if (MODE === "lite") {
+      setHTML($("#mobileTitle"),"Drops <em>on the phone.</em>");
+      setHTML($("#mobileLede"),"Say it, let Magican cook, then swipe through what’s ready. Lite, Work and Power share the same tasks and decision history across iOS and Android.");
+    } else {
+      $("#mobileTitle").replaceChildren(...workHeading.map(n => n.cloneNode(true)));
+      $("#mobileLede").replaceChildren(...workLede.map(n => n.cloneNode(true)));
+    }
     setHTML($("#scenes"), sceneList().map((s,i) =>
       `<button type="button" class="scene-btn" data-i="${i}"><strong>${s.name}</strong><small>${s.sub}</small></button>`).join(""));
     for (const b of document.querySelectorAll("[data-mobile-mode]")) b.setAttribute("aria-pressed",String(b.dataset.mobileMode===MODE));
@@ -1902,6 +2462,7 @@
     const isLite = MODE === "lite";
     const s = isLite ? liteCurrent() : SCENES[cur];
     const focused = document.activeElement;
+    MOT.before();
     if (focused?.closest(".phone")) focused.mobileOS = focused.closest(".phone").dataset.os;
     for (const os of ["ios","android"]) {
       const scr = $("#scr-" + os);
@@ -1938,6 +2499,7 @@
     document.querySelectorAll(".scene-btn").forEach((b,i) => { if (i === currentScene()) b.setAttribute("aria-current","step"); else b.removeAttribute("aria-current"); });
     $("#prev").disabled = currentScene() === 0;
     $("#next").disabled = currentScene() === sceneList().length - 1;
+    MOT.after();
   }
   const idx = key => SCENES.findIndex(s => s.key === key);
   function go(i, preset) {
@@ -1958,9 +2520,10 @@
   };
   // one delegated handler for both phones: data-goto jumps scenes, data-act changes this scene's state
   $("#phones").addEventListener("click", e => {
+    if (MOT.eatClick() || MOT.levelClick(e)) return;
     if (MODE === "lite") {
       const control = e.target.closest("[data-lite]");
-      if (control && !control.disabled) mobileInteract(control);
+      if (control && !control.disabled && !MOT.intercept(control)) mobileInteract(control);
       if (e.detail === 0 && e.target.closest("[data-lite-hold]")) {
         lite.held = true;
         finishHold();
@@ -1973,6 +2536,7 @@
     if (!a) return;
     const next = SCENES[cur].act(a.dataset.act, st);
     if (typeof next === "string") jump(next); else render();
+    MOT.workAct(a.dataset.act);
   });
   // hold to talk: press the mic, let go to send; what you said is routed to a verb
   $("#phones").addEventListener("pointerdown", e => {

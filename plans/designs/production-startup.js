@@ -1,25 +1,37 @@
-// Sample data and the startup clock for the design comparison.
+// Sample data, the startup clock and v0.2 motion ("everything alive") for the design comparison.
+// Motion rules: motion-and-delight.html v0.2. Runtime: magic-motion.js (Full, Calm, Still).
 (() => {
   const $ = (id) => document.getElementById(id);
   const all = (selector) => [...document.querySelectorAll(selector)];
   const count = (n, singular, plural) => n + " " + (n === 1 ? singular : plural);
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // Authored, static markup only. Sample strings are ours; nothing typed by a person is parsed as markup.
+  const setMarkup = (node, markup) => {
+    const range = node.ownerDocument.createRange();
+    range.selectNodeContents(node);
+    node.replaceChildren(range.createContextualFragment(markup));
+  };
+  const M = window.MagicMotion;
+  const level = () => (M ? M.level() : "full");
   const frame = $("win");
   const keys = ["cold", "connecting", "snapshot", "ready", "degraded", "failed"];
   const descriptions = {
-    cold: "Cold · The New Tab mark plays once. The feed is visible and Go is already available.",
-    connecting: "Connecting · The engine is starting. The pane is usable and requests receive a queue receipt.",
-    snapshot: "Snapshot · This profile’s saved Feed, Drops and conversations are visible. Agent presence is still unconfirmed.",
-    ready: "Ready · Live Feed and Crew are attached. Search and voice become available as their services warm.",
-    degraded: "Degraded · The engine is recovering. The browser keeps browsing and Magican keeps the last confirmed view.",
-    failed: "Failed · Restart attempts are exhausted. Only an open Magican surface offers Retry.",
+    cold: "Cold · The star drops in and waves. The feed is on screen from the first frame and Go already works.",
+    connecting: "Connecting · The star thinks while the engine starts. Requests get a queue receipt within 100 ms.",
+    snapshot: "Snapshot · This profile’s saved Feed, Drops and conversations are confirmed. Agent presence is still unconfirmed.",
+    ready: "Ready · Live Feed and Crew land in place. Search and voice join as their services warm.",
+    degraded: "Degraded · The engine is repairing itself. Browsing keeps working and Magican keeps the last confirmed view.",
+    failed: "Failed · Restart attempts are used up. The star shrugs, the saved view stays, and an open Magican surface offers Retry.",
   };
   const previews = {
-    feed: "Feed first · The status by the mark breathes once.",
+    feed: "Feed first · The readiness line by the star narrates each stage.",
     loom: "Crew check-in · The Loom presence light breathes once, including on the folded rail.",
     orb: "Orb only · The notch halo breathes once, including when a normal tab is open.",
   };
+  // Simulated time since the window appeared, used by the narration in each jumped-to state.
+  const elapsedAt = { cold: 0.08, connecting: 0.6, snapshot: 1.4, ready: 3.2, degraded: 12.4, failed: 41 };
   const themeTime = (token) => parseFloat(getComputedStyle(frame).getPropertyValue(token));
-  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const token = (name) => getComputedStyle(frame).getPropertyValue(name).trim();
   const work = [
     ["Magican", "M", "#e8505f", "Discussing", "discuss", "What’s still missing for November?", "Outline the close and agree which statements to collect.", "Two replies · November books"],
     ["Sleuth", "S", "#8171ba", "Working", "working", "Compare cloud egress options", "Comparing AWS and Google Cloud pricing.", "Step 4 of 7"],
@@ -47,6 +59,7 @@
     ["Budget alerts lesson", "Yesterday"],
   ];
   const prompts = { go: "fieldnotes.example/walks/kyoto", do: "Collect November statements", teach: "Explain budget alerts" };
+  const STAGES = ["Window", "Saved view", "Engine", "Live feed", "Search", "Voice"];
 
   let option = "feed";
   let mode = "lite";
@@ -71,23 +84,91 @@
   let useSavedView = true;
   let hasCaptured = true;
   let wasLive = false;
+  let startedAt = performance.now() - elapsedAt.snapshot * 1000;
+  let readyAfter = 0;
+  let forceCascade = true;
   const pending = new Set();
+
+  /* ---------------------------------------------------------------- the living star */
+  // The star is a character here (feed header and Drops header), so it is the live rig.
+  // The 16px tab tile stays the static brand mark.
   const marks = [$("work-mark"), $("drop-mark")];
-  for (const mark of marks) MagicanLaunchMark.buildLogo(mark, (host, html) => { host.innerHTML = html; });
+  const stars = M ? marks.map((mark) => new M.Star(mark, { noOrb: false })) : [];
+  let starRun = 0;
+  const visibleMark = () => marks[feedTab() === "work" ? 0 : 1];
+  // Plays a short script of states on both stars; a newer script cancels an older one mid-way.
+  async function starScript(...steps) {
+    if (!stars.length) return;
+    const run = ++starRun;
+    for (const step of steps) {
+      if (run !== starRun) return;
+      if (typeof step === "number") await sleep(step);
+      else await Promise.all(stars.map((star) => star.play(step)));
+    }
+  }
+  // The pose each startup state settles into once its moment has played.
+  const restPose = () => state === "connecting" || state === "snapshot" || state === "degraded" ? "think"
+    : state === "ready" && stage !== "models" ? "think" : "idle";
+  function acknowledge() {
+    // 0–100 ms: the star notices the press, then returns to what the state is doing.
+    starScript("notice", restPose());
+  }
+
+  /* ---------------------------------------------------------------- motion helpers */
+  function play(element, frames, { duration = themeTime("--dur-slow"), delay = 0, easing = "--ease-settle", premium = false } = {}) {
+    if (!element) return null;
+    const l = level();
+    if (l === "still") {
+      // Still: no travel. A crossfade of at most 120 ms keeps the change visible.
+      const from = frames[0].opacity ?? 1;
+      return from === 1 ? null : element.animate([{ opacity: from }, { opacity: 1 }], { duration: 120, fill: "backwards" });
+    }
+    const curve = (premium || l === "calm") && easing.startsWith("--spring") ? "--ease-settle" : easing;
+    const resolved = curve.startsWith("--") ? token(curve) || "ease-out" : curve;
+    return element.animate(frames, { duration, delay, easing: resolved, fill: "backwards" });
+  }
+  const rise = () => (level() === "full" ? 18 : 8);
+  // Staggered assemble: the first feed reveal and any change of source (starter ↔ saved).
+  function cascade(children, { gentle = false } = {}) {
+    children.forEach((child, i) => play(child,
+      [{ opacity: 0, transform: `translateY(${rise()}px) scale(.97)` }, { opacity: 1, transform: "none" }],
+      { duration: themeTime("--dur-slow") + 120, delay: (level() === "still" ? 0 : i * 80), easing: gentle ? "--spring-gentle" : "--spring-bouncy" }));
+  }
+  // A live update lands in place: a light sweep and a small settle, no reflow.
+  function land(child) {
+    child.classList.remove("landed");
+    void child.offsetWidth;
+    child.classList.add("landed");
+    setTimeout(() => child.classList.remove("landed"), 1000);
+    play(child, [{ transform: "scale(.985)" }, { transform: "none" }], { duration: themeTime("--dur-slow"), easing: "--spring-pop" });
+  }
+  function swapText(element, text) {
+    if (element.textContent === text) return;
+    element.textContent = text;
+    play(element, [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: themeTime("--dur-base") });
+  }
 
   function feedTab() {
     return tab === "drops" || (tab === "home" && mode === "lite") ? "drops" : "work";
   }
 
-  function useCards(id, revision, html) {
+  // Swaps a list's authored markup. Source changes assemble with a stagger; live edits land in place.
+  function useCards(id, revision, html, { group = "", gentle = false } = {}) {
     const host = $(id);
     if (host.dataset.revision === revision) return;
-    host.innerHTML = html;
+    const before = [...host.children].map((child) => child.textContent);
+    const regroup = forceCascade || host.dataset.group !== group || !before.length;
+    setMarkup(host, html);
     host.dataset.revision = revision;
+    host.dataset.group = group;
+    const children = [...host.children];
+    if (regroup) cascade(children, { gentle });
+    else children.forEach((child, i) => { if (before[i] !== undefined && before[i] !== child.textContent) land(child); });
   }
 
   function renderCards() {
     const source = hasCaptured ? (wasLive ? "updated" : "saved") : "starter";
+    const group = hasCaptured ? "captured" : "starter";
     const workLive = state === "ready" && !pending.has("work");
     const dropsLive = state === "ready" && !pending.has("drops");
     const tag = '<span class="saved-tag">Saved</span>';
@@ -103,7 +184,7 @@
           '<strong>' + title + '</strong><p>' + (updated ? "Two pricing comparisons are ready to review." : detail) + '</p>' +
           '<div class="foot"><span class="meta">' + (updated ? "Step 6 of 7" : meta) + '</span></div></div></article>';
       });
-    useCards("work-cards", [source, option, workLive, pending.has("work")].join(), cards.join(""));
+    useCards("work-cards", [source, option, workLive, pending.has("work")].join(), cards.join(""), { group });
 
     const items = hasCaptured ? drops : [["Magican", "On this device", "Make your first Drop", "Pick any page and choose Drop page.", "Drop this page"],
       ["Magican", "On this device", "See what’s cooking", "Reviewed results will appear here as they arrive.", "Drop this page"]];
@@ -121,9 +202,10 @@
         (hasCaptured && !dropsLive && option === "loom" ? tag : "") + '</div>' +
         '<h4>' + title + '</h4><p>' + detail + '</p></header><div class="surface-middle">' + artifact + '</div>' +
         '<div class="decision"><span>' + (hasCaptured ? "Your approval" : "Available now") + '</span>' +
-        '<button type="button" class="paper-btn primary" data-drop-action="' + i + '">' + action + '</button></div></div></article>';
+        '<button type="button" class="paper-btn primary" data-mm-ripple data-drop-action="' + i + '">' + action + '</button></div></div></article>';
     });
-    useCards("drop-cards", [source, option, dropsLive, pending.has("drops")].join(), rendered.join(""));
+    // Drop cards carry an approval, so they assemble with the gentle spring and never bounce past rest.
+    useCards("drop-cards", [source, option, dropsLive, pending.has("drops")].join(), rendered.join(""), { group, gentle: true });
   }
 
   function renderLoom() {
@@ -141,16 +223,30 @@
       [option === "loom" ? "Last: " + saved : option === "orb" ? "Unconfirmed" : "Seen 09:41", "var(--ink-3)", "var(--fg-2)", false]
     ]));
     useCards("crew", [hasCaptured, live, option].join(), MagicanStudy4.crewRows(agents, statuses) ||
-      '<p class="search-origin">Crew appears once connected.</p>');
+      '<p class="search-origin">Crew appears once connected.</p>', { group: String(hasCaptured) });
     const lanes = live ? [MagicanStudy4.L.sleuth] : [];
     useCards("startup-lanes", [live, loomOpen].join(), lanes.map(item => MagicanStudy4.lane(item, loomOpen)).join("") ||
-      '<p class="search-origin">Run status appears when confirmed.</p>');
+      '<p class="search-origin">Run status appears when confirmed.</p>', { group: String(live) });
     const query = $("search").value.trim().toLowerCase();
     const matches = hasCaptured ? conversations.filter(([title]) => title.toLowerCase().includes(query)) : [];
     $("search-origin").textContent = live && stage !== "api" ? "Memory index online" : hasCaptured ? "Searching saved conversations" : "No saved conversations on this device";
-    useCards("conversations", [hasCaptured, query].join(), matches.map(([title, time]) =>
-      '<li class="conv"><span class="ct">' + title + '</span><span class="cm">' + time + '</span></li>').join("") ||
-      (query && hasCaptured ? '<li class="conv">No matches</li>' : ""));
+    // Conversation rows are built with DOM text so a typed query never reaches the parser.
+    const host = $("conversations");
+    const revision = [hasCaptured, query].join();
+    if (host.dataset.revision !== revision) {
+      host.dataset.revision = revision;
+      host.replaceChildren(...matches.map(([title, time]) => {
+        const row = document.createElement("li");
+        row.className = "conv";
+        const name = document.createElement("span"); name.className = "ct"; name.textContent = title;
+        const when = document.createElement("span"); when.className = "cm"; when.textContent = time;
+        row.append(name, when);
+        return row;
+      }));
+      if (!matches.length && query && hasCaptured) {
+        const row = document.createElement("li"); row.className = "conv"; row.textContent = "No matches"; host.append(row);
+      }
+    }
   }
 
   function renderBrowser() {
@@ -167,11 +263,75 @@
     $("sentence").placeholder = verb === "go"
       ? (tab === "web" ? webAddress : "Search or enter an address")
       : verb === "do" ? "Give Magican a job" : "Ask Magican to teach";
+    const wasHidden = $("magican-page").hidden;
+    const workWas = $("work-feed").hidden;
     $("web-page").hidden = tab !== "web";
     $("magican-page").hidden = tab === "web";
     $("work-feed").hidden = feedTab() !== "work";
     $("drop-feed").hidden = feedTab() !== "drops";
+    // Mode and tab switches: Magican paper rises into place. The web page itself never animates.
+    if (tab !== "web" && (wasHidden || workWas !== $("work-feed").hidden)) {
+      play(feedTab() === "work" ? $("work-feed") : $("drop-feed"),
+        [{ opacity: 0, transform: `translateY(${rise() / 2}px)` }, { opacity: 1, transform: "none" }], { duration: themeTime("--dur-base") });
+    }
   }
+
+  /* ---------------------------------------------------------------- narrated readiness */
+  // Real progress: each step is a service that has actually answered. The line says what is happening now.
+  function narration() {
+    const live = state === "ready";
+    const repairing = state === "degraded";
+    const failed = state === "failed";
+    let done = 1;
+    let active = 1;
+    let line = "";
+    if (state === "cold") { line = hasCaptured ? "Saved view on screen · Go works now" : "Starter cards on screen · Go works now"; }
+    else if (state === "connecting") { active = 2; line = "Starting the engine · Do, Teach and Drop wait in a queue"; }
+    else if (state === "snapshot") { done = 2; active = 2; line = hasCaptured ? "Saved view checked · still connecting to the crew" : "Still connecting · nothing saved on this device yet"; }
+    else if (live && stage === "api") { done = 4; active = 4; line = "Feed and Crew are live · warming search"; }
+    else if (live && stage === "memory") { done = 5; active = 5; line = "Search memory online · warming voice"; }
+    else if (live) { done = 6; active = -1; line = "Everything is ready"; }
+    else if (repairing) { done = 2; active = 2; line = "Reconnecting · attempt 2 of 3 · your saved view and requests stay"; }
+    else if (failed) { done = 2; active = -1; line = "Restart attempts used up · your saved view stays"; }
+    return { done, active, line, repairing, failed, complete: live && stage === "models" };
+  }
+
+  function buildNarration(host) {
+    host.classList.add("narr");
+    host.setAttribute("role", "status");
+    setMarkup(host, '<div class="narr-row"><ol class="narr-steps" aria-hidden="true">' +
+      STAGES.map((name) => '<li title="' + name + '"><i></i></li>').join("") +
+      '</ol><span class="narr-line"></span><span class="narr-time"></span></div>' +
+      '<div class="narr-track" aria-hidden="true"><i class="narr-fill"></i></div>');
+  }
+  const narrHosts = all("[data-narr]");
+  narrHosts.forEach(buildNarration);
+
+  function renderNarration() {
+    const n = narration();
+    for (const host of narrHosts) {
+      host.dataset.repair = String(n.repairing);
+      host.dataset.failed = String(n.failed);
+      host.classList.toggle("complete", n.complete);
+      host.querySelectorAll(".narr-steps li").forEach((step, i) => {
+        step.dataset.step = i < n.done ? "done" : i === n.active ? (n.repairing ? "repair" : "now") : n.failed && i === 2 ? "failed" : "todo";
+      });
+      host.querySelector(".narr-fill").style.transform = `scaleX(${(n.done / STAGES.length).toFixed(3)})`;
+      swapText(host.querySelector(".narr-line"), n.line);
+    }
+    tickTime();
+  }
+  function tickTime() {
+    const n = narration();
+    const seconds = n.complete && readyAfter ? readyAfter : (performance.now() - startedAt) / 1000;
+    const text = n.complete ? "ready in " + seconds.toFixed(1) + " s" : seconds < 10 ? seconds.toFixed(1) + " s" : Math.round(seconds) + " s";
+    for (const host of narrHosts) host.querySelector(".narr-time").textContent = text;
+  }
+  setInterval(() => {
+    if (document.hidden) return;
+    const n = narration();
+    if (!n.complete && !n.failed) tickTime();
+  }, 200);
 
   function renderStatus() {
     const live = state === "ready";
@@ -183,15 +343,15 @@
     $("state-caption").textContent = state === "snapshot" && !hasCaptured
       ? "Snapshot · This profile has no saved view. The feed keeps local starter cards until live data arrives."
       : descriptions[state];
-    for (const button of all(".choice-group button")) {
+    for (const button of all(".choice-group button[data-option], .choice-group button[data-mode]")) {
       button.setAttribute("aria-pressed", String(button.dataset.option === option || button.dataset.mode === mode));
     }
     for (const button of all("[data-jump]")) {
       if (button.dataset.jump === state) button.setAttribute("aria-current", "step");
       else button.removeAttribute("aria-current");
     }
-    $("motion-caption").textContent = previews[option] +
-      " Launch mark 1,000 ms (original score). Breath 1,600 ms (ease-in-out). Ready 520 ms (settle).";
+    const levelName = { full: "Full · everything alive", calm: "Calm · springs settle, no flourishes", still: "Still · no movement, expressions and colour stay" }[level()];
+    $("motion-caption").textContent = previews[option] + " Launch: the star drops in, notices and waves. Breath 1,600 ms. Ready 520 ms (settle). Motion: " + levelName + ".";
     $("pause").disabled = !playing;
     $("hold").setAttribute("aria-pressed", hold);
     $("saved-view").setAttribute("aria-pressed", useSavedView);
@@ -211,26 +371,33 @@
       degraded: hasCaptured ? "Saved · reconnecting" : "Reconnecting",
       failed: hasCaptured ? "Saved view" : "On this device",
     };
-    $("feed-subtitle").textContent = option === "feed" ? readiness[state] : "magican://home";
+    swapText($("feed-subtitle"), option === "feed" ? readiness[state] : "magican://home");
     $("feed-subtitle").classList.toggle("startup-cue", option === "feed");
-    $("drop-count").textContent = option === "feed" ? readiness[state]
-      : live && !pending.has("drops") ? "Live" : hasCaptured ? "Saved" : "On this device";
+    swapText($("drop-count"), option === "feed" ? readiness[state]
+      : live && !pending.has("drops") ? "Live" : hasCaptured ? "Saved" : "On this device");
     $("drop-count").classList.toggle("startup-cue", option === "feed");
-    $("work-source").textContent = live && !pending.has("work") ? "Live feed"
+    swapText($("work-source"), live && !pending.has("work") ? "Live feed"
       : !hasCaptured ? "On this device" : option === "orb" ? "From last session · 09:41"
-      : option === "loom" ? "Saved activity" : "Last saved at 09:41";
-    $("cooking").textContent = live && !pending.has("drops") ? "Cooking · IELTS leads"
-      : hasCaptured ? "Last seen · IELTS leads" : "Reviewed results appear here";
+      : option === "loom" ? "Saved activity" : "Last saved at 09:41");
+    swapText($("cooking"), live && !pending.has("drops") ? "Cooking · IELTS leads"
+      : hasCaptured ? "Last seen · IELTS leads" : "Reviewed results appear here");
     $("work-feed").querySelector("[data-new]").hidden = !pending.has("work");
     $("drop-feed").querySelector("[data-new]").hidden = !pending.has("drops");
     const failed = state === "failed";
     const loomRecovery = failed && option === "loom" && loomOpen;
     const orbRecovery = failed && option === "orb" && orbOpen;
     const feedRecovery = failed && !loomRecovery && !orbRecovery;
-    $("loom-recovery").hidden = !loomRecovery;
-    $("orb-recovery").hidden = !orbRecovery;
-    $("work-recovery").hidden = !feedRecovery || feedTab() !== "work";
-    $("drop-recovery").hidden = !feedRecovery || feedTab() !== "drops";
+    reveal($("loom-recovery"), loomRecovery);
+    reveal($("orb-recovery"), orbRecovery);
+    reveal($("work-recovery"), feedRecovery && feedTab() === "work");
+    reveal($("drop-recovery"), feedRecovery && feedTab() === "drops");
+    renderNarration();
+  }
+  // Recovery cards grow out of the narration line (chip → card) instead of popping in.
+  function reveal(element, show) {
+    const was = !element.hidden;
+    element.hidden = !show;
+    if (show && !was) play(element, [{ opacity: 0, transform: "translateY(-6px) scale(.94)" }, { opacity: 1, transform: "none" }], { duration: themeTime("--dur-slow"), easing: "--spring-gentle" });
   }
 
   function renderRequests() {
@@ -238,8 +405,8 @@
     const accepted = requests.length - queued;
     const receipt = [queued ? count(queued, "queued request", "queued requests") : "", accepted ? accepted + " accepted" : ""].filter(Boolean).join(" · ");
     const latest = requests.at(-1);
-    $("queue-label").textContent = !latest ? "" : option === "feed" ? latest.label + (latest.accepted ? " · Accepted" : " · Queued")
-      : option === "loom" ? receipt : lastRequest || receipt;
+    swapText($("queue-label"), !latest ? "" : option === "feed" ? latest.label + (latest.accepted ? " · Accepted" : " · Queued")
+      : option === "loom" ? receipt : lastRequest || receipt);
     $("queue-toggle").hidden = requests.length === 0;
     $("queue-toggle").textContent = option === "loom" ? "View queue" : "Requests";
     $("queue-toggle").setAttribute("aria-expanded", queueOpen);
@@ -257,6 +424,7 @@
     renderStatus();
     renderCards();
     renderRequests();
+    forceCascade = false;
   }
 
   function openTab(next, push = true) {
@@ -284,41 +452,44 @@
     lastRequest = (kind === "drop" ? "Drop" : kind === "do" ? "Do" : "Teach") + (accepted ? " accepted" : " queued here");
     if (kind === "voice") lastRequest = accepted ? "Listen accepted" : "Listen queued here";
     renderRequests();
+    // Every request answers back within 100 ms: the receipt rises and the star notices.
+    play($("queue-label"), [{ opacity: 0, transform: "translateY(8px) scale(.96)" }, { opacity: 1, transform: "none" }], { duration: themeTime("--dur-base"), easing: "--spring-pop" });
+    acknowledge();
   }
 
   function workAccepted() {
+    let changed = false;
     for (const request of requests) {
       if (request.accepted || (request.kind !== "drop" && stage !== "models")) continue;
       request.accepted = true;
+      changed = true;
       if (request.kind === "voice") listening = true;
     }
     if (requests.length && requests.at(-1).accepted) lastRequest = "Latest request accepted";
+    return changed;
   }
 
   function cue(value) {
-    delete frame.dataset.motion;
+    delete frame.dataset.cue;
     if (!value) return;
     // Start a fresh CSS animation even if Replay is pressed twice in a row.
     void frame.offsetWidth;
-    frame.dataset.motion = value;
+    frame.dataset.cue = value;
   }
 
+  // The launch moment: the star drops in, notices you and waves. Still keeps the wave as an expression only.
   function launch() {
-    for (const mark of marks) {
-      mark.getAnimations({ subtree: true }).forEach((animation) => animation.cancel());
-    }
-    if (motion.matches || tab === "web") return;
-    const mark = marks[feedTab() === "work" ? 0 : 1];
-    const settle = getComputedStyle(frame).getPropertyValue("--ease-settle").trim();
-    MagicanLaunchMark.play(MagicanLaunchMark.parts(mark), mark.offsetWidth, {
-      A: (element, frames, timing) => {
-        const ease = timing.ease || "--ease-settle";
-        const easing = ease.startsWith("--") ? getComputedStyle(frame).getPropertyValue(ease).trim() : ease;
-        return element.animate(frames, { duration: timing.dur, delay: timing.delay || 0, fill: "both", easing: easing || settle });
-      },
-      at: (ms) => ms,
-      ms: themeTime,
-    });
+    for (const mark of marks) mark.getAnimations().forEach((animation) => animation.cancel());
+    if (tab === "web") { starScript("idle"); return; }
+    play(visibleMark(), [{ opacity: 0, transform: "translateY(-30px) scale(.55)" }, { opacity: 1, transform: "none" }],
+      { duration: themeTime("--dur-slow") + 160, easing: "--spring-bouncy" });
+    starScript(160, "notice", "wave", restPose());
+  }
+
+  function celebrateReady() {
+    const mark = visibleMark();
+    if (M && tab !== "web") M.burst(mark, mark.offsetWidth / 2, mark.offsetHeight / 2, "ring", 170);
+    starScript("present", restPose());
   }
 
   function stopRun() {
@@ -333,12 +504,15 @@
     state = next;
     if (next !== "ready") listening = false;
     if (playing && next === "failed") stopRun();
+    else if (!playing) startedAt = performance.now() - elapsedAt[next] * 1000;
 
     if (next === "cold") {
       hasCaptured = useSavedView;
       wasLive = false;
       pending.clear();
       stage = "starting";
+      forceCascade = true;
+      readyAfter = 0;
     } else if (next === "snapshot" || next === "degraded" || next === "failed") {
       // No private cache is fabricated on a cold connection that failed before a snapshot.
       if (next === "snapshot" && useSavedView) hasCaptured = true;
@@ -352,13 +526,25 @@
       stage = "api";
       workAccepted();
       serviceTimers = [
-        setTimeout(() => { stage = "memory"; renderLoom(); }, themeTime("--dur-base")),
-        setTimeout(() => { stage = "models"; workAccepted(); renderStatus(); renderRequests(); }, themeTime("--dur-halo")),
+        setTimeout(() => { stage = "memory"; renderLoom(); renderNarration(); }, themeTime("--dur-base")),
+        setTimeout(() => {
+          stage = "models";
+          readyAfter = (performance.now() - startedAt) / 1000;
+          const accepted = workAccepted();
+          renderStatus();
+          renderRequests();
+          // Queued requests are accepted: a small win on paper.
+          starScript(accepted ? "present" : "idle", "idle");
+        }, themeTime("--dur-halo")),
       ];
     }
 
     render();
     if (next === "cold") launch();
+    else if (next === "ready" && previous !== "ready") celebrateReady();
+    else if (next === "degraded") starScript("shrug", "think");
+    else if (next === "failed") starScript("shrug", "idle");
+    else if (next !== previous || startBreath) starScript(next === "connecting" ? 300 : 0, restPose());
     if (next === "connecting" && (previous !== "connecting" || startBreath)) cue("breath");
     else if (next === "ready" && !["ready", "degraded"].includes(previous)) cue("ready");
     else if (next !== "snapshot" || previous !== "connecting") cue("");
@@ -367,10 +553,11 @@
   function replay() {
     stopRun();
     playing = true;
+    startedAt = performance.now();
     let step = 0;
     const seconds = [
-      themeTime("--dur-launch"), themeTime("--dur-launch"), themeTime("--dur-halo"),
-      2 * themeTime("--dur-halo"), themeTime("--dur-halo"),
+      themeTime("--dur-launch") + 600, themeTime("--dur-launch"), themeTime("--dur-halo"),
+      2 * themeTime("--dur-halo") + 400, themeTime("--dur-halo") + 400,
     ];
     function advance() {
       setState(keys[step]);
@@ -382,6 +569,7 @@
   function retry() {
     stopRun();
     const saved = hasCaptured;
+    acknowledge();
     setState("connecting", { startBreath: true });
     replayTimer = setTimeout(() => {
       if (saved) setState("snapshot");
@@ -391,6 +579,35 @@
     else if (loomOpen && option === "loom") $("loom-toggle").focus();
     else document.querySelector(".topbar .tab.active").focus();
   }
+
+  /* ---------------------------------------------------------------- tilt and light on feed cards */
+  // Playful paper only: work cards tilt toward the cursor and catch the light in Full. Calm keeps the light.
+  $("work-cards").addEventListener("pointermove", (event) => {
+    const card = event.target.closest(".post");
+    if (!card || level() === "still") return;
+    const box = card.getBoundingClientRect();
+    const px = (event.clientX - box.left) / box.width;
+    const py = (event.clientY - box.top) / box.height;
+    card.style.setProperty("--mx", (px * 100).toFixed(1) + "%");
+    card.style.setProperty("--my", (py * 100).toFixed(1) + "%");
+    card.style.transform = level() === "full" ? `perspective(900px) rotateX(${((0.5 - py) * 5).toFixed(2)}deg) rotateY(${((px - 0.5) * 6).toFixed(2)}deg)` : "";
+  });
+  $("work-cards").addEventListener("pointerout", (event) => {
+    const card = event.target.closest(".post");
+    if (card && !card.contains(event.relatedTarget)) card.style.transform = "";
+  });
+
+  /* ---------------------------------------------------------------- motion setting (review control) */
+  function paintMotion() {
+    for (const button of all("[data-motion-level]")) button.setAttribute("aria-pressed", String(button.dataset.motionLevel === level()));
+  }
+  all("[data-motion-level]").forEach((button) => button.addEventListener("click", () => { if (M) M.setLevel(button.dataset.motionLevel); }));
+  if (M) M.onLevel(() => { paintMotion(); renderStatus(); });
+  paintMotion();
+
+  /* ---------------------------------------------------------------- ambient layer behind Magican paper */
+  // One ambient layer per window, behind the feed only. Never behind the web page. Off in Calm and Still.
+  if (M) M.ambient($("magican-page"), 7);
 
   all("[data-option]").forEach((button) => button.addEventListener("click", () => {
     option = button.dataset.option;
@@ -403,6 +620,7 @@
     if (tab !== "web") openTab("home");
     loomOpen = mode === "work" && tab !== "web";
     render();
+    starScript("notice", restPose());
   }));
   all("[data-jump]").forEach((button) => button.addEventListener("click", () => {
     stopRun();
@@ -420,6 +638,7 @@
     renderBrowser();
   }));
   all("[data-retry]").forEach((button) => button.addEventListener("click", retry));
+  all("[data-browse]").forEach((button) => button.addEventListener("click", () => openTab("web")));
   all("[data-new]").forEach((button) => button.addEventListener("click", () => {
     pending.delete(feedTab());
     hold = false;
@@ -461,7 +680,7 @@
     for (const timer of serviceTimers) clearTimeout(timer);
     serviceTimers = [];
     cue("");
-    for (const mark of marks) mark.getAnimations({ subtree: true }).forEach((animation) => animation.cancel());
+    for (const mark of marks) mark.getAnimations().forEach((animation) => animation.cancel());
     renderStatus();
     $("replay").focus();
   });
@@ -476,4 +695,5 @@
     render();
   });
   render();
+  starScript(restPose());
 })();

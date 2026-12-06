@@ -1,0 +1,1813 @@
+<!doctype html>
+<html lang="en" data-ui="light" data-motion="full">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motion and Delight</title>
+<link rel="icon" href="data:,">
+<!--
+  Magican browser · motion and delight · DESIGN PROPOSAL v0.1
+  Self-contained: no external fonts, scripts or images. The logo layers below are cut, by script,
+  from A's approved art (chrome/app/theme/chromium/product_logo.svg on int/v1, a 1024px PNG inside an SVG).
+  Recomposited, the layers match the original within 2/255 per channel. No geometry is redrawn.
+  URL params: ?theme=<id> (same ids as Study 4), ?motion=reduce|full, ?speed=0.25
+-->
+<link rel="stylesheet" href="launch-mark.css">
+<style>
+  :root {
+    /* driver hues: meanings, reserved (design language §Color) */
+    --you: #22c58b; --agent: #8f72ff; --needs: #f5a524; --done: #5aa9ff; --peer: #ff6b6b; --rec: #ff4d5e;
+
+    /* frame + paper specimen defaults; the theme painter overwrites these on #th */
+    --ink-0: #0c0d10; --ink-1: #121318; --ink-2: #181a21; --ink-3: #20232c; --ink-4: #2a2e39;
+    --line: #2c303c; --line-soft: #1f222b; --fg: #eef0f4; --fg-2: #a3a9b8; --fg-3: #6b7284;
+    --mg-bg: #fff9f4; --mg-surface: #fff4ec; --mg-card: #ffffff; --mg-line: #f1e4dc;
+    --mg-ink: #2b2230; --mg-ink-2: #716577; --mg-coral: #e8505f; --mg-teal: #2f9e78; --mg-plum: #7a5cf0; --mg-on-accent: #fff;
+
+    /* type: no web fonts. The frame ships in the system font (design language §Type). */
+    --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    --display: "Instrument Serif", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --mg-font: "Nunito", ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+    --mg-display: "Fredoka", ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+
+    /* ===== MOTION TOKENS (base values) =====
+       JS rewrites --dur-*, --stagger*, --delay-* for slow motion and zeroes the one-shot ones for reduced motion.
+       Names match unified-ui app.css where a token already exists (--dur-quick/base/slow, --spring-*, --ease-settle, --spring-pop). */
+    --dur-press: 120ms; --dur-quick: 160ms; --dur-base: 280ms; --dur-handoff: 350ms; --dur-slow: 520ms;
+    --dur-reward: 900ms; --dur-launch: 1000ms; --dur-intro: 2400ms;
+    --dur-halo: 1600ms; --dur-think: 1200ms; --dur-shimmer: 1400ms;
+    --stagger: 40ms; --stagger-tight: 24ms; --delay-think: 300ms;
+    --rise: 8px;
+    --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+    --ease-inout: cubic-bezier(0.45, 0, 0.55, 1);
+    --spring-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --spring-snappy: linear(0, 0.2 6%, 0.6 14%, 0.93 24%, 1.04 32%, 1.03 40%, 1 52%, 1);
+    --spring-gentle: linear(0, 0.12 8%, 0.45 20%, 0.8 34%, 0.97 48%, 1.01 62%, 1);
+    --spring-bouncy: linear(0, 0.25 5%, 0.75 13%, 1.08 22%, 1.12 28%, 1.02 40%, 0.98 50%, 1.01 62%, 1);
+  }
+  /* no-JS fallback; with JS the same rule is applied through data-motion */
+  @media (prefers-reduced-motion: reduce) {
+    :root { --dur-press: 0ms; --dur-quick: 0ms; --dur-base: 0ms; --dur-handoff: 0ms; --dur-slow: 0ms; --dur-reward: 0ms; --dur-launch: 0ms; --dur-intro: 0ms; --stagger: 0ms; --stagger-tight: 0ms;
+      --spring-snappy: linear(0, 1); --spring-gentle: linear(0, 1); --spring-bouncy: linear(0, 1); }
+  }
+
+  /* the document around the specimens follows the theme's mode */
+  html[data-ui="light"] { --p-bg: #f3f1ec; --p-card: #ffffff; --p-card-2: #f7f5f0; --p-line: #dcd6ca; --p-line-soft: #e9e4da; --p-fg: #1b1a17; --p-fg-2: #55524b; --p-fg-3: #8a857b; --p-em: #5a3fd0; --p-code: #ece8e0; --p-shadow: 0 24px 60px -34px rgb(40 30 60 / 30%); --p-warn: #9a5a00; }
+  html[data-ui="dark"] { --p-bg: #0c0d10; --p-card: #121318; --p-card-2: #16181e; --p-line: #2c303c; --p-line-soft: #1f222b; --p-fg: #eef0f4; --p-fg-2: #a3a9b8; --p-fg-3: #6b7284; --p-em: #cbbcff; --p-code: #20232c; --p-shadow: 0 30px 70px -36px rgb(0 0 0 / 70%); --p-warn: #f2b45a; }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-padding-top: 76px; }
+  body {
+    background: radial-gradient(1100px 520px at 8% -8%, color-mix(in srgb, var(--agent) 7%, transparent), transparent 60%), var(--p-bg);
+    color: var(--p-fg); font: 400 14px/1.55 var(--ui); -webkit-font-smoothing: antialiased; min-height: 100vh;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  button:focus-visible, a:focus-visible, [role="button"]:focus-visible { outline: 2px solid var(--p-em); outline-offset: 2px; border-radius: 6px; }
+  code { font-family: var(--mono); font-size: .86em; background: var(--p-code); padding: 1px 5px; border-radius: 4px; color: var(--p-fg); overflow-wrap: anywhere; }
+  a { color: inherit; }
+  .deck { max-width: 1280px; margin: 0 auto; padding: 28px 24px 120px; }
+
+  /* ---------- control bar ---------- */
+  .bar { position: sticky; top: 0; z-index: 60; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); background: color-mix(in srgb, var(--p-bg) 86%, transparent); border-bottom: 1px solid var(--p-line-soft); }
+  .bar-in { max-width: 1280px; margin: 0 auto; padding: 9px 24px; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+  .bar .brand { font: 400 19px/1 var(--display); letter-spacing: -.01em; margin-right: auto; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .bar .brand small { font: 500 10px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--p-em); border: 1px solid currentColor; border-radius: 999px; padding: 3px 6px; }
+  .k { font: 500 10px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--p-fg-3); }
+  .ctl-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--p-card-2); border: 1px solid var(--p-line); }
+  .seg button { font: 600 11.5px/1 var(--ui); padding: 6px 10px; border-radius: 6px; color: var(--p-fg-3); transition: background-color var(--dur-press) ease, color var(--dur-press) ease; }
+  .seg button[aria-pressed="true"] { background: var(--p-fg); color: var(--p-bg); }
+  .swatches { display: flex; flex-wrap: wrap; gap: 4px; }
+  .sw { display: flex; border-radius: 999px; padding: 2px; border: 1px solid var(--p-line); background: var(--p-card); }
+  .sw button { width: 20px; height: 16px; position: relative; background: var(--bg); border: 1px solid rgb(127 127 127 / 25%); }
+  .sw button:first-child { border-radius: 999px 0 0 999px; border-right: 0; }
+  .sw button:last-child { border-radius: 0 999px 999px 0; }
+  .sw button::after { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--ac); }
+  .sw button[aria-pressed="true"] { outline: 2px solid var(--p-fg); outline-offset: 1px; z-index: 1; }
+  .meter { font: 500 11px/1 var(--mono); color: var(--p-fg-3); padding: 6px 9px; border-radius: 7px; border: 1px dashed var(--p-line); min-width: 190px; text-align: center; white-space: nowrap; }
+  .meter b { color: var(--p-fg); font-weight: 600; }
+  .meter.live { border-style: solid; border-color: color-mix(in srgb, var(--p-fg-3) 50%, transparent); }
+  .themeName { font: 600 12px/1 var(--ui); color: var(--p-fg); min-width: 104px; }
+
+  /* ---------- hero ---------- */
+  .kicker { font: 500 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--p-fg-3); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .kicker i { width: 18px; height: 1px; background: var(--p-fg-3); display: inline-block; }
+  .proposal { font: 600 10px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 4px 7px; border-radius: 999px; border: 1px solid currentColor; color: var(--p-em); white-space: nowrap; }
+  h1 { font: 400 clamp(40px, 5.6vw, 74px)/.98 var(--display); letter-spacing: -.015em; margin: 18px 0 16px; max-width: 1000px; }
+  h1 em, h2 em { font-style: italic; color: var(--p-em); }
+  .stance { font: 400 clamp(18px, 2vw, 23px)/1.42 var(--display); color: var(--p-fg-2); max-width: 880px; }
+  .stance b { font-weight: 400; color: var(--p-fg); }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 22px; }
+  .toc a { font: 600 12px/1 var(--ui); text-decoration: none; padding: 7px 11px; border-radius: 999px; border: 1px solid var(--p-line); color: var(--p-fg-2); transition: border-color var(--dur-press) ease, color var(--dur-press) ease; }
+  .toc a:hover { border-color: var(--p-fg-3); color: var(--p-fg); }
+
+  /* hero ruler: every one-shot duration token on one millisecond line */
+  .ruler { position: relative; margin: 40px 8px 6px; height: 92px; cursor: pointer; }
+  .ruler .axis { position: absolute; left: 0; right: 0; top: 45px; height: 1px; background: var(--p-line); }
+  .ruler .tick { position: absolute; top: 39px; width: 1px; height: 13px; background: var(--p-fg-3); }
+  .ruler .tick.minor { top: 42px; height: 7px; opacity: .5; }
+  .ruler .lab { position: absolute; transform: translateX(-50%); font: 500 10.5px/1.25 var(--mono); color: var(--p-fg-2); text-align: center; white-space: nowrap; }
+  .ruler .lab b { display: block; color: var(--p-fg); font-weight: 600; }
+  .ruler .lab.up { bottom: 56px; } .ruler .lab.dn { top: 58px; }
+  .ruler .dot { position: absolute; top: 40px; left: 0; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; background: var(--p-fg); opacity: 0; }
+  .ruler .end { position: absolute; right: 0; top: 58px; font: 500 10.5px/1 var(--mono); color: var(--p-fg-3); }
+
+  /* ---------- sections ---------- */
+  section { margin-top: 84px; }
+  h2 { font: 400 clamp(32px, 3.4vw, 44px)/1.04 var(--display); margin: 10px 0 10px; letter-spacing: -.01em; }
+  .lede { color: var(--p-fg-2); max-width: 820px; font-size: 15px; margin-bottom: 26px; }
+  .lede strong { color: var(--p-fg); font-weight: 600; }
+  .card { background: var(--p-card); border: 1px solid var(--p-line-soft); border-radius: 16px; padding: 20px; }
+
+  .principles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; counter-reset: p; }
+  .pr { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 14px; }
+  .pr.wide { grid-column: 1 / -1; }
+  .pr::before { counter-increment: p; content: counter(p, decimal-leading-zero); font: 400 30px/1 var(--display); color: var(--p-fg-3); }
+  .pr h3 { font-size: 16.5px; font-weight: 600; margin-bottom: 4px; }
+  .pr p { color: var(--p-fg-2); font-size: 13.5px; }
+  .pr .tie { font: 500 10.5px/1.3 var(--mono); color: var(--p-fg-3); margin-top: 8px; }
+  .pr .still { font-size: 12.5px; margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--p-line); color: var(--p-fg-2); }
+  .pr .still b { font: 600 10px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; display: block; margin-bottom: 3px; color: var(--p-fg-3); }
+
+  /* ---------- tokens ---------- */
+  .tbl-wrap { overflow-x: auto; border-radius: 16px; border: 1px solid var(--p-line-soft); background: var(--p-card); }
+  .tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 1040px; }
+  .tbl th, .tbl td { text-align: left; padding: 9px 12px; border-top: 1px solid var(--p-line-soft); vertical-align: top; color: var(--p-fg-2); }
+  .tbl th { font: 500 10px/1.2 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--p-fg-3); border-top: 0; background: var(--p-card-2); }
+  .tbl td:first-child code { font-weight: 600; white-space: nowrap; }
+  .tbl td.v { font-family: var(--mono); font-size: 11.5px; color: var(--p-fg); }
+  .tbl tr.grp td { background: var(--p-card-2); font: 600 10.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--p-fg-3); padding: 8px 12px; }
+  .st { font: 600 10px/1 var(--mono); padding: 3px 6px; border-radius: 999px; white-space: nowrap; display: inline-block; }
+  .st.exists { background: color-mix(in srgb, var(--p-fg-3) 18%, transparent); color: var(--p-fg-2); }
+  .st.lang { color: var(--p-fg-2); border: 1px dashed var(--p-line); }
+  .st.new { color: var(--p-em); border: 1px solid currentColor; }
+  .src { font-size: 11px; color: var(--p-fg-3); margin-top: 3px; }
+  .curve { width: 74px; height: 40px; display: block; }
+  .curve .ax { stroke: var(--p-line); }
+  .curve .c { stroke: var(--p-fg); fill: none; stroke-width: 1.6; }
+  .curve .ph { stroke: var(--p-em); fill: none; stroke-width: 1.2; stroke-dasharray: 2 2; }
+  .runner { position: relative; width: 120px; height: 14px; border-radius: 999px; background: var(--p-card-2); border: 1px solid var(--p-line); cursor: pointer; margin-top: 4px; }
+  .runner i { position: absolute; left: 2px; top: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--p-fg); }
+  .notes3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+  .notes3 h4 { font-size: 14px; margin-bottom: 6px; }
+  .notes3 p, .notes3 li { font-size: 12.8px; color: var(--p-fg-2); }
+  pre.code { font: 400 11.5px/1.55 var(--mono); background: var(--p-card-2); border: 1px solid var(--p-line-soft); border-radius: 10px; padding: 10px 12px; overflow-x: auto; color: var(--p-fg); margin-top: 8px; white-space: pre; }
+
+  /* ---------- moments ---------- */
+  .moments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .demo { background: var(--p-card); border: 1px solid var(--p-line-soft); border-radius: 18px; padding: 16px; display: grid; gap: 12px; align-content: start; box-shadow: var(--p-shadow); min-width: 0; }
+  .demo.wide { grid-column: 1 / -1; }
+  .demo-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .demo-h .n { font: 400 24px/1 var(--display); color: var(--p-fg-3); }
+  .demo-h h3 { font-size: 17px; font-weight: 600; letter-spacing: -.005em; }
+  .demo-h .tags { display: flex; gap: 5px; flex-wrap: wrap; margin-left: auto; }
+  .tag { font: 600 10px/1 var(--mono); letter-spacing: .04em; padding: 4px 7px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--p-line); color: var(--p-fg-2); }
+  .tag.where { background: var(--p-card-2); }
+  .tag.prop { color: var(--p-em); border-color: currentColor; }
+  .tag.unbuilt { color: var(--p-warn); border-color: currentColor; border-style: dashed; }
+  .tag.kept { color: var(--p-fg-3); border-style: dashed; }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .ctl button { font: 600 12px/1 var(--ui); padding: 8px 11px; border-radius: 9px; border: 1px solid var(--p-line); background: var(--p-card-2); color: var(--p-fg); transition: border-color var(--dur-press) ease, background-color var(--dur-press) ease, color var(--dur-press) ease; }
+  .ctl button:hover { border-color: var(--p-fg-3); }
+  .ctl button.pri, .ctl button[aria-pressed="true"] { background: var(--p-fg); color: var(--p-bg); border-color: var(--p-fg); }
+  .ctl .sep { width: 1px; height: 22px; background: var(--p-line); margin: 0 4px; }
+  .ctl small { color: var(--p-fg-3); font-size: 11.5px; }
+  .spec { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 6px 12px; font-size: 12.6px; }
+  .spec dt { font: 500 10px/1.6 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--p-fg-3); }
+  .spec dd { color: var(--p-fg-2); }
+  .spec dd b { color: var(--p-fg); font-weight: 600; }
+  :is(.spec, .tbl, .ctl) code { white-space: nowrap; overflow-wrap: normal; }
+  :is(.principles, .notes3, .open, .moments, .logobench, .budget, .demo, .lside) > * { min-width: 0; }
+
+  /* the score: the choreography drawn to scale; the same table drives the demo */
+  .score { border: 1px solid var(--p-line-soft); border-radius: 12px; padding: 8px 10px 6px; background: var(--p-card-2); position: relative; overflow: hidden; }
+  .score .row { display: grid; grid-template-columns: 170px minmax(0, 1fr) 196px; gap: 10px; align-items: center; height: 19px; }
+  .score .row span { font-size: 11px; color: var(--p-fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .score .row em { font: 500 9.5px/1.3 var(--mono); font-style: normal; color: var(--p-fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .score .lane { position: relative; height: 9px; border-radius: 3px; background: color-mix(in srgb, var(--p-fg) 5%, transparent); }
+  .score .lane i { position: absolute; top: 0; height: 9px; border-radius: 3px; background: color-mix(in srgb, var(--p-fg) 30%, transparent); }
+  .score .lane i.loop { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--p-fg) 30%, transparent) 0 6px, transparent 6px 9px); }
+  .score .foot { display: flex; justify-content: space-between; font: 500 9.5px/1 var(--mono); color: var(--p-fg-3); margin: 4px 206px 0 180px; }
+  .score .ph { position: absolute; top: 4px; bottom: 16px; width: 1.5px; background: var(--p-em); left: 0; opacity: 0; pointer-events: none; }
+  .score .reduced { display: none; font-size: 11.5px; color: var(--p-fg-2); padding: 6px 0 2px; }
+  html[data-motion="reduce"] .score .reduced { display: block; }
+  html[data-motion="reduce"] .score .ph { display: none; }
+
+  /* ---------- specimen materials (all scoped to #th, which the theme painter paints) ---------- */
+  .fr { background: var(--ink-2); color: var(--fg); font: 400 12.5px/1.4 var(--ui); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; position: relative; }
+  .pp { background: var(--mg-bg); color: var(--mg-ink); font: 500 13px/1.45 var(--mg-font); border: 1px solid var(--mg-line); border-radius: 14px; overflow: hidden; position: relative; }
+  .web { background: #f6f8fb; color: #334155; font: 400 12px/1.5 -apple-system, system-ui, sans-serif; position: relative; }
+  .web .wl { height: 8px; border-radius: 4px; background: #dfe5ee; margin: 8px 0; }
+  .web .wh { height: 14px; width: 46%; border-radius: 4px; background: #c9d2df; margin: 4px 0 12px; }
+  .web .note { position: absolute; right: 10px; bottom: 8px; font: 600 10px/1 var(--mono); color: #64748b; background: #fff; border: 1px solid #e2e8f0; border-radius: 999px; padding: 4px 7px; }
+
+  .tabs { display: flex; gap: 3px; align-items: flex-end; padding: 8px 10px 0; background: var(--ink-2); border-bottom: 1px solid var(--line-soft); min-height: 44px; position: relative; overflow: hidden; }
+  .tab { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; border-radius: 10px 10px 0 0; color: var(--fg-2); font-size: 12.5px; font-weight: 500; white-space: nowrap; border: 1px solid transparent; border-bottom: 0; min-width: 0; flex: 0 1 190px; position: relative; }
+  .tab.active { background: var(--ink-1); color: var(--fg); border-color: var(--line-soft); }
+  .tab.run { border-style: dashed; border-color: color-mix(in srgb, var(--agent) 50%, transparent); }
+  .tab.run.needs { border-color: color-mix(in srgb, var(--needs) 60%, transparent); }
+  .tab.run.done { border-color: color-mix(in srgb, var(--done) 50%, transparent); }
+  .tab .t { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+  .fav { width: 16px; height: 16px; flex: none; display: grid; place-items: center; font-size: 11px; position: relative; }
+  .drv { --d: var(--fg-3); position: relative; flex: none; height: 18px; padding: 0 7px 0 5px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; font: 600 10px/1 var(--ui); color: var(--d); background: color-mix(in srgb, var(--d) 16%, transparent); transition: color var(--dur-quick) ease, background-color var(--dur-quick) ease; white-space: nowrap; }
+  .drv::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .drv.you { --d: var(--you); } .drv.agent { --d: var(--agent); } .drv.needs { --d: var(--needs); } .drv.done { --d: var(--done); } .drv.peer { --d: var(--peer); }
+  #th.lf .drv { color: color-mix(in srgb, var(--d) 58%, #000); background: color-mix(in srgb, var(--d) 20%, #fff); }
+  .drv.needs::after { content: ""; position: absolute; inset: -3px; border-radius: 999px; border: 1.5px solid var(--needs); animation: halo var(--dur-halo) var(--ease-settle) infinite; pointer-events: none; }
+  @keyframes halo { from { transform: scale(.94); opacity: .85; } to { transform: scale(1.3, 1.6); opacity: 0; } }
+  .mark { display: inline-block; width: 14px; height: 14px; background: currentColor; -webkit-mask: var(--mono-mark) center / contain no-repeat; mask: var(--mono-mark) center / contain no-repeat; flex: none; }
+
+  /* strip + wheel (native, Phase 4) */
+  .strip { --d: var(--fg-3); display: flex; align-items: center; gap: 12px; padding: 8px 12px; min-height: 44px; font-size: 12.5px; border-bottom: 1px solid color-mix(in srgb, var(--d) 40%, transparent); background-color: color-mix(in srgb, var(--d) 13%, var(--ink-1)); color: color-mix(in srgb, var(--d) 28%, var(--fg)); transition: background-color var(--dur-base) var(--ease-settle), border-color var(--dur-base) var(--ease-settle), color var(--dur-base) var(--ease-settle); position: relative; }
+  .strip.you { --d: var(--you); } .strip.agent { --d: var(--agent); } .strip.needs { --d: var(--needs); } .strip.done { --d: var(--done); }
+  #th.lf .strip { color: color-mix(in srgb, var(--d) 45%, var(--fg)); }
+  .strip .msg { flex: 1; min-width: 0; position: relative; height: 18px; }
+  .strip .msg > span { position: absolute; inset: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .strip .msg b { font-weight: 600; }
+  .strip .sbtn { height: 26px; padding: 0 10px; border-radius: 7px; font-size: 11.5px; font-weight: 600; border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg); white-space: nowrap; }
+  .wheel { display: inline-grid; grid-template-columns: 1fr 1fr; position: relative; background: color-mix(in srgb, var(--ink-0) 70%, transparent); border-radius: 999px; padding: 3px; border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); flex: none; }
+  #th.lf .wheel { background: rgb(0 0 0 / 6%); border-color: rgb(0 0 0 / 10%); }
+  .wheel > span { position: relative; z-index: 1; padding: 5px 13px; font-size: 11.5px; font-weight: 700; border-radius: 999px; letter-spacing: .03em; color: color-mix(in srgb, var(--fg) 60%, transparent); text-align: center; transition: color var(--dur-quick) ease; }
+  .wheel .knob { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 999px; background: var(--you); transition: transform var(--dur-handoff) var(--spring-snappy), background-color var(--dur-quick) ease, opacity var(--dur-quick) ease; }
+  .wheel .notch { position: absolute; left: calc(50% - 7px); top: calc(50% - 7px); width: 14px; height: 14px; border-radius: 50%; background: var(--needs); transform: scale(0); transition: transform var(--dur-base) var(--spring-pop); z-index: 2; }
+  .wheel .notch::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid var(--needs); opacity: 0; }
+  .wheel[data-held="you"] > span:first-of-type { color: #0c0d10; }
+  .wheel[data-held="agent"] .knob { background: var(--agent); transform: translateX(100%); }
+  .wheel[data-held="agent"] > span:last-of-type { color: #fff; }
+  .wheel[data-held="none"] .knob { opacity: 0; transform: translateX(50%) scale(.3); }
+  .wheel[data-held="none"] .notch { transform: scale(1); }
+  .wheel[data-held="none"] .notch::after { animation: halo-dot var(--dur-halo) var(--ease-settle) infinite; }
+  .wheel.decay[data-held="none"] .notch::after { animation: halo-dot-decay calc(var(--dur-halo) * 4) var(--ease-settle) infinite; }
+  @keyframes halo-dot { from { transform: scale(.9); opacity: .9; } to { transform: scale(1.9); opacity: 0; } }
+  @keyframes halo-dot-decay { 0% { transform: scale(.9); opacity: .9; } 25% { transform: scale(1.9); opacity: 0; } 100% { transform: scale(1.9); opacity: 0; } }
+
+  /* ring (Loom lane, unified-ui in Phase 3) */
+  .ring { --d: var(--agent); width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; position: relative; font: 700 11px/1 var(--ui); color: var(--d); flex: none; transition: color var(--dur-quick) ease; }
+  .ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+  .ring .track { stroke: var(--ink-4); fill: none; }
+  .ring .arc { stroke: var(--d); fill: none; stroke-linecap: round; stroke-dasharray: 94.25; stroke-dashoffset: 94.25; transition: stroke-dashoffset var(--dur-slow) var(--ease-settle), stroke var(--dur-quick) ease; }
+  .ring.needs { --d: var(--needs); } .ring.done { --d: var(--done); } .ring.you { --d: var(--you); } .ring.idle { --d: var(--fg-3); }
+  .ring.needs::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid var(--needs); animation: halo-dot var(--dur-halo) var(--ease-settle) infinite; }
+
+  /* paper bits (unified-ui) */
+  .stp { font: 700 10.5px/1 var(--mg-font); padding: 4px 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .stp.discuss { background: color-mix(in srgb, var(--mg-plum) 18%, var(--mg-card)); color: color-mix(in srgb, var(--mg-plum) 70%, var(--mg-ink)); }
+  .stp.working { background: color-mix(in srgb, var(--mg-teal) 18%, var(--mg-card)); color: color-mix(in srgb, var(--mg-teal) 70%, var(--mg-ink)); }
+  .stp.waiting { background: color-mix(in srgb, #f5a524 22%, var(--mg-card)); color: color-mix(in srgb, #c27400 75%, var(--mg-ink)); }
+  .stp.delivered { background: color-mix(in srgb, #5aa9ff 20%, var(--mg-card)); color: color-mix(in srgb, #2f7fe0 75%, var(--mg-ink)); }
+  .post { background: var(--mg-card); border: 1px solid var(--mg-line); border-radius: 16px; padding: 12px 14px; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 11px; position: relative; overflow: hidden; }
+  .post .pav { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font: 700 12px/1 var(--mg-display); color: #fff; }
+  .post .head { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--mg-ink-2); margin-bottom: 3px; }
+  .post .head b { color: var(--mg-ink); font-weight: 700; }
+  .post .head .sp { flex: 1; }
+  .post strong { display: block; font: 600 14.5px/1.3 var(--mg-display); margin-bottom: 2px; }
+  .post p { font-size: 12.5px; color: var(--mg-ink-2); }
+  .post .accent { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; transform-origin: 50% 0; transform: scaleY(0); }
+  .post .prog { height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--mg-teal) 14%, var(--mg-card)); margin-top: 8px; overflow: hidden; }
+  .post .prog i { display: block; height: 100%; background: var(--mg-teal); border-radius: 999px; transform-origin: 0 50%; transform: scaleX(0); transition: transform var(--dur-slow) var(--ease-settle); }
+  .mgbtn { height: 28px; padding: 0 12px; border-radius: 999px; font: 700 12px/1 var(--mg-font); border: 1px solid var(--mg-line); background: var(--mg-card); color: var(--mg-ink); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .mgbtn.primary { background: var(--mg-coral); border-color: var(--mg-coral); color: var(--mg-on-accent); }
+  .foot { display: flex; gap: 6px; margin-top: 9px; align-items: center; min-height: 28px; flex-wrap: wrap; }
+
+  /* ---------- M1 lane start ---------- */
+  .m1 { display: grid; grid-template-rows: auto auto 1fr; height: 300px; }
+  .m1 .body { display: grid; grid-template-columns: 58px minmax(0, 1fr); min-height: 0; }
+  .loomcol { background: var(--ink-2); border-right: 1px solid var(--line-soft); display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 10px 0; }
+  .loomcol .lk { font: 600 9px/1 var(--mono); letter-spacing: .1em; color: var(--fg-3); }
+  .m1 .pagewrap { position: relative; min-width: 0; overflow: hidden; }
+  .m1 .web { position: absolute; inset: 0; padding: 14px 18px; }
+  .m1 .lanepage { position: absolute; inset: 0; }
+  .sheet { position: absolute; right: 14px; top: 12px; width: 236px; background: var(--ink-1); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; box-shadow: 0 20px 44px -20px rgb(0 0 0 / 50%); z-index: 3; }
+  .sheet .sk { font: 600 9.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--agent); }
+  .sheet strong { display: block; font-size: 13px; margin: 6px 0 4px; }
+  .sheet p { font-size: 11.5px; color: var(--fg-2); }
+  .sheet .go { margin-top: 9px; height: 28px; padding: 0 12px; border-radius: 8px; background: var(--agent); color: #fff; font: 600 12px/1 var(--ui); }
+  .cursor { position: absolute; z-index: 4; display: inline-flex; align-items: flex-start; gap: 2px; pointer-events: none; }
+  .cursor .tag2 { font: 700 10px/1 var(--ui); padding: 4px 7px; border-radius: 999px; background: var(--agent); color: #fff; margin-top: 12px; }
+
+  /* ---------- M2 wheel ---------- */
+  .m2 .scene { display: grid; grid-template-columns: 58px minmax(0, 1fr); }
+  .m2 .strip { min-height: 54px; }
+  .m2 .web { height: 110px; padding: 12px 16px; }
+
+  /* ---------- M3 reward ---------- */
+  .m3 { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 300px; }
+  .m3 .left { background: var(--ink-2); border-right: 1px solid var(--line-soft); padding: 14px; display: grid; align-content: start; gap: 14px; position: relative; }
+  .m3 .left .k { color: var(--fg-3); }
+  .bigring { position: relative; width: 84px; height: 84px; justify-self: center; margin-top: 8px; }
+  .bigring .ring { width: 84px; height: 84px; font-size: 22px; }
+  .bigring .ring .arc { transition-duration: var(--dur-base), var(--dur-quick); }
+  .bigring .chk { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+  .bigring .chk path { stroke: var(--done); stroke-width: 4; fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 40; stroke-dashoffset: 40; }
+  .bigring .ripple { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--done); opacity: 0; }
+  .bigring .ping { position: absolute; left: 50%; top: 50%; width: 3px; height: 13px; margin: -6.5px 0 0 -1.5px; border-radius: 3px; background: var(--done); opacity: 0; }
+  .m3 .lanerow { display: flex; align-items: center; gap: 8px; font-size: 12px; justify-content: center; }
+  .m3 .count { font: 700 11px/1 var(--ui); color: var(--done); background: color-mix(in srgb, var(--done) 16%, transparent); padding: 4px 8px; border-radius: 999px; justify-self: center; opacity: 0; }
+  #th.lf .m3 .count { color: color-mix(in srgb, var(--done) 58%, #000); }
+  .m3 .trio { display: flex; gap: 8px; justify-content: center; }
+  .m3 .trio .ring { width: 26px; height: 26px; font-size: 9px; }
+  .m3 .right { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; }
+  .m3 .pp { border: 0; border-radius: 0; padding: 14px; }
+  .tape { background: var(--ink-2); border-top: 1px solid var(--line-soft); padding: 9px 12px; display: flex; gap: 6px; align-items: center; transform: translateY(100%); overflow: hidden; }
+  .tape .fm { width: 70px; height: 34px; border-radius: 6px; background: var(--ink-1); border: 1px solid var(--line-soft); position: relative; flex: none; }
+  .tape .fm::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--agent); border-radius: 6px 0 0 6px; }
+  .tape .fm.f::before { background: var(--done); }
+  .tape .sp { flex: 1; }
+  .tape .keep { height: 28px; padding: 0 11px; border-radius: 8px; font: 600 11.5px/1 var(--ui); background: var(--ink-3); color: var(--fg); position: relative; white-space: nowrap; }
+  .tape .keep::after { content: ""; position: absolute; inset: -3px; border-radius: 10px; border: 1.5px solid var(--done); opacity: 0; }
+  .tape .k2 { font: 600 9.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--fg-3); margin-right: 4px; }
+
+  /* ---------- M4 feed ---------- */
+  .m4 { padding: 16px; min-height: 420px; display: grid; gap: 10px; align-content: start; }
+  .m4 .greet { font: 600 20px/1.2 var(--mg-display); }
+  .m4 .greet small { display: block; font: 500 12.5px/1.4 var(--mg-font); color: var(--mg-ink-2); margin-top: 2px; }
+  .m4 .fh { display: flex; gap: 5px; flex-wrap: wrap; }
+  .m4 .fh span { font: 700 11.5px/1 var(--mg-font); padding: 6px 10px; border-radius: 999px; color: var(--mg-ink-2); }
+  .m4 .fh span.on { background: var(--mg-ink); color: var(--mg-bg); }
+
+  /* ---------- M5 omnibar ---------- */
+  .m5 { padding: 22px 16px 18px; display: grid; gap: 14px; }
+  .omni { --vc: var(--fg-3); height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 6px; background: var(--ink-1); border: 1px solid color-mix(in srgb, var(--vc) 65%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--vc) 18%, transparent); border-radius: 11px; font-size: 13.5px; transition: border-color var(--dur-quick) ease, box-shadow var(--dur-quick) ease; min-width: 0; }
+  .omni[data-verb="do"] { --vc: var(--agent); } .omni[data-verb="teach"] { --vc: var(--you); }
+  .verbs { --vw: 52px; display: grid; grid-template-columns: repeat(3, var(--vw)); background: var(--ink-0); padding: 2px; border-radius: 8px; flex: none; position: relative; }
+  .verbs button { position: relative; z-index: 1; font: 600 11.5px/1 var(--ui); padding: 7px 0; border-radius: 6px; color: var(--fg-3); transition: color var(--dur-quick) ease; }
+  .verbs .hl { position: absolute; left: 2px; top: 2px; bottom: 2px; width: var(--vw); border-radius: 6px; background: var(--ink-4); transition: transform var(--dur-quick) var(--ease-settle), background-color var(--dur-quick) ease; }
+  .omni[data-verb="go"] .verbs button[data-v="go"] { color: var(--fg); }
+  .omni[data-verb="do"] .verbs .hl { transform: translateX(var(--vw)); background: var(--agent); }
+  .omni[data-verb="do"] .verbs button[data-v="do"] { color: #fff; }
+  .omni[data-verb="teach"] .verbs .hl { transform: translateX(calc(var(--vw) * 2)); background: var(--you); }
+  .omni[data-verb="teach"] .verbs button[data-v="teach"] { color: #04241a; }
+  .omni .ph { position: relative; flex: 1; height: 20px; min-width: 0; color: var(--fg-3); }
+  .omni .ph span { position: absolute; inset: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
+  .omni .ph span.typed { color: var(--fg); }
+  .omni .inf { font: 600 10.5px/1 var(--mono); padding: 5px 7px; border-radius: 6px; background: color-mix(in srgb, var(--vc) 16%, transparent); color: var(--vc); opacity: 0; flex: none; }
+  #th.lf .omni .inf { color: color-mix(in srgb, var(--vc) 58%, #000); }
+  .m5 .hint { font-size: 11.5px; color: var(--fg-3); display: flex; gap: 14px; flex-wrap: wrap; }
+  .m5 .hint kbd { font: 600 10.5px/1 var(--mono); padding: 3px 5px; border-radius: 4px; border: 1px solid var(--line); background: var(--ink-1); color: var(--fg-2); }
+
+  /* ---------- M6 purpose chips ---------- */
+  .m6 .tabs { min-height: 48px; }
+  .pchip { flex: 0 0 auto; height: 26px; margin-bottom: 5px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--line); gap: 6px; font-size: 11.5px; font-weight: 600; display: flex; align-items: center; color: var(--fg-2); white-space: nowrap; }
+  .pchip:hover { border-color: var(--fg-3); color: var(--fg); }
+  .pchip i { width: 8px; height: 8px; border-radius: 3px; flex: none; }
+  .pchip b { font: 600 10px/1 var(--mono); color: var(--fg-3); }
+  .m6 .tab { flex: 0 1 150px; }
+  .m6 .web { height: 120px; padding: 12px 16px; }
+  .m6 .why { font: 600 10px/1 var(--mono); color: var(--fg-3); padding: 7px 12px; background: var(--ink-1); border-bottom: 1px solid var(--line-soft); display: flex; gap: 6px; align-items: center; }
+  .m6 .why i { width: 8px; height: 8px; border-radius: 3px; display: inline-block; }
+
+  /* ---------- M7 Loom crew ---------- */
+  .m7 { display: grid; grid-template-columns: 262px minmax(0, 1fr); min-height: 290px; }
+  .m7 .loom { background: var(--ink-2); border-right: 1px solid var(--line-soft); padding: 10px 8px; display: grid; gap: 3px; align-content: start; }
+  .m7 .lsect { font: 600 9.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--fg-3); padding: 6px 8px 5px; }
+  .crew { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; height: 42px; padding: 0 8px; border-radius: 9px; }
+  .crew .av { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font: 700 11px/1 var(--ui); position: relative; color: #fff; }
+  .crew .av svg { position: absolute; inset: -3px; width: 36px; height: 36px; transform: rotate(-90deg); overflow: visible; }
+  .crew .av .arc { fill: none; stroke: var(--agent); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 106.8; stroke-dashoffset: 106.8; opacity: 0; transition: stroke-dashoffset var(--dur-slow) var(--ease-settle), opacity var(--dur-slow) ease, stroke var(--dur-quick) ease; }
+  .crew .av .dot { position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--ink-2); background: var(--fg-3); transition: background-color var(--dur-slow) ease; }
+  .crew .av .dot::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid var(--needs); opacity: 0; }
+  .crew .nm { font-size: 12.5px; min-width: 0; }
+  .crew .nm small { display: block; font-size: 11px; color: var(--fg-3); line-height: 14px; height: 14px; overflow: hidden; position: relative; }
+  .crew .nm small span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .crew .stt { font: 600 10px/1 var(--ui); padding: 3px 6px; border-radius: 999px; color: var(--fg-3); background: var(--ink-3); transition: color var(--dur-quick) ease, background-color var(--dur-quick) ease; }
+  .crew[data-s="live"] .av .arc { opacity: 1; }
+  .crew[data-s="live"] .av .dot { background: var(--agent); }
+  .crew[data-s="live"] .stt { color: var(--agent); background: color-mix(in srgb, var(--agent) 16%, transparent); }
+  .crew[data-s="needs"] .av .arc { opacity: 1; stroke: var(--needs); }
+  .crew[data-s="needs"] .av .dot { background: var(--needs); }
+  .crew[data-s="needs"] .av .dot::after { animation: halo-dot var(--dur-halo) var(--ease-settle) infinite; }
+  .crew[data-s="needs"] .stt { color: var(--needs); background: color-mix(in srgb, var(--needs) 16%, transparent); }
+  #th.lf .crew[data-s="live"] .stt { color: color-mix(in srgb, var(--agent) 62%, #000); }
+  #th.lf .crew[data-s="needs"] .stt { color: color-mix(in srgb, var(--needs) 55%, #000); }
+  .crew[data-s="idle"] .nm { color: var(--fg-2); }
+  .m7 .side { padding: 16px; display: grid; gap: 10px; align-content: start; font-size: 12.5px; color: var(--fg-2); }
+  .m7 .side b { color: var(--fg); }
+
+  /* ---------- M8 thinking + streaming ---------- */
+  .m8 { display: grid; grid-template-rows: auto 1fr auto; height: 340px; }
+  .m8 .th-h { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--mg-line); font: 700 12px/1 var(--mg-font); }
+  .m8 .th-h .bind { font: 600 10.5px/1 var(--mg-font); color: var(--mg-ink-2); padding: 4px 8px; border-radius: 999px; border: 1px solid var(--mg-line); }
+  .m8 .th-h .sp { flex: 1; }
+  .m8 .msgs { padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; justify-content: flex-end; }
+  .bub { max-width: 86%; padding: 8px 12px; border-radius: 14px; font-size: 13px; }
+  .bub.me { align-self: flex-end; background: var(--mg-ink); color: var(--mg-bg); border-bottom-right-radius: 4px; }
+  .bub.mg { align-self: flex-start; background: var(--mg-card); border: 1px solid var(--mg-line); border-bottom-left-radius: 4px; }
+  .bub.mg .who { font: 700 11px/1 var(--mg-font); color: var(--mg-ink-2); margin-bottom: 5px; }
+  .thinking { display: inline-flex; align-items: center; gap: 7px; font: 600 12px/1 var(--mg-font); color: var(--mg-ink-2); align-self: flex-start; padding: 6px 2px; }
+  .tglyph { width: 18px; height: 18px; flex: none; overflow: visible; }
+  .tglyph .b { fill: currentColor; }
+  .tglyph .d { stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; opacity: .28; }
+  .tglyph.on .d { animation: tsig var(--dur-think) var(--ease-inout) infinite; }
+  .tglyph.on .d2 { animation-delay: calc(var(--dur-think) * .14); } .tglyph.on .d3 { animation-delay: calc(var(--dur-think) * .28); }
+  .tglyph.on .b { animation: tbob var(--dur-think) var(--ease-inout) infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+  @keyframes tsig { 0%, 100% { opacity: .28; } 35% { opacity: 1; } }
+  @keyframes tbob { 0%, 100% { transform: none; } 50% { transform: translateY(-1.2px); } }
+  .cn-word { animation: cn-word-in var(--dur-base) var(--spring-gentle) both; }
+  @keyframes cn-word-in { from { opacity: 0; filter: blur(2px); } to { opacity: 1; filter: none; } }
+  .caret { display: inline-block; width: 7px; height: 14px; margin-left: 2px; vertical-align: -2px; border-radius: 2px; background: var(--mg-plum); opacity: .8; }
+  .m8 .compose { margin: 0 12px 12px; display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--mg-line); background: var(--mg-card); font-size: 12.5px; color: var(--mg-ink-2); }
+  .m8 .acts { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .m8 .acts .mgbtn { height: 24px; font-size: 11px; padding: 0 9px; }
+
+  /* ---------- M9 Orb ---------- */
+  .m9 { position: relative; height: 300px; overflow: hidden; border-radius: 14px; background: radial-gradient(900px 500px at 80% 0%, #3b2f6e, transparent 60%), radial-gradient(800px 600px at 0% 100%, #12493f, transparent 60%), #17181f; border: 1px solid var(--line); }
+  #th.lf .m9 { background: radial-gradient(900px 500px at 80% 0%, #d9cff8, transparent 60%), radial-gradient(800px 600px at 0% 100%, #cdebdf, transparent 60%), #e9e6df; }
+  .m9 .mb { height: 24px; display: flex; align-items: center; gap: 14px; padding: 0 12px; font: 500 11.5px/1 var(--ui); color: #eee; background: rgb(0 0 0 / 30%); }
+  #th.lf .m9 .mb { color: #111; background: rgb(255 255 255 / 45%); }
+  .m9 .ear { position: absolute; right: 0; top: 70px; width: 40px; height: 54px; border-radius: 16px 0 0 16px; background: #08090c; display: grid; place-items: center; z-index: 2; transition: transform var(--dur-base) var(--ease-settle); }
+  .m9 .ear.tuck { transform: translateX(32px); }
+  .orbc { width: 24px; height: 24px; border-radius: 50%; position: relative; background: conic-gradient(from 25deg, #ff784f, #8f52ff, #ffc26f, #ff784f); box-shadow: 0 0 18px #ff714d66, inset -5px -6px 9px #30172ca0, inset 3px 3px 6px #fff5; }
+  .orbc[data-p="armed"] { animation: orb-breathe 6.4s ease-in-out infinite alternate; }
+  .orbc[data-p="heard"] { background: conic-gradient(from 25deg, #9c6dff, #5271ff, #ff74d3, #9c6dff); box-shadow: 0 0 22px #9c6dffaa; }
+  .orbc[data-p="listening"] { background: conic-gradient(from 25deg, #5bd9c5, #657cff, #ad73ee, #5bd9c5); box-shadow: 0 0 20px #657cff88; }
+  .orbc[data-p="thinking"] { background: conic-gradient(from 25deg, #ffb54c, #ec6f5e, #7d54d9, #ffb54c); box-shadow: 0 0 20px #ffb54c77; animation: orb-breathe 2.7s ease-in-out infinite alternate; }
+  .orbc[data-p="speaking"] { background: conic-gradient(from 25deg, #35e2c1, #298cd9, #81f2c3, #35e2c1); box-shadow: 0 0 20px #35e2c188; }
+  .orbc[data-p="ended"] { background: conic-gradient(from 25deg, #676274, #353442, #8a8294, #676274); box-shadow: 0 0 10px #77708048; }
+  .m9:not(.vis) .orbc { animation-play-state: paused; }
+  @keyframes orb-breathe { 0% { transform: scale(.94) rotate(-3deg); } 48% { transform: scale(1.06) rotate(3deg); } 100% { transform: scale(.97) rotate(8deg); } }
+  .m9 .drawer { position: absolute; right: 28px; top: 70px; width: 290px; max-width: calc(100% - 40px); padding: 11px 30px 11px 14px; border-radius: 16px 0 0 16px; background: #08090c; color: #e8eaf0; font: 500 12.5px/1.45 var(--mg-font); transform-origin: 100% 50%; transform: translateX(24px) scaleX(.2); opacity: 0; z-index: 1; }
+  .m9 .drawer .st { font: 600 10px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: #a99bff; margin-bottom: 6px; }
+  .m9 .drawer .lv { display: flex; gap: 3px; align-items: center; height: 14px; margin-top: 8px; }
+  .m9 .drawer .lv i { width: 3px; border-radius: 2px; background: #a99bff; height: 4px; transform-origin: 50% 50%; }
+  .m9 .lab { position: absolute; left: 14px; bottom: 12px; right: 14px; font: 500 11px/1.5 var(--mono); color: rgb(255 255 255 / 75%); }
+  #th.lf .m9 .lab { color: rgb(0 0 0 / 65%); }
+
+  /* ---------- M10 lane badge ---------- */
+  .m10 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .m10 .zoom { border-left: 1px solid var(--line-soft); display: grid; place-items: center; background: var(--ink-1); min-height: 170px; position: relative; }
+  .m10 .zoom .k3 { position: absolute; left: 10px; top: 9px; font: 600 9.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--fg-3); }
+  .badge { --d: var(--agent); position: relative; width: 16px; height: 16px; display: grid; place-items: center; color: var(--d); transition: color var(--dur-quick) ease; }
+  .badge > .g { grid-area: 1 / 1; width: 16px; height: 16px; display: grid; place-items: center; }
+  .badge .g .mark { width: 10px; height: 10px; }
+  .badge svg.ra { position: absolute; inset: -3px; width: 22px; height: 22px; transform: rotate(-90deg); overflow: visible; }
+  .badge svg.ra circle { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 59.7; transition: stroke-dashoffset var(--dur-slow) var(--ease-settle); }
+  .badge svg.gl { width: 12px; height: 12px; overflow: visible; }
+  .badge .pz rect { fill: currentColor; }
+  .badge .ck path { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 14; stroke-dashoffset: 0; }
+  .badge[data-s="needs"] { --d: var(--needs); } .badge[data-s="done"] { --d: var(--done); }
+  .zoom .badge { transform: scale(4.5); }
+
+  /* ---------- M11 welcome ---------- */
+  .m11 { min-height: 440px; display: grid; place-items: center; text-align: center; padding: 30px 18px 26px; position: relative; }
+  .m11 .skip { position: absolute; right: 12px; top: 12px; font: 700 11.5px/1 var(--mg-font); color: var(--mg-ink-2); padding: 7px 11px; border-radius: 999px; border: 1px solid var(--mg-line); background: var(--mg-card); }
+  .m11 .wlogo { width: 132px; margin: 0 auto; }
+  .m11 h4 { font: 600 30px/1.1 var(--mg-display); margin-top: 8px; }
+  .m11 h4 span { display: inline-block; }
+  .m11 .sub { color: var(--mg-ink-2); font-size: 13.5px; margin-top: 6px; }
+  .m11 .vb { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 18px; }
+  .m11 .vb > div { width: 182px; text-align: left; padding: 11px 12px; border-radius: 14px; background: var(--mg-card); border: 1px solid var(--mg-line); }
+  .m11 .vb b { font: 700 11px/1 var(--ui); padding: 4px 8px; border-radius: 6px; display: inline-block; margin-bottom: 7px; }
+  .m11 .vb .go b { background: var(--ink-4); color: var(--fg); }
+  .m11 .vb .do b { background: var(--agent); color: #fff; }
+  .m11 .vb .te b { background: var(--you); color: #04241a; }
+  .m11 .vb p { font-size: 12px; color: var(--mg-ink-2); }
+  .m11 .start { margin-top: 18px; }
+
+  /* ---------- logo ---------- */
+  .logo.notile .lg-plate { display: none; }
+  .logo.thinking .lg-toss { animation: lg-bob var(--dur-think) var(--ease-inout) infinite; }
+  .logo.thinking :is(.lg-d1, .lg-d2, .lg-d3) { animation: lg-sig var(--dur-think) var(--ease-inout) infinite; }
+  .logo.thinking .lg-d2 { animation-delay: calc(var(--dur-think) * .14); }
+  .logo.thinking .lg-d3 { animation-delay: calc(var(--dur-think) * .28); }
+  @keyframes lg-bob { 0%, 100% { transform: none; } 50% { transform: translateY(-2.6%); } }
+  @keyframes lg-sig { 0%, 100% { opacity: .22; } 35% { opacity: 1; } }
+
+  .logobench { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .lstage { position: sticky; top: 70px; border-radius: 18px; overflow: hidden; display: grid; place-items: center; min-height: 520px; padding: 20px; }
+  .lstage.paper { background: radial-gradient(600px 300px at 50% 30%, color-mix(in srgb, var(--mg-coral) 8%, transparent), transparent 70%), var(--mg-bg); border: 1px solid var(--mg-line); }
+  .lstage.frame { background: var(--ink-1); border: 1px solid var(--line); }
+  .lstage .big { width: min(360px, 78vw); margin: 0 auto; }
+  .lstage .wm { font: 600 34px/1 var(--mg-display); color: var(--mg-ink); margin-top: 4px; text-align: center; letter-spacing: -.01em; }
+  .lstage.frame .wm { color: var(--fg); font-family: var(--ui); }
+  .lstage .wm small { display: block; font: 500 11px/1.4 var(--mono); color: var(--mg-ink-2); letter-spacing: .04em; margin-top: 8px; }
+  .lstage.frame .wm small { color: var(--fg-3); }
+  .lstage .state { position: absolute; left: 14px; top: 12px; font: 600 10px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mg-ink-2); }
+  .lstage.frame .state { color: var(--fg-3); }
+  .lstage .hov { position: absolute; right: 14px; bottom: 12px; font: 500 10.5px/1 var(--mono); color: var(--mg-ink-2); opacity: .8; }
+  .lstage.frame .hov { color: var(--fg-3); }
+  .lside { display: grid; gap: 12px; align-content: start; min-width: 0; }
+  .layers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .layers figure { border-radius: 10px; border: 1px solid var(--p-line-soft); overflow: hidden; background: repeating-conic-gradient(color-mix(in srgb, var(--p-fg) 7%, transparent) 0 25%, transparent 0 50%) 0 0 / 12px 12px, var(--p-card); }
+  .layers img { display: block; width: 100%; aspect-ratio: 1; }
+  .layers figcaption { font: 500 10px/1.3 var(--mono); color: var(--p-fg-2); padding: 5px 7px; border-top: 1px solid var(--p-line-soft); background: var(--p-card); }
+  .ramp { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; padding: 16px; border-radius: 14px; background: var(--mg-bg); border: 1px solid var(--mg-line); }
+  .ramp > div { display: grid; justify-items: center; gap: 6px; font: 500 10px/1.3 var(--mono); color: var(--mg-ink-2); text-align: center; }
+  .ramp .r128 { width: 128px; } .ramp .r64 { width: 64px; } .ramp .r32 { width: 32px; } .ramp .r16 { width: 16px; }
+
+  /* ---------- budget ---------- */
+  .budget { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .budget .tbl { min-width: 620px; }
+  .rulebox { border-radius: 16px; padding: 20px; background: var(--p-fg); color: var(--p-bg); }
+  .rulebox .k { color: color-mix(in srgb, var(--p-bg) 60%, transparent); }
+  .rulebox h3 { font: 400 30px/1.1 var(--display); margin: 10px 0 10px; }
+  .rulebox p, .rulebox li { font-size: 13px; color: color-mix(in srgb, var(--p-bg) 80%, transparent); }
+  .rulebox ul { padding-left: 16px; display: grid; gap: 6px; margin-top: 10px; }
+  .rulebox b { color: var(--p-bg); }
+  .rulebox code { background: color-mix(in srgb, var(--p-bg) 16%, transparent); color: var(--p-bg); }
+  .open { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .open .card h4 { font-size: 14px; margin-bottom: 4px; }
+  .open .card p { font-size: 12.8px; color: var(--p-fg-2); }
+
+  /* ---------- reduced motion: named static fallbacks (principle 07) ---------- */
+  html[data-motion="reduce"] .drv.needs::after,
+  html[data-motion="reduce"] .ring.needs::after,
+  html[data-motion="reduce"] .wheel[data-held="none"] .notch::after,
+  html[data-motion="reduce"] .crew[data-s="needs"] .av .dot::after { animation: none; opacity: 1; transform: none; }
+  html[data-motion="reduce"] .tglyph.on :is(.d, .b) { animation: none; opacity: 1; }
+  html[data-motion="reduce"] .logo.thinking :is(.lg-toss, .lg-d1, .lg-d2, .lg-d3) { animation: none; opacity: 1; }
+  html[data-motion="reduce"] .orbc { animation: none !important; }
+  html[data-motion="reduce"] .cn-word { animation: none; }
+
+  @media (max-width: 1060px) {
+    .moments, .principles, .logobench, .budget, .open, .notes3 { grid-template-columns: 1fr; }
+    .lstage { position: relative; top: 0; min-height: 440px; }
+  }
+  @media (max-width: 680px) {
+    .deck { padding: 20px 16px 90px; }
+    .bar-in { padding: 8px 16px; gap: 8px 12px; }
+    .meter { display: none; }
+    .m1 .body, .m2 .scene { grid-template-columns: 44px minmax(0, 1fr); }
+    .m3, .m7, .m10 { grid-template-columns: 1fr; }
+    .m3 .left { border-right: 0; border-bottom: 1px solid var(--line-soft); }
+    .m7 .loom { border-right: 0; }
+    .m10 .zoom { border-left: 0; border-top: 1px solid var(--line-soft); }
+    .spec { grid-template-columns: 1fr; gap: 2px; }
+    .spec dd { margin-bottom: 6px; }
+    .score .row { grid-template-columns: 104px minmax(0, 1fr); }
+    .score .row em { display: none; }
+    .score .foot { margin: 4px 0 0 114px; }
+    .tag { white-space: normal; line-height: 1.3; }
+    :is(.spec, .tbl, .ctl) code { white-space: normal; overflow-wrap: anywhere; }
+    .sheet { width: 196px; right: 8px; }
+    .layers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ruler .lab { font-size: 9px; }
+    .ruler .lab b { font-size: 9.5px; }
+    .demo { padding: 12px; }
+    .demo-h .tags { margin-left: 0; }
+    .verbs { --vw: 44px; }
+    .omni .inf { display: none; }
+    .strip .msg { font-size: 11.5px; }
+    .m2 .strip { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="bar-in">
+    <div class="brand">Motion &amp; delight <small>design proposal</small></div>
+    <div class="ctl-group"><span class="k">Theme</span><span class="themeName" id="themeName">Sorbet</span><div class="swatches" id="swatches" role="group" aria-label="Magican theme: left half light, right half dark"></div></div>
+    <div class="ctl-group"><span class="k">Motion</span><div class="seg" id="setMotion" role="group" aria-label="Motion"><button type="button" data-v="full">Full</button><button type="button" data-v="reduce">Reduced</button></div></div>
+    <div class="ctl-group"><span class="k">Speed</span><div class="seg" id="setSpeed" role="group" aria-label="Speed"><button type="button" data-v="1">1×</button><button type="button" data-v="0.25">¼×</button></div></div>
+    <div class="meter" id="meter" title="Frame interval of this page, measured only while something animates">idle · <b>0</b> frames</div>
+  </div>
+</div>
+
+<main class="deck" id="th">
+  <div class="kicker"><i></i>Magican browser · foundations · motion and delight · v0.1 <span class="proposal">Design proposal</span></div>
+  <h1>Motion that tells you <em>who moved</em>, then gets out of the way.</h1>
+  <p class="stance">Magican's motion has one job, which the design language already set: <b>show a change of state and who caused it</b>. Delight comes from doing that job with care, in a few earned moments: a run that finishes, a first hello, the star that waves back. Nothing here loops for show, and every animation has a still that tells the same story with motion switched off.</p>
+  <nav class="toc" aria-label="Sections"><a href="#principles">Principles</a><a href="#tokens">Tokens</a><a href="#moments">Moments</a><a href="#logo">Animated logo</a><a href="#budget">Budget</a><a href="#open">Open questions</a></nav>
+  <div class="ruler" id="ruler" aria-hidden="true" title="Every one-shot duration token. Click to run --spring-gentle across it."></div>
+
+  <!-- ============ PRINCIPLES ============ -->
+  <section id="principles">
+    <div class="kicker"><i></i>Principles <span class="proposal">Design proposal</span></div>
+    <h2>Seven rules for <em>moving</em> things</h2>
+    <p class="lede">These sit under the design language's ten rules and never override them. When a motion rule and a design-language rule disagree, the design language wins. Each rule names its <strong>still</strong>: what the screen shows when motion is off.</p>
+    <div class="principles">
+      <div class="card pr"><div><h3>Motion means a state changed</h3><p>Every animation answers two questions: what changed, and who changed it. If nothing changed, nothing moves. Idle crew, idle cards and idle tabs stay perfectly still.</p><div class="tie">Design language 10 · Calm until it matters</div><div class="still"><b>Still</b>The end state alone tells the story, in colour, shape and words.</div></div></div>
+      <div class="card pr"><div><h3>The driver's colour moves, nothing else does</h3><p>A hand-off moves the driver hue across the chip, ring, strip and cursor together, in one beat (<code>--dur-handoff</code>). Brand and theme accents never animate into a driver hue, and driver hues are never used as decoration.</p><div class="tie">Design language 1 · Say who's driving</div><div class="still"><b>Still</b>The hue snaps, and the label names the driver.</div></div></div>
+      <div class="card pr"><div><h3>Quick, and never in the way</h3><p>Anything you wait on finishes within 350ms. Input is never blocked: every animation can be interrupted and retargets from where it is, and a click mid-animation acts at once. The longer moments (reward 900ms, intro 2.4s) never hold input and can be skipped.</p><div class="tie">Design language 4 · The plan is the permission (no surprise waits)</div><div class="still"><b>Still</b>0ms. The control works the same.</div></div></div>
+      <div class="card pr"><div><h3>Beside you, not on you</h3><p>Lane motion happens in the tab strip, the Loom and the strips. Nothing animates your active tab, your scroll position or your focus. Nothing animates inside a web page either: the page material is never touched, and only the agent cursor moves, in its own overlay.</p><div class="tie">Design language 3 and 9 · Frame, paper, page</div><div class="still"><b>Still</b>The lane tab and ring appear in place.</div></div></div>
+      <div class="card pr"><div><h3>Delight is earned, and happens once</h3><p>Only real outcomes are rewarded: a delivered run, a first run. Each reward plays once, inside the thing that finished, and lasts at most 900ms. Bursts merge into one. There's no confetti, nothing full-screen, and no sound by default.</p><div class="tie">Design language 7 · Never blank (a finished run offers "keep")</div><div class="still"><b>Still</b>The ring turns Done blue with a check, and "Keep" is offered.</div></div></div>
+      <div class="card pr"><div><h3>Loops are rationed</h3><p>Only four things loop: the Needs-you halo, the REC dot, the thinking glyph while a model turn is in flight, and the Orb while voice is live. Each stops the instant its cause ends, and the halo slows down after 20 seconds unattended. The logo's shimmer is a single pass, never a loop.</p><div class="tie">Design language · Motion table (the halo is the only loop besides REC)</div><div class="still"><b>Still</b>The halo becomes a solid ring. Thinking becomes a static glyph and the word "thinking".</div></div></div>
+      <div class="card pr wide"><div><h3>Every animation has a still</h3><p>Reduced motion sets every one-shot duration token to 0, exactly as unified-ui's <code>app.css</code> already does for <code>--dur-*</code> and <code>--spring-*</code>, and swaps each loop for a named static state. Nothing is communicated by motion alone. Flip <b>Reduced</b> in the top bar and every demo below shows its still. Native code asks <code>gfx::Animation::PrefersReducedMotion()</code> and gets the same zeros.</p><div class="tie">WCAG 2.3.3 · macOS Reduce motion · prefers-reduced-motion</div></div></div>
+    </div>
+  </section>
+
+  <!-- ============ TOKENS ============ -->
+  <section id="tokens">
+    <div class="kicker"><i></i>Motion tokens <span class="proposal">Design proposal</span></div>
+    <h2>One name, <em>three</em> runtimes</h2>
+    <p class="lede">Each token has one kebab-case name. It is a CSS custom property, the same in WebUI and unified-ui, and maps 1:1 to a C++ constant for native Views (<code>--dur-handoff</code> ↔ <code>kDurHandoff</code>). Where unified-ui's <code>app.css</code> already defines a token, its name and value are kept unchanged. <strong>Click a curve's track</strong> to run a dot along it at its paired duration (slowed 2× so you can see it).</p>
+    <div class="tbl-wrap"><table class="tbl" id="tokTable"></table></div>
+    <div class="notes3">
+      <div class="card"><h4>CSS: WebUI and unified-ui</h4><p>Proposed: generate both from one <code>motion.json</code> next to the colour tokens' <code>theme-tokens.json</code>. unified-ui keeps its existing tokens in <code>app.css</code>, and the browser's WebUI pages import the same file. Reduced motion zeroes the tokens. Themes must never override them, a rule <code>app.css</code> already states.</p>
+<pre class="code">.lane-tab { animation: rise var(--dur-handoff)
+  var(--spring-pop) both; }
+@keyframes rise { from { opacity: 0;
+  transform: translateY(var(--rise)); } }</pre></div>
+      <div class="card"><h4>Native: C++ and Views</h4><p>Proposed (unbuilt): a <code>magican_motion.h</code> header with a <code>constexpr base::TimeDelta</code> for each duration, a <code>gfx::CubicBezier</code> for each curve and a small spring evaluator. Compositor moves go through <code>views::AnimationBuilder</code> with the nearest <code>gfx::Tween</code>. Where the exact curve matters (the Wheel, the reward), drive a <code>gfx::LinearAnimation</code> and map its progress through the bezier or the spring.</p>
+<pre class="code">namespace magican::motion {
+constexpr auto kDurHandoff = base::Milliseconds(350);
+inline base::TimeDelta Dur(base::TimeDelta d) {
+  return gfx::Animation::PrefersReducedMotion()
+      ? base::TimeDelta() : d; }
+}  // namespace magican::motion</pre></div>
+      <div class="card"><h4>Springs, written down once</h4><p>The <code>linear()</code> springs are sampled curves, so each one comes paired with a duration. For native code and JS, the same feel is given as a damping ratio ζ and a response (mass 1, stiffness = (2π / response)², damping = 2ζ√stiffness). On each spring's curve, the dashed line is that physics model drawn over the token, so you can check that they agree.</p>
+<pre class="code">snappy  ζ 0.72  response 160ms  ↔ --dur-handoff
+gentle  ζ 0.83  response 194ms  ↔ --dur-base
+bouncy  ζ 0.56  response 242ms  ↔ --dur-slow</pre></div>
+    </div>
+  </section>
+
+  <!-- ============ MOMENTS ============ -->
+  <section id="moments">
+    <div class="kicker"><i></i>Moments <span class="proposal">Design proposal</span></div>
+    <h2>Eleven moments, <em>live</em></h2>
+    <p class="lede">Every demo wears the theme picked in the top bar. The frame follows the theme's mode, paper wears the theme fully, and web pages are never themed. Each demo plays from the score drawn under it, so the timing you read is the timing you see. Tags say where each moment lives (<strong>native Views</strong>, <strong>WebUI</strong>, or <strong>unified-ui</strong> served as <code>magican://</code>, per the roadmap) and whether that surface exists yet. <strong>The motion itself is a proposal on every surface.</strong></p>
+    <div class="moments" id="momentsGrid"></div>
+  </section>
+
+  <!-- ============ LOGO ============ -->
+  <section id="logo">
+    <div class="kicker"><i></i>The animated mark <span class="proposal">Design proposal</span></div>
+    <h2>The star, <em>exactly</em> as A drew it</h2>
+    <p class="lede">The approved mark is <code>chrome/app/theme/chromium/product_logo.svg</code> on <code>int/v1</code> (commit <code>7fac79e</code>, A's art). It is a 1024px raster wrapped in an SVG, so redrawing it as vectors would change it. Instead, a script cuts that raster into eight layers by colour and region: the tile, the floor shadow, the waving arm, the star, the ball and the three motion lines. <strong>Stacked back together they match the original within 2/255 per channel</strong>, so every state below moves A's exact pixels and adds no new shapes. That commit left "the intro animation, the scaled 16/32 logos and the wordmark" as Chromium follow-ups; this proposes the first of them.</p>
+    <div class="logobench">
+      <div class="lstage paper" id="lstage">
+        <span class="state" id="lstate">Still</span>
+        <span class="hov">hover: one shimmer</span>
+        <div>
+          <div class="big" id="bigLogo"></div>
+          <div class="wm" id="wordmark">Magican<small>wordmark: type placeholder, not approved art</small></div>
+        </div>
+      </div>
+      <div class="lside">
+        <div class="ctl" id="logoCtl">
+          <button type="button" class="pri" data-l="launch">Launch</button>
+          <button type="button" data-l="intro">Splash &amp; intro</button>
+          <button type="button" data-l="thinking" aria-pressed="false">Thinking</button>
+          <button type="button" data-l="shimmer">Idle shimmer</button>
+          <button type="button" data-l="still">Still</button>
+          <span class="sep"></span>
+          <button type="button" data-o="tile" aria-pressed="true">Tile</button>
+          <button type="button" data-o="frame" aria-pressed="false">On frame</button>
+        </div>
+        <div class="score" id="logoScore"></div>
+        <div class="tbl-wrap"><table class="tbl" style="min-width:0">
+          <thead><tr><th>State</th><th>Where, and its trigger</th><th>Length</th><th>Still</th></tr></thead>
+          <tbody>
+            <tr><td>Launch</td><td>The new-tab feed mark, on the first window after a cold start, once per launch. Not the macOS Dock bounce, which the system owns.</td><td><code>--dur-launch</code></td><td>Mark at rest</td></tr>
+            <tr><td>Splash &amp; intro</td><td>The first-run welcome (moment 11) and Chromium's intro-animation slot (the follow-up from <code>7fac79e</code>). The star tosses the ball, and the ball pings into place. Skippable.</td><td><code>--dur-intro</code></td><td>Mark at rest + wordmark</td></tr>
+            <tr><td>Thinking</td><td>The Thread header mark while a Magican turn is in flight, and only after <code>--delay-think</code>. It stops at the first streamed token.</td><td>loop <code>--dur-think</code></td><td>Lines at full, static</td></tr>
+            <tr><td>Idle shimmer</td><td>One pass of light over the star when the mark first comes into view on <code>magican://welcome</code> or About. Hovering replays it. Never on a timer, never in the frame.</td><td><code>--dur-shimmer</code></td><td>None (it's dropped)</td></tr>
+          </tbody></table></div>
+        <div>
+          <div class="k" style="margin:4px 0 8px">The eight layers, cut from the approved pixels</div>
+          <div class="layers" id="layers"></div>
+        </div>
+        <div>
+          <div class="k" style="margin:4px 0 8px">Size ramp: what plays at each size</div>
+          <div class="ramp" id="ramp"></div>
+          <div class="ctl" style="margin-top:8px"><button type="button" id="rampPlay">Play launch at every size</button><small>64px and up: every state · 32px: ball pop and lines only · 16px (tab, favicon): never animates; lanes use the badge from moment 10</small></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ BUDGET ============ -->
+  <section id="budget">
+    <div class="kicker"><i></i>Budget <span class="proposal">Design proposal</span></div>
+    <h2>Cheap enough to be <em>always on</em></h2>
+    <p class="lede">A browser runs for days with many tabs open, so motion is budgeted like memory. The meter in the top bar measures this page. It runs only while something is animating, and otherwise it reads <strong>idle · 0 frames</strong>, which is the design language's "with nothing running, does anything move?" test, made visible.</p>
+    <div class="budget">
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>Budget</th><th>Limit</th><th>How it's held</th></tr></thead>
+        <tbody>
+          <tr><td>Frame time</td><td class="v">16.7ms @60Hz<br>8.3ms @120Hz</td><td>No dropped frames in any single moment at 1× on the baseline Mac (M1, 8GB). With DevTools' 4× CPU throttle, input still responds within 100ms.</td></tr>
+          <tr><td>Main thread per frame</td><td class="v">Views ≤ 4ms<br>Web ≤ 2ms script<br>+ ≤ 2ms style/layout</td><td>Choreography is declared up front (keyframes, WAAPI, <code>AnimationBuilder</code>). Nothing is computed per frame in JS, except audio levels that drive the Orb.</td></tr>
+          <tr><td>Properties</td><td class="v">transform<br>opacity</td><td>Compositor only. <code>stroke-dashoffset</code> is allowed on SVGs of 84px or less (rings, checks), and <code>filter: blur(≤2px)</code> on streaming words (the existing <code>cn-word</code>). Never animate box-shadow, gradients or size.</td></tr>
+          <tr><td>Idle</td><td class="v">0 frames</td><td>With nothing running, no animation is scheduled. The meter in the top bar proves it for this page.</td></tr>
+          <tr><td>Loops</td><td class="v">≤ 0.5% of a core each<br>≤ 2% for all</td><td>Loops pause when the window is hidden or occluded, or the tab is in the background (Chromium already throttles these). Under battery saver the halo becomes a solid ring and thinking goes static.</td></tr>
+          <tr><td>Layers</td><td class="v">≤ 4 promoted per moment</td><td><code>will-change</code> is set when a moment starts and cleared when it ends. It never lives permanently in a stylesheet.</td></tr>
+          <tr><td>Concurrency</td><td class="v">≤ 2 moments at once</td><td>Rewards queue up, and two or more within 2s merge into one ("4 done"). A reward on a hidden surface waits until it's seen, then plays at most once.</td></tr>
+          <tr><td>Streaming</td><td class="v">≤ 1 DOM append per frame</td><td>Words are batched per frame with rAF. Nothing scrolls by animation while text streams, and the view stays pinned to the bottom only if you were already there.</td></tr>
+        </tbody>
+      </table></div>
+      <div class="rulebox">
+        <div class="k">The rule</div>
+        <h3>Never animate layout on a hot path.</h3>
+        <p>Animate <b>transform</b> and <b>opacity</b>. For a size change, use FLIP: measure once, animate a transform, commit once. The hot paths are:</p>
+        <ul>
+          <li><b>Tab strip</b>, while dragging or with 20+ tabs: only Chromium's own tab-bounds animator runs, with token durations. Purpose chips never fold during a drag.</li>
+          <li><b>Omnibox while typing</b>: nothing moves per keystroke. Verb inference is debounced 300ms and never runs during IME composition.</li>
+          <li><b>Web contents</b>: a strip slides over the page with a transform, and the page resizes <b>once</b>, never on every frame.</li>
+          <li><b>Feed scroll</b>: no scroll-linked motion. Only a new tab's first paint animates.</li>
+          <li><b>Streaming text</b>: words fade in place, and the container only grows by appending.</li>
+          <li><b>Loom with many lanes</b>: arcs move only when a real step completes.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="open">
+    <div class="kicker"><i></i>Open questions and labels</div>
+    <h2>What this page <em>doesn't</em> decide</h2>
+    <div class="open">
+      <div class="card"><h4>The Orb's "thinking" is amber</h4><p>The Orb's existing <code>amber_thinking</code> palette (<code>orb_state.rs</code>, <code>auroraPalettes.ts</code>) uses the hue reserved for Needs you, and Armed breathes while idle. The Orb is kept as is (user decision), so this page documents it unchanged and flags both for a decision.</p></div>
+      <div class="card"><h4>The mark is a raster</h4><p>The layers here are cut from A's 1024px PNG and shipped at 512px. Production needs A's layered source or a vector, plus a vector mono mark for the 16px lane badge; today only <code>product_logo_22_mono.png</code> exists. Until then, cut the layers at 2× from the 1024px master with the same script.</p></div>
+      <div class="card"><h4>The shimmer vs. "idle things never animate"</h4><p>It's proposed as a single pass, triggered by sight (first reveal) or hover, on brand pages only, and never in the frame. If it still reads as decoration, cut it; nothing else depends on it.</p></div>
+      <div class="card"><h4>Brand-derived glyphs need A's sign-off</h4><p>The thinking glyph (ball plus three lines) and the reward's three ping lines reuse the mark's motion lines. A should approve or redraw them.</p></div>
+      <div class="card"><h4>Unbuilt surfaces</h4><p>These don't exist yet: lanes as their own thing (deferred in the roadmap), the Tape (deferred), the Wheel and strips (Phase 4), the omnibox verb chip and purpose chips (Phase 3, native), the browser-owned Orb helper (Phase 2), the lane badge, and a first-run welcome. Each one's motion lands with its surface. This page adds no features.</p></div>
+      <div class="card"><h4>Feed labels come from the feed spec</h4><p>Discussing, Working, Waiting on you and Delivered are the feed spec's labels (<code>2026-11-20-home-feed-work-cards.md</code>); only the motion between them is new. Swap in the real component when the feed lands on the magician branch.</p></div>
+    </div>
+  </section>
+</main>
+
+<script src="launch-mark.js"></script>
+<script src="shell-registry.js"></script>
+<script src="shell-frame.js"></script>
+<script>
+(() => {
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+// All markup below is authored in this file (no user input), parsed in the target's own context.
+const frag = (el, html) => { const r = document.createRange(); r.selectNodeContents(el); return r.createContextualFragment(html); };
+const setHTML = (el, html) => el.replaceChildren(frag(el, html));
+const addHTML = (el, html) => el.append(frag(el, html));
+const root = document.documentElement;
+const TH = $("#th");
+const LAYERS = MagicanLaunchMark.layers;
+const MONO_MARK = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAACHklEQVR4nK3Vv2+NURgH8M97b+vetCFtaMSPioFKWGopCfFzEYPNZDBQEukiMfAXWNhqEAaLmAiCjdHWgc0gYvAzUQYR1du3hvc5vW/f3l4dPMnJuff58b3f5znfc242MDDgP1pP7HO1FRbUYy0HlmE7bqKJ+Z5lkstWw1x8zjBfibdib+IRVmF4JYxzHMH+CmgWbC/iIQbxGNexLesy41oAjeBVsB7BR8VYWjiOp5E/jd3h/9SNcWr7LBrow5nwpbq8lN/CD4xjoso4i5UK1+I1huL7O+wJAPEjF3AYk3iBTZhJwJ0YwGVc1T68Os7h1j+6XNBdAhwMduuxAecjMSsxvIRv+IrPitl+j9hCbmI8Hi0Noh+rFXPtZr/xM9Y0ruFedJ8nxscwWimci6Ss4k/MmrHWYSsOBXAmCmvB9nkUzkZhvQMo7cOdj1x4gisRy5USvuAE7qO3+wQWMe/FXZxUjCP5F4Br+IVTuBMJVYWULQ92kzitmPei617WcV0x135MYUcAVC9R8k1hTFsJi4iUi1LCkEJq5XheKkxzH8JmSx+lJcAJfCfWaJ9+S/uQ00XJMYwtlR/rCJyCo7H/0X7BPigOOCllNvZdKwFONhaMGpjBDeyLdTtAG5Gzt9TpssAp2Aj/AxzEBN7jreKGHsWzyOnrQKxooaSKJJeNipv0Mvz1CqMktQN4o3gvlvyzdHvo0xNa1XPSfkc1JPsLFCeCBz9P8g0AAAAASUVORK5CYII=";
+root.style.setProperty("--mono-mark", `url("${MONO_MARK}")`);
+root.style.setProperty("--star-uri", `url("${LAYERS.star}")`);
+
+/* =========================================================================
+   TOKENS: the single table. The CSS defaults above mirror it; JS rewrites it for speed and reduced motion.
+   ========================================================================= */
+const TOKENS = [
+  { g: "Durations" },
+  { n: "--dur-press", v: 120, cpp: "kDurPress", st: "lang", src: "design language: hover/press 120ms", use: "Hover and press. Colour and background only, no movement." },
+  { n: "--dur-quick", v: 160, cpp: "kDurQuick", st: "exists", src: "unified-ui app.css", use: "Verb switch, glyph swaps, chip text, driver-hue colour changes." },
+  { n: "--dur-base", v: 280, cpp: "kDurBase", st: "exists", src: "unified-ui app.css", use: "Panels, strips, purpose chips folding, card state, word reveal." },
+  { n: "--dur-handoff", v: 350, cpp: "kDurHandoff", st: "lang", src: "design language: Wheel handover 350ms; a new tab or lane rises in 350ms", use: "The Wheel knob, a lane tab rising: the most physical motion in the product." },
+  { n: "--dur-slow", v: 520, cpp: "kDurSlow", st: "exists", src: "unified-ui app.css", use: "Progress arcs on a real step, the reward ripple, fading to idle." },
+  { n: "--dur-reward", v: 900, cpp: "kDurReward", st: "new", src: "", use: "Ceiling for the whole run-complete reward." },
+  { n: "--dur-launch", v: 1000, cpp: "kDurLaunch", st: "new", src: "", use: "Logo launch (new-tab mark, cold start)." },
+  { n: "--dur-intro", v: 2400, cpp: "kDurIntro", st: "new", src: "", use: "Logo splash and first-run intro. Always skippable." },
+  { g: "Loop periods (reduced motion swaps each loop for a static state)" },
+  { n: "--dur-halo", v: 1600, cpp: "kDurHalo", st: "lang", src: "design language: 1.6s halo loop", use: "Needs-you halo. After 20s unattended it pulses once every 4 periods.", keep: true },
+  { n: "--dur-think", v: 1200, cpp: "kDurThink", st: "new", src: "", use: "Thinking glyph, while a model turn is in flight.", keep: true },
+  { n: "--dur-shimmer", v: 1400, cpp: "kDurShimmer", st: "new", src: "", use: "One logo shimmer pass. Not a loop.", keep: true },
+  { g: "Stagger, delay, distance" },
+  { n: "--stagger", v: 40, cpp: "kStagger", st: "new", src: "unified-ui's sm-stagger uses 50ms", use: "Feed cards and list rows. Capped at 6 items; the rest arrive with the 6th." },
+  { n: "--stagger-tight", v: 24, cpp: "kStaggerTight", st: "new", src: "", use: "Tabs unfolding from a purpose chip, the ping lines." },
+  { n: "--delay-think", v: 300, cpp: "kDelayThink", st: "new", src: "", use: "Thinking never shows for turns faster than this, so it can't flash. Kept under reduced motion.", keep: true },
+  { n: "--rise", v: "8px", cpp: "kRise", tw: "8 DIP · gfx::Vector2d(0, 8)", st: "lang", src: "design language: rises 8px", use: "Entry distance for anything that arrives." },
+  { g: "Curves" },
+  { n: "--ease-settle", v: "cubic-bezier(0.22, 1, 0.36, 1)", cpp: "gfx::CubicBezier(0.22, 1, 0.36, 1)", tw: "≈ gfx::Tween::EASE_OUT_4 (check tween.h)", st: "exists", src: "unified-ui app.css; replaces the design language's .2,.9,.3,1 panel curve", use: "Things that land: panels, cards, arcs, strips.", curve: [0.22, 1, 0.36, 1], pair: "--dur-base" },
+  { n: "--ease-exit", v: "cubic-bezier(0.4, 0, 1, 1)", cpp: "gfx::Tween::FAST_OUT_LINEAR_IN", tw: "same curve", st: "new", src: "", use: "Things that leave. An exit is shorter than its entry.", curve: [0.4, 0, 1, 1], pair: "--dur-quick" },
+  { n: "--ease-inout", v: "cubic-bezier(0.45, 0, 0.55, 1)", cpp: "gfx::CubicBezier(0.45, 0, 0.55, 1)", tw: "≈ gfx::Tween::EASE_IN_OUT", st: "new", src: "", use: "Loops and the wave only, so they have no hard edges.", curve: [0.45, 0, 0.55, 1], pair: "--dur-think" },
+  { n: "--spring-pop", v: "cubic-bezier(0.34, 1.56, 0.64, 1)", cpp: "gfx::CubicBezier(0.34, 1.56, 0.64, 1)", tw: "no Tween equivalent", st: "exists", src: "unified-ui app.css", use: "Things that arrive: the lane tab, the notch dot, chips.", curve: [0.34, 1.56, 0.64, 1], pair: "--dur-handoff" },
+  { n: "--spring-snappy", v: "linear(…) · ~4% overshoot", cpp: "Spring{ζ 0.72, response 160ms}", tw: "k 1537 · c 56.4", st: "exists", src: "unified-ui app.css", use: "The Wheel knob. Paired with --dur-handoff.", lin: "--spring-snappy", spring: [0.72, 0.160], pair: "--dur-handoff" },
+  { n: "--spring-gentle", v: "linear(…) · ~1% overshoot", cpp: "Spring{ζ 0.83, response 194ms}", tw: "k 1050 · c 53.8", st: "exists", src: "unified-ui app.css", use: "Cards, words, the logo's body. Paired with --dur-base.", lin: "--spring-gentle", spring: [0.83, 0.194], pair: "--dur-base" },
+  { n: "--spring-bouncy", v: "linear(…) · ~12% overshoot", cpp: "Spring{ζ 0.56, response 242ms}", tw: "k 676 · c 29.1", st: "exists", src: "unified-ui app.css", use: "Reserved for the reward's check and the logo's ball. Nowhere else.", lin: "--spring-bouncy", spring: [0.56, 0.242], pair: "--dur-slow" },
+];
+const BASE = Object.fromEntries(TOKENS.filter(t => t.n).map(t => [t.n, t.v]));
+const SPRING_BASE = {};
+{ const cs0 = getComputedStyle(root); for (const k of ["--spring-snappy", "--spring-gentle", "--spring-bouncy"]) SPRING_BASE[k] = cs0.getPropertyValue(k).trim(); }
+
+let reduce = false, speed = 1;
+function applyMotion() {
+  root.dataset.motion = reduce ? "reduce" : "full";
+  for (const t of TOKENS) {
+    if (!t.n || typeof t.v !== "number") continue;
+    root.style.setProperty(t.n, (reduce && !t.keep ? 0 : t.v / speed) + "ms");
+  }
+  for (const k in SPRING_BASE) root.style.setProperty(k, reduce ? "linear(0, 1)" : SPRING_BASE[k]);
+  $$("#setMotion button").forEach(b => b.setAttribute("aria-pressed", String((b.dataset.v === "reduce") === reduce)));
+  $$("#setSpeed button").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.v === speed)));
+  try {
+    const u = new URL(location.href);
+    reduce ? u.searchParams.set("motion", "reduce") : u.searchParams.delete("motion");
+    speed !== 1 ? u.searchParams.set("speed", String(speed)) : u.searchParams.delete("speed");
+    history.replaceState(null, "", u);
+  } catch (e) {}
+}
+const ms = name => { const v = parseFloat(getComputedStyle(root).getPropertyValue(name)); return isFinite(v) ? v : 0; };
+const at = base => reduce ? 0 : base / speed;
+const lat = base => base / speed; // simulated latency is not motion, so reduced motion keeps it
+const RISE = () => getComputedStyle(root).getPropertyValue("--rise").trim() || "8px";
+const easeOK = new Map();
+function ez(name) {
+  const v = name.startsWith("--") ? getComputedStyle(root).getPropertyValue(name).trim() : name;
+  if (!easeOK.has(v)) { let ok = true; try { document.body.animate([{}, {}], { duration: 1, easing: v }).cancel(); } catch (e) { ok = false; } easeOK.set(v, ok); }
+  return easeOK.get(v) ? v : "cubic-bezier(0.22, 1, 0.36, 1)";
+}
+function A(el, frames, o = {}) {
+  if (!el) return null;
+  const opts = { duration: Math.max(0, o.dur ?? ms("--dur-base")), delay: o.delay || 0, easing: ez(o.ease || "--ease-settle"), fill: o.fill || "both", iterations: o.iter || 1 };
+  if (o.pseudo) opts.pseudoElement = o.pseudo;
+  const a = el.animate(frames, opts);
+  wake();
+  return a;
+}
+const settle = a => a ? a.finished.catch(() => null) : Promise.resolve(null);
+// cancel only script-made animations (CSS animations and transitions belong to the stylesheet)
+function stopAnims(el) { if (el) el.getAnimations({ subtree: true }).forEach(a => { if (!("animationName" in a) && !("transitionProperty" in a)) a.cancel(); }); }
+function timers() {
+  const ids = new Set();
+  return {
+    later(t, fn) { const id = setTimeout(() => { ids.delete(id); fn(); }, t); ids.add(id); return id; },
+    clear() { ids.forEach(clearTimeout); ids.clear(); },
+  };
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+/* =========================================================================
+   FRAME METER: rAF runs only while an animation is running
+   ========================================================================= */
+const meter = $("#meter");
+let mOn = false, mLast = 0, mSamples = [], mIdleFrames = 0, orbLevelOn = false;
+function wake() { if (!mOn) { mOn = true; mLast = 0; mSamples = []; mIdleFrames = 0; meter.classList.add("live"); requestAnimationFrame(tick); } }
+function tick(t) {
+  if (mLast) { mSamples.push(t - mLast); if (mSamples.length > 90) mSamples.shift(); }
+  mLast = t;
+  const running = document.getAnimations().filter(a => a.playState === "running");
+  const loops = running.filter(a => { try { return a.effect.getComputedTiming().iterations === Infinity; } catch (e) { return false; } }).length;
+  if (!running.length && !orbLevelOn) {
+    if (++mIdleFrames > 3) { mOn = false; meter.classList.remove("live"); setHTML(meter, "idle · <b>0</b> frames"); return; }
+  } else mIdleFrames = 0;
+  if (mSamples.length > 5) {
+    const avg = mSamples.reduce((a, b) => a + b, 0) / mSamples.length, worst = Math.max(...mSamples);
+    setHTML(meter, `<b>${avg.toFixed(1)}</b>ms avg · worst <b>${worst.toFixed(0)}</b>${loops ? ` · ${loops} loop${loops > 1 ? "s" : ""}` : ""}${orbLevelOn ? " · audio" : ""}`);
+  }
+  requestAnimationFrame(tick);
+}
+document.addEventListener("animationstart", wake, true);
+document.addEventListener("transitionrun", wake, true);
+
+/* =========================================================================
+   THEMES: same data and painter as Study 4 (values from ui/unified-ui/src/app.css)
+   ========================================================================= */
+const THEMES = {"sorbet":{"fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Fredoka', 'Nunito', -apple-system, sans-serif","bg":"#fff9f4","sf":"#fff4ec","cd":"#ffffff","ln":"#f1e4dc","bd":"#e6d6cc","tp":"#2b2230","ts":"#5a4e60","tm":"#716577","ap":"#e8505f","as":"#7a5cf0","sg":"#2f9e78"},"sorbet-dark":{"fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Fredoka', 'Nunito', -apple-system, sans-serif","bg":"#1d1622","sf":"#251c2b","cd":"#2c2233","ln":"#3a2d40","bd":"#4d3c54","tp":"#f6ecf4","ts":"#d6c6d6","tm":"#b3a2b6","ap":"#ff8a94","as":"#b9a3ff","sg":"#6fd6ae"},"sky":{"fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Outfit', 'Nunito', -apple-system, sans-serif","bg":"#f7f9ff","sf":"#eef3ff","cd":"#ffffff","ln":"#e1e7f5","bd":"#cfd8ee","tp":"#1e2440","ts":"#454d6e","tm":"#5a6283","ap":"#5a68f0","as":"#3d8fe0","sg":"#1f9e93"},"sky-dark":{"fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Outfit', 'Nunito', -apple-system, sans-serif","bg":"#0f1424","sf":"#161d33","cd":"#1c2440","ln":"#262e4a","bd":"#343f64","tp":"#eef1ff","ts":"#c3cae6","tm":"#9ea7c8","ap":"#8e9aff","as":"#8cc4ff","sg":"#6fe0d2"},"candy":{"fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Baloo 2', 'Fredoka', 'Nunito', sans-serif","bg":"#fffdf8","sf":"#fff6fb","cd":"#ffffff","ln":"#f5e3ec","bd":"#ead0dd","tp":"#2a1a2e","ts":"#5a4560","tm":"#6d5872","ap":"#e0418f","as":"#8a5cf0","sg":"#1fa37a"},"candy-dark":{"fp":"'Nunito', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Baloo 2', 'Fredoka', 'Nunito', sans-serif","bg":"#1a1020","sf":"#23152b","cd":"#2b1a35","ln":"#3a2544","bd":"#4d3158","tp":"#fbeef6","ts":"#dcc6d8","tm":"#bba2b9","ap":"#ff8fc7","as":"#c3a8ff","sg":"#6fe6be"},"longhand":{"fp":"'Manrope', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Outfit', -apple-system, BlinkMacSystemFont, sans-serif","bg":"#f3ead6","sf":"#ede1c4","cd":"#faf3e0","ln":"rgba(26, 22, 18, 0.14)","bd":"rgba(26, 22, 18, 0.26)","tp":"#1a1612","ts":"#3a2f24","tm":"#6a5944","ap":"#a04020","as":"#4a6a3a","sg":"#4a6a3a"},"longhand-dark":{"fp":"'Manrope', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Outfit', -apple-system, BlinkMacSystemFont, sans-serif","bg":"#1a1612","sf":"#221d18","cd":"#2a241e","ln":"rgba(243, 234, 214, 0.12)","bd":"rgba(243, 234, 214, 0.22)","tp":"#f3ead6","ts":"#d6c8a8","tm":"#97836b","ap":"#d8602e","as":"#6dbf7c","sg":"#6dbf7c"},"arcane-terminal":{"fp":"'IBM Plex Mono', 'JetBrains Mono', monospace","fd":"'Fira Code', 'JetBrains Mono', monospace","bg":"#0a0a0f","sf":"#12121a","cd":"#12121a","ln":"#2a2a3e","bd":"#3a3a4e","tp":"#e0e0e0","ts":"#b0b0b0","tm":"#6a6a7a","ap":"#00d4aa","as":"#9d4edd","sg":"#9d4edd"},"arcane-terminal-light":{"fp":"'IBM Plex Mono', 'JetBrains Mono', monospace","fd":"'Fira Code', 'JetBrains Mono', monospace","bg":"#f6f8fa","sf":"#eef1f4","cd":"#ffffff","ln":"rgba(10, 10, 15, 0.10)","bd":"rgba(10, 10, 15, 0.18)","tp":"#0a0a0f","ts":"#2a2a35","tm":"#5a5a68","ap":"#007a66","as":"#6929c4","sg":"#6929c4"},"retro-16bit":{"fp":"'JetBrains Mono', 'Fira Code', monospace","fd":"'IBM Plex Mono', 'JetBrains Mono', monospace","bg":"#0c0a08","sf":"#14110d","cd":"#0c0a08","ln":"#ffb000","bd":"#ffb000","tp":"#ffb000","ts":"#ffcc00","tm":"#c89040","ap":"#ffb000","as":"#ffb000","sg":"#ffb000"},"retro-16bit-light":{"fp":"'JetBrains Mono', 'Courier New', Courier, monospace","fd":"'IBM Plex Mono', 'JetBrains Mono', monospace","bg":"#f5f5f0","sf":"#ebebe6","cd":"#f5f5f0","ln":"#1a1a1a","bd":"#1a1a1a","tp":"#1a1a1a","ts":"#333333","tm":"#666666","ap":"#1a1a1a","as":"#333333","sg":"#333333"},"mario-8bit":{"fp":"'Pixelify Sans', 'Press Start 2P', monospace","fd":"'Press Start 2P', 'IBM Plex Mono', 'JetBrains Mono', monospace","bg":"#5c94fc","sf":"#88b8fc","cd":"#ffffff","ln":"#000000","bd":"#000000","tp":"#000000","ts":"#1a1a1a","tm":"#444444","ap":"#e40000","as":"#fbd000","sg":"#00a800"},"mario-8bit-dark":{"fp":"'Pixelify Sans', 'Press Start 2P', monospace","fd":"'Press Start 2P', 'IBM Plex Mono', 'JetBrains Mono', monospace","bg":"#000000","sf":"#181818","cd":"#181818","ln":"#ffffff","bd":"#ffffff","tp":"#ffffff","ts":"#e0e0e0","tm":"#a0a0a0","ap":"#fbd000","as":"#e40000","sg":"#00fcfc"},"risograph":{"fp":"'Manrope', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif","bg":"#f5efe1","sf":"#ede5d2","cd":"#fbf6e8","ln":"rgba(26, 22, 18, 0.18)","bd":"rgba(26, 22, 18, 0.32)","tp":"#1a1612","ts":"#2d2820","tm":"#6b5d44","ap":"#ff48b0","as":"#3d5588","sg":"#3d8e69"},"risograph-dark":{"fp":"'Manrope', -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif","bg":"#14110d","sf":"#1f1a14","cd":"#1f1a14","ln":"rgba(244, 239, 225, 0.16)","bd":"rgba(244, 239, 225, 0.32)","tp":"#f4efe1","ts":"#d8d2c1","tm":"#998d75","ap":"#ff48b0","as":"#6d92d8","sg":"#4dbe85"},"mixtape":{"fp":"'Special Elite', 'IBM Plex Mono', 'Courier Prime', monospace","fd":"'Permanent Marker', 'Special Elite', cursive","bg":"#e9d59f","sf":"#dcc692","cd":"#f4e4b3","ln":"rgba(42, 26, 14, 0.20)","bd":"rgba(42, 26, 14, 0.40)","tp":"#2a1a0e","ts":"#3e2a18","tm":"#6e5a48","ap":"#c8362a","as":"#3e2a18","sg":"#4a6638"},"mixtape-dark":{"fp":"'Special Elite', 'IBM Plex Mono', monospace","fd":"'Permanent Marker', 'Special Elite', cursive","bg":"#0f0e0c","sf":"#1a1815","cd":"#1a1815","ln":"rgba(232, 198, 106, 0.20)","bd":"rgba(232, 198, 106, 0.36)","tp":"#e8c66a","ts":"#d8b358","tm":"#8a7340","ap":"#ff5040","as":"#e8c66a","sg":"#6a9c4d"},"mono":{"fp":"'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Space Grotesk', 'Inter', -apple-system, sans-serif","bg":"#f4f4f5","sf":"#e4e4e7","cd":"#ffffff","ln":"rgba(0, 0, 0, 0.08)","bd":"rgba(0, 0, 0, 0.18)","tp":"#000000","ts":"#1a1a1a","tm":"#6b6b6b","ap":"#000000","as":"#6b6b6b","sg":"#6b6b6b"},"mono-dark":{"fp":"'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif","fd":"'Space Grotesk', 'Inter', -apple-system, sans-serif","bg":"#000000","sf":"#0a0a0a","cd":"#0a0a0a","ln":"rgba(255, 255, 255, 0.10)","bd":"rgba(255, 255, 255, 0.20)","tp":"#ffffff","ts":"#e5e5e5","tm":"#999999","ap":"#ffffff","as":"#999999","sg":"#999999"},"cartoon":{"fp":"'Fredoka', 'Quicksand', system-ui, sans-serif","fd":"'Lilita One', 'Bagel Fat One', 'Fredoka', sans-serif","bg":"#9dd5ff","sf":"#84c8ff","cd":"#ffffff","ln":"rgba(10, 10, 8, 0.40)","bd":"#0a0a08","tp":"#0a0a08","ts":"#1a1a14","tm":"#5e5a48","ap":"#ff5499","as":"#4ec0ff","sg":"#5fd687"},"cartoon-dark":{"fp":"'Fredoka', 'Quicksand', system-ui, sans-serif","fd":"'Lilita One', 'Bagel Fat One', 'Fredoka', sans-serif","bg":"#1a1830","sf":"#25224a","cd":"#2c2956","ln":"rgba(255, 245, 225, 0.30)","bd":"#fff5e1","tp":"#fff5e1","ts":"#ede4ce","tm":"#a8a193","ap":"#ff7eb6","as":"#8fdcff","sg":"#98e6b8"},"jarvis":{"fp":"'Manrope', 'Rajdhani', -apple-system, sans-serif","fd":"'Rajdhani', 'Space Grotesk', sans-serif","bg":"#050a14","sf":"#0a1220","cd":"rgba(14, 24, 40, 0.72)","ln":"rgba(0, 212, 255, 0.18)","bd":"rgba(0, 212, 255, 0.32)","tp":"#d8ecff","ts":"#98b6d6","tm":"#6488ad","ap":"#00d4ff","as":"#2dffaa","sg":"#2dffaa"},"jarvis-light":{"fp":"'Manrope', 'Rajdhani', -apple-system, sans-serif","fd":"'Rajdhani', 'Space Grotesk', sans-serif","bg":"#f0f7ff","sf":"#e6f1fa","cd":"rgba(255, 255, 255, 0.78)","ln":"rgba(0, 153, 204, 0.18)","bd":"rgba(0, 153, 204, 0.30)","tp":"#062035","ts":"#2d4a6b","tm":"#5e7a98","ap":"#0099cc","as":"#00b87a","sg":"#00b87a"}};
+const NAMES = { sorbet: "Sorbet", sky: "Sky", candy: "Candy", longhand: "Longhand", "arcane-terminal": "Arcane terminal", "retro-16bit": "Retro 16-bit", "mario-8bit": "8-bit", risograph: "Risograph", mixtape: "Mixtape", mono: "Mono", cartoon: "Cartoon", jarvis: "Jarvis" };
+const hexRgb = h => { const m = (h || "").trim().match(/^#([0-9a-f]{6})$/i); if (!m) return null; const n = parseInt(m[1], 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const lum = h => { const c = hexRgb(h); if (!c) return 0.5; const [r, g, b] = c.map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+const hueSat = h => { const c = hexRgb(h); if (!c) return [0, 0]; const [r, g, b] = c.map(v => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; if (!d) return [0, 0]; let hu = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hu = (hu * 60 + 360) % 360; const l = (mx + mn) / 2; return [hu, d / (1 - Math.abs(2 * l - 1))]; };
+// Driver hues the frame reserves: needs (amber ~39°), you (green ~158°), agent (violet ~252°), peer/rec (~0°), done (~212°)
+const RESERVED = [39, 158, 252, 0, 212];
+const clashes = h => { const [hu, sat] = hueSat(h); return sat > .55 && RESERVED.some(r => Math.min(Math.abs(hu - r), 360 - Math.abs(hu - r)) < 18); };
+const yieldNeutral = (h, fallback) => clashes(h) ? `color-mix(in srgb, ${h} 22%, ${fallback})` : h;
+const isDark = id => lum(THEMES[id].bg) < .2;
+const darkSibling = id => isDark(id) ? id : THEMES[id + "-dark"] ? id + "-dark" : THEMES[id.replace(/-light$/, "")] && isDark(id.replace(/-light$/, "")) ? id.replace(/-light$/, "") : id;
+const lightSibling = id => !isDark(id) ? id : THEMES[id + "-light"] ? id + "-light" : THEMES[id.replace(/-dark$/, "")] && !isDark(id.replace(/-dark$/, "")) ? id.replace(/-dark$/, "") : id;
+const familyOf = id => id.replace(/-(dark|light)$/, "");
+function paint(r, F, light) {
+  const set = (k, v) => v && r.setProperty(k, v);
+  // paper: the theme itself
+  set("--mg-bg", F.bg); set("--mg-surface", F.sf); set("--mg-card", F.cd); set("--mg-line", F.ln);
+  set("--mg-ink", F.tp); set("--mg-ink-2", F.tm); set("--mg-coral", F.ap);
+  set("--mg-teal", F.sg); set("--mg-plum", F.as);
+  set("--mg-font", F.fp + ", ui-rounded, system-ui, sans-serif"); set("--mg-display", F.fd + ", ui-rounded, system-ui, sans-serif");
+  r.setProperty("--mg-on-accent", lum(F.ap) > .45 ? "#111111" : "#ffffff");
+  if (light) {
+    // frame, light: the theme's own surfaces; wells and hovers are the surface pulled toward the ink
+    const mixInk = pct => `color-mix(in srgb, ${F.sf} ${100 - pct}%, ${F.tp})`;
+    r.setProperty("--ink-1", F.bg); r.setProperty("--ink-2", F.sf);
+    r.setProperty("--ink-0", mixInk(7)); r.setProperty("--ink-3", mixInk(8)); r.setProperty("--ink-4", mixInk(14));
+    r.setProperty("--line", yieldNeutral(F.bd, "#cfd2d9")); r.setProperty("--line-soft", yieldNeutral(F.ln, "#e2e4e9"));
+    r.setProperty("--fg", yieldNeutral(F.tp, "#16181d")); r.setProperty("--fg-2", yieldNeutral(F.ts, "#4a4f5c")); r.setProperty("--fg-3", yieldNeutral(F.tm, "#7a7f8c"));
+    return;
+  }
+  // frame, dark: the theme's own dark surfaces; driver hues stay reserved, so a clashing theme colour yields to neutral
+  set("--ink-1", F.bg); r.setProperty("--ink-0", `color-mix(in srgb, ${F.bg} 70%, black)`);
+  set("--ink-2", F.sf); r.setProperty("--ink-3", F.cd && F.cd !== F.sf && F.cd !== F.bg ? F.cd : `color-mix(in srgb, ${F.sf} 88%, white)`);
+  r.setProperty("--ink-4", `color-mix(in srgb, ${yieldNeutral(F.bd, "#3a3d48")} 70%, ${F.sf})`);
+  r.setProperty("--line", yieldNeutral(F.bd, "#3a3d48")); r.setProperty("--line-soft", yieldNeutral(F.ln, "#2a2d36"));
+  r.setProperty("--fg", yieldNeutral(F.tp, "#eef0f4")); r.setProperty("--fg-2", yieldNeutral(F.ts, "#b8bcc6")); r.setProperty("--fg-3", yieldNeutral(F.tm, "#7d8292"));
+}
+function applyTheme(id) {
+  if (!THEMES[id]) id = "sorbet";
+  const light = !isDark(id);
+  root.dataset.ui = light ? "light" : "dark";
+  TH.classList.toggle("lf", light);
+  $("#themeName").textContent = (NAMES[familyOf(id)] || id) + (light ? " · light" : " · dark");
+  $$("#swatches button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.t === id)));
+  paint(TH.style, THEMES[id], light);
+  try { localStorage.setItem("study4-theme", id); } catch (e) {}
+  try { const u = new URL(location.href); u.searchParams.set("theme", id); history.replaceState(null, "", u); } catch (e) {}
+}
+setHTML($("#swatches"), Object.entries(NAMES).map(([fam, name]) => {
+  const lt = lightSibling(fam), dk = darkSibling(fam);
+  const half = (t, mode) => `<button type="button" data-t="${t}" title="${name} · ${mode}" aria-label="${name}, ${mode}" style="--bg:${THEMES[t].bg};--ac:${THEMES[t].ap}"></button>`;
+  return `<div class="sw">${half(lt, "light")}${half(dk, "dark")}</div>`;
+}).join(""));
+$("#swatches").addEventListener("click", e => { const b = e.target.closest("button[data-t]"); if (b) applyTheme(b.dataset.t); });
+
+/* =========================================================================
+   SCORE: draws a choreography to scale; the same steps play the demo
+   ========================================================================= */
+const durOf = d => typeof d === "number" ? d : (typeof BASE[d] === "number" ? BASE[d] : 0);
+function renderScore(el, steps, reducedText) {
+  const span = s => s.loop ? Math.max(durOf(s.dur), 600) : durOf(s.dur);
+  const total = Math.max(...steps.map(s => s.at + span(s)));
+  const rows = steps.map(s => {
+    const left = s.at / total * 100, w = Math.max(span(s) / total * 100, .8);
+    const lab = (typeof s.dur === "string" ? s.dur : s.dur + "ms") + (s.loop ? " ↻" : "") + (s.ease ? " · " + s.ease.replace("--", "") : "");
+    return `<div class="row" title="${esc(s.label + " · " + lab)}"><span>${esc(s.label)}</span><div class="lane"><i class="${s.loop ? "loop" : ""}" style="left:${left}%;width:${w}%"></i></div><em>${esc(lab)}</em></div>`;
+  }).join("");
+  setHTML(el, `${rows}<div class="foot"><span>0</span><span>${Math.round(total / 2)}ms</span><span>${Math.round(total)}ms</span></div><div class="reduced"><b>Reduced motion:</b> ${reducedText}</div><i class="ph"></i>`);
+  el._total = total;
+}
+function playhead(el) {
+  if (!el || reduce || !el._total) return;
+  const ph = $(".ph", el), lane = $(".lane", el);
+  if (!ph || !lane) return;
+  const x0 = lane.offsetLeft, w = lane.offsetWidth;
+  ph.getAnimations().forEach(a => a.cancel());
+  A(ph, [{ opacity: 1, transform: `translateX(${x0}px)` }, { opacity: 1, transform: `translateX(${x0 + w}px)`, offset: .97 }, { opacity: 0, transform: `translateX(${x0 + w}px)` }], { dur: el._total / speed, ease: "linear", fill: "none" });
+}
+
+/* =========================================================================
+   MOMENT CARDS
+   ========================================================================= */
+const grid = $("#momentsGrid");
+function card(o) {
+  const el = document.createElement("article");
+  el.className = "demo" + (o.wide ? " wide" : "");
+  el.id = "m-" + o.id;
+  const tags = o.tags.map(([c, t]) => `<span class="tag ${c}">${t}</span>`).join("");
+  // Each moment keeps its animation nodes and uses the relevant subset of shell slots.
+  const stage = MagicanShellFrame.sampleMarkup(o.stage, {
+    "title.tabs": ".tabs",
+    "command.address": ".omni",
+    "command.intent": ".verbs",
+    "status.wheel": ".strip",
+    "status.capture": ".strip.rec",
+    "left.rail": ".loom",
+    "stage.content": ".web",
+    "stage.result": ".m4",
+    "right.context": ".m8",
+    "bottom.tape": ".tape",
+    "edge.presence": ".ear",
+    "system.menu": ".mb",
+    "setup.title": ".m11"
+  });
+  setHTML(el, `<div class="demo-h"><span class="n">${o.n}</span><h3>${o.title}</h3><div class="tags">${tags}<span class="tag prop">design proposal</span></div></div>
+    <div>${stage}</div>
+    <div class="ctl">${o.ctl}</div>
+    ${o.steps ? `<div class="score"></div>` : ""}
+    <dl class="spec">${o.spec.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`);
+  grid.append(el);
+  if (o.steps) renderScore($(".score", el), o.steps, o.still);
+  return el;
+}
+const ringSVG = (r = 15, sw = 2.6) => `<svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="${r}" stroke-width="${sw}"/><circle class="arc" cx="17" cy="17" r="${r}" stroke-width="${sw}"/></svg>`;
+const C = 2 * Math.PI * 15;
+const setArc = (ring, p) => { const a = $(".arc", ring); if (a) a.style.strokeDashoffset = String(C * (1 - p)); };
+const MARK = `<span class="mark"></span>`;
+
+/* ---------- 01 · lane starts ---------- */
+{
+  const steps = [
+    { label: "Plan sheet: press, then exit", at: 0, dur: "--dur-quick", ease: "--ease-exit" },
+    { label: "Lane tab rises 8px", at: 120, dur: "--dur-handoff", ease: "--spring-pop" },
+    { label: "Loom ring pops in", at: 200, dur: "--dur-base", ease: "--spring-pop" },
+    { label: "Arc → step 1 of 6", at: 320, dur: "--dur-slow", ease: "--ease-settle" },
+    { label: "Driver chip turns violet", at: 360, dur: "--dur-quick" },
+    { label: "Your tab: untouched", at: 0, dur: 0 },
+  ];
+  const el = card({
+    id: "lane", n: "01", title: "A lane starts: Magican takes the wheel",
+    tags: [["where", "native Views · tab strip"], ["where", "unified-ui · Loom"], ["unbuilt", "lanes deferred · Wheel in Phase 4"]],
+    stage: `<div class="fr m1" id="m1">
+      <div class="tabs"><div class="tab active" id="m1you"><span class="fav">🌿</span><span class="t">Fieldnotes</span><span class="drv you">You</span></div><div class="tab run" id="m1tab" style="opacity:0"><span class="fav" style="color:var(--agent)">${MARK}</span><span class="t">Northstar</span><span class="drv" id="m1chip">Starting</span></div></div>
+      <div class="strip agent" id="m1strip" style="display:none"><div class="msg"><span><b>Magican is driving Northstar.</b> step 1 of 6 · statements</span></div><div class="wheel" data-held="you" id="m1wheel"><i class="knob"></i><i class="notch"></i><span>You</span><span>Magican</span></div></div>
+      <div class="body"><div class="loomcol"><span class="lk">LOOM</span><div class="ring" id="m1ring" style="opacity:0">${ringSVG()}<span>N</span></div></div>
+        <div class="pagewrap" id="m1pw"><div class="web"><div class="wh"></div><div class="wl"></div><div class="wl" style="width:86%"></div><div class="wl" style="width:72%"></div><div class="wl" style="width:90%"></div><span class="note">your tab · scroll stays put</span></div>
+          <div class="sheet" id="m1sheet"><div class="sk">Plan · Do</div><strong>Collect November statements</strong><p>portal.northstar.example · download only · stops at any sign-in</p><button class="go" type="button" data-a="run">Approve &amp; run</button></div></div></div></div>`,
+    ctl: `<button type="button" class="pri" data-a="run">Approve &amp; run</button><button type="button" data-a="open">Open the lane</button><button type="button" data-a="reset">Reset</button><small>The lane opens beside you. Your tab never moves.</small>`,
+    steps, still: "the lane tab, ring and violet chip appear in place, and the plan sheet is gone. Opening the lane swaps the view instantly.",
+    spec: [["Trigger", "<b>Approve &amp; run</b> on a Do plan (the plan is the permission)."], ["Lives in", "The lane tab is a native tab in the strip (Phase 1 task tab groups). The ring is in the Loom, a unified-ui side panel (<code>magican://loom</code>). The strip and Wheel are native (Phase 4)."], ["Never", "It never activates the lane tab, scrolls or refocuses your page, or flashes."], ["Tokens", "<code>--dur-quick</code> <code>--dur-handoff</code> <code>--dur-base</code> <code>--dur-slow</code> <code>--spring-pop</code> <code>--ease-settle</code> <code>--ease-exit</code> <code>--rise</code>"]],
+  });
+  const T = timers(), m = $("#m1", el), you = $("#m1you", m), tab = $("#m1tab", m), chip = $("#m1chip", m), ring = $("#m1ring", m), sheet = $("#m1sheet", m), strip = $("#m1strip", m), wheel = $("#m1wheel", m), pw = $("#m1pw", m);
+  let state = "idle";
+  function reset() {
+    T.clear(); stopAnims(m); state = "idle";
+    tab.style.opacity = "0"; tab.classList.remove("active"); you.classList.add("active");
+    ring.style.opacity = "0"; setArc(ring, 0);
+    chip.className = "drv"; chip.textContent = "Starting"; sheet.style.display = ""; strip.style.display = "none"; wheel.dataset.held = "you";
+    $(".lanepage", m)?.remove();
+  }
+  function run() {
+    if (state !== "idle") reset();
+    state = "running";
+    A(sheet, [{ transform: "none", opacity: 1 }, { transform: "scale(.97)", opacity: 1, offset: .35 }, { transform: "translateY(6px) scale(.98)", opacity: 0 }], { dur: ms("--dur-quick"), ease: "--ease-exit", fill: "forwards" });
+    T.later(ms("--dur-quick") + 20, () => { sheet.style.display = "none"; });
+    tab.style.opacity = "";
+    A(tab, [{ opacity: 0, transform: `translateY(${RISE()}) scale(.96)` }, { opacity: 1, transform: "none" }], { dur: ms("--dur-handoff"), delay: at(120), ease: "--spring-pop" });
+    ring.style.opacity = "";
+    A(ring, [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), delay: at(200), ease: "--spring-pop" });
+    T.later(at(320), () => setArc(ring, 1 / 6));
+    T.later(at(360), () => { chip.className = "drv agent"; chip.textContent = "Magican"; });
+    playhead($(".score", el));
+  }
+  function open() {
+    if (state === "idle") { run(); T.later(at(900) + 60, open); return; }
+    if (state === "open") return;
+    state = "open";
+    you.classList.remove("active"); tab.classList.add("active");
+    const lp = document.createElement("div");
+    lp.className = "lanepage";
+    setHTML(lp, `<div class="web" style="padding:14px 18px"><div class="wh" style="width:34%"></div><div class="wl" style="width:60%"></div><div class="wl" style="width:40%"></div><span class="note">Northstar · web page, never themed</span></div><div class="cursor" style="left:52%;top:42%"><svg width="14" height="18" viewBox="0 0 14 18"><path d="M1 1l11 7.5-5 1.2L4.6 16z" fill="#8f72ff" stroke="#fff" stroke-width="1.2"/></svg><span class="tag2">Magican</span></div>`);
+    pw.append(lp);
+    A(lp, [{ opacity: 0 }, { opacity: 1 }], { dur: ms("--dur-base") });
+    strip.style.display = "";
+    A(strip, [{ opacity: 0, transform: "translateY(-100%)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), ease: "--ease-settle" });
+    T.later(at(120), () => { wheel.dataset.held = "agent"; });
+    A($(".cursor", lp), [{ opacity: 0, transform: "translate(-16px, 10px)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-handoff"), delay: at(300), ease: "--ease-settle" });
+  }
+  el.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b) ({ run, open, reset })[b.dataset.a](); });
+}
+
+/* ---------- 02 · Wheel hand-off ---------- */
+{
+  const steps = [
+    { label: "Knob springs across", at: 0, dur: "--dur-handoff", ease: "--spring-snappy" },
+    { label: "Driver hue: chip, ring, strip", at: 0, dur: "--dur-quick" },
+    { label: "Strip tint settles", at: 0, dur: "--dur-base", ease: "--ease-settle" },
+    { label: "Message: out, then in", at: 0, dur: "--dur-quick" },
+    { label: "Needs you: notch dot pops", at: 60, dur: "--dur-base", ease: "--spring-pop" },
+    { label: "Needs you: halo until someone acts", at: 300, dur: "--dur-halo", loop: true },
+  ];
+  const MSG = {
+    you: `<b>You hold the wheel.</b> Magican is watching, not acting.`,
+    agent: `<b>Magican is driving Northstar.</b> step 3 of 6 · downloading`,
+    none: `<b>Magican paused: Northstar wants a sign-in.</b> Nobody holds the wheel.`,
+  };
+  const el = card({
+    id: "wheel", n: "02", title: "The Wheel hands off: You · Magican · Needs you",
+    tags: [["where", "native Views · strip"], ["unbuilt", "Wheel · Phase 4"]],
+    stage: `<div class="fr m2" id="m2">
+      <div class="tabs"><div class="tab active run" id="m2tab"><span class="fav" style="color:var(--agent)">${MARK}</span><span class="t">Northstar · statements</span><span class="drv agent" id="m2chip">Magican</span></div><div class="tab"><span class="fav">🌿</span><span class="t">Fieldnotes</span></div></div>
+      <div class="strip agent" id="m2strip"><div class="msg" id="m2msg"><span>${MSG.agent}</span></div><button class="sbtn" type="button" id="m2act" style="visibility:hidden">Take the wheel</button><div class="wheel" data-held="agent" id="m2wheel"><i class="knob"></i><i class="notch"></i><span>You</span><span>Magican</span></div></div>
+      <div class="scene"><div class="loomcol"><span class="lk">LOOM</span><div class="ring" id="m2ring">${ringSVG()}<span>N</span></div></div><div class="web"><div class="wh"></div><div class="wl"></div><div class="wl" style="width:80%"></div><span class="note">web page · never themed</span></div></div></div>`,
+    ctl: `<button type="button" data-h="you">You</button><button type="button" data-h="agent" aria-pressed="true">Magican</button><button type="button" data-h="none">Needs you</button><span class="sep"></span><small>Click quickly: the knob retargets from wherever it is.</small>`,
+    steps, still: "the knob jumps. Needs you shows a solid 1.5px amber ring on the notch, chip and ring, with no pulse, and the words say who holds the wheel.",
+    spec: [["Trigger", "You press <b>Take the wheel</b>, Magican resumes, or Magican pauses at a stop the plan named (sign-in, pay, send)."], ["Lives in", "Native Views: the strip, Wheel, tab chip and cursor overlay. The Loom ring mirrors it in unified-ui."], ["Attention", "The halo is the loudest thing on screen. It stops <b>the instant someone acts</b>. After 20s unattended it pulses once every 4 periods, so it stays noticeable without nagging."], ["Tokens", "<code>--dur-handoff</code> + <code>--spring-snappy</code> (knob) · <code>--dur-quick</code> (hues) · <code>--dur-base</code> + <code>--spring-pop</code> (notch) · <code>--dur-halo</code>"]],
+  });
+  const m = $("#m2", el), wheel = $("#m2wheel", m), chip = $("#m2chip", m), strip = $("#m2strip", m), ring = $("#m2ring", m), msg = $("#m2msg", m), act = $("#m2act", m), tab = $("#m2tab", m), T = timers();
+  setArc(ring, 3 / 6);
+  function set(h) {
+    if (wheel.dataset.held === h) return;
+    T.clear(); wheel.classList.remove("decay");
+    wheel.dataset.held = h;
+    const cls = h === "none" ? "needs" : h;
+    chip.className = "drv " + cls; chip.textContent = { you: "You", agent: "Magican", none: "Needs you" }[h];
+    strip.className = "strip " + cls;
+    ring.className = "ring " + cls;
+    tab.classList.toggle("needs", h === "none");
+    act.style.visibility = h === "none" ? "visible" : "hidden";
+    $$(":scope > span", msg).forEach(old => settle(A(old, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-4px)" }], { dur: ms("--dur-quick") * .6, ease: "--ease-exit", fill: "forwards" })).then(() => old.remove()));
+    const nu = document.createElement("span"); setHTML(nu, MSG[h]); msg.append(nu);
+    A(nu, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-quick"), delay: ms("--dur-quick") * .4 });
+    if (h === "none") T.later(20000 / speed, () => wheel.classList.add("decay"));
+    $$("[data-h]", el).forEach(b => b.setAttribute("aria-pressed", String(b.dataset.h === h)));
+    playhead($(".score", el));
+  }
+  el.addEventListener("click", e => { if (e.target === act) return set("you"); const b = e.target.closest("[data-h]"); if (b) set(b.dataset.h); });
+}
+
+/* ---------- 03 · run-complete reward ---------- */
+{
+  const steps = [
+    { label: "Arc completes", at: 0, dur: "--dur-base", ease: "--ease-settle" },
+    { label: "Ring + chip: violet → Done blue", at: 200, dur: "--dur-quick" },
+    { label: "Check draws in", at: 240, dur: "--dur-base", ease: "--spring-bouncy" },
+    { label: "One ripple, once", at: 260, dur: "--dur-slow", ease: "--ease-settle" },
+    { label: "Three ping lines (the mark's own)", at: 280, dur: "--dur-slow", ease: "--ease-settle" },
+    { label: "Feed card → Delivered", at: 420, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "Tape slides up; Keep glows once", at: 560, dur: "--dur-base", ease: "--ease-settle" },
+  ];
+  // the three lines leave the ring at the angles the mark's lines leave its ball: 32°, 58°, 82° clockwise from up
+  const pings = [32, 58, 82].map(deg => `<i class="ping" data-deg="${deg}" style="transform:rotate(${deg}deg) translateY(-52px)"></i>`).join("");
+  const el = card({
+    id: "reward", n: "03", title: "The run-complete reward", wide: true,
+    tags: [["where", "unified-ui · Loom + feed"], ["where", "native Views · tab chip"], ["unbuilt", "Tape deferred"]],
+    stage: `<div class="fr m3" id="m3">
+      <div class="left">
+        <div class="k">Loom · lane</div>
+        <div class="bigring"><div class="ring" id="m3ring">${ringSVG(15, 2.4)}<span class="lt">N</span></div><div class="chk"><svg width="40" height="40" viewBox="0 0 40 40"><path d="M11 21l6 6 12-13"/></svg></div><i class="ripple"></i>${pings}</div>
+        <div class="lanerow"><span class="drv agent" id="m3chip">Magican</span><span style="color:var(--fg-3)">Northstar</span></div>
+        <div class="trio" id="m3trio" style="display:none"><div class="ring">${ringSVG()}<span>S</span></div><div class="ring">${ringSVG()}<span>E</span></div><div class="ring">${ringSVG()}<span>P</span></div></div>
+        <span class="count" id="m3count">4 done</span>
+      </div>
+      <div class="right">
+        <div class="pp"><div class="post" id="m3post"><i class="accent" style="background:var(--done)"></i><div class="pav" style="background:#e8505f">M</div><div><div class="head"><b>Magican</b><span>· Northstar</span><span class="sp"></span><span class="stp working" id="m3stp">Working</span></div><strong>Collect November statements</strong><p id="m3line">Step 5 of 6 · downloading</p><div class="prog"><i id="m3prog" style="transform:scaleX(.83)"></i></div><div class="foot" id="m3foot"></div></div></div></div>
+        <div></div>
+        <div class="tape" id="m3tape"><span class="k2">Tape</span><i class="fm"></i><i class="fm"></i><i class="fm"></i><i class="fm f"></i><span class="sp"></span><button class="keep" type="button">Keep as routine</button></div>
+      </div></div>`,
+    ctl: `<button type="button" class="pri" data-a="one">Finish the run</button><button type="button" data-a="three">Four finish together</button><button type="button" data-a="reset">Reset</button><small>Total ≤ <code>--dur-reward</code>. It plays once, inside the thing that finished.</small>`,
+    steps, still: "the ring is full, Done blue, with the check drawn. The card reads Delivered and the Tape is shown. No ripple and no lines.",
+    spec: [["Trigger", "A run reports <b>delivered</b>, not merely stopped. It plays when the surface is visible; if you're elsewhere, it waits and plays once when you look."], ["Restraint", "No confetti, nothing full-screen, no sound by default, no exclamation marks. Two or more runs finishing within 2s merge into one reward with a count. The three ping lines are the mark's own motion lines, at the mark's own angles, used once."], ["Lives in", "Ring: the Loom (unified-ui). Card: the feed (unified-ui). Chip: native tab strip. Tape: deferred; shown here only as the target."], ["Tokens", "<code>--dur-reward</code> (ceiling) · <code>--dur-base</code> · <code>--dur-slow</code> · <code>--spring-bouncy</code> (the check only) · <code>--spring-gentle</code> · <code>--stagger</code> · <code>--stagger-tight</code>"]],
+  });
+  const m = $("#m3", el), ring = $("#m3ring", m), chip = $("#m3chip", m), chk = $(".chk path", m), rip = $(".ripple", m), stp = $("#m3stp", m), post = $("#m3post", m), line = $("#m3line", m), prog = $("#m3prog", m), tape = $("#m3tape", m), keep = $(".keep", m), foot = $("#m3foot", m), trio = $("#m3trio", m), count = $("#m3count", m), T = timers();
+  function reset() {
+    T.clear(); stopAnims(m);
+    ring.className = "ring"; setArc(ring, 5 / 6); chip.className = "drv agent"; chip.textContent = "Magican";
+    stp.className = "stp working"; stp.textContent = "Working"; line.textContent = "Step 5 of 6 · downloading"; prog.parentElement.style.display = "";
+    foot.replaceChildren(); trio.style.display = "none"; count.style.opacity = "0";
+    $$(".ring", trio).forEach(r => { r.className = "ring"; setArc(r, .7); });
+  }
+  reset();
+  function swapPill(pill, cls, text, delay) {
+    T.later(delay, () => settle(A(pill, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.9)" }], { dur: ms("--dur-quick") / 2, ease: "--ease-exit", fill: "forwards" })).then(a => {
+      if (!a) return;
+      pill.className = "stp " + cls; pill.textContent = text;
+      A(pill, [{ opacity: 0, transform: "scale(.9)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), ease: "--spring-pop" });
+    }));
+  }
+  function finishRing(target, big) {
+    setArc(target, 1);
+    T.later(at(200), () => { target.className = "ring done"; });
+    if (!big) return;
+    T.later(at(200), () => { chip.className = "drv done"; chip.textContent = "Done"; });
+    A($(".lt", ring), [{ opacity: 1 }, { opacity: 0 }], { dur: ms("--dur-quick"), delay: at(200) });
+    A(chk, [{ strokeDashoffset: 40 }, { strokeDashoffset: 0 }], { dur: ms("--dur-base"), delay: at(240), ease: "--spring-bouncy" });
+    if (reduce) return;
+    A(rip, [{ opacity: .55, transform: "scale(1)" }, { opacity: 0, transform: "scale(1.7)" }], { dur: ms("--dur-slow"), delay: at(260), ease: "--ease-settle", fill: "none" });
+    $$(".ping", m).forEach((p, i) => {
+      const d = p.dataset.deg;
+      A(p, [{ opacity: 0, transform: `rotate(${d}deg) translateY(-44px) scaleY(.4)` }, { opacity: 1, transform: `rotate(${d}deg) translateY(-54px) scaleY(1)`, offset: .4 }, { opacity: 0, transform: `rotate(${d}deg) translateY(-60px) scaleY(.7)` }], { dur: ms("--dur-slow"), delay: at(280) + i * ms("--stagger-tight"), ease: "--ease-settle", fill: "none" });
+    });
+  }
+  function after(many) {
+    swapPill(stp, "delivered", "Delivered", at(420));
+    T.later(at(420), () => {
+      line.textContent = many ? "4 runs delivered · statements, hotels, mail, phone" : "3 statements filed to Finance / 2026";
+      prog.parentElement.style.display = "none";
+      setHTML(foot, `<button class="mgbtn primary" type="button">Open the files</button><button class="mgbtn" type="button">Keep as routine</button>`);
+      A(foot, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), ease: "--spring-gentle" });
+      A(post, [{ transform: "translateY(-2px)" }, { transform: "none" }], { dur: ms("--dur-base"), ease: "--spring-gentle", fill: "none" });
+    });
+    A($(".accent", post), [{ transform: "scaleY(0)" }, { transform: "scaleY(1)" }], { dur: ms("--dur-base"), delay: at(420) });
+    A(tape, [{ transform: "translateY(100%)" }, { transform: "none" }], { dur: ms("--dur-base"), delay: at(560), ease: "--ease-settle" });
+    if (!reduce) A(keep, [{ opacity: 0 }, { opacity: 1, offset: .35 }, { opacity: 0 }], { dur: ms("--dur-slow"), delay: at(700), pseudo: "::after", fill: "none" });
+  }
+  function one() { reset(); requestAnimationFrame(() => { finishRing(ring, true); after(false); playhead($(".score", el)); }); }
+  function three() {
+    reset(); trio.style.display = "";
+    requestAnimationFrame(() => {
+      finishRing(ring, true);
+      $$(".ring", trio).forEach((r, i) => T.later(at(i * 40), () => finishRing(r, false)));
+      count.style.opacity = "";
+      A(count, [{ opacity: 0, transform: "scale(.8)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), delay: at(360), ease: "--spring-pop" });
+      after(true); playhead($(".score", el));
+    });
+  }
+  el.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b) ({ one, three, reset })[b.dataset.a](); });
+}
+
+/* ---------- 04 · feed reveal + work-card states ---------- */
+{
+  const steps = [
+    { label: "Greeting fades in", at: 0, dur: "--dur-quick" },
+    { label: "Card 1 rises 8px (Waiting first)", at: 60, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "Card 2", at: 100, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "Card 3", at: 140, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "Card 4 (≤ 6 staggered)", at: 180, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "State change: pill out → in", at: 640, dur: "--dur-base", ease: "--spring-pop" },
+    { label: "Bar moves on a real step", at: 640, dur: "--dur-slow", ease: "--ease-settle" },
+  ];
+  const CARDS = [
+    { s: "waiting", t: "Sign in to finish the expense report", p: "Concur wants a sign-in. Nothing else is blocked.", who: "Envoy", c: "#3aa39a", acc: "var(--needs)", btn: "Sign in" },
+    { s: "working", t: "Research: quiet hotels near Kyoto station", p: "Step 2 of 4 · comparing 9 places", who: "Sleuth", c: "#8b7ec8", prog: .5 },
+    { s: "discuss", t: "Plan the 10:30 sync", p: "Two open questions from Mina.", who: "Magican", c: "#e8505f" },
+    { s: "delivered", t: "Weekly digest is ready", p: "12 items · 4 need a look", who: "Digest", c: "#5a8fd8", acc: "var(--done)", btn: "Open" },
+  ];
+  const LBL = { discuss: "Discussing", working: "Working", waiting: "Waiting on you", delivered: "Delivered" };
+  const el = card({
+    id: "feed", n: "04", title: "New-tab feed reveal and work-card states",
+    tags: [["where", "unified-ui · magican://feed"]],
+    stage: `<div class="pp m4" id="m4"></div>`,
+    ctl: `<button type="button" class="pri" data-a="open">Open a new tab</button><button type="button" data-a="adv">Advance "Plan the 10:30 sync"</button><button type="button" data-a="reset">Reset</button>`,
+    steps, still: "the cards appear all at once, in order. State pills, colours and words change in place, and the Waiting card keeps its amber edge.",
+    spec: [["Trigger", "The first paint of a new tab, once only: going back to an open new tab doesn't replay it, and nothing moves on scroll. A card changes state when its task reports a real change."], ["States", "Discussing → Working → Waiting on you → Delivered (labels from the feed spec). Working moves its bar only on a real step. Waiting gets the amber edge and <b>one</b> nudge, while the looping halo stays in the frame. Delivered hands off to the reward (moment 03)."], ["Lives in", "unified-ui <code>/feed</code> (<code>lib/home/feed</code>), served at <code>magican://feed</code>. It reuses <code>rise()</code> and the <code>--dur-*</code> tokens already in <code>chat/next/motion.ts</code>."], ["Tokens", "<code>--stagger</code> (cap 6) · <code>--dur-base</code> · <code>--spring-gentle</code> · <code>--spring-pop</code> · <code>--dur-slow</code> · <code>--rise</code>"]],
+  });
+  const m = $("#m4", el), T = timers();
+  let st = "discuss", cardEl = null;
+  function build() {
+    T.clear(); stopAnims(m);
+    setHTML(m, `<div class="greet">Good morning<small>4 things in motion · 1 needs you</small></div>
+      <div class="fh"><span class="on">All</span><span>Waiting on you</span><span>Working</span><span>Delivered</span></div>
+      ${CARDS.map((c, i) => `<div class="post" data-i="${i}"><i class="accent" style="background:${c.acc || "var(--needs)"};transform:scaleY(${c.acc ? 1 : 0})"></i><div class="pav" style="background:${c.c}">${c.who[0]}</div><div class="inner"><div class="head"><b>${c.who}</b><span class="sp"></span><span class="stp ${c.s}">${LBL[c.s]}</span></div><strong>${c.t}</strong><p>${c.p}</p>${c.prog != null ? `<div class="prog"><i style="transform:scaleX(${c.prog})"></i></div>` : ""}${c.btn ? `<div class="foot"><button class="mgbtn ${c.s === "waiting" ? "primary" : ""}" type="button">${c.btn}</button></div>` : ""}</div></div>`).join("")}`);
+    cardEl = $$(".post", m)[2]; st = "discuss";
+  }
+  function open() {
+    build();
+    A($(".greet", m), [{ opacity: 0 }, { opacity: 1 }], { dur: ms("--dur-quick") });
+    A($(".fh", m), [{ opacity: 0 }, { opacity: 1 }], { dur: ms("--dur-quick"), delay: at(30) });
+    $$(".post", m).forEach((p, i) => A(p, [{ opacity: 0, transform: `translateY(${RISE()})` }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), delay: at(60) + Math.min(i, 5) * ms("--stagger"), ease: "--spring-gentle" }));
+    playhead($(".score", el));
+  }
+  function accTo(acc, v, color) {
+    if (color) acc.style.background = color;
+    const from = getComputedStyle(acc).transform;
+    acc.style.transform = `scaleY(${v})`;
+    A(acc, [{ transform: from }, { transform: `scaleY(${v})` }], { dur: ms("--dur-base"), ease: "--ease-settle", fill: "none" });
+  }
+  function adv() {
+    const order = ["discuss", "working", "waiting", "delivered"], next = order[(order.indexOf(st) + 1) % 4];
+    const pill = $(".stp", cardEl), inner = $(".inner", cardEl), acc = $(".accent", cardEl), p = $("p", inner);
+    T.clear(); stopAnims(cardEl);
+    settle(A(pill, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.9)" }], { dur: ms("--dur-quick") / 2, ease: "--ease-exit", fill: "forwards" })).then(a => {
+      if (!a) return;
+      pill.className = "stp " + next; pill.textContent = LBL[next];
+      A(pill, [{ opacity: 0, transform: "scale(.9)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), ease: "--spring-pop" });
+    });
+    $(".prog", inner)?.remove(); $(".foot", inner)?.remove();
+    if (next === "working") {
+      p.textContent = "Step 1 of 3 · drafting the agenda";
+      addHTML(inner, `<div class="prog"><i></i></div>`);
+      const bar = $(".prog i", inner);
+      A($(".prog", inner), [{ opacity: 0 }, { opacity: 1 }], { dur: ms("--dur-quick") });
+      requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.transform = "scaleX(.33)"; }));
+      T.later(lat(1100), () => { bar.style.transform = "scaleX(.66)"; p.textContent = "Step 2 of 3 · checking calendars"; });
+      accTo(acc, 0);
+    } else if (next === "waiting") {
+      p.textContent = "Mina's calendar needs your OK to share.";
+      accTo(acc, 1, "var(--needs)");
+      A(cardEl, [{ transform: "none" }, { transform: "translateX(3px)", offset: .3 }, { transform: "translateX(-2px)", offset: .6 }, { transform: "none" }], { dur: ms("--dur-handoff"), delay: at(120), ease: "--ease-inout", fill: "none" });
+      addHTML(inner, `<div class="foot"><button class="mgbtn primary" type="button">Review and share</button></div>`);
+      A($(".foot", inner), [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), delay: at(80), ease: "--spring-gentle" });
+    } else if (next === "delivered") {
+      p.textContent = "Agenda sent to 3 people · 2 accepted";
+      accTo(acc, 1, "var(--done)");
+      addHTML(inner, `<div class="foot"><button class="mgbtn" type="button">Open</button><button class="mgbtn" type="button">Keep as routine</button></div>`);
+      A($(".foot", inner), [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), ease: "--spring-gentle" });
+      A(cardEl, [{ transform: "translateY(-2px)" }, { transform: "none" }], { dur: ms("--dur-base"), ease: "--spring-gentle", fill: "none" });
+    } else {
+      p.textContent = "Two open questions from Mina.";
+      accTo(acc, 0);
+    }
+    st = next;
+    playhead($(".score", el));
+  }
+  build();
+  el.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b) ({ open, adv, reset: build })[b.dataset.a](); });
+}
+
+/* ---------- 05 · omnibar verb switch ---------- */
+{
+  const steps = [
+    { label: "Highlight slides to the verb", at: 0, dur: "--dur-quick", ease: "--ease-settle" },
+    { label: "Verb colour: border, ring, chip", at: 0, dur: "--dur-quick" },
+    { label: "Placeholder out (up 4px)", at: 0, dur: 96, ease: "--ease-exit" },
+    { label: "Placeholder in (from 4px below)", at: 64, dur: "--dur-quick", ease: "--ease-settle" },
+  ];
+  const PH = { go: "Search or type a URL", do: "Give Magican a job…", teach: "What do you want to learn?" };
+  const el = card({
+    id: "verbs", n: "05", title: "Omnibar: the Go · Do · Teach verb switch",
+    tags: [["where", "native Views · omnibox"], ["unbuilt", "verb chip · Phase 3"]],
+    stage: `<div class="fr m5" id="m5"><div class="omni" data-verb="go" id="m5o"><div class="verbs"><i class="hl"></i><button type="button" data-v="go">Go</button><button type="button" data-v="do">Do</button><button type="button" data-v="teach">Teach</button></div><div class="ph" id="m5ph"><span>${PH.go}</span></div><span class="inf" id="m5inf">inferred: Do</span></div>
+      <div class="hint"><span><kbd>Tab</kbd> cycles the verbs</span><span>Go keeps the normal omnibox</span><span>Do = agent violet · Teach = you green</span></div></div>`,
+    ctl: `<button type="button" data-v="go">Go</button><button type="button" data-v="do">Do</button><button type="button" data-v="teach">Teach</button><span class="sep"></span><button type="button" data-a="infer">Type a job (inferred)</button>`,
+    steps, still: "the highlight, colour and placeholder change instantly.",
+    spec: [["Trigger", "Click a verb, press <b>Tab</b> to cycle, or let inference pick from what you type (debounced 300ms, never during IME composition)."], ["Lives in", "The native omnibox (roadmap native piece #1). The highlight is a layer transform, and the three slots are the same width, so nothing reflows."], ["Never", "Nothing moves per keystroke. Inference changes the verb at most once per pause and shows an <b>inferred</b> chip, so a verb never changes silently."], ["Tokens", "<code>--dur-quick</code> · <code>--ease-settle</code> · <code>--ease-exit</code>"]],
+  });
+  const m = $("#m5", el), o = $("#m5o", m), ph = $("#m5ph", m), inf = $("#m5inf", m), T = timers();
+  function setVerb(v, text, inferred) {
+    if (o.dataset.verb === v && !text && !$(".typed", ph)) return;
+    o.dataset.verb = v;
+    $$(":scope > span", ph).forEach(old => settle(A(old, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-4px)" }], { dur: at(96), ease: "--ease-exit", fill: "forwards" })).then(() => old.remove()));
+    const nu = document.createElement("span");
+    nu.textContent = text || PH[v]; if (text) nu.className = "typed";
+    ph.append(nu);
+    A(nu, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-quick"), delay: at(64) });
+    A(inf, [{ opacity: getComputedStyle(inf).opacity }, { opacity: inferred ? 1 : 0 }], { dur: ms("--dur-quick"), fill: "forwards" });
+    playhead($(".score", el));
+  }
+  function infer() {
+    T.clear(); setVerb("go", "collect", false);
+    T.later(lat(260), () => setVerb("go", "collect november statements", false));
+    T.later(lat(260 + 300), () => setVerb("do", "collect november statements from Northstar", true));
+  }
+  el.addEventListener("click", e => {
+    const b = e.target.closest("[data-v],[data-a]"); if (!b) return;
+    if (b.dataset.a === "infer") return infer();
+    T.clear(); setVerb(b.dataset.v, null, false);
+  });
+}
+
+/* ---------- 06 · purpose chips ---------- */
+{
+  const steps = [
+    { label: "Current tabs fold into a chip", at: 0, dur: "--dur-base", ease: "--ease-settle" },
+    { label: "Others slide to new places (FLIP)", at: 0, dur: "--dur-base", ease: "--ease-settle" },
+    { label: "Chosen chip unfolds: tab 1", at: 40, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "… tab 2", at: 64, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "… tab 3", at: 88, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "Purpose line swaps", at: 0, dur: "--dur-quick" },
+  ];
+  const P = {
+    kyoto: { n: "Kyoto trip", c: "#4ecdc4", tabs: [["🏯", "Kyoto morning route"], ["🛏️", "Hotel Granvia"], ["🍵", "Ippodo tea"]] },
+    north: { n: "Northstar", c: "#b9a3ff", tabs: [["📄", "Statements"], ["🧾", "Billing"], ["📊", "Finance / 2026"], ["🗂️", "Receipts"]] },
+    loose: { n: "Loose", c: "#9aa1b1", tabs: [["📰", "Hacker News"], ["🎧", "Lo-fi radio"], ["📦", "Order 1182"], ["🗺️", "Maps"], ["📘", "Docs"], ["🐙", "PR #4410"], ["🧪", "Test run"]] },
+  };
+  const ORDER = ["kyoto", "north", "loose"];
+  let cur = "kyoto";
+  const el = card({
+    id: "chips", n: "06", title: "Purpose chips fold and unfold",
+    tags: [["where", "native Views · tab strip"], ["unbuilt", "purposes · Phase 3"]],
+    stage: `<div class="fr m6" id="m6"><div class="tabs" id="m6tabs"></div><div class="why" id="m6why"></div><div class="web"><div class="wh"></div><div class="wl"></div><div class="wl" style="width:76%"></div><span class="note">web page · never themed</span></div></div>`,
+    ctl: `<small>Click a chip in the strip, or:</small><button type="button" data-p="kyoto">Kyoto trip</button><button type="button" data-p="north">Northstar</button><button type="button" data-p="loose">Loose</button>`,
+    steps, still: "the strip simply shows the new purpose's tabs, with chips for the rest. The counts stay exact.",
+    spec: [["Trigger", "You switch purpose: open a Thread, task or lesson, or click a chip. Tabs of other purposes fold into chips that show a count."], ["Lives in", "The native tab strip, on tab groups with purpose metadata (roadmap native piece #3). In Chromium the moves go through the strip's own tab-bounds animation, with durations from tokens; the demo uses FLIP transforms."], ["Never", "Nothing folds while a tab is being dragged, your active tab never moves under the cursor, and nothing folds again within 1s of the last fold."], ["Tokens", "<code>--dur-base</code> · <code>--ease-settle</code> · <code>--spring-gentle</code> · <code>--stagger-tight</code>"]],
+  });
+  const m = $("#m6", el), strip = $("#m6tabs", m), why = $("#m6why", m);
+  const html = () => ORDER.map(k => k === cur
+    ? P[k].tabs.map(([f, t], i) => `<div class="tab ${i === 0 ? "active" : ""}" data-key="${k}-${i}" data-g="${k}"><span class="fav">${f}</span><span class="t">${t}</span></div>`).join("")
+    : `<button type="button" class="pchip" data-key="chip-${k}" data-g="${k}" data-p="${k}"><i style="background:${P[k].c}"></i>${P[k].n}<b>${P[k].tabs.length}</b></button>`).join("");
+  const whyHTML = () => `<i style="background:${P[cur].c}"></i>Purpose: ${P[cur].n} · ${P[cur].tabs.length} tabs · the rest fold into chips`;
+  setHTML(strip, html()); setHTML(why, whyHTML());
+  function go(k) {
+    if (k === cur) return;
+    const before = new Map($$("[data-key]", strip).map(n => [n.dataset.key, n.getBoundingClientRect()]));
+    const chipRect = before.get("chip-" + k);
+    const fromTabs = $$(`[data-g="${cur}"]`, strip).map(n => n.getBoundingClientRect());
+    const prev = cur; cur = k;
+    setHTML(strip, html());
+    let ti = 0;
+    for (const n of $$("[data-key]", strip)) {
+      const r = n.getBoundingClientRect(), key = n.dataset.key;
+      if (before.has(key)) {
+        const dx = before.get(key).left - r.left;
+        if (Math.abs(dx) > .5) A(n, [{ transform: `translateX(${dx}px)` }, { transform: "none" }], { dur: ms("--dur-base"), ease: "--ease-settle" });
+      } else if (n.dataset.g === cur && chipRect) {
+        const dx = chipRect.left - r.left, sx = Math.max(chipRect.width / r.width, .2);
+        A(n, [{ opacity: 0, transform: `translateX(${dx}px) scaleX(${sx})`, transformOrigin: "0 50%" }, { opacity: 1, transform: "none", transformOrigin: "0 50%" }], { dur: ms("--dur-base"), delay: at(40) + ti++ * ms("--stagger-tight"), ease: "--spring-gentle" });
+      } else if (n.dataset.g === prev && fromTabs.length) {
+        const first = fromTabs[0], last = fromTabs[fromTabs.length - 1], dx = first.left - r.left, sx = Math.max((last.right - first.left) / r.width, 1);
+        A(n, [{ opacity: .2, transform: `translateX(${dx}px) scaleX(${sx})`, transformOrigin: "0 50%" }, { opacity: 1, transform: "none", transformOrigin: "0 50%" }], { dur: ms("--dur-base"), ease: "--ease-settle" });
+        A($("b", n), [{ opacity: 0 }, { opacity: 1 }], { dur: ms("--dur-quick"), delay: at(140) });
+      }
+    }
+    setHTML(why, whyHTML());
+    A(why, [{ opacity: 0 }, { opacity: 1 }], { dur: ms("--dur-quick") });
+    playhead($(".score", el));
+  }
+  el.addEventListener("click", e => { const b = e.target.closest("[data-p]"); if (b) go(b.dataset.p); });
+}
+
+/* ---------- 07 · Loom crew status ---------- */
+{
+  const steps = [
+    { label: "A real step completes: arc advances", at: 0, dur: "--dur-slow", ease: "--ease-settle" },
+    { label: "Step text rolls up 6px", at: 0, dur: "--dur-base", ease: "--ease-settle" },
+    { label: "Idle → live: dot pops, arc appears", at: 0, dur: "--dur-base", ease: "--spring-pop" },
+    { label: "Live → idle: fades to grey, then still", at: 0, dur: "--dur-slow" },
+    { label: "Needs you: halo until someone acts", at: 120, dur: "--dur-halo", loop: true },
+  ];
+  const CREW = [
+    { k: "M", n: "Magican", c: "#e8505f", s: "live", p: .5, step: "Northstar · step 3 of 6" },
+    { k: "S", n: "Sleuth", c: "#7a5cf0", s: "live", p: .25, step: "Kyoto hotels · 1 of 4" },
+    { k: "E", n: "Envoy", c: "#2f9e78", s: "idle", p: 0, step: "mail & messages" },
+    { k: "P", n: "Pilot", c: "#3d8fe0", s: "idle", p: 0, step: "phone & Mac apps" },
+    { k: "V", n: "VibeDev", c: "#c0761d", s: "idle", p: 0, step: "builds things" },
+  ];
+  const STT = { live: "live", idle: "idle", needs: "needs you" };
+  const el = card({
+    id: "loom", n: "07", title: "Loom rail: crew status, live and idle",
+    tags: [["where", "unified-ui · magican://loom"], ["kept", "crew exists (HomeCrew)"]],
+    stage: `<div class="fr m7" id="m7"><div class="loom"><div class="lsect">Crew</div>${CREW.map((c, i) => `<div class="crew" data-i="${i}" data-s="${c.s}"><div class="av" style="background:${c.c}"><svg viewBox="0 0 36 36"><circle class="arc" cx="18" cy="18" r="17"/></svg>${c.k}<i class="dot"></i></div><div class="nm">${c.n}<small><span>${c.step}</span></small></div><span class="stt">${STT[c.s]}</span></div>`).join("")}</div>
+      <div class="side"><div><b>Live</b> crew show a violet dot and an arc that moves <b>only when a real step completes</b>. There's no spinner and no shimmer.</div><div><b>Idle</b> crew are grey and perfectly still. With nothing running, the meter in the top bar reads <b>idle · 0 frames</b>.</div><div><b>Needs you</b> gets the amber halo, the only loop in the rail.</div></div></div>`,
+    ctl: `<button type="button" data-a="step">Sleuth finishes a step</button><button type="button" data-a="start">Envoy starts / stops</button><button type="button" data-a="needs">Pilot needs you / done</button><button type="button" data-a="idle">Magican idle / live</button>`,
+    steps, still: "dot colours, arc lengths and the status word change in place. Needs you shows a solid amber ring.",
+    spec: [["Trigger", "Crew status events from Magician's API: a step completed, a run started, paused for you, or ended."], ["Lives in", "The Loom, a unified-ui left side panel (<code>ChatHistoryRail</code>, <code>HomeCrew</code> / <code>CrewRosterFrame</code>) at <code>magican://loom</code>. Collapsed to 58px, only the rings show, under the same rules."], ["Never", "Idle rows never animate, and rows never reorder while you're pointing at the rail. A crew member that delivers gets the reward from moment 03, not a second one."], ["Tokens", "<code>--dur-slow</code> · <code>--dur-base</code> · <code>--ease-settle</code> · <code>--spring-pop</code> · <code>--dur-halo</code>"]],
+  });
+  const m = $("#m7", el), rows = $$(".crew", m), CC = 2 * Math.PI * 17;
+  const arc = (r, p) => { $(".arc", r).style.strokeDashoffset = String(CC * (1 - p)); };
+  rows.forEach((r, i) => arc(r, CREW[i].p));
+  function roll(r, text) {
+    const sm = $("small", r);
+    $$(":scope > span", sm).forEach(old => { old.style.position = "absolute"; old.style.inset = "0"; settle(A(old, [{ transform: "none", opacity: 1 }, { transform: "translateY(-6px)", opacity: 0 }], { dur: ms("--dur-base") * .6, ease: "--ease-exit", fill: "forwards" })).then(() => old.remove()); });
+    const nu = document.createElement("span"); nu.textContent = text; sm.append(nu);
+    A(nu, [{ transform: "translateY(6px)", opacity: 0 }, { transform: "none", opacity: 1 }], { dur: ms("--dur-base"), ease: "--ease-settle" });
+  }
+  const setS = (r, s) => { r.dataset.s = s; $(".stt", r).textContent = STT[s]; };
+  let sleuth = 1;
+  const acts = {
+    step() { const r = rows[1]; setS(r, "live"); sleuth = sleuth % 4 + 1; arc(r, sleuth / 4); roll(r, `Kyoto hotels · ${sleuth} of 4`); },
+    start() {
+      const r = rows[2];
+      if (r.dataset.s === "live") { setS(r, "idle"); arc(r, 0); roll(r, "mail & messages"); return; }
+      setS(r, "live"); A($(".dot", r), [{ transform: "scale(.4)" }, { transform: "none" }], { dur: ms("--dur-base"), ease: "--spring-pop" });
+      requestAnimationFrame(() => arc(r, .2)); roll(r, "Reply to Mina · 1 of 5");
+    },
+    needs() {
+      const r = rows[3];
+      if (r.dataset.s === "needs") { setS(r, "idle"); arc(r, 0); roll(r, "phone & Mac apps"); return; }
+      setS(r, "needs"); arc(r, .6); roll(r, "Wants Face ID on your phone");
+    },
+    idle() {
+      const r = rows[0];
+      if (r.dataset.s === "idle") { setS(r, "live"); arc(r, .5); roll(r, "Northstar · step 3 of 6"); return; }
+      setS(r, "idle"); roll(r, "your assistant");
+    },
+  };
+  el.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b) { acts[b.dataset.a](); playhead($(".score", el)); } });
+}
+
+/* ---------- 08 · thinking + streaming ---------- */
+// the glyph is the mark's ball and its three motion lines, at the mark's own angles
+const TGLYPH = `<svg class="tglyph" viewBox="0 0 18 18" aria-hidden="true"><circle class="b" cx="6" cy="11.5" r="3.4"/><line class="d d1" x1="9" y1="6.2" x2="10.9" y2="3.4"/><line class="d d2" x1="10.6" y1="8.2" x2="13.7" y2="6.3"/><line class="d d3" x1="11.2" y1="10.6" x2="14.6" y2="11.4"/></svg>`;
+{
+  const steps = [
+    { label: "Your message rises", at: 0, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "Wait: thinking hidden < 300ms", at: 0, dur: "--delay-think" },
+    { label: "Thinking glyph (turn in flight)", at: 300, dur: "--dur-think", loop: true },
+    { label: "First token: thinking → words", at: 1500, dur: "--dur-quick" },
+    { label: "Word groups fade + unblur", at: 1500, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "Stream ends: caret out, actions in", at: 3000, dur: "--dur-base", ease: "--spring-gentle" },
+  ];
+  const REPLY = "Here's the plan: open Northstar, go to Statements, download November for each account, and file them in Finance / 2026. I'll stop and ask at any sign-in.";
+  const el = card({
+    id: "think", n: "08", title: "Thinking and streaming",
+    tags: [["where", "unified-ui · Thread panel"], ["kept", "word reveal exists (cn-word)"]],
+    stage: `<div class="pp m8" id="m8"><div class="th-h">Thread<span class="bind">bound to · Northstar tab</span><span class="sp"></span><span style="display:inline-flex;color:var(--mg-ink-2)" id="m8hdr"></span></div><div class="msgs" id="m8msgs"></div><div class="compose">Ask about this tab…</div></div>`,
+    ctl: `<button type="button" class="pri" data-a="slow">Ask (slow turn)</button><button type="button" data-a="fast">Ask (fast turn, under 300ms)</button><button type="button" data-a="reset">Reset</button>`,
+    steps, still: "\"Magican is thinking\" appears as words beside a static glyph. Streamed text appears a chunk at a time without fading, and the caret is a static bar.",
+    spec: [["Trigger", "Thinking: a model turn has been in flight longer than <code>--delay-think</code>. Never shown for a fast reply, and never on idle cards. Streaming: tokens arrive."], ["Voice", "Name the actor: \"Magican is thinking\", never \"AI is thinking\". The glyph is the mark's ball and its three motion lines (needs A's sign-off)."], ["Lives in", "unified-ui chat (the Thread side panel, <code>magican://thread</code>). Streaming reuses the existing <code>revealWords()</code> / <code>.cn-word</code> fade-and-unblur from <code>chat/next/motion.ts</code>."], ["Budget", "At most one DOM append per frame, batched by word group. The view stays pinned to the bottom only if you were already there."]],
+  });
+  const m = $("#m8", el), msgs = $("#m8msgs", m), hdr = $("#m8hdr", m), T = timers();
+  function reset() { T.clear(); stopAnims(m); msgs.replaceChildren(); hdr.replaceChildren(); }
+  function ask(fast) {
+    reset();
+    const me = document.createElement("div"); me.className = "bub me"; me.textContent = "collect november statements from northstar"; msgs.append(me);
+    A(me, [{ opacity: 0, transform: `translateY(${RISE()})` }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), ease: "--spring-gentle" });
+    let th = null;
+    if (!fast) T.later(lat(300), () => {
+      th = document.createElement("div"); th.className = "thinking"; setHTML(th, `${TGLYPH}<span>Magican is thinking</span>`);
+      msgs.append(th); $(".tglyph", th).classList.add("on");
+      setHTML(hdr, TGLYPH); $(".tglyph", hdr).classList.add("on");
+      A(th, [{ opacity: 0 }, { opacity: 1 }], { dur: ms("--dur-quick") });
+    });
+    playhead($(".score", el));
+    T.later(fast ? lat(180) : lat(1500), () => {
+      th?.remove(); hdr.replaceChildren();
+      const b = document.createElement("div"); b.className = "bub mg";
+      setHTML(b, `<div class="who">Magican</div><div class="txt"></div>`);
+      msgs.append(b);
+      const txt = $(".txt", b), words = REPLY.split(" "), caret = document.createElement("span"); caret.className = "caret";
+      txt.append(caret);
+      let i = 0;
+      const pump = () => {
+        if (i >= words.length) {
+          settle(A(caret, [{ opacity: .8 }, { opacity: 0 }], { dur: ms("--dur-quick"), fill: "forwards" })).then(() => caret.remove());
+          addHTML(b, `<div class="acts"><button class="mgbtn primary" type="button">Approve &amp; run</button><button class="mgbtn" type="button">Edit plan</button></div>`);
+          A($(".acts", b), [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), ease: "--spring-gentle" });
+          return;
+        }
+        const s = document.createElement("span"); s.className = "cn-word"; s.textContent = words.slice(i, i + 3).join(" ") + " ";
+        txt.insertBefore(s, caret); i += 3;
+        T.later(lat(90), () => requestAnimationFrame(pump));
+      };
+      requestAnimationFrame(pump);
+    });
+  }
+  el.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (!b) return; b.dataset.a === "reset" ? reset() : ask(b.dataset.a === "fast"); });
+}
+
+/* ---------- 09 · Orb side notch ---------- */
+{
+  const PH = {
+    armed: { lab: "Ready when you are", note: "armed_ember · breathes every 6.4s (existing)" },
+    heard: { lab: "I heard you", note: "violet_surge · one surge" },
+    listening: { lab: "Listening", note: "calm_aurora · scale follows the mic level" },
+    thinking: { lab: "Thinking", note: "amber_thinking · breathes every 2.7s (existing) · amber is the reserved Needs-you hue" },
+    speaking: { lab: "Speaking", note: "teal_speaking · scale follows the voice level" },
+    ended: { lab: "Resting", note: "graphite · the drawer closes and the notch tucks in" },
+  };
+  const el = card({
+    id: "orb", n: "09", title: "The Orb side notch",
+    tags: [["where", "browser-owned helper (Phase 2)"], ["kept", "Orb kept as is · user decision"]],
+    stage: `<div class="m9" id="m9"><div class="mb"><b>Magican</b><span>File</span><span>Edit</span><span>View</span><span style="flex:1"></span><span>Mon 1 Dec 09:12</span></div>
+      <div class="drawer" id="m9d"><div class="st" id="m9st">Listening · ⌥ held</div><div>“pull the November statements and file them”</div><div class="lv">${"<i></i>".repeat(14)}</div></div>
+      <div class="ear" id="m9ear"><div class="orbc" data-p="armed" id="m9o"></div></div>
+      <div class="lab" id="m9lab"></div></div>`,
+    ctl: Object.keys(PH).map(k => `<button type="button" data-p="${k}" aria-pressed="${k === "armed"}">${PH[k].lab}</button>`).join(""),
+    spec: [["Trigger", "The phases come from <code>orb_state.rs</code> (<code>OrbPhase</code>: Armed, Heard, Listening, Thinking, Speaking, Ended) and the colours from <code>auroraPalettes.ts</code>. This demo uses the CSS fallback in <code>OrbShader.svelte</code>; the WebGL shader is the real renderer."], ["Lives in", "The Orb moves from Tauri to a browser-owned helper in Phase 2. It is the only notch, kept as is and continued with its current design (user decision). <b>Nothing here changes it.</b> This only writes its motion down so the browser matches it."], ["Rules", "Listening and Speaking follow the audio level, not a timer, so silence is still. Heard is one surge. The drawer opens with <code>--dur-base</code> / <code>--ease-settle</code> and closes with <code>--ease-exit</code>. Ended tucks the notch in after 2s. The breathing pauses when the notch isn't visible."], ["Open", "The existing Armed breathing (6.4s) conflicts with \"idle never animates\", and Thinking's amber with the reserved Needs-you hue. Both are flagged, with no change proposed."]],
+  });
+  const m = $("#m9", el), o = $("#m9o", m), d = $("#m9d", m), ear = $("#m9ear", m), lab = $("#m9lab", m), st = $("#m9st", m), bars = $$(".lv i", m), T = timers();
+  let raf = 0, level = 0, phase = "armed";
+  function stopLevel() { cancelAnimationFrame(raf); raf = 0; orbLevelOn = false; o.style.transform = ""; bars.forEach(b => b.style.transform = ""); }
+  function runLevel() {
+    if (reduce || raf || !m.classList.contains("vis")) return;
+    let tt = 0;
+    orbLevelOn = true;
+    const loop = () => {
+      if (!m.classList.contains("vis") || reduce) { stopLevel(); return; }
+      tt += 1;
+      const target = Math.max(0, Math.sin(tt / 7) * .5 + Math.sin(tt / 3.1) * .3 + (Math.random() - .5) * .5);
+      level += (target - level) * .25;
+      o.style.transform = `scale(${1 + level * .16})`;
+      bars.forEach((b, i) => { b.style.transform = `scaleY(${1 + Math.max(0, level * 2.2 * Math.abs(Math.sin(tt / 5 + i)))})`; });
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop); wake();
+  }
+  function drawer(open) {
+    if ((d.dataset.open === "1") === open) return;
+    d.dataset.open = open ? "1" : "";
+    A(d, open ? [{ opacity: 0, transform: "translateX(24px) scaleX(.2)" }, { opacity: 1, transform: "none" }] : [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(24px) scaleX(.2)" }], { dur: open ? ms("--dur-base") : ms("--dur-quick"), ease: open ? "--ease-settle" : "--ease-exit", fill: "forwards" });
+  }
+  function set(p) {
+    phase = p;
+    T.clear(); stopLevel(); ear.classList.remove("tuck");
+    o.dataset.p = p; lab.textContent = PH[p].lab + " · " + PH[p].note;
+    $$("button[data-p]", el).forEach(b => b.setAttribute("aria-pressed", String(b.dataset.p === p)));
+    if (p === "heard") { st.textContent = "Heard · ⌥ held"; drawer(true); if (!reduce) A(o, [{ transform: "scale(1)", filter: "brightness(1)" }, { transform: "scale(1.22)", filter: "brightness(1.35)", offset: .35 }, { transform: "scale(1)", filter: "brightness(1)" }], { dur: ms("--dur-slow"), ease: "--spring-bouncy", fill: "none" }); }
+    else if (p === "listening") { st.textContent = "Listening · ⌥ held"; drawer(true); runLevel(); }
+    else if (p === "thinking") { st.textContent = "Thinking"; drawer(true); }
+    else if (p === "speaking") { st.textContent = "Speaking"; drawer(true); runLevel(); }
+    else if (p === "ended") { drawer(false); T.later(lat(2000), () => ear.classList.add("tuck")); }
+    else drawer(false);
+  }
+  set("armed");
+  new IntersectionObserver(es => { for (const e of es) { m.classList.toggle("vis", e.isIntersecting); if (e.isIntersecting && (phase === "listening" || phase === "speaking")) runLevel(); } }).observe(m);
+  el.addEventListener("click", e => { const b = e.target.closest("button[data-p]"); if (b) set(b.dataset.p); });
+}
+
+/* ---------- 10 · tab-strip lane badge ---------- */
+{
+  const steps = [
+    { label: "Running: arc moves on a real step", at: 0, dur: "--dur-slow", ease: "--ease-settle" },
+    { label: "Old glyph out (to .6, fade)", at: 0, dur: 80, ease: "--ease-exit" },
+    { label: "New glyph pops in from .6", at: 80, dur: "--dur-base", ease: "--spring-pop" },
+    { label: "Badge hue → the driver's", at: 0, dur: "--dur-quick" },
+    { label: "Done: check draws", at: 120, dur: "--dur-base", ease: "--ease-settle" },
+    { label: "Paused: chip halo until someone acts", at: 200, dur: "--dur-halo", loop: true },
+  ];
+  const badge = () => `<span class="badge" data-s="run"><svg class="ra" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.5" style="stroke-dashoffset:${(59.7 * .6).toFixed(2)}"/></svg><span class="g gm">${MARK}</span><span class="g gp" style="opacity:0"><svg class="gl pz" viewBox="0 0 12 12"><rect x="2.2" y="1.5" width="2.6" height="9" rx="1"/><rect x="7.2" y="1.5" width="2.6" height="9" rx="1"/></svg></span><span class="g gc ck" style="opacity:0"><svg class="gl" viewBox="0 0 12 12"><path d="M2.2 6.4l2.5 2.5 5.1-5.6"/></svg></span></span>`;
+  const el = card({
+    id: "badge", n: "10", title: "Tab-strip lane badge: mark · ⏸ · ✓",
+    tags: [["where", "native Views · tab icon"], ["unbuilt", "lane badge"]],
+    stage: `<div class="fr m10" id="m10"><div><div class="tabs" style="padding-top:12px"><div class="tab"><span class="fav">🌿</span><span class="t">Fieldnotes</span></div><div class="tab run active" id="m10tab"><span class="fav">${badge()}</span><span class="t">Northstar</span><span class="drv agent" id="m10chip">Magican</span></div></div><div class="web" style="height:126px;padding:12px 16px"><div class="wh"></div><div class="wl"></div><div class="wl" style="width:70%"></div><span class="note">actual size: 16px</span></div></div>
+      <div class="zoom"><span class="k3">× 4.5 for inspection</span>${badge()}</div></div>`,
+    ctl: `<button type="button" data-s="run" aria-pressed="true">Running (mark)</button><button type="button" data-s="step">A step completes</button><button type="button" data-s="needs">Paused ⏸</button><button type="button" data-s="done">Done ✓</button>`,
+    steps, still: "the glyph and hue swap instantly. Paused keeps a solid amber ring on the chip, and the check appears fully drawn.",
+    spec: [["Trigger", "The lane's run state: running, waiting on you (⏸), delivered (✓). The arc moves only when a step completes, and it never spins."], ["Lives in", "The native tab icon slot. Chromium's tab icon already animates its loading throbber and attention states, so this hooks into that rather than adding a view. The mark is A's approved mono star, tinted with the driver hue."], ["Glyphs", "Mark: <code>product_logo_22_mono.png</code> (approved), used as a mask. ⏸ and ✓ would be vector icons (unbuilt). A production 16px mark needs a vector trace that A approves."], ["Tokens", "<code>--dur-quick</code> · <code>--dur-base</code> · <code>--spring-pop</code> · <code>--ease-exit</code> · <code>--dur-slow</code> · <code>--dur-halo</code>"]],
+  });
+  const m = $("#m10", el), chip = $("#m10chip", m), tab = $("#m10tab", m);
+  let p = .4;
+  const sel = s => s === "needs" ? ".gp" : s === "done" ? ".gc" : ".gm";
+  function set(s) {
+    if (s === "step") {
+      if ($(".badge", m).dataset.s !== "run") set("run");
+      p = Math.min(.95, p + .15); $$(".badge svg.ra circle", m).forEach(c => c.style.strokeDashoffset = String(59.7 * (1 - p)));
+      playhead($(".score", el)); return;
+    }
+    $$(".badge", m).forEach(b => {
+      const prev = b.dataset.s; if (prev === s) return;
+      b.dataset.s = s;
+      $$(".g, .ck path", b).forEach(g => g.getAnimations().forEach(a => a.cancel()));
+      $(sel(prev), b).style.opacity = "0"; $(sel(s), b).style.opacity = "1";
+      A($(sel(prev), b), [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.6)" }], { dur: at(80), ease: "--ease-exit", fill: "none" });
+      A($(sel(s), b), [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), delay: at(80), ease: "--spring-pop" });
+      const ring = $("svg.ra circle", b);
+      if (s === "done") { ring.style.strokeDashoffset = "0"; A($(".ck path", b), [{ strokeDashoffset: 14 }, { strokeDashoffset: 0 }], { dur: ms("--dur-base"), delay: at(120) }); }
+      else if (s === "run") { p = .4; ring.style.strokeDashoffset = String(59.7 * (1 - p)); }
+      $("svg.ra", b).style.opacity = s === "needs" ? "0" : "1";
+    });
+    chip.className = "drv " + (s === "run" ? "agent" : s);
+    chip.textContent = { run: "Magican", needs: "Needs you", done: "Done" }[s];
+    tab.classList.toggle("needs", s === "needs"); tab.classList.toggle("done", s === "done");
+    $$("button[data-s]", el).forEach(b => b.setAttribute("aria-pressed", String(b.dataset.s === s)));
+    playhead($(".score", el));
+  }
+  el.addEventListener("click", e => { const b = e.target.closest("button[data-s]"); if (b) set(b.dataset.s); });
+}
+
+/* =========================================================================
+   THE ANIMATED LOGO (layer helpers first; moment 11 uses them)
+   ========================================================================= */
+const buildLogo = (host) => MagicanLaunchMark.buildLogo(host, setHTML);
+const parts = MagicanLaunchMark.parts;
+function logoReset(host) { host.classList.remove("thinking"); clearTimeout(host._think); stopAnims(host); }
+const LAUNCH = [
+  { label: "Tile scales in", at: 0, dur: "--dur-base", ease: "--spring-pop" },
+  { label: "Star hops, squashes, lands", at: 60, dur: 640 },
+  { label: "Floor shadow follows the hop", at: 60, dur: 640 },
+  { label: "Ball pops", at: 380, dur: "--dur-base", ease: "--spring-bouncy" },
+  { label: "Three lines flick out", at: 520, dur: "--dur-quick", ease: "--ease-settle" },
+  { label: "Arm waves once", at: 640, dur: 360, ease: "--ease-inout" },
+];
+const INTRO = [
+  { label: "Tile fades in", at: 0, dur: "--dur-base" },
+  { label: "Star rises", at: 120, dur: "--dur-slow", ease: "--spring-gentle" },
+  { label: "Arm winds up and flicks", at: 700, dur: 700, ease: "--ease-inout" },
+  { label: "Ball tossed up from the fist", at: 1000, dur: 600 },
+  { label: "Lines ping, 60ms apart", at: 1450, dur: "--dur-quick", ease: "--ease-settle" },
+  { label: "Wordmark rises", at: 1550, dur: "--dur-base", ease: "--spring-gentle" },
+  { label: "Hold (skippable)", at: 1830, dur: 570 },
+];
+function playLaunch(host, size = 999) {
+  logoReset(host);
+  if (size <= 16 || reduce) return;
+  MagicanLaunchMark.play(parts(host), size, { A, at, ms });
+}
+function playIntro(host, wm) {
+  logoReset(host);
+  if (wm) stopAnims(wm);
+  if (reduce) return;
+  const l = parts(host);
+  A(l.plate, [{ opacity: 0 }, { opacity: 1 }], { dur: ms("--dur-base") });
+  A(l.body, [{ opacity: 0, transform: "translateY(6%)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-slow"), delay: at(120), ease: "--spring-gentle" });
+  A(l.shadow, [{ opacity: 0, transform: "scaleX(.7)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-slow"), delay: at(120), ease: "--spring-gentle" });
+  A(l.arm, [
+    { transform: "none", offset: 0, easing: "cubic-bezier(.5,0,.9,.5)" },
+    { transform: "rotate(14deg)", offset: .3, easing: "cubic-bezier(.2,.7,.3,1)" },
+    { transform: "rotate(-18deg)", offset: .5, easing: "cubic-bezier(.45,0,.55,1)" },
+    { transform: "rotate(4deg)", offset: .75 },
+    { transform: "none", offset: 1 }], { dur: at(700), delay: at(700), ease: "linear" });
+  // the fist sits 20.9% (214px of 1024) straight below the ball, so the toss is vertical
+  A(l.toss, [
+    { opacity: 0, transform: "translate(0, 20.9%) scale(.55)", offset: 0 },
+    { opacity: 1, transform: "translate(0, 20.9%) scale(.6)", offset: .08, easing: "cubic-bezier(.15,.75,.35,1)" },
+    { opacity: 1, transform: "translate(0, -2.2%) scale(1.02)", offset: .72, easing: "cubic-bezier(.45,0,.55,1)" },
+    { opacity: 1, transform: "none", offset: 1 }], { dur: at(600), delay: at(1000), ease: "linear" });
+  l.d.forEach((d, i) => A(d, [{ opacity: 0, transform: "scale(.2)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-quick"), delay: at(1450 + i * 60), ease: "--ease-settle" }));
+  if (wm) A(wm, [{ opacity: 0, transform: `translateY(${RISE()})` }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), delay: at(1550), ease: "--spring-gentle" });
+}
+function playShimmer(host) {
+  if (reduce) return;
+  const l = parts(host);
+  [l.shine, l.band, l.star].forEach(x => x.getAnimations().forEach(a => a.cancel()));
+  A(l.shine, [{ opacity: 0 }, { opacity: .9, offset: .15 }, { opacity: .9, offset: .8 }, { opacity: 0 }], { dur: ms("--dur-shimmer"), ease: "linear", fill: "none" });
+  A(l.band, [{ transform: "translateX(-80%)" }, { transform: "translateX(80%)" }], { dur: ms("--dur-shimmer"), ease: "--ease-inout", fill: "none" });
+  A(l.star, [{ filter: "brightness(1)" }, { filter: "brightness(1.06)", offset: .5 }, { filter: "brightness(1)" }], { dur: ms("--dur-shimmer"), ease: "--ease-inout", fill: "none" });
+}
+function setThinking(host, on) {
+  clearTimeout(host._think);
+  if (!on) { host.classList.remove("thinking"); return; }
+  logoReset(host);
+  host._think = setTimeout(() => { host.classList.add("thinking"); wake(); }, ms("--delay-think"));
+}
+
+/* ---------- 11 · first-run welcome ---------- */
+{
+  const steps = [
+    { label: "Mark: splash & intro", at: 0, dur: 1600 },
+    { label: "\"Hi, I'm Magican.\" words rise", at: 1500, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "Subline fades in", at: 1700, dur: "--dur-base" },
+    { label: "Go · Do · Teach, 80ms apart", at: 1850, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "Start button", at: 2150, dur: "--dur-base", ease: "--spring-gentle" },
+    { label: "Skip: works from frame 0", at: 0, dur: 0 },
+  ];
+  const el = card({
+    id: "welcome", n: "11", title: "First-run welcome", wide: true,
+    tags: [["where", "WebUI first-run slot → unified-ui (magican://welcome)"], ["unbuilt", "welcome page"]],
+    stage: `<div class="pp m11" id="m11"><button class="skip" type="button" data-a="skip">Skip</button><div><div class="wlogo" id="wlogo"></div><h4 id="m11h"><span>Hi,</span> <span>I'm</span> <span>Magican.</span></h4><p class="sub" id="m11s">One browser. You drive, or hand me the wheel.</p>
+      <div class="vb" id="m11v"><div class="go"><b>Go</b><p>Browse, as you always have.</p></div><div class="do"><b>Do</b><p>Give me a job. I'll show you the plan first.</p></div><div class="te"><b>Teach</b><p>Learn anything, step by step, on the real page.</p></div></div>
+      <div class="start"><button class="mgbtn primary" type="button" id="m11b">Start browsing</button></div></div></div>`,
+    ctl: `<button type="button" class="pri" data-a="play">Play the welcome</button><button type="button" data-a="skip">Skip to the end</button><small>Clicking anywhere in the welcome also jumps to the end.</small>`,
+    steps, still: "the mark is at rest, and the text and verbs are all in place and readable from the first frame.",
+    spec: [["Trigger", "The first launch only. It never replays unless you ask for it from About."], ["Lives in", "Chromium's first-run slot (WebUI), hosting a unified-ui page. The welcome page and its copy are <b>unbuilt</b>. The verbs describe existing flows (browsing, chat tasks, <code>@tutor</code>)."], ["Never", "It never blocks. Skip and every control work from frame 0, and a click anywhere finishes the intro at once by jumping to the end state."], ["Tokens", "<code>--dur-intro</code> · <code>--dur-base</code> · <code>--spring-gentle</code> · <code>--stagger</code> · <code>--rise</code>"]],
+  });
+  const m = $("#m11", el), logo = buildLogo($("#wlogo", m));
+  const finish = () => m.getAnimations({ subtree: true }).forEach(a => { if (!("animationName" in a) && !("transitionProperty" in a)) { try { a.finish(); } catch (x) {} } });
+  function play() {
+    stopAnims(m);
+    playIntro(logo);
+    $$("#m11h span", m).forEach((s, i) => A(s, [{ opacity: 0, transform: `translateY(${RISE()})` }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), delay: at(1500) + i * ms("--stagger") * 1.5, ease: "--spring-gentle" }));
+    A($("#m11s", m), [{ opacity: 0 }, { opacity: 1 }], { dur: ms("--dur-base"), delay: at(1700) });
+    $$("#m11v > div", m).forEach((d, i) => A(d, [{ opacity: 0, transform: `translateY(${RISE()})` }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), delay: at(1850) + i * ms("--stagger") * 2, ease: "--spring-gentle" }));
+    A($("#m11b", m), [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { dur: ms("--dur-base"), delay: at(2150), ease: "--spring-gentle" });
+    playhead($(".score", el));
+  }
+  el.addEventListener("click", e => {
+    const b = e.target.closest("[data-a]");
+    if (b) return b.dataset.a === "play" ? play() : finish();
+    if (e.target.closest("#m11")) finish();
+  });
+  const io = new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) { io.disconnect(); play(); } }, { threshold: .4 });
+  io.observe(m);
+}
+
+/* ---------- the logo bench ---------- */
+{
+  const big = buildLogo($("#bigLogo")), stage = $("#lstage"), sl = $("#lstate"), wm = $("#wordmark"), ctl = $("#logoCtl"), score = $("#logoScore");
+  renderScore(score, LAUNCH, "the mark is drawn at rest.");
+  let mode = "still";
+  const thinkBtn = $("[data-l=thinking]", ctl);
+  const THINK = [{ label: "Wait: hidden under 300ms", at: 0, dur: "--delay-think" }, { label: "Ball bobs 2.6%", at: 300, dur: "--dur-think", ease: "--ease-inout", loop: true }, { label: "Lines pulse in sequence", at: 300, dur: "--dur-think", ease: "--ease-inout", loop: true }, { label: "Stops at the first streamed token", at: 1500, dur: 0 }];
+  const SHIM = [{ label: "Light band crosses the star once", at: 0, dur: "--dur-shimmer", ease: "--ease-inout" }, { label: "Star brightens 6%, then settles", at: 0, dur: "--dur-shimmer", ease: "--ease-inout" }];
+  ctl.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.o) {
+      const on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", String(on));
+      if (b.dataset.o === "tile") big.classList.toggle("notile", !on);
+      else { stage.classList.toggle("frame", on); stage.classList.toggle("paper", !on); }
+      return;
+    }
+    const l = b.dataset.l; if (!l) return;
+    if (l !== "thinking") { setThinking(big, false); thinkBtn.setAttribute("aria-pressed", "false"); }
+    mode = l;
+    if (l === "launch") { renderScore(score, LAUNCH, "the mark is drawn at rest."); stopAnims(wm); playLaunch(big); sl.textContent = "Launch"; playhead(score); }
+    else if (l === "intro") { renderScore(score, INTRO, "the mark at rest with the wordmark beneath it, from the first frame."); playIntro(big, wm); sl.textContent = "Splash & intro"; playhead(score); }
+    else if (l === "thinking") {
+      const on = thinkBtn.getAttribute("aria-pressed") !== "true"; thinkBtn.setAttribute("aria-pressed", String(on));
+      renderScore(score, THINK, "the three lines show at full strength, still, next to the word \"thinking\".");
+      stopAnims(wm); setThinking(big, on); sl.textContent = on ? "Thinking · turn in flight" : "Still";
+    }
+    else if (l === "shimmer") { renderScore(score, SHIM, "none. The shimmer is decoration, so it's dropped."); playShimmer(big); sl.textContent = "Idle shimmer · once"; playhead(score); }
+    else { logoReset(big); stopAnims(wm); sl.textContent = "Still"; }
+  });
+  stage.addEventListener("mouseenter", () => { if (mode === "still" || mode === "shimmer" || mode === "launch") playShimmer(big); });
+
+  const LN = { plate: "tile (plate)", shadow: "floor shadow", arm: "waving arm", star: "star", ball: "ball", d1: "line 1", d2: "line 2", d3: "line 3" };
+  setHTML($("#layers"), Object.keys(LN).map(k => `<figure><img src="${LAYERS[k]}" alt="${LN[k]} layer"><figcaption>${LN[k]}</figcaption></figure>`).join(""));
+
+  const ramp = $("#ramp");
+  setHTML(ramp, [128, 64, 32, 16].map(s => `<div><div class="r${s}" data-size="${s}"></div>${s}px</div>`).join(""));
+  const rl = $$("[data-size]", ramp).map(h => buildLogo(h));
+  $("#rampPlay").addEventListener("click", () => rl.forEach(h => playLaunch(h, +h.dataset.size)));
+
+  // the launch plays once when the mark first comes into view; never on a timer
+  const io = new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) { io.disconnect(); mode = "launch"; playLaunch(big); sl.textContent = "Launch"; playhead(score); } }, { threshold: .5 });
+  io.observe(big);
+}
+
+/* =========================================================================
+   TOKEN TABLE + CURVES
+   ========================================================================= */
+function bez(x1, y1, x2, y2) {
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx, cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  const X = t => ((ax * t + bx) * t + cx) * t, Y = t => ((ay * t + by) * t + cy) * t, dX = t => (3 * ax * t + 2 * bx) * t + cx;
+  return x => { let t = x; for (let i = 0; i < 10; i++) { const e = X(t) - x, d = dX(t); if (Math.abs(e) < 1e-5 || Math.abs(d) < 1e-6) break; t -= e / d; } return Y(Math.min(1, Math.max(0, t))); };
+}
+function linFn(str) {
+  const pts = str.replace(/^linear\(|\)$/g, "").split(",").map(s => { const [v, p] = s.trim().split(/\s+/); return [p ? parseFloat(p) / 100 : null, parseFloat(v)]; });
+  if (pts[0][0] == null) pts[0][0] = 0;
+  if (pts[pts.length - 1][0] == null) pts[pts.length - 1][0] = 1;
+  for (let i = 1; i < pts.length - 1; i++) if (pts[i][0] == null) { let j = i; while (pts[j][0] == null) j++; const a = pts[i - 1][0], b = pts[j][0]; for (let k = i; k < j; k++) pts[k][0] = a + (b - a) * (k - i + 1) / (j - i + 1); }
+  return x => { for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; return x1 === x0 ? y1 : y0 + (y1 - y0) * (x - x0) / (x1 - x0); } return 1; };
+}
+function springFn(z, resp, durMs) {
+  const w = 2 * Math.PI / resp, wd = w * Math.sqrt(1 - z * z);
+  return x => { const t = x * durMs / 1000; return 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + z / Math.sqrt(1 - z * z) * Math.sin(wd * t)); };
+}
+function curveSVG(fn, ph) {
+  const W = 74, H = 40, pad = 5, lo = -.1, hi = 1.6;
+  const y = v => H - pad - (v - lo) / (hi - lo) * (H - 2 * pad);
+  const pts = f => Array.from({ length: 61 }, (_, i) => { const x = i / 60; return `${(pad + x * (W - 2 * pad)).toFixed(1)},${y(f(x)).toFixed(1)}`; }).join(" ");
+  return `<svg class="curve" viewBox="0 0 ${W} ${H}" aria-hidden="true"><line class="ax" x1="${pad}" x2="${W - pad}" y1="${y(0)}" y2="${y(0)}"/><line class="ax" x1="${pad}" x2="${W - pad}" y1="${y(1)}" y2="${y(1)}" stroke-dasharray="2 2"/>${ph ? `<polyline class="ph" points="${pts(ph)}"/>` : ""}<polyline class="c" points="${pts(fn)}"/></svg>`;
+}
+{
+  const ST = { exists: ["exists", "exists · unified-ui"], lang: ["lang", "design language"], new: ["new", "new · proposed"] };
+  let h = `<thead><tr><th>Token (CSS)</th><th>Value</th><th>C++ (proposed)</th><th>Native note</th><th>Status</th><th>Used for</th><th>Curve</th></tr></thead><tbody>`;
+  for (const t of TOKENS) {
+    if (t.g) { h += `<tr class="grp"><td colspan="7">${t.g}</td></tr>`; continue; }
+    let curve = "";
+    if (t.curve) curve = curveSVG(bez(...t.curve));
+    if (t.lin) curve = curveSVG(linFn(SPRING_BASE[t.lin]), springFn(t.spring[0], t.spring[1], durOf(t.pair)));
+    const val = typeof t.v === "number" ? t.v + "ms" : t.v;
+    const cpp = t.cpp.startsWith("k") ? "magican::motion::" + t.cpp : t.cpp;
+    const note = t.tw || (typeof t.v === "number" ? `base::Milliseconds(${t.v})` : "");
+    const run = t.curve || t.lin ? `<div class="runner" data-ease="${t.n}" data-pair="${t.pair}" title="Run at ${t.pair}, slowed 2×" role="button" tabindex="0" aria-label="Run ${t.n}"><i></i></div>` : "";
+    h += `<tr><td><code>${t.n}</code></td><td class="v">${esc(val)}</td><td><code>${esc(cpp)}</code></td><td>${esc(note)}</td><td><span class="st ${ST[t.st][0]}">${ST[t.st][1]}</span>${t.src ? `<div class="src">${esc(t.src)}</div>` : ""}</td><td>${esc(t.use)}</td><td>${curve}${run}</td></tr>`;
+  }
+  setHTML($("#tokTable"), h + "</tbody>");
+  const runIt = r => { const dot = $("i", r), w = r.clientWidth - 12; dot.getAnimations().forEach(a => a.cancel()); A(dot, [{ transform: "translateX(0)" }, { transform: `translateX(${w}px)` }], { dur: ms(r.dataset.pair) * 2, ease: r.dataset.ease, fill: "none" }); };
+  $("#tokTable").addEventListener("click", e => { const r = e.target.closest(".runner"); if (r) runIt(r); });
+  $("#tokTable").addEventListener("keydown", e => { const r = e.target.closest(".runner"); if (r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); runIt(r); } });
+}
+
+/* hero ruler: every one-shot duration ≤ 1000ms on one line; a dot runs it once on load */
+{
+  const R = $("#ruler"), max = 1000;
+  let h = `<i class="axis"></i>`;
+  for (let t = 0; t <= max; t += 100) h += `<i class="tick ${t % 500 ? "minor" : ""}" style="left:${t / max * 100}%"></i>`;
+  const marks = TOKENS.filter(t => t.n && t.n.startsWith("--dur-") && typeof t.v === "number" && t.v <= max && !t.keep);
+  marks.forEach((t, i) => { h += `<i class="tick" style="left:${t.v / max * 100}%;background:var(--p-fg)"></i><span class="lab ${i % 2 ? "dn" : "up"}" style="left:${t.v / max * 100}%"><b>${t.v}</b>${t.n.replace("--dur-", "")}</span>`; });
+  h += `<i class="dot"></i><span class="end">ms →</span>`;
+  setHTML(R, h);
+  const heroRun = () => { if (reduce) return; const d = $(".dot", R); d.getAnimations().forEach(a => a.cancel()); A(d, [{ transform: "translateX(0)", opacity: 1 }, { transform: `translateX(${R.clientWidth}px)`, opacity: 1, offset: .92 }, { transform: `translateX(${R.clientWidth}px)`, opacity: 0 }], { dur: ms("--dur-launch"), ease: "--spring-gentle", fill: "none" }); };
+  R.addEventListener("click", heroRun);
+  setTimeout(heroRun, 500);
+}
+
+/* =========================================================================
+   CONTROLS + BOOT
+   ========================================================================= */
+$("#setMotion").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; reduce = b.dataset.v === "reduce"; applyMotion(); });
+$("#setSpeed").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; speed = +b.dataset.v; applyMotion(); });
+let savedTheme = "sorbet";
+try {
+  const q = new URLSearchParams(location.search);
+  savedTheme = q.get("theme") || localStorage.getItem("study4-theme") || "sorbet";
+  reduce = q.get("motion") === "reduce" || (q.get("motion") !== "full" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const sp = parseFloat(q.get("speed")); if (sp === .25 || sp === 1) speed = sp;
+} catch (e) {}
+applyMotion();
+applyTheme(savedTheme);
+try { matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", ev => { reduce = ev.matches; applyMotion(); }); } catch (e) {}
+})();
+</script>
+</body>
+</html>

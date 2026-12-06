@@ -93,6 +93,10 @@
   }
   .solo:hover { color: var(--ink); }
   .stage { flex: 1; min-height: 0; position: relative; background: #ddd6c8; }
+  .motionsw { display: flex; align-items: center; gap: 4px; flex: none; }
+  .motionsw > span { font-size: 9px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-soft); }
+  .motionsw button { padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; background: transparent; cursor: pointer; color: inherit; font: inherit; font-size: 12px; }
+  .motionsw button[aria-pressed="true"] { background: var(--accent); color: var(--paper); border-color: var(--accent); }
   iframe {
     position: absolute;
     inset: 0;
@@ -115,6 +119,7 @@
     <span id="pagesub">Design · single source of truth</span>
   </div>
   <nav aria-label="Design pages"></nav>
+  <div class="motionsw" role="group" aria-label="Motion level for every page"><span>Motion</span><button type="button" data-m="full">Full</button><button type="button" data-m="calm">Calm</button><button type="button" data-m="still">Still</button></div>
   <a class="solo" href="#" target="_blank" rel="noopener">Open alone ↗</a>
 </header>
 <div class="stage"></div>
@@ -126,7 +131,8 @@
     { id: "lang", group: "Foundations",  title: "Design language", sub: "Principles, materials, colour, themes, elements", src: "design-language.html" },
     { id: "shell", group: "Foundations", title: "Browser & Magican shell", sub: "Shared shell · named slots · display modes · dependency and conflict matrix", src: "shell.html" },
     { id: "brand", group: "Foundations", title: "Brand mark",      sub: "Approved star at every size · 3 wordmark proposals · 5 animated marks · usage", src: "brand-mark.html" },
-    { id: "motion", group: "Foundations", title: "Motion & delight", sub: "Proposal · 7 principles · tokens CSS ↔ C++ · 11 live moments · animated star · budget", src: "motion-and-delight.html" },
+    { id: "motion", group: "Foundations", title: "Motion & delight", sub: "Proposal v0.2 · everything alive · playful vs premium · abstract motion vocabulary · transitions · latency choreography · moments · tokens CSS ↔ C++ · Full / Calm / Still", src: "motion-and-delight.html" },
+    { id: "magic-motion", group: "Foundations", title: "Everyday Magic · motion", sub: "Proposal v0.2 · everything alive · living star rig · the moment · ear & edge · made thing · feed · frame · Lottie flourishes · 3 palettes", src: "everyday-magic-motion.html" },
     { id: "s4",   group: "Screens",      title: "Wheel & Tape",    sub: "Work & Power modes · 14 scenes · Go · Do · Teach · 40 tabs · one app",               src: "study4-wheel-and-tape.html" },
     { id: "startup", group: "Screens", title: "Production startup", sub: "Three whole-window starts · Lite and Work · replay all six states", src: "production-ui-startup.html" },
     { id: "living-star", group: "Screens", title: "First days and the living star", sub: "Drops-led first days · abilities and connections · Lite and Work", src: "first-days-living-star.html" },
@@ -193,6 +199,17 @@
     document.title = page.title + " · Magican browser design";
     history.replaceState(null, "", "#" + page.id + (fragment ? "/" + fragment : ""));
   };
+
+  // Motion level (motion-and-delight v0.2): one setting for every page, default Full.
+  const MOTION_KEY = "magican.motion", LEVELS = ["full", "calm", "still"];
+  const readMotion = () => { try { const v = localStorage.getItem(MOTION_KEY); if (LEVELS.includes(v)) return v; } catch (_) {} return matchMedia("(prefers-reduced-motion: reduce)").matches ? "still" : "full"; };
+  let motion = readMotion();
+  const msw = document.querySelector(".motionsw");
+  const paintMotion = () => msw.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.m === motion)));
+  const sendMotion = (frame) => { try { frame.contentWindow.postMessage({ magicanMotion: motion }, "*"); } catch (_) {} };
+  msw.addEventListener("click", (e) => { const b = e.target.closest("button[data-m]"); if (!b) return; motion = b.dataset.m; try { localStorage.setItem(MOTION_KEY, motion); } catch (_) {} paintMotion(); document.querySelectorAll("iframe").forEach(sendMotion); });
+  paintMotion();
+  new MutationObserver(() => document.querySelectorAll("iframe").forEach((f) => { if (!f.dataset.mm) { f.dataset.mm = "1"; f.addEventListener("load", () => sendMotion(f)); } })).observe(stage, { childList: true });
 
   nav.addEventListener("click", (event) => {
     const b = event.target.closest("button[data-page]");

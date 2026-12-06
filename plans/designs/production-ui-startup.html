@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Production startup · Magican browser</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="launch-mark.css">
 <link rel="stylesheet" href="shell-frame.css">
 <link rel="stylesheet" href="startup-breath.css">
 <link rel="stylesheet" href="production-startup.css">
@@ -31,7 +30,13 @@
       <button type="button" data-mode="lite">Lite</button>
       <button type="button" data-mode="work">Work</button>
     </div>
-    <button type="button" id="replay" class="replay">↻ Replay startup</button>
+    <div class="choice-group motion-group" role="group" aria-label="Motion level">
+      <span class="motion-label">Motion</span>
+      <button type="button" data-motion-level="full" title="Everything alive">Full</button>
+      <button type="button" data-motion-level="calm" title="Gentle: springs settle, no flourishes">Calm</button>
+      <button type="button" data-motion-level="still" title="No movement; expressions and colour stay">Still</button>
+    </div>
+    <button type="button" id="replay" class="replay" data-mm-ripple>↻ Replay startup</button>
     <button type="button" id="pause" disabled>Pause</button>
   </div>
   <div class="preview-states" role="group" aria-label="Startup state">
@@ -82,18 +87,19 @@
                 <div class="launch-mark" id="work-mark"></div>
                 <div><h2 class="nt-greet">Good morning, Gourav</h2><p class="nt-sub" id="feed-subtitle"></p></div>
               </header>
+              <div data-narr id="work-narration"></div>
               <div class="fakebox">
                 <div class="feed-prompts" aria-label="Quick starts">
-                  <button type="button" data-prompt="go"><b>Go</b> Open Fieldnotes</button>
-                  <button type="button" data-prompt="do"><b>Do</b> Collect November statements</button>
-                  <button type="button" data-prompt="teach"><b>Teach</b> Explain budget alerts</button>
+                  <button type="button" data-prompt="go" data-mm-ripple><b>Go</b> Open Fieldnotes</button>
+                  <button type="button" data-prompt="do" data-mm-ripple><b>Do</b> Collect November statements</button>
+                  <button type="button" data-prompt="teach" data-mm-ripple><b>Teach</b> Explain budget alerts</button>
                 </div>
               </div>
               <div class="feed-h" aria-label="Feed categories">
                 <span class="on">All</span><span>Discussing</span><span>Working</span><span>Waiting on you</span><span>Delivered</span>
               </div>
               <div class="feed-meta">
-                <div id="work-recovery" class="recovery" hidden><span>Magican is offline</span><button type="button" data-retry>Retry</button></div>
+                <div id="work-recovery" class="recovery" hidden><span>Magican couldn’t restart. Your saved view stays and browsing works.</span><button type="button" data-retry data-mm-ripple>Retry</button><button type="button" data-browse>Keep browsing</button></div>
                 <span id="work-source"></span>
                 <button type="button" class="mgbtn" data-new hidden>2 new</button>
               </div>
@@ -111,8 +117,9 @@
                   </div>
                   <button type="button" class="paper-btn" id="listen">◖ Listen</button>
                 </div>
+                <div data-narr id="drop-narration"></div>
                 <div class="drop-meta">
-                <div id="drop-recovery" class="recovery" hidden><span>Magican is offline</span><button type="button" data-retry>Retry</button></div>
+                <div id="drop-recovery" class="recovery" hidden><span>Magican couldn’t restart. Your saved view stays and browsing works.</span><button type="button" data-retry data-mm-ripple>Retry</button><button type="button" data-browse>Keep browsing</button></div>
                   <span class="drop-cooking"><span class="cook-rim" aria-hidden="true"></span><span id="cooking"></span></span>
                   <button type="button" class="mgbtn" data-new hidden>2 new</button>
                 </div>
@@ -156,10 +163,19 @@
     <span id="motion-caption"></span>
   </div>
 
+  <section class="compare motion-notes">
+    <h2>How it moves (motion v0.2)</h2>
+    <div class="compare-grid">
+      <article><h3>Launch and wait</h3><p>0–100 ms: the window paints the saved feed and the star notices. 100 ms–1 s: the star drops in and waves. 1–10 s: the star thinks while the readiness line fills, one service at a time. 10 s and longer: the line narrates the repair (“attempt 2 of 3”) and never shows a bare spinner.</p></article>
+      <article><h3>State to state</h3><p>The first feed reveal assembles card by card. Live data lands in place with a light sweep instead of reloading the list. Recovery grows out of the readiness line. Requests rise into the receipt and the star notices each one.</p></article>
+      <article><h3>Materials</h3><p>Feed and Drops are playful paper: the star, tilt and light on work cards, a ring when the window is ready. Drop cards carry approvals, so they settle without bounce. The frame stays quiet and the web page is never animated. Full, Calm and Still follow the Motion setting; battery saver switches to Calm and the system Reduce Motion setting starts in Still.</p></article>
+    </div>
+  </section>
+
   <section class="compare">
     <h2>Where startup is visible</h2>
     <div class="compare-grid">
-      <article><h3>Feed first</h3><p>The opening mark returns to rest, then the status beside it takes one breath. A single saved-view label covers all cards. The queue receipt names the request. Recovery lives with the feed.</p></article>
+      <article><h3>Feed first</h3><p>The living star drops in and waves, then thinks beside a readiness line that names each stage with real progress. A single saved-view label covers all cards. The queue receipt names the request. Recovery grows out of the readiness line, beside the feed.</p></article>
       <article><h3>Crew check-in</h3><p>One Loom light marks connection. Crew rows show the last reported state for each agent, and cards carry individual Saved tags. Requests collect in a counter. Retry sits in the open Loom, or in the feed when Loom is closed.</p></article>
       <article><h3>Orb only</h3><p>The side notch breathes once in either tab. The feed keeps a quiet From last session label, and Crew uses hollow presence dots. The receipt stays near the request controls. Recovery is available in the open Orb or feed.</p></article>
     </div>
@@ -167,7 +183,8 @@
     <p>The feed aims to be visible within 100 ms of the browser window appearing. Profile-matched saved cards are available from the first frame. Turn off “Use saved view” to preview local starter cards on an opening without a snapshot. Degraded mode keeps saved material and requests accessible. Only a confirmed restart failure shows Retry. The preview advances through both outcomes so they can be compared without closing the window.</p>
   </section>
 </main>
-<script src="launch-mark.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
+<script src="magic-motion.js"></script>
 <script src="production-startup-theme.js"></script>
 <script src="production-startup.js"></script>
 </body>

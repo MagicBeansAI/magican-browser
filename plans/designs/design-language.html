@@ -209,7 +209,7 @@
     .dd { grid-template-columns: 1fr; }
     .tbl-wrap { overflow-x: auto; }
   }
-  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  /* reduced motion: magic-motion.js starts in Still and sets html[data-motion] */
 
   /* ---------- light / dark page (toggle top-right; frame specimens stay on the dark frame material) ---------- */
   html[data-ui="light"] { --ink-0: #f5f3ee; --ink-1: #ffffff; --ink-2: #f0ede7; --ink-3: #e8e4dc; --ink-4: #dcd7cd; --line: #d6d0c5; --line-soft: #e6e1d8; --fg: #1b1a17; --fg-2: #55524b; --fg-3: #8a857b; }
@@ -275,20 +275,220 @@
   html[data-ui="light"] .drv.you { --d: var(--you); } html[data-ui="light"] .drv.agent { --d: var(--agent); } html[data-ui="light"] .drv.needs { --d: var(--needs); }
   html[data-ui="light"] .drv.done { --d: var(--done); } html[data-ui="light"] .drv.peer { --d: var(--peer); } html[data-ui="light"] .drv.rec { --d: var(--rec); }
   html[data-ui="light"] :is(.drv.you, .drv.agent, .drv.needs, .drv.done, .drv.peer, .drv.rec) { background: color-mix(in srgb, var(--d) 20%, #fff); color: color-mix(in srgb, var(--d) 58%, #000); }
+
+  /* ---------- v0.2 motion: page-scoped (runtime and level classes come from magic-motion.js) ---------- */
+  :root { --dur-handoff: 350ms; --dur-halo: 1600ms; --dur-breathe: 2400ms; --stagger: 80ms; --stagger-tight: 40ms; --rise-premium: 8px; --ease-inout: cubic-bezier(.45,0,.55,1); }
+  a { color: inherit; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
+  .el { align-content: start; }
+  .el .stagebox { position: relative; }
+  [hidden] { display: none !important; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .subh { font: 400 26px/1.1 var(--display); margin: 34px 0 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+  .subh small { font: 500 10.5px/1 var(--mono); color: var(--fg-3); letter-spacing: .08em; text-transform: uppercase; }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .dbtn { font: 600 11.5px/1 var(--ui); padding: 8px 11px; border-radius: 8px; background: var(--ink-3); color: var(--fg); border: 1px solid var(--line); cursor: pointer; transition: transform var(--dur-press) var(--ease-settle), background-color var(--dur-quick) var(--ease-settle); }
+  .dbtn:hover { background: var(--ink-4); }
+  .dbtn:active { transform: translateY(1px) scale(.98); }
+  .dbtn.ghost { background: transparent; }
+  :is(.dbtn, .hold, .mgbtn, .agentrow.live, .mset button, .stbtns button, .wheel.live, .frame):focus-visible { outline: 2px solid var(--agent); outline-offset: 2px; }
+  .wipe-ghost { position: absolute !important; pointer-events: none; z-index: 2; }
+
+  /* motion materials */
+  .mdemo { position: relative; overflow: hidden; justify-content: space-between !important; gap: 8px; }
+  .mdemo .mtag { font: 600 10.5px/1 var(--mono); letter-spacing: .1em; }
+  .mdemo .mrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; position: relative; z-index: 1; }
+  .mdemo.playful { background: linear-gradient(160deg, #fff8f2, #fdfcf8); color: var(--mg-ink); }
+  .mdemo.playful .mtag { color: var(--mg-ink-2); font-family: var(--mg-font); font-weight: 700; }
+  .mdemo .mm-star { position: absolute; right: 10px; top: 8px; width: 78px; height: 76px; }
+  .mdemo .kept { font: 700 12px/1 var(--mg-font); color: var(--mg-ink-2); display: inline-flex; align-items: center; gap: 4px; }
+  .mdemo.premium { background: linear-gradient(160deg, #20232c, #121318); color: #eef0f4; }
+  .mdemo.premium .mtag { color: #6b7284; }
+  .mdemo.ambientd { flex-direction: row !important; padding: 0 !important; gap: 0; }
+  .amb-paper { position: relative; flex: 1.6; display: flex; flex-direction: column; justify-content: space-between; padding: 18px; background: linear-gradient(160deg, #fff8f2, #fdfcf8); color: var(--mg-ink); overflow: hidden; }
+  .amb-paper > :not(.mm-amb) { position: relative; z-index: 1; }
+  .amb-paper .mtag { color: var(--mg-ink-2); font-family: var(--mg-font); font-weight: 700; }
+  .amb-page { flex: 1; background: #fff; border-left: 1px dashed #d6d0c5; display: grid; place-content: center; text-align: center; color: #1a1815; font: 500 13px/1.3 var(--read); }
+  .amb-page small { font: 600 10px/1 var(--mono); color: #8d4e22; letter-spacing: .1em; text-transform: uppercase; margin-top: 4px; }
+  .mdemo.playful .mgbtn, .post .mgbtn { cursor: pointer; transition: transform var(--dur-press) var(--spring-pop); }
+  .mdemo.playful .mgbtn:active, .post .mgbtn:active { transform: scale(.94); }
+
+  /* premium hold to confirm: press depth, sheen, linear fill, calm check; never a bounce */
+  .hold { position: relative; overflow: hidden; isolation: isolate; display: inline-flex; align-items: center; gap: 7px; font: 700 12px/1 var(--ui); padding: 10px 14px; border-radius: 10px; color: #fff; background: #2a2f3a; border: 1px solid rgb(255 255 255 / 12%); cursor: pointer; user-select: none; touch-action: none; box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%), 0 2px 0 rgb(0 0 0 / 35%); transition: transform var(--dur-press) var(--ease-settle), box-shadow var(--dur-press) var(--ease-settle), color 0s linear var(--dur-quick); }
+  .hold.down { transform: translateY(1px); box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), 0 1px 0 rgb(0 0 0 / 35%); }
+  .hold .fill { position: absolute; inset: 0; z-index: -1; background: var(--you); transform-origin: left; transform: scaleX(0); transition: transform 240ms var(--ease-exit); }
+  .hold.down .fill { transform: scaleX(1); transition: transform var(--hold, 700ms) linear; }
+  .hold.ok .fill { transform: scaleX(1); transition: none; }
+  .hold.ok { color: #04241a; box-shadow: inset 0 1px 0 rgb(255 255 255 / 20%), 0 0 0 4px rgb(34 197 139 / 18%); }
+  .hold .sheen { position: absolute; inset: 0; z-index: -1; background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 20%) 50%, transparent 70%); transform: translateX(-120%); }
+  .hold:hover .sheen { transform: translateX(120%); transition: transform 760ms var(--ease-settle); }
+  .hold svg { width: 0; transition: width var(--dur-quick) var(--ease-settle); }
+  .hold.ok svg { width: 14px; }
+  .hold .ck { stroke-dasharray: 20; stroke-dashoffset: 20; }
+  .hold.ok .ck { stroke-dashoffset: 0; transition: stroke-dashoffset var(--dur-base) var(--ease-settle) 80ms; }
+
+  /* odometer */
+  .odohost { display: inline-flex; font-variant-numeric: tabular-nums; }
+  .odo { display: inline-block; height: 1.2em; line-height: 1.2em; overflow: hidden; vertical-align: bottom; }
+  .odo > span { display: block; transition: transform var(--dur-slow) var(--spring-bouncy); }
+  .odo b { display: block; height: 1.2em; font-weight: inherit; text-align: center; }
+
+  /* wheel: premium. knob settles, hue changes once at half time (never blends) */
+  .wheel.live { cursor: pointer; }
+  .wheel.live .knob { transition: transform var(--dur-handoff) var(--ease-settle), width var(--dur-handoff) var(--ease-settle), left var(--dur-handoff) var(--ease-settle), scale var(--dur-press) var(--ease-settle), background-color 0s linear calc(var(--dur-handoff) / 2); }
+  .wheel.live span.b { transition: color 0s linear calc(var(--dur-handoff) / 2); }
+  .wheel.live.press .knob { scale: .92; }
+
+  /* lane ring */
+  .ring.live { width: 46px; height: 46px; font-size: 13px; transition: color 0s linear calc(var(--dur-handoff) / 2); }
+  .ring.live .arc { transition: stroke-dashoffset var(--dur-slow) var(--ease-settle), stroke 0s linear calc(var(--dur-handoff) / 2); }
+  .ring.live.tick { animation: ringTick var(--dur-base) var(--ease-settle); }
+  @keyframes ringTick { 40% { transform: scale(1.06); } }
+  html[data-motion="still"] .ring.needs::after { animation: none !important; transform: none; opacity: 1; inset: -4px; border-width: 2px; }
+
+  /* strips in a mini window */
+  .mini { width: 100%; border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; background: var(--ink-1); }
+  .mini .tb { height: 28px; display: flex; align-items: center; padding: 0 10px; border-bottom: 1px solid var(--line-soft); font: 500 10.5px/1 var(--mono); color: var(--fg-3); white-space: nowrap; overflow: hidden; }
+  .mini .slot { display: grid; gap: 6px; padding: 0 8px; }
+  .mini .slot .strip { margin-top: 8px; animation: stripIn var(--dur-handoff) var(--ease-settle) both; position: relative; }
+  .mini .slot .strip.out { animation: stripOut var(--dur-quick) var(--ease-exit) forwards; }
+  @keyframes stripIn { from { opacity: 0; transform: translateY(calc(var(--rise-premium) * -1)); } }
+  @keyframes stripOut { to { opacity: 0; transform: translateY(calc(var(--rise-premium) * -1)); } }
+  .mini .pg { height: 64px; margin: 8px; border-radius: 8px; background: #f6f8fb; border: 1px solid #e2e8f0; display: grid; place-items: center; font: 500 12px/1 var(--read); color: #64748b; }
+  .strip .sbtn { font: 600 11px/1 var(--ui); padding: 6px 9px; border-radius: 7px; border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer; }
+
+  /* verb bar */
+  .omni.live { position: relative; width: 100%; min-width: 0; height: 40px; border-color: var(--line); box-shadow: none; }
+  .omni.live:focus-within { border-color: transparent; }
+  .omni .oring { position: absolute; inset: -2px; border-radius: 12px; padding: 2px; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity var(--dur-base) var(--ease-settle);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+  .omni .oring i { position: absolute; left: 50%; top: 50%; width: 160%; aspect-ratio: 1; translate: -50% -50%; background: conic-gradient(from 0deg, transparent 0 55%, color-mix(in srgb, var(--vc, var(--agent)) 35%, transparent) 75%, var(--vc, var(--agent)) 92%, transparent 100%); animation: ospin 3.6s linear infinite; }
+  .omni.live:focus-within .oring { opacity: 1; }
+  html[data-motion="calm"] .omni .oring i, html[data-motion="still"] .omni .oring i { animation: none; background: var(--vc, var(--agent)); }
+  @keyframes ospin { to { transform: rotate(360deg); } }
+  .omni .ostar { width: 26px; height: 26px; flex: none; margin-left: 2px; }
+  .verbs.live { position: relative; }
+  .verbs.live .vpill { position: absolute; top: 2px; bottom: 2px; left: 0; width: 0; border-radius: 5px; background: var(--vc, var(--agent)); transition: transform 320ms var(--spring-pop), width 320ms var(--spring-pop), background-color 0s linear 160ms; }
+  .verbs.live span { position: relative; z-index: 1; cursor: pointer; transition: color 0s linear 120ms; }
+  .verbs.live span.on { background: transparent; color: var(--vfg, #fff); }
+  .omni input { flex: 1; min-width: 0; width: 0; height: 100%; background: transparent; border: 0; outline: none; color: var(--fg); font: inherit; }
+  .omni-note { font-size: 12px; color: var(--fg-3); min-height: 18px; margin-top: 8px; }
+
+  /* plan envelope: premium */
+  .plan { width: 100%; background: var(--ink-1); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 10px; box-shadow: 0 10px 30px -20px rgb(0 0 0 / 50%); }
+  .plan.show { animation: premIn var(--dur-handoff) var(--ease-settle) both; }
+  .plan.show .asm { animation: premIn var(--dur-base) var(--ease-settle) both; animation-delay: calc(var(--i) * var(--stagger-tight) + 120ms); }
+  .plan.flash { box-shadow: 0 0 0 2px var(--agent), 0 10px 30px -20px rgb(0 0 0 / 50%); transition: box-shadow var(--dur-base) var(--ease-settle); }
+  @keyframes premIn { from { opacity: 0; transform: translateY(var(--rise-premium)); } }
+  .plan-h { display: flex; align-items: center; gap: 8px; font-size: 13px; } .plan-h b { flex: 1; font-weight: 600; }
+  .plan ol { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--fg-2); display: grid; gap: 3px; }
+  .plan ol li { padding-left: 2px; }
+  .plan .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .plan-act { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+  /* tape */
+  .tape { display: flex; gap: 8px; flex-wrap: wrap; position: relative; }
+  .tape .frame { cursor: pointer; }
+  .tape .frame.sel { border-color: var(--line-soft); background: var(--ink-3); }
+  .tape.play .frame { animation: frameIn var(--dur-base) var(--ease-settle) both; animation-delay: calc(var(--i) * var(--gap, var(--stagger))); }
+  .tape.play .frame::before { transform-origin: top; animation: edgeIn var(--dur-base) var(--ease-settle) both; animation-delay: calc(var(--i) * var(--gap, var(--stagger)) + 80ms); }
+  @keyframes frameIn { from { opacity: 0; transform: translateY(var(--rise-premium)) scale(.96); } }
+  @keyframes edgeIn { from { transform: scaleY(0); } }
+  .tsel { position: absolute; left: 0; top: 0; width: 128px; height: 46px; border-radius: 7px; border: 1.5px solid var(--fg-2); pointer-events: none; z-index: 1; transition: transform var(--dur-base) var(--ease-settle); }
+  .tape-acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+  .tape-acts.play .dbtn { animation: frameIn var(--dur-base) var(--ease-settle) both; animation-delay: calc(var(--i) * var(--stagger) + var(--after, 600ms)); }
+
+  /* page mock + overlay */
+  .stagebox.page.live { display: block; min-height: 132px; overflow: hidden; }
+  .pgmock { display: block; padding: 4px; color: #334155; }
+  .pgmock i { display: block; height: 8px; width: 100%; border-radius: 4px; background: #e2e8f0; margin-bottom: 8px; }
+  .pgmock i.w60 { width: 60%; }
+  .pgbtn { display: inline-block; padding: 8px 13px; border-radius: 8px; background: #1e293b; color: #fff; font: 600 12.5px/1 var(--ui); margin-top: 14px; }
+  .pgbtn + .pgbtn { margin-left: 34px; }
+  .cursor.ovl { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; transition: transform 900ms var(--ease-inout); }
+  .ovl-ring { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; border: 2px solid var(--agent); pointer-events: none; z-index: 2; animation: ovlRing 640ms var(--ease-settle) forwards; }
+  @keyframes ovlRing { from { transform: scale(.3); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
+  #coLive { min-height: 236px; }
+  .tmark { position: absolute; left: 0; top: 0; border-radius: 10px; pointer-events: none; box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--you), 0 0 0 11px rgb(34 197 139 / 18%); transition: transform var(--dur-base) var(--ease-settle), width var(--dur-base) var(--ease-settle), height var(--dur-base) var(--ease-settle); }
+  .coach.ovl { position: absolute; left: 0; top: 0; z-index: 2; max-width: calc(100% - 16px); transition: transform var(--dur-base) var(--ease-settle); }
+
+  /* crew */
+  .agentrow { border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+  .agentrow.live { cursor: pointer; } .agentrow.live:hover { background: var(--ink-3); }
+  .agentrow .av { animation: breathe var(--dur-breathe) var(--ease-inout) infinite alternate; }
+  .agentrow:nth-child(2) .av { animation-delay: -.8s; } .agentrow:nth-child(3) .av { animation-delay: -1.6s; }
+  @keyframes breathe { to { transform: scale(1.045); } }
+  .agentrow .wk, .agentrow .st { transition: background-color 0s linear calc(var(--dur-handoff) / 2), color 0s linear calc(var(--dur-handoff) / 2); }
+
+  /* feed card */
+  .post.live { position: relative; overflow: hidden; box-shadow: none; transition: transform var(--dur-base) var(--ease-settle); }
+  .post .edge { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--edge, #5a45b0); transform-origin: top; }
+  .post .edge.in { animation: edgeIn var(--dur-handoff) var(--ease-settle) both; }
+  .post .sheen { position: absolute; left: 0; top: 0; width: 220px; height: 220px; margin: -110px 0 0 -110px; border-radius: 50%; background: radial-gradient(circle, rgb(255 255 255 / 70%), transparent 65%); opacity: 0; pointer-events: none; transition: opacity var(--dur-base); }
+  .post.live:hover .sheen { opacity: .8; }
+  html[data-motion="still"] .post .sheen { display: none; }
+  .stp { transition: background-color 0s linear 120ms, color 0s linear 120ms; white-space: nowrap; overflow: hidden; }
+  .stp.morph { animation: pillIn var(--dur-base) var(--spring-pop) both; }
+  @keyframes pillIn { from { transform: scale(.82); opacity: .4; } }
+  .ideas { display: flex; gap: 6px; margin-top: 8px; align-items: center; min-height: 12px; }
+  .ideas i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); animation: ideaIn 320ms var(--spring-pop) both; animation-delay: calc(var(--i) * 70ms); }
+  .ideas i.cut { animation: ideaOut 300ms var(--ease-exit) forwards; }
+  .ideas i.keep { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent); }
+  @keyframes ideaIn { from { transform: scale(0); } }
+  @keyframes ideaOut { to { transform: scale(0) translateY(-8px); opacity: 0; } }
+  .nexts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .nexts .mgbtn { animation: chipIn var(--dur-slow) var(--spring-bouncy) both; animation-delay: calc(var(--i) * var(--stagger)); }
+  @keyframes chipIn { from { opacity: 0; transform: translateY(var(--rise)) scale(.9); } }
+  .mgbtn.hold { color: #fff; background: var(--mg-coral-ink); border-color: var(--mg-coral-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 25%), 0 2px 0 rgb(120 20 30 / 35%); font: 600 12px/1 var(--mg-font); padding: 0 11px; height: 28px; border-radius: 999px; gap: 5px; }
+  .mgbtn.hold .fill { background: #9b2c3a; }
+  .mgbtn.hold.ok { color: #fff; box-shadow: 0 0 0 4px rgb(232 80 91 / 18%); }
+  .dcheck { display: inline-block; vertical-align: -2px; margin-right: 3px; }
+  .dcheck path { stroke-dasharray: 20; stroke-dashoffset: 20; animation: drawck var(--dur-base) var(--ease-settle) 120ms forwards; }
+  @keyframes drawck { to { stroke-dashoffset: 0; } }
+
+  /* the star */
+  .starbox { display: grid !important; grid-template-columns: 230px minmax(0, 1fr); gap: 18px; align-items: center; }
+  .starhost { width: 200px; height: 196px; margin: auto; }
+  .stside { display: grid; gap: 10px; min-width: 0; }
+  .stbtns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .stbtns button { font: 700 12px/1 var(--mg-font); padding: 8px 12px; border-radius: 999px; border: 1px solid var(--mg-line); background: #fff; color: var(--mg-ink); cursor: pointer; transition: transform var(--dur-press) var(--spring-pop); }
+  .stbtns button:active { transform: scale(.94); }
+  .stbtns button[aria-pressed="true"] { background: var(--mg-ink); color: #fff; border-color: var(--mg-ink); }
+  .stnote { font: 600 12.5px/1.4 var(--mg-font); color: var(--mg-ink-2); }
+  .sttbl td:first-child { font-family: var(--mg-display); }
+
+  /* family glyphs */
+  .glyphs { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 10px; }
+  .glyph { display: grid; justify-items: center; gap: 6px; text-align: center; font: 700 12.5px/1.2 var(--mg-font); color: var(--mg-ink); background: none; border: 0; cursor: pointer; padding: 6px 2px; border-radius: 12px; }
+  .glyph small { color: var(--mg-ink-2); font-weight: 600; font-size: 11px; }
+  .glyph .mm-tok { transition: transform var(--dur-press) var(--spring-pop); }
+  .glyph:hover .mm-tok { transform: translateY(-3px) rotate(-4deg); }
+
+  /* motion setting (paper: Settings is a magican:// page) */
+  .mset { width: 100%; display: grid; gap: 6px; }
+  .mset button { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 10px; align-items: center; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--mg-line); background: #fff; color: var(--mg-ink); font-family: var(--mg-font); cursor: pointer; transition: border-color var(--dur-quick), background-color var(--dur-quick); }
+  .mset .rd { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--mg-ink-2); grid-row: span 2; position: relative; }
+  .mset button[aria-checked="true"] { border-color: var(--mg-ink); background: var(--mg-surface); }
+  .mset button[aria-checked="true"] .rd { border-color: var(--mg-ink); }
+  .mset button[aria-checked="true"] .rd::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--mg-coral-ink); animation: rdIn var(--dur-base) var(--spring-pop) both; }
+  @keyframes rdIn { from { transform: scale(0); } }
+  .mset b { font: 700 13.5px/1.2 var(--mg-display); font-weight: 600; } .mset small { font-size: 12px; color: var(--mg-ink-2); font-weight: 600; }
+
+  @media (max-width: 980px) { .starbox { grid-template-columns: 1fr; } .els, .materials { grid-template-columns: minmax(0, 1fr); } .el { min-width: 0; } }
+  @media (max-width: 560px) { .pgbtn + .pgbtn { margin-left: 12px; } .uitoggle { top: auto; bottom: 12px; right: 12px; } }
 </style>
 <script>try{document.documentElement.dataset.ui=new URLSearchParams(location.search).get("ui")||localStorage.getItem("magican-design-ui")||"light"}catch(e){document.documentElement.dataset.ui="light"}</script>
 </head>
 <body>
 <main class="deck">
-  <div class="kicker"><i></i>Magican browser · design language · v0.1</div>
+  <div class="kicker"><i></i>Magican browser · design language · v0.2 · everything alive</div>
   <h1>Who is <em>acting</em>, and what did they <em>do</em>?</h1>
-  <p class="stance">A browser in which several agents and a person share one window. It holds up only if three things are always true: you <b>never wonder who is acting</b>, you <b>never face an empty screen</b>, and nothing done on your behalf is <b>ever out of sight</b>. Every rule below serves one of those three.</p>
+  <p class="stance">A browser in which several agents and a person share one window. It holds up only if three things are always true: you <b>never wonder who is acting</b>, you <b>never face an empty screen</b>, and nothing done on your behalf is <b>ever out of sight</b>. Every rule below serves one of those three. And because Magican answers in about a second, it has to feel like a companion, not a machine: <b>alive everywhere it makes something, premium wherever trust is at stake</b>.</p>
 
   <!-- ============ PRINCIPLES ============ -->
   <section>
     <div class="kicker"><i></i>Principles</div>
     <h2>Ten rules</h2>
-    <p class="lede">Each rule comes with a test you can run on a screenshot and the anti-pattern it rules out. When two rules conflict, the lower number wins.</p>
+    <p class="lede">Each rule comes with a test you can run on a screenshot (or, for motion, a recording) and the anti-pattern it rules out. When two rules conflict, the lower number wins, so being alive never outranks saying who's driving or keeping the frame trusted.</p>
     <div class="principles">
       <div class="card pr"><div><h3>Say who's driving</h3><p>Every tab shows its driver: you, Magican, Tutor or a peer. Cursors, chips and strips use the driver's color. Only one driver at a time.</p><div class="test"><b>Test</b>Pause on any frame. Can you name who last acted on every tab?</div><div class="anti"><b>Rules out</b>Agent clicks that look identical to yours.</div></div></div>
       <div class="card pr"><div><h3>The frame is trusted, the page is not</h3><p>Anything that grants, warns, asks or records lives in browser chrome, which pages can't draw on. Pages can imitate anything inside the page, so nothing trusted goes there.</p><div class="test"><b>Test</b>Could a malicious site render a pixel-perfect copy of this prompt? If yes, it's in the wrong place.</div><div class="anti"><b>Rules out</b>Permission or sign-in prompts injected into web content.</div></div></div>
@@ -299,7 +499,7 @@
       <div class="card pr"><div><h3>Never blank</h3><p>Every empty state suggests a next action. The new tab is the feed. An empty Loom shows suggestions. A finished run offers "keep".</p><div class="test"><b>Test</b>Is there any screen with nothing to do?</div><div class="anti"><b>Rules out</b>A blank new tab with a search box and nothing else.</div></div></div>
       <div class="card pr"><div><h3>Logins stay home</h3><p>Intents, tapes and results can travel between peers. Sessions and credentials stay on the device they belong to. Every lane shows where it is running.</p><div class="test"><b>Test</b>For any lane, can you see which device holds its login?</div><div class="anti"><b>Rules out</b>Syncing cookies to "make it work" on another machine.</div></div></div>
       <div class="card pr"><div><h3>Three materials, one theme</h3><p>The <b>frame</b> belongs to the browser and wears your theme in the same mode: a light frame for a light theme, a dark frame for a dark one. <b>Paper</b> is Magican's own pages, wearing the theme fully. The <b>page</b> is the web, shown as it is and never themed. Each one tells you whose content you're looking at.</p><div class="test"><b>Test</b>Cover the URL. Can you still tell whether you're on the web or in Magican?</div><div class="anti"><b>Rules out</b>Themes that recolor websites, or costume fonts in the trusted frame.</div></div></div>
-      <div class="card pr"><div><h3>Calm until it matters</h3><p>Motion and saturated color are kept for changes in state. Only work that is actually running pulses. Idle things never animate, and "needs you" is the loudest thing on screen.</p><div class="test"><b>Test</b>With nothing running, does anything move?</div><div class="anti"><b>Rules out</b>Decorative shimmer, or "AI is thinking" sparkles on idle cards.</div></div></div>
+      <div class="card pr"><div><h3>Alive, never noisy</h3><p>Magican is proactive and answers in about a second, so it has to feel like a companion, not a machine. Everything it makes is alive at rest: the star breathes and glances, every action answers back, and small wins are celebrated. Trust surfaces (approvals, the Wheel, the plan, permissions, anything that sends, pays or deletes) stay premium: tactile and settled, never bouncy, never confetti. Driver colours keep their meanings, amber stays the only alarm, and the web page is never animated by us. Loops are budgeted and pause when nobody can see them. Rules, tokens and budget: <a href="motion-and-delight.html">Motion &amp; delight v0.2</a>.</p><div class="test"><b>Test</b>Does every action answer back within 100ms, and does anything on a trust surface bounce?</div><div class="anti"><b>Rules out</b>Dead, mechanical UI; bounce or confetti on approvals; motion inside web pages; flashing above 3 Hz.</div></div></div>
     </div>
   </section>
 
@@ -307,14 +507,24 @@
   <section>
     <div class="kicker"><i></i>Materials</div>
     <h2>Frame, paper, page</h2>
-    <p class="lede">The first two studies taught us that when the page, the run and the assistant all look alike, people lose track of who is doing what. Each one gets its own material. The material tells you whose content you're looking at before you read a word.</p>
+    <p class="lede">The first two studies taught us that when the page, the run and the assistant all look alike, people lose track of who is doing what. Each one gets its own material. The material tells you whose content you're looking at before you read a word. Motion has three materials of its own, below.</p>
     <div class="materials">
       <div class="mat"><div class="sw" style="background:linear-gradient(160deg,var(--ink-3),var(--ink-1));color:var(--fg);border-bottom:1px solid var(--line-soft)"><span style="font:500 10.5px/1 var(--mono);color:var(--fg-3);letter-spacing:.1em">FRAME</span><strong>Native chrome</strong></div>
         <div class="meta"><b>The browser itself.</b> Trusted, native, always present.<ul><li>Tabs, verb bar, Loom, strips, tape, sheets</li><li>Driver colors appear only here and in overlays</li><li>Native Views in the fork, not web content</li></ul></div></div>
       <div class="mat"><div class="sw" style="background:linear-gradient(160deg,#fff8f2,#fdfcf8);color:var(--mg-ink)"><span style="font:700 10.5px/1 var(--mg-font);color:var(--mg-ink-2);letter-spacing:.1em">PAPER</span><strong style="font-family:var(--mg-display)">Magican</strong></div>
         <div class="meta"><b>Magican's own pages.</b> Warm and friendly; it's your existing UI.<ul><li>Feed, Projects, Notes, Apps, the Thread panel</li><li>The theme's own fonts and colours (default Sorbet: Nunito and Fredoka, coral and teal), from <code>app.css</code></li><li>Served as <code>magican://</code> tabs</li></ul></div></div>
       <div class="mat"><div class="sw" style="background:#fff;color:#1a1815;border-bottom:1px solid #eee"><span style="font:700 10.5px/1 var(--ui);color:#8d4e22;letter-spacing:.1em">PAGE</span><strong style="font-family:var(--read);font-weight:500">The web</strong></div>
-        <div class="meta"><b>Websites, shown as they are.</b> Untrusted, and never restyled.<ul><li>Magican never draws trusted UI inside a page</li><li>Agent cursor and Tutor marks sit in an overlay above the page</li><li>Reader and summary views are opt-in transforms</li></ul></div></div>
+        <div class="meta"><b>Websites, shown as they are.</b> Untrusted, and never restyled.<ul><li>Magican never draws trusted UI inside a page, and never animates it</li><li>Agent cursor and Tutor marks sit in an overlay above the page</li><li>Reader and summary views are opt-in transforms</li></ul></div></div>
+    </div>
+    <h3 class="subh">Motion materials <small>chosen by stakes and authorship, not by place</small></h3>
+    <p class="lede" style="margin-bottom:14px">A tab strip is frame but playful; an approval sheet is premium wherever it shows. The page, meaning the web, has no motion material: we never theme or animate it. Poke each one.</p>
+    <div class="materials mmats">
+      <div class="mat"><div class="sw mdemo playful" id="mmPlayful"><span class="mtag">PLAYFUL</span><div class="mm-star" id="mmStar"></div><strong style="font-family:var(--mg-display)">Magican-made</strong><span class="mrow"><button type="button" class="mgbtn primary" id="mmKeep">Keep</button><button type="button" class="mgbtn" id="mmNot">Not this</button><span class="kept" aria-live="polite"><span class="odohost" id="mmKept" aria-hidden="true"></span> kept</span></span></div>
+        <div class="meta"><b>Paper and everything Magican makes.</b> Offers, feed cards, Drops, made things, onboarding, the star.<ul><li>Springs pop: bouncy and jelly, overshoot up to 18%</li><li>Flourishes in palette: confetti on Keep, sparkle, ring, puff</li><li>Rise 18px, stagger 80ms; the star fully expressive</li></ul></div></div>
+      <div class="mat"><div class="sw mdemo premium"><span class="mtag">PREMIUM</span><strong>Trust surfaces</strong><span class="mrow"><button type="button" class="hold" id="mmHold"><span class="fill"></span><span class="sheen"></span><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path class="ck" d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Hold to approve &amp; send</span></button></span></div>
+        <div class="meta"><b>Approvals, the Wheel, the plan, permissions, sign-in,</b> anything that sends, pays or deletes.<ul><li><code>--ease-settle</code> only; 0% overshoot</li><li>Press depth, a light sheen, hold to confirm</li><li>Driver hue wipes in one beat (350ms), never blends</li><li>Never a bounce, confetti, sparkles or a jumping star</li></ul></div></div>
+      <div class="mat"><div class="sw mdemo ambientd"><div class="amb-paper" id="mmAmb"><span class="mtag">AMBIENT</span><strong style="font-family:var(--mg-display)">Behind paper</strong></div><div class="amb-page"><span>web page</span><small>never</small></div></div>
+        <div class="meta"><b>A slow background layer</b> behind Magican paper: feed, welcome, empty states, the notch while live.<ul><li>Period 12s or longer; transform and opacity only</li><li>One layer per window; off in Calm and Still</li><li>Never behind PAGE content or under text that loses contrast</li></ul></div></div>
     </div>
   </section>
 
@@ -503,20 +713,22 @@
   <!-- ============ ELEMENTS ============ -->
   <section>
     <div class="kicker"><i></i>Elements</div>
-    <h2>The parts</h2>
-    <p class="lede">Every element answers one of three questions: <strong>who</strong> is acting, <strong>what</strong> is happening, or <strong>what was done</strong>. If a new element doesn't answer one of them, it probably belongs on a Magican page instead.</p>
+    <h2>The parts, <em>alive</em></h2>
+    <p class="lede">Every element answers one of three questions: <strong>who</strong> is acting, <strong>what</strong> is happening, or <strong>what was done</strong>. If a new element doesn't answer one of them, it probably belongs on a Magican page instead. Every specimen below is live, so press it. Each one names its motion material, and all of them follow the Motion level at the top right.</p>
     <div class="els">
-      <div class="card el"><h3>Driver chip <small>who · tab</small></h3>
+      <div class="card el"><h3>Driver chip <small>who · tab · premium</small></h3>
         <div class="stagebox"><span class="tabx">🌿 Fieldnotes <span class="drv you">You</span></span><span class="tabx run">✦ Northstar <span class="drv agent">Magican</span></span><span class="tabx run">✦ Northstar <span class="drv needs">Needs you</span></span><span class="tabx">🎥 Meet <span class="drv rec">REC</span></span><span class="tabx">✦ Portal <span class="drv peer">MM</span></span></div>
-        <p class="rule">Sits on the right of every tab title. <b>A lane tab has a dashed border</b>, which goes solid when you focus it. The label is the driver's name, never an icon on its own.</p>
-        <div class="dd"><div class="do"><b>DO</b>Update the chip the instant the wheel changes hands.</div><div class="dont"><b>DON'T</b>Hide the chip on a narrow tab. Shrink it to just the dot.</div></div></div>
+        <div class="stagebox live"><span class="tabx run" id="dcTab">✦ Northstar <span class="drv agent" id="dcChip">Magican</span></span><span class="ctl"><button type="button" class="dbtn" id="dcNext">Hand it to you</button></span></div>
+        <p class="rule">Sits on the right of every tab title. <b>A lane tab has a dashed border</b>, which goes solid when you focus it. The label is the driver's name, never an icon on its own. When the driver changes, <b>the new hue wipes across the chip in one beat</b> (350ms, settle) and never blends through an in-between colour.</p>
+        <div class="dd"><div class="do"><b>DO</b>Update the chip the instant the wheel changes hands.</div><div class="dont"><b>DON'T</b>Crossfade driver colours, or hide the chip on a narrow tab. Shrink it to just the dot.</div></div></div>
 
-      <div class="card el"><h3>Wheel <small>who · control</small></h3>
+      <div class="card el"><h3>Wheel <small>who · control · premium</small></h3>
         <div class="stagebox"><span class="wheel you"><span class="knob"></span><span class="b">YOU</span><span class="b">MAGICAN</span></span><span class="wheel none"><span class="knob"></span><span class="b">YOU</span><span class="b">MAGICAN</span></span><span class="wheel agent"><span class="knob"></span><span class="b">YOU</span><span class="b">MAGICAN</span></span></div>
-        <p class="rule">A physical two-position switch. When nobody holds it, the knob shrinks to an amber bead in the middle. Moving it is the only way control changes hands. <b>Spring, 350ms.</b></p>
-        <div class="dd"><div class="do"><b>DO</b>Name the other side: TUTOR in lessons, MM for a remote device. Your input takes the wheel visibly (never silently).</div><div class="dont"><b>DON'T</b>Let the wheel change hands with no visible change.</div></div></div>
+        <div class="stagebox live"><span class="wheel agent live" id="whLive" role="switch" tabindex="0" aria-checked="false" aria-label="You hold the wheel"><span class="knob"></span><span class="b">YOU</span><span class="b">MAGICAN</span></span><span class="drv agent" id="whChip">Magican</span><span class="ctl"><button type="button" class="dbtn" id="whTake">Take the wheel</button><button type="button" class="dbtn" id="whDrop">Let go</button></span></div>
+        <p class="rule">A physical two-position switch. When nobody holds it, the knob shrinks to an amber bead in the middle. Moving it is the only way control changes hands. <b>The knob settles in 350ms with no overshoot</b>, it presses in under your finger, and the hue changes once, halfway, across knob, chip and strip. The v0.1 snappy spring is retired.</p>
+        <div class="dd"><div class="do"><b>DO</b>Name the other side: TUTOR in lessons, MM for a remote device. Your input takes the wheel visibly (never silently).</div><div class="dont"><b>DON'T</b>Let the wheel change hands with no visible change, or let the knob bounce past its stop.</div></div></div>
 
-      <div class="card el"><h3>Lane ring <small>what · Loom</small></h3>
+      <div class="card el"><h3>Lane ring <small>what · Loom · frame</small></h3>
         <div class="stagebox">
           <div class="ringlab"><span class="ring agent"><svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="57"/></svg>M</span>running</div>
           <div class="ringlab"><span class="ring needs"><svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="53"/></svg>M</span>needs you</div>
@@ -526,48 +738,87 @@
           <div class="ringlab"><span class="ring rec"><svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="44"/></svg>◉</span>capture</div>
           <div class="ringlab"><span class="ring needs"><svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="53"/></svg>M<span class="where">MM</span></span>remote</div>
         </div>
-        <p class="rule">The arc is <b>real step progress</b> from the task, never an estimate. The letter is the agent. The corner badge says where the lane runs. Only "needs you" has a halo.</p></div>
+        <div class="stagebox live"><div class="ringlab"><span class="ring agent live" id="rgLive"><svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="14" fill="none" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14" fill="none" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="73"/></svg><span id="rgLetter">M</span></span><span id="rgLab">step 1 of 6</span></div><span class="ctl"><button type="button" class="dbtn" id="rgStep">Complete a step</button><button type="button" class="dbtn" id="rgAsk">Ask for a sign-in</button></span></div>
+        <p class="rule">The arc is <b>real step progress</b> from the task, never an estimate: it moves only when a step completes, and settles in 560ms. The letter is the agent; the corner badge says where the lane runs. <b>Only "needs you" has a halo</b>: amber, 0.6 Hz, gone the instant someone acts. In Still it becomes a solid amber ring.</p></div>
 
-      <div class="card el"><h3>Strips <small>what · frame</small></h3>
+      <div class="card el"><h3>Strips <small>what · frame · premium</small></h3>
         <div class="stagebox" style="flex-direction:column;align-items:stretch">
           <div class="strip needs"><div class="msg"><b>Magican paused: Northstar wants a sign-in.</b><span>Nobody holds the wheel.</span></div></div>
           <div class="strip you"><div class="msg"><b>You hold the wheel.</b><span>What you type stays out of the tape.</span></div></div>
           <div class="strip rec"><span class="recdot"></span><div class="msg"><b>Listening · Weekly finance sync</b><span>this tab's audio only</span></div></div>
         </div>
-        <p class="rule">A full-width band between the toolbar and the page, owned by the browser. <b>Actor, then state, then why.</b> At most two strips at once (wheel, capture). Everything else goes to the Loom or the feed.</p></div>
+        <div class="stagebox live" style="flex-direction:column;align-items:stretch"><div class="mini"><div class="tb">✦ Northstar · portal.northstar.example</div><div class="slot" id="stSlot"></div><div class="pg">web page · never animated</div></div><span class="ctl"><button type="button" class="dbtn" id="stNext">Pause for a sign-in</button></span></div>
+        <p class="rule">A full-width band between the toolbar and the page, owned by the browser. <b>Actor, then state, then why.</b> At most two strips at once (wheel, capture). Everything else goes to the Loom or the feed. A strip <b>settles down 8px from the toolbar</b>; the page below resizes once, never per frame, and the strip's hue wipes when the wheel changes hands.</p></div>
 
-      <div class="card el"><h3>Verb bar <small>intent · omnibar</small></h3>
-        <div class="stagebox"><div class="omni"><div class="verbs"><span>Go</span><span class="on">Do</span><span>Teach</span></div><span style="color:var(--fg)">collect November statements from Northstar</span></div></div>
-        <p class="rule">The omnibar with three verbs. <b>Tab</b> cycles them, and Magican guesses the verb but you can always see it. The new tab's box is the same bar, mirrored. <b>Do</b> never runs on Enter: Enter shows the plan.</p></div>
+      <div class="card el"><h3>Verb bar <small>intent · omnibar · playful</small></h3>
+        <div class="stagebox live" style="flex-direction:column;align-items:stretch"><div class="omni live" id="omLive"><span class="oring" aria-hidden="true"><i></i></span><span class="ostar" id="omStar"></span><div class="verbs live" id="omVerbs" role="radiogroup" aria-label="Verb"><i class="vpill" aria-hidden="true"></i><span role="radio" data-v="go" aria-checked="false">Go</span><span role="radio" data-v="do" aria-checked="true" class="on">Do</span><span role="radio" data-v="teach" aria-checked="false">Teach</span></div><input id="omInput" value="collect November statements from Northstar" aria-label="Ask, search or go" autocomplete="off" spellcheck="false"></div>
+          <p class="omni-note" id="omNote" aria-live="polite">Click in and type. Tab cycles the verb. Enter on Do shows the plan.</p></div>
+        <p class="rule">The omnibar with three verbs. <b>Tab</b> cycles them, and Magican guesses the verb (300ms after you stop typing, never during IME composition) but you can always see it. While focused, a living border runs round the bar, a tiny star wakes and pulses once per keystroke, and <b>the verb pill morphs</b> to its new place. The new tab's box is the same bar, mirrored. <b>Do never runs on Enter: Enter shows the plan.</b></p></div>
 
-      <div class="card el"><h3>Plan envelope <small>intent · permission</small></h3>
-        <div class="stagebox"><span class="pill ok">portal.northstar.example</span><span class="pill no">everything else</span><span class="pill ok">download</span><span class="pill no">pay</span><span class="pill no">send</span><span class="pill ask">any sign-in</span></div>
-        <p class="rule">Three kinds of pill: <b>green may</b>, <b>struck-through may not</b>, <b>amber will ask</b>. Comes from your existing consequence classes and enforced by the host, not by the model.</p></div>
+      <div class="card el"><h3>Plan envelope <small>intent · permission · premium</small></h3>
+        <div class="stagebox live" style="flex-direction:column;align-items:stretch"><div class="plan" id="plLive">
+          <div class="plan-h"><b>Plan · collect November statements</b><span class="drv agent">Magican</span></div>
+          <ol><li class="asm" style="--i:0">Open portal.northstar.example and go to Billing</li><li class="asm" style="--i:1">Filter to November, download 3 statements</li><li class="asm" style="--i:2">File them to Results, then stop</li></ol>
+          <div class="pills"><span class="pill ok asm" style="--i:3">portal.northstar.example</span><span class="pill no asm" style="--i:4">everything else</span><span class="pill ok asm" style="--i:5">download</span><span class="pill no asm" style="--i:6">pay</span><span class="pill no asm" style="--i:7">send</span><span class="pill ask asm" style="--i:8">any sign-in</span></div>
+          <div class="plan-act asm" style="--i:9"><button type="button" class="hold" id="plHold"><span class="fill"></span><span class="sheen"></span><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path class="ck" d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Hold to approve &amp; run</span></button><button type="button" class="dbtn" id="plAgain">Show the plan again</button></div>
+        </div></div>
+        <p class="rule">Three kinds of pill: <b>green may</b>, <b>struck-through may not</b>, <b>amber will ask</b>. Comes from your existing consequence classes and enforced by the host, not by the model. The envelope <b>settles in, then its lines and pills assemble 40ms apart</b>, no overshoot. Approving is hold to confirm; it ends on a calm check, never confetti.</p></div>
 
-      <div class="card el wide"><h3>Tape <small>what was done</small></h3>
-        <div class="stagebox"><span class="frame"><small>01 · magican</small><span>Open portal</span></span><span class="frame h"><small>02 · you</small><span>•••• sign-in</span></span><span class="frame sel"><small>03 · magican</small><span>Billing</span></span><span class="frame"><small>04 · magican</small><span>Filter: Nov</span></span><span class="frame"><small>05 · magican</small><span>3 × PDF</span></span><span class="frame f"><small>06 · filed</small><span>→ Results</span></span></div>
-        <p class="rule">One frame per step. <b>The left edge is the driver's color.</b> Your frames are always redacted. Selecting a frame shows its snapshot on the stage. Every tape offers the same three actions: Branch from here, Keep as routine, Teach.</p></div>
+      <div class="card el wide"><h3>Tape <small>what was done · frame</small></h3>
+        <div class="stagebox live" style="flex-direction:column;align-items:flex-start"><div class="tape" id="tpLive"><span class="tsel" aria-hidden="true"></span><span class="frame" style="--i:0" tabindex="0"><small>01 · magican</small><span>Open portal</span></span><span class="frame h" style="--i:1" tabindex="0"><small>02 · you</small><span>•••• sign-in</span></span><span class="frame" style="--i:2" tabindex="0"><small>03 · magican</small><span>Billing</span></span><span class="frame" style="--i:3" tabindex="0"><small>04 · magican</small><span>Filter: Nov</span></span><span class="frame" style="--i:4" tabindex="0"><small>05 · magican</small><span>3 × PDF</span></span><span class="frame f" style="--i:5" tabindex="0"><small>06 · filed</small><span>→ Results</span></span></div>
+          <div class="tape-acts" id="tpActs"><button type="button" class="dbtn" style="--i:0">Branch from here</button><button type="button" class="dbtn" style="--i:1">Keep as routine</button><button type="button" class="dbtn" style="--i:2">Teach</button><button type="button" class="dbtn ghost" id="tpReplay" style="--i:3">Replay the run</button></div></div>
+        <p class="rule">One frame per step. <b>The left edge is the driver's color.</b> Your frames are always redacted. Frames <b>assemble 80ms apart as steps land</b>: each rises 8px and its driver edge draws down. Selecting a frame glides the selection to it and shows its snapshot on the stage. Every tape ends on the same three actions, so a finished run is never a dead end: Branch from here, Keep as routine, Teach.</p></div>
 
-      <div class="card el"><h3>Cursors &amp; marks <small>who · overlay</small></h3>
+      <div class="card el"><h3>Cursors &amp; marks <small>who · overlay · frame</small></h3>
         <div class="stagebox page"><span class="cursor"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M2 2l6 16 2.5-6.5L17 9z" fill="#8f72ff" stroke="#fff" stroke-width="1.3"/></svg><span class="tag">Magican</span></span><span class="cursor ghost"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M2 2l6 16 2.5-6.5L17 9z" fill="#22c58b" stroke="#fff" stroke-width="1.3"/></svg><span class="tag">here</span></span><span class="cursor peerc"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M2 2l6 16 2.5-6.5L17 9z" fill="#ff6b6b" stroke="#fff" stroke-width="1.3"/></svg><span class="tag">Priya</span></span><span class="target">+ New alert</span></div>
-        <p class="rule">Drawn in a <b>browser-owned layer above the page</b>, so a site can't detect, restyle or fake them. Agent cursors always carry a name tag. Tutor marks are green because you're the one driving.</p></div>
+        <div class="stagebox page live" id="cuLive"><div class="pgmock"><i></i><i class="w60"></i><span class="pgbtn" id="cuT1">Billing</span><span class="pgbtn" id="cuT2">Download</span></div><span class="cursor ovl" id="cuAgent"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 2l6 16 2.5-6.5L17 9z" fill="#8f72ff" stroke="#fff" stroke-width="1.3"/></svg><span class="tag">Magican</span></span></div>
+        <div class="ctl"><button type="button" class="dbtn" id="cuPlay">Watch Magican click</button></div>
+        <p class="rule">Drawn in a <b>browser-owned layer above the page</b>, so a site can't detect, restyle or fake them. Agent cursors always carry a name tag. Tutor marks are green because you're the one driving. The cursor <b>glides between targets</b> (ease in-out) and each click leaves a ring in the driver's colour, in the overlay. The page under it never moves.</p></div>
 
-      <div class="card el"><h3>Coach card <small>teach · overlay</small></h3>
-        <div class="stagebox page"><div class="coach"><div class="k">Tutor · step 2 of 5</div><strong>Click “New alert”</strong><p>Alerts live under billing, not Team. Your turn.</p></div></div>
-        <p class="rule">Anchored to the target, never to a screen position. Order of contents: <b>step count, instruction, why</b>, then Show me / Copilot: do it / Why?</p></div>
+      <div class="card el"><h3>Coach card <small>teach · overlay · frame</small></h3>
+        <div class="stagebox page live" id="coLive"><div class="pgmock"><i></i><span class="pgbtn" id="coT1">+ New alert</span><span class="pgbtn" id="coT2">Save alert</span></div><span class="tmark" id="coMark" aria-hidden="true"></span><div class="coach ovl" id="coCard"><div class="k">Tutor · step <span class="odohost" id="coOdo" aria-hidden="true"></span><span class="sr" id="coOdoSr">2</span> of 5</div><strong id="coTitle">Click “New alert”</strong><p id="coWhy">Alerts live under billing, not Team. Your turn.</p></div></div>
+        <div class="ctl"><button type="button" class="dbtn" id="coNext">Go to the next step</button></div>
+        <p class="rule">Anchored to the target, never to a screen position: when the step changes, <b>the card and the green mark glide to the next target together</b> and the step count rolls. Order of contents: <b>step count, instruction, why</b>, then Show me / Copilot: do it / Why?</p></div>
 
-      <div class="card el"><h3>Crew row <small>who · Loom</small></h3>
-        <div class="stagebox" style="flex-direction:column;align-items:flex-start;gap:2px">
+      <div class="card el"><h3>Crew row <small>who · Loom · frame</small></h3>
+        <div class="stagebox" style="flex-direction:column;align-items:flex-start;gap:2px" id="crLive">
           <div class="agentrow on"><span class="av" style="background:#ff6b6b">M<span class="wk" style="background:var(--agent)"></span></span><span class="nm">Magican<small>your assistant</small></span><span class="st" style="background:var(--agent);color:#fff">working</span></div>
-          <div class="agentrow"><span class="av" style="background:#3aa39a">E<span class="wk" style="background:var(--needs)"></span></span><span class="nm">Envoy<small>mail &amp; messages</small></span><span class="st" style="background:var(--needs);color:#2a1a00">1 waiting</span></div>
+          <button type="button" class="agentrow live" id="crEnvoy"><span class="av" style="background:#3aa39a">E<span class="wk" style="background:var(--needs)"></span></span><span class="nm">Envoy<small>mail &amp; messages</small></span><span class="st" style="background:var(--needs);color:#2a1a00"><span class="odohost" id="crCount" aria-hidden="true"></span> waiting</span></button>
           <div class="agentrow"><span class="av" style="background:#e29a3b">P</span><span class="nm">Pilot<small>phone &amp; Mac apps</small></span><span></span></div>
         </div>
-        <p class="rule">Today's sidebar roster. Avatars use <b>paper colors</b> (they're identities). Status dots use <b>driver colors</b> (they're states). Folded, only the avatar and dot remain.</p></div>
+        <p class="rule">Today's sidebar roster. Avatars use <b>paper colors</b> (they're identities). Status dots use <b>driver colors</b> (they're states). Folded, only the avatar and dot remain. Idle crew <b>breathe slightly</b>; only "needs you" is amber. Press Envoy to answer it: the count rolls down and the dot changes hue in one beat.</p></div>
 
-      <div class="card el"><h3>Feed card <small>what · paper</small></h3>
-        <div class="stagebox paper"><div class="post"><span class="pav">E</span><div><div class="head"><b>Envoy</b>· Mail · 8:31<span class="sp"></span><span class="stp waiting">Waiting on you</span></div><strong>Approve the reply to Arjun</strong><p>Holding Q4 at $41k works if we move egress…</p><div class="foot"><span class="meta">$0.02 · 24m</span><button class="mgbtn primary">Approve &amp; send</button><button class="mgbtn">Later</button></div></div></div></div>
+      <div class="card el"><h3>Feed card <small>what · paper · playful, premium to approve</small></h3>
+        <div class="stagebox paper live"><div class="post live" id="fcLive"><span class="edge" id="fcEdge"></span><span class="sheen" aria-hidden="true"></span><span class="pav">E</span><div><div class="head"><b>Envoy</b>· Mail · 8:31<span class="sp"></span><span class="stp discuss" id="fcPill">Discussing</span></div><strong id="fcTitle">Reply to Arjun about Q4</strong><p id="fcBody">Arjun asked whether Q4 can hold at $41k. Envoy wants your view first.</p><div class="ideas" id="fcIdeas" hidden></div><div class="foot" id="fcFoot"><span class="meta" id="fcMeta">$0.00 · just now</span><span id="fcActs"></span></div><div class="nexts" id="fcNext" hidden></div></div></div></div>
         <div class="stagebox paper" style="min-height:0;padding:12px"><span class="stp discuss">Discussing</span><span class="stp working">Working</span><span class="stp waiting">Waiting on you</span><span class="stp delivered">Delivered</span><span class="stp look">Worth a look</span></div>
-        <p class="rule">Follows your <code>home-feed-work-cards</code> design. In the paper world, state pills are softer versions of the driver colors (waiting → amber, delivered → blue), so the meanings carry across materials.</p></div>
+        <p class="rule">Follows your <code>home-feed-work-cards</code> design. In the paper world, state pills are softer versions of the driver colors (waiting → amber, delivered → blue), so the meanings carry across materials. Between states <b>the pill morphs and the edge wipes</b>; Working shows ideas judged down; Waiting on you is premium (hold to approve); Delivered draws a check, celebrates on paper and <b>assembles next steps</b>. The card tilts toward your cursor and catches light.</p></div>
+
+      <div class="card el wide"><h3>The star <small>who · Magican's character · playful</small></h3>
+        <div class="stagebox paper live starbox"><div class="starhost" id="stLive"></div><div class="stside"><div class="stbtns" role="group" aria-label="Play a star state" id="stBtns"></div><p class="stnote" id="stNote" aria-live="polite">Poke the star, or play a state.</p></div></div>
+        <div class="tbl-wrap"><table class="tbl sttbl"><thead><tr><th>State</th><th>When</th><th>Calm · Still</th></tr></thead><tbody>
+          <tr><td>Idle</td><td>Always, at rest: breathes, blinks, glances and follows your cursor within 900px</td><td>Same · blinks only</td></tr>
+          <tr><td>Notice</td><td>Within 100ms of a press, a selection or new magic: eyes wide, a hop, a lens glint</td><td>Eyes wide, no hop · eyes wide</td></tr>
+          <tr><td>Think</td><td>After 300ms while a turn is in flight; the ball orbits. Stops at the first result</td><td>Ball still, eyes up · eyes up</td></tr>
+          <tr><td>Present</td><td>Results fan out: arms open, a hop</td><td>Arms open · grin</td></tr>
+          <tr><td>Delight</td><td>Keep, a right answer, a run finished on paper: jump, spin, sparkles</td><td>Grin and blush · grin</td></tr>
+          <tr><td>Shrug</td><td>Not this, or a step failed: a wobble, never sad for long</td><td>Wobble mouth · same</td></tr>
+          <tr><td>Wave</td><td>Hello: first launch, back after a break, a peer joins</td><td>One arm raise · grin</td></tr>
+          <tr><td>Sleepy</td><td>Quiet loudness, the omnibar at rest, late at night</td><td>Same without z's</td></tr>
+        </tbody></table></div>
+        <p class="rule">Wherever the star acts as a character, it is <b>this live rig</b> (<code>magic-motion.js</code>), never a picture. Logo, app icon, favicon and the 16px tab mark stay the approved raster and never animate. It lives on paper, Drops, the Thread, onboarding, the edge ear, the omnibar (tiny, sleepy until focus) and the notch. Peek and Swing are in <a href="motion-and-delight.html">Motion &amp; delight</a>. The rig is redrawn after A's approved mark and needs A's sign-off.</p>
+        <div class="dd"><div class="do"><b>DO</b>Let it sit beside a trust surface, calm: it blinks and looks, and that's all.</div><div class="dont"><b>DON'T</b>Put it inside a web page, over text you're reading, or let it hop on an approval.</div></div></div>
+
+      <div class="card el"><h3>Family glyphs <small>what · offers · playful</small></h3>
+        <div class="stagebox paper"><div class="glyphs" id="glyphs"></div></div>
+        <p class="rule">Every offer belongs to one of five families: <b>Deeper</b> (lens), <b>What if</b> (fork), <b>Make</b> (blocks), <b>Do</b> (plane), <b>Connect</b> (thread). Each glyph is alive at rest and morphs from the same dots when an offer changes family, so the change reads as a transformation, never a swap. Family colours are paper colours from the theme, never driver colours.</p></div>
+
+      <div class="card el"><h3>Motion setting <small>Settings · This Mac</small></h3>
+        <div class="stagebox paper"><div class="mset" role="radiogroup" aria-label="Motion" id="msetEl">
+          <button type="button" role="radio" data-level="full" aria-checked="true"><span class="rd"></span><b>Full</b><small>Everything alive</small></button>
+          <button type="button" role="radio" data-level="calm" aria-checked="false" tabindex="-1"><span class="rd"></span><b>Calm</b><small>Gentle: springs settle, no flourishes</small></button>
+          <button type="button" role="radio" data-level="still" aria-checked="false" tabindex="-1"><span class="rd"></span><b>Still</b><small>No movement; expressions and colour stay</small></button>
+        </div></div>
+        <p class="rule">One setting for the whole browser, in Settings › This Mac. <b>Full is the default.</b> Battery saver drops Full to Calm; macOS Reduce Motion starts in Still. Trust surfaces look the same in Full and Calm, and nothing is ever said by motion alone. This control is live: it changes every specimen on this page.</p></div>
     </div>
   </section>
 
@@ -609,17 +860,20 @@
   <section>
     <div class="kicker"><i></i>Motion and voice</div>
     <h2>How it moves, how it speaks</h2>
+    <p class="lede">Rules, tokens, budget and every moment live in <a href="motion-and-delight.html">Motion &amp; delight v0.2</a>; play them in <a href="everyday-magic-motion.html">Everyday magic, in motion</a>. The table is the short version.</p>
     <div class="tbl-wrap">
     <table class="tbl card" style="padding:0">
       <thead><tr><th>Motion</th><th>Duration</th><th>Rule</th></tr></thead>
       <tbody>
-        <tr><td>Hover, press</td><td>120ms ease-out</td><td>Color and background only, no movement.</td></tr>
-        <tr><td>Panels: Loom, Thread, sheets</td><td>280–350ms cubic-bezier(.2,.9,.3,1)</td><td>Slide in from the edge they belong to. Content inside doesn't move on its own.</td></tr>
-        <tr><td>Wheel handover</td><td>350ms spring</td><td>The single most physical motion in the product. It should feel like flipping a switch.</td></tr>
-        <tr><td>New tab or lane appears</td><td>350ms rise</td><td>Rises 8px into place. Never flashes.</td></tr>
-        <tr><td>Needs you</td><td>1.6s halo loop</td><td>The only looping animation allowed, apart from the REC dot. Stops the instant someone acts.</td></tr>
-        <tr><td>Working</td><td>arc only</td><td>The progress arc moves when a real step completes. There's no spinner and no "thinking" shimmer.</td></tr>
-        <tr><td>Reduced motion</td><td>0ms</td><td>Every state stays readable with no motion at all. The halo becomes a solid ring.</td></tr>
+        <tr><td>Hover, press</td><td>110ms</td><td>Acknowledged within 100ms. Magican-made controls squash and ripple from the touch point; trust surfaces press with a tactile settle, never a bounce.</td></tr>
+        <tr><td>Material</td><td>by stakes</td><td><b>Playful</b> on paper and anything Magican makes (springs, overshoot up to 18%, flourishes). <b>Premium</b> on trust surfaces (<code>--ease-settle</code>, 0% overshoot, hold to confirm). <b>Ambient</b> behind paper only. The page has none.</td></tr>
+        <tr><td>Panels: Loom, Thread, sheets</td><td>320ms settle</td><td>Slide in from the edge they belong to; content assembles 80ms apart on paper, 40ms on premium sheets. A chip grows into a card and a sheet (FLIP), never a cut.</td></tr>
+        <tr><td>Wheel handover</td><td>350ms settle</td><td>The single most physical motion in the product, and premium: it presses in, settles with no overshoot, and the hue wipes once across knob, chip, ring, strip and cursor.</td></tr>
+        <tr><td>New tab or lane appears</td><td>320ms rise</td><td>Springs into place (18px on paper, 8px in the frame). Never flashes.</td></tr>
+        <tr><td>Needs you</td><td>1.6s halo loop</td><td>Amber is the only alarm. Other loops (the star at rest, ambient drift) are budgeted, stay below 3 Hz and pause when hidden. The halo stops the instant someone acts.</td></tr>
+        <tr><td>Waiting</td><td>by latency</td><td>No spinner, ever. 0–100ms: acknowledge. 100ms–1s: the star reacts. 1–10s: the star thinks and ideas are judged down in front of you. 10s+: named stages, real progress, self-repair, then refine or remake.</td></tr>
+        <tr><td>Small wins</td><td>1.1s reward</td><td>Every action answers back: Keep cheers, Not this shrugs. Counters roll and streaks fill. Confetti only on Keep, only on paper. Every ending morphs into a next step.</td></tr>
+        <tr><td>Full · Calm · Still</td><td>setting</td><td>Full is the default. Calm: springs settle, no flourishes or drift. Still: no travel; expressions and colour changes stay, the halo becomes a solid ring. Battery saver gives Calm; Reduce Motion gives Still.</td></tr>
       </tbody>
     </table>
     </div>
@@ -630,21 +884,22 @@
         <li>Buttons say what happens next.<span>Approve &amp; run · Take the wheel · Keep as routine</span><span class="x">OK · Continue · Submit</span></li>
       </ul></div>
       <div class="card"><h3 style="font-size:15px;margin-bottom:10px">Honesty rules</h3><ul>
-        <li>Only real activity pulses (from your feed spec).<span>Running · step 3 of 6</span><span class="x">Thinking… (with nothing running)</span></li>
+        <li>Progress moves only on real activity. The star may breathe at rest, but it thinks only while a turn is in flight.<span>Running · step 3 of 6</span><span class="x">Thinking… (with nothing running)</span></li>
         <li>Say where, not just what.<span>On Studio Mac mini · needs you</span></li>
         <li>No exclamation marks, and no apologizing for agents.<span>Couldn't open Billing. The page changed. Retry or take the wheel.</span></li>
       </ul></div>
     </div>
   </section>
 </main>
-<div class="uitoggle" role="group" aria-label="Page theme"><button type="button" data-ui="light">Light</button><button type="button" data-ui="dark">Dark</button></div>
+<div class="uitoggle" role="group" aria-label="Page theme and motion"><button type="button" data-ui="light">Light</button><button type="button" data-ui="dark">Dark</button><span class="ut-sep"></span><button type="button" data-mlevel="full" title="Everything alive">Full</button><button type="button" data-mlevel="calm" title="Gentle: springs settle, no flourishes">Calm</button><button type="button" data-mlevel="still" title="No movement; expressions and colour stay">Still</button></div>
 <script src="shell-registry.js"></script>
 <script src="shell-frame.js"></script>
 <script>
   // Anatomy and component examples use the same slot IDs without adding a full
-  // desktop frame to specimens that each describe a single control.
+  // desktop frame to specimens that each describe a single control. attach()
+  // tags the authored nodes in place, so live demos keep their listeners.
   for (const sample of document.querySelectorAll(".stagebox")) {
-    sample.innerHTML = MagicanShellFrame.sampleMarkup(sample.innerHTML, {
+    MagicanShellFrame.attach(sample, {
       "command.address": ".omni",
       "command.intent": ".verbs",
       "status.wheel": ".strip:not(.rec)",
@@ -668,6 +923,383 @@
   };
   set(root.dataset.ui === "dark" ? "dark" : "light");
   box.addEventListener("click", e => { const b = e.target.closest("button[data-ui]"); if (b) set(b.dataset.ui); });
+})();
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
+<script src="magic-motion.js"></script>
+<script>
+/* v0.2 live specimens (motion-and-delight v0.2). Static authored markup only:
+   text is set with textContent and nothing typed by a person is parsed as markup. */
+(() => {
+  const M = window.MagicMotion;
+  const $ = (id) => document.getElementById(id);
+  const lvl = () => M.level();
+  const still = () => lvl() === 'still';
+  const full = () => lvl() === 'full';
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const reflow = (el) => void el.offsetWidth;
+  const restart = (el, cls) => { el.classList.remove(cls); reflow(el); el.classList.add(cls); };
+  const box = (el, host) => { const a = el.getBoundingClientRect(), b = host.getBoundingClientRect(); return { x: a.left - b.left + a.width / 2, y: a.top - b.top + a.height / 2, l: a.left - b.left, t: a.top - b.top, w: a.width, h: a.height }; };
+  const onSeen = (el, fn) => { const io = new IntersectionObserver((ents) => { if (ents.some((x) => x.isIntersecting)) { io.disconnect(); fn(); } }, { threshold: 0.35 }); io.observe(el); };
+  const SETTLE = 'cubic-bezier(.22,1,.36,1)';
+  const spring = (name) => M.css(name) || SETTLE;
+
+  /* Premium hue wipe: the new state wipes across in one beat and never blends. */
+  function wipe(el, apply) {
+    if (still() || !el.isConnected || !el.offsetParent) { apply(el); return Promise.resolve(); }
+    const host = el.offsetParent, ghost = el.cloneNode(true);
+    ghost.removeAttribute('id'); ghost.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+    ghost.setAttribute('aria-hidden', 'true');
+    apply(ghost);
+    ghost.classList.add('wipe-ghost');
+    const d = getComputedStyle(el).display;
+    Object.assign(ghost.style, { left: el.offsetLeft + 'px', top: el.offsetTop + 'px', margin: '0', height: el.offsetHeight + 'px', animation: 'none' });
+    if (d === 'flex' || d === 'block' || d === 'grid') ghost.style.width = el.offsetWidth + 'px';
+    host.appendChild(ghost);
+    return ghost.animate([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0% 0 0)' }], { duration: 350, easing: SETTLE }).finished
+      .catch(() => {}).then(() => { apply(el); ghost.remove(); });
+  }
+
+  /* Premium hold to confirm: press depth, linear fill, calm check. */
+  function hold(btn, ms, onDone) {
+    let t = 0;
+    const lbl = btn.querySelector('.lbl'), base = lbl.textContent;
+    btn.style.setProperty('--hold', ms + 'ms');
+    const start = (e) => {
+      if (btn.classList.contains('ok') || btn.classList.contains('down')) return;
+      if (e.type === 'pointerdown') { if (e.button !== 0) return; try { btn.setPointerCapture(e.pointerId); } catch (_) { /* synthetic */ } }
+      e.preventDefault(); btn.classList.add('down');
+      t = setTimeout(() => { btn.classList.remove('down'); btn.classList.add('ok'); onDone(lbl); }, ms);
+    };
+    const stop = () => { if (!btn.classList.contains('down')) return; clearTimeout(t); btn.classList.remove('down'); };
+    btn.addEventListener('pointerdown', start);
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => btn.addEventListener(ev, stop));
+    btn.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) start(e); });
+    btn.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') stop(); });
+    return { reset() { clearTimeout(t); btn.classList.remove('ok', 'down'); lbl.textContent = base; } };
+  }
+
+  /* Odometer: digits roll (Still: they swap). */
+  function odo(host, value) {
+    const s = String(value);
+    while (host.children.length < s.length) {
+      const col = document.createElement('span'), inner = document.createElement('span'); col.className = 'odo';
+      for (let d = 0; d < 10; d++) { const b = document.createElement('b'); b.textContent = String(d); inner.appendChild(b); }
+      col.appendChild(inner); host.prepend(col);
+    }
+    while (host.children.length > s.length) host.firstElementChild.remove();
+    [...host.children].forEach((col, i) => { col.firstElementChild.style.transform = `translateY(${-Number(s[i]) * 1.2}em)`; });
+  }
+  const setDrv = (el, kind, label) => { el.classList.remove('you', 'agent', 'needs', 'done', 'peer', 'rec'); el.classList.add(kind); el.textContent = label; };
+  const mg = (text, cls, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = ('mgbtn ' + cls).trim(); b.textContent = text; b.addEventListener('click', fn); return b; };
+
+  /* ---------- Motion level: page toggle + the Motion setting element ---------- */
+  function syncLevel(l) {
+    document.querySelectorAll('[data-mlevel]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mlevel === l)));
+    document.querySelectorAll('#msetEl [data-level]').forEach((b) => { const on = b.dataset.level === l; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; });
+    renderGlyphs();
+  }
+  document.querySelector('.uitoggle').addEventListener('click', (e) => { const b = e.target.closest('[data-mlevel]'); if (b) M.setLevel(b.dataset.mlevel); });
+  const mset = $('msetEl');
+  mset.addEventListener('click', (e) => { const b = e.target.closest('[data-level]'); if (b) M.setLevel(b.dataset.level); });
+  mset.addEventListener('keydown', (e) => {
+    const keys = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }; if (!(e.key in keys)) return;
+    e.preventDefault(); const all = [...mset.querySelectorAll('[data-level]')], i = all.findIndex((b) => b.dataset.level === lvl());
+    const nx = all[(i + keys[e.key] + all.length) % all.length]; M.setLevel(nx.dataset.level); nx.focus();
+  });
+
+  /* ---------- Motion materials ---------- */
+  const mmStar = new M.Star($('mmStar'), { noOrb: true });
+  let kept = 0; odo($('mmKept'), 0);
+  $('mmKeep').addEventListener('click', (e) => {
+    const host = $('mmPlayful'), c = box(e.currentTarget, host);
+    e.currentTarget.animate([{ transform: 'scale(.88)' }, { transform: 'scale(1)' }], { duration: 560, easing: spring('--spring-jelly') });
+    M.burst(host, c.x, c.y - 10, 'confetti', 220); mmStar.play('delight'); odo($('mmKept'), ++kept);
+  });
+  $('mmNot').addEventListener('click', (e) => { const host = $('mmPlayful'), c = box(e.currentTarget, host); M.burst(host, c.x, c.y, 'puff', 120); mmStar.play('shrug'); });
+  const mmHold = hold($('mmHold'), 700, (lbl) => { lbl.textContent = 'Approved · sending as you'; setTimeout(() => mmHold.reset(), 2600); });
+  M.ambient($('mmAmb'), 7);
+
+  /* ---------- Driver chip ---------- */
+  const DRV = [['agent', 'Magican', 'Pause for a sign-in'], ['needs', 'Needs you', 'Take the wheel'], ['you', 'You', 'Hand it back to Magican'], ['agent', 'Magican', 'Finish the run'], ['done', 'Done', 'Start a new run']];
+  let dci = 0; $('dcNext').textContent = DRV[0][2];
+  $('dcNext').addEventListener('click', (e) => { dci = (dci + 1) % DRV.length; const [k, l, next] = DRV[dci]; wipe($('dcChip'), (n) => setDrv(n, k, l)); e.currentTarget.textContent = next; });
+
+  /* ---------- Wheel (premium handoff) ---------- */
+  const wh = $('whLive'); let whState = 'agent';
+  function setWheel(st) {
+    if (st === whState) return; whState = st;
+    wh.classList.remove('you', 'agent', 'none'); wh.classList.add(st); wh.setAttribute('aria-checked', String(st === 'you'));
+    const [k, l] = st === 'you' ? ['you', 'You'] : st === 'agent' ? ['agent', 'Magican'] : ['needs', 'Needs you'];
+    wipe($('whChip'), (n) => setDrv(n, k, l));
+    $('whTake').textContent = st === 'you' ? 'Hand it to Magican' : 'Take the wheel';
+    $('whDrop').disabled = st === 'none';
+  }
+  const flip = () => setWheel(whState === 'you' ? 'agent' : 'you');
+  wh.addEventListener('pointerdown', () => wh.classList.add('press'));
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => wh.addEventListener(ev, () => wh.classList.remove('press')));
+  wh.addEventListener('click', flip);
+  wh.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); } });
+  $('whTake').addEventListener('click', flip);
+  $('whDrop').addEventListener('click', () => setWheel('none'));
+
+  /* ---------- Lane ring ---------- */
+  const rg = $('rgLive'), rgArc = rg.querySelector('.arc'), RG_N = 6; let rgStep = 1, rgNeeds = false;
+  const ringKind = (k) => { rg.classList.remove('agent', 'needs', 'done', 'you'); rg.classList.add(k); };
+  const ringDraw = () => { rgArc.style.strokeDashoffset = String(Math.round(88 * (1 - rgStep / RG_N))); };
+  ringDraw();
+  $('rgStep').addEventListener('click', (e) => {
+    const b = e.currentTarget;
+    if (rgStep >= RG_N) { rgStep = 1; ringKind('agent'); $('rgLab').textContent = `step 1 of ${RG_N}`; b.textContent = 'Complete a step'; $('rgAsk').disabled = false; ringDraw(); return; }
+    rgStep++; ringDraw(); restart(rg, 'tick');
+    if (rgStep === RG_N) { ringKind('done'); $('rgLab').textContent = 'done'; b.textContent = 'Start a new run'; $('rgAsk').disabled = true; }
+    else $('rgLab').textContent = `step ${rgStep} of ${RG_N}`;
+  });
+  $('rgAsk').addEventListener('click', (e) => {
+    rgNeeds = !rgNeeds; ringKind(rgNeeds ? 'needs' : 'agent');
+    $('rgLab').textContent = rgNeeds ? 'needs you' : `step ${rgStep} of ${RG_N}`;
+    e.currentTarget.textContent = rgNeeds ? 'Sign in and continue' : 'Ask for a sign-in';
+    $('rgStep').disabled = rgNeeds;
+  });
+
+  /* ---------- Strips ---------- */
+  const STRIPS = { needs: ['needs', 'Magican paused: Northstar wants a sign-in.', 'Nobody holds the wheel.'], you: ['you', 'You hold the wheel.', 'What you type stays out of the tape.'] };
+  function fillStrip(d, kind) {
+    const [k, b, sp] = STRIPS[kind]; d.className = 'strip ' + k;
+    const msg = document.createElement('div'), bb = document.createElement('b'), ss = document.createElement('span');
+    msg.className = 'msg'; bb.textContent = b; ss.textContent = sp; msg.append(bb, ss); d.replaceChildren(msg);
+  }
+  let stState = 0;
+  $('stNext').addEventListener('click', (e) => {
+    const btn = e.currentTarget, slot = $('stSlot');
+    if (stState === 0) { const d = document.createElement('div'); fillStrip(d, 'needs'); slot.appendChild(d); stState = 1; btn.textContent = 'Take the wheel'; }
+    else if (stState === 1) { wipe(slot.firstElementChild, (n) => fillStrip(n, 'you')); stState = 2; btn.textContent = 'Hand it back to Magican'; }
+    else { const s = slot.firstElementChild; s.classList.add('out'); setTimeout(() => s.remove(), still() ? 0 : 190); stState = 0; btn.textContent = 'Pause for a sign-in'; }
+  });
+
+  /* ---------- Verb bar ---------- */
+  const om = $('omLive'), omIn = $('omInput'), verbs = $('omVerbs'), vpill = verbs.querySelector('.vpill'), note = $('omNote');
+  const VC = { go: ['var(--ink-4)', 'var(--fg)'], do: ['var(--agent)', '#fff'], teach: ['var(--you)', '#04241a'] };
+  const NAME = { go: 'Go', do: 'Do', teach: 'Teach' };
+  let verb = 'do';
+  const omStar = new M.Star($('omStar'), { noOrb: true }); omStar.play('sleepy');
+  function placePill(instant) {
+    const on = verbs.querySelector(`[data-v="${verb}"]`);
+    if (instant) vpill.style.transition = 'none';
+    vpill.style.width = on.offsetWidth + 'px'; vpill.style.transform = `translateX(${on.offsetLeft}px)`;
+    if (instant) { reflow(vpill); vpill.style.transition = ''; }
+  }
+  function setVerb(v, instant) {
+    verb = v;
+    verbs.querySelectorAll('[data-v]').forEach((s) => { const on = s.dataset.v === v; s.classList.toggle('on', on); s.setAttribute('aria-checked', String(on)); });
+    om.style.setProperty('--vc', VC[v][0]); verbs.style.setProperty('--vfg', VC[v][1]);
+    placePill(instant);
+  }
+  const guess = (t) => {
+    const s = t.trim().toLowerCase(); if (!s) return null;
+    if (/^(https?:\/\/|www\.)/.test(s) || /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/.test(s)) return 'go';
+    if (/^(teach|show me|how do i|how to|learn|walk me)/.test(s)) return 'teach';
+    if (/^(collect|book|send|buy|pay|download|fill|order|file|cancel|renew|get|draft|reply|schedule|plan)\b/.test(s)) return 'do';
+    return 'go';
+  };
+  let gt = 0, composing = false;
+  omIn.addEventListener('compositionstart', () => { composing = true; clearTimeout(gt); });
+  omIn.addEventListener('compositionend', () => { composing = false; });
+  omIn.addEventListener('input', (e) => {
+    omStar.squash(0.14); // keystroke pulse: one transform on the tiny star
+    clearTimeout(gt); if (e.isComposing || composing) return;
+    gt = setTimeout(() => { const g = guess(omIn.value); if (g && g !== verb) { setVerb(g); note.textContent = `Magican guessed ${NAME[g]}. Tab changes it.`; } }, 300);
+  });
+  omIn.addEventListener('focus', () => { omStar.play('notice').then(() => { if (document.activeElement === omIn) omStar.play('idle'); }); });
+  omIn.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== omIn) omStar.play('sleepy'); }, 1600));
+  omIn.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab' && !e.shiftKey && !e.altKey && omIn.value.trim()) {
+      e.preventDefault(); const order = ['go', 'do', 'teach']; setVerb(order[(order.indexOf(verb) + 1) % 3]);
+      note.textContent = `${NAME[verb]} chosen. Enter ${verb === 'do' ? 'shows the plan' : verb === 'go' ? 'opens it' : 'starts a lesson'}. Shift+Tab leaves.`;
+    }
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault(); omStar.play('notice');
+      if (verb === 'do') { note.textContent = 'Enter showed the plan. Nothing runs until you approve it.'; showPlan(true); }
+      else note.textContent = verb === 'go' ? 'Go opens the page or the search in this tab.' : 'Teach starts a lesson; Tutor marks appear in green.';
+    }
+  });
+  verbs.addEventListener('click', (e) => { const s = e.target.closest('[data-v]'); if (s) { setVerb(s.dataset.v); omIn.focus(); } });
+
+  /* ---------- Plan envelope (premium) ---------- */
+  const pl = $('plLive');
+  const plHold = hold($('plHold'), 800, (lbl) => { lbl.textContent = 'Approved · Magican is running'; });
+  function showPlan(fromEnter) {
+    pl.classList.remove('show', 'flash'); reflow(pl); pl.classList.add('show'); plHold.reset();
+    if (fromEnter) { pl.scrollIntoView({ block: 'nearest', behavior: still() ? 'auto' : 'smooth' }); pl.classList.add('flash'); setTimeout(() => pl.classList.remove('flash'), 900); }
+  }
+  $('plAgain').addEventListener('click', () => showPlan(false));
+  onSeen(pl, () => showPlan(false));
+
+  /* ---------- Tape ---------- */
+  const tp = $('tpLive'), tsel = tp.querySelector('.tsel'), acts = $('tpActs'), frames = [...tp.querySelectorAll('.frame')];
+  let tsIndex = 2;
+  function select(i, instant) {
+    tsIndex = i; const f = frames[i];
+    frames.forEach((x) => x.classList.toggle('sel', x === f));
+    if (instant) tsel.style.transition = 'none';
+    tsel.style.width = f.offsetWidth + 'px'; tsel.style.height = f.offsetHeight + 'px';
+    tsel.style.transform = `translate(${f.offsetLeft}px, ${f.offsetTop}px)`;
+    if (instant) { reflow(tsel); tsel.style.transition = ''; }
+  }
+  frames.forEach((f, i) => {
+    f.addEventListener('click', () => select(i));
+    f.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i); } });
+  });
+  function playTape(gap) {
+    tp.style.setProperty('--gap', gap + 'ms'); acts.style.setProperty('--after', (frames.length * gap + 240) + 'ms');
+    restart(tp, 'play'); restart(acts, 'play'); tsel.style.opacity = '0';
+    setTimeout(() => { select(tsIndex, true); tsel.style.opacity = ''; }, still() ? 0 : frames.length * gap + 300);
+  }
+  onSeen(tp, () => playTape(80));
+  $('tpReplay').addEventListener('click', () => playTape(380));
+
+  /* ---------- Cursors & marks ---------- */
+  const cu = $('cuLive'), cur = $('cuAgent');
+  const place = (el, x, y) => { el.style.transform = `translate(${x}px, ${y}px)`; };
+  const ring = (host, x, y) => { const r = document.createElement('span'); r.className = 'ovl-ring'; r.style.left = x + 'px'; r.style.top = y + 'px'; host.appendChild(r); setTimeout(() => r.remove(), 700); };
+  place(cur, 14, 70);
+  let cuBusy = false;
+  $('cuPlay').addEventListener('click', async () => {
+    if (cuBusy) return; cuBusy = true;
+    for (const t of [$('cuT1'), $('cuT2')]) { const c = box(t, cu); place(cur, c.x - 2, c.y - 2); await sleep(still() ? 80 : 950); ring(cu, c.x, c.y); await sleep(still() ? 250 : 450); }
+    await sleep(500); place(cur, 14, 70); cuBusy = false;
+  });
+
+  /* ---------- Coach card ---------- */
+  const co = $('coLive'), card = $('coCard'), mark = $('coMark');
+  const STEPS = [
+    { n: 2, t: $('coT1'), title: 'Click “New alert”', why: 'Alerts live under billing, not Team. Your turn.' },
+    { n: 3, t: $('coT2'), title: 'Click “Save alert”', why: 'Saving turns the alert on for every statement.' },
+  ];
+  let coi = 0;
+  function coPlace(instant) {
+    const s = STEPS[coi], c = box(s.t, co);
+    if (instant) [card, mark].forEach((n) => { n.style.transition = 'none'; });
+    mark.style.width = c.w + 'px'; mark.style.height = c.h + 'px'; mark.style.transform = `translate(${c.l}px, ${c.t}px)`;
+    const maxX = co.clientWidth - card.offsetWidth - 8;
+    card.style.transform = `translate(${Math.max(8, Math.min(maxX, c.l - 10))}px, ${c.t + c.h + 16}px)`;
+    odo($('coOdo'), s.n); $('coOdoSr').textContent = String(s.n); $('coTitle').textContent = s.title; $('coWhy').textContent = s.why;
+    if (instant) { reflow(card); [card, mark].forEach((n) => { n.style.transition = ''; }); }
+  }
+  $('coNext').addEventListener('click', (e) => { coi = (coi + 1) % STEPS.length; coPlace(false); e.currentTarget.textContent = coi === STEPS.length - 1 ? 'Back to step 2' : 'Go to the next step'; });
+
+  /* ---------- Crew row ---------- */
+  let crN = 1; odo($('crCount'), 1);
+  const envoy = $('crEnvoy'); envoy.setAttribute('aria-label', 'Envoy, 1 waiting. Answer it');
+  envoy.addEventListener('click', () => {
+    const wk = envoy.querySelector('.wk'), st = envoy.querySelector('.st'), txt = st.lastChild, count = $('crCount');
+    if (crN > 0) {
+      crN = 0; odo(count, 0);
+      setTimeout(() => { wk.style.background = 'var(--agent)'; st.style.background = 'var(--agent)'; st.style.color = '#fff'; count.hidden = true; txt.nodeValue = 'working'; envoy.setAttribute('aria-label', 'Envoy, working. Ask again'); }, still() ? 0 : 520);
+    } else {
+      crN = 1; count.hidden = false; odo(count, 1); txt.nodeValue = ' waiting';
+      wk.style.background = 'var(--needs)'; st.style.background = 'var(--needs)'; st.style.color = '#2a1a00'; envoy.setAttribute('aria-label', 'Envoy, 1 waiting. Answer it');
+    }
+  });
+
+  /* ---------- Feed card states ---------- */
+  const fc = $('fcLive');
+  const FC = {
+    discuss: { pill: ['discuss', 'Discussing'], edge: '#5a45b0', title: 'Reply to Arjun about Q4', body: 'Arjun asked whether Q4 can hold at $41k. Envoy wants your view first.', meta: '$0.00 · just now' },
+    working: { pill: ['working', 'Working'], edge: '#1d6d67', title: 'Drafting the reply to Arjun', body: 'Trying a few ways to say it, keeping the best three.', meta: '$0.01 · 1m' },
+    waiting: { pill: ['waiting', 'Waiting on you'], edge: '#f5a524', title: 'Approve the reply to Arjun', body: 'Holding Q4 at $41k works if we move egress to the annual plan…', meta: '$0.02 · 24m' },
+    delivered: { pill: ['delivered', 'Delivered'], edge: '#5aa9ff', title: 'Sent to Arjun', body: 'Sent at 8:56 as you. Arjun usually replies within the hour.', meta: '$0.02 · done' },
+  };
+  let fcTimer = 0;
+  function fcSet(st, init) {
+    clearTimeout(fcTimer); const d = FC[st], animate = !init && !still();
+    const pill = $('fcPill'), w0 = pill.offsetWidth;
+    pill.className = 'stp ' + d.pill[0]; pill.textContent = d.pill[1];
+    if (animate) { pill.animate([{ width: w0 + 'px' }, { width: pill.offsetWidth + 'px' }], { duration: 320, easing: spring('--spring-pop') }); restart(pill, 'morph'); }
+    const edge = $('fcEdge');
+    if (animate) {
+      const ne = edge.cloneNode(); ne.removeAttribute('id'); ne.style.setProperty('--edge', d.edge); ne.classList.add('in'); fc.appendChild(ne);
+      setTimeout(() => { edge.style.setProperty('--edge', d.edge); ne.remove(); }, 380);
+    } else edge.style.setProperty('--edge', d.edge);
+    const title = $('fcTitle'), body = $('fcBody');
+    title.textContent = d.title; body.textContent = d.body; $('fcMeta').textContent = d.meta;
+    if (animate) [title, body].forEach((n, i) => n.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: i * 80, easing: SETTLE, fill: 'backwards' }));
+    const actsEl = $('fcActs'), ideas = $('fcIdeas'), nx = $('fcNext');
+    actsEl.replaceChildren(); ideas.replaceChildren(); ideas.hidden = true; nx.replaceChildren(); nx.hidden = true;
+    if (st === 'discuss') actsEl.append(mg('Start the draft', 'primary', () => fcSet('working')));
+    if (st === 'working') {
+      ideas.hidden = false;
+      ['#3fa9f5', '#8b6cf0', '#ffb703', '#21c08b', '#ff6b6b', '#3fa9f5', '#8b6cf0', '#ffb703'].forEach((c, i) => { const dot = document.createElement('i'); dot.style.setProperty('--c', c); dot.style.setProperty('--i', i); ideas.appendChild(dot); });
+      fcTimer = setTimeout(() => {
+        [...ideas.children].forEach((dot, i) => dot.classList.add([1, 4, 6].includes(i) ? 'keep' : 'cut'));
+        body.textContent = 'Eight ways to say it, three kept. Picking the clearest one.';
+        fcTimer = setTimeout(() => fcSet('waiting'), still() ? 700 : 1400);
+      }, still() ? 600 : 1300);
+    }
+    if (st === 'waiting') {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'mgbtn hold';
+      M.setMarkup(b, '<span class="fill"></span><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path class="ck" d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Hold to approve &amp; send</span>');
+      actsEl.append(b, mg('Later', '', () => fcSet('discuss')));
+      hold(b, 700, (lbl) => { lbl.textContent = 'Sending as you'; fcTimer = setTimeout(() => fcSet('delivered'), 450); });
+    }
+    if (st === 'delivered') {
+      const ck = document.createElement('span');
+      M.setMarkup(ck, '<svg class="dcheck" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="#2456a6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+      title.prepend(ck);
+      if (animate && full()) { const c = box(pill, fc); M.burst(fc, c.x, c.y, 'ring', 150); }
+      nx.hidden = false;
+      const keep = (e) => { const b = e.currentTarget, c = box(b, fc); M.burst(fc, c.x, c.y, 'confetti', 220); b.textContent = 'Kept as a routine'; b.disabled = true; };
+      [['Keep as routine', keep, 'primary'], ['Reply to Priya too', () => fcSet('discuss'), ''], ['Open the thread', () => fcSet('discuss'), '']].forEach(([t, fn, cls], i) => { const b = mg(t, cls, fn); b.style.setProperty('--i', i); nx.appendChild(b); });
+    }
+  }
+  fcSet('discuss', true);
+  fc.addEventListener('pointermove', (e) => {
+    if (!full() || e.pointerType === 'touch') return;
+    const r = fc.getBoundingClientRect(), px = (e.clientX - r.left) / r.width - 0.5, py = (e.clientY - r.top) / r.height - 0.5;
+    fc.style.transform = `perspective(800px) rotateX(${(-py * 4).toFixed(2)}deg) rotateY(${(px * 5).toFixed(2)}deg)`;
+    fc.querySelector('.sheen').style.transform = `translate(${(e.clientX - r.left).toFixed(0)}px, ${(e.clientY - r.top).toFixed(0)}px)`;
+  });
+  fc.addEventListener('pointerleave', () => { fc.style.transform = ''; });
+
+  /* ---------- The star ---------- */
+  const star = new M.Star($('stLive'));
+  const stBtns = $('stBtns');
+  const ST = [['idle', 'Idle'], ['notice', 'Notice'], ['think', 'Think'], ['present', 'Present'], ['delight', 'Delight'], ['shrug', 'Shrug'], ['wave', 'Wave'], ['sleepy', 'Sleepy']];
+  const NOTE = { idle: 'Idle: breathing, blinking, following your cursor.', notice: 'Notice: within 100ms of a press.', think: 'Think: only while a turn is in flight.', present: 'Present: results fan out.', delight: 'Delight: Keep, a right answer, a run finished.', shrug: 'Shrug: Not this. Never sad for long.', wave: 'Wave: hello.', sleepy: 'Sleepy: quiet, late at night.' };
+  const LVLNOTE = { calm: ' In Calm it keeps its face and breath, without hops.', still: ' In Still only the expression changes.' };
+  const pressStar = (k) => [...stBtns.children].forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.st === k)));
+  ST.forEach(([k, l]) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = l; b.dataset.st = k; b.setAttribute('aria-pressed', String(k === 'idle'));
+    b.addEventListener('click', async () => {
+      pressStar(k); $('stNote').textContent = NOTE[k] + (LVLNOTE[lvl()] || '');
+      await star.play(k);
+      if (['notice', 'present', 'delight', 'shrug', 'wave'].includes(k) && star.state === k) { star.play('idle'); pressStar('idle'); }
+    });
+    stBtns.appendChild(b);
+  });
+
+  /* ---------- Family glyphs ---------- */
+  const FAMS = [['deeper', 'Deeper', 'look closer'], ['what_if', 'What if', 'try another way'], ['make', 'Make', 'build a thing'], ['do', 'Do', 'act on it for you'], ['connect', 'Connect', 'bring in an app']];
+  function renderGlyphs() {
+    const g = $('glyphs'); g.replaceChildren();
+    FAMS.forEach(([f, n, t]) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'glyph';
+      const nm = document.createElement('span'), sm = document.createElement('small'); nm.textContent = n; sm.textContent = t;
+      b.append(M.token(f, 46), nm, sm);
+      b.addEventListener('click', () => { if (!still()) b.querySelector('.mm-tok').animate([{ transform: 'scale(.78) rotate(-10deg)' }, { transform: 'none' }], { duration: 560, easing: spring('--spring-jelly') }); });
+      g.appendChild(b);
+    });
+  }
+  renderGlyphs();
+
+  /* ---------- layout-dependent placement ---------- */
+  const relayout = () => { placePill(true); select(tsIndex, true); coPlace(true); };
+  setVerb('do', true);
+  relayout();
+  if (document.fonts) document.fonts.ready.then(relayout);
+  addEventListener('resize', relayout);
+  if (M.onLevel) M.onLevel(syncLevel); else { const poll = () => { syncLevel(lvl()); }; addEventListener("click", () => setTimeout(poll, 0)); }
+  syncLevel(lvl());
 })();
 </script>
 </body>

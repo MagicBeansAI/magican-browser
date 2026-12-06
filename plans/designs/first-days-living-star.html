@@ -8,16 +8,17 @@
 <style id="study-style"></style>
 <style>
   :root {
-    --dur-press: 120ms; --dur-quick: 160ms; --dur-base: 280ms; --dur-handoff: 350ms; --dur-slow: 520ms;
-    --dur-reward: 900ms; --dur-launch: 1000ms; --dur-intro: 2400ms;
+    /* motion-and-delight v0.2 token values */
+    --dur-press: 110ms; --dur-quick: 180ms; --dur-base: 320ms; --dur-handoff: 350ms; --dur-slow: 560ms;
+    --dur-reward: 1100ms; --dur-launch: 1000ms; --dur-intro: 2400ms;
     --dur-halo: 1600ms; --dur-think: 1200ms; --dur-shimmer: 1400ms;
-    --stagger: 40ms; --stagger-tight: 24ms; --delay-think: 300ms;
-    --rise: 8px;
+    --stagger: 80ms; --stagger-tight: 24ms; --delay-think: 300ms;
+    --rise: 18px; --rise-premium: 8px;
     --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-exit: cubic-bezier(0.4, 0, 1, 1);
     --ease-inout: cubic-bezier(0.45, 0, 0.55, 1);
     --spring-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
-    --spring-snappy: linear(0, 0.2 6%, 0.6 14%, 0.93 24%, 1.04 32%, 1.03 40%, 1 52%, 1);
+    --spring-jelly: linear(0, .32 6%, .92 14%, 1.18 22%, 1.08 30%, .95 40%, 1.03 52%, .99 66%, 1);
     --spring-gentle: linear(0, 0.12 8%, 0.45 20%, 0.8 34%, 0.97 48%, 1.01 62%, 1);
     --spring-bouncy: linear(0, 0.25 5%, 0.75 13%, 1.08 22%, 1.12 28%, 1.02 40%, 0.98 50%, 1.01 62%, 1);
   }
@@ -26,6 +27,9 @@
   .journey h1 { font-family: var(--mg-display); }
   .journey .scene-btn::before { content: none; }
   .journey .modepick { grid-template-columns: repeat(2, 1fr); }
+  .journey .motionpick { grid-template-columns: repeat(3, 1fr); margin-top: 6px; }
+  .journey .motionpick button { font-size: 12px; }
+  .journey .motion-label { margin: 8px 0 0; color: var(--fg-2); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
   .journey .frame-theme { color: var(--fg-2); margin-top: 8px; }
   #preview { display: block; width: 100%; border: 0; min-height: 660px; }
   .review-notes { margin-top: 12px; display: grid; gap: 4px; color: var(--fg-2); }
@@ -43,6 +47,12 @@
       <div class="modepick" id="modepick" role="group" aria-label="Display mode">
         <button type="button" data-mode="lite" aria-pressed="true">Lite</button>
         <button type="button" data-mode="work" aria-pressed="false">Work</button>
+      </div>
+      <p class="motion-label" id="motion-label">Motion</p>
+      <div class="modepick motionpick" role="group" aria-labelledby="motion-label">
+        <button type="button" data-motion-level="full" aria-pressed="true" title="Everything alive">Full</button>
+        <button type="button" data-motion-level="calm" aria-pressed="false" title="Gentle: springs settle, no flourishes">Calm</button>
+        <button type="button" data-motion-level="still" aria-pressed="false" title="No movement; expressions and colour stay">Still</button>
       </div>
       <p id="theme-name" class="frame-theme">Sorbet · light</p>
     </div>
@@ -64,13 +74,15 @@
   <p id="journey-status" role="status">End of onboarding</p>
   <iframe id="preview" title="Magican onboarding and Drops preview" hidden></iframe>
   <div class="review-notes">
-    <p><strong>Motion exception.</strong> The star can react and blink once on the empty Drops feed. From the first Drop onward, the feed uses the regular still mark.</p>
+    <p><strong>The living star (motion v0.2).</strong> The star is alive on every Drops surface: it breathes, blinks, glances and follows your cursor, notices each request within 100 ms, thinks while a Drop cooks and celebrates when you connect an app. Quiet, or a long pause, makes it sleepy. Sign-in, approvals, forgetting and disconnecting stay premium: they settle, with a calm check and no bounce or confetti.</p>
+    <p><strong>Earned unlocks.</strong> Each connection unlocks new Drops and its first value lands in the same card. Momentum (day, streak, kept, learned) rolls as the day adds up, and “What the star has learned” lists every derived memory with Forget. The Motion setting lives in Settings · This Mac on the first chapter and in the controls above: Full, Calm or Still. Battery saver switches to Calm; the system Reduce Motion setting starts in Still.</p>
     <p><strong>Design preview.</strong> Sample Drops and account states. No services are contacted. The native ability and connection surfaces are proposed.</p>
   </div>
   <noscript>This interactive design requires JavaScript.</noscript>
 </main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
+<script src="magic-motion.js"></script>
 <script src="production-startup-theme.js"></script>
-<script src="launch-mark.js"></script>
 <script src="shell-registry.js"></script>
 <script src="shell-study4.js"></script>
 <script src="shell-frame.js"></script>

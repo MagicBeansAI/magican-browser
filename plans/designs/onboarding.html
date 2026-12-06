@@ -130,19 +130,7 @@ svg { width: 20px; height: 20px; flex: none; vertical-align: middle; }
   background:radial-gradient(circle, var(--lilac) 0%, color-mix(in srgb,var(--pink) 65%,transparent) 35%,transparent 70%);
   opacity:0; transition:opacity var(--dur-base) var(--ease-settle),transform var(--dur-quick) var(--ease-settle); }
 .art.is-pointer-lit .pointer-glow { opacity:.78; }
-.star-flight { position:absolute; inset:0; width:100%; height:100%; z-index:2; overflow:visible; pointer-events:none; opacity:0; }
-.star-flight.is-flying { opacity:1; }
-.star-flight.is-flying .traveler { animation:star-flight var(--dur-star-flight) linear both; }
-@keyframes star-flight {
-  0% { transform:translate(-32px,224px) rotate(-12deg) scale(.72); opacity:0; }
-  12% { opacity:.9; }
-  30% { transform:translate(112px,160px) rotate(-24deg) scale(1); }
-  54% { transform:translate(220px,79px) rotate(-10deg) scale(1.05); }
-  77% { transform:translate(339px,75px) rotate(5deg) scale(.86); }
-  91% { opacity:.65; }
-  100% { transform:translate(466px,26px) rotate(-25deg) scale(.72); opacity:0; }
-}
-@media (prefers-reduced-motion:reduce) { .star-flight,.pointer-glow { display:none!important; } }
+html:not([data-motion="full"]) .pointer-glow { display:none; }
 .art.hello::after { content: ""; position: absolute; inset: 15% 6%; border: 1px solid color-mix(in srgb, var(--plum) 28%, transparent); border-radius: 50%; transform: rotate(-25deg); z-index: -1; }
 .welcome-mark { width:min(66%,263px); aspect-ratio:1; object-fit:contain; }
 .window-title img { width:24px; height:24px; border-radius:6px; flex:none; }
@@ -243,7 +231,91 @@ dl.service-list { margin: 12px 0 0; }
 .review { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; padding: 16px 0 23px; color: var(--dim); font:600 .78rem/1.5 var(--ma-font); }
 @media (max-width: 820px) { .layout { width: calc(100% - 32px); } .split { gap: 22px; } .art, .art.hello { min-height: 380px; padding: 14px; } }
 @media (max-width: 650px) { .layout { width: calc(100% - 20px); } .split { grid-template-columns: 1fr; min-height: auto; } .art, .art.hello { min-height:300px; } .art.appearance { min-height:240px; grid-row:1; } .art.hello { grid-row: 1; min-height: 190px; } .welcome-mark { width: 122px; } .art.hello::after { inset: 17% 26%; } .spark.one { right: 22%; } .spark.two { left: 24%; } h1 { max-width: none; } }
-@media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation:none!important; transition:none!important; } }
+/* ---------- v0.2 motion (motion-and-delight v0.2; runtime + level classes: magic-motion.js) ---------- */
+@property --value { syntax: '<number>'; inherits: true; initial-value: 0; }
+:root { --stagger: 80ms; --stagger-tight: 40ms; --rise-premium: 8px; --dur-press: 110ms; }
+.ob-star { position: relative; width: 100%; height: 100%; }
+.ob-star[slot="star"] { width: 80%; height: auto; aspect-ratio: 260 / 250; }
+.star-slot { position: relative; }
+.star-slot.hero { width: min(62%, 250px); aspect-ratio: 260 / 250; z-index: 1; }
+.star-slot.beside { position: absolute; top: 14px; right: 14px; width: 84px; aspect-ratio: 260 / 250; z-index: 2; }
+.star-slot.perch { position: absolute; top: -64px; right: 16px; width: 76px; aspect-ratio: 260 / 250; z-index: 3; }
+.star-slot.inline { width: 112px; aspect-ratio: 260 / 250; margin: 0 auto 8px; }
+.drop-perch { position: relative; margin-top: 62px; }
+/* scenes arrive as a container morph plus a staggered assemble; premium scenes settle */
+.split.enter .flow > * { animation: ob-rise var(--dur-slow) var(--spring-bouncy) both; animation-delay: calc(var(--i, 0) * var(--stagger)); }
+.split.enter .flow > .hero { animation: none; }
+.split.enter .art { animation: ob-morph var(--dur-slow) var(--spring-gentle) both; }
+.split.enter.premium .flow > * { animation: ob-rise-premium var(--dur-handoff) var(--ease-settle) both; animation-delay: calc(var(--i, 0) * var(--stagger-tight)); }
+.split.enter.premium .art { animation: ob-rise-premium var(--dur-handoff) var(--ease-settle) both; }
+@keyframes ob-rise { from { opacity: 0; transform: translateY(var(--rise)); } }
+@keyframes ob-rise-premium { from { opacity: 0; transform: translateY(var(--rise-premium)); } }
+@keyframes ob-morph { from { opacity: 0; transform: scale(.9); border-radius: 46%; } }
+.hero .w { display: inline-block; white-space: pre; }
+.split.enter .hero .w { animation: ob-word var(--dur-slow) var(--spring-bouncy) both; animation-delay: calc(120ms + var(--w) * 90ms); }
+@keyframes ob-word { from { opacity: 0; transform: translateY(.45em) rotate(-5deg); } }
+/* progress: an elastic bar under the step dots */
+.ob-progress { height: 3px; margin: 10px clamp(20px, 4vw, 52px) 0; border-radius: 3px; background: color-mix(in srgb, var(--accent) 14%, transparent); overflow: hidden; }
+.ob-progress i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform var(--dur-slow) var(--spring-bouncy); }
+.steps li[aria-current]::before { animation: ob-dot var(--dur-base) var(--spring-pop); }
+@keyframes ob-dot { 50% { transform: scale(1.9); } }
+/* press feedback: playful squash; premium press depth */
+.btn { transition: transform var(--dur-press) var(--spring-pop), border-color var(--dur-quick); }
+.btn:not(:disabled):active { transform: scale(.96); }
+.premium .btn:not(:disabled):active, .consent ~ .actions .btn:not(:disabled):active { transform: translateY(1px); box-shadow: inset 0 2px 0 rgb(0 0 0 / 16%); }
+.route-list { perspective: 800px; }
+.route { transition: transform var(--dur-base) var(--ease-settle), border-color var(--dur-quick); transform-style: preserve-3d; }
+.route.tilting { transition: transform 90ms linear, border-color var(--dur-quick); }
+.press-ghost { position: absolute; z-index: 3; pointer-events: none; background: var(--selected); border: 1px solid var(--focus); opacity: .85; }
+/* premium: statuses and consent settle in once; consent catches one light sheen */
+.status { animation: ob-rise-premium var(--dur-handoff) var(--ease-settle) both; }
+.status.steady { animation: none; }
+.status.consent { position: relative; overflow: hidden; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus) 30%, transparent); }
+.status.consent::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(100deg, transparent 35%, rgb(255 255 255 / 38%) 50%, transparent 65%); transform: translateX(-120%); animation: ob-sheen 900ms var(--ease-settle) 260ms both; }
+.status.consent.steady::after { animation: none; opacity: 0; }
+@keyframes ob-sheen { to { transform: translateX(120%); } }
+/* Mac check: smooth meter, rolling percent, narrated stages, a calm ready glow */
+.meter { transition: --value 260ms linear; }
+.meter.ready { animation: ob-ready var(--dur-reward) var(--ease-settle) both; }
+@keyframes ob-ready { 40% { box-shadow: 0 0 0 14px color-mix(in srgb, var(--card) 60%, transparent), 0 0 0 30px color-mix(in srgb, var(--green) 20%, transparent), var(--shade); } }
+.meter-art { align-content: center; gap: 18px; }
+.mstages { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; font-size: .78rem; color: var(--dim); max-width: 330px; }
+.mstages li { display: flex; align-items: center; gap: 6px; }
+.mstages li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; }
+.mstages li.done { color: var(--green); } .mstages li.done::before { background: currentColor; }
+.mstages li.on { color: var(--ink); } .mstages li.on::before { background: var(--plum); border-color: var(--plum); animation: ob-breathe 1.6s var(--ease-settle) infinite alternate; }
+@keyframes ob-breathe { to { transform: scale(1.35); } }
+.odohost { display: inline-flex; font-variant-numeric: tabular-nums; }
+.odo { display: inline-block; height: 1em; line-height: 1em; overflow: hidden; }
+.odo > span { display: block; transition: transform var(--dur-base) var(--spring-pop); }
+.odo b { display: block; height: 1em; font-weight: inherit; }
+.meter .odo > span { transition-timing-function: var(--ease-settle); }
+/* first Drop: thinking you can watch, ideas judged down, a celebrated win */
+.drop-picture { position: relative; overflow: hidden; }
+.ideas { display: flex; flex-wrap: wrap; gap: 5px; margin: 10px 0 2px; }
+.ideas span { font: 800 .72rem/1 var(--ma-font); padding: 5px 8px; border-radius: 99px; background: var(--selected); color: var(--on-selected); animation: ob-idea var(--dur-base) var(--spring-pop) both; animation-delay: calc(var(--i) * 70ms); }
+.ideas.judged span { animation: none; }
+.ideas.judged span.cut { animation: ob-cut 360ms var(--ease-exit) forwards; animation-delay: calc(var(--i) * 30ms); }
+.ideas.judged span.keep { background: var(--mint); color: var(--on-mint); }
+@keyframes ob-idea { from { opacity: 0; transform: scale(.4) translateY(6px); } }
+@keyframes ob-cut { to { opacity: 0; transform: scale(.5) translateY(-6px); } }
+.think-line { font-size: .8rem; color: var(--muted-card); margin-top: 4px; }
+.kept-pill { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; font: 800 .8rem/1 var(--ma-font); padding: 6px 10px; border-radius: 99px; background: var(--mint); color: var(--on-mint); animation: ob-pop var(--dur-slow) var(--spring-bouncy) both; }
+@keyframes ob-pop { from { opacity: 0; transform: scale(.6); } }
+.streak { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 10px 0 4px; font-size: .84rem; color: var(--soft); }
+.streak svg { width: 40px; height: 40px; transform: rotate(-90deg); }
+.streak .trk { stroke: color-mix(in srgb, var(--green) 18%, transparent); }
+.streak .arc { stroke: var(--green); stroke-dasharray: 100; stroke-dashoffset: 100; animation: ob-arc var(--dur-reward) var(--spring-bouncy) 300ms forwards; }
+@keyframes ob-arc { to { stroke-dashoffset: 0; } }
+/* Motion choice */
+.motion-choice { margin-top: 14px; }
+.motion-choice .lbl { font-size: .8rem; color: var(--dim); margin-bottom: 6px; }
+.motion-desc { font-size: .8rem; color: var(--soft); margin-top: 2px; max-width: 46ch; }
+.art-card .motion-choice .tabs { margin-bottom: 4px; }
+/* theme change: a circle reveal (Full) or a short crossfade (Calm) */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+@media (max-width: 650px) { .star-slot.hero { width: 132px; } .star-slot.beside { width: 64px; top: 10px; right: 10px; } }
+/* reduced motion: magic-motion.js starts in Still and sets html[data-motion] */
 </style>
 </head>
 <body>
@@ -287,15 +359,41 @@ dl.service-list { margin: 12px 0 0; }
     </div>
   </header>
   <main id="browser" class="browser" data-shell-profile="setup"></main>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
+  <script src="magic-motion.js"></script>
   <script src="shell-registry.js"></script>
   <script src="shell-frame.js"></script>
-  <script>document.getElementById("browser").innerHTML = MagicanShellFrame.setupWindow();</script>
+  <script>MagicMotion.setMarkup(document.getElementById("browser"), MagicanShellFrame.setupWindow());</script>
   <div class="review"><span>Design preview · Uses sample sign-in, downloads and requests.</span><span>Scene and Scenario controls are for design review.</span></div>
 </div>
 <div class="sr" id="announce" aria-live="polite"></div>
 <script src="meet-agent.js"></script>
 <script>
 const $ = id => document.getElementById(id);
+const M = window.MagicMotion;
+// Static authored markup only. Anything a person types is bound as text afterwards (bindText).
+const mount = (node, markup) => M.setMarkup(node, markup);
+// Motion level listeners (Full · Calm · Still). Falls back to local dispatch if the runtime has no onLevel.
+const levelFns = [];
+const onLevel = fn => { levelFns.push(fn); if (M.onLevel) M.onLevel(fn); };
+const setMotion = value => { M.setLevel(value); if (!M.onLevel) levelFns.forEach(fn => fn(M.level())); };
+const rel = (el, host) => { const a = el.getBoundingClientRect(), b = host.getBoundingClientRect(); return {x:a.left-b.left+a.width/2, y:a.top-b.top+a.height/2, w:a.width, h:a.height}; };
+function odo(host, value) {
+  const digits = String(value);
+  while (host.children.length < digits.length) {
+    const column = document.createElement("span"), strip = document.createElement("span");
+    column.className = "odo";
+    for (let d = 0; d < 10; d++) { const b = document.createElement("b"); b.textContent = String(d); strip.append(b); }
+    column.append(strip); host.prepend(column);
+  }
+  while (host.children.length > digits.length) host.firstElementChild.remove();
+  [...host.children].forEach((column, i) => { column.firstElementChild.style.transform = `translateY(${-Number(digits[i])}em)`; });
+}
+// One living star carries through the whole first run, moving between scene slots.
+const starHost = document.createElement("div");
+starHost.className = "ob-star";
+const star = new M.Star(starHost, {});
+const react = name => star.play(name).then(() => { if (star.state === name) star.play("idle"); });
 const icons = (name, className = "") => `<svg class="${className}" aria-hidden="true" fill="${name === "spark" ? "currentColor" : "none"}" stroke="${name === "spark" ? "none" : "currentColor"}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><use href="#${name}"/></svg>`;
 const motionIcon = (name, tone = "") => {
   const drawing = name === "check" ? '<path pathLength="1" stroke-dasharray="1" d="m10 16 4 4 9-11"/>' :
@@ -353,37 +451,34 @@ const usableLocal = () => modelOptions.some(model => model.id === "generation" &
 const readyLocal = () => usableLocal() && [...state.models].every(model => state.provisioned.has(model));
 const byokReady = () => state.checks.provider === "ready" && (!state.remoteEmbedding || state.checks.embedding === "ready") && (!state.decision || state.checks.decision === "ready");
 const btn = (action, label, style = "", {disabled = false, glyph = "", pressed} = {}) =>
-  `<button type="button" class="btn ${style}" data-action="${action}" ${disabled ? "disabled" : ""} ${pressed === undefined ? "" : `aria-pressed="${pressed}"`}>${glyph ? icons(glyph) : ""}${label}</button>`;
+  `<button type="button" class="btn ${style}" data-mm-ripple data-action="${action}" ${disabled ? "disabled" : ""} ${pressed === undefined ? "" : `aria-pressed="${pressed}"`}>${glyph ? icons(glyph) : ""}${label}</button>`;
 const routeCard = (action, title, detail, glyph, modifier = "", selected) =>
-  `<button type="button" class="route ${modifier}" data-action="${action}" ${selected === undefined ? "" : `aria-pressed="${selected}"`}>
+  `<button type="button" class="route ${modifier}" data-mm-ripple data-action="${action}" ${selected === undefined ? "" : `aria-pressed="${selected}"`}>
   ${motionIcon(glyph)}
   <span><strong>${title}</strong><small>${detail}</small></span>${icons("arrow", "arrow")}</button>`;
 const subtitle = (label, title, detail, hero = false) =>
   `<p class="overline">${label}</p><${hero ? 'h1' : 'h2'} id="scene-title" tabindex="-1" class="${hero ? "hero" : ""}">${title}</${hero ? 'h1' : 'h2'}><p class="intro">${detail}</p>`;
 const status = (title, detail, type = "") => `<div class="status ${type}"><b>${title}</b>${detail ? `<p>${detail}</p>` : ""}</div>`;
-const split = (body, art, style = "") => `<article class="split"><div class="flow">${body}</div><div class="art ${style}"><span class="pointer-glow" aria-hidden="true"></span>${art}</div></article>`;
+const split = (body, art, style = "", material = "") => `<article class="split ${material}"><div class="flow">${body}</div><div class="art ${style}"><span class="pointer-glow" aria-hidden="true"></span>${art}</div></article>`;
+const starSlot = kind => `<div class="star-slot ${kind}" data-star-slot></div>`;
+const motionChoices = [["full","Full","Everything alive"],["calm","Calm","Gentle: springs settle, no flourishes"],["still","Still","No movement; expressions and colour stay"]];
+const motionGroup = () => `<div class="motion-choice"><p class="lbl">Motion</p><div class="tabs" role="group" aria-label="Motion">${motionChoices.map(([value,label]) => pill("motion", value, label, M.level() === value)).join("")}</div>
+  <p class="motion-desc">${motionChoices.find(choice => choice[0] === M.level())[2]}. Battery saver switches to Calm; Reduce Motion on your Mac starts in Still.</p></div>`;
 const artCard = (glyph, title, body, style = "lilac") => `<div class="art-card">${motionIcon(glyph,style)}<h3>${title}</h3>${body}</div>`;
-const pill = (prefix, value, label, active) => `<button type="button" class="pill" data-action="${prefix}:${value}" aria-pressed="${active}">${label}</button>`;
+const pill = (prefix, value, label, active) => `<button type="button" class="pill" data-mm-ripple data-action="${prefix}:${value}" aria-pressed="${active}">${label}</button>`;
 function hello() {
   return split(
     subtitle("Welcome", "Ask for <em>anything.</em>", "Say what you need. See what Magican brings back.", true) +
     `<div class="route-list">${routeCard("start-credits", "Just start", "Sign in and get started with Magican credits.", "spark", "primary")}
     ${routeCard("start-advanced", "Advanced", "Use this Mac, your own AI keys, or another computer.", "sliders")}</div>`,
-    `<img class="welcome-mark" data-motion="star" src="brand/mark-onboarding-star.svg" alt="">${icons("spark", "spark one")}${icons("spark", "spark two")}${icons("spark", "spark three")}
-     <svg class="star-flight" aria-hidden="true" viewBox="0 0 440 315"><g class="traveler">
-       <path d="M-69 9q35 6 57-7" fill="none" stroke="var(--plum)" stroke-width="1.5" stroke-linecap="round" opacity=".36"/>
-       <path d="M-49 13q23 2 36-7" fill="none" stroke="var(--accent)" stroke-width="1" stroke-linecap="round" opacity=".32"/>
-       <use href="#spark" x="-60" y="0" width="7" height="7" fill="var(--plum)" opacity=".52"/>
-       <circle cx="-33" cy="11" r="1.5" fill="var(--accent)" opacity=".52"/>
-       <image href="brand/mark-onboarding-star.svg" x="-17" y="-17" width="34" height="34"/>
-     </g></svg>`,
+    `${starSlot("hero")}${icons("spark", "spark one")}${icons("spark", "spark two")}${icons("spark", "spark three")}`,
     "hello"
   );
 }
 function credits() {
   const result = {
     checking: ["Checking your account…", "Finish signing in, then confirm this Mac.", "info"],
-    confirm: ["Use credits on this Mac?", "Let this Mac use the credits in your account.", "info"],
+    confirm: ["Use credits on this Mac?", "Let this Mac use the credits in your account.", "info consent"],
     ready: ["Free credits are ready", "This Mac is connected to your Magican account."],
     offline: ["Can’t reach Magican", "Check your internet connection and try again, or choose another way to use Magican.", "warn"],
     empty: ["No free credits available", "You’re signed in. You can use your own AI keys or set up this Mac.", "warn"]
@@ -395,7 +490,8 @@ function credits() {
     `<div class="actions">${state.credit === "ready" ? btn("go-mac", "Continue", "", {glyph: "arrow"}) :
       state.credit === "confirm" ? btn("allow-device", "Confirm this Mac") : state.credit === "empty" ? "" : btn("authorize", state.credit === "offline" ? "Try again" : "Continue with Google", "", {disabled: state.credit === "checking"})}
       ${state.credit !== "ready" ? btn("start-advanced", "Choose another way", "secondary") : ""}</div>`,
-    artCard("spark", "Magican credits", "<p>Use credits when Magican does work online. See what you’ve used and what’s left in Workspace settings.</p>")
+    starSlot("beside") + artCard("spark", "Magican credits", "<p>Use credits when Magican does work online. See what you’ve used and what’s left in Workspace settings.</p>"),
+    "", "premium"
   );
 }
 function startMac() {
@@ -438,7 +534,7 @@ function beginDownload() {
           meter.style.setProperty("--value", state.progress);
           meter.setAttribute("aria-valuenow", state.progress);
           meter.setAttribute("aria-valuetext", `Downloading, ${state.progress} percent`);
-          $("install-progress").textContent = `${state.progress}%`;
+          if ($("install-odo")) odo($("install-odo"), state.progress);
         }
       }
     }, 230);
@@ -469,11 +565,19 @@ function mac() {
     macSummary() +
     `<div class="actions">${state.route === "credits" ? btn("meet-agent", "Continue", "", {glyph: "arrow", disabled: !macReady() || state.credit !== "ready"}) : ""}
     ${btn("go-advanced", state.route === "credits" ? "Advanced" : "Choose what to set up", state.route === "credits" ? "secondary" : "", {disabled: paused})}</div>`,
-    `<div id="install-meter" class="meter" style="--value:${state.progress};--meter-color:var(--${paused ? "alert" : macReady() ? "green" : "plum"})" role="progressbar" aria-label="Private memory setup progress" ${checking ? "" : `aria-valuenow="${state.progress}"`} aria-valuetext="${meterName}${state.mac === "download" ? `, ${state.progress} percent` : ""}">
-    <div><strong id="install-progress">${checking ? "· · ·" : macReady() ? motionIcon("check","mint") : `${state.progress}%`}</strong><small>${meterName}</small></div></div>
+    `${starSlot("beside")}<div id="install-meter" class="meter ${macReady() ? "ready" : ""}" style="--value:${state.progress};--meter-color:var(--${paused ? "alert" : macReady() ? "green" : "plum"})" role="progressbar" aria-label="Private memory setup progress" ${checking ? "" : `aria-valuenow="${state.progress}"`} aria-valuetext="${meterName}${state.mac === "download" ? `, ${state.progress} percent` : ""}">
+    <div><strong id="install-progress">${checking ? "· · ·" : macReady() ? motionIcon("check","mint") : `<span class="odohost" id="install-odo" aria-hidden="true"></span><span aria-hidden="true">%</span>`}</strong><small>${meterName}</small></div></div>
+    ${macStages()}
     <p class="art-caption">A one-time download for this Mac</p>`,
-    "meter-art"
+    "meter-art", "premium"
   ).replace('class="split"', `class="split ${state.progress === 0 && state.mac === "download" ? "probe-reveal" : ""}"`);
+}
+// Past ten seconds the wait is narrated in named stages with real progress.
+function macStages() {
+  const order = ["Check this Mac", "Download", "Check the download", "Ready"];
+  const at = {idle:0, checking:0, space:1, download:1, paused:1, verify:2, ready:3}[state.mac] ?? 0;
+  return `<ol class="mstages" aria-label="Setup stages">${order.map((label, index) =>
+    `<li class="${index < at || state.mac === "ready" ? "done" : index === at ? "on" : ""}">${label}</li>`).join("")}</ol>`;
 }
 function localForm() {
   const blocked = modelDisk() > hardware().free;
@@ -547,7 +651,7 @@ function advanced() {
     </div>${body}
     <details class="note"><summary>Technical details</summary><p>Private memory uses the local pplx v2 embedding model. It must be installed on a supported Mac even when search is set up online elsewhere. Chat on this Mac uses Google Gemma when supported. The decision engine checks choices, and distillation shortens long text. Online search on a linked computer needs a compatible OpenRouter key for pplx v2.</p></details>
     ${macReady() ? "" : macSummary()}${state.route === "credits" && macReady() && state.credit === "ready" ? `<div class="actions">${btn("meet-agent", "Keep Magican credits", "quiet")}</div>` : ""}`,
-    artCard(...details)
+    starSlot("beside") + artCard(...details)
   );
 }
 const harnessChoice = () => state.harnessChoices[state.route === "remote" ? "remote" : "mac"];
@@ -565,7 +669,7 @@ function harnessScene() {
     </div>
     <details class="note"><summary>Other tools you can use</summary><p>Antigravity (agy) · Not found on ${host}. Manage these tools in Workspace settings.</p></details>
     <div class="actions">${btn("leave-harness", harnessChoice().size ? "Use these tools" : "Continue", "", {glyph: "arrow"})}</div>`,
-    artCard("link", "Use what you already pay for", "<p>Each tool uses its own account and limits. Magican uses your chosen AI service for the rest.</p>", "mint")
+    starSlot("beside") + artCard("link", "Use what you already pay for", "<p>Each tool uses its own account and limits. Magican uses your chosen AI service for the rest.</p>", "mint")
   );
 }
 function importScene() {
@@ -578,7 +682,7 @@ function importScene() {
     <div class="actions">${done ? btn("go-drop", "Continue", "", {glyph: "arrow"}) :
       state.importReview ? btn("import-bookmarks", "Import bookmarks") : btn("confirm-import", "Review import", "", {disabled: !state.browser})}
       ${!done ? btn("go-drop", "Skip for now", "quiet") : ""}</div>`,
-    `<div class="stack">${artCard("folder", "Your bookmarks", "<p>Keep the places you come back to.</p>", "mint")}
+    `${starSlot("beside")}<div class="stack">${artCard("folder", "Your bookmarks", "<p>Keep the places you come back to.</p>", "mint")}
     ${artCard("mac", "Your new tab", "<p>Start fresh or bring a few familiar places with you.</p>")}</div>`
   );
 }
@@ -598,9 +702,10 @@ function appearanceScene() {
       ${["light","dark","auto"].map(mode => pill("appearance",mode,{light:"Light",dark:"Dark",auto:"Auto"}[mode],state.appearance === mode)).join("")}
     </div>
     <div class="theme-cards" role="group" aria-label="Theme families">${cards}</div>
+    ${motionGroup()}
     <div class="actions">${btn("save-theme", settings ? "Save appearance" : "Continue", "", {glyph:"arrow"})}</div>`,
     `<div class="appearance-preview"><header><b>Magican</b><span>Preview · ${state.theme === "dark" ? "Dark" : "Light"}</span></header>
-      <div class="preview-body"><img src="brand/mark-onboarding-star.svg" alt=""><h3>${palette[state.palette][0]}</h3>
+      <div class="preview-body">${starSlot("inline")}<h3>${palette[state.palette][0]}</h3>
         <p>See your type, colours and frame together.</p><span class="preview-label">Make a Drop</span></div>
     </div>`,
     "appearance"
@@ -612,31 +717,42 @@ function dropArtifact() {
   const gift = state.request === sample || preview;
   const title = preview ? "Your first Drop" : gift ? "A small gift shortlist" : state.request === tabsSample ? "What’s in your tabs" : "Start with a quick plan";
   const detail = preview ? "A result lands here when it’s ready. Open it or ask for a change." :
-    gift ? `${escapeText(meetAgentPreview.reply(state.profile,"gift"))} A ceramic tea set, an illustrated notebook, or a pour-over kit.` :
+    gift ? `<span data-bind="giftReply"></span> A ceramic tea set, an illustrated notebook, or a pour-over kit.` :
     state.request === tabsSample ? "Your sample tabs cover a recipe, a map, and a reading list. Group them by what you want to do next." :
-    `Break “${escapeText(state.request)}” into a first step. Open this Drop to preview the plan.`;
+    `Break “<span data-bind="request"></span>” into a first step. Open this Drop to preview the plan.`;
   const modeLine = {Lite: "Drop", Work: "Work · Delivered", Power: "Power · Result and steps"}[state.mode];
   return `<div class="dropcard ${state.reward ? "reward" : ""}">
     <div class="drop-picture">${icons(gift ? "gift" : "spark")}</div>
-    <div class="drop-body"><p class="driver ${state.kept ? "done" : state.drop === "working" ? "agent" : preview ? "you" : "needs"}">${state.kept ? "Done" : state.drop === "working" ? "Working" : preview ? "Your turn" : "Ready to review"}</p><p class="overline">${modeLine} · ${escapeText(state.profile.name)}</p><h3>${title}</h3><p>${detail}</p>
+    <div class="drop-body"><p class="driver ${state.kept ? "done" : state.drop === "working" ? "agent" : preview ? "you" : "needs"}">${state.kept ? "Done" : state.drop === "working" ? "Working" : preview ? "Your turn" : "Ready to review"}</p><p class="overline">${modeLine} · <span data-bind="agentName"></span></p><h3>${title}</h3><p>${detail}</p>
+    ${state.drop === "working" ? ideasRow() : ""}
     ${state.drop === "open" ? `<p><b>${gift ? "Top pick" : "First step"}</b> · ${gift ? "An illustrated notebook, ₹790. Pair it with a handwritten note." : "Check the details and decide what to do next."}</p>` : ""}
     ${state.mode === "Power" && !preview ? "<p>Steps · Read request → Draft → Ready for review</p>" : ""}
     ${state.drop === "result" ? `<div class="actions">${btn("open-drop", "Open Drop", "secondary", {glyph: "arrow"})}</div>` : ""}
-    ${state.drop === "open" && gift && !state.kept ? `<div class="actions">${btn("keep-drop","Yes, keep it")}${btn("finish","Not this","quiet")}</div><p>Say “yes”, or press <kbd>Y</kbd>.</p>` : ""}
-    ${state.kept ? '<p role="status">Saved to Drops.</p>' : ""}</div>
+    ${state.drop === "open" && gift && !state.kept && !state.notThis ? `<div class="actions">${btn("keep-drop","Yes, keep it")}${btn("not-this","Not this","quiet")}</div><p>Say “yes”, or press <kbd>Y</kbd>.</p>` : ""}
+    ${state.notThis && !state.kept ? `<p>Got it. Try another direction:</p><div class="actions">${btn("alt:cheaper","Under ₹800","secondary")}${btn("alt:handmade","Something handmade","secondary")}</div>` : ""}
+    ${state.kept ? '<p role="status">Saved to Drops.</p><span class="kept-pill"><span class="odohost" id="kept-odo" aria-hidden="true"></span> kept today</span>' : ""}</div>
   </div>`;
+}
+// 1–10 s: ideas you can watch, judged down from eight to three.
+function ideasRow() {
+  const [ideas, keep] = state.request === sample ? [["candle","tea set","plant","notebook","scarf","art print","pour-over kit","mug"],[1,3,6]] :
+    state.request === tabsSample ? [["news","recipe","video","map","shopping","docs","reading list","mail"],[1,3,6]] :
+    [["checklist","first step","questions","plan","timeline","budget","summary","draft"],[1,3,6]];
+  return `<div class="ideas ${state.judged ? "judged" : ""}" aria-hidden="true">${ideas.map((idea, index) =>
+    `<span class="${keep.includes(index) ? "keep" : "cut"}" style="--i:${index}">${idea}</span>`).join("")}</div>
+    <p class="think-line">${state.judged ? "Eight ideas, three kept. Writing it up." : "Trying a few ideas…"}</p>`;
 }
 function drop() {
   const consent = state.consent;
   return split(
-    subtitle("First Drop", "Say what you need.", `Try one small thing. ${escapeText(state.profile.name)} will turn it into something you can open and use.`) +
+    subtitle("First Drop", "Say what you need.", `Try one small thing. <span data-bind="agentName"></span> will turn it into something you can open and use.`) +
     `<div class="tabs" role="group" aria-label="Examples">
       ${btn("sample-gift", "Find a gift", "secondary")}
       ${btn("sample-tabs", "Summarize my tabs", "secondary")}
     </div>
     <form class="composer" id="composer"><div class="driver-note"><span class="driver you">${state.recording ? "Listening" : "Your turn"}</span><span><kbd>⌥</kbd> Hold Option to talk</span></div>
       <label class="sr" for="prompt">What do you need done?</label>
-      <textarea maxlength="300" id="prompt" rows="2" placeholder="Say something you need done…">${escapeText(state.draft)}</textarea>
+      <textarea maxlength="300" id="prompt" rows="2" placeholder="Say something you need done…"></textarea>
       <div class="composer-footer">${btn("mic", state.recording ? "Finish speaking" : "Use voice", "secondary", {glyph: "mic"})}
       <button class="btn" type="submit" id="make-drop" ${state.draft.trim() && state.drop !== "working" ? "" : "disabled"}>${state.drop === "working" ? "Making a Drop…" : "Make a Drop"} ${icons("arrow")}</button></div>
     </form>
@@ -644,17 +760,17 @@ function drop() {
       `<div class="actions">${btn("allow", consent === "mic" ? "Allow microphone" : "Share selected tabs", "secondary")}${btn("decline", "Not now", "quiet")}</div>` : ""}
     ${consent === "denied" ? status("You can keep typing", "Try a request that doesn’t need microphone or tab access.", "info") : ""}
     <div class="actions">${btn("finish", state.drop === "result" || state.drop === "open" ? "Continue" : "Skip for now", state.drop === "result" || state.drop === "open" ? "" : "quiet")}</div>`,
-    `<div style="width:min(100%,358px)"><div class="tabs" role="group" aria-label="How much to show">${["Lite","Work","Power"].map(mode => pill("mode", mode, mode, state.mode === mode)).join("")}</div>${dropArtifact()}${["result","open"].includes(state.drop) ? meetAgentPreview.factsPanel(state.learned, state.offerFact, (action,label) => btn(action,label,"secondary")) : ""}</div>`
+    `<div style="width:min(100%,358px)"><div class="tabs" role="group" aria-label="How much to show">${["Lite","Work","Power"].map(mode => pill("mode", mode, mode, state.mode === mode)).join("")}</div><div class="drop-perch">${starSlot("perch")}${dropArtifact()}</div>${["result","open"].includes(state.drop) ? meetAgentPreview.factsPanel(state.learned, state.offerFact, (action,label) => btn(action,label,"secondary")) : ""}</div>`
   );
 }
 function finish() {
   const paths = [
-    ["This Mac", "Downloads, appearance and permissions"],
+    ["This Mac", "Downloads, appearance, motion and permissions"],
     ["Workspace", "AI, connected tools, keys and credits"],
     ["Server", "What’s running and how to manage it"]
   ];
   const settingsView = {
-    "This Mac": ["mac", "This Mac", "<p>Change how Magican looks, what it downloads and what it can access.</p><dl class='facts'><div><dt>Browser mode</dt><dd>"+state.mode+"</dd></div><div><dt>Private memory</dt><dd>Ready</dd></div></dl>"],
+    "This Mac": ["mac", "This Mac", "<p>Change how Magican looks and moves, what it downloads and what it can access.</p><dl class='facts'><div><dt>Browser mode</dt><dd>"+state.mode+"</dd></div><div><dt>Private memory</dt><dd>Ready</dd></div></dl>" + motionGroup()],
     "Workspace": ["spark", "Workspace", "<p>See which AI and tools you use and what you’ve spent.</p><dl class='facts'><div><dt>AI in use</dt><dd>"+({credits:"Magican credits",local:"This Mac",byok:"Use your own AI keys",remote:"Studio Mini"}[state.route])+"</dd></div><div><dt>Connected tools</dt><dd>"+(harnessChoice().size ? escapeText([...harnessChoice()].join(", ")) : "None enabled")+"</dd></div></dl>"],
     "Server": ["sliders", "Setup &amp; services", "<p>Check what’s running, manage downloads and see logs with private details hidden.</p><dl class='service-list'><div><dt>Magician</dt><dd>Running</dd></div><div><dt>Private memory</dt><dd>"+(state.service === "restarting" ? "Restarting…" : "Ready")+"</dd></div></dl>"+btn("restart", "Restart private memory", "secondary", {disabled: state.service === "restarting"})]
   }[state.settings];
@@ -663,7 +779,7 @@ function finish() {
     `<div class="scope" role="group" aria-label="Settings sections">${paths.map(([name, detail]) =>
       `<button type="button" class="scope-row pill" data-action="settings:${name}" aria-pressed="${state.settings === name}"><b>${name}</b><span>${detail}</span></button>`
     ).join("")}</div><div class="actions">${btn("browse", "Open a new tab", "", {glyph: "arrow"})}</div>`,
-    state.kept && state.settings === "This Mac" ? artCard("check", "All done", '<img class="win-mark" src="brand/mark-onboarding-star.svg" alt=""><p>Saved to Drops.</p>' + btn("edit-theme","Change theme","secondary"), "mint") : artCard(settingsView[0],settingsView[1],settingsView[2] + (state.settings === "This Mac" ? btn("edit-theme","Change theme","secondary") : ""), "mint")
+    state.kept && state.settings === "This Mac" ? artCard("check", "All done", starSlot("inline") + '<div class="streak"><svg viewBox="0 0 40 40" aria-hidden="true"><circle class="trk" cx="20" cy="20" r="16" fill="none" stroke-width="4"/><circle class="arc" cx="20" cy="20" r="16" fill="none" stroke-width="4" stroke-linecap="round" pathLength="100"/></svg><span>First Drop kept</span></div><p>Saved to Drops.</p>' + motionGroup() + btn("edit-theme","Change theme","secondary"), "mint") : artCard(settingsView[0],settingsView[1],settingsView[2] + (state.settings === "This Mac" ? btn("edit-theme","Change theme","secondary") : ""), "mint")
   );
 }
 function remoteSetup() {
@@ -683,17 +799,18 @@ function browse() {
   return split(
     subtitle("New tab", done ? "Where to next?" : "Ready when you are.", done ? "Open a site or make another Drop from your new tab." : "You can browse now. Finish setup when you’re ready to use Magican for a task.") +
     `<div class="actions">${btn(done ? "review-drop" : "resume", done ? "Make a Drop" : "Resume setup", "", {glyph: "arrow"})}</div>`,
-    done && ["open","result"].includes(state.drop) ? dropArtifact() : artCard(done ? "spark" : "compass", done ? "Your new tab" : "Setup paused", done ? "<p>Lite opens with your Drops.</p>" : "<p>Come back to the setup step you left.</p>")
+    done && ["open","result"].includes(state.drop) ? dropArtifact() : starSlot("beside") + artCard(done ? "spark" : "compass", done ? "Your new tab" : "Setup paused", done ? "<p>Lite opens with your Drops.</p>" : "<p>Come back to the setup step you left.</p>")
   );
 }
 const scenes = {hello, credits, mac, advanced, harness: harnessScene, import: importScene, appearance: appearanceScene, agent: agentSetup, drop, finish, "remote-setup": remoteSetup, browse};
 function announce(message) {
   $("announce").textContent = message;
 }
-const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const motionFull = () => M.level() === "full";
+const motionStill = () => M.level() === "still";
 const activeMarks = new Set();
 let lastMarkScene = "";
-let flightSeen = false;
+let welcomed = false;
 let pointerArt, pointerSample, pointerFrame = 0;
 function clearPointerLight() {
   if (pointerFrame) cancelAnimationFrame(pointerFrame);
@@ -704,7 +821,7 @@ function clearPointerLight() {
 }
 function updatePointerLight() {
   pointerFrame = 0;
-  if (!pointerSample?.art.isConnected || reducedMotion.matches || document.hidden) {
+  if (!pointerSample?.art.isConnected || !motionFull() || document.hidden) {
     clearPointerLight();
     return;
   }
@@ -719,7 +836,7 @@ function updatePointerLight() {
   art.classList.add("is-pointer-lit");
 }
 $("browser").addEventListener("pointermove",event => {
-  if (event.pointerType === "touch" || reducedMotion.matches) return;
+  if (event.pointerType === "touch" || !motionFull()) return;
   const art = event.composedPath().find(node => node instanceof Element && node.classList.contains("art"));
   if (!art?.querySelector(".pointer-glow")) {
     clearPointerLight();
@@ -730,24 +847,30 @@ $("browser").addEventListener("pointermove",event => {
 });
 $("browser").addEventListener("pointerleave",clearPointerLight);
 window.addEventListener("blur",clearPointerLight);
-reducedMotion.addEventListener("change",clearPointerLight);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) clearPointerLight();
-  else playWelcomeFlight();
+  else playWelcome();
 });
-function playWelcomeFlight() {
-  const flight = $("stage").querySelector(".star-flight");
-  if (!flight || flightSeen || reducedMotion.matches || document.hidden) return false;
-  const bounds = flight.getBoundingClientRect();
-  if (bounds.bottom <= 0 || bounds.top >= innerHeight) return false;
-  flightSeen = true;
-  flight.classList.add("is-flying");
-  flight.addEventListener("animationend", () => flight.classList.remove("is-flying"), {once:true});
-  return true;
+// First launch: the star drops in on a particle trail, lands with a ring and waves.
+function playWelcome() {
+  if (welcomed || state.scene !== "hello" || document.hidden || !starHost.isConnected) return;
+  const bounds = starHost.getBoundingClientRect();
+  if (!bounds.width || bounds.bottom <= 0 || bounds.top >= innerHeight) return;
+  welcomed = true;
+  const art = starHost.closest(".art");
+  if (!motionStill()) starHost.animate([{transform:"translateY(-130px) scale(.5) rotate(-18deg)", opacity:0}, {transform:"none", opacity:1}],
+    {duration:780, easing:M.css("--spring-bouncy") || "ease-out", fill:"backwards"});
+  if (motionFull() && art) {
+    const a = art.getBoundingClientRect(), cx = bounds.left - a.left + bounds.width / 2, cy = bounds.top - a.top + bounds.height / 2;
+    M.trail(art, 18, a.height - 24, cx, cy, 22);
+    setTimeout(() => M.burst(art, cx, cy + bounds.height * .4, "ring", 230), 660);
+    M.ambient(art, 7);
+  }
+  setTimeout(() => star.play("wave"), motionStill() ? 0 : 720);
 }
 function playMark(mark) {
   for (const active of activeMarks) if (!active.isConnected) activeMarks.delete(active);
-  if (!mark || reducedMotion.matches || document.hidden || activeMarks.has(mark) || activeMarks.size >= 2) return;
+  if (!mark || motionStill() || document.hidden || activeMarks.has(mark) || activeMarks.size >= 2) return;
   const bounds = mark.getBoundingClientRect();
   if (bounds.bottom <= 0 || bounds.top >= innerHeight) return;
   activeMarks.add(mark);
@@ -764,21 +887,106 @@ function cueMarks() {
   if (sceneKey === lastMarkScene) return;
   lastMarkScene = sceneKey;
   const stage = $("stage");
-  const lead = stage.querySelector(".welcome-mark, .meter [data-motion], .art [data-motion]");
-  if (!playWelcomeFlight()) playMark(lead);
+  playMark(stage.querySelector(".meter [data-motion], .art [data-motion]"));
   playMark(stage.querySelector(".route [data-motion]"));
 }
 for (const eventName of ["pointerover","focusin"]) {
   $("stage").addEventListener(eventName,event => {
     const route = event.target.closest(".route");
-    if (route && !route.contains(event.relatedTarget)) playMark(route.querySelector("[data-motion]"));
+    if (!route || route.contains(event.relatedTarget)) return;
+    playMark(route.querySelector("[data-motion]"));
+    // The star notices what you're pointing at.
+    if (state.scene === "hello" && welcomed) {
+      if (route.classList.contains("primary")) react("notice");
+      else star.setExpr({eyes:"open", brows:"focus", mouth:"o"});
+    }
   });
 }
+// Magnetic tilt on the welcome routes (Full only).
+$("stage").addEventListener("pointermove", event => {
+  const route = event.target.closest(".route");
+  if (!route || !motionFull() || event.pointerType === "touch") return;
+  const r = route.getBoundingClientRect(), px = (event.clientX - r.left) / r.width - .5, py = (event.clientY - r.top) / r.height - .5;
+  route.classList.add("tilting");
+  route.style.transform = `translate(${(px*5).toFixed(1)}px,${(py*4).toFixed(1)}px) rotateX(${(-py*4).toFixed(1)}deg) rotateY(${(px*5).toFixed(1)}deg)`;
+});
+$("stage").addEventListener("pointerout", event => {
+  const route = event.target.closest(".route");
+  if (!route || route.contains(event.relatedTarget)) return;
+  route.classList.remove("tilting");
+  route.style.transform = "";
+  if (state.scene === "hello" && welcomed && star.state === "idle") star.setExpr({eyes:"happy", brows:"none", mouth:"smile"});
+});
+// A selected pill hands its highlight to the next one (FLIP across renders).
+function capturePressed() {
+  const out = {};
+  $("stage").querySelectorAll('[role="group"][aria-label]').forEach(group => {
+    const pressed = group.querySelector('[aria-pressed="true"]');
+    if (pressed) out[group.getAttribute("aria-label")] = {rect: pressed.getBoundingClientRect(), key: pressed.dataset.action};
+  });
+  return out;
+}
+function morphPressed(before) {
+  if (motionStill()) return;
+  $("stage").querySelectorAll('[role="group"][aria-label]').forEach(group => {
+    const was = before[group.getAttribute("aria-label")], pressed = group.querySelector('[aria-pressed="true"]');
+    if (!was || !pressed || was.key === pressed.dataset.action) return;
+    if (getComputedStyle(group).position === "static") group.style.position = "relative";
+    const g = group.getBoundingClientRect(), now = pressed.getBoundingClientRect(), radius = getComputedStyle(pressed).borderRadius;
+    const ghost = document.createElement("span");
+    ghost.className = "press-ghost";
+    const box = r => ({left:`${r.left-g.left}px`, top:`${r.top-g.top}px`, width:`${r.width}px`, height:`${r.height}px`, borderRadius:radius});
+    Object.assign(ghost.style, box(was.rect));
+    group.append(ghost);
+    ghost.animate([box(was.rect), {...box(now), opacity:0}], {duration:420, easing:M.css("--spring-pop") || "ease-out", fill:"forwards"}).finished.then(() => ghost.remove(), () => ghost.remove());
+  });
+}
+// Text a person typed (and text derived from it) is set as text, never parsed.
+function bindText(root) {
+  const values = {agentName: state.profile.name, request: state.request, giftReply: meetAgentPreview.reply(state.profile,"gift")};
+  root.querySelectorAll("[data-bind]").forEach(node => { node.textContent = values[node.dataset.bind] ?? ""; });
+  const prompt = $("prompt");
+  if (prompt) prompt.value = state.draft;
+}
+function placeStar() {
+  if (state.scene === "agent") return;
+  const slot = $("stage").querySelector("[data-star-slot]");
+  if (!slot) { starHost.remove(); return; }
+  starHost.removeAttribute("slot");
+  slot.append(starHost);
+  star.swing = slot.classList.contains("perch");
+}
+// How the star greets each scene. Trust scenes (credits, the Mac check) keep it calm.
+function starEnter(scene) {
+  if (scene === "hello") { if (welcomed) react("wave"); else requestAnimationFrame(playWelcome); return; }
+  if (scene === "credits") { star.play("idle"); return; }
+  if (scene === "mac" || scene === "advanced") { starForMac(); return; }
+  if (scene === "finish") { react(state.kept ? "delight" : "present"); return; }
+  if (scene === "drop") { react("notice"); return; }
+  if (["harness","import","appearance","browse"].includes(scene)) react("notice");
+}
+function starForMac() {
+  const working = ["checking","download","verify"].includes(state.mac);
+  if (working && star.state !== "think") star.play("think");
+  if (!working && star.state === "think") star.play("idle");
+  if (state.mac === "ready") star.setExpr({eyes:"happy", mouth:"grin", blush:true, brows:"none"});
+  if (state.mac === "space") star.setExpr({eyes:"open", mouth:"wobble", brows:"worried"});
+}
+let goo = null;
+function ensureGoo() {
+  const picture = $("stage").querySelector(".drop-picture");
+  if (state.drop === "working" && picture && state.scene === "drop") {
+    if (!goo || !goo.el.isConnected) { const r = picture.getBoundingClientRect(); goo = M.gooAt(picture, r.width / 2, r.height / 2); }
+  } else if (goo) { goo.done(); goo = null; }
+}
+let lastScene = "", lastSteps = "";
 function render(focusHeading = false) {
   const scene = state.scene;
   const active = document.activeElement;
   const action = active?.dataset.action;
   const change = active?.dataset.change;
+  const entering = scene !== lastScene;
+  lastScene = scene;
   const showPath = !["browse", "finish", "remote-setup"].includes(scene);
   const markers = [
     ["Welcome", ["hello", "credits"]],
@@ -792,16 +1000,40 @@ function render(focusHeading = false) {
   $("steps").hidden = !showPath;
   $("welcome-window").hidden = !showPath;
   $("browser-chrome").hidden = showPath;
-  $("steps").innerHTML = showPath ? markers.map(([label], index) =>
+  const steps = showPath ? markers.map(([label], index) =>
     `<li ${index === at ? 'aria-current="step"' : index < at ? 'class="complete"' : ""}>${label}</li>`
   ).join("") : "";
+  if (steps !== lastSteps) { mount($("steps"), steps); lastSteps = steps; }
+  let bar = document.querySelector(".ob-progress");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.className = "ob-progress";
+    bar.setAttribute("aria-hidden", "true");
+    bar.append(document.createElement("i"));
+    $("steps").after(bar);
+  }
+  bar.hidden = !showPath;
+  bar.style.setProperty("--p", String(Math.max(0, at) / (markers.length - 1)));
   $("address").textContent = scene === "browse" ? "magican://newtab" : scene === "remote-setup" ? "magican://setup" : scene === "finish" ? (state.settings === "Server" ? "magican://setup" : "magican://settings") : "magican://welcome";
   $("tab-name").textContent = scene === "browse" ? "New tab" : scene === "remote-setup" ? "Setup & services" : scene === "finish" ? "Magican Settings" : "Welcome to Magican";
-  $("flow-footer").innerHTML = scene === "browse" ? '<span>Magican</span>' :
+  mount($("flow-footer"), scene === "browse" ? '<span>Magican</span>' :
     `${state.history.length ? btn("back", "Back", "quiet", {glyph: "back"}) : "<span>Magican</span>"}
-    ${scene === "finish" ? "<span>Settings are always here when you need them.</span>" : btn("browse", "Browse for now", "quiet")}`;
+    ${scene === "finish" ? "<span>Settings are always here when you need them.</span>" : btn("browse", "Browse for now", "quiet")}`);
   if ([...$("review-scene").options].some(option => option.value === scene)) $("review-scene").value = scene;
-  $("stage").innerHTML = scenes[scene]();
+  const before = entering ? {} : capturePressed();
+  const steady = new Set([...$("stage").querySelectorAll(".status")].map(node => node.textContent));
+  mount($("stage"), scenes[scene]());
+  const stage = $("stage");
+  bindText(stage);
+  if (!entering) stage.querySelectorAll(".status").forEach(node => { if (steady.has(node.textContent)) node.classList.add("steady"); });
+  const odometer = $("install-odo");
+  if (odometer) odo(odometer, state.progress);
+  if (state.justKept && $("kept-odo")) {
+    state.justKept = false;
+    const counter = $("kept-odo");
+    odo(counter, 0);
+    requestAnimationFrame(() => requestAnimationFrame(() => odo(counter, 1)));
+  } else if ($("kept-odo")) odo($("kept-odo"), 1);
   if (scene === "agent") {
     if (!agentElement) {
       agentElement = document.createElement("magican-meet-agent");
@@ -811,8 +1043,28 @@ function render(focusHeading = false) {
         navigate("harness");
       });
     }
+    // Lend the same living star to the agent step.
+    starHost.slot = "star";
+    agentElement.star = star;
+    agentElement.append(starHost);
     $("agent-scene").append(agentElement);
   }
+  placeStar();
+  if (entering) {
+    const split = stage.querySelector(".split");
+    if (split) {
+      split.querySelectorAll(".flow > *").forEach((child, index) => child.style.setProperty("--i", index));
+      const hero = split.querySelector(".hero");
+      if (hero) splitWords(hero);
+      split.classList.add("enter");
+    }
+    starEnter(scene);
+  } else {
+    morphPressed(before);
+    if (scene === "mac" || scene === "advanced") starForMac();
+  }
+  if (scene === "credits" && state.credit === "ready") star.setExpr({eyes:"happy", mouth:"grin", blush:true});
+  ensureGoo();
   if (focusHeading) {
     ($("scene-title") || agentElement?.shadowRoot.querySelector("h2"))?.focus({preventScroll: true});
     $("browser").scrollIntoView({block: "start"});
@@ -824,6 +1076,28 @@ function render(focusHeading = false) {
     else $("scene-title")?.focus({preventScroll: true});
   }
   cueMarks();
+}
+// The hero title assembles word by word (static authored text only).
+function splitWords(heading) {
+  let index = 0;
+  const walk = node => {
+    for (const child of [...node.childNodes]) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const parts = child.textContent.split(/(\s+)/).filter(Boolean);
+        const frag = document.createDocumentFragment();
+        for (const part of parts) {
+          if (/^\s+$/.test(part)) { frag.append(part); continue; }
+          const word = document.createElement("span");
+          word.className = "w";
+          word.style.setProperty("--w", index++);
+          word.textContent = part;
+          frag.append(word);
+        }
+        child.replaceWith(frag);
+      } else if (child.nodeType === Node.ELEMENT_NODE) walk(child);
+    }
+  };
+  walk(heading);
 }
 function navigate(scene) {
   if (state.scene === scene) return;
@@ -846,7 +1120,7 @@ function reset(fixture) {
     fixture, history: [], route: "credits", advanced: "local", credit: "idle", mac: "idle",
     progress: 0, diskRelieved: false, filled: false, checks: {}, remoteEmbedding: false,
     decision: false, peer: "idle", harnessChoices: {mac: new Set(), remote: new Set()}, harnessSignedIn: false, browser: "", importReview: false, imported: "", draft: "",
-    request: "", drop: "idle", reward: false, recording: false, kept: false, micAllowed: false, profile: meetAgentPreview.defaults(""), learned: false, offerFact: false, mode: "Lite", settings: "This Mac", consent: "",
+    request: "", drop: "idle", reward: false, recording: false, kept: false, notThis: false, judged: false, justKept: false, micAllowed: false, profile: meetAgentPreview.defaults(""), learned: false, offerFact: false, mode: "Lite", settings: "This Mac", consent: "",
     models: new Set(fixtures[fixture].ram >= 16 ? ["generation"] : []), install: "idle", provisioned: new Set(),
     service: "ready"
   });
@@ -1022,20 +1296,37 @@ function theme() {
   root.dataset.palette = state.palette;
   ensureThemeFonts(tokens);
   $("palette").value = state.palette;
-  $("theme").innerHTML = icons(state.theme === "light" ? "moon" : "sun") + (state.theme === "light" ? "Dark" : "Light");
+  mount($("theme"), icons(state.theme === "light" ? "moon" : "sun") + (state.theme === "light" ? "Dark" : "Light"));
   $("theme").setAttribute("aria-label", `Switch to ${state.theme === "light" ? "dark" : "light"} theme`);
 }
-$("palette").innerHTML = Object.entries(palette).map(([value,[label]]) => `<option value="${value}">${label}</option>`).join("");
+$("palette").replaceChildren(...Object.entries(palette).map(([value,[label]]) => new Option(label, value)));
+// Theme changes arrive as a circle reveal from the press (Full), a short crossfade (Calm) or at once (Still).
+function reveal(event, change) {
+  const level = M.level();
+  if (!document.startViewTransition || level === "still") { change(); return; }
+  let x = event?.clientX ?? innerWidth / 2, y = event?.clientY ?? innerHeight / 2;
+  if (event && !event.detail && event.target?.getBoundingClientRect) { const r = event.target.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top + r.height / 2; }
+  const transition = document.startViewTransition(change);
+  transition.ready.then(() => {
+    if (level === "full") {
+      const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+      document.documentElement.animate({clipPath:[`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`]},
+        {duration:620, easing:"cubic-bezier(.22,1,.36,1)", pseudoElement:"::view-transition-new(root)"});
+    } else {
+      document.documentElement.animate({opacity:[0,1]}, {duration:220, easing:"ease-out", pseudoElement:"::view-transition-new(root)"});
+    }
+  }).catch(() => {});
+}
 $("palette").addEventListener("change", event => {
   state.palette = event.target.value;
   theme();
   if (state.scene === "appearance") render();
 });
-$("theme").addEventListener("click", () => {
+$("theme").addEventListener("click", event => reveal(event, () => {
   state.appearance = state.theme === "light" ? "dark" : "light";
   theme();
   if (state.scene === "appearance") render();
-});
+}));
 schemeQuery.addEventListener("change", () => {
   if (savedTheme.appearance === "auto") saveTheme(savedTheme.family,"auto");
   if (state.appearance !== "auto") return;
@@ -1102,16 +1393,25 @@ function makeDrop() {
   state.request = state.draft.trim();
   state.offerFact = state.request === sample && !state.learned;
   state.kept = false;
+  state.notThis = false;
   state.reward = false;
   state.consent = "";
   state.drop = "working";
+  state.judged = false;
   render();
   announce("Making your Drop");
-  later(750, () => {
+  // 0–100 ms the press answers and the star notices; then it thinks over gooey ideas.
+  star.play("notice").then(() => { if (state.drop === "working") star.play("think"); });
+  later(1300, () => { state.judged = true; render(); announce("Three ideas kept"); });
+  later(2500, () => {
     state.drop = "result";
+    state.judged = false;
     state.reward = state.scene === "drop";
     render();
-    later(900, () => {
+    react("present");
+    const card = document.querySelector(".dropcard"), art = card?.closest(".art");
+    if (state.scene === "drop" && card && art && motionFull()) { const c = rel(card, art); M.burst(art, c.x, c.y - c.h / 2 + 70, "ring", 240); }
+    later(1100, () => {
       state.reward = false;
       document.querySelector(".dropcard.reward")?.classList.remove("reward");
     });
@@ -1185,7 +1485,25 @@ const actions = {
   allow: () => { if (state.consent === "mic") { state.micAllowed = true; draft(sample); } else if (state.consent === "tabs") makeDrop(); },
   decline: () => { state.consent = "denied"; render(); $("prompt").focus(); },
   "open-drop": () => { state.drop = "open"; render(); },
-  "keep-drop": () => { state.kept = true; navigate("finish"); announce("Your first Drop is saved"); },
+  "keep-drop": () => {
+    if (state.kept) return;
+    state.kept = true;
+    state.justKept = true;
+    render();
+    announce("Your first Drop is saved");
+    star.play("delight");
+    const card = document.querySelector(".dropcard"), art = card?.closest(".art");
+    if (card && art) { const c = rel(card, art); M.burst(art, c.x, c.y, "confetti", 320); }
+    later(motionStill() ? 500 : 1600, () => navigate("finish"));
+  },
+  "not-this": () => {
+    state.notThis = true;
+    render();
+    react("shrug");
+    const card = document.querySelector(".dropcard"), art = card?.closest(".art");
+    if (card && art) { const c = rel(card, art); M.burst(art, c.x, c.y, "puff", 160); }
+    announce("Pick another direction");
+  },
   "remember-fact": () => { state.learned = true; state.offerFact = false; render(); announce("Gift budget saved"); },
   "forget-fact": () => { state.learned = false; state.offerFact = false; render(); announce("Gift budget deleted"); },
   finish: () => navigate("finish"),
@@ -1200,8 +1518,10 @@ const actions = {
   }
 };
 const selections = {
-  "pick-theme": value => { state.palette = value; theme(); render(); },
-  appearance: value => { state.appearance = value; theme(); render(); },
+  "pick-theme": (value, event) => { reveal(event, () => { state.palette = value; theme(); render(); }); react("notice"); },
+  appearance: (value, event) => reveal(event, () => { state.appearance = value; theme(); render(); }),
+  motion: value => { motionPicked = true; setMotion(value); },
+  alt: value => { state.notThis = false; draft(value === "cheaper" ? "Find a farewell gift under ₹800" : "Find a handmade farewell gift"); },
   source: value => { state.advanced = value; render(); },
   verify,
   browser: value => { state.browser = value; state.importReview = false; state.imported = ""; render(); },
@@ -1212,7 +1532,7 @@ document.addEventListener("click", event => {
   const action = event.target.closest("[data-action]")?.dataset.action;
   if (!action) return;
   const [name, value] = action.split(":");
-  if (value) selections[name]?.(value);
+  if (value) selections[name]?.(value, event);
   else actions[name]?.();
 });
 document.addEventListener("input", event => {
@@ -1278,7 +1598,20 @@ state.appearance = appearances.includes(query.get("theme")) ? query.get("theme")
 state.palette = Object.hasOwn(palette,query.get("palette")) ? query.get("palette") : savedTheme.family;
 theme();
 const initialScene = [...$("review-scene").options].some(option => option.value === query.get("scene")) ? query.get("scene") : "hello";
-loadScene(initialScene, false);
+// The Motion setting re-renders the scene, and the star shows what the level feels like.
+let motionPicked = false, started = false;
+onLevel(level => {
+  if (!started) return;
+  render();
+  if (!motionPicked) return;
+  motionPicked = false;
+  if (level === "full") react("delight");
+  else if (level === "calm") react("present");
+  else star.setExpr({eyes:"happy", mouth:"grin", blush:true});
+  announce(`Motion: ${motionChoices.find(choice => choice[0] === level)[1]}`);
+});
+const start = () => { started = true; loadScene(initialScene, false); };
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 </script>
 </body>
 </html>
