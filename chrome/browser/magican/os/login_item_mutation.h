@@ -5,6 +5,9 @@
 #ifndef CHROME_BROWSER_MAGICAN_OS_LOGIN_ITEM_MUTATION_H_
 #define CHROME_BROWSER_MAGICAN_OS_LOGIN_ITEM_MUTATION_H_
 
+#include <cstdint>
+
+#include "build/build_config.h"
 #include "chrome/browser/magican/os/os_capability.h"
 
 namespace magican::os {
@@ -22,6 +25,12 @@ class LoginItemMutation {
 // Linux writes an XDG autostart entry. macOS manages the browser app's login
 // item separately from the runtime's LaunchAgent.
 LoginItemMutation& BrowserLoginItemMutation();
+
+#if BUILDFLAG(IS_MAC)
+// Retirement reports the moment the exact-path hidden entry is added.
+void NoteMacLoginItemAdopted();
+uint64_t MacLoginItemAdoptionGeneration();
+#endif
 
 }  // namespace magican::os
 

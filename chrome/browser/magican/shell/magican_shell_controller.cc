@@ -667,6 +667,8 @@ void MagicanShellController::Stop() {
 #if BUILDFLAG(IS_MAC)
   tray_status_timer_.Stop();
   tray_action_ids_.clear();
+  next_orb_menu_ = {};
+  rendered_orb_menu_ = {};
   lifecycle_command_ids_.fill(0);
   tray_orb_status_id_ = 0;
   tray_update_status_id_ = 0;
@@ -798,6 +800,9 @@ void MagicanShellController::RebuildMenu() {
       section->SetEnabledAt(section->GetItemCount() - 1, false);
     }
   }
+#if BUILDFLAG(IS_MAC)
+  rendered_orb_menu_ = next_orb_menu_;
+#endif
   status_icon_->SetContextMenu(std::move(menu));
 }
 
@@ -972,16 +977,23 @@ void MagicanShellController::RunSurfaceAction(TrayAction action) {
   using helpers::ScreenAction;
   switch (action) {
     case TrayAction::kOrbToggle:
-      helpers::TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility);
+      helpers::TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility,
+                                    rendered_orb_menu_.lease,
+                                    rendered_orb_menu_.visible);
       break;
     case TrayAction::kOrbTalk:
-      helpers::TriggerOrbTrayAction(OrbTrayAction::kTalk);
+      helpers::TriggerOrbTrayAction(OrbTrayAction::kTalk,
+                                    rendered_orb_menu_.lease, false);
       break;
     case TrayAction::kOrbPause:
-      helpers::TriggerOrbTrayAction(OrbTrayAction::kPauseOrResume);
+      helpers::TriggerOrbTrayAction(OrbTrayAction::kPauseOrResume,
+                                    rendered_orb_menu_.lease,
+                                    rendered_orb_menu_.paused);
       break;
     case TrayAction::kOrbArm:
-      helpers::TriggerOrbTrayAction(OrbTrayAction::kArmOrRest);
+      helpers::TriggerOrbTrayAction(OrbTrayAction::kArmOrRest,
+                                    rendered_orb_menu_.lease,
+                                    rendered_orb_menu_.armed);
       break;
     case TrayAction::kScreenAsk:
       helpers::TriggerDesktopScreenAction(ScreenAction::kAsk);
@@ -1141,7 +1153,11 @@ void MagicanShellController::ApplyTrayRuntimeAvailability(bool lifecycle,
 void MagicanShellController::RefreshTraySurfaceActions() {
   using helpers::ScreenAction;
   const auto orb = helpers::GetOrbTrayStatus();
-  bool changed = false;
+  const OrbTrayAdmission next =
+      orb ? OrbTrayAdmission{orb->lease, orb->visible, orb->paused, orb->armed}
+          : OrbTrayAdmission{};
+  bool changed = next_orb_menu_ != next;
+  next_orb_menu_ = next;
   const auto set_enabled = [&](TrayAction action, bool enabled) {
     changed |= tray_menu_.SetEnabled(tray_action_ids_.at(action), enabled);
   };

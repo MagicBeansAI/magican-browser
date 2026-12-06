@@ -1637,6 +1637,12 @@ std::optional<bool> ReadLaunchAtLogin(std::string_view on_disk) {
   return ReadGeneralBoolean(on_disk, "launch_at_login", std::nullopt);
 }
 
+bool ShouldReconcileLaunchAtLogin(std::optional<bool> requested,
+                                  std::optional<bool> applied,
+                                  bool retirement_changed_login_item) {
+  return requested && (requested != applied || retirement_changed_login_item);
+}
+
 std::optional<bool> ReadPreventSleep(std::string_view on_disk) {
   return ReadGeneralBoolean(on_disk, "prevent_sleep");
 }

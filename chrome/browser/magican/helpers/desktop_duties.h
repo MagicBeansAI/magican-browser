@@ -97,6 +97,7 @@ enum class OrbTrayAction {
   kArmOrRest
 };
 struct OrbTrayStatus {
+  std::string lease;
   std::string status;
   bool visible = false;
   bool paused = false;
@@ -106,7 +107,9 @@ struct OrbTrayStatus {
   bool can_arm = false;
 };
 std::optional<OrbTrayStatus> GetOrbTrayStatus();
-bool TriggerOrbTrayAction(OrbTrayAction action);
+bool TriggerOrbTrayAction(OrbTrayAction action,
+                          std::string_view rendered_lease,
+                          bool expected);
 
 inline constexpr size_t kCaptureMaxBytes = 1'350'000;
 inline constexpr size_t kCaptureChunkBytes = 24 * 1024;

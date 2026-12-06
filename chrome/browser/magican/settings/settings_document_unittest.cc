@@ -661,6 +661,13 @@ TEST(MagicanSettingsDocument, LaunchAtLoginRequiresAnExplicitBoolean) {
             ReadLaunchAtLogin("[[general]]\nlaunch_at_login = false\n"));
 }
 
+TEST(MagicanSettingsDocument, RetirementReadoptsOnlyExplicitSavedChoices) {
+  EXPECT_FALSE(ShouldReconcileLaunchAtLogin(std::nullopt, false, true));
+  EXPECT_FALSE(ShouldReconcileLaunchAtLogin(false, false, false));
+  EXPECT_TRUE(ShouldReconcileLaunchAtLogin(false, false, true));
+  EXPECT_TRUE(ShouldReconcileLaunchAtLogin(true, true, true));
+}
+
 TEST(MagicanSettingsDocument, PreventSleepDefaultsOnLikeDesktop) {
   EXPECT_EQ(true, ReadPreventSleep(""));
   EXPECT_EQ(true, ReadPreventSleep("[general]\nlaunch_at_login = true\n"));

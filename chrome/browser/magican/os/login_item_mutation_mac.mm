@@ -7,14 +7,18 @@
 #import <Foundation/Foundation.h>
 #import <ServiceManagement/ServiceManagement.h>
 
+#include <atomic>
 #include <memory>
 
 #include "base/apple/foundation_util.h"
+#include "base/files/file_path.h"
 #include "base/mac/mac_util.h"
 #include "base/threading/scoped_blocking_call.h"
 
 namespace magican::os {
 namespace {
+
+std::atomic<uint64_t> g_login_item_adoption_generation{0};
 
 bool IsMagicanApp() {
   return [NSBundle.mainBundle.bundleIdentifier
@@ -67,6 +71,14 @@ class MacLoginItemMutation final : public LoginItemMutation {
 };
 
 }  // namespace
+
+void NoteMacLoginItemAdopted() {
+  g_login_item_adoption_generation.fetch_add(1, std::memory_order_release);
+}
+
+uint64_t MacLoginItemAdoptionGeneration() {
+  return g_login_item_adoption_generation.load(std::memory_order_acquire);
+}
 
 std::unique_ptr<LoginItemMutation> CreateMacLoginItemMutation() {
   return std::make_unique<MacLoginItemMutation>();

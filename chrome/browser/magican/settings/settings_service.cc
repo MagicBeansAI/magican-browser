@@ -59,19 +59,24 @@ class LaunchAtLoginWatcher {
     const auto document = ReadConfigFile(config_);
     const auto requested =
         document ? ReadLaunchAtLogin(*document) : std::nullopt;
-    if (!requested || requested == applied_) {
+    const auto adoption = os::MacLoginItemAdoptionGeneration();
+    if (!ShouldReconcileLaunchAtLogin(requested, applied_,
+                                      adoption != applied_adoption_)) {
       return;
     }
     // Give a transient Service Management failure time to settle. A new
     // preference always takes precedence over a pending retry.
-    if (requested == attempted_ && base::TimeTicks::Now() < retry_at_) {
+    if (requested == attempted_ && adoption == attempted_adoption_ &&
+        base::TimeTicks::Now() < retry_at_) {
       return;
     }
     applied_.reset();
     attempted_ = requested;
+    attempted_adoption_ = adoption;
     auto result = os::BrowserLoginItemMutation().SetEnabled(*requested);
     if (result.has_value()) {
       applied_ = requested;
+      applied_adoption_ = adoption;
     } else {
       retry_at_ = base::TimeTicks::Now() + base::Minutes(1);
       LOG(WARNING) << "Magican Settings could not apply Launch at login";
@@ -81,6 +86,8 @@ class LaunchAtLoginWatcher {
   const base::FilePath config_;
   std::optional<bool> applied_;
   std::optional<bool> attempted_;
+  uint64_t applied_adoption_ = 0;
+  uint64_t attempted_adoption_ = 0;
   base::TimeTicks retry_at_;
   base::RepeatingTimer timer_;
 };

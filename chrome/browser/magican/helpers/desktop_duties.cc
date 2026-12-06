@@ -77,6 +77,7 @@ void DesktopDutyQueue::SetOrbTrayStatus(const base::DictValue* snapshot,
     return;
   }
   orb_tray_status_ = OrbTrayStatus{
+      .lease = orb_lease_,
       .status = *status,
       .visible = snapshot->FindBool("visible").value_or(false),
       .paused = snapshot->FindBool("paused").value_or(false),
@@ -380,29 +381,28 @@ std::optional<OrbTrayStatus> GetOrbTrayStatus() {
   return queue ? queue->ReadOrbTrayStatus() : std::nullopt;
 }
 
-bool TriggerOrbTrayAction(OrbTrayAction action) {
+bool TriggerOrbTrayAction(OrbTrayAction action,
+                          std::string_view rendered_lease,
+                          bool expected) {
   auto queue = OrbTrayQueue();
   auto status = queue ? queue->ReadOrbTrayStatus() : std::nullopt;
-  if (!status) {
+  if (!status || status->lease != rendered_lease) {
     return false;
   }
   const char* command = nullptr;
-  bool expected = false;
   switch (action) {
     case OrbTrayAction::kToggleVisibility:
-      command = "toggle";
-      expected = status->visible;
+      command = status->visible == expected ? "toggle" : nullptr;
       break;
     case OrbTrayAction::kTalk:
       command = status->can_talk ? "talk" : nullptr;
       break;
     case OrbTrayAction::kPauseOrResume:
-      command = status->can_pause ? "pause" : nullptr;
-      expected = status->paused;
+      command =
+          status->can_pause && status->paused == expected ? "pause" : nullptr;
       break;
     case OrbTrayAction::kArmOrRest:
-      command = status->can_arm ? "arm" : nullptr;
-      expected = status->armed;
+      command = status->can_arm && status->armed == expected ? "arm" : nullptr;
       break;
   }
   return command && queue->Push({"surface.orb.tray",

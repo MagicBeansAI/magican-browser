@@ -46,7 +46,7 @@ TEST(DesktopDutiesTest, OrbTrayUsesTheSignedWindowAndItsCapabilities) {
   base::ScopedClosureRunner cleanup(
       base::BindOnce(&PublishOrbTrayQueue, nullptr));
   EXPECT_FALSE(GetOrbTrayStatus());
-  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kTalk));
+  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kTalk, "orb-lease", false));
 
   const auto snapshot = base::DictValue()
                             .Set("status", "Armed")
@@ -56,8 +56,13 @@ TEST(DesktopDutiesTest, OrbTrayUsesTheSignedWindowAndItsCapabilities) {
   queue->SetOrbTrayStatus(&snapshot, /*talk_ready=*/false,
                           /*wake_owned=*/true,
                           /*can_change_wake_preference=*/true);
-  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kTalk));
-  EXPECT_TRUE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility));
+  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kTalk, "orb-lease", false));
+  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility,
+                                    "orb-lease", false));
+  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility,
+                                    "old-lease", true));
+  EXPECT_TRUE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility,
+                                   "orb-lease", true));
   auto request = queue->Take();
   ASSERT_TRUE(request);
   EXPECT_EQ(request->method, "surface.orb.tray");
@@ -66,7 +71,8 @@ TEST(DesktopDutiesTest, OrbTrayUsesTheSignedWindowAndItsCapabilities) {
 
   queue->Disconnect();
   EXPECT_FALSE(GetOrbTrayStatus());
-  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility));
+  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility,
+                                    "orb-lease", true));
 }
 
 TEST(DesktopDutiesTest, RegisteredShellHandlesOpenAppAndNotifyCount) {

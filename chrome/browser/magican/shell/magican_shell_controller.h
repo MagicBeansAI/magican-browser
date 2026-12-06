@@ -295,6 +295,16 @@ class MagicanShellController : public ProfileManagerObserver,
   int status_command_id_ = 0;
   int runtime_command_id_ = 0;
 #if BUILDFLAG(IS_MAC)
+  struct OrbTrayAdmission {
+    std::string lease;
+    bool visible = false;
+    bool paused = false;
+    bool armed = false;
+
+    bool operator==(const OrbTrayAdmission&) const = default;
+  };
+  OrbTrayAdmission next_orb_menu_;
+  OrbTrayAdmission rendered_orb_menu_;
   base::flat_map<TrayAction, int> tray_action_ids_;
   std::array<int, 3> lifecycle_command_ids_{};
   int tray_orb_status_id_ = 0;

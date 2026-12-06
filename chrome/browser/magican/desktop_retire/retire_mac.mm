@@ -19,6 +19,7 @@
 #include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/os/login_item_mutation.h"
 #include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/grit/generated_resources.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -249,10 +250,13 @@ bool MacRetireOs::RegisterLoginItem() {
       plan.install_hidden &&
       base::mac::AddToLoginItems(bundle, /*hide_on_startup=*/true);
   // A failed insert is not success, and it does not drop the service.
-  if (!RemoveServiceAfterHiddenInstall(plan, installed)) {
-    return installed;
+  const bool adopted = RemoveServiceAfterHiddenInstall(plan, installed)
+                           ? [service unregisterAndReturnError:nil]
+                           : installed;
+  if (installed) {
+    os::NoteMacLoginItemAdopted();
   }
-  return [service unregisterAndReturnError:nil];
+  return adopted;
 }
 
 bool MacRetireOs::UnregisterLoginItem() {

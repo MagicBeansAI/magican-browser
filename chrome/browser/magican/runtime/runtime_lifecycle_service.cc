@@ -8,7 +8,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,6 +15,7 @@
 #include <vector>
 
 #include "base/barrier_callback.h"
+#include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
@@ -32,9 +32,9 @@
 #include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
-#include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "base/uuid.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/runtime/activation_restart.h"
@@ -167,26 +167,32 @@ void ProbeHealth(network::SharedURLLoaderFactory* factory,
       kMaxHealthBodyBytes);
 }
 
-constexpr uint16_t kSupervisorClientPort = 8081;
-constexpr auto kSupervisorClientTimeout = base::Seconds(36);
+constexpr auto kSupervisorClientTimeout = base::Seconds(46);
 
-// The CLI always connects to loopback:8081. Check that launchd's job and the
-// kernel-identified listener are the same installed supervisor before calling
-// it. A name in process argv or an occupied port alone proves nothing.
-base::FilePath OwnedNativeSupervisor(const RuntimeFacts& facts) {
+struct NativeTrayTarget {
+  base::FilePath executable;
+  base::FilePath runtime_root;
+  std::string pid;
+  std::string owner;
+};
+
+// The installed client's Unix socket checks the peer's UID, PID and
+// executable. The returned lifetime token also rules out reuse of that PID.
+std::optional<NativeTrayTarget> OwnedNativeSupervisor(
+    const RuntimeFacts& facts) {
   const auto prefix = InstallPrefix(facts.home);
   if (prefix.empty() || !facts.installed_by_desktop) {
-    return {};
+    return std::nullopt;
   }
   const auto executable =
       base::MakeAbsoluteFilePath(prefix.AppendASCII("magic-supervisor.bin"));
   if (executable.empty()) {
-    return {};
+    return std::nullopt;
   }
   SystemLaunchctlRunner launchctl;
   const auto job = launchctl.Run({"print", ServiceTarget(geteuid())});
   if (!job.success) {
-    return {};
+    return std::nullopt;
   }
   uint32_t pid = 0;
   for (const auto line :
@@ -194,20 +200,38 @@ base::FilePath OwnedNativeSupervisor(const RuntimeFacts& facts) {
                               base::SPLIT_WANT_NONEMPTY)) {
     if (line.starts_with("pid = ")) {
       if (pid || !base::StringToUint(line.substr(6), &pid) || pid < 2) {
-        return {};
+        return std::nullopt;
       }
     }
   }
-  SystemPortOps ports;
-  const std::array publishes = {ContainerPublish{
-      kSupervisorClientPort, kSupervisorClientPort, PublishAddress::kLoopback}};
-  const auto held = ports.Check(publishes);
-  if (held.size() != 1 || held.front().holders.size() != 1 ||
-      held.front().holders.front().pid != pid ||
-      held.front().holders.front().executable != executable) {
-    return {};
+  if (!pid) {
+    return std::nullopt;
   }
-  return executable;
+  auto env = base::Environment::Create();
+  const auto runtime_root = NativeRuntimeRoot(
+      facts.config,
+      RuntimeRootDir(
+          [&env](std::string_view key) {
+            return env->GetVar(std::string(key));
+          },
+          facts.config, facts.home, SupportDirectory(facts.home)));
+  if (!runtime_root.IsAbsolute()) {
+    return std::nullopt;
+  }
+  const auto pid_arg = base::NumberToString(pid);
+  const auto identity = RunTool(
+      executable, {"client", "tray-identity", runtime_root.value(), pid_arg},
+      base::Seconds(5));
+  if (!identity.success()) {
+    return std::nullopt;
+  }
+  const auto response =
+      base::JSONReader::ReadDict(identity.out, base::JSON_PARSE_RFC);
+  const auto* owner = response ? response->FindString("owner") : nullptr;
+  if (!owner || !base::Uuid::ParseLowercase(*owner).is_valid()) {
+    return std::nullopt;
+  }
+  return NativeTrayTarget{executable, runtime_root, pid_arg, *owner};
 }
 
 bool IsTrayContainerName(std::string_view name) {
@@ -221,30 +245,25 @@ bool IsTrayContainerName(std::string_view name) {
 std::optional<std::string> OwnedRunningContainer(ContainerCli& cli,
                                                  const RuntimeFacts& facts) {
   auto name = facts.config.container_name;
-  if (!facts.config_loads || !facts.config_file_exists ||
-      !IsTrayContainerName(name)) {
+  // Apple Container currently addresses exec by mutable name. Enable backend
+  // commands only when the tool can target the admitted immutable container.
+  if (cli.tool() != ContainerTool::kDocker || !facts.config_loads ||
+      !facts.config_file_exists || !IsTrayContainerName(name)) {
     return std::nullopt;
   }
-  if (cli.tool() == ContainerTool::kDocker) {
-    const auto result = cli.Run(
-        {"container", "inspect", "--format", "{{.Id}}|{{.State.Status}}", name},
-        kInspectTimeout);
-    const auto state = base::TrimWhitespaceASCII(result.out, base::TRIM_ALL);
-    constexpr std::string_view kRunning = "|running";
-    if (!result.success() || !state.ends_with(kRunning)) {
-      return std::nullopt;
-    }
-    const auto id = state.substr(0, state.size() - kRunning.size());
-    if (id.size() != 64 || !std::ranges::all_of(id, base::IsHexDigit<char>)) {
-      return std::nullopt;
-    }
-    name = std::string(id);
-  } else {
-    const auto running = InspectContainer(cli, name);
-    if (!running.has_value() || *running != ContainerStatus::kRunning) {
-      return std::nullopt;
-    }
+  const auto result = cli.Run(
+      {"container", "inspect", "--format", "{{.Id}}|{{.State.Status}}", name},
+      kInspectTimeout);
+  const auto state = base::TrimWhitespaceASCII(result.out, base::TRIM_ALL);
+  constexpr std::string_view kRunning = "|running";
+  if (!result.success() || !state.ends_with(kRunning)) {
+    return std::nullopt;
   }
+  const auto id = state.substr(0, state.size() - kRunning.size());
+  if (id.size() != 64 || !std::ranges::all_of(id, base::IsHexDigit<char>)) {
+    return std::nullopt;
+  }
+  name = std::string(id);
   if (ManagedContainerDataMount(
           cli, name, ManagedContainerDataDir(facts.config, facts.home)) !=
       DataMountCheck::kMatches) {
@@ -266,95 +285,56 @@ std::optional<base::DictValue> ParseSupervisorReply(const ToolResult& result) {
                                                      : std::nullopt;
 }
 
-struct BackendStatus {
-  std::string state;
-  int pid = 0;
-};
-
-std::optional<BackendStatus> ReadBackendStatus(const ToolResult& result) {
-  const auto reply = ParseSupervisorReply(result);
-  const auto* data = reply ? reply->FindDict("data") : nullptr;
-  const auto* magician = data ? data->FindDict("magician") : nullptr;
-  const auto* status = magician ? magician->FindString("status") : nullptr;
-  if (!status) {
-    return std::nullopt;
-  }
-  return BackendStatus{*status, magician->FindInt("pid").value_or(0)};
-}
-
 Reply RunBackendServiceNow(
     RuntimeLifecycleService::BackendServiceAction action) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const RuntimeFacts facts = ReadRuntimeFacts();
-  if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(facts.home))) {
+  const auto support = SupportDirectory(facts.home);
+  if (!BrowserOwnsRuntimeLifecycle(support)) {
     return Reply(base::unexpected(kNotOwnerText));
   }
   if (!facts.config_loads || IsRemoteEngine(facts.config)) {
     return Reply(base::unexpected(kNoRuntime));
   }
-  base::RepeatingCallback<ToolResult(std::string_view)> run;
+  const bool restart =
+      action == RuntimeLifecycleService::BackendServiceAction::kRestart;
+  ToolResult result;
+  std::optional<std::string> expected_owner;
   if (facts.placement() == Placement::kNative) {
-    auto executable = OwnedNativeSupervisor(facts);
-    if (!executable.empty()) {
-      run = base::BindRepeating(
-          [](const base::FilePath& executable, std::string_view command) {
-            return RunTool(executable, {"client", std::string(command)},
-                           kSupervisorClientTimeout);
-          },
-          std::move(executable));
+    auto target = OwnedNativeSupervisor(facts);
+    if (!target || !BrowserOwnsRuntimeLifecycle(support)) {
+      return Reply(base::unexpected(kNoRuntime));
     }
+    result = RunTool(
+        target->executable,
+        {"client", restart ? "tray-restart-magician" : "tray-stop-magician",
+         target->runtime_root.value(), target->pid, target->owner},
+        kSupervisorClientTimeout);
+    expected_owner = std::move(target->owner);
   } else if (facts.placement() == Placement::kContainer) {
     const auto tool = DetectContainerTool();
-    auto program = ResolveToolProgram(tool);
-    SystemContainerCli cli(tool, program);
-    if (auto name = OwnedRunningContainer(cli, facts)) {
-      run = base::BindRepeating(
-          [](ContainerTool tool, const base::FilePath& program,
-             const std::string& name, std::string_view command) {
-            SystemContainerCli client(tool, program);
-            return client.Run({"exec", name, "/app/magic-supervisor", "client",
-                               std::string(command)},
-                              kSupervisorClientTimeout);
-          },
-          tool, std::move(program), std::move(*name));
+    SystemContainerCli cli(tool, ResolveToolProgram(tool));
+    const auto target = OwnedRunningContainer(cli, facts);
+    if (!target || !BrowserOwnsRuntimeLifecycle(support)) {
+      return Reply(base::unexpected(kNoRuntime));
     }
-  }
-  if (!run) {
+    result = cli.Run({"exec", *target, "/app/magic-supervisor", "client",
+                      restart ? "restart-magician" : "stop-magician"},
+                     kSupervisorClientTimeout);
+  } else {
     return Reply(base::unexpected(kNoRuntime));
   }
 
-  const bool restart =
-      action == RuntimeLifecycleService::BackendServiceAction::kRestart;
-  const auto before =
-      restart ? ReadBackendStatus(run.Run("status")) : std::nullopt;
-  if (restart && !before) {
-    return Reply(
-        base::unexpected("Could not read the Magician backend state."));
-  }
-  const auto result = run.Run(restart ? "restart-magician" : "stop-magician");
-  if (ParseSupervisorReply(result)) {
-    return Reply(base::Value());
-  }
-  if (result.timed_out ||
-      result.err.find("Timed out waiting for supervisor response") !=
-          std::string::npos) {
-    // Older supervisors can outlive their client timeout. Observe the result
-    // without issuing a duplicate mutation.
-    const auto deadline = base::TimeTicks::Now() + base::Seconds(30);
-    do {
-      const auto after = ReadBackendStatus(run.Run("status"));
-      if (after && (restart ? (after->state == "running" && after->pid > 0 &&
-                               after->pid != before->pid)
-                            : (after->state == "stopped" && after->pid == 0))) {
-        return Reply(base::Value());
-      }
-      base::PlatformThread::Sleep(base::Milliseconds(500));
-    } while (base::TimeTicks::Now() < deadline);
-    return Reply(
-        base::unexpected("Magician backend operation was not confirmed."));
+  // A fresh status read cannot prove an earlier stop. The supervisor must
+  // acknowledge the operation, otherwise report that its outcome is unknown.
+  if (const auto reply = ParseSupervisorReply(result)) {
+    const auto* owner = reply->FindString("owner");
+    if (!expected_owner || (owner && *owner == *expected_owner)) {
+      return Reply(base::Value());
+    }
   }
   return Reply(
-      base::unexpected("The supervisor refused the backend operation."));
+      base::unexpected("Magician backend operation was not confirmed."));
 }
 
 // What get_status reads, on its own pool task.
@@ -386,7 +366,7 @@ StatusFacts ReadStatusFacts(bool include_tray) {
   if (status.facts.placement() == Placement::kNative) {
     status.tray_lifecycle_available = owns;
     status.tray_backend_available =
-        owns && !OwnedNativeSupervisor(status.facts).empty();
+        owns && OwnedNativeSupervisor(status.facts).has_value();
     return status;
   }
   if (status.facts.placement() != Placement::kContainer ||
