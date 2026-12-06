@@ -205,7 +205,10 @@ NSDictionary* __strong& HelperTheme() {
 NSArray<NSString*>* EventNames(Kind kind) {
   switch (kind) {
     case Kind::kHud:
-      return @[ @"overlay-focus-input", @"overlay-state", @"hud-window-mode" ];
+      return @[
+        @"overlay-focus-input", @"overlay-state", @"hud-window-mode",
+        @"screen-ask-capture"
+      ];
     case Kind::kDraw:
       return @[
         @"overlay-draw-shape", @"tutor-overlay-status",
@@ -348,6 +351,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)setBlackboard:(BOOL)blackboard;
 - (void)sendEvent:(NSString*)event payload:(id)payload;
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload;
+- (void)deliverPendingScreenCapture;
 - (BOOL)drawBatch:(const base::DictValue&)batch;
 - (void)placeAssist:(const base::DictValue&)body
        presentation:(NSString*)presentation;
@@ -403,6 +407,9 @@ void NoteAssistMenuOpen(bool open);
   base::RepeatingCallback<void(magican::helpers::Message)> _emitEvent;
   std::string _captureId;
   void (^_captureReply)(id, NSString*);
+  NSDictionary* _pendingScreenCapture;
+  uint64_t _screenCaptureDelivery;
+  BOOL _screenCaptureSending;
   uint64_t _drawGeneration;
   NSURL* _document;
   WKWebView* _view;
@@ -805,6 +812,11 @@ void NoteAssistMenuOpen(bool open);
     [self dismissAssistPresentation];
   }
   _wantsVisible = NO;
+  if (_spec->kind == Kind::kHud) {
+    ++_screenCaptureDelivery;
+    _screenCaptureSending = NO;
+    _pendingScreenCapture = nil;
+  }
   [self setBlackboard:NO];
   if (_spec->kind == Kind::kAssist) {
     [self stopTakingKeys];
@@ -950,6 +962,8 @@ void NoteAssistMenuOpen(bool open);
 - (void)webView:(WKWebView*)view
     didStartProvisionalNavigation:(WKNavigation*)navigation {
   _committed = NO;
+  ++_screenCaptureDelivery;
+  _screenCaptureSending = NO;
   [_subscriptions removeAllObjects];
 }
 
@@ -1021,9 +1035,51 @@ void NoteAssistMenuOpen(bool open);
   [self acceptBrowserEvent:@"app-theme-changed" payload:notification.userInfo];
 }
 
+- (void)deliverPendingScreenCapture {
+  NSString* event = @"screen-ask-capture";
+  if (!_pendingScreenCapture || _screenCaptureSending || !_committed ||
+      !_browserPresented || !_wantsVisible || _disposed ||
+      ![_subscriptions.allValues containsObject:event] ||
+      !magican::helpers::IsSurfaceDocument(_view.URL, _document)) {
+    return;
+  }
+  _screenCaptureSending = YES;
+  const auto delivery = ++_screenCaptureDelivery;
+  __weak MagicanDesktopSurface* weakSelf = self;
+  [_view callAsyncJavaScript:
+             @"return window.__magicanDesktopSurfaceEvent(event, payload)"
+                    arguments:@{@"event" : event,
+                                @"payload" : _pendingScreenCapture}
+                      inFrame:nil
+               inContentWorld:WKContentWorld.pageWorld
+            completionHandler:^(id result, NSError* error) {
+              MagicanDesktopSurface* surface = weakSelf;
+              if (!surface || surface->_screenCaptureDelivery != delivery) {
+                return;
+              }
+              surface->_screenCaptureSending = NO;
+              if (!error && ReadBoolean(result).boolValue) {
+                surface->_pendingScreenCapture = nil;
+              }
+            }];
+}
+
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload {
   if (!event || !payload || !AllowsEvent(_spec->kind, event)) {
     return NO;
+  }
+  if ([event isEqualToString:@"screen-ask-capture"]) {
+    NSDictionary* capture = base::apple::ObjCCast<NSDictionary>(payload);
+    if (!capture || !_browserPresented || !_wantsVisible || _disposed ||
+        !base::apple::ObjCCast<NSString>(capture[@"capture_id"]).length ||
+        !base::apple::ObjCCast<NSString>(capture[@"session_id"]).length) {
+      return NO;
+    }
+    ++_screenCaptureDelivery;
+    _screenCaptureSending = NO;
+    _pendingScreenCapture = capture;
+    [self deliverPendingScreenCapture];
+    return YES;
   }
   // These stores have an initial getter. Retain the newest value across the
   // document's mount so events sent immediately after acquire are still seen.
@@ -1502,7 +1558,15 @@ void NoteAssistMenuOpen(bool open);
         return NSNull.null;
       }
       if ([command isEqualToString:@"take_screen_ask_capture"]) {
-        return NSNull.null;
+        if (args.count != 0 || !_browserPresented || !_wantsVisible) {
+          return nil;
+        }
+        if (_screenCaptureSending || !_pendingScreenCapture) {
+          return NSNull.null;
+        }
+        NSDictionary* capture = _pendingScreenCapture;
+        _pendingScreenCapture = nil;
+        return capture;
       }
       break;
     case Kind::kDraw:
