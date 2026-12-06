@@ -203,6 +203,7 @@ class StartupSession {
   // The claim never left the browser. The row returns to queued and
   // retiredNavigationId stays unset.
   void DiscardUnsentQueueClaim(uintptr_t profile_key, std::string_view id);
+  // Moves a sending row to checking. Does not record retiredNavigationId.
   void DemoteSendingQueueClaims(uintptr_t profile_key, int64_t navigation_id);
 
   // Empty when the document may not see the session. Otherwise a

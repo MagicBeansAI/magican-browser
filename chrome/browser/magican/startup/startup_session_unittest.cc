@@ -1691,5 +1691,75 @@ TEST_F(FeedFirstSessionTest, InFlightClaimDemotesWithoutRetiring) {
             QueueClaimSend::kReady);
 }
 
+TEST_F(FeedFirstSessionTest, DocumentEndRecordsTheMintedNavigation) {
+  const StartupDocument home = Doc();
+  const std::string handle = Handle();
+  const Scope scope{"ada", "studio"};
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      home, true, "drop", "pending note", handle, scope));
+  const std::vector<SeenRow> rows = SeenRows(session_.get(), home);
+  ASSERT_EQ(rows.size(), 1u);
+  const std::string& id = rows[0].id;
+
+  // The post has not started. Discard leaves the id unset.
+  const QueueClaimDecision unsent =
+      ClaimRow(session_.get(), home, id, "queued", handle, home.navigation_id);
+  ASSERT_EQ(unsent.send, QueueClaimSend::kPost);
+  session_->DiscardUnsentQueueClaim(kProfile, id);
+  EXPECT_FALSE(session_->retired_navigation_for_testing(kProfile));
+  EXPECT_EQ(StageOf(SeenRows(session_.get(), home), id), "queued");
+
+  // Document teardown after the worker post: note, then demote.
+  const QueueClaimDecision sent =
+      ClaimRow(session_.get(), home, id, "queued", handle, home.navigation_id);
+  ASSERT_EQ(sent.send, QueueClaimSend::kPost);
+  EXPECT_FALSE(session_->retired_navigation_for_testing(kProfile));
+  session_->NoteRetiredNavigation(kProfile, sent.navigation_id);
+  session_->DemoteSendingQueueClaims(kProfile, sent.navigation_id);
+  EXPECT_EQ(session_->retired_navigation_for_testing(kProfile),
+            home.navigation_id);
+  EXPECT_EQ(sent.navigation_id, home.navigation_id);
+  EXPECT_EQ(StageOf(SeenRows(session_.get(), home), id), "checking");
+  EXPECT_EQ(session_->InspectStartupRequest(home, true, id, handle),
+            "pending note");
+  const StartupSession::OfflineGrantAttempt next =
+      session_->PrepareOfflineGrantAttempt(kProfile);
+  EXPECT_TRUE(next.ready);
+  EXPECT_NE(next.body.find("\"retiredNavigationId\":11"), std::string::npos);
+}
+
+TEST_F(FeedFirstSessionTest, DocumentEndRecordsAFinishedClaim) {
+  const StartupDocument home = Doc();
+  const std::string handle = Handle();
+  const Scope scope{"ada", "studio"};
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      home, true, "drop", "noted claim", handle, scope));
+  const std::vector<SeenRow> rows = SeenRows(session_.get(), home);
+  ASSERT_EQ(rows.size(), 1u);
+  const std::string& id = rows[0].id;
+  const QueueClaimDecision sent =
+      ClaimRow(session_.get(), home, id, "queued", handle, home.navigation_id);
+  ASSERT_EQ(sent.send, QueueClaimSend::kPost);
+  const std::string page = session_->FinishQueueClaim(
+      kProfile, id, sent.navigation_id, home.navigation_id, 200);
+  EXPECT_FALSE(page.empty());
+  EXPECT_FALSE(session_->retired_navigation_for_testing(kProfile));
+  EXPECT_EQ(StageOf(SeenRows(session_.get(), home), id), "sending");
+  const std::optional<base::DictValue> json =
+      base::JSONReader::ReadDict(page, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(json);
+  const std::string* lease = json->FindString("lease");
+  ASSERT_TRUE(lease);
+  session_->FinishStartupRequest(kProfile, *lease, "accepted", "r1");
+  EXPECT_EQ(StageOf(SeenRows(session_.get(), home), id), "accepted");
+  EXPECT_FALSE(session_->retired_navigation_for_testing(kProfile));
+  // QueueFinish moved the row off sending. Demote alone would not record.
+  session_->NoteRetiredNavigation(kProfile, sent.navigation_id);
+  session_->DemoteSendingQueueClaims(kProfile, sent.navigation_id);
+  EXPECT_EQ(session_->retired_navigation_for_testing(kProfile),
+            home.navigation_id);
+  EXPECT_EQ(StageOf(SeenRows(session_.get(), home), id), "accepted");
+}
+
 }  // namespace
 }  // namespace magican::startup

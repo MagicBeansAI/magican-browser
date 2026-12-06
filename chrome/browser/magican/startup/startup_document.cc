@@ -80,9 +80,14 @@ class FeedFirstDocument final
  private:
   ~FeedFirstDocument() override {
     weak_factory_.InvalidateWeakPtrs();
-    // Current() follows the frame. A same-document navigation can move
-    // its id while this claim is still sending. Demote the minted id.
+    // The worker reply is dropped with these weak pointers. Once that
+    // post has started, document end still supplies the minted id. A
+    // minted claim whose post has not started is demoted only.
     if (inflight_claim_navigation_ != 0) {
+      if (claim_post_started_) {
+        GetStartupSession().NoteRetiredNavigation(
+            profile_key_, inflight_claim_navigation_);
+      }
       GetStartupSession().DemoteSendingQueueClaims(
           profile_key_, inflight_claim_navigation_);
     }
@@ -260,6 +265,7 @@ class FeedFirstDocument final
     }
     const int64_t minted = decision.navigation_id;
     inflight_claim_navigation_ = minted;
+    claim_post_started_ = false;
     // A committed navigation can land before the worker sends. Recheck
     // on this sequence and drop the claim without retiring it.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
@@ -278,10 +284,14 @@ class FeedFirstDocument final
                                QueueClaimCallback reply) {
     if (Current().navigation_id != minted) {
       inflight_claim_navigation_ = 0;
+      claim_post_started_ = false;
       GetStartupSession().DiscardUnsentQueueClaim(profile_key_, id);
       std::move(reply).Run(std::string());
       return;
     }
+    // Set before the post. The worker is not bound to this document, so
+    // teardown can record the id even when the reply never lands.
+    claim_post_started_ = true;
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
         {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -318,8 +328,10 @@ class FeedFirstDocument final
 
   const uintptr_t profile_key_;
   // Navigation id of a claim this document minted and has not discarded.
-  // The destructor demotes that row even after Current() has moved on.
+  // Teardown demotes that row. It records the id only after the post.
   int64_t inflight_claim_navigation_ = 0;
+  // True once PostDocumentClaim has been handed to the worker.
+  bool claim_post_started_ = false;
   uint64_t listener_ = 0;
   mojo::Remote<chrome::mojom::MagicanFeedFirstClient> client_;
   base::WeakPtrFactory<FeedFirstDocument> weak_factory_{this};
