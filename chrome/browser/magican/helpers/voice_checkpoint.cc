@@ -938,6 +938,15 @@ bool VoiceCheckpoint::PollRecordingTest(const Request& request) {
   return true;
 }
 
+bool VoiceCheckpoint::CanTalkFromOrbTray() const {
+  return active_ && transport_ && !microphone_yielded_ && !pending_stop_ &&
+         !capturing_;
+}
+
+bool VoiceCheckpoint::OwnsOrbWake() const {
+  return active_ && duty_ == "wake";
+}
+
 bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
   ApplyTutorFocus();
   if (!PollRecordingTest(request)) {

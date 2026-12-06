@@ -339,3 +339,12 @@ Known orb and Notify leases forward Open App and the pending approval count
 to the browser UI sequence. A visible Open App action yields activation to
 the browser on macOS 14 and later. The browser clears the tray count when
 the Notify lease ends and rejects shell actions from a retired lease.
+
+### Mac menu-bar actions
+
+Screen menu items use the same authenticated capture duty as the system
+chords. Each item's availability follows the current signed HUD lease.
+Screenshot and region capture also require a ready local capture helper.
+The Ambient Orb submenu reads the signed Orb window's state. A click carries
+the state it saw and the helper checks it before acting. Hiding the voice
+control preserves Attention and Live work.

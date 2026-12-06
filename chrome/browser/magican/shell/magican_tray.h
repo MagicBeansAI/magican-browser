@@ -33,6 +33,7 @@ enum class TraySlot {
   kOpenApp,        // Open App
   // Group 3: the local runtime.
   kRuntimeControls,  // Start, Stop, Restart.
+  kServices,         // Services ▸
   // Group 4: settings and logs.
   kSettings,  // Settings…
   kLogs,      // View Logs…
@@ -99,8 +100,8 @@ class TrayMenu {
   // Rewrites the label of `command_id` in any duty, hidden or shown.
   // False when the id is unknown or the text is unchanged.
   bool SetLabel(int command_id, std::u16string label);
-  // Runs the action of the shown item with `command_id`. Returns false when
-  // no shown item has that id. The action may change this menu.
+  bool SetEnabled(int command_id, bool enabled);
+  // Runs the action of a shown, enabled item. The action may change the menu.
   bool Execute(int command_id) const;
 
  private:
@@ -132,13 +133,12 @@ struct TrayStatusLabels {
 };
 TrayStatusLabels TrayLabelsFromStatus(const base::DictValue& status);
 
-// Orb, screen, and dev-service rows. The handler refuses until the lane
-// that owns the action exists. Tauri ran the service rows through make;
-// this menu does not.
+// Native Orb, screen and service actions dispatched by the shell.
 enum class TrayAction {
   kOrbToggle,
   kOrbTalk,
   kOrbPause,
+  kOrbArm,
   kScreenAsk,
   kScreenRegion,
   kScreenClip,

@@ -480,6 +480,8 @@ void NoteAssistMenuOpen(bool open);
 - (void)setEventEmitter:
     (const base::RepeatingCallback<void(magican::helpers::Message)>&)emitEvent;
 - (BOOL)applyOrbAction:(const base::DictValue&)action;
+- (base::DictValue)orbTrayState;
+- (BOOL)applyOrbTrayCommand:(std::string_view)command expected:(bool)expected;
 - (void)presentOrb:(NSString*)mode;
 - (void)setOrbDock:(double)dock;
 - (BOOL)sendOrbControl:(NSString*)command;
@@ -507,6 +509,7 @@ void NoteAssistMenuOpen(bool open);
 #if defined(MAGICAN_HELPER_HAS_VOICE)
   std::unique_ptr<OrbMachine, OrbMachineDeleter> _orb;
 #endif
+  std::optional<bool> _trayVoiceVisible;
   uint64_t _orbRevision;
   std::optional<double> _orbDock;
   BOOL _voiceDrawer;
@@ -882,6 +885,73 @@ void NoteAssistMenuOpen(bool open);
   }
 }
 
+- (base::DictValue)orbTrayState {
+  NSDictionary* phase = _latest[@"orb://phase"];
+  NSString* state = base::apple::ObjCCast<NSString>(phase[@"state"]) ?: @"off";
+  NSString* status =
+      base::apple::ObjCCast<NSString>(phase[@"status"]) ?: @"Off";
+  const bool armed =
+      ![@[ @"off", @"ended", @"disarming" ] containsObject:state];
+  const bool can_talk = [@[ @"armed", @"cooldown" ] containsObject:state];
+  const bool can_pause = [@[
+    @"armed", @"heard", @"connecting", @"listening", @"thinking", @"speaking",
+    @"cooldown", @"hold_ready", @"recoverable_error", @"paused"
+  ] containsObject:state];
+  return base::DictValue()
+      .Set("status", base::SysNSStringToUTF8(status))
+      .Set("visible",
+           _trayVoiceVisible.value_or(
+               [_latest[@"orb://presentation"][@"voice_visible"] boolValue] ||
+               (!_latest[@"orb://presentation"] && _wantsVisible)))
+      .Set("paused", static_cast<bool>([state isEqualToString:@"paused"]))
+      .Set("armed", armed)
+      .Set("can_talk", can_talk)
+      .Set("can_pause", can_pause);
+}
+
+- (BOOL)applyOrbTrayCommand:(std::string_view)command expected:(bool)expected {
+  if (!_emitEvent || !_browserPresented || !_committed || _disposed) {
+    return NO;
+  }
+  const auto state = [self orbTrayState];
+  if (command == "toggle") {
+    if (state.FindBool("visible") != expected) {
+      return NO;
+    }
+    _trayVoiceVisible = !expected;
+    if (*_trayVoiceVisible || _notchCount.intValue > 0 || _notchRuns.count) {
+      [self show];
+    } else {
+      _voiceDrawer = NO;
+      [self hide];
+    }
+    [self presentOrb:@"resting"];
+    return YES;
+  }
+  NSString* operation = nil;
+  if (command == "talk" && state.FindBool("can_talk") == true) {
+    _trayVoiceVisible = true;
+    [self show];
+    [self presentOrb:@"resting"];
+    operation = @"orb_start_conversation";
+  } else if (command == "pause" && state.FindBool("can_pause") == true &&
+             state.FindBool("paused") == expected) {
+    operation = expected ? @"orb_resume" : @"orb_pause_one_hour";
+  } else if (command == "arm" && state.FindBool("armed") == expected) {
+    operation = expected ? @"orb_disarm" : @"orb_rearm";
+  }
+  if (!operation) {
+    return NO;
+  }
+  // A menu gesture can operate the voice duty while its panel is hidden.
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                  "voice.orb.control",
+                  base::DictValue()
+                      .Set("lease", base::SysNSStringToUTF8(_lease))
+                      .Set("command", base::SysNSStringToUTF8(operation))});
+  return YES;
+}
+
 - (BOOL)sendOrbControl:(NSString*)command {
   if (!_emitEvent || !_panel.visible || _disposed) {
     return NO;
@@ -905,6 +975,10 @@ void NoteAssistMenuOpen(bool open);
       return;
     }
   }
+  if (_spec->kind == Kind::kOrb && _trayVoiceVisible == false &&
+      _notchCount.intValue == 0 && !_notchRuns.count) {
+    return;
+  }
   _wantsVisible = YES;
   if (!_committed || _disposed) {
     return;
@@ -922,6 +996,10 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)hide {
+  if (_spec->kind == Kind::kOrb && _trayVoiceVisible == true &&
+      _browserPresented && _committed && !_disposed) {
+    return;
+  }
   [self hideWithState:@"hidden"];
 }
 
@@ -1197,6 +1275,22 @@ void NoteAssistMenuOpen(bool open);
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload {
   if (!event || !payload || !AllowsEvent(_spec->kind, event)) {
     return NO;
+  }
+  if ([event isEqualToString:@"orb://presentation"] && _trayVoiceVisible) {
+    NSMutableDictionary* presentation =
+        [base::apple::ObjCCast<NSDictionary>(payload) mutableCopy];
+    if (presentation) {
+      presentation[@"voice_visible"] = @(*_trayVoiceVisible);
+      payload = presentation;
+      if (!*_trayVoiceVisible && _notchCount.intValue == 0 &&
+          !_notchRuns.count && _wantsVisible) {
+        [self hide];
+      } else if (!*_trayVoiceVisible &&
+                 (_notchCount.intValue > 0 || _notchRuns.count) &&
+                 !_wantsVisible) {
+        [self show];
+      }
+    }
   }
   if ([event isEqualToString:@"screen-ask-capture"]) {
     NSDictionary* capture = base::apple::ObjCCast<NSDictionary>(payload);
@@ -3313,6 +3407,19 @@ Message HandleSurfaceRequest(
       return Failure(request, "invalid_blackboard");
     }
     [surface setBlackboard:*enabled];
+  } else if (request.name == "surface.orb.tray") {
+    if (spec->kind != Kind::kOrb || !surface.browserPresented ||
+        [surface.state isEqualToString:@"failed"]) {
+      return Failure(request, "orb_tray_unavailable");
+    }
+    if (const auto* command = params.FindString("command")) {
+      const auto expected = params.FindBool("expected");
+      if (!expected || ![surface applyOrbTrayCommand:*command
+                                            expected:*expected]) {
+        return Failure(request, "orb_tray_changed");
+      }
+    }
+    return {Message::Kind::kResult, request.id, {}, [surface orbTrayState]};
   } else if (request.name == "surface.orb.transition") {
     const auto* action = params.FindDict("transition");
     if (spec->kind != Kind::kOrb || !action ||

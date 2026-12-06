@@ -36,6 +36,8 @@ const char* TrayActionToken(TrayAction action) {
       return "orb_talk";
     case TrayAction::kOrbPause:
       return "orb_pause";
+    case TrayAction::kOrbArm:
+      return "orb_arm";
     case TrayAction::kScreenAsk:
       return "screen_ask";
     case TrayAction::kScreenRegion:
@@ -73,6 +75,7 @@ int TraySlotGroup(TraySlot slot) {
     case TraySlot::kOpenApp:
       return 2;
     case TraySlot::kRuntimeControls:
+    case TraySlot::kServices:
       return 3;
     case TraySlot::kSettings:
     case TraySlot::kLogs:
@@ -210,9 +213,20 @@ bool TrayMenu::SetLabel(int command_id, std::u16string label) {
   return false;
 }
 
+bool TrayMenu::SetEnabled(int command_id, bool enabled) {
+  for (Duty& duty : duties_) {
+    for (auto& [id, item] : duty.items) {
+      if (id == command_id) {
+        return std::exchange(item.enabled, enabled) != enabled;
+      }
+    }
+  }
+  return false;
+}
+
 bool TrayMenu::Execute(int command_id) const {
   const TrayItem* item = FindItem(command_id);
-  if (!item) {
+  if (!item || !item->enabled || !item->action) {
     return false;
   }
   // Copied first: the action may remove its own duty.
@@ -253,7 +267,9 @@ TrayStatusLabels TrayLabelsFromStatus(const base::DictValue& status) {
   const std::string name = DictString(status, "runtime_name");
   // "none" is the container placement with no tool (container_runtime.cc).
   // It is not a runtime the menu should name.
-  if (managed && name == "Native services") {
+  if (status.FindBool("tray_remote_engine") == true) {
+    labels.runtime = u"Runtime: Remote engine";
+  } else if (managed && name == "Native services") {
     labels.runtime = u"Runtime: Native services";
   } else if (managed && !name.empty() && name != "none") {
     const std::string text =

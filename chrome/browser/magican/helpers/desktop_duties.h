@@ -90,6 +90,24 @@ bool TriggerDesktopScreenAction(ScreenAction action);
 bool DesktopScreenActionsAvailable();
 bool DesktopScreenActionAvailable(ScreenAction action);
 
+enum class OrbTrayAction {
+  kToggleVisibility,
+  kTalk,
+  kPauseOrResume,
+  kArmOrRest
+};
+struct OrbTrayStatus {
+  std::string status;
+  bool visible = false;
+  bool paused = false;
+  bool armed = false;
+  bool can_talk = false;
+  bool can_pause = false;
+  bool can_arm = false;
+};
+std::optional<OrbTrayStatus> GetOrbTrayStatus();
+bool TriggerOrbTrayAction(OrbTrayAction action);
+
 inline constexpr size_t kCaptureMaxBytes = 1'350'000;
 inline constexpr size_t kCaptureChunkBytes = 24 * 1024;
 inline constexpr size_t kDrawMaxRequestBytes = 512 * 1024 + 256;
@@ -132,6 +150,11 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::string_view ShellLease(bool notify) const {
     return notify ? notify_lease_ : orb_lease_;
   }
+  void SetOrbTrayStatus(const base::DictValue* snapshot,
+                        bool talk_ready,
+                        bool wake_owned,
+                        bool can_change_wake_preference);
+  std::optional<OrbTrayStatus> ReadOrbTrayStatus();
   void EnableScreenActions(std::string hud, std::string picker);
   void SetLocalScreenCaptureReady(bool ready);
   bool SupportsScreenAction(ScreenAction action);
@@ -164,6 +187,7 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::string assist_presentation_ GUARDED_BY(lock_);
   std::optional<base::DictValue> assist_probe_ GUARDED_BY(lock_);
   bool assist_busy_ GUARDED_BY(lock_) = false;
+  std::optional<OrbTrayStatus> orb_tray_status_ GUARDED_BY(lock_);
   bool screen_busy_ GUARDED_BY(lock_) = false;
   bool local_screen_capture_ready_ GUARDED_BY(lock_) = false;
   std::string screen_hud_lease_ GUARDED_BY(lock_);
@@ -172,6 +196,7 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
 };
 
 void PublishDesktopDutyQueue(scoped_refptr<DesktopDutyQueue> queue);
+void PublishOrbTrayQueue(scoped_refptr<DesktopDutyQueue> queue);
 
 }  // namespace magican::helpers
 
