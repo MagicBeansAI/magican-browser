@@ -141,6 +141,8 @@ struct RouteSettings {
   std::string bind_host = "127.0.0.1";
   int gateway_port = 3017;
   std::string runtime_url = "http://127.0.0.1:3017";
+  // Blank and default-valued settings follow the local listener.
+  bool runtime_url_uses_local_address = true;
   std::string local_url = "http://127.0.0.1:3017";
   // Retained for compatibility with older settings files. The browser's
   // effective UI origin is resolved from its build and preview flag.

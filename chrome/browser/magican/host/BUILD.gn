@@ -4,8 +4,7 @@
 
 import("//build/config/features.gni")
 
-# The :3017 host gateway. macOS forwards what it does not own to the Tauri
-# desktop; Linux (not ChromeOS, P7-linux L9) has no desktop and answers 501.
+# The browser-owned :3017 host gateway on macOS and Linux.
 assert(is_mac || is_linux)
 
 source_set("route_process") {

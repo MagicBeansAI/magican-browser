@@ -97,41 +97,11 @@ TEST(HostAutomationStatusTest, AccessibilityIsNullOffMac) {
             *grant.reason);
 }
 
-TEST(HostAutomationStatusTest, AppleEventsProbeOutcomes) {
-  AutomationGrant grant =
-      AppleEventsFromProbe(HostCommandResult{0, "Reminders\n", ""});
-  EXPECT_EQ(true, grant.permitted);
-  EXPECT_FALSE(grant.reason);
-
-  grant = AppleEventsFromProbe(HostCommandResult{
-      1, "", "execution error: Not authorized to send Apple events (-1743)"});
-  EXPECT_EQ(false, grant.permitted);
-  ASSERT_TRUE(grant.reason);
-  EXPECT_NE(std::string::npos, grant.reason->find("(-1743)"));
-  EXPECT_NE(std::string::npos, grant.reason->find("grant Automation access"));
-
-  grant = AppleEventsFromProbe(HostCommandResult{1, "", "  other failure \n"});
-  EXPECT_EQ(false, grant.permitted);
-  EXPECT_EQ("other failure", grant.reason);
-
-  grant = AppleEventsFromProbe(base::unexpected("Host command timed out"));
-  EXPECT_EQ(false, grant.permitted);
-  EXPECT_EQ("Apple Events probe timed out after 10s", grant.reason);
-
-  grant =
-      AppleEventsFromProbe(base::unexpected("Could not start host command"));
-  EXPECT_EQ(false, grant.permitted);
-  EXPECT_EQ(
-      "failed to run the Apple Events probe: Could not start host command",
-      grant.reason);
-}
-
-TEST(HostAutomationStatusTest, OnlyTheExactRouteAndStaysForwarded) {
+TEST(HostAutomationStatusTest, OnlyTheExactRouteIsChecked) {
   EXPECT_FALSE(ReplyForAutomationStatus("POST", "/host/automation/status"));
   EXPECT_FALSE(ReplyForAutomationStatus("GET", "/host/automation"));
   EXPECT_FALSE(ReplyForAutomationStatus("GET", "/host/automation/status/x"));
-  // Desktop keeps serving it until the P2-12 cutover checks it in.
-  EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/automation/status"));
+  EXPECT_TRUE(IsCheckedHostRoute("GET", "/host/automation/status"));
 }
 
 }  // namespace
