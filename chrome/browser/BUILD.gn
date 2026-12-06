@@ -1721,6 +1721,7 @@ source_set("core") {
   if (is_mac) {
     deps += [
       "//chrome/browser/importer",
+      "//chrome/browser/magican/apps_owner",
       "//chrome/browser/magican/credential",
       "//chrome/browser/magican/desktop_retire",
       "//chrome/browser/magican/host",

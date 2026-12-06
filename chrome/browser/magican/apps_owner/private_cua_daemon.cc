@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -23,6 +24,7 @@
 #include "base/posix/eintr_wrapper.h"
 #include "base/process/kill.h"
 #include "base/process/launch.h"
+#include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "chrome/browser/magican/apps_owner/cua_artifact.h"
 #include "chrome/browser/magican/os/browser_accessibility_control_mac.h"
@@ -102,7 +104,38 @@ bool RemoveStaleSocket(const base::FilePath& path) {
   return HANDLE_EINTR(unlink(path.value().c_str())) == 0;
 }
 
+internal::CuaChildState WaitForOwnedChild(base::ProcessId pid,
+                                         base::TimeTicks deadline) {
+  for (;;) {
+    int status = 0;
+    const auto result = HANDLE_EINTR(waitpid(pid, &status, WNOHANG));
+    const auto state = internal::ClassifyCuaChildWait(pid, result, status);
+    const auto remaining = deadline - base::TimeTicks::Now();
+    if (state != internal::CuaChildState::kRunning ||
+        !remaining.is_positive()) {
+      return state;
+    }
+    base::PlatformThread::Sleep(std::min(remaining, base::Milliseconds(20)));
+  }
+}
+
 }  // namespace
+
+internal::CuaChildState internal::ClassifyCuaChildWait(
+    base::ProcessId child,
+    base::ProcessId waited,
+    int status) {
+  if (child <= 1) {
+    return CuaChildState::kUncertain;
+  }
+  if (waited == 0) {
+    return CuaChildState::kRunning;
+  }
+  if (waited == child && (WIFEXITED(status) || WIFSIGNALED(status))) {
+    return CuaChildState::kExited;
+  }
+  return CuaChildState::kUncertain;
+}
 
 PrivateCuaDaemon::PrivateCuaDaemon(
     base::ScopedFD lease,
@@ -121,7 +154,11 @@ PrivateCuaDaemon::PrivateCuaDaemon(
 PrivateCuaDaemon::~PrivateCuaDaemon() {
   liveness_.reset();
   if (process_.IsValid() &&
-      !process_.WaitForExitWithTimeout(base::TimeDelta(), nullptr)) {
+      WaitForOwnedChild(process_.Pid(), base::TimeTicks::Now()) ==
+          internal::CuaChildState::kRunning) {
+    // This is the fallback for startup failure or browser shutdown. Normal
+    // physical I/O uses StopAndWait and keeps both leases until it reaps the
+    // child. An interrupted teardown leaves the durable generation fenced.
     process_.Terminate(/*exit_code=*/1, /*wait=*/false);
     base::EnsureProcessTerminated(std::move(process_));
   }
@@ -176,6 +213,9 @@ bool PrivateCuaDaemon::PeerMatches(int fd,
 }
 
 base::ScopedFD PrivateCuaDaemon::ConnectVerified() const {
+  if (!liveness_.is_valid()) {
+    return {};
+  }
   auto socket = Connect(socket_);
   if (!socket.is_valid() || !PeerMatches(socket.get(), process_.Pid(),
                                          requirement_.get(), cdhash_.get())) {
@@ -184,12 +224,41 @@ base::ScopedFD PrivateCuaDaemon::ConnectVerified() const {
   return socket;
 }
 
+bool PrivateCuaDaemon::StopAndWait(base::TimeTicks deadline) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  liveness_.reset();
+  if (!process_.IsValid()) {
+    return true;
+  }
+  using internal::CuaChildState;
+  const auto grace =
+      std::min(deadline, base::TimeTicks::Now() + base::Milliseconds(250));
+  const auto state = WaitForOwnedChild(process_.Pid(), grace);
+  if (state == CuaChildState::kUncertain) {
+    return false;
+  }
+  if (state == CuaChildState::kRunning) {
+    if (base::TimeTicks::Now() >= deadline) {
+      return false;
+    }
+    // The direct wait proved this PID is still our unreaped child. Only
+    // this owner reaps it, so it cannot be reused before this signal.
+    process_.Terminate(/*exit_code=*/1, /*wait=*/false);
+    if (WaitForOwnedChild(process_.Pid(), deadline) != CuaChildState::kExited) {
+      return false;
+    }
+  }
+  process_.Close();
+  return true;
+}
+
 base::expected<std::unique_ptr<PrivateCuaDaemon>, StoreError>
 PrivateCuaDaemon::Start(const OwnerStore& owner,
                         const base::FilePath& staged_executable,
                         std::string_view approved_digest,
                         base::TimeTicks permit_deadline,
-                        int wake_fd) {
+                        int wake_fd,
+                        int cancel_fd) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const auto pinned =
       VerifyCuaArtifact(owner, staged_executable, approved_digest);
@@ -241,14 +310,16 @@ PrivateCuaDaemon::Start(const OwnerStore& owner,
   }
   const auto end =
       std::min(permit_deadline, started_at + command->timeout);
-  pollfd wake = {wake_fd, POLLIN, 0};
-  if (base::TimeTicks::Now() >= end || HANDLE_EINTR(poll(&wake, 1, 0)) != 0) {
+  std::array<pollfd, 2> wake = {{{wake_fd, POLLIN, 0}, {cancel_fd, POLLIN, 0}}};
+  if (base::TimeTicks::Now() >= end ||
+      HANDLE_EINTR(poll(wake.data(), wake.size(), 0)) != 0) {
     return base::unexpected(StoreError::kUnavailable);
   }
   base::ScopedFD read_end;
   base::ScopedFD write_end;
   base::ScopedFD discard(HANDLE_EINTR(open("/dev/null", O_RDWR | O_CLOEXEC)));
-  if (!discard.is_valid() || !base::CreatePipe(&read_end, &write_end)) {
+  if (!discard.is_valid() || !base::CreatePipe(&read_end, &write_end) ||
+      !base::SetCloseOnExec(write_end.get())) {
     return base::unexpected(StoreError::kUnavailable);
   }
   base::LaunchOptions launch;
@@ -272,7 +343,7 @@ PrivateCuaDaemon::Start(const OwnerStore& owner,
       std::move(lease), std::move(process), std::move(write_end), socket_path,
       std::move(requirement), std::move(cdhash)));
   while (base::TimeTicks::Now() < end) {
-    if (HANDLE_EINTR(poll(&wake, 1, 0)) != 0) {
+    if (HANDLE_EINTR(poll(wake.data(), wake.size(), 0)) != 0) {
       break;
     }
     if (daemon->ConnectVerified().is_valid()) {
@@ -282,9 +353,10 @@ PrivateCuaDaemon::Start(const OwnerStore& owner,
     if (!remaining.is_positive()) {
       break;
     }
-    if (poll(&wake, 1,
-             static_cast<int>(std::min(remaining, kReadyInterval)
-                                  .InMillisecondsRoundedUp())) != 0) {
+    const auto delay = std::min(remaining, kReadyInterval);
+    if (HANDLE_EINTR(poll(
+            wake.data(), wake.size(),
+            static_cast<int>(delay.InMillisecondsRoundedUp()))) != 0) {
       break;
     }
   }

@@ -11,14 +11,30 @@ source_set("apps_owner") {
     "android_authority_store.h",
     "android_owner_status.cc",
     "android_owner_status.h",
+    "apps_owner_dispatcher.cc",
+    "apps_owner_dispatcher.h",
     "closed_object_json.cc",
     "closed_object_json.h",
     "cua_artifact.cc",
     "cua_artifact.h",
+    "cua_daemon_channel.cc",
+    "cua_daemon_channel.h",
+    "desktop_cua_fence.cc",
+    "desktop_cua_fence.h",
     "desktop_identity.cc",
     "desktop_identity.h",
+    "macos_action_execute.cc",
+    "macos_action_execute.h",
+    "macos_action_request.cc",
+    "macos_action_request.h",
+    "macos_application_identity.h",
+    "macos_application_identity.mm",
+    "macos_observation_fence.cc",
+    "macos_observation_fence.h",
     "macos_pairing_crypto.cc",
     "macos_pairing_crypto.h",
+    "macos_pairing_dispatch.cc",
+    "macos_pairing_dispatch.h",
     "macos_pairing_finalization.cc",
     "macos_pairing_finalization.h",
     "macos_pairing_proposal.cc",
@@ -27,6 +43,8 @@ source_set("apps_owner") {
     "macos_pairing_status.h",
     "macos_pairing_store.cc",
     "macos_pairing_store.h",
+    "macos_private_io.cc",
+    "macos_private_io.h",
     "macos_replay.cc",
     "macos_replay.h",
     "owner_store.cc",
@@ -36,13 +54,17 @@ source_set("apps_owner") {
   ]
   public_deps = [
     "//base",
+    "//chrome/browser/magican/credential:core",
     "//crypto",
   ]
   deps = [
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/os:browser_accessibility_control",
   ]
-  frameworks = [ "Security.framework" ]
+  frameworks = [
+    "AppKit.framework",
+    "Security.framework",
+  ]
 }
 
 source_set("unit_tests") {
@@ -53,13 +75,16 @@ source_set("unit_tests") {
     "android_authority_store_unittest.cc",
     "android_owner_status_unittest.cc",
     "cua_artifact_unittest.cc",
+    "cua_daemon_channel_unittest.cc",
     "desktop_identity_unittest.cc",
+    "macos_action_execute_unittest.cc",
     "macos_pairing_finalization_unittest.cc",
     "macos_pairing_proposal_unittest.cc",
     "macos_pairing_status_unittest.cc",
     "macos_pairing_store_unittest.cc",
     "macos_replay_unittest.cc",
     "owner_store_unittest.cc",
+    "private_cua_daemon_unittest.cc",
   ]
   deps = [
     ":apps_owner",

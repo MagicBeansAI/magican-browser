@@ -263,6 +263,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/apps_owner/apps_owner_dispatcher.h"
 #include "chrome/browser/magican/credential/credential_service.h"
 #include "chrome/browser/magican/desktop_retire/desktop_retire_service.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
@@ -1796,7 +1797,8 @@ void ChromeBrowserMainParts::PostBrowserStart() {
       magican::automation::ShouldSkipDefaultSockets();
   if (!skip_default_sockets) {
     magican::settings::MaybeStartSettingsBridge();
-    magican::credential::MaybeStartCredentialBridge();
+    magican::credential::MaybeStartCredentialBridge(
+        magican::apps_owner::CreateAppsOwnerHandler());
     // general.prevent_sleep, applied live (desktop-removal B5). Only the
     // user's browser holds the Mac awake.
     magican::power::MaybeStartPreventSleep();

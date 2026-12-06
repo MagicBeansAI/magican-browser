@@ -31,10 +31,17 @@ class PrivateCuaDaemon {
       const base::FilePath& staged_executable,
       std::string_view approved_digest,
       base::TimeTicks permit_deadline,
-      int wake_fd);
+      int wake_fd,
+      int cancel_fd = -1);
 
   // Authenticate the connected live child and return that same socket.
   base::ScopedFD ConnectVerified() const;
+  const base::FilePath& socket_path() const { return socket_; }
+
+  // On the owner's blocking sequence with base sync primitives permitted,
+  // close the lifetime pipe and prove the child exited. Keep the desktop
+  // I/O lease on timeout and retry on the same owner.
+  bool StopAndWait(base::TimeTicks deadline);
 
  private:
   static bool PeerMatches(int fd,
@@ -56,6 +63,18 @@ class PrivateCuaDaemon {
   base::apple::ScopedCFTypeRef<SecRequirementRef> requirement_;
   base::apple::ScopedCFTypeRef<CFDataRef> cdhash_;
 };
+
+namespace internal {
+
+enum class CuaChildState { kRunning, kExited, kUncertain };
+
+// Classifies a waitpid(child, ..., WNOHANG) result without consulting a
+// second process lookup. Only reaping the exact child proves terminal exit.
+CuaChildState ClassifyCuaChildWait(base::ProcessId child,
+                                  base::ProcessId waited,
+                                  int status);
+
+}  // namespace internal
 
 }  // namespace magican::apps_owner
 

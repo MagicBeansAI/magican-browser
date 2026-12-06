@@ -5,12 +5,14 @@
 #ifndef CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_SERVICE_H_
 #define CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_SERVICE_H_
 
+#include "chrome/browser/magican/credential/credential_request.h"
+
 namespace magican::credential {
 
 // macOS and Linux (not ChromeOS). A missing home does not crash. Not gated on
 // --magican-native-automation. Does not bind port 3017 or 3018 and does not
 // create run/host-gateway.owner.
-void MaybeStartCredentialBridge();
+void MaybeStartCredentialBridge(AppsOwnerHandler apps_owner = {});
 
 }  // namespace magican::credential
 
