@@ -292,11 +292,14 @@ class FeedFirstDocument final
     // Set before the post. The worker is not bound to this document, so
     // teardown can record the id even when the reply never lands.
     claim_post_started_ = true;
+    const bool feed_first_header =
+        GetStartupSession().offline_grants_enabled();
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
         {base::MayBlock(), base::WithBaseSyncPrimitives(),
          base::TaskPriority::USER_VISIBLE},
-        base::BindOnce(&PostDocumentClaimBlocking, std::move(wire_json)),
+        base::BindOnce(&PostDocumentClaimBlocking, std::move(wire_json),
+                       feed_first_header),
         base::BindOnce(&FeedFirstDocument::OnQueueClaim,
                        weak_factory_.GetWeakPtr(), std::move(id), minted,
                        std::move(reply)));

@@ -58,24 +58,30 @@ struct LoopbackResult {
   std::optional<std::array<uint8_t, 32>> bearer_tag;
 };
 
-// Blocking. Wipes the bearer and the Authorization header before it returns.
-// A non-loopback engine is not called. Non-2xx responses are returned.
+// Blocking. Wipes the bearer and the Authorization header before return.
+// `feed_first_header` adds `x-magican-feed-first: 3`. Callers capture the
+// session flag on the session sequence. A non-loopback engine is not
+// called. Non-2xx responses are returned.
 std::optional<LoopbackResult> FetchOfflineGrantBody(
     const GURL& engine,
     std::string request_json,
     credential::SessionSource* source,
-    credential::FetchTransport* transport);
+    credential::FetchTransport* transport,
+    bool feed_first_header);
 
 // Posts the claim. Does not call /startup/accept and does not store a
 // bearer tag. A 2xx body is not an acknowledgement that Do, Teach, or
-// Drop ran.
+// Drop ran. The header is sent only when `feed_first_header` is true.
 std::optional<int> PostDocumentClaim(const GURL& engine,
                                      std::string claim_json,
                                      credential::SessionSource* source,
-                                     credential::FetchTransport* transport);
+                                     credential::FetchTransport* transport,
+                                     bool feed_first_header);
 
 // Worker entry for a document claim. Creates the loopback client itself.
-std::optional<int> PostDocumentClaimBlocking(std::string claim_json);
+// `feed_first_header` is the session flag, captured before the post.
+std::optional<int> PostDocumentClaimBlocking(std::string claim_json,
+                                             bool feed_first_header);
 
 // Cold grant post. Refuses while offline grants are off. Two counted cold
 // posts, then stop. StartOfflineGrantRevalidate posts the armed probe.

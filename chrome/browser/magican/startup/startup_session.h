@@ -87,9 +87,11 @@ class StartupSession {
     std::string body;
   };
   OfflineGrantAttempt PrepareOfflineGrantAttempt(uintptr_t profile_key);
-  // Production stays off, matching the engine's OFFLINE_GRANTS default.
-  // A test opens the gate. Document claims stay unwired either way.
+  // Production default is on. The setter is a test opt-out, not the gate.
+  // The loopback post sends `x-magican-feed-first: 3` only while this is
+  // true. Issuance still needs the engine default and that header.
   void SetOfflineGrantsForTesting(bool enabled);
+  bool offline_grants_enabled() const;
   bool TryStartExchange(uintptr_t profile_key);
   void FinishExchange(uintptr_t profile_key);
   // Clears the in-flight bit only when `attempt_id` is still current.
@@ -318,7 +320,7 @@ class StartupSession {
   raw_ptr<StartupCipher> cipher_;
   std::string installation_id_;
   std::string process_nonce_hex_;
-  bool offline_grants_enabled_ = false;
+  bool offline_grants_enabled_ = true;
   bool deliver_retires_ = false;
   bool launch_claimed_ = false;
   std::map<uintptr_t, Profile> profiles_;

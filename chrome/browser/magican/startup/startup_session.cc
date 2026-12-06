@@ -347,11 +347,16 @@ void StartupSession::SetOfflineGrantsForTesting(bool enabled) {
   offline_grants_enabled_ = enabled;
 }
 
+bool StartupSession::offline_grants_enabled() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return offline_grants_enabled_;
+}
+
 bool StartupSession::TryStartExchange(uintptr_t profile_key) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(profile_key);
-  // The engine's OFFLINE_GRANTS stays false in production. Do not post,
-  // and do not count the refusal as an attempt.
+  // Off does not post, and that refusal is not an attempt. Production
+  // starts on. The header is attached by the loopback post, not here.
   if (!offline_grants_enabled_ || !profile || profile->exchange_in_flight ||
       profile->grant || profile->pending_retire ||
       profile->exchange_attempts >= 2) {
