@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
 #include "base/location.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
@@ -108,11 +109,54 @@ std::optional<base::DictValue> MacosPrivateIo::Call(std::string_view verb,
   if (!result || result->FindBool("isError").value_or(false)) {
     return std::nullopt;
   }
-  const auto* structured = result->FindDict("structuredContent");
-  if (!structured) {
+  const auto* structured = result->Find("structuredContent");
+  const auto* content = result->FindList("content");
+  base::DictValue output;
+  if (const auto* dict = structured ? structured->GetIfDict() : nullptr) {
+    output = dict->Clone();
+  } else if (const auto* list = structured ? structured->GetIfList() : nullptr) {
+    output.Set("items", list->Clone());
+  } else if (content) {
+    bool decoded = false;
+    for (const auto& item : *content) {
+      const auto* entry = item.GetIfDict();
+      const auto* type = entry ? entry->FindString("type") : nullptr;
+      const auto* text = entry ? entry->FindString("text") : nullptr;
+      if (type && *type == "text" && text) {
+        auto value = base::JSONReader::Read(*text, base::JSON_PARSE_RFC);
+        if (!value || decoded) {
+          return std::nullopt;
+        }
+        if (value->is_dict()) {
+          output = std::move(*value).TakeDict();
+        } else if (value->is_list()) {
+          output.Set("items", std::move(*value).TakeList());
+        } else {
+          return std::nullopt;
+        }
+        decoded = true;
+      }
+    }
+    if (!decoded) {
+      return std::nullopt;
+    }
+  } else {
     return std::nullopt;
   }
-  return structured->Clone();
+  // The legacy Cua CLI included the window image in its structured JSON.
+  if (content) {
+    for (const auto& item : *content) {
+      const auto* entry = item.GetIfDict();
+      const auto* type = entry ? entry->FindString("type") : nullptr;
+      const auto* data = entry ? entry->FindString("data") : nullptr;
+      if (type && *type == "image" && data) {
+        const auto* mime = entry->FindString("mimeType");
+        output.Set("screenshot_png_b64", *data);
+        output.Set("screenshot_mime_type", mime ? *mime : "image/png");
+      }
+    }
+  }
+  return output;
 }
 
 }  // namespace magican::apps_owner

@@ -277,7 +277,8 @@ PrivateCuaDaemon::Start(const OwnerStore& owner,
   base::ScopedFD read_end;
   base::ScopedFD write_end;
   base::ScopedFD discard(HANDLE_EINTR(open("/dev/null", O_RDWR | O_CLOEXEC)));
-  if (!discard.is_valid() || !base::CreatePipe(&read_end, &write_end)) {
+  if (!discard.is_valid() || !base::CreatePipe(&read_end, &write_end) ||
+      !base::SetCloseOnExec(write_end.get())) {
     return base::unexpected(StoreError::kUnavailable);
   }
   base::LaunchOptions launch;
