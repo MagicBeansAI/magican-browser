@@ -328,14 +328,17 @@ QueueClaimDecision StartupSession::BeginQueueClaim(
   if (head != row) {
     return decision;
   }
-  const std::optional<DocumentClaim> claim = MintDocumentClaim(
+  std::optional<DocumentClaim> claim = MintDocumentClaim(
       document, allow_dev, principal, workspace, process_nonce_hex_,
       profile->profile_nonce, row->id, row->kind, row->text);
   if (!claim) {
     return decision;
   }
   row->source = claim->source;
-  row->lease = OpaqueToken("l1-");
+  if (row->approval_proof.empty()) {
+    row->approval_proof = OpaqueToken("l1-");
+  }
+  row->lease = row->approval_proof;
   row->page_json = PageClaimJson(*row, true);
   row->stage = "sending";
   if (navigation_at_send != document.navigation_id) {
@@ -347,6 +350,8 @@ QueueClaimDecision StartupSession::BeginQueueClaim(
   }
   decision.send = QueueClaimSend::kPost;
   decision.page_json = row->page_json;
+  // The page key stays `lease`. The engine field is `approvalProof`.
+  claim->approval_proof = row->lease;
   decision.wire_json = DocumentClaimJson(*claim);
   decision.navigation_id = document.navigation_id;
   return decision;

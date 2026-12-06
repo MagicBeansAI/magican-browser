@@ -30,6 +30,9 @@ struct StartupQueueRow {
   std::string lease;
   std::string source;
   std::string page_json;
+  // Engine approvalProof for this row. A retry sends this same token,
+  // and a post copies it into `lease`.
+  std::string approval_proof;
 };
 
 // `kReady` is a checking lease. `kPost` still has to be sent. `kNone`

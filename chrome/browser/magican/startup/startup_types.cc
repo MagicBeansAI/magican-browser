@@ -546,6 +546,11 @@ std::string DocumentClaimJson(const DocumentClaim& claim) {
   body.Set("requestId", claim.request_id);
   body.Set("operation", claim.operation);
   body.Set("intentDigest", claim.intent_digest);
+  // CamelCase, same as the other claim fields. Snake case is an alias.
+  // An empty lease is omitted, which the engine reads as empty.
+  if (!claim.approval_proof.empty()) {
+    body.Set("approvalProof", claim.approval_proof);
+  }
   return base::WriteJson(body).value_or(std::string());
 }
 

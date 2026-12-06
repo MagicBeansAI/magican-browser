@@ -140,7 +140,9 @@ struct GrantBody {
 
 // One committed document and one queued request. `source` is the engine
 // accept source: origin, path, and a query when the document has one.
-// The claim JSON does not send `source` or the intent text.
+// The claim JSON does not send `source`, the intent text, or `lease`.
+// `approvalProof` is the browser queue lease. A missing field is empty.
+// The noted reply does not echo it. `approval_token` is not this proof.
 struct DocumentClaim {
   std::string source;
   std::string origin;
@@ -154,6 +156,7 @@ struct DocumentClaim {
   std::string request_id;
   std::string operation;
   std::string intent_digest;
+  std::string approval_proof;
 };
 
 std::optional<RecoveryState> ParseRecoveryState(std::string_view value);

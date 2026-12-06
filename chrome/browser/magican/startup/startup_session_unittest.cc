@@ -824,6 +824,17 @@ TEST_F(FeedFirstSessionTest, DocumentClaimUsesNavigationIdAndNoReferer) {
   const std::string json = DocumentClaimJson(*claim);
   EXPECT_EQ(json.find("nav:"), std::string::npos);
   EXPECT_EQ(json.find("\"source\""), std::string::npos);
+  EXPECT_EQ(json.find("approvalProof"), std::string::npos);
+  EXPECT_EQ(json.find("\"lease\""), std::string::npos);
+  DocumentClaim proved = *claim;
+  proved.approval_proof = "l1-0123456789abcdef0123456789abcdef";
+  const std::string proved_json = DocumentClaimJson(proved);
+  EXPECT_NE(proved_json.find("\"approvalProof\":\"l1-"
+                             "0123456789abcdef0123456789abcdef\""),
+            std::string::npos);
+  EXPECT_EQ(proved_json.find("\"approval_proof\""), std::string::npos);
+  EXPECT_EQ(proved_json.find("\"lease\""), std::string::npos);
+  EXPECT_EQ(proved_json.find("approval_token"), std::string::npos);
   EXPECT_NE(json.find("\"processNonce\":\"" + std::string(kProcess) + "\""),
             std::string::npos);
   EXPECT_NE(json.find("\"profileNonce\":\"" + std::string(kProfileNonce) + "\""),
@@ -1533,6 +1544,7 @@ TEST_F(FeedFirstSessionTest, QueueClaimUsesTheRowAndNotARendererVerb) {
                home.navigation_id);
   EXPECT_EQ(checking.send, QueueClaimSend::kReady);
   EXPECT_TRUE(checking.wire_json.empty());
+  EXPECT_EQ(checking.page_json.find("approvalProof"), std::string::npos);
   const std::optional<base::DictValue> checking_json =
       base::JSONReader::ReadDict(checking.page_json, base::JSON_PARSE_RFC);
   ASSERT_TRUE(checking_json);
@@ -1596,6 +1608,16 @@ TEST_F(FeedFirstSessionTest, QueueClaimUsesTheRowAndNotARendererVerb) {
   EXPECT_EQ(accepted.find(session_->process_nonce()), std::string::npos);
   const std::string* lease = page->FindString("lease");
   ASSERT_TRUE(lease);
+  EXPECT_EQ(posted.page_json.find("approvalProof"), std::string::npos);
+  const std::optional<base::DictValue> wire =
+      base::JSONReader::ReadDict(posted.wire_json, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(wire);
+  const std::string* proof = wire->FindString("approvalProof");
+  ASSERT_TRUE(proof);
+  EXPECT_EQ(*proof, *lease);
+  EXPECT_FALSE(wire->FindString("approval_proof"));
+  EXPECT_FALSE(wire->FindString("lease"));
+  EXPECT_FALSE(wire->FindString("approval_token"));
   session_->FinishStartupRequest(kProfile, *lease, "queued", "");
   EXPECT_TRUE(session_->CancelStartupRequest(
       home, true, rows[0].id, handle));
@@ -1611,6 +1633,7 @@ TEST_F(FeedFirstSessionTest, QueueClaimUsesTheRowAndNotARendererVerb) {
     }
   }
   ASSERT_FALSE(status_id.empty());
+  std::string posted_proof;
   for (const std::optional<int> status :
        {std::optional<int>(400), std::optional<int>(409),
         std::optional<int>()}) {
@@ -1618,6 +1641,22 @@ TEST_F(FeedFirstSessionTest, QueueClaimUsesTheRowAndNotARendererVerb) {
         ClaimRow(session_.get(), home, status_id, "queued", handle,
                  home.navigation_id);
     ASSERT_EQ(sent.send, QueueClaimSend::kPost);
+    const std::optional<base::DictValue> sent_wire =
+        base::JSONReader::ReadDict(sent.wire_json, base::JSON_PARSE_RFC);
+    ASSERT_TRUE(sent_wire);
+    const std::string* sent_proof = sent_wire->FindString("approvalProof");
+    ASSERT_TRUE(sent_proof);
+    if (posted_proof.empty()) {
+      posted_proof = *sent_proof;
+    } else {
+      EXPECT_EQ(*sent_proof, posted_proof);
+    }
+    const std::optional<base::DictValue> sent_page =
+        base::JSONReader::ReadDict(sent.page_json, base::JSON_PARSE_RFC);
+    ASSERT_TRUE(sent_page);
+    const std::string* sent_lease = sent_page->FindString("lease");
+    ASSERT_TRUE(sent_lease);
+    EXPECT_EQ(*sent_lease, *sent_proof);
     EXPECT_TRUE(session_
                     ->FinishQueueClaim(kProfile, status_id, sent.navigation_id,
                                        home.navigation_id, status)
