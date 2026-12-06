@@ -401,6 +401,20 @@ TEST(AssistTargetTest, SupersetCatalogIsServedForTenMinutes) {
   EXPECT_EQ(stale.states.size(), 10u);
 }
 
+TEST(AssistTargetTest, ChipReadsFocusedTextOnlyWhenTheGatesAllow) {
+  ChipPolicy policy;
+  EXPECT_TRUE(ChipReadsFocusedText(policy, "Notes"));
+  policy.enabled = false;
+  EXPECT_FALSE(ChipReadsFocusedText(policy, "Notes"));
+  policy.enabled = true;
+  policy.explicit_hotkey_only = true;
+  EXPECT_FALSE(ChipReadsFocusedText(policy, "Notes"));
+  policy.explicit_hotkey_only = false;
+  policy.excluded_apps = {"Notes"};
+  EXPECT_FALSE(ChipReadsFocusedText(policy, "notes"));
+  EXPECT_TRUE(ChipReadsFocusedText(policy, "Mail"));
+}
+
 TEST(AssistTargetTest, ChipSkipsBrowserHelperSecureAndPolicy) {
   ChipPolicy policy;
   FrontApp browser = App(kBrowserBundleId);

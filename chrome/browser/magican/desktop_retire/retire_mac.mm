@@ -245,11 +245,12 @@ bool MacRetireOs::RegisterLoginItem() {
   const HiddenLoginItem plan = PlanHiddenLoginItem(enabled);
   // The plan never registers. Two login owners would start two copies.
   CHECK(!plan.call_register);
-  if (plan.install_hidden) {
-    base::mac::AddToLoginItems(bundle, /*hide_on_startup=*/true);
-  }
-  if (!plan.unregister_service) {
-    return true;
+  const bool installed =
+      plan.install_hidden &&
+      base::mac::AddToLoginItems(bundle, /*hide_on_startup=*/true);
+  // A failed insert is not success, and it does not drop the service.
+  if (!RemoveServiceAfterHiddenInstall(plan, installed)) {
+    return installed;
   }
   return [service unregisterAndReturnError:nil];
 }

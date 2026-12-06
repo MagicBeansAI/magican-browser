@@ -166,6 +166,10 @@ struct ChipPolicy {
   std::vector<std::string> excluded_apps;
 };
 
+// False when the chip is off, hotkey-only, or `app` is excluded. The poll
+// checks this before it copies selected text or the field value.
+bool ChipReadsFocusedText(const ChipPolicy& policy, std::string_view app);
+
 struct ChipSample {
   bool show = false;
   std::string key;

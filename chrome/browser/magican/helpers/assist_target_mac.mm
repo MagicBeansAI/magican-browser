@@ -281,8 +281,11 @@ std::optional<FrontApp> ReadInsertionFocus() {
   return front;
 }
 
-std::optional<FrontApp> ReadChipFrontmost(
-    const std::vector<std::string>& excluded_apps) {
+std::optional<FrontApp> ReadChipFrontmost(const ChipPolicy& policy) {
+  // Off and hotkey-only never copy selected text or the field value.
+  if (!policy.enabled || policy.explicit_hotkey_only) {
+    return std::nullopt;
+  }
   std::optional<FrontApp> front = ReadFrontIdentity();
   if (!front) {
     return std::nullopt;
@@ -291,10 +294,9 @@ std::optional<FrontApp> ReadChipFrontmost(
       front->bundle_id == kHelperBundleId) {
     return front;
   }
-  for (const std::string& name : excluded_apps) {
-    if (base::EqualsCaseInsensitiveASCII(name, front->app)) {
-      return front;
-    }
+  // An excluded app is known from its name. Stop before the text copy.
+  if (!ChipReadsFocusedText(policy, front->app)) {
+    return front;
   }
   CollectHotkeyTarget(*front);
   return front;

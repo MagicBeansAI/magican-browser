@@ -134,11 +134,11 @@ CGColorSpaceRef GetSRGBColorSpace() {
   return g_color_space_sRGB;
 }
 
-void AddToLoginItems(const FilePath& app_bundle_file_path,
+bool AddToLoginItems(const FilePath& app_bundle_file_path,
                      bool hide_on_startup) {
   LoginItemsFileList login_items;
   if (!login_items.Initialize()) {
-    return;
+    return false;
   }
 
   NSURL* app_bundle_url = base::apple::FilePathToNSURL(app_bundle_file_path);
@@ -146,7 +146,7 @@ void AddToLoginItems(const FilePath& app_bundle_file_path,
       login_items.GetLoginItemForApp(app_bundle_url);
 
   if (item.get() && (IsHiddenLoginItem(item.get()) == hide_on_startup)) {
-    return;  // There already is a login item with required hide flag.
+    return true;  // There already is a login item with required hide flag.
   }
 
   // Remove the old item, it has wrong hide flag, we'll create a new one.
@@ -173,7 +173,9 @@ void AddToLoginItems(const FilePath& app_bundle_file_path,
 
   if (!new_item.get()) {
     DLOG(ERROR) << "Couldn't insert current app into Login Items list.";
+    return false;
   }
+  return true;
 }
 
 void RemoveFromLoginItems(const FilePath& app_bundle_file_path) {

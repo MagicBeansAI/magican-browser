@@ -550,6 +550,11 @@ TEST(DesktopRetirePlanTest, HiddenLoginItemNeverRegistersTheService) {
   EXPECT_TRUE(enabled.install_hidden);
   EXPECT_TRUE(enabled.unregister_service);
   EXPECT_FALSE(enabled.call_register);
+
+  EXPECT_FALSE(RemoveServiceAfterHiddenInstall(enabled, false));
+  EXPECT_TRUE(RemoveServiceAfterHiddenInstall(enabled, true));
+  EXPECT_FALSE(RemoveServiceAfterHiddenInstall(idle, true));
+  EXPECT_FALSE(RemoveServiceAfterHiddenInstall(idle, false));
 }
 
 }  // namespace

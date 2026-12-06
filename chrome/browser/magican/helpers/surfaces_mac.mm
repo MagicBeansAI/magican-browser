@@ -2369,8 +2369,7 @@ void PollAssistChip() {
       return;
     }
     ChipSample sample;
-    if (std::optional<FrontApp> front =
-            ReadChipFrontmost(policy.excluded_apps)) {
+    if (std::optional<FrontApp> front = ReadChipFrontmost(policy)) {
       sample = SampleChipTarget(*front, policy);
     }
     const ChipMotion motion =

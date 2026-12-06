@@ -27,10 +27,10 @@ void CollectHotkeyTarget(FrontApp& front);
 // No selected text and no value.
 std::optional<FrontApp> ReadInsertionFocus();
 
-// The chip poll. This process, the browser, the helper, and an excluded
-// app return before any window or element query.
-std::optional<FrontApp> ReadChipFrontmost(
-    const std::vector<std::string>& excluded_apps);
+// The chip poll. A disabled chip and hotkey-only return before any read.
+// This process, the browser, the helper, and an excluded app return
+// before the focused-text copy.
+std::optional<FrontApp> ReadChipFrontmost(const ChipPolicy& policy);
 
 // Finder Automation stays off the hotkey until the signed permission
 // checkpoint. The helper has no Apple Events usage string or entitlement.

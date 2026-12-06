@@ -618,18 +618,25 @@ CatalogChoice ChooseAssistCatalog(base::TimeTicks now,
   return choice;
 }
 
+bool ChipReadsFocusedText(const ChipPolicy& policy, std::string_view app) {
+  if (!policy.enabled || policy.explicit_hotkey_only) {
+    return false;
+  }
+  for (const std::string& excluded : policy.excluded_apps) {
+    if (base::EqualsCaseInsensitiveASCII(excluded, app)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 ChipSample SampleChipTarget(const FrontApp& front, const ChipPolicy& policy) {
   ChipSample sample;
-  if (!policy.enabled || policy.explicit_hotkey_only ||
-      !front.security_verified || front.bundle_id == kBrowserBundleId ||
+  if (!ChipReadsFocusedText(policy, front.app) || !front.security_verified ||
+      front.bundle_id == kBrowserBundleId ||
       front.bundle_id == kHelperBundleId ||
       IsSecureTextRole(front.role, front.subrole)) {
     return sample;
-  }
-  for (const std::string& excluded : policy.excluded_apps) {
-    if (base::EqualsCaseInsensitiveASCII(excluded, front.app)) {
-      return sample;
-    }
   }
   std::string state;
   if (policy.show_on_selected_text && front.has_selection &&
