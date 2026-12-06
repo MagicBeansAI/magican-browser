@@ -14,6 +14,8 @@ namespace magican::helpers {
 // This adapter captures with the signed accessory's own Screen Recording grant.
 const os::Capture& HelperCapture();
 
+// Availability of the macOS display capture API, independent of the TCC grant.
+bool HelperDisplayCaptureSupported();
 // The display and crop are pinned in the native surface. The source rectangle
 // uses display-local points with a top-left origin.
 void CaptureHelperDisplay(CGDirectDisplayID display,

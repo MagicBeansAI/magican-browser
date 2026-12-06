@@ -71,6 +71,22 @@ void DesktopDutyQueue::EnableScreenActions(std::string hud, std::string picker) 
   screen_picker_lease_ = std::move(picker);
 }
 
+void DesktopDutyQueue::SetLocalScreenCaptureReady(bool ready) {
+  base::AutoLock lock(lock_);
+  local_screen_capture_ready_ = ready;
+}
+
+bool DesktopDutyQueue::SupportsScreenAction(ScreenAction action) {
+  base::AutoLock lock(lock_);
+  if (!connected_ || screen_hud_lease_.empty()) {
+    return false;
+  }
+  if (action == ScreenAction::kAsk || action == ScreenAction::kRegion) {
+    return local_screen_capture_ready_ && !screen_picker_lease_.empty();
+  }
+  return true;
+}
+
 std::string DesktopDutyQueue::ScreenLease(bool picker) {
   base::AutoLock lock(lock_);
   if (!connected_) {
@@ -307,8 +323,13 @@ bool EnqueueScreenAction(DesktopDutyQueue& queue, ScreenAction action) {
 
 bool TriggerDesktopScreenAction(ScreenAction action) {
   const auto queue = ScreenQueue();
-  return queue && !queue->ScreenLease(false).empty() &&
+  return queue && queue->SupportsScreenAction(action) &&
          EnqueueScreenAction(*queue, action);
+}
+
+bool DesktopScreenActionAvailable(ScreenAction action) {
+  const auto queue = ScreenQueue();
+  return queue && queue->SupportsScreenAction(action);
 }
 
 bool DesktopScreenActionsAvailable() {

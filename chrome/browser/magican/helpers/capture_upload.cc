@@ -4,16 +4,33 @@
 
 #include "chrome/browser/magican/helpers/capture_upload.h"
 
+#include <optional>
 #include <utility>
 
 #include "base/base64.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
-#include "base/task/thread_pool.h"
 #include "base/uuid.h"
 
 namespace magican::helpers {
 namespace {
+
+void PostScreenCaptureResult(DesktopDutyQueue& queue, std::string id,
+                             std::string lease,
+                             std::optional<base::DictValue> staged,
+                             std::string_view error) {
+  auto body = base::DictValue()
+                  .Set("lease", std::move(lease))
+                  .Set("request_id", std::move(id))
+                  .Set("capture_enabled", true);
+  if (staged) {
+    body.Set("capture", std::move(*staged));
+  } else {
+    body.Set("error", error);
+  }
+  queue.Push({"desktop.screen_capture_present", std::move(body),
+              base::TimeTicks::Now() + base::Seconds(3), {}});
+}
 
 void Complete(scoped_refptr<DesktopDutyQueue> queue,
               std::string id,
@@ -32,14 +49,8 @@ void Complete(scoped_refptr<DesktopDutyQueue> queue,
     staged = stage.Run(std::move(metadata), std::move(bytes));
   }
   if (present) {
-    if (staged) {
-      queue->Push({"desktop.screen_capture_present",
-                   base::DictValue()
-                       .Set("lease", std::move(lease))
-                       .Set("capture_enabled", true)
-                       .Set("capture", std::move(*staged)),
-                   base::TimeTicks::Now() + base::Seconds(3), {}});
-    }
+    PostScreenCaptureResult(*queue, std::move(id), std::move(lease),
+                            std::move(staged), "screen_staging_failed");
     return;
   }
   base::DictValue payload;
@@ -58,21 +69,46 @@ void Complete(scoped_refptr<DesktopDutyQueue> queue,
 
 CaptureUpload::CaptureUpload(scoped_refptr<DesktopDutyQueue> queue,
                              ScreenCaptureStager stage,
-                             std::string lease)
+                             std::string lease,
+                             scoped_refptr<base::TaskRunner> staging_runner)
     : queue_(std::move(queue)),
       stage_(std::move(stage)),
-      lease_(std::move(lease)) {}
+      lease_(std::move(lease)),
+      staging_runner_(std::move(staging_runner)) {}
 
 CaptureUpload::~CaptureUpload() = default;
 
 void CaptureUpload::ArmScreenCapture(std::string id) {
   screen_id_ = std::move(id);
   screen_deadline_ = base::TimeTicks::Now() + base::Minutes(2);
+  screen_settled_ = false;
   if (presenting_) {
     id_.clear();
     base64_.clear();
     metadata_.clear();
   }
+}
+
+bool CaptureUpload::TakeScreenCaptureResult(std::string_view id) {
+  if (id.empty() || id != screen_id_ ||
+      base::TimeTicks::Now() >= screen_deadline_) {
+    return false;
+  }
+  screen_id_.clear();
+  return true;
+}
+
+void CaptureUpload::OnScreenCaptureFailure(const base::DictValue& payload) {
+  const auto* id = payload.FindString("capture_id");
+  const auto* lease = payload.FindString("lease");
+  const auto* error = payload.FindString("error");
+  if (!queue_ || !id || id->empty() || *id != screen_id_ || !lease ||
+      *lease != lease_ || !error || screen_settled_ ||
+      base::TimeTicks::Now() >= screen_deadline_) {
+    return;
+  }
+  screen_settled_ = true;
+  PostScreenCaptureResult(*queue_, *id, lease_, std::nullopt, *error);
 }
 
 void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
@@ -94,7 +130,8 @@ void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
   }
 
   const auto now = base::TimeTicks::Now();
-  if (present && (*id != screen_id_ || now >= screen_deadline_)) {
+  if (present &&
+      (*id != screen_id_ || screen_settled_ || now >= screen_deadline_)) {
     return;
   }
   if (!id_.empty() && now >= expires_) {
@@ -129,13 +166,11 @@ void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
 
   completed_id_ = id_;
   if (present) {
-    screen_id_.clear();
+    screen_settled_ = true;
   }
   // The engine round trip must not hold up helper heartbeats and voice.
-  base::ThreadPool::PostTask(
+  staging_runner_->PostTask(
       FROM_HERE,
-      {base::MayBlock(), base::WithBaseSyncPrimitives(),
-       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
       base::BindOnce(&Complete, queue_, std::exchange(id_, {}), lease_, stage_,
                      std::exchange(metadata_, {}), std::exchange(base64_, {}),
                      present));

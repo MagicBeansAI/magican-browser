@@ -20,6 +20,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -320,6 +321,76 @@ class HelperNotifications final : public os::Notifications {
 
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
 
+// Main-thread request identity, independent of the staged attachment's ID.
+// Keep it even when the HUD has not been constructed yet.
+struct ScreenCapturePresentation {
+  std::string id;
+  std::string hud_lease;
+
+  bool Matches(std::string_view request_id, std::string_view lease) const {
+    return !id.empty() && id == request_id && hud_lease == lease;
+  }
+
+  bool Take(std::string_view request_id, std::string_view lease) {
+    if (!Matches(request_id, lease)) {
+      return false;
+    }
+    *this = {};
+    return true;
+  }
+};
+
+ScreenCapturePresentation& PendingScreenPresentation() {
+  static base::NoDestructor<ScreenCapturePresentation> pending;
+  return *pending;
+}
+
+void ShowScreenCaptureFailure(std::string_view code) {
+  NSScreen* screen = FindScreen(0, false);
+  if (!screen) {
+    return;
+  }
+  NSString* message = @"Screen capture failed. Try again.";
+  if (code == "screen_capture_unsupported") {
+    message = @"Screen Ask and Region require macOS 14 or later.";
+  } else if (code == "screen_recording_unavailable") {
+    message = @"Allow Magican Desktop Helper in Screen Recording settings.";
+  } else if (code == "display_unavailable") {
+    message = @"The capture display is no longer available.";
+  } else if (code == "screen_staging_failed") {
+    message = @"Couldn’t send the screen capture to Magician.";
+  }
+
+  const NSRect work = screen.visibleFrame;
+  const CGFloat width = std::min<CGFloat>(388, NSWidth(work));
+  const NSRect frame = NSMakeRect(NSMidX(work) - width / 2,
+                                 NSMaxY(work) - 94, width, 60);
+  auto* panel = [MagicanSurfacePanel nonactivatingPanelWithContentRect:frame];
+  NSTextField* label = [NSTextField wrappingLabelWithString:message];
+  label.frame = NSInsetRect(NSMakeRect(0, 0, width, 60), 16, 10);
+  panel.level = NSFloatingWindowLevel;
+  panel.backgroundColor = NSColor.windowBackgroundColor;
+  panel.ignoresMouseEvents = YES;
+  [panel.contentView addSubview:label];
+  [panel orderFrontRegardless];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+    [panel close];
+  });
+}
+
+void EmitScreenCaptureFailure(
+    const base::RepeatingCallback<void(Message)>& emit,
+    const std::string& lease,
+    const std::string& id,
+    std::string_view error) {
+  emit.Run({Message::Kind::kEvent, 0, "screen.capture.failed",
+            base::DictValue()
+                .Set("capture_id", id)
+                .Set("lease", lease)
+                .Set("error", error)});
+}
+
 void CaptureScreenForHud(
     NSScreen* screen,
     CGRect source,
@@ -334,6 +405,10 @@ void CaptureScreenForHud(
              base::RepeatingCallback<void(Message)> emit,
              os::OsResult<os::WindowCapture> capture) {
             if (!capture) {
+              EmitScreenCaptureFailure(
+                  emit, lease, id,
+                  HasScreenRecordingGrant() ? "screen_capture_failed"
+                                            : "screen_recording_unavailable");
               return;
             }
             const auto& encoded = capture->base64;
@@ -855,9 +930,19 @@ void NoteAssistMenuOpen(bool open);
     [self abortInsert];
     [self dismissAssistPresentation];
   }
+  const bool was_visible = _wantsVisible;
   _wantsVisible = NO;
   if (_spec->kind == Kind::kHud) {
     _pendingScreenCapture = nil;
+    auto& pending = magican::helpers::PendingScreenPresentation();
+    if ((was_visible || _disposed || [state isEqualToString:@"failed"]) &&
+        pending.hud_lease == base::SysNSStringToUTF8(_lease)) {
+      pending = {};
+    }
+  } else if (_spec->kind == Kind::kPicker && !_pickerCaptureId.empty()) {
+    magican::helpers::PendingScreenPresentation().Take(
+        std::exchange(_pickerCaptureId, {}),
+        std::exchange(_pickerCaptureLease, {}));
   }
   [self setBlackboard:NO];
   if (_spec->kind == Kind::kAssist) {
@@ -1028,6 +1113,11 @@ void NoteAssistMenuOpen(bool open);
 - (void)failNavigation {
   _committed = NO;
   _browserPresented = NO;
+  if (_spec->kind == Kind::kPicker && _emitEvent && !_pickerCaptureId.empty()) {
+    magican::helpers::EmitScreenCaptureFailure(
+        _emitEvent, std::exchange(_pickerCaptureLease, {}),
+        std::exchange(_pickerCaptureId, {}), "screen_surface_unavailable");
+  }
   [self finishCapture:base::DictValue().Set("capture_id", _captureId)];
   [self hideWithState:@"failed"];
 }
@@ -1406,6 +1496,11 @@ void NoteAssistMenuOpen(bool open);
   NSScreen* screen = FindScreen(DisplayId(_screen), false);
   if (!screen || !NSEqualRects(screen.frame, _initialScreenFrame) ||
       screen.backingScaleFactor != _initialScreenScale) {
+    if (_emitEvent && !_pickerCaptureId.empty()) {
+      magican::helpers::EmitScreenCaptureFailure(
+          _emitEvent, std::exchange(_pickerCaptureLease, {}),
+          std::exchange(_pickerCaptureId, {}), "display_unavailable");
+    }
     [self hide];
     return nil;
   }
@@ -1436,7 +1531,6 @@ void NoteAssistMenuOpen(bool open);
   _selection.Set("y", top);
   _selection.Set("width", right - left);
   _selection.Set("height", bottom - top);
-  [self hide];
   if (_emitEvent && _browserPresented && !_pickerCaptureId.empty()) {
     const auto id = std::exchange(_pickerCaptureId, {});
     const auto lease = std::exchange(_pickerCaptureLease, {});
@@ -1452,14 +1546,21 @@ void NoteAssistMenuOpen(bool open);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 140 * NSEC_PER_MSEC),
                    dispatch_get_main_queue(), ^{
       MagicanDesktopSurface* surface = weakSelf;
-      if (surface && !surface->_disposed &&
-          CGRectEqualToRect(CGDisplayBounds(display), bounds) &&
+      if (!surface || surface->_disposed ||
+          !magican::helpers::PendingScreenPresentation().Matches(id, lease)) {
+        return;
+      }
+      if (CGRectEqualToRect(CGDisplayBounds(display), bounds) &&
           screen.backingScaleFactor == surface->_initialScreenScale) {
         magican::helpers::CaptureScreenForHud(screen, source, lease, id,
                                              surface->_emitEvent);
+      } else {
+        magican::helpers::EmitScreenCaptureFailure(
+            surface->_emitEvent, lease, id, "display_unavailable");
       }
     });
   }
+  [self hide];
   return NSNull.null;
 }
 
@@ -1717,8 +1818,6 @@ void NoteAssistMenuOpen(bool open);
     case Kind::kPicker:
       if ([command isEqualToString:@"cancel_screen_region_selection"]) {
         _selection.clear();
-        _pickerCaptureId.clear();
-        _pickerCaptureLease.clear();
         [self hide];
         return NSNull.null;
       }
@@ -2277,6 +2376,11 @@ Message Failure(const Message& request, const char* code) {
           base::DictValue().Set("code", code)};
 }
 
+Message ScreenCaptureRefusal(const Message& request, const char* code) {
+  ShowScreenCaptureFailure(code);
+  return Failure(request, code);
+}
+
 bool ValidLease(const std::string& lease) {
   return !lease.empty() && lease.size() <= 64 &&
          base::ContainsOnlyChars(lease, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL"
@@ -2633,7 +2737,11 @@ Message HandleSurfaceRequest(
   if (request.name == "desktop.ready") {
 #if defined(MAGICAN_HELPER_HAS_VOICE)
     if (params.empty() && HasSurfaceAssets(false)) {
-      return {Message::Kind::kResult, request.id, {}, {}};
+      return {Message::Kind::kResult,
+              request.id,
+              {},
+              base::DictValue().Set("local_screen_capture",
+                                    HelperDisplayCaptureSupported())};
     }
 #endif
     return Failure(request, "desktop_bundle_unavailable");
@@ -2727,23 +2835,48 @@ Message HandleSurfaceRequest(
     const auto* lease = params.FindString("lease");
     const auto* capture_lease = params.FindString("capture_lease");
     const auto* capture_id = params.FindString("capture_id");
+    const auto* request_id = params.FindString("request_id");
     const auto* capture = params.FindDict("capture");
+    const auto* error = params.FindString("error");
     if (!lease || !ValidLease(*lease) ||
         ((picker || ask) &&
          (!capture_id || !base::Uuid::ParseLowercase(*capture_id).is_valid() ||
-          !capture_lease || !ValidLease(*capture_lease))) ||
-        (!picker && !ask && !capture)) {
+          !capture_lease || !ValidLease(*capture_lease) ||
+          (ask && *lease != *capture_lease))) ||
+        (!picker && !ask && ((!capture && !error) || (capture && error) ||
+                             (error && !request_id)))) {
       return Failure(request, "invalid_screen_request");
     }
-    if ((ask || picker) && !HasScreenRecordingGrant()) {
-      return Failure(request, "screen_recording_unavailable");
+    if (ask || picker) {
+      if (PendingScreenPresentation().hud_lease == *capture_lease) {
+        PendingScreenPresentation() = {};
+        [Surfaces()[@"screen-region-picker"] hide];
+      }
+      if (!HelperDisplayCaptureSupported()) {
+        return ScreenCaptureRefusal(request, "screen_capture_unsupported");
+      }
+      if (!HasScreenRecordingGrant()) {
+        return ScreenCaptureRefusal(request, "screen_recording_unavailable");
+      }
+    } else if (request_id) {
+      if (!PendingScreenPresentation().Take(*request_id, *lease)) {
+        return Failure(request, "screen_capture_superseded");
+      }
+      if (error) {
+        ShowScreenCaptureFailure(*error);
+        return {Message::Kind::kResult, request.id, {}, {}};
+      }
+      if (!HasScreenRecordingGrant()) {
+        return ScreenCaptureRefusal(request, "screen_recording_unavailable");
+      }
     }
     if (ask) {
       const auto display = CGMainDisplayID();
       NSScreen* screen = FindScreen(display, true);
-      if (!screen || *lease != *capture_lease) {
-        return Failure(request, "display_unavailable");
+      if (!screen) {
+        return ScreenCaptureRefusal(request, "display_unavailable");
       }
+      PendingScreenPresentation() = {*capture_id, *capture_lease};
       const auto bounds = CGDisplayBounds(display);
       CaptureScreenForHud(
           screen, CGRectMake(0, 0, bounds.size.width, bounds.size.height),
@@ -2754,7 +2887,9 @@ Message HandleSurfaceRequest(
     NSString* lease_text = base::SysUTF8ToNSString(*lease);
     MagicanDesktopSurface* surface = Surfaces()[window_label];
     if (surface && ![surface.lease isEqualToString:lease_text]) {
-      return Failure(request, "surface_owned");
+      return picker || request_id
+                 ? ScreenCaptureRefusal(request, "surface_owned")
+                 : Failure(request, "surface_owned");
     }
     if (surface && picker) {
       // Pick on the display beneath the cursor for this invocation.
@@ -2772,6 +2907,10 @@ Message HandleSurfaceRequest(
                     params.FindBool("capture_enabled").value_or(false))},
           emit_state, emit_event);
       if (result.kind != Message::Kind::kResult) {
+        if (picker || request_id) {
+          const auto* code = result.payload.FindString("code");
+          ShowScreenCaptureFailure(code ? *code : "screen_surface_unavailable");
+        }
         return result;
       }
       surface = Surfaces()[window_label];
@@ -2782,13 +2921,19 @@ Message HandleSurfaceRequest(
       surface.browserPresented = YES;
       [surface show];
     }
-    if (surface && picker) {
-      [surface armPickerCapture:*capture_id lease:*capture_lease];
-    }
     if (!surface || [surface.state isEqualToString:@"failed"] ||
         (!picker && ![surface acceptBrowserEvent:@"screen-ask-capture"
                                          payload:JSONValue(*capture)])) {
-      return Failure(request, "screen_surface_unavailable");
+      return picker || request_id
+                 ? ScreenCaptureRefusal(request, "screen_surface_unavailable")
+                 : Failure(request, "screen_surface_unavailable");
+    }
+    if (picker) {
+      PendingScreenPresentation() = {*capture_id, *capture_lease};
+      [surface armPickerCapture:*capture_id lease:*capture_lease];
+    } else if (!request_id &&
+               PendingScreenPresentation().hud_lease == *lease) {
+      PendingScreenPresentation() = {};
     }
     return {Message::Kind::kResult, request.id, {}, {}};
   }
@@ -3148,6 +3293,7 @@ void SetSurfaceBrowserPid(pid_t pid) {
 
 void CloseSurfaces() {
   CHECK(NSThread.isMainThread);
+  PendingScreenPresentation() = {};
   for (MagicanDesktopSurface* surface in Surfaces().allValues) {
     [surface dispose];
   }

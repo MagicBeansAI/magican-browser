@@ -231,6 +231,13 @@ const os::Capture& HelperCapture() {
   return *capture;
 }
 
+bool HelperDisplayCaptureSupported() {
+  if (@available(macOS 14.0, *)) {
+    return NSClassFromString(@"SCScreenshotManager") != Nil;
+  }
+  return false;
+}
+
 void CaptureHelperDisplay(CGDirectDisplayID display,
                           CGRect display_bounds,
                           CGRect source,

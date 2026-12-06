@@ -204,6 +204,15 @@ under Magican Helper. The image moves in bounded chunks on the signed
 connection. The browser uploads it to the selected engine and returns only
 the staged attachment metadata to the HUD.
 
+Screen Ask and Region register only when the signed helper reports macOS
+display capture support and its own Screen Recording grant, and the browser
+has a capture stager. They capture the local display and keep a request ID
+through chunk receipt, staging and native HUD admission. A newer request,
+picker cancel or HUD dismissal prevents a late result from reopening the
+HUD. A failure for the current request shows a short native notice without
+taking focus. Clip and Watch retain their independently available engine
+recording controls.
+
 ## Voice and capture checkpoint
 
 Stage the same-architecture `libmagican_helper_voice.a` from Magician's

@@ -176,6 +176,10 @@ void DispatchEvent(const Message& message,
     capture->OnChunk(message.payload, message.name == "screen.capture.chunk");
     return;
   }
+  if (capture && message.name == "screen.capture.failed") {
+    capture->OnScreenCaptureFailure(message.payload);
+    return;
+  }
   if (message.name == kAssistGenerate || message.name == kAssistDismiss) {
     DispatchDesktopAssistEvent(message,
                                base::BindOnce(&RunBrowserAssistGenerate));
@@ -303,6 +307,7 @@ bool Supervise(Channel& channel,
     }
   }
   scoped_refptr<DesktopDutyQueue> duty_queue;
+  bool local_screen_capture_supported = false;
   if (desktop_duties) {
     deadline = base::TimeTicks::Now() + kPingTimeout;
     const auto result =
@@ -314,6 +319,8 @@ bool Supervise(Channel& channel,
       return false;
     }
     if (result->kind == Message::Kind::kResult) {
+      local_screen_capture_supported =
+          result->payload.FindBool("local_screen_capture").value_or(false);
       duty_queue = base::MakeRefCounted<DesktopDutyQueue>(
           orb_lease, notify_lease,
           surface_label == "overlay" ? lease : std::string());
@@ -344,7 +351,11 @@ bool Supervise(Channel& channel,
   if (!capture_lease.empty() && surface_label == "overlay") {
     checkpoint_surface.Set("capture", true);
   }
-  CaptureUpload capture(duty_queue, std::move(stage), capture_lease);
+  CaptureUpload capture(
+      duty_queue, std::move(stage), capture_lease,
+      base::ThreadPool::CreateTaskRunner(
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}));
   bool connected = true;
   std::optional<bool> notified_preference;
   if (!checkpoint_surface.empty()) {
@@ -436,8 +447,17 @@ bool Supervise(Channel& channel,
         },
         duty_queue));
   }
-  const auto refresh_permissions = [&request_voice, &voice] {
+  const auto refresh_permissions = [&] {
     auto reply = request_voice.Run("helper.permissions", {});
+    if (duty_queue) {
+      const auto* screen_recording =
+          reply && reply->kind == Message::Kind::kResult
+              ? reply->payload.FindString("screen_recording")
+              : nullptr;
+      duty_queue->SetLocalScreenCaptureReady(
+          local_screen_capture_supported && !capture_lease.empty() &&
+          screen_recording && *screen_recording == "granted");
+    }
     if (reply && reply->kind == Message::Kind::kResult) {
       UpdateHelperPermissions(reply->payload);
       if (const auto* microphone = reply->payload.FindString("microphone")) {
@@ -508,22 +528,34 @@ bool Supervise(Channel& channel,
       }
       const auto capture_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
       capture.ArmScreenCapture(capture_id);
-      return request_voice
-          .Run(action == ScreenAction::kRegion ? "desktop.screen_picker_open"
-                                               : "desktop.screen_capture_ask",
-               base::DictValue()
-                   .Set("lease", action == ScreenAction::kRegion
-                                     ? duty_queue->ScreenLease(true)
-                                     : capture_lease)
-                   .Set("capture_lease", capture_lease)
-                   .Set("capture_id", capture_id))
-          .has_value();
+      const auto reply = request_voice.Run(
+          action == ScreenAction::kRegion ? "desktop.screen_picker_open"
+                                          : "desktop.screen_capture_ask",
+          base::DictValue()
+              .Set("lease", action == ScreenAction::kRegion
+                                ? duty_queue->ScreenLease(true)
+                                : capture_lease)
+              .Set("capture_lease", capture_lease)
+              .Set("capture_id", capture_id));
+      if (reply && reply->kind == Message::Kind::kError) {
+        capture.TakeScreenCaptureResult(capture_id);
+        const auto* code = reply->payload.FindString("code");
+        if (code && (*code == "screen_recording_unavailable" ||
+                     *code == "screen_capture_unsupported")) {
+          duty_queue->SetLocalScreenCaptureReady(false);
+        }
+        LOG(WARNING) << "Magican local screen capture refused: "
+                     << (code ? *code : "invalid_reply");
+      }
+      return reply.has_value();
     }
     if (!duty_queue->BeginScreenAction()) {
       return true;
     }
     if (!base::ThreadPool::PostTask(
-            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
             base::BindOnce(
                 [](scoped_refptr<DesktopDutyQueue> queue,
                    ScreenActionRunner run, ScreenAction action,
@@ -647,6 +679,13 @@ bool Supervise(Channel& channel,
             break;
           }
         } else {
+          if (request->method == "desktop.screen_capture_present") {
+            if (const auto* request_id =
+                    request->body.FindString("request_id");
+                request_id && !capture.TakeScreenCaptureResult(*request_id)) {
+              continue;
+            }
+          }
           if (request->method == kAssistWatchEvent &&
               !host::HostGatewayServing()) {
             request->body.Set("running", false);
@@ -1041,10 +1080,15 @@ class SupervisorMac final : public Supervisor {
     if (generation != arming_generation_) {
       return;
     }
-    screen_shortcuts_.Update(!screen_shortcut_recording_ &&
-                                     DesktopScreenActionsAvailable()
-                                 ? saved.screen_shortcuts
-                                 : settings::ScreenShortcuts());
+    settings::ScreenShortcuts available;
+    if (!screen_shortcut_recording_) {
+      for (size_t i = 0; i < available.size(); ++i) {
+        if (DesktopScreenActionAvailable(static_cast<ScreenAction>(i))) {
+          available[i] = saved.screen_shortcuts[i];
+        }
+      }
+    }
+    screen_shortcuts_.Update(available);
     if (!from_preferences_) {
       return;
     }

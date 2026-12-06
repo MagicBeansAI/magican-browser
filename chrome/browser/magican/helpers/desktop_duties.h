@@ -88,6 +88,7 @@ enum class ScreenAction { kAsk, kRegion, kClip, kWatch };
 // Native menu and chord entry point. A disconnected duty queue refuses it.
 bool TriggerDesktopScreenAction(ScreenAction action);
 bool DesktopScreenActionsAvailable();
+bool DesktopScreenActionAvailable(ScreenAction action);
 
 inline constexpr size_t kCaptureMaxBytes = 1'350'000;
 inline constexpr size_t kCaptureChunkBytes = 24 * 1024;
@@ -132,6 +133,8 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
     return notify ? notify_lease_ : orb_lease_;
   }
   void EnableScreenActions(std::string hud, std::string picker);
+  void SetLocalScreenCaptureReady(bool ready);
+  bool SupportsScreenAction(ScreenAction action);
   std::string ScreenLease(bool picker);
   bool BeginScreenAction();
   void EndScreenAction();
@@ -162,6 +165,7 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::optional<base::DictValue> assist_probe_ GUARDED_BY(lock_);
   bool assist_busy_ GUARDED_BY(lock_) = false;
   bool screen_busy_ GUARDED_BY(lock_) = false;
+  bool local_screen_capture_ready_ GUARDED_BY(lock_) = false;
   std::string screen_hud_lease_ GUARDED_BY(lock_);
   std::string screen_picker_lease_ GUARDED_BY(lock_);
   std::deque<DesktopRequest> requests_ GUARDED_BY(lock_);
