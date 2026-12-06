@@ -30,6 +30,7 @@
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/runtime/activation_restart.h"
+#include "chrome/browser/magican/runtime/connect_route_operation.h"
 #include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
@@ -781,11 +782,11 @@ Reply UninstallNow(const UninstallRequest& request) {
   return Reply(base::Value(std::move(*summary)));
 }
 
-Reply FromEnvSnapshot(base::expected<base::DictValue, std::string> snapshot) {
-  if (!snapshot.has_value()) {
-    return Reply(base::unexpected(std::move(snapshot.error())));
+Reply FromRuntimeDictionary(base::expected<base::DictValue, std::string> value) {
+  if (!value.has_value()) {
+    return Reply(base::unexpected(std::move(value.error())));
   }
-  return Reply(base::Value(std::move(*snapshot)));
+  return Reply(base::Value(std::move(*value)));
 }
 
 // get_environment_snapshot (env_file.rs:57-61), on its own pool task: the
@@ -798,7 +799,7 @@ Reply ReadEnvironmentNow() {
   if (!file.has_value()) {
     return Reply(base::unexpected(std::move(file.error())));
   }
-  return FromEnvSnapshot(ReadEnvSnapshot(*file));
+  return FromRuntimeDictionary(ReadEnvSnapshot(*file));
 }
 
 // save_environment_value (env_file.rs:77-86) after DecideInvoke, on the
@@ -815,7 +816,7 @@ Reply SaveEnvironmentValueNow(const EnvValueEdit& edit) {
   if (!file.has_value()) {
     return Reply(base::unexpected(std::move(file.error())));
   }
-  return FromEnvSnapshot(SaveEnvValue(*file, edit));
+  return FromRuntimeDictionary(SaveEnvValue(*file, edit));
 }
 
 // get_uninstall_data_paths (commands.rs:1545-1547), on its own pool task: a
@@ -1148,6 +1149,63 @@ void RuntimeLifecycleService::SaveEnvironmentValueLeased(
     // Only during shutdown. The callback went with the refused task.
     EndMutation();
   }
+}
+
+void RuntimeLifecycleService::GetConnectRouteStatus(Factory factory,
+                                                    ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!connect_route_reads_.Join(std::move(callback))) {
+    return;
+  }
+  connect_route_read_ = std::make_unique<ConnectRouteOperation>(
+      std::move(factory),
+      base::ThreadPool::CreateSequencedTaskRunner(kBlockingTraits),
+      std::nullopt, base::BindOnce(&RuntimeLifecycleService::OnConnectRouteRead,
+                                  weak_factory_.GetWeakPtr()));
+  connect_route_read_->Start();
+}
+
+void RuntimeLifecycleService::OnConnectRouteRead(
+    base::expected<base::DictValue, std::string> result) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  connect_route_read_.reset();
+  connect_route_reads_.Finish(FromRuntimeDictionary(std::move(result)));
+}
+
+void RuntimeLifecycleService::SetConnectRoute(ConnectRouteSelection selection,
+                                              Factory factory,
+                                              ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (busy_) {
+    std::move(callback).Run(Reply(base::unexpected(kBusyText)));
+    return;
+  }
+  busy_ = true;
+  RunMutation(
+      std::move(callback),
+      base::BindOnce(&RuntimeLifecycleService::SetConnectRouteLeased,
+                     weak_factory_.GetWeakPtr(), std::move(selection),
+                     std::move(factory)));
+}
+
+void RuntimeLifecycleService::SetConnectRouteLeased(
+    ConnectRouteSelection selection,
+    Factory factory,
+    ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  connect_route_write_ = std::make_unique<ConnectRouteOperation>(
+      std::move(factory), task_runner_, std::move(selection),
+      base::BindOnce(&RuntimeLifecycleService::OnConnectRouteWritten,
+                     weak_factory_.GetWeakPtr(), std::move(callback)));
+  connect_route_write_->Start();
+}
+
+void RuntimeLifecycleService::OnConnectRouteWritten(
+    ReplyCallback callback,
+    base::expected<base::DictValue, std::string> result) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  connect_route_write_.reset();
+  OnCommandDone(std::move(callback), FromRuntimeDictionary(std::move(result)));
 }
 
 void RuntimeLifecycleService::OnUpdateFacts(Factory factory,
