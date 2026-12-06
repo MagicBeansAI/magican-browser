@@ -89,5 +89,40 @@ TEST(DesktopDutiesTest, RegisteredShellHandlesOpenAppAndNotifyCount) {
   EXPECT_FALSE(queue->Take());
 }
 
+TEST(DesktopDutiesTest, BrowserAssistRequiresProofBeforeChangingPresentation) {
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  PublishDesktopDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(
+      base::BindOnce(&PublishDesktopDutyQueue, nullptr));
+  const auto current = queue->BeginAssistPresentation();
+  ASSERT_TRUE(queue->InstallAssistProbe(current, base::DictValue()));
+
+  EXPECT_FALSE(DispatchDesktopHelperRoute(
+      "POST", "/host/contextual-assist/open", base::DictValue(), true,
+      base::ListValue(), base::BindOnce([](DesktopRouteReply) {
+        ADD_FAILURE() << "A request without a browser probe cannot open Assist";
+      })));
+  EXPECT_FALSE(DispatchDesktopHelperRoute(
+      "POST", "/host/contextual-assist/open",
+      base::DictValue().Set("browserAssistProbe", "fake").Set("state", "page"),
+      true, base::ListValue(), base::BindOnce([](DesktopRouteReply) {
+        ADD_FAILURE() << "Only the browser's pinned context may reach Assist";
+      })));
+  EXPECT_TRUE(queue->IsAssistCurrent(current));
+  EXPECT_FALSE(queue->Take());
+}
+
+TEST(DesktopDutiesTest, ExpiredBrowserAssistKeepsTheExistingPresentation) {
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  const auto current = queue->BeginAssistPresentation();
+  ASSERT_TRUE(queue->InstallAssistProbe(current, base::DictValue()));
+
+  EXPECT_FALSE(queue->PushBrowserAssist(
+      base::DictValue(), base::DictValue(), base::TimeTicks::Now(),
+      base::BindOnce([](DesktopRouteReply) {})));
+  EXPECT_TRUE(queue->IsAssistCurrent(current));
+  EXPECT_FALSE(queue->Take());
+}
+
 }  // namespace
 }  // namespace magican::helpers

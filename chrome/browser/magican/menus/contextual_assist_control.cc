@@ -318,7 +318,7 @@ bool MatchesTarget(const ContextualAssistCaptureTarget& target,
 // probe does not replace the document of an open helper presentation.
 struct PendingMenuProbe {
   scoped_refptr<ForegroundDocument> target;
-  base::DictValue probe;
+  base::DictValue menu_context;
   std::string token;
   base::TimeTicks expires;
   base::CallbackListSubscription no_ai_tab_subscription;
@@ -515,23 +515,16 @@ std::optional<std::string> PrepareContextualAssistMenuProbe(
     return std::nullopt;
   }
   const auto& tab = (*target)->snapshot();
-  const auto* state = menu_context.FindString("state");
-  if (!state || menu_context.FindInt("tabId") != tab.identity.tab_id) {
+  if (!menu_context.FindString("state") ||
+      menu_context.FindInt("tabId") != tab.identity.tab_id) {
     return std::nullopt;
   }
-  base::DictValue probe;
-  probe.Set("tabId", tab.identity.tab_id);
-  probe.Set("tabUrl", tab.url.spec());
-  probe.Set("tabTitle", tab.title);
-  probe.Set("frameUrl", frame.GetLastCommittedURL().spec());
-  probe.Set("state", *state);
-  if (const auto* text = menu_context.FindString("contextText")) {
-    probe.Set("contextText", *text);
-  }
+  auto pinned_context = menu_context.Clone();
+  pinned_context.Set("frameUrl", frame.GetLastCommittedURL().spec());
   std::string token = base::UnguessableToken::Create().ToString();
   constexpr auto kMenuProbeLifetime = base::Seconds(20);
   pending.emplace(PendingMenuProbe{std::move(*target),
-                                   std::move(probe),
+                                   std::move(pinned_context),
                                    token,
                                    base::TimeTicks::Now() + kMenuProbeLifetime,
                                    {}});
@@ -557,24 +550,38 @@ std::optional<std::string> PrepareContextualAssistMenuProbe(
   return token;
 }
 
-std::optional<base::DictValue> TakeContextualAssistMenuProbe(
+bool AdmitContextualAssistMenuProbe(
     Profile* profile,
-    std::string_view token) {
+    std::string_view token,
+    base::FunctionRef<bool(base::DictValue, base::DictValue)> admit) {
   auto& pending = PendingMenuAdmission();
   if (!pending || pending->token != token) {
-    return std::nullopt;
+    return false;
   }
   auto request = std::move(*pending);
   pending.reset();
   if (base::TimeTicks::Now() >= request.expires ||
       !request.target->IsForProfile(profile) ||
       !request.target->FailureReason().empty()) {
-    return std::nullopt;
+    return false;
   }
   request.target->SealProbe(nullptr);
-  SetCaptureIdentityFields(request.probe, request.target->snapshot());
+  const auto& tab = request.target->snapshot();
+  base::DictValue probe;
+  SetCaptureIdentityFields(probe, tab);
+  probe.Set("tabId", tab.identity.tab_id);
+  probe.Set("tabUrl", tab.url.spec());
+  probe.Set("tabTitle", tab.title);
+  probe.Set("frameUrl", *request.menu_context.FindString("frameUrl"));
+  probe.Set("state", *request.menu_context.FindString("state"));
+  if (const auto* text = request.menu_context.FindString("contextText")) {
+    probe.Set("contextText", *text);
+  }
+  if (!admit(std::move(request.menu_context), std::move(probe))) {
+    return false;
+  }
   LastMenuProbe() = std::move(request.target);
-  return std::move(request.probe);
+  return true;
 }
 
 bool HasCurrentContextualAssistProbe(

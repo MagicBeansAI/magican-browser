@@ -47,17 +47,16 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
         semantics {
           sender: "Magican context menu"
           description:
-            "Asks the Magican desktop app, on this computer, to open its "
-            "contextual assist for the page or the selected text, as the "
-            "Magician extension's Ask Magican menu did."
+            "Asks the local Magican host to open contextual Assist for the "
+            "page or selected text."
           trigger:
             "The user picks 'Magican' or 'Ask Magican about this page' in "
             "the page context menu."
           data:
-            "The page URL and title, the frame URL, the tab and window ids, "
-            "the window centre, a one-time browser probe token on macOS, and "
-            "for 'Magican' the selected text or the "
-            "focused field's text (never a password or other secure field)."
+            "On macOS, a one-time browser probe token. The browser retains "
+            "the page and selection context for its signed helper. Other "
+            "callers pass the URL, title, tab and window details, and any "
+            "selected or editable text from a non-secure field."
           destination: LOCAL
           internal {
             contacts {
@@ -77,8 +76,7 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
             "--disable-features=MagicanNativeAutomation turns it off) and "
             "the user picks the item."
           policy_exception_justification:
-            "A loopback call to the user's own desktop app; nothing leaves "
-            "the computer."
+            "A loopback call to the user's own Magican host."
         })");
 
 std::optional<std::string> ReadHostToken(const base::FilePath& path) {
@@ -111,7 +109,7 @@ std::optional<std::string> ReadGatewayToken() {
 void SendOpen(base::DictValue payload, std::optional<std::string> token) {
   if (!token) {
     LOG(WARNING) << "magican menus: no host gateway token in the run "
-                    "directory; is Magican Desktop running?";
+                    "directory";
     return;
   }
   if (!g_browser_process) {

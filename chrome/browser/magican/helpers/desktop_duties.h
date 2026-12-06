@@ -73,6 +73,12 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
  public:
   DesktopDutyQueue(std::string orb_lease, std::string notify_lease);
   bool Push(DesktopRequest request);
+  // Reserve the browser presentation and queue its open together. A stale
+  // or rejected open must leave the current presentation intact.
+  bool PushBrowserAssist(base::DictValue params,
+                         base::DictValue probe,
+                         base::TimeTicks deadline,
+                         DesktopRouteCallback reply);
   std::optional<DesktopRequest> Take();
   bool connected();
   std::string_view SurfaceLease(bool assist) const {
