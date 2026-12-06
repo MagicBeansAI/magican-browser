@@ -113,6 +113,20 @@ source_set("draw_tutor") {
   ]
 }
 
+# Notch Orb presentation and geometry. The window stub declines
+# magician-notch-orb. The geometry source reports no notch. The shell
+# unit tests link this.
+source_set("orb") {
+  sources = [
+    "orb_session.cc",
+    "orb_session.h",
+  ]
+  public_deps = [
+    ":draw_tutor",
+    "//base",
+  ]
+}
+
 # Pure menu-bar item logic: the menu's composition and the count's text.
 source_set("tray") {
   sources = [
@@ -159,6 +173,7 @@ source_set("shell") {
     ":app_path",
     ":draw_tutor",
     ":hud",
+    ":orb",
     "//chrome/app:generated_resources",
     "//chrome/browser:browser_process",
     "//chrome/browser:file_select_helper",
@@ -222,6 +237,7 @@ source_set("unit_tests") {
   sources = [
     "draw_tutor_session_unittest.cc",
     "hud_session_unittest.cc",
+    "orb_session_unittest.cc",
     "magican_app_path_unittest.cc",
     "magican_os_url_rules_unittest.cc",
     "magican_quick_box_unittest.cc",
@@ -231,6 +247,7 @@ source_set("unit_tests") {
     ":app_path",
     ":draw_tutor",
     ":hud",
+    ":orb",
     ":os_url_rules",
     ":shell",
     ":tray",

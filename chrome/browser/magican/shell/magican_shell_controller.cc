@@ -26,6 +26,7 @@
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/draw_tutor_session.h"
 #include "chrome/browser/magican/shell/hud_session.h"
+#include "chrome/browser/magican/shell/orb_session.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
 #include "chrome/browser/magican/shell/magican_attention_window.h"
 #include "chrome/browser/magican/shell/magican_os_url_rules.h"
@@ -476,6 +477,14 @@ void MagicanShellController::Start(Profile* profile) {
   auto* draw_engine = draw_engine_.get();
   draw_tutor_ = std::make_unique<DrawTutorSession>(draw_window, draw_engine);
   draw_tutor_->SetHudSession(hud_session_.get());
+  // The notch window is declined until lane H. Geometry stays notchless
+  // until a screen reader is installed. Start does not show the orb.
+  orb_window_ = std::make_unique<StubNotchOrbAcquisition>();
+  orb_geometry_ = std::make_unique<AbsentNotchGeometry>();
+  auto* orb_window = orb_window_.get();
+  auto* orb_geometry = orb_geometry_.get();
+  orb_session_ = std::make_unique<OrbSession>(orb_window, orb_geometry);
+  orb_session_->SetTutorSession(draw_tutor_.get());
   tray_actions_ = std::make_unique<StubTrayActionHandler>();
   quick_box_ = std::make_unique<MagicanQuickBox>(profile);
   quick_box_->SetHudSession(hud_session_.get());
@@ -664,6 +673,13 @@ void MagicanShellController::Stop() {
     quick_box_->SetHudSession(nullptr);
   }
   quick_box_.reset();
+  // The orb session reads the draw session, so it goes first.
+  if (orb_session_) {
+    orb_session_->SetTutorSession(nullptr);
+  }
+  orb_session_.reset();
+  orb_geometry_.reset();
+  orb_window_.reset();
   // The draw session holds the HUD session, so it goes first.
   if (draw_tutor_) {
     draw_tutor_->SetHudSession(nullptr);

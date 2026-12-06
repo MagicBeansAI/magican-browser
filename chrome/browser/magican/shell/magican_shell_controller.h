@@ -53,6 +53,9 @@ class HudSession;
 class HudWindowAcquisition;
 class MagicanAttentionWindow;
 class MagicanQuickBox;
+class NotchGeometrySource;
+class NotchOrbAcquisition;
+class OrbSession;
 class TrayActionHandler;
 
 // Magican: the browser-process owner of Magican's desktop surfaces when every
@@ -254,12 +257,16 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
   // Declared before `quick_box_` so the box is destroyed first. It holds
   // a raw pointer at the HUD session. The draw session is declared after
-  // the two seams it points at, so those outlive it.
+  // the two seams it points at, so those outlive it. The orb session
+  // follows the draw session it reads and the notch seams it points at.
   std::unique_ptr<HudWindowAcquisition> hud_window_;
   std::unique_ptr<HudSession> hud_session_;
   std::unique_ptr<DrawOverlayAcquisition> draw_window_;
   std::unique_ptr<DrawTutorEngine> draw_engine_;
   std::unique_ptr<DrawTutorSession> draw_tutor_;
+  std::unique_ptr<NotchOrbAcquisition> orb_window_;
+  std::unique_ptr<NotchGeometrySource> orb_geometry_;
+  std::unique_ptr<OrbSession> orb_session_;
   std::unique_ptr<TrayActionHandler> tray_actions_;
   std::unique_ptr<MagicanQuickBox> quick_box_;
   // Created on the first attention request.
