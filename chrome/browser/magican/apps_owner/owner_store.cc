@@ -36,6 +36,7 @@ namespace {
 
 constexpr int kDirFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
 constexpr int kFileFlags = O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+constexpr char kDesktopAppData[] = "ai.magicbeans.magican.desktop";
 
 bool LeafName(std::string_view name) {
   return !name.empty() && name.size() <= 128 && name != "." && name != ".." &&
@@ -152,6 +153,22 @@ base::expected<StateDirectory, StoreError> StateDirectory::OpenAppData(
   return StateDirectory(std::move(directory));
 }
 
+base::expected<StateDirectory, StoreError> StateDirectory::OpenDesktopAppData() {
+  const base::FilePath home = base::GetHomeDir();
+  if (!home.IsAbsolute()) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  auto support = OpenAppData(
+      home.AppendASCII("Library").AppendASCII("Application Support"));
+  if (!support) {
+    return base::unexpected(support.error());
+  }
+  // A fresh browser can initialize the directory without the Tauri app.
+  // Existing installs may already have an owner-readable app-data directory.
+  return support->OpenChild(kDesktopAppData, /*create=*/true,
+                            /*private_directory=*/false);
+}
+
 base::expected<StateDirectory, StoreError> StateDirectory::Duplicate() const {
   base::ScopedFD copy(HANDLE_EINTR(fcntl(directory_.get(), F_DUPFD_CLOEXEC, 0)));
   if (!copy.is_valid()) {
@@ -163,6 +180,13 @@ base::expected<StateDirectory, StoreError> StateDirectory::Duplicate() const {
 base::expected<StateDirectory, StoreError> StateDirectory::OpenPrivateChild(
     std::string_view name,
     bool create) const {
+  return OpenChild(name, create, /*private_directory=*/true);
+}
+
+base::expected<StateDirectory, StoreError> StateDirectory::OpenChild(
+    std::string_view name,
+    bool create,
+    bool private_directory) const {
   if (!LeafName(name)) {
     return base::unexpected(StoreError::kInvalid);
   }
@@ -174,7 +198,7 @@ base::expected<StateDirectory, StoreError> StateDirectory::OpenPrivateChild(
   }
   base::ScopedFD directory(
       HANDLE_EINTR(openat(directory_.get(), leaf.c_str(), kDirFlags)));
-  if (!DirectoryAllowed(directory.get(), /*private_directory=*/true) ||
+  if (!DirectoryAllowed(directory.get(), private_directory) ||
       (create && !Sync())) {
     return base::unexpected(StoreError::kUnavailable);
   }
@@ -357,13 +381,41 @@ base::expected<base::ScopedFD, StoreError> OwnerStore::AcquireCuaIoLease(
   return coordination_.AcquireCuaIoLease(deadline, wake_fd, cancel_fd);
 }
 
+base::expected<base::ScopedFD, StoreError> AcquireDesktopCuaIoLease(
+    base::TimeTicks deadline,
+    int wake_fd,
+    int cancel_fd) {
+  auto data = StateDirectory::OpenDesktopAppData();
+  if (!data) {
+    return base::unexpected(data.error());
+  }
+  auto coordination = data->OpenPrivateChild(kOwnerDirectory, /*create=*/true);
+  if (!coordination) {
+    return base::unexpected(coordination.error());
+  }
+  return coordination->AcquireCuaIoLease(deadline, wake_fd, cancel_fd);
+}
+
+base::expected<OwnerStore, StoreError> OwnerStore::OpenForBrowser() {
+  auto data = StateDirectory::OpenDesktopAppData();
+  if (!data) {
+    return base::unexpected(data.error());
+  }
+  return OpenForBrowser(std::move(*data));
+}
+
 base::expected<OwnerStore, StoreError> OwnerStore::OpenForBrowser(
     const base::FilePath& app_data) {
   auto data = StateDirectory::OpenAppData(app_data);
   if (!data) {
     return base::unexpected(data.error());
   }
-  auto coordination = data->OpenPrivateChild(kOwnerDirectory);
+  return OpenForBrowser(std::move(*data));
+}
+
+base::expected<OwnerStore, StoreError> OwnerStore::OpenForBrowser(
+    StateDirectory app_data) {
+  auto coordination = app_data.OpenPrivateChild(kOwnerDirectory);
   if (!coordination) {
     return base::unexpected(coordination.error());
   }
@@ -379,7 +431,7 @@ base::expected<OwnerStore, StoreError> OwnerStore::OpenForBrowser(
   if (!marker) {
     return base::unexpected(marker.error());
   }
-  return OwnerStore(std::move(*lock), std::move(*data),
+  return OwnerStore(std::move(*lock), std::move(app_data),
                     std::move(*coordination));
 }
 

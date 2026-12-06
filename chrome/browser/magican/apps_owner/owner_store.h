@@ -41,6 +41,8 @@ class StateDirectory {
 
   static base::expected<StateDirectory, StoreError> OpenAppData(
       const base::FilePath& path);
+  // The fixed macOS root shared by the legacy AX and typed Apps owners.
+  static base::expected<StateDirectory, StoreError> OpenDesktopAppData();
   base::expected<StateDirectory, StoreError> Duplicate() const;
   base::expected<StateDirectory, StoreError> OpenPrivateChild(
       std::string_view name,
@@ -65,11 +67,22 @@ class StateDirectory {
  private:
   friend class OwnerStore;
   explicit StateDirectory(base::ScopedFD directory);
+  base::expected<StateDirectory, StoreError> OpenChild(
+      std::string_view name,
+      bool create,
+      bool private_directory) const;
   base::expected<base::ScopedFD, StoreError> TryExclusiveLock(
       std::string_view name) const;
 
   base::ScopedFD directory_;
 };
+
+// Physical desktop I/O through the local Host AX handler. Edge AX uses the
+// same handler. Typed actions already holding OwnerStore acquire below.
+base::expected<base::ScopedFD, StoreError> AcquireDesktopCuaIoLease(
+    base::TimeTicks deadline,
+    int wake_fd,
+    int cancel_fd = -1);
 
 // The marker is operator-owned. A browser lease is usable only after the
 // marker has been checked while holding the same lock as Desktop.
@@ -81,6 +94,7 @@ class OwnerStore {
 
   static base::expected<OwnerStore, StoreError> OpenForBrowser(
       const base::FilePath& app_data);
+  static base::expected<OwnerStore, StoreError> OpenForBrowser();
 
   // A child owner keeps the same open-file-description lock alive.
   base::ScopedFD HoldLease() const;
@@ -94,6 +108,8 @@ class OwnerStore {
   const StateDirectory& coordination() const { return coordination_; }
 
  private:
+  static base::expected<OwnerStore, StoreError> OpenForBrowser(
+      StateDirectory app_data);
   OwnerStore(base::ScopedFD lock,
              StateDirectory app_data,
              StateDirectory coordination);

@@ -320,22 +320,7 @@ RouteReply RunLegacyAx(std::string_view action,
   }
   return RunLegacyAxWithLock(action, args, lifecycle, wake_fd);
 #else
-  const auto home = base::GetHomeDir();
-  if (!home.IsAbsolute()) {
-    return Error("CuaDriver desktop I/O lock unavailable");
-  }
-  const auto app_data =
-      apps_owner::StateDirectory::OpenAppData(home.AppendASCII(
-          "Library/Application Support/ai.magicbeans.magican.desktop"));
-  if (!app_data) {
-    return Error("CuaDriver desktop I/O lock unavailable");
-  }
-  const auto coordination =
-      app_data->OpenPrivateChild(apps_owner::kOwnerDirectory, /*create=*/true);
-  if (!coordination) {
-    return Error("CuaDriver desktop I/O lock unavailable");
-  }
-  const auto lease = coordination->AcquireCuaIoLease(deadline, wake_fd);
+  const auto lease = apps_owner::AcquireDesktopCuaIoLease(deadline, wake_fd);
   if (!lease) {
     return Error("CuaDriver wait cancelled, unavailable, or timed out");
   }
