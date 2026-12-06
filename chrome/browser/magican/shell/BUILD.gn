@@ -89,6 +89,17 @@ if (is_linux) {
   }
 }
 
+# HUD session state and the signed-window seam. The stub acquires nothing.
+# The shell unit tests link this, not :shell.
+source_set("hud") {
+  sources = [
+    "hud_session.cc",
+    "hud_session.h",
+    "hud_window.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
 # Pure menu-bar item logic: the menu's composition and the count's text.
 source_set("tray") {
   sources = [
@@ -133,6 +144,7 @@ source_set("shell") {
 
   deps = [
     ":app_path",
+    ":hud",
     "//chrome/app:generated_resources",
     "//chrome/browser:browser_process",
     "//chrome/browser:file_select_helper",
@@ -142,6 +154,7 @@ source_set("shell") {
     "//chrome/browser/lifetime",
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/host",
+    "//chrome/browser/magican/runtime:runtime",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/prefs",
     "//chrome/browser/profiles:profile_manager",
@@ -160,6 +173,7 @@ source_set("shell") {
 
     # safe_browsing_triggered_popup_blocker.h pulls in its generated protos.
     "//components/safe_browsing/core/browser/db:util",
+    "//services/network/public/cpp",
     "//components/vector_icons",
     "//skia",
     "//third_party/blink/public/common",
@@ -189,12 +203,14 @@ source_set("shell") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "hud_session_unittest.cc",
     "magican_app_path_unittest.cc",
     "magican_os_url_rules_unittest.cc",
     "magican_tray_unittest.cc",
   ]
   deps = [
     ":app_path",
+    ":hud",
     ":os_url_rules",
     ":tray",
     "//base",

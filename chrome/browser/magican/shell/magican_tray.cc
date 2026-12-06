@@ -7,12 +7,15 @@
 #include <algorithm>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "base/logging.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/utf_string_conversions.h"
 #include "chrome/grit/generated_resources.h"
 #include "ui/base/l10n/l10n_util.h"
 
@@ -20,6 +23,42 @@ namespace magican::shell {
 
 namespace {
 
+std::string DictString(const base::DictValue& dict, std::string_view key) {
+  const std::string* value = dict.FindString(key);
+  return value ? *value : std::string();
+}
+
+const char* TrayActionToken(TrayAction action) {
+  switch (action) {
+    case TrayAction::kOrbToggle:
+      return "orb_toggle";
+    case TrayAction::kOrbTalk:
+      return "orb_talk";
+    case TrayAction::kOrbPause:
+      return "orb_pause";
+    case TrayAction::kScreenAsk:
+      return "screen_ask";
+    case TrayAction::kScreenRegion:
+      return "screen_region";
+    case TrayAction::kScreenClip:
+      return "screen_clip";
+    case TrayAction::kScreenWatch:
+      return "screen_watch";
+    case TrayAction::kRestartMagicianBackend:
+      return "restart_magician_backend";
+    case TrayAction::kStopMagicianBackend:
+      return "stop_magician_backend";
+    case TrayAction::kRestartSupervisor:
+      return "restart_supervisor";
+    case TrayAction::kStopSupervisor:
+      return "stop_supervisor";
+    case TrayAction::kRestartUiDevServer:
+      return "restart_ui_dev_server";
+    case TrayAction::kStopUiDevServer:
+      return "stop_ui_dev_server";
+  }
+  NOTREACHED();
+}
 
 }  // namespace
 
@@ -93,6 +132,21 @@ bool TrayMenu::SetOwned(DutyId duty, bool owned) {
   return false;
 }
 
+std::vector<int> TrayMenu::CommandIdsFor(DutyId duty) const {
+  for (const Duty& duty_row : duties_) {
+    if (duty_row.id != duty) {
+      continue;
+    }
+    std::vector<int> ids;
+    ids.reserve(duty_row.items.size());
+    for (const auto& entry : duty_row.items) {
+      ids.push_back(entry.first);
+    }
+    return ids;
+  }
+  return {};
+}
+
 std::vector<int> TrayMenu::Layout() const {
   struct Shown {
     TraySlot slot;
@@ -140,6 +194,22 @@ const TrayItem* TrayMenu::FindItem(int command_id) const {
   return nullptr;
 }
 
+bool TrayMenu::SetLabel(int command_id, std::u16string label) {
+  for (Duty& duty : duties_) {
+    for (auto& entry : duty.items) {
+      if (entry.first != command_id) {
+        continue;
+      }
+      if (entry.second.label == label) {
+        return false;
+      }
+      entry.second.label = std::move(label);
+      return true;
+    }
+  }
+  return false;
+}
+
 bool TrayMenu::Execute(int command_id) const {
   const TrayItem* item = FindItem(command_id);
   if (!item) {
@@ -162,6 +232,51 @@ std::u16string PendingApprovalTitle(int count) {
         {base::NumberToString16(kMaxShownPendingApprovals), u"+"});
   }
   return base::NumberToString16(count);
+}
+
+TrayStatusLabels TrayLabelsFromStatus(const base::DictValue& status) {
+  TrayStatusLabels labels;
+  const bool needs_setup = status.FindBool("needs_setup").value_or(false);
+  if (needs_setup) {
+    labels.status = u"Setup required";
+  } else {
+    const std::string health = DictString(status, "health");
+    if (health.empty()) {
+      labels.status = u"Magican";
+    } else {
+      labels.status =
+          base::UTF8ToUTF16(base::StrCat({"Magican · ", health}));
+    }
+  }
+
+  const bool managed = status.FindBool("runtime_managed").value_or(false);
+  const std::string name = DictString(status, "runtime_name");
+  // "none" is the container placement with no tool (container_runtime.cc).
+  // It is not a runtime the menu should name.
+  if (managed && name == "Native services") {
+    labels.runtime = u"Runtime: Native services";
+  } else if (managed && !name.empty() && name != "none") {
+    const std::string text =
+        base::StrCat({"Runtime: Container (", name, ")"});
+    labels.runtime = base::UTF8ToUTF16(text);
+  } else if (managed) {
+    labels.runtime = u"Runtime: Container managed";
+  } else if (name == "local services") {
+    labels.runtime = u"Runtime: Local supervisor";
+  } else {
+    labels.runtime = u"Runtime: External engine";
+  }
+  return labels;
+}
+
+StubTrayActionHandler::~StubTrayActionHandler() = default;
+
+bool StubTrayActionHandler::Run(TrayAction action) {
+  last_ = action;
+  ++run_count_;
+  // Stable token only. The row does not carry a path or a command line.
+  LOG(INFO) << "magican.tray." << TrayActionToken(action);
+  return false;
 }
 
 std::u16string TrayToolTip(int count) {

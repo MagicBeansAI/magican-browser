@@ -10,6 +10,7 @@
 
 #include "base/functional/callback_helpers.h"
 #include "base/test/bind.h"
+#include "base/values.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -79,7 +80,10 @@ TEST(MagicanTrayTest, DutyIsHiddenUntilOwned) {
 }
 
 TEST(MagicanTrayTest, TodaysMenu) {
-  // The shell's own items and this lane's, as the browser shows them now.
+  // The shell's own items. Start() also owns a surface duty (status,
+  // runtime, orb, screen, controls, settings, updates) which this menu
+  // does not build. Tauri put Orb and Screen in submenus; the slots stay
+  // flat.
   TrayMenu menu;
   menu.SetOwned(menu.AddDuty({Item(TraySlot::kApp, u"Restart Magican"),
                               Item(TraySlot::kApp, u"Quit Magican")}),
@@ -201,6 +205,86 @@ TEST(MagicanTrayTest, PendingApprovalTitle) {
   EXPECT_EQ(u"", PendingApprovalTitle(-3));
   EXPECT_EQ(u"999+", PendingApprovalTitle(1000));
   EXPECT_EQ(u"999+", PendingApprovalTitle(2147483647));
+}
+
+TEST(MagicanTrayTest, ItemStartsEnabledAndCanBeDisabled) {
+  const TrayItem enabled = Item(TraySlot::kApp, u"Quit Magican");
+  EXPECT_TRUE(enabled.enabled);
+
+  TrayItem status = Item(TraySlot::kStatus, u"Magican");
+  status.enabled = false;
+  TrayMenu menu;
+  const TrayMenu::DutyId duty = menu.AddDuty({status});
+  menu.SetOwned(duty, true);
+  const TrayItem* shown = menu.FindItem(menu.Layout().front());
+  ASSERT_TRUE(shown);
+  EXPECT_FALSE(shown->enabled);
+  EXPECT_EQ(u"Magican", shown->label);
+}
+
+TEST(MagicanTrayTest, SetLabelRewritesHiddenItems) {
+  TrayMenu menu;
+  const TrayMenu::DutyId duty =
+      menu.AddDuty({Item(TraySlot::kStatus, u"Magican")});
+  const std::vector<int> ids = menu.CommandIdsFor(duty);
+  ASSERT_EQ(1u, ids.size());
+  EXPECT_THAT(menu.CommandIdsFor(TrayMenu::DutyId()), IsEmpty());
+  EXPECT_TRUE(menu.SetLabel(ids.front(), u"Magican · healthy"));
+  EXPECT_FALSE(menu.SetLabel(ids.front(), u"Magican · healthy"));
+  EXPECT_FALSE(menu.SetLabel(kTraySeparator, u"nope"));
+  EXPECT_THAT(menu.Layout(), IsEmpty());
+  menu.SetOwned(duty, true);
+  EXPECT_THAT(Labels(menu), ElementsAre(u"Magican · healthy"));
+}
+
+base::DictValue StatusDict(bool needs_setup,
+                           const char* health,
+                           bool managed,
+                           const char* runtime_name) {
+  base::DictValue status;
+  status.Set("needs_setup", needs_setup);
+  status.Set("health", health);
+  status.Set("runtime_managed", managed);
+  status.Set("runtime_name", runtime_name);
+  return status;
+}
+
+TEST(MagicanTrayTest, StatusLabelsFollowTheRuntimeDict) {
+  const base::DictValue native =
+      StatusDict(false, "healthy", true, "Native services");
+  const TrayStatusLabels native_services = TrayLabelsFromStatus(native);
+  EXPECT_EQ(u"Magican · healthy", native_services.status);
+  EXPECT_EQ(u"Runtime: Native services", native_services.runtime);
+
+  TrayStatusLabels setup =
+      TrayLabelsFromStatus(StatusDict(true, "unknown", true, "none"));
+  EXPECT_EQ(u"Setup required", setup.status);
+  EXPECT_EQ(u"Runtime: Container managed", setup.runtime);
+
+  TrayStatusLabels docker =
+      TrayLabelsFromStatus(StatusDict(false, "checking", true, "Docker"));
+  EXPECT_EQ(u"Magican · checking", docker.status);
+  EXPECT_EQ(u"Runtime: Container (Docker)", docker.runtime);
+
+  TrayStatusLabels local =
+      TrayLabelsFromStatus(StatusDict(false, "", false, "local services"));
+  EXPECT_EQ(u"Magican", local.status);
+  EXPECT_EQ(u"Runtime: Local supervisor", local.runtime);
+
+  TrayStatusLabels external =
+      TrayLabelsFromStatus(StatusDict(false, "unreachable", false, "remote"));
+  EXPECT_EQ(u"Magican · unreachable", external.status);
+  EXPECT_EQ(u"Runtime: External engine", external.runtime);
+}
+
+TEST(MagicanTrayTest, StubTrayActionRefuses) {
+  StubTrayActionHandler handler;
+  EXPECT_FALSE(handler.Run(TrayAction::kScreenAsk));
+  ASSERT_TRUE(handler.last().has_value());
+  EXPECT_EQ(TrayAction::kScreenAsk, *handler.last());
+  EXPECT_FALSE(handler.Run(TrayAction::kStopSupervisor));
+  EXPECT_EQ(2, handler.run_count());
+  EXPECT_EQ(TrayAction::kStopSupervisor, *handler.last());
 }
 
 TEST(MagicanTrayTest, TrayToolTip) {

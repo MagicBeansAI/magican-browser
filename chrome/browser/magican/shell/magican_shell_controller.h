@@ -40,8 +40,11 @@ class LinuxTray;
 
 namespace magican::shell {
 
+class HudSession;
+class HudWindowAcquisition;
 class MagicanAttentionWindow;
 class MagicanQuickBox;
+class TrayActionHandler;
 
 // Magican: the browser-process owner of Magican's desktop surfaces when every
 // window is closed (Study 4, "One app"). Today it owns the menu-bar item, the
@@ -199,6 +202,28 @@ class MagicanShellController : public ProfileManagerObserver,
   void OpenApp();
   // Desktop's View Logs…: opens This Mac in a tab (see ViewLogsUrl()).
   void ViewLogs();
+  // Status, runtime, orb, screen, runtime controls, settings, updates.
+  // Linux skips orb, screen, and settings. Launch-at-login is not here.
+  void AddSurfaceDuty();
+  enum class TrayLifecycle {
+    kStart,
+    kStop,
+    kRestart,
+    kCheckForUpdates,
+  };
+  TrayItem ActionRow(TraySlot slot, std::u16string label, TrayAction action);
+  TrayItem LifecycleRow(TraySlot slot,
+                        std::u16string label,
+                        TrayLifecycle which);
+  void RunSurfaceAction(TrayAction action);
+  // A tray click is a trusted menu gesture, so this calls Run() directly.
+  // NeedsUserActivation gates page invokes. The service still refuses a
+  // mutation when the owner marker does not name this browser.
+  void RunTrayLifecycle(TrayLifecycle which);
+  void FinishTrayLifecycle(uint64_t generation, const char* command_name,
+                           bool ok);
+  void RefreshTrayStatus();
+  void ApplyTrayStatusLabels(std::u16string status, std::u16string runtime);
   // Opens the link HandleAttentionDeepLink() held, now that the shell has a
   // profile. Posted by Start().
   void OpenHeldAttentionLink();
@@ -210,6 +235,11 @@ class MagicanShellController : public ProfileManagerObserver,
 
   raw_ptr<Profile> profile_ = nullptr;
   std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
+  // Declared before `quick_box_` so the box is destroyed first. It holds
+  // a raw pointer at the session.
+  std::unique_ptr<HudWindowAcquisition> hud_window_;
+  std::unique_ptr<HudSession> hud_session_;
+  std::unique_ptr<TrayActionHandler> tray_actions_;
   std::unique_ptr<MagicanQuickBox> quick_box_;
   // Created on the first attention request.
   std::unique_ptr<MagicanAttentionWindow> attention_window_;
@@ -226,6 +256,10 @@ class MagicanShellController : public ProfileManagerObserver,
   // The shell's own items (Quick Automate, Open App, View Logs), added by
   // Start().
   TrayMenu::DutyId shell_duty_;
+  // Status through updates. Removed with `shell_duty_` in Stop().
+  TrayMenu::DutyId surface_duty_;
+  int status_command_id_ = 0;
+  int runtime_command_id_ = 0;
   int pending_approval_count_ = 0;
 #if BUILDFLAG(IS_LINUX)
   // Created by Start() and gone by Stop(): they hold the profile.
@@ -241,6 +275,12 @@ class MagicanShellController : public ProfileManagerObserver,
   // Bumped by every Start() and Stop(): an app-open or approval request
   // posted under an earlier registration is dropped (X1 r2 I6).
   uint64_t app_open_generation_ = 0;
+  // The get_status refresh in flight. A reply clears it only when its id
+  // still matches, so an older reply cannot drop a newer refresh. Stop()
+  // clears the id and `status_refresh_again_`.
+  std::optional<uint64_t> status_refresh_generation_;
+  uint64_t status_refresh_seq_ = 0;
+  bool status_refresh_again_ = false;
   bool rebuild_pending_ = false;
   ui::Accelerator hotkey_;
   PrefChangeRegistrar profile_pref_registrar_;

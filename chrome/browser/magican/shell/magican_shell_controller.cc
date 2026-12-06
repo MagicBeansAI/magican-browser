@@ -13,6 +13,7 @@
 #include "base/check.h"
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/logging.h"
 #include "base/notreached.h"
@@ -23,6 +24,8 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
+#include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
+#include "chrome/browser/magican/shell/hud_session.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
 #include "chrome/browser/magican/shell/magican_attention_window.h"
 #include "chrome/browser/magican/shell/magican_os_url_rules.h"
@@ -43,6 +46,8 @@
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/storage_partition.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/accelerators/command.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -95,6 +100,57 @@ constexpr SkColor kIconColor = SkColorSetRGB(0x88, 0x88, 0x88);
 constexpr int kIconDipSize = 16;
 constexpr SkColor kIconColor = SK_ColorBLACK;
 #endif
+
+TrayItem DisabledLabel(TraySlot slot, std::u16string label) {
+  TrayItem item(slot, std::move(label), base::DoNothing());
+  item.enabled = false;
+  return item;
+}
+
+scoped_refptr<network::SharedURLLoaderFactory>
+BrowserUrlLoader(Profile* profile) {
+  if (!profile) {
+    return nullptr;
+  }
+  content::StoragePartition* partition =
+      profile->GetDefaultStoragePartition();
+  if (!partition) {
+    return nullptr;
+  }
+  return partition->GetURLLoaderFactoryForBrowserProcess();
+}
+
+const char* TrayLifecycleName(MagicanShellController::TrayLifecycle which) {
+  using Lifecycle = MagicanShellController::TrayLifecycle;
+  switch (which) {
+    case Lifecycle::kStart:
+      return "start_container";
+    case Lifecycle::kStop:
+      return "stop_container";
+    case Lifecycle::kRestart:
+      return "restart_container";
+    case Lifecycle::kCheckForUpdates:
+      return "check_for_updates";
+  }
+  NOTREACHED();
+}
+
+magican::runtime::LifecycleCommand
+TrayLifecycleCommand(MagicanShellController::TrayLifecycle which) {
+  using Command = magican::runtime::LifecycleCommand;
+  using Lifecycle = MagicanShellController::TrayLifecycle;
+  switch (which) {
+    case Lifecycle::kStart:
+      return Command::kStartContainer;
+    case Lifecycle::kStop:
+      return Command::kStopContainer;
+    case Lifecycle::kRestart:
+      return Command::kRestartContainer;
+    case Lifecycle::kCheckForUpdates:
+      return Command::kCheckForUpdates;
+  }
+  NOTREACHED();
+}
 
 ui::Accelerator HotkeyFromCommandLine() {
   const std::string value =
@@ -439,7 +495,11 @@ void MagicanShellController::Start(Profile* profile) {
   // Keep the profile (and the box's page) loaded with every window closed.
   profile_keep_alive_ = ScopedProfileKeepAlive::TryAcquire(
       profile, ProfileKeepAliveOrigin::kMagicanShell);
+  hud_window_ = std::make_unique<StubHudWindowAcquisition>();
+  hud_session_ = std::make_unique<HudSession>(hud_window_.get());
+  tray_actions_ = std::make_unique<StubTrayActionHandler>();
   quick_box_ = std::make_unique<MagicanQuickBox>(profile);
+  quick_box_->SetHudSession(hud_session_.get());
   hotkey_ = HotkeyFromCommandLine();
   if (!hotkey_.IsEmpty()) {
     hotkey_registrar_ = std::make_unique<HotkeyRegistrar>(this, hotkey_);
@@ -467,6 +527,7 @@ void MagicanShellController::Start(Profile* profile) {
 #endif
   shell_duty_ = tray_menu_.AddDuty(std::move(shell_items));
   tray_menu_.SetOwned(shell_duty_, true);
+  AddSurfaceDuty();
   ShowStatusIcon();
 #if BUILDFLAG(IS_LINUX)
   // The tray may be missing (GNOME without the AppIndicator extension), so a
@@ -559,6 +620,8 @@ void MagicanShellController::Start(Profile* profile) {
       },
       weak_factory_.GetWeakPtr(), app_open_generation_));
 #endif
+  // After the generation bump above, so a reply from this Start matches.
+  RefreshTrayStatus();
 }
 
 void MagicanShellController::OpenAppPathIfCurrent(uint64_t generation,
@@ -595,6 +658,8 @@ void MagicanShellController::Stop() {
   // The route answers "shell absent" again until the next Start(), and any
   // open still in flight from this registration is dropped (X1 r2 I6).
   ++app_open_generation_;
+  status_refresh_generation_.reset();
+  status_refresh_again_ = false;
   magican::host::SetOpenAppPathHandler({});
 #if BUILDFLAG(IS_MAC)
   magican::host::SetAndroidObservationOpener({});
@@ -609,9 +674,20 @@ void MagicanShellController::Stop() {
 #endif
   HideStatusIcon();
   tray_menu_.RemoveDuty(shell_duty_);
+  tray_menu_.RemoveDuty(surface_duty_);
   shell_duty_ = TrayMenu::DutyId();
+  surface_duty_ = TrayMenu::DutyId();
+  status_command_id_ = 0;
+  runtime_command_id_ = 0;
   hotkey_registrar_.reset();
+  if (quick_box_) {
+    quick_box_->Hide();
+    quick_box_->SetHudSession(nullptr);
+  }
   quick_box_.reset();
+  hud_session_.reset();
+  hud_window_.reset();
+  tray_actions_.reset();
   attention_window_.reset();
   profile_keep_alive_.reset();
   profile_pref_registrar_.Reset();
@@ -669,6 +745,9 @@ void MagicanShellController::RebuildMenu() {
     if (item->accelerator) {
       menu->SetAcceleratorForCommandId(command_id, &item->accelerator.value());
       menu->SetForceShowAcceleratorForItemAt(menu->GetItemCount() - 1, true);
+    }
+    if (!item->enabled) {
+      menu->SetEnabledAt(menu->GetItemCount() - 1, false);
     }
   }
   status_icon_->SetContextMenu(std::move(menu));
@@ -738,6 +817,206 @@ void MagicanShellController::OpenApp() {
 void MagicanShellController::ViewLogs() {
   // This Mac, which the browser serves with the engine down (ViewLogsUrl()).
   OpenInTab(ViewLogsUrl());
+}
+
+TrayItem MagicanShellController::ActionRow(TraySlot slot,
+                                           std::u16string label,
+                                           TrayAction action) {
+  return TrayItem(slot, std::move(label),
+                  base::BindRepeating(&MagicanShellController::RunSurfaceAction,
+                                      weak_factory_.GetWeakPtr(), action));
+}
+
+TrayItem MagicanShellController::LifecycleRow(TraySlot slot,
+                                              std::u16string label,
+                                              TrayLifecycle which) {
+  auto run = &MagicanShellController::RunTrayLifecycle;
+  return TrayItem(slot, std::move(label),
+                  base::BindRepeating(run, weak_factory_.GetWeakPtr(), which));
+}
+
+void MagicanShellController::AddSurfaceDuty() {
+  std::vector<TrayItem> items;
+  items.push_back(DisabledLabel(TraySlot::kStatus, u"Magican"));
+  items.push_back(DisabledLabel(TraySlot::kRuntime, u"Runtime"));
+#if !BUILDFLAG(IS_LINUX)
+  // Tauri grouped these under Ambient Orb and Screen submenus. This menu
+  // is flat. The handler does not start voice (lane H) or capture (U2).
+  items.push_back(ActionRow(TraySlot::kOrb, u"Hide Orb",
+                            TrayAction::kOrbToggle));
+  items.push_back(ActionRow(TraySlot::kOrb, u"Talk Now", TrayAction::kOrbTalk));
+  items.push_back(ActionRow(TraySlot::kOrb, u"Pause for 1 Hour",
+                            TrayAction::kOrbPause));
+  items.push_back(ActionRow(TraySlot::kScreen, u"Screenshot + Ask",
+                            TrayAction::kScreenAsk));
+  items.push_back(ActionRow(TraySlot::kScreen, u"Pick Region + Ask",
+                            TrayAction::kScreenRegion));
+  items.push_back(ActionRow(TraySlot::kScreen,
+                            u"Record Clip (press again to stop)",
+                            TrayAction::kScreenClip));
+  items.push_back(ActionRow(TraySlot::kScreen,
+                            u"Watch Screen (press again to stop)",
+                            TrayAction::kScreenWatch));
+#endif
+  items.push_back(LifecycleRow(TraySlot::kRuntimeControls, u"Start",
+                               TrayLifecycle::kStart));
+  items.push_back(LifecycleRow(TraySlot::kRuntimeControls, u"Stop",
+                               TrayLifecycle::kStop));
+  items.push_back(LifecycleRow(TraySlot::kRuntimeControls, u"Restart",
+                               TrayLifecycle::kRestart));
+  // Dev-service rows record a tray action and stop. They do not run make.
+  items.push_back(ActionRow(TraySlot::kRuntimeControls,
+                            u"Restart Magician backend",
+                            TrayAction::kRestartMagicianBackend));
+  items.push_back(ActionRow(TraySlot::kRuntimeControls,
+                            u"Stop Magician backend",
+                            TrayAction::kStopMagicianBackend));
+  items.push_back(ActionRow(TraySlot::kRuntimeControls, u"Restart Supervisor",
+                            TrayAction::kRestartSupervisor));
+  items.push_back(ActionRow(TraySlot::kRuntimeControls, u"Stop Supervisor",
+                            TrayAction::kStopSupervisor));
+  items.push_back(ActionRow(TraySlot::kRuntimeControls,
+                            u"Restart UI Dev Server",
+                            TrayAction::kRestartUiDevServer));
+  items.push_back(ActionRow(TraySlot::kRuntimeControls,
+                            u"Stop UI Dev Server",
+                            TrayAction::kStopUiDevServer));
+#if !BUILDFLAG(IS_LINUX)
+  // Settings… opens This Mac, as View Logs does. There is no log tail.
+  auto open_settings =
+      base::BindRepeating(&MagicanShellController::ViewLogs,
+                          weak_factory_.GetWeakPtr());
+  items.push_back(
+                  TrayItem(TraySlot::kSettings, u"Settings…",
+                           std::move(open_settings)));
+#endif
+  items.push_back(LifecycleRow(TraySlot::kUpdates, u"Check for Updates…",
+                               TrayLifecycle::kCheckForUpdates));
+
+  surface_duty_ = tray_menu_.AddDuty(std::move(items));
+  tray_menu_.SetOwned(surface_duty_, true);
+  const std::vector<int> ids = tray_menu_.CommandIdsFor(surface_duty_);
+  if (ids.size() >= 2) {
+    status_command_id_ = ids[0];
+    runtime_command_id_ = ids[1];
+  }
+}
+
+void MagicanShellController::RunSurfaceAction(TrayAction action) {
+  if (tray_actions_) {
+    tray_actions_->Run(action);
+  }
+}
+
+void MagicanShellController::RunTrayLifecycle(TrayLifecycle which) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  auto factory = BrowserUrlLoader(profile_);
+  if (!factory) {
+    return;
+  }
+  using Reply = magican::runtime::RuntimeLifecycleService::Reply;
+  const uint64_t generation = app_open_generation_;
+  const char* const name = TrayLifecycleName(which);
+  auto* service = &magican::runtime::RuntimeLifecycleService::GetInstance();
+  auto on_done =
+      base::BindOnce(
+                     [](base::WeakPtr<MagicanShellController> controller,
+                        uint64_t generation, const char* name, Reply reply) {
+                       if (!controller ||
+                           controller->app_open_generation_ != generation) {
+                         return;
+                       }
+                       const bool ok = reply.result.has_value();
+                       controller->FinishTrayLifecycle(generation, name, ok);
+                     },
+                     weak_factory_.GetWeakPtr(), generation, name);
+  service->Run(TrayLifecycleCommand(which), std::move(factory), {},
+               std::move(on_done));
+}
+
+void MagicanShellController::FinishTrayLifecycle(uint64_t generation,
+                                                 const char* command_name,
+                                                 bool ok) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (generation != app_open_generation_) {
+    return;
+  }
+  // The error string can name a path. Keep the command name only.
+  if (!ok) {
+    LOG(WARNING) << "Magican tray: " << command_name << " failed";
+  }
+  RefreshTrayStatus();
+}
+
+void MagicanShellController::RefreshTrayStatus() {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (!profile_) {
+    return;
+  }
+  if (status_refresh_generation_) {
+    status_refresh_again_ = true;
+    return;
+  }
+  auto factory = BrowserUrlLoader(profile_);
+  if (!factory) {
+    return;
+  }
+  using Reply = magican::runtime::RuntimeLifecycleService::Reply;
+  const uint64_t refresh_id = ++status_refresh_seq_;
+  status_refresh_generation_ = refresh_id;
+  const uint64_t generation = app_open_generation_;
+  auto* service = &magican::runtime::RuntimeLifecycleService::GetInstance();
+  using Command = magican::runtime::LifecycleCommand;
+  auto on_status =
+      base::BindOnce(
+                     [](base::WeakPtr<MagicanShellController> controller,
+                        uint64_t generation, uint64_t refresh_id, Reply reply) {
+                       if (!controller) {
+                         return;
+                       }
+                       const uint64_t open = controller->app_open_generation_;
+                       const auto seen = controller->status_refresh_generation_;
+                       if (open != generation || seen != refresh_id) {
+                         return;
+                       }
+                       controller->status_refresh_generation_.reset();
+                       const bool again = controller->status_refresh_again_;
+                       controller->status_refresh_again_ = false;
+                       const bool dict =
+                           reply.result.has_value() && reply.result->is_dict();
+                       if (dict) {
+                         const TrayStatusLabels labels =
+                             TrayLabelsFromStatus(reply.result->GetDict());
+                         std::u16string status = std::move(labels.status);
+                         std::u16string runtime = std::move(labels.runtime);
+                         controller->ApplyTrayStatusLabels(std::move(status),
+                                                           std::move(runtime));
+                       } else if (!reply.result.has_value()) {
+                         LOG(WARNING) << "Magican tray: get_status failed";
+                       }
+                       if (again) {
+                         controller->RefreshTrayStatus();
+                       }
+                     },
+                     weak_factory_.GetWeakPtr(), generation, refresh_id);
+  service->Run(Command::kGetStatus, std::move(factory), {},
+               std::move(on_status));
+}
+
+void MagicanShellController::ApplyTrayStatusLabels(std::u16string status,
+                                                   std::u16string runtime) {
+  bool changed = false;
+  if (status_command_id_ != 0 &&
+      tray_menu_.SetLabel(status_command_id_, std::move(status))) {
+    changed = true;
+  }
+  if (runtime_command_id_ != 0 &&
+      tray_menu_.SetLabel(runtime_command_id_, std::move(runtime))) {
+    changed = true;
+  }
+  if (changed) {
+    RebuildMenu();
+  }
 }
 
 bool MagicanShellController::OpenAppPath(std::string_view path) {
