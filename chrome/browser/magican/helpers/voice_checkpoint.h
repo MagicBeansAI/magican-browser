@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_HELPERS_VOICE_CHECKPOINT_H_
 #define CHROME_BROWSER_MAGICAN_HELPERS_VOICE_CHECKPOINT_H_
 
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -46,7 +47,29 @@ struct WakeRecoveryState {
 };
 using WakeRecovery = base::RefCountedData<WakeRecoveryState>;
 
+// Live wake power policy for one supervisor. The UI sequence writes it when
+// the saved file changes. The worker reads it, so a battery toggle disarms
+// wake without restarting the helper.
+class VoicePowerPolicy : public base::RefCountedThreadSafe<VoicePowerPolicy> {
+ public:
+  bool armed_on_battery() const {
+    return armed_.load(std::memory_order_acquire);
+  }
+  void SetArmedOnBattery(bool armed) {
+    armed_.store(armed, std::memory_order_release);
+  }
+
+ private:
+  friend class base::RefCountedThreadSafe<VoicePowerPolicy>;
+  ~VoicePowerPolicy() = default;
+  std::atomic<bool> armed_{true};
+};
+
 // Worker-owned state for one opt-in duty and one signed helper connection.
+// `share_microphone` is the ordinary preference launch: foreground Welcome
+// and Lite dictation can borrow the helper lease while this duty is not in
+// a session. An explicit checkpoint duty leaves the flag false and keeps
+// the microphone exclusive.
 class VoiceCheckpoint {
  public:
   using Request =
@@ -58,7 +81,9 @@ class VoiceCheckpoint {
                   std::string wake_phrase,
                   scoped_refptr<GestureQueue> gestures,
                   std::string surface_lease,
-                  scoped_refptr<WakeRecovery> wake_recovery);
+                  scoped_refptr<WakeRecovery> wake_recovery,
+                  bool share_microphone = false,
+                  scoped_refptr<VoicePowerPolicy> power_policy = nullptr);
   ~VoiceCheckpoint();
 
   bool Start(const Request& request, const settings::VoiceSettings& config);
@@ -80,6 +105,11 @@ class VoiceCheckpoint {
                      const SendEvent& event);
   bool ArmWake(const Request& request);
   bool RefreshWakePower(const Request& request);
+  bool AllowsBattery() const;
+  bool MicrophoneBusy() const;
+  bool YieldMicrophone(const Request& request);
+  bool ReclaimMicrophone(const Request& request);
+  bool ShareForeground(const Request& request);
   bool SendGesture(VoiceGesture gesture, const SendEvent& event);
   void BeginTransport(bool require_hold);
   bool FinishTransportStart(const Request& request, const SendEvent& event);
@@ -110,7 +140,10 @@ class VoiceCheckpoint {
   bool pending_orb_start_ = false;
   bool wake_suppressed_ = false;
   const scoped_refptr<WakeRecovery> wake_recovery_;
+  const bool share_microphone_;
+  const scoped_refptr<VoicePowerPolicy> power_policy_;
   bool armed_on_battery_ = true;
+  bool microphone_yielded_ = false;
   bool wake_power_available_ = true;
   base::TimeTicks next_wake_power_check_;
   bool pending_disarm_ = false;

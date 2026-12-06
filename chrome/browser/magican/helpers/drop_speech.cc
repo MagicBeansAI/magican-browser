@@ -34,6 +34,11 @@ class DropSpeechQueue : public base::RefCountedThreadSafe<DropSpeechQueue> {
     return capture_;
   }
 
+  bool HasCapture() {
+    base::AutoLock lock(lock_);
+    return static_cast<bool>(capture_);
+  }
+
   void Finish(std::string transcript, bool close = false) {
     scoped_refptr<DropSpeechCapture> finished;
     {
@@ -105,6 +110,10 @@ DropSpeechWorker::DropSpeechWorker(base::RepeatingClosure wake)
   auto& registry = Registry();
   base::AutoLock lock(registry.lock);
   registry.queue = queue_;
+}
+
+bool DropSpeechWorker::queued() {
+  return queue_->HasCapture();
 }
 
 DropSpeechWorker::~DropSpeechWorker() {

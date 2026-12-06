@@ -58,6 +58,10 @@ class DropSpeechWorker {
   bool Poll(const Request& request);
   void OnEvent(const Message& message);
   bool active() const { return !!capture_; }
+  // True once this hold has voice.acquire. The checkpoint yields first.
+  bool holds_lease() const { return !lease_.empty(); }
+  // A document hold is waiting and this worker has not taken it yet.
+  bool queued();
 
  private:
   enum class Phase { kIdle, kRecording, kTranscribing };

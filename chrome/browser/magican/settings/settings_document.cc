@@ -96,8 +96,12 @@ void AppendUtf8(uint32_t code_point, std::string* out) {
 
 class Parser {
  public:
-  explicit Parser(std::string text, bool read_route_tables = false)
-      : text_(std::move(text)), read_route_tables_(read_route_tables) {}
+  explicit Parser(std::string text,
+                  bool read_route_tables = false,
+                  bool read_arming_tables = false)
+      : text_(std::move(text)),
+        read_route_tables_(read_route_tables),
+        read_arming_tables_(read_arming_tables) {}
 
   std::optional<Doc> Parse() {
     if (text_.find('\0') != std::string::npos || !base::IsStringUTF8(text_)) {
@@ -180,8 +184,14 @@ class Parser {
       return false;
     }
     SkipWsAndComments();
+    // Inline general, voice, and orb tables are the same fields as `[section]`
+    // keys. Arming opts into voice and orb so a disabled gesture is not
+    // replaced by the Desktop default. Route reads keep their own set.
+    const bool arming_table =
+        read_arming_tables_ && (key == "voice" || key == "orb");
     if (read_route_tables_ && section_.empty() && StartsWith("{") &&
-        (key == "general" || key == "network" || key == "host_gateway")) {
+        (key == "general" || key == "network" || key == "host_gateway" ||
+         arming_table)) {
       return section_names_.insert(key).second && seen_.insert(key).second &&
              ParseInlineTable(key) && RestOfLineIsComment();
     }
@@ -489,6 +499,7 @@ class Parser {
 
   std::string text_;
   const bool read_route_tables_;
+  const bool read_arming_tables_;
   size_t i_ = 0;
   std::string section_;
   bool array_table_ = false;
@@ -1201,6 +1212,198 @@ std::optional<VoiceSettings> ReadVoiceSettings(std::string_view on_disk) {
     settings.realtime_profile = VoiceSettings().realtime_profile;
   }
   return settings;
+}
+
+namespace {
+
+std::string FoldGesture(std::string_view raw) {
+  std::string text(base::TrimWhitespaceASCII(raw, base::TRIM_ALL));
+  const auto replace = [&text](std::string_view from, std::string_view to) {
+    for (size_t pos = 0; (pos = text.find(from, pos)) != std::string::npos;) {
+      text.replace(pos, from.size(), to);
+      pos += to.size();
+    }
+  };
+  replace("\xE2\x8C\xA5", " option ");
+  replace("\xE2\x8C\x83", " control ");
+  replace("\xE2\x87\xA7", " shift ");
+  replace("\xE2\x8C\x98", " command ");
+  std::string folded;
+  folded.reserve(text.size());
+  bool pending_space = false;
+  for (unsigned char c : text) {
+    if (c == ' ' || c == '\t') {
+      pending_space = !folded.empty();
+      continue;
+    }
+    if (pending_space) {
+      folded.push_back(' ');
+      pending_space = false;
+    }
+    folded.push_back(base::ToLowerASCII(static_cast<char>(c)));
+  }
+  return folded;
+}
+
+enum class OptionHand { kLeft, kRight, kOff, kUnsupported };
+
+OptionHand ParseOptionHand(std::string_view folded) {
+  if (folded == "disabled" || folded == "none" || folded == "off") {
+    return OptionHand::kOff;
+  }
+  if (folded == "double left option" || folded == "double leftoption" ||
+      folded == "left option left option" ||
+      folded == "leftoption leftoption" || folded == "double option" ||
+      folded == "double opt") {
+    return OptionHand::kLeft;
+  }
+  if (folded == "double right option" || folded == "double rightoption" ||
+      folded == "right option right option" ||
+      folded == "rightoption rightoption") {
+    return OptionHand::kRight;
+  }
+  return OptionHand::kUnsupported;
+}
+
+enum class HoldDuty { kNone, kPtt, kNote };
+
+HoldDuty HoldDutyForMode(std::string_view mode) {
+  if (mode == "realtime" || mode == "live" || mode == "call") {
+    return HoldDuty::kPtt;
+  }
+  if (mode == "recording" || mode == "dictate" || mode == "dictation") {
+    return HoldDuty::kNote;
+  }
+  return HoldDuty::kNone;
+}
+
+}  // namespace
+
+std::optional<VoiceArming> ReadVoiceArming(std::string_view on_disk) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes) {
+    return std::nullopt;
+  }
+  auto doc = Parser(std::string(on_disk), /*read_route_tables=*/true,
+                    /*read_arming_tables=*/true)
+                 .Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
+    return std::nullopt;
+  }
+  // A non-table preamble value is not a readable choice. Refusing it avoids
+  // applying the Left Option / recording default over that shape.
+  if (FindKey(*doc, "", "general") || FindKey(*doc, "", "voice") ||
+      FindKey(*doc, "", "orb")) {
+    return std::nullopt;
+  }
+  for (const Section& section : doc->sections) {
+    if (section.array_table &&
+        (section.name == "general" || section.name == "voice" ||
+         section.name == "orb")) {
+      return std::nullopt;
+    }
+  }
+  if (doc->assignments.empty() && doc->sections.empty()) {
+    return VoiceArming();
+  }
+
+  const Assignment* gesture =
+      FindField(*doc, "general", "quick_overlay_gesture");
+  OptionHand hand = OptionHand::kLeft;
+  if (gesture) {
+    if (!gesture->is_string) {
+      return std::nullopt;
+    }
+    const auto text =
+        base::TrimWhitespaceASCII(gesture->decoded, base::TRIM_ALL);
+    const std::string_view raw = text.empty()
+                                     ? std::string_view("Double Left Option")
+                                     : std::string_view(text);
+    hand = ParseOptionHand(FoldGesture(raw));
+  }
+
+  const Assignment* mode_field = FindField(*doc, "voice", "voice_mode");
+  std::string mode = "recording";
+  if (mode_field) {
+    if (!mode_field->is_string) {
+      return std::nullopt;
+    }
+    const auto text =
+        base::TrimWhitespaceASCII(mode_field->decoded, base::TRIM_ALL);
+    if (!text.empty()) {
+      mode = base::ToLowerASCII(text);
+    }
+  }
+  const HoldDuty hold = HoldDutyForMode(mode);
+
+  const Assignment* wake_field = FindField(*doc, "orb", "wake_enabled");
+  bool wake_enabled = false;
+  if (wake_field) {
+    const auto raw = RawValue(*doc, *wake_field);
+    if (raw == "true") {
+      wake_enabled = true;
+    } else if (raw == "false") {
+      wake_enabled = false;
+    } else {
+      return std::nullopt;
+    }
+  }
+
+  std::string phrase;
+  if (const Assignment* phrases = FindField(*doc, "orb", "wake_phrases")) {
+    auto values = Parser(RawValue(*doc, *phrases)).ReadStringArray();
+    if (!values) {
+      return std::nullopt;
+    }
+    bool saw_phrase = false;
+    for (const std::string& raw : *values) {
+      const auto trimmed = base::TrimWhitespaceASCII(raw, base::TRIM_ALL);
+      if (trimmed.empty()) {
+        continue;
+      }
+      saw_phrase = true;
+      if (trimmed.size() <= 128) {
+        phrase = std::string(trimmed);
+      }
+      break;
+    }
+    if (phrase.empty() && wake_enabled && !saw_phrase) {
+      phrase = "hey assistant";
+    }
+  } else if (wake_enabled) {
+    phrase = "hey assistant";
+  }
+
+  bool armed_on_battery = true;
+  if (const Assignment* battery = FindField(*doc, "orb", "armed_on_battery")) {
+    // Copy the view. RawValue's temporary does not outlive this statement.
+    const std::string raw(
+        base::TrimWhitespaceASCII(RawValue(*doc, *battery), base::TRIM_ALL));
+    if (raw == "true") {
+      armed_on_battery = true;
+    } else if (raw == "false") {
+      armed_on_battery = false;
+    } else {
+      return std::nullopt;
+    }
+  }
+
+  VoiceArming arming;
+  arming.armed_on_battery = armed_on_battery;
+  const bool gesture_on =
+      hand == OptionHand::kLeft || hand == OptionHand::kRight;
+  if (wake_enabled && !phrase.empty()) {
+    arming.duty = "wake";
+    arming.wake_phrase = std::move(phrase);
+    arming.gesture = gesture_on;
+    arming.right_option = gesture_on && hand == OptionHand::kRight;
+    return arming;
+  }
+  if (gesture_on && hold != HoldDuty::kNone) {
+    arming.duty = hold == HoldDuty::kPtt ? "ptt" : "note";
+    arming.gesture = true;
+    arming.right_option = hand == OptionHand::kRight;
+  }
+  return arming;
 }
 
 std::optional<double> ReadOrbDockY(std::string_view on_disk) {

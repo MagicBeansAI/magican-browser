@@ -81,13 +81,17 @@ VoiceCheckpoint::VoiceCheckpoint(std::string duty,
                                  std::string wake_phrase,
                                  scoped_refptr<GestureQueue> gestures,
                                  std::string surface_lease,
-                                 scoped_refptr<WakeRecovery> wake_recovery)
+                                 scoped_refptr<WakeRecovery> wake_recovery,
+                                 bool share_microphone,
+                                 scoped_refptr<VoicePowerPolicy> power_policy)
     : duty_(std::move(duty)),
       wake_phrase_(std::move(wake_phrase)),
       lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
       gestures_(std::move(gestures)),
       surface_lease_(std::move(surface_lease)),
-      wake_recovery_(std::move(wake_recovery)) {}
+      wake_recovery_(std::move(wake_recovery)),
+      share_microphone_(share_microphone),
+      power_policy_(std::move(power_policy)) {}
 
 VoiceCheckpoint::~VoiceCheckpoint() {
   if (transport_) {
@@ -148,7 +152,7 @@ bool VoiceCheckpoint::Start(const Request& request,
 
   active_ = true;
   armed_on_battery_ = config.armed_on_battery;
-  wake_power_available_ = armed_on_battery_ || !OnBatteryPower();
+  wake_power_available_ = AllowsBattery() || !OnBatteryPower();
   if (!surface_lease_.empty()) {
     orb_actions_.push_back(
         base::DictValue()
@@ -186,10 +190,14 @@ bool VoiceCheckpoint::Start(const Request& request,
   return true;
 }
 
+bool VoiceCheckpoint::AllowsBattery() const {
+  return power_policy_ ? power_policy_->armed_on_battery() : armed_on_battery_;
+}
+
 bool VoiceCheckpoint::ArmWake(const Request& request) {
   if (duty_ != "wake" || wake_phrase_.empty() || wake_suppressed_ ||
       wake_recovery_->data.failure || !wake_power_available_ ||
-      (!armed_on_battery_ && OnBatteryPower())) {
+      (!AllowsBattery() && OnBatteryPower())) {
     return true;
   }
   auto result = request.Run(
@@ -211,8 +219,21 @@ bool VoiceCheckpoint::ArmWake(const Request& request) {
 }
 
 bool VoiceCheckpoint::RefreshWakePower(const Request& request) {
+  if (duty_ != "wake") {
+    return true;
+  }
+  // A live policy can turn battery arming off under a listener that started
+  // while the saved value was still on. The periodic check below then
+  // disarms. Turning it back on re-arms without a helper restart.
+  if (AllowsBattery()) {
+    if (!wake_power_available_) {
+      wake_power_available_ = true;
+      pending_arm_ = true;
+    }
+    return true;
+  }
   const auto now = base::TimeTicks::Now();
-  if (duty_ != "wake" || armed_on_battery_ || now < next_wake_power_check_) {
+  if (now < next_wake_power_check_) {
     return true;
   }
   next_wake_power_check_ = now + base::Seconds(1);
@@ -489,10 +510,114 @@ bool VoiceCheckpoint::FinishTransportStart(const Request& request,
   return SendGesture(VoiceGesture::kHoldStart, event);
 }
 
-void VoiceCheckpoint::EnableDropSpeech(base::RepeatingClosure wake) {
-  if (duty_.empty()) {
-    drop_speech_ = std::make_unique<DropSpeechWorker>(std::move(wake));
+bool VoiceCheckpoint::MicrophoneBusy() const {
+  if (capturing_ || uploading_note_ || !note_id_.empty() ||
+      starting_hold_.has_value() || microphone_prompt_ || pending_stop_ ||
+      gestures_->Holding()) {
+    return true;
   }
+  if (!transport_) {
+    return false;
+  }
+  switch (transport_->state()) {
+    case VoiceConnectionState::kStarting:
+    case VoiceConnectionState::kReengaging:
+    case VoiceConnectionState::kReady:
+      return true;
+    case VoiceConnectionState::kIdle:
+    case VoiceConnectionState::kIdleEnded:
+    case VoiceConnectionState::kFailed:
+      return false;
+  }
+  return false;
+}
+
+bool VoiceCheckpoint::YieldMicrophone(const Request& request) {
+  if (!active_) {
+    microphone_yielded_ = true;
+    return true;
+  }
+  if (wake_armed_) {
+    auto disarmed = request.Run("voice.wake.disarm",
+                                base::DictValue().Set("lease", lease_));
+    if (!disarmed) {
+      return false;
+    }
+    wake_armed_ = false;
+    wake_pending_ = false;
+  }
+  auto released =
+      request.Run("voice.release", base::DictValue().Set("lease", lease_));
+  if (!released) {
+    return false;
+  }
+  if (!Accepted(released)) {
+    // The lease is still ours. Arm wake again if the disarm above landed.
+    if (duty_ == "wake" && !wake_phrase_.empty() && !wake_suppressed_ &&
+        !wake_recovery_->data.failure) {
+      pending_arm_ = true;
+    }
+    return true;
+  }
+  active_ = false;
+  microphone_yielded_ = true;
+  return true;
+}
+
+bool VoiceCheckpoint::ReclaimMicrophone(const Request& request) {
+  if (drop_speech_ && drop_speech_->holds_lease()) {
+    return true;
+  }
+  if (!active_ && !duty_.empty()) {
+    auto result =
+        request.Run("voice.acquire",
+                    base::DictValue().Set("lease", lease_).Set("duty", duty_));
+    if (!result) {
+      return false;
+    }
+    if (!Accepted(result)) {
+      return true;
+    }
+    active_ = true;
+    if (duty_ == "wake" && !wake_phrase_.empty() && !wake_suppressed_ &&
+        !wake_recovery_->data.failure) {
+      pending_arm_ = true;
+    }
+  }
+  microphone_yielded_ = false;
+  return true;
+}
+
+bool VoiceCheckpoint::ShareForeground(const Request& request) {
+  if (!drop_speech_ || !share_microphone_ || duty_.empty()) {
+    return true;
+  }
+  if (drop_speech_->queued() && !drop_speech_->holds_lease() &&
+      !MicrophoneBusy()) {
+    if (!YieldMicrophone(request)) {
+      return false;
+    }
+  }
+  if (!drop_speech_->Poll(request)) {
+    return false;
+  }
+  if (drop_speech_->holds_lease()) {
+    gestures_->Clear();
+    return true;
+  }
+  if (microphone_yielded_ && !ReclaimMicrophone(request)) {
+    return false;
+  }
+  return true;
+}
+
+void VoiceCheckpoint::EnableDropSpeech(base::RepeatingClosure wake) {
+  // Checkpoint duties stay exclusive. Preference launches share the lease
+  // with foreground dictation while the saved duty is not in a session.
+  if (!duty_.empty() && !share_microphone_) {
+    return;
+  }
+  drop_speech_ = std::make_unique<DropSpeechWorker>(std::move(wake));
 }
 
 bool VoiceCheckpoint::active() const {
@@ -500,8 +625,19 @@ bool VoiceCheckpoint::active() const {
 }
 
 bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
-  if (drop_speech_) {
+  if (drop_speech_ && (!share_microphone_ || duty_.empty())) {
     return drop_speech_->Poll(request);
+  }
+  if (!ShareForeground(request)) {
+    return false;
+  }
+  if (drop_speech_ && drop_speech_->holds_lease()) {
+    SyncPowerHold();
+    return true;
+  }
+  if (microphone_yielded_) {
+    SyncPowerHold();
+    return true;
   }
   SyncPowerHold();
   if (!active_ || (duty_ != "ptt" && duty_ != "speech" && duty_ != "wake" &&
@@ -800,7 +936,9 @@ void VoiceCheckpoint::ReceiveNoteChunk(const base::DictValue& payload) {
 void VoiceCheckpoint::OnEvent(const Message& message) {
   if (drop_speech_) {
     drop_speech_->OnEvent(message);
-    return;
+    if (!share_microphone_) {
+      return;
+    }
   }
   const std::string* lease = message.payload.FindString("lease");
   if (message.name == "voice.orb.control") {

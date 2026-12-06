@@ -235,7 +235,9 @@ bool Supervise(Channel& channel,
                std::string wake_phrase,
                scoped_refptr<GestureQueue> gestures,
                scoped_refptr<WakeRecovery> wake_recovery,
-               bool desktop_duties) {
+               bool desktop_duties,
+               bool share_foreground,
+               scoped_refptr<VoicePowerPolicy> power_policy) {
   auto deadline = base::TimeTicks::Now() + kHandshakeTimeout;
   if (!channel.Send({Message::Kind::kRequest, 1, "hello", {}}, deadline) ||
       !EmptyResult(ReceiveReply(channel, 1, deadline))) {
@@ -341,7 +343,8 @@ bool Supervise(Channel& channel,
   const bool has_voice_duty = !voice_duty.empty();
   VoiceCheckpoint voice(std::move(voice_duty), std::move(wake_phrase),
                         std::move(gestures), orb_lease,
-                        std::move(wake_recovery));
+                        std::move(wake_recovery), share_foreground,
+                        std::move(power_policy));
   const auto request_voice = base::BindRepeating(
       [](Channel* channel, VoiceCheckpoint* voice, CaptureUpload* capture,
          int* id, std::string method,
@@ -409,7 +412,10 @@ bool Supervise(Channel& channel,
   if (speech_wake->read_fd() < 0) {
     return false;
   }
-  if (connected && !has_voice_duty) {
+  // Preference launches keep the foreground dictation worker beside a saved
+  // duty. The checkpoint path stays exclusive: a nonempty duty does not
+  // publish that worker.
+  if (connected && (share_foreground || !has_voice_duty)) {
     voice.EnableDropSpeech(
         base::BindRepeating(&HostSpeechWake::Signal, speech_wake));
   }
@@ -593,6 +599,8 @@ bool RunAttempt(base::ScopedFD control,
                 scoped_refptr<GestureQueue> gestures,
                 scoped_refptr<WakeRecovery> wake_recovery,
                 bool desktop_duties,
+                bool share_foreground,
+                scoped_refptr<VoicePowerPolicy> power_policy,
                 base::OnceCallback<void(scoped_refptr<LaunchState>,
                                         base::FilePath,
                                         base::TimeTicks)> launch) {
@@ -630,8 +638,36 @@ bool RunAttempt(base::ScopedFD control,
     return Supervise(channel, control.get(), app, std::move(checkpoint_surface),
                      std::move(voice_duty), std::move(wake_phrase),
                      std::move(gestures), std::move(wake_recovery),
-                     desktop_duties);
+                     desktop_duties, share_foreground, std::move(power_policy));
   }
+}
+
+struct SavedArming {
+  bool malformed = false;
+  bool helper_present = false;
+  settings::VoiceArming arming;
+};
+
+SavedArming ReadSavedArming(base::FilePath bundle) {
+  SavedArming saved;
+  saved.helper_present = base::DirectoryExists(bundle);
+  const base::FilePath path =
+      settings::ConfigPathForHome(base::GetHomeDir(), "macos");
+  if (path.empty()) {
+    return saved;
+  }
+  const auto document = settings::ReadConfigFile(path);
+  if (!document.has_value()) {
+    saved.malformed = true;
+    return saved;
+  }
+  auto arming = settings::ReadVoiceArming(*document);
+  if (!arming) {
+    saved.malformed = true;
+    return saved;
+  }
+  saved.arming = std::move(*arming);
+  return saved;
 }
 
 class SupervisorMac final : public Supervisor {
@@ -642,18 +678,28 @@ class SupervisorMac final : public Supervisor {
                 std::string wake_phrase,
                 bool right_option,
                 bool desktop_duties,
-                bool bundled_speech_only)
+                bool bundled_speech_only,
+                bool from_preferences)
       : bundle_path_(std::move(bundle_path)),
         checkpoint_surface_(std::move(checkpoint_surface)),
         voice_duty_(std::move(voice_duty)),
         wake_phrase_(std::move(wake_phrase)),
         right_option_(right_option),
-        desktop_duties_(desktop_duties) {
+        desktop_duties_(desktop_duties),
+        from_preferences_(from_preferences) {
+    if (from_preferences_) {
+      power_policy_ = base::MakeRefCounted<VoicePowerPolicy>();
+      PostArmingRead();
+      refresh_.Start(FROM_HERE, base::Seconds(2), this,
+                     &SupervisorMac::PostArmingRead);
+      return;
+    }
     if (voice_duty_ == "ptt" || voice_duty_ == "speech" ||
         voice_duty_ == "note") {
       // Assist stays off until this process owns the host gateway.
+      gesture_enabled_ = true;
       gesture_tap_ = VoiceGestureTap::Create(
-          right_option, /*assist_enabled=*/false,
+          right_option_, /*assist_enabled=*/false,
           base::BindRepeating(&GestureQueue::Push, gestures_),
           base::DoNothingAs<void(AssistOpen)>());
     }
@@ -669,21 +715,29 @@ class SupervisorMac final : public Supervisor {
   }
 
   ~SupervisorMac() override {
-    weak_factory_.InvalidateWeakPtrs();
+    refresh_.Stop();
     retry_.Stop();
+    weak_factory_.InvalidateWeakPtrs();
     StopAttempt();
   }
 
   base::DictValue GetGestureMapping() const override {
-    const bool configured = voice_duty_ == "ptt" || voice_duty_ == "speech" ||
-                            voice_duty_ == "note";
+    const char* label = "Push to talk";
+    const char* description = "Start voice capture while held.";
+    if (voice_duty_ == "note") {
+      label = "Voice note";
+      description = "Record a voice note while held.";
+    } else if (voice_duty_ == "wake") {
+      label = "Wake";
+      description = "Listen for the saved wake phrase.";
+    }
     auto item = base::DictValue()
                     .Set("id", "desktop-voice-hold")
-                    .Set("label", "Push to talk")
-                    .Set("description", "Start voice capture while held.")
+                    .Set("label", label)
+                    .Set("description", description)
                     .Set("source", "macOS event tap")
                     .Set("active", gesture_tap_ && gesture_tap_->IsActive());
-    if (configured) {
+    if (gesture_enabled_) {
       item.Set("binding",
                right_option_ ? "Hold Right Option" : "Hold Left Option");
       if (!gesture_tap_ || !gesture_tap_->IsActive()) {
@@ -706,7 +760,84 @@ class SupervisorMac final : public Supervisor {
     }
   }
 
+  void PostArmingRead() {
+    const uint64_t generation = ++arming_generation_;
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&ReadSavedArming, bundle_path_),
+        base::BindOnce(&SupervisorMac::OnSaved, weak_factory_.GetWeakPtr(),
+                       generation));
+  }
+
+  void OnSaved(uint64_t generation, SavedArming saved) {
+    if (generation != arming_generation_ || !from_preferences_) {
+      return;
+    }
+    if (!started_ && !saved.helper_present) {
+      return;
+    }
+    if (saved.malformed) {
+      if (started_) {
+        return;
+      }
+    } else if (power_policy_) {
+      power_policy_->SetArmedOnBattery(saved.arming.armed_on_battery);
+    }
+    settings::VoiceArming next;
+    if (!saved.malformed) {
+      next = std::move(saved.arming);
+    }
+    if (started_ && SameArming(next)) {
+      // This read matches the applied duty, including a revert that arrived
+      // before Retry committed an older pending arming.
+      pending_.reset();
+      return;
+    }
+    pending_ = std::move(next);
+    if (started_ && (launching_ || control_.is_valid())) {
+      StopAttempt();
+      return;
+    }
+    CommitPending();
+    started_ = true;
+    Start();
+  }
+
+  bool SameArming(const settings::VoiceArming& arming) const {
+    const bool gesture =
+        arming.gesture && (arming.duty == "ptt" || arming.duty == "note" ||
+                           arming.duty == "wake");
+    return voice_duty_ == arming.duty && wake_phrase_ == arming.wake_phrase &&
+           right_option_ == (gesture && arming.right_option) &&
+           gesture_enabled_ == gesture;
+  }
+
+  void CommitPending() {
+    if (!pending_) {
+      return;
+    }
+    const settings::VoiceArming arming = std::move(*pending_);
+    pending_.reset();
+    voice_duty_ = arming.duty;
+    wake_phrase_ = arming.wake_phrase;
+    gesture_enabled_ =
+        arming.gesture && (voice_duty_ == "ptt" || voice_duty_ == "note" ||
+                           voice_duty_ == "wake");
+    right_option_ = gesture_enabled_ && arming.right_option;
+    gesture_tap_.reset();
+    if (gesture_enabled_) {
+      // Assist stays off until this process owns the host gateway.
+      gesture_tap_ = VoiceGestureTap::Create(
+          right_option_, /*assist_enabled=*/false,
+          base::BindRepeating(&GestureQueue::Push, gestures_),
+          base::DoNothingAs<void(AssistOpen)>());
+    }
+  }
+
   void Start() {
+    if (pending_) {
+      CommitPending();
+    }
     std::array<int, 2> pair;
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair.data()) != 0) {
       Retry(false);
@@ -721,6 +852,7 @@ class SupervisorMac final : public Supervisor {
     }
 
     control_ = std::move(control);
+    launching_ = true;
     auto launch = base::BindPostTaskToCurrentDefault(base::BindOnce(
         &SupervisorMac::Launch, weak_factory_.GetWeakPtr(), ++attempt_));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
@@ -730,10 +862,17 @@ class SupervisorMac final : public Supervisor {
             base::BindOnce(&RunAttempt, std::move(worker_control),
                            checkpoint_surface_.Clone(), voice_duty_,
                            wake_phrase_, gestures_, wake_recovery_,
-                           desktop_duties_, std::move(launch)),
+                           desktop_duties_, from_preferences_, power_policy_,
+                           std::move(launch)),
             base::BindOnce(&SupervisorMac::Retry,
                            weak_factory_.GetWeakPtr()))) {
       StopAttempt();
+      launching_ = false;
+      // A preference launch keeps retrying. The checkpoint path does not
+      // gain a new retry here.
+      if (from_preferences_) {
+        Retry(false);
+      }
     }
   }
 
@@ -783,6 +922,16 @@ class SupervisorMac final : public Supervisor {
 
   void Retry(bool stable) {
     StopAttempt();
+    launching_ = true;
+    if (pending_) {
+      if (SameArming(*pending_)) {
+        pending_.reset();
+      } else {
+        CommitPending();
+        stable = false;
+        backoff_ = kInitialBackoff;
+      }
+    }
     if (stable) {
       backoff_ = kInitialBackoff;
     }
@@ -794,16 +943,24 @@ class SupervisorMac final : public Supervisor {
       base::MakeRefCounted<WakeRecovery>();
   const base::FilePath bundle_path_;
   const base::DictValue checkpoint_surface_;
-  const std::string voice_duty_;
-  const std::string wake_phrase_;
-  const bool right_option_;
+  std::string voice_duty_;
+  std::string wake_phrase_;
+  bool right_option_;
   const bool desktop_duties_;
+  const bool from_preferences_;
+  scoped_refptr<VoicePowerPolicy> power_policy_;
   const scoped_refptr<GestureQueue> gestures_ =
       base::MakeRefCounted<GestureQueue>();
   std::unique_ptr<VoiceGestureTap> gesture_tap_;
+  bool gesture_enabled_ = false;
+  bool started_ = false;
+  bool launching_ = false;
+  uint64_t arming_generation_ = 0;
+  std::optional<settings::VoiceArming> pending_;
   uint64_t attempt_ = 0;
   base::ScopedFD control_;
   base::OneShotTimer retry_;
+  base::RepeatingTimer refresh_;
   base::TimeDelta backoff_ = kInitialBackoff;
   base::WeakPtrFactory<SupervisorMac> weak_factory_{this};
 };
@@ -828,13 +985,13 @@ std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
     if (command_line.HasSwitch(switches::kTestType)) {
       return nullptr;
     }
-    // A shipped browser makes the idle speech worker available to its
-    // foreground composers. Auxiliary surfaces, duties and gesture taps
-    // still require the explicit checkpoint switch.
+    // A shipped browser serves foreground dictation immediately. Option hold,
+    // voice notes, live PTT and wake come from magician.toml. Windows and the
+    // desktop duty queue stay on the checkpoint switches below.
     return std::make_unique<SupervisorMac>(
         bundle_path, base::DictValue(), std::string(), std::string(),
         /*right_option=*/false, /*desktop_duties=*/false,
-        /*bundled_speech_only=*/true);
+        /*bundled_speech_only=*/true, /*from_preferences=*/true);
   }
 
   const bool desktop_duties = command_line.HasSwitch(kDutiesSwitch);
@@ -858,7 +1015,7 @@ std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
       command_line.GetSwitchValueASCII(kVoiceDutySwitch),
       command_line.GetSwitchValueNative(kWakePhraseSwitch),
       command_line.HasSwitch(kRightOptionSwitch), desktop_duties,
-      /*bundled_speech_only=*/false);
+      /*bundled_speech_only=*/false, /*from_preferences=*/false);
 }
 
 }  // namespace magican::helpers

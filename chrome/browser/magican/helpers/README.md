@@ -2,10 +2,21 @@
 
 An ordinary packaged Mac browser starts its embedded
 `Contents/Helpers/Magican Desktop Helper.app` when present. The idle worker
-serves foreground Welcome and Lite dictation. Capture and permission prompts
-require a user gesture. Auxiliary windows, global gestures, wake and explicit
-voice duties are configured with `--magican-desktop-helper`. An explicit
-voice duty retains exclusive use of voice. The helper is an accessory application with
+serves foreground Welcome and Lite dictation. A saved `magician.toml` also
+arms the Option hold, a voice note, live PTT, or wake: handedness follows
+`general.quick_overlay_gesture`, `voice.voice_mode` selects a note or live
+hold, and `orb.wake_enabled` selects the wake duty. Inline tables and dotted
+keys for those sections are read. The helper accepts one duty, so a saved
+wake phrase keeps the Option hold and does not also record a note. While
+that duty is not in a session, foreground dictation borrows its microphone
+lease and the duty takes the lease back afterwards. A missing or empty file
+stays speech-only. The launch re-reads the file every two seconds and
+restarts that attempt when the arming changes. `orb.armed_on_battery` is
+applied to the running wake listener. It does not open a helper window or
+the desktop duty queue. Capture and permission prompts require a user
+gesture. Windows, the duty queue, and an explicit checkpoint duty still use
+`--magican-desktop-helper`. An explicit checkpoint voice duty keeps exclusive
+use of the microphone. The helper is an accessory application with
 the signing identifier `ai.magicbeans.magican.desktop-helper`. The browser
 must match the build's `MAC_BUNDLE_ID` and have the same Apple Team and
 certificate class. The helper is signed before the outer browser bundle.
