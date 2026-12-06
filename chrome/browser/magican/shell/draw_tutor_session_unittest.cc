@@ -90,6 +90,10 @@ class HoldingDrawOverlay : public DrawOverlayAcquisition {
     return fail_after == 0 || acquire_count_ <= fail_after;
   }
 
+  void Update(const DrawPresentation& presentation) override {
+    last_ = presentation;
+  }
+
   void Release() override { ++release_count_; }
 
   int acquire_count() const { return acquire_count_; }
@@ -209,7 +213,9 @@ TEST(DrawTutorSessionTest, IdleOnAHeldWindowRecordsStatusWithoutAsking) {
   EXPECT_EQ(1, window.acquire_count());
   EXPECT_TRUE(session.window_wanted());
   EXPECT_TRUE(session.window_acquired());
-  EXPECT_EQ("working", window.last().status);
+  EXPECT_EQ("idle", window.last().status);
+  EXPECT_EQ("done", window.last().detail);
+  EXPECT_TRUE(window.last().visible);
   EXPECT_EQ("idle", session.TakeTutorStatus()->status);
   EXPECT_EQ("done", session.TakeTutorStatus()->detail);
 
@@ -218,6 +224,7 @@ TEST(DrawTutorSessionTest, IdleOnAHeldWindowRecordsStatusWithoutAsking) {
   ASSERT_EQ(DrawTutorResult::kOk, session.SetControlRegions(controls));
   EXPECT_EQ(2, window.acquire_count());
   EXPECT_EQ(5, window.last().controls.replay->width);
+  EXPECT_EQ("idle", window.last().status);
   EXPECT_TRUE(session.window_acquired());
 }
 

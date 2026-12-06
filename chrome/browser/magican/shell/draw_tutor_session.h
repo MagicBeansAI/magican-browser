@@ -77,6 +77,8 @@ class DrawOverlayAcquisition {
 
   // False when no signed window was acquired.
   virtual bool Acquire(const DrawPresentation& presentation) = 0;
+  // Updates the presentation on a window already held. Not a show.
+  virtual void Update(const DrawPresentation& presentation) = 0;
   virtual void Release() = 0;
 };
 
@@ -88,6 +90,7 @@ class StubDrawOverlayAcquisition : public DrawOverlayAcquisition {
   ~StubDrawOverlayAcquisition() override;
 
   bool Acquire(const DrawPresentation& presentation) override;
+  void Update(const DrawPresentation& presentation) override;
   void Release() override;
 
   int acquire_count() const { return acquire_count_; }
@@ -222,7 +225,8 @@ class DrawTutorSession {
   // Replaces the whole control set. A bad rect refuses the call.
   DrawTutorResult SetControlRegions(DrawControls controls);
   // "working" asks for the draw overlay. A decline clears that ask.
-  // "idle" records status and does not ask again.
+  // "idle" on a held window updates that presentation and does not
+  // ask. With no held window, idle only records the status.
   DrawTutorResult ShowTutorStatus(TutorStatus input);
 
   // The id must already be tracked. Empty is a refusal.
@@ -245,6 +249,7 @@ class DrawTutorSession {
 
  private:
   void Present();
+  DrawPresentation Presentation() const;
   bool IsTracked(std::string_view execution_id) const;
 
   const raw_ptr<DrawOverlayAcquisition> acquisition_;

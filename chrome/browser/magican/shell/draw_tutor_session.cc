@@ -163,6 +163,11 @@ bool StubDrawOverlayAcquisition::Acquire(const DrawPresentation& presentation) {
   return false;
 }
 
+void StubDrawOverlayAcquisition::Update(const DrawPresentation&
+                                        presentation) {
+  last_ = presentation;
+}
+
 void StubDrawOverlayAcquisition::Release() {
   ++release_count_;
 }
@@ -209,10 +214,7 @@ void DrawTutorSession::SetHudSession(HudSession* session) {
   hud_session_ = session;
 }
 
-void DrawTutorSession::Present() {
-  if (!window_wanted_) {
-    return;
-  }
+DrawPresentation DrawTutorSession::Presentation() const {
   DrawPresentation presentation;
   presentation.visible = true;
   presentation.blackboard = status_.canvas_mode == "blackboard";
@@ -223,7 +225,14 @@ void DrawTutorSession::Present() {
   presentation.detail = status_.detail;
   presentation.selected_execution_id = selected_execution_id_;
   presentation.controls = controls_;
-  const bool acquired = acquisition_->Acquire(presentation);
+  return presentation;
+}
+
+void DrawTutorSession::Present() {
+  if (!window_wanted_) {
+    return;
+  }
+  const bool acquired = acquisition_->Acquire(Presentation());
   if (acquired) {
     window_acquired_ = true;
     return;
@@ -287,8 +296,12 @@ DrawTutorResult DrawTutorSession::ShowTutorStatus(TutorStatus input) {
   }
   status_ = std::move(next);
   has_status_ = true;
-  // Idle records status for a window already held. It does not show one.
+  // Idle does not show a window. A window already held receives the
+  // new status on the presentation it has.
   if (status_.status != "working") {
+    if (window_acquired_) {
+      acquisition_->Update(Presentation());
+    }
     return DrawTutorResult::kOk;
   }
   window_wanted_ = true;
