@@ -426,7 +426,8 @@ void NoteAssistMenuOpen(bool open);
   std::optional<magican::helpers::InsertionTarget> _boundTarget;
   BOOL _inserting;
   NSUInteger _insertGeneration;
-  // Outstanding clipboard tickets. A new insert waits until Restore.
+  // Tickets this surface still holds. The transaction also lives on the
+  // ticket, so a recreated surface waits for that restore.
   NSUInteger _pasteTickets;
   void (^_insertReply)(id, NSString*);
   base::DictValue _selection;
@@ -1199,7 +1200,8 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)insertContextualText:(NSString*)text
                        reply:(void (^)(id, NSString*))reply {
-  if (_inserting || _pasteTickets > 0) {
+  if (_inserting || _pasteTickets > 0 ||
+      magican::helpers::PasteboardTicket::TransactionOutstanding()) {
     reply(@{@"ok" : @NO, @"reason" : @"an insert is already in progress"},
           nil);
     return;
@@ -2685,12 +2687,11 @@ Message HandleSurfaceRequest(
         hotkey_body = std::move(open.body);
         open_body = &hotkey_body;
       } else if (ClaimsBrowserAdmission(*open_body)) {
-        const auto live = ReadInsertionFocus();
-        if (!live || !BrowserAdmissionHolds(*open_body, *live)) {
+        // The queued body is a copy. A same-window document change cannot
+        // revoke it, so BrowserAdmissionHolds does not open this.
+        if (!BrowserAdmissionHolds(*open_body, FrontApp())) {
           return refusal("target_changed");
         }
-        // The admitted document is not this AX element. The menu can open.
-        // Paste stays unbound so the key event cannot hit another field.
       }
       if (AppExcluded(params, Text(*open_body, "app"))) {
         return refusal("excluded_app");

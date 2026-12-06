@@ -37,9 +37,11 @@ std::optional<FrontApp> ReadChipFrontmost(const ChipPolicy& policy);
 // This helper does not request Accessibility at startup.
 std::vector<std::string> ReadFinderSelection();
 
-// Previous clipboard. StageAndPaste posts Command-V to `bound.pid` only.
-// Restore writes the snapshot back only while the pasteboard change count
-// still matches the staged item. A posted key is not proof of insertion.
+// Previous clipboard. StageAndPaste posts Command-V to `bound.pid` only
+// after the retained element is still focused and the change count is
+// still the one clearContents returned. Restore writes the snapshot back
+// only while that count still matches. A posted key is not proof of
+// insertion. One transaction at a time, including across surface release.
 class PasteboardTicket {
  public:
   PasteboardTicket(PasteboardTicket&& other) noexcept;
@@ -56,11 +58,18 @@ class PasteboardTicket {
 
   void Restore();
 
+  // True while a ticket still owns the pasteboard transaction. A new
+  // surface must wait even though its own ticket count is zero.
+  static bool TransactionOutstanding();
+
  private:
   struct Storage;
   explicit PasteboardTicket(std::unique_ptr<Storage> storage);
 
   std::unique_ptr<Storage> storage_;
+  // Set only on the ticket StageAndPaste returns. The destructor ends
+  // the transaction. A move clears it on the source.
+  bool ends_transaction_ = false;
 };
 
 }  // namespace magican::helpers

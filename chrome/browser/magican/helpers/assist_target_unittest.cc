@@ -277,12 +277,19 @@ TEST(AssistTargetTest, BrowserIsNotAnInsertionTarget) {
   body.Set("writable", true);
   AddDocument(body);
   body.Set("documentAdmitted", true);
+  body.Set("elementToken", 4);
   EXPECT_FALSE(InsertionTargetFromBody(body).has_value());
 
   base::DictValue notes = body.Clone();
   notes.Set("bundleId", "com.example.notes");
   notes.Set("app", "Notes");
-  EXPECT_TRUE(InsertionTargetFromBody(notes).has_value());
+  notes.Remove("elementToken");
+  EXPECT_FALSE(InsertionTargetFromBody(notes).has_value());
+  notes.Set("elementToken", 4);
+  const std::optional<InsertionTarget> target =
+      InsertionTargetFromBody(notes);
+  ASSERT_TRUE(target.has_value());
+  EXPECT_EQ(target->element_token, 4);
 }
 
 TEST(AssistTargetTest, BrowserOpenRequiresACurrentAdmission) {
@@ -298,7 +305,7 @@ TEST(AssistTargetTest, BrowserOpenRequiresACurrentAdmission) {
   FrontApp front = App(kBrowserBundleId);
   EXPECT_FALSE(BrowserAdmissionHolds(body, front));
   body.Set("documentAdmitted", true);
-  EXPECT_TRUE(BrowserAdmissionHolds(body, front));
+  EXPECT_FALSE(BrowserAdmissionHolds(body, front));
   body.Set("admitUntilMs", static_cast<double>(ahead - 10000));
   EXPECT_FALSE(BrowserAdmissionHolds(body, front));
 }

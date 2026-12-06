@@ -43,6 +43,9 @@ struct FrontApp {
   std::string text;
   std::string window_key;
   std::string element_key;
+  // Nonzero only when this process still holds that focused element.
+  // Paste refuses a target whose token is zero.
+  int element_token = 0;
   int pid = 0;
   bool editable = false;
   bool writable = false;
@@ -59,6 +62,9 @@ struct InsertionTarget {
   std::string bundle_id;
   std::string window_key;
   std::string element_key;
+  // The retained element from the capture that published this target.
+  // Zero means the paste cannot be bound to one element.
+  int element_token = 0;
   std::string document_id;
   std::string document_origin;
   std::string url;
@@ -114,8 +120,9 @@ std::optional<InsertionTarget> InsertionTargetFromBody(
 // nothing, so the body cannot be pasted later.
 void AttachInsertionFields(base::DictValue& body, const FrontApp& front);
 
-// False unless the browser just rechecked this document (`documentAdmitted`),
-// the deadline is still ahead, and the focused window is the admitted one.
+// Always false. The helper queue stores a copy of the admission. A tab or
+// document change in the same window cannot revoke that copy, so the
+// deferred open stays unavailable.
 bool BrowserAdmissionHolds(const base::DictValue& body,
                            const FrontApp& front);
 

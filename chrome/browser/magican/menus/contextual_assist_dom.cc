@@ -79,9 +79,11 @@ void OnScriptResult(scoped_refptr<FirstAnswer> first, base::Value result) {
 class FrameAnswers : public base::RefCounted<FrameAnswers> {
  public:
   FrameAnswers(std::vector<int> frame_ids,
+               int focused_frame_id,
                ProbeFramesCallback callback,
                base::RepeatingCallback<bool()> still_valid)
       : frame_ids_(std::move(frame_ids)),
+        focused_frame_id_(focused_frame_id),
         answers_(frame_ids_.size()),
         remaining_(frame_ids_.size()),
         callback_(std::move(callback)),
@@ -100,6 +102,9 @@ class FrameAnswers : public base::RefCounted<FrameAnswers> {
     }
     if (answer) {
       answer->Set("frameId", frame_ids_[index]);
+      if (frame_ids_[index] == focused_frame_id_) {
+        answer->Set("focusedFrame", true);
+      }
     }
     answers_[index] = std::move(answer);
     if (--remaining_ > 0) {
@@ -122,6 +127,7 @@ class FrameAnswers : public base::RefCounted<FrameAnswers> {
   ~FrameAnswers() = default;
 
   const std::vector<int> frame_ids_;
+  const int focused_frame_id_;
   std::vector<std::optional<base::DictValue>> answers_;
   size_t remaining_;
   ProbeFramesCallback callback_;
@@ -241,12 +247,18 @@ void ProbeAllFrames(content::WebContents* contents,
                        false));
     return;
   }
+  content::RenderFrameHost* focused = contents->GetFocusedFrame();
+  const bool focused_probed =
+      focused &&
+      content::WebContents::FromRenderFrameHost(focused) == contents &&
+      focused->IsRenderFrameLive() && IsScriptableFrame(*focused);
+  const int focused_id = focused_probed ? ExtensionFrameId(focused) : -1;
   std::vector<int> frame_ids;
   for (content::RenderFrameHost* frame : frames) {
     frame_ids.push_back(ExtensionFrameId(frame));
   }
   auto answers = base::MakeRefCounted<FrameAnswers>(
-      std::move(frame_ids), std::move(callback), still_valid);
+      std::move(frame_ids), focused_id, std::move(callback), still_valid);
   for (size_t index = 0; index < frames.size(); ++index) {
     RunAssistScriptInFrame(
         frames[index], AssistScript::kProbe, kFrameAnswerTimeout,
@@ -298,18 +310,30 @@ std::string SummarizeIneligible(const std::vector<base::DictValue>& answers,
     }
   }
   // A missing frame is not an explicit non-secure verdict. `none` is that
-  // verdict only when every requested frame answered.
+  // verdict only when every requested frame answered and the focused
+  // frame's own answer is one of them.
   if (!complete || answers.empty()) {
     return "content_script_unavailable";
   }
+  bool focused_clear = false;
   for (const base::DictValue& answer : answers) {
     if (answer.FindBool("eligible").value_or(false)) {
       return "content_script_unavailable";
     }
     const std::string* reason = answer.FindString("reason");
-    if (!reason || reason->empty()) {
+    if (!reason || reason->empty() || *reason == "secure" ||
+        *reason == "secure_field") {
       return "content_script_unavailable";
     }
+    if (answer.FindBool("secure").value_or(false)) {
+      return "content_script_unavailable";
+    }
+    if (answer.FindBool("focusedFrame").value_or(false)) {
+      focused_clear = true;
+    }
+  }
+  if (!focused_clear) {
+    return "content_script_unavailable";
   }
   return "no_eligible_dom_context";
 }

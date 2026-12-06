@@ -85,25 +85,6 @@ bool SameText(std::string_view left, std::string_view right) {
       base::TrimWhitespaceASCII(right, base::TRIM_ALL));
 }
 
-bool DocumentFieldsPresent(const base::DictValue& body) {
-  const std::optional<int> tab = body.FindInt("tabId");
-  const std::optional<int> window = body.FindInt("windowId");
-  const std::string* document = body.FindString("documentId");
-  const std::string* origin = body.FindString("documentOrigin");
-  const std::string* url = body.FindString("url");
-  return tab && window && document && !document->empty() && origin &&
-         !origin->empty() && *origin != "null" && url && !url->empty();
-}
-
-bool AdmissionFresh(const base::DictValue& body) {
-  const std::optional<double> admit = body.FindDouble("admitUntilMs");
-  if (!admit || *admit <= 0) {
-    return false;
-  }
-  const int64_t now = base::Time::Now().InMillisecondsSinceUnixEpoch();
-  return now < static_cast<int64_t>(*admit);
-}
-
 }  // namespace
 
 bool IsSecureTextRole(std::string_view role, std::string_view subrole) {
@@ -271,8 +252,10 @@ std::optional<InsertionTarget> InsertionTargetFromBody(
   const std::string* bundle = body.FindString("bundleId");
   const std::string* window_key = body.FindString("windowKey");
   const std::string* element_key = body.FindString("elementKey");
+  const std::optional<int> element_token = body.FindInt("elementToken");
   const std::optional<int> pid = body.FindInt("pid");
-  if (!app || !window || !bundle || !window_key || !element_key || !pid ||
+  if (!app || !window || !bundle || !window_key || !element_key ||
+      !element_token || *element_token <= 0 || !pid ||
       !body.FindBool("writable").value_or(false)) {
     return std::nullopt;
   }
@@ -283,20 +266,21 @@ std::optional<InsertionTarget> InsertionTargetFromBody(
   target.bundle_id = *bundle;
   target.window_key = *window_key;
   target.element_key = *element_key;
+  target.element_token = *element_token;
   target.pid = *pid;
   target.writable = true;
   if (target.app.empty() || target.window_title.empty() ||
       target.bundle_id.empty() || target.window_key.empty() ||
-      target.element_key.empty() || target.pid <= 0 ||
-      target.bundle_id == kBrowserBundleId) {
+      target.element_key.empty() || target.element_token <= 0 ||
+      target.pid <= 0 || target.bundle_id == kBrowserBundleId) {
     return std::nullopt;
   }
   return target;
 }
 
 void AttachInsertionFields(base::DictValue& body, const FrontApp& front) {
-  if (front.pid <= 0 || !front.security_verified || !front.writable ||
-      front.app.empty() || front.window_title.empty() ||
+  if (front.pid <= 0 || front.element_token <= 0 || !front.security_verified ||
+      !front.writable || front.app.empty() || front.window_title.empty() ||
       front.bundle_id.empty() || front.window_key.empty() ||
       front.element_key.empty() ||
       IsSecureTextRole(front.role, front.subrole)) {
@@ -308,6 +292,7 @@ void AttachInsertionFields(base::DictValue& body, const FrontApp& front) {
   body.Set("pid", front.pid);
   body.Set("windowKey", front.window_key);
   body.Set("elementKey", front.element_key);
+  body.Set("elementToken", front.element_token);
   body.Set("writable", true);
 }
 
@@ -324,26 +309,11 @@ bool ClaimsBrowserAdmission(const base::DictValue& body) {
 
 bool BrowserAdmissionHolds(const base::DictValue& body,
                            const FrontApp& front) {
-  if (front.bundle_id != kBrowserBundleId || front.pid <= 0 ||
-      !front.security_verified || front.window_title.empty() ||
-      front.window_key.empty() ||
-      IsSecureTextRole(front.role, front.subrole)) {
-    return false;
-  }
-  const std::optional<int> pid = body.FindInt("pid");
-  const std::string* window_key = body.FindString("windowKey");
-  const std::string* window = body.FindString("windowTitle");
-  const std::string* bundle = body.FindString("bundleId");
-  if (!pid || *pid != front.pid || !window_key ||
-      *window_key != front.window_key || !window ||
-      !SameText(*window, front.window_title) || !bundle ||
-      *bundle != kBrowserBundleId) {
-    return false;
-  }
-  if (!body.FindBool("documentAdmitted").value_or(false)) {
-    return false;
-  }
-  return DocumentFieldsPresent(body) && AdmissionFresh(body);
+  // The copy in the helper queue stays true after the document changes.
+  // Keep this open unavailable until delivery can revoke that copy.
+  (void)body;
+  (void)front;
+  return false;
 }
 
 PasteDecision DecidePaste(bool has_target,

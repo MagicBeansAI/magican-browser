@@ -9,6 +9,8 @@
 
 #include <unistd.h>
 
+#include <atomic>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -17,6 +19,7 @@
 #include "base/apple/bridging.h"
 #include "base/apple/foundation_util.h"
 #include "base/strings/string_util.h"
+#include "base/synchronization/lock.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/sys_string_conversions.h"
 
@@ -226,6 +229,86 @@ void ReadElementText(FrontApp& front, AXUIElementRef element) {
   }
 }
 
+struct PasteElementSlot {
+  base::Lock lock;
+  AXUIElementRef element = nullptr;
+  int token = 0;
+};
+
+PasteElementSlot& PasteElement() {
+  static PasteElementSlot slot;
+  return slot;
+}
+
+std::atomic<int> g_paste_transactions{0};
+
+bool TryBeginPasteTransaction() {
+  int expected = 0;
+  return g_paste_transactions.compare_exchange_strong(expected, 1);
+}
+
+void EndPasteTransaction() {
+  g_paste_transactions.fetch_sub(1);
+}
+
+// Keeps one element. A matching element keeps its token. A paste that
+// already owns the board does not let a later read replace it.
+int BindPasteElement(AXUIElementRef element) {
+  if (!element) {
+    return 0;
+  }
+  PasteElementSlot& slot = PasteElement();
+  base::AutoLock lock(slot.lock);
+  if (slot.element && CFEqual(slot.element, element)) {
+    return slot.token;
+  }
+  if (g_paste_transactions.load() != 0) {
+    return 0;
+  }
+  if (slot.element) {
+    CFRelease(slot.element);
+    slot.element = nullptr;
+  }
+  if (slot.token == std::numeric_limits<int>::max()) {
+    slot.token = 0;
+    return 0;
+  }
+  slot.element = element;
+  CFRetain(slot.element);
+  slot.token += 1;
+  return slot.token;
+}
+
+// AX read stays outside the slot lock. The caller checks the clipboard
+// after this returns.
+bool BoundElementIsFocused(int token) {
+  if (token <= 0) {
+    return false;
+  }
+  AXUIElementRef held = nullptr;
+  {
+    PasteElementSlot& slot = PasteElement();
+    base::AutoLock lock(slot.lock);
+    if (!slot.element || slot.token != token) {
+      return false;
+    }
+    held = slot.element;
+    CFRetain(held);
+  }
+  FrontElements focused = FocusedApp();
+  AXUIElementRef live = nullptr;
+  if (focused.app) {
+    live = CopyAttribute(focused.app, kAXFocusedUIElementAttribute);
+    CFRelease(focused.app);
+  }
+  const bool same = live && CFEqual(held, live);
+  if (live) {
+    CFRelease(live);
+  }
+  CFRelease(held);
+  return same;
+}
+
 }  // namespace
 
 std::optional<FrontApp> ReadFrontIdentity() {
@@ -258,6 +341,11 @@ void CollectHotkeyTarget(FrontApp& front) {
   }
   AXUIElementRef element = FillElement(front, focused.app);
   ReadElementText(front, element);
+  if (element && front.security_verified && front.writable &&
+      !front.element_key.empty() &&
+      !IsSecureTextRole(front.role, front.subrole)) {
+    front.element_token = BindPasteElement(element);
+  }
   if (element) {
     CFRelease(element);
   }
@@ -382,8 +470,10 @@ struct PasteboardTicket::Storage {
   }
 };
 
-bool PostPasteKey(pid_t pid) {
-  if (pid <= 0) {
+bool PostPasteKey(pid_t pid,
+                  NSInteger owned_change_count,
+                  int element_token) {
+  if (pid <= 0 || element_token <= 0) {
     return false;
   }
   CGEventSourceRef source =
@@ -405,6 +495,21 @@ bool PostPasteKey(pid_t pid) {
   }
   CGEventSetFlags(down, kCGEventFlagMaskCommand);
   CGEventSetFlags(up, kCGEventFlagMaskCommand);
+  // Identity is the last Accessibility read. The change count is read
+  // after it, and Command-V is posted only while that count still matches.
+  if (!BoundElementIsFocused(element_token)) {
+    CFRelease(up);
+    CFRelease(down);
+    CFRelease(source);
+    return false;
+  }
+  NSPasteboard* board = NSPasteboard.generalPasteboard;
+  if (board.changeCount != owned_change_count) {
+    CFRelease(up);
+    CFRelease(down);
+    CFRelease(source);
+    return false;
+  }
   CGEventPostToPid(pid, down);
   CGEventPostToPid(pid, up);
   CFRelease(up);
@@ -416,20 +521,33 @@ bool PostPasteKey(pid_t pid) {
 PasteboardTicket::PasteboardTicket(std::unique_ptr<Storage> storage)
     : storage_(std::move(storage)) {}
 
-PasteboardTicket::PasteboardTicket(PasteboardTicket&& other) noexcept =
-    default;
+PasteboardTicket::PasteboardTicket(PasteboardTicket&& other) noexcept
+    : storage_(std::move(other.storage_)),
+      ends_transaction_(other.ends_transaction_) {
+  other.ends_transaction_ = false;
+}
 
 PasteboardTicket& PasteboardTicket::operator=(
     PasteboardTicket&& other) noexcept {
   if (this != &other) {
     Restore();
+    if (ends_transaction_) {
+      ends_transaction_ = false;
+      EndPasteTransaction();
+    }
     storage_ = std::move(other.storage_);
+    ends_transaction_ = other.ends_transaction_;
+    other.ends_transaction_ = false;
   }
   return *this;
 }
 
 PasteboardTicket::~PasteboardTicket() {
   Restore();
+  if (ends_transaction_) {
+    ends_transaction_ = false;
+    EndPasteTransaction();
+  }
 }
 
 void PasteboardTicket::Restore() {
@@ -443,13 +561,25 @@ void PasteboardTicket::Restore() {
 std::optional<PasteboardTicket> PasteboardTicket::StageAndPaste(
     std::string_view text,
     const InsertionTarget& bound) {
-  if (bound.pid <= 0 || !bound.writable) {
+  if (bound.pid <= 0 || !bound.writable || bound.element_token <= 0) {
     return std::nullopt;
   }
   NSString* staged = base::SysUTF8ToNSString(text);
   if (staged.length == 0) {
     return std::nullopt;
   }
+  if (!TryBeginPasteTransaction()) {
+    return std::nullopt;
+  }
+  struct TransactionHold {
+    bool held = true;
+    ~TransactionHold() {
+      if (held) {
+        EndPasteTransaction();
+      }
+    }
+    void HandOff() { held = false; }
+  } hold;
   auto saved = std::make_unique<Storage>(Storage::Capture());
   NSPasteboard* board = NSPasteboard.generalPasteboard;
   // clearContents returns this paste's ownership identity. A later
@@ -470,12 +600,23 @@ std::optional<PasteboardTicket> PasteboardTicket::StageAndPaste(
   saved->owned_change_count = owned;
   saved->owns_board = true;
   const std::optional<FrontApp> front = ReadInsertionFocus();
-  if (!front || !InsertionTargetMatches(*front, bound) ||
-      !PostPasteKey(static_cast<pid_t>(bound.pid))) {
+  if (!front || !InsertionTargetMatches(*front, bound)) {
     saved->RestoreIfOwned();
     return std::nullopt;
   }
-  return PasteboardTicket(std::move(saved));
+  if (!PostPasteKey(static_cast<pid_t>(bound.pid), owned,
+                    bound.element_token)) {
+    saved->RestoreIfOwned();
+    return std::nullopt;
+  }
+  PasteboardTicket ticket(std::move(saved));
+  ticket.ends_transaction_ = true;
+  hold.HandOff();
+  return ticket;
+}
+
+bool PasteboardTicket::TransactionOutstanding() {
+  return g_paste_transactions.load() != 0;
 }
 
 }  // namespace magican::helpers

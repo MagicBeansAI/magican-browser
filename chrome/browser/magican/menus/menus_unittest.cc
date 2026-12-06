@@ -239,6 +239,8 @@ TEST(MagicanMenusTest, IneligibleReasons) {
   none.Set("ok", true);
   none.Set("reason", "none");
   answers.push_back(none.Clone());
+  EXPECT_EQ(SummarizeIneligible(answers), "content_script_unavailable");
+  answers[0].Set("focusedFrame", true);
   EXPECT_EQ(SummarizeIneligible(answers), "no_eligible_dom_context");
   EXPECT_EQ(SummarizeIneligible(answers, /*complete=*/false),
             "content_script_unavailable");

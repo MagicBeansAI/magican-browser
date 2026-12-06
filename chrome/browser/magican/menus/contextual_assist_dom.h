@@ -82,7 +82,8 @@ int ProbeRank(const base::DictValue& answer);
 const base::DictValue* BestProbe(const std::vector<base::DictValue>& answers);
 
 // `complete` is false when any probed frame did not answer. Screen fallback
-// is only a complete set of explicit non-secure ineligible answers.
+// also needs the focused frame's own explicit non-secure answer. A frame
+// that was not probed does not supply that answer.
 std::string SummarizeIneligible(const std::vector<base::DictValue>& answers,
                                 bool complete = true);
 

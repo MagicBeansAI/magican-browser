@@ -529,12 +529,11 @@ void PushAdmittedAssist(bool enabled,
                         base::ListValue excluded,
                         base::DictValue body) {
   DCHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
-  if (!host::HostGatewayServing() || !menus::AssistAdmissionCurrent(body)) {
-    return;
-  }
-  body.Set("documentAdmitted", true);
-  QueueOpenedAssist(/*hud=*/false, enabled, std::move(excluded),
-                     std::move(body));
+  // The body is a copy. A tab or document change in the same window
+  // cannot revoke it after it is queued, so this open stays unavailable.
+  (void)enabled;
+  (void)excluded;
+  (void)body;
 }
 
 void QueueProbedAssist(base::DictValue body) {
