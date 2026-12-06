@@ -91,7 +91,8 @@ magicutor_port = 0x1_007
 engine_base_url = "https://notes.example/"
 [host_gateway]
 enabled = false
-bind_host = ""
+bind_host = "127.0.0.2"
+port = 4001
 ui_url = "http://127.0.0.1:5173/home"
 runtime_url = "http://10.0.0.8:3017"
 local_url = "http://10.0.0.8:3017"
@@ -101,7 +102,7 @@ openai = "present"
   const auto settings = settings::ReadRouteSettings(kDocument);
   EXPECT_EQ(settings.magician_port, 4102);
   EXPECT_FALSE(settings.gateway_enabled);
-  EXPECT_EQ(settings.bind_host, "127.0.0.1");
+  EXPECT_EQ(settings.bind_host, "127.0.0.2");
   const std::optional<RouteReply> runtime =
       Reply("GET", "/host/runtime/endpoints", settings, {}, true);
   ASSERT_TRUE(runtime);
@@ -122,6 +123,8 @@ openai = "present"
   ASSERT_TRUE(gateway);
   EXPECT_FALSE(gateway->FindBool("enabled").value_or(true));
   EXPECT_EQ(*gateway->FindString("bind_host"), "127.0.0.1");
+  EXPECT_EQ(gateway->FindInt("port").value_or(0), 3017);
+  EXPECT_EQ(*gateway->FindString("local_url"), "http://127.0.0.1:3017");
   EXPECT_EQ(*gateway->FindString("ui_url"), "chrome-untrusted://magican-app");
   EXPECT_EQ(*gateway->FindString("app_url"), "chrome-untrusted://magican-app/home");
   EXPECT_EQ(*gateway->FindString("runtime_url"), "http://10.0.0.8:3017");
@@ -151,7 +154,7 @@ TEST(HostRoutesTest, StoredUiUrlDoesNotSelectAppOrigin) {
   EXPECT_EQ(*gateway->FindString("app_url"), "chrome-untrusted://magican-app/home");
 }
 
-TEST(HostRoutesTest, BlankAndDefaultGatewayUrlsFollowConfiguredAddress) {
+TEST(HostRoutesTest, BlankAndDefaultGatewayUrlsFollowBrowserListener) {
   const auto settings = settings::ReadRouteSettings(R"(
 network = { magician_port = +4_102, magicutor_port = 0o10_007 }
 general = { runtime_root = "/fixture/data" }
@@ -166,10 +169,10 @@ host_gateway = { bind_host = "", port = 0xF_A1, local_url = "   ", runtime_url =
   ASSERT_TRUE(body);
   const base::DictValue* gateway = body->FindDict("gateway");
   ASSERT_TRUE(gateway);
-  EXPECT_EQ(gateway->FindInt("port"), 4001);
+  EXPECT_EQ(gateway->FindInt("port").value_or(0), 3017);
   EXPECT_EQ(*gateway->FindString("bind_host"), "127.0.0.1");
-  EXPECT_EQ(*gateway->FindString("runtime_url"), "http://127.0.0.1:4001");
-  EXPECT_EQ(*gateway->FindString("local_url"), "http://127.0.0.1:4001");
+  EXPECT_EQ(*gateway->FindString("runtime_url"), "http://127.0.0.1:3017");
+  EXPECT_EQ(*gateway->FindString("local_url"), "http://127.0.0.1:3017");
   EXPECT_EQ(*gateway->FindString("ui_url"), "chrome-untrusted://magican-app");
 
   const auto configured_bind = settings::ReadRouteSettings(

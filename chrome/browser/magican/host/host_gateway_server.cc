@@ -67,7 +67,6 @@
 namespace magican::host {
 namespace {
 
-constexpr uint16_t kPublicPort = 3017;
 constexpr int kConnectionLimit = 32;
 constexpr auto kIoDeadline = base::Seconds(15);
 constexpr auto kInitialTokenRetry = base::Seconds(1);
@@ -499,7 +498,7 @@ void ServeConnection(base::ScopedFD fd,
 
 base::ScopedFD BindPublicListener() {
   base::ScopedFD listener = NewSocket();
-  const sockaddr_in address = Loopback(kPublicPort);
+  const sockaddr_in address = Loopback(kHostGatewayPort);
   constexpr int kEnabled = 1;
   if (!listener.is_valid() ||
       setsockopt(listener.get(), SOL_SOCKET, SO_REUSEADDR, &kEnabled,

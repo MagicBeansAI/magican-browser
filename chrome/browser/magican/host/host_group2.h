@@ -12,6 +12,9 @@
 
 namespace magican::host {
 
+// Reports a hard socket error after framing a complete speech request.
+bool SpeechClientSocketHasError(int fd);
+
 // Call only after HTTP framing, admission, and the route's checkpoint gate.
 std::optional<RouteReply> ReplyForHostGroup2(std::string_view method,
                                              std::string_view path,

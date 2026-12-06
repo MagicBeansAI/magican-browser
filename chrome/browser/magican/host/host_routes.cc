@@ -17,6 +17,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/host/host_gateway_server.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -105,10 +106,21 @@ std::string RuntimeBody(std::string_view engine,
 std::string StatusBody(const settings::RouteSettings& settings) {
   base::DictValue gateway;
   gateway.Set("enabled", settings.gateway_enabled);
+#if BUILDFLAG(IS_MAC)
+  const std::string local_url = std::string("http://") + kHostGatewayBindHost +
+                                ":" + std::to_string(kHostGatewayPort);
+  gateway.Set("bind_host", kHostGatewayBindHost);
+  gateway.Set("port", static_cast<int>(kHostGatewayPort));
+  gateway.Set("local_url", local_url);
+  gateway.Set("runtime_url", settings.runtime_url_uses_local_address
+                                 ? local_url
+                                 : settings.runtime_url);
+#else
   gateway.Set("bind_host", settings.bind_host);
   gateway.Set("port", settings.gateway_port);
   gateway.Set("local_url", settings.local_url);
   gateway.Set("runtime_url", settings.runtime_url);
+#endif
   const GURL ui_origin = chrome::GetMagicanUiOrigin();
   gateway.Set("ui_url", url::Origin::Create(ui_origin).Serialize());
   gateway.Set("app_url", ui_origin.Resolve("/home").spec());

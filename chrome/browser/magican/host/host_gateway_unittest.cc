@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <sys/socket.h>
+
 #include <string>
 #include <string_view>
 #include <utility>
@@ -9,10 +11,12 @@
 #include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/files/scoped_file.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/strings/strcat.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
+#include "chrome/browser/magican/host/host_group2.h"
 #include "chrome/browser/magican/host/host_group3.h"
 #include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/token_files.h"
@@ -173,13 +177,40 @@ TEST(HostGatewayTest, CheckedSpeechRoutesStillRequireTheHostToken) {
     ASSERT_TRUE(head);
     EXPECT_EQ(AdmitGatewayRequest(*head, "host", "messages"),
               RequestAdmission::kHostToken);
-    const auto authenticated = ParseGatewayRequestHead(base::StrCat(
+    const std::string authenticated_request = base::StrCat(
         {method, " ", path,
-         " HTTP/1.1\r\nx-magician-host-token: host\r\n\r\n"}));
+         " HTTP/1.1\r\nx-magician-host-token: host\r\n\r\n"});
+    const auto authenticated = ParseGatewayRequestHead(authenticated_request);
     ASSERT_TRUE(authenticated);
     EXPECT_EQ(AdmitGatewayRequest(*authenticated, "host", "messages"),
               RequestAdmission::kAllowed);
   }
+}
+
+TEST(HostGatewayTest, CompleteSpeechRequestAllowsClientWriteShutdown) {
+  constexpr std::string_view kRequest =
+      "POST /host/speech/synthesize HTTP/1.1\r\n"
+      "x-magician-host-token: host\r\nContent-Length: 2\r\n\r\n{}";
+  int sockets[2];
+  ASSERT_EQ(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sockets));
+  base::ScopedFD client(sockets[0]);
+  base::ScopedFD server(sockets[1]);
+  ASSERT_EQ(static_cast<ssize_t>(kRequest.size()),
+            send(client.get(), kRequest.data(), kRequest.size(), 0));
+  ASSERT_EQ(0, shutdown(client.get(), SHUT_WR));
+
+  std::string request(kRequest.size(), '\0');
+  ASSERT_EQ(static_cast<ssize_t>(request.size()),
+            recv(server.get(), request.data(), request.size(), MSG_WAITALL));
+  const auto head = ParseGatewayRequestHead(request);
+  ASSERT_TRUE(head);
+  ASSERT_EQ(head->frame_size, request.size());
+  ASSERT_TRUE(IsCheckedHostRoute(head->method, head->path));
+  ASSERT_EQ(AdmitGatewayRequest(*head, "host", "messages"),
+            RequestAdmission::kAllowed);
+
+  EXPECT_FALSE(SpeechClientSocketHasError(server.get()));
+  EXPECT_TRUE(SpeechClientSocketHasError(-1));
 }
 
 TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesUnchecked) {
