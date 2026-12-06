@@ -8,15 +8,16 @@
 #include <array>
 #include <utility>
 
+#include "build/build_config.h"
+
 namespace magican::host {
 
 bool IsCheckedHostRoute(std::string_view method, std::string_view path) {
-  // Check in exact method/path pairs with a production browser handler.
-  // Unchecked routes have no provider. Legacy AX still needs shared I/O
-  // arbitration with typed actions and Edge before it can be checked in.
+  // On macOS, Edge and local AX enter the same fenced Group 4 dispatcher.
   if (path.starts_with("/host/ax/")) {
-    return false;
+    return BUILDFLAG(IS_MAC) && method == "POST";
   }
+  // Check in exact method/path pairs with a production browser handler.
   using Route = std::pair<std::string_view, std::string_view>;
   constexpr auto kCheckedRoutes = std::to_array<Route>({
       {"GET", "/health"},

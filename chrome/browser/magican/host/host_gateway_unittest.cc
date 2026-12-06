@@ -14,6 +14,7 @@
 #include "base/files/scoped_file.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/strings/strcat.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
 #include "chrome/browser/magican/host/host_group2.h"
@@ -268,11 +269,27 @@ TEST(HostGatewayTest, ReminderCommandKeepsOptionsAndDataInOrder) {
   EXPECT_EQ("2026-12-02", args[8]);
 }
 
-TEST(HostGatewayTest, LegacyAxStaysUncheckedAndRejectsInvalidInput) {
+TEST(HostGatewayTest, LegacyAxRequiresHostTokenAndMacDispatch) {
   EXPECT_FALSE(ReplyForHostGroup4("GET", "/host/ax/status", {}));
   EXPECT_FALSE(ReplyForHostGroup4("POST", "/host/apps/macos/action", "{}"));
-  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ax/status"));
-  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ax/click"));
+  EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/ax/status"));
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ax"));
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/apps/macos/action"));
+  for (const char* path : {"/host/ax/status", "/host/ax/serve",
+                           "/host/ax/doctor", "/host/ax/stop",
+                           "/host/ax/click"}) {
+    EXPECT_EQ(BUILDFLAG(IS_MAC), IsCheckedHostRoute("POST", path)) << path;
+  }
+  const auto unauthenticated =
+      ParseGatewayRequestHead("POST /host/ax/click HTTP/1.1\r\n\r\n");
+  ASSERT_TRUE(unauthenticated);
+  EXPECT_EQ(AdmitGatewayRequest(*unauthenticated, "host", "messages"),
+            RequestAdmission::kHostToken);
+  const auto authenticated = ParseGatewayRequestHead(
+      "POST /host/ax/click HTTP/1.1\r\nx-magician-host-token: host\r\n\r\n");
+  ASSERT_TRUE(authenticated);
+  EXPECT_EQ(AdmitGatewayRequest(*authenticated, "host", "messages"),
+            RequestAdmission::kAllowed);
   const auto invalid_path = ReplyForHostGroup4("POST", "/host/ax/-opt", "{}");
   ASSERT_TRUE(invalid_path);
   EXPECT_EQ(500, invalid_path->status);
