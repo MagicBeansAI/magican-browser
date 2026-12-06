@@ -60,7 +60,7 @@ base::FilePath HomeDir() {
 
 }  // namespace
 
-void MaybeStartCredentialBridge() {
+void MaybeStartCredentialBridge(AppsOwnerHandler apps_owner) {
 #if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_LINUX)
   return;
 #else
@@ -86,7 +86,7 @@ void MaybeStartCredentialBridge() {
   // login keychain, NSURLSession and TCC, exactly as before).
   std::unique_ptr<CredentialServer> server = CredentialServer::Start(
       socket_path, CreateSessionSource(), CreateFetchTransport(),
-      CreatePermissionStatusSource());
+      CreatePermissionStatusSource(), std::move(apps_owner));
   if (!server) {
     return;
   }
