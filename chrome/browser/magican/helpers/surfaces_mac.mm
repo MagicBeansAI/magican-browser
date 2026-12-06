@@ -330,6 +330,7 @@ void ClearNotchPublisher(bool retire_document = false);
 id GetNotchInbox();
 id DrainNotchAnswers();
 std::optional<std::string> CommitNotchOpen(NSString* id, NSString* attempt);
+void ExpireNotchAnswer(NSString* item, NSString* attempt);
 
 // Main-thread request identity, independent of the staged attachment's ID.
 // Keep it even when the HUD has not been constructed yet.
@@ -2165,14 +2166,17 @@ void NoteAssistMenuOpen(bool open);
   auto payload = base::DictValue()
                      .Set("label", base::SysNSStringToUTF8(_spec->label))
                      .Set("lease", base::SysNSStringToUTF8(_lease));
+  NSString* notchItem =
+      notchOpen ? base::apple::ObjCCast<NSString>(args[@"id"]) : nil;
+  NSString* notchAttempt =
+      notchOpen ? base::apple::ObjCCast<NSString>(args[@"attempt"]) : nil;
   if (open) {
     NSString* path = nil;
     if (notchOpen && _browserPresented && args.count == 2) {
-      NSString* item = base::apple::ObjCCast<NSString>(args[@"id"]);
-      NSString* attempt = base::apple::ObjCCast<NSString>(args[@"attempt"]);
-      auto target = item && attempt
-                        ? magican::helpers::CommitNotchOpen(item, attempt)
-                        : std::nullopt;
+      auto target =
+          notchItem && notchAttempt
+              ? magican::helpers::CommitNotchOpen(notchItem, notchAttempt)
+              : std::nullopt;
       if (target) {
         path = base::SysUTF8ToNSString(
             "/attention?attention_item=" +
@@ -2230,7 +2234,15 @@ void NoteAssistMenuOpen(bool open);
   __weak MagicanDesktopSurface* weak = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC),
                  dispatch_get_main_queue(), ^{
-                   [weak finishShellCommand:key ok:NO];
+                   MagicanDesktopSurface* surface = weak;
+                   if (surface && surface->_shellReplies[key] && notchItem &&
+                       notchAttempt) {
+                     // The browser may already have opened the tab. Retire the
+                     // attempt as unconfirmed before releasing the JS reply.
+                     magican::helpers::ExpireNotchAnswer(notchItem,
+                                                         notchAttempt);
+                   }
+                   [surface finishShellCommand:key ok:NO];
                  });
   return YES;
 }
@@ -2564,9 +2576,22 @@ NSNumber* __strong& PublishedNotchCount() {
   return count;
 }
 
+void ReportNotchAnswer(NSString* item,
+                       NSString* attempt,
+                       BOOL ok,
+                       NSString* message);
+
+NSString* const kNotchOpenUnconfirmed =
+    @"Open was sent but could not be confirmed. Check the browser for the "
+    @"Attention tab.";
+
 void ClearNotchPublisher(bool retire_document) {
   if (retire_document) {
-    NotchAnswers().RetireDocument();
+    for (const auto& open : NotchAnswers().RetireDocument()) {
+      ReportNotchAnswer(base::SysUTF8ToNSString(open.item),
+                        base::SysUTF8ToNSString(open.attempt), NO,
+                        kNotchOpenUnconfirmed);
+    }
   } else {
     NotchAnswers().Clear();
   }
@@ -2604,6 +2629,22 @@ void ReportNotchAnswer(NSString* item,
                   }];
 }
 
+void ExpireNotchAnswer(NSString* item, NSString* attempt) {
+  const auto outcome = NotchAnswers().Expire(base::SysNSStringToUTF8(item),
+                                             base::SysNSStringToUTF8(attempt));
+  switch (outcome) {
+    case NotchAnswerQueue::Expiry::kNone:
+      break;
+    case NotchAnswerQueue::Expiry::kUndelivered:
+      ReportNotchAnswer(item, attempt, NO,
+                        @"Attention did not respond. Try again.");
+      break;
+    case NotchAnswerQueue::Expiry::kOpenUnconfirmed:
+      ReportNotchAnswer(item, attempt, NO, kNotchOpenUnconfirmed);
+      break;
+  }
+}
+
 bool QueueNotchAnswer(NSDictionary* args) {
   MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
   if (!publisher || !publisher.browserPresented) {
@@ -2626,15 +2667,10 @@ bool QueueNotchAnswer(NSDictionary* args) {
   }
   NSString* item = base::SysUTF8ToNSString(*payload->FindString("id"));
   NSString* attempt = base::SysUTF8ToNSString(*payload->FindString("attempt"));
-  dispatch_after(
-      dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC),
-      dispatch_get_main_queue(), ^{
-        if (NotchAnswers().Expire(base::SysNSStringToUTF8(item),
-                                  base::SysNSStringToUTF8(attempt))) {
-          ReportNotchAnswer(item, attempt, NO,
-                            @"Attention did not respond. Try again.");
-        }
-      });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   ExpireNotchAnswer(item, attempt);
+                 });
   [publisher acceptBrowserEvent:@"notch://answer" payload:@{}];
   return true;
 }

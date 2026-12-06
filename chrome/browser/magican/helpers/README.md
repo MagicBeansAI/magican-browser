@@ -357,7 +357,8 @@ attempt. Notify drains and reports that attempt from its current document. A
 navigation or missing report releases the Orb without replaying the action.
 Open commits in the admitted Notify document before dispatch. That attempt
 remains consumed across reload and expiration, and browser authority is
-checked again before opening the destination.
+checked again before opening the destination. When the result of a committed
+Open is missing, the Orb asks the person to check the browser.
 Attention owns approval and form submission. Dismiss applies to the
 notch display, and the run drawer opens the selected item in Live work.
 The signed Orb bounds the drawer height and widens for a hovered run label.

@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
@@ -32,8 +33,13 @@ class NotchAnswerQueue {
   std::optional<std::string> CommitOpen(std::string_view id,
                                         std::string_view attempt);
   bool Settle(std::string_view id, std::string_view attempt, bool ok);
-  bool Expire(std::string_view id, std::string_view attempt);
-  void RetireDocument();
+  enum class Expiry { kNone, kUndelivered, kOpenUnconfirmed };
+  Expiry Expire(std::string_view id, std::string_view attempt);
+  struct UnconfirmedOpen {
+    std::string item;
+    std::string attempt;
+  };
+  std::vector<UnconfirmedOpen> RetireDocument();
   void Clear();
 
  private:

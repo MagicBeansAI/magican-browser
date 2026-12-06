@@ -157,24 +157,35 @@ bool NotchAnswerQueue::Settle(std::string_view id,
   return true;
 }
 
-bool NotchAnswerQueue::Expire(std::string_view id, std::string_view attempt) {
+NotchAnswerQueue::Expiry NotchAnswerQueue::Expire(std::string_view id,
+                                                  std::string_view attempt) {
   auto delivery = deliveries_.find(id);
   if (delivery == deliveries_.end() || delivery->second.attempt != attempt ||
       delivery->second.phase == Phase::kSettled) {
-    return false;
+    return Expiry::kNone;
   }
   std::erase_if(pending_, [&](const base::DictValue& answer) {
     return *answer.FindString("id") == id &&
            *answer.FindString("attempt") == attempt;
   });
+  const auto outcome = delivery->second.opening ? Expiry::kOpenUnconfirmed
+                                                : Expiry::kUndelivered;
   deliveries_.erase(delivery);
-  return true;
+  return outcome;
 }
 
-void NotchAnswerQueue::RetireDocument() {
+std::vector<NotchAnswerQueue::UnconfirmedOpen>
+NotchAnswerQueue::RetireDocument() {
+  std::vector<UnconfirmedOpen> unconfirmed;
+  for (const auto& [item, delivery] : deliveries_) {
+    if (delivery.opening) {
+      unconfirmed.push_back({item, delivery.attempt});
+    }
+  }
   inbox_.clear();
   pending_.clear();
   deliveries_.clear();
+  return unconfirmed;
 }
 
 void NotchAnswerQueue::Clear() {

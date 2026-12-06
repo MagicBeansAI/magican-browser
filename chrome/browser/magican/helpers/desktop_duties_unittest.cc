@@ -440,7 +440,8 @@ TEST(NotchAnswerQueueTest, DroppedReportDoesNotReplayOrSettleAFreshAttempt) {
   EXPECT_EQ(queue.CommitOpen("item", attempt), "first");
   EXPECT_FALSE(queue.CommitOpen("item", attempt));
 
-  EXPECT_TRUE(queue.Expire("item", attempt));
+  EXPECT_EQ(queue.Expire("item", attempt),
+            NotchAnswerQueue::Expiry::kOpenUnconfirmed);
   EXPECT_TRUE(queue.Drain().empty());
   const auto retry = NotchGesture("first");
   const auto& retry_attempt = *retry.FindString("attempt");
@@ -448,7 +449,7 @@ TEST(NotchAnswerQueueTest, DroppedReportDoesNotReplayOrSettleAFreshAttempt) {
   ASSERT_EQ(queue.Drain().size(), 1u);
   EXPECT_FALSE(queue.CommitOpen("item", attempt));
   EXPECT_FALSE(queue.Settle("item", attempt, true));
-  EXPECT_FALSE(queue.Expire("item", attempt));
+  EXPECT_EQ(queue.Expire("item", attempt), NotchAnswerQueue::Expiry::kNone);
   EXPECT_EQ(queue.CommitOpen("item", retry_attempt), "first");
 }
 
@@ -472,6 +473,18 @@ TEST(NotchAnswerQueueTest,
   EXPECT_FALSE(queue.Enqueue(replacement));
 }
 
+TEST(NotchAnswerQueueTest, ExpiryBeforeOpenCommitIsUndelivered) {
+  NotchAnswerQueue queue;
+  queue.Publish(Inbox("first"));
+  const auto gesture = NotchGesture("first");
+  const auto& attempt = *gesture.FindString("attempt");
+  ASSERT_TRUE(queue.Enqueue(gesture));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  EXPECT_EQ(queue.Expire("item", attempt),
+            NotchAnswerQueue::Expiry::kUndelivered);
+  EXPECT_FALSE(queue.CommitOpen("item", attempt));
+}
+
 TEST(NotchAnswerQueueTest, OpenCommittedBeforeNavigationCannotBeReplayed) {
   NotchAnswerQueue queue;
   queue.Publish(Inbox("first"));
@@ -480,7 +493,10 @@ TEST(NotchAnswerQueueTest, OpenCommittedBeforeNavigationCannotBeReplayed) {
   ASSERT_TRUE(queue.Enqueue(gesture));
   ASSERT_EQ(queue.Drain().size(), 1u);
   EXPECT_EQ(queue.CommitOpen("item", attempt), "first");
-  queue.RetireDocument();
+  const auto retired = queue.RetireDocument();
+  ASSERT_EQ(retired.size(), 1u);
+  EXPECT_EQ(retired[0].item, "item");
+  EXPECT_EQ(retired[0].attempt, attempt);
   queue.Publish(Inbox("first"));
   EXPECT_FALSE(queue.Enqueue(gesture));
   EXPECT_FALSE(queue.CommitOpen("item", attempt));
