@@ -42,11 +42,15 @@ void PostMenuOpen(base::DictValue payload, content::RenderFrameHost& frame) {
     return;
   }
 #if BUILDFLAG(IS_MAC)
-  if (auto token = PrepareContextualAssistMenuProbe(frame, payload)) {
-    payload.Set("browserAssistProbe", std::move(*token));
+  auto token = PrepareContextualAssistMenuProbe(frame, payload);
+  if (!token) {
+    return;
   }
-#endif
+  PostContextualAssistOpen(
+      base::DictValue().Set("browserAssistProbe", std::move(*token)));
+#else
   PostContextualAssistOpen(std::move(payload));
+#endif
 }
 
 void OnAskContext(MenuClick click,

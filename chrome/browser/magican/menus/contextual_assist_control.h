@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "base/functional/callback.h"
+#include "base/functional/function_ref.h"
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/common/contextual_assist_target.h"
@@ -44,9 +45,13 @@ void ProbeContextualAssist(Profile* profile, ControlResultCallback callback);
 std::optional<std::string> PrepareContextualAssistMenuProbe(
     content::RenderFrameHost& frame,
     const base::DictValue& menu_context);
-std::optional<base::DictValue> TakeContextualAssistMenuProbe(
+// The callback receives the browser-owned surface context, Generate probe,
+// and a publication closure for the matching successful helper reply.
+bool AdmitContextualAssistMenuProbe(
     Profile* profile,
-    std::string_view token);
+    std::string_view token,
+    base::FunctionRef<bool(base::DictValue, base::DictValue,
+                           base::OnceClosure)> admit);
 
 // Recheck the same Gap 7 admission for a writing action that needs only text.
 bool HasCurrentContextualAssistProbe(

@@ -60,11 +60,18 @@ inline constexpr size_t kCaptureChunkBytes = 24 * 1024;
 inline constexpr size_t kDrawMaxRequestBytes = 512 * 1024 + 256;
 inline constexpr char kDutiesSwitch[] = "magican-desktop-helper-duties";
 
+struct StagedBrowserAssist {
+  std::string presentation;
+  base::DictValue probe;
+  base::OnceClosure publish_document;
+};
+
 struct DesktopRequest {
   std::string method;
   base::DictValue body;
   base::TimeTicks expires;
   DesktopRouteCallback reply;
+  std::optional<StagedBrowserAssist> browser_assist = std::nullopt;
 };
 
 // Registered only while an opt-in signed helper is ready. Bounded and owned
@@ -73,6 +80,12 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
  public:
   DesktopDutyQueue(std::string orb_lease, std::string notify_lease);
   bool Push(DesktopRequest request);
+  // Keep the candidate separate until the signed helper accepts its open.
+  bool PushBrowserAssist(base::DictValue params,
+                         base::DictValue probe,
+                         base::OnceClosure publish_document,
+                         base::TimeTicks deadline,
+                         DesktopRouteCallback reply);
   std::optional<DesktopRequest> Take();
   bool connected();
   std::string_view SurfaceLease(bool assist) const {
@@ -93,6 +106,9 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
  private:
   friend class base::RefCountedThreadSafe<DesktopDutyQueue>;
   ~DesktopDutyQueue();
+  void OnBrowserAssistReply(StagedBrowserAssist candidate,
+                            DesktopRouteCallback reply,
+                            DesktopRouteReply result);
 
   const std::string draw_lease_;
   const std::string assist_lease_;
