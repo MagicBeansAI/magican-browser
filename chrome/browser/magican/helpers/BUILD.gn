@@ -94,6 +94,8 @@ source_set("supervisor") {
   sources = [
     "assist_generate.cc",
     "assist_generate.h",
+    "assist_tap.cc",
+    "assist_tap.h",
     "capture_upload.cc",
     "capture_upload.h",
     "checkpoint_capture_stage.cc",
@@ -238,6 +240,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "assist_bridge_unittest.cc",
+    "assist_tap_unittest.cc",
     "desktop_duties_unittest.cc",
     "drop_speech_unittest.cc",
     "voice_broker_unittest.cc",

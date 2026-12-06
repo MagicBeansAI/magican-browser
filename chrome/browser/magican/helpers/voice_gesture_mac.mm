@@ -18,18 +18,19 @@ namespace {
 
 constexpr int kLeftOptionKey = 58;
 constexpr int kRightOptionKey = 61;
-constexpr auto kHoldTime = base::Milliseconds(420);
 
 }  // namespace
 
 std::unique_ptr<VoiceGestureTap> VoiceGestureTap::Create(
     bool right_option,
-    base::RepeatingCallback<void(VoiceGesture)> emit) {
+    bool assist_enabled,
+    base::RepeatingCallback<void(VoiceGesture)> emit,
+    base::RepeatingCallback<void(AssistOpen)> assist) {
   if (!AXIsProcessTrusted()) {
     return nullptr;
   }
-  auto tap =
-      base::WrapUnique(new VoiceGestureTap(right_option, std::move(emit)));
+  auto tap = base::WrapUnique(new VoiceGestureTap(
+      right_option, assist_enabled, std::move(emit), std::move(assist)));
   tap->tap_.reset(CGEventTapCreate(
       kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
       CGEventMaskBit(kCGEventFlagsChanged) | CGEventMaskBit(kCGEventKeyDown),
@@ -50,8 +51,13 @@ std::unique_ptr<VoiceGestureTap> VoiceGestureTap::Create(
 
 VoiceGestureTap::VoiceGestureTap(
     bool right_option,
-    base::RepeatingCallback<void(VoiceGesture)> emit)
-    : right_option_(right_option), emit_(std::move(emit)) {}
+    bool assist_enabled,
+    base::RepeatingCallback<void(VoiceGesture)> emit,
+    base::RepeatingCallback<void(AssistOpen)> assist)
+    : right_option_(right_option),
+      emit_(std::move(emit)),
+      assist_emit_(std::move(assist)),
+      assist_(assist_enabled, right_option) {}
 
 VoiceGestureTap::~VoiceGestureTap() {
   if (source_) {
@@ -120,28 +126,59 @@ void VoiceGestureTap::HandleEvent(CGEventType type, CGEventRef event) {
   }
   down_ = down;
   if (down_) {
-    hold_.Start(FROM_HERE, kHoldTime, this, &VoiceGestureTap::OnHold);
+    Apply(assist_.OnOptionDown(base::TimeTicks::Now()));
+    hold_.Start(FROM_HERE, kAssistVoiceHold, this, &VoiceGestureTap::OnHold);
   } else {
     hold_.Stop();
-    if (std::exchange(engaged_, false)) {
-      emit_.Run(VoiceGesture::kHoldRelease);
-    }
+    Apply(assist_.OnOptionUp(base::TimeTicks::Now()));
+  }
+}
+
+void VoiceGestureTap::Apply(const AssistTapResult& result) {
+  if (result.voice) {
+    emit_.Run(*result.voice);
+  }
+  switch (result.assist) {
+    case AssistTapRequest::kScheduleMenu:
+      menu_schedule_.Arm(base::TimeTicks::Now());
+      menu_.Start(FROM_HERE, kAssistMenuDelay, this, &VoiceGestureTap::OnMenu);
+      break;
+    case AssistTapRequest::kCancelPending:
+      menu_schedule_.Disarm();
+      menu_.Stop();
+      break;
+    case AssistTapRequest::kOpenHud:
+      menu_schedule_.Disarm();
+      menu_.Stop();
+      if (assist_emit_) {
+        assist_emit_.Run(AssistOpen::kHud);
+      }
+      break;
+    case AssistTapRequest::kNone:
+      break;
   }
 }
 
 void VoiceGestureTap::OnHold() {
-  if (down_) {
-    engaged_ = true;
-    emit_.Run(VoiceGesture::kHoldStart);
+  Apply(assist_.OnVoiceHold(base::TimeTicks::Now()));
+}
+
+void VoiceGestureTap::OnMenu() {
+  if (!menu_schedule_.armed()) {
+    return;
+  }
+  menu_schedule_.Disarm();
+  assist_.NoteMenuOpened();
+  if (assist_emit_) {
+    assist_emit_.Run(AssistOpen::kMenu);
   }
 }
 
 void VoiceGestureTap::Cancel() {
   hold_.Stop();
+  menu_.Stop();
   down_ = false;
-  if (std::exchange(engaged_, false)) {
-    emit_.Run(VoiceGesture::kCancel);
-  }
+  Apply(assist_.OnForeign(base::TimeTicks::Now()));
 }
 
 }  // namespace magican::helpers

@@ -651,8 +651,11 @@ class SupervisorMac final : public Supervisor {
         desktop_duties_(desktop_duties) {
     if (voice_duty_ == "ptt" || voice_duty_ == "speech" ||
         voice_duty_ == "note") {
+      // Assist stays off until this process owns the host gateway.
       gesture_tap_ = VoiceGestureTap::Create(
-          right_option, base::BindRepeating(&GestureQueue::Push, gestures_));
+          right_option, /*assist_enabled=*/false,
+          base::BindRepeating(&GestureQueue::Push, gestures_),
+          base::DoNothingAs<void(AssistOpen)>());
     }
     if (bundled_speech_only) {
       base::ThreadPool::PostTaskAndReplyWithResult(
