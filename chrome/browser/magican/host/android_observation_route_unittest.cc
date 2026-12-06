@@ -42,6 +42,7 @@ TEST(AndroidObservationRouteTest, AcceptsPackagedAppAndEngineOrigins) {
        {"http://localhost:4173", "https://localhost:4173", "http://evil.example:4173",
         "chrome-untrusted://magican-app.evil",
         "http://localhost:4103", "http://localhost:9999",
+        "http://localhost:4102/", "http://localhost:04102",
         "http://localhost:4173/path", "http://user@localhost:4173",
         "http://localhost:4173?x", "null", ""}) {
     EXPECT_FALSE(TrustedLocalSettingsOrigin(Head(origin), Configured()))
@@ -162,13 +163,14 @@ TEST_F(AndroidObservationReplyTest, NoWindowIsUnavailable) {
   EXPECT_EQ(503, reply->status);
 }
 
-TEST(AndroidObservationRouteTest, OnlyThisRouteAndStaysForwarded) {
+TEST(AndroidObservationRouteTest, OnlyTheApprovalPostIsChecked) {
   EXPECT_FALSE(ReplyForAndroidObservation("GET", "/host/ui/android-observation",
                                           "", Configured()));
   EXPECT_FALSE(
       ReplyForAndroidObservation("POST", "/host/ui/android", "", Configured()));
-  // Desktop keeps serving it until the P2-12 cutover checks it in.
-  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ui/android-observation"));
+  EXPECT_TRUE(IsCheckedHostRoute("POST", "/host/ui/android-observation"));
+  EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/ui/android-observation"));
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ui/android"));
 }
 
 }  // namespace

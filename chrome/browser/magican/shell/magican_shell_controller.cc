@@ -572,7 +572,8 @@ void MagicanShellController::OpenAndroidObservationApprovalIfCurrent(
     const std::string& trust_mode) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   if (generation != app_open_generation_ || !profile_ ||
-      !magican::android_observation::RequestApproval(trust_mode)) {
+      !magican::android_observation::RequestApproval(*profile_,
+                                                     trust_mode)) {
     return;
   }
   // One approval tab: a repeated request focuses it rather than stacking
@@ -595,6 +596,8 @@ void MagicanShellController::Stop() {
   magican::host::SetPendingApprovalsHandler({});
 #if BUILDFLAG(IS_MAC)
   magican::host::SetAndroidObservationOpener({});
+  // A new profile must wait for its own first count before showing a badge.
+  pending_approval_count_ = 0;
 #endif
 #if BUILDFLAG(IS_LINUX)
   // They hold the profile, which goes with this Stop().
