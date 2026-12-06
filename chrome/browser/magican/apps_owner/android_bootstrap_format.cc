@@ -174,23 +174,44 @@ std::optional<AndroidBootstrapRebind> VerifyAndroidBootstrapRebind(
     std::string_view json,
     const AndroidBootstrapNonce& nonce,
     const DesktopIdentityMetadata& identity,
-    const AndroidOwnerHighWater& high_water) {
+    const AndroidOwnerHighWater& high_water,
+    bool finalized_replay) {
   constexpr auto kFields = std::to_array<std::string_view>(
       {"schema", "bootstrap", "desktop_identity_key_id",
        "desktop_identity_digest", "previous_bootstrap_status_digest",
        "owner_generation", "latest_receipt_digest", "issued_at_ms",
        "expires_at_ms", "display_digest"});
   const auto fields = Fields<kFields.size()>::Decode(json, kFields);
-  if (!fields || !IsDigest(fields->Text("previous_bootstrap_status_digest"))) {
+  uint64_t generation = 0;
+  if (!fields || !IsDigest(fields->Text("previous_bootstrap_status_digest")) ||
+      !base::StringToUint64(fields->raw[5], &generation) ||
+      generation > high_water.generation ||
+      (!finalized_replay && generation != high_water.generation)) {
     return std::nullopt;
   }
+  const auto latest = fields->raw[6] == "null"
+                          ? std::nullopt
+                          : std::optional(std::string(fields->Text("latest_receipt_digest")));
+  if ((generation == 0) != !latest || (latest && !IsDigest(*latest)) ||
+      (generation == high_water.generation &&
+       latest != high_water.latest_receipt_digest)) {
+    return std::nullopt;
+  }
+  // A finalized offer describes the head at its original owner confirmation.
+  // The authenticated store still supplies the current lower-bound check.
   auto expected = MakeAndroidBootstrapRebind(
       nonce, identity, fields->Text("previous_bootstrap_status_digest"),
-      high_water);
+      AndroidOwnerHighWater{generation, latest});
   if (expected.json != EncodeObject(kFields, fields->raw)) {
     return std::nullopt;
   }
   return expected;
+}
+
+bool CanExpireUnspentAndroidBootstrap(const AndroidBootstrapNonce& nonce,
+                                      bool has_retained_completion,
+                                      int64_t now_ms) {
+  return !has_retained_completion && nonce.expires_at_ms <= now_ms;
 }
 
 std::string AndroidMissingBootstrapDigest(

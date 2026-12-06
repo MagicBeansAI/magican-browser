@@ -64,7 +64,13 @@ std::optional<AndroidBootstrapRebind> VerifyAndroidBootstrapRebind(
     std::string_view json,
     const AndroidBootstrapNonce& nonce,
     const DesktopIdentityMetadata& identity,
-    const AndroidOwnerHighWater& high_water);
+    const AndroidOwnerHighWater& high_water,
+    bool finalized_replay = false);
+
+// A spent nonce always needs its retained completion, even after expiry.
+bool CanExpireUnspentAndroidBootstrap(const AndroidBootstrapNonce& nonce,
+                                      bool has_retained_completion,
+                                      int64_t now_ms);
 
 std::string AndroidMissingBootstrapDigest(
     const DesktopIdentityMetadata& identity,

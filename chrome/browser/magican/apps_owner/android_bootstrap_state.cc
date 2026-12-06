@@ -15,6 +15,7 @@
 #include "base/rand_util.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
 #include "base/thread_annotations.h"
 #include "base/time/time.h"
@@ -119,15 +120,18 @@ base::expected<std::optional<Replay>, StoreError> LoadReplay(
   auto completion = request ? VerifyAndroidBootstrapCompletion(
                                   *request, (*fields)[3], identity, now)
                             : std::nullopt;
-  auto rebind = request && (*fields)[5] != "null"
+  const bool finalized = (*fields)[4] != "null";
+  if (!completion ||
+      (finalized && !VerifyAndroidBootstrapFinalized(
+                        (*fields)[4], *request, *completion, now))) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  auto rebind = (*fields)[5] != "null"
                     ? VerifyAndroidBootstrapRebind(
-                          (*fields)[5], request->bootstrap, identity, high_water)
+                          (*fields)[5], request->bootstrap, identity, high_water,
+                          finalized)
                     : std::nullopt;
-  if (!completion || ((*fields)[5] != "null" && !rebind) ||
-      ((*fields)[4] != "null" &&
-                      !VerifyAndroidBootstrapFinalized(
-                          (*fields)[4], *request, *completion, now)) ||
-      !directory.Sync()) {
+  if (((*fields)[5] != "null" && !rebind) || !directory.Sync()) {
     return base::unexpected(StoreError::kInvalid);
   }
   return std::optional(
@@ -225,6 +229,26 @@ bool MatchRecovery(const AndroidBootstrapRebind& offer,
          recovery.fingerprint == base::StrCat({R"(")", identity.fingerprint, R"(")"});
 }
 
+HelloReply ExpireUnspent(const AndroidBootstrapNonce& nonce) {
+  auto& state = State();
+  base::AutoLock lock(state.lock);
+  if (state.approval && state.approval->request.bootstrap == nonce) {
+    state.approval.reset();
+  }
+  if (state.offer == nonce) {
+    state.offer.reset();
+    state.rebind.reset();
+  }
+  return HelloReply{HelloResponse::kExpired,
+                    base::StrCat({R"(")", nonce.Digest(), R"(")"})};
+}
+
+bool QuotedDigest(std::string_view token) {
+  return token.size() == 73 && token.starts_with(R"("blake3:)") &&
+         token.ends_with('"') &&
+         base::ContainsOnlyChars(token.substr(8, 64), "0123456789abcdef");
+}
+
 std::optional<HelloReply> HandleHello(
     const AndroidBootstrapNonce& nonce,
     const std::optional<RecoveryCorrelation>& recovery) {
@@ -249,13 +273,23 @@ std::optional<HelloReply> HandleHello(
     if (!retained) {
       return std::nullopt;
     }
-    if (*retained && (**retained).request.bootstrap == nonce) {
+    const bool spent = *retained && (**retained).request.bootstrap == nonce;
+    if (spent) {
       const auto& replay = **retained;
       if (recovery && (!replay.rebind ||
                        !MatchRecovery(*replay.rebind, metadata, *recovery))) {
         return std::nullopt;
       }
       return HelloReply{HelloResponse::kCompletion, replay.completion_json};
+    }
+    // We have authenticated the runtime and verified durable replay. An
+    // abandoned offer may now refer to an earlier authority head.
+    if (CanExpireUnspentAndroidBootstrap(nonce, spent, now)) {
+      if (recovery && recovery->fingerprint !=
+                          base::StrCat({R"(")", metadata.fingerprint, R"(")"})) {
+        return std::nullopt;
+      }
+      return ExpireUnspent(nonce);
     }
     std::optional<std::string> previous;
     if (*retained) {
@@ -285,22 +319,13 @@ std::optional<HelloReply> HandleHello(
       return std::nullopt;
     }
   }
+  if (!Fresh(nonce, now)) {
+    return CanExpireUnspentAndroidBootstrap(nonce, false, now)
+               ? std::optional(ExpireUnspent(nonce))
+               : std::nullopt;
+  }
   auto& state = State();
   base::AutoLock lock(state.lock);
-  if (!Fresh(nonce, now)) {
-    if (nonce.expires_at_ms <= now) {
-      if (state.approval && state.approval->request.bootstrap == nonce) {
-        state.approval.reset();
-      }
-      if (state.offer == nonce) {
-        state.offer.reset();
-        state.rebind.reset();
-      }
-      return HelloReply{HelloResponse::kExpired,
-                        base::StrCat({R"(")", nonce.Digest(), R"(")"})};
-    }
-    return std::nullopt;
-  }
   if (state.offer && *state.offer != nonce && Fresh(*state.offer, now)) {
     return std::nullopt;
   }
@@ -447,7 +472,7 @@ void ServeAndroidBootstrap(int socket) {
     constexpr auto kRecovery = std::to_array<std::string_view>(
         {"bootstrap", "rebind_offer_digest", "expected_desktop_identity_digest"});
     const auto fields = ClosedFields(*raw_recovery, kRecovery);
-    if (!fields) {
+    if (!fields || !QuotedDigest((*fields)[1]) || !QuotedDigest((*fields)[2])) {
       return;
     }
     bootstrap = (*fields)[0];

@@ -84,6 +84,7 @@ source_set("unit_tests") {
   sources = [
     "android_authority_document_unittest.cc",
     "android_authority_store_unittest.cc",
+    "android_bootstrap_format_unittest.cc",
     "android_owner_status_unittest.cc",
     "cua_artifact_unittest.cc",
     "cua_daemon_channel_unittest.cc",
