@@ -516,8 +516,10 @@ std::string CamelHttp(const GrantEnvelope& grant) {
 
 class FakeSessionSource : public credential::SessionSource {
  public:
+  // ParseStored requires version 1. A blob without it is not a session.
   std::string item =
-      R"({"origin":"http://127.0.0.1:3002","token":"sekret-token"})";
+      "{\"version\":1,\"origin\":\"http://127.0.0.1:3002\","
+      "\"token\":\"sekret-token\"}";
 
   base::expected<std::optional<std::string>, std::string> Read(
       std::string_view,
