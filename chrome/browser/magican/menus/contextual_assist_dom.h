@@ -60,8 +60,10 @@ void RunAssistScriptInFrame(content::RenderFrameHost* frame,
                             FrameAnswerCallback callback,
                             base::RepeatingCallback<bool()> still_valid = {});
 
+// The bool is true only when every probed frame returned a dict. A timeout
+// or a script failure is false, and those frames are absent from the vector.
 using ProbeFramesCallback =
-    base::OnceCallback<void(std::vector<base::DictValue>)>;
+    base::OnceCallback<void(std::vector<base::DictValue>, bool complete)>;
 
 // Probes every live frame of `contents` the content script would have run
 // in, each within kFrameAnswerTimeout, and answers with the frames that
@@ -79,8 +81,10 @@ int ProbeRank(const base::DictValue& answer);
 // extension's stable sort did (:107-110). Null when `answers` is empty.
 const base::DictValue* BestProbe(const std::vector<base::DictValue>& answers);
 
-// contextual_assist_background.js:62-70, over the frames that answered.
-std::string SummarizeIneligible(const std::vector<base::DictValue>& answers);
+// `complete` is false when any probed frame did not answer. Screen fallback
+// is only a complete set of explicit non-secure ineligible answers.
+std::string SummarizeIneligible(const std::vector<base::DictValue>& answers,
+                                bool complete = true);
 
 }  // namespace magican::menus
 

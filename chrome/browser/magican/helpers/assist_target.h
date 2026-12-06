@@ -51,8 +51,8 @@ struct FrontApp {
   std::vector<std::string> finder_paths;
 };
 
-// Native identity required before any paste. A browser target also carries
-// the probe's document and an absolute admission deadline.
+// Native identity required before any paste. A browser document is not an
+// AX element, so it is never stored here.
 struct InsertionTarget {
   std::string app;
   std::string window_title;
@@ -100,11 +100,13 @@ std::optional<base::DictValue> BodyFromBrowserProbe(
     std::string_view window_title);
 
 // App, window, process, and element must all match. An empty title does
-// not match. A browser target also needs an unexpired document admission.
+// not match. The browser bundle is not an insertion target: its document
+// is not an AX element, and a key event would hit whatever field is focused.
 bool InsertionTargetMatches(const FrontApp& front,
                             const InsertionTarget& target);
 
-// nullopt is not a paste target. The menu can still open without one.
+// nullopt is not a paste target. The browser bundle is never one. The menu
+// can still open without a target.
 std::optional<InsertionTarget> InsertionTargetFromBody(
     const base::DictValue& body);
 
@@ -112,8 +114,8 @@ std::optional<InsertionTarget> InsertionTargetFromBody(
 // nothing, so the body cannot be pasted later.
 void AttachInsertionFields(base::DictValue& body, const FrontApp& front);
 
-// False when the browser follow-up has no live document, the deadline has
-// passed, or the focused window is not the admitted one.
+// False unless the browser just rechecked this document (`documentAdmitted`),
+// the deadline is still ahead, and the focused window is the admitted one.
 bool BrowserAdmissionHolds(const base::DictValue& body,
                            const FrontApp& front);
 

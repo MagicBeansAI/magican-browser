@@ -18,9 +18,9 @@ namespace magican::helpers {
 // Process, bundle, and application name. No window and no focused element.
 std::optional<FrontApp> ReadFrontIdentity();
 
-// Window identity, then a security read, then text. Browser and Finder stop
-// before the focused element. Text is read only after the role read
-// verifies that the element is not secure. Does not launch Finder.
+// Window identity, then one focused element. The role check and the text
+// read use that same element. A missing role is not verified. Browser and
+// Finder stop before the element. Does not launch Finder.
 void CollectHotkeyTarget(FrontApp& front);
 
 // Identity, window, and focused element, including a failed security read.

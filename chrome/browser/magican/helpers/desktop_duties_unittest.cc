@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/helpers/assist_target.h"
 #include "chrome/browser/magican/host/token_files.h"
 
 #include <optional>
@@ -281,6 +282,25 @@ TEST(DesktopDutiesTest, LocalAssistKeepsAProbeAndStaysBehind) {
   queue->Disconnect();
   EXPECT_FALSE(QueueLocalAssist(/*hud=*/false, /*enabled=*/true, excluded));
   EXPECT_FALSE(queue->IsAssistCurrent(presentation));
+}
+
+TEST(DesktopDutiesTest, WatchStopsWhenTheListenerIsDown) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      base::Uuid::GenerateRandomV4().AsLowercaseString(),
+      base::Uuid::GenerateRandomV4().AsLowercaseString());
+  PublishDesktopDutyQueue(queue);
+  host::SetHostGatewayServing(false);
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    host::SetHostGatewayServing(false);
+    PublishDesktopDutyQueue(nullptr);
+  }));
+  PostAssistWatch(/*running=*/true, /*paused=*/false);
+  tasks.RunUntilIdle();
+  auto watch = queue->Take();
+  ASSERT_TRUE(watch);
+  EXPECT_EQ(watch->method, kAssistWatchEvent);
+  EXPECT_FALSE(watch->body.FindBool("running").value_or(true));
 }
 
 }  // namespace

@@ -525,6 +525,18 @@ bool QueueOpenedAssist(bool hud,
        base::BindOnce([](DesktopRouteReply) {})});
 }
 
+void PushAdmittedAssist(bool enabled,
+                        base::ListValue excluded,
+                        base::DictValue body) {
+  DCHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
+  if (!host::HostGatewayServing() || !menus::AssistAdmissionCurrent(body)) {
+    return;
+  }
+  body.Set("documentAdmitted", true);
+  QueueOpenedAssist(/*hud=*/false, enabled, std::move(excluded),
+                     std::move(body));
+}
+
 void QueueProbedAssist(base::DictValue body) {
   if (!host::HostGatewayServing()) {
     return;
@@ -540,7 +552,11 @@ void QueueProbedAssist(base::DictValue body) {
   for (const std::string& app : loaded->excluded_apps) {
     excluded.Append(app);
   }
-  QueueOpenedAssist(/*hud=*/false, loaded->enabled, excluded, std::move(body));
+  // The settings read blocked. Recheck the foreground document on the UI
+  // thread before the helper is allowed to treat this body as admitted.
+  content::GetUIThreadTaskRunner({})->PostTask(
+      FROM_HERE, base::BindOnce(&PushAdmittedAssist, loaded->enabled,
+                                std::move(excluded), std::move(body)));
 }
 
 void OnAssistProbed(std::string app,
@@ -777,6 +793,11 @@ void PostAssistWatch(bool running, bool paused) {
             }
             if (!queue || !queue->connected()) {
               return;
+            }
+            // Re-read here. The listener can exit after this task was posted.
+            // Deliver this watch as off so the chip stops sampling.
+            if (!host::HostGatewayServing()) {
+              running = false;
             }
             base::DictValue params;
             params.Set("lease", std::string(queue->SurfaceLease(true)));

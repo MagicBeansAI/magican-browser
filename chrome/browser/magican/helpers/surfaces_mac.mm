@@ -426,6 +426,8 @@ void NoteAssistMenuOpen(bool open);
   std::optional<magican::helpers::InsertionTarget> _boundTarget;
   BOOL _inserting;
   NSUInteger _insertGeneration;
+  // Outstanding clipboard tickets. A new insert waits until Restore.
+  NSUInteger _pasteTickets;
   void (^_insertReply)(id, NSString*);
   base::DictValue _selection;
   magican::helpers::SurfaceStateCallback _emitState;
@@ -1197,7 +1199,7 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)insertContextualText:(NSString*)text
                        reply:(void (^)(id, NSString*))reply {
-  if (_inserting) {
+  if (_inserting || _pasteTickets > 0) {
     reply(@{@"ok" : @NO, @"reason" : @"an insert is already in progress"},
           nil);
     return;
@@ -1261,7 +1263,9 @@ void NoteAssistMenuOpen(bool open);
                      return;
                    }
                    // The settle block owns the ticket. Hiding the surface
-                   // must not restore the clipboard before this runs.
+                   // must not restore the clipboard before this runs, and a
+                   // new insert must not snapshot this staged draft.
+                   surface->_pasteTickets += 1;
                    auto* held = new magican::helpers::PasteboardTicket(
                        std::move(*ticket));
                    dispatch_after(
@@ -1271,6 +1275,9 @@ void NoteAssistMenuOpen(bool open);
                              owner(held);
                          owner->Restore();
                          MagicanDesktopSurface* later = weak;
+                         if (later && later->_pasteTickets > 0) {
+                           later->_pasteTickets -= 1;
+                         }
                          if (!later || later->_disposed ||
                              later->_insertGeneration != generation) {
                            return;
@@ -2682,9 +2689,8 @@ Message HandleSurfaceRequest(
         if (!live || !BrowserAdmissionHolds(*open_body, *live)) {
           return refusal("target_changed");
         }
-        hotkey_body = open_body->Clone();
-        AttachInsertionFields(hotkey_body, *live);
-        open_body = &hotkey_body;
+        // The admitted document is not this AX element. The menu can open.
+        // Paste stays unbound so the key event cannot hit another field.
       }
       if (AppExcluded(params, Text(*open_body, "app"))) {
         return refusal("excluded_app");

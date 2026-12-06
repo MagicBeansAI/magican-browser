@@ -238,6 +238,12 @@ std::optional<base::DictValue> BodyFromBrowserProbe(
 
 bool InsertionTargetMatches(const FrontApp& front,
                             const InsertionTarget& target) {
+  // A process-directed paste still lands in whatever field is focused.
+  // The browser document is not that field.
+  if (front.bundle_id == kBrowserBundleId ||
+      target.bundle_id == kBrowserBundleId) {
+    return false;
+  }
   if (!front.security_verified || !front.writable || !target.writable ||
       front.pid <= 0 || front.pid != target.pid ||
       IsSecureTextRole(front.role, front.subrole)) {
@@ -254,17 +260,8 @@ bool InsertionTargetMatches(const FrontApp& front,
       front.element_key.empty() || front.element_key != target.element_key) {
     return false;
   }
-  if (front.bundle_id != kBrowserBundleId) {
-    return target.document_id.empty() && target.url.empty() &&
-           target.admit_until_ms == 0;
-  }
-  if (target.tab_id < 0 || target.window_id < 0 ||
-      target.document_id.empty() || target.document_origin.empty() ||
-      target.document_origin == "null" || target.url.empty()) {
-    return false;
-  }
-  const int64_t now = base::Time::Now().InMillisecondsSinceUnixEpoch();
-  return target.admit_until_ms > now;
+  return target.document_id.empty() && target.url.empty() &&
+         target.admit_until_ms == 0;
 }
 
 std::optional<InsertionTarget> InsertionTargetFromBody(
@@ -290,22 +287,10 @@ std::optional<InsertionTarget> InsertionTargetFromBody(
   target.writable = true;
   if (target.app.empty() || target.window_title.empty() ||
       target.bundle_id.empty() || target.window_key.empty() ||
-      target.element_key.empty() || target.pid <= 0) {
+      target.element_key.empty() || target.pid <= 0 ||
+      target.bundle_id == kBrowserBundleId) {
     return std::nullopt;
   }
-  if (target.bundle_id != kBrowserBundleId) {
-    return target;
-  }
-  if (!DocumentFieldsPresent(body) || !AdmissionFresh(body)) {
-    return std::nullopt;
-  }
-  target.tab_id = *body.FindInt("tabId");
-  target.window_id = *body.FindInt("windowId");
-  target.document_id = *body.FindString("documentId");
-  target.document_origin = *body.FindString("documentOrigin");
-  target.url = *body.FindString("url");
-  const double admit_ms = *body.FindDouble("admitUntilMs");
-  target.admit_until_ms = static_cast<int64_t>(admit_ms);
   return target;
 }
 
@@ -353,6 +338,9 @@ bool BrowserAdmissionHolds(const base::DictValue& body,
       *window_key != front.window_key || !window ||
       !SameText(*window, front.window_title) || !bundle ||
       *bundle != kBrowserBundleId) {
+    return false;
+  }
+  if (!body.FindBool("documentAdmitted").value_or(false)) {
     return false;
   }
   return DocumentFieldsPresent(body) && AdmissionFresh(body);

@@ -444,6 +444,7 @@ bool Supervise(Channel& channel,
   };
 
   auto next_ping = base::TimeTicks::Now() + kPingInterval;
+  bool assist_watch_down = false;
   const auto forward_duty = [&request_voice](DesktopRequest& request) {
     if (request.method != "desktop.draw" ||
         Encode({Message::Kind::kRequest, std::numeric_limits<int>::max(),
@@ -515,14 +516,33 @@ bool Supervise(Channel& channel,
       break;
     }
     if (duty_queue) {
+      if (host::HostGatewayServing()) {
+        assist_watch_down = false;
+      } else if (duty_queue->connected() && !assist_watch_down) {
+        assist_watch_down = true;
+        PostAssistWatch(/*running=*/false, /*paused=*/false);
+      }
       if (auto request = duty_queue->Take()) {
-        if (base::TimeTicks::Now() >= request->expires) {
+        const bool local_open =
+            request->method == "desktop.assist_open" ||
+            request->method == "desktop.hud_open";
+        if (local_open && !host::HostGatewayServing()) {
+          if (request->reply) {
+            std::move(request->reply).Run(
+                {503, base::DictValue().Set("error",
+                                            "desktop_helper_unavailable")});
+          }
+        } else if (base::TimeTicks::Now() >= request->expires) {
           if (request->reply) {
             std::move(request->reply)
                 .Run({503, base::DictValue().Set("error",
                                                  "desktop_helper_timeout")});
           }
         } else {
+          if (request->method == kAssistWatchEvent &&
+              !host::HostGatewayServing()) {
+            request->body.Set("running", false);
+          }
           auto result = forward_duty(*request);
           if (request->reply) {
             const int status = !result                                  ? 503
@@ -785,7 +805,7 @@ class SupervisorMac final : public Supervisor {
       gesture_tap_->SetRecording(recording);
     }
     if (assist_owned_) {
-      PostAssistWatch(/*running=*/true, recording_);
+      PostAssistWatch(host::HostGatewayServing(), recording_);
     }
   }
 
@@ -797,14 +817,14 @@ class SupervisorMac final : public Supervisor {
     // The marker is desired ownership. Opens still require the accept loop.
     gesture_tap_->EnableAssist();
     assist_owned_ = true;
-    PostAssistWatch(/*running=*/true, recording_);
+    PostAssistWatch(host::HostGatewayServing(), recording_);
     watch_refresh_.Start(FROM_HERE, base::Seconds(5), this,
                          &SupervisorMac::RefreshAssistWatch);
   }
 
   void RefreshAssistWatch() {
     if (assist_owned_) {
-      PostAssistWatch(/*running=*/true, recording_);
+      PostAssistWatch(host::HostGatewayServing(), recording_);
     }
   }
 

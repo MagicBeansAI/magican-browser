@@ -172,11 +172,14 @@ void FillWindow(FrontApp& front, AXUIElementRef app) {
   }
 }
 
-void FillElement(FrontApp& front, AXUIElementRef app) {
+// Caller releases the element once. Role, key, and text all use it.
+// A missing role is not verified. An absent subrole is a verified empty.
+AXUIElementRef FillElement(FrontApp& front, AXUIElementRef app) {
   AXUIElementRef element = CopyAttribute(app, kAXFocusedUIElementAttribute);
   const FlaggedString role = ReadFlagged(element, kAXRoleAttribute);
   const FlaggedString subrole = ReadFlagged(element, kAXSubroleAttribute);
-  front.security_verified = element && role.verified && subrole.verified;
+  const bool role_ok = role.verified && !role.value.empty();
+  front.security_verified = element && role_ok && subrole.verified;
   if (front.security_verified) {
     front.role = role.value;
     front.subrole = subrole.value;
@@ -196,19 +199,12 @@ void FillElement(FrontApp& front, AXUIElementRef app) {
       }
     }
   }
-  if (element) {
-    CFRelease(element);
-  }
+  return element;
 }
 
-void ReadElementText(FrontApp& front, AXUIElementRef app) {
-  if (!front.security_verified || IsSecureTextRole(front.role, front.subrole)) {
-    return;
-  }
-  AXUIElementRef element = CopyAttribute(app, kAXFocusedUIElementAttribute);
-  if (!element) {
-    front.security_verified = false;
-    front.element_key.clear();
+void ReadElementText(FrontApp& front, AXUIElementRef element) {
+  if (!element || !front.security_verified ||
+      IsSecureTextRole(front.role, front.subrole)) {
     return;
   }
   const FlaggedString selected =
@@ -216,7 +212,6 @@ void ReadElementText(FrontApp& front, AXUIElementRef app) {
   if (!selected.verified) {
     front.security_verified = false;
     front.text.clear();
-    CFRelease(element);
     return;
   }
   front.text = selected.value;
@@ -225,12 +220,10 @@ void ReadElementText(FrontApp& front, AXUIElementRef app) {
     const FlaggedString value = ReadFlagged(element, kAXValueAttribute);
     if (!value.verified) {
       front.security_verified = false;
-      CFRelease(element);
       return;
     }
     front.text = value.value;
   }
-  CFRelease(element);
 }
 
 }  // namespace
@@ -263,8 +256,11 @@ void CollectHotkeyTarget(FrontApp& front) {
     CFRelease(focused.app);
     return;
   }
-  FillElement(front, focused.app);
-  ReadElementText(front, focused.app);
+  AXUIElementRef element = FillElement(front, focused.app);
+  ReadElementText(front, element);
+  if (element) {
+    CFRelease(element);
+  }
   CFRelease(focused.app);
 }
 
@@ -276,7 +272,10 @@ std::optional<FrontApp> ReadInsertionFocus() {
   FrontApp front;
   FillIdentity(front, focused);
   FillWindow(front, focused.app);
-  FillElement(front, focused.app);
+  AXUIElementRef element = FillElement(front, focused.app);
+  if (element) {
+    CFRelease(element);
+  }
   CFRelease(focused.app);
   return front;
 }
@@ -453,14 +452,22 @@ std::optional<PasteboardTicket> PasteboardTicket::StageAndPaste(
   }
   auto saved = std::make_unique<Storage>(Storage::Capture());
   NSPasteboard* board = NSPasteboard.generalPasteboard;
-  const NSInteger cleared = [board clearContents];
-  if (![board writeObjects:@[staged]] || board.changeCount == cleared) {
-    if (board.changeCount == cleared) {
-      saved->WriteSnapshot();
-    }
+  // clearContents returns this paste's ownership identity. A later
+  // changeCount belongs to someone else: do not record it or restore
+  // over that owner. writeObjects reports success on its own.
+  const NSInteger owned = [board clearContents];
+  if (board.changeCount != owned) {
     return std::nullopt;
   }
-  saved->owned_change_count = board.changeCount;
+  const BOOL wrote = [board writeObjects:@[staged]];
+  if (board.changeCount != owned) {
+    return std::nullopt;
+  }
+  if (!wrote) {
+    saved->WriteSnapshot();
+    return std::nullopt;
+  }
+  saved->owned_change_count = owned;
   saved->owns_board = true;
   const std::optional<FrontApp> front = ReadInsertionFocus();
   if (!front || !InsertionTargetMatches(*front, bound) ||

@@ -260,10 +260,47 @@ TEST(AssistTargetTest, InsertionTargetMatchesTitlesWhenBothExist) {
   browser.url = "https://example.test/a";
   browser.admit_until_ms =
       base::Time::Now().InMillisecondsSinceUnixEpoch() + 5000;
-  EXPECT_TRUE(InsertionTargetMatches(browser_front, browser));
+  EXPECT_FALSE(InsertionTargetMatches(browser_front, browser));
   browser.admit_until_ms =
       base::Time::Now().InMillisecondsSinceUnixEpoch() - 1;
   EXPECT_FALSE(InsertionTargetMatches(browser_front, browser));
+}
+
+TEST(AssistTargetTest, BrowserIsNotAnInsertionTarget) {
+  base::DictValue body;
+  body.Set("app", "Magican");
+  body.Set("windowTitle", "Example");
+  body.Set("bundleId", kBrowserBundleId);
+  body.Set("windowKey", "id:win");
+  body.Set("elementKey", "AXTextField||1");
+  body.Set("pid", 42);
+  body.Set("writable", true);
+  AddDocument(body);
+  body.Set("documentAdmitted", true);
+  EXPECT_FALSE(InsertionTargetFromBody(body).has_value());
+
+  base::DictValue notes = body.Clone();
+  notes.Set("bundleId", "com.example.notes");
+  notes.Set("app", "Notes");
+  EXPECT_TRUE(InsertionTargetFromBody(notes).has_value());
+}
+
+TEST(AssistTargetTest, BrowserOpenRequiresACurrentAdmission) {
+  base::DictValue body;
+  body.Set("pid", 42);
+  body.Set("windowKey", "id:win");
+  body.Set("windowTitle", "Today");
+  body.Set("bundleId", kBrowserBundleId);
+  AddDocument(body);
+  const int64_t ahead =
+      base::Time::Now().InMillisecondsSinceUnixEpoch() + 5000;
+  body.Set("admitUntilMs", static_cast<double>(ahead));
+  FrontApp front = App(kBrowserBundleId);
+  EXPECT_FALSE(BrowserAdmissionHolds(body, front));
+  body.Set("documentAdmitted", true);
+  EXPECT_TRUE(BrowserAdmissionHolds(body, front));
+  body.Set("admitUntilMs", static_cast<double>(ahead - 10000));
+  EXPECT_FALSE(BrowserAdmissionHolds(body, front));
 }
 
 TEST(AssistTargetTest, MenuTabIdIsNotABrowserAdmission) {

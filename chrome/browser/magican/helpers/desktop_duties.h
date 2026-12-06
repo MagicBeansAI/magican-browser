@@ -61,8 +61,9 @@ void DispatchDesktopAssistProbe(const base::DictValue& payload);
 void DispatchDesktopAssistCatalog(const base::DictValue& payload);
 void DispatchDesktopAssistConfig(const base::DictValue& payload);
 
-// Starts or pauses the helper's passive chip. `running` is false before
-// this process owns the tap. A missing policy stops the chip.
+// Starts or pauses the helper's passive chip. The posted task forces
+// `running` false unless the :3017 accept loop is still serving. A missing
+// policy also stops the chip.
 void PostAssistWatch(bool running, bool paused);
 
 // Called on the browser UI sequence once the shell owner exists. The

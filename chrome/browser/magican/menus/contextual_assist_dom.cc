@@ -95,7 +95,7 @@ class FrameAnswers : public base::RefCounted<FrameAnswers> {
     }
     if (!still_valid_.Run()) {
       answers_.clear();
-      std::move(callback_).Run({});
+      std::move(callback_).Run({}, false);
       return;
     }
     if (answer) {
@@ -105,13 +105,16 @@ class FrameAnswers : public base::RefCounted<FrameAnswers> {
     if (--remaining_ > 0) {
       return;
     }
+    bool complete = true;
     std::vector<base::DictValue> answered;
     for (std::optional<base::DictValue>& slot : answers_) {
       if (slot) {
         answered.push_back(std::move(*slot));
+      } else {
+        complete = false;
       }
     }
-    std::move(callback_).Run(std::move(answered));
+    std::move(callback_).Run(std::move(answered), complete);
   }
 
  private:
@@ -234,7 +237,8 @@ void ProbeAllFrames(content::WebContents* contents,
   if (frames.empty()) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
-        base::BindOnce(std::move(callback), std::vector<base::DictValue>()));
+        base::BindOnce(std::move(callback), std::vector<base::DictValue>(),
+                       false));
     return;
   }
   std::vector<int> frame_ids;
@@ -285,16 +289,29 @@ const base::DictValue* BestProbe(const std::vector<base::DictValue>& answers) {
   return best;
 }
 
-std::string SummarizeIneligible(const std::vector<base::DictValue>& answers) {
+std::string SummarizeIneligible(const std::vector<base::DictValue>& answers,
+                                bool complete) {
   for (const base::DictValue& answer : answers) {
     const std::string* reason = answer.FindString("reason");
-    if (reason && *reason == "secure_field") {
+    if (reason && (*reason == "secure" || *reason == "secure_field")) {
       return "secure_field";
     }
   }
-  // Every answer that arrived had `ok: true` (OnScriptResult).
-  return answers.empty() ? "content_script_unavailable"
-                         : "no_eligible_dom_context";
+  // A missing frame is not an explicit non-secure verdict. `none` is that
+  // verdict only when every requested frame answered.
+  if (!complete || answers.empty()) {
+    return "content_script_unavailable";
+  }
+  for (const base::DictValue& answer : answers) {
+    if (answer.FindBool("eligible").value_or(false)) {
+      return "content_script_unavailable";
+    }
+    const std::string* reason = answer.FindString("reason");
+    if (!reason || reason->empty()) {
+      return "content_script_unavailable";
+    }
+  }
+  return "no_eligible_dom_context";
 }
 
 }  // namespace magican::menus

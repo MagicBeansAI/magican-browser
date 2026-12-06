@@ -39,6 +39,10 @@ using ControlResultCallback = base::OnceCallback<void(ControlResult)>;
 // (contextual_assist_background.js:83-135). UI thread.
 void ProbeContextualAssist(Profile* profile, ControlResultCallback callback);
 
+// UI thread. True only when `body` is still the foreground document the
+// latest probe admitted. A later navigation, tab change, or probe is false.
+bool AssistAdmissionCurrent(const base::DictValue& body);
+
 // Records the clicked document and the browser-produced menu context while
 // the browser has strict focus. The host open may redeem the token once.
 // Both calls are on the browser UI sequence.
