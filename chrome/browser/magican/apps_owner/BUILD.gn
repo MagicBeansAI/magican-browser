@@ -9,6 +9,8 @@ source_set("apps_owner") {
     "android_authority_document.h",
     "android_authority_store.cc",
     "android_authority_store.h",
+    "android_enrollment_control.cc",
+    "android_enrollment_control.h",
     "android_owner_status.cc",
     "android_owner_status.h",
     "apps_owner_dispatcher.cc",

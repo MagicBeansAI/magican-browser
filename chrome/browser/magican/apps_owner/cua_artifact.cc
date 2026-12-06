@@ -4,7 +4,9 @@
 
 #include "chrome/browser/magican/apps_owner/cua_artifact.h"
 
+#include <Security/Security.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -12,14 +14,20 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
+#include "base/apple/foundation_util.h"
+#include "base/apple/scoped_cftyperef.h"
 #include "base/containers/span.h"
 #include "base/files/file.h"
 #include "base/files/file_enumerator.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/numerics/byte_conversions.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
@@ -82,7 +90,8 @@ std::optional<base::FilePath> ArtifactFor(const base::FilePath& path,
 
 std::optional<std::vector<Entry>> ListArtifact(
     const base::FilePath& root,
-    const base::FilePath& base_path) {
+    const base::FilePath& base_path,
+    bool staged = true) {
   std::vector<base::FilePath> pending{root};
   std::vector<Entry> entries;
   uint64_t total_bytes = 0;
@@ -92,7 +101,8 @@ std::optional<std::vector<Entry>> ListArtifact(
     struct stat info = {};
     base::FilePath relative;
     if (HANDLE_EINTR(lstat(path.value().c_str(), &info)) != 0 ||
-        !ReadOnlyUserEntry(info) ||
+        (staged ? !ReadOnlyUserEntry(info)
+                : (!S_ISDIR(info.st_mode) && !S_ISREG(info.st_mode))) ||
         !base_path.AppendRelativePath(path, &relative) || relative.empty() ||
         entries.size() >= kMaxEntries) {
       return std::nullopt;
@@ -232,6 +242,75 @@ std::optional<std::string> BoundDigest(const std::vector<Entry>& entries,
   return base::StrCat({"blake3:", hash.FinalHex()});
 }
 
+bool SignedCode(const base::FilePath& artifact) {
+  const auto url = base::apple::FilePathToCFURL(artifact);
+  base::apple::ScopedCFTypeRef<SecStaticCodeRef> code;
+  const auto flags = static_cast<SecCSFlags>(kSecCSStrictValidate) |
+                     static_cast<SecCSFlags>(kSecCSNoNetworkAccess);
+  return url &&
+         SecStaticCodeCreateWithPath(url.get(), kSecCSDefaultFlags,
+                                     code.InitializeInto()) == errSecSuccess &&
+         SecStaticCodeCheckValidity(code.get(), flags, nullptr) == errSecSuccess;
+}
+
+std::optional<std::string> ContentDigest(const std::vector<Entry>& entries,
+                                          const base::FilePath& directory,
+                                          const base::FilePath& executable) {
+  credential::Blake3Hasher hash;
+  HashField(hash, "domain", base::as_byte_span(
+      "magician.app-macos-cua-artifact-content.v3\0"sv));
+  HashField(hash, "executable", base::as_byte_span(executable.value()));
+  std::array<uint8_t, 64 * 1024> buffer;
+  for (const auto& entry : entries) {
+    HashEntry(hash, entry.relative.value(), static_cast<uint32_t>(entry.info.st_mode));
+    if (!S_ISDIR(entry.info.st_mode) &&
+        !HashFile(hash, directory.Append(entry.relative), entry.info, buffer)) {
+      return std::nullopt;
+    }
+  }
+  return hash.FinalHex();
+}
+
+bool CopyStageEntry(const Entry& entry,
+                    const base::FilePath& from,
+                    const base::FilePath& to) {
+  if (S_ISDIR(entry.info.st_mode)) {
+    return HANDLE_EINTR(mkdir(to.value().c_str(), 0700)) == 0;
+  }
+  base::ScopedFD input(HANDLE_EINTR(open(from.value().c_str(), kReadFlags)));
+  struct stat opened = {};
+  if (!input.is_valid() || HANDLE_EINTR(fstat(input.get(), &opened)) != 0 ||
+      !SameFile(entry.info, opened)) {
+    return false;
+  }
+  base::ScopedFD output(HANDLE_EINTR(open(
+      to.value().c_str(), O_WRONLY | O_NOFOLLOW | O_CLOEXEC | O_CREAT | O_EXCL,
+      0600)));
+  if (!output.is_valid()) {
+    return false;
+  }
+  base::File source(std::move(input));
+  base::File destination(std::move(output));
+  std::array<uint8_t, 64 * 1024> buffer;
+  uint64_t remaining = static_cast<uint64_t>(opened.st_size);
+  while (remaining > 0) {
+    const auto read = source.ReadAtCurrentPos(base::span(buffer).first(
+        static_cast<size_t>(std::min<uint64_t>(remaining, buffer.size()))));
+    if (!read || *read == 0 ||
+        !destination.WriteAtCurrentPosAndCheck(base::span(buffer).first(*read))) {
+      return false;
+    }
+    remaining -= *read;
+  }
+  struct stat after = {};
+  const auto permissions =
+      static_cast<mode_t>((opened.st_mode & 0111) ? 0500 : 0400);
+  const int fd = destination.GetPlatformFile();
+  return HANDLE_EINTR(fstat(source.GetPlatformFile(), &after)) == 0 &&
+         SameFile(opened, after) && HANDLE_EINTR(fchmod(fd, permissions)) == 0 &&
+         HANDLE_EINTR(fcntl(fd, F_FULLFSYNC)) == 0;
+}
+
 }  // namespace
 
 std::string internal::BoundCuaArtifactDigestForTesting(
@@ -290,6 +369,74 @@ base::expected<VerifiedCuaArtifact, StoreError> VerifyCuaArtifact(
     return base::unexpected(StoreError::kInvalid);
   }
   return VerifiedCuaArtifact{executable, *artifact};
+}
+
+base::expected<StagedCuaArtifact, StoreError> StageCuaArtifact(
+    const OwnerStore& owner,
+    const base::FilePath& source) {
+  if (!source.IsAbsolute() || source.ReferencesParent() ||
+      source.value().contains('\0') ||
+      base::MakeAbsoluteFilePath(source) != source) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  const auto app = source.DirName().DirName().DirName();
+  const auto parent = app.DirName();
+  const auto artifact = ArtifactFor(source, parent);
+  if (!artifact || *artifact != app ||
+      source.BaseName().value() != "cua-driver" || !SignedCode(app)) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  base::FilePath relative;
+  if (!parent.AppendRelativePath(source, &relative)) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  const auto entries = ListArtifact(app, parent, /*staged=*/false);
+  const auto digest =
+      entries ? ContentDigest(*entries, parent, relative) : std::nullopt;
+  const auto artifacts =
+      owner.app_data().OpenPrivateChild(kArtifactDirectory, /*create=*/true);
+  const auto root = artifacts ? artifacts->CanonicalPath().value_or(base::FilePath())
+                              : base::FilePath();
+  if (!digest || root.empty()) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  const auto stage_name = base::StrCat({kArtifactPrefix, *digest});
+  const auto path = root.AppendASCII(stage_name);
+  auto stage = artifacts->OpenPrivateChild(stage_name);
+  if (!stage) {
+    base::ScopedTempDir temporary;
+    if (!temporary.CreateUniqueTempDirUnderPath(root)) {
+      return base::unexpected(StoreError::kUnavailable);
+    }
+    for (const auto& entry : *entries) {
+      if (!CopyStageEntry(entry, parent.Append(entry.relative),
+                          temporary.GetPath().Append(entry.relative))) {
+        return base::unexpected(StoreError::kUnavailable);
+      }
+    }
+    if (renamex_np(temporary.GetPath().value().c_str(), path.value().c_str(),
+                   RENAME_EXCL) == 0) {
+      std::ignore = temporary.Take();
+    } else if (errno != EEXIST) {
+      return base::unexpected(StoreError::kUnavailable);
+    }
+    stage = artifacts->OpenPrivateChild(stage_name);
+  }
+  if (!stage || stage->CanonicalPath().value_or(base::FilePath()) != path ||
+      !artifacts->Sync()) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  const auto executable = path.Append(relative);
+  const auto staged_app = path.Append(app.BaseName());
+  const auto staged = ListArtifact(staged_app, path);
+  if (!staged || ContentDigest(*staged, path, relative) != digest || !SignedCode(staged_app)) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  const auto bound = BoundDigest(*staged, path, executable);
+  if (!bound) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  return StagedCuaArtifact{executable, *bound};
 }
 
 }  // namespace magican::apps_owner

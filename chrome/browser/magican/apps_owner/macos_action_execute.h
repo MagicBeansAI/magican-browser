@@ -20,6 +20,10 @@ class MacosPrivateIo;
 struct MacosActionAuthority;
 struct MacosActionRequest;
 
+// Quiet live observation of the selected private CUA process. Missing
+// Accessibility yields an empty result.
+std::optional<std::string> ObserveMacosCuaTccPolicy(MacosPrivateIo& io);
+
 // Enter only after verifying the permit, consuming its durable nonce and
 // obtaining the private owner connection under the physical lease.
 credential::AppsOwnerReply ExecuteMacosAction(

@@ -11,6 +11,8 @@
 #include <string_view>
 
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
+#include "chrome/browser/magican/apps_owner/apps_owner_dispatcher.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::apps_owner {
@@ -60,6 +62,75 @@ TEST(MacosPairingStoreTest, RequiresSettingsAndRejectsStaleOrEarlierState) {
   ASSERT_TRUE(loaded->has_value());
   EXPECT_EQ(kNext, (**loaded).json);
   EXPECT_EQ(UINT64_MAX, (**loaded).floor.generation);
+}
+
+TEST(MacosPairingStoreTest, RevocationFencesAdmissionUntilHeldActionSettles) {
+  constexpr std::string_view kActive = "verified active pairing";
+  constexpr std::string_view kRevoked = "verified revocation tombstone";
+  const auto verify =
+      [&](std::string_view bytes) -> std::optional<MacosPairingFloor> {
+    if (bytes != kActive && bytes != kRevoked) {
+      return std::nullopt;
+    }
+    return MacosPairingFloor{"blake3:" + std::string(64, 'a'),
+                             bytes == kActive ? 3u : 4u, 1u};
+  };
+  base::ScopedTempDir temporary;
+  ASSERT_TRUE(temporary.CreateUniqueTempDirUnderPath(base::FilePath("/tmp")));
+  const auto data = StateDirectory::OpenAppData(temporary.GetPath());
+  ASSERT_TRUE(data);
+  const auto control = data->OpenPrivateChild(kOwnerDirectory, true);
+  ASSERT_TRUE(control);
+  ASSERT_TRUE(control->Replace(kOwnerMarker, "browser\n", 16));
+
+  base::ScopedFD held_action;
+  {
+    const auto owner = OwnerStore::OpenForBrowser(temporary.GetPath());
+    ASSERT_TRUE(owner);
+    const auto store = MacosPairingStore::Open(*owner);
+    ASSERT_TRUE(store);
+    ASSERT_TRUE(store->Replace(std::nullopt, kActive, verify, true));
+    EXPECT_FALSE(MacosRevocationPending(*control));
+    held_action = owner->HoldLease();
+    ASSERT_TRUE(held_action.is_valid());
+  }
+
+  base::ScopedClosureRunner clear_gate(
+      base::BindOnce(&CompleteBrowserMacosRevocation));
+  auto revocation = BeginBrowserMacosRevocation();
+  ASSERT_TRUE(revocation);
+  EXPECT_TRUE(BrowserMacosRevocationPending());
+  ASSERT_TRUE(SetMacosRevocationPending(*control, true));
+  RequestBrowserAppsStop();
+  EXPECT_FALSE(BeginBrowserMacosRevocation());
+  const auto busy_owner = OwnerStore::OpenForBrowser(temporary.GetPath());
+  ASSERT_FALSE(busy_owner);
+  EXPECT_EQ(StoreError::kBusy, busy_owner.error());
+  EXPECT_TRUE(MacosRevocationPending(*control));
+
+  // S3's private child keeps the same lease until terminal exit.
+  held_action.reset();
+  {
+    const auto owner = OwnerStore::OpenForBrowser(temporary.GetPath());
+    ASSERT_TRUE(owner);
+    EXPECT_TRUE(MacosRevocationPending(owner->coordination()));
+    const auto store = MacosPairingStore::Open(*owner);
+    ASSERT_TRUE(store);
+    const auto previous = store->Load(verify);
+    ASSERT_TRUE(previous && *previous);
+    ASSERT_TRUE(store->Replace((**previous).digest, kRevoked, verify));
+    ASSERT_TRUE(SetMacosRevocationPending(owner->coordination(), false));
+    CompleteBrowserMacosRevocation();
+    EXPECT_FALSE(BrowserMacosRevocationPending());
+  }
+  const auto reopened = OwnerStore::OpenForBrowser(temporary.GetPath());
+  ASSERT_TRUE(reopened);
+  const auto store = MacosPairingStore::Open(*reopened);
+  ASSERT_TRUE(store);
+  const auto record = store->Load(verify);
+  ASSERT_TRUE(record && *record);
+  EXPECT_EQ(kRevoked, (**record).json);
+  EXPECT_FALSE(MacosRevocationPending(reopened->coordination()));
 }
 
 }  // namespace

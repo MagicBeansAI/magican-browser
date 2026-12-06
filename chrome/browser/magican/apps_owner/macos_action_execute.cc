@@ -88,12 +88,14 @@ std::string PermissionKey(std::string_view key) {
   return result;
 }
 
-bool CheckTcc(MacosPrivateIo& io, const MacosActionAuthority& authority) {
+}  // namespace
+
+std::optional<std::string> ObserveMacosCuaTccPolicy(MacosPrivateIo& io) {
   const auto permissions = io.Call(
       "check_permissions", base::DictValue().Set("prompt", false),
       kPreflightLimit);
   if (!permissions) {
-    return false;
+    return std::nullopt;
   }
   bool accessibility = false;
   bool recording = false;
@@ -114,9 +116,16 @@ bool CheckTcc(MacosPrivateIo& io, const MacosActionAuthority& authority) {
       R"({"accessibility":)", accessibility ? "true" : "false",
       R"(,"schema":"magician.app-macos-host-tcc-observation.v1","screen_recording":)",
       recording ? "true" : "false", "}"});
-  return accessibility &&
-         authority.tcc_policy_digest ==
-             base::StrCat({"blake3:", credential::Blake3DocumentHex(canonical)});
+  return accessibility
+             ? std::optional(base::StrCat(
+                   {"blake3:", credential::Blake3DocumentHex(canonical)}))
+             : std::nullopt;
+}
+
+namespace {
+
+bool CheckTcc(MacosPrivateIo& io, const MacosActionAuthority& authority) {
+  return ObserveMacosCuaTccPolicy(io) == authority.tcc_policy_digest;
 }
 
 std::optional<uint32_t> Identifier(

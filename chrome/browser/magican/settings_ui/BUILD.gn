@@ -65,6 +65,7 @@ source_set("settings_ui") {
     "//base",
     "//chrome/browser:resources",
     "//chrome/browser/lifetime",
+    "//chrome/browser/magican/apps_owner",
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/drop_lite",

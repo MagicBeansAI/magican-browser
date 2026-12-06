@@ -11,6 +11,8 @@
 #include <string>
 #include <string_view>
 
+#include "base/values.h"
+
 namespace magican::apps_owner {
 
 class DesktopIdentityKey;
@@ -45,6 +47,10 @@ std::optional<std::string> SignAndroidOwnerStatus(
 // its blocking sequence before returning a record-free signed status.
 std::optional<std::string> ReadAndroidOwnerStatus(const OwnerStore& owner,
                                                   std::string_view body);
+
+// The trusted This Mac surface reads the same authenticated head without
+// issuing a signed engine receipt or granting Keychain interaction.
+base::DictValue ReadAndroidAuthoritySettings();
 
 namespace internal {
 
