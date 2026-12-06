@@ -16,7 +16,7 @@
 namespace magican::runtime {
 namespace {
 
-constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 17>
+constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 18>
     kCommandNames = {{
         {"get_status", LifecycleCommand::kGetStatus},
         {"start_container", LifecycleCommand::kStartContainer},
@@ -33,6 +33,8 @@ constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 17>
         {"restart_with_new_config", LifecycleCommand::kRestartWithNewConfig},
         {"recreate_loopback", LifecycleCommand::kRecreateLoopback},
         {"uninstall", LifecycleCommand::kUninstall},
+        {"get_uninstall_data_paths",
+         LifecycleCommand::kGetUninstallDataPaths},
         {"get_environment_snapshot", LifecycleCommand::kGetEnvironmentSnapshot},
         {"save_environment_value", LifecycleCommand::kSaveEnvironmentValue},
     }};
@@ -59,6 +61,7 @@ bool ArgumentsValid(LifecycleCommand command, const base::Value* args) {
     case LifecycleCommand::kSaveEnvironmentValue:
       return ParseSaveEnvironmentValueArgs(args).has_value();
     case LifecycleCommand::kGetEnvironmentSnapshot:
+    case LifecycleCommand::kGetUninstallDataPaths:
     case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kStartContainer:
     case LifecycleCommand::kStopContainer:
@@ -139,6 +142,8 @@ bool NeedsUserActivation(LifecycleCommand command) {
     case LifecycleCommand::kCheckForUpdates:
     // Reads the .env; values of secret keys are masked.
     case LifecycleCommand::kGetEnvironmentSnapshot:
+    // Reads the manifest and the data folders; it removes nothing.
+    case LifecycleCommand::kGetUninstallDataPaths:
       return false;
   }
   return true;
@@ -156,7 +161,8 @@ bool StartContinuation::Take(std::optional<LifecycleCommand> command,
       command == LifecycleCommand::kCheckPorts ||
       command == LifecycleCommand::kGetSetupOptions ||
       command == LifecycleCommand::kCheckForUpdates ||
-      command == LifecycleCommand::kGetEnvironmentSnapshot) {
+      command == LifecycleCommand::kGetEnvironmentSnapshot ||
+      command == LifecycleCommand::kGetUninstallDataPaths) {
     return false;
   }
   const bool open = granted_at_ && now >= *granted_at_ &&

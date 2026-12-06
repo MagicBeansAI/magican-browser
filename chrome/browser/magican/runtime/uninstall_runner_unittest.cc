@@ -199,11 +199,39 @@ class MagicanUninstallRunnerTest : public testing::Test {
                              "/usr/bin:/bin"));
   }
 
+  // This Mac's reviewed uninstall (Settings.svelte:1347-1351): the word
+  // typed, and the data folders get_uninstall_data_paths answers now.
+  UninstallRequest Reviewed(std::string_view mode) {
+    UninstallRequest request;
+    request.mode = std::string(mode);
+    const base::expected<std::vector<std::string>, std::string> paths =
+        UninstallDataPaths(context_);
+    if (paths.has_value()) {
+      request.confirmation = kUninstallConfirmation;
+      request.approved_data_paths = paths.value();
+    }
+    return request;
+  }
+
+  // `mode` with the word typed and no review.
+  UninstallRequest Worded(std::string_view mode) {
+    UninstallRequest request;
+    request.mode = std::string(mode);
+    request.confirmation = kUninstallConfirmation;
+    return request;
+  }
+
   std::string Run(std::string_view mode) {
     const base::expected<std::string, std::string> result =
-        RunUninstall(mode, context_, host_);
+        RunUninstall(Reviewed(mode), context_, host_);
     EXPECT_TRUE(result.has_value()) << result.error();
     return result.value_or(std::string());
+  }
+
+  // Nothing was stopped, uninstalled or asked for: the run never began.
+  bool NothingRan() const {
+    return host_.cli.calls.empty() && host_.runs.empty() &&
+           host_.launchctl.calls.empty() && host_.admin_scripts.empty();
   }
 
   bool StillProtected() {
@@ -224,17 +252,169 @@ class MagicanUninstallRunnerTest : public testing::Test {
 };
 
 TEST_F(MagicanUninstallRunnerTest, NoManifestOrAnUnknownModeIsAnError) {
-  EXPECT_EQ(RunUninstall(kUninstallToolsAndData, context_, host_).error(),
-            base::StrCat(
-                {"No install manifest found", kDash, "nothing to uninstall."}));
+  EXPECT_EQ(
+      RunUninstall(Worded(kUninstallToolsAndData), context_, host_).error(),
+      base::StrCat(
+          {"No install manifest found", kDash, "nothing to uninstall."}));
   Write(context_.manifest, "{not json");
-  EXPECT_FALSE(RunUninstall(kUninstallOnlyData, context_, host_).has_value());
+  EXPECT_FALSE(
+      RunUninstall(Worded(kUninstallOnlyData), context_, host_).has_value());
   WriteManifest(ContainerManifest());
-  EXPECT_EQ(RunUninstall("everything", context_, host_).error(),
+  UninstallRequest unknown;
+  unknown.mode = "everything";
+  EXPECT_EQ(RunUninstall(unknown, context_, host_).error(),
             "Unknown cleanup mode \"everything\". Expected: tools-and-data, "
             "only-tools, only-data");
   EXPECT_TRUE(host_.cli.calls.empty());
   EXPECT_TRUE(base::PathExists(notes_.Append("magician-config.yaml")));
+}
+
+// commands.rs:1557-1560 and cleanup.rs:110-118, This Mac's contract
+// (Settings.svelte:1341-1351): a mode that removes data needs the word the
+// user typed and exactly the review get_uninstall_data_paths answered.
+// Without either the run fails before its first step: nothing is stopped,
+// uninstalled or deleted. only-tools removes no data and needs neither.
+TEST_F(MagicanUninstallRunnerTest, DataFoldersNeedTheWordAndTheReview) {
+  WriteManifest(ContainerManifest());
+  for (std::string_view mode : {kUninstallToolsAndData, kUninstallOnlyData}) {
+    const std::vector<std::string> paths =
+        UninstallDataPaths(context_).value();
+    ASSERT_EQ(paths, (std::vector<std::string>{notes_.value()}));
+
+    // Without the word, whatever the review says.
+    UninstallRequest request;
+    request.mode = std::string(mode);
+    request.approved_data_paths = paths;
+    EXPECT_EQ(RunUninstall(request, context_, host_),
+              base::unexpected(std::string(kUninstallConfirmationRequired)))
+        << mode;
+    // Mistyped: any other spelling is missing.
+    for (const char* wrong : {"delete", "DELETE ", "DELETE\n", ""}) {
+      request.confirmation = wrong;
+      EXPECT_EQ(RunUninstall(request, context_, host_),
+                base::unexpected(std::string(kUninstallConfirmationRequired)))
+          << mode << ":" << wrong;
+    }
+    request.confirmation = kUninstallConfirmation;
+
+    // With the word and no review.
+    request.approved_data_paths.reset();
+    EXPECT_EQ(RunUninstall(request, context_, host_),
+              base::unexpected(std::string(kDataFoldersChangedError)))
+        << mode;
+    // With a review of something else: fewer folders, an extra one, or the
+    // right folder twice.
+    request.approved_data_paths = std::vector<std::string>();
+    EXPECT_EQ(RunUninstall(request, context_, host_),
+              base::unexpected(std::string(kDataFoldersChangedError)))
+        << mode;
+    request.approved_data_paths = paths;
+    request.approved_data_paths->push_back(home_.Append("Other").value());
+    EXPECT_EQ(RunUninstall(request, context_, host_),
+              base::unexpected(std::string(kDataFoldersChangedError)))
+        << mode;
+    request.approved_data_paths = paths;
+    request.approved_data_paths->push_back(notes_.value());
+    EXPECT_EQ(RunUninstall(request, context_, host_),
+              base::unexpected(std::string(kDataFoldersChangedError)))
+        << mode;
+  }
+  EXPECT_TRUE(NothingRan());
+  EXPECT_TRUE(base::PathExists(notes_.Append("magician-config.yaml")));
+  EXPECT_TRUE(base::PathExists(context_.manifest));
+  EXPECT_TRUE(StillProtected());
+
+  // only-tools: the word and the review are not asked for either way.
+  UninstallRequest tools;
+  tools.mode = kUninstallOnlyTools;
+  EXPECT_TRUE(RunUninstall(tools, context_, host_).has_value());
+  EXPECT_EQ(host_.cli.calls,
+            (std::vector<Args>{{"stop", "magician"}, {"rm", "magician"}}));
+  EXPECT_TRUE(base::PathExists(notes_.Append("magician-config.yaml")));
+  EXPECT_TRUE(base::PathExists(context_.manifest));
+}
+
+// cleanup.rs:110-118: a review is only good for the folders it was taken
+// on. A folder added to the manifest after the user saw it fails the run
+// with nothing touched; the new review, approved, runs.
+TEST_F(MagicanUninstallRunnerTest, AReviewOfOtherFoldersIsRefused) {
+  WriteManifest(ContainerManifest());
+  const std::vector<std::string> reviewed =
+      UninstallDataPaths(context_).value();
+  ASSERT_EQ(reviewed, (std::vector<std::string>{notes_.value()}));
+
+  const base::FilePath other = home_.Append("Other");
+  Write(other.Append("keep.txt"), "keep");
+  InstallManifest manifest = ContainerManifest();
+  manifest.data_dirs.push_back(other.value());
+  WriteManifest(manifest);
+
+  UninstallRequest request;
+  request.mode = kUninstallToolsAndData;
+  request.confirmation = kUninstallConfirmation;
+  request.approved_data_paths = reviewed;
+  EXPECT_EQ(RunUninstall(request, context_, host_),
+            base::unexpected(std::string(kDataFoldersChangedError)));
+  EXPECT_TRUE(NothingRan());
+  EXPECT_TRUE(base::PathExists(other.Append("keep.txt")));
+  EXPECT_TRUE(base::PathExists(notes_.Append("magician-config.yaml")));
+  EXPECT_TRUE(base::PathExists(context_.manifest));
+
+  request.approved_data_paths = UninstallDataPaths(context_).value();
+  EXPECT_EQ(*request.approved_data_paths,
+            (std::vector<std::string>{notes_.value(), other.value()}));
+  EXPECT_TRUE(RunUninstall(request, context_, host_).has_value());
+  EXPECT_FALSE(base::PathExists(other.Append("keep.txt")));
+  EXPECT_FALSE(base::PathExists(notes_.Append("magician-config.yaml")));
+}
+
+// get_uninstall_data_paths (cleanup.rs:297-300): what a data-removing
+// uninstall would delete now. A folder that is missing, outside home or
+// never deleted is left out, as nothing removes it; a link is spelled by
+// its own location, never by what it points to (self s5 r1 I1). Only a
+// read: nothing is stopped, removed or written.
+TEST_F(MagicanUninstallRunnerTest, TheReviewListsWhatWouldBeRemoved) {
+  EXPECT_EQ(UninstallDataPaths(context_),
+            base::unexpected(std::string(kNoManifestToReview)));
+  Write(context_.manifest, "{not json");
+  EXPECT_FALSE(UninstallDataPaths(context_).has_value());
+
+  InstallManifest manifest = ContainerManifest();
+  Write(outside_.Append("data").Append("keep.txt"), "keep");
+  const base::FilePath target = outside_.Append("elsewhere");
+  Write(target.Append("keep.txt"), "keep");
+  ASSERT_TRUE(base::CreateSymbolicLink(target, home_.Append("Linked")));
+  manifest.data_dirs = {notes_.value(),
+                        home_.Append("Missing").value(),
+                        outside_.Append("data").value(),
+                        support_.value(),
+                        home_.Append("Linked").value()};
+  WriteManifest(manifest);
+  EXPECT_EQ(UninstallDataPaths(context_),
+            (std::vector<std::string>{notes_.value(),
+                                      home_.Append("Linked").value()}));
+  EXPECT_TRUE(NothingRan());
+  EXPECT_TRUE(base::PathExists(notes_.Append("magician-config.yaml")));
+  EXPECT_TRUE(base::PathExists(target.Append("keep.txt")));
+  EXPECT_TRUE(base::PathExists(outside_.Append("data").Append("keep.txt")));
+  EXPECT_TRUE(base::IsLink(home_.Append("Linked")));
+  EXPECT_TRUE(StillProtected());
+
+  // With no recorded folder left, the review is empty and still a review:
+  // an approved empty list runs, and nothing of the data is touched.
+  manifest.data_dirs = {home_.Append("Missing").value()};
+  WriteManifest(manifest);
+  const std::vector<std::string> empty =
+      UninstallDataPaths(context_).value();
+  EXPECT_TRUE(empty.empty());
+  UninstallRequest request;
+  request.mode = kUninstallOnlyData;
+  request.confirmation = kUninstallConfirmation;
+  request.approved_data_paths = empty;
+  EXPECT_TRUE(RunUninstall(request, context_, host_).has_value());
+  EXPECT_EQ(host_.cli.calls,
+            (std::vector<Args>{{"stop", "magician"}, {"rm", "magician"}}));
+  EXPECT_TRUE(base::PathExists(context_.manifest));
 }
 
 // tools-and-data for a container install Desktop made, step for step.
@@ -420,8 +600,13 @@ TEST_F(MagicanUninstallRunnerTest, ALinkedDataFolderOnARootsRouteFailsTheRun) {
       PreExistingState{false, false, false, false},
       /*homebrew_available=*/true, data.Append("b")));
 
+  // The review refuses the same way, so This Mac never offers to approve
+  // it; a call with the word typed and no review is refused before the
+  // review is even compared.
+  EXPECT_EQ(UninstallDataPaths(context_),
+            base::unexpected(std::string(kLinkedDataFolderRefused)));
   for (std::string_view mode : {kUninstallToolsAndData, kUninstallOnlyData}) {
-    EXPECT_EQ(RunUninstall(mode, context_, host_),
+    EXPECT_EQ(RunUninstall(Worded(mode), context_, host_),
               base::unexpected(std::string(kLinkedDataFolderRefused)))
         << mode;
   }
@@ -438,7 +623,8 @@ TEST_F(MagicanUninstallRunnerTest, ALinkedDataFolderOnARootsRouteFailsTheRun) {
   EXPECT_TRUE(base::PathExists(root.Append("magician-config.yaml")));
   EXPECT_TRUE(StillProtected());
 
-  EXPECT_TRUE(RunUninstall(kUninstallOnlyTools, context_, host_).has_value());
+  // only-tools removes no data folder, so it still runs.
+  Run(kUninstallOnlyTools);
   EXPECT_FALSE(host_.cli.calls.empty());
   EXPECT_TRUE(base::IsLink(data.Append("b")));
 }

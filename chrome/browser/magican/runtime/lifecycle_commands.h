@@ -42,6 +42,9 @@ enum class LifecycleCommand {
   kRestartWithNewConfig,
   kRecreateLoopback,
   kUninstall,
+  // uninstall's data-folder review (commands.rs:1545-1547): the folders a
+  // data-removing uninstall would delete, for the user to approve.
+  kGetUninstallDataPaths,
   kGetEnvironmentSnapshot,
   kSaveEnvironmentValue,
 };
@@ -68,8 +71,9 @@ bool NeedsUserActivation(LifecycleCommand command);
 // kStartContinuationWindow after it answers (X1 r1 I4). Any other
 // state-changing or unknown invoke clears the grant, and so does one that
 // comes before free_ports answers; read-only ones (get_status, check_ports,
-// get_setup_options, check_for_updates, get_environment_snapshot) leave it
-// alone. The start spends it. One per page handler.
+// get_setup_options, check_for_updates, get_environment_snapshot,
+// get_uninstall_data_paths) leave it alone. The start spends it. One per
+// page handler.
 inline constexpr base::TimeDelta kStartContinuationWindow = base::Seconds(10);
 
 class StartContinuation {
@@ -169,10 +173,12 @@ std::string_view InvokeRefusalText(InvokeRefusal refusal);
 // `args` is the optional third element of the invoke message. free_ports
 // takes exactly {"ports": [...]} (ParseFreePortsArgs), the setup commands
 // their screens' arguments (setup_plan.h), restart_with_new_config
-// {"config": {...}} (desktop_config.h), uninstall {"mode": "..."}
+// {"config": {...}} (desktop_config.h), uninstall {"mode": "..."} with, for
+// a mode that removes data, `confirmation` and `approvedDataPaths`
 // (uninstall_plan.h) and save_environment_value {"request": {...}}
-// (env_file.h); every other command, recreate_loopback included, takes
-// none, so only absent, null and an empty dictionary pass.
+// (env_file.h); every other command, recreate_loopback and
+// get_uninstall_data_paths included, takes none, so only absent, null and
+// an empty dictionary pass.
 // `consume_activation` runs only for an allowed gated command with valid
 // arguments, so one click cannot be spent on a refused command.
 // `continuation` sees every invoke (StartContinuation::Take); a

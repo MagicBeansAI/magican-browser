@@ -120,19 +120,25 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
     }
     case LifecycleCommand::kUninstall: {
       // DecideInvoke has checked the arguments.
-      std::optional<std::string> mode = ParseUninstallArgs(command_args);
-      if (!mode) {
+      const std::optional<UninstallRequest> request =
+          ParseUninstallArgs(command_args);
+      if (!request) {
         RejectJavascriptCallback(
             callback_id,
             base::Value(InvokeRefusalText(InvokeRefusal::kBadArguments)));
         return;
       }
       RuntimeLifecycleService::GetInstance().Uninstall(
-          std::move(*mode),
+          std::move(*request),
           base::BindOnce(&LifecycleMessageHandler::OnUninstallResult,
                          weak_factory_.GetWeakPtr(), std::move(callback_id)));
       return;
     }
+    case LifecycleCommand::kGetUninstallDataPaths:
+      RuntimeLifecycleService::GetInstance().GetUninstallDataPaths(
+          base::BindOnce(&LifecycleMessageHandler::OnResult,
+                         weak_factory_.GetWeakPtr(), std::move(callback_id)));
+      return;
     case LifecycleCommand::kGetEnvironmentSnapshot:
       RuntimeLifecycleService::GetInstance().GetEnvironmentSnapshot(
           base::BindOnce(&LifecycleMessageHandler::OnResult,
