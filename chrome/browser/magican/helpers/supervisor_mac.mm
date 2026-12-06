@@ -855,8 +855,10 @@ bool Supervise(Channel& channel,
       break;
     }
     id = id == std::numeric_limits<int>::max() ? 2 : id + 1;
-    if (!refresh_permissions() || !refresh_notification_preference() ||
-        !refresh_tray_orb()) {
+    if (!refresh_permissions() || !refresh_notification_preference()) {
+      break;
+    }
+    if (!refresh_tray_orb()) {
       break;
     }
     next_ping = base::TimeTicks::Now() + kPingInterval;

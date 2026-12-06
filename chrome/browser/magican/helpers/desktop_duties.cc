@@ -36,10 +36,10 @@ constexpr auto kDesktopRequestLimit = 16u;
 struct Registration {
   base::Lock lock;
   scoped_refptr<DesktopDutyQueue> queue GUARDED_BY(lock);
-  scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   ScreenCaptureStager stager GUARDED_BY(lock);
   OpenDesktopPath open GUARDED_BY(lock);
   PublishPendingApprovalCount count GUARDED_BY(lock);
+  scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   scoped_refptr<base::SingleThreadTaskRunner> ui GUARDED_BY(lock);
 };
 

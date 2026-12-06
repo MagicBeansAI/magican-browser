@@ -40,6 +40,35 @@ void ExpectShellCompletion(DesktopDutyQueue& queue,
             completion->body);
 }
 
+TEST(DesktopDutiesTest, OrbTrayUsesTheSignedWindowAndItsCapabilities) {
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("orb-lease", "");
+  PublishOrbTrayQueue(queue);
+  base::ScopedClosureRunner cleanup(
+      base::BindOnce(&PublishOrbTrayQueue, nullptr));
+  EXPECT_FALSE(GetOrbTrayStatus());
+  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kTalk));
+
+  const auto snapshot = base::DictValue()
+                            .Set("status", "Armed")
+                            .Set("visible", true)
+                            .Set("can_talk", true)
+                            .Set("can_pause", true);
+  queue->SetOrbTrayStatus(&snapshot, /*talk_ready=*/false,
+                          /*wake_owned=*/true,
+                          /*can_change_wake_preference=*/true);
+  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kTalk));
+  EXPECT_TRUE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility));
+  auto request = queue->Take();
+  ASSERT_TRUE(request);
+  EXPECT_EQ(request->method, "surface.orb.tray");
+  EXPECT_EQ(*request->body.FindString("lease"), "orb-lease");
+  EXPECT_EQ(request->body.FindBool("expected"), true);
+
+  queue->Disconnect();
+  EXPECT_FALSE(GetOrbTrayStatus());
+  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility));
+}
+
 TEST(DesktopDutiesTest, RegisteredShellHandlesOpenAppAndNotifyCount) {
   content::BrowserTaskEnvironment tasks;
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
@@ -303,35 +332,6 @@ TEST(DesktopDutiesTest, WatchStopsWhenTheListenerIsDown) {
   ASSERT_TRUE(watch);
   EXPECT_EQ(watch->method, kAssistWatchEvent);
   EXPECT_FALSE(watch->body.FindBool("running").value_or(true));
-}
-
-TEST(DesktopDutiesTest, OrbTrayUsesTheSignedWindowAndItsCapabilities) {
-  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("orb-lease", "");
-  PublishOrbTrayQueue(queue);
-  base::ScopedClosureRunner cleanup(
-      base::BindOnce(&PublishOrbTrayQueue, nullptr));
-  EXPECT_FALSE(GetOrbTrayStatus());
-  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kTalk));
-
-  const auto snapshot = base::DictValue()
-                            .Set("status", "Armed")
-                            .Set("visible", true)
-                            .Set("can_talk", true)
-                            .Set("can_pause", true);
-  queue->SetOrbTrayStatus(&snapshot, /*talk_ready=*/false,
-                          /*wake_owned=*/true,
-                          /*can_change_wake_preference=*/true);
-  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kTalk));
-  EXPECT_TRUE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility));
-  auto request = queue->Take();
-  ASSERT_TRUE(request);
-  EXPECT_EQ(request->method, "surface.orb.tray");
-  EXPECT_EQ(*request->body.FindString("lease"), "orb-lease");
-  EXPECT_EQ(request->body.FindBool("expected"), true);
-
-  queue->Disconnect();
-  EXPECT_FALSE(GetOrbTrayStatus());
-  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility));
 }
 
 TEST(DesktopDutiesTest, LocalCaptureAvailabilityDoesNotDisableRecording) {

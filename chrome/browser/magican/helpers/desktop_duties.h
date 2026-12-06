@@ -195,8 +195,9 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::deque<DesktopRequest> requests_ GUARDED_BY(lock_);
 };
 
-void PublishDesktopDutyQueue(scoped_refptr<DesktopDutyQueue> queue);
 void PublishOrbTrayQueue(scoped_refptr<DesktopDutyQueue> queue);
+
+void PublishDesktopDutyQueue(scoped_refptr<DesktopDutyQueue> queue);
 
 }  // namespace magican::helpers
 
