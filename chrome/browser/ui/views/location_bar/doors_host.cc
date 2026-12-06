@@ -71,7 +71,8 @@ void DoorsHost::Show(BrowserWindowInterface* browser) {
     }
     return;
   }
-  auto host = std::make_unique<DoorsHost>(browser_view);
+  // make_unique cannot call the private constructor. Show can.
+  auto host = std::unique_ptr<DoorsHost>(new DoorsHost(browser_view));
   DoorsHost* raw = host.get();
   hosts[browser] = std::move(host);
   raw->Open();
