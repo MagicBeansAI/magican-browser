@@ -15,6 +15,7 @@
 #include <climits>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "base/containers/span.h"
 #include "base/json/json_reader.h"
@@ -40,6 +41,26 @@ bool WaitFor(int socket,
          ready[1].revents == 0 && ready[2].revents == 0 &&
          base::TimeTicks::Now() < deadline &&
          (ready[0].revents & events) != 0;
+}
+
+bool IsCompatibleDaemon(const base::DictValue& metadata, pid_t peer_pid) {
+  // Match the pinned CuaDriver SDK's validate_daemon_metadata(). The binary
+  // release can vary when these four wire versions are identical.
+  constexpr std::pair<std::string_view, std::string_view> kWireVersions[] = {
+      {"contract_version", "0.8.0"},
+      {"tools_list_schema_version", "1"},
+      {"capability_version", "1"},
+      {"mcp_protocol_version", "2025-06-18"},
+  };
+  for (const auto& [key, version] : kWireVersions) {
+    const auto* actual = metadata.FindString(key);
+    if (!actual || *actual != version) {
+      return false;
+    }
+  }
+  return metadata.FindString("driver_version") &&
+         metadata.FindInt("pid") == peer_pid &&
+         metadata.FindBool("embedded") == false;
 }
 
 }  // namespace
@@ -135,6 +156,36 @@ std::optional<base::DictValue> ExchangeCuaRequest(
     }
   }
   return std::nullopt;
+}
+
+base::expected<base::DictValue, CuaCallFailure> ExchangeCompatibleCuaCall(
+    int socket,
+    pid_t peer_pid,
+    base::TimeTicks metadata_deadline,
+    base::FunctionRef<bool()> record_fence,
+    const base::DictValue& request,
+    size_t response_limit,
+    base::TimeDelta call_timeout,
+    int wake_fd) {
+  const auto response = ExchangeCuaRequest(
+      socket, base::DictValue().Set("method", "metadata"), 4096,
+      metadata_deadline, wake_fd);
+  const auto* metadata = response && response->FindBool("ok").value_or(false)
+                             ? response->FindDict("result")
+                             : nullptr;
+  if (!metadata || !IsCompatibleDaemon(*metadata, peer_pid)) {
+    return base::unexpected(CuaCallFailure::kIncompatibleDaemon);
+  }
+  if (!record_fence()) {
+    return base::unexpected(CuaCallFailure::kFenceUnavailable);
+  }
+  auto result = ExchangeCuaRequest(socket, request, response_limit,
+                                  base::TimeTicks::Now() + call_timeout,
+                                  wake_fd);
+  if (!result) {
+    return base::unexpected(CuaCallFailure::kUnconfirmedResponse);
+  }
+  return std::move(*result);
 }
 
 }  // namespace magican::apps_owner

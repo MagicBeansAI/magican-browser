@@ -446,10 +446,13 @@ RouteReply RunFencedLegacyAx(const apps_owner::StateDirectory& coordination,
   const auto generation =
       socket.is_valid() ? apps_owner::IdentifyCuaDaemon(socket.get(), *path)
                         : std::nullopt;
-  if (!generation || !apps_owner::RecordCuaFence(coordination, *generation)) {
-    return Error("Could not fence the CuaDriver generation");
+  if (!generation) {
+    return Error("Could not identify the CuaDriver generation");
   }
   if (action == "stop") {
+    if (!apps_owner::RecordCuaFence(coordination, *generation)) {
+      return Error("Could not fence the CuaDriver generation");
+    }
     if (StopFencedCuaDaemon(*generation, stop_deadline(), wake_fd) &&
         ClearCuaFence(coordination)) {
       return AxReply(HostCommandResult{.exit_code = 0});
@@ -459,7 +462,6 @@ RouteReply RunFencedLegacyAx(const apps_owner::StateDirectory& coordination,
 
   auto arguments = base::JSONReader::ReadDict(args, base::JSON_PARSE_RFC);
   if (!arguments) {
-    ClearCuaFence(coordination);
     return Error("AX arguments must be a JSON object");
   }
   // The CLI also strips top-level transport-reserved arguments.
@@ -485,9 +487,21 @@ RouteReply RunFencedLegacyAx(const apps_owner::StateDirectory& coordination,
   request.Set("session_id", transport);
   request.Set("observation_origin", "direct");
   constexpr size_t kWireLimit = 4 * 1024 * 1024;
-  const auto response = apps_owner::ExchangeCuaRequest(
-      socket.get(), request, kWireLimit,
-      base::TimeTicks::Now() + base::Seconds(60), wake_fd);
+  const auto response = apps_owner::ExchangeCompatibleCuaCall(
+      socket.get(), generation->pid, startup_deadline,
+      [&] { return apps_owner::RecordCuaFence(coordination, *generation); },
+      request, kWireLimit, base::Seconds(60), wake_fd);
+  if (!response) {
+    using apps_owner::CuaCallFailure;
+    switch (response.error()) {
+      case CuaCallFailure::kIncompatibleDaemon:
+        return Error("CuaDriver daemon compatibility could not be verified");
+      case CuaCallFailure::kFenceUnavailable:
+        return Error("Could not fence the CuaDriver generation");
+      case CuaCallFailure::kUnconfirmedResponse:
+        break;  // Settle the recorded generation before releasing the lease.
+    }
+  }
   auto result = response ? DecodeLegacyCall(*response) : std::nullopt;
   bool terminal = result.has_value();
   if (terminal && !named) {

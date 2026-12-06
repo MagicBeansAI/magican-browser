@@ -6,12 +6,15 @@
 #define CHROME_BROWSER_MAGICAN_APPS_OWNER_CUA_DAEMON_CHANNEL_H_
 
 #include <stddef.h>
+#include <sys/types.h>
 
 #include <optional>
 
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
+#include "base/functional/function_ref.h"
 #include "base/time/time.h"
+#include "base/types/expected.h"
 #include "base/values.h"
 
 namespace magican::apps_owner {
@@ -29,6 +32,24 @@ std::optional<base::DictValue> ExchangeCuaRequest(
     base::TimeTicks deadline,
     int wake_fd,
     int cancel_fd = -1);
+
+enum class CuaCallFailure {
+  kIncompatibleDaemon,
+  kFenceUnavailable,
+  kUnconfirmedResponse,
+};
+
+// The caller has authenticated the socket's peer PID. Validate metadata on
+// this connection, record the generation, then allow the tool request.
+base::expected<base::DictValue, CuaCallFailure> ExchangeCompatibleCuaCall(
+    int socket,
+    pid_t peer_pid,
+    base::TimeTicks metadata_deadline,
+    base::FunctionRef<bool()> record_fence,
+    const base::DictValue& request,
+    size_t response_limit,
+    base::TimeDelta call_timeout,
+    int wake_fd);
 
 }  // namespace magican::apps_owner
 
