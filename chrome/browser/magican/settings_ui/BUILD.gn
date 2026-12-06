@@ -70,6 +70,7 @@ source_set("settings_ui") {
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/drop_lite",
     "//chrome/browser/magican/edge",
+    "//chrome/browser/magican/helpers:supervisor",
     "//chrome/browser/magican/host",
     # This Mac's runtime controls: the lifecycle service and its WebUI seam
     # (LifecycleMessageHandler). The other files need only :core.

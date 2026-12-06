@@ -12,8 +12,11 @@ that duty is not in a session, foreground dictation borrows its microphone
 lease and the duty takes the lease back afterwards. A missing or empty file
 stays speech-only. The launch re-reads the file every two seconds and
 restarts that attempt when the arming changes. `orb.armed_on_battery` is
-applied to the running wake listener. It does not open a helper window or
-the desktop duty queue. Capture and permission prompts require a user
+applied to the running wake listener. This Mac can suspend the Option tap
+while a shortcut is captured, mute assistant playback for Tutor audio
+focus, and run a three-second recording test when the helper holds a voice
+lease and no note or live session is active. It does not open a helper
+window or the desktop duty queue. Capture and permission prompts require a user
 gesture. Windows, the duty queue, and an explicit checkpoint duty still use
 `--magican-desktop-helper`. An explicit checkpoint voice duty keeps exclusive
 use of the microphone. The helper is an accessory application with

@@ -14,6 +14,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/ref_counted.h"
 #include "base/synchronization/lock.h"
+#include "base/time/time.h"
 #include "chrome/browser/magican/helpers/voice_broker.h"
 #include "chrome/browser/magican/helpers/wire.h"
 #include "chrome/browser/magican/settings/settings_document.h"
@@ -65,6 +66,34 @@ class VoicePowerPolicy : public base::RefCountedThreadSafe<VoicePowerPolicy> {
   std::atomic<bool> armed_{true};
 };
 
+// Requests from the settings page. The UI sequence posts them. The helper
+// worker drains them. One recording test is outstanding at a time.
+class VoiceUiBridge : public base::RefCountedThreadSafe<VoiceUiBridge> {
+ public:
+  using RecordingDone = base::OnceCallback<void(base::DictValue)>;
+
+  VoiceUiBridge();
+  void SetTutorFocus(bool active);
+  bool tutor_focus() const;
+
+  bool RecordingTestOutstanding() const;
+  // False when a test is already waiting for its result. The callback
+  // stays with the caller in that case.
+  bool BeginRecordingTest(RecordingDone* done);
+  // Worker. True once for a request that has not been taken.
+  bool ConsumeRecordingRequest();
+  void CompleteRecordingTest(base::DictValue result);
+
+ private:
+  friend class base::RefCountedThreadSafe<VoiceUiBridge>;
+  ~VoiceUiBridge();
+
+  std::atomic<bool> tutor_focus_{false};
+  mutable base::Lock lock_;
+  bool recording_requested_ GUARDED_BY(lock_) = false;
+  RecordingDone recording_done_ GUARDED_BY(lock_);
+};
+
 // Worker-owned state for one opt-in duty and one signed helper connection.
 // `share_microphone` is the ordinary preference launch: foreground Welcome
 // and Lite dictation can borrow the helper lease while this duty is not in
@@ -83,7 +112,8 @@ class VoiceCheckpoint {
                   std::string surface_lease,
                   scoped_refptr<WakeRecovery> wake_recovery,
                   bool share_microphone = false,
-                  scoped_refptr<VoicePowerPolicy> power_policy = nullptr);
+                  scoped_refptr<VoicePowerPolicy> power_policy = nullptr,
+                  scoped_refptr<VoiceUiBridge> ui = nullptr);
   ~VoiceCheckpoint();
 
   bool Start(const Request& request, const settings::VoiceSettings& config);
@@ -110,6 +140,10 @@ class VoiceCheckpoint {
   bool YieldMicrophone(const Request& request);
   bool ReclaimMicrophone(const Request& request);
   bool ShareForeground(const Request& request);
+  void ApplyTutorFocus();
+  bool PollRecordingTest(const Request& request);
+  bool RecordingTestBlocked() const;
+  void CompleteRecordingTest(base::DictValue result);
   bool SendGesture(VoiceGesture gesture, const SendEvent& event);
   void BeginTransport(bool require_hold);
   bool FinishTransportStart(const Request& request, const SendEvent& event);
@@ -142,6 +176,11 @@ class VoiceCheckpoint {
   const scoped_refptr<WakeRecovery> wake_recovery_;
   const bool share_microphone_;
   const scoped_refptr<VoicePowerPolicy> power_policy_;
+  const scoped_refptr<VoiceUiBridge> ui_;
+  bool tutor_focus_ = false;
+  enum class RecordingTestPhase { kIdle, kRecording, kStopping };
+  RecordingTestPhase recording_test_phase_ = RecordingTestPhase::kIdle;
+  base::TimeTicks recording_test_deadline_;
   bool armed_on_battery_ = true;
   bool microphone_yielded_ = false;
   bool wake_power_available_ = true;

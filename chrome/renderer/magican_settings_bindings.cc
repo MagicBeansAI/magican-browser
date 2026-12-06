@@ -110,6 +110,11 @@ constexpr char kCreateBridge[] = R"js(
       revokeEdgeClient: () => invoke('revokeEdgeClient', {}),
       retryEdgeClient: () => invoke('retryEdgeClient', {}),
       setEdgeBrowserControl: allowed => invoke('setEdgeBrowserControl', {allowed}),
+      setTutorAudioFocus: active => invoke('setTutorAudioFocus', {active}),
+      setShortcutRecording: recording =>
+          invoke('setShortcutRecording', {recording}),
+      getHotkeyMapping: () => invoke('getHotkeyMapping', {}),
+      runVoiceRecordingTest: () => invoke('runVoiceRecordingTest', {}),
       openSharedSettings: section => openSettings('openSharedSettings', section),
       openThisMacSettings: section => openSettings('openThisMacSettings', section),
     });

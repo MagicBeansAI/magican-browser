@@ -18,6 +18,16 @@ namespace magican::helpers {
 namespace {
 
 constexpr auto kVoiceIo = base::Milliseconds(500);
+constexpr auto kRecordingTestDuration = base::Seconds(3);
+constexpr char kRecordingTestCollision[] =
+    "Stop the active voice note or live PTT session before running the "
+    "recording test.";
+constexpr char kRecordingTestUnavailable[] =
+    "The voice recording test is unavailable.";
+
+base::DictValue RecordingTestError(const char* error) {
+  return base::DictValue().Set("ok", false).Set("error", error);
+}
 
 bool Accepted(const std::optional<Message>& result) {
   return result && result->kind == Message::Kind::kResult;
@@ -77,13 +87,57 @@ bool GestureQueue::Holding() {
   return holding_;
 }
 
+VoiceUiBridge::VoiceUiBridge() = default;
+VoiceUiBridge::~VoiceUiBridge() = default;
+
+void VoiceUiBridge::SetTutorFocus(bool active) {
+  tutor_focus_.store(active, std::memory_order_release);
+}
+
+bool VoiceUiBridge::tutor_focus() const {
+  return tutor_focus_.load(std::memory_order_acquire);
+}
+
+bool VoiceUiBridge::RecordingTestOutstanding() const {
+  base::AutoLock lock(lock_);
+  return static_cast<bool>(recording_done_);
+}
+
+bool VoiceUiBridge::BeginRecordingTest(RecordingDone* done) {
+  base::AutoLock lock(lock_);
+  if (recording_done_ || !done || !*done) {
+    return false;
+  }
+  recording_done_ = std::move(*done);
+  recording_requested_ = true;
+  return true;
+}
+
+bool VoiceUiBridge::ConsumeRecordingRequest() {
+  base::AutoLock lock(lock_);
+  return std::exchange(recording_requested_, false);
+}
+
+void VoiceUiBridge::CompleteRecordingTest(base::DictValue result) {
+  RecordingDone done;
+  {
+    base::AutoLock lock(lock_);
+    recording_requested_ = false;
+    done = std::move(recording_done_);
+  }
+  if (done) {
+    std::move(done).Run(std::move(result));
+  }
+}
+
 VoiceCheckpoint::VoiceCheckpoint(std::string duty,
                                  std::string wake_phrase,
                                  scoped_refptr<GestureQueue> gestures,
                                  std::string surface_lease,
                                  scoped_refptr<WakeRecovery> wake_recovery,
                                  bool share_microphone,
-                                 scoped_refptr<VoicePowerPolicy> power_policy)
+                                 scoped_refptr<VoicePowerPolicy> power_policy,
+                                 scoped_refptr<VoiceUiBridge> ui)
     : duty_(std::move(duty)),
       wake_phrase_(std::move(wake_phrase)),
       lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
@@ -91,9 +145,16 @@ VoiceCheckpoint::VoiceCheckpoint(std::string duty,
       surface_lease_(std::move(surface_lease)),
       wake_recovery_(std::move(wake_recovery)),
       share_microphone_(share_microphone),
-      power_policy_(std::move(power_policy)) {}
+      power_policy_(std::move(power_policy)),
+      ui_(std::move(ui)) {}
 
 VoiceCheckpoint::~VoiceCheckpoint() {
+  if (ui_) {
+    ui_->CompleteRecordingTest(
+        base::DictValue()
+            .Set("ok", false)
+            .Set("error", "The voice helper restarted."));
+  }
   if (transport_) {
     transport_->Close();
   }
@@ -177,6 +238,7 @@ bool VoiceCheckpoint::Start(const Request& request,
     if (!transport_ && duty_ != "wake") {
       LOG(WARNING) << "Magican Live PTT browser transport is unavailable";
     }
+    ApplyTutorFocus();
   }
   if (duty_ == "wake" && !wake_phrase_.empty()) {
     // Restore only an explicit setting. The helper checks existing
@@ -624,7 +686,109 @@ bool VoiceCheckpoint::active() const {
   return active_ || (drop_speech_ && drop_speech_->active());
 }
 
+void VoiceCheckpoint::ApplyTutorFocus() {
+  if (!ui_ || !transport_) {
+    // Leave tutor_focus_ unchanged until a transport exists. A focus change
+    // that arrives first is still sent when Start creates the transport.
+    return;
+  }
+  const bool desired = ui_->tutor_focus();
+  if (desired == tutor_focus_) {
+    return;
+  }
+  tutor_focus_ = desired;
+  // Focus closes assistant playback. Blur leaves the transport's own mute,
+  // which follows voice.output_muted.
+  Control(desired ? VoiceControl::kTutorFocus : VoiceControl::kTutorBlur);
+}
+
+bool VoiceCheckpoint::RecordingTestBlocked() const {
+  if (MicrophoneBusy() || wake_armed_) {
+    return true;
+  }
+  return drop_speech_ && drop_speech_->holds_lease();
+}
+
+void VoiceCheckpoint::CompleteRecordingTest(base::DictValue result) {
+  recording_test_phase_ = RecordingTestPhase::kIdle;
+  if (ui_) {
+    ui_->CompleteRecordingTest(std::move(result));
+  }
+}
+
+bool VoiceCheckpoint::PollRecordingTest(const Request& request) {
+  if (!ui_) {
+    return true;
+  }
+  if (recording_test_phase_ == RecordingTestPhase::kIdle) {
+    if (!ui_->ConsumeRecordingRequest()) {
+      return true;
+    }
+    if (RecordingTestBlocked()) {
+      CompleteRecordingTest(RecordingTestError(kRecordingTestCollision));
+      return true;
+    }
+    if (!active_) {
+      CompleteRecordingTest(RecordingTestError(kRecordingTestUnavailable));
+      return true;
+    }
+    // The ready event can arrive on this same call. Mark the phase first so
+    // OnEvent accepts it, and leave the phase idle when that already finished.
+    recording_test_phase_ = RecordingTestPhase::kRecording;
+    auto reply = request.Run("voice.recording.test",
+                             base::DictValue().Set("lease", lease_));
+    if (recording_test_phase_ == RecordingTestPhase::kIdle) {
+      return reply.has_value();
+    }
+    if (!reply) {
+      CompleteRecordingTest(RecordingTestError(kRecordingTestUnavailable));
+      return false;
+    }
+    if (!Accepted(reply)) {
+      const auto* code = reply->payload.FindString("code");
+      CompleteRecordingTest(RecordingTestError(
+          code && *code == "voice_busy" ? kRecordingTestCollision
+                                        : kRecordingTestUnavailable));
+      return true;
+    }
+    recording_test_deadline_ = base::TimeTicks::Now() + kRecordingTestDuration;
+    return true;
+  }
+  if (base::TimeTicks::Now() < recording_test_deadline_) {
+    return true;
+  }
+  if (recording_test_phase_ == RecordingTestPhase::kRecording) {
+    recording_test_phase_ = RecordingTestPhase::kStopping;
+    auto reply = request.Run("voice.recording.test.stop",
+                             base::DictValue().Set("lease", lease_));
+    if (recording_test_phase_ == RecordingTestPhase::kIdle) {
+      return reply.has_value();
+    }
+    if (!reply) {
+      CompleteRecordingTest(RecordingTestError(kRecordingTestUnavailable));
+      return false;
+    }
+    if (!Accepted(reply)) {
+      CompleteRecordingTest(RecordingTestError(kRecordingTestUnavailable));
+      return true;
+    }
+    recording_test_deadline_ = base::TimeTicks::Now() + kRecordingTestDuration;
+    return true;
+  }
+  CompleteRecordingTest(RecordingTestError("The recording test timed out."));
+  return true;
+}
+
 bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
+  ApplyTutorFocus();
+  if (!PollRecordingTest(request)) {
+    return false;
+  }
+  // A live test owns the helper recorder. Gestures, wake, and foreground
+  // dictation wait until the result or the timeout.
+  if (recording_test_phase_ != RecordingTestPhase::kIdle) {
+    return true;
+  }
   if (drop_speech_ && (!share_microphone_ || duty_.empty())) {
     return drop_speech_->Poll(request);
   }
@@ -941,6 +1105,23 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
     }
   }
   const std::string* lease = message.payload.FindString("lease");
+  if (message.name == "voice.recording.test") {
+    if (lease && *lease == lease_ &&
+        recording_test_phase_ != RecordingTestPhase::kIdle) {
+      base::DictValue result;
+      result.Set("ok", true);
+      if (const auto bytes = message.payload.FindInt("audio_bytes")) {
+        result.Set("audio_bytes", *bytes);
+      }
+      result.Set("playback_ok",
+                 message.payload.FindBool("playback_ok").value_or(false));
+      if (const auto* error = message.payload.FindString("playback_error")) {
+        result.Set("playback_error", *error);
+      }
+      CompleteRecordingTest(std::move(result));
+    }
+    return;
+  }
   if (message.name == "voice.orb.control") {
     const auto* command = message.payload.FindString("command");
     if (lease && !surface_lease_.empty() && *lease == surface_lease_ &&

@@ -35,6 +35,7 @@
 #include "chrome/browser/magican/edge/edge_host.h"
 #include "chrome/browser/magican/edge/edge_native_platform.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
+#include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
@@ -98,6 +99,10 @@ enum class Command {
   kMacosPairingApprove,
   kMacosPairingRevoke,
   kMacosPairingReset,
+  kSetTutorAudioFocus,
+  kSetShortcutRecording,
+  kGetHotkeyMapping,
+  kRunVoiceRecordingTest,
 };
 
 std::optional<Command> ParseCommand(std::string_view command) {
@@ -132,6 +137,10 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"macosPairingApprove", Command::kMacosPairingApprove},
       {"macosPairingRevoke", Command::kMacosPairingRevoke},
       {"macosPairingReset", Command::kMacosPairingReset},
+      {"setTutorAudioFocus", Command::kSetTutorAudioFocus},
+      {"setShortcutRecording", Command::kSetShortcutRecording},
+      {"getHotkeyMapping", Command::kGetHotkeyMapping},
+      {"runVoiceRecordingTest", Command::kRunVoiceRecordingTest},
   };
   for (const auto& [name, value] : kCommands) {
     if (name == command) {
@@ -214,6 +223,13 @@ bool AllowsCommand(SettingsSurface surface, Command command) {
            command == Command::kGetSelectedEngineState ||
            command == Command::kSettingsGet ||
            command == Command::kCredentialFetch;
+  }
+  // Tutor focus is the narration mute on This Mac and Server Settings.
+  // Shortcut capture, the mapping, and the recording test stay on This Mac.
+  if (command == Command::kSetShortcutRecording ||
+      command == Command::kGetHotkeyMapping ||
+      command == Command::kRunVoiceRecordingTest) {
+    return surface == SettingsSurface::kThisMac;
   }
   return true;
 }
@@ -314,6 +330,12 @@ bool ValidArgs(Command command, const base::DictValue& args) {
       }
     }
     return args.FindString("url") && args.FindString("method");
+  }
+  if (command == Command::kSetTutorAudioFocus) {
+    return args.size() == 1 && args.FindBool("active").has_value();
+  }
+  if (command == Command::kSetShortcutRecording) {
+    return args.size() == 1 && args.FindBool("recording").has_value();
   }
   if (command == Command::kOpenSharedSettings ||
       command == Command::kOpenThisMacSettings) {
@@ -1235,6 +1257,50 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
       return;
     }
     ++Pending().normal;
+  }
+
+  if (*command == Command::kSetTutorAudioFocus ||
+      *command == Command::kSetShortcutRecording ||
+      *command == Command::kGetHotkeyMapping ||
+      *command == Command::kRunVoiceRecordingTest) {
+    auto* supervisor = helpers::Supervisor::Get();
+    if (!supervisor) {
+      Finish(false, std::move(reply),
+             SettingsUiError("The voice helper is unavailable"));
+      return;
+    }
+    if (*command == Command::kSetTutorAudioFocus) {
+      supervisor->SetTutorAudioFocus(*args.FindBool("active"));
+      Finish(false, std::move(reply), base::DictValue().Set("ok", true));
+      return;
+    }
+    if (*command == Command::kSetShortcutRecording) {
+      supervisor->SetShortcutRecording(*args.FindBool("recording"));
+      Finish(false, std::move(reply), base::DictValue().Set("ok", true));
+      return;
+    }
+    if (*command == Command::kGetHotkeyMapping) {
+      Finish(false, std::move(reply),
+             base::DictValue()
+                 .Set("ok", true)
+                 .Set("mapping", supervisor->GetGestureMapping()));
+      return;
+    }
+    if (supervisor->RecordingTestInFlight()) {
+      Finish(false, std::move(reply),
+             SettingsUiError("A recording test is already running."));
+      return;
+    }
+    auto finish = base::BindOnce(&Finish, false, std::move(reply));
+    if (!supervisor->StartRecordingTest(&finish)) {
+      if (finish) {
+        std::move(finish).Run(
+            SettingsUiError(supervisor->RecordingTestInFlight()
+                                ? "A recording test is already running."
+                                : "The voice recording test is unavailable."));
+      }
+    }
+    return;
   }
 
   if (edge_action) {

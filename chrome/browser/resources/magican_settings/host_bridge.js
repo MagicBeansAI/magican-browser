@@ -100,6 +100,11 @@ export const magicanHost = Object.freeze({
   revokeEdgeClient: () => invoke('revokeEdgeClient'),
   retryEdgeClient: () => invoke('retryEdgeClient'),
   setEdgeBrowserControl: allowed => invoke('setEdgeBrowserControl', {allowed}),
+  setTutorAudioFocus: active => invoke('setTutorAudioFocus', {active}),
+  setShortcutRecording: recording =>
+      invoke('setShortcutRecording', {recording}),
+  getHotkeyMapping: () => invoke('getHotkeyMapping'),
+  runVoiceRecordingTest: () => invoke('runVoiceRecordingTest'),
   syncGetState: () => invoke('syncGetState'),
   syncListProfiles: route => invoke('syncListProfiles', {route}),
   syncCreateProfile: (label, route) => invoke('syncCreateProfile', {label, route}),

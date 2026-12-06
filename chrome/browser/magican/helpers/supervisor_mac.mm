@@ -78,6 +78,9 @@ constexpr base::TimeDelta kEngineScopeInterval = base::Seconds(1);
 constexpr base::TimeDelta kStableRun = base::Seconds(30);
 constexpr base::TimeDelta kInitialBackoff = base::Seconds(1);
 constexpr base::TimeDelta kMaxBackoff = base::Seconds(30);
+constexpr base::TimeDelta kRecordingTestTimeout = base::Seconds(8);
+
+Supervisor* g_ui_supervisor = nullptr;
 
 constexpr base::TimeDelta kStopGrace = base::Milliseconds(750);
 constexpr base::TimeDelta kLaunchPoll = base::Milliseconds(100);
@@ -271,7 +274,9 @@ bool Supervise(Channel& channel,
                scoped_refptr<WakeRecovery> wake_recovery,
                bool desktop_duties,
                bool share_foreground,
-               scoped_refptr<VoicePowerPolicy> power_policy) {
+               scoped_refptr<VoicePowerPolicy> power_policy,
+               scoped_refptr<VoiceUiBridge> ui,
+               scoped_refptr<HostSpeechWake> speech_wake) {
   auto deadline = base::TimeTicks::Now() + kHandshakeTimeout;
   if (!channel.Send({Message::Kind::kRequest, 1, "hello", {}}, deadline) ||
       !EmptyResult(ReceiveReply(channel, 1, deadline))) {
@@ -404,7 +409,7 @@ bool Supervise(Channel& channel,
   VoiceCheckpoint voice(std::move(voice_duty), std::move(wake_phrase),
                         std::move(gestures), orb_lease,
                         std::move(wake_recovery), share_foreground,
-                        std::move(power_policy));
+                        std::move(power_policy), std::move(ui));
   const auto request_voice = base::BindRepeating(
       [](Channel* channel, VoiceCheckpoint* voice, CaptureUpload* capture,
          int* id, std::string method,
@@ -496,8 +501,7 @@ bool Supervise(Channel& channel,
     }
     connected = voice.Start(request_voice, config);
   }
-  const auto speech_wake = base::MakeRefCounted<HostSpeechWake>();
-  if (speech_wake->read_fd() < 0) {
+  if (!speech_wake || speech_wake->read_fd() < 0) {
     return false;
   }
   // Preference launches keep the foreground dictation worker beside a saved
@@ -786,6 +790,8 @@ bool RunAttempt(base::ScopedFD control,
                 bool desktop_duties,
                 bool share_foreground,
                 scoped_refptr<VoicePowerPolicy> power_policy,
+                scoped_refptr<VoiceUiBridge> ui,
+                scoped_refptr<HostSpeechWake> speech_wake,
                 base::OnceCallback<void(scoped_refptr<LaunchState>,
                                         base::FilePath,
                                         base::TimeTicks)> launch) {
@@ -823,7 +829,8 @@ bool RunAttempt(base::ScopedFD control,
     return Supervise(channel, control.get(), app, std::move(checkpoint_surface),
                      std::move(voice_duty), std::move(wake_phrase),
                      std::move(gestures), std::move(wake_recovery),
-                     desktop_duties, share_foreground, std::move(power_policy));
+                     desktop_duties, share_foreground, std::move(power_policy),
+                     std::move(ui), std::move(speech_wake));
   }
 }
 
@@ -949,6 +956,7 @@ class SupervisorMac final : public Supervisor {
         right_option_(right_option),
         desktop_duties_(desktop_duties),
         from_preferences_(from_preferences) {
+    g_ui_supervisor = this;
     if (from_preferences_) {
       power_policy_ = base::MakeRefCounted<VoicePowerPolicy>();
       PostArmingRead();
@@ -995,9 +1003,15 @@ class SupervisorMac final : public Supervisor {
   }
 
   ~SupervisorMac() override {
+    g_ui_supervisor = nullptr;
+    test_timer_.Stop();
     refresh_.Stop();
     watch_refresh_.Stop();
     retry_.Stop();
+    ui_->CompleteRecordingTest(
+        base::DictValue()
+            .Set("ok", false)
+            .Set("error", "The voice helper restarted."));
     weak_factory_.InvalidateWeakPtrs();
     StopAttempt();
   }
@@ -1040,6 +1054,40 @@ class SupervisorMac final : public Supervisor {
     if (assist_owned_) {
       PostAssistWatch(host::HostGatewayServing(), recording_);
     }
+  }
+
+  void SetTutorAudioFocus(bool active) override {
+    ui_->SetTutorFocus(active);
+    wake_->Signal();
+  }
+
+  bool RecordingTestInFlight() const override {
+    return ui_->RecordingTestOutstanding();
+  }
+
+  bool StartRecordingTest(
+      base::OnceCallback<void(base::DictValue)>* done) override {
+    if (!done || !*done || ui_->RecordingTestOutstanding()) {
+      return false;
+    }
+    auto posted = base::BindPostTaskToCurrentDefault(base::BindOnce(
+        [](base::WeakPtr<SupervisorMac> self,
+           base::OnceCallback<void(base::DictValue)> finish,
+           base::DictValue result) {
+          if (self) {
+            self->test_timer_.Stop();
+          }
+          std::move(finish).Run(std::move(result));
+        },
+        weak_factory_.GetWeakPtr(), std::move(*done)));
+    if (!ui_->BeginRecordingTest(&posted)) {
+      *done = std::move(posted);
+      return false;
+    }
+    test_timer_.Start(FROM_HERE, kRecordingTestTimeout, this,
+                      &SupervisorMac::OnRecordingTestTimeout);
+    wake_->Signal();
+    return true;
   }
 
  private:
@@ -1200,7 +1248,7 @@ class SupervisorMac final : public Supervisor {
                            checkpoint_surface_.Clone(), voice_duty_,
                            wake_phrase_, gestures_, wake_recovery_,
                            desktop_duties_, from_preferences_, power_policy_,
-                           std::move(launch)),
+                           ui_, wake_, std::move(launch)),
             base::BindOnce(&SupervisorMac::Retry,
                            weak_factory_.GetWeakPtr()))) {
       StopAttempt();
@@ -1255,6 +1303,13 @@ class SupervisorMac final : public Supervisor {
            }];
   }
 
+  void OnRecordingTestTimeout() {
+    ui_->CompleteRecordingTest(
+        base::DictValue()
+            .Set("ok", false)
+            .Set("error", "The recording test timed out."));
+  }
+
   void StopAttempt() { control_.reset(); }
 
   void Retry(bool stable) {
@@ -1288,6 +1343,10 @@ class SupervisorMac final : public Supervisor {
   scoped_refptr<VoicePowerPolicy> power_policy_;
   const scoped_refptr<GestureQueue> gestures_ =
       base::MakeRefCounted<GestureQueue>();
+  const scoped_refptr<VoiceUiBridge> ui_ =
+      base::MakeRefCounted<VoiceUiBridge>();
+  const scoped_refptr<HostSpeechWake> wake_ =
+      base::MakeRefCounted<HostSpeechWake>();
   std::unique_ptr<VoiceGestureTap> gesture_tap_;
   ScreenShortcutObserver screen_shortcuts_;
   bool screen_shortcut_recording_ = false;
@@ -1301,6 +1360,7 @@ class SupervisorMac final : public Supervisor {
   uint64_t attempt_ = 0;
   base::ScopedFD control_;
   base::OneShotTimer retry_;
+  base::OneShotTimer test_timer_;
   base::RepeatingTimer refresh_;
   base::RepeatingTimer watch_refresh_;
   base::TimeDelta backoff_ = kInitialBackoff;
@@ -1308,6 +1368,10 @@ class SupervisorMac final : public Supervisor {
 };
 
 }  // namespace
+
+Supervisor* Supervisor::Get() {
+  return g_ui_supervisor;
+}
 
 std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
   const auto& command_line = *base::CommandLine::ForCurrentProcess();
