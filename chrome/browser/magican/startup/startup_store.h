@@ -54,6 +54,9 @@ class StartupCipher {
 // key. Decrypt does not paint a saved view.
 class SealingCipher : public StartupCipher {
  public:
+  SealingCipher();
+  ~SealingCipher() override;
+
   KeyStatus status() const override;
   std::optional<std::string> Encrypt(std::string_view plaintext) override;
   std::optional<std::string> Decrypt(std::string_view ciphertext) override;
@@ -66,6 +69,9 @@ class SealingCipher : public StartupCipher {
 
 class MemoryStartupStore : public StartupStore {
  public:
+  MemoryStartupStore();
+  ~MemoryStartupStore() override;
+
   std::optional<StartupRecord> Read(std::string_view profile_id) override;
   bool Write(std::string_view profile_id, const StartupRecord& record) override;
 

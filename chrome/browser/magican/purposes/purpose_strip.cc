@@ -159,12 +159,13 @@ PurposeStripLayout LayoutPurposeStrip(base::span<const PurposeTab> tabs) {
       tab_groups::TabGroupPurposeKind::kLesson,
       tab_groups::TabGroupPurposeKind::kLoose,
   };
-  const PurposeChipKind kChip[] = {
+  // std::array's operator[] is bounds-checked here. A C array is not.
+  constexpr auto kChip = std::to_array<PurposeChipKind>({
       PurposeChipKind::kThread,
       PurposeChipKind::kTask,
       PurposeChipKind::kLesson,
       PurposeChipKind::kLoose,
-  };
+  });
   for (tab_groups::TabGroupPurposeKind kind : kOrder) {
     if (kind == layout.expanded) {
       continue;

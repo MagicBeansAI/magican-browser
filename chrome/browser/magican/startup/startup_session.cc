@@ -773,10 +773,11 @@ SealingCipher& GetProcessSealingCipher() {
 
 StartupSession& GetStartupSession() {
   static base::NoDestructor<MemoryStartupStore> store;
-  static base::NoDestructor<std::array<uint8_t, 32>> nonce(
-      crypto::RandBytesAsArray<32>());
+  // A 32-byte array is trivially destructible, so NoDestructor refuses it.
+  // The bytes are random, so this is a function-local static, not constinit.
+  static const std::array<uint8_t, 32> nonce = crypto::RandBytesAsArray<32>();
   static base::NoDestructor<StartupSession> session(
-      store.get(), &GetProcessSealingCipher(), std::string(), *nonce);
+      store.get(), &GetProcessSealingCipher(), std::string(), nonce);
   return *session;
 }
 

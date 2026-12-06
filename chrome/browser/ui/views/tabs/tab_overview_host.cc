@@ -90,7 +90,9 @@ void TabOverviewHost::Show(BrowserWindowInterface* browser) {
     it->second->widget_->Activate();
     return;
   }
-  auto host = std::make_unique<TabOverviewHost>(browser_view);
+  // make_unique cannot call the private constructor. Show can.
+  auto host =
+      std::unique_ptr<TabOverviewHost>(new TabOverviewHost(browser_view));
   TabOverviewHost* raw = host.get();
   hosts[browser] = std::move(host);
   raw->Open();

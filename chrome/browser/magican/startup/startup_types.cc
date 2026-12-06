@@ -278,7 +278,7 @@ bool AgreedString(const base::DictValue& dict,
   if (!left && !right) {
     return false;
   }
-  *out = left ? *left : *right.value();
+  *out = left ? *left : *right;
   return true;
 }
 
