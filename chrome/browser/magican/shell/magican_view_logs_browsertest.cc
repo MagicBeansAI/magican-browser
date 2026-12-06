@@ -45,7 +45,7 @@ namespace {
 // This Mac, written out here rather than taken from ViewLogsUrl(), so the test
 // fails if the tray's destination drifts.
 constexpr char kThisMacUrl[] = "chrome://magican-settings/";
-constexpr char16_t kViewLogsLabel[] = u"View Logs…";
+constexpr char16_t kThisMacLabel[] = u"This Mac…";
 
 // A free loopback port: bound once to learn it, then released, so nothing
 // listens there and a connection to it is refused.
@@ -63,7 +63,7 @@ int ClosedLoopbackPort() {
 
 }  // namespace
 
-// The tray's View Logs… with the engine down: the item the shell registered,
+// The tray's This Mac… with the engine down: the item the shell registered,
 // activated as a click on it is, opens This Mac in a new foreground tab
 // (X1 r2 on the P2-06 successor).
 class MagicanViewLogsBrowserTest : public InProcessBrowserTest {
@@ -125,17 +125,17 @@ IN_PROC_BROWSER_TEST_F(MagicanViewLogsBrowserTest,
   // label, then close it and activate the item, in the order a click on a
   // Cocoa menu runs (SimpleMenuModel::MenuWillClose).
   menu->MenuWillShow();
-  std::optional<size_t> view_logs;
+  std::optional<size_t> this_mac_item;
   for (size_t i = 0; i < menu->GetItemCount(); ++i) {
     if (menu->GetTypeAt(i) == ui::MenuModel::TYPE_COMMAND &&
-        menu->GetLabelAt(i) == kViewLogsLabel) {
-      ASSERT_FALSE(view_logs.has_value()) << "two View Logs… items";
-      view_logs = i;
+        menu->GetLabelAt(i) == kThisMacLabel) {
+      ASSERT_FALSE(this_mac_item.has_value()) << "two This Mac… items";
+      this_mac_item = i;
     }
   }
-  ASSERT_TRUE(view_logs.has_value()) << "the tray has no View Logs… item";
-  ASSERT_TRUE(menu->IsEnabledAt(*view_logs));
-  ASSERT_TRUE(menu->IsVisibleAt(*view_logs));
+  ASSERT_TRUE(this_mac_item.has_value()) << "the tray has no This Mac… item";
+  ASSERT_TRUE(menu->IsEnabledAt(*this_mac_item));
+  ASSERT_TRUE(menu->IsVisibleAt(*this_mac_item));
 
   TabStripModel* tabs = browser()->GetTabStripModel();
   const int tab_count = tabs->count();
@@ -145,7 +145,7 @@ IN_PROC_BROWSER_TEST_F(MagicanViewLogsBrowserTest,
   navigation.StartWatchingNewWebContents();
 
   menu->MenuWillClose();
-  menu->ActivatedAt(*view_logs, /*event_flags=*/0);
+  menu->ActivatedAt(*this_mac_item, /*event_flags=*/0);
   navigation.Wait();
 
   EXPECT_TRUE(navigation.last_navigation_succeeded());

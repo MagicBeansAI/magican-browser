@@ -55,10 +55,8 @@ std::optional<AppDestination> ResolveAppPath(std::string_view path);
 // `item_id` is not empty (Desktop's attention_deep_link_path).
 GURL AttentionWindowUrl(std::string_view item_id);
 
-// Where the tray's View Logs… goes: This Mac, chrome://magican-settings/.
-// The browser serves that page itself, so it opens with the engine down,
-// when the logs matter most. Desktop's View Logs opens /logs, which renders
-// its local Settings view; there is no separate log viewer (C1, 3 Dec 03:30).
+// The tray's This Mac destination. The browser serves the page even when the
+// engine is down. Desktop's former /logs path opened its bundled Settings.
 GURL ViewLogsUrl();
 
 // True for an http(s) URL whose path, less trailing slashes, is /attention or
