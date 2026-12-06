@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
@@ -33,17 +34,21 @@ LifecycleMessageHandler::LifecycleMessageHandler(
     const GURL& page_url,
     base::span<const LifecycleCommand> allowed,
     base::span<const SetupPlacement> placements,
-    OpenHandoff open_handoff)
+    OpenHandoff open_handoff,
+    Options options)
     : page_origin_(url::Origin::Create(page_url)),
       allowed_(allowed.begin(), allowed.end()),
       placements_(placements.begin(), placements.end()),
-      open_handoff_(open_handoff) {}
+      open_handoff_(open_handoff),
+      options_(options) {
+  DCHECK(options_.message);
+}
 
 LifecycleMessageHandler::~LifecycleMessageHandler() = default;
 
 void LifecycleMessageHandler::RegisterMessages() {
   web_ui()->RegisterMessageCallback(
-      kInvokeMessage,
+      options_.message,
       base::BindRepeating(&LifecycleMessageHandler::HandleInvoke,
                           base::Unretained(this)));
 }
@@ -60,6 +65,11 @@ content::RenderFrameHost* LifecycleMessageHandler::PageFrame() {
   content::RenderFrameHost* frame = web_ui()->GetRenderFrameHost();
   if (!frame || frame != web_ui()->GetWebContents()->GetPrimaryMainFrame() ||
       !frame->GetLastCommittedOrigin().IsSameOriginWith(page_origin_)) {
+    return nullptr;
+  }
+  // Only the document the page owns, when it shares its origin: an invoke
+  // from any other is left without an answer, as one from no page is.
+  if (options_.path && frame->GetLastCommittedURL().path() != options_.path) {
     return nullptr;
   }
   return frame;
