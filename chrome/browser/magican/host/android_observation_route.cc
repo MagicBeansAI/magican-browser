@@ -141,8 +141,12 @@ std::optional<std::string> TrustedLocalSettingsOrigin(
   }
   const int port = url.EffectiveIntPort();
   const GURL ui_url = chrome::GetMagicanUiOrigin();
+  const auto caller_origin = url::Origin::Create(url);
+  if (caller_origin.Serialize() != *origin) {
+    return std::nullopt;
+  }
   const bool preview = chrome::IsValidMagicanUiOrigin(ui_url) &&
-                       url::Origin::Create(ui_url).IsSameOriginWith(url);
+                       url::Origin::Create(ui_url) == caller_origin;
   if (port <= 0 || (port != settings.magician_port && !preview)) {
     return std::nullopt;
   }

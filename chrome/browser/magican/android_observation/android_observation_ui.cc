@@ -4,14 +4,17 @@
 
 #include "chrome/browser/magican/android_observation/android_observation_ui.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <string>
 #include <utility>
 
+#include "base/containers/flat_map.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/memory/ref_counted_memory.h"
+#include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/thread_pool.h"
@@ -123,6 +126,7 @@ constexpr auto kRequestLifetime = base::Minutes(10);
 // UI thread only.
 struct ApprovalState {
   Phase phase = Phase::kNone;
+  base::WeakPtr<Profile> profile;
   // A fresh unguessable nonce per request. The page echoes it with Approve
   // and Cancel, and the approval reply must still match it.
   std::string request;
@@ -139,19 +143,20 @@ ApprovalState& State() {
   return *state;
 }
 
-// Live approval pages. When the last one goes, an unanswered request goes
-// with it: it can no longer be the request a user is looking at.
-int& OpenPages() {
+// An unanswered request ends when its profile's last approval page closes.
+base::flat_map<base::FilePath, size_t>& OpenPages() {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  static int pages = 0;
-  return pages;
+  static base::NoDestructor<base::flat_map<base::FilePath, size_t>> pages;
+  return *pages;
 }
 
 void ExpireStaleRequest() {
   ApprovalState& state = State();
   if (state.phase == Phase::kRequested &&
       base::TimeTicks::Now() - state.requested_at > kRequestLifetime) {
+    auto profile = state.profile;
     state = ApprovalState();
+    state.profile = std::move(profile);
     state.message =
         "The request expired. Start Android observation in Web Settings "
         "again.";
@@ -183,9 +188,12 @@ std::string_view TrustLabel(std::string_view trust_mode) {
   return {};
 }
 
-base::DictValue StatusDict() {
+base::DictValue StatusDict(Profile& profile) {
   ExpireStaleRequest();
   const ApprovalState& state = State();
+  if (state.profile.get() != &profile) {
+    return base::DictValue().Set("phase", PhaseName(Phase::kNone));
+  }
   base::DictValue status;
   status.Set("phase", PhaseName(state.phase));
   if (state.phase == Phase::kRequested) {
@@ -239,18 +247,19 @@ Profile* LocalProfile(content::BrowserContext* context) {
 
 }  // namespace
 
-bool RequestApproval(std::string_view trust_mode) {
-  if (TrustLabel(trust_mode).empty()) {
+bool RequestApproval(Profile& profile, std::string_view trust_mode) {
+  if (!LocalProfile(&profile) || TrustLabel(trust_mode).empty()) {
     return false;
   }
   ApprovalState& state = State();
   if (state.phase == Phase::kWorking) {
-    return true;
+    return state.profile.get() == &profile;
   }
   // A newer request always replaces an older one, and with it the nonce an
   // open page would have to echo.
   state = ApprovalState();
   state.phase = Phase::kRequested;
+  state.profile = profile.GetWeakPtr();
   state.request = base::UnguessableToken::Create().ToString();
   state.requested_at = base::TimeTicks::Now();
   state.trust_mode = std::string(trust_mode);
@@ -259,12 +268,13 @@ bool RequestApproval(std::string_view trust_mode) {
 
 AndroidObservationUI::AndroidObservationUI(content::WebUI* web_ui)
     : content::WebUIController(web_ui) {
-  ++OpenPages();
   Profile* profile =
       LocalProfile(web_ui->GetWebContents()->GetBrowserContext());
   if (!profile) {
     return;
   }
+  profile_path_ = profile->GetPath();
+  ++OpenPages()[profile_path_];
   auto* source =
       content::WebUIDataSource::CreateAndAdd(profile, kAndroidObservationHost);
   source->SetRequestFilter(
@@ -287,8 +297,16 @@ AndroidObservationUI::AndroidObservationUI(content::WebUI* web_ui)
 }
 
 AndroidObservationUI::~AndroidObservationUI() {
-  if (--OpenPages() == 0 && State().phase == Phase::kRequested) {
-    State() = ApprovalState();
+  auto& pages = OpenPages();
+  const auto page_count = pages.find(profile_path_);
+  if (page_count == pages.end() || --page_count->second != 0) {
+    return;
+  }
+  pages.erase(page_count);
+  auto& state = State();
+  if (state.phase == Phase::kRequested && state.profile &&
+      state.profile->GetPath() == profile_path_) {
+    state = ApprovalState();
   }
 }
 
@@ -304,11 +322,14 @@ bool AndroidObservationUIConfig::IsWebUIEnabled(
 
 void AndroidObservationUI::SendStatus(const base::ListValue&) {
   const auto* page = web_ui()->GetWebContents()->GetPrimaryMainFrame();
-  if (!page || page->GetLastCommittedURL() != GURL(kAndroidObservationUrl)) {
+  auto* profile =
+      LocalProfile(web_ui()->GetWebContents()->GetBrowserContext());
+  if (!page || page->GetLastCommittedURL() != GURL(kAndroidObservationUrl) ||
+      !profile) {
     return;
   }
   web_ui()->CallJavascriptFunctionUnsafe("androidObservationStatus",
-                                         StatusDict());
+                                         StatusDict(*profile));
 }
 
 void AndroidObservationUI::HandleAction(Action action,
@@ -320,21 +341,25 @@ void AndroidObservationUI::HandleAction(Action action,
     return;
   }
   auto* frame = web_ui()->GetWebContents()->GetPrimaryMainFrame();
+  auto* profile =
+      LocalProfile(web_ui()->GetWebContents()->GetBrowserContext());
   if (!frame || frame->GetLastCommittedURL() != GURL(kAndroidObservationUrl) ||
-      !LocalProfile(web_ui()->GetWebContents()->GetBrowserContext()) ||
+      !profile ||
       !frame->ConsumeTransientUserActivation()) {
     return;
   }
   ExpireStaleRequest();
   ApprovalState& state = State();
   // A stale page, a replaced request or an expired one approves nothing.
-  if (state.phase != Phase::kRequested || state.request != *request) {
+  if (state.profile.get() != profile || state.phase != Phase::kRequested ||
+      state.request != *request) {
     SendStatus(base::ListValue());
     return;
   }
   switch (action) {
     case Action::kCancel:
       state = ApprovalState();
+      state.profile = profile->GetWeakPtr();
       state.message = "Cancelled. Nothing was approved.";
       break;
     case Action::kApprove:

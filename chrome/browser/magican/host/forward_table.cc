@@ -38,6 +38,7 @@ bool IsCheckedHostRoute(std::string_view method, std::string_view path) {
       {"POST", "/host/screen/capture"},
       {"POST", "/host/speech/synthesize"},
       {"POST", "/host/speech/transcribe"},
+      {"POST", "/host/ui/android-observation"},
   });
   // The readiness response and the database query must use one TCC identity.
   static_assert((std::ranges::find(kCheckedRoutes,
