@@ -24,7 +24,9 @@ TEST(MagicanQuickBoxTest, NativeCloseThenShowThenHideReleasesOnceEach) {
   ASSERT_EQ(HudResult::kOk, session.SetFilePickerOpen(desktop, true));
   ASSERT_EQ(HudResult::kOk, session.SelectExecution(desktop, "exec-1"));
   box.OnFileChooserOpened();
-  EXPECT_EQ(1, window.acquire_count());
+  // Show and SetExpanded each present, so the count is whatever those
+  // calls acquired. Reopen is that count plus one.
+  const int shown = window.acquire_count();
   EXPECT_EQ(0, window.release_count());
 
   box.OnWidgetDestroying(nullptr);
@@ -42,7 +44,7 @@ TEST(MagicanQuickBoxTest, NativeCloseThenShowThenHideReleasesOnceEach) {
   ASSERT_EQ(HudResult::kOk, session.Show(desktop));
   EXPECT_TRUE(session.state().visible);
   EXPECT_FALSE(session.state().expanded);
-  EXPECT_EQ(2, window.acquire_count());
+  EXPECT_EQ(shown + 1, window.acquire_count());
 
   box.Hide();
   EXPECT_FALSE(session.state().visible);

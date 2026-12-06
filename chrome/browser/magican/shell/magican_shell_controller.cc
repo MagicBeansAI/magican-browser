@@ -851,15 +851,6 @@ void MagicanShellController::AddSurfaceDuty() {
                                 u"Restart UI Dev Server"));
   items.push_back(DisabledLabel(TraySlot::kRuntimeControls,
                                 u"Stop UI Dev Server"));
-#if !BUILDFLAG(IS_LINUX)
-  // Settings… opens This Mac, as View Logs does. There is no log tail.
-  auto open_settings =
-      base::BindRepeating(&MagicanShellController::ViewLogs,
-                          weak_factory_.GetWeakPtr());
-  items.push_back(
-                  TrayItem(TraySlot::kSettings, u"Settings…",
-                           std::move(open_settings)));
-#endif
 #if BUILDFLAG(IS_MAC)
   items.push_back(LifecycleRow(TraySlot::kUpdates, u"Check for Updates…",
                                TrayLifecycle::kCheckForUpdates));
