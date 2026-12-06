@@ -13,6 +13,7 @@
 #include "base/test/scoped_command_line.h"
 #include "build/build_config.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_chrome_untrusted_scheme_for_test.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -125,6 +126,8 @@ TEST(MagicanSidePanelCoordinatorTest, PanelOriginFollowsTheDocumentedDevSwitch) 
 }
 
 TEST(MagicanSidePanelCoordinatorTest, ConfinesNavigationsToPackagedUiOrigin) {
+  [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest
+      chrome_untrusted_authority;
   const GURL ui_origin(chrome::kPackagedMagicanUiOrigin);
 
   EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(

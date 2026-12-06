@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
 
+#include "chrome/common/magican_chrome_untrusted_scheme_for_test.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -22,6 +23,8 @@ TEST(IsTrustedMagicanTopLevelTest, AcceptsMagicanAndThePackagedOrigin) {
 }
 
 TEST(IsTrustedMagicanTopLevelTest, RejectsLoopbackUserinfoAndOrdinaryPages) {
+  [[maybe_unused]] ScopedChromeUntrustedAuthorityForTest
+      chrome_untrusted_authority;
   EXPECT_FALSE(
       IsTrustedMagicanTopLevel(GURL("http://127.0.0.1:3002/side-panel")));
   EXPECT_FALSE(IsTrustedMagicanTopLevel(GURL("http://127.0.0.1:3002/thread")));

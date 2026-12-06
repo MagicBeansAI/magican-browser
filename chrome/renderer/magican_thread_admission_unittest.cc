@@ -5,6 +5,7 @@
 #include "chrome/renderer/magican_thread_admission.h"
 
 #include "build/build_config.h"
+#include "chrome/common/magican_chrome_untrusted_scheme_for_test.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -24,6 +25,8 @@ TEST(MagicanThreadAdmissionTest, AdmitsAnHttpThreadDocument) {
 }
 
 TEST(MagicanThreadAdmissionTest, RefusesOtherChromeUntrustedPages) {
+  [[maybe_unused]] ScopedChromeUntrustedAuthorityForTest
+      chrome_untrusted_authority;
   EXPECT_FALSE(IsAdmittedThreadDocument(
       GURL("chrome-untrusted://magican-app/side-panel")));
   EXPECT_FALSE(IsAdmittedThreadDocument(
@@ -38,6 +41,8 @@ TEST(MagicanThreadAdmissionTest, RefusesOtherChromeUntrustedPages) {
 }
 
 TEST(MagicanThreadAdmissionTest, RefusesUserinfo) {
+  [[maybe_unused]] ScopedChromeUntrustedAuthorityForTest
+      chrome_untrusted_authority;
   EXPECT_FALSE(IsAdmittedThreadDocument(
       GURL("chrome-untrusted://user@magican-app/thread")));
   EXPECT_FALSE(IsAdmittedThreadDocument(

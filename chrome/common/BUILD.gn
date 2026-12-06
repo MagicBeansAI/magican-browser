@@ -117,6 +117,7 @@ source_set("ini_parser") {
 
 source_set("magican_ui_origin") {
   sources = [
+    "magican_chrome_untrusted_scheme_for_test.h",
     "magican_feed_first_url.h",
     "magican_ui_origin.h",
   ]
