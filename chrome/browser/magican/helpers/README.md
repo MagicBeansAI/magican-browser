@@ -132,6 +132,22 @@ label. The helper releases all windows on session loss.
   use the existing Svelte model coordinates. The producing lane retains
   normalization from screen and capture coordinates.
 
+### Screen and notification duties
+
+Screen Ask, Region, Clip, and Watch register their saved Desktop chords while
+the signed helper duty queue has an engine session. The region picker opens on
+the cursor display and returns one validated rectangle after it hides. Screen
+operations stage through the configured engine and send the attachment or
+observation reference to the HUD on the same helper connection. A subscribed HUD
+receives `screen-ask-capture`. A newly mounted HUD takes the pending capture
+once with `take_screen_ask_capture`. Capture bytes and engine credentials
+stay out of this delivery message.
+
+The hidden notification surface has its own lease and can run with the Orb
+closed. Its initial preference comes from `general.notifications_enabled`.
+The supervisor sends changes to the signed surface. Muting hides the panel
+while the publisher and badge remain eligible to run.
+
 The signed checkpoint covers loaded pages, wrong-label and wrong-origin
 rejection, native levels and focus, stale leases, mixed-scale displays,
 region cancellation, and shutdown with a blackboard open. For Assist, expand
