@@ -215,14 +215,17 @@ recording controls.
 
 ## Voice and capture checkpoint
 
-Stage the same-architecture `libmagican_helper_voice.a` from Magician's
-`magican-helper-voice` package, the existing `libvosk.dylib` and
+Stage the same-architecture `libmagican_helper_voice.a` from Magican's
+`magican-helper-voice` package, the universal `libvosk.dylib` and
 `vosk-model/`, and the unchanged `magician-macos-speech-helper.bin`. The
-package is the standalone crate `native/helper-voice` (it moved there from
-`desktop/src-tauri/crates`); build it with
-`cargo build --manifest-path native/helper-voice/Cargo.toml --release`. Set
-`magican_helper_voice_dir` to that directory. The signer signs the two
-nested executables before the accessory app and signs the accessory app
+Package is the standalone crate `native/helper-voice`; build it with
+`cargo build --manifest-path native/helper-voice/Cargo.toml --release`, or
+let `scripts/build-browser-helpers.sh` build and stage all of it. Provision
+Vosk first with `make setup-helper-vosk` in Magician: it writes
+`native/helper-voice/vendor/vosk/libvosk.dylib` and the runtime-root model.
+Neither is under `desktop/`, so the helper's inputs do not depend on the Tauri
+tree. Set `magican_helper_voice_dir` to that directory. The signer signs the
+two nested executables before the accessory app and signs the accessory app
 before the browser.
 
 Tauri owns production duties. In a signed checkpoint, select a duty with
