@@ -170,6 +170,30 @@ base::expected<StateDirectory, StoreError> StateDirectory::OpenDesktopAppData() 
                             /*private_directory=*/false);
 }
 
+base::expected<StateDirectory, StoreError>
+StateDirectory::OpenAndroidBootstrapSocketDirectory() {
+  const auto home = base::GetHomeDir();
+  if (!home.IsAbsolute()) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  auto support = OpenAppData(
+      home.AppendASCII("Library").AppendASCII("Application Support"));
+  if (!support) {
+    return base::unexpected(support.error());
+  }
+  auto magican = support->OpenChild("Magican", /*create=*/true,
+                                    /*private_directory=*/false);
+  if (!magican) {
+    return base::unexpected(magican.error());
+  }
+  return magican->OpenPrivateChild("app-android-owner-v1", /*create=*/true);
+}
+
+base::expected<base::ScopedFD, StoreError>
+StateDirectory::LockAndroidBootstrapSocket() const {
+  return TryExclusiveLock("browser-bootstrap.lock");
+}
+
 base::expected<StateDirectory, StoreError> StateDirectory::Duplicate() const {
   base::ScopedFD copy(HANDLE_EINTR(fcntl(directory_.get(), F_DUPFD_CLOEXEC, 0)));
   if (!copy.is_valid()) {

@@ -21,6 +21,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "chrome/browser/magican/apps_owner/android_bootstrap_state.h"
 #include "chrome/browser/magican/apps_owner/android_enrollment_control.h"
 #include "chrome/browser/magican/apps_owner/android_owner_status.h"
 #include "chrome/browser/magican/apps_owner/macos_pairing_dispatch.h"
@@ -86,6 +87,9 @@ enum class Command {
   kDesktopConversationGet,
   kDesktopConversationSelect,
   kAndroidAuthorityStatus,
+  kAndroidBootstrapStatus,
+  kAndroidBootstrapBegin,
+  kAndroidBootstrapConfirm,
   kAndroidEnrollmentBegin,
   kAndroidEnrollmentCancel,
   kAndroidEnrollmentTargets,
@@ -117,6 +121,9 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"desktopConversationGet", Command::kDesktopConversationGet},
       {"desktopConversationSelect", Command::kDesktopConversationSelect},
       {"androidAuthorityStatus", Command::kAndroidAuthorityStatus},
+      {"androidBootstrapStatus", Command::kAndroidBootstrapStatus},
+      {"androidBootstrapBegin", Command::kAndroidBootstrapBegin},
+      {"androidBootstrapConfirm", Command::kAndroidBootstrapConfirm},
       {"androidEnrollmentBegin", Command::kAndroidEnrollmentBegin},
       {"androidEnrollmentCancel", Command::kAndroidEnrollmentCancel},
       {"androidEnrollmentTargets", Command::kAndroidEnrollmentTargets},
@@ -174,6 +181,9 @@ std::optional<apps_owner::AndroidEnrollmentControl> AndroidEnrollmentCommand(
 
 bool AllowsCommand(SettingsSurface surface, Command command) {
   if (command == Command::kAndroidAuthorityStatus ||
+      command == Command::kAndroidBootstrapStatus ||
+      command == Command::kAndroidBootstrapBegin ||
+      command == Command::kAndroidBootstrapConfirm ||
       AndroidEnrollmentCommand(command) || IsMacosPairingCommand(command)) {
     return surface == SettingsSurface::kThisMac;
   }
@@ -233,6 +243,14 @@ base::DictValue DecodeServiceReply(std::string_view json) {
 bool ValidArgs(Command command, const base::DictValue& args) {
   if (LocalCommand(command)) {
     return args.FindDict("key") != nullptr;
+  }
+  const size_t rebind_fields = args.FindString("rebindDisplayDigest") ? 1 : 0;
+  if (command == Command::kAndroidBootstrapBegin) {
+    return args.size() == 1 + rebind_fields && args.FindString("bootstrapNonce");
+  }
+  if (command == Command::kAndroidBootstrapConfirm) {
+    return args.size() == 2 + rebind_fields && args.FindString("bootstrapNonce") &&
+           args.FindString("desktopIdentityFingerprint");
   }
   if (const auto enrollment = AndroidEnrollmentCommand(command)) {
     const auto* origin = args.FindString("origin");
@@ -714,6 +732,15 @@ base::DictValue RunBlocking(Command command,
                             GURL caller_origin,
                             SettingsSurface surface,
                             base::FilePath profile_path) {
+  if (command == Command::kAndroidBootstrapStatus) {
+    return apps_owner::ReadAndroidBootstrapOffer();
+  }
+  if (command == Command::kAndroidBootstrapBegin) {
+    return apps_owner::BeginAndroidBootstrapApproval(args);
+  }
+  if (command == Command::kAndroidBootstrapConfirm) {
+    return apps_owner::ConfirmAndroidBootstrapApproval(args);
+  }
   if (command == Command::kAndroidAuthorityStatus) {
     return apps_owner::ReadAndroidAuthoritySettings();
   }
@@ -831,6 +858,10 @@ base::DictValue RunBlocking(Command command,
         // A saved engine session is required on the remote path. Callers may
         // still choose their existing setup-admin header on the fixed probe.
         args.Set("read_session", true);
+      }
+      if (surface == SettingsSurface::kThisMac &&
+          CanFetchMacosPairing(target, *args.FindString("method"), args)) {
+        transport = credential::CreateUrlSessionTransport(/*direct=*/true);
       }
       args.Set("url", target.spec());
       args.Set("op", "fetch");
@@ -1146,6 +1177,8 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
   }
   if (((IsMacosPairingCommand(*command) &&
         *command != Command::kMacosPairingStatus) ||
+       *command == Command::kAndroidBootstrapBegin ||
+       *command == Command::kAndroidBootstrapConfirm ||
        AndroidEnrollmentCommand(*command)) &&
       !frame.ConsumeTransientUserActivation()) {
     std::move(reply).Run(SettingsUiError("Select the owner action in This Mac"));

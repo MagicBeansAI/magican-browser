@@ -43,6 +43,8 @@ class StateDirectory {
       const base::FilePath& path);
   // The fixed macOS root shared by the legacy AX and typed Apps owners.
   static base::expected<StateDirectory, StoreError> OpenDesktopAppData();
+  static base::expected<StateDirectory, StoreError> OpenAndroidBootstrapSocketDirectory();
+  base::expected<base::ScopedFD, StoreError> LockAndroidBootstrapSocket() const;
   base::expected<StateDirectory, StoreError> Duplicate() const;
   base::expected<StateDirectory, StoreError> OpenPrivateChild(
       std::string_view name,

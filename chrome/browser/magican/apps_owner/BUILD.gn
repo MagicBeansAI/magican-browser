@@ -9,6 +9,14 @@ source_set("apps_owner") {
     "android_authority_document.h",
     "android_authority_store.cc",
     "android_authority_store.h",
+    "android_bootstrap_channel.cc",
+    "android_bootstrap_channel.h",
+    "android_bootstrap_format.cc",
+    "android_bootstrap_format.h",
+    "android_bootstrap_listener.cc",
+    "android_bootstrap_listener.h",
+    "android_bootstrap_state.cc",
+    "android_bootstrap_state.h",
     "android_enrollment_control.cc",
     "android_enrollment_control.h",
     "android_owner_status.cc",
@@ -60,6 +68,7 @@ source_set("apps_owner") {
     "//crypto",
   ]
   deps = [
+    "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/os:browser_accessibility_control",
   ]
@@ -75,6 +84,7 @@ source_set("unit_tests") {
   sources = [
     "android_authority_document_unittest.cc",
     "android_authority_store_unittest.cc",
+    "android_bootstrap_format_unittest.cc",
     "android_owner_status_unittest.cc",
     "cua_artifact_unittest.cc",
     "cua_daemon_channel_unittest.cc",
