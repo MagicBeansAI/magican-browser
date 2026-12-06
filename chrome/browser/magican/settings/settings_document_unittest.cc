@@ -827,5 +827,18 @@ TEST(SettingsDocumentTest, InlineNetworkStillUsesDesktopVoiceDefaults) {
   EXPECT_FALSE(arming->right_option);
 }
 
+TEST(MagicanSettingsDocument, NotificationsUseTheSavedGeneralPreference) {
+  EXPECT_EQ(true, ReadNotificationsEnabled(""));
+  EXPECT_EQ(false, ReadNotificationsEnabled(
+                       "[general]\nnotifications_enabled = false\n"));
+  EXPECT_EQ(false, ReadNotificationsEnabled(
+                       "general = { notifications_enabled = false }\n"));
+  EXPECT_FALSE(ReadNotificationsEnabled(
+                   "[general]\nnotifications_enabled = \"false\"\n"));
+  EXPECT_FALSE(ReadNotificationsEnabled(
+                   "[general]\nnotifications_enabled = true\n"
+                   "notifications_enabled = false\n"));
+}
+
 }  // namespace
 }  // namespace magician::settings

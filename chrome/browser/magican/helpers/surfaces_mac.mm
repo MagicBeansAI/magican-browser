@@ -785,6 +785,13 @@ void NoteAssistMenuOpen(bool open);
   if (!_browserPresented) {
     return;
   }
+  if (_spec->kind == Kind::kNotify) {
+    NSNumber* enabled = _latest[@"notifications-enabled-changed"] ?: @YES;
+    if (!enabled.boolValue) {
+      [self hide];
+      return;
+    }
+  }
   _wantsVisible = YES;
   if (!_committed || _disposed) {
     return;
@@ -1081,6 +1088,18 @@ void NoteAssistMenuOpen(bool open);
     [self deliverPendingScreenCapture];
     return YES;
   }
+  if ([event isEqualToString:@"notifications-enabled-changed"]) {
+    NSNumber* enabled = ReadBoolean(payload);
+    if (!enabled) {
+      return NO;
+    }
+    _latest[event] = enabled;
+    if (!enabled.boolValue) {
+      [self hide];
+    }
+    [self sendEvent:event payload:enabled];
+    return YES;
+  }
   // These stores have an initial getter. Retain the newest value across the
   // document's mount so events sent immediately after acquire are still seen.
   if ([event isEqualToString:@"contextual-assist-display"] ||
@@ -1088,7 +1107,6 @@ void NoteAssistMenuOpen(bool open);
       [event isEqualToString:@"orb://presentation"] ||
       [event isEqualToString:@"orb://phase"] ||
       [event isEqualToString:@"app-theme-changed"] ||
-      [event isEqualToString:@"notifications-enabled-changed"] ||
       [event isEqualToString:@"tutor-overlay-status"]) {
     _latest[event] = payload;
   }
@@ -2906,6 +2924,11 @@ Message HandleSurfaceRequest(
   MagicanDesktopSurface* surface = Surfaces()[window_label];
   if (request.name == "surface.acquire") {
     const std::string* owner = params.FindString("owner");
+    const auto notifications_enabled = params.FindBool("notifications_enabled");
+    if (params.contains("notifications_enabled") &&
+        (spec->kind != Kind::kNotify || !notifications_enabled.has_value())) {
+      return Failure(request, "invalid_notification_preference");
+    }
     if ((spec->kind == Kind::kDraw &&
          (!owner || (*owner != "stage" && *owner != "tutor"))) ||
         (spec->kind != Kind::kDraw && params.contains("owner"))) {
@@ -2952,6 +2975,13 @@ Message HandleSurfaceRequest(
         spec->kind == Kind::kHud && params.FindBool("capture").value_or(false);
     if (owner) {
       surface.drawOwner = base::SysUTF8ToNSString(*owner);
+    }
+    if (notifications_enabled.has_value()) {
+      // A hidden, browser-owned publisher can later show its pending cards.
+      // Seeding the preference here also prevents a flash before UI mount.
+      surface.browserPresented = YES;
+      [surface acceptBrowserEvent:@"notifications-enabled-changed"
+                          payload:@(*notifications_enabled)];
     }
     if (!params.FindBool("hidden").value_or(false)) {
       surface.browserPresented = YES;

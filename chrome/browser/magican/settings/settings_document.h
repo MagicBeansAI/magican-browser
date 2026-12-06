@@ -239,6 +239,10 @@ std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk);
 // TOML boolean.
 std::optional<bool> ReadPreventSleep(std::string_view on_disk);
 
+// The default is enabled. An invalid general table leaves the preference
+// unresolved so a live notification presenter can stay hidden.
+std::optional<bool> ReadNotificationsEnabled(std::string_view on_disk);
+
 enum class FrameStatus {
   kOk,
   kMalformed,

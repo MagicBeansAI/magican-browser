@@ -245,6 +245,12 @@ bool EmptyResult(const std::optional<Message>& reply) {
 
 enum class EngineScopeState { kCurrent, kChecking, kRevoked };
 
+bool NotificationsEnabled() {
+  const auto document = settings::ReadConfigFile(
+      settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
+  return document && settings::ReadNotificationsEnabled(*document).value_or(false);
+}
+
 bool Supervise(Channel& channel,
                int control_fd,
                NSRunningApplication* app,
@@ -327,7 +333,12 @@ bool Supervise(Channel& channel,
   }
   CaptureUpload capture(duty_queue, std::move(stage), capture_lease);
   bool connected = true;
+  std::optional<bool> notified_preference;
   if (!checkpoint_surface.empty()) {
+    if (surface_label == "notify-overlay") {
+      notified_preference = NotificationsEnabled();
+      checkpoint_surface.Set("notifications_enabled", *notified_preference);
+    }
     deadline = base::TimeTicks::Now() + kPingTimeout;
     auto result = channel.Send({Message::Kind::kRequest, id, "surface.acquire",
                                 std::move(checkpoint_surface)},
@@ -345,9 +356,11 @@ bool Supervise(Channel& channel,
 
   if (connected && duty_queue && surface_label == "magician-notch-orb") {
     deadline = base::TimeTicks::Now() + kPingTimeout;
+    notified_preference = NotificationsEnabled();
     auto notify = base::DictValue()
                       .Set("label", "notify-overlay")
                       .Set("lease", notify_lease)
+                      .Set("notifications_enabled", *notified_preference)
                       .Set("hidden", true);
     const auto result = channel.Send({Message::Kind::kRequest, id,
                                       "surface.acquire", std::move(notify)},
@@ -414,6 +427,25 @@ bool Supervise(Channel& channel,
       }
     }
     return reply.has_value();
+  };
+  const auto refresh_notification_preference = [&] {
+    if (!notified_preference.has_value()) {
+      return true;
+    }
+    const bool enabled = NotificationsEnabled();
+    if (*notified_preference == enabled) {
+      return true;
+    }
+    auto result = request_voice.Run(
+        "surface.event", base::DictValue()
+                             .Set("label", "notify-overlay")
+                             .Set("lease", notify_lease)
+                             .Set("event", "notifications-enabled-changed")
+                             .Set("payload", enabled));
+    if (result && result->kind == Message::Kind::kResult) {
+      notified_preference = enabled;
+    }
+    return result.has_value();
   };
   if (connected) {
     connected = refresh_permissions();
@@ -602,7 +634,7 @@ bool Supervise(Channel& channel,
       break;
     }
     id = id == std::numeric_limits<int>::max() ? 2 : id + 1;
-    if (!refresh_permissions()) {
+    if (!refresh_permissions() || !refresh_notification_preference()) {
       break;
     }
     next_ping = base::TimeTicks::Now() + kPingInterval;

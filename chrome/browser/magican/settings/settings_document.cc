@@ -1593,12 +1593,14 @@ std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk) {
                             : std::nullopt;
 }
 
-std::optional<bool> ReadPreventSleep(std::string_view on_disk) {
+namespace {
+
+std::optional<bool> ReadGeneralBoolean(std::string_view on_disk,
+                                       std::string_view key) {
   if (on_disk.size() > kMaxSettingsDocumentBytes) {
     return std::nullopt;
   }
-  // The route-table parse, as in ReadRouteSettings: Desktop's serde accepts
-  // `general = { prevent_sleep = false }` as well as a [general] section.
+  // Desktop's serde accepts an inline general table and a [general] section.
   const std::optional<Doc> doc =
       Parser(std::string(on_disk), /*read_route_tables=*/true).Parse();
   if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc) ||
@@ -1610,11 +1612,21 @@ std::optional<bool> ReadPreventSleep(std::string_view on_disk) {
       return std::nullopt;
     }
   }
-  bool prevent_sleep = true;
-  if (!ApplyBool(*doc, &prevent_sleep, "general", "prevent_sleep")) {
+  bool enabled = true;
+  if (!ApplyBool(*doc, &enabled, "general", key)) {
     return std::nullopt;
   }
-  return prevent_sleep;
+  return enabled;
+}
+
+}  // namespace
+
+std::optional<bool> ReadPreventSleep(std::string_view on_disk) {
+  return ReadGeneralBoolean(on_disk, "prevent_sleep");
+}
+
+std::optional<bool> ReadNotificationsEnabled(std::string_view on_disk) {
+  return ReadGeneralBoolean(on_disk, "notifications_enabled");
 }
 
 base::expected<std::string, DocumentError> KeepRunSetupOwnedFields(
