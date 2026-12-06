@@ -162,7 +162,11 @@ TEST(HostGatewayTest, PreservesExactExemptionsAndBothMessagesHeaders) {
   EXPECT_EQ(RequestAdmission::kHostToken,
             admit("POST /host/app/pending-approvals HTTP/1.1\r\n\r\n"));
   EXPECT_TRUE(IsCheckedHostRoute("GET", "/health"));
-  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/imessage/query"));
+  EXPECT_EQ(RequestAdmission::kHostToken,
+            admit("GET /host/imessage/status HTTP/1.1\r\n\r\n"));
+  EXPECT_EQ(RequestAdmission::kAllowed,
+            admit("GET /host/imessage/status HTTP/1.1\r\n"
+                  "x-magician-host-token: host\r\n\r\n"));
 }
 
 TEST(HostGatewayTest, CheckedSpeechRoutesStillRequireTheHostToken) {
@@ -213,8 +217,11 @@ TEST(HostGatewayTest, CompleteSpeechRequestAllowsClientWriteShutdown) {
   EXPECT_TRUE(SpeechClientSocketHasError(-1));
 }
 
-TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesUnchecked) {
-  EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/imessage/status"));
+TEST(HostGatewayTest, CheckedGroup3RoutesPreserveMethodsAndValidation) {
+  EXPECT_TRUE(IsCheckedHostRoute("GET", "/host/imessage/status"));
+  EXPECT_TRUE(IsCheckedHostRoute("POST", "/host/imessage/query"));
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/imessage/status"));
+  EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/imessage/query"));
   EXPECT_FALSE(ReplyForHostGroup3("POST", "/host/imessage/status", {}));
   EXPECT_FALSE(ReplyForHostGroup3("GET", "/health", {}));
 
@@ -228,7 +235,14 @@ TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesUnchecked) {
     const auto reply = ReplyForHostGroup3("POST", path, "invalid JSON");
     ASSERT_TRUE(reply);
     EXPECT_EQ(500, reply->status);
-    EXPECT_FALSE(IsCheckedHostRoute("POST", path));
+    EXPECT_TRUE(IsCheckedHostRoute("POST", path));
+    EXPECT_FALSE(IsCheckedHostRoute("GET", path));
+    const std::string request =
+        base::StrCat({"POST ", path, " HTTP/1.1\r\n\r\n"});
+    const auto head = ParseGatewayRequestHead(request);
+    ASSERT_TRUE(head);
+    EXPECT_EQ(AdmitGatewayRequest(*head, "host", "messages"),
+              RequestAdmission::kHostToken);
   }
 }
 

@@ -21,6 +21,7 @@ bool IsCheckedHostRoute(std::string_view method, std::string_view path) {
   constexpr auto kCheckedRoutes = std::to_array<Route>({
       {"GET", "/health"},
       {"GET", "/host/automation/status"},
+      {"GET", "/host/imessage/status"},
       {"GET", "/host/permissions/status"},
       {"GET", "/host/presence/restart"},
       {"GET", "/host/presence/start"},
@@ -31,6 +32,10 @@ bool IsCheckedHostRoute(std::string_view method, std::string_view path) {
       {"GET", "/host/status"},
       {"POST", "/host/app/open"},
       {"POST", "/host/app/pending-approvals"},
+      {"POST", "/host/applescript"},
+      {"POST", "/host/imessage/query"},
+      {"POST", "/host/reminders/create"},
+      {"POST", "/host/screen/capture"},
       {"POST", "/host/speech/synthesize"},
       {"POST", "/host/speech/transcribe"},
   });
