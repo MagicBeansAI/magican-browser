@@ -24,6 +24,31 @@ NotchAreas MacNotchAreas() {
   return areas;
 }
 
+class ScriptedNotchOrb : public NotchOrbAcquisition {
+ public:
+  bool accept_next = false;
+
+  bool Acquire(const OrbSurfacePresentation& presentation) override {
+    ++acquire_count_;
+    last_ = presentation;
+    if (!accept_next) {
+      return false;
+    }
+    accept_next = false;
+    return true;
+  }
+
+  void Release() override { ++release_count_; }
+
+  int acquire_count() const { return acquire_count_; }
+  const OrbSurfacePresentation& last() const { return last_; }
+
+ private:
+  int acquire_count_ = 0;
+  int release_count_ = 0;
+  OrbSurfacePresentation last_;
+};
+
 class FixedNotch : public NotchGeometrySource {
  public:
   int reads = 0;
@@ -380,12 +405,12 @@ TEST(OrbSessionTest, ResetHomeForgetsASpotAndEdgeStaysOnTheRestingEar) {
   EXPECT_FALSE(window.last().expanded.has_value());
   EXPECT_FALSE(window.last().dock_y.has_value());
   const int reset_asks = window.acquire_count();
-  EXPECT_FALSE(session.GetPresentation().reset_home);
+  EXPECT_TRUE(session.GetPresentation().reset_home);
   EXPECT_EQ(reset_asks, window.acquire_count());
   EXPECT_EQ(OrbMode::kSettling, session.GetPresentation().mode);
 
   session.CompleteMotion(session.revision());
-  EXPECT_FALSE(window.last().reset_home);
+  EXPECT_TRUE(window.last().reset_home);
   EXPECT_FALSE(window.last().dock_y.has_value());
   EXPECT_EQ(OrbMode::kResting, session.GetPresentation().mode);
   const uint64_t resting = session.revision();
@@ -418,9 +443,46 @@ TEST(OrbSessionTest, ResetHomeForgetsASpotAndEdgeStaysOnTheRestingEar) {
   EXPECT_TRUE(locked_window.last().reset_home);
   EXPECT_FALSE(locked_window.last().dock_y.has_value());
   const int locked_asks = locked_window.acquire_count();
-  EXPECT_FALSE(locked.GetPresentation().reset_home);
+  EXPECT_TRUE(locked.GetPresentation().reset_home);
   EXPECT_EQ(locked_asks, locked_window.acquire_count());
   EXPECT_EQ(1, locked_geometry.reads);
+}
+
+TEST(OrbSessionTest, ADeclinedResetStaysUntilTheWindowAcceptsIt) {
+  ScriptedNotchOrb window;
+  FixedNotch geometry;
+  geometry.ready = false;
+  OrbSession session(&window, &geometry);
+  session.SetReducedMotion(true);
+  OrbHome home;
+  home.dock_y = 0.3;
+  EXPECT_TRUE(session.RememberHome(home));
+  EXPECT_EQ(0, window.acquire_count());
+
+  session.Collapse();
+  EXPECT_FALSE(window.last().reset_home);
+  EXPECT_DOUBLE_EQ(0.3, *window.last().dock_y);
+
+  session.ResetHome();
+  EXPECT_TRUE(window.last().reset_home);
+  EXPECT_FALSE(window.last().dock_y.has_value());
+  EXPECT_FALSE(session.window_acquired());
+  const int declined = window.acquire_count();
+  const int reads = geometry.reads;
+
+  geometry.ready = true;
+  window.accept_next = true;
+  EXPECT_FALSE(session.GetPresentation().reset_home);
+  EXPECT_TRUE(window.last().reset_home);
+  EXPECT_FALSE(window.last().dock_y.has_value());
+  EXPECT_TRUE(session.window_acquired());
+  EXPECT_EQ(declined + 1, window.acquire_count());
+  EXPECT_EQ(reads + 1, geometry.reads);
+  EXPECT_EQ(0u, window.last().duration_ms);
+
+  EXPECT_FALSE(session.GetPresentation().reset_home);
+  EXPECT_EQ(declined + 1, window.acquire_count());
+  EXPECT_EQ(reads + 1, geometry.reads);
 }
 
 TEST(OrbSessionTest, VoiceDrawerOpensFromHiddenAndStaysShutInSpotlight) {

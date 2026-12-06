@@ -197,7 +197,7 @@ void OrbSession::SetVoiceSnapshot(OrbVoiceSnapshot snapshot) {
 OrbSurfacePresentation OrbSession::GetPresentation() {
   // A screen that was not ready at show time still reaches the window.
   if (EnsureGeometry() && window_wanted_) {
-    window_acquired_ = acquisition_->Acquire(Current());
+    Deliver(Current());
   }
   return Current();
 }
@@ -214,7 +214,6 @@ void OrbSession::ResetHome() {
   home_ = OrbHome();
   reset_home_ = true;
   Settle();
-  reset_home_ = false;
 }
 
 void OrbSession::SetEdgeOpen(bool open) {
@@ -317,7 +316,7 @@ void OrbSession::SetNotchAreas(NotchAreas areas) {
   if (!window_wanted_) {
     return;
   }
-  window_acquired_ = acquisition_->Acquire(Current());
+  Deliver(Current());
 }
 
 bool OrbSession::RememberHome(OrbHome home) {
@@ -331,7 +330,7 @@ bool OrbSession::RememberHome(OrbHome home) {
   if (!window_wanted_) {
     return true;
   }
-  window_acquired_ = acquisition_->Acquire(Current());
+  Deliver(Current());
   return true;
 }
 
@@ -343,7 +342,7 @@ void OrbSession::SetAttention(OrbAttention attention) {
   if (!window_wanted_) {
     return;
   }
-  window_acquired_ = acquisition_->Acquire(Current());
+  Deliver(Current());
 }
 
 OrbTutorHandoff OrbSession::TutorHandoff() {
@@ -405,7 +404,14 @@ void OrbSession::Present(uint64_t duration_ms) {
   window_wanted_ = true;
   OrbSurfacePresentation presentation = Current();
   presentation.duration_ms = duration_ms;
+  Deliver(presentation);
+}
+
+void OrbSession::Deliver(const OrbSurfacePresentation& presentation) {
   window_acquired_ = acquisition_->Acquire(presentation);
+  if (window_acquired_) {
+    reset_home_ = false;
+  }
 }
 
 bool OrbSession::EnsureGeometry() {

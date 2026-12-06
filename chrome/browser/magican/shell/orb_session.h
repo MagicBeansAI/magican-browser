@@ -223,7 +223,7 @@ class OrbSession {
   void Expand();
   void Spotlight();
   // Forgets a dragged spot and settles to the right-edge ear.
-  // That present carries `reset_home`. A later poll does not.
+  // That present carries `reset_home` until a window accepts it.
   void ResetHome();
   // No-op during the intro, away from resting, while a resting spot
   // is saved, or when the flag is unchanged.
@@ -280,6 +280,8 @@ class OrbSession {
   void EnterSpotlight();
   void Settle();
   void Present(uint64_t duration_ms);
+  // Asks for the window. A declined ask keeps a pending reset.
+  void Deliver(const OrbSurfacePresentation& presentation);
   // True when a screen read just stuck. A failed read is tried again.
   bool EnsureGeometry();
   OrbSurfacePresentation Current() const;
@@ -304,7 +306,7 @@ class OrbSession {
   uint64_t intro_generation_ = 0;
   std::vector<OrbHotkeyHint> intro_hints_;
   OrbHome home_;
-  // True only while Reset Home's present is being built.
+  // True until a window accepts the present that forgot home.
   bool reset_home_ = false;
   OrbAttention attention_;
   OrbVoiceSnapshot voice_;
