@@ -18,6 +18,7 @@
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/layout/flex_layout.h"
 
@@ -207,5 +208,8 @@ void PurposeChipRow::OpenOverview() {
     TabOverviewHost::Show(browser_view_->browser());
   }
 }
+
+BEGIN_METADATA(PurposeChipRow)
+END_METADATA
 
 }  // namespace magican

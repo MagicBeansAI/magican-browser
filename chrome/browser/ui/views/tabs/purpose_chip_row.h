@@ -10,6 +10,7 @@
 #include "base/memory/raw_ptr.h"
 #include "chrome/browser/magican/purposes/purpose_strip.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+#include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/views/view.h"
 
 class BrowserView;
@@ -27,6 +28,8 @@ inline constexpr int kPurposeChipRowViewId = 90413013;
 // strip, and does not replace a tab or the wheel chip. A click opens the
 // packaged tab overview. It does not confirm Loose and it does not discard.
 class PurposeChipRow : public views::View, public TabStripModelObserver {
+  METADATA_HEADER(PurposeChipRow, views::View)
+
  public:
   explicit PurposeChipRow(BrowserView* browser_view);
   PurposeChipRow(const PurposeChipRow&) = delete;
