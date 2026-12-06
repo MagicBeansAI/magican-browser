@@ -34,7 +34,7 @@ export function getHtml(this: TabSearchPageElement) {
     </div>
   </div>
   <button id="purposeOverview" type="button"
-      @click="${this.onOpenPurposeOverview_}">Tab overview</button>
+      @click="${this.onOpenPurposeOverviewClick_}">Tab overview</button>
   <div id="divider"></div>
   <div ?hidden="${!this.filteredItems_.length}">
     <selectable-lazy-list id="tabsList" max-height="${this.listMaxHeight_}"
