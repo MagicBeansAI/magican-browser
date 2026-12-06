@@ -10,16 +10,11 @@
 #include <cerrno>
 #include <utility>
 
-#include "base/apple/bundle_locations.h"
-#include "base/files/file_util.h"
-#include "base/json/json_writer.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/helpers/host_speech_bridge.h"
 #include "chrome/browser/magican/helpers/host_speech_protocol.h"
 #include "chrome/browser/magican/helpers/socket.h"
-#include "chrome/browser/magican/helpers/wire.h"
-#include "chrome/browser/magican/settings/settings_store.h"
 
 namespace magican::host {
 namespace {
@@ -56,29 +51,6 @@ RouteReply RetrySpeech() {
       1};
 }
 
-RouteReply SpeechDisabled() {
-  const auto executable = base::apple::OuterBundlePath()
-                              .Append("Contents")
-                              .Append("Helpers")
-                              .Append(helpers::kHelperBundleName)
-                              .Append("Contents")
-                              .Append("MacOS")
-                              .Append("magician-macos-speech-helper.bin");
-  auto body = base::WriteJson(
-      base::DictValue()
-          .Set("available", false)
-          .Set("stt_available", false)
-          .Set("tts_available", false)
-          .Set("helper_path", executable.value())
-          .Set("helper_exists",
-               executable.IsAbsolute() && base::PathExists(executable))
-          .Set("stt_authorized", base::Value())
-          .Set("stt_authorization_status", base::Value())
-          .Set("reason", "host gateway disabled by desktop config")
-          .Set("voices", base::ListValue()));
-  return {200, "OK", body.value_or("{}")};
-}
-
 }  // namespace
 
 std::optional<RouteReply> ReplyForHostGroup2(std::string_view method,
@@ -96,20 +68,8 @@ std::optional<RouteReply> ReplyForHostGroup2(std::string_view method,
         413, "Payload Too Large",
         R"({"ok":false,"error":"speech request exceeds 40 MiB"})"};
   }
-  if (*operation == HostSpeechOperation::kStatus) {
-    auto config = settings::ReadConfigFile(
-        settings::ConfigPathForHome(base::GetHomeDir(),
-                                    settings::CurrentOsName()));
-    auto enabled = config.has_value()
-                       ? settings::ReadHostGatewayEnabled(*config)
-                       : std::nullopt;
-    if (!enabled) {
-      return RetrySpeech();
-    }
-    if (!*enabled) {
-      return SpeechDisabled();
-    }
-  }
+  // The listener already admits the selected gateway at startup. A speech
+  // status read uses the same signed helper as its two work routes.
   if (ClientDisconnected(client_fd)) {
     return RetrySpeech();
   }

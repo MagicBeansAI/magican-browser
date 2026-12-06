@@ -161,18 +161,24 @@ TEST(HostGatewayTest, PreservesExactExemptionsAndBothMessagesHeaders) {
   EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/imessage/query"));
 }
 
-TEST(HostGatewayTest, SpeechRoutesStayUncheckedAndTokenGated) {
+TEST(HostGatewayTest, CheckedSpeechRoutesStillRequireTheHostToken) {
   for (const auto& [method, path] :
        {std::pair{"GET", "/host/speech/status"},
         std::pair{"POST", "/host/speech/transcribe"},
         std::pair{"POST", "/host/speech/synthesize"}}) {
-    EXPECT_FALSE(IsCheckedHostRoute(method, path));
+    EXPECT_TRUE(IsCheckedHostRoute(method, path));
     const std::string request =
         base::StrCat({method, " ", path, " HTTP/1.1\r\n\r\n"});
     const auto head = ParseGatewayRequestHead(request);
     ASSERT_TRUE(head);
     EXPECT_EQ(AdmitGatewayRequest(*head, "host", "messages"),
               RequestAdmission::kHostToken);
+    const auto authenticated = ParseGatewayRequestHead(base::StrCat(
+        {method, " ", path,
+         " HTTP/1.1\r\nx-magician-host-token: host\r\n\r\n"}));
+    ASSERT_TRUE(authenticated);
+    EXPECT_EQ(AdmitGatewayRequest(*authenticated, "host", "messages"),
+              RequestAdmission::kAllowed);
   }
 }
 

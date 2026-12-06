@@ -42,7 +42,7 @@ RouteReply Ok(const base::DictValue& body) {
   return RouteReply{.body = base::WriteJson(body).value_or("{}")};
 }
 
-// The macOS SpeechDisabled shape without helper_path and helper_exists:
+// The host Speech status shape without helper_path and helper_exists:
 // Linux has no OS on-device speech and no helper bundle.
 RouteReply SpeechStatusReply() {
   return Ok(base::DictValue()
