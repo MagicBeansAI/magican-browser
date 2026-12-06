@@ -91,6 +91,9 @@ constexpr char kCreateBridge[] = R"js(
       desktopConversationSelect: (key, sessionId, change) =>
           invoke('desktopConversationSelect', {key, sessionId, change}),
       androidAuthorityStatus: () => invoke('androidAuthorityStatus', {}),
+      androidBootstrapStatus: () => invoke('androidBootstrapStatus', {}),
+      androidBootstrapBegin: request => invoke('androidBootstrapBegin', request),
+      androidBootstrapConfirm: request => invoke('androidBootstrapConfirm', request),
       androidEnrollmentBegin: request => invoke('androidEnrollmentBegin', request),
       androidEnrollmentCancel: request => invoke('androidEnrollmentCancel', request),
       androidEnrollmentTargets: request => invoke('androidEnrollmentTargets', request),
