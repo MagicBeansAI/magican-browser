@@ -75,6 +75,29 @@ std::string ChallengeDigest(const AndroidOwnerStatusChallenge& challenge) {
   return base::StrCat({"blake3:", credential::Blake3DocumentHex(material)});
 }
 
+std::optional<AndroidOwnerHighWater> ReadAuthorityHighWater(
+    const OwnerStore& owner,
+    const DesktopIdentityKey& identity,
+    int64_t now_ms) {
+  const auto store =
+      AndroidAuthorityStore::Open(owner, identity.metadata().fingerprint);
+  if (!store) {
+    return std::nullopt;
+  }
+  std::optional<AndroidOwnerHighWater> high_water;
+  const auto recovered = store->Recover(
+      [&](std::string_view document, uint64_t generation) {
+        high_water = VerifyAndroidAuthorityDocument(
+            document, generation, identity.metadata(), now_ms);
+        return high_water.has_value();
+      },
+      /*trusted_settings_confirmation=*/false);
+  if (!recovered.has_value() || (*recovered && !high_water)) {
+    return std::nullopt;
+  }
+  return high_water.value_or(AndroidOwnerHighWater{0, std::nullopt});
+}
+
 }  // namespace
 
 std::optional<AndroidOwnerStatusChallenge> ParseAndroidOwnerStatusChallenge(
@@ -181,25 +204,36 @@ std::optional<std::string> ReadAndroidOwnerStatus(const OwnerStore& owner,
       challenge->desktop_identity_digest != identity->metadata().fingerprint) {
     return std::nullopt;
   }
-  const auto store =
-      AndroidAuthorityStore::Open(owner, identity->metadata().fingerprint);
-  if (!store) {
+  const auto high_water = ReadAuthorityHighWater(owner, *identity, now_ms);
+  if (!high_water) {
     return std::nullopt;
   }
-  std::optional<AndroidOwnerHighWater> high_water;
-  const auto recovered = store->Recover(
-      [&](std::string_view document, uint64_t generation) {
-        high_water = VerifyAndroidAuthorityDocument(
-            document, generation, identity->metadata(), now_ms);
-        return high_water.has_value();
-      },
-      /*trusted_settings_confirmation=*/false);
-  if (!recovered.has_value() || (*recovered && !high_water)) {
-    return std::nullopt;
+  return SignAndroidOwnerStatus(*challenge, *high_water, *identity,
+                                base::Time::Now().InMillisecondsSinceUnixEpoch());
+}
+
+base::DictValue ReadAndroidAuthoritySettings() {
+  const auto owner = OwnerStore::OpenForBrowser();
+  if (!owner) {
+    return base::DictValue()
+        .Set("ok", false)
+        .Set("error", "The browser Apps owner is unavailable or busy.");
   }
-  return SignAndroidOwnerStatus(
-      *challenge, high_water.value_or(AndroidOwnerHighWater{0, std::nullopt}),
-      *identity, base::Time::Now().InMillisecondsSinceUnixEpoch());
+  const auto identity =
+      DesktopIdentityKey::Load(*owner, /*trusted_settings_confirmation=*/false);
+  const auto high_water =
+      identity ? ReadAuthorityHighWater(
+                     *owner, *identity, base::Time::Now().InMillisecondsSinceUnixEpoch())
+               : std::nullopt;
+  if (!high_water) {
+    return base::DictValue()
+        .Set("ok", false)
+        .Set("error", "The Android authority on this Mac could not be verified.");
+  }
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("desktopIdentityDigest", identity->metadata().fingerprint)
+      .Set("ownerGeneration", base::NumberToString(high_water->generation));
 }
 
 }  // namespace magican::apps_owner

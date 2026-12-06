@@ -19,6 +19,7 @@
 #include "base/json/json_writer.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "chrome/browser/magican/apps_owner/android_owner_status.h"
 #include "chrome/browser/magican/apps_owner/macos_pairing_dispatch.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
@@ -81,6 +82,7 @@ enum class Command {
   kOnboardingProgressPatch,
   kDesktopConversationGet,
   kDesktopConversationSelect,
+  kAndroidAuthorityStatus,
   kMacosPairingStatus,
   kMacosPairingBegin,
   kMacosPairingApprove,
@@ -108,6 +110,7 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"onboardingProgressPatch", Command::kOnboardingProgressPatch},
       {"desktopConversationGet", Command::kDesktopConversationGet},
       {"desktopConversationSelect", Command::kDesktopConversationSelect},
+      {"androidAuthorityStatus", Command::kAndroidAuthorityStatus},
       {"macosPairingStatus", Command::kMacosPairingStatus},
       {"macosPairingBegin", Command::kMacosPairingBegin},
       {"macosPairingApprove", Command::kMacosPairingApprove},
@@ -146,7 +149,8 @@ bool IsMacosPairingCommand(Command command) {
 }
 
 bool AllowsCommand(SettingsSurface surface, Command command) {
-  if (IsMacosPairingCommand(command)) {
+  if (command == Command::kAndroidAuthorityStatus ||
+      IsMacosPairingCommand(command)) {
     return surface == SettingsSurface::kThisMac;
   }
   if (surface == SettingsSurface::kDropLite) {
@@ -613,6 +617,9 @@ base::DictValue RunBlocking(Command command,
                             GURL caller_origin,
                             SettingsSurface surface,
                             base::FilePath profile_path) {
+  if (command == Command::kAndroidAuthorityStatus) {
+    return apps_owner::ReadAndroidAuthoritySettings();
+  }
   if (IsMacosPairingCommand(command)) {
     switch (command) {
       case Command::kMacosPairingStatus:

@@ -90,6 +90,7 @@ constexpr char kCreateBridge[] = R"js(
       desktopConversationGet: key => invoke('desktopConversationGet', {key}),
       desktopConversationSelect: (key, sessionId, change) =>
           invoke('desktopConversationSelect', {key, sessionId, change}),
+      androidAuthorityStatus: () => invoke('androidAuthorityStatus', {}),
       macosPairingStatus: () => invoke('macosPairingStatus', {}),
       macosPairingBegin: () => invoke('macosPairingBegin', {}),
       macosPairingApprove: request => invoke('macosPairingApprove', request),
