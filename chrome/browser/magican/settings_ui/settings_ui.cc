@@ -15,6 +15,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/runtime/lifecycle_message_handler.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #include "chrome/browser/magican/settings_ui/sync_settings_handler.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
@@ -257,6 +258,14 @@ SettingsUI::SettingsUI(content::WebUI* web_ui) : WebUIController(web_ui) {
   source->OverrideContentSecurityPolicy(Directive::FrameSrc,
                                         "frame-src 'none';");
   web_ui->AddMessageHandler(std::make_unique<SettingsMessageHandler>());
+  // This Mac's runtime controls (parity lane D, D2): the lifecycle seam
+  // with this page's own list (kThisMacCommands), on its own message since
+  // magicanInvoke is the settings dispatcher's. Only the This Mac document
+  // is answered; `/sync` shares this host and origin. No hand-off: this
+  // page has no finish_setup.
+  web_ui->AddMessageHandler(std::make_unique<runtime::LifecycleMessageHandler>(
+      GURL(kSettingsUrl), runtime::kThisMacCommands, runtime::kNoPlacements,
+      nullptr, {.message = runtime::kThisMacInvokeMessage, .path = "/"}));
 }
 
 SettingsUI::~SettingsUI() = default;

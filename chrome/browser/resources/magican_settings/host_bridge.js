@@ -47,6 +47,42 @@ export const profileAppearance = Object.freeze({
   },
 });
 
+// This Mac's runtime controls (parity lane D, D2): stop, restart, apply the
+// saved settings, and uninstall with its review. The bundled This Mac page
+// imports this export; it is not installed on window, as the settings
+// command dispatcher's bridge is. The page has its own handler and
+// allowlist in the browser (fork lifecycle_commands.h, kThisMacCommands),
+// reached on its own message. Tauri's convention, as the setup pages' shim
+// has it: the promise resolves with the command's value and rejects with
+// its error text.
+function runtimeInvoke(command, args = {}) {
+  return sendWithPromise('magicanRuntimeInvoke', command, args);
+}
+
+// uninstall sends only what the dialog has (Settings.svelte:1347-1351). A
+// missing word or review is left out, never sent as null.
+function uninstallArgs(mode, confirmation, approvedDataPaths) {
+  return {
+    mode,
+    ...(confirmation === undefined ? {} : {confirmation}),
+    ...(approvedDataPaths === undefined ? {} : {approvedDataPaths})
+  };
+}
+
+export const magicanRuntime = Object.freeze({
+  getStatus: () => runtimeInvoke('get_status'),
+  stopContainer: () => runtimeInvoke('stop_container'),
+  restartContainer: () => runtimeInvoke('restart_container'),
+  restartWithNewConfig: config =>
+    runtimeInvoke('restart_with_new_config', {config}),
+  getUninstallDataPaths: () => runtimeInvoke('get_uninstall_data_paths'),
+  uninstall: (mode, confirmation, approvedDataPaths) => runtimeInvoke(
+      'uninstall', uninstallArgs(mode, confirmation, approvedDataPaths)),
+  // `port-conflict`, as a restart_with_new_config reports it when a port is
+  // taken (PortCheckToValue). Freeing ports is Run Magician on this Mac's.
+  onPortConflict: callback => addWebUiListener('port-conflict', callback),
+});
+
 export const magicanHost = Object.freeze({
   settingsGet: () => invoke('settingsGet'),
   settingsSet: document => invoke('settingsSet', {document}),

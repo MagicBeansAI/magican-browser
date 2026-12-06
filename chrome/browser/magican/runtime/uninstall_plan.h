@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_RUNTIME_UNINSTALL_PLAN_H_
 #define CHROME_BROWSER_MAGICAN_RUNTIME_UNINSTALL_PLAN_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <optional>
@@ -51,11 +52,40 @@ inline constexpr char kUninstallOnlyData[] = "only-data";
 base::expected<std::vector<UninstallStep>, std::string>
 UninstallPlan(std::string_view mode, bool native, bool native_service_ours);
 
-// uninstall's arguments (commands.rs:1545, Settings.svelte:1293): exactly
-// {"mode": <one of the three modes>}. Tauri takes any string and refuses an
-// unknown mode after reading the manifest; the browser refuses it before a
-// click is spent.
-std::optional<std::string> ParseUninstallArgs(const base::Value* args);
+// tools-and-data and only-data remove the data folders (cleanup.rs:59-71).
+// only-tools keeps them, so it asks for neither the word nor the review.
+bool UninstallModeRemovesData(std::string_view mode);
+
+// The word the user types to confirm removing data (commands.rs:1557-1560,
+// Settings.svelte:1343,2747), and Tauri's two refusals.
+inline constexpr char kUninstallConfirmation[] = "DELETE";
+inline constexpr char kUninstallConfirmationRequired[] =
+    "Type DELETE to confirm permanent data removal.";
+inline constexpr char kDataFoldersChangedError[] =
+    "The data folders changed. Close this dialog and review the current "
+    "folders before uninstalling.";
+
+// uninstall's arguments (commands.rs:1550-1555, Settings.svelte:1347-1351):
+// {"mode": <one of the three modes>}, and for a mode that removes data, as
+// This Mac sends them, `confirmation` (the word the user typed) and
+// `approvedDataPaths` (the folders get_uninstall_data_paths showed the
+// user, uninstall_runner.h). Tauri takes any mode and refuses an unknown one
+// after reading the manifest; the browser refuses it before a click is
+// spent. A wrong type, or any other key, is refused as serde refuses it.
+struct UninstallRequest {
+  std::string mode;
+  std::optional<std::string> confirmation;
+  std::optional<std::vector<std::string>> approved_data_paths;
+};
+
+// Bounds on the review a page may send. The manifest records one data
+// folder per install (setup_records.h), so a list longer than
+// kMaxApprovedDataPaths can never be the reviewed one.
+inline constexpr size_t kMaxConfirmationBytes = 64;
+inline constexpr size_t kMaxApprovedDataPaths = 64;
+inline constexpr size_t kMaxDataPathBytes = 4096;
+
+std::optional<UninstallRequest> ParseUninstallArgs(const base::Value* args);
 
 // root_was_removed (cleanup.rs:86-97): `root`, or its canonical form taken
 // before the deletion, is a removed directory or inside one.

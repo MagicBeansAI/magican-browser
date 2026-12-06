@@ -9,6 +9,7 @@
 #include <optional>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/time/time.h"
 #include "base/values.h"
@@ -23,12 +24,12 @@ struct Activation {
   int consumed = 0;
 };
 
-base::expected<LifecycleCommand, InvokeRefusal> Decide(
+base::expected<LifecycleCommand, InvokeRefusal> DecideOn(
     std::string_view name,
     const base::Value* args,
     Activation& activation,
-    base::span<const LifecycleCommand> allowed = kRunPageCommands,
-    base::span<const SetupPlacement> placements = kRunPlacements) {
+    base::span<const LifecycleCommand> allowed,
+    base::span<const SetupPlacement> placements) {
   StartContinuation none;
   return DecideInvoke(
       name, args, allowed, placements,
@@ -37,6 +38,24 @@ base::expected<LifecycleCommand, InvokeRefusal> Decide(
         return activation.granted;
       },
       none, base::TimeTicks());
+}
+
+// On Run Magician on this Mac's list, the fixture's default page.
+base::expected<LifecycleCommand, InvokeRefusal> Decide(
+    std::string_view name,
+    const base::Value* args,
+    Activation& activation,
+    base::span<const LifecycleCommand> allowed = kRunPageCommands,
+    base::span<const SetupPlacement> placements = kRunPlacements) {
+  return DecideOn(name, args, activation, allowed, placements);
+}
+
+// On This Mac's list, which offers no setup placement.
+base::expected<LifecycleCommand, InvokeRefusal> DecideOnThisMac(
+    std::string_view name,
+    const base::Value* args,
+    Activation& activation) {
+  return DecideOn(name, args, activation, kThisMacCommands, kNoPlacements);
 }
 
 TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
@@ -70,6 +89,8 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
             LifecycleCommand::kRecreateLoopback);
   EXPECT_EQ(LifecycleCommandFromName("uninstall"),
             LifecycleCommand::kUninstall);
+  EXPECT_EQ(LifecycleCommandFromName("get_uninstall_data_paths"),
+            LifecycleCommand::kGetUninstallDataPaths);
   EXPECT_EQ(LifecycleCommandFromName("get_environment_snapshot"),
             LifecycleCommand::kGetEnvironmentSnapshot);
   EXPECT_EQ(LifecycleCommandFromName("save_environment_value"),
@@ -102,6 +123,8 @@ TEST(MagicanLifecycleCommands, StateChangingCommandsNeedAClick) {
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kRestartWithNewConfig));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kRecreateLoopback));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kUninstall));
+  // It only reads the folders an uninstall would remove.
+  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetUninstallDataPaths));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetEnvironmentSnapshot));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kSaveEnvironmentValue));
 }
@@ -152,35 +175,70 @@ TEST(MagicanLifecycleCommands, EnvironmentCommands) {
   EXPECT_EQ(activation.consumed, 2);
 }
 
-// Q7 names uninstall. Only {"mode": <a Settings mode>} passes, and only a
-// valid call spends the click (Settings.svelte:1293).
+// Q7 names uninstall. Only a known mode passes, with the review as This Mac
+// sends it (uninstall_plan.h), and only a valid call spends the click
+// (Settings.svelte:1341-1351). The word and the review are checked when
+// uninstall runs, under the lease (uninstall_runner.h). This Mac is its page
+// now; the Run page refuses it before any click.
 TEST(MagicanLifecycleCommands, UninstallTakesAModeAndAClick) {
   Activation activation;
   const base::Value unknown(base::DictValue().Set("mode", "everything"));
   const base::Value extra(
       base::DictValue().Set("mode", "only-data").Set("force", true));
-  EXPECT_EQ(Decide("uninstall", nullptr, activation),
+  EXPECT_EQ(DecideOnThisMac("uninstall", nullptr, activation),
             base::unexpected(InvokeRefusal::kBadArguments));
-  EXPECT_EQ(Decide("uninstall", &unknown, activation),
+  EXPECT_EQ(DecideOnThisMac("uninstall", &unknown, activation),
             base::unexpected(InvokeRefusal::kBadArguments));
-  EXPECT_EQ(Decide("uninstall", &extra, activation),
+  EXPECT_EQ(DecideOnThisMac("uninstall", &extra, activation),
             base::unexpected(InvokeRefusal::kBadArguments));
   EXPECT_EQ(activation.consumed, 0);
   const base::Value args(base::DictValue().Set("mode", "tools-and-data"));
-  EXPECT_EQ(Decide("uninstall", &args, activation),
+  EXPECT_EQ(DecideOnThisMac("uninstall", &args, activation),
             LifecycleCommand::kUninstall);
   EXPECT_EQ(activation.consumed, 1);
+  // The reviewed call, as the dialog sends it once the user typed DELETE.
+  const base::Value reviewed(
+      base::DictValue()
+          .Set("mode", "tools-and-data")
+          .Set("confirmation", "DELETE")
+          .Set("approvedDataPaths",
+               base::ListValue().Append("/Users/me/MagicianNotes")));
+  EXPECT_EQ(DecideOnThisMac("uninstall", &reviewed, activation),
+            LifecycleCommand::kUninstall);
+  EXPECT_EQ(activation.consumed, 2);
+  // A review of the wrong shape spends no click.
+  const base::Value wrong_shape(base::DictValue()
+                                    .Set("mode", "tools-and-data")
+                                    .Set("approvedDataPaths", 1));
+  EXPECT_EQ(DecideOnThisMac("uninstall", &wrong_shape, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(activation.consumed, 2);
   activation.granted = false;
-  EXPECT_EQ(Decide("uninstall", &args, activation),
+  EXPECT_EQ(DecideOnThisMac("uninstall", &args, activation),
             base::unexpected(InvokeRefusal::kNeedsUserActivation));
-  EXPECT_EQ(activation.consumed, 2);
-  // A page whose list leaves it out refuses it before any click.
-  constexpr std::array<LifecycleCommand, 1> kStatusOnly = {
-      LifecycleCommand::kGetStatus};
+  EXPECT_EQ(activation.consumed, 3);
+  // Run Magician on this Mac no longer carries it.
   activation.granted = true;
-  EXPECT_EQ(Decide("uninstall", &args, activation, kStatusOnly),
+  EXPECT_EQ(Decide("uninstall", &args, activation),
             base::unexpected(InvokeRefusal::kNotAvailable));
-  EXPECT_EQ(activation.consumed, 2);
+  EXPECT_EQ(activation.consumed, 3);
+}
+
+// The review takes no arguments and no click, and only a valid call is
+// admitted.
+TEST(MagicanLifecycleCommands, TheReviewTakesNothingAndNoClick) {
+  Activation activation{.granted = false};
+  constexpr std::array<LifecycleCommand, 1> kReview = {
+      LifecycleCommand::kGetUninstallDataPaths};
+  EXPECT_EQ(Decide("get_uninstall_data_paths", nullptr, activation, kReview),
+            LifecycleCommand::kGetUninstallDataPaths);
+  const base::Value empty(base::Value::Type::DICT);
+  EXPECT_EQ(Decide("get_uninstall_data_paths", &empty, activation, kReview),
+            LifecycleCommand::kGetUninstallDataPaths);
+  const base::Value args(base::DictValue().Set("mode", "only-data"));
+  EXPECT_EQ(Decide("get_uninstall_data_paths", &args, activation, kReview),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(activation.consumed, 0);
 }
 
 base::Value PortsArgs() {
@@ -221,29 +279,35 @@ TEST(MagicanLifecycleCommands, RefusedFreePortsSpendsNoClick) {
 }
 
 // Q7: a config that serde would refuse spends no click; a valid one needs
-// one. The slice 4 commands without arguments refuse any.
+// one. restart_with_new_config is This Mac's, its only caller; the Run page
+// refuses it before any click. The slice 4 commands without arguments
+// refuse any.
 TEST(MagicanLifecycleCommands, RestartWithNewConfigTakesTheConfigAndAClick) {
   Activation activation;
   const base::Value wrong_type(base::DictValue().Set(
       "config",
       base::DictValue().Set("general",
                             base::DictValue().Set("launch_at_login", "yes"))));
-  EXPECT_EQ(Decide("restart_with_new_config", &wrong_type, activation),
+  EXPECT_EQ(DecideOnThisMac("restart_with_new_config", &wrong_type, activation),
             base::unexpected(InvokeRefusal::kBadArguments));
-  EXPECT_EQ(Decide("restart_with_new_config", nullptr, activation),
+  EXPECT_EQ(DecideOnThisMac("restart_with_new_config", nullptr, activation),
             base::unexpected(InvokeRefusal::kBadArguments));
   EXPECT_EQ(activation.consumed, 0);
   const base::Value config(base::DictValue().Set("config", base::DictValue()));
-  EXPECT_EQ(Decide("restart_with_new_config", &config, activation),
+  EXPECT_EQ(DecideOnThisMac("restart_with_new_config", &config, activation),
             LifecycleCommand::kRestartWithNewConfig);
   EXPECT_EQ(activation.consumed, 1);
   activation.granted = false;
-  EXPECT_EQ(Decide("restart_with_new_config", &config, activation),
+  EXPECT_EQ(DecideOnThisMac("restart_with_new_config", &config, activation),
             base::unexpected(InvokeRefusal::kNeedsUserActivation));
   EXPECT_EQ(Decide("check_for_updates", &config, activation),
             base::unexpected(InvokeRefusal::kBadArguments));
   EXPECT_EQ(Decide("activate_onboarding", &config, activation),
             base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(activation.consumed, 2);
+  activation.granted = true;
+  EXPECT_EQ(Decide("restart_with_new_config", &config, activation),
+            base::unexpected(InvokeRefusal::kNotAvailable));
   EXPECT_EQ(activation.consumed, 2);
 }
 
@@ -295,19 +359,91 @@ constexpr auto kEveryCommand =
         {"restart_with_new_config", LifecycleCommand::kRestartWithNewConfig},
         {"recreate_loopback", LifecycleCommand::kRecreateLoopback},
         {"uninstall", LifecycleCommand::kUninstall},
+        {"get_uninstall_data_paths",
+         LifecycleCommand::kGetUninstallDataPaths},
         {"get_environment_snapshot", LifecycleCommand::kGetEnvironmentSnapshot},
         {"save_environment_value", LifecycleCommand::kSaveEnvironmentValue},
     });
 
-// Run Magician on this Mac's allowlist holds all 17 commands, each once,
-// and each name maps to its command.
-TEST(MagicanLifecycleCommands, TheRunPageAllowsEveryCommandOnce) {
-  static_assert(kRunPageCommands.size() == 17);
-  static_assert(kEveryCommand.size() == kRunPageCommands.size());
+// Each page's list holds its commands once, and each name maps to its
+// command. What both pages read is on two lists; every other command is on
+// one. restart_with_new_config and uninstall are This Mac's only (they were
+// the Run page's until This Mac mounted them, lifecycle_commands.h).
+TEST(MagicanLifecycleCommands, EachPageHoldsItsCommandsOnce) {
+  static_assert(kRunPageCommands.size() == 15);
+  static_assert(kThisMacCommands.size() == 6);
+  static_assert(kEveryCommand.size() == 18);
   for (const auto& [name, command] : kEveryCommand) {
     EXPECT_EQ(LifecycleCommandFromName(name), command) << name;
-    EXPECT_EQ(std::ranges::count(kRunPageCommands, command), 1) << name;
+    const size_t on_run = std::ranges::count(kRunPageCommands, command);
+    const size_t on_this_mac =
+        std::ranges::count(kThisMacCommands, command);
+    EXPECT_LE(on_run, 1u) << name;
+    EXPECT_LE(on_this_mac, 1u) << name;
+    const bool both = command == LifecycleCommand::kGetStatus ||
+                      command == LifecycleCommand::kStopContainer ||
+                      command == LifecycleCommand::kRestartContainer;
+    EXPECT_EQ(on_run + on_this_mac, both ? 2u : 1u) << name;
   }
+}
+
+// This Mac (parity lane D, D2): only its runtime management. Status and the
+// review need no click; stop, restart, restart_with_new_config and
+// uninstall need one. Everything else, a start and its port commands
+// included, is refused before any click, as is any setup placement.
+TEST(MagicanLifecycleCommands, ThisMacAllowsOnlyItsRuntimeManagement) {
+  EXPECT_EQ(kThisMacCommands,
+            (std::array<LifecycleCommand, 6>{
+                LifecycleCommand::kGetStatus,
+                LifecycleCommand::kStopContainer,
+                LifecycleCommand::kRestartContainer,
+                LifecycleCommand::kRestartWithNewConfig,
+                LifecycleCommand::kUninstall,
+                LifecycleCommand::kGetUninstallDataPaths}));
+  for (std::string_view name :
+       {"start_container", "check_ports", "free_ports", "get_setup_options",
+        "apply_setup_selection", "approve_setup", "finish_setup",
+        "activate_onboarding", "check_for_updates", "recreate_loopback",
+        "get_environment_snapshot", "save_environment_value"}) {
+    Activation activation;
+    EXPECT_EQ(DecideOnThisMac(name, nullptr, activation),
+              base::unexpected(InvokeRefusal::kNotAvailable))
+        << name;
+    EXPECT_EQ(activation.consumed, 0) << name;
+  }
+  const base::Value selection(base::DictValue().Set(
+      "selection", base::DictValue().Set("placement", "managed_container")));
+  Activation none;
+  EXPECT_EQ(DecideOnThisMac("apply_setup_selection", &selection, none),
+            base::unexpected(InvokeRefusal::kNotAvailable));
+  EXPECT_EQ(none.consumed, 0);
+
+  Activation unclicked{.granted = false};
+  EXPECT_EQ(DecideOnThisMac("get_status", nullptr, unclicked),
+            LifecycleCommand::kGetStatus);
+  const base::Value empty(base::Value::Type::DICT);
+  EXPECT_EQ(DecideOnThisMac("get_uninstall_data_paths", &empty, unclicked),
+            LifecycleCommand::kGetUninstallDataPaths);
+  EXPECT_EQ(unclicked.consumed, 0);
+  // Stop and restart take nothing but a click.
+  for (std::string_view name : {"stop_container", "restart_container"}) {
+    EXPECT_EQ(DecideOnThisMac(name, nullptr, unclicked),
+              base::unexpected(InvokeRefusal::kNeedsUserActivation))
+        << name;
+  }
+  const base::Value config(base::DictValue().Set("config", base::DictValue()));
+  const base::Value mode(base::DictValue().Set("mode", "only-tools"));
+  EXPECT_EQ(DecideOnThisMac("restart_with_new_config", &config, unclicked),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  EXPECT_EQ(DecideOnThisMac("uninstall", &mode, unclicked),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  EXPECT_EQ(unclicked.consumed, 4);
+  unclicked.granted = true;
+  EXPECT_EQ(DecideOnThisMac("stop_container", nullptr, unclicked),
+            LifecycleCommand::kStopContainer);
+  EXPECT_EQ(DecideOnThisMac("restart_container", nullptr, unclicked),
+            LifecycleCommand::kRestartContainer);
+  EXPECT_EQ(unclicked.consumed, 6);
 }
 
 // Connect to a Magician's allowlist (C2 review I-1): reads, the connect
@@ -384,19 +520,24 @@ TEST(MagicanLifecycleCommands, EachPageTakesOnlyItsPlacements) {
 
 // Every command goes through DecideInvoke's switches (arguments, click):
 // with a click and no arguments it is admitted, or refused only for its
-// arguments, never as unknown. The state-changing ones spend the click.
+// arguments, never as unknown. The state-changing ones spend the click. On
+// a list of every command, so a page's allowlist is not what refuses it.
 TEST(MagicanLifecycleCommands, EveryCommandIsDecided) {
+  std::vector<LifecycleCommand> every;
+  for (const auto& [name, command] : kEveryCommand) {
+    every.push_back(command);
+  }
   for (const auto& [name, command] : kEveryCommand) {
     Activation activation;
     const base::expected<LifecycleCommand, InvokeRefusal> decided =
-        Decide(name, nullptr, activation);
+        Decide(name, nullptr, activation, every);
     if (decided.has_value()) {
       EXPECT_EQ(*decided, command) << name;
       EXPECT_EQ(activation.consumed, NeedsUserActivation(command) ? 1 : 0)
           << name;
     } else {
       EXPECT_EQ(decided.error(), InvokeRefusal::kBadArguments) << name;
-      EXPECT_EQ(activation.consumed, 0) << name;
+      EXPECT_EQ(activation.consumed, 0);
     }
   }
   // Admitted without arguments: exactly those that take none.
@@ -404,8 +545,9 @@ TEST(MagicanLifecycleCommands, EveryCommandIsDecided) {
   for (std::string_view name :
        {"get_status", "start_container", "stop_container", "restart_container",
         "check_ports", "get_setup_options", "activate_onboarding",
-        "check_for_updates", "recreate_loopback", "get_environment_snapshot"}) {
-    EXPECT_TRUE(Decide(name, nullptr, activation).has_value()) << name;
+        "check_for_updates", "recreate_loopback", "get_environment_snapshot",
+        "get_uninstall_data_paths"}) {
+    EXPECT_TRUE(Decide(name, nullptr, activation, every).has_value()) << name;
   }
 }
 
@@ -522,6 +664,17 @@ TEST_F(MagicanStartContinuationTest, ReadOnlyInvokesLeaveTheGrant) {
   EXPECT_EQ(Invoke("check_for_updates"), LifecycleCommand::kCheckForUpdates);
   EXPECT_EQ(Invoke("get_environment_snapshot"),
             LifecycleCommand::kGetEnvironmentSnapshot);
+  EXPECT_EQ(Invoke("start_container"), LifecycleCommand::kStartContainer);
+  EXPECT_EQ(clicks_.consumed, 1);
+}
+
+// get_uninstall_data_paths is a read-only invoke too (it is on no list this
+// fixture invokes through): a poll of it between free_ports and its answer
+// neither uses nor clears the start grant.
+TEST_F(MagicanStartContinuationTest, TheReviewLeavesTheGrant) {
+  FreePortsWithAClick();
+  EXPECT_FALSE(continuation_.Take(LifecycleCommand::kGetUninstallDataPaths,
+                                  now_));
   EXPECT_EQ(Invoke("start_container"), LifecycleCommand::kStartContainer);
   EXPECT_EQ(clicks_.consumed, 1);
 }

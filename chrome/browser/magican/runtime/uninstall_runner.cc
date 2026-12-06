@@ -10,10 +10,12 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "base/apple/bundle_locations.h"
 #include "base/environment.h"
@@ -116,6 +118,89 @@ std::string CountText(int count) {
                        count == 1 ? " protected item" : " protected items"});
 }
 
+// install-manifest.json, when it exists and parses (manifest.rs
+// read_manifest()).
+std::optional<InstallManifest> ReadManifest(const base::FilePath& path) {
+  std::string text;
+  if (path.empty() ||
+      !base::ReadFileToStringWithMaxSize(path, &text, kMaxManifestBytes)) {
+    return std::nullopt;
+  }
+  return ParseInstallManifest(text);
+}
+
+// What ProtectRegisteredRoot reads: the root the native service really uses.
+struct RegisteredRoot {
+  std::optional<base::FilePath> root;
+  std::optional<base::FilePath> canonical;
+};
+
+// Read before the data goes (cleanup.rs:109-114): the root the native
+// service really uses, re-seeded afterwards only when the run actually
+// removed it. Its run/ is protected for every step (X1 r2 I5), so a
+// recorded data folder that holds this root keeps it.
+RegisteredRoot ProtectRegisteredRoot(const UninstallContext& context,
+                                     UninstallRoots* roots) {
+  RegisteredRoot registered;
+  std::string plist;
+  if (context.service_plist.empty() ||
+      !base::ReadFileToStringWithMaxSize(context.service_plist, &plist,
+                                         kMaxPlistBytes)) {
+    return registered;
+  }
+  registered.root = RuntimeRootFromPlist(plist);
+  if (registered.root) {
+    ProtectRuntimeRoot(*registered.root, roots);
+    const base::FilePath canonical =
+        base::MakeAbsoluteFilePath(*registered.root);
+    if (!canonical.empty()) {
+      registered.canonical = canonical;
+    }
+  }
+  return registered;
+}
+
+// Whether a recorded data folder is a symlink on a runtime root's route
+// (C1, 2 Dec 15:30), so the whole run is refused before any step. Read with
+// the roots every step uses. With no home, RemoveDataDirs deletes nothing,
+// so nothing is refused.
+bool AnyDataDirIsALinkOnARuntimeRoute(const InstallManifest& manifest,
+                                      const UninstallRoots& roots) {
+  if (roots.home.empty()) {
+    return false;
+  }
+  for (const std::string& dir : manifest.data_dirs) {
+    const base::expected<DeletionTarget, DeletionRefusal> target =
+        ResolveDataDir(dir, roots);
+    if (!target.has_value() &&
+        target.error() == DeletionRefusal::kLinkOnRuntimeRoute) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The data folders kRemoveDataDirs deletes now (UninstallDataPaths), in
+// manifest order: the target RemoveDataDirs deletes, by the path Delete
+// sees. A refused one is left out, as nothing removes it. With no home
+// nothing is deleted.
+std::vector<std::string> DeletableDataPaths(
+    const InstallManifest& manifest,
+    const UninstallRoots& roots) {
+  std::vector<std::string> paths;
+  if (roots.home.empty()) {
+    return paths;
+  }
+  for (const std::string& dir : manifest.data_dirs) {
+    const base::expected<DeletionTarget, DeletionRefusal> target =
+        ResolveDataDir(dir, roots);
+    if (target.has_value()) {
+      paths.push_back(target->path.value());
+    }
+  }
+  return paths;
+}
+
 class Cleanup {
  public:
   Cleanup(const UninstallContext& context,
@@ -132,40 +217,28 @@ class Cleanup {
   // removed it. Its run/ is protected for every step (X1 r2 I5), so a
   // recorded data folder that holds this root keeps it.
   void ReadRegisteredRoot() {
-    std::string plist;
-    if (context_->service_plist.empty() ||
-        !base::ReadFileToStringWithMaxSize(context_->service_plist, &plist,
-                                           kMaxPlistBytes)) {
-      return;
-    }
-    registered_root_ = RuntimeRootFromPlist(plist);
-    if (registered_root_) {
-      ProtectRuntimeRoot(*registered_root_, &roots_);
-      const base::FilePath canonical =
-          base::MakeAbsoluteFilePath(*registered_root_);
-      if (!canonical.empty()) {
-        canonical_root_ = canonical;
-      }
-    }
+    const RegisteredRoot registered =
+        ProtectRegisteredRoot(*context_, &roots_);
+    registered_root_ = registered.root;
+    canonical_root_ = registered.canonical;
   }
 
   // Whether a recorded data folder is a symlink on a runtime root's route
   // (C1, 2 Dec 15:30), so the whole run is refused before any step. Read
-  // after ReadRegisteredRoot, with the roots every step uses. With no home,
-  // RemoveDataDirs deletes nothing, so nothing is refused.
+  // after ReadRegisteredRoot, with the roots every step uses.
   bool RecordsALinkOnARuntimeRoute() const {
-    if (roots_.home.empty()) {
-      return false;
-    }
-    for (const std::string& dir : manifest_->data_dirs) {
-      const base::expected<DeletionTarget, DeletionRefusal> target =
-          ResolveDataDir(dir, roots_);
-      if (!target.has_value() &&
-          target.error() == DeletionRefusal::kLinkOnRuntimeRoute) {
-        return true;
-      }
-    }
-    return false;
+    return AnyDataDirIsALinkOnARuntimeRoute(manifest_, roots_);
+  }
+
+  // The roots every step uses, with the registered root's run/ protected.
+  const UninstallRoots& roots() const { return roots_; }
+
+  // The data folders the user reviewed (RunUninstall). kRemoveDataDirs
+  // deletes only these, whatever ResolveDataDir answers once it runs: a
+  // recorded folder that appears, or resolves differently, after the review
+  // is left in place, as one the review refused was never approved.
+  void ApproveDataPaths(std::vector<std::string> paths) {
+    approved_paths_ = std::move(paths);
   }
 
   void Run(UninstallStep step) {
@@ -495,6 +568,17 @@ class Cleanup {
         }
         continue;
       }
+      // Only a folder the user saw in the review goes (cleanup.rs:369-375,
+      // which removes the reviewed folders and nothing that appeared
+      // since). One that the review refused, and that resolves now, was
+      // never approved.
+      const std::string path(target->path.value());
+      if (!std::ranges::contains(approved_paths_, path)) {
+        Add(base::StrCat({"Left \"", dir,
+                          "\" in place: it was not among the reviewed data "
+                          "folders."}));
+        continue;
+      }
       const DeletionResult deleted = Delete(*target, roots_);
       if (!deleted.ok) {
         Add(base::StrCat(
@@ -662,6 +746,9 @@ class Cleanup {
   std::vector<base::FilePath> removed_;
   // Data folders that kept something, so they are still there (X3 I5).
   std::vector<base::FilePath> pruned_;
+  // The reviewed data folders kRemoveDataDirs may delete; empty until
+  // RunUninstall approves them, so nothing is deleted by default.
+  std::vector<std::string> approved_paths_;
   std::vector<std::string> summary_;
 };
 
@@ -756,35 +843,68 @@ ToolResult SystemUninstallHost::RunAdminScript(const std::string& script) {
              kAdminScriptTimeout);
 }
 
+base::expected<std::vector<std::string>, std::string> UninstallDataPaths(
+    const UninstallContext& context) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const std::optional<InstallManifest> manifest =
+      ReadManifest(context.manifest);
+  if (!manifest) {
+    return base::unexpected(std::string(kNoManifestToReview));
+  }
+  // The registered root's run/ is protected for every step of the run, so
+  // it is kept out of the review too (X1 r2 I5).
+  UninstallRoots roots = context.roots;
+  ProtectRegisteredRoot(context, &roots);
+  if (AnyDataDirIsALinkOnARuntimeRoute(*manifest, roots)) {
+    return base::unexpected(std::string(kLinkedDataFolderRefused));
+  }
+  return DeletableDataPaths(*manifest, roots);
+}
+
 base::expected<std::string, std::string> RunUninstall(
-    std::string_view mode,
+    const UninstallRequest& request,
     const UninstallContext& context,
     UninstallHost& host) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  std::string text;
-  std::optional<InstallManifest> manifest;
-  if (!context.manifest.empty() &&
-      base::ReadFileToStringWithMaxSize(context.manifest, &text,
-                                        kMaxManifestBytes)) {
-    manifest = ParseInstallManifest(text);
+  // Before the manifest is read or anything stopped (commands.rs:1557-1560).
+  if (UninstallModeRemovesData(request.mode) &&
+      request.confirmation.value_or(std::string()) != kUninstallConfirmation) {
+    return base::unexpected(std::string(kUninstallConfirmationRequired));
   }
+  const std::optional<InstallManifest> manifest =
+      ReadManifest(context.manifest);
   if (!manifest) {
     return base::unexpected(base::StrCat(
         {"No install manifest found", kDash, "nothing to uninstall."}));
   }
   base::expected<std::vector<UninstallStep>, std::string> plan =
-      UninstallPlan(mode, manifest->runtime == kNativeRuntimeName,
+      UninstallPlan(request.mode, manifest->runtime == kNativeRuntimeName,
                     !manifest->pre_existing.native_service);
   if (!plan.has_value()) {
     return base::unexpected(std::move(plan.error()));
   }
   Cleanup cleanup(context, host, *manifest);
   cleanup.ReadRegisteredRoot();
-  // Before the first step, so nothing is stopped or deleted: such a link
-  // is never unlinked, and the run/ it leads to is never orphaned.
-  if (std::ranges::contains(*plan, UninstallStep::kRemoveDataDirs) &&
-      cleanup.RecordsALinkOnARuntimeRoute()) {
-    return base::unexpected(kLinkedDataFolderRefused);
+  if (std::ranges::contains(*plan, UninstallStep::kRemoveDataDirs)) {
+    // Before the first step, so nothing is stopped or deleted: such a link
+    // is never unlinked, and the run/ it leads to is never orphaned.
+    if (cleanup.RecordsALinkOnARuntimeRoute()) {
+      return base::unexpected(std::string(kLinkedDataFolderRefused));
+    }
+    // cleanup.rs:110-118: only the folders the user saw and approved, by
+    // the list get_uninstall_data_paths answers now. A folder that appeared,
+    // went, or is resolved differently since the review fails the whole
+    // run, before any step.
+    std::vector<std::string> paths =
+        DeletableDataPaths(*manifest, cleanup.roots());
+    if (!request.approved_data_paths ||
+        *request.approved_data_paths != paths) {
+      return base::unexpected(std::string(kDataFoldersChangedError));
+    }
+    // The same list binds the removal below: steps run before it, some
+    // with an administrator prompt, and a recorded folder that appears or
+    // resolves differently meanwhile is not one the user approved.
+    cleanup.ApproveDataPaths(std::move(paths));
   }
   for (const UninstallStep step : *plan) {
     cleanup.Run(step);
