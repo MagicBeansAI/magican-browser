@@ -944,6 +944,11 @@ class SupervisorMac final : public Supervisor {
     } else {
       Start();
     }
+    if (desktop_duties_) {
+      PostArmingRead();
+      refresh_.Start(FROM_HERE, base::Seconds(2), this,
+                     &SupervisorMac::PostArmingRead);
+    }
   }
 
   ~SupervisorMac() override {
@@ -1029,13 +1034,16 @@ class SupervisorMac final : public Supervisor {
   }
 
   void OnSaved(uint64_t generation, SavedArming saved) {
-    if (generation != arming_generation_ || !from_preferences_) {
+    if (generation != arming_generation_) {
       return;
     }
     screen_shortcuts_.Update(!screen_shortcut_recording_ &&
                                      DesktopScreenActionsAvailable()
                                  ? saved.screen_shortcuts
                                  : settings::ScreenShortcuts());
+    if (!from_preferences_) {
+      return;
+    }
     if (!started_ && !saved.helper_present) {
       return;
     }
