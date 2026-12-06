@@ -176,17 +176,22 @@ std::optional<VoiceSettings> ReadVoiceSettings(std::string_view on_disk);
 // (`note`), and wake off. A missing or empty document stays speech-only.
 // Wake uses the helper's wake duty, which also accepts the Option hold.
 // The helper accepts one duty, so a saved wake does not also record a note.
+// Inline general, voice, and orb tables and dotted keys are the same fields
+// as section tables. `armed_on_battery` follows the file without changing
+// the duty. Desktop's default is on.
 struct VoiceArming {
   std::string duty;
   std::string wake_phrase;
   bool right_option = false;
   bool gesture = false;
+  bool armed_on_battery = true;
 
   bool operator==(const VoiceArming&) const = default;
 };
 
 // nullopt when the document is too large, malformed, or has a duplicated
-// field. A readable document always returns an arming.
+// field, or when general, voice, or orb is an array table or a non-table
+// preamble value. A readable document always returns an arming.
 std::optional<VoiceArming> ReadVoiceArming(std::string_view on_disk);
 
 std::optional<double> ReadOrbDockY(std::string_view on_disk);

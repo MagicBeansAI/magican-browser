@@ -758,8 +758,73 @@ TEST(SettingsDocumentTest, VoiceArmingRejectsAMalformedDocument) {
   EXPECT_FALSE(ReadVoiceArming("[voice]\nvoice_mode = 'recording'\n"
                                 "voice_mode = 'live'\n")
                    .has_value());
+  EXPECT_FALSE(ReadVoiceArming("[orb]\narmed_on_battery = 1\n").has_value());
   EXPECT_FALSE(ReadVoiceArming(std::string(kMaxSettingsDocumentBytes + 1, 'a'))
                    .has_value());
+}
+
+TEST(SettingsDocumentTest, InlineDisabledGestureStaysSpeechOnly) {
+  const auto arming = ReadVoiceArming(
+      "general = { quick_overlay_gesture = 'Disabled' }\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(*arming, VoiceArming());
+}
+
+TEST(SettingsDocumentTest, InlineVoiceAndOrbChoicesAreRead) {
+  const auto arming = ReadVoiceArming(
+      "general = { quick_overlay_gesture = 'Double Right Option' }\n"
+      "voice = { voice_mode = 'realtime' }\n"
+      "orb = { wake_enabled = false, armed_on_battery = false }\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(arming->duty, "ptt");
+  EXPECT_TRUE(arming->gesture);
+  EXPECT_TRUE(arming->right_option);
+  EXPECT_FALSE(arming->armed_on_battery);
+}
+
+TEST(SettingsDocumentTest, InlineWakePhraseIsArmed) {
+  const auto arming = ReadVoiceArming(
+      "general = { quick_overlay_gesture = 'Disabled' }\n"
+      "orb = { wake_enabled = true, wake_phrases = ['hey magician'] }\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(arming->duty, "wake");
+  EXPECT_EQ(arming->wake_phrase, "hey magician");
+  EXPECT_FALSE(arming->gesture);
+  EXPECT_TRUE(arming->armed_on_battery);
+}
+
+TEST(SettingsDocumentTest, DottedGestureIsTheSameField) {
+  const auto arming = ReadVoiceArming(
+      "general.quick_overlay_gesture = 'none'\n"
+      "voice.voice_mode = 'recording'\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(*arming, VoiceArming());
+}
+
+TEST(SettingsDocumentTest, UnreadableGestureShapeIsNotArmed) {
+  EXPECT_FALSE(
+      ReadVoiceArming("[[general]]\nquick_overlay_gesture = 'Disabled'\n")
+          .has_value());
+  EXPECT_FALSE(ReadVoiceArming("general = 'Disabled'\n").has_value());
+  EXPECT_FALSE(ReadVoiceArming("voice = 'realtime'\n").has_value());
+  EXPECT_FALSE(ReadVoiceArming("orb = true\n").has_value());
+}
+
+TEST(SettingsDocumentTest, WakePowerPolicyIsReadFromTheOrbTable) {
+  const auto arming = ReadVoiceArming(
+      "[orb]\narmed_on_battery = false\nwake_enabled = true\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(arming->duty, "wake");
+  EXPECT_FALSE(arming->armed_on_battery);
+}
+
+TEST(SettingsDocumentTest, InlineNetworkStillUsesDesktopVoiceDefaults) {
+  const auto arming =
+      ReadVoiceArming("network = { magician_port = 3002 }\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(arming->duty, "note");
+  EXPECT_TRUE(arming->gesture);
+  EXPECT_FALSE(arming->right_option);
 }
 
 }  // namespace

@@ -96,8 +96,12 @@ void AppendUtf8(uint32_t code_point, std::string* out) {
 
 class Parser {
  public:
-  explicit Parser(std::string text, bool read_route_tables = false)
-      : text_(std::move(text)), read_route_tables_(read_route_tables) {}
+  explicit Parser(std::string text,
+                  bool read_route_tables = false,
+                  bool read_arming_tables = false)
+      : text_(std::move(text)),
+        read_route_tables_(read_route_tables),
+        read_arming_tables_(read_arming_tables) {}
 
   std::optional<Doc> Parse() {
     if (text_.find('\0') != std::string::npos || !base::IsStringUTF8(text_)) {
@@ -180,8 +184,14 @@ class Parser {
       return false;
     }
     SkipWsAndComments();
+    // Inline general, voice, and orb tables are the same fields as `[section]`
+    // keys. Arming opts into voice and orb so a disabled gesture is not
+    // replaced by the Desktop default. Route reads keep their own set.
+    const bool arming_table =
+        read_arming_tables_ && (key == "voice" || key == "orb");
     if (read_route_tables_ && section_.empty() && StartsWith("{") &&
-        (key == "general" || key == "network" || key == "host_gateway")) {
+        (key == "general" || key == "network" || key == "host_gateway" ||
+         arming_table)) {
       return section_names_.insert(key).second && seen_.insert(key).second &&
              ParseInlineTable(key) && RestOfLineIsComment();
     }
@@ -489,6 +499,7 @@ class Parser {
 
   std::string text_;
   const bool read_route_tables_;
+  const bool read_arming_tables_;
   size_t i_ = 0;
   std::string section_;
   bool array_table_ = false;
@@ -1270,9 +1281,24 @@ std::optional<VoiceArming> ReadVoiceArming(std::string_view on_disk) {
   if (on_disk.size() > kMaxSettingsDocumentBytes) {
     return std::nullopt;
   }
-  auto doc = Parser(std::string(on_disk)).Parse();
+  auto doc = Parser(std::string(on_disk), /*read_route_tables=*/true,
+                    /*read_arming_tables=*/true)
+                 .Parse();
   if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
     return std::nullopt;
+  }
+  // A non-table preamble value is not a readable choice. Refusing it avoids
+  // applying the Left Option / recording default over that shape.
+  if (FindKey(*doc, "", "general") || FindKey(*doc, "", "voice") ||
+      FindKey(*doc, "", "orb")) {
+    return std::nullopt;
+  }
+  for (const Section& section : doc->sections) {
+    if (section.array_table &&
+        (section.name == "general" || section.name == "voice" ||
+         section.name == "orb")) {
+      return std::nullopt;
+    }
   }
   if (doc->assignments.empty() && doc->sections.empty()) {
     return VoiceArming();
@@ -1345,7 +1371,22 @@ std::optional<VoiceArming> ReadVoiceArming(std::string_view on_disk) {
     phrase = "hey assistant";
   }
 
+  bool armed_on_battery = true;
+  if (const Assignment* battery = FindField(*doc, "orb", "armed_on_battery")) {
+    // Copy the view. RawValue's temporary does not outlive this statement.
+    const std::string raw(
+        base::TrimWhitespaceASCII(RawValue(*doc, *battery), base::TRIM_ALL));
+    if (raw == "true") {
+      armed_on_battery = true;
+    } else if (raw == "false") {
+      armed_on_battery = false;
+    } else {
+      return std::nullopt;
+    }
+  }
+
   VoiceArming arming;
+  arming.armed_on_battery = armed_on_battery;
   const bool gesture_on =
       hand == OptionHand::kLeft || hand == OptionHand::kRight;
   if (wake_enabled && !phrase.empty()) {
