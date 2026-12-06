@@ -671,5 +671,96 @@ TEST(MagicanSettingsDocument, PreventSleepDefaultsOnLikeDesktop) {
                    .has_value());
 }
 
+TEST(SettingsDocumentTest, EmptyVoiceDocumentStaysSpeechOnly) {
+  const auto empty = ReadVoiceArming("");
+  ASSERT_TRUE(empty.has_value());
+  EXPECT_EQ(*empty, VoiceArming());
+  const auto comments = ReadVoiceArming("# saved later\n");
+  ASSERT_TRUE(comments.has_value());
+  EXPECT_EQ(*comments, VoiceArming());
+}
+
+TEST(SettingsDocumentTest, SavedDocumentUsesDesktopVoiceDefaults) {
+  const auto arming = ReadVoiceArming("[network]\nmagician_port = 3002\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(arming->duty, "note");
+  EXPECT_TRUE(arming->gesture);
+  EXPECT_FALSE(arming->right_option);
+  EXPECT_TRUE(arming->wake_phrase.empty());
+}
+
+TEST(SettingsDocumentTest, RealtimeAndRightOptionSelectLivePtt) {
+  const auto arming = ReadVoiceArming(
+      "[general]\nquick_overlay_gesture = 'Double Right Option'\n"
+      "[voice]\nvoice_mode = 'realtime'\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(arming->duty, "ptt");
+  EXPECT_TRUE(arming->gesture);
+  EXPECT_TRUE(arming->right_option);
+}
+
+TEST(SettingsDocumentTest, DisabledGestureWithWakeArmsThePhraseOnly) {
+  const auto arming = ReadVoiceArming(
+      "[general]\nquick_overlay_gesture = 'Disabled'\n"
+      "[orb]\nwake_enabled = true\n"
+      "wake_phrases = ['hey magician', 'yo']\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(arming->duty, "wake");
+  EXPECT_EQ(arming->wake_phrase, "hey magician");
+  EXPECT_FALSE(arming->gesture);
+  EXPECT_FALSE(arming->right_option);
+}
+
+TEST(SettingsDocumentTest, WakeKeepsTheOptionHoldOnTheSameDuty) {
+  const auto arming = ReadVoiceArming(
+      "[general]\nquick_overlay_gesture = 'Double Left Option'\n"
+      "[voice]\nvoice_mode = 'recording'\n"
+      "[orb]\nwake_enabled = true\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(arming->duty, "wake");
+  EXPECT_EQ(arming->wake_phrase, "hey assistant");
+  EXPECT_TRUE(arming->gesture);
+  EXPECT_FALSE(arming->right_option);
+}
+
+TEST(SettingsDocumentTest, DisabledGestureWithoutWakeStaysSpeechOnly) {
+  const auto arming = ReadVoiceArming(
+      "[general]\nquick_overlay_gesture = 'none'\n"
+      "[voice]\nvoice_mode = 'recording'\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(*arming, VoiceArming());
+}
+
+TEST(SettingsDocumentTest, UnknownVoiceModeDoesNotArmAHold) {
+  const auto arming =
+      ReadVoiceArming("[voice]\nvoice_mode = 'carrier pigeon'\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_TRUE(arming->duty.empty());
+  EXPECT_FALSE(arming->gesture);
+}
+
+TEST(SettingsDocumentTest, ATooLongWakePhraseDoesNotReplaceTheHold) {
+  const std::string phrase(129, 'a');
+  const auto arming = ReadVoiceArming(
+      "[voice]\nvoice_mode = 'realtime'\n"
+      "[orb]\nwake_enabled = true\nwake_phrases = ['" +
+      phrase + "']\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(arming->duty, "ptt");
+  EXPECT_TRUE(arming->wake_phrase.empty());
+  EXPECT_TRUE(arming->gesture);
+}
+
+TEST(SettingsDocumentTest, VoiceArmingRejectsAMalformedDocument) {
+  EXPECT_FALSE(ReadVoiceArming("[orb\n").has_value());
+  EXPECT_FALSE(ReadVoiceArming("[orb]\nwake_enabled = 1\n").has_value());
+  EXPECT_FALSE(ReadVoiceArming("[orb]\nwake_phrases = 'hey'\n").has_value());
+  EXPECT_FALSE(ReadVoiceArming("[voice]\nvoice_mode = 'recording'\n"
+                                "voice_mode = 'live'\n")
+                   .has_value());
+  EXPECT_FALSE(ReadVoiceArming(std::string(kMaxSettingsDocumentBytes + 1, 'a'))
+                   .has_value());
+}
+
 }  // namespace
-}  // namespace magican::settings
+}  // namespace magician::settings

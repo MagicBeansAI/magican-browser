@@ -170,6 +170,25 @@ struct VoiceSettings {
 
 std::optional<VoiceSettings> ReadVoiceSettings(std::string_view on_disk);
 
+// What an ordinary helper launch arms from a saved magician.toml. An empty
+// duty keeps the speech-only worker. Desktop's defaults apply only when the
+// document has a section or a field: hold Left Option, recording mode
+// (`note`), and wake off. A missing or empty document stays speech-only.
+// Wake uses the helper's wake duty, which also accepts the Option hold.
+// The helper accepts one duty, so a saved wake does not also record a note.
+struct VoiceArming {
+  std::string duty;
+  std::string wake_phrase;
+  bool right_option = false;
+  bool gesture = false;
+
+  bool operator==(const VoiceArming&) const = default;
+};
+
+// nullopt when the document is too large, malformed, or has a duplicated
+// field. A readable document always returns an arming.
+std::optional<VoiceArming> ReadVoiceArming(std::string_view on_disk);
+
 std::optional<double> ReadOrbDockY(std::string_view on_disk);
 
 struct OrbSettingsPatch {
