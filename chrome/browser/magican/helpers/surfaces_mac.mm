@@ -329,7 +329,7 @@ bool QueueNotchAnswer(NSDictionary* args);
 void ClearNotchPublisher();
 id GetNotchInbox();
 id DrainNotchAnswers();
-std::optional<std::string> TakeNotchOpenTarget(NSString* id);
+std::optional<std::string> TakeNotchOpenTarget(NSString* id, NSString* attempt);
 
 // Main-thread request identity, independent of the staged attachment's ID.
 // Keep it even when the HUD has not been constructed yet.
@@ -1179,6 +1179,12 @@ void NoteAssistMenuOpen(bool open);
   _committed = NO;
   [self releaseTutorAudioFocus];
   [_subscriptions removeAllObjects];
+  if (_spec->kind == Kind::kNotify) {
+    magican::helpers::ClearNotchPublisher();
+    for (NSString* key in [_notchReadReplies.allKeys copy]) {
+      [self finishNotchRead:key result:nil];
+    }
+  }
 }
 
 - (void)webView:(WKWebView*)view didCommitNavigation:(WKNavigation*)navigation {
@@ -2161,10 +2167,12 @@ void NoteAssistMenuOpen(bool open);
                      .Set("lease", base::SysNSStringToUTF8(_lease));
   if (open) {
     NSString* path = nil;
-    if (notchOpen && _browserPresented && args.count == 1) {
+    if (notchOpen && _browserPresented && args.count == 2) {
       NSString* item = base::apple::ObjCCast<NSString>(args[@"id"]);
-      auto target =
-          item ? magican::helpers::TakeNotchOpenTarget(item) : std::nullopt;
+      NSString* attempt = base::apple::ObjCCast<NSString>(args[@"attempt"]);
+      auto target = item && attempt
+                        ? magican::helpers::TakeNotchOpenTarget(item, attempt)
+                        : std::nullopt;
       if (target) {
         path = base::SysUTF8ToNSString(
             "/attention?attention_item=" +
@@ -2573,8 +2581,24 @@ id DrainNotchAnswers() {
   return JSONValue(NotchAnswers().Drain());
 }
 
-std::optional<std::string> TakeNotchOpenTarget(NSString* id) {
-  return NotchAnswers().TakeOpenTarget(base::SysNSStringToUTF8(id));
+std::optional<std::string> TakeNotchOpenTarget(NSString* id,
+                                               NSString* attempt) {
+  return NotchAnswers().TakeOpenTarget(base::SysNSStringToUTF8(id),
+                                       base::SysNSStringToUTF8(attempt));
+}
+
+void ReportNotchAnswer(NSString* item,
+                       NSString* attempt,
+                       BOOL ok,
+                       NSString* message) {
+  MagicanDesktopSurface* orb = Surfaces()[@"magician-notch-orb"];
+  [orb acceptBrowserEvent:@"notch://report"
+                  payload:@{
+                    @"id" : item,
+                    @"attempt" : attempt,
+                    @"ok" : @(ok),
+                    @"message" : message ?: @""
+                  }];
 }
 
 bool QueueNotchAnswer(NSDictionary* args) {
@@ -2597,6 +2621,17 @@ bool QueueNotchAnswer(NSDictionary* args) {
   if (!payload || !NotchAnswers().Enqueue(*payload)) {
     return false;
   }
+  NSString* item = base::SysUTF8ToNSString(*payload->FindString("id"));
+  NSString* attempt = base::SysUTF8ToNSString(*payload->FindString("attempt"));
+  dispatch_after(
+      dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC),
+      dispatch_get_main_queue(), ^{
+        if (NotchAnswers().Expire(base::SysNSStringToUTF8(item),
+                                  base::SysNSStringToUTF8(attempt))) {
+          ReportNotchAnswer(item, attempt, NO,
+                            @"Attention did not respond. Try again.");
+        }
+      });
   [publisher acceptBrowserEvent:@"notch://answer" payload:@{}];
   return true;
 }
@@ -2605,19 +2640,17 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
   MagicanDesktopSurface* orb = Surfaces()[@"magician-notch-orb"];
   if ([command isEqualToString:@"notch_report"]) {
     NSString* item = base::apple::ObjCCast<NSString>(args[@"id"]);
+    NSString* attempt = base::apple::ObjCCast<NSString>(args[@"attempt"]);
     NSNumber* ok = ReadBoolean(args[@"ok"]);
     NSString* message = base::apple::ObjCCast<NSString>(args[@"message"]);
-    if (!item || item.length > 256 || !ok ||
+    if (!item || item.length > 256 || !attempt || attempt.length != 36 || !ok ||
         (message && message.length > 1024) ||
-        !NotchAnswers().Settle(base::SysNSStringToUTF8(item), ok.boolValue)) {
+        !NotchAnswers().Settle(base::SysNSStringToUTF8(item),
+                               base::SysNSStringToUTF8(attempt),
+                               ok.boolValue)) {
       return false;
     }
-    [orb acceptBrowserEvent:@"notch://report"
-                    payload:@{
-                      @"id" : item,
-                      @"ok" : ok,
-                      @"message" : message ?: @""
-                    }];
+    ReportNotchAnswer(item, attempt, ok.boolValue, message);
     return true;
   }
   const bool runs = [command isEqualToString:@"publish_notch_runs"];

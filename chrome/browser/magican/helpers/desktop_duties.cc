@@ -93,9 +93,51 @@ void DesktopDutyQueue::SetNotchEngineReader(NotchEngineReader reader) {
   notch_reader_ = std::move(reader);
 }
 
+void DesktopDutyQueue::SetNotchAuthority(
+    base::RepeatingCallback<bool()> verify,
+    base::RepeatingCallback<bool()> serving) {
+  base::AutoLock lock(lock_);
+  notch_verify_ = std::move(verify);
+  notch_serving_ = std::move(serving);
+}
+
+void DesktopDutyQueue::SetNotchScopeSettled(bool settled) {
+  base::AutoLock lock(lock_);
+  notch_scope_settled_ = settled;
+}
+
+bool DesktopDutyQueue::NotchScopeReady() {
+  base::AutoLock lock(lock_);
+  return connected_ && !notch_revoked_ && notch_scope_settled_ &&
+         (!notch_serving_ || notch_serving_.Run());
+}
+
+bool DesktopDutyQueue::NotchRevoked() {
+  base::AutoLock lock(lock_);
+  return notch_revoked_;
+}
+
+bool DesktopDutyQueue::AuthorizeNotchDelivery() {
+  if (!NotchScopeReady()) {
+    return false;
+  }
+  base::RepeatingCallback<bool()> verify;
+  {
+    base::AutoLock lock(lock_);
+    verify = notch_verify_;
+  }
+  if (verify && !verify.Run()) {
+    base::AutoLock lock(lock_);
+    notch_revoked_ = true;
+    return false;
+  }
+  return NotchScopeReady();
+}
+
 NotchEngineReader DesktopDutyQueue::BeginNotchRead() {
   base::AutoLock lock(lock_);
-  if (!connected_ || !notch_reader_ || notch_reads_ >= 3) {
+  if (!connected_ || notch_revoked_ || !notch_scope_settled_ ||
+      !notch_reader_ || notch_reads_ >= 3) {
     return {};
   }
   ++notch_reads_;
@@ -425,7 +467,7 @@ void DispatchNotchEngineRead(const base::DictValue& request) {
                  std::string id, std::string path) {
                 base::ScopedClosureRunner done(
                     base::BindOnce(&DesktopDutyQueue::EndNotchRead, queue));
-                if (!queue->connected()) {
+                if (!queue->NotchScopeReady()) {
                   return;
                 }
                 auto reply = read.Run(path).value_or(
@@ -490,7 +532,8 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
           .Set("label", *label)
           .Set("lease", *lease)
           .Set("id", *id));
-  if (!ui || (open && !opener) || (publish && !counter)) {
+  if (!ui || (open && !opener) || (publish && !counter) ||
+      !queue->AuthorizeNotchDelivery()) {
     std::move(complete).Run(false);
     return;
   }
@@ -499,14 +542,23 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
       base::BindOnce(
           [](scoped_refptr<DesktopDutyQueue> queue, OpenDesktopPath opener,
              PublishPendingApprovalCount counter, std::string path, int count,
-             bool open, base::OnceCallback<void(bool)> complete) {
-            if (queue->connected()) {
-              std::move(complete).Run(open ? opener.Run(path)
-                                           : counter.Run(count));
+             bool open, bool notify, base::TimeTicks expires,
+             base::OnceCallback<void(bool)> complete) {
+            bool current;
+            {
+              auto& registration = GetRegistration();
+              base::AutoLock lock(registration.lock);
+              current = FindShellLease(registration, queue->ShellLease(notify),
+                                       notify) == queue;
             }
+            std::move(complete).Run(
+                current && queue->NotchScopeReady() &&
+                base::TimeTicks::Now() < expires &&
+                (open ? opener.Run(path) : counter.Run(count)));
           },
           std::move(queue), std::move(opener), std::move(counter),
           open ? *path : std::string(), count.value_or(0), open,
+          *label == "notify-overlay", base::TimeTicks::Now() + base::Seconds(2),
           std::move(complete)));
 }
 

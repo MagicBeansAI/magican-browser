@@ -344,11 +344,15 @@ The ordinary browser that owns the host runtime acquires the signed Orb and
 hidden Notify publisher. Its Notch lease can read the canonical Attention,
 live work and agent summaries using the browser's pinned engine session.
 Only the signed Notify page can request those reads. The browser delivers
-bounded fragments through the helper channel. A session or engine change
-retires the surfaces and the pending answers.
+bounded fragments through the helper channel. The publisher is bound to the
+host listener's serving lifetime and the selected engine session. The browser
+pauses fragments while checking scope, verifies the publisher before releasing
+a complete reply or dispatching a shell action, and retires a revoked lease.
 
 The Orb's Needs you drawer opens the selected item in the browser's existing
-Attention window. Notify drains and reports each action against the published
-item. Attention owns approval and form submission. Dismiss applies to the
+Attention window. Each gesture carries the rendered correlation and a unique
+attempt. Notify drains and reports that attempt from its current document. A
+navigation or missing report releases the Orb without replaying the action.
+Attention owns approval and form submission. Dismiss applies to the
 notch display, and the run drawer opens the selected item in Live work.
 The signed Orb bounds the drawer height and widens for a hovered run label.

@@ -142,6 +142,13 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   void SetLocalScreenCaptureReady(bool ready);
   bool SupportsScreenAction(ScreenAction action);
   void SetNotchEngineReader(NotchEngineReader reader);
+  void SetNotchAuthority(base::RepeatingCallback<bool()> verify,
+                         base::RepeatingCallback<bool()> serving);
+  void SetNotchScopeSettled(bool settled);
+  bool NotchScopeReady();
+  bool NotchRevoked();
+  // Performs an origin/session and owner-file check on the transport worker.
+  bool AuthorizeNotchDelivery();
   NotchEngineReader BeginNotchRead();
   void EndNotchRead();
   std::string ScreenLease(bool picker);
@@ -179,6 +186,10 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::string screen_picker_lease_ GUARDED_BY(lock_);
   NotchEngineReader notch_reader_ GUARDED_BY(lock_);
   size_t notch_reads_ GUARDED_BY(lock_) = 0;
+  base::RepeatingCallback<bool()> notch_verify_ GUARDED_BY(lock_);
+  base::RepeatingCallback<bool()> notch_serving_ GUARDED_BY(lock_);
+  bool notch_scope_settled_ GUARDED_BY(lock_) = true;
+  bool notch_revoked_ GUARDED_BY(lock_) = false;
   std::deque<DesktopRequest> requests_ GUARDED_BY(lock_);
 };
 

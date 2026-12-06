@@ -13,6 +13,7 @@
 #include <sys/vfs.h>
 #endif
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -45,6 +46,8 @@ bool BrowserOwnsHostGateway(const base::FilePath& root);
 // successful bind. The owner file does not set this. Local Assist opens
 // have to read it; a marker alone is not a listener.
 bool HostGatewayServing();
+// Zero while stopped; a distinct token for each serving lifetime.
+uint64_t HostGatewayServingGeneration();
 void SetHostGatewayServing(bool serving);
 
 enum class TokenPublishError { kUnavailable, kOwnershipIgnored };

@@ -407,41 +407,110 @@ base::ListValue Inbox(std::string_view correlation) {
       base::DictValue().Set("id", "item").Set("correlationId", correlation));
 }
 
-TEST(NotchAnswerQueueTest, BindsThePublishedCorrelationAndDrainsExactlyOnce) {
-  NotchAnswerQueue queue;
-  queue.Publish(Inbox("canonical"));
-  auto open = base::DictValue().Set("id", "item").Set("kind", "open");
-  auto forged = open.Clone().Set("correlationId", "different");
-  EXPECT_FALSE(queue.Enqueue(forged));
-  EXPECT_TRUE(queue.Enqueue(open));
-  EXPECT_FALSE(queue.Enqueue(open));
-  EXPECT_FALSE(queue.Settle("item", true));
-  auto batch = queue.Drain();
-  ASSERT_EQ(batch.size(), 1u);
-  EXPECT_EQ(*batch[0].GetDict().FindString("correlationId"), "canonical");
-  EXPECT_TRUE(queue.Drain().empty());
-  EXPECT_TRUE(queue.Settle("item", false));
-  EXPECT_TRUE(queue.Enqueue(open));
+base::DictValue NotchGesture(std::string_view correlation) {
+  return base::DictValue()
+      .Set("id", "item")
+      .Set("kind", "open")
+      .Set("correlationId", correlation)
+      .Set("attempt", base::Uuid::GenerateRandomV4().AsLowercaseString());
 }
 
-TEST(NotchAnswerQueueTest, RejectsRetargetedAndAlreadyConsumedOpens) {
+TEST(NotchAnswerQueueTest, RejectsClickOnAnOlderPublicationOfTheSameRow) {
   NotchAnswerQueue queue;
-  auto open = base::DictValue().Set("id", "item").Set("kind", "open");
   queue.Publish(Inbox("first"));
-  ASSERT_TRUE(queue.Enqueue(open));
+  const auto stale = NotchGesture("first");
+  queue.Publish(Inbox("replacement"));
+  EXPECT_FALSE(queue.Enqueue(stale));
+  ASSERT_TRUE(queue.Enqueue(NotchGesture("replacement")));
+  auto batch = queue.Drain();
+  ASSERT_EQ(batch.size(), 1u);
+  EXPECT_EQ(*batch[0].GetDict().FindString("correlationId"), "replacement");
+  EXPECT_TRUE(queue.Drain().empty());
+}
+
+TEST(NotchAnswerQueueTest, DroppedReportDoesNotReplayOrSettleAFreshAttempt) {
+  NotchAnswerQueue queue;
+  queue.Publish(Inbox("first"));
+  const auto first = NotchGesture("first");
+  const auto& attempt = *first.FindString("attempt");
+  ASSERT_TRUE(queue.Enqueue(first));
+  EXPECT_FALSE(queue.Enqueue(first));
+  EXPECT_FALSE(queue.Settle("item", attempt, true));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  EXPECT_EQ(queue.TakeOpenTarget("item", attempt), "first");
+  EXPECT_FALSE(queue.TakeOpenTarget("item", attempt));
+
+  EXPECT_TRUE(queue.Expire("item", attempt));
+  EXPECT_TRUE(queue.Drain().empty());
+  const auto retry = NotchGesture("first");
+  const auto& retry_attempt = *retry.FindString("attempt");
+  ASSERT_TRUE(queue.Enqueue(retry));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  EXPECT_FALSE(queue.TakeOpenTarget("item", attempt));
+  EXPECT_FALSE(queue.Settle("item", attempt, true));
+  EXPECT_FALSE(queue.Expire("item", attempt));
+  EXPECT_EQ(queue.TakeOpenTarget("item", retry_attempt), "first");
+}
+
+TEST(NotchAnswerQueueTest,
+     NavigationDropsOldDrainAndReplacementCannotRetarget) {
+  NotchAnswerQueue queue;
+  queue.Publish(Inbox("first"));
+  const auto first = NotchGesture("first");
+  const auto& attempt = *first.FindString("attempt");
+  ASSERT_TRUE(queue.Enqueue(first));
   ASSERT_EQ(queue.Drain().size(), 1u);
   queue.Publish(Inbox("replacement"));
-  EXPECT_FALSE(queue.TakeOpenTarget("item"));
-  EXPECT_TRUE(queue.Settle("item", false));
-  ASSERT_TRUE(queue.Enqueue(open));
+  EXPECT_FALSE(queue.TakeOpenTarget("item", attempt));
+  EXPECT_FALSE(queue.Settle("item", attempt, false));
+
+  const auto replacement = NotchGesture("replacement");
+  ASSERT_TRUE(queue.Enqueue(replacement));
   ASSERT_EQ(queue.Drain().size(), 1u);
-  EXPECT_EQ(queue.TakeOpenTarget("item"), "replacement");
-  EXPECT_FALSE(queue.TakeOpenTarget("item"));
-  EXPECT_TRUE(queue.Settle("item", true));
-  EXPECT_TRUE(queue.Enqueue(open));
   queue.Clear();
-  EXPECT_TRUE(queue.Drain().empty());
-  EXPECT_FALSE(queue.Enqueue(open));
+  EXPECT_FALSE(
+      queue.TakeOpenTarget("item", *replacement.FindString("attempt")));
+  EXPECT_FALSE(queue.Enqueue(replacement));
+}
+
+TEST(DesktopDutiesTest, ScopeCheckFencesAQueuedOpenAndFinalFeedDelivery) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      "", base::Uuid::GenerateRandomV4().AsLowercaseString());
+  PublishNotchDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    PublishNotchDutyQueue(nullptr);
+    RegisterDesktopShell({}, {});
+  }));
+  RegisterDesktopShell(base::BindLambdaForTesting([](std::string_view) {
+                         ADD_FAILURE() << "The retired publisher cannot open";
+                         return false;
+                       }),
+                       {});
+  bool scope_current = true;
+  queue->SetNotchAuthority(
+      base::BindLambdaForTesting([&] { return scope_current; }), {});
+  const auto request =
+      base::DictValue()
+          .Set("label", "notify-overlay")
+          .Set("verb", "open")
+          .Set("lease", queue->ShellLease(true))
+          .Set("id", base::Uuid::GenerateRandomV4().AsLowercaseString())
+          .Set("path", "/attention?attention_item=known");
+
+  EXPECT_TRUE(queue->AuthorizeNotchDelivery());
+  DispatchDesktopShellRequest(request);
+  queue->SetNotchScopeSettled(false);
+  EXPECT_FALSE(queue->AuthorizeNotchDelivery());
+  tasks.RunUntilIdle();
+  ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, request, false));
+
+  queue->SetNotchScopeSettled(true);
+  scope_current = false;
+  EXPECT_FALSE(queue->AuthorizeNotchDelivery());
+  EXPECT_TRUE(queue->NotchRevoked());
+  scope_current = true;
+  EXPECT_FALSE(queue->AuthorizeNotchDelivery());
 }
 
 }  // namespace

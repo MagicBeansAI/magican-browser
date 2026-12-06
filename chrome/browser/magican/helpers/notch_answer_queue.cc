@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <utility>
 
+#include "base/uuid.h"
+
 namespace magican::helpers {
 namespace {
 
@@ -43,8 +45,7 @@ void NotchAnswerQueue::Publish(base::ListValue inbox) {
                           *answer.FindString("correlationId"));
   });
   for (auto it = deliveries_.begin(); it != deliveries_.end();) {
-    if (it->second.phase != Phase::kDrained &&
-        !still_current(it->first, it->second.correlation)) {
+    if (!still_current(it->first, it->second.correlation)) {
       it = deliveries_.erase(it);
     } else {
       ++it;
@@ -72,7 +73,10 @@ base::ListValue NotchAnswerQueue::VisibleInbox() const {
 bool NotchAnswerQueue::Enqueue(const base::DictValue& gesture) {
   const auto* id = gesture.FindString("id");
   const auto* kind = gesture.FindString("kind");
-  if (gesture.size() != 2u || !id || !kind ||
+  const auto* expected = gesture.FindString("correlationId");
+  const auto* attempt = gesture.FindString("attempt");
+  if (gesture.size() != 4u || !id || !kind || !expected || !attempt ||
+      !base::Uuid::ParseLowercase(*attempt).is_valid() ||
       (*kind != "open" && *kind != "dismiss") || deliveries_.contains(*id) ||
       std::ranges::count_if(deliveries_, [](const auto& entry) {
         return entry.second.phase != Phase::kSettled;
@@ -81,15 +85,16 @@ bool NotchAnswerQueue::Enqueue(const base::DictValue& gesture) {
   }
   const auto* item = FindItem(inbox_, *id);
   const auto* correlation = item ? item->FindString("correlationId") : nullptr;
-  if (!correlation || correlation->empty()) {
+  if (!correlation || correlation->empty() || *correlation != *expected) {
     return false;
   }
   auto answer = base::DictValue()
                     .Set("id", *id)
                     .Set("correlationId", *correlation)
-                    .Set("kind", *kind);
-  deliveries_.emplace(*id,
-                      Delivery{*correlation, Phase::kQueued, *kind != "open"});
+                    .Set("kind", *kind)
+                    .Set("attempt", *attempt);
+  deliveries_.emplace(
+      *id, Delivery{*correlation, *attempt, Phase::kQueued, *kind != "open"});
   pending_.push_back(std::move(answer));
   return true;
 }
@@ -106,9 +111,10 @@ base::ListValue NotchAnswerQueue::Drain() {
 }
 
 std::optional<std::string> NotchAnswerQueue::TakeOpenTarget(
-    std::string_view id) {
+    std::string_view id,
+    std::string_view attempt) {
   const auto delivery = deliveries_.find(id);
-  if (delivery == deliveries_.end() ||
+  if (delivery == deliveries_.end() || delivery->second.attempt != attempt ||
       delivery->second.phase != Phase::kDrained || delivery->second.terminal ||
       delivery->second.opening) {
     return std::nullopt;
@@ -122,9 +128,11 @@ std::optional<std::string> NotchAnswerQueue::TakeOpenTarget(
   return *correlation;
 }
 
-bool NotchAnswerQueue::Settle(std::string_view id, bool ok) {
+bool NotchAnswerQueue::Settle(std::string_view id,
+                              std::string_view attempt,
+                              bool ok) {
   auto delivery = deliveries_.find(id);
-  if (delivery == deliveries_.end() ||
+  if (delivery == deliveries_.end() || delivery->second.attempt != attempt ||
       delivery->second.phase != Phase::kDrained) {
     return false;
   }
@@ -136,6 +144,20 @@ bool NotchAnswerQueue::Settle(std::string_view id, bool ok) {
   } else {
     deliveries_.erase(delivery);
   }
+  return true;
+}
+
+bool NotchAnswerQueue::Expire(std::string_view id, std::string_view attempt) {
+  auto delivery = deliveries_.find(id);
+  if (delivery == deliveries_.end() || delivery->second.attempt != attempt ||
+      delivery->second.phase == Phase::kSettled) {
+    return false;
+  }
+  std::erase_if(pending_, [&](const base::DictValue& answer) {
+    return *answer.FindString("id") == id &&
+           *answer.FindString("attempt") == attempt;
+  });
+  deliveries_.erase(delivery);
   return true;
 }
 

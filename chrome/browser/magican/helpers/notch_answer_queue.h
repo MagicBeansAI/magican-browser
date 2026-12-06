@@ -26,14 +26,17 @@ class NotchAnswerQueue {
   base::ListValue VisibleInbox() const;
   bool Enqueue(const base::DictValue& gesture);
   base::ListValue Drain();
-  std::optional<std::string> TakeOpenTarget(std::string_view id);
-  bool Settle(std::string_view id, bool ok);
+  std::optional<std::string> TakeOpenTarget(std::string_view id,
+                                            std::string_view attempt);
+  bool Settle(std::string_view id, std::string_view attempt, bool ok);
+  bool Expire(std::string_view id, std::string_view attempt);
   void Clear();
 
  private:
   enum class Phase { kQueued, kDrained, kSettled };
   struct Delivery {
     std::string correlation;
+    std::string attempt;
     Phase phase;
     bool terminal;
     bool opening = false;

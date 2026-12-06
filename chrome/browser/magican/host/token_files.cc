@@ -152,17 +152,32 @@ base::FilePath ResolveGatewayRuntimeRoot() {
   return GatewayRuntimeRootFrom("", "", settings_root, home);
 }
 
-std::atomic<bool>& GatewayServingFlag() {
-  static std::atomic<bool> serving{false};
-  return serving;
+namespace {
+
+// One writer owns the listener. The low bit is the serving state and the
+// other bits distinguish consecutive serving lifetimes.
+std::atomic<uint64_t>& GatewayServingState() {
+  static std::atomic<uint64_t> state{0};
+  return state;
+}
+
+}  // namespace
+
+uint64_t HostGatewayServingGeneration() {
+  const auto state = GatewayServingState().load(std::memory_order_acquire);
+  return (state & 1u) ? state : 0;
 }
 
 bool HostGatewayServing() {
-  return GatewayServingFlag().load(std::memory_order_acquire);
+  return HostGatewayServingGeneration() != 0;
 }
 
 void SetHostGatewayServing(bool serving) {
-  GatewayServingFlag().store(serving, std::memory_order_release);
+  auto& state = GatewayServingState();
+  if (static_cast<bool>(state.load(std::memory_order_relaxed) & 1u) !=
+      serving) {
+    state.fetch_add(1, std::memory_order_release);
+  }
 }
 
 bool BrowserOwnsHostGateway(const base::FilePath& root) {

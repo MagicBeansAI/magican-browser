@@ -271,7 +271,8 @@ bool NotificationsEnabled() {
 }
 
 bool OwnsProductionNotch() {
-  return host::BrowserOwnsHostGateway(host::ResolveGatewayRuntimeRoot());
+  return host::HostGatewayServing() &&
+         host::BrowserOwnsHostGateway(host::ResolveGatewayRuntimeRoot());
 }
 
 bool Supervise(Channel& channel,
@@ -301,8 +302,9 @@ bool Supervise(Channel& channel,
 
   VLOG(1) << "Magican desktop helper is ready";
   const auto started = base::TimeTicks::Now();
-  const bool notch_only =
-      share_foreground && !desktop_duties && OwnsProductionNotch();
+  const auto gateway_generation = host::HostGatewayServingGeneration();
+  const bool notch_only = share_foreground && !desktop_duties &&
+                          gateway_generation != 0 && OwnsProductionNotch();
   if (notch_only) {
     const auto document = settings::ReadConfigFile(
         settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
@@ -376,6 +378,24 @@ bool Supervise(Channel& channel,
                                  : ScreenActionRunner();
   if (duty_queue) {
     duty_queue->SetNotchEngineReader(MakeConfiguredNotchEngineReader());
+    duty_queue->SetNotchAuthority(
+        base::BindRepeating(
+            [](base::RepeatingCallback<bool()> scope, bool production,
+               const base::FilePath& root) {
+              return scope && scope.Run() &&
+                     (!production ||
+                      (host::ResolveGatewayRuntimeRoot() == root &&
+                       host::BrowserOwnsHostGateway(root)));
+            },
+            engine_scope, notch_only,
+            notch_only ? host::ResolveGatewayRuntimeRoot() : base::FilePath()),
+        notch_only
+            ? base::BindRepeating(
+                  [](uint64_t admitted) {
+                    return host::HostGatewayServingGeneration() == admitted;
+                  },
+                  gateway_generation)
+            : base::RepeatingCallback<bool()>());
   }
   const std::string screen_hud_lease =
       duty_queue ? std::string(duty_queue->HudLease()) : std::string();
@@ -392,17 +412,8 @@ bool Supervise(Channel& channel,
       base::ThreadPool::CreateTaskRunner(
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
            base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}));
-  base::ScopedClosureRunner disconnect_notch;
-  if (notch_only && duty_queue) {
-    PublishNotchDutyQueue(duty_queue);
-    disconnect_notch.ReplaceClosure(base::BindOnce(
-        [](scoped_refptr<DesktopDutyQueue> queue) {
-          queue->Disconnect();
-          PublishNotchDutyQueue(nullptr);
-        },
-        duty_queue));
-  }
   bool connected = true;
+  bool notch_surface_ready = false;
   std::optional<bool> notified_preference;
   if (!checkpoint_surface.empty()) {
     if (surface_label == "notify-overlay") {
@@ -416,6 +427,7 @@ bool Supervise(Channel& channel,
                       ? ReceiveReply(channel, id, deadline)
                       : std::nullopt;
     connected = result.has_value();
+    notch_surface_ready = result && result->kind == Message::Kind::kResult;
     if (result && result->kind == Message::Kind::kError) {
       const std::string* code = result->payload.FindString("code");
       LOG(WARNING) << "Magican desktop checkpoint window refused: "
@@ -442,8 +454,23 @@ bool Supervise(Channel& channel,
     connected = result.has_value();
     if (!result || result->kind != Message::Kind::kResult) {
       notified_preference.reset();
+      notch_surface_ready = false;
     }
     ++id;
+  }
+
+  base::ScopedClosureRunner disconnect_notch;
+  if (notch_only && duty_queue) {
+    connected = connected && notch_surface_ready;
+    if (connected) {
+      PublishNotchDutyQueue(duty_queue);
+      disconnect_notch.ReplaceClosure(base::BindOnce(
+          [](scoped_refptr<DesktopDutyQueue> queue) {
+            queue->Disconnect();
+            PublishNotchDutyQueue(nullptr);
+          },
+          duty_queue));
+    }
   }
 
   const bool has_voice_duty = !voice_duty.empty();
@@ -632,7 +659,7 @@ bool Supervise(Channel& channel,
   };
   std::deque<NotchReply> notch_replies;
   const auto send_notch_part = [&] {
-    if (notch_replies.empty()) {
+    if (notch_replies.empty() || !duty_queue->NotchScopeReady()) {
       return true;
     }
     auto& item = notch_replies.front();
@@ -649,6 +676,12 @@ bool Supervise(Channel& channel,
     const auto part =
         std::string_view(*body).substr(item.offset, kNotchReadChunkBytes);
     const bool last = item.offset + part.size() == body->size();
+    // Partial bytes are inert. Check the pinned publisher immediately before
+    // the final fragment lets Notify consume the snapshot.
+    if (last && !duty_queue->AuthorizeNotchDelivery()) {
+      notch_replies.pop_front();
+      return !notch_only;
+    }
     const auto result =
         request_voice.Run("desktop.notch_read_part",
                           base::DictValue()
@@ -734,6 +767,11 @@ bool Supervise(Channel& channel,
     overlay->SetServing(true);
   }
   while (connected && !ControlClosed(control_fd)) {
+    if (notch_only &&
+        (host::HostGatewayServingGeneration() != gateway_generation ||
+         (duty_queue && duty_queue->NotchRevoked()))) {
+      break;
+    }
     if (!send_overlay()) {
       break;
     }
@@ -745,17 +783,20 @@ bool Supervise(Channel& channel,
       if (state == EngineScopeState::kCurrent &&
           base::TimeTicks::Now() >= next_scope_check) {
         next_scope_check = base::TimeTicks::Now() + kEngineScopeInterval;
+        duty_queue->SetNotchScopeSettled(false);
         engine_scope_status->data.store(EngineScopeState::kChecking);
         if (!base::ThreadPool::PostTask(
                 FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
                 base::BindOnce(
                     [](scoped_refptr<EngineScopeStatus> status,
+                       scoped_refptr<DesktopDutyQueue> queue,
                        base::RepeatingCallback<bool()> scope) {
-                      status->data.store(scope.Run()
-                                             ? EngineScopeState::kCurrent
-                                             : EngineScopeState::kRevoked);
+                      const bool current = scope.Run();
+                      queue->SetNotchScopeSettled(current);
+                      status->data.store(current ? EngineScopeState::kCurrent
+                                                 : EngineScopeState::kRevoked);
                     },
-                    engine_scope_status, engine_scope))) {
+                    engine_scope_status, duty_queue, engine_scope))) {
           break;
         }
       }
