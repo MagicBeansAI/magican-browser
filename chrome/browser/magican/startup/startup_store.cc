@@ -11,6 +11,9 @@
 
 namespace magican::startup {
 
+SealingCipher::SealingCipher() = default;
+SealingCipher::~SealingCipher() = default;
+
 KeyStatus SealingCipher::status() const {
   return status_;
 }
@@ -46,6 +49,9 @@ std::optional<std::string> SealingCipher::Encrypt(std::string_view plaintext) {
 std::optional<std::string> SealingCipher::Decrypt(std::string_view) {
   return std::nullopt;
 }
+
+MemoryStartupStore::MemoryStartupStore() = default;
+MemoryStartupStore::~MemoryStartupStore() = default;
 
 std::optional<StartupRecord> MemoryStartupStore::Read(
     std::string_view profile_id) {
