@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "chrome/browser/magican/startup/startup_exchange.h"
+
 #include "base/containers/span.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
@@ -24,6 +26,12 @@ namespace {
 bool SameBytes(std::string_view left, std::string_view right) {
   return left.size() == right.size() &&
          crypto::SecureMemEqual(base::as_byte_span(left),
+                                base::as_byte_span(right));
+}
+
+bool TagsEqual(const std::array<uint8_t, 32>& left,
+               const std::array<uint8_t, 32>& right) {
+  return crypto::SecureMemEqual(base::as_byte_span(left),
                                 base::as_byte_span(right));
 }
 
@@ -97,7 +105,7 @@ void StartupSession::SetInstallationId(std::string installation_id) {
   }
   for (const uintptr_t key : keys) {
     if (Profile* profile = Find(key)) {
-      Retire(key, profile, std::nullopt);
+      Retire(key, profile, std::nullopt, false);
     }
   }
 }
@@ -132,6 +140,17 @@ void StartupSession::NoteBearer(uintptr_t profile_key, std::string bearer) {
     profile->bearer_tag = crypto::hash::Sha256(bearer);
   }
   std::ranges::fill(bearer, '\0');
+}
+
+void StartupSession::NoteBearerTag(uintptr_t profile_key,
+                                   std::array<uint8_t, 32> tag,
+                                   uint64_t attempt_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(profile_key);
+  if (!profile || profile->attempt_id != attempt_id) {
+    return;
+  }
+  profile->bearer_tag = tag;
 }
 
 void StartupSession::SetMode(uintptr_t profile_key, DisplayMode mode) {
@@ -215,9 +234,12 @@ bool StartupSession::AcceptGrant(uintptr_t profile_key,
   stored.engine_key_id = grant.engine_key_id;
   stored.mac = grant.mac;
   stored.boot_id = grant.boot_id;
+  stored.bearer_tag = profile->bearer_tag;
   profile->grant = std::move(stored);
   profile->ciphertext = std::move(*ciphertext);
   profile->publish_generation++;
+  profile->exchange_attempts = 0;
+  profile->probe_armed = true;
   Notify(profile_key, false);
   // A listener may have retired the grant before this returns.
   if (!profile->grant) {
@@ -264,12 +286,12 @@ StartupSession::GrantConsumeResult StartupSession::ConsumeAuthenticatedGrant(
       !profile->grant->engine_session_generation.empty() &&
       !SameBytes(profile->grant->engine_session_generation,
                  grant.engine_session_generation)) {
-    Retire(profile_key, profile, profile->scope);
+    Retire(profile_key, profile, profile->scope, false);
     return GrantConsumeResult::kRetired;
   }
   if (profile->grant && !profile->grant->engine_key_id.empty() &&
       !SameBytes(profile->grant->engine_key_id, grant.engine_key_id)) {
-    Retire(profile_key, profile, profile->scope);
+    Retire(profile_key, profile, profile->scope, false);
     return GrantConsumeResult::kRetired;
   }
   if (installation_id_.empty()) {
@@ -313,8 +335,10 @@ StartupSession::PrepareOfflineGrantAttempt(uintptr_t profile_key) {
   }
   attempt.ready = true;
   attempt.observed_publish_generation = profile->publish_generation;
-  attempt.body = GrantRequestBody(profile->epoch, profile->profile_nonce,
-                                  process_nonce_hex_, key.key_id);
+  attempt.body =
+      GrantRequestBody(profile->epoch, profile->profile_nonce,
+                       process_nonce_hex_, key.key_id, false,
+                       profile->retired_navigation_id);
   return attempt;
 }
 
@@ -329,11 +353,13 @@ bool StartupSession::TryStartExchange(uintptr_t profile_key) {
   // The engine's OFFLINE_GRANTS stays false in production. Do not post,
   // and do not count the refusal as an attempt.
   if (!offline_grants_enabled_ || !profile || profile->exchange_in_flight ||
-      profile->grant || profile->exchange_attempts >= 2) {
+      profile->grant || profile->pending_retire ||
+      profile->exchange_attempts >= 2) {
     return false;
   }
   profile->exchange_in_flight = true;
   profile->exchange_attempts++;
+  profile->attempt_id++;
   return true;
 }
 
@@ -342,6 +368,22 @@ void StartupSession::FinishExchange(uintptr_t profile_key) {
   if (Profile* profile = Find(profile_key)) {
     profile->exchange_in_flight = false;
   }
+}
+
+void StartupSession::FinishExchangeAttempt(uintptr_t profile_key,
+                                           uint64_t attempt_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(profile_key);
+  if (!profile || profile->attempt_id != attempt_id) {
+    return;
+  }
+  profile->exchange_in_flight = false;
+}
+
+uint64_t StartupSession::exchange_attempt_id(uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile ? profile->attempt_id : 0;
 }
 
 bool StartupSession::AllowsSaved(const StartupDocument& document,
@@ -405,7 +447,9 @@ bool StartupSession::SignOut(const StartupDocument& document, bool allow_dev) {
   if (!profile) {
     return false;
   }
-  return Retire(document.profile_key, profile, std::nullopt);
+  const bool ok = Retire(document.profile_key, profile, std::nullopt, true);
+  MaybeDeliverRetire(document.profile_key);
+  return ok;
 }
 
 bool StartupSession::RetireCredential(const StartupDocument& document,
@@ -424,7 +468,9 @@ bool StartupSession::RetireCredential(const StartupDocument& document,
                               base::as_byte_span(*profile->bearer_tag))) {
     return false;
   }
-  return Retire(document.profile_key, profile, std::nullopt);
+  const bool ok = Retire(document.profile_key, profile, std::nullopt, true);
+  MaybeDeliverRetire(document.profile_key);
+  return ok;
 }
 
 bool StartupSession::ChangeScope(uintptr_t profile_key,
@@ -440,7 +486,9 @@ bool StartupSession::ChangeScope(uintptr_t profile_key,
   if (profile->scope == scope) {
     return true;
   }
-  return Retire(profile_key, profile, std::move(scope));
+  const bool ok = Retire(profile_key, profile, std::move(scope), true);
+  MaybeDeliverRetire(profile_key);
+  return ok;
 }
 
 bool StartupSession::ConfirmRevocation(uintptr_t profile_key) {
@@ -449,7 +497,9 @@ bool StartupSession::ConfirmRevocation(uintptr_t profile_key) {
   if (!profile) {
     return false;
   }
-  return Retire(profile_key, profile, std::nullopt);
+  const bool ok = Retire(profile_key, profile, std::nullopt, true);
+  MaybeDeliverRetire(profile_key);
+  return ok;
 }
 
 bool StartupSession::ReplaceServer(uintptr_t profile_key) {
@@ -603,6 +653,45 @@ RecoveryState StartupSession::recovery_for_testing(
   return profile ? profile->recovery : RecoveryState::kUnknown;
 }
 
+bool StartupSession::probe_armed_for_testing(uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile && profile->probe_armed;
+}
+
+bool StartupSession::pending_retire_for_testing(uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile && profile->pending_retire;
+}
+
+bool StartupSession::retire_in_flight_for_testing(
+    uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile && profile->retire_in_flight;
+}
+
+uint64_t StartupSession::attempt_id_for_testing(uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile ? profile->attempt_id : 0;
+}
+
+int StartupSession::exchange_attempts_for_testing(
+    uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile ? profile->exchange_attempts : 0;
+}
+
+std::optional<int64_t> StartupSession::retired_navigation_for_testing(
+    uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile ? profile->retired_navigation_id : std::nullopt;
+}
+
 StartupSession::Profile* StartupSession::Find(uintptr_t profile_key) {
   const auto it = profiles_.find(profile_key);
   return it == profiles_.end() ? nullptr : &it->second;
@@ -673,7 +762,10 @@ bool StartupSession::Persist(Profile* profile) {
 
 bool StartupSession::Retire(uintptr_t profile_key,
                             Profile* profile,
-                            std::optional<Scope> scope) {
+                            std::optional<Scope> scope,
+                            bool schedule_authority_post) {
+  profile->attempt_id++;
+  profile->exchange_in_flight = false;
   profile->grant.reset();
   profile->bearer_tag.reset();
   profile->ciphertext.clear();
@@ -681,8 +773,25 @@ bool StartupSession::Retire(uintptr_t profile_key,
   profile->epoch++;
   profile->publish_generation++;
   RotateDisplayHandle(profile);
+  if (schedule_authority_post && offline_grants_enabled_) {
+    profile->pending_retire = true;
+    profile->retire_process_nonce = process_nonce_hex_;
+    profile->retire_profile_nonce = profile->profile_nonce;
+    profile->retire_epoch = profile->epoch;
+    if (profile->retire_in_flight) {
+      profile->retire_post_id++;
+      profile->retire_in_flight = false;
+    }
+  }
   Notify(profile_key, true);
   return Persist(profile);
+}
+
+void StartupSession::MaybeDeliverRetire(uintptr_t profile_key) {
+  if (!deliver_retires_) {
+    return;
+  }
+  DeliverPendingRetire(profile_key);
 }
 
 void StartupSession::SyncKey(uintptr_t profile_key, Profile* profile) {
@@ -696,6 +805,8 @@ void StartupSession::SyncKey(uintptr_t profile_key, Profile* profile) {
     return;
   }
   profile->key = key;
+  profile->attempt_id++;
+  profile->exchange_in_flight = false;
   profile->grant.reset();
   profile->ciphertext.clear();
   profile->epoch++;
@@ -766,6 +877,222 @@ StartupRecord StartupSession::ToRecord(const Profile& profile) const {
   return record;
 }
 
+StartupSession::GrantFetchEffect StartupSession::CompleteGrantFetch(
+    uintptr_t profile_key,
+    uint64_t attempt_id,
+    uint64_t observed_publish_generation,
+    std::optional<int> status,
+    std::string body,
+    std::optional<std::array<uint8_t, 32>> bearer_tag,
+    base::Time now) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(profile_key);
+  if (!profile || profile->attempt_id != attempt_id) {
+    return GrantFetchEffect::kNone;
+  }
+  if (observed_publish_generation != profile->publish_generation) {
+    FinishExchangeAttempt(profile_key, attempt_id);
+    return GrantFetchEffect::kNone;
+  }
+  const bool mismatch =
+      bearer_tag && profile->grant && profile->grant->bearer_tag &&
+      !TagsEqual(*bearer_tag, *profile->grant->bearer_tag);
+  if (!status) {
+    if (mismatch) {
+      FinishExchangeAttempt(profile_key, attempt_id);
+      Retire(profile_key, profile, profile->scope, false);
+      return GrantFetchEffect::kNone;
+    }
+    profile->probe_armed = true;
+    FinishExchangeAttempt(profile_key, attempt_id);
+    return GrantFetchEffect::kNone;
+  }
+  const int code = *status;
+  // issue_display_grant records this id only when it returns Ok, which
+  // is HTTP 200. A 4xx or 5xx leaves it for the next authenticating post.
+  if (code >= 200 && code < 300 && profile->grant) {
+    profile->retired_navigation_id.reset();
+  }
+  if (mismatch) {
+    FinishExchangeAttempt(profile_key, attempt_id);
+    Retire(profile_key, profile, profile->scope, false);
+    return GrantFetchEffect::kNone;
+  }
+  if (code == 401) {
+    const bool confirmed = profile->grant && profile->grant->bearer_tag &&
+                           bearer_tag &&
+                           TagsEqual(*profile->grant->bearer_tag, *bearer_tag);
+    if (confirmed || !profile->grant) {
+      FinishExchangeAttempt(profile_key, attempt_id);
+      if (confirmed) {
+        Retire(profile_key, profile, profile->scope, false);
+      }
+      return GrantFetchEffect::kNone;
+    }
+    profile->probe_armed = true;
+    FinishExchangeAttempt(profile_key, attempt_id);
+    return GrantFetchEffect::kNone;
+  }
+  if (code < 200 || code >= 300) {
+    profile->probe_armed = true;
+    FinishExchangeAttempt(profile_key, attempt_id);
+    return GrantFetchEffect::kNone;
+  }
+  const GrantBody parsed = ParseGrantBody(body);
+  if (parsed.kind != GrantBodyKind::kGrant || !bearer_tag) {
+    profile->probe_armed = false;
+    FinishExchangeAttempt(profile_key, attempt_id);
+    return GrantFetchEffect::kNone;
+  }
+  const bool had_grant = profile->grant.has_value();
+  std::string old_generation;
+  std::string old_key;
+  std::string old_install;
+  if (had_grant) {
+    old_generation = profile->grant->engine_session_generation;
+    old_key = profile->grant->engine_key_id;
+    old_install = profile->grant->installation_id;
+  }
+  const auto previous_tag = profile->bearer_tag;
+  NoteBearerTag(profile_key, *bearer_tag, attempt_id);
+  const GrantConsumeResult consumed = ConsumeAuthenticatedGrant(
+      profile_key, parsed.envelope, observed_publish_generation, now);
+  profile = Find(profile_key);
+  if (!profile) {
+    return consumed == GrantConsumeResult::kRetired
+               ? GrantFetchEffect::kStartCold
+               : GrantFetchEffect::kNone;
+  }
+  if (consumed == GrantConsumeResult::kRetired) {
+    return GrantFetchEffect::kStartCold;
+  }
+  // A listener can retire during publish. That bump is a newer attempt.
+  // Restoring the tag or finishing here would undo it.
+  if (profile->attempt_id != attempt_id) {
+    return GrantFetchEffect::kNone;
+  }
+  if (consumed == GrantConsumeResult::kRejected) {
+    profile->bearer_tag = previous_tag;
+  }
+  if (consumed == GrantConsumeResult::kPublished && had_grant &&
+      profile->grant &&
+      SameBytes(profile->grant->engine_session_generation, old_generation) &&
+      SameBytes(profile->grant->engine_key_id, old_key) &&
+      SameBytes(profile->grant->installation_id, old_install)) {
+    profile->probe_armed = false;
+  }
+  if (consumed != GrantConsumeResult::kPublished) {
+    profile->probe_armed = false;
+  }
+  FinishExchangeAttempt(profile_key, attempt_id);
+  return GrantFetchEffect::kNone;
+}
+
+StartupSession::ExchangeTicket StartupSession::BeginRevalidate(
+    uintptr_t profile_key,
+    int64_t navigation_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ExchangeTicket ticket;
+  Profile* profile = Find(profile_key);
+  if (!offline_grants_enabled_ || !profile || !profile->grant ||
+      profile->exchange_in_flight || !profile->probe_armed ||
+      profile->pending_retire || navigation_id <= 0) {
+    return ticket;
+  }
+  const KeyStatus key = cipher_->status();
+  if (!KeyQualifies(key.kind) || key.key_id.empty() ||
+      profile->profile_nonce.empty()) {
+    return ticket;
+  }
+  profile->attempt_id++;
+  profile->exchange_in_flight = true;
+  profile->last_revalidate_navigation = navigation_id;
+  ticket.started = true;
+  ticket.attempt_id = profile->attempt_id;
+  ticket.observed_publish_generation = profile->publish_generation;
+  ticket.body = GrantRequestBody(profile->epoch, profile->profile_nonce,
+                                 process_nonce_hex_, key.key_id, false,
+                                 profile->retired_navigation_id);
+  return ticket;
+}
+
+StartupSession::RetirePost StartupSession::BeginRetirePost(
+    uintptr_t profile_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  RetirePost post;
+  Profile* profile = Find(profile_key);
+  if (!profile || !profile->pending_retire || profile->retire_in_flight) {
+    return post;
+  }
+  profile->retire_in_flight = true;
+  profile->retire_post_id++;
+  std::string key_id;
+  if (const KeyStatus key = cipher_->status(); KeyQualifies(key.kind)) {
+    key_id = key.key_id;
+  }
+  post.started = true;
+  post.retire_post_id = profile->retire_post_id;
+  post.body = GrantRequestBody(profile->retire_epoch,
+                               profile->retire_profile_nonce,
+                               profile->retire_process_nonce, key_id, true,
+                               std::nullopt);
+  return post;
+}
+
+void StartupSession::CompleteRetireFetch(uintptr_t profile_key,
+                                         uint64_t retire_post_id,
+                                         std::optional<int> status) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(profile_key);
+  if (!profile || !profile->pending_retire ||
+      profile->retire_post_id != retire_post_id) {
+    return;
+  }
+  const bool stop =
+      status && (*status == 200 || (*status >= 400 && *status < 500));
+  if (stop) {
+    profile->pending_retire = false;
+  }
+  profile->retire_in_flight = false;
+}
+
+StartupSession::FeedAttachPlan StartupSession::OnFeedAttach(
+    uintptr_t profile_key,
+    int64_t navigation_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  FeedAttachPlan plan;
+  Profile* profile = Find(profile_key);
+  if (!profile) {
+    return plan;
+  }
+  if (!profile->last_revalidate_navigation ||
+      *profile->last_revalidate_navigation != navigation_id) {
+    profile->probe_armed = true;
+  }
+  if (profile->pending_retire) {
+    plan.retire = !profile->retire_in_flight;
+    return plan;
+  }
+  plan.cold = true;
+  plan.revalidate = true;
+  return plan;
+}
+
+void StartupSession::NoteRetiredNavigation(uintptr_t profile_key,
+                                           int64_t navigation_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(profile_key);
+  if (!profile || navigation_id <= 0) {
+    return;
+  }
+  profile->retired_navigation_id = navigation_id;
+}
+
+void StartupSession::EnableProcessRetireDelivery() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  deliver_retires_ = true;
+}
+
 SealingCipher& GetProcessSealingCipher() {
   static base::NoDestructor<SealingCipher> cipher;
   return *cipher;
@@ -778,6 +1105,7 @@ StartupSession& GetStartupSession() {
   static const std::array<uint8_t, 32> nonce = crypto::RandBytesAsArray<32>();
   static base::NoDestructor<StartupSession> session(
       store.get(), &GetProcessSealingCipher(), std::string(), nonce);
+  session->EnableProcessRetireDelivery();
   return *session;
 }
 

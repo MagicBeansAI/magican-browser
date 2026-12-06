@@ -41,4 +41,44 @@ interface MagicanFeedFirst {
   // Async. The page awaits a generation-checked request. This is not a
   // supervisor-control channel.
   Retry(string generation) => (bool accepted);
+
+  // Browser-owned queue for this document. Read stays sync. Claim carries
+  // the request id, the stage, and the admission authority and scope.
+  // Origin, verb, and intent text are not claim arguments.
+  [Sync]
+  QueueRead() => (string rows_json);
+
+  [Sync]
+  QueueEnqueue(string kind,
+               string text,
+               string authority,
+               bool has_scope,
+               string principal,
+               string workspace) => (bool accepted);
+
+  [Sync]
+  QueueInspect(string id, string authority) => (bool found, string text);
+
+  [Sync]
+  QueueCancel(string id, string authority) => (bool canceled);
+
+  [Sync]
+  QueueBind(string id, string authority, string principal, string workspace)
+      => (bool bound);
+
+  [Sync]
+  QueueRefreshSource(string id,
+                     string authority,
+                     string principal,
+                     string workspace) => (bool refreshed);
+
+  // Async. The browser posts the document claim off the UI thread.
+  QueueClaim(string id,
+             string stage,
+             string authority,
+             string principal,
+             string workspace) => (string claim_json);
+
+  [Sync]
+  QueueFinish(string lease, string stage, string receipt_id) => ();
 };

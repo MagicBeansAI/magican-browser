@@ -12,6 +12,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/startup/startup_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
@@ -21,6 +22,7 @@
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "crypto/hash.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "url/gurl.h"
 
@@ -78,12 +80,20 @@ class FeedFirstDocument final
  private:
   ~FeedFirstDocument() override {
     weak_factory_.InvalidateWeakPtrs();
+    // Current() follows the frame. A same-document navigation can move
+    // its id while this claim is still sending. Demote the minted id.
+    if (inflight_claim_navigation_ != 0) {
+      GetStartupSession().DemoteSendingQueueClaims(
+          profile_key_, inflight_claim_navigation_);
+    }
     if (listener_ != 0) {
       GetStartupSession().RemoveListener(listener_);
     }
   }
 
-  StartupDocument Current() const { return Describe(render_frame_host()); }
+  StartupDocument Current() const {
+    return Describe(render_frame_host());
+  }
 
   void OnSession(uintptr_t profile_key, bool auth_lost) {
     if (profile_key != profile_key_ || !client_.is_bound()) {
@@ -120,7 +130,19 @@ class FeedFirstDocument final
     std::move(reply).Run(IsStartupSurface(document, AllowDevOrigin()),
                          IsFeedFirstDocument(document, AllowDevOrigin()));
     if (IsFeedFirstDocument(document, AllowDevOrigin())) {
-      StartOfflineGrantExchange(profile_key_);
+      const StartupSession::FeedAttachPlan plan =
+          GetStartupSession().OnFeedAttach(profile_key_,
+                                          document.navigation_id);
+      if (plan.retire) {
+        DeliverPendingRetire(profile_key_);
+      } else {
+        if (plan.cold) {
+          StartOfflineGrantExchange(profile_key_);
+        }
+        if (plan.revalidate) {
+          StartOfflineGrantRevalidate(profile_key_, document.navigation_id);
+        }
+      }
     }
   }
 
@@ -163,6 +185,130 @@ class FeedFirstDocument final
         Current(), AllowDevOrigin(), expected_bearer));
   }
 
+  void QueueRead(QueueReadCallback reply) override {
+    std::move(reply).Run(
+        GetStartupSession().ReadStartupQueue(Current(), AllowDevOrigin()));
+  }
+
+  void QueueEnqueue(const std::string& kind,
+                    const std::string& text,
+                    const std::string& authority,
+                    bool has_scope,
+                    const std::string& principal,
+                    const std::string& workspace,
+                    QueueEnqueueCallback reply) override {
+    std::optional<Scope> scope;
+    if (has_scope) {
+      scope = Scope{principal, workspace};
+    }
+    std::move(reply).Run(GetStartupSession().EnqueueStartupRequest(
+        Current(), AllowDevOrigin(), kind, text, authority, std::move(scope)));
+  }
+
+  void QueueInspect(const std::string& id,
+                    const std::string& authority,
+                    QueueInspectCallback reply) override {
+    std::optional<std::string> text = GetStartupSession().InspectStartupRequest(
+        Current(), AllowDevOrigin(), id, authority);
+    if (!text) {
+      std::move(reply).Run(false, std::string());
+      return;
+    }
+    std::move(reply).Run(true, std::move(*text));
+  }
+
+  void QueueCancel(const std::string& id,
+                   const std::string& authority,
+                   QueueCancelCallback reply) override {
+    std::move(reply).Run(GetStartupSession().CancelStartupRequest(
+        Current(), AllowDevOrigin(), id, authority));
+  }
+
+  void QueueBind(const std::string& id,
+                 const std::string& authority,
+                 const std::string& principal,
+                 const std::string& workspace,
+                 QueueBindCallback reply) override {
+    std::move(reply).Run(GetStartupSession().BindStartupRequest(
+        Current(), AllowDevOrigin(), id, authority,
+        Scope{principal, workspace}));
+  }
+
+  void QueueRefreshSource(const std::string& id,
+                          const std::string& authority,
+                          const std::string& principal,
+                          const std::string& workspace,
+                          QueueRefreshSourceCallback reply) override {
+    std::move(reply).Run(GetStartupSession().RefreshStartupSource(
+        Current(), AllowDevOrigin(), id, authority,
+        Scope{principal, workspace}));
+  }
+
+  void QueueClaim(const std::string& id,
+                  const std::string& stage,
+                  const std::string& authority,
+                  const std::string& principal,
+                  const std::string& workspace,
+                  QueueClaimCallback reply) override {
+    const StartupDocument document = Current();
+    QueueClaimDecision decision = GetStartupSession().BeginQueueClaim(
+        document, AllowDevOrigin(), id, stage, authority, principal, workspace,
+        document.navigation_id);
+    if (decision.send != QueueClaimSend::kPost) {
+      std::move(reply).Run(std::move(decision.page_json));
+      return;
+    }
+    const int64_t minted = decision.navigation_id;
+    inflight_claim_navigation_ = minted;
+    // A committed navigation can land before the worker sends. Recheck
+    // on this sequence and drop the claim without retiring it.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            &FeedFirstDocument::SendQueueClaimIfCurrent,
+            weak_factory_.GetWeakPtr(), std::string(id), minted,
+            std::move(decision.wire_json),
+            mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(reply),
+                                                        std::string())));
+  }
+
+  void SendQueueClaimIfCurrent(std::string id,
+                               int64_t minted,
+                               std::string wire_json,
+                               QueueClaimCallback reply) {
+    if (Current().navigation_id != minted) {
+      inflight_claim_navigation_ = 0;
+      GetStartupSession().DiscardUnsentQueueClaim(profile_key_, id);
+      std::move(reply).Run(std::string());
+      return;
+    }
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&PostDocumentClaimBlocking, std::move(wire_json)),
+        base::BindOnce(&FeedFirstDocument::OnQueueClaim,
+                       weak_factory_.GetWeakPtr(), std::move(id), minted,
+                       std::move(reply)));
+  }
+
+  void OnQueueClaim(std::string id,
+                    int64_t minted_navigation,
+                    QueueClaimCallback reply,
+                    std::optional<int> status) {
+    std::move(reply).Run(GetStartupSession().FinishQueueClaim(
+        profile_key_, id, minted_navigation, Current().navigation_id, status));
+  }
+
+  void QueueFinish(const std::string& lease,
+                   const std::string& stage,
+                   const std::string& receipt_id,
+                   QueueFinishCallback reply) override {
+    GetStartupSession().FinishStartupRequest(profile_key_, lease, stage,
+                                             receipt_id);
+    std::move(reply).Run();
+  }
+
   void Retry(const std::string& generation, RetryCallback reply) override {
     // Accept or reject from memory. S1 owns the supervisor attempt. A stale
     // generation, origin, subframe or off-the-record document is rejected.
@@ -171,6 +317,9 @@ class FeedFirstDocument final
   }
 
   const uintptr_t profile_key_;
+  // Navigation id of a claim this document minted and has not discarded.
+  // The destructor demotes that row even after Current() has moved on.
+  int64_t inflight_claim_navigation_ = 0;
   uint64_t listener_ = 0;
   mojo::Remote<chrome::mojom::MagicanFeedFirstClient> client_;
   base::WeakPtrFactory<FeedFirstDocument> weak_factory_{this};

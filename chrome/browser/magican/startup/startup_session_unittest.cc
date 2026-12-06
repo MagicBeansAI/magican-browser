@@ -6,6 +6,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 #include "base/containers/span.h"
 #include "base/json/json_reader.h"
@@ -17,6 +18,7 @@
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/startup/startup_exchange.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "crypto/hash.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -540,6 +542,9 @@ class FakeGrantTransport : public credential::FetchTransport {
   std::string authorization;
   std::string url;
   std::string body;
+  bool fail_send = false;
+  int status_code = 200;
+  std::string response = R"({"grant":null})";
 
   base::expected<credential::InboundHttp, std::string> Send(
       const credential::OutboundHttp& request) override {
@@ -549,9 +554,12 @@ class FakeGrantTransport : public credential::FetchTransport {
     if (!request.headers.empty()) {
       authorization = request.headers.front().second;
     }
+    if (fail_send) {
+      return base::unexpected(std::string("down"));
+    }
     credential::InboundHttp http;
-    http.status = 200;
-    http.body = R"({"grant":null})";
+    http.status = status_code;
+    http.body = response;
     return http;
   }
 };
@@ -855,9 +863,16 @@ TEST_F(FeedFirstSessionTest, GrantPostStaysOnLoopbackAndWipesTheBody) {
   FakeSessionSource source;
   FakeGrantTransport transport;
   const GURL engine("http://127.0.0.1:3002");
-  const std::optional<std::string> body = FetchOfflineGrantBody(
+  const std::array<uint8_t, 32> tag =
+      crypto::hash::Sha256(std::string_view("sekret-token"));
+  const std::optional<LoopbackResult> posted = FetchOfflineGrantBody(
       engine, "{\"browserEpoch\":0}", &source, &transport);
-  ASSERT_TRUE(body);
+  ASSERT_TRUE(posted);
+  ASSERT_TRUE(posted->status);
+  ASSERT_TRUE(posted->bearer_tag);
+  EXPECT_EQ(*posted->status, 200);
+  EXPECT_EQ(posted->body, R"({"grant":null})");
+  EXPECT_EQ(*posted->bearer_tag, tag);
   EXPECT_EQ(transport.sends, 1);
   EXPECT_EQ(transport.authorization, "Bearer sekret-token");
   EXPECT_EQ(transport.body.find("sekret-token"), std::string::npos);
@@ -866,22 +881,47 @@ TEST_F(FeedFirstSessionTest, GrantPostStaysOnLoopbackAndWipesTheBody) {
 
   FakeGrantTransport again;
   EXPECT_FALSE(FetchOfflineGrantBody(GURL("https://evil.example/"),
-                                     "{\"browserEpoch\":0}", &source, &again));
+                                     "{\"browserEpoch\":0}", &source,
+                                     &again));
   EXPECT_EQ(again.sends, 0);
-  EXPECT_FALSE(FetchOfflineGrantBody(engine, "sekret-token", &source, &again));
+  EXPECT_FALSE(
+      FetchOfflineGrantBody(engine, "sekret-token", &source, &again));
   EXPECT_EQ(again.sends, 0);
 
+  again.fail_send = true;
+  const std::optional<LoopbackResult> down = FetchOfflineGrantBody(
+      engine, "{\"browserEpoch\":0}", &source, &again);
+  ASSERT_TRUE(down);
+  EXPECT_FALSE(down->status);
+  EXPECT_TRUE(down->body.empty());
+  ASSERT_TRUE(down->bearer_tag);
+  EXPECT_EQ(*down->bearer_tag, tag);
+  EXPECT_EQ(again.sends, 1);
+
+  FakeGrantTransport denied;
+  denied.status_code = 401;
+  denied.response = "nope";
+  const std::optional<LoopbackResult> http = FetchOfflineGrantBody(
+      engine, "{\"browserEpoch\":0}", &source, &denied);
+  ASSERT_TRUE(http);
+  ASSERT_TRUE(http->status);
+  EXPECT_EQ(*http->status, 401);
+  EXPECT_EQ(http->body, "nope");
+  ASSERT_TRUE(http->bearer_tag);
+  EXPECT_EQ(*http->bearer_tag, tag);
+
+  FakeGrantTransport document;
   const std::optional<DocumentClaim> claim = MintDocumentClaim(
-      Doc(), true, "ada", "studio", "process-nonce-0001", "profile-nonce-0001",
-      "req-1", "drop", "a note");
+      Doc(), true, "ada", "studio", "process-nonce-0001",
+      "profile-nonce-0001", "req-1", "drop", "a note");
   ASSERT_TRUE(claim);
-  const std::optional<int> status =
-      PostDocumentClaim(engine, DocumentClaimJson(*claim), &source, &again);
+  const std::optional<int> status = PostDocumentClaim(
+      engine, DocumentClaimJson(*claim), &source, &document);
   ASSERT_TRUE(status);
   EXPECT_EQ(*status, 200);
-  EXPECT_NE(again.url.find("/api/magician/v2/startup/document"),
+  EXPECT_NE(document.url.find("/api/magician/v2/startup/document"),
             std::string::npos);
-  EXPECT_EQ(again.url.find("/startup/accept"), std::string::npos);
+  EXPECT_EQ(document.url.find("/startup/accept"), std::string::npos);
 }
 
 TEST_F(FeedFirstSessionTest, PlatformKeyDoesNotUseAFileFallback) {
@@ -922,6 +962,733 @@ TEST_F(FeedFirstSessionTest, PlatformKeyDoesNotUseAFileFallback) {
   ASSERT_NE(row, nullptr);
   EXPECT_EQ(row->ciphertext.find(kTitle), std::string::npos);
   EXPECT_EQ(sealing.Decrypt(row->ciphertext), std::nullopt);
+}
+
+bool PublishGrant(StartupSession* session,
+                  const char* generation = "gen-a",
+                  char engine_key = 'a',
+                  const char* install = "install-1") {
+  session->NoteBearer(kProfile, std::string("sekret-token"));
+  const GrantEnvelope grant =
+      WireGrant(session, ProjectionJson(kTitle), Hex64(engine_key),
+                generation, install);
+  return session->ConsumeAuthenticatedGrant(
+             kProfile, grant,
+             session->publish_generation_for_testing(kProfile), Now()) ==
+         StartupSession::GrantConsumeResult::kPublished;
+}
+
+std::array<uint8_t, 32> Tag(std::string_view token) {
+  return crypto::hash::Sha256(token);
+}
+
+std::string GrantBodyFor(StartupSession* session,
+                         std::string json,
+                         const char* generation = "gen-a",
+                         char engine_key = 'a',
+                         const char* install = "install-1") {
+  return CamelHttp(WireGrant(session, std::move(json), Hex64(engine_key),
+                             generation, install));
+}
+
+struct RetireCapture {
+  std::string process;
+  std::string profile_nonce;
+  uint64_t epoch = 0;
+  int attempts = 0;
+};
+
+RetireCapture CaptureRetire(StartupSession* session) {
+  RetireCapture captured;
+  captured.process = session->process_nonce();
+  captured.profile_nonce = session->profile_nonce_for_testing(kProfile);
+  captured.epoch = session->epoch_for_testing(kProfile);
+  captured.attempts = session->exchange_attempts_for_testing(kProfile);
+  return captured;
+}
+
+uint64_t ExpectRetirePost(StartupSession* session,
+                          const RetireCapture& before) {
+  EXPECT_TRUE(session->pending_retire_for_testing(kProfile));
+  EXPECT_FALSE(session->retire_in_flight_for_testing(kProfile));
+  EXPECT_EQ(session->exchange_attempts_for_testing(kProfile),
+            before.attempts);
+  StartupSession::RetirePost post = session->BeginRetirePost(kProfile);
+  EXPECT_TRUE(post.started);
+  EXPECT_NE(post.body.find("\"retireAuthority\":true"), std::string::npos);
+  EXPECT_EQ(post.body.find("retiredNavigationId"), std::string::npos);
+  EXPECT_NE(post.body.find(before.process), std::string::npos);
+  EXPECT_NE(post.body.find(before.profile_nonce), std::string::npos);
+  const std::string epoch_field =
+      "\"browserEpoch\":" + base::NumberToString(before.epoch + 1);
+  EXPECT_NE(post.body.find(epoch_field), std::string::npos);
+  return post.retire_post_id;
+}
+
+struct SeenRow {
+  std::string id;
+  std::string stage;
+  std::string kind;
+};
+
+std::vector<SeenRow> SeenRows(StartupSession* session,
+                              const StartupDocument& document) {
+  std::vector<SeenRow> rows;
+  const std::optional<base::Value> value = base::JSONReader::Read(
+      session->ReadStartupQueue(document, true), base::JSON_PARSE_RFC);
+  if (!value || !value->is_list()) {
+    return rows;
+  }
+  for (const base::Value& item : value->GetList()) {
+    if (!item.is_dict()) {
+      continue;
+    }
+    const base::DictValue& dict = item.GetDict();
+    SeenRow row;
+    if (const std::string* id = dict.FindString("id")) {
+      row.id = *id;
+    }
+    if (const std::string* stage = dict.FindString("stage")) {
+      row.stage = *stage;
+    }
+    if (const std::string* kind = dict.FindString("kind")) {
+      row.kind = *kind;
+    }
+    rows.push_back(std::move(row));
+  }
+  return rows;
+}
+
+std::string StageOf(const std::vector<SeenRow>& rows, std::string_view id) {
+  for (const SeenRow& row : rows) {
+    if (row.id == id) {
+      return row.stage;
+    }
+  }
+  return std::string();
+}
+
+QueueClaimDecision ClaimRow(StartupSession* session,
+                            const StartupDocument& document,
+                            std::string_view id,
+                            std::string_view stage,
+                            std::string_view handle,
+                            int64_t navigation_at_send) {
+  return session->BeginQueueClaim(document, true, id, stage, handle, "ada",
+                                  "studio", navigation_at_send);
+}
+
+TEST_F(FeedFirstSessionTest, BearerTagFollowsTheAttemptThatSentIt) {
+  EXPECT_FALSE(session_->RetireCredential(Doc(), true, "sekret-token"));
+  session_->NoteBearer(kProfile, std::string("sekret-token"));
+  EXPECT_FALSE(session_->RetireCredential(Doc(), true, "other-token"));
+  EXPECT_TRUE(session_->RetireCredential(Doc(), true, "sekret-token"));
+
+  session_->SetOfflineGrantsForTesting(true);
+  ASSERT_TRUE(session_->TryStartExchange(kProfile));
+  const uint64_t first = session_->attempt_id_for_testing(kProfile);
+  session_->FinishExchange(kProfile);
+  ASSERT_TRUE(session_->TryStartExchange(kProfile));
+  const uint64_t second = session_->attempt_id_for_testing(kProfile);
+  EXPECT_NE(first, second);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, second,
+                session_->publish_generation_for_testing(kProfile), 200,
+                GrantBodyFor(session_.get(), ProjectionJson(kTitle)),
+                Tag("second-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_EQ(SavedTitle(Context()), kTitle);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, first,
+                session_->publish_generation_for_testing(kProfile), 200,
+                GrantBodyFor(session_.get(), ProjectionJson("OTHER_TITLE")),
+                Tag("first-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_EQ(SavedTitle(Context()), kTitle);
+  EXPECT_EQ(Context().find("OTHER_TITLE"), std::string::npos);
+  EXPECT_FALSE(session_->RetireCredential(Doc(), true, "first-token"));
+  EXPECT_TRUE(session_->RetireCredential(Doc(), true, "second-token"));
+  const StartupSession::RetirePost retire = session_->BeginRetirePost(kProfile);
+  ASSERT_TRUE(retire.started);
+  session_->CompleteRetireFetch(kProfile, retire.retire_post_id, 200);
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+
+  session_->NoteBearer(kProfile, std::string("kept-token"));
+  ASSERT_TRUE(session_->TryStartExchange(kProfile));
+  const uint64_t failed = session_->attempt_id_for_testing(kProfile);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, failed,
+                session_->publish_generation_for_testing(kProfile),
+                std::nullopt, std::string(), Tag("other-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_FALSE(session_->RetireCredential(Doc(), true, "other-token"));
+  EXPECT_TRUE(session_->RetireCredential(Doc(), true, "kept-token"));
+}
+
+TEST_F(FeedFirstSessionTest, MismatchedTagRetiresAndDropsTheBody) {
+  session_->SetOfflineGrantsForTesting(true);
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  const StartupSession::ExchangeTicket ticket =
+      session_->BeginRevalidate(kProfile, 11);
+  ASSERT_TRUE(ticket.started);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, 200,
+                GrantBodyFor(session_.get(), ProjectionJson("OTHER_TITLE")),
+                Tag("other-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_EQ(SavedTitle(Context()), "");
+  EXPECT_EQ(Context().find("OTHER_TITLE"), std::string::npos);
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+  EXPECT_FALSE(session_->RetireCredential(Doc(), true, "sekret-token"));
+  EXPECT_FALSE(session_->RetireCredential(Doc(), true, "other-token"));
+}
+
+TEST_F(FeedFirstSessionTest, RevalidateProbeFollowsStatusAndNavigation) {
+  session_->SetOfflineGrantsForTesting(true);
+  ASSERT_TRUE(session_->TryStartExchange(kProfile));
+  session_->FinishExchange(kProfile);
+  ASSERT_TRUE(session_->TryStartExchange(kProfile));
+  session_->FinishExchange(kProfile);
+  EXPECT_EQ(session_->exchange_attempts_for_testing(kProfile), 2);
+  EXPECT_FALSE(session_->TryStartExchange(kProfile));
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  EXPECT_EQ(session_->exchange_attempts_for_testing(kProfile), 0);
+  EXPECT_TRUE(session_->probe_armed_for_testing(kProfile));
+  session_->NoteRetiredNavigation(kProfile, 11);
+
+  StartupSession::ExchangeTicket ticket =
+      session_->BeginRevalidate(kProfile, 11);
+  ASSERT_TRUE(ticket.started);
+  EXPECT_EQ(session_->exchange_attempts_for_testing(kProfile), 0);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, 200,
+                GrantBodyFor(session_.get(), ProjectionJson(kTitle)),
+                Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_FALSE(session_->probe_armed_for_testing(kProfile));
+  EXPECT_EQ(SavedTitle(Context()), kTitle);
+  EXPECT_FALSE(session_->retired_navigation_for_testing(kProfile));
+  EXPECT_FALSE(session_->TryStartExchange(kProfile));
+  EXPECT_FALSE(session_->BeginRevalidate(kProfile, 11).started);
+
+  EXPECT_FALSE(session_->probe_armed_for_testing(kProfile));
+  session_->OnFeedAttach(kProfile, 11);
+  EXPECT_FALSE(session_->probe_armed_for_testing(kProfile));
+  session_->OnFeedAttach(kProfile, 22);
+  EXPECT_TRUE(session_->probe_armed_for_testing(kProfile));
+
+  session_->NoteRetiredNavigation(kProfile, 11);
+  ticket = session_->BeginRevalidate(kProfile, 22);
+  ASSERT_TRUE(ticket.started);
+  EXPECT_EQ(session_->exchange_attempts_for_testing(kProfile), 0);
+  EXPECT_NE(ticket.body.find("\"retiredNavigationId\":11"),
+            std::string::npos);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, std::nullopt,
+                std::string(), Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_TRUE(session_->probe_armed_for_testing(kProfile));
+  EXPECT_EQ(SavedTitle(Context()), kTitle);
+  EXPECT_EQ(session_->retired_navigation_for_testing(kProfile), 11);
+
+  ticket = session_->BeginRevalidate(kProfile, 22);
+  ASSERT_TRUE(ticket.started);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, 503, std::string(),
+                Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_TRUE(session_->probe_armed_for_testing(kProfile));
+  EXPECT_EQ(SavedTitle(Context()), kTitle);
+  EXPECT_EQ(session_->retired_navigation_for_testing(kProfile), 11);
+
+  session_->NoteRetiredNavigation(kProfile, 11);
+  ticket = session_->BeginRevalidate(kProfile, 22);
+  ASSERT_TRUE(ticket.started);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, 403, std::string(),
+                Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_TRUE(session_->probe_armed_for_testing(kProfile));
+  EXPECT_EQ(SavedTitle(Context()), kTitle);
+  EXPECT_EQ(session_->retired_navigation_for_testing(kProfile), 11);
+
+  ticket = session_->BeginRevalidate(kProfile, 22);
+  ASSERT_TRUE(ticket.started);
+  GrantEnvelope boot =
+      WireGrant(session_.get(), ProjectionJson(kTitle), Hex64('a'), "gen-a",
+                "install-1");
+  boot.boot_id = "boot-9";
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, 200, CamelHttp(boot),
+                Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_EQ(SavedTitle(Context()), kTitle);
+  EXPECT_FALSE(session_->probe_armed_for_testing(kProfile));
+  EXPECT_FALSE(session_->retired_navigation_for_testing(kProfile));
+
+  session_->OnFeedAttach(kProfile, 23);
+  ticket = session_->BeginRevalidate(kProfile, 23);
+  ASSERT_TRUE(ticket.started);
+  GrantEnvelope mismatch =
+      WireGrant(session_.get(), ProjectionJson(kTitle), Hex64('a'), "gen-a",
+                "install-1");
+  mismatch.profile_nonce = std::string(32, 'b');
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, 200,
+                CamelHttp(mismatch), Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_EQ(SavedTitle(Context()), kTitle);
+  EXPECT_FALSE(session_->probe_armed_for_testing(kProfile));
+
+  session_->OnFeedAttach(kProfile, 24);
+  ticket = session_->BeginRevalidate(kProfile, 24);
+  ASSERT_TRUE(ticket.started);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, 200,
+                R"({"grant":null})", Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_EQ(SavedTitle(Context()), kTitle);
+  EXPECT_FALSE(session_->probe_armed_for_testing(kProfile));
+
+  session_->OnFeedAttach(kProfile, 25);
+  ticket = session_->BeginRevalidate(kProfile, 25);
+  ASSERT_TRUE(ticket.started);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, 200, R"({"grant":1})",
+                Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_EQ(SavedTitle(Context()), kTitle);
+  EXPECT_FALSE(session_->probe_armed_for_testing(kProfile));
+  EXPECT_EQ(session_->exchange_attempts_for_testing(kProfile), 0);
+}
+
+TEST_F(FeedFirstSessionTest, RetiredIdentityStartsOneColdExchange) {
+  session_->SetOfflineGrantsForTesting(true);
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  StartupSession::ExchangeTicket ticket =
+      session_->BeginRevalidate(kProfile, 11);
+  ASSERT_TRUE(ticket.started);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, 200,
+                GrantBodyFor(session_.get(), ProjectionJson(kTitle), "gen-b"),
+                Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kStartCold);
+  EXPECT_EQ(SavedTitle(Context()), "");
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+  EXPECT_TRUE(session_->TryStartExchange(kProfile));
+  EXPECT_FALSE(session_->TryStartExchange(kProfile));
+  session_->FinishExchange(kProfile);
+
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  ticket = session_->BeginRevalidate(kProfile, 12);
+  ASSERT_TRUE(ticket.started);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, 200,
+                GrantBodyFor(session_.get(), ProjectionJson(kTitle), "gen-a",
+                             'b'),
+                Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kStartCold);
+  EXPECT_EQ(SavedTitle(Context()), "");
+  EXPECT_TRUE(session_->TryStartExchange(kProfile));
+  EXPECT_FALSE(session_->TryStartExchange(kProfile));
+  session_->FinishExchange(kProfile);
+
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  ticket = session_->BeginRevalidate(kProfile, 13);
+  ASSERT_TRUE(ticket.started);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, 200,
+                GrantBodyFor(session_.get(), ProjectionJson(kTitle), "gen-a",
+                             'a', "install-2"),
+                Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kStartCold);
+  EXPECT_EQ(SavedTitle(Context()), "");
+  EXPECT_EQ(session_->installation_id_for_testing(), "install-2");
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+  EXPECT_TRUE(session_->TryStartExchange(kProfile));
+  EXPECT_FALSE(session_->TryStartExchange(kProfile));
+}
+
+TEST_F(FeedFirstSessionTest, Http401RetiresOnlyTheConfirmedCurrentGrant) {
+  session_->SetOfflineGrantsForTesting(true);
+  ASSERT_TRUE(session_->TryStartExchange(kProfile));
+  const uint64_t cold = session_->attempt_id_for_testing(kProfile);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, cold,
+                session_->publish_generation_for_testing(kProfile), 401,
+                std::string(), Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_EQ(session_->exchange_attempts_for_testing(kProfile), 1);
+  EXPECT_EQ(SavedTitle(Context()), "");
+
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  const StartupSession::ExchangeTicket ticket =
+      session_->BeginRevalidate(kProfile, 11);
+  ASSERT_TRUE(ticket.started);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id - 1,
+                ticket.observed_publish_generation, 401, std::string(),
+                Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_EQ(SavedTitle(Context()), kTitle);
+  EXPECT_FALSE(session_->BeginRevalidate(kProfile, 11).started);
+
+  session_->NoteRetiredNavigation(kProfile, 11);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, ticket.attempt_id,
+                ticket.observed_publish_generation, 401, std::string(),
+                Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_EQ(SavedTitle(Context()), "");
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+  EXPECT_EQ(session_->exchange_attempts_for_testing(kProfile), 0);
+  EXPECT_EQ(session_->retired_navigation_for_testing(kProfile), 11);
+  const StartupSession::OfflineGrantAttempt again =
+      session_->PrepareOfflineGrantAttempt(kProfile);
+  EXPECT_TRUE(again.ready);
+  EXPECT_NE(again.body.find("\"retiredNavigationId\":11"), std::string::npos);
+  session_->NoteBearer(kProfile, std::string("sekret-token"));
+  EXPECT_TRUE(session_->TryStartExchange(kProfile));
+}
+
+TEST_F(FeedFirstSessionTest, ScheduledRetirePostsTheCapturedNonce) {
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  EXPECT_TRUE(session_->SignOut(Doc(), true));
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+  EXPECT_EQ(SavedTitle(Context()), "");
+
+  session_->SetOfflineGrantsForTesting(true);
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  RetireCapture before = CaptureRetire(session_.get());
+  EXPECT_TRUE(session_->SignOut(Doc(), true));
+  EXPECT_EQ(SavedTitle(Context()), "");
+  uint64_t post = ExpectRetirePost(session_.get(), before);
+  session_->CompleteRetireFetch(kProfile, post, 200);
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  before = CaptureRetire(session_.get());
+  EXPECT_TRUE(
+      session_->RetireCredential(Doc(), true, "sekret-token"));
+  EXPECT_EQ(SavedTitle(Context()), "");
+  post = ExpectRetirePost(session_.get(), before);
+  session_->CompleteRetireFetch(kProfile, post, 200);
+
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  before = CaptureRetire(session_.get());
+  EXPECT_TRUE(session_->ConfirmRevocation(kProfile));
+  EXPECT_EQ(SavedTitle(Context()), "");
+  post = ExpectRetirePost(session_.get(), before);
+  session_->CompleteRetireFetch(kProfile, post, 200);
+
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  before = CaptureRetire(session_.get());
+  EXPECT_TRUE(session_->ReplaceServer(kProfile));
+  EXPECT_EQ(SavedTitle(Context()), "");
+  post = ExpectRetirePost(session_.get(), before);
+  session_->CompleteRetireFetch(kProfile, post, 200);
+
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  before = CaptureRetire(session_.get());
+  EXPECT_TRUE(session_->ChangeScope(kProfile, Scope{"ada", "other"}));
+  EXPECT_EQ(SavedTitle(Context()), "");
+  post = ExpectRetirePost(session_.get(), before);
+  session_->CompleteRetireFetch(kProfile, post, 200);
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+}
+
+TEST_F(FeedFirstSessionTest, RetireCompletionStopsWithoutPublishing) {
+  session_->SetOfflineGrantsForTesting(true);
+  EXPECT_FALSE(session_->probe_armed_for_testing(kProfile));
+  EXPECT_TRUE(session_->ConfirmRevocation(kProfile));
+  StartupSession::RetirePost post = session_->BeginRetirePost(kProfile);
+  ASSERT_TRUE(post.started);
+  session_->CompleteRetireFetch(kProfile, post.retire_post_id, 200);
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+  EXPECT_FALSE(session_->probe_armed_for_testing(kProfile));
+  EXPECT_EQ(SavedTitle(Context()), "");
+  EXPECT_EQ(session_->exchange_attempts_for_testing(kProfile), 0);
+
+  EXPECT_TRUE(session_->ConfirmRevocation(kProfile));
+  post = session_->BeginRetirePost(kProfile);
+  session_->CompleteRetireFetch(kProfile, post.retire_post_id, 401);
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+  EXPECT_FALSE(session_->probe_armed_for_testing(kProfile));
+  session_->NoteBearer(kProfile, std::string("sekret-token"));
+  EXPECT_TRUE(session_->TryStartExchange(kProfile));
+  session_->FinishExchange(kProfile);
+
+  EXPECT_TRUE(session_->ConfirmRevocation(kProfile));
+  post = session_->BeginRetirePost(kProfile);
+  session_->CompleteRetireFetch(kProfile, post.retire_post_id, 400);
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+
+  EXPECT_TRUE(session_->ConfirmRevocation(kProfile));
+  post = session_->BeginRetirePost(kProfile);
+  session_->CompleteRetireFetch(kProfile, post.retire_post_id, 409);
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+
+  const int attempts = session_->exchange_attempts_for_testing(kProfile);
+  EXPECT_TRUE(session_->ConfirmRevocation(kProfile));
+  post = session_->BeginRetirePost(kProfile);
+  const StartupSession::FeedAttachPlan busy =
+      session_->OnFeedAttach(kProfile, 11);
+  EXPECT_FALSE(busy.retire);
+  EXPECT_FALSE(busy.cold);
+  EXPECT_FALSE(busy.revalidate);
+  session_->CompleteRetireFetch(kProfile, post.retire_post_id, std::nullopt);
+  EXPECT_TRUE(session_->pending_retire_for_testing(kProfile));
+  EXPECT_FALSE(session_->retire_in_flight_for_testing(kProfile));
+  EXPECT_EQ(session_->exchange_attempts_for_testing(kProfile), attempts);
+  const StartupSession::FeedAttachPlan again =
+      session_->OnFeedAttach(kProfile, 11);
+  EXPECT_TRUE(again.retire);
+  EXPECT_FALSE(again.cold);
+  EXPECT_FALSE(again.revalidate);
+
+  post = session_->BeginRetirePost(kProfile);
+  ASSERT_TRUE(post.started);
+  session_->CompleteRetireFetch(kProfile, post.retire_post_id, 503);
+  EXPECT_TRUE(session_->pending_retire_for_testing(kProfile));
+  EXPECT_FALSE(session_->retire_in_flight_for_testing(kProfile));
+  const StartupSession::FeedAttachPlan retry =
+      session_->OnFeedAttach(kProfile, 12);
+  EXPECT_TRUE(retry.retire);
+  EXPECT_FALSE(retry.cold);
+  EXPECT_FALSE(retry.revalidate);
+  EXPECT_EQ(session_->exchange_attempts_for_testing(kProfile), attempts);
+  EXPECT_EQ(SavedTitle(Context()), "");
+}
+
+TEST_F(FeedFirstSessionTest, LateReplyAfterFailedSignOutDoesNotPublish) {
+  MemoryStartupStore memory;
+  FailNextWrite store(&memory);
+  FakeCipher cipher;
+  cipher.key = {KeyKind::kKeychain, "key-1"};
+  StartupSession session(&store, &cipher, "install-1", Nonce(7));
+  session.Touch(kProfile, "profile-a");
+  session.SetOfflineGrantsForTesting(true);
+  ASSERT_TRUE(PublishGrant(&session));
+  const StartupSession::ExchangeTicket ticket =
+      session.BeginRevalidate(kProfile, 11);
+  ASSERT_TRUE(ticket.started);
+  const uint64_t old_attempt = ticket.attempt_id;
+  const uint64_t seen = ticket.observed_publish_generation;
+  store.fail_next = true;
+  EXPECT_FALSE(session.SignOut(Doc(), true));
+  EXPECT_EQ(SavedTitle(session.ContextJson(Doc(), true, Now())), "");
+  EXPECT_EQ(session.CompleteGrantFetch(
+                kProfile, old_attempt, seen, 200,
+                GrantBodyFor(&session, ProjectionJson("OTHER_TITLE")),
+                Tag("sekret-token"), Now()),
+            StartupSession::GrantFetchEffect::kNone);
+  const std::string hidden = session.ContextJson(Doc(), true, Now());
+  EXPECT_EQ(SavedTitle(hidden), "");
+  EXPECT_EQ(hidden.find("OTHER_TITLE"), std::string::npos);
+  EXPECT_EQ(hidden.find(kTitle), std::string::npos);
+
+  StartupSession restarted(&memory, &cipher, "install-1", Nonce(8));
+  restarted.Touch(kProfile, "profile-a");
+  const std::string json = restarted.ContextJson(Doc(), true, Now());
+  EXPECT_EQ(SavedTitle(json), "");
+  EXPECT_EQ(json.find(kTitle), std::string::npos);
+  EXPECT_EQ(json.find("OTHER_TITLE"), std::string::npos);
+  EXPECT_EQ(cipher.decrypts, 0);
+}
+
+TEST_F(FeedFirstSessionTest, QueueClaimUsesTheRowAndNotARendererVerb) {
+  StartupDocument home = Doc();
+  home.query = "view=goals";
+  const std::string handle = Handle();
+  const Scope scope{"ada", "studio"};
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      home, true, "drop", "first note", handle, scope));
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      home, true, "drop", "second note", handle, scope));
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      home, true, "teach", "teach note", handle, scope));
+  const std::vector<SeenRow> rows = SeenRows(session_.get(), home);
+  ASSERT_EQ(rows.size(), 3u);
+  EXPECT_EQ(rows[0].id.find("q1-"), 0u);
+  EXPECT_EQ(rows[0].id.find(':'), std::string::npos);
+  const std::string listed = session_->ReadStartupQueue(home, true);
+  EXPECT_EQ(listed.find("first note"), std::string::npos);
+  EXPECT_EQ(session_->InspectStartupRequest(home, true, rows[0].id, handle),
+            "first note");
+
+  const QueueClaimDecision checking =
+      ClaimRow(session_.get(), home, rows[0].id, "checking", handle,
+               home.navigation_id);
+  EXPECT_EQ(checking.send, QueueClaimSend::kReady);
+  EXPECT_TRUE(checking.wire_json.empty());
+  const std::optional<base::DictValue> checking_json =
+      base::JSONReader::ReadDict(checking.page_json, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(checking_json);
+  const base::Value* checking_work = checking_json->Find("work");
+  ASSERT_TRUE(checking_work);
+  EXPECT_TRUE(checking_work->is_none());
+  EXPECT_EQ(ClaimRow(session_.get(), home, rows[0].id, "queued", handle,
+                     home.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+  const std::string* checking_lease = checking_json->FindString("lease");
+  ASSERT_TRUE(checking_lease);
+  session_->FinishStartupRequest(kProfile, *checking_lease, "queued", "");
+
+  EXPECT_EQ(ClaimRow(session_.get(), home, rows[1].id, "queued", handle,
+                     home.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+  const QueueClaimDecision teach =
+      ClaimRow(session_.get(), home, rows[2].id, "queued", handle,
+               home.navigation_id);
+  EXPECT_EQ(teach.send, QueueClaimSend::kPost);
+  EXPECT_NE(teach.wire_json.find("\"operation\":\"teach\""),
+            std::string::npos);
+  const std::optional<base::DictValue> teach_json =
+      base::JSONReader::ReadDict(teach.page_json, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(teach_json);
+  const std::string* teach_lease = teach_json->FindString("lease");
+  ASSERT_TRUE(teach_lease);
+  session_->FinishStartupRequest(kProfile, *teach_lease, "queued", "");
+
+  const QueueClaimDecision posted =
+      ClaimRow(session_.get(), home, rows[0].id, "queued", handle,
+               home.navigation_id);
+  EXPECT_EQ(posted.send, QueueClaimSend::kPost);
+  EXPECT_NE(posted.wire_json.find("\"operation\":\"drop\""),
+            std::string::npos);
+  EXPECT_EQ(posted.wire_json.find("\"operation\":\"teach\""),
+            std::string::npos);
+  EXPECT_EQ(posted.wire_json.find("first note"), std::string::npos);
+  EXPECT_NE(posted.wire_json.find("\"intentDigest\":"), std::string::npos);
+  EXPECT_NE(posted.wire_json.find(session_->process_nonce()),
+            std::string::npos);
+  const std::optional<base::DictValue> page =
+      base::JSONReader::ReadDict(posted.page_json, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(page);
+  const base::DictValue* work = page->FindDict("work");
+  ASSERT_TRUE(work);
+  EXPECT_EQ(*work->FindString("text"), "first note");
+  EXPECT_EQ(*work->FindString("source"),
+            std::string(chrome::kPackagedMagicanUiOrigin) +
+                "/home?view=goals");
+  EXPECT_EQ(posted.page_json.find(session_->process_nonce()),
+            std::string::npos);
+  EXPECT_EQ(Context().find(session_->process_nonce()), std::string::npos);
+  EXPECT_EQ(Context().find("processNonce"), std::string::npos);
+
+  const std::string accepted = session_->FinishQueueClaim(
+      kProfile, rows[0].id, posted.navigation_id, home.navigation_id, 200);
+  EXPECT_NE(accepted.find("\"source\":"), std::string::npos);
+  EXPECT_EQ(accepted.find(session_->process_nonce()), std::string::npos);
+  const std::string* lease = page->FindString("lease");
+  ASSERT_TRUE(lease);
+  session_->FinishStartupRequest(kProfile, *lease, "queued", "");
+  EXPECT_TRUE(session_->CancelStartupRequest(
+      home, true, rows[0].id, handle));
+  EXPECT_TRUE(session_->CancelStartupRequest(
+      home, true, rows[1].id, handle));
+
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      home, true, "drop", "status note", handle, scope));
+  std::string status_id;
+  for (const SeenRow& row : SeenRows(session_.get(), home)) {
+    if (row.stage == "queued" && row.kind == "drop") {
+      status_id = row.id;
+    }
+  }
+  ASSERT_FALSE(status_id.empty());
+  for (const std::optional<int> status :
+       {std::optional<int>(400), std::optional<int>(409),
+        std::optional<int>()}) {
+    const QueueClaimDecision sent =
+        ClaimRow(session_.get(), home, status_id, "queued", handle,
+                 home.navigation_id);
+    ASSERT_EQ(sent.send, QueueClaimSend::kPost);
+    EXPECT_TRUE(session_
+                    ->FinishQueueClaim(kProfile, status_id, sent.navigation_id,
+                                       home.navigation_id, status)
+                    .empty());
+    EXPECT_EQ(StageOf(SeenRows(session_.get(), home), status_id), "queued");
+    EXPECT_FALSE(session_->retired_navigation_for_testing(kProfile));
+  }
+
+  const QueueClaimDecision early =
+      ClaimRow(session_.get(), home, status_id, "queued", handle, 99);
+  EXPECT_EQ(early.send, QueueClaimSend::kNone);
+  EXPECT_FALSE(session_->retired_navigation_for_testing(kProfile));
+  EXPECT_EQ(StageOf(SeenRows(session_.get(), home), status_id), "queued");
+
+  const QueueClaimDecision minted =
+      ClaimRow(session_.get(), home, status_id, "queued", handle,
+               home.navigation_id);
+  ASSERT_EQ(minted.send, QueueClaimSend::kPost);
+  EXPECT_TRUE(session_
+                  ->FinishQueueClaim(kProfile, status_id, minted.navigation_id,
+                                     99, 200)
+                  .empty());
+  EXPECT_EQ(session_->retired_navigation_for_testing(kProfile),
+            home.navigation_id);
+  EXPECT_EQ(session_->InspectStartupRequest(home, true, status_id, handle),
+            "status note");
+  EXPECT_EQ(StageOf(SeenRows(session_.get(), home), status_id),
+            "needs-source");
+  const StartupSession::OfflineGrantAttempt next =
+      session_->PrepareOfflineGrantAttempt(kProfile);
+  EXPECT_TRUE(next.ready);
+  EXPECT_NE(next.body.find("\"retiredNavigationId\":11"), std::string::npos);
+
+  const StartupDocument drops = Doc("/drops");
+  EXPECT_FALSE(IsFeedFirstDocument(drops, true));
+  EXPECT_FALSE(session_->EnqueueStartupRequest(
+      drops, true, "drop", "nope", handle, scope));
+  EXPECT_EQ(ClaimRow(session_.get(), drops, rows[0].id, "queued", handle,
+                     drops.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+  EXPECT_FALSE(session_->AllowsSaved(drops, true, handle, "rev-1", Now()));
+}
+
+TEST_F(FeedFirstSessionTest, InFlightClaimDemotesWithoutRetiring) {
+  const StartupDocument home = Doc();
+  const std::string handle = Handle();
+  const Scope scope{"ada", "studio"};
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      home, true, "drop", "pending note", handle, scope));
+  const std::vector<SeenRow> rows = SeenRows(session_.get(), home);
+  ASSERT_EQ(rows.size(), 1u);
+  const std::string& id = rows[0].id;
+  const QueueClaimDecision sent =
+      ClaimRow(session_.get(), home, id, "queued", handle, home.navigation_id);
+  ASSERT_EQ(sent.send, QueueClaimSend::kPost);
+  session_->DemoteSendingQueueClaims(kProfile, 99);
+  EXPECT_EQ(StageOf(SeenRows(session_.get(), home), id), "sending");
+  EXPECT_EQ(ClaimRow(session_.get(), home, id, "checking", handle,
+                     home.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+  session_->DemoteSendingQueueClaims(kProfile, home.navigation_id);
+  EXPECT_EQ(StageOf(SeenRows(session_.get(), home), id), "checking");
+  EXPECT_FALSE(session_->retired_navigation_for_testing(kProfile));
+  EXPECT_EQ(session_->InspectStartupRequest(home, true, id, handle),
+            "pending note");
+  EXPECT_EQ(ClaimRow(session_.get(), home, id, "checking", handle,
+                     home.navigation_id)
+                .send,
+            QueueClaimSend::kReady);
 }
 
 }  // namespace

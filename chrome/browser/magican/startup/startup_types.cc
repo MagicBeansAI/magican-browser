@@ -458,7 +458,9 @@ GrantBody ParseGrantBody(std::string_view json) {
 std::string GrantRequestBody(uint64_t epoch,
                              std::string_view profile_nonce,
                              std::string_view process_nonce,
-                             std::string_view key_id) {
+                             std::string_view key_id,
+                             bool retire_authority,
+                             std::optional<int64_t> retired_navigation_id) {
   base::DictValue body;
   if (epoch <= static_cast<uint64_t>(std::numeric_limits<int>::max())) {
     body.Set("browserEpoch", static_cast<int>(epoch));
@@ -468,6 +470,17 @@ std::string GrantRequestBody(uint64_t epoch,
   body.Set("profileNonce", std::string(profile_nonce));
   body.Set("processNonce", std::string(process_nonce));
   body.Set("keyId", std::string(key_id));
+  if (retire_authority) {
+    body.Set("retireAuthority", true);
+  }
+  if (retired_navigation_id && *retired_navigation_id > 0) {
+    const int64_t id = *retired_navigation_id;
+    if (id <= static_cast<int64_t>(std::numeric_limits<int>::max())) {
+      body.Set("retiredNavigationId", static_cast<int>(id));
+    } else {
+      body.Set("retiredNavigationId", static_cast<double>(id));
+    }
+  }
   return base::WriteJson(body).value_or(std::string());
 }
 

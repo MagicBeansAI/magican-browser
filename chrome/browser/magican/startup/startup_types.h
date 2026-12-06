@@ -173,10 +173,15 @@ bool IsFeedFirstDocument(const StartupDocument& document, bool allow_dev);
 // The grant object, or the HTTP body `{"grant": ...}`. A JSON null grant
 // is withheld. Disagreeing camelCase and snake_case values are malformed.
 GrantBody ParseGrantBody(std::string_view json);
-std::string GrantRequestBody(uint64_t epoch,
-                             std::string_view profile_nonce,
-                             std::string_view process_nonce,
-                             std::string_view key_id);
+// `retire_authority` and `retired_navigation_id` are omitted when they
+// would not change the engine. Absence of the navigation id deletes nothing.
+std::string GrantRequestBody(
+    uint64_t epoch,
+    std::string_view profile_nonce,
+    std::string_view process_nonce,
+    std::string_view key_id,
+    bool retire_authority = false,
+    std::optional<int64_t> retired_navigation_id = std::nullopt);
 
 // Null unless this is a primary main frame on /home, /feed, or /drops,
 // the operation is do, teach, or drop, and both nonces are tokens of

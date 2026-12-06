@@ -1,0 +1,49 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_QUEUE_H_
+#define CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_QUEUE_H_
+
+#include <stdint.h>
+
+#include <optional>
+#include <string>
+
+#include "chrome/browser/magican/startup/startup_types.h"
+
+namespace magican::startup {
+
+// One in-memory row. The browser process drops the queue on quit.
+// `text` never leaves the browser on read(). The page claim carries
+// `source` only after a queued claim is posted.
+struct StartupQueueRow {
+  std::string id;
+  std::string kind;
+  std::string text;
+  std::string authority;
+  std::optional<Scope> scope;
+  uint64_t sequence = 0;
+  std::string stage;
+  std::optional<int64_t> navigation_id;
+  int64_t created_navigation = 0;
+  std::string lease;
+  std::string source;
+  std::string page_json;
+};
+
+// `kReady` is a checking lease. `kPost` still has to be sent. `kNone`
+// is a null claim. A navigation change before send is `kNone` and does
+// not record `retiredNavigationId`.
+enum class QueueClaimSend { kNone, kPost, kReady };
+
+struct QueueClaimDecision {
+  QueueClaimSend send = QueueClaimSend::kNone;
+  std::string page_json;
+  std::string wire_json;
+  int64_t navigation_id = 0;
+};
+
+}  // namespace magican::startup
+
+#endif  // CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_QUEUE_H_

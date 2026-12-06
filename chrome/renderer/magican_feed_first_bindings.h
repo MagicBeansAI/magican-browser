@@ -71,6 +71,16 @@ class FeedFirstBindings final : public content::RenderFrameObserver,
   void RetireCredential(gin::Arguments* arguments);
   void Retry(gin::Arguments* arguments);
   void RetryDone(v8::Global<v8::Promise::Resolver> resolver, bool accepted);
+  void QueueRead(gin::Arguments* arguments);
+  void QueueEnqueue(gin::Arguments* arguments);
+  void QueueInspect(gin::Arguments* arguments);
+  void QueueCancel(gin::Arguments* arguments);
+  void QueueBind(gin::Arguments* arguments);
+  void QueueRefreshSource(gin::Arguments* arguments);
+  void QueueClaim(gin::Arguments* arguments);
+  void QueueClaimDone(v8::Global<v8::Promise::Resolver> resolver,
+                      const std::string& claim_json);
+  void QueueFinish(gin::Arguments* arguments);
 
   void ContextChanged() override;
   void AuthLost() override;
