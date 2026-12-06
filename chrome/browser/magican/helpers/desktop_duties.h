@@ -53,6 +53,16 @@ void PostLocalAssist(bool hud);
 // browserAssistProbe token.
 void DispatchDesktopAssistProbe(const base::DictValue& payload);
 
+// The helper asked for the action catalog or the page's get_config.
+// A missing settings document fails get_config. The catalog falls back
+// to the local copy. Neither call installs a probe.
+void DispatchDesktopAssistCatalog(const base::DictValue& payload);
+void DispatchDesktopAssistConfig(const base::DictValue& payload);
+
+// Starts or pauses the helper's passive chip. `running` is false before
+// this process owns the tap. A missing policy stops the chip.
+void PostAssistWatch(bool running, bool paused);
+
 // Called on the browser UI sequence once the shell owner exists. The
 // supervisor posts authenticated helper requests back to that sequence.
 using OpenDesktopPath = base::RepeatingCallback<bool(std::string_view)>;

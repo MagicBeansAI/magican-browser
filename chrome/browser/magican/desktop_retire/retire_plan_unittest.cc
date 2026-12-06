@@ -540,5 +540,17 @@ TEST(DesktopRetirePlanTest, NeverReplacedWhileAnUnverifiedCopyExists) {
             std::vector<std::string>{"/Applications/Magican.app"});
 }
 
+TEST(DesktopRetirePlanTest, HiddenLoginItemNeverRegistersTheService) {
+  const HiddenLoginItem idle = PlanHiddenLoginItem(false);
+  EXPECT_TRUE(idle.install_hidden);
+  EXPECT_FALSE(idle.unregister_service);
+  EXPECT_FALSE(idle.call_register);
+
+  const HiddenLoginItem enabled = PlanHiddenLoginItem(true);
+  EXPECT_TRUE(enabled.install_hidden);
+  EXPECT_TRUE(enabled.unregister_service);
+  EXPECT_FALSE(enabled.call_register);
+}
+
 }  // namespace
 }  // namespace magican::desktop_retire

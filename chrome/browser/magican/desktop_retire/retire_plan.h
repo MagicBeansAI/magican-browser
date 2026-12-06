@@ -433,6 +433,23 @@ enum class RollbackStep {
 };
 std::vector<RollbackStep> PlanRollback(const RetireRecord& record);
 
+// One hidden login item. An enabled SMAppService registration is removed
+// in the same step. call_register stays false: that registration can open
+// windows, and a second launcher would start a second copy.
+struct HiddenLoginItem {
+  bool install_hidden = false;
+  bool unregister_service = false;
+  bool call_register = false;
+};
+
+inline HiddenLoginItem PlanHiddenLoginItem(bool service_enabled) {
+  HiddenLoginItem plan;
+  plan.install_hidden = true;
+  plan.unregister_service = service_enabled;
+  plan.call_register = false;
+  return plan;
+}
+
 }  // namespace magican::desktop_retire
 
 #endif  // CHROME_BROWSER_MAGICAN_DESKTOP_RETIRE_RETIRE_PLAN_H_

@@ -5,9 +5,11 @@
 #ifndef CHROME_BROWSER_MAGICAN_HELPERS_ASSIST_GENERATE_H_
 #define CHROME_BROWSER_MAGICAN_HELPERS_ASSIST_GENERATE_H_
 
+#include <optional>
 #include <string_view>
 
 #include "base/functional/function_ref.h"
+#include "base/values.h"
 #include "chrome/browser/magican/common/contextual_assist_target.h"
 #include "chrome/browser/magican/helpers/assist_bridge.h"
 
@@ -19,6 +21,11 @@ bool AdmitAssistMenuProbe(
     std::string_view token,
     base::FunctionRef<bool(base::DictValue, base::DictValue,
                            base::OnceClosure)> admit);
+
+// The states list, or nullopt when the fetch fails. Timeout is 1500 ms.
+// Assist being disabled does not refuse this read. The session is the one
+// action submissions already use.
+std::optional<base::ListValue> FetchAssistActionCatalog();
 
 // Catalog reads and action submissions use the same engine session.
 using AssistFetch = base::RepeatingCallback<std::optional<base::DictValue>(

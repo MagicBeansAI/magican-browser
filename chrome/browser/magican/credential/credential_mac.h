@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/time/time.h"
 #include "base/types/expected.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/magican/credential/credential_request.h"
@@ -29,6 +30,10 @@ std::unique_ptr<FetchTransport> CreateUrlSessionTransport(bool direct);
 // The contextual-writing service may wait for a model response. Keep the
 // ordinary credential broker budget unchanged.
 std::unique_ptr<FetchTransport> CreateUrlSessionTransportForAssist();
+// Catalog reads fail closed at Desktop's 1500 ms. The model wait stays on
+// CreateUrlSessionTransportForAssist.
+std::unique_ptr<FetchTransport> CreateUrlSessionTransportForBudget(
+    base::TimeDelta budget);
 std::unique_ptr<TccStatusSource> CreateMacTccStatus();
 
 // Native browser sync only. The credential broker uses its own service policy.

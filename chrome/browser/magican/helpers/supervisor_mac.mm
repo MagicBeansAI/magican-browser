@@ -180,6 +180,14 @@ void DispatchEvent(const Message& message,
     DispatchDesktopAssistProbe(message.payload);
     return;
   }
+  if (message.name == kAssistCatalogEvent) {
+    DispatchDesktopAssistCatalog(message.payload);
+    return;
+  }
+  if (message.name == kAssistConfigEvent) {
+    DispatchDesktopAssistConfig(message.payload);
+    return;
+  }
   if (message.name == "desktop.shell.request") {
     DispatchDesktopShellRequest(message.payload);
     return;
@@ -739,6 +747,7 @@ class SupervisorMac final : public Supervisor {
 
   ~SupervisorMac() override {
     refresh_.Stop();
+    watch_refresh_.Stop();
     retry_.Stop();
     weak_factory_.InvalidateWeakPtrs();
     StopAttempt();
@@ -771,15 +780,30 @@ class SupervisorMac final : public Supervisor {
   }
 
   void SetShortcutRecording(bool recording) override {
+    recording_ = recording;
     if (gesture_tap_) {
       gesture_tap_->SetRecording(recording);
+    }
+    if (assist_owned_) {
+      PostAssistWatch(/*running=*/true, recording_);
     }
   }
 
  private:
   void OnHostGatewayOwner(bool owns) {
-    if (owns && gesture_tap_) {
-      gesture_tap_->EnableAssist();
+    if (!owns || !gesture_tap_ || assist_owned_) {
+      return;
+    }
+    gesture_tap_->EnableAssist();
+    assist_owned_ = true;
+    PostAssistWatch(/*running=*/true, recording_);
+    watch_refresh_.Start(FROM_HERE, base::Seconds(5), this,
+                         &SupervisorMac::RefreshAssistWatch);
+  }
+
+  void RefreshAssistWatch() {
+    if (assist_owned_) {
+      PostAssistWatch(/*running=*/true, recording_);
     }
   }
 
@@ -862,16 +886,21 @@ class SupervisorMac final : public Supervisor {
           base::BindRepeating(&GestureQueue::Push, gestures_),
           base::BindRepeating(&OpenLocalAssist));
       // Right Option stays voice-only, so it does not read the owner file.
+      // A replacement tap keeps an ownership the browser already confirmed.
       if (gesture_tap_ && !right_option_) {
-        base::ThreadPool::PostTaskAndReplyWithResult(
-            FROM_HERE,
-            {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-            base::BindOnce([]() -> bool {
-              return magican::host::BrowserOwnsHostGateway(
-                  magican::host::ResolveGatewayRuntimeRoot());
-            }),
-            base::BindOnce(&SupervisorMac::OnHostGatewayOwner,
-                           weak_factory_.GetWeakPtr()));
+        if (assist_owned_) {
+          gesture_tap_->EnableAssist();
+        } else {
+          base::ThreadPool::PostTaskAndReplyWithResult(
+              FROM_HERE,
+              {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+              base::BindOnce([]() -> bool {
+                return magican::host::BrowserOwnsHostGateway(
+                    magican::host::ResolveGatewayRuntimeRoot());
+              }),
+              base::BindOnce(&SupervisorMac::OnHostGatewayOwner,
+                             weak_factory_.GetWeakPtr()));
+        }
       }
     }
   }
@@ -995,6 +1024,8 @@ class SupervisorMac final : public Supervisor {
       base::MakeRefCounted<GestureQueue>();
   std::unique_ptr<VoiceGestureTap> gesture_tap_;
   bool gesture_enabled_ = false;
+  bool assist_owned_ = false;
+  bool recording_ = false;
   bool started_ = false;
   bool launching_ = false;
   uint64_t arming_generation_ = 0;
@@ -1003,6 +1034,7 @@ class SupervisorMac final : public Supervisor {
   base::ScopedFD control_;
   base::OneShotTimer retry_;
   base::RepeatingTimer refresh_;
+  base::RepeatingTimer watch_refresh_;
   base::TimeDelta backoff_ = kInitialBackoff;
   base::WeakPtrFactory<SupervisorMac> weak_factory_{this};
 };

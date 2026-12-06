@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/helpers/assist_target.h"
 
 #include <string>
+#include <vector>
 
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -181,6 +182,215 @@ TEST(AssistTargetTest, DecidePasteStagesOnlyAVerifiedMatch) {
   EXPECT_EQ(DecidePaste(true, "hi", false, false), PasteDecision::kAbort);
   EXPECT_EQ(DecidePaste(true, "hi", true, true), PasteDecision::kAbort);
   EXPECT_EQ(DecidePaste(true, " hi ", true, false), PasteDecision::kStage);
+}
+
+const base::DictValue* CatalogState(const base::ListValue& catalog,
+                                    std::string_view id) {
+  for (const auto& item : catalog) {
+    const auto* dict = item.GetIfDict();
+    const auto* name = dict ? dict->FindString("id") : nullptr;
+    if (name && *name == id) {
+      return dict;
+    }
+  }
+  return nullptr;
+}
+
+bool ActionFlag(const base::DictValue& state,
+                std::string_view action,
+                const char* key) {
+  const auto* actions = state.FindList("actions");
+  if (!actions) {
+    return false;
+  }
+  for (const auto& item : *actions) {
+    const auto* dict = item.GetIfDict();
+    const auto* id = dict ? dict->FindString("id") : nullptr;
+    if (id && *id == action) {
+      return dict->FindBool(key).value_or(false);
+    }
+  }
+  return false;
+}
+
+TEST(AssistTargetTest, LocalCatalogLocksStateIdsAndWritableFlags) {
+  const base::ListValue catalog = LocalAssistCatalog();
+  std::vector<std::string> ids;
+  for (const auto& item : catalog) {
+    ids.push_back(*item.GetDict().FindString("id"));
+  }
+  EXPECT_EQ(ids, (std::vector<std::string>{
+                     "selection", "selection-field", "empty-context",
+                     "empty-no-context", "page-context", "files", "draft",
+                     "secure", "excluded", "unsupported"}));
+
+  const base::DictValue* selection = CatalogState(catalog, "selection");
+  ASSERT_TRUE(selection);
+  const auto* actions = selection->FindList("actions");
+  ASSERT_TRUE(actions);
+  for (const auto& item : *actions) {
+    EXPECT_FALSE(
+        item.GetDict().FindBool("requiresWritableTarget").value_or(true));
+  }
+
+  const base::DictValue* field = CatalogState(catalog, "selection-field");
+  ASSERT_TRUE(field);
+  for (const char* action :
+       {"rewrite", "shorten", "clarify", "continue_draft"}) {
+    EXPECT_TRUE(ActionFlag(*field, action, "requiresWritableTarget"))
+        << action;
+  }
+  EXPECT_FALSE(ActionFlag(*field, "shorten", "requiresScreenshot"));
+  EXPECT_FALSE(ActionFlag(*field, "open_hud", "requiresScreenshot"));
+
+  const base::DictValue* secure = CatalogState(catalog, "secure");
+  ASSERT_TRUE(secure);
+  EXPECT_TRUE(secure->FindList("actions")->empty());
+  EXPECT_FALSE(ActionFlag(*CatalogState(catalog, "excluded"), "open_hud",
+                           "requiresScreenshot"));
+}
+
+TEST(AssistTargetTest, EngineCatalogMissingAStateIsNotServed) {
+  base::ListValue fetched = LocalAssistCatalog();
+  fetched.erase(fetched.begin());
+  const base::TimeTicks now = base::TimeTicks::Now();
+  const CatalogChoice missed = ChooseAssistCatalog(now, nullptr, &fetched);
+  EXPECT_TRUE(missed.cache.failure);
+  EXPECT_EQ(missed.states.size(), 10u);
+
+  base::ListValue full = LocalAssistCatalog();
+  const CatalogChoice held =
+      ChooseAssistCatalog(now + base::Seconds(29), &missed.cache, &full);
+  EXPECT_TRUE(held.cache.failure);
+  EXPECT_EQ(held.cache.fetched_at, missed.cache.fetched_at);
+  EXPECT_EQ(held.states.size(), 10u);
+
+  const CatalogChoice expired =
+      ChooseAssistCatalog(now + base::Seconds(30), &missed.cache, nullptr);
+  EXPECT_TRUE(expired.cache.failure);
+  EXPECT_EQ(expired.cache.fetched_at, now + base::Seconds(30));
+}
+
+TEST(AssistTargetTest, SupersetCatalogIsServedForTenMinutes) {
+  base::ListValue fetched = LocalAssistCatalog();
+  fetched.Append(base::DictValue().Set("id", "extra"));
+  const base::TimeTicks now = base::TimeTicks::Now();
+  const CatalogChoice served = ChooseAssistCatalog(now, nullptr, &fetched);
+  EXPECT_FALSE(served.cache.failure);
+  EXPECT_EQ(served.states.size(), 11u);
+
+  const CatalogChoice fresh = ChooseAssistCatalog(
+      now + base::Minutes(9) + base::Seconds(59), &served.cache, nullptr);
+  EXPECT_FALSE(fresh.cache.failure);
+  EXPECT_EQ(fresh.states.size(), 11u);
+  EXPECT_EQ(fresh.cache.fetched_at, served.cache.fetched_at);
+
+  const CatalogChoice stale =
+      ChooseAssistCatalog(now + base::Minutes(10), &served.cache, nullptr);
+  EXPECT_TRUE(stale.cache.failure);
+  EXPECT_EQ(stale.states.size(), 10u);
+}
+
+TEST(AssistTargetTest, ChipSkipsBrowserHelperSecureAndPolicy) {
+  ChipPolicy policy;
+  FrontApp browser = App(kBrowserBundleId);
+  browser.editable = true;
+  browser.text = "hello";
+  browser.has_selection = true;
+  EXPECT_FALSE(SampleChipTarget(browser, policy).show);
+
+  FrontApp helper = App(kHelperBundleId);
+  helper.editable = true;
+  helper.text = "hello";
+  helper.has_selection = true;
+  EXPECT_FALSE(SampleChipTarget(helper, policy).show);
+
+  FrontApp secure = App("com.apple.Notes");
+  secure.role = "AXSecureTextField";
+  secure.editable = true;
+  secure.text = "secret";
+  secure.has_selection = true;
+  EXPECT_FALSE(SampleChipTarget(secure, policy).show);
+
+  FrontApp notes = App("com.apple.Notes");
+  notes.app = "Notes";
+  notes.editable = true;
+  notes.text = "hello";
+  notes.has_selection = true;
+  policy.excluded_apps = {"notes"};
+  EXPECT_FALSE(SampleChipTarget(notes, policy).show);
+  policy.excluded_apps.clear();
+  policy.explicit_hotkey_only = true;
+  EXPECT_FALSE(SampleChipTarget(notes, policy).show);
+  policy.explicit_hotkey_only = false;
+  policy.enabled = false;
+  EXPECT_FALSE(SampleChipTarget(notes, policy).show);
+}
+
+TEST(AssistTargetTest, ChipRaisesTextTargetsOnly) {
+  ChipPolicy policy;
+  FrontApp notes = App("com.apple.Notes");
+  notes.editable = true;
+  notes.has_selection = true;
+  notes.text = "hello";
+  const ChipSample selected = SampleChipTarget(notes, policy);
+  EXPECT_TRUE(selected.show);
+  EXPECT_EQ(*selected.body.FindString("state"), "selection-field");
+  EXPECT_EQ(*selected.body.FindString("source"), "accessibility");
+  EXPECT_EQ(*selected.body.FindString("contextText"), "hello");
+
+  notes.editable = false;
+  EXPECT_EQ(*SampleChipTarget(notes, policy).body.FindString("state"),
+            "selection");
+
+  notes.editable = true;
+  notes.has_selection = false;
+  notes.text = "draft body";
+  EXPECT_EQ(*SampleChipTarget(notes, policy).body.FindString("state"),
+            "draft");
+
+  notes.text.clear();
+  const ChipSample empty = SampleChipTarget(notes, policy);
+  EXPECT_EQ(*empty.body.FindString("state"), "empty-context");
+  EXPECT_FALSE(empty.body.FindString("contextText"));
+
+  policy.show_on_selected_text = false;
+  notes.has_selection = true;
+  notes.text = "hello";
+  EXPECT_EQ(*SampleChipTarget(notes, policy).body.FindString("state"),
+            "draft");
+  policy.show_in_writable_fields = false;
+  EXPECT_FALSE(SampleChipTarget(notes, policy).show);
+
+  FrontApp finder = App(kFinderBundleId);
+  finder.app = "Finder";
+  finder.finder_paths = {"/tmp/notes.txt"};
+  EXPECT_FALSE(SampleChipTarget(finder, ChipPolicy()).show);
+
+  FrontApp bare = App("com.example.mail");
+  EXPECT_FALSE(SampleChipTarget(bare, ChipPolicy()).show);
+}
+
+TEST(AssistTargetTest, ChipWaitsForAStableTarget) {
+  ChipTrack track;
+  const base::TimeTicks start = base::TimeTicks::Now();
+  EXPECT_EQ(TrackChip(track, true, "a", start), ChipMotion::kHold);
+  EXPECT_EQ(TrackChip(track, true, "a", start + base::Milliseconds(449)),
+            ChipMotion::kHold);
+  EXPECT_EQ(TrackChip(track, true, "a", start + base::Milliseconds(450)),
+            ChipMotion::kShow);
+  EXPECT_EQ(TrackChip(track, true, "a", start + base::Milliseconds(900)),
+            ChipMotion::kHold);
+  EXPECT_EQ(TrackChip(track, true, "b", start + base::Milliseconds(900)),
+            ChipMotion::kHold);
+  EXPECT_EQ(TrackChip(track, true, "b", start + base::Milliseconds(1350)),
+            ChipMotion::kShow);
+  EXPECT_EQ(TrackChip(track, false, "", start + base::Milliseconds(1350)),
+            ChipMotion::kHold);
+  EXPECT_EQ(TrackChip(track, false, "", start + base::Milliseconds(1800)),
+            ChipMotion::kHide);
+  EXPECT_EQ(TrackChip(track, false, "", start + base::Milliseconds(2300)),
+            ChipMotion::kHold);
 }
 
 }  // namespace

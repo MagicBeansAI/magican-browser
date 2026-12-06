@@ -12,8 +12,10 @@
 #include "base/functional/callback_helpers.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
+#include "base/synchronization/lock.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/helpers/assist_bridge.h"
@@ -577,6 +579,199 @@ void DispatchDesktopAssistProbe(const base::DictValue& payload) {
   content::GetUIThreadTaskRunner({})->PostTask(
       FROM_HERE, base::BindOnce(&ProbeAutomationAssist, hud, std::move(app),
                                 std::move(window_title)));
+}
+
+namespace {
+
+struct CatalogSlot {
+  base::Lock lock;
+  std::optional<CatalogCache> cache GUARDED_BY(lock);
+};
+
+CatalogSlot& GetCatalogSlot() {
+  static base::NoDestructor<CatalogSlot> slot;
+  return *slot;
+}
+
+bool AssistReplyTarget(const base::DictValue& payload,
+                       std::string* id,
+                       std::string* label,
+                       std::string* lease) {
+  const auto* raw_id = payload.FindString("id");
+  const auto* raw_label = payload.FindString("label");
+  const auto* raw_lease = payload.FindString("lease");
+  if (!raw_id || !raw_label || !raw_lease ||
+      *raw_label != "contextual-assist" ||
+      !base::Uuid::ParseLowercase(*raw_id).is_valid() ||
+      !base::Uuid::ParseLowercase(*raw_lease).is_valid()) {
+    return false;
+  }
+  *id = *raw_id;
+  *label = *raw_label;
+  *lease = *raw_lease;
+  return true;
+}
+
+scoped_refptr<DesktopDutyQueue> ConnectedAssistQueue(std::string_view lease) {
+  scoped_refptr<DesktopDutyQueue> queue;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    queue = registration.queue;
+  }
+  if (!queue || !queue->connected() || queue->SurfaceLease(true) != lease) {
+    return nullptr;
+  }
+  return queue;
+}
+
+void PushAssistReply(const std::string& method, base::DictValue params) {
+  auto queue = ConnectedAssistQueue(*params.FindString("lease"));
+  if (!queue) {
+    return;
+  }
+  queue->Push({method, std::move(params),
+               base::TimeTicks::Now() + base::Seconds(3),
+               base::BindOnce([](DesktopRouteReply) {})});
+}
+
+}  // namespace
+
+void DispatchDesktopAssistCatalog(const base::DictValue& payload) {
+  std::string id;
+  std::string label;
+  std::string lease;
+  if (!AssistReplyTarget(payload, &id, &label, &lease)) {
+    return;
+  }
+  base::ThreadPool::PostTask(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](std::string id, std::string label, std::string lease) {
+            std::optional<base::ListValue> fresh;
+            {
+              auto& slot = GetCatalogSlot();
+              base::AutoLock lock(slot.lock);
+              if (slot.cache) {
+                const CatalogChoice cached = ChooseAssistCatalog(
+                    base::TimeTicks::Now(), &*slot.cache, nullptr);
+                if (cached.cache.fetched_at == slot.cache->fetched_at) {
+                  fresh = cached.states.Clone();
+                }
+              }
+            }
+            if (!fresh) {
+              const std::optional<base::ListValue> fetched =
+                  FetchAssistActionCatalog();
+              auto& slot = GetCatalogSlot();
+              base::AutoLock lock(slot.lock);
+              const CatalogChoice choice = ChooseAssistCatalog(
+                  base::TimeTicks::Now(),
+                  slot.cache ? &*slot.cache : nullptr,
+                  fetched ? &*fetched : nullptr);
+              slot.cache = choice.cache.Clone();
+              fresh = choice.states.Clone();
+            }
+            base::DictValue params;
+            params.Set("id", id);
+            params.Set("label", label);
+            params.Set("lease", lease);
+            params.Set("states", std::move(*fresh));
+            PushAssistReply(kAssistCatalogResultEvent, std::move(params));
+          },
+          std::move(id), std::move(label), std::move(lease)));
+}
+
+void DispatchDesktopAssistConfig(const base::DictValue& payload) {
+  std::string id;
+  std::string label;
+  std::string lease;
+  if (!AssistReplyTarget(payload, &id, &label, &lease)) {
+    return;
+  }
+  base::ThreadPool::PostTask(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](std::string id, std::string label, std::string lease) {
+            const auto config = settings::ReadConfigFile(
+                settings::ConfigPathForHome(base::GetHomeDir(),
+                                            settings::CurrentOsName()));
+            const auto loaded =
+                config ? settings::ReadAssistSurfaceConfig(*config)
+                       : std::nullopt;
+            base::DictValue params;
+            params.Set("id", id);
+            params.Set("label", label);
+            params.Set("lease", lease);
+            params.Set("ok", loaded.has_value());
+            if (loaded) {
+              base::DictValue assist;
+              assist.Set("enabled", loaded->enabled);
+              assist.Set("show_on_selected_text",
+                         loaded->show_on_selected_text);
+              assist.Set("show_in_writable_fields",
+                         loaded->show_in_writable_fields);
+              assist.Set("explicit_hotkey_only", loaded->explicit_hotkey_only);
+              assist.Set("default_personality", loaded->default_personality);
+              params.Set("config",
+                         base::DictValue()
+                             .Set("contextual_assist", std::move(assist))
+                             .Set("network", base::DictValue().Set(
+                                                 "magician_port",
+                                                 loaded->magician_port)));
+            }
+            PushAssistReply(kAssistConfigResultEvent, std::move(params));
+          },
+          std::move(id), std::move(label), std::move(lease)));
+}
+
+void PostAssistWatch(bool running, bool paused) {
+  base::ThreadPool::PostTask(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](bool running, bool paused) {
+            scoped_refptr<DesktopDutyQueue> queue;
+            {
+              auto& registration = GetRegistration();
+              base::AutoLock lock(registration.lock);
+              queue = registration.queue;
+            }
+            if (!queue || !queue->connected()) {
+              return;
+            }
+            base::DictValue params;
+            params.Set("lease", std::string(queue->SurfaceLease(true)));
+            params.Set("paused", paused);
+            params.Set("running", running);
+            if (running) {
+              const auto config = settings::ReadConfigFile(
+                  settings::ConfigPathForHome(base::GetHomeDir(),
+                                              settings::CurrentOsName()));
+              const auto loaded =
+                  config ? settings::ReadAssistSurfaceConfig(*config)
+                         : std::nullopt;
+              if (!loaded) {
+                params.Set("running", false);
+              } else {
+                params.Set("enabled", loaded->enabled);
+                params.Set("show_on_selected_text",
+                           loaded->show_on_selected_text);
+                params.Set("show_in_writable_fields",
+                           loaded->show_in_writable_fields);
+                params.Set("explicit_hotkey_only",
+                           loaded->explicit_hotkey_only);
+                base::ListValue excluded;
+                for (const std::string& app : loaded->excluded_apps) {
+                  excluded.Append(app);
+                }
+                params.Set("excluded_apps", std::move(excluded));
+              }
+            }
+            queue->Push({kAssistWatchEvent, std::move(params),
+                         base::TimeTicks::Now() + base::Seconds(3),
+                         base::BindOnce([](DesktopRouteReply) {})});
+          },
+          running, paused));
 }
 
 void PostLocalAssist(bool hud) {

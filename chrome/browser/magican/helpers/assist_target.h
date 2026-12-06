@@ -10,11 +10,22 @@
 #include <string_view>
 #include <vector>
 
+#include "base/time/time.h"
 #include "base/values.h"
 
 namespace magican::helpers {
 
 inline constexpr char kAssistProbeEvent[] = "desktop.assist.probe";
+inline constexpr char kAssistCatalogEvent[] = "desktop.assist.catalog";
+inline constexpr char kAssistConfigEvent[] = "desktop.assist.config";
+inline constexpr char kAssistCatalogResultEvent[] =
+    "desktop.assist.catalog.result";
+inline constexpr char kAssistConfigResultEvent[] =
+    "desktop.assist.config.result";
+inline constexpr char kAssistWatchEvent[] = "desktop.assist_watch";
+inline constexpr base::TimeDelta kChipStableDelay = base::Milliseconds(450);
+inline constexpr base::TimeDelta kCatalogSuccessTtl = base::Minutes(10);
+inline constexpr base::TimeDelta kCatalogFailureTtl = base::Seconds(30);
 inline constexpr char kBrowserBundleId[] = "ai.magicbeans.magican";
 inline constexpr char kHelperBundleId[] =
     "ai.magicbeans.magican.desktop-helper";
@@ -80,6 +91,69 @@ PasteDecision DecidePaste(bool has_target,
                           std::string_view text,
                           bool focus_matches,
                           bool secure);
+
+// Local action catalog. The engine copy is served only when its state ids
+// cover every id here. Chromium does not link the Tauri crate.
+base::ListValue LocalAssistCatalog();
+
+struct CatalogCache {
+  base::TimeTicks fetched_at;
+  bool failure = false;
+  base::ListValue states;
+
+  CatalogCache Clone() const;
+};
+
+struct CatalogChoice {
+  base::ListValue states;
+  CatalogCache cache;
+};
+
+// `fetched` null is a failed fetch. A fresh cache is returned unchanged.
+// A miss, or a catalog that drops a local state, serves the local copy and
+// is remembered as a failure.
+CatalogChoice ChooseAssistCatalog(base::TimeTicks now,
+                                  const CatalogCache* cached,
+                                  const base::ListValue* fetched);
+
+// Passive chip. The browser bundle and this helper are not chip targets.
+// Finder's script and the screen fallback stay on the hotkey.
+struct ChipPolicy {
+  bool enabled = true;
+  bool show_on_selected_text = true;
+  bool show_in_writable_fields = true;
+  bool explicit_hotkey_only = false;
+  std::vector<std::string> excluded_apps;
+};
+
+struct ChipSample {
+  bool show = false;
+  std::string key;
+  base::DictValue body;
+};
+
+ChipSample SampleChipTarget(const FrontApp& front, const ChipPolicy& policy);
+
+enum class ChipMotion {
+  kHold,
+  kShow,
+  kHide,
+};
+
+struct ChipTrack {
+  bool have = false;
+  bool show = false;
+  std::string key;
+  base::TimeTicks since;
+  bool visible = false;
+  std::string visible_key;
+};
+
+// The same sample must last kChipStableDelay before it shows or hides.
+ChipMotion TrackChip(ChipTrack& track,
+                     bool show,
+                     std::string_view key,
+                     base::TimeTicks now);
 
 }  // namespace magican::helpers
 

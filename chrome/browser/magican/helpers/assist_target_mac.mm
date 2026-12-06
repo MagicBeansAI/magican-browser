@@ -175,6 +175,28 @@ std::optional<FrontApp> ReadFrontmostApp() {
   return front;
 }
 
+std::optional<FrontApp> ReadChipFrontmost() {
+  FrontElements focused = FocusedApp();
+  if (!focused.app) {
+    return std::nullopt;
+  }
+  FrontApp front;
+  if (focused.pid > 0) {
+    NSRunningApplication* running = [NSRunningApplication
+        runningApplicationWithProcessIdentifier:focused.pid];
+    front.bundle_id = base::SysNSStringToUTF8(running.bundleIdentifier);
+    front.app = base::SysNSStringToUTF8(running.localizedName);
+  }
+  const bool skip = focused.pid == getpid() ||
+                    front.bundle_id == kBrowserBundleId ||
+                    front.bundle_id == kHelperBundleId;
+  CFRelease(focused.app);
+  if (skip) {
+    return front;
+  }
+  return ReadFrontmostApp();
+}
+
 std::vector<std::string> ReadFinderSelection() {
   int pipe_fds[2] = {-1, -1};
   if (pipe(pipe_fds) != 0) {

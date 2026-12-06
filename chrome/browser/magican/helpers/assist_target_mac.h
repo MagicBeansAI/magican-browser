@@ -19,6 +19,10 @@ namespace magican::helpers {
 // the focused element's text for the browser bundle.
 std::optional<FrontApp> ReadFrontmostApp();
 
+// The chip poll. This process and the browser return before any window or
+// element query, so a background tick does not touch the web view.
+std::optional<FrontApp> ReadChipFrontmost();
+
 // Bounded Finder selection. Empty on denial, timeout, or no selection.
 std::vector<std::string> ReadFinderSelection();
 

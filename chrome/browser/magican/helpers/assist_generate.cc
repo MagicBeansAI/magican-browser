@@ -80,6 +80,21 @@ std::optional<credential::EngineSessionTag> ReadTag(const GURL& url) {
   return tag;
 }
 
+std::optional<GURL> AssistEngineOrigin() {
+  auto config = settings::ReadConfigFile(settings::ConfigPathForHome(
+      base::GetHomeDir(), "macos"));
+  auto voice = config ? settings::ReadVoiceSettings(*config) : std::nullopt;
+  if (!voice) {
+    return std::nullopt;
+  }
+  GURL url(voice->engine_origin);
+  if (!url.SchemeIsHTTPOrHTTPS() ||
+      !credential::ParseApiOrigin(voice->engine_origin)) {
+    return std::nullopt;
+  }
+  return url;
+}
+
 std::optional<base::DictValue> Fetch(const Engine& engine,
                                      std::string_view path,
                                      std::optional<base::DictValue> body) {
@@ -337,6 +352,42 @@ bool AdmitAssistMenuProbe(
         admit) {
   return menus::AdmitContextualAssistMenuProbe(
       ProfileManager::GetLastUsedProfileIfLoaded(), token, admit);
+}
+
+std::optional<base::ListValue> FetchAssistActionCatalog() {
+  const std::optional<GURL> url = AssistEngineOrigin();
+  if (!url) {
+    return std::nullopt;
+  }
+  auto origin = credential::ParseApiOrigin(url->spec());
+  auto tag = origin ? ReadTag(*url) : std::nullopt;
+  auto bearer = origin ? ReadBearer(*origin) : std::nullopt;
+  if (!origin || !tag || !bearer) {
+    if (bearer) {
+      std::ranges::fill(base::span(*bearer), '\0');
+    }
+    return std::nullopt;
+  }
+  credential::OutboundHttp request;
+  request.url = url::Origin::Create(*url).Serialize() + kCatalog;
+  request.method = "GET";
+  request.headers.emplace_back("authorization", "Bearer " + *bearer);
+  std::ranges::fill(base::span(*bearer), '\0');
+  auto transport = credential::CreateUrlSessionTransportForBudget(
+      base::Milliseconds(1500));
+  auto response = transport->Send(request);
+  std::ranges::fill(base::span(request.headers.front().second), '\0');
+  if (!response || response->status < 200 || response->status >= 300 ||
+      AssistEngineOrigin() != url || ReadTag(*url) != tag) {
+    return std::nullopt;
+  }
+  auto parsed =
+      base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+  const auto* states = parsed ? parsed->FindList("states") : nullptr;
+  if (!states || states->empty()) {
+    return std::nullopt;
+  }
+  return states->Clone();
 }
 
 void RunBrowserAssistGenerate(base::DictValue probe,
