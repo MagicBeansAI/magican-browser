@@ -46,6 +46,9 @@ enum class LifecycleCommand;
 
 namespace magican::shell {
 
+class DrawOverlayAcquisition;
+class DrawTutorEngine;
+class DrawTutorSession;
 class HudSession;
 class HudWindowAcquisition;
 class MagicanAttentionWindow;
@@ -250,9 +253,13 @@ class MagicanShellController : public ProfileManagerObserver,
   raw_ptr<Profile> profile_ = nullptr;
   std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
   // Declared before `quick_box_` so the box is destroyed first. It holds
-  // a raw pointer at the session.
+  // a raw pointer at the HUD session. The draw session is declared after
+  // the two seams it points at, so those outlive it.
   std::unique_ptr<HudWindowAcquisition> hud_window_;
   std::unique_ptr<HudSession> hud_session_;
+  std::unique_ptr<DrawOverlayAcquisition> draw_window_;
+  std::unique_ptr<DrawTutorEngine> draw_engine_;
+  std::unique_ptr<DrawTutorSession> draw_tutor_;
   std::unique_ptr<TrayActionHandler> tray_actions_;
   std::unique_ptr<MagicanQuickBox> quick_box_;
   // Created on the first attention request.

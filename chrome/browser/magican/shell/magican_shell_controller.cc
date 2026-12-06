@@ -24,6 +24,7 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
+#include "chrome/browser/magican/shell/draw_tutor_session.h"
 #include "chrome/browser/magican/shell/hud_session.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
 #include "chrome/browser/magican/shell/magican_attention_window.h"
@@ -467,6 +468,14 @@ void MagicanShellController::Start(Profile* profile) {
       profile, ProfileKeepAliveOrigin::kMagicanShell);
   hud_window_ = std::make_unique<StubHudWindowAcquisition>();
   hud_session_ = std::make_unique<HudSession>(hud_window_.get());
+  // The draw window is declined until lane H. The engine seam declines
+  // until a client exists. Neither call reaches the helper.
+  draw_window_ = std::make_unique<StubDrawOverlayAcquisition>();
+  draw_engine_ = std::make_unique<DecliningDrawTutorEngine>();
+  auto* draw_window = draw_window_.get();
+  auto* draw_engine = draw_engine_.get();
+  draw_tutor_ = std::make_unique<DrawTutorSession>(draw_window, draw_engine);
+  draw_tutor_->SetHudSession(hud_session_.get());
   tray_actions_ = std::make_unique<StubTrayActionHandler>();
   quick_box_ = std::make_unique<MagicanQuickBox>(profile);
   quick_box_->SetHudSession(hud_session_.get());
@@ -655,6 +664,13 @@ void MagicanShellController::Stop() {
     quick_box_->SetHudSession(nullptr);
   }
   quick_box_.reset();
+  // The draw session holds the HUD session, so it goes first.
+  if (draw_tutor_) {
+    draw_tutor_->SetHudSession(nullptr);
+  }
+  draw_tutor_.reset();
+  draw_engine_.reset();
+  draw_window_.reset();
   hud_session_.reset();
   hud_window_.reset();
   tray_actions_.reset();

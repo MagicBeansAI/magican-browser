@@ -100,6 +100,19 @@ source_set("hud") {
   public_deps = [ "//base" ]
 }
 
+# Draw and Tutor command state. The window stub and the engine stub
+# acquire nothing and call no network. The shell unit tests link this.
+source_set("draw_tutor") {
+  sources = [
+    "draw_tutor_session.cc",
+    "draw_tutor_session.h",
+  ]
+  public_deps = [
+    ":hud",
+    "//base",
+  ]
+}
+
 # Pure menu-bar item logic: the menu's composition and the count's text.
 source_set("tray") {
   sources = [
@@ -144,6 +157,7 @@ source_set("shell") {
 
   deps = [
     ":app_path",
+    ":draw_tutor",
     ":hud",
     "//chrome/app:generated_resources",
     "//chrome/browser:browser_process",
@@ -206,6 +220,7 @@ source_set("shell") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "draw_tutor_session_unittest.cc",
     "hud_session_unittest.cc",
     "magican_app_path_unittest.cc",
     "magican_os_url_rules_unittest.cc",
@@ -214,6 +229,7 @@ source_set("unit_tests") {
   ]
   deps = [
     ":app_path",
+    ":draw_tutor",
     ":hud",
     ":os_url_rules",
     ":shell",
