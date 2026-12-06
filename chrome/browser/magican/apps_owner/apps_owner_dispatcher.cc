@@ -39,6 +39,8 @@ namespace {
 using credential::AppsOwnerOperation;
 using credential::AppsOwnerReply;
 
+constexpr std::string_view kRevocationFence = "macos-revocation-fence";
+
 AppsOwnerReply Unavailable() {
   return {503, R"({"error":"Browser Apps owner unavailable"})"};
 }
@@ -92,7 +94,11 @@ class Dispatcher : public base::RefCountedThreadSafe<Dispatcher> {
         break;
     }
     const auto owner = OwnerStore::OpenForBrowser();
-    if (!owner) {
+    if (!owner ||
+        (operation != AppsOwnerOperation::kMacosPairingStatus &&
+         operation != AppsOwnerOperation::kMacosPairingRevoke &&
+         (RevocationPending() ||
+          MacosRevocationPending(owner->coordination())))) {
       return Unavailable();
     }
     // The signed peer cannot mint owner consent. Identity approval is
@@ -105,6 +111,33 @@ class Dispatcher : public base::RefCountedThreadSafe<Dispatcher> {
                     std::memory_order_relaxed);
     }
     return reply;
+  }
+
+  std::optional<base::ScopedClosureRunner> BeginRevocation() {
+    base::AutoLock guard(lock_);
+    if (revocation_running_) {
+      return std::nullopt;
+    }
+    revocation_running_ = true;
+    revocation_pending_ = true;
+    return base::ScopedClosureRunner(base::BindOnce(
+        &Dispatcher::ReleaseRevocation, base::WrapRefCounted(this)));
+  }
+
+  void CompleteRevocation() {
+    base::AutoLock guard(lock_);
+    paired_.store(false, std::memory_order_relaxed);
+    revocation_pending_ = false;
+  }
+
+  bool RevocationPending() {
+    base::AutoLock guard(lock_);
+    return revocation_pending_;
+  }
+
+  int ActiveActions() {
+    base::AutoLock guard(lock_);
+    return static_cast<int>(tasks_.size());
   }
 
  private:
@@ -122,7 +155,8 @@ class Dispatcher : public base::RefCountedThreadSafe<Dispatcher> {
     }
     {
       base::AutoLock guard(lock_);
-      if (dispatch_generation != stop_generation_.load(std::memory_order_relaxed) ||
+      if (revocation_pending_ ||
+          dispatch_generation != stop_generation_.load(std::memory_order_relaxed) ||
           CanceledBeforeAdmission(digest, base::TimeTicks::Now()) ||
           !tasks_.try_emplace(digest, std::move(cancel_write)).second) {
         return Unavailable();
@@ -131,7 +165,7 @@ class Dispatcher : public base::RefCountedThreadSafe<Dispatcher> {
     base::ScopedClosureRunner finish(base::BindOnce(
         &Dispatcher::Finish, base::WrapRefCounted(this), digest));
     const auto owner = OwnerStore::OpenForBrowser();
-    if (!owner) {
+    if (!owner || MacosRevocationPending(owner->coordination())) {
       return Unavailable();
     }
     const auto authority = ReadMacosActionAuthority(*owner);
@@ -211,7 +245,8 @@ class Dispatcher : public base::RefCountedThreadSafe<Dispatcher> {
 
   AppsOwnerReply Status() {
     if (const auto owner = OwnerStore::OpenForBrowser(); owner) {
-      paired_.store(ReadMacosActionAuthority(*owner).has_value(),
+      paired_.store(!MacosRevocationPending(owner->coordination()) &&
+                        ReadMacosActionAuthority(*owner).has_value(),
                     std::memory_order_relaxed);
     }
     base::AutoLock guard(lock_);
@@ -224,6 +259,11 @@ class Dispatcher : public base::RefCountedThreadSafe<Dispatcher> {
                     .Set("stopRequested", stopped));
   }
 
+  void ReleaseRevocation() {
+    base::AutoLock guard(lock_);
+    revocation_running_ = false;
+  }
+
   void Finish(const std::string& digest) {
     base::AutoLock guard(lock_);
     tasks_.erase(digest);
@@ -232,6 +272,8 @@ class Dispatcher : public base::RefCountedThreadSafe<Dispatcher> {
   std::atomic<bool> paired_{false};
   std::atomic<uint64_t> stop_generation_{0};
   base::Lock lock_;
+  bool revocation_pending_ GUARDED_BY(lock_) = false;
+  bool revocation_running_ GUARDED_BY(lock_) = false;
   base::flat_map<std::string, base::ScopedFD> tasks_ GUARDED_BY(lock_);
   base::flat_map<std::string, base::TimeTicks> early_cancel_ GUARDED_BY(lock_);
   base::TimeTicks cancel_saturated_until_ GUARDED_BY(lock_);
@@ -248,6 +290,33 @@ const scoped_refptr<Dispatcher>& BrowserDispatcher() {
 credential::AppsOwnerHandler CreateAppsOwnerHandler() {
   return base::BindRepeating(&Dispatcher::Dispatch,
                              BrowserDispatcher());
+}
+
+std::optional<base::ScopedClosureRunner> BeginBrowserMacosRevocation() {
+  return BrowserDispatcher()->BeginRevocation();
+}
+
+bool MacosRevocationPending(const StateDirectory& coordination) {
+  const auto fence = coordination.Read(kRevocationFence, 8);
+  return !fence || (*fence && **fence != "clear");
+}
+
+bool SetMacosRevocationPending(const StateDirectory& coordination,
+                              bool pending) {
+  return coordination.Replace(kRevocationFence,
+                              pending ? "pending" : "clear", 8).has_value();
+}
+
+void CompleteBrowserMacosRevocation() {
+  BrowserDispatcher()->CompleteRevocation();
+}
+
+bool BrowserMacosRevocationPending() {
+  return BrowserDispatcher()->RevocationPending();
+}
+
+int BrowserMacosActiveActions() {
+  return BrowserDispatcher()->ActiveActions();
 }
 
 void RequestBrowserAppsStop() {

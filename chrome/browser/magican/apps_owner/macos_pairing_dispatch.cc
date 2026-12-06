@@ -20,6 +20,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
+#include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/apps_owner/apps_owner_dispatcher.h"
 #include "chrome/browser/magican/apps_owner/closed_object_json.h"
@@ -707,16 +708,35 @@ bool WriteRecord(const MacosPairingStore& store,
       .has_value();
 }
 
+base::expected<OwnerStore, StoreError> OpenPairingOwner(bool wait_for_stop) {
+  const auto deadline = base::TimeTicks::Now() + base::Seconds(10);
+  while (true) {
+    auto owner = OwnerStore::OpenForBrowser();
+    if (owner || owner.error() != StoreError::kBusy || !wait_for_stop ||
+        base::TimeTicks::Now() >= deadline) {
+      return owner;
+    }
+    base::PlatformThread::Sleep(base::Milliseconds(50));
+  }
+}
+
 base::DictValue RunNativePairing(
     base::FunctionRef<base::DictValue(
         const OwnerStore&,
         const DesktopIdentityKey&,
         const MacosPairingStore&,
         const std::optional<MacosPairingDocument>&,
-        Record&)> action) {
-  const auto owner = OwnerStore::OpenForBrowser();
+        Record&)> action,
+    bool revoking = false) {
+  const auto owner = OpenPairingOwner(revoking);
   if (!owner) {
-    return SettingsFailure("The browser Apps owner is unavailable or busy.");
+    return SettingsFailure(revoking
+        ? "Actions are blocked. Retry revocation when the Mac owner settles."
+        : "The browser Apps owner is unavailable or busy.");
+  }
+  if (!revoking && (BrowserMacosRevocationPending() ||
+                    MacosRevocationPending(owner->coordination()))) {
+    return SettingsFailure("Finish revoking Mac app access first.");
   }
   const auto identity = DesktopIdentityKey::Load(*owner, false);
   const auto store = MacosPairingStore::Open(*owner);
@@ -942,18 +962,29 @@ credential::AppsOwnerReply DispatchMacosPairing(
 }
 
 base::DictValue ReadMacosPairingSettings() {
+  const auto coordination = OpenDesktopCuaCoordination();
+  const bool revoke_pending = BrowserMacosRevocationPending() ||
+                              (coordination && MacosRevocationPending(*coordination));
+  const int active_actions = BrowserMacosActiveActions();
+  const auto refused = [&](std::string_view error) {
+    return SettingsFailure(error)
+        .Set("activeActions", active_actions)
+        .Set("revokePending", revoke_pending);
+  };
   const auto owner = OwnerStore::OpenForBrowser();
   if (!owner) {
-    return SettingsFailure("The browser Apps owner is unavailable or busy.");
+    return refused("The browser Apps owner is unavailable or busy.");
   }
   const auto store = MacosPairingStore::Open(*owner);
   if (!store) {
-    return SettingsFailure("The Mac pairing store is unavailable.");
+    return refused("The Mac pairing store is unavailable.");
   }
   const auto identity = DesktopIdentityKey::Load(*owner, false);
   base::DictValue status;
   status.Set("ok", true);
   status.Set("paired", false);
+  status.Set("activeActions", active_actions);
+  status.Set("revokePending", revoke_pending);
   status.Set("ownerApprovalRequired", false);
   status.Set("generationFloor", "0");
   status.Set("resetEligible", false);
@@ -987,13 +1018,17 @@ base::DictValue ReadMacosPairingSettings() {
     return record->floor;
   });
   return doc ? std::move(status)
-             : SettingsFailure("The Mac pairing record could not be verified.");
+             : refused("The Mac pairing record could not be verified.");
 }
 
 base::DictValue BeginMacosPairingIdentityApproval() {
   const auto owner = OwnerStore::OpenForBrowser();
   if (!owner) {
     return SettingsFailure("The browser Apps owner is unavailable or busy.");
+  }
+  if (BrowserMacosRevocationPending() ||
+      MacosRevocationPending(owner->coordination())) {
+    return SettingsFailure("Finish revoking Mac app access first.");
   }
   const auto identity = DesktopIdentityKey::Load(*owner, true);
   const auto store = MacosPairingStore::Open(*owner);
@@ -1154,19 +1189,39 @@ base::DictValue ApproveMacosPairingSettings(const base::DictValue& args) {
 }
 
 base::DictValue RevokeMacosPairingSettings() {
+  const auto coordination = OpenDesktopCuaCoordination();
+  if (!coordination) {
+    return SettingsFailure("The browser Apps owner is unavailable.");
+  }
+  const auto marker = coordination->Read(kOwnerMarker, 16);
+  if (!marker || !*marker ||
+      base::TrimWhitespaceASCII(**marker, base::TRIM_ALL) != "browser") {
+    return SettingsFailure("The browser Apps owner is unavailable.");
+  }
+  auto revocation = BeginBrowserMacosRevocation();
+  if (!revocation) {
+    return SettingsFailure("Mac app revocation is already in progress.");
+  }
+  const bool fenced = SetMacosRevocationPending(*coordination, true);
   RequestBrowserAppsStop();
+  if (!fenced) {
+    return SettingsFailure("Actions are blocked. The revocation could not be recorded.");
+  }
   return RunNativePairing(
-      [](const OwnerStore&, const DesktopIdentityKey& identity,
+      [](const OwnerStore& owner, const DesktopIdentityKey& identity,
          const MacosPairingStore& store,
          const std::optional<MacosPairingDocument>& document, Record& record) {
+    const auto complete = [&](std::string_view floor) {
+      if (!SetMacosRevocationPending(owner.coordination(), false)) {
+        return SettingsFailure("Mac access is blocked. Retry saving the final revocation state.");
+      }
+      CompleteBrowserMacosRevocation();
+      return base::DictValue().Set("ok", true).Set("generationFloor", floor);
+    };
     const auto* entry = record.pending ? &*record.pending
                                        : record.active ? &*record.active : nullptr;
     if (!entry) {
-      if (!Absent(record.raw[6])) {
-        return base::DictValue().Set("ok", true).Set(
-            "generationFloor", base::NumberToString(record.floor.generation));
-      }
-      return SettingsFailure("There is no live Mac pairing to revoke.");
+      return complete(base::NumberToString(record.floor.generation));
     }
     const auto revoked = SignRevoked(
         *entry, identity, base::Time::Now().InMillisecondsSinceUnixEpoch());
@@ -1182,8 +1237,8 @@ base::DictValue RevokeMacosPairingSettings() {
     if (!WriteRecord(store, document, record, identity)) {
       return SettingsFailure("The Mac revocation could not be saved.");
     }
-    return base::DictValue().Set("ok", true).Set("generationFloor", floor);
-  });
+    return complete(floor);
+  }, /*revoking=*/true);
 }
 
 base::DictValue ResetMacosPairingSettings(const base::DictValue& args) {
