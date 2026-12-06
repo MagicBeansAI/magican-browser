@@ -256,8 +256,9 @@ StartResult TryStart(const base::FilePath& socket_path,
     ServiceSlot()->host.StartWheel();
   }
   if (!headless) {
-    // <data_root>/run: the menus read the desktop's host gateway token there
-    // (P1-menus), from the same directory the socket was bound in.
+    // <data_root>/run holds browser.sock. The host token is read from the
+    // gateway root's run directory, which is this directory when the env
+    // vars are set or both sides use ~/MagicianNotes.
     magican::menus::SetRunDirectory(socket_path.DirName());
   }
   return StartResult::kStarted;

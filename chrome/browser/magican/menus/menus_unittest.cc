@@ -6,7 +6,14 @@
 #include <string>
 #include <vector>
 
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/values.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/host/token_files.h"
+#endif
 #include "chrome/browser/magican/menus/assist_payloads.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/host_gateway_client.h"
@@ -254,6 +261,31 @@ TEST(MagicanMenusTest, WebstorePagesAreOffLimits) {
   EXPECT_TRUE(
       IsWebstorePage(GURL("https://chromewebstore.google.com/detail/abc")));
   EXPECT_FALSE(IsWebstorePage(GURL("https://example.com/")));
+}
+#endif
+
+TEST(MagicanMenusTest, HostTokenPathIsTheGatewayRunFile) {
+  EXPECT_TRUE(HostGatewayTokenPath(base::FilePath()).empty());
+  const base::FilePath root("/Volumes/SettingsRoot");
+  EXPECT_EQ(HostGatewayTokenPath(root),
+            root.AppendASCII("run").AppendASCII(kHostTokenFileName));
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  EXPECT_FALSE(base::PathExists(HostGatewayTokenPath(dir.GetPath())));
+}
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+TEST(MagicanMenusTest, SettingsRootTokenIsNotTheHomeNotesFile) {
+  const base::FilePath home("/Users/someone");
+  const base::FilePath root =
+      host::GatewayRuntimeRootFrom("", "", "/Volumes/SettingsRoot", home);
+  const base::FilePath path = HostGatewayTokenPath(root);
+  EXPECT_EQ(path, base::FilePath("/Volumes/SettingsRoot")
+                      .AppendASCII("run")
+                      .AppendASCII(kHostTokenFileName));
+  EXPECT_NE(path, home.AppendASCII("MagicianNotes")
+                      .AppendASCII("run")
+                      .AppendASCII(kHostTokenFileName));
 }
 #endif
 

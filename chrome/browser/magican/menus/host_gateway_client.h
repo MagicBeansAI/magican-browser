@@ -9,14 +9,16 @@
 #include <string>
 #include <string_view>
 
+#include "base/files/file_path.h"
 #include "base/values.h"
 
 // The Ask menus' one HTTP call: POST /host/contextual-assist/open on the
 // desktop's loopback host gateway, the call the extension makes
 // (contextual_assist_menu.js:149-160). The route moves with Phase 2; the call
 // shape stays. The gateway now wants the desktop's per-launch token
-// (FIX-desktop-host, host_gateway_auth.rs:12-15), which the browser reads
-// from the run directory next to browser.sock.
+// (FIX-desktop-host, host_gateway_auth.rs:12-15). On macOS and Linux the
+// browser reads it from the gateway root's run/host-gateway.token.
+// browser.sock stays in the automation run directory.
 namespace magican::menus {
 
 // E/config.js:22 and contextual_assist_menu.js:7.
@@ -26,6 +28,16 @@ inline constexpr char kContextualAssistOpenUrl[] =
 inline constexpr char kHostTokenHeader[] = "x-magician-host-token";
 inline constexpr char kHostTokenFileName[] = "host-gateway.token";
 
+// `<gateway root>/run/host-gateway.token`. Empty when `gateway_root` is
+// empty. PublishGatewayTokens writes this name and no second token file.
+inline base::FilePath HostGatewayTokenPath(
+    const base::FilePath& gateway_root) {
+  if (gateway_root.empty()) {
+    return {};
+  }
+  return gateway_root.AppendASCII("run").AppendASCII(kHostTokenFileName);
+}
+
 // The token file's contents as a header value, or std::nullopt when they
 // cannot be one. The desktop writes two simple UUIDs (64 hex characters);
 // this accepts 1 to 256 ASCII letters, digits, '-' and '_', after trimming
@@ -33,9 +45,9 @@ inline constexpr char kHostTokenFileName[] = "host-gateway.token";
 std::optional<std::string> ParseHostToken(std::string_view file_contents);
 
 // Reads the token on a blocking-capable task, then posts `payload` as JSON.
-// Logs and drops the request when the run directory is unknown, the token
-// is missing, or the gateway answers with an error, as the extension only
-// logged (contextual_assist_menu.js:155-160). UI thread.
+// On macOS and Linux the file is HostGatewayTokenPath of the gateway root.
+// A missing root or token logs and drops. The post stays on :3017.
+// UI thread.
 void PostContextualAssistOpen(base::DictValue payload);
 
 }  // namespace magican::menus
