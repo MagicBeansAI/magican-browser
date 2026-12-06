@@ -89,6 +89,12 @@ class AbsentNotchGeometry : public NotchGeometrySource {
   bool Read(NotchAreas* areas) override;
 };
 
+// A dragged spot, as a fraction of the screen. It does not undock the ear.
+struct OrbPlacement {
+  double x = 0;
+  double y = 0;
+};
+
 // What the browser asks the signed notch window to show. Lane H creates
 // that window. This slice only records the request.
 struct OrbSurfacePresentation {
@@ -109,6 +115,12 @@ struct OrbSurfacePresentation {
   bool runs_panel_open = false;
   std::string runs_panel_run;
   bool visible = false;
+  // Saved home the window frames with. Empty is the right-edge ear.
+  // `reset_home` is true only on the present that forgot that home.
+  std::optional<OrbPlacement> resting;
+  std::optional<OrbPlacement> expanded;
+  std::optional<double> dock_y;
+  bool reset_home = false;
 };
 
 // Production acquisition waits on lane H. Acquire updates one window.
@@ -163,12 +175,6 @@ struct OrbVoiceSnapshot {
   bool window_open = false;
 };
 
-// A dragged spot, as a fraction of the screen. It does not undock the ear.
-struct OrbPlacement {
-  double x = 0;
-  double y = 0;
-};
-
 // Session-local home. Nothing here is written to a config file.
 struct OrbHome {
   std::optional<OrbPlacement> resting;
@@ -212,10 +218,12 @@ class OrbSession {
   // The poll. `duration_ms` is 0. Notch geometry is included.
   OrbSurfacePresentation GetPresentation();
 
-  // Both open the center Orb and close the transcript strip.
+  // Both open the center Orb, close the voice drawer, and close
+  // the Attention inbox. The question count stays.
   void Expand();
   void Spotlight();
   // Forgets a dragged spot and settles to the right-edge ear.
+  // That present carries `reset_home`. A later poll does not.
   void ResetHome();
   // No-op during the intro, away from resting, while a resting spot
   // is saved, or when the flag is unchanged.
@@ -223,6 +231,7 @@ class OrbSession {
   void Collapse();
   void SetReducedMotion(bool reduced);
   // No-op in spotlight or while settling. Opening from hidden rests.
+  // Opening the drawer closes the Attention inbox.
   void ToggleVoiceDrawer();
 
   // Once per session. An empty side, or a side over 240 bytes, is
@@ -244,10 +253,12 @@ class OrbSession {
 
   // A dragged home. A non-finite value refuses the whole update.
   // Finite spots are clamped to the screen. No file is written.
+  // A window already showing is asked again with duration 0.
   bool RememberHome(OrbHome home);
 
   // Badge fields for lane U5. It does not open the answers window
-  // and it does not show a hidden ear.
+  // and it does not show a hidden ear. Opening the inbox closes
+  // the voice drawer. A closed inbox leaves the drawer alone.
   void SetAttention(OrbAttention attention);
 
   OrbTutorHandoff TutorHandoff();
@@ -262,6 +273,10 @@ class OrbSession {
   const OrbHome& home() const { return home_; }
 
  private:
+  // Closes the strip without the hold-closed latch.
+  void CloseDrawer();
+  // Drops the open flag. The question count stays.
+  void CloseInbox();
   void EnterSpotlight();
   void Settle();
   void Present(uint64_t duration_ms);
@@ -289,6 +304,8 @@ class OrbSession {
   uint64_t intro_generation_ = 0;
   std::vector<OrbHotkeyHint> intro_hints_;
   OrbHome home_;
+  // True only while Reset Home's present is being built.
+  bool reset_home_ = false;
   OrbAttention attention_;
   OrbVoiceSnapshot voice_;
   bool window_wanted_ = false;

@@ -141,6 +141,10 @@ TEST(OrbSessionTest, HiddenOrbDoesNotAskAndTheSnapshotIsOff) {
   EXPECT_EQ(0u, presentation.duration_ms);
   EXPECT_EQ(0u, presentation.revision);
   EXPECT_EQ(std::string(kNotchOrbLabel), presentation.label);
+  EXPECT_FALSE(presentation.reset_home);
+  EXPECT_FALSE(presentation.resting.has_value());
+  EXPECT_FALSE(presentation.expanded.has_value());
+  EXPECT_FALSE(presentation.dock_y.has_value());
   EXPECT_EQ(0, window.acquire_count());
   EXPECT_FALSE(session.GetIntro().visible);
   EXPECT_TRUE(session.GetIntro().hints.empty());
@@ -316,9 +320,18 @@ TEST(OrbSessionTest, ResetHomeForgetsASpotAndEdgeStaysOnTheRestingEar) {
   StubNotchOrbAcquisition window;
   AbsentNotchGeometry geometry;
   OrbSession session(&window, &geometry);
+
+  OrbHome hidden;
+  hidden.dock_y = 0.4;
+  EXPECT_TRUE(session.RememberHome(hidden));
+  EXPECT_EQ(0, window.acquire_count());
+  EXPECT_FALSE(session.window_wanted());
+
   session.SetReducedMotion(true);
   session.Collapse();
   session.SetReducedMotion(false);
+  EXPECT_FALSE(window.last().reset_home);
+  EXPECT_DOUBLE_EQ(0.4, *window.last().dock_y);
 
   const int showed = window.acquire_count();
   OrbHome home;
@@ -329,27 +342,51 @@ TEST(OrbSessionTest, ResetHomeForgetsASpotAndEdgeStaysOnTheRestingEar) {
   EXPECT_DOUBLE_EQ(0.0, session.home().resting->x);
   EXPECT_DOUBLE_EQ(1.0, session.home().resting->y);
   EXPECT_DOUBLE_EQ(1.0, *session.home().dock_y);
-  EXPECT_EQ(showed, window.acquire_count());
+  EXPECT_EQ(showed + 1, window.acquire_count());
+  EXPECT_FALSE(window.last().reset_home);
+  EXPECT_EQ(0u, window.last().duration_ms);
+  EXPECT_DOUBLE_EQ(0.0, window.last().resting->x);
+  EXPECT_DOUBLE_EQ(1.0, window.last().resting->y);
+  EXPECT_DOUBLE_EQ(0.25, window.last().expanded->x);
+  EXPECT_DOUBLE_EQ(0.5, window.last().expanded->y);
+  EXPECT_DOUBLE_EQ(1.0, *window.last().dock_y);
 
+  const int placed = window.acquire_count();
   OrbHome bad = session.home();
   bad.dock_y = std::numeric_limits<double>::quiet_NaN();
   EXPECT_FALSE(session.RememberHome(bad));
   EXPECT_TRUE(session.home().resting.has_value());
   EXPECT_TRUE(session.home().dock_y.has_value());
+  EXPECT_EQ(placed, window.acquire_count());
+  EXPECT_DOUBLE_EQ(1.0, *window.last().dock_y);
 
   const uint64_t before_edge = session.revision();
   session.SetEdgeOpen(true);
   EXPECT_FALSE(session.edge_open());
   EXPECT_EQ(before_edge, session.revision());
 
+  session.Collapse();
+  EXPECT_FALSE(window.last().reset_home);
+  EXPECT_DOUBLE_EQ(1.0, *window.last().dock_y);
+  EXPECT_TRUE(window.last().resting.has_value());
+
   session.ResetHome();
   EXPECT_FALSE(session.home().resting.has_value());
   EXPECT_FALSE(session.home().expanded.has_value());
   EXPECT_FALSE(session.home().dock_y.has_value());
   EXPECT_FALSE(session.edge_open());
+  EXPECT_TRUE(window.last().reset_home);
+  EXPECT_FALSE(window.last().resting.has_value());
+  EXPECT_FALSE(window.last().expanded.has_value());
+  EXPECT_FALSE(window.last().dock_y.has_value());
+  const int reset_asks = window.acquire_count();
+  EXPECT_FALSE(session.GetPresentation().reset_home);
+  EXPECT_EQ(reset_asks, window.acquire_count());
   EXPECT_EQ(OrbMode::kSettling, session.GetPresentation().mode);
 
   session.CompleteMotion(session.revision());
+  EXPECT_FALSE(window.last().reset_home);
+  EXPECT_FALSE(window.last().dock_y.has_value());
   EXPECT_EQ(OrbMode::kResting, session.GetPresentation().mode);
   const uint64_t resting = session.revision();
   session.SetEdgeOpen(true);
@@ -364,6 +401,26 @@ TEST(OrbSessionTest, ResetHomeForgetsASpotAndEdgeStaysOnTheRestingEar) {
   session.SetEdgeOpen(false);
   EXPECT_TRUE(session.edge_open());
   EXPECT_EQ(OrbMode::kSpotlight, session.GetPresentation().mode);
+
+  StubNotchOrbAcquisition locked_window;
+  FixedNotch locked_geometry;
+  OrbSession locked(&locked_window, &locked_geometry);
+  locked.SetReducedMotion(true);
+  OrbHome spot;
+  spot.dock_y = 0.2;
+  EXPECT_TRUE(locked.RememberHome(spot));
+  EXPECT_EQ(0, locked_window.acquire_count());
+  locked.Collapse();
+  EXPECT_EQ(1, locked_geometry.reads);
+  EXPECT_FALSE(locked_window.last().reset_home);
+  EXPECT_DOUBLE_EQ(0.2, *locked_window.last().dock_y);
+  locked.ResetHome();
+  EXPECT_TRUE(locked_window.last().reset_home);
+  EXPECT_FALSE(locked_window.last().dock_y.has_value());
+  const int locked_asks = locked_window.acquire_count();
+  EXPECT_FALSE(locked.GetPresentation().reset_home);
+  EXPECT_EQ(locked_asks, locked_window.acquire_count());
+  EXPECT_EQ(1, locked_geometry.reads);
 }
 
 TEST(OrbSessionTest, VoiceDrawerOpensFromHiddenAndStaysShutInSpotlight) {
@@ -524,16 +581,92 @@ TEST(OrbSessionTest, AttentionStaysAClosedSeam) {
 
   session.Expand();
   EXPECT_FALSE(session.GetPresentation().docked);
-  EXPECT_TRUE(session.GetPresentation().inbox_open);
+  EXPECT_FALSE(session.GetPresentation().inbox_open);
   EXPECT_EQ(3u, window.last().attention_count);
+  EXPECT_FALSE(window.last().voice_drawer_open);
   EXPECT_FALSE(window.last().runs_panel_open);
   const int asks = window.acquire_count();
+  attention.inbox_open = true;
   attention.attention_count = 4;
   session.SetAttention(attention);
   EXPECT_EQ(asks + 1, window.acquire_count());
   EXPECT_EQ(4u, window.last().attention_count);
+  EXPECT_TRUE(window.last().inbox_open);
+  EXPECT_FALSE(window.last().voice_drawer_open);
   EXPECT_EQ(0u, window.last().duration_ms);
   EXPECT_EQ(OrbMode::kSpotlight, window.last().mode);
+}
+
+TEST(OrbSessionTest, VoiceDrawerAndInboxDoNotStayOpenTogether) {
+  StubNotchOrbAcquisition window;
+  AbsentNotchGeometry geometry;
+  OrbSession session(&window, &geometry);
+
+  OrbAttention attention;
+  attention.inbox_open = true;
+  attention.attention_count = 3;
+  session.SetAttention(attention);
+  EXPECT_EQ(0, window.acquire_count());
+  EXPECT_TRUE(session.GetPresentation().inbox_open);
+  EXPECT_EQ(3u, session.GetPresentation().attention_count);
+
+  session.ToggleVoiceDrawer();
+  EXPECT_TRUE(session.GetPresentation().voice_drawer_open);
+  EXPECT_FALSE(session.GetPresentation().inbox_open);
+  EXPECT_EQ(3u, session.GetPresentation().attention_count);
+  EXPECT_TRUE(window.last().voice_drawer_open);
+  EXPECT_FALSE(window.last().inbox_open);
+  EXPECT_EQ(OrbMode::kResting, window.last().mode);
+
+  session.SetAttention(attention);
+  EXPECT_FALSE(session.GetPresentation().voice_drawer_open);
+  EXPECT_FALSE(session.drawer_hold_closed());
+  EXPECT_FALSE(session.drawer_manual());
+  EXPECT_TRUE(session.GetPresentation().inbox_open);
+  EXPECT_EQ(3u, window.last().attention_count);
+  EXPECT_FALSE(window.last().voice_drawer_open);
+  EXPECT_EQ(0u, window.last().duration_ms);
+
+  session.ToggleVoiceDrawer();
+  EXPECT_TRUE(session.drawer_manual());
+  attention.inbox_open = false;
+  attention.attention_count = 5;
+  session.SetAttention(attention);
+  EXPECT_TRUE(session.GetPresentation().voice_drawer_open);
+  EXPECT_TRUE(session.drawer_manual());
+  EXPECT_FALSE(session.GetPresentation().inbox_open);
+  EXPECT_EQ(5u, window.last().attention_count);
+
+  session.Collapse();
+  EXPECT_FALSE(window.last().voice_drawer_open);
+  EXPECT_FALSE(session.drawer_hold_closed());
+  EXPECT_FALSE(session.drawer_manual());
+  EXPECT_FALSE(window.last().inbox_open);
+  EXPECT_EQ(5u, window.last().attention_count);
+  EXPECT_EQ(OrbMode::kSettling, window.last().mode);
+  session.CompleteMotion(session.revision());
+  EXPECT_EQ(OrbMode::kResting, session.GetPresentation().mode);
+
+  attention.inbox_open = true;
+  session.SetAttention(attention);
+  EXPECT_TRUE(window.last().inbox_open);
+  EXPECT_FALSE(window.last().voice_drawer_open);
+  session.Expand();
+  EXPECT_FALSE(session.GetPresentation().inbox_open);
+  EXPECT_FALSE(window.last().inbox_open);
+  EXPECT_FALSE(session.GetPresentation().voice_drawer_open);
+  EXPECT_EQ(5u, window.last().attention_count);
+  EXPECT_EQ(OrbMode::kSpotlight, window.last().mode);
+
+  attention.inbox_open = true;
+  session.SetAttention(attention);
+  EXPECT_TRUE(window.last().inbox_open);
+  session.Collapse();
+  EXPECT_FALSE(session.GetPresentation().inbox_open);
+  EXPECT_FALSE(window.last().inbox_open);
+  EXPECT_FALSE(session.GetPresentation().voice_drawer_open);
+  EXPECT_EQ(5u, window.last().attention_count);
+  EXPECT_EQ(OrbMode::kSettling, window.last().mode);
 }
 
 TEST(OrbSessionTest, DestroyReleasesOnlyAfterAShow) {

@@ -212,7 +212,9 @@ void OrbSession::Spotlight() {
 
 void OrbSession::ResetHome() {
   home_ = OrbHome();
+  reset_home_ = true;
   Settle();
+  reset_home_ = false;
 }
 
 void OrbSession::SetEdgeOpen(bool open) {
@@ -242,6 +244,9 @@ void OrbSession::ToggleVoiceDrawer() {
   voice_drawer_hold_closed_ = !open;
   voice_drawer_manual_ = open;
   idle_generation_ = SaturatingAdd(idle_generation_);
+  if (open) {
+    CloseInbox();
+  }
   if (mode_ == OrbMode::kHidden && open) {
     intro_open_ = false;
     edge_open_ = false;
@@ -323,11 +328,18 @@ bool OrbSession::RememberHome(OrbHome home) {
     return false;
   }
   home_ = cleaned;
+  if (!window_wanted_) {
+    return true;
+  }
+  window_acquired_ = acquisition_->Acquire(Current());
   return true;
 }
 
 void OrbSession::SetAttention(OrbAttention attention) {
   attention_ = attention;
+  if (attention_.inbox_open) {
+    CloseDrawer();
+  }
   if (!window_wanted_) {
     return;
   }
@@ -348,19 +360,32 @@ OrbTutorHandoff OrbSession::TutorHandoff() {
   return handoff;
 }
 
-void OrbSession::EnterSpotlight() {
-  voice_visible_ = true;
+void OrbSession::CloseDrawer() {
   voice_drawer_open_ = false;
   voice_drawer_hold_closed_ = false;
   voice_drawer_manual_ = false;
+}
+
+void OrbSession::CloseInbox() {
+  attention_.inbox_open = false;
+}
+
+void OrbSession::EnterSpotlight() {
+  voice_visible_ = true;
+  CloseDrawer();
+  CloseInbox();
   mode_ = OrbMode::kSpotlight;
   Bump();
   Present(reduced_motion_ ? 0 : kOrbWakeHoldMs);
 }
 
 void OrbSession::Settle() {
+  // Reset Home and a finished intro share this path, so both drop
+  // the side panel with Collapse.
   intro_open_ = false;
   edge_open_ = false;
+  CloseDrawer();
+  CloseInbox();
   if (reduced_motion_) {
     mode_ = OrbMode::kResting;
     Bump();
@@ -414,6 +439,10 @@ OrbSurfacePresentation OrbSession::Current() const {
   presentation.runs_panel_open = false;
   presentation.runs_panel_run.clear();
   presentation.visible = mode_ != OrbMode::kHidden;
+  presentation.resting = home_.resting;
+  presentation.expanded = home_.expanded;
+  presentation.dock_y = home_.dock_y;
+  presentation.reset_home = reset_home_;
   return presentation;
 }
 
