@@ -20,6 +20,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/types/expected.h"
 #include "base/values.h"
+#include "chrome/browser/magican/runtime/connect_route.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/env_file.h"
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
@@ -39,6 +40,7 @@ class SharedURLLoaderFactory;
 
 namespace magican::runtime {
 
+class ConnectRouteOperation;
 class RegistryDigestFetch;
 
 // The browser's port of Tauri's get_status, start/stop/restart_container
@@ -155,6 +157,17 @@ class RuntimeLifecycleService {
   // .env on the lifecycle sequence and answers the new snapshot.
   void SaveEnvironmentValue(EnvValueEdit edit, ReplyCallback callback);
 
+  // This Mac's local remote-device Settings. The read coalesces like status.
+  // A switch runs with the runtime owner and lease through tunnel verification
+  // and saving the local environment selection.
+  void GetConnectRouteStatus(
+      scoped_refptr<network::SharedURLLoaderFactory> factory,
+      ReplyCallback callback);
+  void SetConnectRoute(
+      ConnectRouteSelection selection,
+      scoped_refptr<network::SharedURLLoaderFactory> factory,
+      ReplyCallback callback);
+
  private:
   friend class base::NoDestructor<RuntimeLifecycleService>;
   using Factory = scoped_refptr<network::SharedURLLoaderFactory>;
@@ -184,6 +197,9 @@ class RuntimeLifecycleService {
                                      ReplyCallback callback);
   void UninstallLeased(UninstallRequest request, ReplyCallback callback);
   void SaveEnvironmentValueLeased(EnvValueEdit edit, ReplyCallback callback);
+  void SetConnectRouteLeased(ConnectRouteSelection selection,
+                             Factory factory,
+                             ReplyCallback callback);
   void RunSetupLeased(std::optional<SetupSelection> selection,
                       std::optional<ApproveSetupArgs> approval,
                       Factory url_loader_factory,
@@ -196,6 +212,9 @@ class RuntimeLifecycleService {
   void OnPortCheckRead(Reply reply);
   void OnEnvironmentRead(Reply reply);
   void OnUninstallPathsRead(Reply reply);
+  void OnConnectRouteRead(base::expected<base::DictValue, std::string> result);
+  void OnConnectRouteWritten(ReplyCallback callback,
+                             base::expected<base::DictValue, std::string> result);
   // check_for_updates (commands.rs:1502,1930-1942): the remote digest comes
   // from the registry here, for Docker and Apple Container alike (self r1
   // I2). `local` holds every local digest of the image (self r2 m1).
@@ -263,6 +282,9 @@ class RuntimeLifecycleService {
   ReadCoalescer<Reply> update_reads_;
   ReadCoalescer<Reply> environment_reads_;
   ReadCoalescer<Reply> uninstall_path_reads_;
+  ReadCoalescer<Reply> connect_route_reads_;
+  std::unique_ptr<ConnectRouteOperation> connect_route_read_;
+  std::unique_ptr<ConnectRouteOperation> connect_route_write_;
   // The registry digest, while a check_for_updates runs.
   std::unique_ptr<RegistryDigestFetch> registry_fetch_;
   std::unique_ptr<SetupHealthWait> health_wait_;

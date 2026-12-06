@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote device route · This Mac</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+  main { margin: 3rem auto; max-width: 40rem; padding: 0 1rem; }
+  dt { font-weight: 600; }
+  dd { margin: 0 0 0.5rem; overflow-wrap: anywhere; }
+  label { display: block; margin-block: 1rem; }
+  input, select, button { font: inherit; }
+  input, select { display: block; max-width: 100%; }
+  input { box-sizing: border-box; width: 28rem; }
+  [hidden] { display: none; }
+  [role="alert"] { color: light-dark(#a02020, #ffaaaa); }
+</style>
+<script type="module" src="/connect_route.js"></script>
+<main>
+  <a href="/">This Mac</a>
+  <h1>Remote device route</h1>
+  <p>Choose which Magician backend receives API traffic from your remote devices. Their public address stays the same, and host tools run on this Mac.</p>
+  <dl id="route-status" hidden>
+    <dt>Public address</dt><dd id="public-origin"></dd>
+    <dt>Saved route</dt><dd id="selected-backend"></dd>
+    <dt>Backend on this Mac</dt><dd id="local-health"></dd>
+    <dt>Local backend container</dt><dd id="container-health"></dd>
+    <dt>Remote backend</dt><dd id="remote-health"></dd>
+  </dl>
+  <p id="management-status"></p>
+  <form id="route-form">
+    <label>Remote traffic target
+      <select id="backend" disabled>
+        <option value="local">Backend on this Mac</option>
+        <option value="container">Local backend container</option>
+        <option value="remote">Remote backend</option>
+      </select>
+    </label>
+    <label id="remote-origin" hidden>Remote backend HTTPS origin
+      <input id="remote-url" type="url" inputmode="url" maxlength="2048"
+          placeholder="https://engine.example.com" spellcheck="false">
+    </label>
+    <button id="refresh" type="button">Refresh</button>
+    <button id="apply" type="submit" disabled>Use this route</button>
+  </form>
+  <p id="progress" role="status"></p>
+  <p id="error" role="alert"></p>
+</main>
+</html>

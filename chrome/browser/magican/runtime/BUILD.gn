@@ -41,6 +41,7 @@ source_set("core") {
   # them (self r1 I3; P2-02 slice 6 self r1 m3).
   public = [
     "activation_restart.h",
+    "connect_route.h",
     "container_create.h",
     "container_keyring.h",
     "container_keyring_script.h",
@@ -71,6 +72,8 @@ source_set("core") {
   friend = [ ":unit_tests" ]
   sources = [
     "activation_restart.cc",
+    "connect_route.cc",
+    "connect_route_env.h",
     "container_create.cc",
     "container_create_internal.h",
     "container_keyring.cc",
@@ -123,6 +126,8 @@ source_set("core") {
 # the container host relay, started by chrome_browser_main.cc.
 source_set("runtime") {
   sources = [
+    "connect_route_operation.cc",
+    "connect_route_operation.h",
     "host_relay_service.cc",
     "host_relay_service.h",
     "lifecycle_message_handler.cc",
@@ -155,6 +160,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "activation_restart_unittest.cc",
+    "connect_route_unittest.cc",
     "container_api_keys_test_access.h",
     "container_api_keys_unittest.cc",
     "container_create_unittest.cc",

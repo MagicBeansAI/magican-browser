@@ -27,6 +27,7 @@
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
+#include "base/functional/bind.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -34,6 +35,7 @@
 #include "base/strings/utf_string_conversion_utils.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/runtime/connect_route_env.h"
 #include "chrome/browser/magican/runtime/env_file_internal.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
@@ -1119,6 +1121,113 @@ base::expected<base::DictValue, std::string> SaveEnvValueChecked(
 }
 
 }  // namespace
+
+base::expected<std::map<std::string, std::string>, std::string>
+ReadConnectRouteEnv(const base::FilePath& root) {
+  constexpr std::string_view kKeys[] = {
+      "MAGICIAN_TUNNEL_ZONE", "MAGICIAN_CONNECT_HOST", "MAGICIAN_IOS_HOST",
+      "MAGICIAN_CONNECT_LOCAL_API_PORT", "MAGICIAN_CONNECT_CONTAINER_API_PORT",
+      kConnectBackendKey, kConnectRemoteKey, "MAGICIAN_TUNNEL_MODE",
+      "CLOUDFLARE_API_TOKEN", "CF_API_TOKEN", "CLOUDFLARED_TOKEN"};
+  std::map<std::string, std::string> values;
+  for (const char* name : {".env.development", ".env"}) {
+    auto file = ReadEnvFileLossy(root.AppendASCII(name));
+    if (!file) {
+      return base::unexpected("Could not read the local runtime environment.");
+    }
+    if (!file->content) {
+      continue;
+    }
+    const EnvFileRead parsed = ParseEnvFile(*file->content);
+    for (const auto key : kKeys) {
+      std::string lookup(key);
+      const auto found = parsed.values.find(lookup);
+      if (found != parsed.values.end() && !found->second.empty() &&
+          !parsed.expanded.contains(lookup)) {
+        values.try_emplace(std::move(lookup), found->second);
+      }
+    }
+  }
+  auto env = base::Environment::Create();
+  for (const auto key : kKeys) {
+    if (auto value = env->GetVar(std::string(key)); value) {
+      std::string trimmed(base::TrimWhitespaceASCII(*value, base::TRIM_ALL));
+      if (trimmed.empty()) {
+        continue;
+      }
+      // The browser process keeps its launch environment. Prefer the saved
+      // selection for these two keys so a completed switch survives refresh.
+      if (key == kConnectBackendKey || key == kConnectRemoteKey) {
+        values.try_emplace(std::string(key), std::move(trimmed));
+      } else {
+        values.insert_or_assign(std::string(key), std::move(trimmed));
+      }
+    }
+  }
+  return values;
+}
+
+base::expected<ConnectRouteCommit, std::string> PrepareConnectRouteEnv(
+    const base::FilePath& root,
+    std::string_view backend,
+    const std::optional<std::string>& remote) {
+  struct Edit {
+    base::FilePath path;
+    EnvFileState before;
+    std::string after;
+  };
+  std::vector<Edit> edits;
+  for (const char* name : {".env", ".env.development"}) {
+    auto path = root.AppendASCII(name);
+    auto file = ReadEnvFileLossy(path);
+    if (!file) {
+      return base::unexpected("Could not read both runtime environment files.");
+    }
+    auto after = UpdateEnvContent(file->content.value_or(std::string()),
+                                  kConnectBackendKey, backend);
+    if (remote) {
+      after = UpdateEnvContent(after, kConnectRemoteKey, *remote);
+    }
+    if (after.size() > kMaxEnvFileBytes) {
+      return base::unexpected("The runtime environment edit is too large.");
+    }
+    const auto parsed = ParseEnvFile(after);
+    const auto matches = [&](const char* key, std::string_view value) {
+      const auto found = parsed.values.find(key);
+      return found != parsed.values.end() && found->second == value &&
+             !parsed.expanded.contains(key);
+    };
+    if (parsed.stops || !matches(kConnectBackendKey, backend) ||
+        (remote && !matches(kConnectRemoteKey, *remote))) {
+      return base::unexpected("Could not prepare both runtime environment edits.");
+    }
+    edits.push_back({std::move(path), std::move(*file), std::move(after)});
+  }
+  return base::BindOnce(
+      [](std::vector<Edit> edits) -> base::expected<void, std::string> {
+        for (const auto& edit : edits) {
+          const auto now = ReadEnvFileLossy(edit.path);
+          if (!now || !SameEnvFile(edit.before, *now)) {
+            return base::unexpected(
+                "The public route changed, but the local environment changed "
+                "during the switch. Apply the route again to save it.");
+          }
+        }
+        for (const auto& edit : edits) {
+          if (edit.before.content == edit.after) {
+            continue;
+          }
+          if (!ReplaceEnvFileIfUnchanged(edit.path, edit.after, edit.before,
+                                         [] {})) {
+            return base::unexpected(
+                "The public route changed, but the selection could not be "
+                "saved to both runtime environment files. Apply it again.");
+          }
+        }
+        return base::ok();
+      },
+      std::move(edits));
+}
 
 EnvValueEdit::EnvValueEdit() = default;
 EnvValueEdit::EnvValueEdit(const EnvValueEdit&) = default;

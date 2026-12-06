@@ -101,6 +101,8 @@
         <include name="IDR_MAGICAN_SETTINGS_JS" file="resources/magican_settings/settings.js" type="BINDATA" />
         <include name="IDR_MAGICAN_NO_AI_SITES_HTML" file="resources/magican_settings/no_ai_sites.html" type="BINDATA" />
         <include name="IDR_MAGICAN_NO_AI_SITES_JS" file="resources/magican_settings/no_ai_sites.js" type="BINDATA" />
+        <include name="IDR_MAGICAN_CONNECT_ROUTE_HTML" file="resources/magican_settings/connect_route.html" type="BINDATA" />
+        <include name="IDR_MAGICAN_CONNECT_ROUTE_JS" file="resources/magican_settings/connect_route.js" type="BINDATA" />
         <include name="IDR_MAGICAN_SETTINGS_HOST_BRIDGE_JS" file="resources/magican_settings/host_bridge.js" type="BINDATA" />
       </if>
       <if expr="is_win or is_macosx or is_linux">
