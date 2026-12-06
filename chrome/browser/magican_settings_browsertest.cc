@@ -233,4 +233,58 @@ IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
   )"));
 }
 
+IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
+                       ThisMacGetsItsRuntimeCommands) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
+                                           GURL("chrome://magican-settings/")));
+  ASSERT_NO_FATAL_FAILURE(WaitForBridge());
+  // No click anywhere in this script, so nothing changes this Mac's runtime.
+  EXPECT_EQ(true, content::EvalJs(Tab(), R"(
+    (async () => {
+      const {sendWithPromise} = await import('chrome://resources/js/cr.js');
+      const runtime = (command, args = {}) =>
+          sendWithPromise('magicanRuntimeInvoke', command, args);
+      const refusal = promise =>
+          promise.then(() => 'answered', error => error);
+      const status = await runtime('get_status');
+      const review = await refusal(runtime('get_uninstall_data_paths'));
+      const start = await refusal(runtime('start_container'));
+      const free = await refusal(runtime('free_ports', {ports: [3002]}));
+      const stop = await refusal(runtime('stop_container'));
+      const settings = await refusal(runtime('settingsGet'));
+      // The settings dispatcher's channel answers these with an {ok, error}
+      // object, never a lifecycle command.
+      const onSettingsChannel =
+          await sendWithPromise('magicanInvoke', 'get_status');
+      return typeof status.container_running === 'boolean' &&
+          review === 'No install manifest found for this backend' &&
+          start === 'This command is not available here.' &&
+          free === 'This command is not available here.' &&
+          stop === 'Click the action again to continue.' &&
+          settings === 'This command is not available here.' &&
+          onSettingsChannel.error === 'Invalid Magican Settings arguments';
+    })()
+  )"));
+}
+
+// `/sync` shares This Mac's host and origin. The runtime handler answers only
+// the This Mac document: an invoke from any other is left without an answer.
+// A handler without the path check refuses this at once, with no I/O, so
+// the timer only has to outlast that.
+IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
+                       SyncPageGetsNoRuntimeCommands) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL("chrome://magican-settings/sync")));
+  EXPECT_EQ("unanswered", content::EvalJs(Tab(), R"(
+    (async () => {
+      const {sendWithPromise} = await import('chrome://resources/js/cr.js');
+      const answered = sendWithPromise('magicanRuntimeInvoke', 'stop_container', {})
+          .then(() => 'answered', () => 'answered');
+      const timer = new Promise(
+          resolve => setTimeout(() => resolve('unanswered'), 1000));
+      return Promise.race([answered, timer]);
+    })()
+  )"));
+}
+
 }  // namespace

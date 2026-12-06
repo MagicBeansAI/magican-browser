@@ -60,10 +60,8 @@ TEST(HostRoutesTest, RuntimeAndStatusUseDesktopDefaults) {
             "http://127.0.0.1:3002/api/magician/v2");
   EXPECT_EQ(*endpoints->FindString("magicianHealthUrl"),
             "http://127.0.0.1:3002/health");
-  EXPECT_EQ(*endpoints->FindString("magicutorApiBase"),
-            "http://127.0.0.1:3003");
-  EXPECT_EQ(*endpoints->FindString("magicutorBridgeUrl"),
-            "ws://127.0.0.1:3003/bridge/native");
+  EXPECT_FALSE(endpoints->contains("magicutorApiBase"));
+  EXPECT_FALSE(endpoints->contains("magicutorBridgeUrl"));
 
   const std::optional<RouteReply> status =
       Reply("GET", "/host/status", settings, {}, true);
@@ -93,7 +91,8 @@ magicutor_port = 0x1_007
 engine_base_url = "https://notes.example/"
 [host_gateway]
 enabled = false
-bind_host = ""
+bind_host = "127.0.0.2"
+port = 4001
 ui_url = "http://127.0.0.1:5173/home"
 runtime_url = "http://10.0.0.8:3017"
 local_url = "http://10.0.0.8:3017"
@@ -103,7 +102,7 @@ openai = "present"
   const auto settings = settings::ReadRouteSettings(kDocument);
   EXPECT_EQ(settings.magician_port, 4102);
   EXPECT_FALSE(settings.gateway_enabled);
-  EXPECT_EQ(settings.bind_host, "127.0.0.1");
+  EXPECT_EQ(settings.bind_host, "127.0.0.2");
   const std::optional<RouteReply> runtime =
       Reply("GET", "/host/runtime/endpoints", settings, {}, true);
   ASSERT_TRUE(runtime);
@@ -113,10 +112,8 @@ openai = "present"
             "https://notes.example/api/magician/v2");
   EXPECT_EQ(*endpoints->FindString("magicianHealthUrl"),
             "https://notes.example/health");
-  EXPECT_EQ(*endpoints->FindString("magicutorApiBase"),
-            "http://127.0.0.1:4103");
-  EXPECT_EQ(*endpoints->FindString("magicutorBridgeUrl"),
-            "ws://127.0.0.1:4103/bridge/native");
+  EXPECT_FALSE(endpoints->contains("magicutorApiBase"));
+  EXPECT_FALSE(endpoints->contains("magicutorBridgeUrl"));
   EXPECT_EQ(runtime->body.find("present"), std::string::npos);
 
   const std::optional<base::DictValue> status =
@@ -126,6 +123,8 @@ openai = "present"
   ASSERT_TRUE(gateway);
   EXPECT_FALSE(gateway->FindBool("enabled").value_or(true));
   EXPECT_EQ(*gateway->FindString("bind_host"), "127.0.0.1");
+  EXPECT_EQ(gateway->FindInt("port").value_or(0), 3017);
+  EXPECT_EQ(*gateway->FindString("local_url"), "http://127.0.0.1:3017");
   EXPECT_EQ(*gateway->FindString("ui_url"), "chrome-untrusted://magican-app");
   EXPECT_EQ(*gateway->FindString("app_url"), "chrome-untrusted://magican-app/home");
   EXPECT_EQ(*gateway->FindString("runtime_url"), "http://10.0.0.8:3017");
@@ -155,7 +154,7 @@ TEST(HostRoutesTest, StoredUiUrlDoesNotSelectAppOrigin) {
   EXPECT_EQ(*gateway->FindString("app_url"), "chrome-untrusted://magican-app/home");
 }
 
-TEST(HostRoutesTest, BlankAndDefaultGatewayUrlsFollowConfiguredAddress) {
+TEST(HostRoutesTest, BlankAndDefaultGatewayUrlsFollowBrowserListener) {
   const auto settings = settings::ReadRouteSettings(R"(
 network = { magician_port = +4_102, magicutor_port = 0o10_007 }
 general = { runtime_root = "/fixture/data" }
@@ -170,10 +169,10 @@ host_gateway = { bind_host = "", port = 0xF_A1, local_url = "   ", runtime_url =
   ASSERT_TRUE(body);
   const base::DictValue* gateway = body->FindDict("gateway");
   ASSERT_TRUE(gateway);
-  EXPECT_EQ(gateway->FindInt("port"), 4001);
+  EXPECT_EQ(gateway->FindInt("port").value_or(0), 3017);
   EXPECT_EQ(*gateway->FindString("bind_host"), "127.0.0.1");
-  EXPECT_EQ(*gateway->FindString("runtime_url"), "http://127.0.0.1:4001");
-  EXPECT_EQ(*gateway->FindString("local_url"), "http://127.0.0.1:4001");
+  EXPECT_EQ(*gateway->FindString("runtime_url"), "http://127.0.0.1:3017");
+  EXPECT_EQ(*gateway->FindString("local_url"), "http://127.0.0.1:3017");
   EXPECT_EQ(*gateway->FindString("ui_url"), "chrome-untrusted://magican-app");
 
   const auto configured_bind = settings::ReadRouteSettings(
@@ -269,131 +268,6 @@ TEST(HostRoutesTest, RuntimeDiscoveryRequiresACleanEngineOrigin) {
             "https://notes.example/health");
 }
 
-TEST(HostRoutesTest, PermissionSourcesFollowTheCheckedDuty) {
-  const auto forwarded = BrowserOwnedPermissionRows(&IsCheckedHostRoute);
-  EXPECT_FALSE(forwarded.any());
-
-  const auto capture_and_unpaired_status = BrowserOwnedPermissionRows(
-      [](std::string_view method, std::string_view path) {
-        return (method == "POST" && path == "/host/screen/capture") ||
-               (method == "GET" && path == "/host/imessage/status");
-      });
-  EXPECT_TRUE(capture_and_unpaired_status.screen_recording);
-  EXPECT_FALSE(capture_and_unpaired_status.full_disk_access);
-
-  const auto query_and_speech = BrowserOwnedPermissionRows(
-      [](std::string_view method, std::string_view path) {
-        return method == "POST" && (path == "/host/imessage/query" ||
-                                    path == "/host/speech/transcribe");
-      });
-  EXPECT_FALSE(query_and_speech.screen_recording);
-  EXPECT_TRUE(query_and_speech.full_disk_access);
-  EXPECT_TRUE(query_and_speech.speech_recognition);
-
-  PermissionWords desktop;
-  desktop.microphone = "granted";
-  desktop.accessibility = "granted";
-  desktop.speech_recognition = "granted";
-  desktop.full_disk_access = "granted";
-  desktop.screen_recording = "missing";
-  desktop.cua_driver = "granted";
-  PermissionWords browser;
-  browser.microphone = "missing";
-  browser.accessibility = "missing";
-  browser.speech_recognition = "granted";
-  browser.full_disk_access = "missing";
-  browser.screen_recording = "granted";
-  browser.cua_driver = "missing";
-
-  const auto capture =
-      MergePermissionWords(desktop, browser, capture_and_unpaired_status);
-  EXPECT_EQ(capture.screen_recording, "missing");
-  EXPECT_EQ(capture.full_disk_access, "granted");
-  EXPECT_EQ(capture.speech_recognition, "granted");
-
-  const auto query = MergePermissionWords(desktop, browser, query_and_speech);
-  EXPECT_EQ(query.screen_recording, "missing");
-  EXPECT_EQ(query.full_disk_access, "missing");
-  EXPECT_EQ(query.speech_recognition, "unknown");
-  EXPECT_EQ(query.microphone, "granted");
-  EXPECT_EQ(query.accessibility, "granted");
-  EXPECT_EQ(query.cua_driver, "granted");
-}
-
-TEST(HostRoutesTest, SplitPermissionRowsUseTheMoreRestrictiveGrant) {
-  struct GrantCase {
-    const char* desktop;
-    const char* browser;
-    const char* expected;
-  };
-  constexpr GrantCase kCases[] = {
-      {"granted", "granted", "granted"}, {"granted", "unknown", "unknown"},
-      {"granted", "missing", "missing"}, {"unknown", "granted", "unknown"},
-      {"unknown", "unknown", "unknown"}, {"unknown", "missing", "missing"},
-      {"missing", "granted", "missing"}, {"missing", "unknown", "missing"},
-      {"missing", "missing", "missing"},
-  };
-  constexpr BrowserPermissionRows kSplitRows = {
-      .screen_recording = true,
-      .full_disk_access = true,
-      .speech_recognition = true,
-  };
-  for (const auto& test : kCases) {
-    SCOPED_TRACE(testing::Message() << test.desktop << " / " << test.browser);
-    PermissionWords desktop;
-    desktop.screen_recording = test.desktop;
-    desktop.full_disk_access = test.desktop;
-    desktop.speech_recognition = test.desktop;
-    PermissionWords browser;
-    browser.screen_recording = test.browser;
-    browser.full_disk_access = test.browser;
-    const auto merged = MergePermissionWords(desktop, browser, kSplitRows);
-    EXPECT_EQ(merged.screen_recording, test.expected);
-    EXPECT_EQ(merged.full_disk_access, test.expected);
-    EXPECT_EQ(merged.speech_recognition,
-              desktop.speech_recognition == "missing" ? "missing" : "unknown");
-  }
-}
-
-std::string DesktopJsonReply(std::string_view json) {
-  return "HTTP/1.1 200 OK\r\nContent-Type: "
-         "application/json\r\nContent-Length: " +
-         std::to_string(json.size()) + "\r\nConnection: close\r\n\r\n" +
-         std::string(json);
-}
-
-TEST(HostRoutesTest, PermissionOverlayRequiresAnAuthoritativeDesktopReply) {
-  constexpr std::string_view kDesktopBody = R"([
-    {"key":"cua_driver","state":"granted"},
-    {"key":"microphone","state":"granted"},
-    {"key":"input_monitoring","state":"missing"},
-    {"key":"accessibility","state":"missing"},
-    {"key":"speech_recognition","state":"unknown"},
-    {"key":"full_disk_access","state":"granted"},
-    {"key":"automation_messages","state":"unsupported"},
-    {"key":"screen_recording","state":"missing"}
-])";
-  const std::string response = DesktopJsonReply(kDesktopBody);
-  const auto words = ParseDesktopPermissionReply(response);
-  ASSERT_TRUE(words);
-  EXPECT_EQ(words->cua_driver, "granted");
-  EXPECT_EQ(words->microphone, "granted");
-  EXPECT_EQ(words->full_disk_access, "granted");
-  EXPECT_EQ(words->screen_recording, "missing");
-  EXPECT_EQ(words->automation_messages, "unknown");
-
-  EXPECT_FALSE(ParseDesktopPermissionReply(
-      std::string_view(response).substr(0, response.size() - 1)));
-  EXPECT_FALSE(ParseDesktopPermissionReply(response + "extra"));
-  EXPECT_FALSE(ParseDesktopPermissionReply(DesktopJsonReply("[]")));
-  EXPECT_FALSE(
-      ParseDesktopPermissionReply("HTTP/1.1 503 Service Unavailable\r\n\r\n"));
-  std::string duplicate(kDesktopBody);
-  duplicate.replace(duplicate.find("cua_driver"),
-                    std::string_view("cua_driver").size(), "microphone");
-  EXPECT_FALSE(ParseDesktopPermissionReply(DesktopJsonReply(duplicate)));
-}
-
 TEST(HostRoutesTest, PermissionsKeepDesktopOrderAndClampWords) {
   PermissionWords words;
   words.microphone = "granted";
@@ -451,20 +325,41 @@ TEST(HostRoutesTest, OtherRoutesStayOutOfThisGroup) {
            std::pair{"POST", "/host/overlay/status"},
            std::pair{"POST", "/host/contextual-assist/open"},
            std::pair{"POST", "/host/ui/android-observation"},
-           std::pair{"GET", "/host/presence/start"},
-           std::pair{"GET", "/host/presence/stop"},
-           std::pair{"GET", "/host/presence/restart"},
+           std::pair{"POST", "/host/presence/start"},
+           std::pair{"POST", "/host/presence/stop"},
+           std::pair{"POST", "/host/presence/restart"},
            std::pair{"GET", "/health/"},
            std::pair{"POST", "/host/app/open"},
        }) {
     EXPECT_FALSE(Reply(method, path, {}, {}, true).has_value());
   }
-  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/app/open"));
-  for (const char* path :
-       {"/health", "/host/permissions/status", "/host/runtime/endpoints",
-        "/host/status", "/host/presence/status"}) {
-    EXPECT_FALSE(IsCheckedHostRoute("GET", path));
+}
+
+TEST(HostRoutesTest, LegacyPresenceGetRefusesMutation) {
+  for (auto path : {"/host/presence/start", "/host/presence/stop",
+                    "/host/presence/restart"}) {
+    const auto reply = Reply("GET", path, {}, {}, true);
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(405, reply->status);
+    const auto body = ReadObject(reply->body);
+    ASSERT_TRUE(body);
+    EXPECT_EQ(*body->FindString("error"), "use POST for process mutations");
+    EXPECT_TRUE(IsCheckedHostRoute("GET", path));
+    EXPECT_FALSE(IsCheckedHostRoute("POST", path));
   }
+}
+
+TEST(HostRoutesTest, PendingApprovalsRoutesToTheShell) {
+  const auto reply = ReplyForPendingApprovals(
+      "POST", "/host/app/pending-approvals", R"({"count":3})",
+      [](unsigned int count) {
+        EXPECT_EQ(3u, count);
+        return AppOpenResult::kPosted;
+      });
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(200, reply->status);
+  EXPECT_TRUE(IsCheckedHostRoute("POST", "/host/app/pending-approvals"));
+  EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/app/pending-approvals"));
 }
 
 struct AppOpenCapture {
@@ -556,7 +451,7 @@ TEST(HostRoutesTest, AppOpenDoesNotClaimSuccessWithoutAShell) {
   EXPECT_FALSE(ReplyForAppOpen("GET", "/host/app/open", R"({"path":"/home"})",
                                &CaptureAppOpen)
                    .has_value());
-  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/app/open"));
+  EXPECT_TRUE(IsCheckedHostRoute("POST", "/host/app/open"));
 }
 
 TEST(HostRoutesTest, AppOpenAnswersARefusedPathWithAFixedBody) {

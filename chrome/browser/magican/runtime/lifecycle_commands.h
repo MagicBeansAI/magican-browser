@@ -42,6 +42,9 @@ enum class LifecycleCommand {
   kRestartWithNewConfig,
   kRecreateLoopback,
   kUninstall,
+  // uninstall's data-folder review (commands.rs:1545-1547): the folders a
+  // data-removing uninstall would delete, for the user to approve.
+  kGetUninstallDataPaths,
   kGetEnvironmentSnapshot,
   kSaveEnvironmentValue,
 };
@@ -68,8 +71,9 @@ bool NeedsUserActivation(LifecycleCommand command);
 // kStartContinuationWindow after it answers (X1 r1 I4). Any other
 // state-changing or unknown invoke clears the grant, and so does one that
 // comes before free_ports answers; read-only ones (get_status, check_ports,
-// get_setup_options, check_for_updates, get_environment_snapshot) leave it
-// alone. The start spends it. One per page handler.
+// get_setup_options, check_for_updates, get_environment_snapshot,
+// get_uninstall_data_paths) leave it alone. The start spends it. One per
+// page handler.
 inline constexpr base::TimeDelta kStartContinuationWindow = base::Seconds(10);
 
 class StartContinuation {
@@ -99,26 +103,24 @@ class StartContinuation {
   std::optional<base::TimeTicks> granted_at_;
 };
 
-// The setup pages' allowlists (P4-setup-split; C2 review I-1). Each flow
-// has its own WebUI host and controller (setup_ui.h), so its own list: a
-// URL fragment cannot carry an allowlist. The permission checklist,
+// The pages' allowlists (P4-setup-split; C2 review I-1). Each flow has its
+// own WebUI host and controller (setup_ui.h, settings_ui.h), so its own
+// list: a URL fragment cannot carry an allowlist. The permission checklist,
 // chrome://magican-setup, has none.
 //
 // chrome://magican-run, "Run Magician on this Mac": the runtime commands,
 // the setup commands Setup.svelte and App.svelte call (Setup.svelte:137,
-// 185,243; App.svelte:95) for the server placements, BootstrapSetup.svelte's
-// activate_onboarding (:59), and Settings' check_for_updates,
-// restart_with_new_config, uninstall and its Environment card's
-// get_environment_snapshot and save_environment_value
-// (Settings.svelte:659,710,1069,1171,1190,1217,1293) until This Mac (P2-01)
-// has its own list. Their caller is Settings, which P2-01's This Mac page
-// hosts; that page and its allowlist do not exist on this branch yet, so
-// they are here for now and should move to This Mac's list when it lands
-// (P2-02 slices 5 and 6). recreate_loopback sits next to
-// restart_with_new_config (C1, 2 Dec 20:50); the page offers it only for
-// a container get_status reports exposed_on_network, and the browser
-// checks that again under the lease (RecreateLoopbackRefusal).
-inline constexpr std::array<LifecycleCommand, 17> kRunPageCommands = {
+// 185,243; App.svelte:95) for the server placements, and
+// BootstrapSetup.svelte's activate_onboarding (:59). Settings'
+// check_for_updates and its Environment card's get_environment_snapshot and
+// save_environment_value (Settings.svelte:659,710,1069,1171,1190,1217) wait
+// here until a page mounts their callers. restart_with_new_config and
+// uninstall waited the same way (P2-02 slices 5 and 6); they are on This
+// Mac's list below, their only caller. recreate_loopback sits next to
+// restart_with_new_config (C1, 2 Dec 20:50); the page offers it only for a
+// container get_status reports exposed_on_network, and the browser checks
+// that again under the lease (RecreateLoopbackRefusal).
+inline constexpr std::array<LifecycleCommand, 15> kRunPageCommands = {
     LifecycleCommand::kGetStatus,
     LifecycleCommand::kStartContainer,
     LifecycleCommand::kStopContainer,
@@ -131,12 +133,31 @@ inline constexpr std::array<LifecycleCommand, 17> kRunPageCommands = {
     LifecycleCommand::kFinishSetup,
     LifecycleCommand::kActivateOnboarding,
     LifecycleCommand::kCheckForUpdates,
-    LifecycleCommand::kRestartWithNewConfig,
     LifecycleCommand::kRecreateLoopback,
-    LifecycleCommand::kUninstall,
     LifecycleCommand::kGetEnvironmentSnapshot,
     LifecycleCommand::kSaveEnvironmentValue,
 };
+
+// chrome://magican-settings/, This Mac: the runtime management its Settings
+// had, which no page had mounted (parity lane D, D2). get_status reads this
+// Mac's runtime; stop_container and restart_container (Settings.svelte:684-
+// 705); restart_with_new_config, which saves the config it is sent and then
+// restarts the native backend or recreates the managed container (:653-665);
+// uninstall, with get_uninstall_data_paths for the review the user approves
+// before typing DELETE (:1309-1358; uninstall_runner.h). Never
+// start_container, check_ports or free_ports: a start, with its port check,
+// is Run Magician on this Mac's. The page offers no setup placement, and
+// reaches the handler on its own message (lifecycle_message_handler.h).
+inline constexpr std::array<LifecycleCommand, 6> kThisMacCommands = {
+    LifecycleCommand::kGetStatus,
+    LifecycleCommand::kStopContainer,
+    LifecycleCommand::kRestartContainer,
+    LifecycleCommand::kRestartWithNewConfig,
+    LifecycleCommand::kUninstall,
+    LifecycleCommand::kGetUninstallDataPaths,
+};
+
+inline constexpr std::array<SetupPlacement, 0> kNoPlacements = {};
 
 // chrome://magican-connect, "Connect to a Magician": only what pointing
 // this Mac at a server needs. get_status reads this Mac's own server for
@@ -163,16 +184,18 @@ enum class InvokeRefusal {
 std::string_view InvokeRefusalText(InvokeRefusal refusal);
 
 // `placements` are the setup placements the page offers (kRunPlacements or
-// kConnectPlacements, setup_plan.h): apply_setup_selection and
-// approve_setup naming any other are refused as kBadArguments, before any
-// click is spent.
+// kConnectPlacements, setup_plan.h; kNoPlacements on This Mac):
+// apply_setup_selection and approve_setup naming any other are refused as
+// kBadArguments, before any click is spent.
 // `args` is the optional third element of the invoke message. free_ports
 // takes exactly {"ports": [...]} (ParseFreePortsArgs), the setup commands
 // their screens' arguments (setup_plan.h), restart_with_new_config
-// {"config": {...}} (desktop_config.h), uninstall {"mode": "..."}
+// {"config": {...}} (desktop_config.h), uninstall {"mode": "..."} with, for
+// a mode that removes data, `confirmation` and `approvedDataPaths`
 // (uninstall_plan.h) and save_environment_value {"request": {...}}
-// (env_file.h); every other command, recreate_loopback included, takes
-// none, so only absent, null and an empty dictionary pass.
+// (env_file.h); every other command, recreate_loopback and
+// get_uninstall_data_paths included, takes none, so only absent, null and
+// an empty dictionary pass.
 // `consume_activation` runs only for an allowed gated command with valid
 // arguments, so one click cannot be spent on a refused command.
 // `continuation` sees every invoke (StartContinuation::Take); a

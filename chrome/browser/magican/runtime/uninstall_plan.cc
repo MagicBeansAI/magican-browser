@@ -481,16 +481,54 @@ UninstallPlan(std::string_view mode, bool native, bool native_service_ours) {
                     "\". Expected: tools-and-data, only-tools, only-data"}));
 }
 
-std::optional<std::string> ParseUninstallArgs(const base::Value* args) {
-  if (!args || !args->is_dict() || args->GetDict().size() != 1) {
+bool UninstallModeRemovesData(std::string_view mode) {
+  return mode == kUninstallToolsAndData || mode == kUninstallOnlyData;
+}
+
+std::optional<UninstallRequest> ParseUninstallArgs(const base::Value* args) {
+  if (!args || !args->is_dict()) {
     return std::nullopt;
   }
-  const std::string* mode = args->GetDict().FindString("mode");
+  UninstallRequest request;
+  const base::DictValue& dict = args->GetDict();
+  const std::string* mode = dict.FindString("mode");
   if (!mode || (*mode != kUninstallToolsAndData &&
                 *mode != kUninstallOnlyTools && *mode != kUninstallOnlyData)) {
     return std::nullopt;
   }
-  return *mode;
+  request.mode = *mode;
+  for (const auto [key, value] : dict) {
+    if (key == "mode") {
+      continue;
+    }
+    if (key == "confirmation") {
+      if (!value.is_string() ||
+          value.GetString().size() > kMaxConfirmationBytes) {
+        return std::nullopt;
+      }
+      request.confirmation = value.GetString();
+      continue;
+    }
+    if (key != "approvedDataPaths") {
+      return std::nullopt;
+    }
+    const base::ListValue* paths = value.GetIfList();
+    if (!paths || paths->size() > kMaxApprovedDataPaths) {
+      return std::nullopt;
+    }
+    std::vector<std::string> approved;
+    for (const base::Value& path : *paths) {
+      // A folder the browser shows is never empty and never holds a NUL.
+      if (!path.is_string() || path.GetString().empty() ||
+          path.GetString().size() > kMaxDataPathBytes ||
+          path.GetString().find('\0') != std::string::npos) {
+        return std::nullopt;
+      }
+      approved.push_back(path.GetString());
+    }
+    request.approved_data_paths = std::move(approved);
+  }
+  return request;
 }
 
 bool RootWasRemoved(const base::FilePath& root,

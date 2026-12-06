@@ -30,7 +30,8 @@ def main():
         if not data:
             raise ValueError(f"{filename} is empty")
         if symbol == "kThisMacHtml":
-            link = b'<p><a href="no_ai_sites.html">No AI sites</a></p>'
+            link = (b'<p><a href="no_ai_sites.html">No AI sites</a></p>'
+                    b'<p><a href="/connect">Remote device route</a></p>')
             if b"</body>" in data:
                 data = data.replace(b"</body>", link + b"</body>", 1)
             else:

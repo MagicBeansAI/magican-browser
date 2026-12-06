@@ -12,6 +12,7 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/native_service.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -63,19 +64,114 @@ TEST(MagicanUninstallPlan, OnlyDataStopsReseedsAndRestartsOurNativeService) {
             "only-tools, only-data");
 }
 
-TEST(MagicanUninstallPlan, ArgumentsAreExactlyOneKnownMode) {
+// commands.rs:1557-1560 and cleanup.rs:59-71: only the two modes that remove
+// data folders ask for the typed word and the review.
+TEST(MagicanUninstallPlan, OnlyTheDataRemovingModesAskForTheWord) {
+  EXPECT_TRUE(UninstallModeRemovesData(kUninstallToolsAndData));
+  EXPECT_TRUE(UninstallModeRemovesData(kUninstallOnlyData));
+  EXPECT_FALSE(UninstallModeRemovesData(kUninstallOnlyTools));
+  EXPECT_FALSE(UninstallModeRemovesData("everything"));
+  EXPECT_FALSE(UninstallModeRemovesData(""));
+}
+
+// uninstall's arguments (commands.rs:1550-1555, Settings.svelte:1347-1351):
+// a known mode, and the review as This Mac sends it for a mode that removes
+// data. Unknown modes, any other key and a wrong type are refused.
+TEST(MagicanUninstallPlan, ArgumentsAreAModeWithAnOptionalReview) {
   for (const char* mode :
        {kUninstallToolsAndData, kUninstallOnlyTools, kUninstallOnlyData}) {
     const base::Value args(base::DictValue().Set("mode", mode));
-    EXPECT_EQ(ParseUninstallArgs(&args), mode);
+    const std::optional<UninstallRequest> request = ParseUninstallArgs(&args);
+    ASSERT_TRUE(request);
+    EXPECT_EQ(request->mode, mode);
+    EXPECT_FALSE(request->confirmation);
+    EXPECT_FALSE(request->approved_data_paths);
   }
+  const base::Value reviewed(
+      base::DictValue()
+          .Set("mode", "only-data")
+          .Set("confirmation", "DELETE")
+          .Set("approvedDataPaths",
+               base::ListValue()
+                   .Append("/Users/me/MagicianNotes")
+                   .Append("/Users/me/Data")));
+  const std::optional<UninstallRequest> request = ParseUninstallArgs(&reviewed);
+  ASSERT_TRUE(request);
+  EXPECT_EQ(request->mode, "only-data");
+  EXPECT_EQ(request->confirmation, std::optional<std::string>("DELETE"));
+  EXPECT_EQ(request->approved_data_paths,
+            std::optional(std::vector<std::string>(
+                {"/Users/me/MagicianNotes", "/Users/me/Data"})));
+  // An empty review is a review: the recorded folders are already missing
+  // (Settings.svelte:2744).
+  const base::Value nothing(base::DictValue()
+                                .Set("mode", "tools-and-data")
+                                .Set("approvedDataPaths", base::ListValue()));
+  const std::optional<UninstallRequest> nothing_request =
+      ParseUninstallArgs(&nothing);
+  ASSERT_TRUE(nothing_request);
+  EXPECT_EQ(nothing_request->approved_data_paths,
+            std::optional(std::vector<std::string>>()));
+  // The word is checked when uninstall runs, not here: only-tools sends
+  // the empty one, and a mistyped one is Tauri's own refusal.
+  const base::Value mistyped(base::DictValue()
+                                 .Set("mode", "only-tools")
+                                 .Set("confirmation", ""));
+  const std::optional<UninstallRequest> mistyped_request =
+      ParseUninstallArgs(&mistyped);
+  ASSERT_TRUE(mistyped_request);
+  EXPECT_EQ(mistyped_request->confirmation, std::optional<std::string>(""));
+
   const base::Value unknown(base::DictValue().Set("mode", "everything"));
   const base::Value number(base::DictValue().Set("mode", 1));
   const base::Value extra(
       base::DictValue().Set("mode", "only-data").Set("force", true));
   const base::Value empty(base::Value::Type::DICT);
   const base::Value list(base::Value::Type::LIST);
-  for (const base::Value* bad : {&unknown, &number, &extra, &empty, &list}) {
+  const base::Value word_number(base::DictValue()
+                                    .Set("mode", "only-data")
+                                    .Set("confirmation", 1));
+  const base::Value word_too_long(
+      base::DictValue()
+          .Set("mode", "only-data")
+          .Set("confirmation",
+               std::string(kMaxConfirmationBytes + 1, 'x')));
+  const base::Value paths_not_a_list(
+      base::DictValue()
+          .Set("mode", "only-data")
+          .Set("approvedDataPaths", "/Users/me"));
+  const base::Value path_not_a_string(base::DictValue()
+                                          .Set("mode", "only-data")
+                                          .Set("approvedDataPaths",
+                                               base::ListValue().Append(1)));
+  const base::Value path_empty(base::DictValue()
+                                   .Set("mode", "only-data")
+                                   .Set("approvedDataPaths",
+                                        base::ListValue().Append("")));
+  // A string the browser would never show: it holds a NUL.
+  const base::Value path_with_nul(
+      base::DictValue()
+          .Set("mode", "only-data")
+          .Set("approvedDataPaths",
+               base::ListValue().Append(std::string(
+                   "/Users/me\0x", sizeof("/Users/me\0x") - 1))));
+  const base::Value path_too_long(
+      base::DictValue()
+          .Set("mode", "only-data")
+          .Set("approvedDataPaths",
+               base::ListValue().Append(
+                   std::string(kMaxDataPathBytes + 1, 'x'))));
+  base::ListValue too_many;
+  for (size_t i = 0; i < kMaxApprovedDataPaths + 1; ++i) {
+    too_many.Append("/Users/me/" + base::NumberToString(i));
+  }
+  const base::Value paths_too_many(
+      base::DictValue().Set("mode", "only-data").Set("approvedDataPaths",
+                                                     std::move(too_many)));
+  for (const base::Value* bad :
+       {&unknown, &number, &extra, &empty, &list, &word_number,
+        &word_too_long, &paths_not_a_list, &path_not_a_string, &path_empty,
+        &path_with_nul, &path_too_long, &paths_too_many}) {
     EXPECT_FALSE(ParseUninstallArgs(bad)) << *bad;
   }
   EXPECT_FALSE(ParseUninstallArgs(nullptr));

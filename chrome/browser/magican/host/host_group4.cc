@@ -565,14 +565,6 @@ RouteReply RunLegacyAx(std::string_view action,
 
 }  // namespace
 
-bool IsLegacyAxActionName(std::string_view action) {
-  return !action.empty() && action.size() <= 128 &&
-         base::IsAsciiAlpha(action.front()) &&
-         std::ranges::all_of(action, [](char ch) {
-           return base::IsAsciiAlphaNumeric(ch) || ch == '_' || ch == '-';
-         });
-}
-
 std::optional<base::FilePath> ResolveHostCuaDriver() {
 #if BUILDFLAG(IS_LINUX)
   // The same candidates, without the macOS app bundle.

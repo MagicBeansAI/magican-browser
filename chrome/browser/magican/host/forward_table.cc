@@ -8,18 +8,39 @@
 #include <array>
 #include <utility>
 
+#include "build/build_config.h"
+
 namespace magican::host {
 
 bool IsCheckedHostRoute(std::string_view method, std::string_view path) {
-  // Legacy AX shares physical desktop I/O with typed actions and Edge in
-  // Tauri. Keep AX there until the owners use the same arbitration mechanism.
+  // On macOS, Edge and local AX enter the same fenced Group 4 dispatcher.
   if (path.starts_with("/host/ax/")) {
-    return false;
+    return BUILDFLAG(IS_MAC) && method == "POST";
   }
-  // Add a method/path pair together with its native handler after its
-  // end-of-dev checkpoint passes. Until then Tauri owns all handlers.
+  // Check in exact method/path pairs with a production browser handler.
   using Route = std::pair<std::string_view, std::string_view>;
-  constexpr std::array<Route, 0> kCheckedRoutes{};
+  constexpr auto kCheckedRoutes = std::to_array<Route>({
+      {"GET", "/health"},
+      {"GET", "/host/automation/status"},
+      {"GET", "/host/imessage/status"},
+      {"GET", "/host/permissions/status"},
+      {"GET", "/host/presence/restart"},
+      {"GET", "/host/presence/start"},
+      {"GET", "/host/presence/status"},
+      {"GET", "/host/presence/stop"},
+      {"GET", "/host/runtime/endpoints"},
+      {"GET", "/host/speech/status"},
+      {"GET", "/host/status"},
+      {"POST", "/host/app/open"},
+      {"POST", "/host/app/pending-approvals"},
+      {"POST", "/host/applescript"},
+      {"POST", "/host/imessage/query"},
+      {"POST", "/host/reminders/create"},
+      {"POST", "/host/screen/capture"},
+      {"POST", "/host/speech/synthesize"},
+      {"POST", "/host/speech/transcribe"},
+      {"POST", "/host/ui/android-observation"},
+  });
   // The readiness response and the database query must use one TCC identity.
   static_assert((std::ranges::find(kCheckedRoutes,
                                    Route{"GET", "/host/imessage/status"}) !=

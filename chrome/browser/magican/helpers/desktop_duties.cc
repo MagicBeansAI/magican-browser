@@ -20,6 +20,8 @@
 namespace magican::helpers {
 namespace {
 
+constexpr auto kDesktopRequestLimit = 16u;
+
 struct Registration {
   base::Lock lock;
   scoped_refptr<DesktopDutyQueue> queue GUARDED_BY(lock);
@@ -51,7 +53,9 @@ DesktopDutyQueue::~DesktopDutyQueue() = default;
 bool DesktopDutyQueue::Push(DesktopRequest request) {
   base::AutoLock lock(lock_);
   const bool completion = request.reply.is_null();
-  if (!connected_ || requests_.size() >= (completion ? 17u : 16u)) {
+  const auto limit =
+      completion ? kDesktopRequestLimit + 1 : kDesktopRequestLimit;
+  if (!connected_ || requests_.size() >= limit) {
     return false;
   }
   if (completion) {
@@ -62,6 +66,50 @@ bool DesktopDutyQueue::Push(DesktopRequest request) {
   return true;
 }
 
+bool DesktopDutyQueue::PushBrowserAssist(base::DictValue params,
+                                        base::DictValue probe,
+                                        base::OnceClosure publish_document,
+                                        base::TimeTicks deadline,
+                                        DesktopRouteCallback reply) {
+  base::AutoLock lock(lock_);
+  if (!connected_ || requests_.size() >= kDesktopRequestLimit ||
+      base::TimeTicks::Now() >= deadline) {
+    return false;
+  }
+  StagedBrowserAssist candidate{
+      base::Uuid::GenerateRandomV4().AsLowercaseString(), std::move(probe),
+      std::move(publish_document)};
+  params.Set("assist_presentation", candidate.presentation);
+  requests_.push_back({"desktop.assist_open", std::move(params), deadline,
+                       std::move(reply), std::move(candidate)});
+  return true;
+}
+
+void DesktopDutyQueue::OnBrowserAssistReply(StagedBrowserAssist candidate,
+                                           DesktopRouteCallback reply,
+                                           DesktopRouteReply result) {
+  bool publish = false;
+  if (result.status == 200 && result.body.FindBool("ok").value_or(false)) {
+    base::AutoLock lock(lock_);
+    // The queue deadline gates dispatch. A matching success means the
+    // helper has already replaced the visible presentation.
+    if (!connected_) {
+      result = Unavailable();
+    } else {
+      assist_presentation_ = std::move(candidate.presentation);
+      assist_probe_ = std::move(candidate.probe);
+      assist_busy_ = false;
+      publish = true;
+    }
+  }
+  if (publish) {
+    // The supervisor handles this reply before later Generate events. Post
+    // publication to the same UI sequence that will run those events.
+    std::move(candidate.publish_document).Run();
+  }
+  std::move(reply).Run(std::move(result));
+}
+
 std::optional<DesktopRequest> DesktopDutyQueue::Take() {
   base::AutoLock lock(lock_);
   if (requests_.empty()) {
@@ -69,6 +117,13 @@ std::optional<DesktopRequest> DesktopDutyQueue::Take() {
   }
   auto request = std::move(requests_.front());
   requests_.pop_front();
+  if (request.browser_assist) {
+    // Bind the queue after popping the request to avoid a reference cycle.
+    request.reply = base::BindOnce(
+        &DesktopDutyQueue::OnBrowserAssistReply, base::WrapRefCounted(this),
+        std::move(*request.browser_assist), std::move(request.reply));
+    request.browser_assist.reset();
+  }
   return request;
 }
 
@@ -364,54 +419,53 @@ bool DispatchDesktopHelperRoute(std::string_view method,
     return false;
   }
 
-  std::string browser_probe_token;
-  if (command == "desktop.assist_open") {
-    if (const auto* token = body.FindString("browserAssistProbe")) {
-      browser_probe_token = *token;
-    }
-    body.Remove("browserAssistProbe");
-  }
+  const bool assist = command == "desktop.assist_open";
+  const auto deadline = base::TimeTicks::Now() + base::Seconds(3);
   base::DictValue params;
-  params.Set("body", std::move(body));
-  params.Set("lease", queue->SurfaceLease(command == "desktop.assist_open"));
-  if (command == "desktop.assist_open") {
-    params.Set("enabled", assist_enabled);
-    params.Set("excluded_apps", excluded_apps.Clone());
-    if (assist_enabled) {
-      const auto presentation = queue->BeginAssistPresentation();
-      params.Set("assist_presentation", presentation);
-      const bool needs_browser_probe = !browser_probe_token.empty();
-      return content::GetUIThreadTaskRunner({})->PostTask(
-          FROM_HERE,
-          base::BindOnce(
-              &TakeAssistProbeForPresentation, std::move(browser_probe_token),
-              base::BindOnce(
-                  [](scoped_refptr<DesktopDutyQueue> queue,
-                     std::string presentation, base::DictValue params,
-                     DesktopRouteCallback reply, base::TimeTicks deadline,
-                     bool needs_browser_probe,
-                     std::optional<base::DictValue> probe) {
-                    if ((needs_browser_probe && !probe) ||
-                        base::TimeTicks::Now() >= deadline ||
-                        !queue->InstallAssistProbe(presentation,
-                                                   std::move(probe))) {
-                      std::move(reply).Run(Unavailable());
-                      return;
-                    }
-                    auto copy = base::SplitOnceCallback(std::move(reply));
-                    if (!queue->Push({"desktop.assist_open", std::move(params),
-                                      deadline, std::move(copy.first)})) {
-                      std::move(copy.second).Run(Unavailable());
-                    }
-                  },
-                  queue, presentation, std::move(params), std::move(reply),
-                  base::TimeTicks::Now() + base::Seconds(3),
-                  needs_browser_probe)));
-    }
+  params.Set("lease", queue->SurfaceLease(assist));
+  if (!assist) {
+    params.Set("body", std::move(body));
+    return queue->Push({std::move(command), std::move(params), deadline,
+                        std::move(reply)});
   }
-  return queue->Push({std::move(command), std::move(params),
-                      base::TimeTicks::Now() + base::Seconds(3),
-                      std::move(reply)});
+
+  const auto* token = body.FindString("browserAssistProbe");
+  if (!token || token->empty() || body.size() != 1u) {
+    return false;
+  }
+  params.Set("enabled", assist_enabled);
+  params.Set("excluded_apps", excluded_apps.Clone());
+  return content::GetUIThreadTaskRunner({})->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](scoped_refptr<DesktopDutyQueue> queue, std::string token,
+             base::DictValue params, DesktopRouteCallback reply,
+             base::TimeTicks deadline, bool assist_enabled) {
+            if (base::TimeTicks::Now() >= deadline) {
+              std::move(reply).Run(Unavailable());
+              return;
+            }
+            auto replies = base::SplitOnceCallback(std::move(reply));
+            const bool queued = AdmitAssistMenuProbe(
+                token,
+                [&](base::DictValue menu_context, base::DictValue probe,
+                    base::OnceClosure publish_document) {
+                  params.Set("body", std::move(menu_context));
+                  if (assist_enabled) {
+                    return queue->PushBrowserAssist(
+                        std::move(params), std::move(probe),
+                        std::move(publish_document), deadline,
+                        std::move(replies.first));
+                  }
+                  return queue->Push({"desktop.assist_open", std::move(params),
+                                     deadline, std::move(replies.first)});
+                });
+            if (!queued) {
+              std::move(replies.second).Run(Unavailable());
+            }
+          },
+          queue, *token, std::move(params),
+          std::move(reply), deadline, assist_enabled));
 }
 
 }  // namespace magican::helpers

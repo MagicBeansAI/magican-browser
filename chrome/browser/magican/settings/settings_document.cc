@@ -1102,8 +1102,10 @@ RouteSettings ReadRouteSettings(std::string_view on_disk) {
   }
   const std::string port_scoped_url = "http://" + settings.bind_host + ":" +
                                       std::to_string(settings.gateway_port);
-  if (IsBlank(settings.runtime_url) ||
-      settings.runtime_url == defaults.runtime_url) {
+  settings.runtime_url_uses_local_address =
+      IsBlank(settings.runtime_url) ||
+      settings.runtime_url == defaults.runtime_url;
+  if (settings.runtime_url_uses_local_address) {
     settings.runtime_url = port_scoped_url;
   }
   if (IsBlank(settings.local_url) || settings.local_url == defaults.local_url) {

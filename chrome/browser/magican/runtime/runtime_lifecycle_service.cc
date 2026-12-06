@@ -30,6 +30,7 @@
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/runtime/activation_restart.h"
+#include "chrome/browser/magican/runtime/connect_route_operation.h"
 #include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
@@ -282,6 +283,7 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
     case LifecycleCommand::kRestartWithNewConfig:
     case LifecycleCommand::kRecreateLoopback:
     case LifecycleCommand::kUninstall:
+    case LifecycleCommand::kGetUninstallDataPaths:
     case LifecycleCommand::kGetEnvironmentSnapshot:
     case LifecycleCommand::kSaveEnvironmentValue:
       break;
@@ -409,6 +411,7 @@ Reply RunContainerCommand(LifecycleCommand command, const RuntimeFacts& facts) {
     case LifecycleCommand::kCheckForUpdates:
     case LifecycleCommand::kRestartWithNewConfig:
     case LifecycleCommand::kUninstall:
+    case LifecycleCommand::kGetUninstallDataPaths:
     case LifecycleCommand::kGetEnvironmentSnapshot:
     case LifecycleCommand::kSaveEnvironmentValue:
       break;
@@ -749,7 +752,9 @@ Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
 // uninstall (commands.rs:1545-1553) after DecideInvoke, on the lifecycle
 // sequence under the lease: the owner marker, then run_cleanup with the
 // container runtime Tauri would hold (main.rs:860-890, HasContainerRuntime).
-Reply UninstallNow(const std::string& mode) {
+// The DELETE confirmation and the reviewed data folders are checked inside
+// run_cleanup, before its first step (uninstall_runner.h).
+Reply UninstallNow(const UninstallRequest& request) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const RuntimeFacts facts = ReadRuntimeFacts();
   if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(facts.home))) {
@@ -762,7 +767,7 @@ Reply UninstallNow(const std::string& mode) {
   }
   SystemUninstallHost host(tool);
   base::expected<std::string, std::string> summary =
-      RunUninstall(mode, SystemUninstallContext(), host);
+      RunUninstall(request, SystemUninstallContext(), host);
   if (!summary.has_value()) {
     return Reply(base::unexpected(std::move(summary.error())));
   }
@@ -777,11 +782,11 @@ Reply UninstallNow(const std::string& mode) {
   return Reply(base::Value(std::move(*summary)));
 }
 
-Reply FromEnvSnapshot(base::expected<base::DictValue, std::string> snapshot) {
-  if (!snapshot.has_value()) {
-    return Reply(base::unexpected(std::move(snapshot.error())));
+Reply FromRuntimeDictionary(base::expected<base::DictValue, std::string> value) {
+  if (!value.has_value()) {
+    return Reply(base::unexpected(std::move(value.error())));
   }
-  return Reply(base::Value(std::move(*snapshot)));
+  return Reply(base::Value(std::move(*value)));
 }
 
 // get_environment_snapshot (env_file.rs:57-61), on its own pool task: the
@@ -794,7 +799,7 @@ Reply ReadEnvironmentNow() {
   if (!file.has_value()) {
     return Reply(base::unexpected(std::move(file.error())));
   }
-  return FromEnvSnapshot(ReadEnvSnapshot(*file));
+  return FromRuntimeDictionary(ReadEnvSnapshot(*file));
 }
 
 // save_environment_value (env_file.rs:77-86) after DecideInvoke, on the
@@ -811,7 +816,24 @@ Reply SaveEnvironmentValueNow(const EnvValueEdit& edit) {
   if (!file.has_value()) {
     return Reply(base::unexpected(std::move(file.error())));
   }
-  return FromEnvSnapshot(SaveEnvValue(*file, edit));
+  return FromRuntimeDictionary(SaveEnvValue(*file, edit));
+}
+
+// get_uninstall_data_paths (commands.rs:1545-1547), on its own pool task: a
+// read of the manifest and the data folders (uninstall_runner.h). No child
+// process, and nothing is stopped, removed or written.
+Reply ReadUninstallDataPathsNow() {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  base::expected<std::vector<std::string>, std::string> paths =
+      UninstallDataPaths(SystemUninstallContext());
+  if (!paths.has_value()) {
+    return Reply(base::unexpected(std::move(paths.error())));
+  }
+  base::ListValue list;
+  for (const std::string& path : *paths) {
+    list.Append(path);
+  }
+  return Reply(base::Value(std::move(list)));
 }
 
 }  // namespace
@@ -894,6 +916,9 @@ void RuntimeLifecycleService::Run(
                                  std::move(url_loader_factory))))) {
         update_reads_.Abandon();
       }
+      return;
+    case LifecycleCommand::kGetUninstallDataPaths:
+      GetUninstallDataPaths(std::move(callback));
       return;
     case LifecycleCommand::kGetSetupOptions:
     case LifecycleCommand::kApplySetupSelection:
@@ -1032,7 +1057,7 @@ void RuntimeLifecycleService::RunRestartWithNewConfigLeased(
   }
 }
 
-void RuntimeLifecycleService::Uninstall(std::string mode,
+void RuntimeLifecycleService::Uninstall(UninstallRequest request,
                                         ReplyCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (busy_) {
@@ -1042,19 +1067,41 @@ void RuntimeLifecycleService::Uninstall(std::string mode,
   busy_ = true;
   RunMutation(std::move(callback),
               base::BindOnce(&RuntimeLifecycleService::UninstallLeased,
-                             weak_factory_.GetWeakPtr(), std::move(mode)));
+                             weak_factory_.GetWeakPtr(),
+                             std::move(request)));
 }
 
-void RuntimeLifecycleService::UninstallLeased(std::string mode,
+void RuntimeLifecycleService::UninstallLeased(UninstallRequest request,
                                               ReplyCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!task_runner_->PostTaskAndReplyWithResult(
-          FROM_HERE, base::BindOnce(&UninstallNow, std::move(mode)),
+          FROM_HERE, base::BindOnce(&UninstallNow, std::move(request)),
           base::BindOnce(&RuntimeLifecycleService::OnCommandDone,
                          weak_factory_.GetWeakPtr(), std::move(callback)))) {
     // Only during shutdown. The callback went with the refused task.
     EndMutation();
   }
+}
+
+void RuntimeLifecycleService::GetUninstallDataPaths(ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!uninstall_path_reads_.Join(std::move(callback))) {
+    return;
+  }
+  // Off the lifecycle sequence, as get_status: a mutation never holds it up.
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, kBlockingTraits,
+          base::BindOnce(&ReadUninstallDataPathsNow),
+          base::BindOnce(&RuntimeLifecycleService::OnUninstallPathsRead,
+                         weak_factory_.GetWeakPtr()))) {
+    // Only during shutdown.
+    uninstall_path_reads_.Abandon();
+  }
+}
+
+void RuntimeLifecycleService::OnUninstallPathsRead(Reply reply) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  uninstall_path_reads_.Finish(reply);
 }
 
 void RuntimeLifecycleService::GetEnvironmentSnapshot(ReplyCallback callback) {
@@ -1102,6 +1149,63 @@ void RuntimeLifecycleService::SaveEnvironmentValueLeased(
     // Only during shutdown. The callback went with the refused task.
     EndMutation();
   }
+}
+
+void RuntimeLifecycleService::GetConnectRouteStatus(Factory factory,
+                                                    ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!connect_route_reads_.Join(std::move(callback))) {
+    return;
+  }
+  connect_route_read_ = std::make_unique<ConnectRouteOperation>(
+      std::move(factory),
+      base::ThreadPool::CreateSequencedTaskRunner(kBlockingTraits),
+      std::nullopt, base::BindOnce(&RuntimeLifecycleService::OnConnectRouteRead,
+                                  weak_factory_.GetWeakPtr()));
+  connect_route_read_->Start();
+}
+
+void RuntimeLifecycleService::OnConnectRouteRead(
+    base::expected<base::DictValue, std::string> result) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  connect_route_read_.reset();
+  connect_route_reads_.Finish(FromRuntimeDictionary(std::move(result)));
+}
+
+void RuntimeLifecycleService::SetConnectRoute(ConnectRouteSelection selection,
+                                              Factory factory,
+                                              ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (busy_) {
+    std::move(callback).Run(Reply(base::unexpected(kBusyText)));
+    return;
+  }
+  busy_ = true;
+  RunMutation(
+      std::move(callback),
+      base::BindOnce(&RuntimeLifecycleService::SetConnectRouteLeased,
+                     weak_factory_.GetWeakPtr(), std::move(selection),
+                     std::move(factory)));
+}
+
+void RuntimeLifecycleService::SetConnectRouteLeased(
+    ConnectRouteSelection selection,
+    Factory factory,
+    ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  connect_route_write_ = std::make_unique<ConnectRouteOperation>(
+      std::move(factory), task_runner_, std::move(selection),
+      base::BindOnce(&RuntimeLifecycleService::OnConnectRouteWritten,
+                     weak_factory_.GetWeakPtr(), std::move(callback)));
+  connect_route_write_->Start();
+}
+
+void RuntimeLifecycleService::OnConnectRouteWritten(
+    ReplyCallback callback,
+    base::expected<base::DictValue, std::string> result) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  connect_route_write_.reset();
+  OnCommandDone(std::move(callback), FromRuntimeDictionary(std::move(result)));
 }
 
 void RuntimeLifecycleService::OnUpdateFacts(Factory factory,

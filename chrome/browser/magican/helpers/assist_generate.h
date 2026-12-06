@@ -7,13 +7,18 @@
 
 #include <string_view>
 
+#include "base/functional/function_ref.h"
 #include "chrome/browser/magican/common/contextual_assist_target.h"
 #include "chrome/browser/magican/helpers/assist_bridge.h"
 
 namespace magican::helpers {
 
-// Redeem the native menu's strict foreground probe before the helper opens.
-void TakeAssistProbeForPresentation(std::string token, AssistReply reply);
+// Redeem the native menu's probe on the UI sequence. The admitted document
+// becomes current only after the helper acknowledges the queued open.
+bool AdmitAssistMenuProbe(
+    std::string_view token,
+    base::FunctionRef<bool(base::DictValue, base::DictValue,
+                           base::OnceClosure)> admit);
 
 // Catalog reads and action submissions use the same engine session.
 using AssistFetch = base::RepeatingCallback<std::optional<base::DictValue>(

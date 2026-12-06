@@ -77,7 +77,7 @@ namespace {
 constexpr char16_t kQuickAutomateLabel[] = u"Quick Automate…";
 constexpr char16_t kOpenAppLabel[] = u"Open App";
 #if !BUILDFLAG(IS_LINUX)
-constexpr char16_t kViewLogsLabel[] = u"View Logs…";
+constexpr char16_t kThisMacLabel[] = u"This Mac…";
 #endif
 
 // Open App lands on Home, as Desktop's open_app (tray.rs:1053) does.
@@ -412,6 +412,12 @@ void MagicanShellController::UpdateKeepAlive() {
   }
 }
 
+void MagicanShellController::QuitFromTray() {
+  keep_alive_.reset();
+  QuitBrowser();
+}
+#endif
+
 void MagicanShellController::SetPendingApprovalCountIfCurrent(
     uint64_t generation,
     uint32_t count) {
@@ -420,12 +426,6 @@ void MagicanShellController::SetPendingApprovalCountIfCurrent(
     SetPendingApprovalCount(count);
   }
 }
-
-void MagicanShellController::QuitFromTray() {
-  keep_alive_.reset();
-  QuitBrowser();
-}
-#endif
 
 void MagicanShellController::Start(Profile* profile) {
   profile_ = profile;
@@ -458,10 +458,9 @@ void MagicanShellController::Start(Profile* profile) {
       base::BindRepeating(&MagicanShellController::OpenApp,
                           base::Unretained(this)));
 #if !BUILDFLAG(IS_LINUX)
-  // View Logs opens "This Mac", a macOS page: Linux has no such page, so the
-  // item is not offered there (P7-linux L13).
+  // The macOS settings page is served by the browser even with the engine down.
   shell_items.emplace_back(
-      TraySlot::kLogs, kViewLogsLabel,
+      TraySlot::kLogs, kThisMacLabel,
       base::BindRepeating(&MagicanShellController::ViewLogs,
                           base::Unretained(this)));
 #endif
@@ -505,10 +504,7 @@ void MagicanShellController::Start(Profile* profile) {
   // (X1 r2 I6). The accept thread only copies the WeakPtr; it is
   // dereferenced on the UI thread, where the task runs.
   ++app_open_generation_;
-#if BUILDFLAG(IS_LINUX)
-  // The engine's count of approvals waiting reaches this shell through the
-  // gateway; macOS gets it from the notify overlay instead. Tied to this
-  // registration, like /host/app/open.
+  // Tie gateway badge updates to this registration, like /host/app/open.
   magican::host::SetPendingApprovalsHandler(base::BindRepeating(
       [](base::WeakPtr<MagicanShellController> controller,
          uint64_t generation, unsigned int count) {
@@ -521,7 +517,6 @@ void MagicanShellController::Start(Profile* profile) {
                       : magican::host::AppOpenResult::kShellAbsent;
       },
       weak_factory_.GetWeakPtr(), app_open_generation_));
-#endif
   magican::host::SetOpenAppPathHandler(base::BindRepeating(
       [](base::WeakPtr<MagicanShellController> controller, uint64_t generation,
          std::string_view path) {
@@ -576,7 +571,8 @@ void MagicanShellController::OpenAndroidObservationApprovalIfCurrent(
     const std::string& trust_mode) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   if (generation != app_open_generation_ || !profile_ ||
-      !magican::android_observation::RequestApproval(trust_mode)) {
+      !magican::android_observation::RequestApproval(*profile_,
+                                                     trust_mode)) {
     return;
   }
   // One approval tab: a repeated request focuses it rather than stacking
@@ -596,11 +592,13 @@ void MagicanShellController::Stop() {
   // open still in flight from this registration is dropped (X1 r2 I6).
   ++app_open_generation_;
   magican::host::SetOpenAppPathHandler({});
+  magican::host::SetPendingApprovalsHandler({});
 #if BUILDFLAG(IS_MAC)
   magican::host::SetAndroidObservationOpener({});
+  // A new profile must wait for its own first count before showing a badge.
+  pending_approval_count_ = 0;
 #endif
 #if BUILDFLAG(IS_LINUX)
-  magican::host::SetPendingApprovalsHandler({});
   // They hold the profile, which goes with this Stop().
   notifications_.reset();
   tray_.reset();

@@ -28,32 +28,7 @@ struct PermissionWords {
   std::string cua_driver = "unknown";
 };
 
-// Route check-in adds a browser duty to the corresponding permission. The
-// aggregate still accounts for Desktop until its remaining duties have moved.
-struct BrowserPermissionRows {
-  bool screen_recording = false;
-  bool full_disk_access = false;
-  bool speech_recognition = false;
-
-  bool any() const {
-    return screen_recording || full_disk_access || speech_recognition;
-  }
-};
-
-using CheckedRouteFn = bool (*)(std::string_view method, std::string_view path);
-BrowserPermissionRows BrowserOwnedPermissionRows(CheckedRouteFn is_checked);
-PermissionWords MergePermissionWords(PermissionWords desktop,
-                                     const PermissionWords& browser,
-                                     BrowserPermissionRows browser_rows);
-
-// The Desktop provider's bounded, successful JSON response. The gateway
-// forwards the original admitted request and copies only known status words.
-std::optional<PermissionWords> ParseDesktopPermissionReply(
-    std::string_view response);
-
-// Group 1 only. nullopt for every other method and path, including the
-// routes that stay forwarded for the whole lane. The checked set does not
-// call this until C1's end-of-dev test for the path has passed.
+// Core gateway replies. nullopt for methods and paths outside this group.
 std::optional<RouteReply> ReplyForRoute(
     std::string_view method,
     std::string_view path,
@@ -65,7 +40,7 @@ std::optional<RouteReply> ReplyForRoute(
 // `open` runs on the gateway accept thread. ServeChecked passes
 // OpenRegisteredAppPath. kPosted answers 200 {"ok":true}, kRefused 400
 // with the fixed body {"error":"refused","ok":false}, and kShellAbsent
-// 503. The route stays out of kCheckedRoutes until C1 checks it in.
+// 503.
 using OpenAppPathFn = AppOpenResult (*)(std::string_view path);
 std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
                                           std::string_view path,
@@ -76,7 +51,7 @@ std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
 // approvals waiting, for the shell's tray and notification (P7-linux). nullopt
 // for every other method and path. `report` runs on the gateway accept
 // thread. Replies as ReplyForAppOpen does: 200 {"ok":true}, 400 for a bad
-// body, 503 with no shell. ServeLinux dispatches it after host-token admission.
+// body, 503 with no shell. The gateway dispatches it after host-token admission.
 using ReportPendingApprovalsFn = AppOpenResult (*)(unsigned int count);
 std::optional<RouteReply> ReplyForPendingApprovals(
     std::string_view method,
@@ -84,8 +59,12 @@ std::optional<RouteReply> ReplyForPendingApprovals(
     std::string_view body,
     ReportPendingApprovalsFn report);
 
-// Quiet probes for rows with a browser capture or query duty.
-PermissionWords ReadBrowserPermissionWords(BrowserPermissionRows rows);
+// macOS only. Status reads use the browser and signed helper identities.
+PermissionWords ReadMacPermissionWords();
+
+// Probe one Apple Events grant without requesting it. nullopt means that
+// the authorization state is unavailable.
+std::optional<bool> ReadMacAppleEventsPermission(std::string_view bundle_id);
 
 }  // namespace magican::host
 

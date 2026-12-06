@@ -14,6 +14,8 @@
 #include <atomic>
 #include <climits>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,11 +24,10 @@
 #include "base/containers/span.h"
 #include "base/environment.h"
 #include "base/files/file_path.h"
+#include "base/files/scoped_file.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
-#include "base/json/json_reader.h"
-#include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
@@ -35,7 +36,6 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
-#include "base/synchronization/waitable_event.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
@@ -48,6 +48,10 @@
 #include "chrome/browser/magican/settings/settings_store.h"
 
 #if BUILDFLAG(IS_MAC)
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/synchronization/waitable_event.h"
+#include "base/values.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/host/android_observation_route.h"
 #include "chrome/browser/magican/host/host_automation_status.h"
@@ -63,7 +67,6 @@
 namespace magican::host {
 namespace {
 
-constexpr uint16_t kPublicPort = 3017;
 constexpr int kConnectionLimit = 32;
 constexpr auto kIoDeadline = base::Seconds(15);
 constexpr auto kInitialTokenRetry = base::Seconds(1);
@@ -71,9 +74,6 @@ constexpr auto kMaxTokenRetry = base::Seconds(30);
 constexpr auto kInitialBindRetry = base::Seconds(1);
 constexpr auto kMaxBindRetry = base::Seconds(30);
 #if BUILDFLAG(IS_MAC)
-constexpr uint16_t kDesktopPort = 3018;
-// Tauri's read and write deadlines do not include time spent in its handler.
-constexpr auto kResponseStartDeadline = base::Seconds(130);
 // SO_NOSIGPIPE on the socket covers every send.
 constexpr int kSendFlags = 0;
 #else
@@ -317,89 +317,6 @@ void ServeHelperRoute(int fd,
   SendAll(fd, wire, wake, base::TimeTicks::Now() + kIoDeadline);
 }
 
-base::ScopedFD ConnectToDesktop(int wake, base::TimeTicks deadline) {
-  base::ScopedFD fd = NewSocket();
-  if (!fd.is_valid()) {
-    return {};
-  }
-  const sockaddr_in destination = Loopback(kDesktopPort);
-  if (connect(fd.get(), reinterpret_cast<const sockaddr*>(&destination),
-              sizeof(destination)) == 0) {
-    return fd;
-  }
-  int error = 0;
-  socklen_t size = sizeof(error);
-  if ((errno == EINPROGRESS || errno == EINTR) &&
-      WaitFor(fd.get(), POLLOUT, wake, deadline) &&
-      getsockopt(fd.get(), SOL_SOCKET, SO_ERROR, &error, &size) == 0 &&
-      error == 0) {
-    return fd;
-  }
-  return {};
-}
-
-base::ScopedFD SendDesktopRequest(std::string_view request, int wake) {
-  const auto deadline = base::TimeTicks::Now() + kIoDeadline;
-  base::ScopedFD desktop = ConnectToDesktop(wake, deadline);
-  if (!desktop.is_valid() || !SendAll(desktop.get(), request, wake, deadline)) {
-    return {};
-  }
-  // The original admitted frame is authoritative. No other bytes can follow.
-  shutdown(desktop.get(), SHUT_WR);
-  return desktop;
-}
-
-void ForwardRequest(int client, std::string_view request, int wake) {
-  base::ScopedFD desktop = SendDesktopRequest(request, wake);
-  if (!desktop.is_valid()) {
-    SendError(client, wake, "502 Bad Gateway", "desktop gateway unavailable");
-    return;
-  }
-
-  std::array<char, 8192> buffer;
-  ssize_t n = Receive(desktop.get(), buffer, wake,
-                      base::TimeTicks::Now() + kResponseStartDeadline);
-  if (n <= 0) {
-    SendError(client, wake, "502 Bad Gateway", "desktop gateway unavailable");
-    return;
-  }
-  const auto write_deadline = base::TimeTicks::Now() + kIoDeadline;
-  do {
-    if (!SendAll(client, base::span(buffer).first(static_cast<size_t>(n)), wake,
-                 write_deadline)) {
-      return;
-    }
-    n = Receive(desktop.get(), buffer, wake, write_deadline);
-  } while (n > 0);
-}
-
-std::optional<PermissionWords> ReadDesktopPermissions(std::string_view request,
-                                                      int wake) {
-  constexpr size_t kMaxPermissionReply = 16 * 1024;
-  base::ScopedFD desktop = SendDesktopRequest(request, wake);
-  if (!desktop.is_valid()) {
-    return std::nullopt;
-  }
-
-  auto deadline = base::TimeTicks::Now() + kResponseStartDeadline;
-  std::array<char, 8192> buffer;
-  std::string response;
-  for (;;) {
-    const ssize_t n = Receive(desktop.get(), buffer, wake, deadline);
-    if (n == 0) {
-      return ParseDesktopPermissionReply(response);
-    }
-    if (n < 0 ||
-        static_cast<size_t>(n) > kMaxPermissionReply - response.size()) {
-      return std::nullopt;
-    }
-    if (response.empty()) {
-      deadline = base::TimeTicks::Now() + kIoDeadline;
-    }
-    response.append(
-        base::as_string_view(base::span(buffer).first(static_cast<size_t>(n))));
-  }
-}
 #endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(IS_LINUX)
@@ -460,21 +377,7 @@ void ServeChecked(int fd, int wake, std::string_view request) {
   std::optional<settings::RouteSettings> settings;
   PermissionWords words;
   if (head.method == "GET" && head.path == "/host/permissions/status") {
-    const BrowserPermissionRows browser_rows =
-        BrowserOwnedPermissionRows(&IsCheckedHostRoute);
-    if (!browser_rows.any()) {
-      ForwardRequest(fd, request, wake);
-      return;
-    }
-    auto desktop = ReadDesktopPermissions(request, wake);
-    if (!desktop) {
-      SendError(fd, wake, "502 Bad Gateway",
-                "desktop permission status unavailable");
-      return;
-    }
-    words = MergePermissionWords(std::move(*desktop),
-                                 ReadBrowserPermissionWords(browser_rows),
-                                 browser_rows);
+    words = ReadMacPermissionWords();
   } else if ((head.method == "GET" && (head.path == "/host/runtime/endpoints" ||
                                        head.path == "/host/status" ||
                                        head.path == "/host/presence/status")) ||
@@ -485,6 +388,10 @@ void ServeChecked(int fd, int wake, std::string_view request) {
 
   std::optional<RouteReply> reply =
       ReplyForAppOpen(head.method, head.path, body, &OpenRegisteredAppPath);
+  if (!reply) {
+    reply = ReplyForPendingApprovals(head.method, head.path, body,
+                                     &ReportRegisteredPendingApprovals);
+  }
   if (!reply) {
     reply = ReplyForRoute(head.method, head.path, true, settings, words);
   }
@@ -498,7 +405,7 @@ void ServeChecked(int fd, int wake, std::string_view request) {
     reply = ReplyForHostGroup4(head.method, head.path, body, wake);
   }
   if (!reply) {
-    reply = ReplyForAutomationStatus(head.method, head.path, wake);
+    reply = ReplyForAutomationStatus(head.method, head.path);
   }
   if (!reply && settings) {
     reply =
@@ -547,7 +454,7 @@ void ServeConnection(base::ScopedFD fd,
         if (head.error() == RequestFrameError::kIncompleteHead) {
           continue;
         }
-        // Tauri closes malformed or oversized requests without a status.
+        // Close malformed or oversized requests without a status.
         return;
       }
       frame_size = head->frame_size;
@@ -561,39 +468,37 @@ void ServeConnection(base::ScopedFD fd,
     }
   }
   // Reject pipelined bytes that arrived separately from the final read.
-  // Subsequent bytes are never read or forwarded.
+  // Subsequent bytes are never read or dispatched.
   if (HANDLE_EINTR(recv(fd.get(), buffer.data(), 1, MSG_PEEK)) > 0) {
     return;
   }
   switch (admission) {
     case RequestAdmission::kHostToken:
-      SendError(
-          fd.get(), wake, "403 Forbidden",
-          "host gateway request requires the desktop's local runtime token");
+      SendError(fd.get(), wake, "403 Forbidden",
+              "host gateway request requires the local runtime token");
       return;
     case RequestAdmission::kMessagesToken:
       SendError(fd.get(), wake, "403 Forbidden",
-                "Messages queries require the desktop's local runtime token");
+                "Messages queries require the local runtime token");
       return;
     case RequestAdmission::kAllowed:
       break;
   }
 #if BUILDFLAG(IS_LINUX)
-  // No forward table on Linux: the checkpoint gate only chooses between the
-  // browser and Tauri, and Linux has no Tauri.
+  // Linux dispatches its own supported route set.
   ServeLinux(fd.get(), wake, request);
 #else
   if (checked) {
     ServeChecked(fd.get(), wake, request);
-    return;
+  } else {
+    SendError(fd.get(), wake, "404 Not Found", "unknown host gateway route");
   }
-  ForwardRequest(fd.get(), request, wake);
 #endif
 }
 
 base::ScopedFD BindPublicListener() {
   base::ScopedFD listener = NewSocket();
-  const sockaddr_in address = Loopback(kPublicPort);
+  const sockaddr_in address = Loopback(kHostGatewayPort);
   constexpr int kEnabled = 1;
   if (!listener.is_valid() ||
       setsockopt(listener.get(), SOL_SOCKET, SO_REUSEADDR, &kEnabled,
@@ -620,10 +525,14 @@ void RunHostGateway(base::ScopedFD wake) {
   if (!BrowserOwnsHostGateway(root) || Stopping(wake.get())) {
     return;
   }
-  // Another process may still hold the port, such as an old Magican Desktop
-  // that is quitting after the owner handover (Fable r3-1). Retry with
-  // backoff for as long as the browser owns the gateway, so a later quit
-  // never leaves :3017 unserved until a restart.
+#if BUILDFLAG(IS_MAC)
+  // Preserve the gateway enable setting at startup when taking ownership.
+  if (!LoadRouteSettings().gateway_enabled) {
+    return;
+  }
+#endif
+  // Retry while another process still holds the port and this browser
+  // owns the gateway.
   base::ScopedFD listener;
   auto bind_delay = kInitialBindRetry;
   bool warned_bind = false;

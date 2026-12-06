@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/settings_ui/settings_ui.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,6 +16,8 @@
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/runtime/lifecycle_message_handler.h"
+#include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #include "chrome/browser/magican/settings_ui/sync_settings_handler.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
@@ -23,13 +26,16 @@
 #include "chrome/grit/browser_resources.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
 #include "content/public/browser/web_ui_message_handler.h"
 #include "content/public/common/url_constants.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 #if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)
 #include "chrome/browser/magican/settings_ui/this_mac_bundle.h"
@@ -40,6 +46,8 @@ namespace {
 
 constexpr char kNoAiSitesUrl[] = "chrome://magican-settings/no_ai_sites.html";
 constexpr char kNoAiSitesMessage[] = "magicanNoAiSites";
+constexpr char kConnectRouteUrl[] = "chrome://magican-settings/connect";
+constexpr char kConnectRouteMessage[] = "magicanConnectRoute";
 
 #if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)
 base::span<const uint8_t> ThisMacResource(std::string_view path) {
@@ -60,6 +68,10 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
  public:
   void RegisterMessages() override {
     web_ui()->RegisterMessageCallback(
+        kConnectRouteMessage,
+        base::BindRepeating(&SettingsMessageHandler::ConnectRoute,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
         kNoAiSitesMessage,
         base::BindRepeating(&SettingsMessageHandler::ManageNoAiSites,
                             base::Unretained(this)));
@@ -75,6 +87,72 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
   }
 
  private:
+  content::RenderFrameHost* ConnectRouteFrame() {
+    auto* frame = web_ui()->GetRenderFrameHost();
+    return frame && IsActiveRegularPrimaryFrame(*frame) &&
+                   frame->GetLastCommittedURL() == GURL(kConnectRouteUrl) &&
+                   frame->GetLastCommittedOrigin().IsSameOriginWith(
+                       frame->GetLastCommittedURL()) &&
+                   frame->GetWebUI() == web_ui()
+               ? frame
+               : nullptr;
+  }
+
+  void ConnectRoute(const base::ListValue& values) {
+    auto* frame = ConnectRouteFrame();
+    if (!frame || values.empty() || !values[0].is_string() ||
+        values[0].GetString().size() > 128) {
+      return;
+    }
+    AllowJavascript();
+    const auto refuse = [&](std::string_view message) {
+      ResolveJavascriptCallback(values[0], SettingsUiError(message));
+    };
+    if (values.size() != 3 || !values[1].is_string() || !values[2].is_dict()) {
+      refuse("Invalid device route request.");
+      return;
+    }
+
+    const std::string& command = values[1].GetString();
+    const auto& args = values[2].GetDict();
+    std::optional<runtime::ConnectRouteSelection> selection;
+    if (command == "switch") {
+      selection = runtime::ParseConnectRouteSelection(args);
+      if (!selection || !frame->ConsumeTransientUserActivation()) {
+        refuse("Choose a valid route and click Use this route.");
+        return;
+      }
+    } else if (command != "status" || !args.empty()) {
+      refuse("Invalid device route request.");
+      return;
+    }
+
+    auto factory = frame->GetStoragePartition()
+                       ->GetURLLoaderFactoryForBrowserProcess();
+    auto callback = base::BindOnce(
+        &SettingsMessageHandler::ReplyConnectRoute, weak_factory_.GetWeakPtr(),
+        values[0].Clone());
+    auto& service = runtime::RuntimeLifecycleService::GetInstance();
+    if (selection) {
+      service.SetConnectRoute(std::move(*selection), std::move(factory),
+                              std::move(callback));
+    } else {
+      service.GetConnectRouteStatus(std::move(factory), std::move(callback));
+    }
+  }
+
+  void ReplyConnectRoute(base::Value callback_id,
+                         runtime::RuntimeLifecycleService::Reply reply) {
+    if (!IsJavascriptAllowed() || !ConnectRouteFrame()) {
+      return;
+    }
+    auto result = reply.result
+                      ? base::DictValue().Set("ok", true).Set(
+                            "value", std::move(*reply.result))
+                      : SettingsUiError(reply.result.error());
+    ResolveJavascriptCallback(callback_id, result);
+  }
+
   void ManageNoAiSites(const base::ListValue& values) {
     auto* frame = web_ui()->GetRenderFrameHost();
     if (!frame || !IsActiveRegularPrimaryFrame(*frame) ||
@@ -225,6 +303,8 @@ SettingsUI::SettingsUI(content::WebUI* web_ui) : WebUIController(web_ui) {
   source->AddResourcePath("settings.js", IDR_MAGICAN_SETTINGS_JS);
   source->AddResourcePath("no_ai_sites.html", IDR_MAGICAN_NO_AI_SITES_HTML);
   source->AddResourcePath("no_ai_sites.js", IDR_MAGICAN_NO_AI_SITES_JS);
+  source->AddResourcePath("connect", IDR_MAGICAN_CONNECT_ROUTE_HTML);
+  source->AddResourcePath("connect_route.js", IDR_MAGICAN_CONNECT_ROUTE_JS);
   // The styled This Mac bundle replaces only the empty path. /sync stays the
   // sync page either way.
   source->AddResourcePath("sync", IDR_MAGICAN_SETTINGS_HTML);
@@ -257,6 +337,14 @@ SettingsUI::SettingsUI(content::WebUI* web_ui) : WebUIController(web_ui) {
   source->OverrideContentSecurityPolicy(Directive::FrameSrc,
                                         "frame-src 'none';");
   web_ui->AddMessageHandler(std::make_unique<SettingsMessageHandler>());
+  // This Mac's runtime controls (parity lane D, D2): the lifecycle seam
+  // with this page's own list (kThisMacCommands), on its own message since
+  // magicanInvoke is the settings dispatcher's. Only the This Mac document
+  // is answered; `/sync` shares this host and origin. No hand-off: this
+  // page has no finish_setup.
+  web_ui->AddMessageHandler(std::make_unique<runtime::LifecycleMessageHandler>(
+      GURL(kSettingsUrl), runtime::kThisMacCommands, runtime::kNoPlacements,
+      nullptr, {.message = runtime::kThisMacInvokeMessage, .path = "/"}));
 }
 
 SettingsUI::~SettingsUI() = default;

@@ -30,6 +30,12 @@ namespace magican::runtime {
 // chrome.send('magicanInvoke', [callbackId, command, args]).
 inline constexpr char kInvokeMessage[] = "magicanInvoke";
 
+// The message This Mac's runtime controls send (settings_ui.cc), on the
+// same [callbackId, command, args] shape:
+// chrome.send('magicanRuntimeInvoke', ...). That page's magicanInvoke
+// belongs to the settings command dispatcher.
+inline constexpr char kThisMacInvokeMessage[] = "magicanRuntimeInvoke";
+
 // Tauri's event for a start blocked by ports (Settings.svelte:449-450).
 inline constexpr char kPortConflictEvent[] = "port-conflict";
 
@@ -57,12 +63,24 @@ class LifecycleMessageHandler : public content::WebUIMessageHandler {
   // the page's profile. The setup page then closes.
   using OpenHandoff = void (*)(content::WebContents* page, const GURL& url);
 
+  // How a page reaches the handler. The setup pages send kInvokeMessage from
+  // the Tauri shim. This Mac shares its WebUI with the settings command
+  // dispatcher, which owns that message, so it sends kThisMacInvokeMessage,
+  // and only its This Mac document is answered: `/sync` and the other pages
+  // on that host have the same origin.
+  struct Options {
+    const char* message = kInvokeMessage;
+    // A frame whose committed path differs is not answered. Null: any path.
+    const char* path = nullptr;
+  };
+
   // `placements` are the setup placements this page offers (DecideInvoke).
   // `open_handoff` may be null: finish_setup then only closes the page.
   LifecycleMessageHandler(const GURL& page_url,
                           base::span<const LifecycleCommand> allowed,
                           base::span<const SetupPlacement> placements,
-                          OpenHandoff open_handoff);
+                          OpenHandoff open_handoff,
+                          Options options = Options());
   LifecycleMessageHandler(const LifecycleMessageHandler&) = delete;
   LifecycleMessageHandler& operator=(const LifecycleMessageHandler&) = delete;
   ~LifecycleMessageHandler() override;
@@ -91,6 +109,7 @@ class LifecycleMessageHandler : public content::WebUIMessageHandler {
   const std::vector<LifecycleCommand> allowed_;
   const std::vector<SetupPlacement> placements_;
   const OpenHandoff open_handoff_;
+  const Options options_;
   PortConflicts last_port_check_;
   // Settings' free_ports then start_container (X1 r1 I4).
   StartContinuation start_continuation_;

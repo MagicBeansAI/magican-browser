@@ -4,18 +4,13 @@
 
 #include "chrome/browser/magican/host/host_automation_status.h"
 
-#include <utility>
-
-#include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/json/json_writer.h"
-#include "base/strings/strcat.h"
-#include "base/strings/string_util.h"
-#include "base/strings/utf_string_conversions.h"
-#include "base/time/time.h"
 #include "base/values.h"
+#include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_group4.h"
+#include "chrome/browser/magican/host/host_routes.h"
 #include "chrome/browser/magican/os/browser_accessibility_control_mac.h"
 #include "components/version_info/version_info.h"
 
@@ -24,11 +19,6 @@ namespace {
 
 constexpr char kScreenCapture[] = "/usr/sbin/screencapture";
 constexpr char kOsascript[] = "/usr/bin/osascript";
-// Read-only: it reads the app's name and creates nothing. On a first run it
-// may raise the Automation prompt, which is what writes the TCC grant.
-constexpr char kAppleEventsProbe[] = R"(Application("Reminders").name())";
-constexpr auto kAppleEventsTimeout = base::Seconds(10);
-constexpr char kProbeTimedOut[] = "Host command timed out";
 
 bool IsFile(const char* path) {
   base::File::Info info;
@@ -50,48 +40,7 @@ base::DictValue GrantRow(const AutomationGrant& grant) {
   return row;
 }
 
-AutomationGrant ProbeAppleEvents(int wake_fd) {
-  if (!IsFile(kOsascript)) {
-    return {false, "/usr/bin/osascript is missing"};
-  }
-  base::CommandLine command{base::FilePath(kOsascript)};
-  command.AppendArg("-l");
-  command.AppendArg("JavaScript");
-  command.AppendArg("-e");
-  command.AppendArg(kAppleEventsProbe);
-  return AppleEventsFromProbe(
-      RunHostCommand(command, kAppleEventsTimeout, wake_fd));
-}
-
 }  // namespace
-
-AutomationGrant AppleEventsFromProbe(
-    const base::expected<HostCommandResult, std::string>& probe) {
-  if (!probe.has_value()) {
-    if (probe.error() == kProbeTimedOut) {
-      return {false, "Apple Events probe timed out after 10s"};
-    }
-    return {false, base::StrCat({"failed to run the Apple Events probe: ",
-                                 probe.error()})};
-  }
-  if (probe->exit_code == 0) {
-    return {true, std::nullopt};
-  }
-  // -1743 is errAEEventNotPermitted: denied, or never granted because the
-  // prompt could not be shown.
-  if (probe->stderr_text.find("-1743") != std::string::npos) {
-    return {false,
-            "not permitted to control Reminders (-1743): grant Automation "
-            "access, and check the app is signed with the apple-events "
-            "entitlement and an NSAppleEventsUsageDescription"};
-  }
-  // Match the legacy lossy conversion of subprocess output.
-  const std::string text =
-      base::IsStringUTF8(probe->stderr_text)
-          ? probe->stderr_text
-          : base::UTF16ToUTF8(base::UTF8ToUTF16(probe->stderr_text));
-  return {false, std::string(base::TrimWhitespaceASCII(text, base::TRIM_ALL))};
-}
 
 AutomationGrant AccessibilityStatus(std::string_view platform, bool trusted) {
   if (platform != "macos") {
@@ -128,20 +77,29 @@ std::string AutomationStatusBody(const AutomationStatusFacts& facts) {
 }
 
 std::optional<RouteReply> ReplyForAutomationStatus(std::string_view method,
-                                                   std::string_view path,
-                                                   int wake_fd) {
+                                                   std::string_view path) {
   if (method != "GET" || path != "/host/automation/status") {
     return std::nullopt;
   }
   AutomationStatusFacts facts;
-  // The host target is macOS only (BUILD.gn asserts is_mac). A macOS login
-  // session is always a desktop session.
   facts.platform = "macos";
-  facts.screen_capture = IsFile(kScreenCapture);
-  facts.osascript_present = IsFile(kOsascript);
+  facts.screen_capture =
+      IsCheckedHostRoute("POST", "/host/screen/capture") &&
+      IsFile(kScreenCapture);
+  facts.osascript_present =
+      IsCheckedHostRoute("POST", "/host/applescript") && IsFile(kOsascript);
   facts.cua_driver = ResolveHostCuaDriver().has_value();
-  facts.cua_available = facts.cua_driver;
-  facts.apple_events = ProbeAppleEvents(wake_fd);
+  facts.cua_available =
+      facts.cua_driver && IsCheckedHostRoute("POST", "/host/ax/status");
+  if (facts.osascript_present) {
+    facts.apple_events.permitted =
+        ReadMacAppleEventsPermission("com.apple.reminders");
+  }
+  if (!facts.apple_events.permitted.value_or(false)) {
+    facts.apple_events.reason = facts.osascript_present
+                                     ? "Reminders Automation grant unavailable"
+                                     : "AppleScript host route unavailable";
+  }
   // Reported, not gating: scripts that send no input still run without it.
   const auto trust = os::BrowserAccessibilityControl().ReadTrust();
   facts.accessibility = AccessibilityStatus(

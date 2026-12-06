@@ -71,7 +71,11 @@ source_set("settings_ui") {
     "//chrome/browser/magican/drop_lite",
     "//chrome/browser/magican/edge",
     "//chrome/browser/magican/host",
+    # This Mac's runtime controls: the lifecycle service and its WebUI seam
+    # (LifecycleMessageHandler). The other files need only :core.
+    "//chrome/browser/magican/runtime",
     "//chrome/browser/magican/runtime:core",
+    "//chrome/browser/magican/runtime:runtime",
     "//chrome/browser/magican/settings",
     "//chrome/browser/magican/sync",
     # The handler includes these headers directly. They are private deps of
@@ -92,6 +96,7 @@ source_set("settings_ui") {
     "//components/sync/base",
     "//components/sync_device_info",
     "//net",
+    "//services/network/public/cpp",
     "//services/network/public/mojom",
     "//ui/base",
     "//url",

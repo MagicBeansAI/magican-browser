@@ -106,17 +106,42 @@ inline constexpr char kLinkedDataFolderRefused[] =
     "Uninstall refused: a recorded data folder is a symbolic link on the "
     "path to a runtime folder. Nothing was removed.";
 
-// run_cleanup (cleanup.rs:99-190) for `mode`: the manifest read, the plan,
-// then every step in order. No step stops the ones after it, as in Tauri;
-// each failure is reported as a summary line with only the first line of
-// its cause. The value is the summary, one line each, joined by "\n". The
-// error is Tauri's (no manifest, or an unknown mode), or
-// kLinkedDataFolderRefused: a plan that removes data folders is checked
-// before its first step, and one recorded folder that is a link on a
-// runtime root's route fails the run with nothing stopped or deleted.
+// Tauri's answer when there is no manifest to review (cleanup.rs:299).
+inline constexpr char kNoManifestToReview[] =
+    "No install manifest found for this backend";
+
+// get_uninstall_data_paths (commands.rs:1545-1547, cleanup.rs:297-300), in
+// the browser's terms: the data folders a plan that removes data would
+// delete now, in manifest order, each spelled as its DeletionTarget is
+// (uninstall_plan.h): a folder by its canonical path, a link by its own
+// location. This Mac shows them (Settings.svelte:1328) and the user's
+// uninstall sends them back (RunUninstall). A folder ResolveDataDir refuses
+// is left out, as nothing removes it; RemoveDataDirs then reports it. The
+// read fails as the run would, with kLinkedDataFolderRefused, when a
+// recorded folder is a link on a runtime root's route, and with Tauri's
+// text when there is no manifest. No step runs and no child is launched.
 // Blocking.
+base::expected<std::vector<std::string>, std::string> UninstallDataPaths(
+    const UninstallContext& context);
+
+// run_cleanup (cleanup.rs:99-190) for request.mode: the manifest read, the
+// plan, then every step in order. No step stops the ones after it, as in
+// Tauri; each failure is reported as a summary line with only the first line
+// of its cause. The value is the summary, one line each, joined by "\n". The
+// error is Tauri's (no DELETE for a mode that removes data
+// (commands.rs:1557-1560), no manifest, or an unknown mode),
+// kLinkedDataFolderRefused: a plan that removes data folders is checked
+// before its first step, and one recorded folder that is a link on a runtime
+// root's route fails the run with nothing stopped or deleted, or
+// kDataFoldersChangedError (cleanup.rs:110-118): for such a plan,
+// request.approved_data_paths must equal UninstallDataPaths(context) taken
+// now, after the registered root's run/ is protected. None, or any other
+// list, fails the run the same way, before any step. The list then binds
+// kRemoveDataDirs: it deletes only the approved folders, and reports one
+// that appears or resolves differently after the review. only-tools removes
+// no data folder, so it needs neither. Blocking.
 base::expected<std::string, std::string> RunUninstall(
-    std::string_view mode,
+    const UninstallRequest& request,
     const UninstallContext& context,
     UninstallHost& host);
 

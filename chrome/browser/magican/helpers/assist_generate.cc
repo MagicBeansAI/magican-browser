@@ -331,9 +331,12 @@ void SubmitForGeneration(PreparedAction action,
 
 }  // namespace
 
-void TakeAssistProbeForPresentation(std::string token, AssistReply reply) {
-  std::move(reply).Run(menus::TakeContextualAssistMenuProbe(
-      ProfileManager::GetLastUsedProfileIfLoaded(), token));
+bool AdmitAssistMenuProbe(
+    std::string_view token,
+    base::FunctionRef<bool(base::DictValue, base::DictValue, base::OnceClosure)>
+        admit) {
+  return menus::AdmitContextualAssistMenuProbe(
+      ProfileManager::GetLastUsedProfileIfLoaded(), token, admit);
 }
 
 void RunBrowserAssistGenerate(base::DictValue probe,
