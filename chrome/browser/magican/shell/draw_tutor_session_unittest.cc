@@ -17,7 +17,12 @@ class FakeEngine : public DrawTutorEngine {
   bool allow = true;
   std::string next_id = "exec-1";
   std::string last_prompt;
-  ClassifiedResume last_resume;
+  ResumeRoute last_route = ResumeRoute::kResume;
+  std::string last_execution_id;
+  std::string last_input_type;
+  std::string last_pause_kind;
+  std::string last_step_id;
+  std::optional<base::DictValue> last_answer;
   int starts = 0;
   int submits = 0;
   size_t stopped = 2;
@@ -35,7 +40,16 @@ class FakeEngine : public DrawTutorEngine {
 
   bool Submit(const ClassifiedResume& resume) override {
     ++submits;
-    last_resume = resume;
+    last_route = resume.route;
+    last_execution_id = resume.execution_id;
+    last_input_type = resume.input_type;
+    last_pause_kind = resume.pause_kind;
+    last_step_id = resume.step_id;
+    if (resume.answer.has_value()) {
+      last_answer = resume.answer->Clone();
+    } else {
+      last_answer.reset();
+    }
     return allow;
   }
 
@@ -66,6 +80,47 @@ TutorStatus Working(std::string detail) {
   return status;
 }
 
+class HoldingDrawOverlay : public DrawOverlayAcquisition {
+ public:
+  ~HoldingDrawOverlay() override = default;
+
+  bool Acquire(const DrawPresentation& presentation) override {
+    ++acquire_count_;
+    last_ = presentation;
+    return fail_after == 0 || acquire_count_ <= fail_after;
+  }
+
+  void Release() override { ++release_count_; }
+
+  int acquire_count() const { return acquire_count_; }
+  int release_count() const { return release_count_; }
+  const DrawPresentation& last() const { return last_; }
+
+  // Zero accepts every ask. One accepts the first and declines the rest.
+  int fail_after = 0;
+
+ private:
+  int acquire_count_ = 0;
+  int release_count_ = 0;
+  DrawPresentation last_;
+};
+
+base::DictValue Answer(const char* type) {
+  base::DictValue answer;
+  answer.Set("type", type);
+  return answer;
+}
+
+ResumeRequest Ask(const char* pause_kind, base::DictValue answer) {
+  ResumeRequest request;
+  request.execution_id = " exec-1 ";
+  request.input_type = " confirmation ";
+  request.pause_kind = pause_kind;
+  request.step_id = " step ";
+  request.answer = std::move(answer);
+  return request;
+}
+
 base::DictValue Shape(const char* space) {
   base::DictValue shape;
   shape.Set("type", "stroke");
@@ -89,7 +144,7 @@ TEST(DrawTutorSessionTest, WorkingAsksOnceAndTheStubDeclines) {
 
   ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(Working("line")));
   EXPECT_FALSE(session.window_acquired());
-  EXPECT_TRUE(session.window_wanted());
+  EXPECT_FALSE(session.window_wanted());
   EXPECT_EQ(1, window.acquire_count());
   EXPECT_EQ(0, window.release_count());
   EXPECT_TRUE(window.last().visible);
@@ -117,16 +172,53 @@ TEST(DrawTutorSessionTest, IdleDoesNotAskUntilWorking) {
   EXPECT_EQ("idle", session.TakeTutorStatus()->status);
 
   ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(Working("line")));
+  EXPECT_EQ(1, window.acquire_count());
+  EXPECT_FALSE(session.window_wanted());
+  EXPECT_EQ("working", window.last().status);
+
   TutorStatus later;
   later.status = "idle";
   later.canvas_mode = "screen_overlay";
   ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(later));
-  EXPECT_EQ(2, window.acquire_count());
+  EXPECT_EQ(1, window.acquire_count());
   EXPECT_EQ(0, window.release_count());
-  EXPECT_EQ("idle", window.last().status);
-  EXPECT_EQ("screen_overlay", window.last().canvas_mode);
-  EXPECT_FALSE(window.last().blackboard);
+  EXPECT_FALSE(session.window_wanted());
+  EXPECT_EQ("working", window.last().status);
+  EXPECT_EQ("idle", session.TakeTutorStatus()->status);
+  EXPECT_EQ("screen_overlay", session.TakeTutorStatus()->canvas_mode);
+
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(Working("again")));
+  EXPECT_EQ(2, window.acquire_count());
+  EXPECT_FALSE(session.window_wanted());
+}
+
+TEST(DrawTutorSessionTest, IdleOnAHeldWindowRecordsStatusWithoutAsking) {
+  HoldingDrawOverlay window;
+  DecliningDrawTutorEngine engine;
+  DrawTutorSession session(&window, &engine);
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(Working("line")));
   EXPECT_TRUE(session.window_wanted());
+  EXPECT_TRUE(session.window_acquired());
+  EXPECT_EQ(1, window.acquire_count());
+  EXPECT_EQ("working", window.last().status);
+
+  TutorStatus later;
+  later.status = "idle";
+  later.detail = "done";
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(later));
+  EXPECT_EQ(1, window.acquire_count());
+  EXPECT_TRUE(session.window_wanted());
+  EXPECT_TRUE(session.window_acquired());
+  EXPECT_EQ("working", window.last().status);
+  EXPECT_EQ("idle", session.TakeTutorStatus()->status);
+  EXPECT_EQ("done", session.TakeTutorStatus()->detail);
+
+  DrawControls controls;
+  controls.replay = DrawRect{3, 4, 5, 6};
+  ASSERT_EQ(DrawTutorResult::kOk, session.SetControlRegions(controls));
+  EXPECT_EQ(2, window.acquire_count());
+  EXPECT_EQ(5, window.last().controls.replay->width);
+  EXPECT_TRUE(session.window_acquired());
 }
 
 TEST(DrawTutorSessionTest, BadStatusLeavesThePreviousOne) {
@@ -211,13 +303,14 @@ TEST(DrawTutorSessionTest, RegionsReplaceAndABadRectDoesNot) {
   EXPECT_EQ(10, session.controls().dismiss->width);
 
   ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(Working("line")));
+  EXPECT_FALSE(session.window_wanted());
   controls.replay = DrawRect{3, 4, 5, 6};
   ASSERT_EQ(DrawTutorResult::kOk, session.SetControlRegions(controls));
-  EXPECT_EQ(2, window.acquire_count());
-  EXPECT_EQ(5, window.last().controls.replay->width);
+  EXPECT_EQ(1, window.acquire_count());
+  EXPECT_EQ(5, session.controls().replay->width);
 }
 
-TEST(DrawTutorSessionTest, DestroyReleasesOnlyAfterWorking) {
+TEST(DrawTutorSessionTest, DestroyReleasesOnlyAHeldWindow) {
   StubDrawOverlayAcquisition window;
   DecliningDrawTutorEngine engine;
   {
@@ -227,9 +320,37 @@ TEST(DrawTutorSessionTest, DestroyReleasesOnlyAfterWorking) {
   {
     DrawTutorSession session(&window, &engine);
     ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(Working("line")));
+    EXPECT_FALSE(session.window_acquired());
+  }
+  EXPECT_EQ(0, window.release_count());
+  EXPECT_EQ(1, window.acquire_count());
+
+  HoldingDrawOverlay held;
+  {
+    DrawTutorSession session(&held, &engine);
+    ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(Working("line")));
+    EXPECT_TRUE(session.window_acquired());
+  }
+  EXPECT_EQ(1, held.release_count());
+  EXPECT_EQ(1, held.acquire_count());
+}
+
+TEST(DrawTutorSessionTest, AFailedRefreshDoesNotDropAHeldWindow) {
+  HoldingDrawOverlay window;
+  window.fail_after = 1;
+  DecliningDrawTutorEngine engine;
+  {
+    DrawTutorSession session(&window, &engine);
+    ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(Working("line")));
+    EXPECT_TRUE(session.window_acquired());
+    DrawControls controls;
+    controls.dismiss = DrawRect{1, 2, 3, 4};
+    ASSERT_EQ(DrawTutorResult::kOk, session.SetControlRegions(controls));
+    EXPECT_EQ(2, window.acquire_count());
+    EXPECT_TRUE(session.window_wanted());
+    EXPECT_TRUE(session.window_acquired());
   }
   EXPECT_EQ(1, window.release_count());
-  EXPECT_EQ(1, window.acquire_count());
 }
 
 TEST(DrawTutorSessionTest, StartTracksAndSelectsAVisibleHud) {
@@ -318,41 +439,59 @@ TEST(DrawTutorSessionTest, ResumeClassifiesThenAsksTheEngine) {
   StubDrawOverlayAcquisition window;
   FakeEngine engine;
   DrawTutorSession session(&window, &engine);
-  ResumeRequest request;
-  request.execution_id = " exec-1 ";
-  request.input_type = " confirmation ";
-  request.pause_kind = " Manual ";
-  request.value_type = "Aborted";
-  request.step_id = " step ";
 
+  base::DictValue aborted = Answer(" Aborted ");
+  aborted.Set("reason", "closed");
   engine.allow = false;
-  EXPECT_EQ(DrawTutorResult::kUnavailable, session.SubmitResume(request));
+  EXPECT_EQ(DrawTutorResult::kUnavailable,
+            session.SubmitResume(Ask(" Manual ", std::move(aborted))));
   EXPECT_EQ(1, engine.submits);
-  EXPECT_EQ(ResumeRoute::kCancel, engine.last_resume.route);
-  EXPECT_EQ("exec-1", engine.last_resume.execution_id);
-  EXPECT_EQ("confirmation", engine.last_resume.input_type);
-  EXPECT_EQ("Manual", engine.last_resume.pause_kind);
-  EXPECT_EQ("step", engine.last_resume.step_id);
+  EXPECT_EQ(ResumeRoute::kCancel, engine.last_route);
+  EXPECT_EQ("exec-1", engine.last_execution_id);
+  EXPECT_EQ("confirmation", engine.last_input_type);
+  EXPECT_EQ("Manual", engine.last_pause_kind);
+  EXPECT_EQ("step", engine.last_step_id);
+  ASSERT_TRUE(engine.last_answer.has_value());
+  EXPECT_EQ(" Aborted ", *engine.last_answer->FindString("type"));
+  EXPECT_EQ("closed", *engine.last_answer->FindString("reason"));
 
-  request.pause_kind = "max_iterations";
-  request.value_type = "confirmation";
-  request.confirmed = false;
+  base::DictValue denied = Answer("confirmation");
+  denied.Set("confirmed", false);
   engine.allow = true;
-  EXPECT_EQ(DrawTutorResult::kOk, session.SubmitResume(request));
-  EXPECT_EQ(ResumeRoute::kCancel, engine.last_resume.route);
+  EXPECT_EQ(DrawTutorResult::kOk,
+            session.SubmitResume(Ask("Manual", std::move(denied))));
+  EXPECT_EQ(ResumeRoute::kCancel, engine.last_route);
+  ASSERT_TRUE(engine.last_answer.has_value());
+  ASSERT_TRUE(engine.last_answer->FindBool("confirmed").has_value());
+  EXPECT_FALSE(engine.last_answer->FindBool("confirmed").value());
 
-  request.confirmed = true;
-  EXPECT_EQ(DrawTutorResult::kOk, session.SubmitResume(request));
-  EXPECT_EQ(ResumeRoute::kContinue, engine.last_resume.route);
+  base::DictValue allowed = Answer("Confirmation");
+  allowed.Set("confirmed", true);
+  EXPECT_EQ(DrawTutorResult::kOk,
+            session.SubmitResume(Ask("max_iterations", std::move(allowed))));
+  EXPECT_EQ(ResumeRoute::kContinue, engine.last_route);
 
-  request.pause_kind = "other";
-  request.value_type = "aborted";
-  EXPECT_EQ(DrawTutorResult::kOk, session.SubmitResume(request));
-  EXPECT_EQ(ResumeRoute::kResume, engine.last_resume.route);
+  base::DictValue text = Answer("text");
+  text.Set("value", "because the limit is 4");
+  EXPECT_EQ(DrawTutorResult::kOk,
+            session.SubmitResume(Ask("manual", std::move(text))));
+  EXPECT_EQ(ResumeRoute::kContinue, engine.last_route);
+  ASSERT_TRUE(engine.last_answer.has_value());
+  EXPECT_EQ("text", *engine.last_answer->FindString("type"));
+  EXPECT_EQ("because the limit is 4", *engine.last_answer->FindString("value"));
 
-  request.execution_id = " ";
+  EXPECT_EQ(DrawTutorResult::kOk,
+            session.SubmitResume(Ask("other", Answer("aborted"))));
+  EXPECT_EQ(ResumeRoute::kResume, engine.last_route);
+  ASSERT_TRUE(engine.last_answer.has_value());
+  EXPECT_EQ("aborted", *engine.last_answer->FindString("type"));
+
+  ResumeRequest blank;
+  blank.execution_id = " ";
+  blank.input_type = "text";
+  blank.answer = Answer("text");
   const int submits = engine.submits;
-  EXPECT_EQ(DrawTutorResult::kRefused, session.SubmitResume(request));
+  EXPECT_EQ(DrawTutorResult::kRefused, session.SubmitResume(std::move(blank)));
   EXPECT_EQ(submits, engine.submits);
 }
 

@@ -97,16 +97,30 @@ bool UsesContinue(std::string_view pause_kind) {
          kind == "manual";
 }
 
+std::string AnswerType(const base::DictValue& answer) {
+  const std::string* type = answer.FindString("type");
+  if (!type) {
+    return std::string();
+  }
+  return base::ToLowerASCII(Trimmed(*type));
+}
+
 ResumeRoute RouteFor(const ResumeRequest& request) {
   if (!UsesContinue(request.pause_kind)) {
     return ResumeRoute::kResume;
   }
-  const std::string type = base::ToLowerASCII(Trimmed(request.value_type));
+  if (!request.answer.has_value()) {
+    return ResumeRoute::kContinue;
+  }
+  const std::string type = AnswerType(*request.answer);
   if (type == "aborted") {
     return ResumeRoute::kCancel;
   }
-  if (type == "confirmation" && request.confirmed.has_value() &&
-      !request.confirmed.value()) {
+  if (type != "confirmation") {
+    return ResumeRoute::kContinue;
+  }
+  const std::optional<bool> confirmed = request.answer->FindBool("confirmed");
+  if (confirmed.has_value() && !confirmed.value()) {
     return ResumeRoute::kCancel;
   }
   return ResumeRoute::kContinue;
@@ -182,8 +196,8 @@ DrawTutorSession::DrawTutorSession(DrawOverlayAcquisition* acquisition,
 }
 
 DrawTutorSession::~DrawTutorSession() {
-  // A session that asked for the draw overlay still releases it.
-  if (!window_wanted_) {
+  // Release only a window this session holds. A decline is not one.
+  if (!window_acquired_) {
     return;
   }
   window_wanted_ = false;
@@ -209,7 +223,15 @@ void DrawTutorSession::Present() {
   presentation.detail = status_.detail;
   presentation.selected_execution_id = selected_execution_id_;
   presentation.controls = controls_;
-  window_acquired_ = acquisition_->Acquire(presentation);
+  const bool acquired = acquisition_->Acquire(presentation);
+  if (acquired) {
+    window_acquired_ = true;
+    return;
+  }
+  // A first decline is not a held window. A window already held stays.
+  if (!window_acquired_) {
+    window_wanted_ = false;
+  }
 }
 
 bool DrawTutorSession::IsTracked(std::string_view execution_id) const {
@@ -265,9 +287,11 @@ DrawTutorResult DrawTutorSession::ShowTutorStatus(TutorStatus input) {
   }
   status_ = std::move(next);
   has_status_ = true;
-  if (status_.status == "working") {
-    window_wanted_ = true;
+  // Idle records status for a window already held. It does not show one.
+  if (status_.status != "working") {
+    return DrawTutorResult::kOk;
   }
+  window_wanted_ = true;
   Present();
   return DrawTutorResult::kOk;
 }
@@ -346,8 +370,7 @@ DrawTutorResult DrawTutorSession::SubmitResume(ResumeRequest request) {
   resume.agent_id = Trimmed(request.agent_id);
   resume.goal_id = Trimmed(request.goal_id);
   resume.cycle_id = Trimmed(request.cycle_id);
-  resume.value_type = Trimmed(request.value_type);
-  resume.confirmed = request.confirmed;
+  resume.answer = std::move(request.answer);
   if (!engine_->Submit(resume)) {
     return DrawTutorResult::kUnavailable;
   }

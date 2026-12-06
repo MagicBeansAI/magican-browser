@@ -106,7 +106,8 @@ enum class ResumeRoute {
   kCancel,
 };
 
-// A pause answer, before the route is chosen.
+// A pause answer, before the route is chosen. `answer` is the tagged
+// payload the executions API decodes. Cancel is read from it.
 struct ResumeRequest {
   std::string execution_id;
   std::string input_type;
@@ -117,11 +118,11 @@ struct ResumeRequest {
   std::string agent_id;
   std::string goal_id;
   std::string cycle_id;
-  std::string value_type;
-  std::optional<bool> confirmed;
+  std::optional<base::DictValue> answer;
 };
 
 // The same answer with the route the executions API would use.
+// `answer` is that payload, unchanged.
 struct ClassifiedResume {
   ResumeRoute route = ResumeRoute::kResume;
   std::string execution_id;
@@ -133,8 +134,7 @@ struct ClassifiedResume {
   std::string agent_id;
   std::string goal_id;
   std::string cycle_id;
-  std::string value_type;
-  std::optional<bool> confirmed;
+  std::optional<base::DictValue> answer;
 };
 
 // One Tutor run the Orb chip can draw. Empty strings are absent.
@@ -221,7 +221,8 @@ class DrawTutorSession {
 
   // Replaces the whole control set. A bad rect refuses the call.
   DrawTutorResult SetControlRegions(DrawControls controls);
-  // "working" asks for the draw overlay. The stub declines it.
+  // "working" asks for the draw overlay. A decline clears that ask.
+  // "idle" records status and does not ask again.
   DrawTutorResult ShowTutorStatus(TutorStatus input);
 
   // The id must already be tracked. Empty is a refusal.
