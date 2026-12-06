@@ -233,6 +233,14 @@ class Cleanup {
   // The roots every step uses, with the registered root's run/ protected.
   const UninstallRoots& roots() const { return roots_; }
 
+  // The data folders the user reviewed (RunUninstall). kRemoveDataDirs
+  // deletes only these, whatever ResolveDataDir answers once it runs: a
+  // recorded folder that appears, or resolves differently, after the review
+  // is left in place, as one the review refused was never approved.
+  void ApproveDataPaths(std::vector<std::string> paths) {
+    approved_paths_ = std::move(paths);
+  }
+
   void Run(UninstallStep step) {
     switch (step) {
       case UninstallStep::kStopRemoveContainer:
@@ -560,6 +568,17 @@ class Cleanup {
         }
         continue;
       }
+      // Only a folder the user saw in the review goes (cleanup.rs:369-375,
+      // which removes the reviewed folders and nothing that appeared
+      // since). One that the review refused, and that resolves now, was
+      // never approved.
+      const std::string path(target->path.value());
+      if (!std::ranges::contains(approved_paths_, path)) {
+        Add(base::StrCat({"Left \"", dir,
+                          "\" in place: it was not among the reviewed data "
+                          "folders."}));
+        continue;
+      }
       const DeletionResult deleted = Delete(*target, roots_);
       if (!deleted.ok) {
         Add(base::StrCat(
@@ -727,6 +746,9 @@ class Cleanup {
   std::vector<base::FilePath> removed_;
   // Data folders that kept something, so they are still there (X3 I5).
   std::vector<base::FilePath> pruned_;
+  // The reviewed data folders kRemoveDataDirs may delete; empty until
+  // RunUninstall approves them, so nothing is deleted by default.
+  std::vector<std::string> approved_paths_;
   std::vector<std::string> summary_;
 };
 
@@ -873,12 +895,16 @@ base::expected<std::string, std::string> RunUninstall(
     // the list get_uninstall_data_paths answers now. A folder that appeared,
     // went, or is resolved differently since the review fails the whole
     // run, before any step.
-    const std::vector<std::string> paths =
+    std::vector<std::string> paths =
         DeletableDataPaths(*manifest, cleanup.roots());
     if (!request.approved_data_paths ||
         *request.approved_data_paths != paths) {
       return base::unexpected(std::string(kDataFoldersChangedError));
     }
+    // The same list binds the removal below: steps run before it, some
+    // with an administrator prompt, and a recorded folder that appears or
+    // resolves differently meanwhile is not one the user approved.
+    cleanup.ApproveDataPaths(std::move(paths));
   }
   for (const UninstallStep step : *plan) {
     cleanup.Run(step);

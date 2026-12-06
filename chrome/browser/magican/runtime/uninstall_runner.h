@@ -136,8 +136,10 @@ base::expected<std::vector<std::string>, std::string> UninstallDataPaths(
 // kDataFoldersChangedError (cleanup.rs:110-118): for such a plan,
 // request.approved_data_paths must equal UninstallDataPaths(context) taken
 // now, after the registered root's run/ is protected. None, or any other
-// list, fails the run the same way, before any step. only-tools removes no
-// data folder, so it needs neither. Blocking.
+// list, fails the run the same way, before any step. The list then binds
+// kRemoveDataDirs: it deletes only the approved folders, and reports one
+// that appears or resolves differently after the review. only-tools removes
+// no data folder, so it needs neither. Blocking.
 base::expected<std::string, std::string> RunUninstall(
     const UninstallRequest& request,
     const UninstallContext& context,

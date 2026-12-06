@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/runtime/uninstall_runner.h"
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -39,6 +40,9 @@ class FakeLaunchctl : public LaunchctlRunner {
 
   LaunchctlResult Run(const Args& args) override {
     calls.push_back(args);
+    if (on_run) {
+      on_run(args);
+    }
     const auto failure = failing.find(args.empty() ? "" : args.front());
     if (failure != failing.end()) {
       return {false, failure->second};
@@ -48,6 +52,9 @@ class FakeLaunchctl : public LaunchctlRunner {
 
   std::vector<Args> calls;
   std::map<std::string, std::string> failing;
+  // Called for every call before it is answered: a test's way to change the
+  // disk while a run is under way.
+  std::function<void(const Args&)> on_run;
 };
 FakeLaunchctl::FakeLaunchctl() = default;
 FakeLaunchctl::~FakeLaunchctl() = default;
@@ -207,7 +214,7 @@ class MagicanUninstallRunnerTest : public testing::Test {
     const base::expected<std::vector<std::string>, std::string> paths =
         UninstallDataPaths(context_);
     if (paths.has_value()) {
-      request.confirmation = kUninstallConfirmation;
+      request.confirmation = std::string(kUninstallConfirmation);
       request.approved_data_paths = paths.value();
     }
     return request;
@@ -217,7 +224,7 @@ class MagicanUninstallRunnerTest : public testing::Test {
   UninstallRequest Worded(std::string_view mode) {
     UninstallRequest request;
     request.mode = std::string(mode);
-    request.confirmation = kUninstallConfirmation;
+    request.confirmation = std::string(kUninstallConfirmation);
     return request;
   }
 
@@ -295,7 +302,7 @@ TEST_F(MagicanUninstallRunnerTest, DataFoldersNeedTheWordAndTheReview) {
                 base::unexpected(std::string(kUninstallConfirmationRequired)))
           << mode << ":" << wrong;
     }
-    request.confirmation = kUninstallConfirmation;
+    request.confirmation = std::string(kUninstallConfirmation);
 
     // With the word and no review.
     request.approved_data_paths.reset();
@@ -334,6 +341,36 @@ TEST_F(MagicanUninstallRunnerTest, DataFoldersNeedTheWordAndTheReview) {
   EXPECT_TRUE(base::PathExists(context_.manifest));
 }
 
+// The review binds the removal. The steps before kRemoveDataDirs take time,
+// an administrator prompt among them, and a recorded folder that was
+// missing when the review was taken can appear meanwhile: a backend that is
+// still running recreates its data folder. It is not one the user approved,
+// so it is left in place and reported; the approved folder still goes.
+TEST_F(MagicanUninstallRunnerTest, AFolderThatAppearsAfterTheReviewIsKept) {
+  InstallManifest manifest = ContainerManifest();
+  manifest.data_dirs = {home_.Append("Missing").value(), notes_.value()};
+  WriteManifest(manifest);
+  Write(context_.legacy_plist, "<plist/>");
+  // The launch agent is unloaded two steps before the data folders go.
+  const base::FilePath appeared = home_.Append("Missing");
+  host_.launchctl.on_run = [appeared](const Args& args) {
+    if (args.front() == "unload") {
+      base::CreateDirectory(appeared);
+      base::WriteFile(appeared.Append("keep.txt"), "keep");
+    }
+  };
+
+  const std::string summary = Run(kUninstallToolsAndData);
+  EXPECT_NE(summary.find(base::StrCat({"Left \"", appeared.value(),
+                                       "\" in place: it was not among the "
+                                       "reviewed data folders."})),
+            std::string::npos)
+      << summary;
+  EXPECT_TRUE(base::PathExists(appeared.Append("keep.txt")));
+  EXPECT_FALSE(base::PathExists(notes_.Append("magician-config.yaml")));
+  EXPECT_TRUE(StillProtected());
+}
+
 // cleanup.rs:110-118: a review is only good for the folders it was taken
 // on. A folder added to the manifest after the user saw it fails the run
 // with nothing touched; the new review, approved, runs.
@@ -351,7 +388,7 @@ TEST_F(MagicanUninstallRunnerTest, AReviewOfOtherFoldersIsRefused) {
 
   UninstallRequest request;
   request.mode = kUninstallToolsAndData;
-  request.confirmation = kUninstallConfirmation;
+  request.confirmation = std::string(kUninstallConfirmation);
   request.approved_data_paths = reviewed;
   EXPECT_EQ(RunUninstall(request, context_, host_),
             base::unexpected(std::string(kDataFoldersChangedError)));
@@ -409,7 +446,7 @@ TEST_F(MagicanUninstallRunnerTest, TheReviewListsWhatWouldBeRemoved) {
   EXPECT_TRUE(empty.empty());
   UninstallRequest request;
   request.mode = kUninstallOnlyData;
-  request.confirmation = kUninstallConfirmation;
+  request.confirmation = std::string(kUninstallConfirmation);
   request.approved_data_paths = empty;
   EXPECT_TRUE(RunUninstall(request, context_, host_).has_value());
   EXPECT_EQ(host_.cli.calls,
