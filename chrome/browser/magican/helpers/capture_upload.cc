@@ -20,7 +20,8 @@ void Complete(scoped_refptr<DesktopDutyQueue> queue,
               std::string lease,
               ScreenCaptureStager stage,
               base::DictValue metadata,
-              std::string encoded) {
+              std::string encoded,
+              bool present) {
   if (!queue->connected()) {
     return;
   }
@@ -29,6 +30,17 @@ void Complete(scoped_refptr<DesktopDutyQueue> queue,
   if (base::Base64Decode(encoded, &bytes) && !bytes.empty() &&
       bytes.size() <= kCaptureMaxBytes) {
     staged = stage.Run(std::move(metadata), std::move(bytes));
+  }
+  if (present) {
+    if (staged) {
+      queue->Push({"desktop.screen_capture_present",
+                   base::DictValue()
+                       .Set("lease", std::move(lease))
+                       .Set("capture_enabled", true)
+                       .Set("capture", std::move(*staged)),
+                   base::TimeTicks::Now() + base::Seconds(3), {}});
+    }
+    return;
   }
   base::DictValue payload;
   payload.Set("capture_id", std::move(id));
@@ -53,7 +65,17 @@ CaptureUpload::CaptureUpload(scoped_refptr<DesktopDutyQueue> queue,
 
 CaptureUpload::~CaptureUpload() = default;
 
-void CaptureUpload::OnChunk(const base::DictValue& payload) {
+void CaptureUpload::ArmScreenCapture(std::string id) {
+  screen_id_ = std::move(id);
+  screen_deadline_ = base::TimeTicks::Now() + base::Minutes(2);
+  if (presenting_) {
+    id_.clear();
+    base64_.clear();
+    metadata_.clear();
+  }
+}
+
+void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
   if (!queue_ || !stage_) {
     return;
   }
@@ -72,6 +94,9 @@ void CaptureUpload::OnChunk(const base::DictValue& payload) {
   }
 
   const auto now = base::TimeTicks::Now();
+  if (present && (*id != screen_id_ || now >= screen_deadline_)) {
+    return;
+  }
   if (!id_.empty() && now >= expires_) {
     id_.clear();
     base64_.clear();
@@ -86,12 +111,14 @@ void CaptureUpload::OnChunk(const base::DictValue& payload) {
       return;
     }
     id_ = *id;
+    presenting_ = present;
     expires_ = now + base::Seconds(5);
     base64_.clear();
     metadata_ = metadata->Clone();
   }
   constexpr size_t kMaxEncoded = ((kCaptureMaxBytes + 2) / 3) * 4;
-  if (*id != id_ || static_cast<size_t>(*offset) != base64_.size() ||
+  if (*id != id_ || present != presenting_ ||
+      static_cast<size_t>(*offset) != base64_.size() ||
       chunk->size() > kMaxEncoded - base64_.size()) {
     return;
   }
@@ -101,13 +128,17 @@ void CaptureUpload::OnChunk(const base::DictValue& payload) {
   }
 
   completed_id_ = id_;
+  if (present) {
+    screen_id_.clear();
+  }
   // The engine round trip must not hold up helper heartbeats and voice.
   base::ThreadPool::PostTask(
       FROM_HERE,
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
        base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
       base::BindOnce(&Complete, queue_, std::exchange(id_, {}), lease_, stage_,
-                     std::exchange(metadata_, {}), std::exchange(base64_, {})));
+                     std::exchange(metadata_, {}), std::exchange(base64_, {}),
+                     present));
 }
 
 }  // namespace magican::helpers

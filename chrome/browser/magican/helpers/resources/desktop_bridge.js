@@ -74,15 +74,11 @@
     },
     __magicanDesktopSurfaceEvent: {
       value(event, payload) {
-        let delivered = false;
         for (const [id, name] of listeners) {
-          const callback = name === event ? callbacks.get(id) : undefined;
-          if (callback) {
-            callback({event, id, payload});
-            delivered = true;
+          if (name === event) {
+            callbacks.get(id)?.({event, id, payload});
           }
         }
-        return delivered;
       },
     },
   });

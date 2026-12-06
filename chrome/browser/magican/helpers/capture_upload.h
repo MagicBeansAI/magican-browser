@@ -11,7 +11,7 @@
 
 namespace magican::helpers {
 
-// Worker-owned receiver for one HUD capture on the signed connection.
+// Worker-owned receiver for HUD attachments and native screen chords.
 class CaptureUpload {
  public:
   CaptureUpload(scoped_refptr<DesktopDutyQueue> queue,
@@ -19,12 +19,16 @@ class CaptureUpload {
                 std::string lease);
   ~CaptureUpload();
 
-  void OnChunk(const base::DictValue& payload);
+  void ArmScreenCapture(std::string id);
+  void OnChunk(const base::DictValue& payload, bool present = false);
 
  private:
   scoped_refptr<DesktopDutyQueue> queue_;
   ScreenCaptureStager stage_;
   const std::string lease_;
+  std::string screen_id_;
+  base::TimeTicks screen_deadline_;
+  bool presenting_ = false;
   base::TimeTicks expires_;
   std::string id_;
   std::string completed_id_;

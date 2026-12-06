@@ -171,12 +171,9 @@ class LaunchState : public base::RefCountedThreadSafe<LaunchState> {
 void DispatchEvent(const Message& message,
                    VoiceCheckpoint* voice = nullptr,
                    CaptureUpload* capture = nullptr) {
-  if (capture && message.name == "hud.capture.chunk") {
-    capture->OnChunk(message.payload);
-    return;
-  }
-  if (message.name == "screen.region.selected") {
-    DispatchDesktopScreenRegion(message.payload);
+  if (capture && (message.name == "hud.capture.chunk" ||
+                  message.name == "screen.capture.chunk")) {
+    capture->OnChunk(message.payload, message.name == "screen.capture.chunk");
     return;
   }
   if (message.name == kAssistGenerate || message.name == kAssistDismiss) {
@@ -317,8 +314,9 @@ bool Supervise(Channel& channel,
       return false;
     }
     if (result->kind == Message::Kind::kResult) {
-      duty_queue =
-          base::MakeRefCounted<DesktopDutyQueue>(orb_lease, notify_lease);
+      duty_queue = base::MakeRefCounted<DesktopDutyQueue>(
+          orb_lease, notify_lease,
+          surface_label == "overlay" ? lease : std::string());
     }
     ++id;
   }
@@ -337,9 +335,7 @@ bool Supervise(Channel& channel,
   const auto screen_action = duty_queue ? MakeConfiguredScreenActionRunner()
                                         : ScreenActionRunner();
   const std::string screen_hud_lease =
-      surface_label == "overlay"
-          ? lease
-          : base::Uuid::GenerateRandomV4().AsLowercaseString();
+      duty_queue ? std::string(duty_queue->HudLease()) : std::string();
   const std::string capture_lease = stage ? screen_hud_lease : std::string();
   if (screen_action) {
     duty_queue->EnableScreenActions(
@@ -506,11 +502,21 @@ bool Supervise(Channel& channel,
       return true;
     }
     const auto action = static_cast<ScreenAction>(*choice);
-    auto* region = body.FindDict("region");
-    if (action == ScreenAction::kRegion && (!region || region->empty())) {
+    if (action == ScreenAction::kAsk || action == ScreenAction::kRegion) {
+      if (capture_lease.empty()) {
+        return true;
+      }
+      const auto capture_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+      capture.ArmScreenCapture(capture_id);
       return request_voice
-          .Run("desktop.screen_picker_open",
-               base::DictValue().Set("lease", duty_queue->ScreenLease(true)))
+          .Run(action == ScreenAction::kRegion ? "desktop.screen_picker_open"
+                                               : "desktop.screen_capture_ask",
+               base::DictValue()
+                   .Set("lease", action == ScreenAction::kRegion
+                                     ? duty_queue->ScreenLease(true)
+                                     : capture_lease)
+                   .Set("capture_lease", capture_lease)
+                   .Set("capture_id", capture_id))
           .has_value();
     }
     if (!duty_queue->BeginScreenAction()) {
@@ -521,13 +527,13 @@ bool Supervise(Channel& channel,
             base::BindOnce(
                 [](scoped_refptr<DesktopDutyQueue> queue,
                    ScreenActionRunner run, ScreenAction action,
-                   base::DictValue region, bool capture_enabled) {
+                   bool capture_enabled) {
                   base::ScopedClosureRunner finish(
                       base::BindOnce(&DesktopDutyQueue::EndScreenAction, queue));
                   if (!queue->connected()) {
                     return;
                   }
-                  auto capture = run.Run(action, std::move(region));
+                  auto capture = run.Run(action);
                   const auto hud_lease = queue->ScreenLease(false);
                   if (capture && !hud_lease.empty()) {
                     queue->Push({"desktop.screen_capture_present",
@@ -538,9 +544,7 @@ bool Supervise(Channel& channel,
                                  base::TimeTicks::Now() + base::Seconds(2), {}});
                   }
                 },
-                duty_queue, screen_action, action,
-                region ? std::move(*region) : base::DictValue(),
-                !capture_lease.empty()))) {
+                duty_queue, screen_action, action, !capture_lease.empty()))) {
       duty_queue->EndScreenAction();
     }
     return true;

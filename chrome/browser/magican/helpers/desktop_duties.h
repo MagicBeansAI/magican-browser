@@ -88,7 +88,6 @@ enum class ScreenAction { kAsk, kRegion, kClip, kWatch };
 // Native menu and chord entry point. A disconnected duty queue refuses it.
 bool TriggerDesktopScreenAction(ScreenAction action);
 bool DesktopScreenActionsAvailable();
-void DispatchDesktopScreenRegion(const base::DictValue& payload);
 
 inline constexpr size_t kCaptureMaxBytes = 1'350'000;
 inline constexpr size_t kCaptureChunkBytes = 24 * 1024;
@@ -113,7 +112,9 @@ struct DesktopRequest {
 // by one supervisor attempt, with no request replay across disconnect.
 class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
  public:
-  DesktopDutyQueue(std::string orb_lease, std::string notify_lease);
+  DesktopDutyQueue(std::string orb_lease,
+                   std::string notify_lease,
+                   std::string hud_lease = {});
   bool Push(DesktopRequest request);
   // Keep the candidate separate until the signed helper accepts its open.
   bool PushBrowserAssist(base::DictValue params,

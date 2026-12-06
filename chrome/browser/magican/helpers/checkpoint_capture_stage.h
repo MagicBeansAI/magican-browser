@@ -16,11 +16,9 @@ namespace magican::helpers {
 ScreenCaptureStager MakeConfiguredCaptureStager();
 
 // Browser-worker adapter for the same scoped server operations as the Desktop
-// shortcuts. Region coordinates come from the admitted native picker.
-// Recording or an intentional cancellation produces no HUD attachment.
+// recording shortcuts. Starts without a result produce no HUD attachment.
 using ScreenActionRunner =
-    base::RepeatingCallback<std::optional<base::DictValue>(
-        ScreenAction, base::DictValue)>;
+    base::RepeatingCallback<std::optional<base::DictValue>(ScreenAction)>;
 ScreenActionRunner MakeConfiguredScreenActionRunner();
 
 // Revoke the connection's window leases when the selected engine or its

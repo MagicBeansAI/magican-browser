@@ -136,12 +136,13 @@ label. The helper releases all windows on session loss.
 
 Screen Ask, Region, Clip, and Watch register their saved Desktop chords while
 the signed helper duty queue has an engine session. The region picker opens on
-the cursor display and returns one validated rectangle after it hides. Screen
-operations stage through the configured engine and send the attachment or
-observation reference to the HUD on the same helper connection. A subscribed HUD
-receives `screen-ask-capture`. A newly mounted HUD takes the pending capture
-once with `take_screen_ask_capture`. Capture bytes and engine credentials
-stay out of this delivery message.
+the cursor display and captures its validated rectangle locally after it
+hides. Ask captures the local main display. Both use the signed helper's
+Screen Recording grant and send the supplied PNG to the configured engine.
+Clip and Watch use the engine's owner-checked routes. The helper receives
+only the staged attachment or observation reference. `screen-ask-capture`
+notifies the HUD, which claims the exact capture via `take_screen_ask_capture`.
+A newly mounted HUD can take the pending capture without an event.
 
 The hidden notification surface has its own lease and can run with the Orb
 closed. Its initial preference comes from `general.notifications_enabled`.

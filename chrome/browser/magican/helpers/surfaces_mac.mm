@@ -319,6 +319,42 @@ class HelperNotifications final : public os::Notifications {
 };
 
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
+
+void CaptureScreenForHud(
+    NSScreen* screen,
+    CGRect source,
+    const std::string& lease,
+    const std::string& id,
+    const base::RepeatingCallback<void(Message)>& emit) {
+  const auto display = DisplayId(screen);
+  CaptureHelperDisplay(
+      display, CGDisplayBounds(display), source, screen.backingScaleFactor,
+      base::BindOnce(
+          [](std::string lease, std::string id,
+             base::RepeatingCallback<void(Message)> emit,
+             os::OsResult<os::WindowCapture> capture) {
+            if (!capture) {
+              return;
+            }
+            const auto& encoded = capture->base64;
+            for (size_t offset = 0; offset < encoded.size();
+                 offset += kCaptureChunkBytes) {
+              auto part = encoded.substr(offset, kCaptureChunkBytes);
+              auto params = base::DictValue()
+                                .Set("capture_id", id)
+                                .Set("lease", lease)
+                                .Set("offset", static_cast<int>(offset))
+                                .Set("done", offset + part.size() == encoded.size())
+                                .Set("base64", std::move(part));
+              if (offset == 0) {
+                params.Set("metadata", std::move(capture->metadata));
+              }
+              emit.Run({Message::Kind::kEvent, 0, "screen.capture.chunk",
+                        std::move(params)});
+            }
+          },
+          lease, id, emit));
+}
 }  // namespace
 
 void NoteAssistMenuOpen(bool open);
@@ -345,13 +381,14 @@ void NoteAssistMenuOpen(bool open);
 - (void)hideWithState:(NSString*)state;
 - (void)setSurfaceState:(NSString*)state;
 - (void)restartPicker;
+- (void)armPickerCapture:(const std::string&)captureId
+                   lease:(const std::string&)lease;
 - (void)stopTakingKeys;
 - (void)failNavigation;
 - (void)dispose;
 - (void)setBlackboard:(BOOL)blackboard;
 - (void)sendEvent:(NSString*)event payload:(id)payload;
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload;
-- (void)deliverPendingScreenCapture;
 - (BOOL)drawBatch:(const base::DictValue&)batch;
 - (void)placeAssist:(const base::DictValue&)body
        presentation:(NSString*)presentation;
@@ -408,8 +445,8 @@ void NoteAssistMenuOpen(bool open);
   std::string _captureId;
   void (^_captureReply)(id, NSString*);
   NSDictionary* _pendingScreenCapture;
-  uint64_t _screenCaptureDelivery;
-  BOOL _screenCaptureSending;
+  std::string _pickerCaptureId;
+  std::string _pickerCaptureLease;
   uint64_t _drawGeneration;
   NSURL* _document;
   WKWebView* _view;
@@ -820,8 +857,6 @@ void NoteAssistMenuOpen(bool open);
   }
   _wantsVisible = NO;
   if (_spec->kind == Kind::kHud) {
-    ++_screenCaptureDelivery;
-    _screenCaptureSending = NO;
     _pendingScreenCapture = nil;
   }
   [self setBlackboard:NO];
@@ -856,6 +891,12 @@ void NoteAssistMenuOpen(bool open);
 - (void)restartPicker {
   _selection.clear();
   [self sendEvent:@"screen-region-picker-reset" payload:NSNull.null];
+}
+
+- (void)armPickerCapture:(const std::string&)captureId
+                   lease:(const std::string&)lease {
+  _pickerCaptureId = captureId;
+  _pickerCaptureLease = lease;
 }
 
 - (void)dispose {
@@ -969,8 +1010,6 @@ void NoteAssistMenuOpen(bool open);
 - (void)webView:(WKWebView*)view
     didStartProvisionalNavigation:(WKNavigation*)navigation {
   _committed = NO;
-  ++_screenCaptureDelivery;
-  _screenCaptureSending = NO;
   [_subscriptions removeAllObjects];
 }
 
@@ -1042,35 +1081,6 @@ void NoteAssistMenuOpen(bool open);
   [self acceptBrowserEvent:@"app-theme-changed" payload:notification.userInfo];
 }
 
-- (void)deliverPendingScreenCapture {
-  NSString* event = @"screen-ask-capture";
-  if (!_pendingScreenCapture || _screenCaptureSending || !_committed ||
-      !_browserPresented || !_wantsVisible || _disposed ||
-      ![_subscriptions.allValues containsObject:event] ||
-      !magican::helpers::IsSurfaceDocument(_view.URL, _document)) {
-    return;
-  }
-  _screenCaptureSending = YES;
-  const auto delivery = ++_screenCaptureDelivery;
-  __weak MagicanDesktopSurface* weakSelf = self;
-  [_view callAsyncJavaScript:
-             @"return window.__magicanDesktopSurfaceEvent(event, payload)"
-                    arguments:@{@"event" : event,
-                                @"payload" : _pendingScreenCapture}
-                      inFrame:nil
-               inContentWorld:WKContentWorld.pageWorld
-            completionHandler:^(id result, NSError* error) {
-              MagicanDesktopSurface* surface = weakSelf;
-              if (!surface || surface->_screenCaptureDelivery != delivery) {
-                return;
-              }
-              surface->_screenCaptureSending = NO;
-              if (!error && ReadBoolean(result).boolValue) {
-                surface->_pendingScreenCapture = nil;
-              }
-            }];
-}
-
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload {
   if (!event || !payload || !AllowsEvent(_spec->kind, event)) {
     return NO;
@@ -1082,10 +1092,8 @@ void NoteAssistMenuOpen(bool open);
         !base::apple::ObjCCast<NSString>(capture[@"session_id"]).length) {
       return NO;
     }
-    ++_screenCaptureDelivery;
-    _screenCaptureSending = NO;
     _pendingScreenCapture = capture;
-    [self deliverPendingScreenCapture];
+    [self sendEvent:event payload:capture];
     return YES;
   }
   if ([event isEqualToString:@"notifications-enabled-changed"]) {
@@ -1429,36 +1437,28 @@ void NoteAssistMenuOpen(bool open);
   _selection.Set("width", right - left);
   _selection.Set("height", bottom - top);
   [self hide];
-  if (_emitEvent && _browserPresented) {
-    // The server capture route takes a global backing-pixel rectangle. Keep
-    // the picker status in display-local pixels for its existing callers.
-    const auto bounds = CGDisplayBounds(DisplayId(screen));
-    const auto scale = screen.backingScaleFactor;
-    auto region = base::DictValue()
-                      .Set("x", static_cast<int>(
-                                    std::floor(bounds.origin.x * scale + left)))
-                      .Set("y", static_cast<int>(
-                                    std::floor(bounds.origin.y * scale + top)))
-                      .Set("width", static_cast<int>(right - left))
-                      .Set("height", static_cast<int>(bottom - top));
-    auto pending = base::MakeRefCounted<base::RefCountedData<base::DictValue>>(
-        std::move(region));
+  if (_emitEvent && _browserPresented && !_pickerCaptureId.empty()) {
+    const auto id = std::exchange(_pickerCaptureId, {});
+    const auto lease = std::exchange(_pickerCaptureLease, {});
+    const auto display = DisplayId(screen);
+    const auto bounds = CGDisplayBounds(display);
+    const CGRect source = CGRectIntersection(
+        CGRectMake(0, 0, bounds.size.width, bounds.size.height),
+        CGRectMake(x1 / vw.doubleValue * bounds.size.width,
+                   y1 / vh.doubleValue * bounds.size.height,
+                   (x2 - x1) / vw.doubleValue * bounds.size.width,
+                   (y2 - y1) / vh.doubleValue * bounds.size.height));
     __weak MagicanDesktopSurface* weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 140 * NSEC_PER_MSEC),
                    dispatch_get_main_queue(), ^{
-                     MagicanDesktopSurface* surface = weakSelf;
-                     if (!surface || surface->_disposed ||
-                         surface->_wantsVisible || surface->_selection.empty()) {
-                       return;
-                     }
-                     surface->_emitEvent.Run({
-                         magican::helpers::Message::Kind::kEvent, 0,
-                         "screen.region.selected",
-                         base::DictValue()
-                             .Set("lease",
-                                  base::SysNSStringToUTF8(surface.lease))
-                             .Set("region", std::move(pending->data))});
-                   });
+      MagicanDesktopSurface* surface = weakSelf;
+      if (surface && !surface->_disposed &&
+          CGRectEqualToRect(CGDisplayBounds(display), bounds) &&
+          screen.backingScaleFactor == surface->_initialScreenScale) {
+        magican::helpers::CaptureScreenForHud(screen, source, lease, id,
+                                             surface->_emitEvent);
+      }
+    });
   }
   return NSNull.null;
 }
@@ -1607,10 +1607,14 @@ void NoteAssistMenuOpen(bool open);
         return NSNull.null;
       }
       if ([command isEqualToString:@"take_screen_ask_capture"]) {
-        if (args.count != 0 || !_browserPresented || !_wantsVisible) {
+        NSString* requested = base::apple::ObjCCast<NSString>(args[@"captureId"]);
+        if (args.count != (requested ? 1u : 0u) || !_browserPresented ||
+            !_wantsVisible) {
           return nil;
         }
-        if (_screenCaptureSending || !_pendingScreenCapture) {
+        if (!_pendingScreenCapture ||
+            (requested &&
+             ![requested isEqual:_pendingScreenCapture[@"capture_id"]])) {
           return NSNull.null;
         }
         NSDictionary* capture = _pendingScreenCapture;
@@ -1713,6 +1717,8 @@ void NoteAssistMenuOpen(bool open);
     case Kind::kPicker:
       if ([command isEqualToString:@"cancel_screen_region_selection"]) {
         _selection.clear();
+        _pickerCaptureId.clear();
+        _pickerCaptureLease.clear();
         [self hide];
         return NSNull.null;
       }
@@ -2716,11 +2722,33 @@ Message HandleSurfaceRequest(
   }
 
   const bool picker = request.name == "desktop.screen_picker_open";
-  if (picker || request.name == "desktop.screen_capture_present") {
+  const bool ask = request.name == "desktop.screen_capture_ask";
+  if (picker || ask || request.name == "desktop.screen_capture_present") {
     const auto* lease = params.FindString("lease");
+    const auto* capture_lease = params.FindString("capture_lease");
+    const auto* capture_id = params.FindString("capture_id");
     const auto* capture = params.FindDict("capture");
-    if (!lease || !ValidLease(*lease) || (!picker && !capture)) {
+    if (!lease || !ValidLease(*lease) ||
+        ((picker || ask) &&
+         (!capture_id || !base::Uuid::ParseLowercase(*capture_id).is_valid() ||
+          !capture_lease || !ValidLease(*capture_lease))) ||
+        (!picker && !ask && !capture)) {
       return Failure(request, "invalid_screen_request");
+    }
+    if ((ask || picker) && !HasScreenRecordingGrant()) {
+      return Failure(request, "screen_recording_unavailable");
+    }
+    if (ask) {
+      const auto display = CGMainDisplayID();
+      NSScreen* screen = FindScreen(display, true);
+      if (!screen || *lease != *capture_lease) {
+        return Failure(request, "display_unavailable");
+      }
+      const auto bounds = CGDisplayBounds(display);
+      CaptureScreenForHud(
+          screen, CGRectMake(0, 0, bounds.size.width, bounds.size.height),
+          *capture_lease, *capture_id, emit_event);
+      return {Message::Kind::kResult, request.id, {}, {}};
     }
     NSString* window_label = picker ? @"screen-region-picker" : @"overlay";
     NSString* lease_text = base::SysUTF8ToNSString(*lease);
@@ -2748,8 +2776,14 @@ Message HandleSurfaceRequest(
       }
       surface = Surfaces()[window_label];
     } else {
+      if (params.FindBool("capture_enabled").value_or(false)) {
+        surface.captureEnabled = YES;
+      }
       surface.browserPresented = YES;
       [surface show];
+    }
+    if (surface && picker) {
+      [surface armPickerCapture:*capture_id lease:*capture_lease];
     }
     if (!surface || [surface.state isEqualToString:@"failed"] ||
         (!picker && ![surface acceptBrowserEvent:@"screen-ask-capture"

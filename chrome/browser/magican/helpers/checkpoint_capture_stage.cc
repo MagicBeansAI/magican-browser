@@ -216,33 +216,22 @@ std::optional<base::DictValue> Stage(const credential::ApiOrigin& origin,
 std::optional<base::DictValue> RunScreenAction(
     const credential::ApiOrigin& origin,
     SessionTag expected,
-    ScreenAction action,
-    base::DictValue region) {
-  constexpr std::string_view kCapture = "/api/magician/v2/screen/capture";
-  constexpr std::string_view kClip = "/api/magician/v2/screen/clip/toggle";
-  constexpr std::string_view kWatch = "/api/magician/v2/screen/observe/toggle";
-  std::string_view path = kCapture;
-  base::DictValue request;
+    ScreenAction action) {
+  // These routes opt in to the engine's recording-owner checks. Older
+  // engines must refuse rather than falling back to their unscoped toggles.
+  std::string_view path;
   switch (action) {
     case ScreenAction::kAsk:
-      request.Set("mode", "screenshot");
-      break;
     case ScreenAction::kRegion:
-      if (region.size() != 4 || !region.FindInt("x") || !region.FindInt("y") ||
-          region.FindInt("width").value_or(0) <= 0 ||
-          region.FindInt("height").value_or(0) <= 0) {
-        return std::nullopt;
-      }
-      request.Set("mode", "region").Set("region_rect", std::move(region));
-      break;
+      return std::nullopt;
     case ScreenAction::kClip:
-      path = kClip;
+      path = "/api/magician/v2/screen/clip/owned/toggle";
       break;
     case ScreenAction::kWatch:
-      path = kWatch;
+      path = "/api/magician/v2/screen/observe/owned/toggle";
       break;
   }
-  auto reply = PostScreen(origin, expected, path, request, path != kCapture);
+  auto reply = PostScreen(origin, expected, path, {}, /*long_running=*/true);
   if (!reply) {
     return std::nullopt;
   }
@@ -263,7 +252,7 @@ std::optional<base::DictValue> RunScreenAction(
   if (action == ScreenAction::kClip && (!phase || *phase != "staged")) {
     return std::nullopt;
   }
-  return ProjectCapture(*reply, action == ScreenAction::kClip ? 9 : 1);
+  return ProjectCapture(*reply, 9);
 }
 
 }  // namespace
@@ -302,11 +291,11 @@ ScreenActionRunner MakeConfiguredScreenActionRunner() {
   }
   return base::BindRepeating(
       [](const credential::ApiOrigin& admitted, SessionTag tag,
-         ScreenAction action, base::DictValue region) {
+         ScreenAction action) {
         if (ConfiguredEngine() != admitted) {
           return std::optional<base::DictValue>();
         }
-        return RunScreenAction(admitted, tag, action, std::move(region));
+        return RunScreenAction(admitted, tag, action);
       },
       std::move(*origin), *tag);
 }

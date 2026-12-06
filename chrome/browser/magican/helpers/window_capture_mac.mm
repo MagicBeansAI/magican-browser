@@ -40,9 +40,7 @@ CGWindowID FrontWindow(base::ProcessId pid) {
   return kCGNullWindowID;
 }
 
-API_AVAILABLE(macos(12.3))
-std::optional<os::WindowCapture> EncodeWindow(SCWindow* window,
-                                              CGImageRef image) {
+std::optional<std::string> EncodePng(CGImageRef image) {
   if (!image) {
     return std::nullopt;
   }
@@ -56,6 +54,16 @@ std::optional<os::WindowCapture> EncodeWindow(SCWindow* window,
   CGImageDestinationAddImage(png.get(), image, nullptr);
   if (!CGImageDestinationFinalize(png.get()) || !bytes.length ||
       bytes.length > kCaptureMaxBytes) {
+    return std::nullopt;
+  }
+  return base::Base64Encode(base::apple::NSDataToSpan(bytes));
+}
+
+API_AVAILABLE(macos(12.3))
+std::optional<os::WindowCapture> EncodeWindow(SCWindow* window,
+                                              CGImageRef image) {
+  auto png = EncodePng(image);
+  if (!png) {
     return std::nullopt;
   }
 
@@ -99,9 +107,7 @@ std::optional<os::WindowCapture> EncodeWindow(SCWindow* window,
         base::SysNSStringToUTF8([window.title
             substringToIndex:std::min<NSUInteger>(window.title.length, 200)]));
   }
-  return os::WindowCapture{
-      std::move(metadata),
-      base::Base64Encode(base::apple::NSDataToSpan(bytes))};
+  return os::WindowCapture{std::move(metadata), std::move(*png)};
 }
 
 class HelperWindowCapture final : public os::Capture {
@@ -223,6 +229,93 @@ void HelperWindowCapture::CaptureFrontWindow(base::ProcessId pid,
 const os::Capture& HelperCapture() {
   static const base::NoDestructor<HelperWindowCapture> capture;
   return *capture;
+}
+
+void CaptureHelperDisplay(CGDirectDisplayID display,
+                          CGRect display_bounds,
+                          CGRect source,
+                          double scale,
+                          os::Capture::WindowReply reply) {
+  if (@available(macOS 14.0, *)) {
+    if (HasScreenRecordingGrant() && display != kCGNullDirectDisplay &&
+        CGRectEqualToRect(CGDisplayBounds(display), display_bounds) &&
+        CGRectGetWidth(source) >= 1 && CGRectGetHeight(source) >= 1 &&
+        CGRectContainsRect(CGRectMake(0, 0, display_bounds.size.width,
+                                      display_bounds.size.height), source) &&
+        std::isfinite(scale) && scale > 0) {
+      const auto completion = base::MakeRefCounted<
+          base::RefCountedData<os::Capture::WindowReply>>(std::move(reply));
+      [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+                                                 onScreenWindowsOnly:YES
+                                                   completionHandler:^(
+          SCShareableContent* content, NSError* error) {
+        SCDisplay* target = nil;
+        for (SCDisplay* candidate in content.displays) {
+          if (candidate.displayID == display) {
+            target = candidate;
+            break;
+          }
+        }
+        if (error || !target ||
+            !CGRectEqualToRect(CGDisplayBounds(display), display_bounds) ||
+            !HasScreenRecordingGrant()) {
+          std::move(completion->data).Run(
+              base::unexpected(os::OsFailure{os::OsError::kUnavailable, {}}));
+          return;
+        }
+        NSMutableArray<SCRunningApplication*>* excluded =
+            [[NSMutableArray alloc] init];
+        for (SCRunningApplication* app in content.applications) {
+          if (app.processID == NSProcessInfo.processInfo.processIdentifier) {
+            [excluded addObject:app];
+          }
+        }
+        SCContentFilter* filter = [[SCContentFilter alloc]
+            initWithDisplay:target excludingApplications:excluded
+            exceptingWindows:@[]];
+        SCStreamConfiguration* configuration =
+            [[SCStreamConfiguration alloc] init];
+        configuration.sourceRect = source;
+        const double width = CGRectGetWidth(source);
+        const double height = CGRectGetHeight(source);
+        const double output_scale = std::min(
+            {scale, 900.0 / std::max(width, height),
+             std::sqrt(280'000.0 / (width * height))});
+        configuration.width = static_cast<size_t>(
+            std::max(1.0, std::floor(width * output_scale)));
+        configuration.height = static_cast<size_t>(
+            std::max(1.0, std::floor(height * output_scale)));
+        configuration.showsCursor = NO;
+        [SCScreenshotManager captureImageWithFilter:filter
+                                      configuration:configuration
+                                  completionHandler:^(CGImageRef image,
+                                                      NSError* failure) {
+          auto png = failure ? std::nullopt : EncodePng(image);
+          if (!png || !HasScreenRecordingGrant() ||
+              !CGRectEqualToRect(CGDisplayBounds(display), display_bounds)) {
+            std::move(completion->data).Run(
+                base::unexpected(os::OsFailure{os::OsError::kUnavailable, {}}));
+            return;
+          }
+          const CGRect global = CGRectIntegral(CGRectMake(
+              (display_bounds.origin.x + source.origin.x) * scale,
+              (display_bounds.origin.y + source.origin.y) * scale,
+              width * scale, height * scale));
+          auto rect = base::DictValue()
+                          .Set("x", static_cast<int>(CGRectGetMinX(global)))
+                          .Set("y", static_cast<int>(CGRectGetMinY(global)))
+                          .Set("width", static_cast<int>(CGRectGetWidth(global)))
+                          .Set("height", static_cast<int>(CGRectGetHeight(global)));
+          std::move(completion->data).Run(os::WindowCapture{
+              base::DictValue().Set("region_rect", std::move(rect)),
+              std::move(*png)});
+        }];
+      }];
+      return;
+    }
+  }
+  std::move(reply).Run(
+      base::unexpected(os::OsFailure{os::OsError::kUnavailable, {}}));
 }
 
 }  // namespace magican::helpers
