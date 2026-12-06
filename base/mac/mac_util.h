@@ -9,6 +9,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdint.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,8 +36,15 @@ BASE_EXPORT CGColorSpaceRef GetSRGBColorSpace();
 BASE_EXPORT bool AddToLoginItems(const FilePath& app_bundle_file_path,
                                  bool hide_on_startup);
 
+// Checks the legacy list for this bundle. An unreadable list returns nullopt.
+BASE_EXPORT std::optional<bool> HasLoginItemForPath(
+    const FilePath& app_bundle_file_path);
+
 // Removes the specified application from the list of Login Items.
 BASE_EXPORT void RemoveFromLoginItems(const FilePath& app_bundle_file_path);
+
+// Checked variant for callers that reconcile a saved preference.
+BASE_EXPORT bool RemoveLoginItemForPath(const FilePath& app_bundle_file_path);
 
 // Returns true if the current process was automatically launched as a
 // 'Login Item' or via Lion's Resume. Used to suppress opening windows.

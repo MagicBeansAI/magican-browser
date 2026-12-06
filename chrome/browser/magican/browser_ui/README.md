@@ -29,3 +29,13 @@ HTTP requests, streamed replies and WebSocket sessions. The native browser
 bridge still brokers a local password sign-in from the committed login page.
 The offline screen still uses the loopback health check and its existing
 recovery flow. Loading a packaged document itself requires no engine.
+
+### Launch at login
+
+The macOS Settings socket owner applies an explicit saved
+`general.launch_at_login` at startup and when it changes. The browser registers
+its main app with Service Management when it needs a new entry. It keeps an
+entry already adopted by Desktop retirement and removes both its own modern
+and legacy entries when the user turns the preference off. Missing or invalid
+preferences leave the login setting alone. Changes apply while the browser is
+running.

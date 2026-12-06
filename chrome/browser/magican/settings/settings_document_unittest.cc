@@ -649,6 +649,18 @@ TEST(MagicanSettingsDocument, ASetKeepsTheLanOptInFromTheFile) {
   EXPECT_NE(off.document.find("expose_lan = true"), std::string::npos);
 }
 
+TEST(MagicanSettingsDocument, LaunchAtLoginRequiresAnExplicitBoolean) {
+  EXPECT_EQ(std::nullopt, ReadLaunchAtLogin(""));
+  EXPECT_EQ(std::nullopt,
+            ReadLaunchAtLogin("[general]\nprevent_sleep = false\n"));
+  EXPECT_EQ(true, ReadLaunchAtLogin("[general]\nlaunch_at_login = true\n"));
+  EXPECT_EQ(false, ReadLaunchAtLogin("general = { launch_at_login = false }"));
+  EXPECT_EQ(std::nullopt,
+            ReadLaunchAtLogin("[general]\nlaunch_at_login = \"true\""));
+  EXPECT_EQ(std::nullopt,
+            ReadLaunchAtLogin("[[general]]\nlaunch_at_login = false\n"));
+}
+
 TEST(MagicanSettingsDocument, PreventSleepDefaultsOnLikeDesktop) {
   EXPECT_EQ(true, ReadPreventSleep(""));
   EXPECT_EQ(true, ReadPreventSleep("[general]\nlaunch_at_login = true\n"));

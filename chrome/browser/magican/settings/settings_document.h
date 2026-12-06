@@ -235,6 +235,10 @@ std::optional<AssistSurfaceConfig> ReadAssistSurfaceConfig(
 // Matches Desktop's default when the setting is absent.
 std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk);
 
+// An explicit choice only. An absent or invalid field must not change login
+// registration adopted by the retirement flow.
+std::optional<bool> ReadLaunchAtLogin(std::string_view on_disk);
+
 // general.prevent_sleep. Absent is true, Desktop's default (config.rs:715).
 // nullopt for a document that cannot be loaded or a value that is not a
 // TOML boolean.

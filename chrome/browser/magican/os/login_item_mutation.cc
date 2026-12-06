@@ -7,13 +7,20 @@
 #include "base/no_destructor.h"
 #include "build/build_config.h"
 
-#if BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include <memory>
+#endif
+
+#if BUILDFLAG(IS_LINUX)
 
 #include "chrome/browser/magican/os/linux/login_item_mutation_linux.h"
 #endif
 
 namespace magican::os {
+
+#if BUILDFLAG(IS_MAC)
+std::unique_ptr<LoginItemMutation> CreateMacLoginItemMutation();
+#endif
 
 OsAvailability LoginItemMutation::Availability() const {
   return OsAvailability::kUnsupported;
@@ -27,6 +34,10 @@ LoginItemMutation& BrowserLoginItemMutation() {
 #if BUILDFLAG(IS_LINUX)
   static const base::NoDestructor<std::unique_ptr<LoginItemMutation>> mutation(
       CreateLinuxLoginItemMutation());
+  return **mutation;
+#elif BUILDFLAG(IS_MAC)
+  static const base::NoDestructor<std::unique_ptr<LoginItemMutation>> mutation(
+      CreateMacLoginItemMutation());
   return **mutation;
 #else
   static base::NoDestructor<LoginItemMutation> mutation;

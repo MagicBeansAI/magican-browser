@@ -59,4 +59,7 @@ source_set("settings") {
     "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/magican/common:headless_gate",
   ]
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/os:login_item_mutation" ]
+  }
 }
