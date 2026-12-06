@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_RUNTIME_UNINSTALL_PLAN_H_
 #define CHROME_BROWSER_MAGICAN_RUNTIME_UNINSTALL_PLAN_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <optional>
