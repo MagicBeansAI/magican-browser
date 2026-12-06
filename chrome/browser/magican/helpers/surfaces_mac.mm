@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "base/apple/foundation_util.h"
+#include "base/base64.h"
 #include "base/check.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
@@ -33,14 +34,16 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/no_destructor.h"
-#include "base/synchronization/lock.h"
+#include "base/strings/escape.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
+#include "base/synchronization/lock.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/helpers/assist_bridge.h"
 #include "chrome/browser/magican/helpers/assist_target_mac.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/helpers/notch_answer_queue.h"
 #include "chrome/browser/magican/helpers/permission_preflight_mac.h"
 #include "chrome/browser/magican/helpers/surface_assets_mac.h"
 #import "chrome/browser/magican/helpers/surface_panel_mac.h"
@@ -222,7 +225,10 @@ NSArray<NSString*>* EventNames(Kind kind) {
         @"contextual-assist-dismiss-request"
       ];
     case Kind::kNotify:
-      return @[ @"notifications-enabled-changed", @"app-theme-changed" ];
+      return @[
+        @"notifications-enabled-changed", @"app-theme-changed",
+        @"notch://answer"
+      ];
     case Kind::kPicker:
       return @[ @"screen-region-picker-reset" ];
     case Kind::kOrb:
@@ -319,6 +325,11 @@ class HelperNotifications final : public os::Notifications {
 };
 
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
+bool QueueNotchAnswer(NSDictionary* args);
+void ClearNotchPublisher();
+id GetNotchInbox();
+id DrainNotchAnswers();
+std::optional<std::string> TakeNotchOpenTarget(NSString* id);
 
 // Main-thread request identity, independent of the staged attachment's ID.
 // Keep it even when the HUD has not been constructed yet.
@@ -445,6 +456,7 @@ void NoteAssistMenuOpen(bool open);
 @property(nonatomic, copy) NSString* drawOwner;
 @property(nonatomic) BOOL browserPresented;
 @property(nonatomic) BOOL captureEnabled;
+@property(nonatomic) BOOL attentionOnly;
 - (instancetype)initWithSpec:(const SurfaceSpec&)spec
                       screen:(NSScreen*)screen
                        lease:(NSString*)lease
@@ -487,6 +499,10 @@ void NoteAssistMenuOpen(bool open);
                        args:(NSDictionary*)args
                       reply:(void (^)(id, NSString*))reply;
 - (void)finishShellCommand:(NSString*)request ok:(BOOL)ok;
+- (void)requestNotchRead:(NSDictionary*)args
+                   reply:(void (^)(id, NSString*))reply;
+- (void)acceptNotchReadPart:(const base::DictValue&)part;
+- (void)finishNotchRead:(NSString*)key result:(NSDictionary*)result;
 - (NSString*)holdAssistReply:(NSMutableDictionary<NSString*, id>*)replies
                        reply:(void (^)(id, NSString*))reply
                        event:(const char*)event;
@@ -500,6 +516,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)hideAssistChip;
 - (void)updateNotchRuns:(NSArray*)runs;
 - (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count;
+- (void)updateNotchOrbVisibility;
 - (base::DictValue)status;
 @end
 
@@ -512,6 +529,8 @@ void NoteAssistMenuOpen(bool open);
   BOOL _voiceDrawer;
   BOOL _inboxOpen;
   BOOL _runsOpen;
+  BOOL _runLabelOpen;
+  CGFloat _inboxHeight;
   NSArray* _notchRuns;
   NSNumber* _notchCount;
   BOOL _reducedMotion;
@@ -538,6 +557,8 @@ void NoteAssistMenuOpen(bool open);
   NSMutableDictionary<NSNumber*, NSString*>* _subscriptions;
   NSMutableDictionary<NSString*, id>* _latest;
   NSMutableDictionary<NSString*, id>* _shellReplies;
+  NSMutableDictionary<NSString*, id>* _notchReadReplies;
+  NSMutableDictionary<NSString*, NSMutableData*>* _notchReadBodies;
   NSMutableDictionary<NSString*, id>* _catalogReplies;
   NSMutableDictionary<NSString*, id>* _configReplies;
   NSString* _assistPresentation;
@@ -672,6 +693,7 @@ void NoteAssistMenuOpen(bool open);
 @synthesize drawOwner = _drawOwner;
 @synthesize browserPresented = _browserPresented;
 @synthesize captureEnabled = _captureEnabled;
+@synthesize attentionOnly = _attentionOnly;
 
 - (instancetype)initWithSpec:(const SurfaceSpec&)spec
                       screen:(NSScreen*)screen
@@ -683,6 +705,8 @@ void NoteAssistMenuOpen(bool open);
   }
   _spec = &spec;
   _shellReplies = [[NSMutableDictionary alloc] init];
+  _notchReadReplies = [[NSMutableDictionary alloc] init];
+  _notchReadBodies = [[NSMutableDictionary alloc] init];
   _catalogReplies = [[NSMutableDictionary alloc] init];
   _configReplies = [[NSMutableDictionary alloc] init];
 #if defined(MAGICAN_HELPER_HAS_VOICE)
@@ -698,6 +722,7 @@ void NoteAssistMenuOpen(bool open);
   _initialScreenFrame = screen.frame;
   _initialScreenScale = screen.backingScaleFactor;
   _notifyHeight = 1;
+  _inboxHeight = 196;
   _subscriptions = [[NSMutableDictionary alloc] init];
   _latest = [[NSMutableDictionary alloc] init];
   _document = [NSURL URLWithString:[@"magican://desktop-helpers"
@@ -833,12 +858,27 @@ void NoteAssistMenuOpen(bool open);
                     *_orbDock * std::max(0., NSHeight(work) - NSHeight(base));
   }
   NSRect frame = base;
+  if (!expanded && !_voiceDrawer && !_inboxOpen && !_runsOpen &&
+      _notchRuns.count) {
+    const CGFloat height = std::max<CGFloat>(
+        NSHeight(base), (_attentionOnly ? 0 : 42) + 40 +
+                            28 * std::min<NSUInteger>(_notchRuns.count, 4));
+    frame = FitAt((_panel.screen ?: _screen).visibleFrame,
+                  NSMakePoint(NSMinX(base), NSMaxY(base) - height),
+                  NSMakeSize(NSWidth(base), height));
+  }
   if (expanded || _voiceDrawer || _inboxOpen || _runsOpen) {
     const CGFloat width = expanded ? 360 : 300;
-    const CGFloat height = expanded ? 340 : 270;
+    const CGFloat height = expanded ? 340 : _inboxOpen ? _inboxHeight : 270;
     frame = FitAt((_panel.screen ?: _screen).visibleFrame,
                   NSMakePoint(NSMaxX(base) - width, NSMaxY(base) - height),
                   NSMakeSize(width, height));
+  }
+  if (!expanded && !_voiceDrawer && !_inboxOpen && !_runsOpen &&
+      _runLabelOpen && _notchRuns.count) {
+    frame = FitAt((_panel.screen ?: _screen).visibleFrame,
+                  NSMakePoint(NSMaxX(frame) - 238, NSMinY(frame)),
+                  NSMakeSize(238, NSHeight(frame)));
   }
   [_panel setFrame:frame display:YES animate:!_reducedMotion];
   [self acceptBrowserEvent:@"orb://presentation"
@@ -850,7 +890,7 @@ void NoteAssistMenuOpen(bool open);
                      @"notch" : @NO,
                      @"notch_width_points" : @0,
                      @"notch_height_points" : @0,
-                     @"voice_visible" : @YES,
+                     @"voice_visible" : @(!_attentionOnly),
                      @"voice_drawer_open" : @(_voiceDrawer),
                      @"inbox_open" : @(_inboxOpen || _runsOpen),
                      @"runs_panel_open" : @(_runsOpen),
@@ -866,6 +906,7 @@ void NoteAssistMenuOpen(bool open);
   }
   NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
   [self presentOrb:mode];
+  [self updateNotchOrbVisibility];
 }
 
 - (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count {
@@ -873,6 +914,19 @@ void NoteAssistMenuOpen(bool open);
   [self acceptBrowserEvent:@"notch://inbox" payload:@{@"items" : items}];
   NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
   [self presentOrb:mode];
+  [self updateNotchOrbVisibility];
+}
+
+- (void)updateNotchOrbVisibility {
+  if (!_attentionOnly || !_browserPresented) {
+    return;
+  }
+  if (_notchCount.intValue > 0 || _notchRuns.count) {
+    [self show];
+  } else {
+    _inboxOpen = _runsOpen = _runLabelOpen = NO;
+    [self hide];
+  }
 }
 
 - (void)setOrbDock:(double)dock {
@@ -1008,11 +1062,17 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)dispose {
   _disposed = YES;
+  if (_spec->kind == Kind::kNotify) {
+    magican::helpers::ClearNotchPublisher();
+  }
   [self abortInsert];
   [self finishCapture:base::DictValue().Set("capture_id", _captureId)];
   _browserPresented = NO;
   for (NSString* key in [_shellReplies.allKeys copy]) {
     [self finishShellCommand:key ok:NO];
+  }
+  for (NSString* key in [_notchReadReplies.allKeys copy]) {
+    [self finishNotchRead:key result:nil];
   }
   for (NSString* key in [_catalogReplies.allKeys copy]) {
     id stored = _catalogReplies[key];
@@ -1136,6 +1196,9 @@ void NoteAssistMenuOpen(bool open);
 - (void)failNavigation {
   _committed = NO;
   _browserPresented = NO;
+  if (_spec->kind == Kind::kNotify) {
+    magican::helpers::ClearNotchPublisher();
+  }
   if (_spec->kind == Kind::kPicker && _emitEvent && !_pickerCaptureId.empty()) {
     magican::helpers::EmitScreenCaptureFailure(
         _emitEvent, std::exchange(_pickerCaptureLease, {}),
@@ -1820,10 +1883,15 @@ void NoteAssistMenuOpen(bool open);
       }
       break;
     case Kind::kNotify:
+      if ([command isEqualToString:@"drain_notch_answers"] && args.count == 0 &&
+          _browserPresented) {
+        return magican::helpers::DrainNotchAnswers();
+      }
       if ([command isEqualToString:@"publish_notch_inbox"] ||
           [command isEqualToString:@"publish_notch_runs"] ||
           [command isEqualToString:@"notch_report"]) {
-        return magican::helpers::PublishNotchSummary(command, args)
+        return _browserPresented &&
+                       magican::helpers::PublishNotchSummary(command, args)
                    ? NSNull.null
                    : nil;
       }
@@ -1873,6 +1941,40 @@ void NoteAssistMenuOpen(bool open);
       }
       break;
     case Kind::kOrb:
+      if ([command isEqualToString:@"get_notch_inbox"] && args.count == 0) {
+        return magican::helpers::GetNotchInbox();
+      }
+      if ([command isEqualToString:@"notch_answer"]) {
+        return _browserPresented && _panel.visible &&
+                       magican::helpers::QueueNotchAnswer(args)
+                   ? NSNull.null
+                   : nil;
+      }
+      if ([command isEqualToString:@"notch_set_run_label"]) {
+        NSNumber* open = args.count == 1 ? ReadBoolean(args[@"open"]) : nil;
+        if (!open) {
+          return nil;
+        }
+        _runLabelOpen = open.boolValue && !_inboxOpen && !_voiceDrawer &&
+                        !_runsOpen && _notchRuns.count != 0;
+        [self presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"notch_set_inbox_height"]) {
+        NSNumber* height =
+            args.count == 1 ? FiniteNumber(args[@"height"]) : nil;
+        if (!height) {
+          return nil;
+        }
+        const double next = std::clamp(height.doubleValue, 196.0, 560.0);
+        const bool changed = std::abs(_inboxHeight - next) > 0.5;
+        _inboxHeight = next;
+        if (changed && _inboxOpen) {
+          [self
+              presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
+        }
+        return NSNull.null;
+      }
       if ([command isEqualToString:@"get_orb_intro"]) {
         return @{@"visible" : @NO, @"hints" : @[]};
       }
@@ -1887,6 +1989,7 @@ void NoteAssistMenuOpen(bool open);
       if ([command isEqualToString:@"orb_toggle_voice_drawer"] ||
           [command isEqualToString:@"notch_show_runs"] ||
           [command isEqualToString:@"notch_set_inbox_open"]) {
+        _runLabelOpen = NO;
         if ([command isEqualToString:@"orb_toggle_voice_drawer"]) {
           _voiceDrawer = !_voiceDrawer;
           _inboxOpen = _runsOpen = NO;
@@ -2033,7 +2136,14 @@ void NoteAssistMenuOpen(bool open);
 - (BOOL)forwardShellCommand:(NSString*)command
                        args:(NSDictionary*)args
                       reply:(void (^)(id, NSString*))reply {
-  const bool open = (_spec->kind == Kind::kOrb &&
+  const bool notchOpen = _spec->kind == Kind::kNotify &&
+                         [command isEqualToString:@"notch_open_answer"];
+  const bool runsOpen =
+      _spec->kind == Kind::kOrb && [command isEqualToString:@"notch_open_run"];
+  const bool inboxOpen = _spec->kind == Kind::kOrb &&
+                         [command isEqualToString:@"notch_open_attention"];
+  const bool open = notchOpen || runsOpen || inboxOpen ||
+                    (_spec->kind == Kind::kOrb &&
                      [command isEqualToString:@"orb_open_app"]) ||
                     (_spec->kind == Kind::kNotify &&
                      [command isEqualToString:@"open_app_at"]);
@@ -2050,11 +2160,43 @@ void NoteAssistMenuOpen(bool open);
                      .Set("label", base::SysNSStringToUTF8(_spec->label))
                      .Set("lease", base::SysNSStringToUTF8(_lease));
   if (open) {
-    NSString* path = _spec->kind == Kind::kOrb
-                         ? @"/home"
-                         : base::apple::ObjCCast<NSString>(args[@"path"]);
-    if (!path || path.length > 2048 || !_panel.visible ||
-        args.count != (_spec->kind == Kind::kOrb ? 0u : 1u)) {
+    NSString* path = nil;
+    if (notchOpen && _browserPresented && args.count == 1) {
+      NSString* item = base::apple::ObjCCast<NSString>(args[@"id"]);
+      auto target =
+          item ? magican::helpers::TakeNotchOpenTarget(item) : std::nullopt;
+      if (target) {
+        path = base::SysUTF8ToNSString(
+            "/attention?attention_item=" +
+            base::EscapeQueryParamValue(*target, /*use_plus=*/false));
+      }
+    } else if (runsOpen && _panel.visible && args.count <= 1) {
+      NSString* item = base::apple::ObjCCast<NSString>(args[@"id"]);
+      if (args.count == 0) {
+        path = @"/coding-runs";
+      } else if (item) {
+        for (NSDictionary* run in _notchRuns) {
+          if ([run[@"id"] isEqualToString:item]) {
+            path =
+                [item isEqualToString:@"overflow"]
+                    ? @"/coding-runs"
+                    : base::SysUTF8ToNSString("/coding-runs?item=" +
+                                              base::EscapeQueryParamValue(
+                                                  base::SysNSStringToUTF8(item),
+                                                  /*use_plus=*/false));
+            break;
+          }
+        }
+      }
+    } else if (inboxOpen && _panel.visible && args.count == 0) {
+      path = @"/attention";
+    } else if (!notchOpen && !runsOpen && !inboxOpen && _panel.visible &&
+               args.count == (_spec->kind == Kind::kOrb ? 0u : 1u)) {
+      path = _spec->kind == Kind::kOrb
+                 ? @"/home"
+                 : base::apple::ObjCCast<NSString>(args[@"path"]);
+    }
+    if (!path || path.length > 2048) {
       reply(nil, @"Browser path refused");
       return YES;
     }
@@ -2096,6 +2238,73 @@ void NoteAssistMenuOpen(bool open);
     [self presentOrb:@"resting"];
   }
   reply(ok ? NSNull.null : nil, ok ? nil : @"Browser shell refused the action");
+}
+
+- (void)requestNotchRead:(NSDictionary*)args
+                   reply:(void (^)(id, NSString*))reply {
+  NSString* path = base::apple::ObjCCast<NSString>(args[@"path"]);
+  if (!_browserPresented || !_emitEvent || _notchReadReplies.count >= 3 ||
+      args.count != 1 || !path || path.length > 4096) {
+    reply(nil, @"Notch feed unavailable.");
+    return;
+  }
+  const auto id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  NSString* key = base::SysUTF8ToNSString(id);
+  _notchReadReplies[key] = [reply copy];
+  _notchReadBodies[key] = [[NSMutableData alloc] init];
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                  "desktop.notch.read",
+                  base::DictValue()
+                      .Set("id", id)
+                      .Set("lease", base::SysNSStringToUTF8(_lease))
+                      .Set("path", base::SysNSStringToUTF8(path))});
+  __weak MagicanDesktopSurface* weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 18 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   [weak finishNotchRead:key result:nil];
+                 });
+}
+
+- (void)acceptNotchReadPart:(const base::DictValue&)part {
+  const auto* id = part.FindString("id");
+  NSString* key = id ? base::SysUTF8ToNSString(*id) : nil;
+  NSMutableData* body = key ? _notchReadBodies[key] : nil;
+  if (!body) {
+    return;
+  }
+  const auto offset = part.FindInt("offset");
+  const auto status = part.FindInt("status");
+  const auto last = part.FindBool("last");
+  const auto* encoded = part.FindString("base64");
+  std::string decoded;
+  if (!offset || *offset < 0 || static_cast<size_t>(*offset) != body.length ||
+      !status || *status < 200 || *status > 599 || !last || !encoded ||
+      (!encoded->empty() && !base::Base64Decode(*encoded, &decoded)) ||
+      decoded.size() > magican::helpers::kNotchReadChunkBytes ||
+      decoded.size() >
+          magican::helpers::kNotchReadResponseBytes - body.length) {
+    [self finishNotchRead:key result:nil];
+    return;
+  }
+  [body appendBytes:decoded.data() length:decoded.size()];
+  if (*last) {
+    NSString* text = [[NSString alloc] initWithData:body
+                                           encoding:NSUTF8StringEncoding];
+    [self
+        finishNotchRead:key
+                 result:text ? @{@"status" : @(*status), @"body" : text} : nil];
+  }
+}
+
+- (void)finishNotchRead:(NSString*)key result:(NSDictionary*)result {
+  id stored = _notchReadReplies[key];
+  if (!stored) {
+    return;
+  }
+  [_notchReadReplies removeObjectForKey:key];
+  [_notchReadBodies removeObjectForKey:key];
+  void (^reply)(id, NSString*) = stored;
+  reply(result, result ? nil : @"Notch feed unavailable.");
 }
 
 - (NSString*)holdAssistReply:(NSMutableDictionary<NSString*, id>*)replies
@@ -2267,6 +2476,11 @@ void NoteAssistMenuOpen(bool open);
     [self startCapture:args reply:reply];
     return;
   }
+  if (_spec->kind == Kind::kNotify && args &&
+      [command isEqualToString:@"notch_read_feed"]) {
+    [self requestNotchRead:args reply:reply];
+    return;
+  }
   if (_spec->kind == Kind::kAssist &&
       [command isEqualToString:@"insert_contextual_text"]) {
     NSString* text = base::apple::ObjCCast<NSString>(args[@"text"]);
@@ -2327,23 +2541,84 @@ NSMutableDictionary<NSString*, MagicanDesktopSurface*>* __strong& Surfaces() {
   return surfaces;
 }
 
-bool PublishNotchSummary(NSString* command, NSDictionary* args) {
+NotchAnswerQueue& NotchAnswers() {
+  static base::NoDestructor<NotchAnswerQueue> queue;
+  return *queue;
+}
+
+NSArray* __strong& PublishedNotchRuns() {
+  static NSArray* runs;
+  return runs;
+}
+
+NSNumber* __strong& PublishedNotchCount() {
+  static NSNumber* count;
+  return count;
+}
+
+void ClearNotchPublisher() {
+  NotchAnswers().Clear();
+  PublishedNotchRuns() = nil;
+  PublishedNotchCount() = nil;
   MagicanDesktopSurface* orb = Surfaces()[@"magician-notch-orb"];
-  if (!orb) {
+  [orb updateNotchInbox:@[] count:@0];
+  [orb updateNotchRuns:@[]];
+}
+
+id GetNotchInbox() {
+  return @{@"items" : JSONValue(NotchAnswers().VisibleInbox()) ?: @[]};
+}
+
+id DrainNotchAnswers() {
+  return JSONValue(NotchAnswers().Drain());
+}
+
+std::optional<std::string> TakeNotchOpenTarget(NSString* id) {
+  return NotchAnswers().TakeOpenTarget(base::SysNSStringToUTF8(id));
+}
+
+bool QueueNotchAnswer(NSDictionary* args) {
+  MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
+  if (!publisher || !publisher.browserPresented) {
     return false;
   }
+  if (![NSJSONSerialization isValidJSONObject:args]) {
+    return false;
+  }
+  NSData* data = [NSJSONSerialization dataWithJSONObject:args
+                                                 options:0
+                                                   error:nil];
+  if (!data || data.length > 8 * 1024) {
+    return false;
+  }
+  auto payload = base::JSONReader::ReadDict(
+      std::string_view(static_cast<const char*>(data.bytes), data.length),
+      base::JSON_PARSE_RFC);
+  if (!payload || !NotchAnswers().Enqueue(*payload)) {
+    return false;
+  }
+  [publisher acceptBrowserEvent:@"notch://answer" payload:@{}];
+  return true;
+}
+
+bool PublishNotchSummary(NSString* command, NSDictionary* args) {
+  MagicanDesktopSurface* orb = Surfaces()[@"magician-notch-orb"];
   if ([command isEqualToString:@"notch_report"]) {
     NSString* item = base::apple::ObjCCast<NSString>(args[@"id"]);
     NSNumber* ok = ReadBoolean(args[@"ok"]);
     NSString* message = base::apple::ObjCCast<NSString>(args[@"message"]);
-    return item && item.length <= 256 && ok &&
-           (!message || message.length <= 1024) &&
-           [orb acceptBrowserEvent:@"notch://report"
-                           payload:@{
-                             @"id" : item,
-                             @"ok" : ok,
-                             @"message" : message ?: @""
-                           }];
+    if (!item || item.length > 256 || !ok ||
+        (message && message.length > 1024) ||
+        !NotchAnswers().Settle(base::SysNSStringToUTF8(item), ok.boolValue)) {
+      return false;
+    }
+    [orb acceptBrowserEvent:@"notch://report"
+                    payload:@{
+                      @"id" : item,
+                      @"ok" : ok,
+                      @"message" : message ?: @""
+                    }];
+    return true;
   }
   const bool runs = [command isEqualToString:@"publish_notch_runs"];
   NSArray* rows =
@@ -2378,7 +2653,8 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
         break;
       }
     }
-    [orb updateNotchRuns:bounded];
+    PublishedNotchRuns() = [bounded copy];
+    [orb updateNotchRuns:PublishedNotchRuns()];
   } else {
     NSNumber* count = FiniteNumber(args[@"totalCount"]);
     if (args[@"totalCount"] && !count) {
@@ -2388,7 +2664,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     if (count.doubleValue != count.intValue || count.intValue < 0) {
       return false;
     }
-    NSMutableArray<NSDictionary*>* bounded = [[NSMutableArray alloc] init];
+    base::ListValue inbox;
     for (id row in rows) {
       NSDictionary* item = base::apple::ObjCCast<NSDictionary>(row);
       NSString* id_value = base::apple::ObjCCast<NSString>(item[@"id"]);
@@ -2397,21 +2673,21 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
           prompt.length > 4096) {
         return false;
       }
-      NSMutableDictionary* selected = [@{
-        @"id" : id_value,
-        @"prompt" : prompt,
-        @"inline" : @"open",
-        @"options" : @[]
-      } mutableCopy];
-      for (NSString* key in @[ @"correlationId", @"source", @"inputType" ]) {
-        if (NSString* value = base::apple::ObjCCast<NSString>(item[key]);
-            value && value.length <= 256) {
-          selected[key] = value;
-        }
+      auto entry = base::DictValue()
+                       .Set("id", base::SysNSStringToUTF8(id_value))
+                       .Set("prompt", base::SysNSStringToUTF8(prompt))
+                       .Set("inline", "open");
+      if (NSString* correlation =
+              base::apple::ObjCCast<NSString>(item[@"correlationId"]);
+          correlation && correlation.length <= 256) {
+        entry.Set("correlationId", base::SysNSStringToUTF8(correlation));
       }
-      [bounded addObject:selected];
+      inbox.Append(std::move(entry));
     }
-    [orb updateNotchInbox:bounded count:count];
+    NotchAnswers().Publish(std::move(inbox));
+    PublishedNotchCount() = count;
+    [orb updateNotchInbox:JSONValue(NotchAnswers().VisibleInbox()) ?: @[]
+                    count:PublishedNotchCount()];
   }
   return true;
 }
@@ -2816,6 +3092,16 @@ Message HandleSurfaceRequest(
       return Failure(request, "surface_lease_refused");
     }
     [surface finishShellCommand:base::SysUTF8ToNSString(*id) ok:*ok];
+    return {Message::Kind::kResult, request.id, {}, {}};
+  }
+  if (request.name == "desktop.notch_read_part") {
+    MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
+    const auto* lease = params.FindString("lease");
+    if (!lease || !publisher.browserPresented ||
+        ![publisher.lease isEqualToString:base::SysUTF8ToNSString(*lease)]) {
+      return Failure(request, "surface_lease_refused");
+    }
+    [publisher acceptNotchReadPart:params];
     return {Message::Kind::kResult, request.id, {}, {}};
   }
   if (request.name == "hud.capture.complete") {
@@ -3226,9 +3512,14 @@ Message HandleSurfaceRequest(
   if (request.name == "surface.acquire") {
     const std::string* owner = params.FindString("owner");
     const auto notifications_enabled = params.FindBool("notifications_enabled");
+    const auto attention_only = params.FindBool("attention_only");
     if (params.contains("notifications_enabled") &&
         (spec->kind != Kind::kNotify || !notifications_enabled.has_value())) {
       return Failure(request, "invalid_notification_preference");
+    }
+    if (params.contains("attention_only") &&
+        (spec->kind != Kind::kOrb || !attention_only.has_value())) {
+      return Failure(request, "invalid_attention_preference");
     }
     if ((spec->kind == Kind::kDraw &&
          (!owner || (*owner != "stage" && *owner != "tutor"))) ||
@@ -3274,6 +3565,7 @@ Message HandleSurfaceRequest(
     }
     surface.captureEnabled =
         spec->kind == Kind::kHud && params.FindBool("capture").value_or(false);
+    surface.attentionOnly = attention_only.value_or(false);
     if (owner) {
       surface.drawOwner = base::SysUTF8ToNSString(*owner);
     }
@@ -3284,7 +3576,13 @@ Message HandleSurfaceRequest(
       [surface acceptBrowserEvent:@"notifications-enabled-changed"
                           payload:@(*notifications_enabled)];
     }
-    if (!params.FindBool("hidden").value_or(false)) {
+    if (spec->kind == Kind::kOrb) {
+      surface.browserPresented = !params.FindBool("hidden").value_or(false);
+      [surface updateNotchRuns:PublishedNotchRuns() ?: @[]];
+      [surface updateNotchInbox:JSONValue(NotchAnswers().VisibleInbox()) ?: @[]
+                          count:PublishedNotchCount() ?: @0];
+    }
+    if (!params.FindBool("hidden").value_or(false) && !surface.attentionOnly) {
       surface.browserPresented = YES;
       [surface show];
     }
@@ -3341,6 +3639,7 @@ void SetSurfaceBrowserPid(pid_t pid) {
 void CloseSurfaces() {
   CHECK(NSThread.isMainThread);
   PendingScreenPresentation() = {};
+  NotchAnswers().Clear();
   for (MagicanDesktopSurface* surface in Surfaces().allValues) {
     [surface dispose];
   }

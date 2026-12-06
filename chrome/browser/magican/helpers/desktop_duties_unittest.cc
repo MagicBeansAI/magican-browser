@@ -20,6 +20,7 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/magican/helpers/capture_upload.h"
+#include "chrome/browser/magican/helpers/notch_answer_queue.h"
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -305,6 +306,37 @@ TEST(DesktopDutiesTest, WatchStopsWhenTheListenerIsDown) {
   EXPECT_FALSE(watch->body.FindBool("running").value_or(true));
 }
 
+TEST(DesktopDutiesTest, OrdinaryNotchLeaseRoutesOnlyThroughTheShell) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      base::Uuid::GenerateRandomV4().AsLowercaseString(),
+      base::Uuid::GenerateRandomV4().AsLowercaseString());
+  PublishNotchDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    PublishNotchDutyQueue(nullptr);
+    RegisterDesktopShell({}, {});
+  }));
+  std::optional<std::string> opened;
+  RegisterDesktopShell(base::BindLambdaForTesting([&](std::string_view path) {
+                         opened = std::string(path);
+                         return true;
+                       }),
+                       {});
+  auto request =
+      base::DictValue()
+          .Set("label", "notify-overlay")
+          .Set("verb", "open")
+          .Set("lease", queue->ShellLease(/*notify=*/true))
+          .Set("id", base::Uuid::GenerateRandomV4().AsLowercaseString())
+          .Set("path", "/attention?attention_item=known");
+  DispatchDesktopShellRequest(request);
+  tasks.RunUntilIdle();
+  EXPECT_EQ(opened, "/attention?attention_item=known");
+  ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, request, true));
+  EXPECT_FALSE(DesktopScreenActionsAvailable());
+  EXPECT_FALSE(QueueLocalAssist(/*hud=*/false, /*enabled=*/true, {}));
+}
+
 TEST(DesktopDutiesTest, LocalCaptureAvailabilityDoesNotDisableRecording) {
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
   queue->EnableScreenActions("hud", "picker");
@@ -368,6 +400,48 @@ TEST(DesktopDutiesTest, OlderUploadCannotReplaceNewerPresentation) {
   ASSERT_TRUE(request_id);
   EXPECT_EQ(older, *request_id);
   EXPECT_FALSE(upload.TakeScreenCaptureResult(*request_id));
+}
+
+base::ListValue Inbox(std::string_view correlation) {
+  return base::ListValue().Append(
+      base::DictValue().Set("id", "item").Set("correlationId", correlation));
+}
+
+TEST(NotchAnswerQueueTest, BindsThePublishedCorrelationAndDrainsExactlyOnce) {
+  NotchAnswerQueue queue;
+  queue.Publish(Inbox("canonical"));
+  auto open = base::DictValue().Set("id", "item").Set("kind", "open");
+  auto forged = open.Clone().Set("correlationId", "different");
+  EXPECT_FALSE(queue.Enqueue(forged));
+  EXPECT_TRUE(queue.Enqueue(open));
+  EXPECT_FALSE(queue.Enqueue(open));
+  EXPECT_FALSE(queue.Settle("item", true));
+  auto batch = queue.Drain();
+  ASSERT_EQ(batch.size(), 1u);
+  EXPECT_EQ(*batch[0].GetDict().FindString("correlationId"), "canonical");
+  EXPECT_TRUE(queue.Drain().empty());
+  EXPECT_TRUE(queue.Settle("item", false));
+  EXPECT_TRUE(queue.Enqueue(open));
+}
+
+TEST(NotchAnswerQueueTest, RejectsRetargetedAndAlreadyConsumedOpens) {
+  NotchAnswerQueue queue;
+  auto open = base::DictValue().Set("id", "item").Set("kind", "open");
+  queue.Publish(Inbox("first"));
+  ASSERT_TRUE(queue.Enqueue(open));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  queue.Publish(Inbox("replacement"));
+  EXPECT_FALSE(queue.TakeOpenTarget("item"));
+  EXPECT_TRUE(queue.Settle("item", false));
+  ASSERT_TRUE(queue.Enqueue(open));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  EXPECT_EQ(queue.TakeOpenTarget("item"), "replacement");
+  EXPECT_FALSE(queue.TakeOpenTarget("item"));
+  EXPECT_TRUE(queue.Settle("item", true));
+  EXPECT_TRUE(queue.Enqueue(open));
+  queue.Clear();
+  EXPECT_TRUE(queue.Drain().empty());
+  EXPECT_FALSE(queue.Enqueue(open));
 }
 
 }  // namespace

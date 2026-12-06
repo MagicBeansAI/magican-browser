@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -205,6 +206,10 @@ void DispatchEvent(const Message& message,
     DispatchDesktopShellRequest(message.payload);
     return;
   }
+  if (message.name == "desktop.notch.read") {
+    DispatchNotchEngineRead(message.payload);
+    return;
+  }
   if (message.name == "helper.permissions") {
     UpdateHelperPermissions(message.payload);
     if (voice) {
@@ -265,6 +270,10 @@ bool NotificationsEnabled() {
          settings::ReadNotificationsEnabled(*document).value_or(false);
 }
 
+bool OwnsProductionNotch() {
+  return host::BrowserOwnsHostGateway(host::ResolveGatewayRuntimeRoot());
+}
+
 bool Supervise(Channel& channel,
                int control_fd,
                NSRunningApplication* app,
@@ -292,6 +301,18 @@ bool Supervise(Channel& channel,
 
   VLOG(1) << "Magican desktop helper is ready";
   const auto started = base::TimeTicks::Now();
+  const bool notch_only =
+      share_foreground && !desktop_duties && OwnsProductionNotch();
+  if (notch_only) {
+    const auto document = settings::ReadConfigFile(
+        settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
+    const auto voice =
+        document ? settings::ReadVoiceSettings(*document) : std::nullopt;
+    checkpoint_surface.Set("label", "magician-notch-orb");
+    checkpoint_surface.Set("lease",
+                           base::Uuid::GenerateRandomV4().AsLowercaseString());
+    checkpoint_surface.Set("attention_only", !voice || !voice->orb_enabled);
+  }
   int id = 2;
   const auto* label = checkpoint_surface.FindString("label");
   const std::string surface_label = label ? *label : std::string();
@@ -302,7 +323,7 @@ bool Supervise(Channel& channel,
   std::string notify_lease;
   if (surface_label == "notify-overlay") {
     notify_lease = lease;
-  } else if (desktop_duties) {
+  } else if (desktop_duties || notch_only) {
     notify_lease = base::Uuid::GenerateRandomV4().AsLowercaseString();
   }
   if (!orb_lease.empty()) {
@@ -315,7 +336,7 @@ bool Supervise(Channel& channel,
   }
   scoped_refptr<DesktopDutyQueue> duty_queue;
   bool local_screen_capture_supported = false;
-  if (desktop_duties) {
+  if (desktop_duties || notch_only) {
     deadline = base::TimeTicks::Now() + kPingTimeout;
     const auto result =
         channel.Send({Message::Kind::kRequest, id, "desktop.ready", {}},
@@ -334,6 +355,9 @@ bool Supervise(Channel& channel,
     }
     ++id;
   }
+  if (notch_only && !duty_queue) {
+    checkpoint_surface.clear();
+  }
   const auto engine_scope =
       duty_queue ? BindHelperEngineScope() : base::RepeatingCallback<bool()>();
   using EngineScopeStatus = base::RefCountedData<std::atomic<EngineScopeState>>;
@@ -342,12 +366,17 @@ bool Supervise(Channel& channel,
                          std::in_place, EngineScopeState::kCurrent)
                    : nullptr;
   auto next_scope_check = base::TimeTicks::Now() + kEngineScopeInterval;
-  auto stage = duty_queue ? GetScreenCaptureStager() : ScreenCaptureStager();
-  if (!stage && duty_queue) {
+  auto stage = desktop_duties && duty_queue ? GetScreenCaptureStager()
+                                            : ScreenCaptureStager();
+  if (!stage && desktop_duties && duty_queue) {
     stage = MakeConfiguredCaptureStager();
   }
-  const auto screen_action = duty_queue ? MakeConfiguredScreenActionRunner()
-                                        : ScreenActionRunner();
+  const auto screen_action = desktop_duties && duty_queue
+                                 ? MakeConfiguredScreenActionRunner()
+                                 : ScreenActionRunner();
+  if (duty_queue) {
+    duty_queue->SetNotchEngineReader(MakeConfiguredNotchEngineReader());
+  }
   const std::string screen_hud_lease =
       duty_queue ? std::string(duty_queue->HudLease()) : std::string();
   const std::string capture_lease = stage ? screen_hud_lease : std::string();
@@ -363,6 +392,16 @@ bool Supervise(Channel& channel,
       base::ThreadPool::CreateTaskRunner(
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
            base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}));
+  base::ScopedClosureRunner disconnect_notch;
+  if (notch_only && duty_queue) {
+    PublishNotchDutyQueue(duty_queue);
+    disconnect_notch.ReplaceClosure(base::BindOnce(
+        [](scoped_refptr<DesktopDutyQueue> queue) {
+          queue->Disconnect();
+          PublishNotchDutyQueue(nullptr);
+        },
+        duty_queue));
+  }
   bool connected = true;
   std::optional<bool> notified_preference;
   if (!checkpoint_surface.empty()) {
@@ -445,7 +484,7 @@ bool Supervise(Channel& channel,
   base::ScopedClosureRunner clear_permissions(
       base::BindOnce(&ClearHelperPermissions));
   base::ScopedClosureRunner disconnect_duties;
-  if (connected && duty_queue) {
+  if (connected && duty_queue && desktop_duties) {
     PublishDesktopDutyQueue(duty_queue);
     disconnect_duties.ReplaceClosure(base::BindOnce(
         [](scoped_refptr<DesktopDutyQueue> queue) {
@@ -587,6 +626,45 @@ bool Supervise(Channel& channel,
     }
     return true;
   };
+  struct NotchReply {
+    DesktopRequest request;
+    size_t offset = 0;
+  };
+  std::deque<NotchReply> notch_replies;
+  const auto send_notch_part = [&] {
+    if (notch_replies.empty()) {
+      return true;
+    }
+    auto& item = notch_replies.front();
+    const auto& payload = item.request.body;
+    const auto* id = payload.FindString("id");
+    const auto* lease = payload.FindString("lease");
+    const auto* body = payload.FindString("body");
+    const auto status = payload.FindInt("status");
+    if (!id || !lease || !body || !status ||
+        base::TimeTicks::Now() >= item.request.expires) {
+      notch_replies.pop_front();
+      return true;
+    }
+    const auto part =
+        std::string_view(*body).substr(item.offset, kNotchReadChunkBytes);
+    const bool last = item.offset + part.size() == body->size();
+    const auto result =
+        request_voice.Run("desktop.notch_read_part",
+                          base::DictValue()
+                              .Set("id", *id)
+                              .Set("lease", *lease)
+                              .Set("status", *status)
+                              .Set("offset", static_cast<int>(item.offset))
+                              .Set("last", last)
+                              .Set("base64", base::Base64Encode(part)));
+    if (last || !result || result->kind != Message::Kind::kResult) {
+      notch_replies.pop_front();
+    } else {
+      item.offset += part.size();
+    }
+    return result.has_value();
+  };
   const auto forward_duty = [&request_voice](DesktopRequest& request) {
     if (request.method != "desktop.draw" ||
         Encode({Message::Kind::kRequest, std::numeric_limits<int>::max(),
@@ -693,10 +771,14 @@ bool Supervise(Channel& channel,
         })) {
       break;
     }
+    if (!send_notch_part()) {
+      break;
+    }
     if (duty_queue) {
       if (host::HostGatewayServing()) {
         assist_watch_down = false;
-      } else if (duty_queue->connected() && !assist_watch_down) {
+      } else if (desktop_duties && duty_queue->connected() &&
+                 !assist_watch_down) {
         assist_watch_down = true;
         PostAssistWatch(/*running=*/false, /*paused=*/false);
       }
@@ -715,6 +797,12 @@ bool Supervise(Channel& channel,
             std::move(request->reply)
                 .Run({503, base::DictValue().Set("error",
                                                  "desktop_helper_timeout")});
+          }
+        } else if (request->method == "desktop.notch_read_complete") {
+          // Send one fragment per heartbeat turn. Voice, host speech and
+          // surface requests can run between fragments of a large snapshot.
+          if (notch_replies.size() < 3) {
+            notch_replies.push_back({std::move(*request)});
           }
         } else if (request->method == "screen.capture.action") {
           if (!dispatch_screen_action(std::move(request->body))) {
@@ -794,6 +882,10 @@ bool Supervise(Channel& channel,
       break;
     }
     id = id == std::numeric_limits<int>::max() ? 2 : id + 1;
+    if (share_foreground && !desktop_duties &&
+        notch_only != OwnsProductionNotch()) {
+      break;
+    }
     if (!refresh_permissions() || !refresh_notification_preference()) {
       break;
     }
@@ -803,6 +895,7 @@ bool Supervise(Channel& channel,
   voice.ReleaseTutorFocus();
 
   disconnect_duties.RunAndReset();
+  disconnect_notch.RunAndReset();
   for (auto& slot : speech) {
     slot.Disconnect();
   }

@@ -300,6 +300,63 @@ ScreenActionRunner MakeConfiguredScreenActionRunner() {
       std::move(*origin), *tag);
 }
 
+NotchEngineReader MakeConfiguredNotchEngineReader() {
+  auto origin = ConfiguredEngine();
+  if (!origin) {
+    return {};
+  }
+  const auto tag =
+      CaptureCredentialTag(*origin, credential::EngineKeychainAccount(*origin));
+  if (!tag) {
+    return {};
+  }
+  return base::BindRepeating(
+      [](const credential::ApiOrigin& admitted, SessionTag expected,
+         std::string_view path) -> std::optional<base::DictValue> {
+        if (path.size() > 4096 || !path.starts_with("/api/magician/v2/") ||
+            ConfiguredEngine() != admitted) {
+          return std::nullopt;
+        }
+        const auto engine = credential::CanonicalEdgeOrigin(admitted);
+        const GURL url(base::StrCat({engine, path}));
+        if (!url.is_valid() || url.has_ref() || url.has_username() ||
+            url.has_password() ||
+            (url.path() != "/api/magician/v2/feed/attention" &&
+             url.path() != "/api/magician/v2/work/live" &&
+             url.path() != "/api/magician/v2/agents")) {
+          return std::nullopt;
+        }
+        auto request = base::WriteJson(base::DictValue()
+                                           .Set("op", "fetch")
+                                           .Set("url", url.spec())
+                                           .Set("origin", engine)
+                                           .Set("method", "GET")
+                                           .Set("read_session", true));
+        if (!request) {
+          return std::nullopt;
+        }
+        auto sessions = credential::CreateLoginKeychain();
+        AuthenticatedFetch transport(expected, /*long_running=*/false);
+        auto tcc = credential::CreateMacTccStatus();
+        auto reply = base::JSONReader::ReadDict(
+            credential::HandleCredentialPayload(*request, *sessions, transport,
+                                                *tcc),
+            base::JSON_PARSE_RFC);
+        const auto* body = reply ? reply->FindString("body") : nullptr;
+        const auto status = reply ? reply->FindInt("status") : std::nullopt;
+        if (!body || !status || *status < 200 || *status > 599 ||
+            body->size() > kNotchReadResponseBytes ||
+            reply->contains("body_encoding") ||
+            ConfiguredEngine() != admitted ||
+            CaptureCredentialTag(admitted, credential::EngineKeychainAccount(
+                                               admitted)) != expected) {
+          return std::nullopt;
+        }
+        return base::DictValue().Set("status", *status).Set("body", *body);
+      },
+      std::move(*origin), *tag);
+}
+
 base::RepeatingCallback<bool()> BindHelperEngineScope() {
   auto origin = ConfiguredEngine();
   std::optional<SessionTag> tag;

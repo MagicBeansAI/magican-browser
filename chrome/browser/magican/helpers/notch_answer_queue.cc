@@ -1,0 +1,148 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/helpers/notch_answer_queue.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <utility>
+
+namespace magican::helpers {
+namespace {
+
+constexpr std::ptrdiff_t kMaxOutstandingAnswers = 32;
+
+const base::DictValue* FindItem(const base::ListValue& inbox,
+                                std::string_view id) {
+  for (const auto& entry : inbox) {
+    const auto* item = entry.GetIfDict();
+    const auto* key = item ? item->FindString("id") : nullptr;
+    if (key && *key == id) {
+      return item;
+    }
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+NotchAnswerQueue::NotchAnswerQueue() = default;
+NotchAnswerQueue::~NotchAnswerQueue() = default;
+
+void NotchAnswerQueue::Publish(base::ListValue inbox) {
+  inbox_ = std::move(inbox);
+  const auto still_current = [&](const std::string& id,
+                                 std::string_view correlation) {
+    const auto* item = FindItem(inbox_, id);
+    const auto* target = item ? item->FindString("correlationId") : nullptr;
+    return target && *target == correlation;
+  };
+  std::erase_if(pending_, [&](const base::DictValue& answer) {
+    return !still_current(*answer.FindString("id"),
+                          *answer.FindString("correlationId"));
+  });
+  for (auto it = deliveries_.begin(); it != deliveries_.end();) {
+    if (it->second.phase != Phase::kDrained &&
+        !still_current(it->first, it->second.correlation)) {
+      it = deliveries_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+base::ListValue NotchAnswerQueue::VisibleInbox() const {
+  base::ListValue visible;
+  for (const auto& entry : inbox_) {
+    const auto* item = entry.GetIfDict();
+    const auto* id = item ? item->FindString("id") : nullptr;
+    if (!id) {
+      continue;
+    }
+    const auto delivery = deliveries_.find(*id);
+    if (delivery == deliveries_.end() ||
+        delivery->second.phase != Phase::kSettled) {
+      visible.Append(entry.Clone());
+    }
+  }
+  return visible;
+}
+
+bool NotchAnswerQueue::Enqueue(const base::DictValue& gesture) {
+  const auto* id = gesture.FindString("id");
+  const auto* kind = gesture.FindString("kind");
+  if (gesture.size() != 2u || !id || !kind ||
+      (*kind != "open" && *kind != "dismiss") || deliveries_.contains(*id) ||
+      std::ranges::count_if(deliveries_, [](const auto& entry) {
+        return entry.second.phase != Phase::kSettled;
+      }) >= kMaxOutstandingAnswers) {
+    return false;
+  }
+  const auto* item = FindItem(inbox_, *id);
+  const auto* correlation = item ? item->FindString("correlationId") : nullptr;
+  if (!correlation || correlation->empty()) {
+    return false;
+  }
+  auto answer = base::DictValue()
+                    .Set("id", *id)
+                    .Set("correlationId", *correlation)
+                    .Set("kind", *kind);
+  deliveries_.emplace(*id,
+                      Delivery{*correlation, Phase::kQueued, *kind != "open"});
+  pending_.push_back(std::move(answer));
+  return true;
+}
+
+base::ListValue NotchAnswerQueue::Drain() {
+  base::ListValue batch;
+  while (!pending_.empty()) {
+    auto& answer = pending_.front();
+    deliveries_.find(*answer.FindString("id"))->second.phase = Phase::kDrained;
+    batch.Append(std::move(answer));
+    pending_.pop_front();
+  }
+  return batch;
+}
+
+std::optional<std::string> NotchAnswerQueue::TakeOpenTarget(
+    std::string_view id) {
+  const auto delivery = deliveries_.find(id);
+  if (delivery == deliveries_.end() ||
+      delivery->second.phase != Phase::kDrained || delivery->second.terminal ||
+      delivery->second.opening) {
+    return std::nullopt;
+  }
+  const auto* item = FindItem(inbox_, id);
+  const auto* correlation = item ? item->FindString("correlationId") : nullptr;
+  if (!correlation || *correlation != delivery->second.correlation) {
+    return std::nullopt;
+  }
+  delivery->second.opening = true;
+  return *correlation;
+}
+
+bool NotchAnswerQueue::Settle(std::string_view id, bool ok) {
+  auto delivery = deliveries_.find(id);
+  if (delivery == deliveries_.end() ||
+      delivery->second.phase != Phase::kDrained) {
+    return false;
+  }
+  const auto* item = FindItem(inbox_, id);
+  const auto* correlation = item ? item->FindString("correlationId") : nullptr;
+  if (ok && delivery->second.terminal && correlation &&
+      *correlation == delivery->second.correlation) {
+    delivery->second.phase = Phase::kSettled;
+  } else {
+    deliveries_.erase(delivery);
+  }
+  return true;
+}
+
+void NotchAnswerQueue::Clear() {
+  inbox_.clear();
+  pending_.clear();
+  deliveries_.clear();
+}
+
+}  // namespace magican::helpers

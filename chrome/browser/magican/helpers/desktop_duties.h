@@ -92,6 +92,8 @@ bool DesktopScreenActionAvailable(ScreenAction action);
 
 inline constexpr size_t kCaptureMaxBytes = 1'350'000;
 inline constexpr size_t kCaptureChunkBytes = 24 * 1024;
+inline constexpr size_t kNotchReadResponseBytes = 512 * 1024;
+inline constexpr size_t kNotchReadChunkBytes = 16 * 1024;
 inline constexpr size_t kDrawMaxRequestBytes = 512 * 1024 + 256;
 inline constexpr char kDutiesSwitch[] = "magican-desktop-helper-duties";
 
@@ -108,6 +110,10 @@ struct DesktopRequest {
   DesktopRouteCallback reply;
   std::optional<StagedBrowserAssist> browser_assist = std::nullopt;
 };
+
+using NotchEngineReader =
+    base::RepeatingCallback<std::optional<base::DictValue>(std::string_view)>;
+void DispatchNotchEngineRead(const base::DictValue& request);
 
 // Registered only while an opt-in signed helper is ready. Bounded and owned
 // by one supervisor attempt, with no request replay across disconnect.
@@ -135,6 +141,9 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   void EnableScreenActions(std::string hud, std::string picker);
   void SetLocalScreenCaptureReady(bool ready);
   bool SupportsScreenAction(ScreenAction action);
+  void SetNotchEngineReader(NotchEngineReader reader);
+  NotchEngineReader BeginNotchRead();
+  void EndNotchRead();
   std::string ScreenLease(bool picker);
   bool BeginScreenAction();
   void EndScreenAction();
@@ -168,10 +177,13 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   bool local_screen_capture_ready_ GUARDED_BY(lock_) = false;
   std::string screen_hud_lease_ GUARDED_BY(lock_);
   std::string screen_picker_lease_ GUARDED_BY(lock_);
+  NotchEngineReader notch_reader_ GUARDED_BY(lock_);
+  size_t notch_reads_ GUARDED_BY(lock_) = 0;
   std::deque<DesktopRequest> requests_ GUARDED_BY(lock_);
 };
 
 void PublishDesktopDutyQueue(scoped_refptr<DesktopDutyQueue> queue);
+void PublishNotchDutyQueue(scoped_refptr<DesktopDutyQueue> queue);
 
 }  // namespace magican::helpers
 

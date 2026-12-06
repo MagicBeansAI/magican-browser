@@ -20,6 +20,7 @@ ScreenCaptureStager MakeConfiguredCaptureStager();
 using ScreenActionRunner =
     base::RepeatingCallback<std::optional<base::DictValue>(ScreenAction)>;
 ScreenActionRunner MakeConfiguredScreenActionRunner();
+NotchEngineReader MakeConfiguredNotchEngineReader();
 
 // Revoke the connection's window leases when the selected engine or its
 // login session changes. This reads existing grants without prompting.
