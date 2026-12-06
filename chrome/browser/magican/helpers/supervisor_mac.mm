@@ -57,6 +57,7 @@
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
 #include "chrome/browser/magican/helpers/host_speech_bridge.h"
+#include "chrome/browser/magican/helpers/hud_overlay.h"
 #include "chrome/browser/magican/helpers/socket.h"
 #include "chrome/browser/magican/helpers/voice_checkpoint.h"
 #include "chrome/browser/magican/helpers/voice_gesture_mac.h"
@@ -276,7 +277,8 @@ bool Supervise(Channel& channel,
                bool share_foreground,
                scoped_refptr<VoicePowerPolicy> power_policy,
                scoped_refptr<VoiceUiBridge> ui,
-               scoped_refptr<HostSpeechWake> speech_wake) {
+               scoped_refptr<HostSpeechWake> speech_wake,
+               scoped_refptr<HudOverlay> overlay) {
   auto deadline = base::TimeTicks::Now() + kHandshakeTimeout;
   if (!channel.Send({Message::Kind::kRequest, 1, "hello", {}}, deadline) ||
       !EmptyResult(ReceiveReply(channel, 1, deadline))) {
@@ -625,7 +627,30 @@ bool Supervise(Channel& channel,
     }
     return result;
   };
+  // Label overlay is asked for on show, never at launch. A missing reply
+  // is a dead connection, so a release drops the lease. An error on release
+  // keeps it: the helper still owns that window.
+  const auto send_overlay = [&overlay, &request_voice] {
+    std::optional<OverlayFrame> frame = overlay->Take();
+    if (!frame) {
+      return true;
+    }
+    const std::optional<Message> reply =
+        request_voice.Run(OverlayMethod(*frame), OverlayRequestBody(*frame));
+    const bool accepted = reply && reply->kind == Message::Kind::kResult;
+    const bool dead = !reply;
+    overlay->Finish(frame->verb == OverlayFrame::Verb::kRelease
+                        ? (accepted || dead)
+                        : accepted);
+    return !dead;
+  };
+  if (connected) {
+    overlay->SetServing(true);
+  }
   while (connected && !ControlClosed(control_fd)) {
+    if (!send_overlay()) {
+      break;
+    }
     if (engine_scope_status) {
       const auto state = engine_scope_status->data.load();
       if (state == EngineScopeState::kRevoked) {
@@ -650,6 +675,11 @@ bool Supervise(Channel& channel,
       }
     }
     speech_wake->Drain();
+    // Drain consumes the wake byte. A show that arrived before that still
+    // has to be sent before Receive blocks for the ping interval.
+    if (!send_overlay()) {
+      break;
+    }
     if (!std::ranges::all_of(speech, [&](HostSpeechClient& slot) {
           return slot.Poll(channel, request_voice);
         })) {
@@ -747,6 +777,9 @@ bool Supervise(Channel& channel,
         continue;
       }
     }
+    if (!send_overlay()) {
+      break;
+    }
     deadline = base::TimeTicks::Now() + kPingTimeout;
     if (!channel.Send({Message::Kind::kRequest, id, "ping", {}}, deadline) ||
         !EmptyResult(ReceiveReply(channel, id, deadline, &voice, &capture))) {
@@ -758,6 +791,7 @@ bool Supervise(Channel& channel,
     }
     next_ping = base::TimeTicks::Now() + kPingInterval;
   }
+  overlay->Abandon();
 
   disconnect_duties.RunAndReset();
   for (auto& slot : speech) {
@@ -792,6 +826,7 @@ bool RunAttempt(base::ScopedFD control,
                 scoped_refptr<VoicePowerPolicy> power_policy,
                 scoped_refptr<VoiceUiBridge> ui,
                 scoped_refptr<HostSpeechWake> speech_wake,
+                scoped_refptr<HudOverlay> overlay,
                 base::OnceCallback<void(scoped_refptr<LaunchState>,
                                         base::FilePath,
                                         base::TimeTicks)> launch) {
@@ -830,7 +865,7 @@ bool RunAttempt(base::ScopedFD control,
                      std::move(voice_duty), std::move(wake_phrase),
                      std::move(gestures), std::move(wake_recovery),
                      desktop_duties, share_foreground, std::move(power_policy),
-                     std::move(ui), std::move(speech_wake));
+                     std::move(ui), std::move(speech_wake), std::move(overlay));
   }
 }
 
@@ -1090,6 +1125,15 @@ class SupervisorMac final : public Supervisor {
     return true;
   }
 
+  bool AcquireOverlay() override {
+    return overlay_->Acquire(
+        base::BindRepeating(&HostSpeechWake::Signal, wake_));
+  }
+
+  void ReleaseOverlay() override {
+    overlay_->Release(base::BindRepeating(&HostSpeechWake::Signal, wake_));
+  }
+
  private:
   void OnHostGatewayOwner(bool owns) {
     if (!owns || !gesture_tap_ || assist_owned_) {
@@ -1248,7 +1292,7 @@ class SupervisorMac final : public Supervisor {
                            checkpoint_surface_.Clone(), voice_duty_,
                            wake_phrase_, gestures_, wake_recovery_,
                            desktop_duties_, from_preferences_, power_policy_,
-                           ui_, wake_, std::move(launch)),
+                           ui_, wake_, overlay_, std::move(launch)),
             base::BindOnce(&SupervisorMac::Retry,
                            weak_factory_.GetWeakPtr()))) {
       StopAttempt();
@@ -1347,6 +1391,7 @@ class SupervisorMac final : public Supervisor {
       base::MakeRefCounted<VoiceUiBridge>();
   const scoped_refptr<HostSpeechWake> wake_ =
       base::MakeRefCounted<HostSpeechWake>();
+  const scoped_refptr<HudOverlay> overlay_ = base::MakeRefCounted<HudOverlay>();
   std::unique_ptr<VoiceGestureTap> gesture_tap_;
   ScreenShortcutObserver screen_shortcuts_;
   bool screen_shortcut_recording_ = false;

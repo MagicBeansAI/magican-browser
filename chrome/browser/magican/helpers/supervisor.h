@@ -30,6 +30,12 @@ class Supervisor {
   virtual bool StartRecordingTest(
       base::OnceCallback<void(base::DictValue)>* done) = 0;
 
+  // UI sequence. False when no helper attempt is serving, or the helper
+  // refused the window. A second call while that window is held keeps its
+  // surface lease and does not ask again.
+  virtual bool AcquireOverlay() = 0;
+  virtual void ReleaseOverlay() = 0;
+
  protected:
   Supervisor() = default;
 };
