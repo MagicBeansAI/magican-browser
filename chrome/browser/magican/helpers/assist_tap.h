@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_HELPERS_ASSIST_TAP_H_
 #define CHROME_BROWSER_MAGICAN_HELPERS_ASSIST_TAP_H_
 
+#include <atomic>
 #include <optional>
 
 #include "base/time/time.h"
@@ -45,6 +46,9 @@ class AssistTapRecognizer {
  public:
   AssistTapRecognizer(bool assist_enabled, bool right_option);
 
+  // One way. A right-Option recognizer stays voice-only.
+  void EnableAssist();
+
   AssistTapResult OnForeign(base::TimeTicks now);
   AssistTapResult OnOptionDown(base::TimeTicks now);
   AssistTapResult OnOptionUp(base::TimeTicks now);
@@ -53,7 +57,8 @@ class AssistTapRecognizer {
   void NoteMenuOpened();
 
  private:
-  const bool assist_enabled_;
+  std::atomic<bool> assist_enabled_;
+  const bool right_option_;
   bool down_ = false;
   bool engaged_ = false;
   bool menu_pending_ = false;

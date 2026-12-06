@@ -6,14 +6,18 @@
 
 #include <utility>
 
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/helpers/assist_bridge.h"
 #include "chrome/browser/magican/helpers/assist_generate.h"
+#include "chrome/browser/magican/settings/settings_document.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 
@@ -466,6 +470,54 @@ bool DispatchDesktopHelperRoute(std::string_view method,
           },
           queue, *token, std::move(params),
           std::move(reply), deadline, assist_enabled));
+}
+
+bool QueueLocalAssist(bool hud,
+                      bool enabled,
+                      const base::ListValue& excluded_apps) {
+  scoped_refptr<DesktopDutyQueue> queue;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    queue = registration.queue;
+  }
+  if (!queue || !queue->connected()) {
+    return false;
+  }
+  base::DictValue params;
+  // No app or selection yet, so the helper's unknown state stays
+  // ineligible. Leaving the presentation alone keeps a right-click probe.
+  params.Set("body", base::DictValue());
+  params.Set("lease", std::string(queue->SurfaceLease(true)));
+  params.Set("enabled", enabled);
+  params.Set("excluded_apps", excluded_apps.Clone());
+  params.Set("display", hud ? "hud" : "menu");
+  return queue->Push(
+      {"desktop.assist_open", std::move(params),
+       base::TimeTicks::Now() + base::Seconds(3),
+       base::BindOnce([](DesktopRouteReply) {})});
+}
+
+void PostLocalAssist(bool hud) {
+  base::ThreadPool::PostTask(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](bool hud) {
+            const auto config = settings::ReadConfigFile(
+                settings::ConfigPathForHome(base::GetHomeDir(),
+                                            settings::CurrentOsName()));
+            const auto loaded =
+                config ? settings::ReadAssistPolicy(*config) : std::nullopt;
+            if (!loaded) {
+              return;
+            }
+            base::ListValue excluded;
+            for (const std::string& app : loaded->excluded_apps) {
+              excluded.Append(app);
+            }
+            QueueLocalAssist(hud, loaded->enabled, excluded);
+          },
+          hud));
 }
 
 }  // namespace magican::helpers

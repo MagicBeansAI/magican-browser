@@ -58,6 +58,7 @@
 #include "chrome/browser/magican/helpers/voice_checkpoint.h"
 #include "chrome/browser/magican/helpers/voice_gesture_mac.h"
 #include "chrome/browser/magican/helpers/wire.h"
+#include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "content/public/common/content_switches.h"
 
@@ -75,6 +76,10 @@ constexpr base::TimeDelta kMaxBackoff = base::Seconds(30);
 
 constexpr base::TimeDelta kStopGrace = base::Milliseconds(750);
 constexpr base::TimeDelta kLaunchPoll = base::Milliseconds(100);
+
+void OpenLocalAssist(AssistOpen open) {
+  PostLocalAssist(open == AssistOpen::kHud);
+}
 
 void WaitForDeath(NSRunningApplication* app) {
   if (!app || app.isTerminated || app.processIdentifier <= 0) {
@@ -696,12 +701,25 @@ class SupervisorMac final : public Supervisor {
     }
     if (voice_duty_ == "ptt" || voice_duty_ == "speech" ||
         voice_duty_ == "note") {
-      // Assist stays off until this process owns the host gateway.
+      // One tap, created with assist off. The owner file can turn it on.
+      // A false read does not create another tap.
       gesture_enabled_ = true;
       gesture_tap_ = VoiceGestureTap::Create(
           right_option_, /*assist_enabled=*/false,
           base::BindRepeating(&GestureQueue::Push, gestures_),
-          base::DoNothingAs<void(AssistOpen)>());
+          base::BindRepeating(&OpenLocalAssist));
+      // Right Option stays voice-only, so it does not read the owner file.
+      if (gesture_tap_ && !right_option_) {
+        base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+            base::BindOnce([]() -> bool {
+              return magican::host::BrowserOwnsHostGateway(
+                  magican::host::ResolveGatewayRuntimeRoot());
+            }),
+            base::BindOnce(&SupervisorMac::OnHostGatewayOwner,
+                           weak_factory_.GetWeakPtr()));
+      }
     }
     if (bundled_speech_only) {
       base::ThreadPool::PostTaskAndReplyWithResult(
@@ -754,6 +772,12 @@ class SupervisorMac final : public Supervisor {
   }
 
  private:
+  void OnHostGatewayOwner(bool owns) {
+    if (owns && gesture_tap_) {
+      gesture_tap_->EnableAssist();
+    }
+  }
+
   void StartBundledSpeech(bool helper_exists) {
     if (helper_exists) {
       Start();
@@ -826,11 +850,24 @@ class SupervisorMac final : public Supervisor {
     right_option_ = gesture_enabled_ && arming.right_option;
     gesture_tap_.reset();
     if (gesture_enabled_) {
-      // Assist stays off until this process owns the host gateway.
+      // One tap, created with assist off. The owner file can turn it on.
+      // A false read does not create another tap.
       gesture_tap_ = VoiceGestureTap::Create(
           right_option_, /*assist_enabled=*/false,
           base::BindRepeating(&GestureQueue::Push, gestures_),
-          base::DoNothingAs<void(AssistOpen)>());
+          base::BindRepeating(&OpenLocalAssist));
+      // Right Option stays voice-only, so it does not read the owner file.
+      if (gesture_tap_ && !right_option_) {
+        base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+            base::BindOnce([]() -> bool {
+              return magican::host::BrowserOwnsHostGateway(
+                  magican::host::ResolveGatewayRuntimeRoot());
+            }),
+            base::BindOnce(&SupervisorMac::OnHostGatewayOwner,
+                           weak_factory_.GetWeakPtr()));
+      }
     }
   }
 

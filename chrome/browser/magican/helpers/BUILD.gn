@@ -123,6 +123,7 @@ source_set("supervisor") {
     "//chrome/browser/magican/common:contextual_assist_target",
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/host:token_files",
     "//chrome/browser/magican/menus",
     "//chrome/browser/magican/settings",
     "//chrome/browser/profiles:profile",

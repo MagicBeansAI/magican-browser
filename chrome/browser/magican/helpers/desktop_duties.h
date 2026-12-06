@@ -37,6 +37,17 @@ bool DispatchDesktopHelperRoute(std::string_view method,
                                 const base::ListValue& excluded_apps,
                                 DesktopRouteCallback reply);
 
+// Hotkey open. The body has no page target and no browserAssistProbe.
+// The helper refuses an unknown state. This does not start a presentation
+// or install a probe. False when the queue is down.
+bool QueueLocalAssist(bool hud,
+                      bool enabled,
+                      const base::ListValue& excluded_apps);
+
+// Reads the assist policy on the blocking pool, then QueueLocalAssist.
+// A missing policy drops the open.
+void PostLocalAssist(bool hud);
+
 // Called on the browser UI sequence once the shell owner exists. The
 // supervisor posts authenticated helper requests back to that sequence.
 using OpenDesktopPath = base::RepeatingCallback<bool(std::string_view)>;

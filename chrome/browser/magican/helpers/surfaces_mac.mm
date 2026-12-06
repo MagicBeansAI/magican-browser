@@ -1923,6 +1923,8 @@ Message HandleSurfaceRequest(
     std::optional<base::DictValue> draw;
     base::DictValue event;
     std::string state;
+    // HTTP callers omit this and stay on the menu. The hotkey sets it.
+    std::string display = "menu";
     if (assist) {
       auto refusal = [&](const char* reason) -> Message {
         return {Message::Kind::kResult,
@@ -1958,6 +1960,12 @@ Message HandleSurfaceRequest(
       state = AssistState(*body);
       if (state.empty()) {
         return refusal("ineligible");
+      }
+      if (const auto* requested = params.FindString("display")) {
+        if (*requested != "menu" && *requested != "hud") {
+          return refusal("ineligible");
+        }
+        display = *requested;
       }
       event.Set("state", state);
       for (const auto& [from, to] :
@@ -2041,7 +2049,9 @@ Message HandleSurfaceRequest(
               presentation:presentation ? base::SysUTF8ToNSString(*presentation)
                                         : nil];
       [surface acceptBrowserEvent:@"contextual-assist-display"
-                          payload:@{@"display" : @"menu"}];
+                          payload:@{
+                            @"display" : base::SysUTF8ToNSString(display)
+                          }];
       const bool has_text = event.contains("context_text");
       [surface acceptBrowserEvent:@"contextual-assist-target"
                           payload:JSONValue(base::Value(std::move(event)))];
