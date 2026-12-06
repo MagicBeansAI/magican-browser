@@ -31,10 +31,12 @@ class PrivateCuaDaemon {
       const base::FilePath& staged_executable,
       std::string_view approved_digest,
       base::TimeTicks permit_deadline,
-      int wake_fd);
+      int wake_fd,
+      int cancel_fd = -1);
 
   // Authenticate the connected live child and return that same socket.
   base::ScopedFD ConnectVerified() const;
+  const base::FilePath& socket_path() const { return socket_; }
 
   // On the owner's blocking sequence with base sync primitives permitted,
   // close the lifetime pipe and prove the child exited. Keep the desktop

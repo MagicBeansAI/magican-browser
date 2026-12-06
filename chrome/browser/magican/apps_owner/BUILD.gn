@@ -23,6 +23,12 @@ source_set("apps_owner") {
     "desktop_cua_fence.h",
     "desktop_identity.cc",
     "desktop_identity.h",
+    "macos_action_request.cc",
+    "macos_action_request.h",
+    "macos_application_identity.h",
+    "macos_application_identity.mm",
+    "macos_observation_fence.cc",
+    "macos_observation_fence.h",
     "macos_pairing_crypto.cc",
     "macos_pairing_crypto.h",
     "macos_pairing_finalization.cc",
@@ -33,6 +39,8 @@ source_set("apps_owner") {
     "macos_pairing_status.h",
     "macos_pairing_store.cc",
     "macos_pairing_store.h",
+    "macos_private_io.cc",
+    "macos_private_io.h",
     "macos_replay.cc",
     "macos_replay.h",
     "owner_store.cc",
@@ -49,7 +57,10 @@ source_set("apps_owner") {
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/os:browser_accessibility_control",
   ]
-  frameworks = [ "Security.framework" ]
+  frameworks = [
+    "AppKit.framework",
+    "Security.framework",
+  ]
 }
 
 source_set("unit_tests") {

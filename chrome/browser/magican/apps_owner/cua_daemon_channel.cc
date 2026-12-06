@@ -87,7 +87,8 @@ std::optional<base::DictValue> ExchangeCuaRequest(
     base::TimeTicks deadline,
     int wake_fd,
     int cancel_fd) {
-  auto encoded = base::WriteJson(request);
+  auto encoded = base::WriteJsonWithOptions(
+      request, base::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
   if (!encoded) {
     return std::nullopt;
   }

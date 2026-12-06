@@ -216,7 +216,8 @@ PrivateCuaDaemon::Start(const OwnerStore& owner,
                         const base::FilePath& staged_executable,
                         std::string_view approved_digest,
                         base::TimeTicks permit_deadline,
-                        int wake_fd) {
+                        int wake_fd,
+                        int cancel_fd) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const auto pinned =
       VerifyCuaArtifact(owner, staged_executable, approved_digest);
@@ -268,8 +269,9 @@ PrivateCuaDaemon::Start(const OwnerStore& owner,
   }
   const auto end =
       std::min(permit_deadline, started_at + command->timeout);
-  pollfd wake = {wake_fd, POLLIN, 0};
-  if (base::TimeTicks::Now() >= end || HANDLE_EINTR(poll(&wake, 1, 0)) != 0) {
+  std::array<pollfd, 2> wake = {{{wake_fd, POLLIN, 0}, {cancel_fd, POLLIN, 0}}};
+  if (base::TimeTicks::Now() >= end ||
+      HANDLE_EINTR(poll(wake.data(), wake.size(), 0)) != 0) {
     return base::unexpected(StoreError::kUnavailable);
   }
   base::ScopedFD read_end;
@@ -299,7 +301,7 @@ PrivateCuaDaemon::Start(const OwnerStore& owner,
       std::move(lease), std::move(process), std::move(write_end), socket_path,
       std::move(requirement), std::move(cdhash)));
   while (base::TimeTicks::Now() < end) {
-    if (HANDLE_EINTR(poll(&wake, 1, 0)) != 0) {
+    if (HANDLE_EINTR(poll(wake.data(), wake.size(), 0)) != 0) {
       break;
     }
     if (daemon->ConnectVerified().is_valid()) {
@@ -309,9 +311,10 @@ PrivateCuaDaemon::Start(const OwnerStore& owner,
     if (!remaining.is_positive()) {
       break;
     }
-    if (poll(&wake, 1,
-             static_cast<int>(std::min(remaining, kReadyInterval)
-                                  .InMillisecondsRoundedUp())) != 0) {
+    const auto delay = std::min(remaining, kReadyInterval);
+    if (HANDLE_EINTR(poll(
+            wake.data(), wake.size(),
+            static_cast<int>(delay.InMillisecondsRoundedUp()))) != 0) {
       break;
     }
   }
