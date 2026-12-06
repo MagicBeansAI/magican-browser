@@ -21,6 +21,17 @@ TEST(VoicePlaybackEndTest, ResponseInterruptionDefaultsToClear) {
   EXPECT_FALSE(ShouldClearVoicePlayback("speech.started", true));
 }
 
+TEST(VoiceSessionEndTest, RecoverablePttErrorLeavesTheSessionUp) {
+  EXPECT_FALSE(VoiceEventEndsSession("session.error", true));
+  EXPECT_FALSE(VoiceEventEndsSession("error", true));
+  EXPECT_TRUE(VoiceEventEndsSession("session.error", false));
+  EXPECT_TRUE(VoiceEventEndsSession("error", false));
+  EXPECT_TRUE(VoiceEventEndsSession("session.error", std::nullopt));
+  EXPECT_TRUE(VoiceEventEndsSession("error", std::nullopt));
+  EXPECT_TRUE(VoiceEventEndsSession("session.ended", true));
+  EXPECT_FALSE(VoiceEventEndsSession("transcript.user", false));
+}
+
 TEST(VoiceIdleTimerTest, ContinuousReadyExpiresAfterConfiguredQuiet) {
   const auto start = base::TimeTicks() + base::Seconds(1);
   VoiceIdleTimer idle(VoiceStart::kWake, base::Seconds(8));

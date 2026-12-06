@@ -33,6 +33,17 @@ bool ShouldClearVoicePlayback(std::string_view kind,
          interrupted.value_or(kind == "response.interrupted");
 }
 
+bool VoiceEventEndsSession(std::string_view kind,
+                           std::optional<bool> recoverable) {
+  if (kind == "session.ended") {
+    return true;
+  }
+  if (kind != "error" && kind != "session.error") {
+    return false;
+  }
+  return !recoverable.value_or(false);
+}
+
 VoiceIdleTimer::VoiceIdleTimer(VoiceStart start, base::TimeDelta orb_follow_up)
     : start_(start), orb_follow_up_(orb_follow_up) {}
 
