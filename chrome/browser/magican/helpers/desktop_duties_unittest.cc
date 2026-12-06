@@ -7,11 +7,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/ref_counted.h"
 #include "base/test/bind.h"
+#include "base/test/task_environment.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "content/public/test/browser_task_environment.h"
@@ -112,16 +114,91 @@ TEST(DesktopDutiesTest, BrowserAssistRequiresProofBeforeChangingPresentation) {
   EXPECT_FALSE(queue->Take());
 }
 
+TEST(DesktopDutiesTest, RefusedBrowserAssistPreservesPreviousGenerate) {
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  const std::string previous = queue->BeginAssistPresentation();
+  ASSERT_TRUE(queue->InstallAssistProbe(
+      previous, base::DictValue().Set("contextText", "previous context")));
+  bool published = false;
+  ASSERT_TRUE(queue->PushBrowserAssist(
+      base::DictValue(), base::DictValue().Set("contextText", "candidate"),
+      base::BindLambdaForTesting([&] { published = true; }),
+      base::TimeTicks::Now() + base::Seconds(3),
+      base::BindOnce([](DesktopRouteReply result) {
+        EXPECT_EQ(false, result.body.FindBool("ok"));
+      })));
+
+  auto request = queue->Take();
+  ASSERT_TRUE(request);
+  EXPECT_TRUE(queue->IsAssistCurrent(previous));
+  std::move(request->reply)
+      .Run({200,
+            base::DictValue().Set("ok", false).Set("reason", "excluded_app")});
+  EXPECT_FALSE(published);
+  const auto generate = MakeAssistGenerateEvent(
+      "invoke_contextual_assist_action", queue->SurfaceLease(true), previous,
+      base::Uuid::GenerateRandomV4().AsLowercaseString(), "rewrite", "active", "");
+  ASSERT_TRUE(generate);
+  const auto probe = queue->TakeAssistRequest(*generate);
+  ASSERT_TRUE(probe);
+  ASSERT_TRUE(probe->FindString("contextText"));
+  EXPECT_EQ("previous context", *probe->FindString("contextText"));
+}
+
+TEST(DesktopDutiesTest, AcceptedBrowserAssistPublishesOnlyAfterReply) {
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  const std::string previous = queue->BeginAssistPresentation();
+  ASSERT_TRUE(queue->InstallAssistProbe(previous, base::DictValue()));
+  bool published = false;
+  ASSERT_TRUE(queue->PushBrowserAssist(
+      base::DictValue(), base::DictValue(),
+      base::BindLambdaForTesting([&] { published = true; }),
+      base::TimeTicks::Now() + base::Seconds(3),
+      base::BindOnce([](DesktopRouteReply result) {
+        EXPECT_EQ(true, result.body.FindBool("ok"));
+      })));
+
+  auto request = queue->Take();
+  ASSERT_TRUE(request);
+  const auto* candidate = request->body.FindString("assist_presentation");
+  ASSERT_TRUE(candidate);
+  EXPECT_FALSE(published);
+  EXPECT_TRUE(queue->IsAssistCurrent(previous));
+  EXPECT_FALSE(queue->IsAssistCurrent(*candidate));
+  std::move(request->reply).Run({200, base::DictValue().Set("ok", true)});
+  EXPECT_TRUE(published);
+  EXPECT_FALSE(queue->IsAssistCurrent(previous));
+  EXPECT_TRUE(queue->IsAssistCurrent(*candidate));
+}
+
 TEST(DesktopDutiesTest, ExpiredBrowserAssistKeepsTheExistingPresentation) {
+  content::BrowserTaskEnvironment tasks{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
   const auto current = queue->BeginAssistPresentation();
   ASSERT_TRUE(queue->InstallAssistProbe(current, base::DictValue()));
 
   EXPECT_FALSE(queue->PushBrowserAssist(
-      base::DictValue(), base::DictValue(), base::TimeTicks::Now(),
+      base::DictValue(), base::DictValue(), base::DoNothing(),
+      base::TimeTicks::Now(),
       base::BindOnce([](DesktopRouteReply) {})));
   EXPECT_TRUE(queue->IsAssistCurrent(current));
   EXPECT_FALSE(queue->Take());
+
+  bool published = false;
+  ASSERT_TRUE(queue->PushBrowserAssist(
+      base::DictValue(), base::DictValue(),
+      base::BindLambdaForTesting([&] { published = true; }),
+      base::TimeTicks::Now() + base::Seconds(3),
+      base::BindOnce([](DesktopRouteReply result) {
+        EXPECT_EQ(503, result.status);
+      })));
+  auto in_flight = queue->Take();
+  ASSERT_TRUE(in_flight);
+  tasks.AdvanceClock(base::Seconds(3));
+  std::move(in_flight->reply).Run({200, base::DictValue().Set("ok", true)});
+  EXPECT_FALSE(published);
+  EXPECT_TRUE(queue->IsAssistCurrent(current));
 }
 
 }  // namespace

@@ -68,6 +68,7 @@ bool DesktopDutyQueue::Push(DesktopRequest request) {
 
 bool DesktopDutyQueue::PushBrowserAssist(base::DictValue params,
                                         base::DictValue probe,
+                                        base::OnceClosure publish_document,
                                         base::TimeTicks deadline,
                                         DesktopRouteCallback reply) {
   base::AutoLock lock(lock_);
@@ -75,13 +76,37 @@ bool DesktopDutyQueue::PushBrowserAssist(base::DictValue params,
       base::TimeTicks::Now() >= deadline) {
     return false;
   }
-  assist_presentation_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
-  assist_probe_ = std::move(probe);
-  assist_busy_ = false;
-  params.Set("assist_presentation", assist_presentation_);
-  requests_.push_back(
-      {"desktop.assist_open", std::move(params), deadline, std::move(reply)});
+  StagedBrowserAssist candidate{
+      base::Uuid::GenerateRandomV4().AsLowercaseString(), std::move(probe),
+      std::move(publish_document)};
+  params.Set("assist_presentation", candidate.presentation);
+  requests_.push_back({"desktop.assist_open", std::move(params), deadline,
+                       std::move(reply), std::move(candidate)});
   return true;
+}
+
+void DesktopDutyQueue::OnBrowserAssistReply(StagedBrowserAssist candidate,
+                                           base::TimeTicks deadline,
+                                           DesktopRouteCallback reply,
+                                           DesktopRouteReply result) {
+  bool publish = false;
+  if (result.status == 200 && result.body.FindBool("ok").value_or(false)) {
+    base::AutoLock lock(lock_);
+    if (!connected_ || base::TimeTicks::Now() >= deadline) {
+      result = Unavailable();
+    } else {
+      assist_presentation_ = std::move(candidate.presentation);
+      assist_probe_ = std::move(candidate.probe);
+      assist_busy_ = false;
+      publish = true;
+    }
+  }
+  if (publish) {
+    // The supervisor handles this reply before later Generate events. Post
+    // publication to the same UI sequence that will run those events.
+    std::move(candidate.publish_document).Run();
+  }
+  std::move(reply).Run(std::move(result));
 }
 
 std::optional<DesktopRequest> DesktopDutyQueue::Take() {
@@ -91,6 +116,14 @@ std::optional<DesktopRequest> DesktopDutyQueue::Take() {
   }
   auto request = std::move(requests_.front());
   requests_.pop_front();
+  if (request.browser_assist) {
+    // Bind the queue after popping the request to avoid a reference cycle.
+    request.reply = base::BindOnce(
+        &DesktopDutyQueue::OnBrowserAssistReply, base::WrapRefCounted(this),
+        std::move(*request.browser_assist), request.expires,
+        std::move(request.reply));
+    request.browser_assist.reset();
+  }
   return request;
 }
 
@@ -414,11 +447,14 @@ bool DispatchDesktopHelperRoute(std::string_view method,
             }
             auto replies = base::SplitOnceCallback(std::move(reply));
             const bool queued = AdmitAssistMenuProbe(
-                token, [&](base::DictValue menu_context, base::DictValue probe) {
+                token,
+                [&](base::DictValue menu_context, base::DictValue probe,
+                    base::OnceClosure publish_document) {
                   params.Set("body", std::move(menu_context));
                   if (assist_enabled) {
                     return queue->PushBrowserAssist(
-                        std::move(params), std::move(probe), deadline,
+                        std::move(params), std::move(probe),
+                        std::move(publish_document), deadline,
                         std::move(replies.first));
                   }
                   return queue->Push({"desktop.assist_open", std::move(params),

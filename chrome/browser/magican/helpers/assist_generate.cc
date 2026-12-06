@@ -331,8 +331,10 @@ void SubmitForGeneration(PreparedAction action,
 
 }  // namespace
 
-bool AdmitAssistMenuProbe(std::string_view token,
-                          base::FunctionRef<bool(base::DictValue, base::DictValue)> admit) {
+bool AdmitAssistMenuProbe(
+    std::string_view token,
+    base::FunctionRef<bool(base::DictValue, base::DictValue, base::OnceClosure)>
+        admit) {
   return menus::AdmitContextualAssistMenuProbe(
       ProfileManager::GetLastUsedProfileIfLoaded(), token, admit);
 }

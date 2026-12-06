@@ -14,9 +14,11 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/memory/ref_counted.h"
+#include "base/memory/ref_counted_delete_on_sequence.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/unguessable_token.h"
@@ -100,17 +102,20 @@ bool HasCaptureContinuity(const BrowserWindowInterface& browser) {
 
 // A request owns an uninterrupted foreground activation of one document.
 // Track loss of activation even if the same tab/window returns before the
-// async DOM or compositor response. Only the cancellation flag crosses
-// sequences.
-class ForegroundDocument final : public base::RefCounted<ForegroundDocument>,
-                                 public content::WebContentsObserver {
+// async DOM or compositor response. Document access and observer teardown
+// stay on the UI sequence, including when the helper discards a pending open.
+class ForegroundDocument final
+    : public base::RefCountedDeleteOnSequence<ForegroundDocument>,
+      public content::WebContentsObserver {
  public:
   ForegroundDocument(tabs::TabInterface& tab,
                      BrowserWindowInterface& window,
                      content::WebContents& contents,
                      content::RenderFrameHost& frame,
                      content::RenderFrameHost& context_frame)
-      : WebContentsObserver(&contents),
+      : base::RefCountedDeleteOnSequence<ForegroundDocument>(
+            base::SequencedTaskRunner::GetCurrentDefault()),
+        WebContentsObserver(&contents),
         window_(window.GetWeakPtr()),
         document_(frame.GetWeakDocumentPtr()),
         navigation_id_(frame.GetNavigationId()),
@@ -208,7 +213,8 @@ class ForegroundDocument final : public base::RefCounted<ForegroundDocument>,
   }
 
  private:
-  friend class base::RefCounted<ForegroundDocument>;
+  friend class base::RefCountedDeleteOnSequence<ForegroundDocument>;
+  friend class base::DeleteHelper<ForegroundDocument>;
   ~ForegroundDocument() override = default;
 
   void InvalidateWindow() {
@@ -553,7 +559,8 @@ std::optional<std::string> PrepareContextualAssistMenuProbe(
 bool AdmitContextualAssistMenuProbe(
     Profile* profile,
     std::string_view token,
-    base::FunctionRef<bool(base::DictValue, base::DictValue)> admit) {
+    base::FunctionRef<bool(base::DictValue, base::DictValue,
+                           base::OnceClosure)> admit) {
   auto& pending = PendingMenuAdmission();
   if (!pending || pending->token != token) {
     return false;
@@ -577,11 +584,15 @@ bool AdmitContextualAssistMenuProbe(
   if (const auto* text = request.menu_context.FindString("contextText")) {
     probe.Set("contextText", *text);
   }
-  if (!admit(std::move(request.menu_context), std::move(probe))) {
-    return false;
-  }
-  LastMenuProbe() = std::move(request.target);
-  return true;
+  auto publish_document = base::BindPostTask(
+      base::SequencedTaskRunner::GetCurrentDefault(),
+      base::BindOnce(
+          [](scoped_refptr<ForegroundDocument> target) {
+            LastMenuProbe() = std::move(target);
+          },
+          std::move(request.target)));
+  return admit(std::move(request.menu_context), std::move(probe),
+               std::move(publish_document));
 }
 
 bool HasCurrentContextualAssistProbe(

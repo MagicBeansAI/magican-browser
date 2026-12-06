@@ -45,11 +45,13 @@ void ProbeContextualAssist(Profile* profile, ControlResultCallback callback);
 std::optional<std::string> PrepareContextualAssistMenuProbe(
     content::RenderFrameHost& frame,
     const base::DictValue& menu_context);
-// The callback receives the browser-owned surface context and Generate probe.
+// The callback receives the browser-owned surface context, Generate probe,
+// and a publication closure for the matching successful helper reply.
 bool AdmitContextualAssistMenuProbe(
     Profile* profile,
     std::string_view token,
-    base::FunctionRef<bool(base::DictValue, base::DictValue)> admit);
+    base::FunctionRef<bool(base::DictValue, base::DictValue,
+                           base::OnceClosure)> admit);
 
 // Recheck the same Gap 7 admission for a writing action that needs only text.
 bool HasCurrentContextualAssistProbe(
