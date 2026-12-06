@@ -215,6 +215,22 @@ struct AssistPolicy {
 
 std::optional<AssistPolicy> ReadAssistPolicy(std::string_view on_disk);
 
+// Chip flags and the engine port, from the same document as ReadAssistPolicy.
+// A document that policy refuses is refused here too. A malformed chip flag
+// refuses this read only, so a hotkey can still use the smaller policy.
+struct AssistSurfaceConfig {
+  bool enabled = true;
+  bool show_on_selected_text = true;
+  bool show_in_writable_fields = true;
+  bool explicit_hotkey_only = false;
+  std::string default_personality = "active";
+  std::vector<std::string> excluded_apps;
+  int magician_port = 3002;
+};
+
+std::optional<AssistSurfaceConfig> ReadAssistSurfaceConfig(
+    std::string_view on_disk);
+
 // Matches Desktop's default when the setting is absent.
 std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk);
 

@@ -545,6 +545,12 @@ void RunHostGateway(base::ScopedFD wake) {
     }
     bind_delay = std::min(bind_delay * 2, kMaxBindRetry);
   }
+  // The accept loop is the listener. Early returns above leave this clear.
+  struct ServingScope {
+    ServingScope() { SetHostGatewayServing(true); }
+    ~ServingScope() { SetHostGatewayServing(false); }
+  };
+  ServingScope serving;
   auto state = base::MakeRefCounted<ServerState>(std::move(wake));
   // An empty pair allows only token-exempt requests. Each accepted connection
   // receives a snapshot, so an incomplete publish cannot open guarded routes.

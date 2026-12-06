@@ -10,7 +10,14 @@ namespace magican::helpers {
 
 AssistTapRecognizer::AssistTapRecognizer(bool assist_enabled,
                                          bool right_option)
-    : assist_enabled_(assist_enabled && !right_option) {}
+    : assist_enabled_(assist_enabled && !right_option),
+      right_option_(right_option) {}
+
+void AssistTapRecognizer::EnableAssist() {
+  if (!right_option_) {
+    assist_enabled_.store(true);
+  }
+}
 
 AssistTapResult AssistTapRecognizer::OnForeign(base::TimeTicks /*now*/) {
   AssistTapResult result;
@@ -53,14 +60,14 @@ AssistTapResult AssistTapRecognizer::OnOptionUp(base::TimeTicks now) {
     result.voice = VoiceGesture::kHoldRelease;
     // A hold release is not a short release. One still down at 650 ms does
     // not schedule on the way up.
-    if (assist_enabled_ && duration <= kAssistVoiceOnlyAfter &&
+    if (assist_enabled_.load() && duration <= kAssistVoiceOnlyAfter &&
         now >= suppress_until_) {
       menu_pending_ = true;
       result.assist = AssistTapRequest::kScheduleMenu;
     }
     return result;
   }
-  if (!assist_enabled_) {
+  if (!assist_enabled_.load()) {
     return result;
   }
   // The 420 ms hold did not fire. Desktop still treats a press longer than

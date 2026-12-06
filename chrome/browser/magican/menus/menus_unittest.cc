@@ -239,12 +239,24 @@ TEST(MagicanMenusTest, IneligibleReasons) {
   none.Set("ok", true);
   none.Set("reason", "none");
   answers.push_back(none.Clone());
+  EXPECT_EQ(SummarizeIneligible(answers), "content_script_unavailable");
+  answers[0].Set("focusedFrame", true);
   EXPECT_EQ(SummarizeIneligible(answers), "no_eligible_dom_context");
+  EXPECT_EQ(SummarizeIneligible(answers, /*complete=*/false),
+            "content_script_unavailable");
+  base::DictValue blank;
+  blank.Set("ok", true);
+  EXPECT_EQ(SummarizeIneligible({blank}), "content_script_unavailable");
+  base::DictValue eligible;
+  eligible.Set("eligible", true);
+  eligible.Set("reason", "none");
+  EXPECT_EQ(SummarizeIneligible({eligible}), "content_script_unavailable");
   base::DictValue secure;
   secure.Set("ok", true);
   secure.Set("reason", "secure_field");
   answers.push_back(secure.Clone());
   EXPECT_EQ(SummarizeIneligible(answers), "secure_field");
+  EXPECT_EQ(SummarizeIneligible(answers, /*complete=*/false), "secure_field");
 }
 
 TEST(MagicanMenusTest, ScriptableUrls) {

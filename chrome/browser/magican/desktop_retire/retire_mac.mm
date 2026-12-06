@@ -11,6 +11,8 @@
 #include <utility>
 
 #include "base/apple/foundation_util.h"
+#include "base/check.h"
+#include "base/mac/mac_util.h"
 #include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -232,11 +234,25 @@ bool MacRetireOs::PutBack(const TrashedBundle& bundle) {
 }
 
 bool MacRetireOs::RegisterLoginItem() {
-  SMAppService* service = SMAppService.mainAppService;
-  if (service.status == SMAppServiceStatusEnabled) {
-    return true;
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::FilePath bundle =
+      base::apple::NSStringToFilePath(NSBundle.mainBundle.bundlePath);
+  if (bundle.empty()) {
+    return false;
   }
-  return [service registerAndReturnError:nil];
+  SMAppService* service = SMAppService.mainAppService;
+  const bool enabled = service.status == SMAppServiceStatusEnabled;
+  const HiddenLoginItem plan = PlanHiddenLoginItem(enabled);
+  // The plan never registers. Two login owners would start two copies.
+  CHECK(!plan.call_register);
+  const bool installed =
+      plan.install_hidden &&
+      base::mac::AddToLoginItems(bundle, /*hide_on_startup=*/true);
+  // A failed insert is not success, and it does not drop the service.
+  if (!RemoveServiceAfterHiddenInstall(plan, installed)) {
+    return installed;
+  }
+  return [service unregisterAndReturnError:nil];
 }
 
 bool MacRetireOs::UnregisterLoginItem() {

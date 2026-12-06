@@ -29,9 +29,10 @@ BASE_EXPORT CGColorSpaceRef GetSRGBColorSpace();
 // "hide" flag. This has the same effect as adding/removing the application in
 // SystemPreferences->Accounts->LoginItems or marking Application in the Dock
 // as "Options->Open on Login".
-// Does nothing if the application is already set up as Login Item with
-// specified hide flag.
-BASE_EXPORT void AddToLoginItems(const FilePath& app_bundle_file_path,
+// Returns true when that item is present with the requested hide flag.
+// A failed list open or a failed insert returns false. An item that
+// already has the flag is left in place and still returns true.
+BASE_EXPORT bool AddToLoginItems(const FilePath& app_bundle_file_path,
                                  bool hide_on_startup);
 
 // Removes the specified application from the list of Login Items.

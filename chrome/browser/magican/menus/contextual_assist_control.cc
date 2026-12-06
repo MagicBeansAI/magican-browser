@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "base/callback_list.h"
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/memory/ref_counted.h"
@@ -31,6 +32,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/browser_thread.h"
 #include "content/public/browser/frame_tree_node_id.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
@@ -289,6 +291,13 @@ scoped_refptr<ForegroundDocument>& LastEligibleProbe() {
   return *last_probe;
 }
 
+// The document the latest assist probe handed to the helper. A new
+// Snapshot() mints another id, so this slot is the one to recheck.
+scoped_refptr<ForegroundDocument>& LastAssistAdmission() {
+  static base::NoDestructor<scoped_refptr<ForegroundDocument>> admission;
+  return *admission;
+}
+
 base::expected<scoped_refptr<ForegroundDocument>, std::string_view>
 PinForegroundDocument(tabs::TabInterface* tab,
                       content::RenderFrameHost* context_frame = nullptr) {
@@ -432,15 +441,18 @@ base::DictValue Refusal(std::string_view result_key, std::string_view reason) {
 
 void OnFramesProbed(ControlResultCallback callback,
                     scoped_refptr<ForegroundDocument> target,
-                    std::vector<base::DictValue> answers) {
+                    std::vector<base::DictValue> answers,
+                    bool complete) {
   if (!target->FailureReason().empty()) {
     std::move(callback).Run(Refusal("eligible", kNoActiveTab));
     return;
   }
   const auto& tab = target->snapshot();
   const base::DictValue* best = BestProbe(answers);
-  if (best && best->FindBool("eligible").value_or(false)) {
-    base::DictValue result = best->Clone();
+  const bool eligible = best && best->FindBool("eligible").value_or(false);
+  base::DictValue result;
+  if (eligible) {
+    result = best->Clone();
     result.Set("windowFocused", true);
     result.Set("tabId", tab.identity.tab_id);
     result.Set("windowId", tab.window_id);
@@ -450,13 +462,23 @@ void OnFramesProbed(ControlResultCallback callback,
     result.Set("url", FirstNonEmpty(best->FindString("url"), tab.url.spec()));
     target->SealProbe(LastEligibleProbe().get());
     SetCaptureIdentityFields(result, tab);
-    LastEligibleProbe() = std::move(target);
-    std::move(callback).Run(std::move(result));
+  } else {
+    result = Refusal("eligible", SummarizeIneligible(answers, complete));
+    result.Set("windowFocused", true);
+    SetTabFields(result, tab);
+    SetCaptureIdentityFields(result, tab);
+  }
+  const std::string_view reason = target->FailureReason();
+  if (!reason.empty()) {
+    std::move(callback).Run(Refusal("eligible", reason));
     return;
   }
-  base::DictValue result = Refusal("eligible", SummarizeIneligible(answers));
-  result.Set("windowFocused", true);
-  SetTabFields(result, tab);
+  if (!tab.identity.document_id.empty()) {
+    LastAssistAdmission() = target;
+  }
+  if (eligible) {
+    LastEligibleProbe() = std::move(target);
+  }
   std::move(callback).Run(std::move(result));
 }
 
@@ -503,6 +525,21 @@ void ProbeContextualAssist(Profile* profile, ControlResultCallback callback) {
   ProbeAllFrames(
       contents, std::move(still_valid),
       base::BindOnce(&OnFramesProbed, std::move(callback), std::move(*target)));
+}
+
+bool AssistAdmissionCurrent(const base::DictValue& body) {
+  DCHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
+  const scoped_refptr<ForegroundDocument> admitted = LastAssistAdmission();
+  if (!admitted || !admitted->FailureReason().empty()) {
+    return false;
+  }
+  const ContextualAssistCaptureTarget& identity = admitted->snapshot().identity;
+  const std::string* document = body.FindString("documentId");
+  const std::string* origin = body.FindString("documentOrigin");
+  const std::optional<int> tab = body.FindInt("tabId");
+  return document && !document->empty() && *document == identity.document_id &&
+         origin && *origin == identity.document_origin && tab &&
+         *tab == identity.tab_id;
 }
 
 std::optional<std::string> PrepareContextualAssistMenuProbe(

@@ -3,6 +3,8 @@
 // found in the LICENSE file.
 
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/helpers/assist_target.h"
+#include "chrome/browser/magican/host/token_files.h"
 
 #include <optional>
 #include <string>
@@ -211,6 +213,94 @@ TEST(DesktopDutiesTest, BrowserAssistExpiredBeforeDispatchPreservesGenerate) {
       .Run({503, base::DictValue().Set("error", "desktop_helper_timeout")});
   EXPECT_FALSE(published);
   EXPECT_TRUE(queue->IsAssistCurrent(current));
+}
+
+TEST(DesktopDutiesTest, LocalAssistKeepsAProbeAndStaysBehind) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      base::Uuid::GenerateRandomV4().AsLowercaseString(),
+      base::Uuid::GenerateRandomV4().AsLowercaseString());
+  base::ListValue excluded;
+  excluded.Append("Terminal");
+  PublishDesktopDutyQueue(nullptr);
+  EXPECT_FALSE(QueueLocalAssist(/*hud=*/false, /*enabled=*/true, excluded));
+
+  PublishDesktopDutyQueue(queue);
+  host::SetHostGatewayServing(false);
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    host::SetHostGatewayServing(false);
+    PublishDesktopDutyQueue(nullptr);
+  }));
+  const std::string presentation = queue->BeginAssistPresentation();
+  ASSERT_TRUE(queue->InstallAssistProbe(presentation, base::DictValue()));
+  EXPECT_TRUE(queue->IsAssistCurrent(presentation));
+  EXPECT_FALSE(QueueLocalAssist(/*hud=*/false, /*enabled=*/true, excluded));
+  EXPECT_TRUE(queue->IsAssistCurrent(presentation));
+  host::SetHostGatewayServing(true);
+  ASSERT_TRUE(queue->Push(
+      {"desktop.draw", base::DictValue(),
+       base::TimeTicks::Now() + base::Seconds(3),
+       base::BindOnce([](DesktopRouteReply) {})}));
+
+  EXPECT_TRUE(QueueLocalAssist(/*hud=*/false, /*enabled=*/false, excluded));
+  EXPECT_TRUE(queue->IsAssistCurrent(presentation));
+
+  auto first = queue->Take();
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->method, "desktop.draw");
+  auto open = queue->Take();
+  ASSERT_TRUE(open);
+  EXPECT_EQ(open->method, "desktop.assist_open");
+  EXPECT_FALSE(open->reply.is_null());
+  const base::DictValue* body = open->body.FindDict("body");
+  ASSERT_TRUE(body);
+  EXPECT_TRUE(body->empty());
+  EXPECT_FALSE(body->contains("state"));
+  EXPECT_FALSE(body->contains("browserAssistProbe"));
+  EXPECT_FALSE(open->body.contains("browserAssistProbe"));
+  EXPECT_FALSE(open->body.FindString("assist_presentation"));
+  ASSERT_TRUE(open->body.FindBool("enabled").has_value());
+  EXPECT_FALSE(open->body.FindBool("enabled").value());
+  const std::string* display = open->body.FindString("display");
+  ASSERT_TRUE(display);
+  EXPECT_EQ(*display, "menu");
+  const base::ListValue* apps = open->body.FindList("excluded_apps");
+  ASSERT_TRUE(apps);
+  ASSERT_EQ(apps->size(), 1u);
+  EXPECT_EQ((*apps)[0].GetString(), "Terminal");
+
+  EXPECT_TRUE(QueueLocalAssist(/*hud=*/true, /*enabled=*/true, excluded));
+  auto hud = queue->Take();
+  ASSERT_TRUE(hud);
+  EXPECT_EQ(hud->method, "desktop.hud_open");
+  EXPECT_EQ(*hud->body.FindString("label"), "overlay");
+  EXPECT_FALSE(hud->body.FindString("display"));
+  EXPECT_FALSE(hud->body.FindBool("hidden").value_or(true));
+  EXPECT_TRUE(hud->body.FindBool("enabled").value_or(false));
+  EXPECT_TRUE(queue->IsAssistCurrent(presentation));
+
+  queue->Disconnect();
+  EXPECT_FALSE(QueueLocalAssist(/*hud=*/false, /*enabled=*/true, excluded));
+  EXPECT_FALSE(queue->IsAssistCurrent(presentation));
+}
+
+TEST(DesktopDutiesTest, WatchStopsWhenTheListenerIsDown) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      base::Uuid::GenerateRandomV4().AsLowercaseString(),
+      base::Uuid::GenerateRandomV4().AsLowercaseString());
+  PublishDesktopDutyQueue(queue);
+  host::SetHostGatewayServing(false);
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    host::SetHostGatewayServing(false);
+    PublishDesktopDutyQueue(nullptr);
+  }));
+  PostAssistWatch(/*running=*/true, /*paused=*/false);
+  tasks.RunUntilIdle();
+  auto watch = queue->Take();
+  ASSERT_TRUE(watch);
+  EXPECT_EQ(watch->method, kAssistWatchEvent);
+  EXPECT_FALSE(watch->body.FindBool("running").value_or(true));
 }
 
 }  // namespace

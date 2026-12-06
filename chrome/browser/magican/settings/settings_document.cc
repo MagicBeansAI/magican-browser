@@ -1521,6 +1521,60 @@ std::optional<AssistPolicy> ReadAssistPolicy(std::string_view on_disk) {
   return policy;
 }
 
+std::optional<AssistSurfaceConfig> ReadAssistSurfaceConfig(
+    std::string_view on_disk) {
+  const std::optional<AssistPolicy> policy = ReadAssistPolicy(on_disk);
+  if (!policy) {
+    return std::nullopt;
+  }
+  auto doc = Parser(std::string(on_disk)).Parse();
+  if (!doc) {
+    return std::nullopt;
+  }
+  AssistSurfaceConfig config;
+  config.enabled = policy->enabled;
+  config.excluded_apps = policy->excluded_apps;
+  const auto read_bool = [&doc](const char* key, bool& value) {
+    const auto* field = FindField(*doc, "contextual_assist", key);
+    if (!field) {
+      return true;
+    }
+    const auto raw = RawValue(*doc, *field);
+    if (raw != "true" && raw != "false") {
+      return false;
+    }
+    value = raw == "true";
+    return true;
+  };
+  if (!read_bool("show_on_selected_text", config.show_on_selected_text) ||
+      !read_bool("show_in_writable_fields", config.show_in_writable_fields) ||
+      !read_bool("explicit_hotkey_only", config.explicit_hotkey_only)) {
+    return std::nullopt;
+  }
+  if (const auto* field =
+          FindField(*doc, "contextual_assist", "default_personality")) {
+    if (!field->is_string || field->decoded.size() > 128 ||
+        field->decoded.find('\n') != std::string::npos ||
+        field->decoded.find('\0') != std::string::npos) {
+      return std::nullopt;
+    }
+    const std::string personality(
+        base::TrimWhitespaceASCII(field->decoded, base::TRIM_ALL));
+    if (!personality.empty()) {
+      config.default_personality = personality;
+    }
+  }
+  if (const auto* field = FindField(*doc, "network", "magician_port")) {
+    int port = 0;
+    if (!base::StringToInt(RawValue(*doc, *field), &port) || port < 1 ||
+        port > 65535) {
+      return std::nullopt;
+    }
+    config.magician_port = port;
+  }
+  return config;
+}
+
 std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk) {
   if (on_disk.size() > kMaxSettingsDocumentBytes) {
     return std::nullopt;

@@ -49,6 +49,7 @@
 #include "base/uuid.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/helpers/assist_generate.h"
+#include "chrome/browser/magican/helpers/assist_target.h"
 #include "chrome/browser/magican/helpers/capture_upload.h"
 #include "chrome/browser/magican/helpers/checkpoint_capture_stage.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
@@ -58,6 +59,7 @@
 #include "chrome/browser/magican/helpers/voice_checkpoint.h"
 #include "chrome/browser/magican/helpers/voice_gesture_mac.h"
 #include "chrome/browser/magican/helpers/wire.h"
+#include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "content/public/common/content_switches.h"
 
@@ -75,6 +77,10 @@ constexpr base::TimeDelta kMaxBackoff = base::Seconds(30);
 
 constexpr base::TimeDelta kStopGrace = base::Milliseconds(750);
 constexpr base::TimeDelta kLaunchPoll = base::Milliseconds(100);
+
+void OpenLocalAssist(AssistOpen open) {
+  PostLocalAssist(open == AssistOpen::kHud);
+}
 
 void WaitForDeath(NSRunningApplication* app) {
   if (!app || app.isTerminated || app.processIdentifier <= 0) {
@@ -168,6 +174,18 @@ void DispatchEvent(const Message& message,
   if (message.name == kAssistGenerate || message.name == kAssistDismiss) {
     DispatchDesktopAssistEvent(message,
                                base::BindOnce(&RunBrowserAssistGenerate));
+    return;
+  }
+  if (message.name == kAssistProbeEvent) {
+    DispatchDesktopAssistProbe(message.payload);
+    return;
+  }
+  if (message.name == kAssistCatalogEvent) {
+    DispatchDesktopAssistCatalog(message.payload);
+    return;
+  }
+  if (message.name == kAssistConfigEvent) {
+    DispatchDesktopAssistConfig(message.payload);
     return;
   }
   if (message.name == "desktop.shell.request") {
@@ -426,6 +444,7 @@ bool Supervise(Channel& channel,
   };
 
   auto next_ping = base::TimeTicks::Now() + kPingInterval;
+  bool assist_watch_down = false;
   const auto forward_duty = [&request_voice](DesktopRequest& request) {
     if (request.method != "desktop.draw" ||
         Encode({Message::Kind::kRequest, std::numeric_limits<int>::max(),
@@ -497,14 +516,33 @@ bool Supervise(Channel& channel,
       break;
     }
     if (duty_queue) {
+      if (host::HostGatewayServing()) {
+        assist_watch_down = false;
+      } else if (duty_queue->connected() && !assist_watch_down) {
+        assist_watch_down = true;
+        PostAssistWatch(/*running=*/false, /*paused=*/false);
+      }
       if (auto request = duty_queue->Take()) {
-        if (base::TimeTicks::Now() >= request->expires) {
+        const bool local_open =
+            request->method == "desktop.assist_open" ||
+            request->method == "desktop.hud_open";
+        if (local_open && !host::HostGatewayServing()) {
+          if (request->reply) {
+            std::move(request->reply).Run(
+                {503, base::DictValue().Set("error",
+                                            "desktop_helper_unavailable")});
+          }
+        } else if (base::TimeTicks::Now() >= request->expires) {
           if (request->reply) {
             std::move(request->reply)
                 .Run({503, base::DictValue().Set("error",
                                                  "desktop_helper_timeout")});
           }
         } else {
+          if (request->method == kAssistWatchEvent &&
+              !host::HostGatewayServing()) {
+            request->body.Set("running", false);
+          }
           auto result = forward_duty(*request);
           if (request->reply) {
             const int status = !result                                  ? 503
@@ -696,12 +734,25 @@ class SupervisorMac final : public Supervisor {
     }
     if (voice_duty_ == "ptt" || voice_duty_ == "speech" ||
         voice_duty_ == "note") {
-      // Assist stays off until this process owns the host gateway.
+      // One tap, created with assist off. The owner file can turn it on.
+      // A false read does not create another tap.
       gesture_enabled_ = true;
       gesture_tap_ = VoiceGestureTap::Create(
           right_option_, /*assist_enabled=*/false,
           base::BindRepeating(&GestureQueue::Push, gestures_),
-          base::DoNothingAs<void(AssistOpen)>());
+          base::BindRepeating(&OpenLocalAssist));
+      // Right Option stays voice-only, so it does not read the owner file.
+      if (gesture_tap_ && !right_option_) {
+        base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+            base::BindOnce([]() -> bool {
+              return magican::host::BrowserOwnsHostGateway(
+                  magican::host::ResolveGatewayRuntimeRoot());
+            }),
+            base::BindOnce(&SupervisorMac::OnHostGatewayOwner,
+                           weak_factory_.GetWeakPtr()));
+      }
     }
     if (bundled_speech_only) {
       base::ThreadPool::PostTaskAndReplyWithResult(
@@ -716,6 +767,7 @@ class SupervisorMac final : public Supervisor {
 
   ~SupervisorMac() override {
     refresh_.Stop();
+    watch_refresh_.Stop();
     retry_.Stop();
     weak_factory_.InvalidateWeakPtrs();
     StopAttempt();
@@ -748,12 +800,34 @@ class SupervisorMac final : public Supervisor {
   }
 
   void SetShortcutRecording(bool recording) override {
+    recording_ = recording;
     if (gesture_tap_) {
       gesture_tap_->SetRecording(recording);
+    }
+    if (assist_owned_) {
+      PostAssistWatch(host::HostGatewayServing(), recording_);
     }
   }
 
  private:
+  void OnHostGatewayOwner(bool owns) {
+    if (!owns || !gesture_tap_ || assist_owned_) {
+      return;
+    }
+    // The marker is desired ownership. Opens still require the accept loop.
+    gesture_tap_->EnableAssist();
+    assist_owned_ = true;
+    PostAssistWatch(host::HostGatewayServing(), recording_);
+    watch_refresh_.Start(FROM_HERE, base::Seconds(5), this,
+                         &SupervisorMac::RefreshAssistWatch);
+  }
+
+  void RefreshAssistWatch() {
+    if (assist_owned_) {
+      PostAssistWatch(host::HostGatewayServing(), recording_);
+    }
+  }
+
   void StartBundledSpeech(bool helper_exists) {
     if (helper_exists) {
       Start();
@@ -826,11 +900,29 @@ class SupervisorMac final : public Supervisor {
     right_option_ = gesture_enabled_ && arming.right_option;
     gesture_tap_.reset();
     if (gesture_enabled_) {
-      // Assist stays off until this process owns the host gateway.
+      // One tap, created with assist off. The owner file can turn it on.
+      // A false read does not create another tap.
       gesture_tap_ = VoiceGestureTap::Create(
           right_option_, /*assist_enabled=*/false,
           base::BindRepeating(&GestureQueue::Push, gestures_),
-          base::DoNothingAs<void(AssistOpen)>());
+          base::BindRepeating(&OpenLocalAssist));
+      // Right Option stays voice-only, so it does not read the owner file.
+      // A replacement tap keeps an ownership the browser already confirmed.
+      if (gesture_tap_ && !right_option_) {
+        if (assist_owned_) {
+          gesture_tap_->EnableAssist();
+        } else {
+          base::ThreadPool::PostTaskAndReplyWithResult(
+              FROM_HERE,
+              {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+              base::BindOnce([]() -> bool {
+                return magican::host::BrowserOwnsHostGateway(
+                    magican::host::ResolveGatewayRuntimeRoot());
+              }),
+              base::BindOnce(&SupervisorMac::OnHostGatewayOwner,
+                             weak_factory_.GetWeakPtr()));
+        }
+      }
     }
   }
 
@@ -953,6 +1045,8 @@ class SupervisorMac final : public Supervisor {
       base::MakeRefCounted<GestureQueue>();
   std::unique_ptr<VoiceGestureTap> gesture_tap_;
   bool gesture_enabled_ = false;
+  bool assist_owned_ = false;
+  bool recording_ = false;
   bool started_ = false;
   bool launching_ = false;
   uint64_t arming_generation_ = 0;
@@ -961,6 +1055,7 @@ class SupervisorMac final : public Supervisor {
   base::ScopedFD control_;
   base::OneShotTimer retry_;
   base::RepeatingTimer refresh_;
+  base::RepeatingTimer watch_refresh_;
   base::TimeDelta backoff_ = kInitialBackoff;
   base::WeakPtrFactory<SupervisorMac> weak_factory_{this};
 };

@@ -5,12 +5,14 @@
 #include "chrome/browser/magican/helpers/surfaces_mac.h"
 
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <WebKit/WebKit.h>
 #include <dispatch/dispatch.h>
 #include <stdint.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -29,11 +31,14 @@
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
+#include "base/no_destructor.h"
+#include "base/synchronization/lock.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/helpers/assist_bridge.h"
+#include "chrome/browser/magican/helpers/assist_target_mac.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/permission_preflight_mac.h"
 #include "chrome/browser/magican/helpers/surface_assets_mac.h"
@@ -312,6 +317,8 @@ class HelperNotifications final : public os::Notifications {
 
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
 }  // namespace
+
+void NoteAssistMenuOpen(bool open);
 }  // namespace magican::helpers
 
 @interface MagicanDesktopSurface : NSObject <NSWindowDelegate,
@@ -344,6 +351,12 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 - (BOOL)drawBatch:(const base::DictValue&)batch;
 - (void)placeAssist:(const base::DictValue&)body
        presentation:(NSString*)presentation;
+- (void)insertContextualText:(NSString*)text
+                       reply:(void (^)(id, NSString*))reply;
+- (void)finishInsert:(BOOL)ok
+              reason:(NSString*)reason
+         returnFocus:(BOOL)returnFocus;
+- (void)abortInsert;
 - (void)finishAssist:(const base::DictValue&)payload;
 - (void)dismissAssistPresentation;
 - (void)finishCapture:(const base::DictValue&)payload;
@@ -358,6 +371,17 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
                        args:(NSDictionary*)args
                       reply:(void (^)(id, NSString*))reply;
 - (void)finishShellCommand:(NSString*)request ok:(BOOL)ok;
+- (NSString*)holdAssistReply:(NSMutableDictionary<NSString*, id>*)replies
+                       reply:(void (^)(id, NSString*))reply
+                       event:(const char*)event;
+- (void)replyLocalCatalog:(void (^)(id, NSString*))reply;
+- (void)requestAssistCatalog:(void (^)(id, NSString*))reply;
+- (void)requestAssistConfig:(void (^)(id, NSString*))reply;
+- (void)finishAssistCatalog:(NSString*)request states:(id)states;
+- (void)finishAssistConfig:(NSString*)request ok:(BOOL)ok config:(id)config;
+- (BOOL)assistMenuOpen;
+- (void)showAssistChip:(const base::DictValue&)body;
+- (void)hideAssistChip;
 - (void)updateNotchRuns:(NSArray*)runs;
 - (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count;
 - (base::DictValue)status;
@@ -394,9 +418,18 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   NSMutableDictionary<NSNumber*, NSString*>* _subscriptions;
   NSMutableDictionary<NSString*, id>* _latest;
   NSMutableDictionary<NSString*, id>* _shellReplies;
+  NSMutableDictionary<NSString*, id>* _catalogReplies;
+  NSMutableDictionary<NSString*, id>* _configReplies;
   NSString* _assistPresentation;
   NSString* _assistRequest;
   void (^_assistReply)(id, NSString*);
+  std::optional<magican::helpers::InsertionTarget> _boundTarget;
+  BOOL _inserting;
+  NSUInteger _insertGeneration;
+  // Tickets this surface still holds. The transaction also lives on the
+  // ticket, so a recreated surface waits for that restore.
+  NSUInteger _pasteTickets;
+  void (^_insertReply)(id, NSString*);
   base::DictValue _selection;
   magican::helpers::SurfaceStateCallback _emitState;
   NSUInteger _blackboardGeneration;
@@ -530,6 +563,8 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   }
   _spec = &spec;
   _shellReplies = [[NSMutableDictionary alloc] init];
+  _catalogReplies = [[NSMutableDictionary alloc] init];
+  _configReplies = [[NSMutableDictionary alloc] init];
 #if defined(MAGICAN_HELPER_HAS_VOICE)
   if (spec.kind == Kind::kOrb) {
     _orb.reset(magican_orb_create());
@@ -765,6 +800,8 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 
 - (void)hideWithState:(NSString*)state {
   if (_spec->kind == Kind::kAssist) {
+    magican::helpers::NoteAssistMenuOpen(false);
+    [self abortInsert];
     [self dismissAssistPresentation];
   }
   _wantsVisible = NO;
@@ -804,10 +841,23 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 
 - (void)dispose {
   _disposed = YES;
+  [self abortInsert];
   [self finishCapture:base::DictValue().Set("capture_id", _captureId)];
   _browserPresented = NO;
   for (NSString* key in [_shellReplies.allKeys copy]) {
     [self finishShellCommand:key ok:NO];
+  }
+  for (NSString* key in [_catalogReplies.allKeys copy]) {
+    id stored = _catalogReplies[key];
+    [_catalogReplies removeObjectForKey:key];
+    void (^reply)(id, NSString*) = stored;
+    reply(nil, @"Desktop surface command unavailable");
+  }
+  for (NSString* key in [_configReplies.allKeys copy]) {
+    id stored = _configReplies[key];
+    [_configReplies removeObjectForKey:key];
+    void (^reply)(id, NSString*) = stored;
+    reply(nil, @"Desktop surface command unavailable");
   }
   [NSNotificationCenter.defaultCenter removeObserver:self];
   [self hide];
@@ -864,6 +914,10 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 
 - (void)windowDidResignKey:(NSNotification*)notification {
   if (_spec->kind == Kind::kAssist) {
+    // An insert resigns key on purpose. Do not treat that as focus loss.
+    if (_inserting) {
+      return;
+    }
     _panel.admitsKey = NO;
   }
   if (_blackboard) {
@@ -1078,7 +1132,9 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 
 - (void)placeAssist:(const base::DictValue&)body
        presentation:(NSString*)presentation {
+  [self abortInsert];
   [self dismissAssistPresentation];
+  _boundTarget = magican::helpers::InsertionTargetFromBody(body);
   _assistPresentation = [presentation copy];
   const auto x = body.FindDouble("anchorX");
   const auto y = body.FindDouble("anchorY");
@@ -1101,12 +1157,139 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   _screen = screen;
   _anchor = center;
   _expanded = YES;
+  magican::helpers::NoteAssistMenuOpen(true);
   const NSSize size = NSMakeSize(456, 520);
   const NSPoint origin =
       NSMakePoint(center.x - size.width / 2, center.y - size.height / 2);
   [_panel resizeAssistToFrame:FitAt(screen.visibleFrame, origin, size)];
   _browserPresented = YES;
   [self show];
+}
+
+- (void)finishInsert:(BOOL)ok
+              reason:(NSString*)reason
+         returnFocus:(BOOL)returnFocus {
+  if (!_inserting) {
+    return;
+  }
+  _inserting = NO;
+  ++_insertGeneration;
+  if (returnFocus && !_disposed && _wantsVisible) {
+    _panel.admitsKey = YES;
+    [_panel makeKeyAndOrderFront:nil];
+  }
+  void (^reply)(id, NSString*) = _insertReply;
+  _insertReply = nil;
+  if (!reply) {
+    return;
+  }
+  if (ok) {
+    reply(@{@"ok" : @YES}, nil);
+    return;
+  }
+  reply(@{@"ok" : @NO,
+          @"reason" : reason ?: @"nothing was inserted"},
+        nil);
+}
+
+- (void)abortInsert {
+  [self finishInsert:NO
+              reason:@"This Assist presentation ended."
+         returnFocus:NO];
+}
+
+- (void)insertContextualText:(NSString*)text
+                       reply:(void (^)(id, NSString*))reply {
+  if (_inserting || _pasteTickets > 0 ||
+      magican::helpers::PasteboardTicket::TransactionOutstanding()) {
+    reply(@{@"ok" : @NO, @"reason" : @"an insert is already in progress"},
+          nil);
+    return;
+  }
+  if (_disposed || !_wantsVisible || !_boundTarget) {
+    reply(@{@"ok" : @NO, @"reason" : @"no insertion target is bound"}, nil);
+    return;
+  }
+  const std::string trimmed(base::TrimWhitespaceASCII(
+      base::SysNSStringToUTF8(text), base::TRIM_ALL));
+  if (trimmed.empty()) {
+    reply(@{@"ok" : @NO, @"reason" : @"nothing to insert"}, nil);
+    return;
+  }
+  if (trimmed.size() > 100000) {
+    reply(@{@"ok" : @NO, @"reason" : @"text is too long"}, nil);
+    return;
+  }
+  _inserting = YES;
+  const NSUInteger generation = ++_insertGeneration;
+  _insertReply = [reply copy];
+  NSString* staged = base::SysUTF8ToNSString(trimmed);
+  const magican::helpers::InsertionTarget bound = *_boundTarget;
+  // Resign key before the delay so a focus-lost event sees the flag.
+  [self stopTakingKeys];
+  __weak MagicanDesktopSurface* weak = self;
+  constexpr int64_t kFocusSettleNs = 90 * NSEC_PER_MSEC;
+  constexpr int64_t kPasteSettleNs = 160 * NSEC_PER_MSEC;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kFocusSettleNs),
+                 dispatch_get_main_queue(), ^{
+                   MagicanDesktopSurface* surface = weak;
+                   if (!surface || surface->_disposed ||
+                       surface->_insertGeneration != generation) {
+                     return;
+                   }
+                   const std::string utf8 = base::SysNSStringToUTF8(staged);
+                   const auto front = magican::helpers::ReadInsertionFocus();
+                   const bool secure =
+                       front && front->security_verified &&
+                       magican::helpers::IsSecureTextRole(front->role,
+                                                          front->subrole);
+                   const bool matches =
+                       front && magican::helpers::InsertionTargetMatches(
+                                    *front, bound);
+                   if (magican::helpers::DecidePaste(true, utf8, matches,
+                                                     secure) !=
+                       magican::helpers::PasteDecision::kStage) {
+                     NSString* reason =
+                         secure ? @"secure field — nothing was inserted"
+                                : @"focus moved — nothing was inserted";
+                     [surface finishInsert:NO reason:reason returnFocus:YES];
+                     return;
+                   }
+                   auto ticket =
+                       magican::helpers::PasteboardTicket::StageAndPaste(
+                           utf8, bound);
+                   if (!ticket) {
+                     [surface finishInsert:NO
+                                    reason:@"could not stage the paste"
+                               returnFocus:YES];
+                     return;
+                   }
+                   // The settle block owns the ticket. Hiding the surface
+                   // must not restore the clipboard before this runs, and a
+                   // new insert must not snapshot this staged draft.
+                   surface->_pasteTickets += 1;
+                   auto* held = new magican::helpers::PasteboardTicket(
+                       std::move(*ticket));
+                   dispatch_after(
+                       dispatch_time(DISPATCH_TIME_NOW, kPasteSettleNs),
+                       dispatch_get_main_queue(), ^{
+                         std::unique_ptr<magican::helpers::PasteboardTicket>
+                             owner(held);
+                         owner->Restore();
+                         MagicanDesktopSurface* later = weak;
+                         if (later && later->_pasteTickets > 0) {
+                           later->_pasteTickets -= 1;
+                         }
+                         if (!later || later->_disposed ||
+                             later->_insertGeneration != generation) {
+                           return;
+                         }
+                         [later finishInsert:NO
+                                      reason:@"paste was staged; insertion "
+                                             @"was not confirmed"
+                                 returnFocus:NO];
+                       });
+                 });
 }
 
 - (base::DictValue)status {
@@ -1349,6 +1532,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
           return nil;
         }
         _expanded = expanded.boolValue;
+        magican::helpers::NoteAssistMenuOpen(_expanded);
         [_panel resizeAssistToFrame:FrameFor(*_spec, _screen, _expanded,
                                              _notifyHeight, _anchor)];
         return NSNull.null;
@@ -1649,6 +1833,152 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   reply(ok ? NSNull.null : nil, ok ? nil : @"Browser shell refused the action");
 }
 
+- (NSString*)holdAssistReply:(NSMutableDictionary<NSString*, id>*)replies
+                       reply:(void (^)(id, NSString*))reply
+                       event:(const char*)event {
+  if (!_emitEvent || replies.count >= 8) {
+    return nil;
+  }
+  const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  NSString* key = base::SysUTF8ToNSString(id);
+  replies[key] = [reply copy];
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0, event,
+                  base::DictValue()
+                      .Set("id", id)
+                      .Set("label", base::SysNSStringToUTF8(_spec->label))
+                      .Set("lease", base::SysNSStringToUTF8(_lease))});
+  return key;
+}
+
+- (void)replyLocalCatalog:(void (^)(id, NSString*))reply {
+  id local =
+      JSONValue(base::Value(magican::helpers::LocalAssistCatalog()));
+  if ([local isKindOfClass:NSArray.class]) {
+    reply(local, nil);
+    return;
+  }
+  reply(nil, @"Desktop surface command unavailable");
+}
+
+- (void)requestAssistCatalog:(void (^)(id, NSString*))reply {
+  NSString* key = [self holdAssistReply:_catalogReplies
+                                  reply:reply
+                                  event:magican::helpers::kAssistCatalogEvent];
+  if (!key) {
+    [self replyLocalCatalog:reply];
+    return;
+  }
+  __weak MagicanDesktopSurface* weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   [weak finishAssistCatalog:key states:nil];
+                 });
+}
+
+- (void)requestAssistConfig:(void (^)(id, NSString*))reply {
+  NSString* key = [self holdAssistReply:_configReplies
+                                  reply:reply
+                                  event:magican::helpers::kAssistConfigEvent];
+  if (!key) {
+    reply(nil, @"Desktop surface command unavailable");
+    return;
+  }
+  __weak MagicanDesktopSurface* weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   [weak finishAssistConfig:key ok:NO config:nil];
+                 });
+}
+
+- (void)finishAssistCatalog:(NSString*)request states:(id)states {
+  id stored = _catalogReplies[request];
+  if (!stored) {
+    return;
+  }
+  void (^reply)(id, NSString*) = stored;
+  [_catalogReplies removeObjectForKey:request];
+  if ([states isKindOfClass:NSArray.class]) {
+    reply(states, nil);
+    return;
+  }
+  [self replyLocalCatalog:reply];
+}
+
+- (void)finishAssistConfig:(NSString*)request ok:(BOOL)ok config:(id)config {
+  id stored = _configReplies[request];
+  if (!stored) {
+    return;
+  }
+  void (^reply)(id, NSString*) = stored;
+  [_configReplies removeObjectForKey:request];
+  if (ok && [config isKindOfClass:NSDictionary.class]) {
+    reply(config, nil);
+    return;
+  }
+  reply(nil, @"Desktop surface command unavailable");
+}
+
+- (BOOL)assistMenuOpen {
+  return _spec->kind == Kind::kAssist && _expanded && _wantsVisible &&
+         _panel.visible && !_disposed;
+}
+
+- (void)hideAssistChip {
+  if (_disposed || [self assistMenuOpen] || !_wantsVisible) {
+    return;
+  }
+  [self hide];
+}
+
+- (void)showAssistChip:(const base::DictValue&)body {
+  if (_disposed || _spec->kind != Kind::kAssist || [self assistMenuOpen]) {
+    return;
+  }
+  NSPoint cursor = NSEvent.mouseLocation;
+  NSScreen* screen = nil;
+  for (NSScreen* candidate in NSScreen.screens) {
+    if (NSMouseInRect(cursor, candidate.frame, NO)) {
+      screen = candidate;
+      break;
+    }
+  }
+  if (!screen) {
+    screen = NSScreen.screens.firstObject;
+  }
+  if (!screen) {
+    return;
+  }
+  _boundTarget = magican::helpers::InsertionTargetFromBody(body);
+  _screen = screen;
+  _anchor = cursor;
+  _expanded = NO;
+  [_panel resizeAssistToFrame:FrameFor(*_spec, screen, false, _notifyHeight,
+                                       cursor)];
+  _browserPresented = YES;
+  [self show];
+  [self acceptBrowserEvent:@"contextual-assist-display"
+                   payload:@{@"display" : @"chip"}];
+  base::DictValue page;
+  if (const auto* state = body.FindString("state")) {
+    page.Set("state", *state);
+  }
+  if (const auto* name = body.FindString("app")) {
+    page.Set("app", *name);
+  }
+  if (const auto* title = body.FindString("windowTitle")) {
+    page.Set("window_title", *title);
+  }
+  if (const auto* source = body.FindString("source")) {
+    page.Set("source", *source);
+  }
+  if (const auto* text = body.FindString("contextText");
+      text && !text->empty()) {
+    page.Set("context_text", *text);
+  }
+  [self acceptBrowserEvent:@"contextual-assist-target"
+                   payload:JSONValue(base::Value(std::move(page)))];
+}
+
 - (void)userContentController:(WKUserContentController*)controller
       didReceiveScriptMessage:(WKScriptMessage*)message
                  replyHandler:(void (^)(id, NSString*))reply {
@@ -1672,9 +2002,46 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
     [self startCapture:args reply:reply];
     return;
   }
+  if (_spec->kind == Kind::kAssist &&
+      [command isEqualToString:@"insert_contextual_text"]) {
+    NSString* text = base::apple::ObjCCast<NSString>(args[@"text"]);
+    [self insertContextualText:text reply:reply];
+    return;
+  }
   if (_spec->kind == Kind::kAssist && args &&
       [command isEqualToString:@"invoke_contextual_assist_action"]) {
     [self generateAssist:args reply:reply];
+    return;
+  }
+  if (_spec->kind == Kind::kAssist &&
+      [command isEqualToString:@"get_contextual_assist_action_catalog"]) {
+    [self requestAssistCatalog:reply];
+    return;
+  }
+  if (_spec->kind == Kind::kAssist &&
+      [command isEqualToString:@"get_config"]) {
+    [self requestAssistConfig:reply];
+    return;
+  }
+  if (_spec->kind == Kind::kAssist &&
+      [command isEqualToString:@"get_contextual_assist_permission_status"]) {
+    reply(@{@"axTrusted" : @(AXIsProcessTrusted())}, nil);
+    return;
+  }
+  if (_spec->kind == Kind::kAssist &&
+      [command isEqualToString:@"open_desktop_permission_settings"]) {
+    NSString* key = base::apple::ObjCCast<NSString>(args[@"permissionKey"]);
+    if (![key isEqualToString:@"accessibility"]) {
+      reply(nil, @"Desktop surface command unavailable");
+      return;
+    }
+    NSURL* url = [NSURL URLWithString:
+                             @"x-apple.systempreferences:"
+                             @"com.apple.preference.security?"
+                             @"Privacy_Accessibility"];
+    const BOOL opened = [NSWorkspace.sharedWorkspace openURL:url];
+    reply(opened ? NSNull.null : nil,
+          opened ? nil : @"Desktop surface command unavailable");
     return;
   }
   if (command && args &&
@@ -1844,10 +2211,37 @@ std::string Text(const base::DictValue& body, std::string_view key) {
                : std::string();
 }
 
+bool AppExcluded(const base::DictValue& params, std::string_view app) {
+  const auto* excluded = params.FindList("excluded_apps");
+  if (!excluded) {
+    return false;
+  }
+  for (const auto& item : *excluded) {
+    if (item.is_string() &&
+        base::EqualsCaseInsensitiveASCII(item.GetString(), app)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// A hotkey sets display menu and sends no target. An open that already has
+// a state is the browser's follow-up, or an HTTP open, and is not read again.
+bool UntargetedHotkey(const base::DictValue& params,
+                      const base::DictValue& body) {
+  const auto* display = params.FindString("display");
+  if (!display || *display != "menu") {
+    return false;
+  }
+  return !body.FindString("state") && !body.Find("hasSelection") &&
+         !body.Find("editable") && !body.FindString("contextText");
+}
+
 std::string AssistState(const base::DictValue& body) {
   auto state = Text(body, "state");
   if (state == "selection" || state == "selection-field" || state == "draft" ||
-      state == "empty-context" || state == "page-context") {
+      state == "empty-context" || state == "page-context" ||
+      state == "empty-no-context" || state == "files") {
     return state;
   }
   const bool selection = body.FindBool("hasSelection").value_or(false);
@@ -1858,7 +2252,258 @@ std::string AssistState(const base::DictValue& body) {
   return editable ? "empty-context" : "";
 }
 
+constexpr int64_t kChipPollNs = 300 * NSEC_PER_MSEC;
+
+struct ChipWatch {
+  base::Lock lock;
+  bool started GUARDED_BY(lock) = false;
+  bool running GUARDED_BY(lock) = false;
+  bool paused GUARDED_BY(lock) = false;
+  bool menu_open GUARDED_BY(lock) = false;
+  bool reset GUARDED_BY(lock) = false;
+  ChipPolicy policy GUARDED_BY(lock);
+  std::string lease GUARDED_BY(lock);
+  SurfaceStateCallback emit_state GUARDED_BY(lock);
+  base::RepeatingCallback<void(Message)> emit_event GUARDED_BY(lock);
+  // Touched only on the chip queue.
+  ChipTrack track;
+};
+
+ChipWatch& GetChipWatch() {
+  static base::NoDestructor<ChipWatch> watch;
+  return *watch;
+}
+
+dispatch_queue_t ChipQueue() {
+  static dispatch_queue_t queue;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    queue = dispatch_queue_create("ai.magicbeans.magican.assist-chip",
+                                  DISPATCH_QUEUE_SERIAL);
+  });
+  return queue;
+}
+
+void PollAssistChip();
+
+void ScheduleChipPoll() {
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kChipPollNs), ChipQueue(), ^{
+    PollAssistChip();
+  });
+}
+
+void SetAssistMenuOpen(bool open) {
+  auto& watch = GetChipWatch();
+  base::AutoLock lock(watch.lock);
+  if (watch.menu_open == open) {
+    return;
+  }
+  watch.menu_open = open;
+  watch.reset = true;
+}
+
+void DeliverChipOnMain(std::string lease,
+                       ChipMotion motion,
+                       base::DictValue body) {
+  if (!NSThread.isMainThread) {
+    return;
+  }
+  SurfaceStateCallback emit_state;
+  base::RepeatingCallback<void(Message)> emit_event;
+  {
+    auto& watch = GetChipWatch();
+    base::AutoLock lock(watch.lock);
+    if (!watch.running || watch.paused || watch.menu_open ||
+        watch.lease != lease) {
+      return;
+    }
+    emit_state = watch.emit_state;
+    emit_event = watch.emit_event;
+  }
+  MagicanDesktopSurface* surface = Surfaces()[@"contextual-assist"];
+  NSString* lease_text = base::SysUTF8ToNSString(lease);
+  if (surface && ![surface.lease isEqualToString:lease_text]) {
+    return;
+  }
+  if (motion == ChipMotion::kHide) {
+    [surface hideAssistChip];
+    return;
+  }
+  if (motion != ChipMotion::kShow) {
+    return;
+  }
+  if (!surface) {
+    if (NSScreen.screens.count == 0) {
+      return;
+    }
+    auto acquire = base::DictValue()
+                       .Set("label", "contextual-assist")
+                       .Set("lease", lease)
+                       .Set("hidden", true);
+    HandleSurfaceRequest({Message::Kind::kRequest, 0, "surface.acquire",
+                          std::move(acquire)},
+                         emit_state, emit_event);
+    surface = Surfaces()[@"contextual-assist"];
+  }
+  if (!surface || ![surface.lease isEqualToString:lease_text]) {
+    return;
+  }
+  [surface showAssistChip:body];
+}
+
+void PollAssistChip() {
+  @autoreleasepool {
+    bool reset = false;
+    bool menu = false;
+    bool run = false;
+    bool paused = false;
+    ChipPolicy policy;
+    std::string lease;
+    {
+      auto& watch = GetChipWatch();
+      base::AutoLock lock(watch.lock);
+      reset = watch.reset;
+      watch.reset = false;
+      menu = watch.menu_open;
+      run = watch.running;
+      paused = watch.paused;
+      policy = watch.policy;
+      lease = watch.lease;
+    }
+    if (reset || menu) {
+      GetChipWatch().track = {};
+    }
+    if (reset || menu || !run || paused || lease.empty()) {
+      ScheduleChipPoll();
+      return;
+    }
+    ChipSample sample;
+    if (std::optional<FrontApp> front = ReadChipFrontmost(policy)) {
+      sample = SampleChipTarget(*front, policy);
+    }
+    const ChipMotion motion =
+        TrackChip(GetChipWatch().track, sample.show, sample.key,
+                  base::TimeTicks::Now());
+    if (motion == ChipMotion::kHold) {
+      ScheduleChipPoll();
+      return;
+    }
+    auto* owned = new base::DictValue(std::move(sample.body));
+    auto* pending =
+        new std::pair<std::string, ChipMotion>(std::move(lease), motion);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      std::unique_ptr<std::pair<std::string, ChipMotion>> state(pending);
+      std::unique_ptr<base::DictValue> body(owned);
+      DeliverChipOnMain(std::move(state->first), state->second,
+                        std::move(*body));
+    });
+    ScheduleChipPoll();
+  }
+}
+
+bool SameChipPolicy(const ChipPolicy& left, const ChipPolicy& right) {
+  return left.enabled == right.enabled &&
+         left.show_on_selected_text == right.show_on_selected_text &&
+         left.show_in_writable_fields == right.show_in_writable_fields &&
+         left.explicit_hotkey_only == right.explicit_hotkey_only &&
+         left.excluded_apps == right.excluded_apps;
+}
+
+void ApplyAssistWatch(
+    const base::DictValue& params,
+    const SurfaceStateCallback& emit_state,
+    const base::RepeatingCallback<void(Message)>& emit_event) {
+  const auto* lease = params.FindString("lease");
+  if (!lease || !ValidLease(*lease)) {
+    return;
+  }
+  MagicanDesktopSurface* surface = Surfaces()[@"contextual-assist"];
+  if (surface &&
+      ![surface.lease isEqualToString:base::SysUTF8ToNSString(*lease)]) {
+    return;
+  }
+  const bool running = params.FindBool("running").value_or(false);
+  const bool paused = params.FindBool("paused").value_or(false);
+  ChipPolicy policy;
+  if (running) {
+    policy.enabled = params.FindBool("enabled").value_or(false);
+    policy.show_on_selected_text =
+        params.FindBool("show_on_selected_text").value_or(false);
+    policy.show_in_writable_fields =
+        params.FindBool("show_in_writable_fields").value_or(false);
+    policy.explicit_hotkey_only =
+        params.FindBool("explicit_hotkey_only").value_or(false);
+    if (const auto* excluded = params.FindList("excluded_apps")) {
+      for (const auto& item : *excluded) {
+        if (item.is_string()) {
+          policy.excluded_apps.push_back(item.GetString());
+        }
+      }
+    }
+  }
+  bool start = false;
+  {
+    auto& watch = GetChipWatch();
+    base::AutoLock lock(watch.lock);
+    const bool changed =
+        watch.running != running || watch.paused != paused ||
+        watch.lease != *lease || !SameChipPolicy(watch.policy, policy);
+    watch.running = running;
+    watch.paused = paused;
+    watch.lease = *lease;
+    watch.policy = std::move(policy);
+    watch.emit_state = emit_state;
+    watch.emit_event = emit_event;
+    if (changed) {
+      watch.reset = true;
+    }
+    if (!watch.started && running) {
+      watch.started = true;
+      start = true;
+    }
+  }
+  if (!running) {
+    [surface hideAssistChip];
+  }
+  if (start) {
+    dispatch_async(ChipQueue(), ^{
+      PollAssistChip();
+    });
+  }
+}
+
+Message FinishAssistBrowserReply(const Message& request) {
+  const auto& params = request.payload;
+  const auto* label = params.FindString("label");
+  const auto* lease = params.FindString("lease");
+  const auto* request_id = params.FindString("id");
+  if (!label || !lease || !request_id || !ValidLease(*lease)) {
+    return Failure(request, "invalid_assist_reply");
+  }
+  MagicanDesktopSurface* surface =
+      Surfaces()[base::SysUTF8ToNSString(*label)];
+  if (![surface.lease isEqualToString:base::SysUTF8ToNSString(*lease)]) {
+    return Failure(request, "surface_lease_refused");
+  }
+  NSString* key = base::SysUTF8ToNSString(*request_id);
+  if (request.name == kAssistCatalogResultEvent) {
+    const auto* states = params.FindList("states");
+    id payload = states ? JSONValue(base::Value(states->Clone())) : nil;
+    [surface finishAssistCatalog:key states:payload];
+  } else {
+    const bool ok = params.FindBool("ok").value_or(false);
+    const auto* config = params.FindDict("config");
+    id payload = config ? JSONValue(base::Value(config->Clone())) : nil;
+    [surface finishAssistConfig:key ok:ok config:payload];
+  }
+  return {Message::Kind::kResult, request.id, {}, {}};
+}
+
 }  // namespace
+
+void NoteAssistMenuOpen(bool open) {
+  SetAssistMenuOpen(open);
+}
 
 Message HandleSurfaceRequest(
     const Message& request,
@@ -1910,6 +2555,53 @@ Message HandleSurfaceRequest(
     return {Message::Kind::kResult, request.id, {}, {}};
   }
 
+  if (request.name == kAssistWatchEvent) {
+    ApplyAssistWatch(params, emit_state, emit_event);
+    return {Message::Kind::kResult, request.id, {}, {}};
+  }
+  if (request.name == kAssistCatalogResultEvent ||
+      request.name == kAssistConfigResultEvent) {
+    return FinishAssistBrowserReply(request);
+  }
+
+  if (request.name == "desktop.hud_open") {
+    const auto* hud_lease = params.FindString("lease");
+    if (!params.FindBool("enabled").value_or(false)) {
+      return {Message::Kind::kResult, request.id, {},
+              base::DictValue().Set("ok", false).Set("reason", "disabled")};
+    }
+    if (!hud_lease || !ValidLease(*hud_lease) || NSScreen.screens.count == 0) {
+      return Failure(request, "desktop_body_or_display_unavailable");
+    }
+    NSString* lease_text = base::SysUTF8ToNSString(*hud_lease);
+    MagicanDesktopSurface* hud = Surfaces()[@"overlay"];
+    if (hud && ![hud.lease isEqualToString:lease_text]) {
+      return Failure(request, "surface_owned");
+    }
+    if (!hud) {
+      auto acquire = base::DictValue()
+                         .Set("label", "overlay")
+                         .Set("lease", *hud_lease)
+                         .Set("hidden", false);
+      auto result = HandleSurfaceRequest(
+          {Message::Kind::kRequest, request.id, "surface.acquire",
+           std::move(acquire)},
+          emit_state, emit_event);
+      if (result.kind != Message::Kind::kResult) {
+        return result;
+      }
+      hud = Surfaces()[@"overlay"];
+    } else {
+      hud.browserPresented = YES;
+      [hud show];
+    }
+    if (!hud) {
+      return Failure(request, "surface_unavailable");
+    }
+    return {Message::Kind::kResult, request.id, {},
+            base::DictValue().Set("ok", true)};
+  }
+
   if (request.name.starts_with("desktop.")) {
     const auto* body = params.FindDict("body");
     const auto* duty_lease = params.FindString("lease");
@@ -1918,11 +2610,15 @@ Message HandleSurfaceRequest(
       return Failure(request, "desktop_body_or_display_unavailable");
     }
     const bool assist = request.name == "desktop.assist_open";
+    base::DictValue hotkey_body;
+    const base::DictValue* open_body = body;
     NSString* label = assist ? @"contextual-assist" : @"draw-overlay";
     MagicanDesktopSurface* surface = Surfaces()[label];
     std::optional<base::DictValue> draw;
     base::DictValue event;
     std::string state;
+    // HTTP callers omit this and stay on the menu. The hotkey sets it.
+    std::string display = "menu";
     if (assist) {
       auto refusal = [&](const char* reason) -> Message {
         return {Message::Kind::kResult,
@@ -1946,18 +2642,69 @@ Message HandleSurfaceRequest(
           return Failure(request, "invalid_assist_payload");
         }
       }
-      const auto app = Text(*body, "app");
-      if (const auto* excluded = params.FindList("excluded_apps")) {
-        for (const auto& item : *excluded) {
-          if (item.is_string() &&
-              base::EqualsCaseInsensitiveASCII(item.GetString(), app)) {
-            return refusal("excluded_app");
+      if (UntargetedHotkey(params, *body)) {
+        auto front = ReadFrontIdentity();
+        if (!front || front->pid <= 0 || front->app.empty() ||
+            front->pid == getpid() || front->bundle_id == kHelperBundleId) {
+          return refusal("ineligible");
+        }
+        if (AppExcluded(params, front->app)) {
+          return refusal("excluded_app");
+        }
+        // Finder Automation is not approved on this helper yet.
+        if (front->bundle_id == kFinderBundleId) {
+          return refusal("ineligible");
+        }
+        CollectHotkeyTarget(*front);
+        if (front->bundle_id == kBrowserBundleId) {
+          if (front->window_title.empty() || front->window_key.empty()) {
+            return refusal("ineligible");
           }
+          if (!emit_event) {
+            return refusal("ineligible");
+          }
+          base::DictValue payload;
+          payload.Set("display", "menu");
+          payload.Set("app", front->app);
+          payload.Set("windowTitle", front->window_title);
+          payload.Set("windowKey", front->window_key);
+          payload.Set("bundleId", front->bundle_id);
+          payload.Set("pid", front->pid);
+          emit_event.Run({Message::Kind::kEvent, 0, kAssistProbeEvent,
+                          std::move(payload)});
+          return {Message::Kind::kResult, request.id, {},
+                  base::DictValue().Set("ok", true).Set("deferred", true)};
+        }
+        if (!front->security_verified ||
+            IsSecureTextRole(front->role, front->subrole)) {
+          return refusal("ineligible");
+        }
+        HotkeyOpen open = DecideHotkey(*front);
+        if (open.decision != HotkeyDecision::kOpen) {
+          return refusal("ineligible");
+        }
+        AttachInsertionFields(open.body, *front);
+        hotkey_body = std::move(open.body);
+        open_body = &hotkey_body;
+      } else if (ClaimsBrowserAdmission(*open_body)) {
+        // The queued body is a copy. A same-window document change cannot
+        // revoke it, so BrowserAdmissionHolds does not open this.
+        if (!BrowserAdmissionHolds(*open_body, FrontApp())) {
+          return refusal("target_changed");
         }
       }
-      state = AssistState(*body);
+      if (AppExcluded(params, Text(*open_body, "app"))) {
+        return refusal("excluded_app");
+      }
+      state = AssistState(*open_body);
       if (state.empty()) {
         return refusal("ineligible");
+      }
+      if (const auto* requested = params.FindString("display")) {
+        if (*requested != "menu") {
+          return refusal("ineligible");
+        }
+        display = "menu";
       }
       event.Set("state", state);
       for (const auto& [from, to] :
@@ -1967,11 +2714,11 @@ Message HandleSurfaceRequest(
             std::pair{"source", "source"}, std::pair{"tabId", "browser_tab_id"},
             std::pair{"windowId", "browser_window_id"},
             std::pair{"windowRect", "window_rect"}}) {
-        if (const auto* value = body->Find(from)) {
+        if (const auto* value = open_body->Find(from)) {
           event.Set(to, value->Clone());
         }
       }
-      const auto context = Text(*body, "contextText");
+      const auto context = Text(*open_body, "contextText");
       if (context.empty()) {
         event.Remove("context_text");
       } else {
@@ -2037,15 +2784,17 @@ Message HandleSurfaceRequest(
     }
     if (assist) {
       const auto* presentation = params.FindString("assist_presentation");
-      [surface placeAssist:*body
+      [surface placeAssist:*open_body
               presentation:presentation ? base::SysUTF8ToNSString(*presentation)
                                         : nil];
       [surface acceptBrowserEvent:@"contextual-assist-display"
-                          payload:@{@"display" : @"menu"}];
+                          payload:@{
+                            @"display" : base::SysUTF8ToNSString(display)
+                          }];
       const bool has_text = event.contains("context_text");
       [surface acceptBrowserEvent:@"contextual-assist-target"
                           payload:JSONValue(base::Value(std::move(event)))];
-      std::string source = Text(*body, "source");
+      std::string source = Text(*open_body, "source");
       return {Message::Kind::kResult,
               request.id,
               {},

@@ -37,6 +37,35 @@ bool DispatchDesktopHelperRoute(std::string_view method,
                                 const base::ListValue& excluded_apps,
                                 DesktopRouteCallback reply);
 
+// Hotkey open. The queued body has no page target and no browserAssistProbe.
+// The helper fills that body from the frontmost app. This does not start a
+// presentation or install a probe. False when the queue is down or the
+// :3017 accept loop is not running. A hud open acquires the overlay and
+// does not send an Assist display.
+bool QueueLocalAssist(bool hud,
+                      bool enabled,
+                      const base::ListValue& excluded_apps);
+
+// Reads the assist policy on the blocking pool, then QueueLocalAssist.
+// A missing policy drops the open.
+void PostLocalAssist(bool hud);
+
+// The helper asked the browser to probe the frontmost Magican window.
+// A missing automation profile drops the open. This does not mint a
+// browserAssistProbe token.
+void DispatchDesktopAssistProbe(const base::DictValue& payload);
+
+// The helper asked for the action catalog or the page's get_config.
+// A missing settings document fails get_config. The catalog falls back
+// to the local copy. Neither call installs a probe.
+void DispatchDesktopAssistCatalog(const base::DictValue& payload);
+void DispatchDesktopAssistConfig(const base::DictValue& payload);
+
+// Starts or pauses the helper's passive chip. The posted task forces
+// `running` false unless the :3017 accept loop is still serving. A missing
+// policy also stops the chip.
+void PostAssistWatch(bool running, bool paused);
+
 // Called on the browser UI sequence once the shell owner exists. The
 // supervisor posts authenticated helper requests back to that sequence.
 using OpenDesktopPath = base::RepeatingCallback<bool(std::string_view)>;
@@ -91,6 +120,7 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::string_view SurfaceLease(bool assist) const {
     return assist ? assist_lease_ : draw_lease_;
   }
+  std::string_view HudLease() const { return hud_lease_; }
   std::string_view ShellLease(bool notify) const {
     return notify ? notify_lease_ : orb_lease_;
   }
@@ -112,6 +142,7 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
 
   const std::string draw_lease_;
   const std::string assist_lease_;
+  const std::string hud_lease_;
   const std::string orb_lease_;
   const std::string notify_lease_;
   base::Lock lock_;

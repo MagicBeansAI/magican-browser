@@ -41,6 +41,12 @@ base::FilePath GatewayRuntimeRootFrom(std::string_view root_dir,
 
 bool BrowserOwnsHostGateway(const base::FilePath& root);
 
+// True only while this process is inside the :3017 accept loop after a
+// successful bind. The owner file does not set this. Local Assist opens
+// have to read it; a marker alone is not a listener.
+bool HostGatewayServing();
+void SetHostGatewayServing(bool serving);
+
 enum class TokenPublishError { kUnavailable, kOwnershipIgnored };
 
 // Call only once the public listener has bound successfully. The statfs

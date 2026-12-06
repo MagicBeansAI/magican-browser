@@ -32,6 +32,8 @@ class VoiceGestureTap {
 
   bool IsActive() const;
   void SetRecording(bool recording);
+  // Turns assist on for a left-Option tap. Right Option stays voice-only.
+  void EnableAssist();
 
  private:
   VoiceGestureTap(bool right_option,

@@ -139,6 +139,31 @@ TEST(AssistTapTest, AssistDisabledSchedulesNothing) {
   EXPECT_EQ(release.assist, AssistTapRequest::kNone);
 }
 
+TEST(AssistTapTest, EnableAssistSchedulesTheNextShortRelease) {
+  AssistTapRecognizer tap(/*assist_enabled=*/false, /*right_option=*/false);
+  tap.OnOptionDown(T(0));
+  EXPECT_EQ(tap.OnOptionUp(T(30)).assist, AssistTapRequest::kNone);
+  tap.EnableAssist();
+  tap.OnOptionDown(T(1000));
+  const AssistTapResult up = tap.OnOptionUp(T(1030));
+  EXPECT_FALSE(up.voice.has_value());
+  EXPECT_EQ(up.assist, AssistTapRequest::kScheduleMenu);
+}
+
+TEST(AssistTapTest, EnableAssistLeavesRightOptionVoiceOnly) {
+  AssistTapRecognizer tap(/*assist_enabled=*/false, /*right_option=*/true);
+  tap.EnableAssist();
+  tap.OnOptionDown(T(0));
+  const AssistTapResult up = tap.OnOptionUp(T(30));
+  EXPECT_FALSE(up.voice.has_value());
+  EXPECT_EQ(up.assist, AssistTapRequest::kNone);
+  tap.OnOptionDown(T(100));
+  const AssistTapResult hold = tap.OnVoiceHold(T(520));
+  ASSERT_TRUE(hold.voice.has_value());
+  EXPECT_EQ(*hold.voice, VoiceGesture::kHoldStart);
+  EXPECT_EQ(hold.assist, AssistTapRequest::kNone);
+}
+
 TEST(AssistTapTest, HudSuppressionBlocksTheNextSchedule) {
   AssistTapRecognizer tap(true, false);
   tap.OnOptionDown(T(0));

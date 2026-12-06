@@ -82,6 +82,10 @@ bool VoiceGestureTap::IsActive() const {
          CGEventTapIsEnabled(tap_.get());
 }
 
+void VoiceGestureTap::EnableAssist() {
+  assist_.EnableAssist();
+}
+
 void VoiceGestureTap::SetRecording(bool recording) {
   if (recording_ == recording) {
     return;

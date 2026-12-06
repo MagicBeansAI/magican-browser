@@ -731,7 +731,16 @@ std::unique_ptr<FetchTransport> CreateDirectLoopbackUrlSessionTransport() {
 }
 
 std::unique_ptr<FetchTransport> CreateUrlSessionTransportForAssist() {
-  return std::make_unique<UrlSessionTransport>(/*direct=*/false, base::Minutes(3));
+  return std::make_unique<UrlSessionTransport>(/*direct=*/false,
+                                               base::Minutes(3));
+}
+
+std::unique_ptr<FetchTransport> CreateUrlSessionTransportForBudget(
+    base::TimeDelta budget) {
+  if (budget <= base::TimeDelta()) {
+    budget = base::Milliseconds(1500);
+  }
+  return std::make_unique<UrlSessionTransport>(/*direct=*/false, budget);
 }
 
 std::unique_ptr<TccStatusSource> CreateMacTccStatus() {
