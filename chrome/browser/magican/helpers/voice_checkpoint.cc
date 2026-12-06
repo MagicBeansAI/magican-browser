@@ -846,8 +846,16 @@ bool VoiceCheckpoint::AbortRecordingTest(const Request& request) {
     return false;
   }
   const std::string* code = ReplyCode(reply);
-  if (Accepted(reply) || (code && *code == "recording_test_settled")) {
+  if (code && *code == "recording_test_settled") {
     CompleteRecordingTest(RecordingTestError("The recording test timed out."));
+    return true;
+  }
+  if (Accepted(reply)) {
+    // Cancel is queued in the voice runtime. The callback stays until the
+    // correlated terminal event, or a later settled reply after the helper
+    // retires that runtime. Another test is not admitted yet.
+    recording_test_phase_ = RecordingTestPhase::kAborting;
+    recording_test_deadline_ = base::TimeTicks::Now() + kRecordingTestDuration;
     return true;
   }
   return false;
@@ -901,7 +909,8 @@ bool VoiceCheckpoint::PollRecordingTest(const Request& request) {
     return true;
   }
   if (recording_test_needs_abort_ ||
-      (recording_test_phase_ == RecordingTestPhase::kStopping &&
+      ((recording_test_phase_ == RecordingTestPhase::kStopping ||
+        recording_test_phase_ == RecordingTestPhase::kAborting) &&
        base::TimeTicks::Now() >= recording_test_deadline_)) {
     return AbortRecordingTest(request);
   }
@@ -1258,6 +1267,11 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
     if (lease && *lease == lease_ && test_id &&
         *test_id == recording_test_id_ &&
         recording_test_phase_ != RecordingTestPhase::kIdle) {
+      if (message.payload.FindBool("cancelled").value_or(false)) {
+        CompleteRecordingTest(
+            RecordingTestError("The recording test timed out."));
+        return;
+      }
       base::DictValue result;
       result.Set("ok", true);
       if (const auto bytes = message.payload.FindInt("audio_bytes")) {

@@ -1020,8 +1020,7 @@ class SupervisorMac final : public Supervisor {
       // Right Option stays voice-only, so it does not read the owner file.
       if (gesture_tap_ && !right_option_) {
         base::ThreadPool::PostTaskAndReplyWithResult(
-            FROM_HERE,
-            {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
             base::BindOnce([]() -> bool {
               return magican::host::BrowserOwnsHostGateway(
                   magican::host::ResolveGatewayRuntimeRoot());
@@ -1029,6 +1028,7 @@ class SupervisorMac final : public Supervisor {
             base::BindOnce(&SupervisorMac::OnHostGatewayOwner,
                            weak_factory_.GetWeakPtr()));
       }
+      ApplyShortcutSuspension();
     }
     if (bundled_speech_only) {
       base::ThreadPool::PostTaskAndReplyWithResult(
@@ -1086,14 +1086,20 @@ class SupervisorMac final : public Supervisor {
     return item;
   }
 
-  void SetShortcutRecording(bool recording) override {
-    recording_ = recording;
-    screen_shortcut_recording_ = recording;
-    if (recording) {
+  void SetShortcutRecording(bool recording,
+                            ShortcutDocumentId document) override {
+    const bool changed = recording ? shortcut_suspensions_.Hold(document)
+                                   : shortcut_suspensions_.Release(document);
+    if (!changed) {
+      return;
+    }
+    recording_ = shortcut_suspensions_.suspended();
+    screen_shortcut_recording_ = recording_;
+    if (recording_) {
       screen_shortcuts_.Update({});
     }
     if (gesture_tap_) {
-      gesture_tap_->SetRecording(recording);
+      gesture_tap_->SetRecording(recording_);
     }
     if (assist_owned_) {
       PostAssistWatch(host::HostGatewayServing(), recording_);
@@ -1261,8 +1267,7 @@ class SupervisorMac final : public Supervisor {
           gesture_tap_->EnableAssist();
         } else {
           base::ThreadPool::PostTaskAndReplyWithResult(
-              FROM_HERE,
-              {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+              FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
               base::BindOnce([]() -> bool {
                 return magican::host::BrowserOwnsHostGateway(
                     magican::host::ResolveGatewayRuntimeRoot());
@@ -1271,6 +1276,13 @@ class SupervisorMac final : public Supervisor {
                              weak_factory_.GetWeakPtr()));
         }
       }
+      ApplyShortcutSuspension();
+    }
+  }
+
+  void ApplyShortcutSuspension() {
+    if (gesture_tap_ && shortcut_suspensions_.suspended()) {
+      gesture_tap_->SetRecording(true);
     }
   }
 
@@ -1406,6 +1418,7 @@ class SupervisorMac final : public Supervisor {
   std::unique_ptr<VoiceGestureTap> gesture_tap_;
   ScreenShortcutObserver screen_shortcuts_;
   bool screen_shortcut_recording_ = false;
+  ShortcutSuspensions shortcut_suspensions_;
   bool gesture_enabled_ = false;
   bool assist_owned_ = false;
   bool recording_ = false;

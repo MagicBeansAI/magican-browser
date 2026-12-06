@@ -32,6 +32,7 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/synchronization/lock.h"
 #include "chrome/browser/magican/helpers/permission_preflight_mac.h"
+#include "chrome/browser/magican/helpers/recording_test_gate.h"
 #include "chrome/browser/magican/helpers/speech_audio_mac.h"
 
 #if defined(MAGICAN_HELPER_HAS_VOICE)
@@ -214,8 +215,10 @@ class VoiceSessionMac final : public VoiceSession {
 
  private:
   bool StartSpeech(NSString* operation, NSString* file);
-  bool BeginRecording(std::string_view note = {});
+  bool BeginRecording(std::string_view note = {},
+                      std::string_view recording_id = {});
   Message FinishRecordingTest(bool ready);
+  Message CancelledRecordingTest();
   void RemoveNoteFile();
   std::optional<Message> ReadNoteChunk();
   void Clear();
@@ -239,8 +242,7 @@ class VoiceSessionMac final : public VoiceSession {
   size_t note_bytes_ = 0;
   bool recording_ = false;
   bool recording_ready_ = false;
-  bool recording_test_ = false;
-  std::string recording_test_id_;
+  RecordingTestAttempt recording_attempt_;
   bool transcribe_pending_ = false;
   NSSound* __strong test_sound_ = nil;
 };
@@ -258,8 +260,7 @@ void VoiceSessionMac::Clear() {
   }
   recording_ = false;
   recording_ready_ = false;
-  recording_test_ = false;
-  recording_test_id_.clear();
+  recording_attempt_.Settle();
   transcribe_pending_ = false;
   test_sound_ = nil;
 }
@@ -283,10 +284,10 @@ bool VoiceSessionMac::StartSpeech(NSString* operation, NSString* file) {
 }
 
 Message VoiceSessionMac::FinishRecordingTest(bool ready) {
-  const std::string test_id = std::exchange(recording_test_id_, {});
+  const std::string test_id = recording_attempt_.id();
+  recording_attempt_.Settle();
   recording_ = false;
   recording_ready_ = false;
-  recording_test_ = false;
   const auto path = recording_dir_.GetPath().Append("recording.wav");
   const int64_t bytes = ready ? base::GetFileSize(path).value_or(0) : 0;
   bool playback_ok = false;
@@ -334,6 +335,20 @@ Message VoiceSessionMac::FinishRecordingTest(bool ready) {
   return {Message::Kind::kEvent, 0, "voice.recording.test", std::move(payload)};
 }
 
+Message VoiceSessionMac::CancelledRecordingTest() {
+  const std::string test_id = recording_attempt_.id();
+  recording_attempt_.Settle();
+  recording_ = false;
+  recording_ready_ = false;
+  const auto path = recording_dir_.GetPath().Append("recording.wav");
+  base::DeleteFile(path);
+  return {Message::Kind::kEvent, 0, "voice.recording.test",
+          base::DictValue()
+              .Set("lease", lease_)
+              .Set("test_id", test_id)
+              .Set("cancelled", true)};
+}
+
 void VoiceSessionMac::RemoveNoteFile() {
   note_file_.Close();
   if (!note_path_.empty()) {
@@ -343,7 +358,8 @@ void VoiceSessionMac::RemoveNoteFile() {
   note_id_.clear();
 }
 
-bool VoiceSessionMac::BeginRecording(std::string_view note) {
+bool VoiceSessionMac::BeginRecording(std::string_view note,
+                                     std::string_view recording_id) {
   if (recording_ || note_file_.IsValid() || (speech_ && !speech_->Finished()) ||
       !HasMicrophoneGrant()) {
     return false;
@@ -364,8 +380,11 @@ bool VoiceSessionMac::BeginRecording(std::string_view note) {
   }
   auto command =
       base::DictValue().Set("method", "record").Set("wav_path", path.value());
+  const std::string_view id = recording_id.empty() ? note : recording_id;
+  if (!id.empty()) {
+    command.Set("recording_id", id);
+  }
   if (!note.empty()) {
-    command.Set("recording_id", note);
     note_path_ = path;
   }
   if (!Submit(std::move(command))) {
@@ -623,22 +642,22 @@ Message VoiceSessionMac::Handle(const Message& request) {
     if (!test_id || !ValidLease(*test_id)) {
       return Error(request, "invalid_recording_test");
     }
-    if (recording_ || recording_test_ || !note_id_.empty() ||
+    if (recording_ || recording_attempt_.open() || !note_id_.empty() ||
         (speech_ && !speech_->Finished())) {
       return Error(request, "voice_busy");
     }
-    if (!BeginRecording()) {
+    if (!BeginRecording({}, *test_id)) {
       return Error(request, "recording_unavailable");
     }
-    recording_test_ = true;
-    recording_test_id_ = *test_id;
+    recording_attempt_.Begin(*test_id);
     return Result(request);
   }
   if ((name == "voice.recording.test.stop" ||
        name == "voice.recording.test.abort") &&
-      params.size() == 2 && recording_test_) {
+      params.size() == 2 && recording_attempt_.open()) {
     const std::string* test_id = params.FindString("test_id");
-    if (!test_id || !ValidLease(*test_id) || *test_id != recording_test_id_) {
+    if (!test_id || !ValidLease(*test_id) ||
+        *test_id != recording_attempt_.id()) {
       return Error(request, "recording_test_mismatch");
     }
     const bool stop = name == "voice.recording.test.stop";
@@ -646,14 +665,25 @@ Message VoiceSessionMac::Handle(const Message& request) {
         Submit(base::DictValue().Set("method", "stop_recording"))) {
       return Result(request);
     }
-    if (recording_ && !Submit(base::DictValue().Set("method", "cancel"))) {
+    // The first cancel only enqueues. A repeat means that event never
+    // arrived, so retire the runtime before another test can consume it.
+    if (recording_attempt_.cancel_queued()) {
+      Clear();
+      return Error(request, "recording_test_settled");
+    }
+    if (recording_ &&
+        !Submit(base::DictValue()
+                    .Set("method", "cancel")
+                    .Set("recording_id", recording_attempt_.id()))) {
       Clear();
       return Error(request, "voice_unavailable");
     }
-    recording_ = false;
-    recording_test_ = false;
-    recording_test_id_.clear();
-    return Error(request, "recording_test_settled");
+    if (!recording_) {
+      recording_attempt_.Settle();
+      return Error(request, "recording_test_settled");
+    }
+    recording_attempt_.NoteCancel();
+    return Result(request);
   }
 
   if (command.empty()) {
@@ -688,9 +718,19 @@ std::optional<Message> VoiceSessionMac::TakeEvent() {
        *name != "voice.recording.ready")) {
     return std::nullopt;
   }
-  if (recording_test_ &&
+  if (recording_attempt_.open() &&
       (*name == "voice.recording.ready" || *name == "voice.error")) {
-    return FinishRecordingTest(*name == "voice.recording.ready");
+    const auto disposition =
+        recording_attempt_.Observe(*name, params->FindString("recording_id"));
+    // A different recording id belongs to an older test. Drop it instead
+    // of stamping the current test id onto that event.
+    if (disposition == RecordingTestEvent::kUnrelated) {
+      return std::nullopt;
+    }
+    if (disposition == RecordingTestEvent::kCancelled) {
+      return CancelledRecordingTest();
+    }
+    return FinishRecordingTest(disposition == RecordingTestEvent::kReady);
   }
   if (*name == "voice.recording.ready" && *duty_ == Duty::kNote) {
     const auto* recorded = params->FindString("recording_id");

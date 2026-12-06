@@ -343,6 +343,35 @@ TEST_F(RecordingCheckpointTest, TimeoutKeepsTheCallbackForTheMatchingEvent) {
   EXPECT_TRUE(last_ok_);
 }
 
+TEST_F(RecordingCheckpointTest, AcceptedAbortWaitsForTheCorrelatedEvent) {
+  ASSERT_TRUE(Begin());
+  ASSERT_TRUE(Poll());
+  ui_->ExpireRecordingTest(test_id_);
+  stop_reply_ = Reply::kMismatch;
+  abort_reply_ = Reply::kAccept;
+  ASSERT_TRUE(Poll());
+  ASSERT_TRUE(Poll());
+  EXPECT_EQ(completions_, 0);
+  EXPECT_FALSE(Begin());
+
+  checkpoint_.OnEvent({Message::Kind::kEvent, 0, "voice.recording.test",
+                       base::DictValue()
+                           .Set("lease", lease_)
+                           .Set("test_id", "older-test")
+                           .Set("cancelled", true)});
+  EXPECT_EQ(completions_, 0);
+
+  checkpoint_.OnEvent({Message::Kind::kEvent, 0, "voice.recording.test",
+                       base::DictValue()
+                           .Set("lease", lease_)
+                           .Set("test_id", test_id_)
+                           .Set("cancelled", true)});
+  EXPECT_EQ(completions_, 1);
+  EXPECT_FALSE(last_ok_);
+  EXPECT_EQ(last_error_, "The recording test timed out.");
+  ASSERT_TRUE(Begin());
+}
+
 TEST_F(RecordingCheckpointTest, BeginRefusesWhileACallbackIsOutstanding) {
   ASSERT_TRUE(Begin());
   EXPECT_FALSE(Begin());

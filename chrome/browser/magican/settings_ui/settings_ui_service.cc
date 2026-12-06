@@ -1275,7 +1275,10 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
       return;
     }
     if (*command == Command::kSetShortcutRecording) {
-      supervisor->SetShortcutRecording(*args.FindBool("recording"));
+      const content::GlobalRenderFrameHostId global = frame.GetGlobalId();
+      supervisor->SetShortcutRecording(
+          *args.FindBool("recording"),
+          {global.child_id.GetUnsafeValue(), global.frame_routing_id});
       Finish(false, std::move(reply), base::DictValue().Set("ok", true));
       return;
     }

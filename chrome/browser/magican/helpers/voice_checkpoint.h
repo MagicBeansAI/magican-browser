@@ -198,7 +198,7 @@ class VoiceCheckpoint {
   const scoped_refptr<VoicePowerPolicy> power_policy_;
   const scoped_refptr<VoiceUiBridge> ui_;
   bool tutor_focus_ = false;
-  enum class RecordingTestPhase { kIdle, kRecording, kStopping };
+  enum class RecordingTestPhase { kIdle, kRecording, kStopping, kAborting };
   RecordingTestPhase recording_test_phase_ = RecordingTestPhase::kIdle;
   std::string recording_test_id_;
   bool recording_test_needs_abort_ = false;

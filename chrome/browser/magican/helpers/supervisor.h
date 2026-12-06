@@ -9,6 +9,7 @@
 
 #include "base/functional/callback.h"
 #include "base/values.h"
+#include "chrome/browser/magican/helpers/shortcut_suspension.h"
 
 namespace magican::helpers {
 
@@ -22,7 +23,10 @@ class Supervisor {
 
   // UI-sequence surface for the trusted This Mac hotkey settings.
   virtual base::DictValue GetGestureMapping() const = 0;
-  virtual void SetShortcutRecording(bool recording) = 0;
+  // Suspends the Option tap for `document`. A false from another document
+  // does not resume it. Replacing the tap keeps a holder that remains.
+  virtual void SetShortcutRecording(bool recording,
+                                    ShortcutDocumentId document) = 0;
   virtual void SetTutorAudioFocus(bool active) = 0;
   virtual bool RecordingTestInFlight() const = 0;
   // False when a test is already waiting. `done` is left in place then.

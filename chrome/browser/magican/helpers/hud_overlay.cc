@@ -169,9 +169,11 @@ void HudOverlay::Finish(bool accepted) {
       report = true;
       const bool release_late = std::exchange(release_if_accepted_, false);
       if (accepted && release_late) {
-        // Hide won while this acquire was on the socket. The callback
-        // stays false and the worker sends the release next.
+        // Hide won while this acquire was on the socket. The show
+        // callback stays false. The accepted lease stays held until that
+        // release settles, so a refused release is retried on this lease.
         if (serving_) {
+          held_ = finished.lease;
           ++generation_;
           pending_ = Pending{OverlayFrame::Verb::kRelease, finished.lease,
                              generation_};

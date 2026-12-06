@@ -116,6 +116,8 @@ source_set("supervisor") {
     "host_speech_bridge.h",
     "hud_overlay.cc",
     "hud_overlay.h",
+    "shortcut_suspension.cc",
+    "shortcut_suspension.h",
     "supervisor.h",
     "supervisor_mac.mm",
     "voice_broker.cc",
@@ -153,6 +155,10 @@ source_set("supervisor") {
     "CoreGraphics.framework",
     "Foundation.framework",
   ]
+}
+
+source_set("recording_test_gate") {
+  sources = [ "recording_test_gate.h" ]
 }
 
 source_set("surface_panel") {
@@ -195,6 +201,7 @@ mac_app_bundle("helper_app") {
   deps = [
     ":assist_target",
     ":ipc",
+    ":recording_test_gate",
     "//chrome/browser/magican/host:route_process",
     "//chrome/browser/magican/os",
     "//url",
@@ -263,6 +270,8 @@ source_set("unit_tests") {
     "desktop_duties_unittest.cc",
     "drop_speech_unittest.cc",
     "hud_overlay_unittest.cc",
+    "recording_test_gate_unittest.cc",
+    "shortcut_suspension_unittest.cc",
     "voice_broker_unittest.cc",
     "voice_checkpoint_unittest.cc",
     "wire_unittest.cc",
@@ -271,6 +280,7 @@ source_set("unit_tests") {
     ":assist_target",
     ":drop_speech",
     ":ipc",
+    ":recording_test_gate",
     ":supervisor",
     "//base/test:test_support",
     "//chrome/browser/magican/host:token_files",
