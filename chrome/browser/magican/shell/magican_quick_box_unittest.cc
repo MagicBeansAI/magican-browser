@@ -1,0 +1,55 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/shell/magican_quick_box.h"
+
+#include "chrome/browser/magican/shell/hud_session.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::shell {
+namespace {
+
+// Command-W reaches OnWidgetDestroying with no further click. The session
+// must drop its scope and release once, and a later show starts clean.
+// An explicit Hide after that releases once more.
+TEST(MagicanQuickBoxTest, NativeCloseThenShowThenHideReleasesOnceEach) {
+  StubHudWindowAcquisition window;
+  HudSession session(&window);
+  MagicanQuickBox box(nullptr);
+  box.SetHudSession(&session);
+  const HudScope desktop = HudScope::Desktop();
+  ASSERT_EQ(HudResult::kOk, session.Show(desktop));
+  ASSERT_EQ(HudResult::kOk, session.SetExpanded(desktop, true));
+  ASSERT_EQ(HudResult::kOk, session.SetFilePickerOpen(desktop, true));
+  ASSERT_EQ(HudResult::kOk, session.SelectExecution(desktop, "exec-1"));
+  box.OnFileChooserOpened();
+  EXPECT_EQ(1, window.acquire_count());
+  EXPECT_EQ(0, window.release_count());
+
+  box.OnWidgetDestroying(nullptr);
+  const HudState closed = session.state();
+  EXPECT_FALSE(closed.visible);
+  EXPECT_FALSE(closed.expanded);
+  EXPECT_FALSE(closed.file_picker_open);
+  EXPECT_TRUE(closed.thread_id.empty());
+  EXPECT_TRUE(closed.selected_execution_id.empty());
+  EXPECT_EQ(1, window.release_count());
+
+  box.OnWidgetDestroying(nullptr);
+  EXPECT_EQ(1, window.release_count());
+
+  ASSERT_EQ(HudResult::kOk, session.Show(desktop));
+  EXPECT_TRUE(session.state().visible);
+  EXPECT_FALSE(session.state().expanded);
+  EXPECT_EQ(2, window.acquire_count());
+
+  box.Hide();
+  EXPECT_FALSE(session.state().visible);
+  EXPECT_EQ(2, window.release_count());
+  box.Hide();
+  EXPECT_EQ(2, window.release_count());
+}
+
+}  // namespace
+}  // namespace magican::shell

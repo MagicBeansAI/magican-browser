@@ -24,7 +24,6 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
-#include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/shell/hud_session.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
 #include "chrome/browser/magican/shell/magican_attention_window.h"
@@ -64,6 +63,7 @@
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/android_observation/android_observation_ui.h"
 #include "chrome/browser/magican/host/android_observation_route.h"
+#include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX)
@@ -107,6 +107,7 @@ TrayItem DisabledLabel(TraySlot slot, std::u16string label) {
   return item;
 }
 
+#if BUILDFLAG(IS_MAC)
 scoped_refptr<network::SharedURLLoaderFactory>
 BrowserUrlLoader(Profile* profile) {
   if (!profile) {
@@ -119,38 +120,7 @@ BrowserUrlLoader(Profile* profile) {
   }
   return partition->GetURLLoaderFactoryForBrowserProcess();
 }
-
-const char* TrayLifecycleName(MagicanShellController::TrayLifecycle which) {
-  using Lifecycle = MagicanShellController::TrayLifecycle;
-  switch (which) {
-    case Lifecycle::kStart:
-      return "start_container";
-    case Lifecycle::kStop:
-      return "stop_container";
-    case Lifecycle::kRestart:
-      return "restart_container";
-    case Lifecycle::kCheckForUpdates:
-      return "check_for_updates";
-  }
-  NOTREACHED();
-}
-
-magican::runtime::LifecycleCommand
-TrayLifecycleCommand(MagicanShellController::TrayLifecycle which) {
-  using Command = magican::runtime::LifecycleCommand;
-  using Lifecycle = MagicanShellController::TrayLifecycle;
-  switch (which) {
-    case Lifecycle::kStart:
-      return Command::kStartContainer;
-    case Lifecycle::kStop:
-      return Command::kStopContainer;
-    case Lifecycle::kRestart:
-      return Command::kRestartContainer;
-    case Lifecycle::kCheckForUpdates:
-      return Command::kCheckForUpdates;
-  }
-  NOTREACHED();
-}
+#endif
 
 ui::Accelerator HotkeyFromCommandLine() {
   const std::string value =
@@ -841,46 +811,46 @@ void MagicanShellController::AddSurfaceDuty() {
   items.push_back(DisabledLabel(TraySlot::kRuntime, u"Runtime"));
 #if !BUILDFLAG(IS_LINUX)
   // Tauri grouped these under Ambient Orb and Screen submenus. This menu
-  // is flat. The handler does not start voice (lane H) or capture (U2).
-  items.push_back(ActionRow(TraySlot::kOrb, u"Hide Orb",
-                            TrayAction::kOrbToggle));
-  items.push_back(ActionRow(TraySlot::kOrb, u"Talk Now", TrayAction::kOrbTalk));
-  items.push_back(ActionRow(TraySlot::kOrb, u"Pause for 1 Hour",
-                            TrayAction::kOrbPause));
-  items.push_back(ActionRow(TraySlot::kScreen, u"Screenshot + Ask",
-                            TrayAction::kScreenAsk));
-  items.push_back(ActionRow(TraySlot::kScreen, u"Pick Region + Ask",
-                            TrayAction::kScreenRegion));
-  items.push_back(ActionRow(TraySlot::kScreen,
-                            u"Record Clip (press again to stop)",
-                            TrayAction::kScreenClip));
-  items.push_back(ActionRow(TraySlot::kScreen,
-                            u"Watch Screen (press again to stop)",
-                            TrayAction::kScreenWatch));
+  // is flat. Voice is lane H and capture is U2, so the rows stay disabled.
+  items.push_back(DisabledLabel(TraySlot::kOrb, u"Hide Orb"));
+  items.push_back(DisabledLabel(TraySlot::kOrb, u"Talk Now"));
+  items.push_back(DisabledLabel(TraySlot::kOrb, u"Pause for 1 Hour"));
+  items.push_back(DisabledLabel(TraySlot::kScreen, u"Screenshot + Ask"));
+  items.push_back(DisabledLabel(TraySlot::kScreen, u"Pick Region + Ask"));
+  items.push_back(DisabledLabel(
+                                TraySlot::kScreen,
+                                u"Record Clip (press again to stop)"));
+  items.push_back(DisabledLabel(
+                                TraySlot::kScreen,
+                                u"Watch Screen (press again to stop)"));
 #endif
+#if BUILDFLAG(IS_MAC)
   items.push_back(LifecycleRow(TraySlot::kRuntimeControls, u"Start",
                                TrayLifecycle::kStart));
   items.push_back(LifecycleRow(TraySlot::kRuntimeControls, u"Stop",
                                TrayLifecycle::kStop));
   items.push_back(LifecycleRow(TraySlot::kRuntimeControls, u"Restart",
                                TrayLifecycle::kRestart));
-  // Dev-service rows record a tray action and stop. They do not run make.
-  items.push_back(ActionRow(TraySlot::kRuntimeControls,
-                            u"Restart Magician backend",
-                            TrayAction::kRestartMagicianBackend));
-  items.push_back(ActionRow(TraySlot::kRuntimeControls,
-                            u"Stop Magician backend",
-                            TrayAction::kStopMagicianBackend));
-  items.push_back(ActionRow(TraySlot::kRuntimeControls, u"Restart Supervisor",
-                            TrayAction::kRestartSupervisor));
-  items.push_back(ActionRow(TraySlot::kRuntimeControls, u"Stop Supervisor",
-                            TrayAction::kStopSupervisor));
-  items.push_back(ActionRow(TraySlot::kRuntimeControls,
-                            u"Restart UI Dev Server",
-                            TrayAction::kRestartUiDevServer));
-  items.push_back(ActionRow(TraySlot::kRuntimeControls,
-                            u"Stop UI Dev Server",
-                            TrayAction::kStopUiDevServer));
+#else
+  // The runtime service is Mac-only. These stay disabled on Linux.
+  items.push_back(DisabledLabel(TraySlot::kRuntimeControls, u"Start"));
+  items.push_back(DisabledLabel(TraySlot::kRuntimeControls, u"Stop"));
+  items.push_back(DisabledLabel(TraySlot::kRuntimeControls, u"Restart"));
+#endif
+  // Dev-service rows do not run make. They stay disabled until a handler
+  // exists. A click would only log a token and return false.
+  items.push_back(DisabledLabel(TraySlot::kRuntimeControls,
+                                u"Restart Magician backend"));
+  items.push_back(DisabledLabel(TraySlot::kRuntimeControls,
+                                u"Stop Magician backend"));
+  items.push_back(DisabledLabel(TraySlot::kRuntimeControls,
+                                u"Restart Supervisor"));
+  items.push_back(DisabledLabel(TraySlot::kRuntimeControls,
+                                u"Stop Supervisor"));
+  items.push_back(DisabledLabel(TraySlot::kRuntimeControls,
+                                u"Restart UI Dev Server"));
+  items.push_back(DisabledLabel(TraySlot::kRuntimeControls,
+                                u"Stop UI Dev Server"));
 #if !BUILDFLAG(IS_LINUX)
   // Settings… opens This Mac, as View Logs does. There is no log tail.
   auto open_settings =
@@ -890,8 +860,12 @@ void MagicanShellController::AddSurfaceDuty() {
                   TrayItem(TraySlot::kSettings, u"Settings…",
                            std::move(open_settings)));
 #endif
+#if BUILDFLAG(IS_MAC)
   items.push_back(LifecycleRow(TraySlot::kUpdates, u"Check for Updates…",
                                TrayLifecycle::kCheckForUpdates));
+#else
+  items.push_back(DisabledLabel(TraySlot::kUpdates, u"Check for Updates…"));
+#endif
 
   surface_duty_ = tray_menu_.AddDuty(std::move(items));
   tray_menu_.SetOwned(surface_duty_, true);
@@ -908,6 +882,41 @@ void MagicanShellController::RunSurfaceAction(TrayAction action) {
   }
 }
 
+#if BUILDFLAG(IS_MAC)
+const char* MagicanShellController::TrayLifecycleName(TrayLifecycle which) {
+  switch (which) {
+    case TrayLifecycle::kStart:
+      return "start_container";
+    case TrayLifecycle::kStop:
+      return "stop_container";
+    case TrayLifecycle::kRestart:
+      return "restart_container";
+    case TrayLifecycle::kCheckForUpdates:
+      return "check_for_updates";
+  }
+  NOTREACHED();
+}
+
+magican::runtime::LifecycleCommand
+MagicanShellController::TrayLifecycleCommand(TrayLifecycle which) {
+  using Command = magican::runtime::LifecycleCommand;
+  switch (which) {
+    case TrayLifecycle::kStart:
+      return Command::kStartContainer;
+    case TrayLifecycle::kStop:
+      return Command::kStopContainer;
+    case TrayLifecycle::kRestart:
+      return Command::kRestartContainer;
+    case TrayLifecycle::kCheckForUpdates:
+      return Command::kCheckForUpdates;
+  }
+  NOTREACHED();
+}
+#endif
+
+#if !BUILDFLAG(IS_MAC)
+void MagicanShellController::RunTrayLifecycle(TrayLifecycle) {}
+#else
 void MagicanShellController::RunTrayLifecycle(TrayLifecycle which) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   auto factory = BrowserUrlLoader(profile_);
@@ -933,6 +942,7 @@ void MagicanShellController::RunTrayLifecycle(TrayLifecycle which) {
   service->Run(TrayLifecycleCommand(which), std::move(factory), {},
                std::move(on_done));
 }
+#endif
 
 void MagicanShellController::FinishTrayLifecycle(uint64_t generation,
                                                  const char* command_name,
@@ -948,6 +958,9 @@ void MagicanShellController::FinishTrayLifecycle(uint64_t generation,
   RefreshTrayStatus();
 }
 
+#if !BUILDFLAG(IS_MAC)
+void MagicanShellController::RefreshTrayStatus() {}
+#else
 void MagicanShellController::RefreshTrayStatus() {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   if (!profile_) {
@@ -1002,6 +1015,7 @@ void MagicanShellController::RefreshTrayStatus() {
   service->Run(Command::kGetStatus, std::move(factory), {},
                std::move(on_status));
 }
+#endif
 
 void MagicanShellController::ApplyTrayStatusLabels(std::u16string status,
                                                    std::u16string runtime) {

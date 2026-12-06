@@ -38,6 +38,12 @@ class LinuxTray;
 }  // namespace magican::os
 #endif
 
+#if BUILDFLAG(IS_MAC)
+namespace magican::runtime {
+enum class LifecycleCommand;
+}  // namespace magican::runtime
+#endif
+
 namespace magican::shell {
 
 class HudSession;
@@ -202,8 +208,10 @@ class MagicanShellController : public ProfileManagerObserver,
   void OpenApp();
   // Desktop's View Logs…: opens This Mac in a tab (see ViewLogsUrl()).
   void ViewLogs();
-  // Status, runtime, orb, screen, runtime controls, settings, updates.
-  // Linux skips orb, screen, and settings. Launch-at-login is not here.
+  // Status and runtime labels, then the rows. Orb, screen, and the six
+  // dev-service rows stay disabled until a handler exists. Linux has no
+  // runtime service, so Start, Stop, Restart, and Check for Updates stay
+  // disabled there. Settings is Mac-only. Launch-at-login is not here.
   void AddSurfaceDuty();
   enum class TrayLifecycle {
     kStart,
@@ -211,14 +219,20 @@ class MagicanShellController : public ProfileManagerObserver,
     kRestart,
     kCheckForUpdates,
   };
+#if BUILDFLAG(IS_MAC)
+  static const char* TrayLifecycleName(TrayLifecycle which);
+  static magican::runtime::LifecycleCommand
+      TrayLifecycleCommand(TrayLifecycle which);
+#endif
   TrayItem ActionRow(TraySlot slot, std::u16string label, TrayAction action);
   TrayItem LifecycleRow(TraySlot slot,
                         std::u16string label,
                         TrayLifecycle which);
   void RunSurfaceAction(TrayAction action);
-  // A tray click is a trusted menu gesture, so this calls Run() directly.
-  // NeedsUserActivation gates page invokes. The service still refuses a
-  // mutation when the owner marker does not name this browser.
+  // A tray click is a trusted menu gesture, so the Mac menu calls Run()
+  // directly. NeedsUserActivation gates page invokes. The service still
+  // refuses a mutation when the owner marker does not name this browser.
+  // Linux rows are disabled, and this returns without a service.
   void RunTrayLifecycle(TrayLifecycle which);
   void FinishTrayLifecycle(uint64_t generation, const char* command_name,
                            bool ok);

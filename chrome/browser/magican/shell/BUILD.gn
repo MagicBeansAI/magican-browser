@@ -154,7 +154,6 @@ source_set("shell") {
     "//chrome/browser/lifetime",
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/host",
-    "//chrome/browser/magican/runtime:runtime",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/prefs",
     "//chrome/browser/profiles:profile_manager",
@@ -187,7 +186,11 @@ source_set("shell") {
   deps += [ ":os_url_rules" ]
 
   if (is_mac) {
-    deps += [ "//chrome/browser/magican/android_observation" ]
+    deps += [
+      "//chrome/browser/magican/android_observation",
+      # RuntimeLifecycleService asserts is_mac. Linux rows stay disabled.
+      "//chrome/browser/magican/runtime:runtime",
+    ]
   }
 
   if (is_linux) {
@@ -206,12 +209,14 @@ source_set("unit_tests") {
     "hud_session_unittest.cc",
     "magican_app_path_unittest.cc",
     "magican_os_url_rules_unittest.cc",
+    "magican_quick_box_unittest.cc",
     "magican_tray_unittest.cc",
   ]
   deps = [
     ":app_path",
     ":hud",
     ":os_url_rules",
+    ":shell",
     ":tray",
     "//base",
     "//base/test:test_support",

@@ -452,8 +452,17 @@ void MagicanQuickBox::OnWidgetActivationChanged(views::Widget* widget,
 }
 
 void MagicanQuickBox::OnWidgetDestroying(views::Widget* widget) {
-  // The platform window closed (for example Command+W). The WebView goes with
-  // it; the contents survive and the widget is rebuilt on the next show.
+  // Command-W closes the platform window. Hide the session here so the
+  // scope drops and the signed window is released once. Hide() would also
+  // hide this widget, which is already going away. The chooser flag must
+  // not return on the next show: the widget that hosted it is gone.
+  if (widget != widget_.get()) {
+    return;
+  }
+  if (hud_session_) {
+    hud_session_->Hide();
+  }
+  file_chooser_open_ = false;
   widget_observation_.Reset();
   web_view_ = nullptr;
 }
