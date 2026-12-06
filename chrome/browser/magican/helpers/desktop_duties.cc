@@ -62,6 +62,34 @@ DesktopDutyQueue::DesktopDutyQueue(std::string orb_lease,
       notify_lease_(std::move(notify_lease)) {}
 DesktopDutyQueue::~DesktopDutyQueue() = default;
 
+void DesktopDutyQueue::EnableScreenActions(std::string hud, std::string picker) {
+  base::AutoLock lock(lock_);
+  screen_hud_lease_ = std::move(hud);
+  screen_picker_lease_ = std::move(picker);
+}
+
+std::string DesktopDutyQueue::ScreenLease(bool picker) {
+  base::AutoLock lock(lock_);
+  if (!connected_) {
+    return {};
+  }
+  return picker ? screen_picker_lease_ : screen_hud_lease_;
+}
+
+bool DesktopDutyQueue::BeginScreenAction() {
+  base::AutoLock lock(lock_);
+  if (!connected_ || screen_busy_ || screen_hud_lease_.empty()) {
+    return false;
+  }
+  screen_busy_ = true;
+  return true;
+}
+
+void DesktopDutyQueue::EndScreenAction() {
+  base::AutoLock lock(lock_);
+  screen_busy_ = false;
+}
+
 bool DesktopDutyQueue::Push(DesktopRequest request) {
   base::AutoLock lock(lock_);
   const bool completion = request.reply.is_null();
@@ -255,6 +283,48 @@ ScreenCaptureStager GetScreenCaptureStager() {
   auto& registration = GetRegistration();
   base::AutoLock lock(registration.lock);
   return registration.stager;
+}
+
+namespace {
+
+scoped_refptr<DesktopDutyQueue> ScreenQueue() {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  return registration.queue;
+}
+
+bool EnqueueScreenAction(DesktopDutyQueue& queue,
+                         ScreenAction action,
+                         base::DictValue region = {}) {
+  return queue.Push({"screen.capture.action",
+                     base::DictValue()
+                         .Set("action", static_cast<int>(action))
+                         .Set("region", std::move(region)),
+                     base::TimeTicks::Now() + base::Seconds(2),
+                     base::BindOnce([](DesktopRouteReply) {})});
+}
+
+}  // namespace
+
+bool TriggerDesktopScreenAction(ScreenAction action) {
+  const auto queue = ScreenQueue();
+  return queue && !queue->ScreenLease(false).empty() &&
+         EnqueueScreenAction(*queue, action);
+}
+
+bool DesktopScreenActionsAvailable() {
+  const auto queue = ScreenQueue();
+  return queue && !queue->ScreenLease(false).empty();
+}
+
+void DispatchDesktopScreenRegion(const base::DictValue& payload) {
+  const auto* lease = payload.FindString("lease");
+  const auto* region = payload.FindDict("region");
+  const auto queue = ScreenQueue();
+  if (queue && lease && !lease->empty() && region &&
+      queue->ScreenLease(true) == *lease) {
+    EnqueueScreenAction(*queue, ScreenAction::kRegion, region->Clone());
+  }
 }
 
 void RegisterDesktopShell(OpenDesktopPath open,

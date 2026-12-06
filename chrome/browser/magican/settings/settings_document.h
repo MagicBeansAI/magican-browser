@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -242,6 +243,11 @@ std::optional<bool> ReadPreventSleep(std::string_view on_disk);
 // The default is enabled. An invalid general table leaves the preference
 // unresolved so a live notification presenter can stay hidden.
 std::optional<bool> ReadNotificationsEnabled(std::string_view on_disk);
+
+// Screen Ask, Region, Clip and Watch, in that order. An empty preference
+// explicitly disables that chord.
+using ScreenShortcuts = std::array<std::string, 4>;
+std::optional<ScreenShortcuts> ReadScreenShortcuts(std::string_view on_disk);
 
 enum class FrameStatus {
   kOk,

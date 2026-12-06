@@ -1595,13 +1595,12 @@ std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk) {
 
 namespace {
 
-std::optional<bool> ReadGeneralBoolean(std::string_view on_disk,
-                                       std::string_view key) {
+std::optional<Doc> ReadGeneralPreferences(std::string_view on_disk) {
   if (on_disk.size() > kMaxSettingsDocumentBytes) {
     return std::nullopt;
   }
   // Desktop's serde accepts an inline general table and a [general] section.
-  const std::optional<Doc> doc =
+  auto doc =
       Parser(std::string(on_disk), /*read_route_tables=*/true).Parse();
   if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc) ||
       FindKey(*doc, "", "general")) {
@@ -1611,6 +1610,15 @@ std::optional<bool> ReadGeneralBoolean(std::string_view on_disk,
     if (section.array_table && section.name == "general") {
       return std::nullopt;
     }
+  }
+  return doc;
+}
+
+std::optional<bool> ReadGeneralBoolean(std::string_view on_disk,
+                                       std::string_view key) {
+  const auto doc = ReadGeneralPreferences(on_disk);
+  if (!doc) {
+    return std::nullopt;
   }
   bool enabled = true;
   if (!ApplyBool(*doc, &enabled, "general", key)) {
@@ -1627,6 +1635,25 @@ std::optional<bool> ReadPreventSleep(std::string_view on_disk) {
 
 std::optional<bool> ReadNotificationsEnabled(std::string_view on_disk) {
   return ReadGeneralBoolean(on_disk, "notifications_enabled");
+}
+
+std::optional<ScreenShortcuts> ReadScreenShortcuts(std::string_view on_disk) {
+  const auto doc = ReadGeneralPreferences(on_disk);
+  if (!doc) {
+    return std::nullopt;
+  }
+  ScreenShortcuts shortcuts = {"shift+alt+s", "shift+alt+a", "shift+alt+r",
+                               "shift+alt+w"};
+  constexpr std::array<std::string_view, 4> keys = {
+      "screen_ask_shortcut", "screen_region_shortcut", "screen_clip_shortcut",
+      "screen_watch_shortcut"};
+  for (size_t i = 0; i < keys.size(); ++i) {
+    if (!ApplyString(*doc, &shortcuts[i], "general", keys[i]) ||
+        shortcuts[i].size() > 128) {
+      shortcuts[i].clear();
+    }
+  }
+  return shortcuts;
 }
 
 base::expected<std::string, DocumentError> KeepRunSetupOwnedFields(

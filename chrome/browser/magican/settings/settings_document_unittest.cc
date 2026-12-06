@@ -840,5 +840,18 @@ TEST(MagicanSettingsDocument, NotificationsUseTheSavedGeneralPreference) {
                    "notifications_enabled = false\n"));
 }
 
+TEST(MagicanSettingsDocument, ScreenChordsFollowTheDesktopSettings) {
+  const auto defaults = ReadScreenShortcuts("");
+  ASSERT_TRUE(defaults);
+  EXPECT_EQ(*defaults, (ScreenShortcuts{"shift+alt+s", "shift+alt+a",
+                                        "shift+alt+r", "shift+alt+w"}));
+  const auto saved = ReadScreenShortcuts(
+      "general = { screen_ask_shortcut = '', screen_region_shortcut = 'cmd+a', "
+      "screen_clip_shortcut = false }\n");
+  ASSERT_TRUE(saved);
+  EXPECT_EQ(*saved, (ScreenShortcuts{"", "cmd+a", "", "shift+alt+w"}));
+  EXPECT_FALSE(ReadScreenShortcuts("[[general]]\nscreen_watch_shortcut = ''\n"));
+}
+
 }  // namespace
 }  // namespace magician::settings

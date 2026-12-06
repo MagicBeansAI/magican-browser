@@ -1429,6 +1429,37 @@ void NoteAssistMenuOpen(bool open);
   _selection.Set("width", right - left);
   _selection.Set("height", bottom - top);
   [self hide];
+  if (_emitEvent && _browserPresented) {
+    // The server capture route takes a global backing-pixel rectangle. Keep
+    // the picker status in display-local pixels for its existing callers.
+    const auto bounds = CGDisplayBounds(DisplayId(screen));
+    const auto scale = screen.backingScaleFactor;
+    auto region = base::DictValue()
+                      .Set("x", static_cast<int>(
+                                    std::floor(bounds.origin.x * scale + left)))
+                      .Set("y", static_cast<int>(
+                                    std::floor(bounds.origin.y * scale + top)))
+                      .Set("width", static_cast<int>(right - left))
+                      .Set("height", static_cast<int>(bottom - top));
+    auto pending = base::MakeRefCounted<base::RefCountedData<base::DictValue>>(
+        std::move(region));
+    __weak MagicanDesktopSurface* weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 140 * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+                     MagicanDesktopSurface* surface = weakSelf;
+                     if (!surface || surface->_disposed ||
+                         surface->_wantsVisible || surface->_selection.empty()) {
+                       return;
+                     }
+                     surface->_emitEvent.Run({
+                         magican::helpers::Message::Kind::kEvent, 0,
+                         "screen.region.selected",
+                         base::DictValue()
+                             .Set("lease",
+                                  base::SysNSStringToUTF8(surface.lease))
+                             .Set("region", std::move(pending->data))});
+                   });
+  }
   return NSNull.null;
 }
 
@@ -2682,6 +2713,50 @@ Message HandleSurfaceRequest(
     }
     return {Message::Kind::kResult, request.id, {},
             base::DictValue().Set("ok", true)};
+  }
+
+  const bool picker = request.name == "desktop.screen_picker_open";
+  if (picker || request.name == "desktop.screen_capture_present") {
+    const auto* lease = params.FindString("lease");
+    const auto* capture = params.FindDict("capture");
+    if (!lease || !ValidLease(*lease) || (!picker && !capture)) {
+      return Failure(request, "invalid_screen_request");
+    }
+    NSString* window_label = picker ? @"screen-region-picker" : @"overlay";
+    NSString* lease_text = base::SysUTF8ToNSString(*lease);
+    MagicanDesktopSurface* surface = Surfaces()[window_label];
+    if (surface && ![surface.lease isEqualToString:lease_text]) {
+      return Failure(request, "surface_owned");
+    }
+    if (surface && picker) {
+      // Pick on the display beneath the cursor for this invocation.
+      [surface dispose];
+      [Surfaces() removeObjectForKey:window_label];
+      surface = nil;
+    }
+    if (!surface) {
+      auto result = HandleSurfaceRequest(
+          {Message::Kind::kRequest, request.id, "surface.acquire",
+           base::DictValue()
+               .Set("label", base::SysNSStringToUTF8(window_label))
+               .Set("lease", *lease)
+               .Set("capture",
+                    params.FindBool("capture_enabled").value_or(false))},
+          emit_state, emit_event);
+      if (result.kind != Message::Kind::kResult) {
+        return result;
+      }
+      surface = Surfaces()[window_label];
+    } else {
+      surface.browserPresented = YES;
+      [surface show];
+    }
+    if (!surface || [surface.state isEqualToString:@"failed"] ||
+        (!picker && ![surface acceptBrowserEvent:@"screen-ask-capture"
+                                         payload:JSONValue(*capture)])) {
+      return Failure(request, "screen_surface_unavailable");
+    }
+    return {Message::Kind::kResult, request.id, {}, {}};
   }
 
   if (request.name.starts_with("desktop.")) {

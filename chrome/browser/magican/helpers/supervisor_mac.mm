@@ -37,6 +37,8 @@
 #include "base/process/process.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/synchronization/lock.h"
 #include "base/synchronization/waitable_event.h"
@@ -62,6 +64,8 @@
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "content/public/common/content_switches.h"
+#include "ui/base/accelerators/command.h"
+#include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
 
 namespace magican::helpers {
 
@@ -171,6 +175,10 @@ void DispatchEvent(const Message& message,
     capture->OnChunk(message.payload);
     return;
   }
+  if (message.name == "screen.region.selected") {
+    DispatchDesktopScreenRegion(message.payload);
+    return;
+  }
   if (message.name == kAssistGenerate || message.name == kAssistDismiss) {
     DispatchDesktopAssistEvent(message,
                                base::BindOnce(&RunBrowserAssistGenerate));
@@ -248,7 +256,8 @@ enum class EngineScopeState { kCurrent, kChecking, kRevoked };
 bool NotificationsEnabled() {
   const auto document = settings::ReadConfigFile(
       settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
-  return document && settings::ReadNotificationsEnabled(*document).value_or(false);
+  return document &&
+         settings::ReadNotificationsEnabled(*document).value_or(false);
 }
 
 bool Supervise(Channel& channel,
@@ -321,14 +330,22 @@ bool Supervise(Channel& channel,
                          std::in_place, EngineScopeState::kCurrent)
                    : nullptr;
   auto next_scope_check = base::TimeTicks::Now() + kEngineScopeInterval;
-  auto stage = duty_queue && surface_label == "overlay"
-                   ? GetScreenCaptureStager()
-                   : ScreenCaptureStager();
-  if (!stage && duty_queue && surface_label == "overlay") {
+  auto stage = duty_queue ? GetScreenCaptureStager() : ScreenCaptureStager();
+  if (!stage && duty_queue) {
     stage = MakeConfiguredCaptureStager();
   }
-  const std::string capture_lease = stage ? lease : std::string();
-  if (!capture_lease.empty()) {
+  const auto screen_action = duty_queue ? MakeConfiguredScreenActionRunner()
+                                        : ScreenActionRunner();
+  const std::string screen_hud_lease =
+      surface_label == "overlay"
+          ? lease
+          : base::Uuid::GenerateRandomV4().AsLowercaseString();
+  const std::string capture_lease = stage ? screen_hud_lease : std::string();
+  if (screen_action) {
+    duty_queue->EnableScreenActions(
+        screen_hud_lease, base::Uuid::GenerateRandomV4().AsLowercaseString());
+  }
+  if (!capture_lease.empty() && surface_label == "overlay") {
     checkpoint_surface.Set("capture", true);
   }
   CaptureUpload capture(duty_queue, std::move(stage), capture_lease);
@@ -477,6 +494,52 @@ bool Supervise(Channel& channel,
 
   auto next_ping = base::TimeTicks::Now() + kPingInterval;
   bool assist_watch_down = false;
+  const auto dispatch_screen_action = [&](base::DictValue body) {
+    const auto choice = body.FindInt("action");
+    if (!screen_action || !choice || *choice < 0 ||
+        *choice > static_cast<int>(ScreenAction::kWatch)) {
+      return true;
+    }
+    const auto action = static_cast<ScreenAction>(*choice);
+    auto* region = body.FindDict("region");
+    if (action == ScreenAction::kRegion && (!region || region->empty())) {
+      return request_voice
+          .Run("desktop.screen_picker_open",
+               base::DictValue().Set("lease", duty_queue->ScreenLease(true)))
+          .has_value();
+    }
+    if (!duty_queue->BeginScreenAction()) {
+      return true;
+    }
+    if (!base::ThreadPool::PostTask(
+            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+            base::BindOnce(
+                [](scoped_refptr<DesktopDutyQueue> queue,
+                   ScreenActionRunner run, ScreenAction action,
+                   base::DictValue region, bool capture_enabled) {
+                  base::ScopedClosureRunner finish(
+                      base::BindOnce(&DesktopDutyQueue::EndScreenAction, queue));
+                  if (!queue->connected()) {
+                    return;
+                  }
+                  auto capture = run.Run(action, std::move(region));
+                  const auto hud_lease = queue->ScreenLease(false);
+                  if (capture && !hud_lease.empty()) {
+                    queue->Push({"desktop.screen_capture_present",
+                                 base::DictValue()
+                                     .Set("lease", hud_lease)
+                                     .Set("capture_enabled", capture_enabled)
+                                     .Set("capture", std::move(*capture)),
+                                 base::TimeTicks::Now() + base::Seconds(2), {}});
+                  }
+                },
+                duty_queue, screen_action, action,
+                region ? std::move(*region) : base::DictValue(),
+                !capture_lease.empty()))) {
+      duty_queue->EndScreenAction();
+    }
+    return true;
+  };
   const auto forward_duty = [&request_voice](DesktopRequest& request) {
     if (request.method != "desktop.draw" ||
         Encode({Message::Kind::kRequest, std::numeric_limits<int>::max(),
@@ -569,6 +632,10 @@ bool Supervise(Channel& channel,
             std::move(request->reply)
                 .Run({503, base::DictValue().Set("error",
                                                  "desktop_helper_timeout")});
+          }
+        } else if (request->method == "screen.capture.action") {
+          if (!dispatch_screen_action(std::move(request->body))) {
+            break;
           }
         } else {
           if (request->method == kAssistWatchEvent &&
@@ -716,6 +783,7 @@ struct SavedArming {
   bool malformed = false;
   bool helper_present = false;
   settings::VoiceArming arming;
+  settings::ScreenShortcuts screen_shortcuts;
 };
 
 SavedArming ReadSavedArming(base::FilePath bundle) {
@@ -731,6 +799,9 @@ SavedArming ReadSavedArming(base::FilePath bundle) {
     saved.malformed = true;
     return saved;
   }
+  saved.screen_shortcuts =
+      settings::ReadScreenShortcuts(*document).value_or(
+          settings::ScreenShortcuts());
   auto arming = settings::ReadVoiceArming(*document);
   if (!arming) {
     saved.malformed = true;
@@ -739,6 +810,79 @@ SavedArming ReadSavedArming(base::FilePath bundle) {
   saved.arming = std::move(*arming);
   return saved;
 }
+
+ui::Accelerator ScreenAccelerator(std::string_view chord) {
+  std::string normalized;
+  for (const auto part : base::SplitStringPiece(
+           chord, "+", base::TRIM_WHITESPACE, base::SPLIT_WANT_ALL)) {
+    if (part.empty()) {
+      return {};
+    }
+    const auto lower = base::ToLowerASCII(part);
+    if (!normalized.empty()) {
+      normalized.push_back('+');
+    }
+    if (lower == "alt" || lower == "option") {
+      normalized.append("Alt");
+    } else if (lower == "cmd" || lower == "command" || lower == "super" ||
+               lower == "meta") {
+      normalized.append("Command");
+    } else if (lower == "ctrl" || lower == "control") {
+      normalized.append("Ctrl");
+    } else if (lower == "shift") {
+      normalized.append("Shift");
+    } else {
+      normalized.append(part.size() == 1 ? base::ToUpperASCII(part)
+                                          : std::string(part));
+    }
+  }
+  return ui::Command::StringToAccelerator(normalized);
+}
+
+class ScreenShortcutObserver final
+    : public ui::GlobalAcceleratorListener::Observer {
+ public:
+  ~ScreenShortcutObserver() override { Update({}); }
+
+  void Update(const settings::ScreenShortcuts& shortcuts) {
+    auto* listener = ui::GlobalAcceleratorListener::GetInstance();
+    if (!listener || shortcuts == shortcuts_) {
+      return;
+    }
+    listener->UnregisterAccelerators(this);
+    accelerators_ = {};
+    if (listener->IsShortcutHandlingSuspended()) {
+      shortcuts_ = {};
+      return;
+    }
+    shortcuts_ = shortcuts;
+    for (size_t i = 0; i < shortcuts.size(); ++i) {
+      if (shortcuts[i].empty()) {
+        continue;
+      }
+      const auto accelerator = ScreenAccelerator(shortcuts[i]);
+      if (!accelerator.IsEmpty() &&
+          listener->RegisterAccelerator(accelerator, this)) {
+        accelerators_[i] = accelerator;
+      }
+    }
+  }
+
+  void OnKeyPressed(const ui::Accelerator& accelerator) override {
+    for (size_t i = 0; i < accelerators_.size(); ++i) {
+      if (accelerators_[i] == accelerator) {
+        TriggerDesktopScreenAction(static_cast<ScreenAction>(i));
+        return;
+      }
+    }
+  }
+
+  void ExecuteCommand(const std::string&, const std::string&) override {}
+
+ private:
+  settings::ScreenShortcuts shortcuts_;
+  std::array<ui::Accelerator, 4> accelerators_;
+};
 
 class SupervisorMac final : public Supervisor {
  public:
@@ -833,6 +977,10 @@ class SupervisorMac final : public Supervisor {
 
   void SetShortcutRecording(bool recording) override {
     recording_ = recording;
+    screen_shortcut_recording_ = recording;
+    if (recording) {
+      screen_shortcuts_.Update({});
+    }
     if (gesture_tap_) {
       gesture_tap_->SetRecording(recording);
     }
@@ -879,6 +1027,10 @@ class SupervisorMac final : public Supervisor {
     if (generation != arming_generation_ || !from_preferences_) {
       return;
     }
+    screen_shortcuts_.Update(!screen_shortcut_recording_ &&
+                                     DesktopScreenActionsAvailable()
+                                 ? saved.screen_shortcuts
+                                 : settings::ScreenShortcuts());
     if (!started_ && !saved.helper_present) {
       return;
     }
@@ -1076,6 +1228,8 @@ class SupervisorMac final : public Supervisor {
   const scoped_refptr<GestureQueue> gestures_ =
       base::MakeRefCounted<GestureQueue>();
   std::unique_ptr<VoiceGestureTap> gesture_tap_;
+  ScreenShortcutObserver screen_shortcuts_;
+  bool screen_shortcut_recording_ = false;
   bool gesture_enabled_ = false;
   bool assist_owned_ = false;
   bool recording_ = false;

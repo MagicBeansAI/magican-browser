@@ -15,8 +15,6 @@ namespace magican::helpers {
 // revision. Both are rechecked when staging the captured pixels.
 ScreenCaptureStager MakeConfiguredCaptureStager();
 
-enum class ScreenAction { kAsk, kRegion, kClip, kWatch };
-
 // Browser-worker adapter for the same scoped server operations as the Desktop
 // shortcuts. Region coordinates come from the admitted native picker.
 // Recording or an intentional cancellation produces no HUD attachment.

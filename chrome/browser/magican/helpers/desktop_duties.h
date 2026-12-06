@@ -84,6 +84,12 @@ using ScreenCaptureStager =
 void RegisterScreenCaptureStager(ScreenCaptureStager stager);
 ScreenCaptureStager GetScreenCaptureStager();
 
+enum class ScreenAction { kAsk, kRegion, kClip, kWatch };
+// Native menu and chord entry point. A disconnected duty queue refuses it.
+bool TriggerDesktopScreenAction(ScreenAction action);
+bool DesktopScreenActionsAvailable();
+void DispatchDesktopScreenRegion(const base::DictValue& payload);
+
 inline constexpr size_t kCaptureMaxBytes = 1'350'000;
 inline constexpr size_t kCaptureChunkBytes = 24 * 1024;
 inline constexpr size_t kDrawMaxRequestBytes = 512 * 1024 + 256;
@@ -124,6 +130,10 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::string_view ShellLease(bool notify) const {
     return notify ? notify_lease_ : orb_lease_;
   }
+  void EnableScreenActions(std::string hud, std::string picker);
+  std::string ScreenLease(bool picker);
+  bool BeginScreenAction();
+  void EndScreenAction();
   void Disconnect();
   std::string BeginAssistPresentation();
   bool InstallAssistProbe(std::string_view presentation,
@@ -150,6 +160,9 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::string assist_presentation_ GUARDED_BY(lock_);
   std::optional<base::DictValue> assist_probe_ GUARDED_BY(lock_);
   bool assist_busy_ GUARDED_BY(lock_) = false;
+  bool screen_busy_ GUARDED_BY(lock_) = false;
+  std::string screen_hud_lease_ GUARDED_BY(lock_);
+  std::string screen_picker_lease_ GUARDED_BY(lock_);
   std::deque<DesktopRequest> requests_ GUARDED_BY(lock_);
 };
 
