@@ -109,6 +109,15 @@ class RuntimeLifecycleService {
            PortConflicts to_free,
            ReplyCallback callback);
 
+  // Native menu-bar status includes local control availability.
+  void ReadTrayStatus(scoped_refptr<network::SharedURLLoaderFactory> factory,
+                      ReplyCallback callback);
+
+  enum class BackendServiceAction { kRestart, kStop };
+
+  // Native tray only. Uses the same owner and mutation lease as Run().
+  void RunBackendService(BackendServiceAction action, ReplyCallback callback);
+
   // The setup commands (P2-02 slice 3): get_setup_options,
   // apply_setup_selection and approve_setup. `args` has passed DecideInvoke.
   // `emit` tells the invoking page setup-progress and setup-consent-needed,
@@ -190,6 +199,8 @@ class RuntimeLifecycleService {
   // Clears busy_ and releases the lease, on the lifecycle sequence after the
   // mutation's last task and before the next mutation's lease.
   void EndMutation();
+  void RunBackendServiceLeased(BackendServiceAction action,
+                               ReplyCallback callback);
   void RunCommandLeased(LifecycleCommand command,
                         PortConflicts to_free,
                         ReplyCallback callback);
