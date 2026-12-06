@@ -86,13 +86,14 @@ bool DesktopDutyQueue::PushBrowserAssist(base::DictValue params,
 }
 
 void DesktopDutyQueue::OnBrowserAssistReply(StagedBrowserAssist candidate,
-                                           base::TimeTicks deadline,
                                            DesktopRouteCallback reply,
                                            DesktopRouteReply result) {
   bool publish = false;
   if (result.status == 200 && result.body.FindBool("ok").value_or(false)) {
     base::AutoLock lock(lock_);
-    if (!connected_ || base::TimeTicks::Now() >= deadline) {
+    // The queue deadline gates dispatch. A matching success means the
+    // helper has already replaced the visible presentation.
+    if (!connected_) {
       result = Unavailable();
     } else {
       assist_presentation_ = std::move(candidate.presentation);
@@ -120,8 +121,7 @@ std::optional<DesktopRequest> DesktopDutyQueue::Take() {
     // Bind the queue after popping the request to avoid a reference cycle.
     request.reply = base::BindOnce(
         &DesktopDutyQueue::OnBrowserAssistReply, base::WrapRefCounted(this),
-        std::move(*request.browser_assist), request.expires,
-        std::move(request.reply));
+        std::move(*request.browser_assist), std::move(request.reply));
     request.browser_assist.reset();
   }
   return request;

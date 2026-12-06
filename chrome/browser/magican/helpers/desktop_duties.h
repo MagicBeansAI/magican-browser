@@ -107,7 +107,6 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   friend class base::RefCountedThreadSafe<DesktopDutyQueue>;
   ~DesktopDutyQueue();
   void OnBrowserAssistReply(StagedBrowserAssist candidate,
-                            base::TimeTicks deadline,
                             DesktopRouteCallback reply,
                             DesktopRouteReply result);
 

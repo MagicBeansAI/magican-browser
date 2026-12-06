@@ -145,7 +145,9 @@ TEST(DesktopDutiesTest, RefusedBrowserAssistPreservesPreviousGenerate) {
   EXPECT_EQ("previous context", *probe->FindString("contextText"));
 }
 
-TEST(DesktopDutiesTest, AcceptedBrowserAssistPublishesOnlyAfterReply) {
+TEST(DesktopDutiesTest, BrowserAssistCanSucceedAfterItsQueueDeadline) {
+  content::BrowserTaskEnvironment tasks{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
   const std::string previous = queue->BeginAssistPresentation();
   ASSERT_TRUE(queue->InstallAssistProbe(previous, base::DictValue()));
@@ -155,23 +157,32 @@ TEST(DesktopDutiesTest, AcceptedBrowserAssistPublishesOnlyAfterReply) {
       base::BindLambdaForTesting([&] { published = true; }),
       base::TimeTicks::Now() + base::Seconds(3),
       base::BindOnce([](DesktopRouteReply result) {
+        EXPECT_EQ(200, result.status);
         EXPECT_EQ(true, result.body.FindBool("ok"));
       })));
 
+  tasks.AdvanceClock(base::Milliseconds(2800));
   auto request = queue->Take();
   ASSERT_TRUE(request);
+  ASSERT_LT(base::TimeTicks::Now(), request->expires);
   const auto* candidate = request->body.FindString("assist_presentation");
   ASSERT_TRUE(candidate);
   EXPECT_FALSE(published);
   EXPECT_TRUE(queue->IsAssistCurrent(previous));
   EXPECT_FALSE(queue->IsAssistCurrent(*candidate));
+
+  // The helper replaces the visible presentation before acknowledging the
+  // open. The IPC took 250 ms, which crosses the queue deadline.
+  tasks.AdvanceClock(base::Milliseconds(250));
+  queue->DismissAssist(previous);
+  ASSERT_GE(base::TimeTicks::Now(), request->expires);
   std::move(request->reply).Run({200, base::DictValue().Set("ok", true)});
   EXPECT_TRUE(published);
   EXPECT_FALSE(queue->IsAssistCurrent(previous));
   EXPECT_TRUE(queue->IsAssistCurrent(*candidate));
 }
 
-TEST(DesktopDutiesTest, ExpiredBrowserAssistKeepsTheExistingPresentation) {
+TEST(DesktopDutiesTest, BrowserAssistExpiredBeforeDispatchPreservesGenerate) {
   content::BrowserTaskEnvironment tasks{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
@@ -180,9 +191,7 @@ TEST(DesktopDutiesTest, ExpiredBrowserAssistKeepsTheExistingPresentation) {
 
   EXPECT_FALSE(queue->PushBrowserAssist(
       base::DictValue(), base::DictValue(), base::DoNothing(),
-      base::TimeTicks::Now(),
-      base::BindOnce([](DesktopRouteReply) {})));
-  EXPECT_TRUE(queue->IsAssistCurrent(current));
+      base::TimeTicks::Now(), base::BindOnce([](DesktopRouteReply) {})));
   EXPECT_FALSE(queue->Take());
 
   bool published = false;
@@ -193,10 +202,13 @@ TEST(DesktopDutiesTest, ExpiredBrowserAssistKeepsTheExistingPresentation) {
       base::BindOnce([](DesktopRouteReply result) {
         EXPECT_EQ(503, result.status);
       })));
-  auto in_flight = queue->Take();
-  ASSERT_TRUE(in_flight);
   tasks.AdvanceClock(base::Seconds(3));
-  std::move(in_flight->reply).Run({200, base::DictValue().Set("ok", true)});
+  auto queued = queue->Take();
+  ASSERT_TRUE(queued);
+  ASSERT_GE(base::TimeTicks::Now(), queued->expires);
+  // This is the supervisor's timeout response before sending any IPC.
+  std::move(queued->reply)
+      .Run({503, base::DictValue().Set("error", "desktop_helper_timeout")});
   EXPECT_FALSE(published);
   EXPECT_TRUE(queue->IsAssistCurrent(current));
 }
