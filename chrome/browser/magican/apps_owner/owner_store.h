@@ -77,12 +77,8 @@ class StateDirectory {
   base::ScopedFD directory_;
 };
 
-// Physical desktop I/O through the local Host AX handler. Edge AX uses the
-// same handler. Typed actions already holding OwnerStore acquire below.
-base::expected<base::ScopedFD, StoreError> AcquireDesktopCuaIoLease(
-    base::TimeTicks deadline,
-    int wake_fd,
-    int cancel_fd = -1);
+// Resolve the coordination directory shared by the legacy and typed owners.
+base::expected<StateDirectory, StoreError> OpenDesktopCuaCoordination();
 
 // The marker is operator-owned. A browser lease is usable only after the
 // marker has been checked while holding the same lock as Desktop.

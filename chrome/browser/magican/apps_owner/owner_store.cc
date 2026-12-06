@@ -30,6 +30,7 @@
 #include "base/strings/string_view_util.h"
 #include "base/synchronization/lock.h"
 #include "base/uuid.h"
+#include "chrome/browser/magican/apps_owner/desktop_cua_fence.h"
 
 namespace magican::apps_owner {
 namespace {
@@ -378,22 +379,26 @@ base::expected<base::ScopedFD, StoreError> OwnerStore::AcquireCuaIoLease(
     base::TimeTicks deadline,
     int wake_fd,
     int cancel_fd) const {
-  return coordination_.AcquireCuaIoLease(deadline, wake_fd, cancel_fd);
+  auto lease = coordination_.AcquireCuaIoLease(deadline, wake_fd, cancel_fd);
+  if (!lease) {
+    return lease;
+  }
+  const auto fence = ReadCuaFence(coordination_);
+  if (!fence) {
+    return base::unexpected(fence.error());
+  }
+  if (*fence && (!CuaDaemonExited(**fence) || !ClearCuaFence(coordination_))) {
+    return base::unexpected(StoreError::kBusy);
+  }
+  return lease;
 }
 
-base::expected<base::ScopedFD, StoreError> AcquireDesktopCuaIoLease(
-    base::TimeTicks deadline,
-    int wake_fd,
-    int cancel_fd) {
+base::expected<StateDirectory, StoreError> OpenDesktopCuaCoordination() {
   auto data = StateDirectory::OpenDesktopAppData();
   if (!data) {
     return base::unexpected(data.error());
   }
-  auto coordination = data->OpenPrivateChild(kOwnerDirectory, /*create=*/true);
-  if (!coordination) {
-    return base::unexpected(coordination.error());
-  }
-  return coordination->AcquireCuaIoLease(deadline, wake_fd, cancel_fd);
+  return data->OpenPrivateChild(kOwnerDirectory, /*create=*/true);
 }
 
 base::expected<OwnerStore, StoreError> OwnerStore::OpenForBrowser() {
