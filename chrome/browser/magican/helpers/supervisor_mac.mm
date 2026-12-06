@@ -294,7 +294,7 @@ bool Supervise(Channel& channel,
   std::string notify_lease;
   if (surface_label == "notify-overlay") {
     notify_lease = lease;
-  } else if (desktop_duties && !orb_lease.empty()) {
+  } else if (desktop_duties) {
     notify_lease = base::Uuid::GenerateRandomV4().AsLowercaseString();
   }
   if (!orb_lease.empty()) {
@@ -371,7 +371,9 @@ bool Supervise(Channel& channel,
     ++id;
   }
 
-  if (connected && duty_queue && surface_label == "magician-notch-orb") {
+  // The hidden notification producer has its own lease and remains available
+  // when the Orb is disabled or the active auxiliary surface is the HUD.
+  if (connected && duty_queue && surface_label != "notify-overlay") {
     deadline = base::TimeTicks::Now() + kPingTimeout;
     notified_preference = NotificationsEnabled();
     auto notify = base::DictValue()
@@ -384,7 +386,10 @@ bool Supervise(Channel& channel,
                                      deadline)
                             ? ReceiveReply(channel, id, deadline)
                             : std::nullopt;
-    connected = result && result->kind == Message::Kind::kResult;
+    connected = result.has_value();
+    if (!result || result->kind != Message::Kind::kResult) {
+      notified_preference.reset();
+    }
     ++id;
   }
 
