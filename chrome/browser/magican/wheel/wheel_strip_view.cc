@@ -9,6 +9,7 @@
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/color/color_provider.h"
+#include "ui/compositor/layer.h"
 #include "ui/gfx/animation/tween.h"
 #include "ui/views/background.h"
 #include "ui/views/controls/button/label_button.h"
@@ -50,7 +51,7 @@ std::u16string WheelStripView::ActionLabel() const {
 }
 
 void WheelStripView::SetDecision(const WheelStripDecision& decision) {
-  const std::u16string previous = message_->GetText();
+  const std::u16string previous(message_->GetText());
   decision_ = decision;
   const std::u16string next = base::UTF8ToUTF16(decision_.message);
   message_->SetText(next);
@@ -59,9 +60,10 @@ void WheelStripView::SetDecision(const WheelStripDecision& decision) {
   if (show_button) {
     button_->SetText(ActionLabel());
     button_->SetEnabled(decision_.action_enabled);
-    button_->SetTooltipText(decision_.action_enabled
-                                ? button_->GetText()
-                                : base::UTF8ToUTF16(decision_.disabled_reason));
+    button_->SetTooltipText(
+        decision_.action_enabled
+            ? std::u16string(button_->GetText())
+            : base::UTF8ToUTF16(decision_.disabled_reason));
   }
   const base::TimeDelta duration = motion::Dur(motion::kDurHandoff);
   if (previous != next && !duration.is_zero()) {
