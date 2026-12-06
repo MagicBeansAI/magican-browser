@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "base/containers/flat_map.h"
+#include "base/containers/flat_set.h"
 #include "base/values.h"
 
 namespace magican::helpers {
@@ -26,10 +27,13 @@ class NotchAnswerQueue {
   base::ListValue VisibleInbox() const;
   bool Enqueue(const base::DictValue& gesture);
   base::ListValue Drain();
-  std::optional<std::string> TakeOpenTarget(std::string_view id,
-                                            std::string_view attempt);
+  // This is the native gesture's commit point. It returns one immutable
+  // target for browser dispatch while the Notify document is current.
+  std::optional<std::string> CommitOpen(std::string_view id,
+                                        std::string_view attempt);
   bool Settle(std::string_view id, std::string_view attempt, bool ok);
   bool Expire(std::string_view id, std::string_view attempt);
+  void RetireDocument();
   void Clear();
 
  private:
@@ -45,6 +49,8 @@ class NotchAnswerQueue {
   base::ListValue inbox_;
   std::deque<base::DictValue> pending_;
   base::flat_map<std::string, Delivery> deliveries_;
+  base::flat_set<std::string> committed_opens_;
+  std::deque<std::string> committed_order_;
 };
 
 }  // namespace magican::helpers

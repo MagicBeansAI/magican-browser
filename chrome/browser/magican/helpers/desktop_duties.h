@@ -114,6 +114,8 @@ struct DesktopRequest {
 using NotchEngineReader =
     base::RepeatingCallback<std::optional<base::DictValue>(std::string_view)>;
 void DispatchNotchEngineRead(const base::DictValue& request);
+using NotchDeliveryFence = base::RepeatingCallback<bool()>;
+using PinNotchDeliveryFence = base::RepeatingCallback<NotchDeliveryFence()>;
 
 // Registered only while an opt-in signed helper is ready. Bounded and owned
 // by one supervisor attempt, with no request replay across disconnect.
@@ -143,11 +145,13 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   bool SupportsScreenAction(ScreenAction action);
   void SetNotchEngineReader(NotchEngineReader reader);
   void SetNotchAuthority(base::RepeatingCallback<bool()> verify,
-                         base::RepeatingCallback<bool()> serving);
+                         base::RepeatingCallback<bool()> serving,
+                         PinNotchDeliveryFence fence = {});
   void SetNotchScopeSettled(bool settled);
   bool NotchScopeReady();
   bool NotchRevoked();
   // Performs an origin/session and owner-file check on the transport worker.
+  NotchDeliveryFence PinNotchDelivery();
   bool AuthorizeNotchDelivery();
   NotchEngineReader BeginNotchRead();
   void EndNotchRead();
@@ -188,6 +192,7 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   size_t notch_reads_ GUARDED_BY(lock_) = 0;
   base::RepeatingCallback<bool()> notch_verify_ GUARDED_BY(lock_);
   base::RepeatingCallback<bool()> notch_serving_ GUARDED_BY(lock_);
+  PinNotchDeliveryFence pin_notch_fence_ GUARDED_BY(lock_);
   bool notch_scope_settled_ GUARDED_BY(lock_) = true;
   bool notch_revoked_ GUARDED_BY(lock_) = false;
   std::deque<DesktopRequest> requests_ GUARDED_BY(lock_);

@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_MAC_H_
 #define CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_MAC_H_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -15,6 +16,10 @@
 #include "chrome/browser/magican/credential/credential_request.h"
 
 namespace magican::credential {
+
+// A process-local generation for writes to the browser's engine session.
+// Zero while a rotation is in progress. Reading it never touches Keychain.
+uint64_t EngineSessionGeneration();
 
 // TCCAccessPreflight codes: 0 granted, 1 denied, anything else unknown.
 // The mapper does not open a file. Tests call this instead of FullDiskWord.

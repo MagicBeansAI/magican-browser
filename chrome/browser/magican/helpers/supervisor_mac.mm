@@ -377,6 +377,8 @@ bool Supervise(Channel& channel,
                                  ? MakeConfiguredScreenActionRunner()
                                  : ScreenActionRunner();
   if (duty_queue) {
+    const auto notch_root =
+        notch_only ? host::ResolveGatewayRuntimeRoot() : base::FilePath();
     duty_queue->SetNotchEngineReader(MakeConfiguredNotchEngineReader());
     duty_queue->SetNotchAuthority(
         base::BindRepeating(
@@ -387,15 +389,17 @@ bool Supervise(Channel& channel,
                       (host::ResolveGatewayRuntimeRoot() == root &&
                        host::BrowserOwnsHostGateway(root)));
             },
-            engine_scope, notch_only,
-            notch_only ? host::ResolveGatewayRuntimeRoot() : base::FilePath()),
+            engine_scope, notch_only, notch_root),
         notch_only
             ? base::BindRepeating(
                   [](uint64_t admitted) {
                     return host::HostGatewayServingGeneration() == admitted;
                   },
                   gateway_generation)
-            : base::RepeatingCallback<bool()>());
+            : base::RepeatingCallback<bool()>(),
+        notch_only
+            ? base::BindRepeating(&PinConfiguredNotchDelivery, notch_root)
+            : PinNotchDeliveryFence());
   }
   const std::string screen_hud_lease =
       duty_queue ? std::string(duty_queue->HudLease()) : std::string();
@@ -680,7 +684,7 @@ bool Supervise(Channel& channel,
     // the final fragment lets Notify consume the snapshot.
     if (last && !duty_queue->AuthorizeNotchDelivery()) {
       notch_replies.pop_front();
-      return !notch_only;
+      return !duty_queue->NotchRevoked();
     }
     const auto result =
         request_voice.Run("desktop.notch_read_part",

@@ -326,10 +326,10 @@ class HelperNotifications final : public os::Notifications {
 
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
 bool QueueNotchAnswer(NSDictionary* args);
-void ClearNotchPublisher();
+void ClearNotchPublisher(bool retire_document = false);
 id GetNotchInbox();
 id DrainNotchAnswers();
-std::optional<std::string> TakeNotchOpenTarget(NSString* id, NSString* attempt);
+std::optional<std::string> CommitNotchOpen(NSString* id, NSString* attempt);
 
 // Main-thread request identity, independent of the staged attachment's ID.
 // Keep it even when the HUD has not been constructed yet.
@@ -1180,7 +1180,7 @@ void NoteAssistMenuOpen(bool open);
   [self releaseTutorAudioFocus];
   [_subscriptions removeAllObjects];
   if (_spec->kind == Kind::kNotify) {
-    magican::helpers::ClearNotchPublisher();
+    magican::helpers::ClearNotchPublisher(/*retire_document=*/true);
     for (NSString* key in [_notchReadReplies.allKeys copy]) {
       [self finishNotchRead:key result:nil];
     }
@@ -1203,7 +1203,7 @@ void NoteAssistMenuOpen(bool open);
   _committed = NO;
   _browserPresented = NO;
   if (_spec->kind == Kind::kNotify) {
-    magican::helpers::ClearNotchPublisher();
+    magican::helpers::ClearNotchPublisher(/*retire_document=*/true);
   }
   if (_spec->kind == Kind::kPicker && _emitEvent && !_pickerCaptureId.empty()) {
     magican::helpers::EmitScreenCaptureFailure(
@@ -2171,7 +2171,7 @@ void NoteAssistMenuOpen(bool open);
       NSString* item = base::apple::ObjCCast<NSString>(args[@"id"]);
       NSString* attempt = base::apple::ObjCCast<NSString>(args[@"attempt"]);
       auto target = item && attempt
-                        ? magican::helpers::TakeNotchOpenTarget(item, attempt)
+                        ? magican::helpers::CommitNotchOpen(item, attempt)
                         : std::nullopt;
       if (target) {
         path = base::SysUTF8ToNSString(
@@ -2564,8 +2564,12 @@ NSNumber* __strong& PublishedNotchCount() {
   return count;
 }
 
-void ClearNotchPublisher() {
-  NotchAnswers().Clear();
+void ClearNotchPublisher(bool retire_document) {
+  if (retire_document) {
+    NotchAnswers().RetireDocument();
+  } else {
+    NotchAnswers().Clear();
+  }
   PublishedNotchRuns() = nil;
   PublishedNotchCount() = nil;
   MagicanDesktopSurface* orb = Surfaces()[@"magician-notch-orb"];
@@ -2581,10 +2585,9 @@ id DrainNotchAnswers() {
   return JSONValue(NotchAnswers().Drain());
 }
 
-std::optional<std::string> TakeNotchOpenTarget(NSString* id,
-                                               NSString* attempt) {
-  return NotchAnswers().TakeOpenTarget(base::SysNSStringToUTF8(id),
-                                       base::SysNSStringToUTF8(attempt));
+std::optional<std::string> CommitNotchOpen(NSString* id, NSString* attempt) {
+  return NotchAnswers().CommitOpen(base::SysNSStringToUTF8(id),
+                                   base::SysNSStringToUTF8(attempt));
 }
 
 void ReportNotchAnswer(NSString* item,

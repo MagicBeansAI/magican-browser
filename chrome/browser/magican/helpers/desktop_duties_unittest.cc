@@ -437,8 +437,8 @@ TEST(NotchAnswerQueueTest, DroppedReportDoesNotReplayOrSettleAFreshAttempt) {
   EXPECT_FALSE(queue.Enqueue(first));
   EXPECT_FALSE(queue.Settle("item", attempt, true));
   ASSERT_EQ(queue.Drain().size(), 1u);
-  EXPECT_EQ(queue.TakeOpenTarget("item", attempt), "first");
-  EXPECT_FALSE(queue.TakeOpenTarget("item", attempt));
+  EXPECT_EQ(queue.CommitOpen("item", attempt), "first");
+  EXPECT_FALSE(queue.CommitOpen("item", attempt));
 
   EXPECT_TRUE(queue.Expire("item", attempt));
   EXPECT_TRUE(queue.Drain().empty());
@@ -446,10 +446,10 @@ TEST(NotchAnswerQueueTest, DroppedReportDoesNotReplayOrSettleAFreshAttempt) {
   const auto& retry_attempt = *retry.FindString("attempt");
   ASSERT_TRUE(queue.Enqueue(retry));
   ASSERT_EQ(queue.Drain().size(), 1u);
-  EXPECT_FALSE(queue.TakeOpenTarget("item", attempt));
+  EXPECT_FALSE(queue.CommitOpen("item", attempt));
   EXPECT_FALSE(queue.Settle("item", attempt, true));
   EXPECT_FALSE(queue.Expire("item", attempt));
-  EXPECT_EQ(queue.TakeOpenTarget("item", retry_attempt), "first");
+  EXPECT_EQ(queue.CommitOpen("item", retry_attempt), "first");
 }
 
 TEST(NotchAnswerQueueTest,
@@ -461,16 +461,80 @@ TEST(NotchAnswerQueueTest,
   ASSERT_TRUE(queue.Enqueue(first));
   ASSERT_EQ(queue.Drain().size(), 1u);
   queue.Publish(Inbox("replacement"));
-  EXPECT_FALSE(queue.TakeOpenTarget("item", attempt));
+  EXPECT_FALSE(queue.CommitOpen("item", attempt));
   EXPECT_FALSE(queue.Settle("item", attempt, false));
 
   const auto replacement = NotchGesture("replacement");
   ASSERT_TRUE(queue.Enqueue(replacement));
   ASSERT_EQ(queue.Drain().size(), 1u);
   queue.Clear();
-  EXPECT_FALSE(
-      queue.TakeOpenTarget("item", *replacement.FindString("attempt")));
+  EXPECT_FALSE(queue.CommitOpen("item", *replacement.FindString("attempt")));
   EXPECT_FALSE(queue.Enqueue(replacement));
+}
+
+TEST(NotchAnswerQueueTest, OpenCommittedBeforeNavigationCannotBeReplayed) {
+  NotchAnswerQueue queue;
+  queue.Publish(Inbox("first"));
+  const auto gesture = NotchGesture("first");
+  const auto& attempt = *gesture.FindString("attempt");
+  ASSERT_TRUE(queue.Enqueue(gesture));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  EXPECT_EQ(queue.CommitOpen("item", attempt), "first");
+  queue.RetireDocument();
+  queue.Publish(Inbox("first"));
+  EXPECT_FALSE(queue.Enqueue(gesture));
+  EXPECT_FALSE(queue.CommitOpen("item", attempt));
+  EXPECT_FALSE(queue.Settle("item", attempt, true));
+  EXPECT_TRUE(queue.Enqueue(NotchGesture("first")));
+}
+
+TEST(DesktopDutiesTest, AuthorityChangeFencesAlreadyPostedShellWork) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      "", base::Uuid::GenerateRandomV4().AsLowercaseString());
+  PublishNotchDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    PublishNotchDutyQueue(nullptr);
+    RegisterDesktopShell({}, {});
+  }));
+  RegisterDesktopShell(base::BindLambdaForTesting([](std::string_view) {
+                         ADD_FAILURE() << "A queued open crossed authorities";
+                         return false;
+                       }),
+                       base::BindLambdaForTesting([](int) {
+                         ADD_FAILURE() << "A queued badge crossed authorities";
+                         return false;
+                       }));
+  int generation = 1;
+  queue->SetNotchAuthority(
+      base::BindLambdaForTesting([] { return true; }),
+      base::BindLambdaForTesting([] { return true; }),
+      base::BindLambdaForTesting([&generation] {
+        const int admitted = generation;
+        return base::BindLambdaForTesting(
+            [&generation, admitted] { return admitted == generation; });
+      }));
+  const auto notified = base::DictValue()
+                            .Set("label", "notify-overlay")
+                            .Set("lease", queue->ShellLease(true));
+  const auto open =
+      notified.Clone()
+          .Set("verb", "open")
+          .Set("id", base::Uuid::GenerateRandomV4().AsLowercaseString())
+          .Set("path", "/attention?attention_item=known");
+  const auto count =
+      notified.Clone()
+          .Set("verb", "count")
+          .Set("id", base::Uuid::GenerateRandomV4().AsLowercaseString())
+          .Set("count", 7);
+
+  DispatchDesktopShellRequest(open);
+  DispatchDesktopShellRequest(count);
+  ++generation;
+  ASSERT_TRUE(queue->NotchScopeReady());
+  tasks.RunUntilIdle();
+  ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, open, false));
+  ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, count, false));
 }
 
 TEST(DesktopDutiesTest, ScopeCheckFencesAQueuedOpenAndFinalFeedDelivery) {

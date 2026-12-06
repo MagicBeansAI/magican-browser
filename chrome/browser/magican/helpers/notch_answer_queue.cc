@@ -14,6 +14,7 @@ namespace magican::helpers {
 namespace {
 
 constexpr std::ptrdiff_t kMaxOutstandingAnswers = 32;
+constexpr size_t kRecentCommittedOpens = 256;
 
 const base::DictValue* FindItem(const base::ListValue& inbox,
                                 std::string_view id) {
@@ -77,6 +78,7 @@ bool NotchAnswerQueue::Enqueue(const base::DictValue& gesture) {
   const auto* attempt = gesture.FindString("attempt");
   if (gesture.size() != 4u || !id || !kind || !expected || !attempt ||
       !base::Uuid::ParseLowercase(*attempt).is_valid() ||
+      committed_opens_.contains(*attempt) ||
       (*kind != "open" && *kind != "dismiss") || deliveries_.contains(*id) ||
       std::ranges::count_if(deliveries_, [](const auto& entry) {
         return entry.second.phase != Phase::kSettled;
@@ -110,7 +112,7 @@ base::ListValue NotchAnswerQueue::Drain() {
   return batch;
 }
 
-std::optional<std::string> NotchAnswerQueue::TakeOpenTarget(
+std::optional<std::string> NotchAnswerQueue::CommitOpen(
     std::string_view id,
     std::string_view attempt) {
   const auto delivery = deliveries_.find(id);
@@ -124,7 +126,15 @@ std::optional<std::string> NotchAnswerQueue::TakeOpenTarget(
   if (!correlation || *correlation != delivery->second.correlation) {
     return std::nullopt;
   }
+  if (!committed_opens_.insert(std::string(attempt)).second) {
+    return std::nullopt;
+  }
   delivery->second.opening = true;
+  committed_order_.emplace_back(attempt);
+  if (committed_order_.size() > kRecentCommittedOpens) {
+    committed_opens_.erase(committed_order_.front());
+    committed_order_.pop_front();
+  }
   return *correlation;
 }
 
@@ -161,10 +171,16 @@ bool NotchAnswerQueue::Expire(std::string_view id, std::string_view attempt) {
   return true;
 }
 
-void NotchAnswerQueue::Clear() {
+void NotchAnswerQueue::RetireDocument() {
   inbox_.clear();
   pending_.clear();
   deliveries_.clear();
+}
+
+void NotchAnswerQueue::Clear() {
+  RetireDocument();
+  committed_opens_.clear();
+  committed_order_.clear();
 }
 
 }  // namespace magican::helpers

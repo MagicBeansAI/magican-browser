@@ -347,12 +347,17 @@ Only the signed Notify page can request those reads. The browser delivers
 bounded fragments through the helper channel. The publisher is bound to the
 host listener's serving lifetime and the selected engine session. The browser
 pauses fragments while checking scope, verifies the publisher before releasing
-a complete reply or dispatching a shell action, and retires a revoked lease.
+a complete reply or dispatching a shell action, and retires a revoked lease. The UI commit checks a per-delivery fence for the
+owner file and selected engine settings, and the generation of the browser’s
+Keychain session writes, without reopening those resources on UI.
 
 The Orb's Needs you drawer opens the selected item in the browser's existing
 Attention window. Each gesture carries the rendered correlation and a unique
 attempt. Notify drains and reports that attempt from its current document. A
 navigation or missing report releases the Orb without replaying the action.
+Open commits in the admitted Notify document before dispatch. That attempt
+remains consumed across reload and expiration, and browser authority is
+checked again before opening the destination.
 Attention owns approval and form submission. Dismiss applies to the
 notch display, and the run drawer opens the selected item in Live work.
 The signed Orb bounds the drawer height and widens for a hovered run label.
