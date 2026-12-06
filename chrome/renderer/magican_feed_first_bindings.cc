@@ -76,7 +76,7 @@ bool SetProperty(v8::Local<v8::Context> context,
                  v8::Local<v8::Object> object,
                  const char* name,
                  v8::Local<v8::Value> value) {
-  v8::Isolate* isolate = context->GetIsolate();
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
   return object->Set(context, gin::StringToV8(isolate, name), value)
       .FromMaybe(false);
 }
@@ -183,7 +183,7 @@ void FeedFirstBindings::OnAttach(bool surface, bool feed_first) {
 void FeedFirstBindings::CopyHostValues(v8::Local<v8::Context> context,
                                        v8::Local<v8::Value>* feed_first,
                                        v8::Local<v8::Value>* auth_retirement) {
-  v8::Isolate* isolate = context->GetIsolate();
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
   *feed_first = v8::Null(isolate);
   *auth_retirement = v8::Null(isolate);
   if (!remote_.is_bound() || !remote_.is_connected()) {
@@ -254,7 +254,7 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
                                     v8::Local<v8::Value>* feed_first,
                                     v8::Local<v8::Value>* auth_retirement,
                                     v8::Local<v8::Value>* host) {
-  v8::Isolate* isolate = context->GetIsolate();
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
   const auto weak = weak_factory_.GetWeakPtr();
   v8::Local<v8::Function> read = NativeFunction(
       isolate, context, base::BindRepeating(&FeedFirstBindings::Read, weak));
@@ -324,14 +324,14 @@ void FeedFirstBindings::Read(gin::Arguments* arguments) {
   v8::Isolate* isolate = arguments->isolate();
   std::string json;
   if (!remote_.is_connected() || !remote_->Read(&json) || json.empty()) {
-    arguments->Return(v8::Null(isolate));
+    arguments->Return(v8::Local<v8::Value>(v8::Null(isolate)));
     return;
   }
   v8::Local<v8::Context> context = isolate->GetCurrentContext();
   v8::Local<v8::Value> parsed;
   if (!v8::JSON::Parse(context, gin::StringToV8(isolate, json))
            .ToLocal(&parsed)) {
-    arguments->Return(v8::Null(isolate));
+    arguments->Return(v8::Local<v8::Value>(v8::Null(isolate)));
     return;
   }
   arguments->Return(parsed);
