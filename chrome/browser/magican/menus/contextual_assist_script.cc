@@ -220,6 +220,12 @@ constexpr std::string_view kHelpers = R"JS(
         const selectedTextLength = (selectedInControl || selectedInPage).trim().length;
         const hasSelection = selectedTextLength > 0;
         const valueLength = elementValueLength(active);
+        const selectedForContext = trimContextText(
+            selectedInControl || selectedInPage);
+        const draftForContext =
+            !secure && !selectedForContext && isWritable
+                ? trimContextText(elementContextText(active))
+                : '';
 
         let eligible = false;
         let reason = 'none';
@@ -257,7 +263,9 @@ constexpr std::string_view kHelpers = R"JS(
             title: document.title || null,
             frameUrl: pageUrl(),
             topFrame: window.top === window,
-            timestamp: Date.now()
+            timestamp: Date.now(),
+            contextText: secure ? null
+                : (selectedForContext || draftForContext || null)
         };
     }
 

@@ -37,9 +37,9 @@ bool DispatchDesktopHelperRoute(std::string_view method,
                                 const base::ListValue& excluded_apps,
                                 DesktopRouteCallback reply);
 
-// Hotkey open. The body has no page target and no browserAssistProbe.
-// The helper refuses an unknown state. This does not start a presentation
-// or install a probe. False when the queue is down.
+// Hotkey open. The queued body has no page target and no browserAssistProbe.
+// The helper fills that body from the frontmost app. This does not start a
+// presentation or install a probe. False when the queue is down.
 bool QueueLocalAssist(bool hud,
                       bool enabled,
                       const base::ListValue& excluded_apps);
@@ -47,6 +47,11 @@ bool QueueLocalAssist(bool hud,
 // Reads the assist policy on the blocking pool, then QueueLocalAssist.
 // A missing policy drops the open.
 void PostLocalAssist(bool hud);
+
+// The helper asked the browser to probe the frontmost Magican window.
+// A missing automation profile drops the open. This does not mint a
+// browserAssistProbe token.
+void DispatchDesktopAssistProbe(const base::DictValue& payload);
 
 // Called on the browser UI sequence once the shell owner exists. The
 // supervisor posts authenticated helper requests back to that sequence.

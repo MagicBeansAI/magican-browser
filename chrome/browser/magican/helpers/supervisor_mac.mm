@@ -49,6 +49,7 @@
 #include "base/uuid.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/helpers/assist_generate.h"
+#include "chrome/browser/magican/helpers/assist_target.h"
 #include "chrome/browser/magican/helpers/capture_upload.h"
 #include "chrome/browser/magican/helpers/checkpoint_capture_stage.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
@@ -173,6 +174,10 @@ void DispatchEvent(const Message& message,
   if (message.name == kAssistGenerate || message.name == kAssistDismiss) {
     DispatchDesktopAssistEvent(message,
                                base::BindOnce(&RunBrowserAssistGenerate));
+    return;
+  }
+  if (message.name == kAssistProbeEvent) {
+    DispatchDesktopAssistProbe(message.payload);
     return;
   }
   if (message.name == "desktop.shell.request") {

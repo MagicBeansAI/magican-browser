@@ -34,6 +34,7 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/helpers/assist_bridge.h"
+#include "chrome/browser/magican/helpers/assist_target_mac.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/permission_preflight_mac.h"
 #include "chrome/browser/magican/helpers/surface_assets_mac.h"
@@ -344,6 +345,12 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 - (BOOL)drawBatch:(const base::DictValue&)batch;
 - (void)placeAssist:(const base::DictValue&)body
        presentation:(NSString*)presentation;
+- (void)insertContextualText:(NSString*)text
+                       reply:(void (^)(id, NSString*))reply;
+- (void)finishInsert:(BOOL)ok
+              reason:(NSString*)reason
+         returnFocus:(BOOL)returnFocus;
+- (void)abortInsert;
 - (void)finishAssist:(const base::DictValue&)payload;
 - (void)dismissAssistPresentation;
 - (void)finishCapture:(const base::DictValue&)payload;
@@ -397,6 +404,12 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   NSString* _assistPresentation;
   NSString* _assistRequest;
   void (^_assistReply)(id, NSString*);
+  std::string _boundApp;
+  std::string _boundWindow;
+  BOOL _inserting;
+  NSUInteger _insertGeneration;
+  void (^_insertReply)(id, NSString*);
+  std::optional<magican::helpers::PasteboardTicket> _pasteTicket;
   base::DictValue _selection;
   magican::helpers::SurfaceStateCallback _emitState;
   NSUInteger _blackboardGeneration;
@@ -765,6 +778,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 
 - (void)hideWithState:(NSString*)state {
   if (_spec->kind == Kind::kAssist) {
+    [self abortInsert];
     [self dismissAssistPresentation];
   }
   _wantsVisible = NO;
@@ -804,6 +818,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 
 - (void)dispose {
   _disposed = YES;
+  [self abortInsert];
   [self finishCapture:base::DictValue().Set("capture_id", _captureId)];
   _browserPresented = NO;
   for (NSString* key in [_shellReplies.allKeys copy]) {
@@ -864,6 +879,10 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 
 - (void)windowDidResignKey:(NSNotification*)notification {
   if (_spec->kind == Kind::kAssist) {
+    // An insert resigns key on purpose. Do not treat that as focus loss.
+    if (_inserting) {
+      return;
+    }
     _panel.admitsKey = NO;
   }
   if (_blackboard) {
@@ -1078,7 +1097,15 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 
 - (void)placeAssist:(const base::DictValue&)body
        presentation:(NSString*)presentation {
+  [self abortInsert];
   [self dismissAssistPresentation];
+  const auto* app = body.FindString("app");
+  const auto* window = body.FindString("windowTitle");
+  _boundApp = app ? std::string(base::TrimWhitespaceASCII(*app, base::TRIM_ALL))
+                  : std::string();
+  _boundWindow =
+      window ? std::string(base::TrimWhitespaceASCII(*window, base::TRIM_ALL))
+             : std::string();
   _assistPresentation = [presentation copy];
   const auto x = body.FindDouble("anchorX");
   const auto y = body.FindDouble("anchorY");
@@ -1107,6 +1134,116 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   [_panel resizeAssistToFrame:FitAt(screen.visibleFrame, origin, size)];
   _browserPresented = YES;
   [self show];
+}
+
+- (void)finishInsert:(BOOL)ok
+              reason:(NSString*)reason
+         returnFocus:(BOOL)returnFocus {
+  if (!_inserting) {
+    return;
+  }
+  _inserting = NO;
+  ++_insertGeneration;
+  _pasteTicket.reset();
+  if (returnFocus && !_disposed && _wantsVisible) {
+    _panel.admitsKey = YES;
+    [_panel makeKeyAndOrderFront:nil];
+  }
+  void (^reply)(id, NSString*) = _insertReply;
+  _insertReply = nil;
+  if (!reply) {
+    return;
+  }
+  if (ok) {
+    reply(@{@"ok" : @YES}, nil);
+    return;
+  }
+  reply(@{@"ok" : @NO,
+          @"reason" : reason ?: @"nothing was inserted"},
+        nil);
+}
+
+- (void)abortInsert {
+  [self finishInsert:NO
+              reason:@"This Assist presentation ended."
+         returnFocus:NO];
+}
+
+- (void)insertContextualText:(NSString*)text
+                       reply:(void (^)(id, NSString*))reply {
+  if (_inserting) {
+    reply(@{@"ok" : @NO, @"reason" : @"an insert is already in progress"},
+          nil);
+    return;
+  }
+  if (_disposed || !_wantsVisible || _boundApp.empty()) {
+    reply(@{@"ok" : @NO, @"reason" : @"no insertion target is bound"}, nil);
+    return;
+  }
+  const std::string trimmed(base::TrimWhitespaceASCII(
+      base::SysNSStringToUTF8(text), base::TRIM_ALL));
+  if (trimmed.empty()) {
+    reply(@{@"ok" : @NO, @"reason" : @"nothing to insert"}, nil);
+    return;
+  }
+  if (trimmed.size() > 100000) {
+    reply(@{@"ok" : @NO, @"reason" : @"text is too long"}, nil);
+    return;
+  }
+  _inserting = YES;
+  const NSUInteger generation = ++_insertGeneration;
+  _insertReply = [reply copy];
+  NSString* staged = base::SysUTF8ToNSString(trimmed);
+  // Resign key before the delay so a focus-lost event sees the flag.
+  [self stopTakingKeys];
+  __weak MagicanDesktopSurface* weak = self;
+  constexpr int64_t kFocusSettleNs = 90 * NSEC_PER_MSEC;
+  constexpr int64_t kPasteSettleNs = 160 * NSEC_PER_MSEC;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kFocusSettleNs),
+                 dispatch_get_main_queue(), ^{
+                   MagicanDesktopSurface* surface = weak;
+                   if (!surface || surface->_disposed ||
+                       surface->_insertGeneration != generation) {
+                     return;
+                   }
+                   const std::string utf8 = base::SysNSStringToUTF8(staged);
+                   auto names = magican::helpers::ReadFrontNames();
+                   const bool secure =
+                       names && magican::helpers::IsSecureTextRole(
+                                    names->role, names->subrole);
+                   const bool matches =
+                       names && magican::helpers::InsertionTargetMatches(
+                                    names->app, names->window_title,
+                                    surface->_boundApp, surface->_boundWindow);
+                   if (magican::helpers::DecidePaste(true, utf8, matches,
+                                                     secure) !=
+                       magican::helpers::PasteDecision::kStage) {
+                     NSString* reason =
+                         secure ? @"secure field — nothing was inserted"
+                                : @"focus moved — nothing was inserted";
+                     [surface finishInsert:NO reason:reason returnFocus:YES];
+                     return;
+                   }
+                   auto ticket =
+                       magican::helpers::PasteboardTicket::StageAndPaste(utf8);
+                   if (!ticket) {
+                     [surface finishInsert:NO
+                                    reason:@"could not stage the paste"
+                               returnFocus:YES];
+                     return;
+                   }
+                   surface->_pasteTicket = std::move(*ticket);
+                   dispatch_after(
+                       dispatch_time(DISPATCH_TIME_NOW, kPasteSettleNs),
+                       dispatch_get_main_queue(), ^{
+                         MagicanDesktopSurface* later = weak;
+                         if (!later || later->_disposed ||
+                             later->_insertGeneration != generation) {
+                           return;
+                         }
+                         [later finishInsert:YES reason:nil returnFocus:NO];
+                       });
+                 });
 }
 
 - (base::DictValue)status {
@@ -1672,6 +1809,12 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
     [self startCapture:args reply:reply];
     return;
   }
+  if (_spec->kind == Kind::kAssist &&
+      [command isEqualToString:@"insert_contextual_text"]) {
+    NSString* text = base::apple::ObjCCast<NSString>(args[@"text"]);
+    [self insertContextualText:text reply:reply];
+    return;
+  }
   if (_spec->kind == Kind::kAssist && args &&
       [command isEqualToString:@"invoke_contextual_assist_action"]) {
     [self generateAssist:args reply:reply];
@@ -1844,10 +1987,37 @@ std::string Text(const base::DictValue& body, std::string_view key) {
                : std::string();
 }
 
+bool AppExcluded(const base::DictValue& params, std::string_view app) {
+  const auto* excluded = params.FindList("excluded_apps");
+  if (!excluded) {
+    return false;
+  }
+  for (const auto& item : *excluded) {
+    if (item.is_string() &&
+        base::EqualsCaseInsensitiveASCII(item.GetString(), app)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// A hotkey sets display and sends no target. An open that already has a
+// state is the browser's follow-up, or an HTTP open, and is not read again.
+bool UntargetedHotkey(const base::DictValue& params,
+                      const base::DictValue& body) {
+  const auto* display = params.FindString("display");
+  if (!display || (*display != "menu" && *display != "hud")) {
+    return false;
+  }
+  return !body.FindString("state") && !body.Find("hasSelection") &&
+         !body.Find("editable") && !body.FindString("contextText");
+}
+
 std::string AssistState(const base::DictValue& body) {
   auto state = Text(body, "state");
   if (state == "selection" || state == "selection-field" || state == "draft" ||
-      state == "empty-context" || state == "page-context") {
+      state == "empty-context" || state == "page-context" ||
+      state == "empty-no-context" || state == "files") {
     return state;
   }
   const bool selection = body.FindBool("hasSelection").value_or(false);
@@ -1918,6 +2088,8 @@ Message HandleSurfaceRequest(
       return Failure(request, "desktop_body_or_display_unavailable");
     }
     const bool assist = request.name == "desktop.assist_open";
+    base::DictValue hotkey_body;
+    const base::DictValue* open_body = body;
     NSString* label = assist ? @"contextual-assist" : @"draw-overlay";
     MagicanDesktopSurface* surface = Surfaces()[label];
     std::optional<base::DictValue> draw;
@@ -1948,16 +2120,45 @@ Message HandleSurfaceRequest(
           return Failure(request, "invalid_assist_payload");
         }
       }
-      const auto app = Text(*body, "app");
-      if (const auto* excluded = params.FindList("excluded_apps")) {
-        for (const auto& item : *excluded) {
-          if (item.is_string() &&
-              base::EqualsCaseInsensitiveASCII(item.GetString(), app)) {
+      if (UntargetedHotkey(params, *body)) {
+        auto front = ReadFrontmostApp();
+        if (!front) {
+          return refusal("ineligible");
+        }
+        if (front->bundle_id == kFinderBundleId) {
+          front->finder_paths = ReadFinderSelection();
+        }
+        HotkeyOpen open = DecideHotkey(*front);
+        if (open.decision == HotkeyDecision::kRefuse) {
+          return refusal("ineligible");
+        }
+        if (open.decision == HotkeyDecision::kProbeBrowser) {
+          if (AppExcluded(params, front->app)) {
             return refusal("excluded_app");
           }
+          if (!emit_event) {
+            return refusal("ineligible");
+          }
+          base::DictValue payload;
+          payload.Set("display", *params.FindString("display"));
+          if (!front->app.empty()) {
+            payload.Set("app", front->app);
+          }
+          if (!front->window_title.empty()) {
+            payload.Set("windowTitle", front->window_title);
+          }
+          emit_event.Run({Message::Kind::kEvent, 0, kAssistProbeEvent,
+                          std::move(payload)});
+          return {Message::Kind::kResult, request.id, {},
+                  base::DictValue().Set("ok", true).Set("deferred", true)};
         }
+        hotkey_body = std::move(open.body);
+        open_body = &hotkey_body;
       }
-      state = AssistState(*body);
+      if (AppExcluded(params, Text(*open_body, "app"))) {
+        return refusal("excluded_app");
+      }
+      state = AssistState(*open_body);
       if (state.empty()) {
         return refusal("ineligible");
       }
@@ -1975,11 +2176,11 @@ Message HandleSurfaceRequest(
             std::pair{"source", "source"}, std::pair{"tabId", "browser_tab_id"},
             std::pair{"windowId", "browser_window_id"},
             std::pair{"windowRect", "window_rect"}}) {
-        if (const auto* value = body->Find(from)) {
+        if (const auto* value = open_body->Find(from)) {
           event.Set(to, value->Clone());
         }
       }
-      const auto context = Text(*body, "contextText");
+      const auto context = Text(*open_body, "contextText");
       if (context.empty()) {
         event.Remove("context_text");
       } else {
@@ -2045,7 +2246,7 @@ Message HandleSurfaceRequest(
     }
     if (assist) {
       const auto* presentation = params.FindString("assist_presentation");
-      [surface placeAssist:*body
+      [surface placeAssist:*open_body
               presentation:presentation ? base::SysUTF8ToNSString(*presentation)
                                         : nil];
       [surface acceptBrowserEvent:@"contextual-assist-display"
@@ -2055,7 +2256,7 @@ Message HandleSurfaceRequest(
       const bool has_text = event.contains("context_text");
       [surface acceptBrowserEvent:@"contextual-assist-target"
                           payload:JSONValue(base::Value(std::move(event)))];
-      std::string source = Text(*body, "source");
+      std::string source = Text(*open_body, "source");
       return {Message::Kind::kResult,
               request.id,
               {},

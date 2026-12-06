@@ -90,6 +90,14 @@ source_set("drop_speech") {
   ]
 }
 
+source_set("assist_target") {
+  sources = [
+    "assist_target.cc",
+    "assist_target.h",
+  ]
+  deps = [ "//base" ]
+}
+
 source_set("supervisor") {
   sources = [
     "assist_generate.cc",
@@ -118,8 +126,10 @@ source_set("supervisor") {
     "voice_transport_mac.mm",
   ]
   deps = [
+    ":assist_target",
     ":drop_speech",
     ":ipc",
+    "//chrome/browser/magican/common",
     "//chrome/browser/magican/common:contextual_assist_target",
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/credential",
@@ -169,6 +179,8 @@ mac_app_bundle("helper_app") {
     "speech_audio_mac.mm",
     "surface_assets_mac.h",
     "surface_assets_mac.mm",
+    "assist_target_mac.h",
+    "assist_target_mac.mm",
     "surfaces_mac.h",
     "surfaces_mac.mm",
     "voice_mac.h",
@@ -177,6 +189,7 @@ mac_app_bundle("helper_app") {
     "window_capture_mac.mm",
   ]
   deps = [
+    ":assist_target",
     ":ipc",
     "//chrome/browser/magican/host:route_process",
     "//chrome/browser/magican/os",
@@ -241,6 +254,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "assist_bridge_unittest.cc",
+    "assist_target_unittest.cc",
     "assist_tap_unittest.cc",
     "desktop_duties_unittest.cc",
     "drop_speech_unittest.cc",
@@ -249,6 +263,7 @@ source_set("unit_tests") {
     "wire_unittest.cc",
   ]
   deps = [
+    ":assist_target",
     ":drop_speech",
     ":ipc",
     ":supervisor",

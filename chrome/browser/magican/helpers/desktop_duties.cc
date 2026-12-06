@@ -6,6 +6,7 @@
 
 #include <utility>
 
+#include "base/check.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -14,8 +15,11 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
+#include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/helpers/assist_bridge.h"
 #include "chrome/browser/magican/helpers/assist_generate.h"
+#include "chrome/browser/magican/helpers/assist_target.h"
+#include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "content/public/browser/browser_task_traits.h"
@@ -472,9 +476,12 @@ bool DispatchDesktopHelperRoute(std::string_view method,
           std::move(reply), deadline, assist_enabled));
 }
 
-bool QueueLocalAssist(bool hud,
-                      bool enabled,
-                      const base::ListValue& excluded_apps) {
+namespace {
+
+bool QueueOpenedAssist(bool hud,
+                       bool enabled,
+                       const base::ListValue& excluded_apps,
+                       base::DictValue body) {
   scoped_refptr<DesktopDutyQueue> queue;
   {
     auto& registration = GetRegistration();
@@ -485,9 +492,10 @@ bool QueueLocalAssist(bool hud,
     return false;
   }
   base::DictValue params;
-  // No app or selection yet, so the helper's unknown state stays
-  // ineligible. Leaving the presentation alone keeps a right-click probe.
-  params.Set("body", base::DictValue());
+  // The body stays empty on the hotkey's first push. A probe follow-up
+  // carries state, so the helper does not read the frontmost app again.
+  // Leaving the presentation alone keeps a right-click probe.
+  params.Set("body", std::move(body));
   params.Set("lease", std::string(queue->SurfaceLease(true)));
   params.Set("enabled", enabled);
   params.Set("excluded_apps", excluded_apps.Clone());
@@ -496,6 +504,79 @@ bool QueueLocalAssist(bool hud,
       {"desktop.assist_open", std::move(params),
        base::TimeTicks::Now() + base::Seconds(3),
        base::BindOnce([](DesktopRouteReply) {})});
+}
+
+void QueueProbedAssist(bool hud, base::DictValue body) {
+  const auto config = settings::ReadConfigFile(settings::ConfigPathForHome(
+      base::GetHomeDir(), settings::CurrentOsName()));
+  const auto loaded =
+      config ? settings::ReadAssistPolicy(*config) : std::nullopt;
+  if (!loaded) {
+    return;
+  }
+  base::ListValue excluded;
+  for (const std::string& app : loaded->excluded_apps) {
+    excluded.Append(app);
+  }
+  QueueOpenedAssist(hud, loaded->enabled, excluded, std::move(body));
+}
+
+void OnAssistProbed(bool hud,
+                    std::string app,
+                    std::string window_title,
+                    menus::ControlResult result) {
+  if (!result.has_value()) {
+    return;
+  }
+  std::optional<base::DictValue> body =
+      BodyFromBrowserProbe(*result, app, window_title);
+  if (!body) {
+    return;
+  }
+  base::ThreadPool::PostTask(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&QueueProbedAssist, hud, std::move(*body)));
+}
+
+void ProbeAutomationAssist(bool hud,
+                           std::string app,
+                           std::string window_title) {
+  DCHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
+  auto* link = magican::GetAutomationLink();
+  Profile* profile = link ? link->GetAutomationProfile() : nullptr;
+  if (!profile) {
+    return;
+  }
+  menus::ProbeContextualAssist(
+      profile, base::BindOnce(&OnAssistProbed, hud, std::move(app),
+                              std::move(window_title)));
+}
+
+}  // namespace
+
+bool QueueLocalAssist(bool hud,
+                      bool enabled,
+                      const base::ListValue& excluded_apps) {
+  return QueueOpenedAssist(hud, enabled, excluded_apps, base::DictValue());
+}
+
+void DispatchDesktopAssistProbe(const base::DictValue& payload) {
+  const auto* display = payload.FindString("display");
+  if (!display || (*display != "menu" && *display != "hud")) {
+    return;
+  }
+  std::string app;
+  std::string window_title;
+  if (const auto* value = payload.FindString("app")) {
+    app = *value;
+  }
+  if (const auto* value = payload.FindString("windowTitle")) {
+    window_title = *value;
+  }
+  const bool hud = *display == "hud";
+  content::GetUIThreadTaskRunner({})->PostTask(
+      FROM_HERE, base::BindOnce(&ProbeAutomationAssist, hud, std::move(app),
+                                std::move(window_title)));
 }
 
 void PostLocalAssist(bool hud) {
