@@ -234,6 +234,33 @@ bool Revalidate(MacosPrivateIo& io,
 
 }  // namespace
 
+namespace internal {
+
+std::optional<std::string> EncodeMacosActionReceipt(
+    const base::DictValue& receipt,
+    uint64_t tcc_epoch,
+    size_t result_limit) {
+  auto encoded = base::WriteJsonWithOptions(
+      receipt, base::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+  if (!encoded) {
+    return std::nullopt;
+  }
+  // TCC epochs are exact u64s on the wire. A base::Value number would lose
+  // precision for large epochs.
+  encoded->pop_back();
+  if (!receipt.empty()) {
+    encoded->push_back(',');
+  }
+  base::StrAppend(&*encoded,
+                  {R"("tcc_epoch":)", base::NumberToString(tcc_epoch), "}"});
+  if (encoded->size() > result_limit) {
+    return std::nullopt;
+  }
+  return encoded;
+}
+
+}  // namespace internal
+
 credential::AppsOwnerReply ExecuteMacosAction(
     MacosPrivateIo& io,
     const MacosActionAuthority& authority,
@@ -275,16 +302,9 @@ credential::AppsOwnerReply ExecuteMacosAction(
     // Execution already returned a terminal reply. No action is replayed.
     return {409, R"({"error":"Mac Apps action completed without a verified result"})"};
   }
-  auto encoded = base::WriteJsonWithOptions(
-      receipt, base::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
-  if (!encoded) {
-    return Refuse();
-  }
-  encoded->pop_back();
-  base::StrAppend(&*encoded,
-                  {R"(,"tcc_epoch":)", base::NumberToString(authority.tcc_epoch), "}"});
-  return encoded->size() <= reply_limit ? AppsOwnerReply{200, std::move(*encoded)}
-                                        : Refuse();
+  auto encoded = internal::EncodeMacosActionReceipt(
+      receipt, authority.tcc_epoch, action.result_limit);
+  return encoded ? AppsOwnerReply{200, std::move(*encoded)} : Refuse();
 }
 
 }  // namespace magican::apps_owner
