@@ -132,6 +132,23 @@ label. The helper releases all windows on session loss.
   use the existing Svelte model coordinates. The producing lane retains
   normalization from screen and capture coordinates.
 
+### Screen and notification duties
+
+Screen Ask, Region, Clip, and Watch register their saved Desktop chords while
+the signed helper duty queue has an engine session. The region picker opens on
+the cursor display and captures its validated rectangle locally after it
+hides. Ask captures the local main display. Both use the signed helper's
+Screen Recording grant and send the supplied PNG to the configured engine.
+Clip and Watch use the engine's owner-checked routes. The helper receives
+only the staged attachment or observation reference. `screen-ask-capture`
+notifies the HUD, which claims the exact capture via `take_screen_ask_capture`.
+A newly mounted HUD can take the pending capture without an event.
+
+The hidden notification surface has its own lease and can run with the Orb
+closed. Its initial preference comes from `general.notifications_enabled`.
+The supervisor sends changes to the signed surface. Muting hides the panel
+while the publisher and badge remain eligible to run.
+
 The signed checkpoint covers loaded pages, wrong-label and wrong-origin
 rejection, native levels and focus, stale leases, mixed-scale displays,
 region cancellation, and shutdown with a blackboard open. For Assist, expand
@@ -186,6 +203,15 @@ restores the HUD on success, failure or timeout. Setup reports this grant
 under Magican Helper. The image moves in bounded chunks on the signed
 connection. The browser uploads it to the selected engine and returns only
 the staged attachment metadata to the HUD.
+
+Screen Ask and Region register only when the signed helper reports macOS
+display capture support and its own Screen Recording grant, and the browser
+has a capture stager. They capture the local display and keep a request ID
+through chunk receipt, staging and native HUD admission. A newer request,
+picker cancel or HUD dismissal prevents a late result from reopening the
+HUD. A failure for the current request shows a short native notice without
+taking focus. Clip and Watch retain their independently available engine
+recording controls.
 
 ## Voice and capture checkpoint
 

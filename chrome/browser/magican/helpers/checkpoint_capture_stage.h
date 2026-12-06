@@ -14,6 +14,13 @@ namespace magican::helpers {
 // Bind a production HUD lease to the configured engine and quiet session
 // revision. Both are rechecked when staging the captured pixels.
 ScreenCaptureStager MakeConfiguredCaptureStager();
+
+// Browser-worker adapter for the same scoped server operations as the Desktop
+// recording shortcuts. Starts without a result produce no HUD attachment.
+using ScreenActionRunner =
+    base::RepeatingCallback<std::optional<base::DictValue>(ScreenAction)>;
+ScreenActionRunner MakeConfiguredScreenActionRunner();
+
 // Revoke the connection's window leases when the selected engine or its
 // login session changes. This reads existing grants without prompting.
 base::RepeatingCallback<bool()> BindHelperEngineScope();

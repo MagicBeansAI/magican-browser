@@ -37,6 +37,8 @@
 #include "base/process/process.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/synchronization/lock.h"
 #include "base/synchronization/waitable_event.h"
@@ -62,6 +64,8 @@
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "content/public/common/content_switches.h"
+#include "ui/base/accelerators/command.h"
+#include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
 
 namespace magican::helpers {
 
@@ -167,8 +171,13 @@ class LaunchState : public base::RefCountedThreadSafe<LaunchState> {
 void DispatchEvent(const Message& message,
                    VoiceCheckpoint* voice = nullptr,
                    CaptureUpload* capture = nullptr) {
-  if (capture && message.name == "hud.capture.chunk") {
-    capture->OnChunk(message.payload);
+  if (capture && (message.name == "hud.capture.chunk" ||
+                  message.name == "screen.capture.chunk")) {
+    capture->OnChunk(message.payload, message.name == "screen.capture.chunk");
+    return;
+  }
+  if (capture && message.name == "screen.capture.failed") {
+    capture->OnScreenCaptureFailure(message.payload);
     return;
   }
   if (message.name == kAssistGenerate || message.name == kAssistDismiss) {
@@ -245,6 +254,13 @@ bool EmptyResult(const std::optional<Message>& reply) {
 
 enum class EngineScopeState { kCurrent, kChecking, kRevoked };
 
+bool NotificationsEnabled() {
+  const auto document = settings::ReadConfigFile(
+      settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
+  return document &&
+         settings::ReadNotificationsEnabled(*document).value_or(false);
+}
+
 bool Supervise(Channel& channel,
                int control_fd,
                NSRunningApplication* app,
@@ -279,7 +295,7 @@ bool Supervise(Channel& channel,
   std::string notify_lease;
   if (surface_label == "notify-overlay") {
     notify_lease = lease;
-  } else if (desktop_duties && !orb_lease.empty()) {
+  } else if (desktop_duties) {
     notify_lease = base::Uuid::GenerateRandomV4().AsLowercaseString();
   }
   if (!orb_lease.empty()) {
@@ -291,6 +307,7 @@ bool Supervise(Channel& channel,
     }
   }
   scoped_refptr<DesktopDutyQueue> duty_queue;
+  bool local_screen_capture_supported = false;
   if (desktop_duties) {
     deadline = base::TimeTicks::Now() + kPingTimeout;
     const auto result =
@@ -302,8 +319,11 @@ bool Supervise(Channel& channel,
       return false;
     }
     if (result->kind == Message::Kind::kResult) {
-      duty_queue =
-          base::MakeRefCounted<DesktopDutyQueue>(orb_lease, notify_lease);
+      local_screen_capture_supported =
+          result->payload.FindBool("local_screen_capture").value_or(false);
+      duty_queue = base::MakeRefCounted<DesktopDutyQueue>(
+          orb_lease, notify_lease,
+          surface_label == "overlay" ? lease : std::string());
     }
     ++id;
   }
@@ -315,19 +335,34 @@ bool Supervise(Channel& channel,
                          std::in_place, EngineScopeState::kCurrent)
                    : nullptr;
   auto next_scope_check = base::TimeTicks::Now() + kEngineScopeInterval;
-  auto stage = duty_queue && surface_label == "overlay"
-                   ? GetScreenCaptureStager()
-                   : ScreenCaptureStager();
-  if (!stage && duty_queue && surface_label == "overlay") {
+  auto stage = duty_queue ? GetScreenCaptureStager() : ScreenCaptureStager();
+  if (!stage && duty_queue) {
     stage = MakeConfiguredCaptureStager();
   }
-  const std::string capture_lease = stage ? lease : std::string();
-  if (!capture_lease.empty()) {
+  const auto screen_action = duty_queue ? MakeConfiguredScreenActionRunner()
+                                        : ScreenActionRunner();
+  const std::string screen_hud_lease =
+      duty_queue ? std::string(duty_queue->HudLease()) : std::string();
+  const std::string capture_lease = stage ? screen_hud_lease : std::string();
+  if (screen_action) {
+    duty_queue->EnableScreenActions(
+        screen_hud_lease, base::Uuid::GenerateRandomV4().AsLowercaseString());
+  }
+  if (!capture_lease.empty() && surface_label == "overlay") {
     checkpoint_surface.Set("capture", true);
   }
-  CaptureUpload capture(duty_queue, std::move(stage), capture_lease);
+  CaptureUpload capture(
+      duty_queue, std::move(stage), capture_lease,
+      base::ThreadPool::CreateTaskRunner(
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}));
   bool connected = true;
+  std::optional<bool> notified_preference;
   if (!checkpoint_surface.empty()) {
+    if (surface_label == "notify-overlay") {
+      notified_preference = NotificationsEnabled();
+      checkpoint_surface.Set("notifications_enabled", *notified_preference);
+    }
     deadline = base::TimeTicks::Now() + kPingTimeout;
     auto result = channel.Send({Message::Kind::kRequest, id, "surface.acquire",
                                 std::move(checkpoint_surface)},
@@ -343,18 +378,25 @@ bool Supervise(Channel& channel,
     ++id;
   }
 
-  if (connected && duty_queue && surface_label == "magician-notch-orb") {
+  // The hidden notification producer has its own lease and remains available
+  // when the Orb is disabled or the active auxiliary surface is the HUD.
+  if (connected && duty_queue && surface_label != "notify-overlay") {
     deadline = base::TimeTicks::Now() + kPingTimeout;
+    notified_preference = NotificationsEnabled();
     auto notify = base::DictValue()
                       .Set("label", "notify-overlay")
                       .Set("lease", notify_lease)
+                      .Set("notifications_enabled", *notified_preference)
                       .Set("hidden", true);
     const auto result = channel.Send({Message::Kind::kRequest, id,
                                       "surface.acquire", std::move(notify)},
                                      deadline)
                             ? ReceiveReply(channel, id, deadline)
                             : std::nullopt;
-    connected = result && result->kind == Message::Kind::kResult;
+    connected = result.has_value();
+    if (!result || result->kind != Message::Kind::kResult) {
+      notified_preference.reset();
+    }
     ++id;
   }
 
@@ -405,8 +447,17 @@ bool Supervise(Channel& channel,
         },
         duty_queue));
   }
-  const auto refresh_permissions = [&request_voice, &voice] {
+  const auto refresh_permissions = [&] {
     auto reply = request_voice.Run("helper.permissions", {});
+    if (duty_queue) {
+      const auto* screen_recording =
+          reply && reply->kind == Message::Kind::kResult
+              ? reply->payload.FindString("screen_recording")
+              : nullptr;
+      duty_queue->SetLocalScreenCaptureReady(
+          local_screen_capture_supported && !capture_lease.empty() &&
+          screen_recording && *screen_recording == "granted");
+    }
     if (reply && reply->kind == Message::Kind::kResult) {
       UpdateHelperPermissions(reply->payload);
       if (const auto* microphone = reply->payload.FindString("microphone")) {
@@ -414,6 +465,25 @@ bool Supervise(Channel& channel,
       }
     }
     return reply.has_value();
+  };
+  const auto refresh_notification_preference = [&] {
+    if (!notified_preference.has_value()) {
+      return true;
+    }
+    const bool enabled = NotificationsEnabled();
+    if (*notified_preference == enabled) {
+      return true;
+    }
+    auto result = request_voice.Run(
+        "surface.event", base::DictValue()
+                             .Set("label", "notify-overlay")
+                             .Set("lease", notify_lease)
+                             .Set("event", "notifications-enabled-changed")
+                             .Set("payload", enabled));
+    if (result && result->kind == Message::Kind::kResult) {
+      notified_preference = enabled;
+    }
+    return result.has_value();
   };
   if (connected) {
     connected = refresh_permissions();
@@ -445,6 +515,72 @@ bool Supervise(Channel& channel,
 
   auto next_ping = base::TimeTicks::Now() + kPingInterval;
   bool assist_watch_down = false;
+  const auto dispatch_screen_action = [&](base::DictValue body) {
+    const auto choice = body.FindInt("action");
+    if (!screen_action || !choice || *choice < 0 ||
+        *choice > static_cast<int>(ScreenAction::kWatch)) {
+      return true;
+    }
+    const auto action = static_cast<ScreenAction>(*choice);
+    if (action == ScreenAction::kAsk || action == ScreenAction::kRegion) {
+      if (capture_lease.empty()) {
+        return true;
+      }
+      const auto capture_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+      capture.ArmScreenCapture(capture_id);
+      const auto reply = request_voice.Run(
+          action == ScreenAction::kRegion ? "desktop.screen_picker_open"
+                                          : "desktop.screen_capture_ask",
+          base::DictValue()
+              .Set("lease", action == ScreenAction::kRegion
+                                ? duty_queue->ScreenLease(true)
+                                : capture_lease)
+              .Set("capture_lease", capture_lease)
+              .Set("capture_id", capture_id));
+      if (reply && reply->kind == Message::Kind::kError) {
+        capture.TakeScreenCaptureResult(capture_id);
+        const auto* code = reply->payload.FindString("code");
+        if (code && (*code == "screen_recording_unavailable" ||
+                     *code == "screen_capture_unsupported")) {
+          duty_queue->SetLocalScreenCaptureReady(false);
+        }
+        LOG(WARNING) << "Magican local screen capture refused: "
+                     << (code ? *code : "invalid_reply");
+      }
+      return reply.has_value();
+    }
+    if (!duty_queue->BeginScreenAction()) {
+      return true;
+    }
+    if (!base::ThreadPool::PostTask(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            base::BindOnce(
+                [](scoped_refptr<DesktopDutyQueue> queue,
+                   ScreenActionRunner run, ScreenAction action,
+                   bool capture_enabled) {
+                  base::ScopedClosureRunner finish(
+                      base::BindOnce(&DesktopDutyQueue::EndScreenAction, queue));
+                  if (!queue->connected()) {
+                    return;
+                  }
+                  auto capture = run.Run(action);
+                  const auto hud_lease = queue->ScreenLease(false);
+                  if (capture && !hud_lease.empty()) {
+                    queue->Push({"desktop.screen_capture_present",
+                                 base::DictValue()
+                                     .Set("lease", hud_lease)
+                                     .Set("capture_enabled", capture_enabled)
+                                     .Set("capture", std::move(*capture)),
+                                 base::TimeTicks::Now() + base::Seconds(2), {}});
+                  }
+                },
+                duty_queue, screen_action, action, !capture_lease.empty()))) {
+      duty_queue->EndScreenAction();
+    }
+    return true;
+  };
   const auto forward_duty = [&request_voice](DesktopRequest& request) {
     if (request.method != "desktop.draw" ||
         Encode({Message::Kind::kRequest, std::numeric_limits<int>::max(),
@@ -538,7 +674,18 @@ bool Supervise(Channel& channel,
                 .Run({503, base::DictValue().Set("error",
                                                  "desktop_helper_timeout")});
           }
+        } else if (request->method == "screen.capture.action") {
+          if (!dispatch_screen_action(std::move(request->body))) {
+            break;
+          }
         } else {
+          if (request->method == "desktop.screen_capture_present") {
+            if (const auto* request_id =
+                    request->body.FindString("request_id");
+                request_id && !capture.TakeScreenCaptureResult(*request_id)) {
+              continue;
+            }
+          }
           if (request->method == kAssistWatchEvent &&
               !host::HostGatewayServing()) {
             request->body.Set("running", false);
@@ -602,7 +749,7 @@ bool Supervise(Channel& channel,
       break;
     }
     id = id == std::numeric_limits<int>::max() ? 2 : id + 1;
-    if (!refresh_permissions()) {
+    if (!refresh_permissions() || !refresh_notification_preference()) {
       break;
     }
     next_ping = base::TimeTicks::Now() + kPingInterval;
@@ -684,6 +831,7 @@ struct SavedArming {
   bool malformed = false;
   bool helper_present = false;
   settings::VoiceArming arming;
+  settings::ScreenShortcuts screen_shortcuts;
 };
 
 SavedArming ReadSavedArming(base::FilePath bundle) {
@@ -699,6 +847,9 @@ SavedArming ReadSavedArming(base::FilePath bundle) {
     saved.malformed = true;
     return saved;
   }
+  saved.screen_shortcuts =
+      settings::ReadScreenShortcuts(*document).value_or(
+          settings::ScreenShortcuts());
   auto arming = settings::ReadVoiceArming(*document);
   if (!arming) {
     saved.malformed = true;
@@ -707,6 +858,79 @@ SavedArming ReadSavedArming(base::FilePath bundle) {
   saved.arming = std::move(*arming);
   return saved;
 }
+
+ui::Accelerator ScreenAccelerator(std::string_view chord) {
+  std::string normalized;
+  for (const auto part : base::SplitStringPiece(
+           chord, "+", base::TRIM_WHITESPACE, base::SPLIT_WANT_ALL)) {
+    if (part.empty()) {
+      return {};
+    }
+    const auto lower = base::ToLowerASCII(part);
+    if (!normalized.empty()) {
+      normalized.push_back('+');
+    }
+    if (lower == "alt" || lower == "option") {
+      normalized.append("Alt");
+    } else if (lower == "cmd" || lower == "command" || lower == "super" ||
+               lower == "meta") {
+      normalized.append("Command");
+    } else if (lower == "ctrl" || lower == "control") {
+      normalized.append("Ctrl");
+    } else if (lower == "shift") {
+      normalized.append("Shift");
+    } else {
+      normalized.append(part.size() == 1 ? base::ToUpperASCII(part)
+                                          : std::string(part));
+    }
+  }
+  return ui::Command::StringToAccelerator(normalized);
+}
+
+class ScreenShortcutObserver final
+    : public ui::GlobalAcceleratorListener::Observer {
+ public:
+  ~ScreenShortcutObserver() override { Update({}); }
+
+  void Update(const settings::ScreenShortcuts& shortcuts) {
+    auto* listener = ui::GlobalAcceleratorListener::GetInstance();
+    if (!listener || shortcuts == shortcuts_) {
+      return;
+    }
+    listener->UnregisterAccelerators(this);
+    accelerators_ = {};
+    if (listener->IsShortcutHandlingSuspended()) {
+      shortcuts_ = {};
+      return;
+    }
+    shortcuts_ = shortcuts;
+    for (size_t i = 0; i < shortcuts.size(); ++i) {
+      if (shortcuts[i].empty()) {
+        continue;
+      }
+      const auto accelerator = ScreenAccelerator(shortcuts[i]);
+      if (!accelerator.IsEmpty() &&
+          listener->RegisterAccelerator(accelerator, this)) {
+        accelerators_[i] = accelerator;
+      }
+    }
+  }
+
+  void OnKeyPressed(const ui::Accelerator& accelerator) override {
+    for (size_t i = 0; i < accelerators_.size(); ++i) {
+      if (accelerators_[i] == accelerator) {
+        TriggerDesktopScreenAction(static_cast<ScreenAction>(i));
+        return;
+      }
+    }
+  }
+
+  void ExecuteCommand(const std::string&, const std::string&) override {}
+
+ private:
+  settings::ScreenShortcuts shortcuts_;
+  std::array<ui::Accelerator, 4> accelerators_;
+};
 
 class SupervisorMac final : public Supervisor {
  public:
@@ -763,6 +987,11 @@ class SupervisorMac final : public Supervisor {
     } else {
       Start();
     }
+    if (desktop_duties_) {
+      PostArmingRead();
+      refresh_.Start(FROM_HERE, base::Seconds(2), this,
+                     &SupervisorMac::PostArmingRead);
+    }
   }
 
   ~SupervisorMac() override {
@@ -801,6 +1030,10 @@ class SupervisorMac final : public Supervisor {
 
   void SetShortcutRecording(bool recording) override {
     recording_ = recording;
+    screen_shortcut_recording_ = recording;
+    if (recording) {
+      screen_shortcuts_.Update({});
+    }
     if (gesture_tap_) {
       gesture_tap_->SetRecording(recording);
     }
@@ -844,7 +1077,19 @@ class SupervisorMac final : public Supervisor {
   }
 
   void OnSaved(uint64_t generation, SavedArming saved) {
-    if (generation != arming_generation_ || !from_preferences_) {
+    if (generation != arming_generation_) {
+      return;
+    }
+    settings::ScreenShortcuts available;
+    if (!screen_shortcut_recording_) {
+      for (size_t i = 0; i < available.size(); ++i) {
+        if (DesktopScreenActionAvailable(static_cast<ScreenAction>(i))) {
+          available[i] = saved.screen_shortcuts[i];
+        }
+      }
+    }
+    screen_shortcuts_.Update(available);
+    if (!from_preferences_) {
       return;
     }
     if (!started_ && !saved.helper_present) {
@@ -1044,6 +1289,8 @@ class SupervisorMac final : public Supervisor {
   const scoped_refptr<GestureQueue> gestures_ =
       base::MakeRefCounted<GestureQueue>();
   std::unique_ptr<VoiceGestureTap> gesture_tap_;
+  ScreenShortcutObserver screen_shortcuts_;
+  bool screen_shortcut_recording_ = false;
   bool gesture_enabled_ = false;
   bool assist_owned_ = false;
   bool recording_ = false;

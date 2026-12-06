@@ -54,13 +54,60 @@ DesktopRouteReply Unavailable() {
 }  // namespace
 
 DesktopDutyQueue::DesktopDutyQueue(std::string orb_lease,
-                                   std::string notify_lease)
+                                   std::string notify_lease,
+                                   std::string hud_lease)
     : draw_lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
       assist_lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
-      hud_lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
+      hud_lease_(hud_lease.empty()
+                     ? base::Uuid::GenerateRandomV4().AsLowercaseString()
+                     : std::move(hud_lease)),
       orb_lease_(std::move(orb_lease)),
       notify_lease_(std::move(notify_lease)) {}
 DesktopDutyQueue::~DesktopDutyQueue() = default;
+
+void DesktopDutyQueue::EnableScreenActions(std::string hud, std::string picker) {
+  base::AutoLock lock(lock_);
+  screen_hud_lease_ = std::move(hud);
+  screen_picker_lease_ = std::move(picker);
+}
+
+void DesktopDutyQueue::SetLocalScreenCaptureReady(bool ready) {
+  base::AutoLock lock(lock_);
+  local_screen_capture_ready_ = ready;
+}
+
+bool DesktopDutyQueue::SupportsScreenAction(ScreenAction action) {
+  base::AutoLock lock(lock_);
+  if (!connected_ || screen_hud_lease_.empty()) {
+    return false;
+  }
+  if (action == ScreenAction::kAsk || action == ScreenAction::kRegion) {
+    return local_screen_capture_ready_ && !screen_picker_lease_.empty();
+  }
+  return true;
+}
+
+std::string DesktopDutyQueue::ScreenLease(bool picker) {
+  base::AutoLock lock(lock_);
+  if (!connected_) {
+    return {};
+  }
+  return picker ? screen_picker_lease_ : screen_hud_lease_;
+}
+
+bool DesktopDutyQueue::BeginScreenAction() {
+  base::AutoLock lock(lock_);
+  if (!connected_ || screen_busy_ || screen_hud_lease_.empty()) {
+    return false;
+  }
+  screen_busy_ = true;
+  return true;
+}
+
+void DesktopDutyQueue::EndScreenAction() {
+  base::AutoLock lock(lock_);
+  screen_busy_ = false;
+}
 
 bool DesktopDutyQueue::Push(DesktopRequest request) {
   base::AutoLock lock(lock_);
@@ -255,6 +302,39 @@ ScreenCaptureStager GetScreenCaptureStager() {
   auto& registration = GetRegistration();
   base::AutoLock lock(registration.lock);
   return registration.stager;
+}
+
+namespace {
+
+scoped_refptr<DesktopDutyQueue> ScreenQueue() {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  return registration.queue;
+}
+
+bool EnqueueScreenAction(DesktopDutyQueue& queue, ScreenAction action) {
+  return queue.Push({"screen.capture.action",
+                     base::DictValue().Set("action", static_cast<int>(action)),
+                     base::TimeTicks::Now() + base::Seconds(2),
+                     base::BindOnce([](DesktopRouteReply) {})});
+}
+
+}  // namespace
+
+bool TriggerDesktopScreenAction(ScreenAction action) {
+  const auto queue = ScreenQueue();
+  return queue && queue->SupportsScreenAction(action) &&
+         EnqueueScreenAction(*queue, action);
+}
+
+bool DesktopScreenActionAvailable(ScreenAction action) {
+  const auto queue = ScreenQueue();
+  return queue && queue->SupportsScreenAction(action);
+}
+
+bool DesktopScreenActionsAvailable() {
+  const auto queue = ScreenQueue();
+  return queue && !queue->ScreenLease(false).empty();
 }
 
 void RegisterDesktopShell(OpenDesktopPath open,

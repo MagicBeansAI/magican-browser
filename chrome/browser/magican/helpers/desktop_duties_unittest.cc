@@ -16,8 +16,10 @@
 #include "base/memory/ref_counted.h"
 #include "base/test/bind.h"
 #include "base/test/task_environment.h"
+#include "base/test/test_simple_task_runner.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "chrome/browser/magican/helpers/capture_upload.h"
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -301,6 +303,71 @@ TEST(DesktopDutiesTest, WatchStopsWhenTheListenerIsDown) {
   ASSERT_TRUE(watch);
   EXPECT_EQ(watch->method, kAssistWatchEvent);
   EXPECT_FALSE(watch->body.FindBool("running").value_or(true));
+}
+
+TEST(DesktopDutiesTest, LocalCaptureAvailabilityDoesNotDisableRecording) {
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  queue->EnableScreenActions("hud", "picker");
+  EXPECT_FALSE(queue->SupportsScreenAction(ScreenAction::kAsk));
+  EXPECT_FALSE(queue->SupportsScreenAction(ScreenAction::kRegion));
+  EXPECT_TRUE(queue->SupportsScreenAction(ScreenAction::kClip));
+  EXPECT_TRUE(queue->SupportsScreenAction(ScreenAction::kWatch));
+
+  queue->SetLocalScreenCaptureReady(true);
+  EXPECT_TRUE(queue->SupportsScreenAction(ScreenAction::kAsk));
+  EXPECT_TRUE(queue->SupportsScreenAction(ScreenAction::kRegion));
+  queue->SetLocalScreenCaptureReady(false);
+  EXPECT_FALSE(queue->SupportsScreenAction(ScreenAction::kAsk));
+  EXPECT_TRUE(queue->SupportsScreenAction(ScreenAction::kWatch));
+  queue->Disconnect();
+  EXPECT_FALSE(queue->SupportsScreenAction(ScreenAction::kWatch));
+}
+
+TEST(DesktopDutiesTest, OlderUploadCannotReplaceNewerPresentation) {
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  const auto staging = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  const std::string hud(queue->HudLease());
+  const auto stage = base::BindRepeating(
+      [](base::DictValue metadata, std::string bytes)
+          -> std::optional<base::DictValue> {
+        return std::move(metadata).Set("session_id", std::move(bytes));
+      });
+  CaptureUpload upload(queue, stage, hud, staging);
+  const auto submit = [&](const std::string& id) {
+    upload.ArmScreenCapture(id);
+    upload.OnChunk(base::DictValue()
+                       .Set("lease", hud)
+                       .Set("capture_id", id)
+                       .Set("offset", 0)
+                       .Set("done", true)
+                       .Set("base64", "cG5n")
+                       .Set("metadata", base::DictValue().Set("capture_id", id)),
+                   /*present=*/true);
+  };
+  const auto older = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  const auto newer = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  submit(older);
+  submit(newer);
+
+  auto uploads = staging->TakePendingTasks();
+  ASSERT_EQ(2u, uploads.size());
+  std::move(uploads.back().task).Run();
+  auto completion = queue->Take();
+  ASSERT_TRUE(completion);
+  EXPECT_EQ("desktop.screen_capture_present", completion->method);
+  ASSERT_TRUE(completion->body.FindDict("capture"));
+  const auto* request_id = completion->body.FindString("request_id");
+  ASSERT_TRUE(request_id);
+  EXPECT_EQ(newer, *request_id);
+  EXPECT_TRUE(upload.TakeScreenCaptureResult(*request_id));
+
+  std::move(uploads.front().task).Run();
+  completion = queue->Take();
+  ASSERT_TRUE(completion);
+  request_id = completion->body.FindString("request_id");
+  ASSERT_TRUE(request_id);
+  EXPECT_EQ(older, *request_id);
+  EXPECT_FALSE(upload.TakeScreenCaptureResult(*request_id));
 }
 
 }  // namespace

@@ -5,12 +5,24 @@
 #ifndef CHROME_BROWSER_MAGICAN_HELPERS_WINDOW_CAPTURE_MAC_H_
 #define CHROME_BROWSER_MAGICAN_HELPERS_WINDOW_CAPTURE_MAC_H_
 
+#include <CoreGraphics/CoreGraphics.h>
+
 #include "chrome/browser/magican/os/capture.h"
 
 namespace magican::helpers {
 
 // This adapter captures with the signed accessory's own Screen Recording grant.
 const os::Capture& HelperCapture();
+
+// Availability of the macOS display capture API, independent of the TCC grant.
+bool HelperDisplayCaptureSupported();
+// The display and crop are pinned in the native surface. The source rectangle
+// uses display-local points with a top-left origin.
+void CaptureHelperDisplay(CGDirectDisplayID display,
+                          CGRect display_bounds,
+                          CGRect source,
+                          double scale,
+                          os::Capture::WindowReply reply);
 
 }  // namespace magican::helpers
 

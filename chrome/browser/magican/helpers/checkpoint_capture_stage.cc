@@ -14,6 +14,7 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -57,9 +58,11 @@ std::optional<SessionTag> CaptureCredentialTag(
 // missing. A window image crosses the network only with a valid bearer.
 class AuthenticatedFetch final : public credential::FetchTransport {
  public:
-  explicit AuthenticatedFetch(SessionTag expected)
+  AuthenticatedFetch(SessionTag expected, bool long_running)
       : expected_(expected),
-        transport_(credential::CreateUrlSessionTransport()) {}
+        transport_(long_running
+                       ? credential::CreateUrlSessionTransportForAssist()
+                       : credential::CreateUrlSessionTransport()) {}
 
   base::expected<credential::InboundHttp, std::string> Send(
       const credential::OutboundHttp& request) override {
@@ -80,12 +83,103 @@ class AuthenticatedFetch final : public credential::FetchTransport {
   std::unique_ptr<credential::FetchTransport> transport_;
 };
 
-std::optional<base::DictValue> Stage(const std::string& origin,
+std::optional<base::DictValue> PostScreen(
+    const credential::ApiOrigin& selected,
+    SessionTag expected,
+    std::string_view path,
+    const base::DictValue& body,
+    bool long_running) {
+  auto json = base::WriteJsonWithOptions(
+      body, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+  if (!json || json->size() > credential::kMaxRequestBodyBytes) {
+    return std::nullopt;
+  }
+  const auto origin = credential::CanonicalEdgeOrigin(selected);
+  auto payload = base::WriteJson(
+      base::DictValue()
+          .Set("op", "fetch")
+          .Set("url", base::StrCat({origin, path}))
+          .Set("origin", origin)
+          .Set("method", "POST")
+          .Set("read_session", true)
+          .Set("headers",
+               base::DictValue().Set("content-type", "application/json"))
+          .Set("body", std::move(*json)));
+  if (!payload) {
+    return std::nullopt;
+  }
+  auto sessions = credential::CreateLoginKeychain();
+  AuthenticatedFetch transport(expected, long_running);
+  auto tcc = credential::CreateMacTccStatus();
+  auto response = base::JSONReader::ReadDict(
+      credential::HandleCredentialPayload(*payload, *sessions, transport, *tcc),
+      base::JSON_PARSE_RFC);
+  const auto* result = response ? response->FindString("body") : nullptr;
+  if (!result || !response->FindBool("ok").value_or(false) ||
+      response->FindInt("status") != 200 || result->size() > 32 * 1024 ||
+      response->contains("body_encoding") || ConfiguredEngine() != selected ||
+      CaptureCredentialTag(selected,
+                           credential::EngineKeychainAccount(selected)) !=
+          expected) {
+    return std::nullopt;
+  }
+  return base::JSONReader::ReadDict(*result, base::JSON_PARSE_RFC);
+}
+
+std::optional<base::DictValue> ProjectCapture(const base::DictValue& capture,
+                                             size_t max_files) {
+  base::DictValue sanitized;
+  for (const auto* key :
+       {"capture_id", "mode", "thread_id", "session_id", "session_title",
+        "source_app", "source_window_title"}) {
+    if (const auto* value = capture.FindString(key);
+        value && value->size() <= 800) {
+      sanitized.Set(key, *value);
+    }
+  }
+  const auto* attachments = capture.FindList("attachments");
+  for (const auto* key : {"capture_id", "mode", "thread_id", "session_id"}) {
+    const auto* value = sanitized.FindString(key);
+    if (!value || value->empty()) {
+      return std::nullopt;
+    }
+  }
+  if (!sanitized.contains("session_title") || !attachments ||
+      (max_files != 0 && attachments->empty()) ||
+      attachments->size() > max_files) {
+    return std::nullopt;
+  }
+  base::ListValue files;
+  for (const auto& item : *attachments) {
+    const auto* attachment = item.GetIfDict();
+    if (!attachment) {
+      return std::nullopt;
+    }
+    base::DictValue file;
+    for (const auto* key : {"attachment_id", "stored_name", "mime_type"}) {
+      const auto* value = attachment->FindString(key);
+      if (!value || value->empty() || value->size() > 800) {
+        return std::nullopt;
+      }
+      file.Set(key, *value);
+    }
+    const auto size = attachment->FindInt("size_bytes");
+    if (!size || *size <= 0) {
+      return std::nullopt;
+    }
+    file.Set("size_bytes", *size);
+    files.Append(std::move(file));
+  }
+  sanitized.Set("attachments", std::move(files));
+  return sanitized;
+}
+
+std::optional<base::DictValue> Stage(const credential::ApiOrigin& origin,
                                      SessionTag expected,
                                      base::DictValue metadata,
                                      std::string png) {
-  // Do not forward miscellaneous fields from the helper or permit a URL,
-  // token, header or account override in that connection.
+  // Screen pixels and credentials are kept separate. The helper supplies
+  // only the existing capture metadata and never chooses the recipient.
   const auto* rect = metadata.FindDict("region_rect");
   if (!rect || png.empty() || png.size() > kCaptureMaxBytes) {
     return std::nullopt;
@@ -100,78 +194,65 @@ std::optional<base::DictValue> Stage(const std::string& origin,
       body.Set(key, *value);
     }
   }
-  auto json = base::WriteJsonWithOptions(
-      body, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
-  if (!json || json->size() > credential::kMaxRequestBodyBytes) {
-    return std::nullopt;
-  }
-  auto payload = base::WriteJson(
-      base::DictValue()
-          .Set("op", "fetch")
-          .Set("url", origin + "/api/magician/v2/screen/capture")
-          .Set("origin", origin)
-          .Set("method", "POST")
-          .Set("read_session", true)
-          .Set("headers",
-               base::DictValue().Set("content-type", "application/json"))
-          .Set("body", std::move(*json)));
-  if (!payload) {
-    return std::nullopt;
-  }
-  auto sessions = credential::CreateLoginKeychain();
-  AuthenticatedFetch transport(expected);
-  auto tcc = credential::CreateMacTccStatus();
-  auto response = base::JSONReader::ReadDict(
-      credential::HandleCredentialPayload(*payload, *sessions, transport, *tcc),
-      base::JSON_PARSE_RFC);
-  const auto* result = response ? response->FindString("body") : nullptr;
-  if (!result || !response->FindBool("ok").value_or(false) ||
-      response->FindInt("status") != 200 || result->size() > 32 * 1024 ||
-      response->contains("body_encoding")) {
-    return std::nullopt;
-  }
-  auto capture = base::JSONReader::ReadDict(*result, base::JSON_PARSE_RFC);
-  if (!capture) {
-    return std::nullopt;
-  }
-  base::DictValue sanitized;
-  for (const auto* key :
-       {"capture_id", "mode", "thread_id", "session_id", "session_title",
-        "source_app", "source_window_title"}) {
-    if (const auto* value = capture->FindString(key)) {
-      sanitized.Set(key, *value);
-    }
-  }
-  const auto* attachments = capture->FindList("attachments");
-  if (!sanitized.contains("capture_id") || !sanitized.contains("thread_id") ||
-      !sanitized.contains("session_id") ||
-      !sanitized.contains("session_title") || !attachments ||
-      attachments->size() != 1) {
+  auto capture = PostScreen(origin, expected, "/api/magician/v2/screen/capture",
+                            body, /*long_running=*/false);
+  auto result = capture ? ProjectCapture(*capture, 1) : std::nullopt;
+  if (!result) {
     return std::nullopt;
   }
   if (const auto* requested = body.FindString("session_id");
-      requested && *requested != *sanitized.FindString("session_id")) {
+      requested && *requested != *result->FindString("session_id")) {
     return std::nullopt;
   }
-  const auto* attachment = (*attachments)[0].GetIfDict();
-  if (!attachment) {
+  const auto size = (*result->FindList("attachments"))[0]
+                        .GetDict()
+                        .FindInt("size_bytes");
+  if (static_cast<size_t>(*size) > kCaptureMaxBytes) {
     return std::nullopt;
   }
-  base::DictValue file;
-  for (const auto* key : {"attachment_id", "stored_name", "mime_type"}) {
-    const auto* value = attachment->FindString(key);
-    if (!value) {
+  return result;
+}
+
+std::optional<base::DictValue> RunScreenAction(
+    const credential::ApiOrigin& origin,
+    SessionTag expected,
+    ScreenAction action) {
+  // These routes opt in to the engine's recording-owner checks. Older
+  // engines must refuse rather than falling back to their unscoped toggles.
+  std::string_view path;
+  switch (action) {
+    case ScreenAction::kAsk:
+    case ScreenAction::kRegion:
+      return std::nullopt;
+    case ScreenAction::kClip:
+      path = "/api/magician/v2/screen/clip/owned/toggle";
+      break;
+    case ScreenAction::kWatch:
+      path = "/api/magician/v2/screen/observe/owned/toggle";
+      break;
+  }
+  auto reply = PostScreen(origin, expected, path, {}, /*long_running=*/true);
+  if (!reply) {
+    return std::nullopt;
+  }
+  const auto* phase = reply->FindString("phase");
+  if (action == ScreenAction::kWatch) {
+    const auto* id = reply->FindString("observe_id");
+    if (!phase || (*phase != "observing" && *phase != "stopped") || !id) {
       return std::nullopt;
     }
-    file.Set(key, *value);
+    std::string capture_id = *id;
+    const auto* title = reply->FindString("purpose");
+    reply->Set("session_title", title ? *title : "")
+        .Set("capture_id", std::move(capture_id))
+        .Set("mode", "observe")
+        .Set("attachments", base::ListValue());
+    return ProjectCapture(*reply, 0);
   }
-  const auto size = attachment->FindInt("size_bytes");
-  if (!size || *size <= 0 || static_cast<size_t>(*size) > kCaptureMaxBytes) {
+  if (action == ScreenAction::kClip && (!phase || *phase != "staged")) {
     return std::nullopt;
   }
-  file.Set("size_bytes", *size);
-  sanitized.Set("attachments", base::ListValue().Append(std::move(file)));
-  return sanitized;
+  return ProjectCapture(*reply, 9);
 }
 
 }  // namespace
@@ -193,8 +274,28 @@ ScreenCaptureStager MakeConfiguredCaptureStager() {
         if (ConfiguredEngine() != admitted) {
           return std::nullopt;
         }
-        return Stage(credential::CanonicalEdgeOrigin(admitted), tag,
-                     std::move(metadata), std::move(png));
+        return Stage(admitted, tag, std::move(metadata), std::move(png));
+      },
+      std::move(*origin), *tag);
+}
+
+ScreenActionRunner MakeConfiguredScreenActionRunner() {
+  auto origin = ConfiguredEngine();
+  if (!origin) {
+    return {};
+  }
+  auto tag =
+      CaptureCredentialTag(*origin, credential::EngineKeychainAccount(*origin));
+  if (!tag) {
+    return {};
+  }
+  return base::BindRepeating(
+      [](const credential::ApiOrigin& admitted, SessionTag tag,
+         ScreenAction action) {
+        if (ConfiguredEngine() != admitted) {
+          return std::optional<base::DictValue>();
+        }
+        return RunScreenAction(admitted, tag, action);
       },
       std::move(*origin), *tag);
 }

@@ -1593,13 +1593,14 @@ std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk) {
                             : std::nullopt;
 }
 
-std::optional<bool> ReadPreventSleep(std::string_view on_disk) {
+namespace {
+
+std::optional<Doc> ReadGeneralPreferences(std::string_view on_disk) {
   if (on_disk.size() > kMaxSettingsDocumentBytes) {
     return std::nullopt;
   }
-  // The route-table parse, as in ReadRouteSettings: Desktop's serde accepts
-  // `general = { prevent_sleep = false }` as well as a [general] section.
-  const std::optional<Doc> doc =
+  // Desktop's serde accepts an inline general table and a [general] section.
+  auto doc =
       Parser(std::string(on_disk), /*read_route_tables=*/true).Parse();
   if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc) ||
       FindKey(*doc, "", "general")) {
@@ -1610,11 +1611,49 @@ std::optional<bool> ReadPreventSleep(std::string_view on_disk) {
       return std::nullopt;
     }
   }
-  bool prevent_sleep = true;
-  if (!ApplyBool(*doc, &prevent_sleep, "general", "prevent_sleep")) {
+  return doc;
+}
+
+std::optional<bool> ReadGeneralBoolean(std::string_view on_disk,
+                                       std::string_view key) {
+  const auto doc = ReadGeneralPreferences(on_disk);
+  if (!doc) {
     return std::nullopt;
   }
-  return prevent_sleep;
+  bool enabled = true;
+  if (!ApplyBool(*doc, &enabled, "general", key)) {
+    return std::nullopt;
+  }
+  return enabled;
+}
+
+}  // namespace
+
+std::optional<bool> ReadPreventSleep(std::string_view on_disk) {
+  return ReadGeneralBoolean(on_disk, "prevent_sleep");
+}
+
+std::optional<bool> ReadNotificationsEnabled(std::string_view on_disk) {
+  return ReadGeneralBoolean(on_disk, "notifications_enabled");
+}
+
+std::optional<ScreenShortcuts> ReadScreenShortcuts(std::string_view on_disk) {
+  const auto doc = ReadGeneralPreferences(on_disk);
+  if (!doc) {
+    return std::nullopt;
+  }
+  ScreenShortcuts shortcuts = {"shift+alt+s", "shift+alt+a", "shift+alt+r",
+                               "shift+alt+w"};
+  constexpr std::array<std::string_view, 4> keys = {
+      "screen_ask_shortcut", "screen_region_shortcut", "screen_clip_shortcut",
+      "screen_watch_shortcut"};
+  for (size_t i = 0; i < keys.size(); ++i) {
+    if (!ApplyString(*doc, &shortcuts[i], "general", keys[i]) ||
+        shortcuts[i].size() > 128) {
+      shortcuts[i].clear();
+    }
+  }
+  return shortcuts;
 }
 
 base::expected<std::string, DocumentError> KeepRunSetupOwnedFields(

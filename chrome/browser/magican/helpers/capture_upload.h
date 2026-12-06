@@ -6,25 +6,36 @@
 #define CHROME_BROWSER_MAGICAN_HELPERS_CAPTURE_UPLOAD_H_
 
 #include <string>
+#include <string_view>
 
+#include "base/task/task_runner.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 
 namespace magican::helpers {
 
-// Worker-owned receiver for one HUD capture on the signed connection.
+// Worker-owned receiver for HUD attachments and native screen chords.
 class CaptureUpload {
  public:
   CaptureUpload(scoped_refptr<DesktopDutyQueue> queue,
                 ScreenCaptureStager stage,
-                std::string lease);
+                std::string lease,
+                scoped_refptr<base::TaskRunner> staging_runner);
   ~CaptureUpload();
 
-  void OnChunk(const base::DictValue& payload);
+  void ArmScreenCapture(std::string id);
+  bool TakeScreenCaptureResult(std::string_view id);
+  void OnScreenCaptureFailure(const base::DictValue& payload);
+  void OnChunk(const base::DictValue& payload, bool present = false);
 
  private:
   scoped_refptr<DesktopDutyQueue> queue_;
   ScreenCaptureStager stage_;
   const std::string lease_;
+  const scoped_refptr<base::TaskRunner> staging_runner_;
+  std::string screen_id_;
+  base::TimeTicks screen_deadline_;
+  bool screen_settled_ = false;
+  bool presenting_ = false;
   base::TimeTicks expires_;
   std::string id_;
   std::string completed_id_;
