@@ -15,6 +15,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/time/time.h"
 #include "chrome/browser/magican/apps_owner/closed_object_json.h"
 #include "chrome/browser/magican/apps_owner/cua_artifact.h"
 #include "chrome/browser/magican/apps_owner/desktop_identity.h"
@@ -92,7 +93,6 @@ template <size_t N>
 struct Fields {
   base::DictValue object;
   std::array<std::string_view, N> raw;
-  base::span<const std::string_view, N> names;
 
   std::string_view Text(std::string_view key) const {
     const auto* value = object.FindString(key);
@@ -121,7 +121,7 @@ struct Fields {
     if (!object || !ReadClosedObjectTokens(json, names, raw)) {
       return std::nullopt;
     }
-    return Fields{std::move(*object), raw, base::span(names)};
+    return Fields{std::move(*object), raw};
   }
 };
 
@@ -590,9 +590,8 @@ AppsOwnerReply Status(std::string_view phase,
 }
 
 bool MatchesRevoked(std::string_view body, std::string_view receipt) {
-  const auto request = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
   const auto revoked = Fields<kRevokedNames.size()>::Parse(receipt, kRevokedNames);
-  if (!request || !revoked) {
+  if (!revoked) {
     return false;
   }
   constexpr auto kStatusFields = std::to_array<std::string_view>(
@@ -742,8 +741,9 @@ credential::AppsOwnerReply DispatchMacosPairing(
         return Refuse();
       }
     }
+    const auto activated_at = base::Time::Now().InMillisecondsSinceUnixEpoch();
     const auto finalized = SignMacosPairingFinalized(
-        *finalization, binding, entry.proposal.key, *identity, now_ms);
+        *finalization, binding, entry.proposal.key, *identity, activated_at);
     if (!finalized) {
       return Refuse();
     }

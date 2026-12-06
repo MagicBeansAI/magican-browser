@@ -101,7 +101,9 @@ std::optional<base::DictValue> MacosPrivateIo::Call(std::string_view verb,
   request.Set("name", verb);
   request.Set("args", std::move(args));
   request.Set("session_id", "magican-private-apps");
-  const auto reply = ExchangeCuaRequest(socket_.get(), request, byte_limit,
+  // The wire may include both content and its structured projection. Apply
+  // the exact reviewed payload budget to the projection in the caller.
+  const auto reply = ExchangeCuaRequest(socket_.get(), request, 2 * byte_limit,
                                          deadline_, wake_fd_, cancel_fd_);
   const auto* result = reply && reply->FindBool("ok").value_or(false)
                            ? reply->FindDict("result")
