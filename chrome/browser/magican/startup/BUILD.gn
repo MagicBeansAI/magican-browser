@@ -10,6 +10,8 @@ source_set("startup") {
     "startup_document.h",
     "startup_exchange.cc",
     "startup_exchange.h",
+    "startup_queue.cc",
+    "startup_queue.h",
     "startup_session.cc",
     "startup_session.h",
     "startup_store.cc",

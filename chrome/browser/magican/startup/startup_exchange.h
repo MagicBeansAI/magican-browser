@@ -5,6 +5,9 @@
 #ifndef CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_EXCHANGE_H_
 #define CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_EXCHANGE_H_
 
+#include <stdint.h>
+
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -45,25 +48,46 @@ struct PlatformKeyMaterial {
 
 PlatformKeyMaterial LoadOrCreatePlatformKey(PlatformKeyStore* store);
 
+// One loopback POST. `bearer_tag` is the SHA-256 of the bearer, computed
+// before that bearer is wiped. The bearer string is not in this result.
+// `status` is unset when the request was sent and the transport failed.
+// A refusal before send is an empty optional and has no tag.
+struct LoopbackResult {
+  std::optional<int> status;
+  std::string body;
+  std::optional<std::array<uint8_t, 32>> bearer_tag;
+};
+
 // Blocking. Wipes the bearer and the Authorization header before it returns.
-// A non-loopback engine is not called.
-std::optional<std::string> FetchOfflineGrantBody(
+// A non-loopback engine is not called. Non-2xx responses are returned.
+std::optional<LoopbackResult> FetchOfflineGrantBody(
     const GURL& engine,
     std::string request_json,
     credential::SessionSource* source,
     credential::FetchTransport* transport);
 
-// Posts the claim. Does not call /startup/accept. A 2xx body is not an
-// acknowledgement that Do, Teach, or Drop ran.
+// Posts the claim. Does not call /startup/accept and does not store a
+// bearer tag. A 2xx body is not an acknowledgement that Do, Teach, or
+// Drop ran.
 std::optional<int> PostDocumentClaim(const GURL& engine,
                                      std::string claim_json,
                                      credential::SessionSource* source,
                                      credential::FetchTransport* transport);
 
-// UI sequence. Loads the platform key off-thread, then posts the grant.
-// Refuses before that work while offline grants are off. At most two posts
-// per profile once the gate is open. A withheld grant is not retried.
+// Worker entry for a document claim. Creates the loopback client itself.
+std::optional<int> PostDocumentClaimBlocking(std::string claim_json);
+
+// Cold grant post. Refuses while offline grants are off. Two counted cold
+// posts, then stop. StartOfflineGrantRevalidate posts the armed probe.
+// A confirmed HTTP 401 retires the local grant and does not repost.
 void StartOfflineGrantExchange(uintptr_t profile_key);
+
+// One revalidate when a grant is stored and the probe is armed. Does not
+// count against the two cold posts.
+void StartOfflineGrantRevalidate(uintptr_t profile_key, int64_t navigation_id);
+
+// Posts a pending retireAuthority snapshot. Not the grant completion.
+void DeliverPendingRetire(uintptr_t profile_key);
 
 }  // namespace magican::startup
 

@@ -20,6 +20,7 @@
 #include "chrome/common/magican_feed_first_url.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "crypto/aead.h"
+#include "crypto/hash.h"
 #include "crypto/random.h"
 #include "url/origin.h"
 
@@ -90,7 +91,7 @@ std::optional<std::string> ReadBearer(const credential::ApiOrigin& origin,
   return std::move(bearer->value());
 }
 
-std::optional<credential::InboundHttp> PostLoopback(
+std::optional<LoopbackResult> PostLoopback(
     const GURL& engine,
     std::string_view path,
     std::string body,
@@ -109,6 +110,8 @@ std::optional<credential::InboundHttp> PostLoopback(
     Wipe(bearer ? &*bearer : nullptr);
     return std::nullopt;
   }
+  LoopbackResult result;
+  result.bearer_tag = crypto::hash::Sha256(std::string_view(*bearer));
   credential::OutboundHttp request;
   request.method = "POST";
   request.url = url::Origin::Create(engine).Serialize() + std::string(path);
@@ -122,43 +125,57 @@ std::optional<credential::InboundHttp> PostLoopback(
     Wipe(&request.headers.front().second);
   }
   if (!response.has_value()) {
-    return std::nullopt;
+    return result;
   }
-  return std::move(*response);
+  result.status = response->status;
+  result.body = std::move(response->body);
+  return result;
 }
 
 void OnGrantBody(uintptr_t profile_key,
+                 uint64_t attempt_id,
                  uint64_t observed,
-                 std::string response) {
-  const StartupSession::GrantConsumeResult result =
-      GetStartupSession().CompleteOfflineGrant(profile_key, observed, response,
-                                               base::Time::Now());
-  GetStartupSession().FinishExchange(profile_key);
-  if (result == StartupSession::GrantConsumeResult::kRetired) {
+                 std::optional<LoopbackResult> result) {
+  if (!result) {
+    GetStartupSession().FinishExchangeAttempt(profile_key, attempt_id);
+    return;
+  }
+  const StartupSession::GrantFetchEffect effect =
+      GetStartupSession().CompleteGrantFetch(
+          profile_key, attempt_id, observed, result->status,
+          std::move(result->body), result->bearer_tag, base::Time::Now());
+  if (effect == StartupSession::GrantFetchEffect::kStartCold) {
     StartOfflineGrantExchange(profile_key);
   }
 }
 
-std::string BlockingFetch(std::string request_json) {
+std::optional<LoopbackResult> BlockingFetch(std::string request_json) {
   auto source = credential::CreateSessionSource();
   auto transport = credential::CreateDirectLoopbackFetchTransport();
-  std::optional<std::string> body = FetchOfflineGrantBody(
-      GURL(chrome::kMagicianEngineOrigin), std::move(request_json),
-      source.get(), transport.get());
-  return body.value_or(std::string());
+  return FetchOfflineGrantBody(GURL(chrome::kMagicianEngineOrigin),
+                               std::move(request_json), source.get(),
+                               transport.get());
 }
 
-void ContinueAfterKey(uintptr_t profile_key, PlatformKeyMaterial material) {
+void ContinueAfterKey(uintptr_t profile_key,
+                      uint64_t attempt_id,
+                      PlatformKeyMaterial material) {
+  if (GetStartupSession().exchange_attempt_id(profile_key) != attempt_id) {
+    return;
+  }
   if (!material.ok) {
-    GetStartupSession().FinishExchange(profile_key);
+    GetStartupSession().FinishExchangeAttempt(profile_key, attempt_id);
     return;
   }
   GetProcessSealingCipher().Install(material.kind, std::move(material.key_id),
                                     std::move(material.key));
-  const StartupSession::OfflineGrantAttempt attempt =
+  if (GetStartupSession().exchange_attempt_id(profile_key) != attempt_id) {
+    return;
+  }
+  StartupSession::OfflineGrantAttempt attempt =
       GetStartupSession().PrepareOfflineGrantAttempt(profile_key);
   if (!attempt.ready) {
-    GetStartupSession().FinishExchange(profile_key);
+    GetStartupSession().FinishExchangeAttempt(profile_key, attempt_id);
     return;
   }
   const uint64_t observed = attempt.observed_publish_generation;
@@ -167,7 +184,17 @@ void ContinueAfterKey(uintptr_t profile_key, PlatformKeyMaterial material) {
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
        base::TaskPriority::USER_VISIBLE},
       base::BindOnce(&BlockingFetch, std::move(attempt.body)),
-      base::BindOnce(&OnGrantBody, profile_key, observed));
+      base::BindOnce(&OnGrantBody, profile_key, attempt_id, observed));
+}
+
+void OnRetireBody(uintptr_t profile_key,
+                  uint64_t retire_post_id,
+                  std::optional<LoopbackResult> result) {
+  std::optional<int> status;
+  if (result) {
+    status = result->status;
+  }
+  GetStartupSession().CompleteRetireFetch(profile_key, retire_post_id, status);
 }
 
 }  // namespace
@@ -211,29 +238,33 @@ PlatformKeyMaterial LoadOrCreatePlatformKey(PlatformKeyStore* store) {
   return material;
 }
 
-std::optional<std::string> FetchOfflineGrantBody(
+std::optional<LoopbackResult> FetchOfflineGrantBody(
     const GURL& engine,
     std::string request_json,
     credential::SessionSource* source,
     credential::FetchTransport* transport) {
-  std::optional<credential::InboundHttp> response = PostLoopback(
-      engine, kGrantPath, std::move(request_json), source, transport);
-  if (!response || response->status < 200 || response->status >= 300) {
-    return std::nullopt;
-  }
-  return std::move(response->body);
+  return PostLoopback(engine, kGrantPath, std::move(request_json), source,
+                      transport);
 }
 
 std::optional<int> PostDocumentClaim(const GURL& engine,
                                      std::string claim_json,
                                      credential::SessionSource* source,
                                      credential::FetchTransport* transport) {
-  std::optional<credential::InboundHttp> response = PostLoopback(
+  std::optional<LoopbackResult> response = PostLoopback(
       engine, kDocumentPath, std::move(claim_json), source, transport);
-  if (!response) {
+  if (!response || !response->status) {
     return std::nullopt;
   }
   return response->status;
+}
+
+std::optional<int> PostDocumentClaimBlocking(std::string claim_json) {
+  auto source = credential::CreateSessionSource();
+  auto transport = credential::CreateDirectLoopbackFetchTransport();
+  return PostDocumentClaim(GURL(chrome::kMagicianEngineOrigin),
+                           std::move(claim_json), source.get(),
+                           transport.get());
 }
 
 void StartOfflineGrantExchange(uintptr_t profile_key) {
@@ -241,6 +272,8 @@ void StartOfflineGrantExchange(uintptr_t profile_key) {
   if (!GetStartupSession().TryStartExchange(profile_key)) {
     return;
   }
+  const uint64_t attempt_id =
+      GetStartupSession().exchange_attempt_id(profile_key);
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -249,7 +282,39 @@ void StartOfflineGrantExchange(uintptr_t profile_key) {
         KeychainPlatformKeyStore store;
         return LoadOrCreatePlatformKey(&store);
       }),
-      base::BindOnce(&ContinueAfterKey, profile_key));
+      base::BindOnce(&ContinueAfterKey, profile_key, attempt_id));
+}
+
+void StartOfflineGrantRevalidate(uintptr_t profile_key,
+                                 int64_t navigation_id) {
+  StartupSession::ExchangeTicket ticket =
+      GetStartupSession().BeginRevalidate(profile_key, navigation_id);
+  if (!ticket.started) {
+    return;
+  }
+  const uint64_t attempt_id = ticket.attempt_id;
+  const uint64_t observed = ticket.observed_publish_generation;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&BlockingFetch, std::move(ticket.body)),
+      base::BindOnce(&OnGrantBody, profile_key, attempt_id, observed));
+}
+
+void DeliverPendingRetire(uintptr_t profile_key) {
+  StartupSession::RetirePost post =
+      GetStartupSession().BeginRetirePost(profile_key);
+  if (!post.started) {
+    return;
+  }
+  const uint64_t retire_post_id = post.retire_post_id;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&BlockingFetch, std::move(post.body)),
+      base::BindOnce(&OnRetireBody, profile_key, retire_post_id));
 }
 
 }  // namespace magican::startup

@@ -12,10 +12,12 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/sequence_checker.h"
+#include "chrome/browser/magican/startup/startup_queue.h"
 #include "chrome/browser/magican/startup/startup_store.h"
 #include "chrome/browser/magican/startup/startup_types.h"
 
@@ -45,6 +47,10 @@ class StartupSession {
   void ForgetProfile(uintptr_t profile_key);
   // Stores only a hash of `bearer`, then wipes the buffer.
   void NoteBearer(uintptr_t profile_key, std::string bearer);
+  // Grant-exchange completion only. A mismatched attempt_id is dropped.
+  void NoteBearerTag(uintptr_t profile_key,
+                     std::array<uint8_t, 32> tag,
+                     uint64_t attempt_id);
   void SetMode(uintptr_t profile_key, DisplayMode mode);
   void SetRecovery(uintptr_t profile_key,
                    RecoveryState state,
@@ -86,6 +92,51 @@ class StartupSession {
   void SetOfflineGrantsForTesting(bool enabled);
   bool TryStartExchange(uintptr_t profile_key);
   void FinishExchange(uintptr_t profile_key);
+  // Clears the in-flight bit only when `attempt_id` is still current.
+  void FinishExchangeAttempt(uintptr_t profile_key, uint64_t attempt_id);
+  uint64_t exchange_attempt_id(uintptr_t profile_key) const;
+
+  enum class GrantFetchEffect { kNone, kStartCold };
+  // Applies one grant-snapshot result. Does not read credential storage.
+  // `kStartCold` asks the caller for one cold exchange.
+  GrantFetchEffect CompleteGrantFetch(
+      uintptr_t profile_key,
+      uint64_t attempt_id,
+      uint64_t observed_publish_generation,
+      std::optional<int> status,
+      std::string body,
+      std::optional<std::array<uint8_t, 32>> bearer_tag,
+      base::Time now);
+
+  struct ExchangeTicket {
+    bool started = false;
+    uint64_t attempt_id = 0;
+    uint64_t observed_publish_generation = 0;
+    std::string body;
+  };
+  ExchangeTicket BeginRevalidate(uintptr_t profile_key, int64_t navigation_id);
+
+  struct RetirePost {
+    bool started = false;
+    uint64_t retire_post_id = 0;
+    std::string body;
+  };
+  RetirePost BeginRetirePost(uintptr_t profile_key);
+  void CompleteRetireFetch(uintptr_t profile_key,
+                           uint64_t retire_post_id,
+                           std::optional<int> status);
+
+  struct FeedAttachPlan {
+    bool retire = false;
+    bool cold = false;
+    bool revalidate = false;
+  };
+  // Arms the probe when the navigation changed. A pending retire does not
+  // fall through into a cold exchange or a revalidate.
+  FeedAttachPlan OnFeedAttach(uintptr_t profile_key, int64_t navigation_id);
+  void NoteRetiredNavigation(uintptr_t profile_key, int64_t navigation_id);
+  // The process session posts retireAuthority. Tests leave this off.
+  void EnableProcessRetireDelivery();
 
   bool AllowsSaved(const StartupDocument& document,
                    bool allow_dev,
@@ -105,6 +156,55 @@ class StartupSession {
   bool ChangeScope(uintptr_t profile_key, std::optional<Scope> scope);
   bool ConfirmRevocation(uintptr_t profile_key);
   bool ReplaceServer(uintptr_t profile_key);
+
+  std::string ReadStartupQueue(const StartupDocument& document, bool allow_dev);
+  bool EnqueueStartupRequest(const StartupDocument& document,
+                             bool allow_dev,
+                             std::string_view kind,
+                             std::string_view text,
+                             std::string_view authority,
+                             std::optional<Scope> scope);
+  std::optional<std::string> InspectStartupRequest(
+      const StartupDocument& document,
+      bool allow_dev,
+      std::string_view id,
+      std::string_view authority);
+  bool CancelStartupRequest(const StartupDocument& document,
+                            bool allow_dev,
+                            std::string_view id,
+                            std::string_view authority);
+  bool BindStartupRequest(const StartupDocument& document,
+                          bool allow_dev,
+                          std::string_view id,
+                          std::string_view authority,
+                          const Scope& scope);
+  bool RefreshStartupSource(const StartupDocument& document,
+                            bool allow_dev,
+                            std::string_view id,
+                            std::string_view authority,
+                            const Scope& scope);
+  void FinishStartupRequest(uintptr_t profile_key,
+                            std::string_view lease,
+                            std::string_view stage,
+                            std::string_view receipt_id);
+  QueueClaimDecision BeginQueueClaim(const StartupDocument& document,
+                                     bool allow_dev,
+                                     std::string_view id,
+                                     std::string_view stage,
+                                     std::string_view authority,
+                                     std::string_view principal,
+                                     std::string_view workspace,
+                                     int64_t navigation_at_send);
+  std::string FinishQueueClaim(uintptr_t profile_key,
+                               std::string_view id,
+                               int64_t minted_navigation,
+                               int64_t current_navigation,
+                               std::optional<int> status);
+  // The claim never left the browser. The row returns to queued and
+  // retiredNavigationId stays unset.
+  void DiscardUnsentQueueClaim(uintptr_t profile_key, std::string_view id);
+  // Moves a sending row to checking. Does not record retiredNavigationId.
+  void DemoteSendingQueueClaims(uintptr_t profile_key, int64_t navigation_id);
 
   // Empty when the document may not see the session. Otherwise a
   // NativeContext object. `authority` is the display handle. `saved` is
@@ -129,6 +229,13 @@ class StartupSession {
   bool local_error_for_testing(uintptr_t profile_key) const;
   std::string generation_for_testing(uintptr_t profile_key) const;
   RecoveryState recovery_for_testing(uintptr_t profile_key) const;
+  bool probe_armed_for_testing(uintptr_t profile_key) const;
+  bool pending_retire_for_testing(uintptr_t profile_key) const;
+  bool retire_in_flight_for_testing(uintptr_t profile_key) const;
+  uint64_t attempt_id_for_testing(uintptr_t profile_key) const;
+  int exchange_attempts_for_testing(uintptr_t profile_key) const;
+  std::optional<int64_t> retired_navigation_for_testing(
+      uintptr_t profile_key) const;
 
  private:
   struct Grant {
@@ -146,6 +253,7 @@ class StartupSession {
     std::string engine_key_id;
     std::string mac;
     std::string boot_id;
+    std::optional<std::array<uint8_t, 32>> bearer_tag;
   };
 
   struct Profile {
@@ -166,6 +274,18 @@ class StartupSession {
     bool local_error = false;
     bool exchange_in_flight = false;
     int exchange_attempts = 0;
+    uint64_t attempt_id = 0;
+    bool probe_armed = false;
+    bool pending_retire = false;
+    bool retire_in_flight = false;
+    uint64_t retire_post_id = 0;
+    std::string retire_process_nonce;
+    std::string retire_profile_nonce;
+    uint64_t retire_epoch = 0;
+    std::optional<int64_t> retired_navigation_id;
+    std::optional<int64_t> last_revalidate_navigation;
+    std::vector<StartupQueueRow> queue;
+    uint64_t next_queue_sequence = 0;
     // In memory only. Rotates when the epoch changes. Never the process nonce.
     std::string display_handle;
   };
@@ -175,8 +295,15 @@ class StartupSession {
   Profile* Ensure(uintptr_t profile_key);
   void Load(Profile* profile);
   bool Persist(Profile* profile);
-  bool Retire(uintptr_t profile_key, Profile* profile, std::optional<Scope> scope);
+  bool Retire(uintptr_t profile_key,
+              Profile* profile,
+              std::optional<Scope> scope,
+              bool schedule_authority_post);
+  void MaybeDeliverRetire(uintptr_t profile_key);
   void SyncKey(uintptr_t profile_key, Profile* profile);
+  StartupQueueRow* FindQueueRow(Profile* profile, std::string_view id);
+  std::string OpaqueToken(std::string_view prefix) const;
+  bool QueueDocumentOk(const StartupDocument& document, bool allow_dev) const;
   void Notify(uintptr_t profile_key, bool auth_lost);
   void RotateDisplayHandle(Profile* profile);
   // Browser-process grant binding. Contains the process nonce.
@@ -192,6 +319,7 @@ class StartupSession {
   std::string installation_id_;
   std::string process_nonce_hex_;
   bool offline_grants_enabled_ = false;
+  bool deliver_retires_ = false;
   bool launch_claimed_ = false;
   std::map<uintptr_t, Profile> profiles_;
   std::map<uint64_t, Listener> listeners_;

@@ -94,6 +94,73 @@ v8::Local<v8::Function> NativeFunction(
   return function;
 }
 
+v8::Local<v8::Value> Take(gin::Arguments* arguments) {
+  v8::Local<v8::Value> value = arguments->PeekNext();
+  if (value.IsEmpty() || !arguments->Skip()) {
+    return v8::Local<v8::Value>();
+  }
+  return value;
+}
+
+bool ReadString(v8::Local<v8::Context> context,
+                v8::Local<v8::Object> object,
+                const char* name,
+                std::string* out,
+                size_t max_chars) {
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
+  v8::Local<v8::Value> value;
+  if (!object->Get(context, gin::StringToV8(isolate, name)).ToLocal(&value) ||
+      !value->IsString()) {
+    return false;
+  }
+  *out = gin::V8ToString(isolate, value);
+  return out->size() <= max_chars;
+}
+
+v8::Local<v8::Promise::Resolver> StartPromise(gin::Arguments* arguments) {
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return v8::Local<v8::Promise::Resolver>();
+  }
+  arguments->Return(resolver->GetPromise());
+  return resolver;
+}
+
+void ResolveValue(v8::Local<v8::Promise::Resolver> resolver,
+                  v8::Local<v8::Value> value) {
+  if (resolver.IsEmpty()) {
+    return;
+  }
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  (void)resolver->Resolve(context, value);
+}
+
+bool ReadScopeFields(v8::Local<v8::Context> context,
+                    v8::Local<v8::Object> object,
+                    std::string* principal,
+                    std::string* workspace) {
+  return ReadString(context, object, "principal", principal, 128) &&
+         ReadString(context, object, "workspace", workspace, 128) &&
+         !principal->empty() && !workspace->empty();
+}
+
+bool ReadScope(v8::Local<v8::Context> context,
+               v8::Local<v8::Object> object,
+               std::string* principal,
+               std::string* workspace) {
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
+  v8::Local<v8::Value> scope;
+  if (!object->Get(context, gin::StringToV8(isolate, "scope"))
+           .ToLocal(&scope) ||
+      !scope->IsObject()) {
+    return false;
+  }
+  return ReadScopeFields(context, scope.As<v8::Object>(), principal, workspace);
+}
+
 }  // namespace
 
 FeedFirstBindings::FeedFirstBindings(content::RenderFrame* frame)
@@ -271,8 +338,36 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   v8::Local<v8::Function> retire = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::RetireCredential, weak));
+  v8::Local<v8::Function> queue_read = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::QueueRead, weak));
+  v8::Local<v8::Function> queue_enqueue = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::QueueEnqueue, weak));
+  v8::Local<v8::Function> queue_inspect = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::QueueInspect, weak));
+  v8::Local<v8::Function> queue_cancel = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::QueueCancel, weak));
+  v8::Local<v8::Function> queue_bind = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::QueueBind, weak));
+  v8::Local<v8::Function> queue_refresh = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::QueueRefreshSource, weak));
+  v8::Local<v8::Function> queue_claim = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::QueueClaim, weak));
+  v8::Local<v8::Function> queue_finish = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::QueueFinish, weak));
   if (read.IsEmpty() || allows.IsEmpty() || claim.IsEmpty() ||
-      retry.IsEmpty() || sign_out.IsEmpty() || retire.IsEmpty()) {
+      retry.IsEmpty() || sign_out.IsEmpty() || retire.IsEmpty() ||
+      queue_read.IsEmpty() || queue_enqueue.IsEmpty() ||
+      queue_inspect.IsEmpty() || queue_cancel.IsEmpty() ||
+      queue_bind.IsEmpty() || queue_refresh.IsEmpty() ||
+      queue_claim.IsEmpty() || queue_finish.IsEmpty()) {
     return false;
   }
   v8::Local<v8::Object> auth = v8::Object::New(isolate);
@@ -290,11 +385,28 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   }
   if (include_feed) {
     v8::Local<v8::Object> feed = v8::Object::New(isolate);
+    v8::Local<v8::Object> queue = v8::Object::New(isolate);
+    if (!SetProperty(context, queue, "version", v8::Integer::New(isolate, 1)) ||
+        !SetProperty(context, queue, "nativeDropIntake",
+                     v8::Boolean::New(isolate, true)) ||
+        !SetProperty(context, queue, "read", queue_read) ||
+        !SetProperty(context, queue, "enqueue", queue_enqueue) ||
+        !SetProperty(context, queue, "inspect", queue_inspect) ||
+        !SetProperty(context, queue, "cancel", queue_cancel) ||
+        !SetProperty(context, queue, "bind", queue_bind) ||
+        !SetProperty(context, queue, "refreshSource", queue_refresh) ||
+        !SetProperty(context, queue, "claim", queue_claim) ||
+        !SetProperty(context, queue, "finish", queue_finish) ||
+        !queue->SetIntegrityLevel(context, v8::IntegrityLevel::kFrozen)
+             .FromMaybe(false)) {
+      return false;
+    }
     if (!SetProperty(context, feed, "version", v8::Integer::New(isolate, 1)) ||
         !SetProperty(context, feed, "read", read) ||
         !SetProperty(context, feed, "allowsSaved", allows) ||
         !SetProperty(context, feed, "claimLaunch", claim) ||
         !SetProperty(context, feed, "retry", retry) ||
+        !SetProperty(context, feed, "requestQueue", queue) ||
         !feed->SetIntegrityLevel(context, v8::IntegrityLevel::kFrozen)
              .FromMaybe(false) ||
         !SetProperty(context, host_object, "feedFirst", feed)) {
@@ -411,6 +523,209 @@ void FeedFirstBindings::RetryDone(v8::Global<v8::Promise::Resolver> resolver,
   v8::Context::Scope entered(context);
   (void)resolver.Get(isolate)->Resolve(context,
                                       v8::Boolean::New(isolate, accepted));
+}
+
+void FeedFirstBindings::QueueRead(gin::Arguments* arguments) {
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  std::string json = "[]";
+  if (remote_.is_connected()) {
+    remote_->QueueRead(&json);
+  }
+  v8::Local<v8::Value> parsed;
+  if (!v8::JSON::Parse(context, gin::StringToV8(isolate, json))
+           .ToLocal(&parsed) ||
+      !parsed->IsArray()) {
+    arguments->Return(v8::Array::New(isolate, 0));
+    return;
+  }
+  arguments->Return(parsed);
+}
+
+void FeedFirstBindings::QueueEnqueue(gin::Arguments* arguments) {
+  v8::Local<v8::Promise::Resolver> resolver = StartPromise(arguments);
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  bool accepted = false;
+  v8::Local<v8::Value> raw = Take(arguments);
+  if (!resolver.IsEmpty() && !raw.IsEmpty() && raw->IsObject() &&
+      remote_.is_connected()) {
+    v8::Local<v8::Object> input = raw.As<v8::Object>();
+    std::string kind;
+    std::string text;
+    std::string authority;
+    if (ReadString(context, input, "kind", &kind, 16) &&
+        ReadString(context, input, "text", &text, 4096) &&
+        ReadString(context, input, "authority", &authority, 256)) {
+      std::string principal;
+      std::string workspace;
+      v8::Local<v8::Value> scope;
+      if (!input->Get(context, gin::StringToV8(isolate, "scope"))
+               .ToLocal(&scope)) {
+        scope = v8::Undefined(isolate);
+      }
+      const bool present = !scope->IsUndefined() && !scope->IsNull();
+      if (!present ||
+          (scope->IsObject() &&
+           ReadScopeFields(context, scope.As<v8::Object>(), &principal,
+                           &workspace))) {
+        remote_->QueueEnqueue(kind, text, authority, present, principal,
+                              workspace, &accepted);
+      }
+    }
+  }
+  ResolveValue(resolver, v8::Boolean::New(isolate, accepted));
+}
+
+void FeedFirstBindings::QueueInspect(gin::Arguments* arguments) {
+  v8::Local<v8::Promise::Resolver> resolver = StartPromise(arguments);
+  v8::Isolate* isolate = arguments->isolate();
+  std::string id;
+  std::string authority;
+  bool found = false;
+  std::string text;
+  if (arguments->GetNext(&id) && arguments->GetNext(&authority) &&
+      id.size() <= 128 && authority.size() <= 256 && remote_.is_connected()) {
+    remote_->QueueInspect(id, authority, &found, &text);
+  }
+  if (!found) {
+    ResolveValue(resolver, v8::Null(isolate));
+    return;
+  }
+  ResolveValue(resolver, gin::StringToV8(isolate, text));
+}
+
+void FeedFirstBindings::QueueCancel(gin::Arguments* arguments) {
+  v8::Local<v8::Promise::Resolver> resolver = StartPromise(arguments);
+  v8::Isolate* isolate = arguments->isolate();
+  std::string id;
+  std::string authority;
+  bool canceled = false;
+  if (arguments->GetNext(&id) && arguments->GetNext(&authority) &&
+      id.size() <= 128 && authority.size() <= 256 && remote_.is_connected()) {
+    remote_->QueueCancel(id, authority, &canceled);
+  }
+  ResolveValue(resolver, v8::Boolean::New(isolate, canceled));
+}
+
+void FeedFirstBindings::QueueBind(gin::Arguments* arguments) {
+  v8::Local<v8::Promise::Resolver> resolver = StartPromise(arguments);
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  std::string id;
+  std::string authority;
+  bool bound = false;
+  v8::Local<v8::Value> raw;
+  if (arguments->GetNext(&id) && arguments->GetNext(&authority) &&
+      id.size() <= 128 && authority.size() <= 256) {
+    raw = Take(arguments);
+  }
+  std::string principal;
+  std::string workspace;
+  if (!raw.IsEmpty() && raw->IsObject() && remote_.is_connected() &&
+      ReadScopeFields(context, raw.As<v8::Object>(), &principal, &workspace)) {
+    remote_->QueueBind(id, authority, principal, workspace, &bound);
+  }
+  ResolveValue(resolver, v8::Boolean::New(isolate, bound));
+}
+
+void FeedFirstBindings::QueueRefreshSource(gin::Arguments* arguments) {
+  v8::Local<v8::Promise::Resolver> resolver = StartPromise(arguments);
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  std::string id;
+  std::string authority;
+  bool refreshed = false;
+  v8::Local<v8::Value> raw;
+  if (arguments->GetNext(&id) && arguments->GetNext(&authority) &&
+      id.size() <= 128 && authority.size() <= 256) {
+    raw = Take(arguments);
+  }
+  std::string principal;
+  std::string workspace;
+  if (!raw.IsEmpty() && raw->IsObject() && remote_.is_connected() &&
+      ReadScopeFields(context, raw.As<v8::Object>(), &principal, &workspace)) {
+    remote_->QueueRefreshSource(id, authority, principal, workspace,
+                                &refreshed);
+  }
+  ResolveValue(resolver, v8::Boolean::New(isolate, refreshed));
+}
+
+void FeedFirstBindings::QueueClaim(gin::Arguments* arguments) {
+  v8::Local<v8::Promise::Resolver> resolver = StartPromise(arguments);
+  if (resolver.IsEmpty()) {
+    return;
+  }
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  std::string id;
+  std::string stage;
+  v8::Local<v8::Value> raw;
+  if (!arguments->GetNext(&id) || !arguments->GetNext(&stage) ||
+      id.size() > 128 || stage.size() > 16) {
+    ResolveValue(resolver, v8::Null(isolate));
+    return;
+  }
+  raw = Take(arguments);
+  std::string authority;
+  std::string principal;
+  std::string workspace;
+  if (raw.IsEmpty() || !raw->IsObject() || !remote_.is_connected() ||
+      !ReadString(context, raw.As<v8::Object>(), "authority", &authority,
+                  256) ||
+      !ReadScope(context, raw.As<v8::Object>(), &principal, &workspace)) {
+    ResolveValue(resolver, v8::Null(isolate));
+    return;
+  }
+  remote_->QueueClaim(
+      id, stage, authority, principal, workspace,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&FeedFirstBindings::QueueClaimDone,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+          std::string()));
+}
+
+void FeedFirstBindings::QueueClaimDone(
+    v8::Global<v8::Promise::Resolver> resolver,
+    const std::string& claim_json) {
+  if (context_.IsEmpty() || !render_frame() || !render_frame()->GetWebFrame()) {
+    return;
+  }
+  v8::Isolate* isolate =
+      render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
+  v8::HandleScope handles(isolate);
+  const auto context = context_.Get(isolate);
+  v8::MicrotasksScope microtasks(context, v8::MicrotasksScope::kRunMicrotasks);
+  v8::Context::Scope entered(context);
+  v8::Local<v8::Value> value = v8::Null(isolate);
+  if (!claim_json.empty()) {
+    v8::Local<v8::Value> parsed;
+    if (v8::JSON::Parse(context, gin::StringToV8(isolate, claim_json))
+            .ToLocal(&parsed)) {
+      value = parsed;
+    }
+  }
+  (void)resolver.Get(isolate)->Resolve(context, value);
+}
+
+void FeedFirstBindings::QueueFinish(gin::Arguments* arguments) {
+  v8::Local<v8::Promise::Resolver> resolver = StartPromise(arguments);
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  std::string lease;
+  v8::Local<v8::Value> raw;
+  if (arguments->GetNext(&lease) && lease.size() <= 128) {
+    raw = Take(arguments);
+  }
+  std::string stage;
+  std::string receipt;
+  if (!raw.IsEmpty() && raw->IsObject() && remote_.is_connected() &&
+      ReadString(context, raw.As<v8::Object>(), "stage", &stage, 32)) {
+    (void)ReadString(context, raw.As<v8::Object>(), "receiptId", &receipt, 512);
+    remote_->QueueFinish(lease, stage, receipt);
+  }
+  ResolveValue(resolver, v8::Undefined(isolate));
 }
 
 void FeedFirstBindings::ContextChanged() {
