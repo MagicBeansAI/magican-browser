@@ -16,7 +16,6 @@
 namespace magican::apps_owner {
 
 class OwnerStore;
-struct DesktopIdentityApproval;
 
 // Serialise these calls and action admission against trusted Settings
 // transitions. The owner and all Keychain work belong on blocking workers.
@@ -27,8 +26,15 @@ credential::AppsOwnerReply DispatchMacosPairing(
     const OwnerStore& owner,
     credential::AppsOwnerOperation operation,
     std::string_view body,
-    const DesktopIdentityApproval* identity_approval,
     int64_t now_ms);
+
+// These methods are for the trusted, local This Mac Settings document.
+// Begin requires a consumed activation before this worker is called.
+base::DictValue ReadMacosPairingSettings();
+base::DictValue BeginMacosPairingIdentityApproval();
+base::DictValue ApproveMacosPairingSettings(const base::DictValue& args);
+base::DictValue RevokeMacosPairingSettings();
+base::DictValue ResetMacosPairingSettings(const base::DictValue& args);
 
 }  // namespace magican::apps_owner
 

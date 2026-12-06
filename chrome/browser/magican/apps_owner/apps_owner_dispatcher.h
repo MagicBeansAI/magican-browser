@@ -13,6 +13,10 @@ namespace magican::apps_owner {
 // before invoking the handler on a blocking worker.
 credential::AppsOwnerHandler CreateAppsOwnerHandler();
 
+// The trusted local Settings emergency revoke also stops the currently
+// registered typed requests before trying to change durable authority.
+void RequestBrowserAppsStop();
+
 }  // namespace magican::apps_owner
 
 #endif  // CHROME_BROWSER_MAGICAN_APPS_OWNER_APPS_OWNER_DISPATCHER_H_

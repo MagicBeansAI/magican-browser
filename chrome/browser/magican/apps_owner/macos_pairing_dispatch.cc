@@ -11,20 +11,28 @@
 #include <utility>
 
 #include "base/containers/span.h"
+#include "base/functional/function_ref.h"
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/no_destructor.h"
+#include "base/rand_util.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/synchronization/lock.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/apps_owner/apps_owner_dispatcher.h"
 #include "chrome/browser/magican/apps_owner/closed_object_json.h"
 #include "chrome/browser/magican/apps_owner/cua_artifact.h"
 #include "chrome/browser/magican/apps_owner/desktop_identity.h"
+#include "chrome/browser/magican/apps_owner/macos_action_execute.h"
 #include "chrome/browser/magican/apps_owner/macos_application_identity.h"
 #include "chrome/browser/magican/apps_owner/macos_pairing_crypto.h"
 #include "chrome/browser/magican/apps_owner/macos_pairing_finalization.h"
 #include "chrome/browser/magican/apps_owner/macos_pairing_proposal.h"
 #include "chrome/browser/magican/apps_owner/macos_pairing_status.h"
 #include "chrome/browser/magican/apps_owner/macos_pairing_store.h"
+#include "chrome/browser/magican/apps_owner/macos_private_io.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "crypto/keypair.h"
 #include "crypto/sign.h"
@@ -606,6 +614,125 @@ bool MatchesRevoked(std::string_view body, std::string_view receipt) {
          status->Text("proposal_digest") == revoked->Text("proposal_digest");
 }
 
+struct ApprovalCode {
+  std::string digest;
+  int64_t expires_at_ms;
+};
+
+struct NativeApprovalState {
+  base::Lock lock;
+  std::optional<ApprovalCode> pending GUARDED_BY(lock);
+};
+
+NativeApprovalState& NativeApproval() {
+  static base::NoDestructor<NativeApprovalState> state;
+  return *state;
+}
+
+base::DictValue SettingsFailure(std::string_view message) {
+  return base::DictValue().Set("ok", false).Set("error", message);
+}
+
+std::optional<base::DictValue> ReviewMaterial(const Entry& entry) {
+  constexpr auto kTargetNames = std::to_array<std::string_view>(
+      {"target_ref", "bundle_id"});
+  const auto proposal =
+      Fields<kProposalNames.size()>::Parse(entry.proposal.json, kProposalNames);
+  const auto targets =
+      proposal ? ReadObjectArrayTokens(proposal->raw[10], 64) : std::nullopt;
+  if (!targets || targets->empty()) {
+    return std::nullopt;
+  }
+  base::ListValue requested;
+  for (const auto target : *targets) {
+    const auto row = Fields<kTargetNames.size()>::Parse(target, kTargetNames);
+    if (!row || row->Text("target_ref").empty() || row->Text("bundle_id").empty()) {
+      return std::nullopt;
+    }
+    requested.Append(base::DictValue()
+                         .Set("targetRef", row->Text("target_ref"))
+                         .Set("bundleId", row->Text("bundle_id")));
+  }
+  return base::DictValue()
+      .Set("setupId", entry.proposal.setup_id)
+      .Set("generation", base::NumberToString(entry.proposal.generation))
+      .Set("scopeBindingRef", entry.proposal.scope)
+      .Set("requestedTargets", std::move(requested));
+}
+
+std::optional<std::string> SignRevoked(const Entry& entry,
+                                       const DesktopIdentityKey& identity,
+                                       int64_t now_ms) {
+  if (now_ms < entry.proposal.issued_at ||
+      entry.proposal.generation == std::numeric_limits<uint64_t>::max()) {
+    return std::nullopt;
+  }
+  std::string material = base::StrCat({
+      R"({"schema":")", kPairing, R"(","setup_id":)", Quote(entry.proposal.setup_id),
+      R"(,"generation":)", base::NumberToString(entry.proposal.generation),
+      R"(,"key_id":)", Quote(entry.proposal.key_id),
+      R"(,"proposal_digest":)", Quote(entry.proposal.digest),
+      R"(,"revoked_at_ms":)", base::NumberToString(now_ms), "}"});
+  const auto mac = MacosPairingMac(
+      "magician.app-macos-host-pairing.revoked.v1", material, entry.proposal.key);
+  const auto key = Quote(identity.metadata().key_id);
+  const auto signature = identity.SignCanonical(
+      base::StrCat({R"(["magician.app-macos-desktop-identity.revoked.v1",)",
+                    material, ",", Quote(mac), ",", key, "]"}));
+  if (signature.empty()) {
+    return std::nullopt;
+  }
+  material.pop_back();
+  base::StrAppend(&material, {R"(,"signature":)", Quote(mac),
+                             R"(,"desktop_identity_key_id":)", key,
+                             R"(,"desktop_identity_signature_hex":)",
+                             Quote(signature), "}"});
+  return material;
+}
+
+std::optional<MacosPairingFloor> VerifiedFloor(std::string_view json,
+                                               const DesktopIdentityKey& key) {
+  const auto record = VerifyRecord(json, key);
+  return record ? std::optional(record->floor) : std::nullopt;
+}
+
+bool WriteRecord(const MacosPairingStore& store,
+                 const std::optional<MacosPairingDocument>& previous,
+                 const Record& record,
+                 const DesktopIdentityKey& key) {
+  return store.Replace(previous ? std::optional<std::string_view>(previous->digest)
+                                : std::nullopt,
+                       Serialize(kRecordNames, record.raw),
+                       [&](std::string_view json) { return VerifiedFloor(json, key); })
+      .has_value();
+}
+
+base::DictValue RunNativePairing(
+    base::FunctionRef<base::DictValue(
+        const OwnerStore&,
+        const DesktopIdentityKey&,
+        const MacosPairingStore&,
+        const std::optional<MacosPairingDocument>&,
+        Record&)> action) {
+  const auto owner = OwnerStore::OpenForBrowser();
+  if (!owner) {
+    return SettingsFailure("The browser Apps owner is unavailable or busy.");
+  }
+  const auto identity = DesktopIdentityKey::Load(*owner, false);
+  const auto store = MacosPairingStore::Open(*owner);
+  if (!identity || !store) {
+    return SettingsFailure("The Mac pairing identity is unavailable.");
+  }
+  const auto document = store->Load(
+      [&](std::string_view json) { return VerifiedFloor(json, *identity); });
+  auto record = document && *document ? VerifyRecord((**document).json, *identity)
+                                      : std::nullopt;
+  if (!record) {
+    return SettingsFailure("The Mac pairing record could not be verified.");
+  }
+  return action(*owner, *identity, *store, *document, *record);
+}
+
 }  // namespace
 
 std::optional<MacosActionAuthority> ReadMacosActionAuthority(
@@ -634,7 +761,6 @@ credential::AppsOwnerReply DispatchMacosPairing(
     const OwnerStore& owner,
     credential::AppsOwnerOperation operation,
     std::string_view body,
-    const DesktopIdentityApproval* identity_approval,
     int64_t now_ms) {
   const auto identity = DesktopIdentityKey::Load(owner, false);
   const auto store = MacosPairingStore::Open(owner);
@@ -665,14 +791,16 @@ credential::AppsOwnerReply DispatchMacosPairing(
         record->bootstrap->expires_at_ms > now_ms) {
       return {200, std::string(record->bootstrap->attestation)};
     }
-    if (!identity_approval ||
+    auto& native = NativeApproval();
+    base::AutoLock guard(native.lock);
+    if (!native.pending ||
         (record->pending && record->pending->proposal.expires_at > now_ms) ||
         (record->bootstrap && record->bootstrap->expires_at_ms > now_ms)) {
       return Refuse();
     }
     const auto attestation = AttestDesktopIdentity(
-        body, *identity_approval, record->floor.host_identity_digest,
-        *identity, now_ms);
+        body, {native.pending->digest, native.pending->expires_at_ms},
+        record->floor.host_identity_digest, *identity, now_ms);
     if (!attestation) {
       return Refuse();
     }
@@ -682,8 +810,11 @@ credential::AppsOwnerReply DispatchMacosPairing(
                                         attestation->attestation_json, "}"});
     record->raw[5] = "null";
     record->raw[7] = bootstrap;
-    return commit() ? AppsOwnerReply{200, attestation->attestation_json}
-                    : Refuse();
+    if (!commit()) {
+      return Refuse();
+    }
+    native.pending.reset();
+    return {200, attestation->attestation_json};
   }
 
   if (operation == AppsOwnerOperation::kMacosPairingPropose) {
@@ -794,38 +925,349 @@ credential::AppsOwnerReply DispatchMacosPairing(
   }
   // A rotation grants revoke authority only to the currently selected
   // proposal. The predecessor cannot revoke a newer pending generation.
-  if ((record->pending && entry != &*record->pending) ||
-      now_ms < entry->proposal.issued_at ||
-      entry->proposal.generation == std::numeric_limits<uint64_t>::max()) {
+  if (record->pending && entry != &*record->pending) {
     return Refuse();
   }
-  const auto generation = base::NumberToString(entry->proposal.generation);
-  std::string material = base::StrCat({
-      R"({"schema":")", kPairing, R"(","setup_id":)", Quote(entry->proposal.setup_id),
-      R"(,"generation":)", generation, R"(,"key_id":)", Quote(entry->proposal.key_id),
-      R"(,"proposal_digest":)", Quote(entry->proposal.digest),
-      R"(,"revoked_at_ms":)", base::NumberToString(now_ms), "}"});
-  const auto mac = MacosPairingMac(
-      "magician.app-macos-host-pairing.revoked.v1", material, entry->proposal.key);
-  const auto key = Quote(identity->metadata().key_id);
-  const auto signature = identity->SignCanonical(
-      base::StrCat({R"(["magician.app-macos-desktop-identity.revoked.v1",)",
-                    material, ",", Quote(mac), ",", key, "]"}));
-  if (signature.empty()) {
+  const auto revoked = SignRevoked(*entry, *identity, now_ms);
+  if (!revoked) {
     return Refuse();
   }
-  material.pop_back();
-  base::StrAppend(&material, {R"(,"signature":)", Quote(mac),
-                             R"(,"desktop_identity_key_id":)", key,
-                             R"(,"desktop_identity_signature_hex":)",
-                             Quote(signature), "}"});
   const auto floor = base::NumberToString(entry->proposal.generation + 1);
   record->raw[2] = floor;
   record->raw[4] = "null";
   record->raw[5] = "null";
-  record->raw[6] = material;
+  record->raw[6] = *revoked;
   record->raw[7] = "null";
-  return commit() ? Status("revoked", "revoked", material) : Refuse();
+  return commit() ? Status("revoked", "revoked", *revoked) : Refuse();
+}
+
+base::DictValue ReadMacosPairingSettings() {
+  const auto owner = OwnerStore::OpenForBrowser();
+  if (!owner) {
+    return SettingsFailure("The browser Apps owner is unavailable or busy.");
+  }
+  const auto store = MacosPairingStore::Open(*owner);
+  if (!store) {
+    return SettingsFailure("The Mac pairing store is unavailable.");
+  }
+  const auto identity = DesktopIdentityKey::Load(*owner, false);
+  base::DictValue status;
+  status.Set("ok", true);
+  status.Set("paired", false);
+  status.Set("ownerApprovalRequired", false);
+  status.Set("generationFloor", "0");
+  status.Set("resetEligible", false);
+  status.Set("requestedTargets", base::ListValue());
+
+  const auto doc = store->Load([&](std::string_view json)
+                                -> std::optional<MacosPairingFloor> {
+    const auto record = identity ? VerifyRecord(json, *identity) : std::nullopt;
+    if (!record) {
+      return std::nullopt;
+    }
+    status.Set("paired", record->active.has_value());
+    status.Set("hostIdentityDigest", record->floor.host_identity_digest);
+    status.Set("desktopIdentityDigest", identity->metadata().fingerprint);
+    status.Set("generationFloor", base::NumberToString(record->floor.generation));
+    const auto now = base::Time::Now().InMillisecondsSinceUnixEpoch();
+    const bool pending = record->pending && record->pending->proposal.expires_at > now;
+    status.Set("resetEligible",
+               record->floor.generation > 0 && !record->active && !record->pending);
+    if (pending) {
+      auto review = ReviewMaterial(*record->pending);
+      if (!review) {
+        return std::nullopt;
+      }
+      status.Merge(std::move(*review));
+      // Match exactly what the user can review. Do not expose the setup key.
+      status.Set("reviewMaterialDigest", record->pending->proposal.digest);
+      status.Set("expiresAtMs", static_cast<double>(record->pending->proposal.expires_at));
+      status.Set("ownerApprovalRequired", !record->pending->approval);
+    }
+    return record->floor;
+  });
+  return doc ? std::move(status)
+             : SettingsFailure("The Mac pairing record could not be verified.");
+}
+
+base::DictValue BeginMacosPairingIdentityApproval() {
+  const auto owner = OwnerStore::OpenForBrowser();
+  if (!owner) {
+    return SettingsFailure("The browser Apps owner is unavailable or busy.");
+  }
+  const auto identity = DesktopIdentityKey::Load(*owner, true);
+  const auto store = MacosPairingStore::Open(*owner);
+  if (!identity || !store) {
+    return SettingsFailure("The Mac pairing identity is unavailable.");
+  }
+  const auto verify = [&](std::string_view json)
+      -> std::optional<MacosPairingFloor> {
+    const auto record = VerifyRecord(json, *identity);
+    return record ? std::optional(record->floor) : std::nullopt;
+  };
+  const auto document = store->Load(verify);
+  if (!document) {
+    return SettingsFailure("The Mac pairing record could not be verified.");
+  }
+  if (!*document) {
+    const auto host = Quote(Digest(base::HexEncodeLower(base::RandBytesAsVector(32))));
+    const auto schema = Quote(kDocument);
+    const std::array<std::string_view, kRecordNames.size()> initial = {
+        schema, host, "0", "0", "null", "null", "null", "null", "null"};
+    if (!store->Replace(std::nullopt, Serialize(kRecordNames, initial), verify,
+                        /*trusted_settings_initialization=*/true)) {
+      return SettingsFailure("The Mac pairing record could not be initialized.");
+    }
+  }
+  const auto now = base::Time::Now().InMillisecondsSinceUnixEpoch();
+  auto code = base::HexEncodeLower(base::RandBytesAsVector(24));
+  using namespace std::literals;
+  const auto digest = Digest(
+      base::StrCat({"magician.app-macos-desktop-owner-approval.v1\0"sv, code}));
+  const int64_t expires = now + base::Minutes(5).InMilliseconds();
+  auto& native = NativeApproval();
+  {
+    base::AutoLock guard(native.lock);
+    native.pending = ApprovalCode{digest, expires};
+  }
+  const auto& meta = identity->metadata();
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("desktop_identity_key_id", meta.key_id)
+      .Set("desktop_identity_public_key_hex", meta.public_key_hex)
+      .Set("desktop_identity_fingerprint", meta.fingerprint)
+      .Set("owner_approval_code", std::move(code))
+      .Set("expires_at_ms", static_cast<double>(expires));
+}
+
+base::DictValue ApproveMacosPairingSettings(const base::DictValue& args) {
+  const auto* setup = args.FindString("setupId");
+  const auto* generation = args.FindString("expectedGeneration");
+  const auto* reviewed = args.FindString("expectedReviewMaterialDigest");
+  const auto* binary = args.FindString("cuaDriverBinary");
+  if (args.size() != 4u || !setup || !generation || !reviewed || !binary ||
+      binary->size() > 1024) {
+    return SettingsFailure("Review the exact Mac pairing proposal first.");
+  }
+  return RunNativePairing(
+      [&](const OwnerStore& owner, const DesktopIdentityKey& identity,
+          const MacosPairingStore& store,
+          const std::optional<MacosPairingDocument>& document, Record& record) {
+    const auto requested_at = base::Time::Now().InMillisecondsSinceUnixEpoch();
+    if (!record.pending || record.pending->proposal.setup_id != *setup ||
+        base::NumberToString(record.pending->proposal.generation) != *generation ||
+        record.pending->proposal.digest != *reviewed ||
+        record.pending->proposal.expires_at <= requested_at) {
+      return SettingsFailure("The Mac pairing proposal has changed or expired.");
+    }
+    const auto& entry = *record.pending;
+    if (entry.approval) {
+      return base::DictValue().Set("ok", true);
+    }
+    if (record.floor.tcc_epoch == std::numeric_limits<uint64_t>::max()) {
+      return SettingsFailure("The Mac approval epoch is unavailable.");
+    }
+    const auto proposal =
+        Fields<kProposalNames.size()>::Parse(entry.proposal.json, kProposalNames);
+    const auto review = ReviewMaterial(entry);
+    if (!proposal || !review || !review->FindList("requestedTargets")) {
+      return SettingsFailure("The Mac pairing proposal could not be reviewed.");
+    }
+    std::string targets = "[";
+    for (const auto& value : *review->FindList("requestedTargets")) {
+      const auto& target = value.GetDict();
+      const auto& bundle = *target.FindString("bundleId");
+      const auto& reference = *target.FindString("targetRef");
+      const auto digest = ReadMacosApplicationIdentity(bundle, std::nullopt);
+      if (!digest || IsMacosProtectedApplication(bundle)) {
+        return SettingsFailure("An approved app could not be verified.");
+      }
+      if (targets.size() > 1) {
+        targets.push_back(',');
+      }
+      base::StrAppend(&targets, {R"({"target_ref":)", Quote(reference),
+                                 R"(,"bundle_id":)", Quote(bundle),
+                                 R"(,"application_identity_digest":)",
+                                 Quote(*digest), "}"});
+    }
+    targets.push_back(']');
+    const auto artifact = StageCuaArtifact(owner, base::FilePath(*binary));
+    const auto before_tcc = base::Time::Now().InMillisecondsSinceUnixEpoch();
+    if (!artifact || before_tcc >= entry.proposal.expires_at) {
+      return SettingsFailure("The selected signed CuaDriver could not be staged.");
+    }
+    const MacosActionAuthority authority{.cua_binary_digest = artifact->digest,
+                                          .cua_binary = artifact->executable};
+    auto io = MacosPrivateIo::Start(
+        owner, authority,
+        base::TimeTicks::Now() +
+            base::Milliseconds(entry.proposal.expires_at - before_tcc),
+        -1, -1, base::ScopedClosureRunner());
+    const auto tcc = io ? ObserveMacosCuaTccPolicy(*io) : std::nullopt;
+    io.reset();
+    const auto now = base::Time::Now().InMillisecondsSinceUnixEpoch();
+    if (!tcc || now >= entry.proposal.expires_at) {
+      return SettingsFailure("Grant Accessibility to CuaDriver before approval.");
+    }
+    const auto epoch = base::NumberToString(record.floor.tcc_epoch + 1);
+    const auto approved = base::NumberToString(now);
+    const auto expires = base::NumberToString(entry.proposal.expires_at);
+    const auto host = Quote(record.floor.host_identity_digest);
+    const auto quoted_schema = Quote(kPairing);
+    const auto quoted_proposal = Quote(entry.proposal.digest);
+    const auto quoted_binary = Quote(artifact->digest);
+    const auto quoted_tcc = Quote(*tcc);
+    const auto key = Quote(identity.metadata().key_id);
+    std::array<std::string_view, kApprovalNames.size()> fields = {
+        quoted_schema, proposal->raw[1], proposal->raw[2], proposal->raw[4],
+        proposal->raw[6], quoted_proposal, proposal->raw[7], proposal->raw[8],
+        host, quoted_binary, quoted_tcc, epoch, targets, approved, expires,
+        {}, key, {},
+    };
+    auto material = Serialize(base::span(kApprovalNames).first<15>(),
+                              base::span(fields).first<15>());
+    material.pop_back();
+    base::StrAppend(&material, {R"(,"desktop_identity_key_id":)", key, "}"});
+    const auto mac = Quote(MacosPairingMac(
+        "magician.app-macos-host-pairing.approval.v1", material, entry.proposal.key));
+    const auto signature = identity.SignCanonical(
+        base::StrCat({R"(["magician.app-macos-desktop-identity.approval.v1",)",
+                      material, ",", mac, "]"}));
+    const auto path = base::WriteJson(artifact->executable.value());
+    if (signature.empty() || !path) {
+      return SettingsFailure("The Mac approval could not be signed.");
+    }
+    const auto signed_hex = Quote(signature);
+    fields[15] = mac;
+    fields[17] = signed_hex;
+    const auto approval = Serialize(kApprovalNames, fields);
+    const auto pending = base::StrCat({
+        R"({"bootstrap":)", entry.bootstrap, R"(,"proposal":)", entry.proposal.json,
+        R"(,"approval":)", approval, R"(,"cua_driver_binary":)", *path, "}"});
+    record.raw[3] = epoch;
+    record.raw[5] = pending;
+    if (!WriteRecord(store, document, record, identity)) {
+      return SettingsFailure("The Mac approval could not be saved.");
+    }
+    return base::DictValue().Set("ok", true);
+  });
+}
+
+base::DictValue RevokeMacosPairingSettings() {
+  RequestBrowserAppsStop();
+  return RunNativePairing(
+      [](const OwnerStore&, const DesktopIdentityKey& identity,
+         const MacosPairingStore& store,
+         const std::optional<MacosPairingDocument>& document, Record& record) {
+    const auto* entry = record.pending ? &*record.pending
+                                       : record.active ? &*record.active : nullptr;
+    if (!entry) {
+      if (!Absent(record.raw[6])) {
+        return base::DictValue().Set("ok", true).Set(
+            "generationFloor", base::NumberToString(record.floor.generation));
+      }
+      return SettingsFailure("There is no live Mac pairing to revoke.");
+    }
+    const auto revoked = SignRevoked(
+        *entry, identity, base::Time::Now().InMillisecondsSinceUnixEpoch());
+    if (!revoked) {
+      return SettingsFailure("The Mac revocation could not be signed.");
+    }
+    const auto floor = base::NumberToString(entry->proposal.generation + 1);
+    record.raw[2] = floor;
+    record.raw[4] = "null";
+    record.raw[5] = "null";
+    record.raw[6] = *revoked;
+    record.raw[7] = "null";
+    if (!WriteRecord(store, document, record, identity)) {
+      return SettingsFailure("The Mac revocation could not be saved.");
+    }
+    return base::DictValue().Set("ok", true).Set("generationFloor", floor);
+  });
+}
+
+base::DictValue ResetMacosPairingSettings(const base::DictValue& args) {
+  const auto* challenge_dict = args.FindDict("challenge");
+  const auto* host = args.FindString("expectedHostIdentityDigest");
+  const auto* floor = args.FindString("expectedGenerationFloor");
+  const auto* desktop = args.FindString("expectedDesktopIdentityDigest");
+  if (args.size() != 4u || !challenge_dict || !host || !floor || !desktop) {
+    return SettingsFailure("Review the exact Mac recovery challenge first.");
+  }
+  return RunNativePairing(
+      [&](const OwnerStore&, const DesktopIdentityKey& identity,
+          const MacosPairingStore& store,
+          const std::optional<MacosPairingDocument>& document, Record& record) {
+    constexpr auto kChallenge = std::to_array<std::string_view>(
+        {"schema", "scope_binding_ref", "reset_nonce", "issued_at_ms", "expires_at_ms"});
+    const auto input = base::WriteJsonWithOptions(
+        *challenge_dict, base::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+    const auto challenge = input ? Fields<kChallenge.size()>::Parse(*input, kChallenge)
+                                 : std::nullopt;
+    const auto& meta = identity.metadata();
+    const auto token = [](std::string_view text) {
+      return !text.empty() && text.size() <= 192 &&
+             std::ranges::all_of(text, [](char ch) {
+               return base::IsAsciiAlphaNumeric(ch) ||
+                      std::string_view("_-.:/@#").contains(ch);
+             });
+    };
+    if (!challenge || challenge->Text("schema") != kPairing ||
+        !token(challenge->Text("scope_binding_ref")) ||
+        !token(challenge->Text("reset_nonce")) || record.active ||
+        record.pending || record.floor.generation == 0 ||
+        *floor != base::NumberToString(record.floor.generation) ||
+        *host != record.floor.host_identity_digest || *desktop != meta.fingerprint) {
+      return SettingsFailure("The Mac recovery context has changed.");
+    }
+    const auto canonical = Serialize(kChallenge, challenge->raw);
+    if (!Absent(record.raw[8])) {
+      constexpr auto kAnchor =
+          std::to_array<std::string_view>({"challenge", "acknowledgment"});
+      const auto retained = Fields<kAnchor.size()>::Parse(record.raw[8], kAnchor);
+      if (retained && retained->raw[0] == canonical) {
+        auto ack = base::JSONReader::ReadDict(retained->raw[1], base::JSON_PARSE_RFC);
+        if (ack) {
+          return base::DictValue().Set("ok", true).Set(
+              "acknowledgmentJson", retained->raw[1]);
+        }
+      }
+    }
+    const auto now = base::Time::Now().InMillisecondsSinceUnixEpoch();
+    const auto issued = challenge->Time(3);
+    const auto expires = challenge->Time(4);
+    if (!issued || !expires || *issued > now || *expires <= now ||
+        *expires - *issued > 120000) {
+      return SettingsFailure("The Mac recovery challenge has expired.");
+    }
+    std::string acknowledgment = base::StrCat({
+        R"({"schema":")", kPairing, R"(","challenge_digest":)", Quote(Digest(canonical)),
+        R"(,"scope_binding_ref":)", challenge->raw[1],
+        R"(,"host_identity_digest":)", Quote(*host),
+        R"(,"desktop_identity_key_id":)", Quote(meta.key_id),
+        R"(,"desktop_identity_public_key_hex":)", Quote(meta.public_key_hex),
+        R"(,"desktop_identity_digest":)", Quote(meta.fingerprint),
+        R"(,"prior_generation_floor":)", *floor,
+        R"(,"approved_at_ms":)", base::NumberToString(now), "}"});
+    const auto signature = identity.SignCanonical(base::StrCat(
+        {R"(["magician.app-macos-desktop-identity.reset-ack.v1",)", acknowledgment, "]"}));
+    if (signature.empty()) {
+      return SettingsFailure("The Mac reset acknowledgment could not be signed.");
+    }
+    acknowledgment.pop_back();
+    base::StrAppend(&acknowledgment,
+                    {R"(,"desktop_identity_signature_hex":)", Quote(signature), "}"});
+    const auto anchor = base::StrCat({R"({"challenge":)", canonical,
+                                     R"(,"acknowledgment":)", acknowledgment, "}"});
+    record.raw[6] = "null";
+    record.raw[7] = "null";
+    record.raw[8] = anchor;
+    if (!WriteRecord(store, document, record, identity)) {
+      return SettingsFailure("The Mac recovery acknowledgment could not be saved.");
+    }
+    return base::DictValue().Set("ok", true).Set(
+        "acknowledgmentJson", std::move(acknowledgment));
+  });
 }
 
 }  // namespace magican::apps_owner

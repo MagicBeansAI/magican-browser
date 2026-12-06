@@ -30,6 +30,17 @@ base::expected<VerifiedCuaArtifact, StoreError> VerifyCuaArtifact(
     const base::FilePath& executable,
     std::string_view expected_digest);
 
+struct StagedCuaArtifact {
+  base::FilePath executable;
+  std::string digest;
+};
+
+// Copy the exact native Settings selection into the private, content-addressed
+// staging directory. The stored digest additionally binds its on-disk identity.
+base::expected<StagedCuaArtifact, StoreError> StageCuaArtifact(
+    const OwnerStore& owner,
+    const base::FilePath& source);
+
 namespace internal {
 
 struct CuaExecutableIdentity {

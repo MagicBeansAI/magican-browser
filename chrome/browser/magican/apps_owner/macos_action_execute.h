@@ -5,6 +5,9 @@
 #ifndef CHROME_BROWSER_MAGICAN_APPS_OWNER_MACOS_ACTION_EXECUTE_H_
 #define CHROME_BROWSER_MAGICAN_APPS_OWNER_MACOS_ACTION_EXECUTE_H_
 
+#include <optional>
+#include <string>
+
 #include "chrome/browser/magican/credential/credential_request.h"
 
 namespace magican::apps_owner {
@@ -12,6 +15,10 @@ namespace magican::apps_owner {
 class MacosPrivateIo;
 struct MacosActionAuthority;
 struct MacosActionRequest;
+
+// Quiet live observation of the selected private CUA process. Missing
+// Accessibility yields an empty result.
+std::optional<std::string> ObserveMacosCuaTccPolicy(MacosPrivateIo& io);
 
 // Enter only after verifying the permit, consuming its durable nonce and
 // obtaining the private owner connection under the physical lease.

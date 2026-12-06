@@ -20,6 +20,7 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
+#include "base/no_destructor.h"
 #include "base/synchronization/lock.h"
 #include "base/thread_annotations.h"
 #include "base/time/time.h"
@@ -96,7 +97,7 @@ class Dispatcher : public base::RefCountedThreadSafe<Dispatcher> {
     }
     // The signed peer cannot mint owner consent. Identity approval is
     // supplied only by the local Settings ceremony.
-    auto reply = DispatchMacosPairing(*owner, operation, body, nullptr, NowMs());
+    auto reply = DispatchMacosPairing(*owner, operation, body, NowMs());
     if (reply.status == 200 &&
         (operation == AppsOwnerOperation::kMacosPairingFinalize ||
          operation == AppsOwnerOperation::kMacosPairingRevoke)) {
@@ -236,11 +237,22 @@ class Dispatcher : public base::RefCountedThreadSafe<Dispatcher> {
   base::TimeTicks cancel_saturated_until_ GUARDED_BY(lock_);
 };
 
+const scoped_refptr<Dispatcher>& BrowserDispatcher() {
+  static const base::NoDestructor<scoped_refptr<Dispatcher>> dispatcher(
+      base::MakeRefCounted<Dispatcher>());
+  return *dispatcher;
+}
+
 }  // namespace
 
 credential::AppsOwnerHandler CreateAppsOwnerHandler() {
   return base::BindRepeating(&Dispatcher::Dispatch,
-                             base::MakeRefCounted<Dispatcher>());
+                             BrowserDispatcher());
+}
+
+void RequestBrowserAppsStop() {
+  BrowserDispatcher()->Dispatch(credential::AppsOwnerOperation::kMacosStop,
+                                {}, -1);
 }
 
 }  // namespace magican::apps_owner

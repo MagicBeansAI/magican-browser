@@ -19,6 +19,7 @@
 #include "base/json/json_writer.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "chrome/browser/magican/apps_owner/macos_pairing_dispatch.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
@@ -80,6 +81,11 @@ enum class Command {
   kOnboardingProgressPatch,
   kDesktopConversationGet,
   kDesktopConversationSelect,
+  kMacosPairingStatus,
+  kMacosPairingBegin,
+  kMacosPairingApprove,
+  kMacosPairingRevoke,
+  kMacosPairingReset,
 };
 
 std::optional<Command> ParseCommand(std::string_view command) {
@@ -102,6 +108,11 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"onboardingProgressPatch", Command::kOnboardingProgressPatch},
       {"desktopConversationGet", Command::kDesktopConversationGet},
       {"desktopConversationSelect", Command::kDesktopConversationSelect},
+      {"macosPairingStatus", Command::kMacosPairingStatus},
+      {"macosPairingBegin", Command::kMacosPairingBegin},
+      {"macosPairingApprove", Command::kMacosPairingApprove},
+      {"macosPairingRevoke", Command::kMacosPairingRevoke},
+      {"macosPairingReset", Command::kMacosPairingReset},
   };
   for (const auto& [name, value] : kCommands) {
     if (name == command) {
@@ -126,7 +137,18 @@ std::optional<LocalStateCommand> LocalCommand(Command command) {
   }
 }
 
+bool IsMacosPairingCommand(Command command) {
+  return command == Command::kMacosPairingStatus ||
+         command == Command::kMacosPairingBegin ||
+         command == Command::kMacosPairingApprove ||
+         command == Command::kMacosPairingRevoke ||
+         command == Command::kMacosPairingReset;
+}
+
 bool AllowsCommand(SettingsSurface surface, Command command) {
+  if (IsMacosPairingCommand(command)) {
+    return surface == SettingsSurface::kThisMac;
+  }
   if (surface == SettingsSurface::kDropLite) {
     return false;
   }
@@ -183,6 +205,18 @@ base::DictValue DecodeServiceReply(std::string_view json) {
 bool ValidArgs(Command command, const base::DictValue& args) {
   if (LocalCommand(command)) {
     return args.FindDict("key") != nullptr;
+  }
+  if (command == Command::kMacosPairingApprove) {
+    return args.size() == 4 && args.FindString("setupId") &&
+           args.FindString("expectedGeneration") &&
+           args.FindString("expectedReviewMaterialDigest") &&
+           args.FindString("cuaDriverBinary");
+  }
+  if (command == Command::kMacosPairingReset) {
+    return args.size() == 4 && args.FindDict("challenge") &&
+           args.FindString("expectedHostIdentityDigest") &&
+           args.FindString("expectedGenerationFloor") &&
+           args.FindString("expectedDesktopIdentityDigest");
   }
   if (command == Command::kSetEdgeBrowserControl) {
     return args.size() == 1 && args.FindBool("allowed").has_value();
@@ -476,6 +510,34 @@ bool CanFetchFromHud(const GURL& url,
   return query.size() == 1;
 }
 
+bool CanFetchMacosPairing(const GURL& url,
+                          std::string_view method,
+                          const base::DictValue& args) {
+  if (!url.SchemeIsHTTPOrHTTPS() || !IsLoopback(url) ||
+      url.has_query() || url.has_ref() || url.has_username() ||
+      url.has_password() || args.FindBool("admin").value_or(false) ||
+      args.FindBool("read_setup").value_or(false) ||
+      !args.FindBool("read_session").value_or(true)) {
+    return false;
+  }
+  constexpr std::string_view kBase = "/api/magician/v2/apps/macos-pairing";
+  auto path = url.path();
+  if (!path.starts_with(kBase)) {
+    return false;
+  }
+  path.remove_prefix(kBase.size());
+  const auto* body = args.FindString("body");
+  if (path.empty()) {
+    return method == "GET" && !args.contains("body");
+  }
+  if (method != "POST" || (body && body->size() > 16 * 1024) ||
+      (args.contains("body") && !body)) {
+    return false;
+  }
+  return path == "/setup" || path == "/advance" || path == "/revoke" ||
+         path == "/reset/challenge" || path == "/reset";
+}
+
 bool CanFetch(SettingsSurface surface,
               const GURL& url,
               std::string_view method,
@@ -489,7 +551,9 @@ bool CanFetch(SettingsSurface surface,
   if (surface == SettingsSurface::kHud) {
     return CanFetchFromHud(url, method, args);
   }
-  return CanFetchFromSettings(url, method, args);
+  return (surface == SettingsSurface::kThisMac &&
+          CanFetchMacosPairing(url, method, args)) ||
+         CanFetchFromSettings(url, method, args);
 }
 
 base::DictValue ReadEngineState(const std::optional<GURL>& origin,
@@ -549,6 +613,22 @@ base::DictValue RunBlocking(Command command,
                             GURL caller_origin,
                             SettingsSurface surface,
                             base::FilePath profile_path) {
+  if (IsMacosPairingCommand(command)) {
+    switch (command) {
+      case Command::kMacosPairingStatus:
+        return apps_owner::ReadMacosPairingSettings();
+      case Command::kMacosPairingBegin:
+        return apps_owner::BeginMacosPairingIdentityApproval();
+      case Command::kMacosPairingApprove:
+        return apps_owner::ApproveMacosPairingSettings(args);
+      case Command::kMacosPairingRevoke:
+        return apps_owner::RevokeMacosPairingSettings();
+      case Command::kMacosPairingReset:
+        return apps_owner::ResetMacosPairingSettings(args);
+      default:
+        return SettingsUiError(kBadArguments);
+    }
+  }
   const auto selected = edge::ReadSelectedSettingsEngine();
   if (command == Command::kEngineSignIn) {
     const GURL effective_origin = chrome::IsPackagedMagicanUiUrl(caller_origin)
@@ -955,6 +1035,12 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
   if (!command || !AllowsCommand(*surface, *command) ||
       !ValidArgs(*command, args)) {
     std::move(reply).Run(SettingsUiError(kBadArguments));
+    return;
+  }
+  if (IsMacosPairingCommand(*command) &&
+      *command != Command::kMacosPairingStatus &&
+      !frame.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(SettingsUiError("Select the pairing action in This Mac"));
     return;
   }
   const GURL caller_origin = (*surface == SettingsSurface::kServerSettings ||
