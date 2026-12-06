@@ -100,8 +100,11 @@ void WheelStripPresenter::WatchTab(automation::TabKey tab) {
   // The first snapshot is delivered before WatchWheel returns. Refresh ignores
   // that re-entry and then reads the provider itself.
   wheel_watch_ = std::make_unique<WheelStateObservation>(
-      tab, base::BindRepeating(&WheelStripPresenter::OnWheelChanged,
-                               base::Unretained(this)));
+      tab, base::BindRepeating(
+               [](WheelStripPresenter* presenter, WheelSnapshot) {
+                 presenter->OnWheelChanged();
+               },
+               base::Unretained(this)));
 }
 
 void WheelStripPresenter::OnWheelChanged() {
