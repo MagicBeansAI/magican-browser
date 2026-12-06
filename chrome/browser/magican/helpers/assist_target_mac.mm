@@ -7,9 +7,6 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 
-#include <errno.h>
-#include <fcntl.h>
-#include <poll.h>
 #include <unistd.h>
 
 #include <memory>
@@ -19,47 +16,49 @@
 
 #include "base/apple/bridging.h"
 #include "base/apple/foundation_util.h"
-#include "base/command_line.h"
-#include "base/files/file_path.h"
-#include "base/posix/eintr_wrapper.h"
-#include "base/process/launch.h"
-#include "base/process/process.h"
+#include "base/strings/string_util.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/sys_string_conversions.h"
-#include "base/time/time.h"
 
 namespace magican::helpers {
 namespace {
 
-constexpr base::TimeDelta kFinderTimeout = base::Milliseconds(600);
-constexpr size_t kMaxFinderRead = 50 * 2048;
-constexpr char kFinderScript[] =
-    "tell application \"Finder\"\n"
-    "set sel to selection as alias list\n"
-    "set out to \"\"\n"
-    "repeat with f in sel\n"
-    "set out to out & (POSIX path of f) & linefeed\n"
-    "end repeat\n"
-    "return out\n"
-    "end tell";
-
 // ANSI V. Command-V is the paste the focused app already binds.
 constexpr CGKeyCode kPasteKey = 9;
 
-std::string StringAttribute(AXUIElementRef element, CFStringRef name) {
+struct FlaggedString {
+  bool verified = false;
+  std::string value;
+};
+
+// A missing attribute is a verified empty value. Any other error is not.
+FlaggedString ReadFlagged(AXUIElementRef element, CFStringRef name) {
+  FlaggedString out;
   if (!element) {
-    return std::string();
+    return out;
   }
-  CFTypeRef value = nullptr;
-  const AXError error = AXUIElementCopyAttributeValue(element, name, &value);
-  if (error != kAXErrorSuccess || !value) {
-    return std::string();
+  CFTypeRef raw = nullptr;
+  const AXError error = AXUIElementCopyAttributeValue(element, name, &raw);
+  if (error == kAXErrorNoValue || error == kAXErrorAttributeUnsupported) {
+    out.verified = true;
+    return out;
   }
-  std::string text;
-  if (CFStringRef string = base::apple::CFCast<CFStringRef>(value)) {
-    text = base::SysCFStringRefToUTF8(string);
+  if (error != kAXErrorSuccess || !raw) {
+    if (raw) {
+      CFRelease(raw);
+    }
+    return out;
   }
-  CFRelease(value);
-  return text;
+  if (CFStringRef string = base::apple::CFCast<CFStringRef>(raw)) {
+    out.verified = true;
+    out.value = base::SysCFStringRefToUTF8(string);
+  }
+  CFRelease(raw);
+  return out;
+}
+
+std::string ReadString(AXUIElementRef element, CFStringRef name) {
+  return ReadFlagged(element, name).value;
 }
 
 AXUIElementRef CopyAttribute(AXUIElementRef element, CFStringRef name) {
@@ -99,180 +98,213 @@ FrontElements FocusedApp() {
 
 }  // namespace
 
-std::optional<FrontNames> ReadFrontNames() {
-  FrontElements focused = FocusedApp();
-  if (!focused.app) {
-    return std::nullopt;
+namespace {
+
+std::string FrameKey(AXUIElementRef element) {
+  if (!element) {
+    return std::string();
   }
-  FrontNames names;
-  names.app = StringAttribute(focused.app, kAXTitleAttribute);
-  if (names.app.empty() && focused.pid > 0) {
-    NSRunningApplication* running = [NSRunningApplication
-        runningApplicationWithProcessIdentifier:focused.pid];
-    names.app = base::SysNSStringToUTF8(running.localizedName);
+  const FlaggedString ident = ReadFlagged(element, kAXIdentifierAttribute);
+  if (ident.verified && !ident.value.empty()) {
+    return "id:" + ident.value;
   }
-  AXUIElementRef window =
-      CopyAttribute(focused.app, kAXFocusedWindowAttribute);
-  names.window_title = StringAttribute(window, kAXTitleAttribute);
-  if (window) {
-    CFRelease(window);
+  CFTypeRef position = nullptr;
+  CFTypeRef size = nullptr;
+  const AXError position_error =
+      AXUIElementCopyAttributeValue(element, kAXPositionAttribute, &position);
+  const AXError size_error =
+      AXUIElementCopyAttributeValue(element, kAXSizeAttribute, &size);
+  CGPoint point = {};
+  CGSize box = {};
+  const bool framed =
+      position_error == kAXErrorSuccess && size_error == kAXErrorSuccess &&
+      position && size && CFGetTypeID(position) == AXValueGetTypeID() &&
+      CFGetTypeID(size) == AXValueGetTypeID() &&
+      AXValueGetValue(static_cast<AXValueRef>(position), kAXValueTypeCGPoint,
+                      &point) &&
+      AXValueGetValue(static_cast<AXValueRef>(size), kAXValueTypeCGSize, &box);
+  if (position) {
+    CFRelease(position);
   }
-  AXUIElementRef element =
-      CopyAttribute(focused.app, kAXFocusedUIElementAttribute);
-  names.role = StringAttribute(element, kAXRoleAttribute);
-  names.subrole = StringAttribute(element, kAXSubroleAttribute);
-  if (element) {
-    CFRelease(element);
+  if (size) {
+    CFRelease(size);
   }
-  CFRelease(focused.app);
-  return names;
+  if (!framed) {
+    return std::string();
+  }
+  return base::StringPrintf("frame:%.0f,%.0f,%.0f,%.0f", point.x, point.y,
+                            box.width, box.height);
 }
 
-std::optional<FrontApp> ReadFrontmostApp() {
-  FrontElements focused = FocusedApp();
-  if (!focused.app) {
-    return std::nullopt;
+bool ValueSettable(AXUIElementRef element) {
+  if (!element) {
+    return false;
   }
-  FrontApp front;
+  Boolean settable = false;
+  const AXError error =
+      AXUIElementIsAttributeSettable(element, kAXValueAttribute, &settable);
+  return error == kAXErrorSuccess && settable;
+}
+
+void FillIdentity(FrontApp& front, const FrontElements& focused) {
+  front.pid = focused.pid;
   if (focused.pid > 0) {
     NSRunningApplication* running = [NSRunningApplication
         runningApplicationWithProcessIdentifier:focused.pid];
     front.bundle_id = base::SysNSStringToUTF8(running.bundleIdentifier);
     front.app = base::SysNSStringToUTF8(running.localizedName);
   }
-  const std::string ax_title = StringAttribute(focused.app, kAXTitleAttribute);
+  const std::string ax_title = ReadString(focused.app, kAXTitleAttribute);
   if (!ax_title.empty()) {
     front.app = ax_title;
   }
-  AXUIElementRef window =
-      CopyAttribute(focused.app, kAXFocusedWindowAttribute);
-  front.window_title = StringAttribute(window, kAXTitleAttribute);
+}
+
+void FillWindow(FrontApp& front, AXUIElementRef app) {
+  AXUIElementRef window = CopyAttribute(app, kAXFocusedWindowAttribute);
+  const FlaggedString title = ReadFlagged(window, kAXTitleAttribute);
+  if (title.verified) {
+    front.window_title = title.value;
+  }
+  front.window_key = FrameKey(window);
   if (window) {
     CFRelease(window);
   }
-  // The browser probe owns page text. Do not scrape that element.
-  if (front.bundle_id != kBrowserBundleId &&
-      front.bundle_id != kHelperBundleId) {
-    AXUIElementRef element =
-        CopyAttribute(focused.app, kAXFocusedUIElementAttribute);
-    front.role = StringAttribute(element, kAXRoleAttribute);
-    front.subrole = StringAttribute(element, kAXSubroleAttribute);
-    if (element && !IsSecureTextRole(front.role, front.subrole)) {
-      front.text = StringAttribute(element, kAXSelectedTextAttribute);
-      front.has_selection = !front.text.empty();
-      if (front.text.empty()) {
-        front.text = StringAttribute(element, kAXValueAttribute);
+}
+
+void FillElement(FrontApp& front, AXUIElementRef app) {
+  AXUIElementRef element = CopyAttribute(app, kAXFocusedUIElementAttribute);
+  const FlaggedString role = ReadFlagged(element, kAXRoleAttribute);
+  const FlaggedString subrole = ReadFlagged(element, kAXSubroleAttribute);
+  front.security_verified = element && role.verified && subrole.verified;
+  if (front.security_verified) {
+    front.role = role.value;
+    front.subrole = subrole.value;
+    front.writable = ValueSettable(element);
+    front.editable = front.role == "AXTextField" ||
+                     front.role == "AXTextArea" || front.role == "AXComboBox";
+    const FlaggedString ident = ReadFlagged(element, kAXIdentifierAttribute);
+    // An unverified identifier is not an empty one. An empty identifier is
+    // not unique inside the window, so the frame has to tell the fields apart.
+    if (ident.verified && !front.role.empty()) {
+      const std::string place =
+          ident.value.empty() ? FrameKey(element) : std::string();
+      if (!ident.value.empty() || !place.empty()) {
+        front.element_key = base::StringPrintf(
+            "%s|%s|%s|%d|%s", front.role.c_str(), front.subrole.c_str(),
+            ident.value.c_str(), front.writable ? 1 : 0, place.c_str());
       }
-      front.editable = front.role == "AXTextField" ||
-                       front.role == "AXTextArea" ||
-                       front.role == "AXComboBox";
-    }
-    if (element) {
-      CFRelease(element);
     }
   }
+  if (element) {
+    CFRelease(element);
+  }
+}
+
+void ReadElementText(FrontApp& front, AXUIElementRef app) {
+  if (!front.security_verified || IsSecureTextRole(front.role, front.subrole)) {
+    return;
+  }
+  AXUIElementRef element = CopyAttribute(app, kAXFocusedUIElementAttribute);
+  if (!element) {
+    front.security_verified = false;
+    front.element_key.clear();
+    return;
+  }
+  const FlaggedString selected =
+      ReadFlagged(element, kAXSelectedTextAttribute);
+  if (!selected.verified) {
+    front.security_verified = false;
+    front.text.clear();
+    CFRelease(element);
+    return;
+  }
+  front.text = selected.value;
+  front.has_selection = !front.text.empty();
+  if (front.text.empty()) {
+    const FlaggedString value = ReadFlagged(element, kAXValueAttribute);
+    if (!value.verified) {
+      front.security_verified = false;
+      CFRelease(element);
+      return;
+    }
+    front.text = value.value;
+  }
+  CFRelease(element);
+}
+
+}  // namespace
+
+std::optional<FrontApp> ReadFrontIdentity() {
+  FrontElements focused = FocusedApp();
+  if (!focused.app) {
+    return std::nullopt;
+  }
+  FrontApp front;
+  FillIdentity(front, focused);
   CFRelease(focused.app);
   return front;
 }
 
-std::optional<FrontApp> ReadChipFrontmost() {
+void CollectHotkeyTarget(FrontApp& front) {
+  FrontElements focused = FocusedApp();
+  if (!focused.app || focused.pid != front.pid) {
+    front.security_verified = false;
+    front.window_key.clear();
+    if (focused.app) {
+      CFRelease(focused.app);
+    }
+    return;
+  }
+  FillWindow(front, focused.app);
+  if (front.bundle_id == kBrowserBundleId ||
+      front.bundle_id == kFinderBundleId ||
+      front.bundle_id == kHelperBundleId) {
+    CFRelease(focused.app);
+    return;
+  }
+  FillElement(front, focused.app);
+  ReadElementText(front, focused.app);
+  CFRelease(focused.app);
+}
+
+std::optional<FrontApp> ReadInsertionFocus() {
   FrontElements focused = FocusedApp();
   if (!focused.app) {
     return std::nullopt;
   }
   FrontApp front;
-  if (focused.pid > 0) {
-    NSRunningApplication* running = [NSRunningApplication
-        runningApplicationWithProcessIdentifier:focused.pid];
-    front.bundle_id = base::SysNSStringToUTF8(running.bundleIdentifier);
-    front.app = base::SysNSStringToUTF8(running.localizedName);
-  }
-  const bool skip = focused.pid == getpid() ||
-                    front.bundle_id == kBrowserBundleId ||
-                    front.bundle_id == kHelperBundleId;
+  FillIdentity(front, focused);
+  FillWindow(front, focused.app);
+  FillElement(front, focused.app);
   CFRelease(focused.app);
-  if (skip) {
+  return front;
+}
+
+std::optional<FrontApp> ReadChipFrontmost(
+    const std::vector<std::string>& excluded_apps) {
+  std::optional<FrontApp> front = ReadFrontIdentity();
+  if (!front) {
+    return std::nullopt;
+  }
+  if (front->pid == getpid() || front->bundle_id == kBrowserBundleId ||
+      front->bundle_id == kHelperBundleId) {
     return front;
   }
-  return ReadFrontmostApp();
+  for (const std::string& name : excluded_apps) {
+    if (base::EqualsCaseInsensitiveASCII(name, front->app)) {
+      return front;
+    }
+  }
+  CollectHotkeyTarget(*front);
+  return front;
 }
 
 std::vector<std::string> ReadFinderSelection() {
-  int pipe_fds[2] = {-1, -1};
-  if (pipe(pipe_fds) != 0) {
-    return {};
-  }
-  base::LaunchOptions options;
-  options.fds_to_remap.emplace_back(pipe_fds[1], STDOUT_FILENO);
-  base::CommandLine command(base::FilePath("/usr/bin/osascript"));
-  command.AppendArg("-e");
-  command.AppendArg(kFinderScript);
-  base::Process process = base::LaunchProcess(command, options);
-  IGNORE_EINTR(close(pipe_fds[1]));
-  const int read_fd = pipe_fds[0];
-  if (!process.IsValid()) {
-    IGNORE_EINTR(close(read_fd));
-    return {};
-  }
-  // Read while the script runs. Waiting first deadlocks once the pipe fills.
-  const int flags = fcntl(read_fd, F_GETFL, 0);
-  if (flags >= 0) {
-    fcntl(read_fd, F_SETFL, flags | O_NONBLOCK);
-  }
-  std::string output;
-  const base::TimeTicks deadline = base::TimeTicks::Now() + kFinderTimeout;
-  while (output.size() < kMaxFinderRead) {
-    const base::TimeDelta remain = deadline - base::TimeTicks::Now();
-    if (!remain.is_positive()) {
-      break;
-    }
-    pollfd ready;
-    ready.fd = read_fd;
-    ready.events = POLLIN;
-    ready.revents = 0;
-    int timeout_ms = static_cast<int>(remain.InMilliseconds());
-    if (timeout_ms < 1) {
-      timeout_ms = 1;
-    }
-    const int polled = HANDLE_EINTR(poll(&ready, 1, timeout_ms));
-    if (polled <= 0) {
-      break;
-    }
-    char buffer[512];
-    const ssize_t n = HANDLE_EINTR(read(read_fd, buffer, sizeof(buffer)));
-    if (n < 0) {
-      if (errno == EAGAIN || errno == EWOULDBLOCK) {
-        continue;
-      }
-      break;
-    }
-    if (n == 0) {
-      break;
-    }
-    const size_t room = kMaxFinderRead - output.size();
-    size_t take = static_cast<size_t>(n);
-    if (take > room) {
-      take = room;
-    }
-    output.append(buffer, take);
-    if (take < static_cast<size_t>(n)) {
-      break;
-    }
-  }
-  IGNORE_EINTR(close(read_fd));
-  const bool capped = output.size() >= kMaxFinderRead;
-  const base::TimeDelta left = deadline - base::TimeTicks::Now();
-  int exit_code = 1;
-  const bool finished = process.WaitForExitWithTimeout(
-      left.is_positive() ? left : base::TimeDelta(), &exit_code);
-  if (!finished) {
-    process.Terminate(0, true);
-    return {};
-  }
-  if (exit_code != 0 && !capped) {
-    return {};
-  }
-  return ParseFinderSelection(output);
+  // The signed Automation checkpoint is still outstanding. Launching
+  // osascript here would ask for a permission this helper is not configured
+  // to hold, so the selection stays unavailable.
+  return {};
 }
 
 namespace {
@@ -290,52 +322,69 @@ struct PasteItem {
 
 struct PasteboardTicket::Storage {
   std::vector<PasteItem> items;
-};
+  NSInteger owned_change_count = 0;
+  bool owns_board = false;
 
-namespace {
+  static Storage Capture() {
+    Storage saved;
+    NSPasteboard* board = NSPasteboard.generalPasteboard;
+    for (NSPasteboardItem* item in board.pasteboardItems) {
+      PasteItem entry;
+      for (NSPasteboardType type in item.types) {
+        NSData* data = [item dataForType:type];
+        if (!data) {
+          continue;
+        }
+        const auto* bytes = static_cast<const uint8_t*>(data.bytes);
+        entry.chunks.push_back(
+            {base::SysNSStringToUTF8(type),
+             std::vector<uint8_t>(bytes, bytes + data.length)});
+      }
+      saved.items.push_back(std::move(entry));
+    }
+    return saved;
+  }
 
-Storage SnapshotPasteboard() {
-  Storage saved;
-  NSPasteboard* board = NSPasteboard.generalPasteboard;
-  for (NSPasteboardItem* item in board.pasteboardItems) {
-    PasteItem entry;
-    for (NSPasteboardType type in item.types) {
-      NSData* data = [item dataForType:type];
-      if (!data) {
+  void WriteSnapshot() const {
+    NSPasteboard* board = NSPasteboard.generalPasteboard;
+    [board clearContents];
+    NSMutableArray<NSPasteboardItem*>* copies = [NSMutableArray array];
+    for (const PasteItem& entry : items) {
+      if (entry.chunks.empty()) {
         continue;
       }
-      const auto* bytes = static_cast<const uint8_t*>(data.bytes);
-      entry.chunks.push_back(
-          {base::SysNSStringToUTF8(type),
-           std::vector<uint8_t>(bytes, bytes + data.length)});
+      NSPasteboardItem* item = [[NSPasteboardItem alloc] init];
+      for (const PasteChunk& chunk : entry.chunks) {
+        NSData* data = [NSData dataWithBytes:chunk.bytes.data()
+                                      length:chunk.bytes.size()];
+        [item setData:data forType:base::SysUTF8ToNSString(chunk.type)];
+      }
+      [copies addObject:item];
     }
-    saved.items.push_back(std::move(entry));
+    if (copies.count > 0) {
+      [board writeObjects:copies];
+    }
   }
-  return saved;
-}
 
-void WritePasteboard(const Storage& saved) {
-  NSPasteboard* board = NSPasteboard.generalPasteboard;
-  [board clearContents];
-  NSMutableArray<NSPasteboardItem*>* items = [NSMutableArray array];
-  for (const PasteItem& entry : saved.items) {
-    if (entry.chunks.empty()) {
-      continue;
+  bool RestoreIfOwned() {
+    if (!owns_board) {
+      return false;
     }
-    NSPasteboardItem* item = [[NSPasteboardItem alloc] init];
-    for (const PasteChunk& chunk : entry.chunks) {
-      NSData* data = [NSData dataWithBytes:chunk.bytes.data()
-                                    length:chunk.bytes.size()];
-      [item setData:data forType:base::SysUTF8ToNSString(chunk.type)];
+    NSPasteboard* board = NSPasteboard.generalPasteboard;
+    if (board.changeCount != owned_change_count) {
+      owns_board = false;
+      return false;
     }
-    [items addObject:item];
+    WriteSnapshot();
+    owns_board = false;
+    return true;
   }
-  if (items.count > 0) {
-    [board writeObjects:items];
-  }
-}
+};
 
-bool PostPasteKey() {
+bool PostPasteKey(pid_t pid) {
+  if (pid <= 0) {
+    return false;
+  }
   CGEventSourceRef source =
       CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
   if (!source) {
@@ -355,15 +404,13 @@ bool PostPasteKey() {
   }
   CGEventSetFlags(down, kCGEventFlagMaskCommand);
   CGEventSetFlags(up, kCGEventFlagMaskCommand);
-  CGEventPost(kCGHIDEventTap, down);
-  CGEventPost(kCGHIDEventTap, up);
+  CGEventPostToPid(pid, down);
+  CGEventPostToPid(pid, up);
   CFRelease(up);
   CFRelease(down);
   CFRelease(source);
   return true;
 }
-
-}  // namespace
 
 PasteboardTicket::PasteboardTicket(std::unique_ptr<Storage> storage)
     : storage_(std::move(storage)) {}
@@ -388,25 +435,35 @@ void PasteboardTicket::Restore() {
   if (!storage_) {
     return;
   }
-  WritePasteboard(*storage_);
+  storage_->RestoreIfOwned();
   storage_.reset();
 }
 
 std::optional<PasteboardTicket> PasteboardTicket::StageAndPaste(
-    std::string_view text) {
+    std::string_view text,
+    const InsertionTarget& bound) {
+  if (bound.pid <= 0 || !bound.writable) {
+    return std::nullopt;
+  }
   NSString* staged = base::SysUTF8ToNSString(text);
   if (staged.length == 0) {
     return std::nullopt;
   }
-  auto saved = std::make_unique<Storage>(SnapshotPasteboard());
+  auto saved = std::make_unique<Storage>(Storage::Capture());
   NSPasteboard* board = NSPasteboard.generalPasteboard;
-  [board clearContents];
-  if (![board setString:staged forType:NSPasteboardTypeString]) {
-    WritePasteboard(*saved);
+  const NSInteger cleared = [board clearContents];
+  if (![board writeObjects:@[staged]] || board.changeCount == cleared) {
+    if (board.changeCount == cleared) {
+      saved->WriteSnapshot();
+    }
     return std::nullopt;
   }
-  if (!PostPasteKey()) {
-    WritePasteboard(*saved);
+  saved->owned_change_count = board.changeCount;
+  saved->owns_board = true;
+  const std::optional<FrontApp> front = ReadInsertionFocus();
+  if (!front || !InsertionTargetMatches(*front, bound) ||
+      !PostPasteKey(static_cast<pid_t>(bound.pid))) {
+    saved->RestoreIfOwned();
     return std::nullopt;
   }
   return PasteboardTicket(std::move(saved));

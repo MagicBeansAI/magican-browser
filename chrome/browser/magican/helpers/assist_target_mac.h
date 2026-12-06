@@ -15,30 +15,31 @@
 
 namespace magican::helpers {
 
-// nullopt when this process is not Accessibility-trusted. Does not read
-// the focused element's text for the browser bundle.
-std::optional<FrontApp> ReadFrontmostApp();
+// Process, bundle, and application name. No window and no focused element.
+std::optional<FrontApp> ReadFrontIdentity();
 
-// The chip poll. This process and the browser return before any window or
-// element query, so a background tick does not touch the web view.
-std::optional<FrontApp> ReadChipFrontmost();
+// Window identity, then a security read, then text. Browser and Finder stop
+// before the focused element. Text is read only after the role read
+// verifies that the element is not secure. Does not launch Finder.
+void CollectHotkeyTarget(FrontApp& front);
 
-// Bounded Finder selection. Empty on denial, timeout, or no selection.
+// Identity, window, and focused element, including a failed security read.
+// No selected text and no value.
+std::optional<FrontApp> ReadInsertionFocus();
+
+// The chip poll. This process, the browser, the helper, and an excluded
+// app return before any window or element query.
+std::optional<FrontApp> ReadChipFrontmost(
+    const std::vector<std::string>& excluded_apps);
+
+// Finder Automation stays off the hotkey until the signed permission
+// checkpoint. The helper has no Apple Events usage string or entitlement.
+// This helper does not request Accessibility at startup.
 std::vector<std::string> ReadFinderSelection();
 
-// Frontmost app name, window title, and focused role. No element text.
-struct FrontNames {
-  std::string app;
-  std::string window_title;
-  std::string role;
-  std::string subrole;
-};
-
-std::optional<FrontNames> ReadFrontNames();
-
-// Previous clipboard. StageAndPaste synthesizes Command-V and keeps the
-// snapshot. Restore runs after the focused app has had time to paste.
-// Destroying a ticket restores it.
+// Previous clipboard. StageAndPaste posts Command-V to `bound.pid` only.
+// Restore writes the snapshot back only while the pasteboard change count
+// still matches the staged item. A posted key is not proof of insertion.
 class PasteboardTicket {
  public:
   PasteboardTicket(PasteboardTicket&& other) noexcept;
@@ -47,8 +48,11 @@ class PasteboardTicket {
   PasteboardTicket& operator=(const PasteboardTicket&) = delete;
   ~PasteboardTicket();
 
-  // Empty text does not touch the pasteboard. A failed stage restores.
-  static std::optional<PasteboardTicket> StageAndPaste(std::string_view text);
+  // Empty text does not touch the pasteboard. A failed stage restores
+  // only when this ticket still owns the board it just cleared.
+  static std::optional<PasteboardTicket> StageAndPaste(
+      std::string_view text,
+      const InsertionTarget& bound);
 
   void Restore();
 

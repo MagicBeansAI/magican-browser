@@ -457,6 +457,7 @@ void OnFramesProbed(ControlResultCallback callback,
   base::DictValue result = Refusal("eligible", SummarizeIneligible(answers));
   result.Set("windowFocused", true);
   SetTabFields(result, tab);
+  SetCaptureIdentityFields(result, tab);
   std::move(callback).Run(std::move(result));
 }
 

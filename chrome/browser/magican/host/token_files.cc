@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -149,6 +150,19 @@ base::FilePath ResolveGatewayRuntimeRoot() {
     settings_root = settings::ReadRuntimeRoot(*config);
   }
   return GatewayRuntimeRootFrom("", "", settings_root, home);
+}
+
+std::atomic<bool>& GatewayServingFlag() {
+  static std::atomic<bool> serving{false};
+  return serving;
+}
+
+bool HostGatewayServing() {
+  return GatewayServingFlag().load(std::memory_order_acquire);
+}
+
+void SetHostGatewayServing(bool serving) {
+  GatewayServingFlag().store(serving, std::memory_order_release);
 }
 
 bool BrowserOwnsHostGateway(const base::FilePath& root) {

@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/host/token_files.h"
 
 #include <optional>
 #include <string>
@@ -224,11 +225,17 @@ TEST(DesktopDutiesTest, LocalAssistKeepsAProbeAndStaysBehind) {
   EXPECT_FALSE(QueueLocalAssist(/*hud=*/false, /*enabled=*/true, excluded));
 
   PublishDesktopDutyQueue(queue);
-  base::ScopedClosureRunner cleanup(
-      base::BindOnce([] { PublishDesktopDutyQueue(nullptr); }));
+  host::SetHostGatewayServing(false);
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    host::SetHostGatewayServing(false);
+    PublishDesktopDutyQueue(nullptr);
+  }));
   const std::string presentation = queue->BeginAssistPresentation();
   ASSERT_TRUE(queue->InstallAssistProbe(presentation, base::DictValue()));
   EXPECT_TRUE(queue->IsAssistCurrent(presentation));
+  EXPECT_FALSE(QueueLocalAssist(/*hud=*/false, /*enabled=*/true, excluded));
+  EXPECT_TRUE(queue->IsAssistCurrent(presentation));
+  host::SetHostGatewayServing(true);
   ASSERT_TRUE(queue->Push(
       {"desktop.draw", base::DictValue(),
        base::TimeTicks::Now() + base::Seconds(3),
@@ -264,9 +271,10 @@ TEST(DesktopDutiesTest, LocalAssistKeepsAProbeAndStaysBehind) {
   EXPECT_TRUE(QueueLocalAssist(/*hud=*/true, /*enabled=*/true, excluded));
   auto hud = queue->Take();
   ASSERT_TRUE(hud);
-  const std::string* hud_display = hud->body.FindString("display");
-  ASSERT_TRUE(hud_display);
-  EXPECT_EQ(*hud_display, "hud");
+  EXPECT_EQ(hud->method, "desktop.hud_open");
+  EXPECT_EQ(*hud->body.FindString("label"), "overlay");
+  EXPECT_FALSE(hud->body.FindString("display"));
+  EXPECT_FALSE(hud->body.FindBool("hidden").value_or(true));
   EXPECT_TRUE(hud->body.FindBool("enabled").value_or(false));
   EXPECT_TRUE(queue->IsAssistCurrent(presentation));
 

@@ -56,6 +56,54 @@ base::DictValue ScreenFallback(std::string_view app,
   return body;
 }
 
+constexpr base::TimeDelta kBrowserAdmitFor = base::Seconds(15);
+
+bool CopyDocument(const base::DictValue& probe, base::DictValue& body) {
+  const std::optional<int> tab = probe.FindInt("tabId");
+  const std::optional<int> window = probe.FindInt("windowId");
+  const std::string* url = probe.FindString("url");
+  const std::string* document = probe.FindString("documentId");
+  const std::string* origin = probe.FindString("documentOrigin");
+  if (!tab || !window || !url || url->empty() || !document ||
+      document->empty() || !origin || origin->empty() || *origin == "null") {
+    return false;
+  }
+  body.Set("tabId", *tab);
+  body.Set("windowId", *window);
+  SetCapped(body, "url", *url, kMaxUrlBytes);
+  body.Set("documentId", *document);
+  body.Set("documentOrigin", *origin);
+  const int64_t deadline =
+      (base::Time::Now() + kBrowserAdmitFor).InMillisecondsSinceUnixEpoch();
+  body.Set("admitUntilMs", static_cast<double>(deadline));
+  return true;
+}
+
+bool SameText(std::string_view left, std::string_view right) {
+  return base::EqualsCaseInsensitiveASCII(
+      base::TrimWhitespaceASCII(left, base::TRIM_ALL),
+      base::TrimWhitespaceASCII(right, base::TRIM_ALL));
+}
+
+bool DocumentFieldsPresent(const base::DictValue& body) {
+  const std::optional<int> tab = body.FindInt("tabId");
+  const std::optional<int> window = body.FindInt("windowId");
+  const std::string* document = body.FindString("documentId");
+  const std::string* origin = body.FindString("documentOrigin");
+  const std::string* url = body.FindString("url");
+  return tab && window && document && !document->empty() && origin &&
+         !origin->empty() && *origin != "null" && url && !url->empty();
+}
+
+bool AdmissionFresh(const base::DictValue& body) {
+  const std::optional<double> admit = body.FindDouble("admitUntilMs");
+  if (!admit || *admit <= 0) {
+    return false;
+  }
+  const int64_t now = base::Time::Now().InMillisecondsSinceUnixEpoch();
+  return now < static_cast<int64_t>(*admit);
+}
+
 }  // namespace
 
 bool IsSecureTextRole(std::string_view role, std::string_view subrole) {
@@ -87,6 +135,10 @@ HotkeyOpen DecideHotkey(const FrontApp& front) {
   HotkeyOpen open;
   if (IsSecureTextRole(front.role, front.subrole) ||
       front.bundle_id == kHelperBundleId) {
+    return open;
+  }
+  if (front.bundle_id != kBrowserBundleId &&
+      front.bundle_id != kFinderBundleId && !front.security_verified) {
     return open;
   }
   if (front.bundle_id == kBrowserBundleId) {
@@ -148,11 +200,19 @@ std::optional<base::DictValue> BodyFromBrowserProbe(
   }
   const std::string* reason = probe.FindString("reason");
   if (reason && (*reason == "secure_field" || *reason == "no_active_tab" ||
-                 *reason == "capture_target_changed")) {
+                 *reason == "capture_target_changed" ||
+                 *reason == "content_script_unavailable")) {
     return std::nullopt;
   }
   if (!probe.FindBool("eligible").value_or(false)) {
-    return ScreenFallback(app, window_title);
+    if (!reason || *reason != "no_eligible_dom_context") {
+      return std::nullopt;
+    }
+    base::DictValue fallback = ScreenFallback(app, window_title);
+    if (!CopyDocument(probe, fallback)) {
+      return std::nullopt;
+    }
+    return fallback;
   }
   const std::string* state = probe.FindString("state");
   if (!state || !KnownProbeState(*state)) {
@@ -162,8 +222,8 @@ std::optional<base::DictValue> BodyFromBrowserProbe(
   body.Set("state", *state);
   SetText(body, "app", app);
   SetText(body, "windowTitle", window_title);
-  if (const std::string* url = probe.FindString("url")) {
-    SetCapped(body, "url", *url, kMaxUrlBytes);
+  if (!CopyDocument(probe, body)) {
+    return std::nullopt;
   }
   if (const std::string* frame = probe.FindString("frameUrl")) {
     SetCapped(body, "frameUrl", *frame, kMaxUrlBytes);
@@ -171,37 +231,131 @@ std::optional<base::DictValue> BodyFromBrowserProbe(
   if (const std::string* text = probe.FindString("contextText")) {
     SetCapped(body, "contextText", *text, kMaxProbeTextBytes);
   }
-  if (const std::optional<int> tab = probe.FindInt("tabId")) {
-    body.Set("tabId", *tab);
-  }
-  if (const std::optional<int> window = probe.FindInt("windowId")) {
-    body.Set("windowId", *window);
-  }
   body.Set("hasSelection", probe.FindBool("hasSelection").value_or(false));
   body.Set("editable", probe.FindBool("isWritable").value_or(false));
   return body;
 }
 
-bool InsertionTargetMatches(std::string_view front_app,
-                            std::string_view front_window,
-                            std::string_view target_app,
-                            std::string_view target_window) {
-  const std::string_view app(
-      base::TrimWhitespaceASCII(target_app, base::TRIM_ALL));
-  const std::string_view front(
-      base::TrimWhitespaceASCII(front_app, base::TRIM_ALL));
-  if (app.empty() ||
-      !base::EqualsCaseInsensitiveASCII(front, app)) {
+bool InsertionTargetMatches(const FrontApp& front,
+                            const InsertionTarget& target) {
+  if (!front.security_verified || !front.writable || !target.writable ||
+      front.pid <= 0 || front.pid != target.pid ||
+      IsSecureTextRole(front.role, front.subrole)) {
     return false;
   }
-  const std::string_view wanted(
-      base::TrimWhitespaceASCII(target_window, base::TRIM_ALL));
-  const std::string_view seen(
-      base::TrimWhitespaceASCII(front_window, base::TRIM_ALL));
-  if (wanted.empty() || seen.empty()) {
+  if (front.bundle_id.empty() || front.bundle_id != target.bundle_id ||
+      front.app.empty() || target.app.empty() ||
+      !SameText(front.app, target.app) || front.window_title.empty() ||
+      target.window_title.empty() ||
+      !SameText(front.window_title, target.window_title)) {
+    return false;
+  }
+  if (front.window_key.empty() || front.window_key != target.window_key ||
+      front.element_key.empty() || front.element_key != target.element_key) {
+    return false;
+  }
+  if (front.bundle_id != kBrowserBundleId) {
+    return target.document_id.empty() && target.url.empty() &&
+           target.admit_until_ms == 0;
+  }
+  if (target.tab_id < 0 || target.window_id < 0 ||
+      target.document_id.empty() || target.document_origin.empty() ||
+      target.document_origin == "null" || target.url.empty()) {
+    return false;
+  }
+  const int64_t now = base::Time::Now().InMillisecondsSinceUnixEpoch();
+  return target.admit_until_ms > now;
+}
+
+std::optional<InsertionTarget> InsertionTargetFromBody(
+    const base::DictValue& body) {
+  const std::string* app = body.FindString("app");
+  const std::string* window = body.FindString("windowTitle");
+  const std::string* bundle = body.FindString("bundleId");
+  const std::string* window_key = body.FindString("windowKey");
+  const std::string* element_key = body.FindString("elementKey");
+  const std::optional<int> pid = body.FindInt("pid");
+  if (!app || !window || !bundle || !window_key || !element_key || !pid ||
+      !body.FindBool("writable").value_or(false)) {
+    return std::nullopt;
+  }
+  InsertionTarget target;
+  target.app = std::string(base::TrimWhitespaceASCII(*app, base::TRIM_ALL));
+  target.window_title =
+      std::string(base::TrimWhitespaceASCII(*window, base::TRIM_ALL));
+  target.bundle_id = *bundle;
+  target.window_key = *window_key;
+  target.element_key = *element_key;
+  target.pid = *pid;
+  target.writable = true;
+  if (target.app.empty() || target.window_title.empty() ||
+      target.bundle_id.empty() || target.window_key.empty() ||
+      target.element_key.empty() || target.pid <= 0) {
+    return std::nullopt;
+  }
+  if (target.bundle_id != kBrowserBundleId) {
+    return target;
+  }
+  if (!DocumentFieldsPresent(body) || !AdmissionFresh(body)) {
+    return std::nullopt;
+  }
+  target.tab_id = *body.FindInt("tabId");
+  target.window_id = *body.FindInt("windowId");
+  target.document_id = *body.FindString("documentId");
+  target.document_origin = *body.FindString("documentOrigin");
+  target.url = *body.FindString("url");
+  const double admit_ms = *body.FindDouble("admitUntilMs");
+  target.admit_until_ms = static_cast<int64_t>(admit_ms);
+  return target;
+}
+
+void AttachInsertionFields(base::DictValue& body, const FrontApp& front) {
+  if (front.pid <= 0 || !front.security_verified || !front.writable ||
+      front.app.empty() || front.window_title.empty() ||
+      front.bundle_id.empty() || front.window_key.empty() ||
+      front.element_key.empty() ||
+      IsSecureTextRole(front.role, front.subrole)) {
+    return;
+  }
+  body.Set("app", front.app);
+  body.Set("windowTitle", front.window_title);
+  body.Set("bundleId", front.bundle_id);
+  body.Set("pid", front.pid);
+  body.Set("windowKey", front.window_key);
+  body.Set("elementKey", front.element_key);
+  body.Set("writable", true);
+}
+
+bool ClaimsBrowserAdmission(const base::DictValue& body) {
+  const std::string* bundle = body.FindString("bundleId");
+  if (bundle && *bundle == kBrowserBundleId) {
     return true;
   }
-  return base::EqualsCaseInsensitiveASCII(wanted, seen);
+  if (body.FindString("windowKey")) {
+    return true;
+  }
+  return body.FindDouble("admitUntilMs").has_value();
+}
+
+bool BrowserAdmissionHolds(const base::DictValue& body,
+                           const FrontApp& front) {
+  if (front.bundle_id != kBrowserBundleId || front.pid <= 0 ||
+      !front.security_verified || front.window_title.empty() ||
+      front.window_key.empty() ||
+      IsSecureTextRole(front.role, front.subrole)) {
+    return false;
+  }
+  const std::optional<int> pid = body.FindInt("pid");
+  const std::string* window_key = body.FindString("windowKey");
+  const std::string* window = body.FindString("windowTitle");
+  const std::string* bundle = body.FindString("bundleId");
+  if (!pid || *pid != front.pid || !window_key ||
+      *window_key != front.window_key || !window ||
+      !SameText(*window, front.window_title) || !bundle ||
+      *bundle != kBrowserBundleId) {
+    return false;
+  }
+  return DocumentFieldsPresent(body) && AdmissionFresh(body);
 }
 
 PasteDecision DecidePaste(bool has_target,
@@ -467,7 +621,7 @@ CatalogChoice ChooseAssistCatalog(base::TimeTicks now,
 ChipSample SampleChipTarget(const FrontApp& front, const ChipPolicy& policy) {
   ChipSample sample;
   if (!policy.enabled || policy.explicit_hotkey_only ||
-      front.bundle_id == kBrowserBundleId ||
+      !front.security_verified || front.bundle_id == kBrowserBundleId ||
       front.bundle_id == kHelperBundleId ||
       IsSecureTextRole(front.role, front.subrole)) {
     return sample;
@@ -498,6 +652,7 @@ ChipSample SampleChipTarget(const FrontApp& front, const ChipPolicy& policy) {
   if (!front.text.empty()) {
     sample.body.Set("contextText", front.text);
   }
+  AttachInsertionFields(sample.body, front);
   sample.key = base::StringPrintf("%s\n%s\n%s\n%s", state.c_str(),
                                   front.app.c_str(), front.window_title.c_str(),
                                   front.text.c_str());

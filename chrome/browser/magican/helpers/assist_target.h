@@ -31,8 +31,9 @@ inline constexpr char kHelperBundleId[] =
     "ai.magicbeans.magican.desktop-helper";
 inline constexpr char kFinderBundleId[] = "com.apple.finder";
 
-// What the helper's Accessibility read saw. Text is empty when the read
-// did not look at the focused element.
+// What the helper's Accessibility read saw. Text stays empty until a
+// verified security read allows it. An attribute error is unverified,
+// not an empty role.
 struct FrontApp {
   std::string bundle_id;
   std::string app;
@@ -40,9 +41,32 @@ struct FrontApp {
   std::string role;
   std::string subrole;
   std::string text;
+  std::string window_key;
+  std::string element_key;
+  int pid = 0;
   bool editable = false;
+  bool writable = false;
   bool has_selection = false;
+  bool security_verified = false;
   std::vector<std::string> finder_paths;
+};
+
+// Native identity required before any paste. A browser target also carries
+// the probe's document and an absolute admission deadline.
+struct InsertionTarget {
+  std::string app;
+  std::string window_title;
+  std::string bundle_id;
+  std::string window_key;
+  std::string element_key;
+  std::string document_id;
+  std::string document_origin;
+  std::string url;
+  int pid = 0;
+  int tab_id = -1;
+  int window_id = -1;
+  int64_t admit_until_ms = 0;
+  bool writable = false;
 };
 
 enum class HotkeyDecision {
@@ -61,25 +85,41 @@ bool IsSecureTextRole(std::string_view role, std::string_view subrole);
 // Finder stdout: absolute paths, capped. Anything else is dropped.
 std::vector<std::string> ParseFinderSelection(std::string_view stdout);
 
-// Secure fields and this helper's own bundle refuse. The browser bundle
-// asks the browser to probe and does not carry element text. Other apps
-// open from this read.
+// Secure fields, an unverified security read, and this helper's own bundle
+// refuse. The browser bundle asks the browser to probe and does not carry
+// element text. Finder paths are formatted only when a caller already
+// collected them. The hotkey does not launch Finder Automation.
 HotkeyOpen DecideHotkey(const FrontApp& front);
 
-// nullopt does not open and does not capture. An ineligible probe that is
-// not a secure field, a No-AI tab, or a missing regular window becomes
-// empty-no-context.
+// nullopt does not open and does not capture. Screen fallback is only the
+// verified no_eligible_dom_context result, and only with the document
+// identity still attached. content_script_unavailable is not that verdict.
 std::optional<base::DictValue> BodyFromBrowserProbe(
     const base::DictValue& probe,
     std::string_view app,
     std::string_view window_title);
 
-// Both titles must agree when both are present. A missing title checks
-// the app only. An empty target app does not match.
-bool InsertionTargetMatches(std::string_view front_app,
-                            std::string_view front_window,
-                            std::string_view target_app,
-                            std::string_view target_window);
+// App, window, process, and element must all match. An empty title does
+// not match. A browser target also needs an unexpired document admission.
+bool InsertionTargetMatches(const FrontApp& front,
+                            const InsertionTarget& target);
+
+// nullopt is not a paste target. The menu can still open without one.
+std::optional<InsertionTarget> InsertionTargetFromBody(
+    const base::DictValue& body);
+
+// Copies a verified writable element onto `body`. A partial read adds
+// nothing, so the body cannot be pasted later.
+void AttachInsertionFields(base::DictValue& body, const FrontApp& front);
+
+// False when the browser follow-up has no live document, the deadline has
+// passed, or the focused window is not the admitted one.
+bool BrowserAdmissionHolds(const base::DictValue& body,
+                           const FrontApp& front);
+
+// The hotkey follow-up carries a browser bundle, a window key, or an
+// admission deadline. A context-menu body can carry tabId without those.
+bool ClaimsBrowserAdmission(const base::DictValue& body);
 
 enum class PasteDecision {
   kAbort,

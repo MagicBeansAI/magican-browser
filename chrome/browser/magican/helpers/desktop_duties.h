@@ -39,7 +39,9 @@ bool DispatchDesktopHelperRoute(std::string_view method,
 
 // Hotkey open. The queued body has no page target and no browserAssistProbe.
 // The helper fills that body from the frontmost app. This does not start a
-// presentation or install a probe. False when the queue is down.
+// presentation or install a probe. False when the queue is down or the
+// :3017 accept loop is not running. A hud open acquires the overlay and
+// does not send an Assist display.
 bool QueueLocalAssist(bool hud,
                       bool enabled,
                       const base::ListValue& excluded_apps);
@@ -117,6 +119,7 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::string_view SurfaceLease(bool assist) const {
     return assist ? assist_lease_ : draw_lease_;
   }
+  std::string_view HudLease() const { return hud_lease_; }
   std::string_view ShellLease(bool notify) const {
     return notify ? notify_lease_ : orb_lease_;
   }
@@ -138,6 +141,7 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
 
   const std::string draw_lease_;
   const std::string assist_lease_;
+  const std::string hud_lease_;
   const std::string orb_lease_;
   const std::string notify_lease_;
   base::Lock lock_;

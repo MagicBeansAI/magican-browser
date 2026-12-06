@@ -17,12 +17,34 @@ FrontApp App(std::string bundle) {
   front.bundle_id = std::move(bundle);
   front.app = "Notes";
   front.window_title = "Today";
+  front.pid = 42;
+  front.security_verified = true;
+  front.window_key = "id:win";
+  front.element_key = "AXGroup||0";
   return front;
+}
+
+void AddDocument(base::DictValue& probe) {
+  probe.Set("tabId", 7);
+  probe.Set("windowId", 3);
+  probe.Set("url", "https://example.test/a");
+  probe.Set("documentId", "doc-1");
+  probe.Set("documentOrigin", "https://example.test");
 }
 
 std::string StateOf(const HotkeyOpen& open) {
   const auto* state = open.body.FindString("state");
   return state ? *state : std::string();
+}
+
+TEST(AssistTargetTest, UnverifiedSecurityRefuses) {
+  FrontApp notes = App("com.example.notes");
+  notes.security_verified = false;
+  notes.text = "hello";
+  notes.has_selection = true;
+  notes.editable = true;
+  EXPECT_EQ(DecideHotkey(notes).decision, HotkeyDecision::kRefuse);
+  EXPECT_FALSE(SampleChipTarget(notes, ChipPolicy()).show);
 }
 
 TEST(AssistTargetTest, SecureRoleOrSubroleRefuses) {
@@ -120,6 +142,7 @@ TEST(AssistTargetTest, EligibleProbeCopiesFields) {
   probe.Set("windowId", 3);
   probe.Set("hasSelection", true);
   probe.Set("isWritable", false);
+  AddDocument(probe);
   const auto body = BodyFromBrowserProbe(probe, "Magican", "Example");
   ASSERT_TRUE(body.has_value());
   EXPECT_EQ(*body->FindString("state"), "selection");
@@ -128,10 +151,17 @@ TEST(AssistTargetTest, EligibleProbeCopiesFields) {
   EXPECT_EQ(*body->FindString("url"), "https://example.test/a");
   EXPECT_EQ(*body->FindString("frameUrl"), "https://example.test/frame");
   EXPECT_EQ(*body->FindString("contextText"), "picked");
+  EXPECT_EQ(*body->FindString("documentId"), "doc-1");
+  EXPECT_EQ(*body->FindString("documentOrigin"), "https://example.test");
   EXPECT_EQ(7, body->FindInt("tabId"));
   EXPECT_EQ(3, body->FindInt("windowId"));
+  EXPECT_TRUE(body->FindDouble("admitUntilMs").has_value());
   EXPECT_TRUE(body->FindBool("hasSelection").value_or(false));
   EXPECT_FALSE(body->FindBool("editable").value_or(true));
+
+  base::DictValue bare = probe.Clone();
+  bare.Remove("documentId");
+  EXPECT_FALSE(BodyFromBrowserProbe(bare, "Magican", "Example").has_value());
 }
 
 TEST(AssistTargetTest, RefusedProbeDoesNotOpen) {
@@ -153,13 +183,24 @@ TEST(AssistTargetTest, RefusedProbeDoesNotOpen) {
     EXPECT_FALSE(BodyFromBrowserProbe(dropped, "Magican", "W").has_value());
   }
 
+  base::DictValue unavailable;
+  unavailable.Set("eligible", false);
+  unavailable.Set("reason", "content_script_unavailable");
+  AddDocument(unavailable);
+  EXPECT_FALSE(
+      BodyFromBrowserProbe(unavailable, "Magican", "W").has_value());
+
   base::DictValue fallback;
   fallback.Set("eligible", false);
   fallback.Set("reason", "no_eligible_dom_context");
+  EXPECT_FALSE(BodyFromBrowserProbe(fallback, "Magican", "W").has_value());
+  AddDocument(fallback);
   const auto body = BodyFromBrowserProbe(fallback, "Magican", "W");
   ASSERT_TRUE(body.has_value());
   EXPECT_EQ(*body->FindString("state"), "empty-no-context");
-  EXPECT_FALSE(body->FindString("url"));
+  EXPECT_EQ(*body->FindString("url"), "https://example.test/a");
+  EXPECT_EQ(*body->FindString("documentId"), "doc-1");
+  EXPECT_TRUE(body->FindDouble("admitUntilMs").has_value());
 
   base::DictValue unknown;
   unknown.Set("eligible", true);
@@ -167,13 +208,82 @@ TEST(AssistTargetTest, RefusedProbeDoesNotOpen) {
   EXPECT_FALSE(BodyFromBrowserProbe(unknown, "Magican", "W").has_value());
 }
 
+InsertionTarget BoundNotes() {
+  InsertionTarget target;
+  target.app = "Notes";
+  target.window_title = "Today";
+  target.bundle_id = "com.example.notes";
+  target.pid = 42;
+  target.window_key = "id:win";
+  target.element_key = "AXTextArea||1";
+  target.writable = true;
+  return target;
+}
+
 TEST(AssistTargetTest, InsertionTargetMatchesTitlesWhenBothExist) {
-  EXPECT_TRUE(InsertionTargetMatches("Notes", "Today", "notes", "today"));
-  EXPECT_TRUE(InsertionTargetMatches("Notes", "Today", "notes", ""));
-  EXPECT_TRUE(InsertionTargetMatches("Notes", "", "notes", "Today"));
-  EXPECT_FALSE(InsertionTargetMatches("", "Today", "notes", "Today"));
-  EXPECT_FALSE(InsertionTargetMatches("Mail", "Today", "notes", "Today"));
-  EXPECT_FALSE(InsertionTargetMatches("Notes", "Other", "notes", "Today"));
+  FrontApp front = App("com.example.notes");
+  front.writable = true;
+  front.element_key = "AXTextArea||1";
+  front.role = "AXTextArea";
+  const InsertionTarget target = BoundNotes();
+  EXPECT_TRUE(InsertionTargetMatches(front, target));
+
+  InsertionTarget missing_title = target;
+  missing_title.window_title.clear();
+  EXPECT_FALSE(InsertionTargetMatches(front, missing_title));
+  FrontApp missing_front = front;
+  missing_front.window_title.clear();
+  EXPECT_FALSE(InsertionTargetMatches(missing_front, target));
+  InsertionTarget missing_app = target;
+  missing_app.app.clear();
+  EXPECT_FALSE(InsertionTargetMatches(front, missing_app));
+
+  FrontApp other_pid = front;
+  other_pid.pid = 7;
+  EXPECT_FALSE(InsertionTargetMatches(other_pid, target));
+  FrontApp unverified = front;
+  unverified.security_verified = false;
+  EXPECT_FALSE(InsertionTargetMatches(unverified, target));
+  FrontApp secure = front;
+  secure.role = "AXSecureTextField";
+  EXPECT_FALSE(InsertionTargetMatches(secure, target));
+
+  InsertionTarget browser = target;
+  browser.bundle_id = kBrowserBundleId;
+  FrontApp browser_front = front;
+  browser_front.bundle_id = kBrowserBundleId;
+  EXPECT_FALSE(InsertionTargetMatches(browser_front, browser));
+  browser.tab_id = 7;
+  browser.window_id = 3;
+  browser.document_id = "doc-1";
+  browser.document_origin = "https://example.test";
+  browser.url = "https://example.test/a";
+  browser.admit_until_ms =
+      base::Time::Now().InMillisecondsSinceUnixEpoch() + 5000;
+  EXPECT_TRUE(InsertionTargetMatches(browser_front, browser));
+  browser.admit_until_ms =
+      base::Time::Now().InMillisecondsSinceUnixEpoch() - 1;
+  EXPECT_FALSE(InsertionTargetMatches(browser_front, browser));
+}
+
+TEST(AssistTargetTest, MenuTabIdIsNotABrowserAdmission) {
+  base::DictValue menu;
+  menu.Set("state", "selection");
+  menu.Set("source", "context-menu");
+  menu.Set("app", "Magican");
+  menu.Set("tabId", 7);
+  menu.Set("windowId", 3);
+  EXPECT_FALSE(ClaimsBrowserAdmission(menu));
+
+  base::DictValue follow_up;
+  follow_up.Set("bundleId", kBrowserBundleId);
+  EXPECT_TRUE(ClaimsBrowserAdmission(follow_up));
+  follow_up.Remove("bundleId");
+  follow_up.Set("windowKey", "id:win");
+  EXPECT_TRUE(ClaimsBrowserAdmission(follow_up));
+  follow_up.Remove("windowKey");
+  follow_up.Set("admitUntilMs", 15.0);
+  EXPECT_TRUE(ClaimsBrowserAdmission(follow_up));
 }
 
 TEST(AssistTargetTest, DecidePasteStagesOnlyAVerifiedMatch) {

@@ -21,6 +21,7 @@
 #include "chrome/browser/magican/helpers/assist_bridge.h"
 #include "chrome/browser/magican/helpers/assist_generate.h"
 #include "chrome/browser/magican/helpers/assist_target.h"
+#include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -56,6 +57,7 @@ DesktopDutyQueue::DesktopDutyQueue(std::string orb_lease,
                                    std::string notify_lease)
     : draw_lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
       assist_lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
+      hud_lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
       orb_lease_(std::move(orb_lease)),
       notify_lease_(std::move(notify_lease)) {}
 DesktopDutyQueue::~DesktopDutyQueue() = default;
@@ -484,6 +486,9 @@ bool QueueOpenedAssist(bool hud,
                        bool enabled,
                        const base::ListValue& excluded_apps,
                        base::DictValue body) {
+  if (!host::HostGatewayServing()) {
+    return false;
+  }
   scoped_refptr<DesktopDutyQueue> queue;
   {
     auto& registration = GetRegistration();
@@ -493,22 +498,37 @@ bool QueueOpenedAssist(bool hud,
   if (!queue || !queue->connected()) {
     return false;
   }
+  if (hud) {
+    base::DictValue params;
+    params.Set("lease", std::string(queue->HudLease()));
+    params.Set("enabled", enabled);
+    params.Set("label", "overlay");
+    params.Set("hidden", false);
+    return queue->Push(
+        {"desktop.hud_open", std::move(params),
+         base::TimeTicks::Now() + base::Seconds(3),
+         base::BindOnce([](DesktopRouteReply) {})});
+  }
   base::DictValue params;
   // The body stays empty on the hotkey's first push. A probe follow-up
   // carries state, so the helper does not read the frontmost app again.
   // Leaving the presentation alone keeps a right-click probe.
+  // Assist display stays menu. The double tap acquires overlay instead.
   params.Set("body", std::move(body));
   params.Set("lease", std::string(queue->SurfaceLease(true)));
   params.Set("enabled", enabled);
   params.Set("excluded_apps", excluded_apps.Clone());
-  params.Set("display", hud ? "hud" : "menu");
+  params.Set("display", "menu");
   return queue->Push(
       {"desktop.assist_open", std::move(params),
        base::TimeTicks::Now() + base::Seconds(3),
        base::BindOnce([](DesktopRouteReply) {})});
 }
 
-void QueueProbedAssist(bool hud, base::DictValue body) {
+void QueueProbedAssist(base::DictValue body) {
+  if (!host::HostGatewayServing()) {
+    return;
+  }
   const auto config = settings::ReadConfigFile(settings::ConfigPathForHome(
       base::GetHomeDir(), settings::CurrentOsName()));
   const auto loaded =
@@ -520,14 +540,15 @@ void QueueProbedAssist(bool hud, base::DictValue body) {
   for (const std::string& app : loaded->excluded_apps) {
     excluded.Append(app);
   }
-  QueueOpenedAssist(hud, loaded->enabled, excluded, std::move(body));
+  QueueOpenedAssist(/*hud=*/false, loaded->enabled, excluded, std::move(body));
 }
 
-void OnAssistProbed(bool hud,
-                    std::string app,
+void OnAssistProbed(std::string app,
                     std::string window_title,
+                    int pid,
+                    std::string window_key,
                     menus::ControlResult result) {
-  if (!result.has_value()) {
+  if (!host::HostGatewayServing() || !result.has_value()) {
     return;
   }
   std::optional<base::DictValue> body =
@@ -535,23 +556,31 @@ void OnAssistProbed(bool hud,
   if (!body) {
     return;
   }
+  body->Set("pid", pid);
+  body->Set("windowKey", window_key);
+  body->Set("bundleId", kBrowserBundleId);
   base::ThreadPool::PostTask(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(&QueueProbedAssist, hud, std::move(*body)));
+      base::BindOnce(&QueueProbedAssist, std::move(*body)));
 }
 
-void ProbeAutomationAssist(bool hud,
-                           std::string app,
-                           std::string window_title) {
+void ProbeAutomationAssist(std::string app,
+                           std::string window_title,
+                           int pid,
+                           std::string window_key) {
   DCHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
+  if (!host::HostGatewayServing()) {
+    return;
+  }
   auto* link = magican::GetAutomationLink();
   Profile* profile = link ? link->GetAutomationProfile() : nullptr;
   if (!profile) {
     return;
   }
   menus::ProbeContextualAssist(
-      profile, base::BindOnce(&OnAssistProbed, hud, std::move(app),
-                              std::move(window_title)));
+      profile, base::BindOnce(&OnAssistProbed, std::move(app),
+                              std::move(window_title), pid,
+                              std::move(window_key)));
 }
 
 }  // namespace
@@ -563,8 +592,15 @@ bool QueueLocalAssist(bool hud,
 }
 
 void DispatchDesktopAssistProbe(const base::DictValue& payload) {
+  if (!host::HostGatewayServing()) {
+    return;
+  }
   const auto* display = payload.FindString("display");
-  if (!display || (*display != "menu" && *display != "hud")) {
+  const std::optional<int> pid = payload.FindInt("pid");
+  const auto* window_key = payload.FindString("windowKey");
+  const auto* bundle = payload.FindString("bundleId");
+  if (!display || *display != "menu" || !pid || *pid <= 0 || !window_key ||
+      window_key->empty() || !bundle || *bundle != kBrowserBundleId) {
     return;
   }
   std::string app;
@@ -575,10 +611,13 @@ void DispatchDesktopAssistProbe(const base::DictValue& payload) {
   if (const auto* value = payload.FindString("windowTitle")) {
     window_title = *value;
   }
-  const bool hud = *display == "hud";
+  if (app.empty() || window_title.empty()) {
+    return;
+  }
   content::GetUIThreadTaskRunner({})->PostTask(
-      FROM_HERE, base::BindOnce(&ProbeAutomationAssist, hud, std::move(app),
-                                std::move(window_title)));
+      FROM_HERE,
+      base::BindOnce(&ProbeAutomationAssist, std::move(app),
+                     std::move(window_title), *pid, std::string(*window_key)));
 }
 
 namespace {

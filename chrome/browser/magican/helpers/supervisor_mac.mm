@@ -794,6 +794,7 @@ class SupervisorMac final : public Supervisor {
     if (!owns || !gesture_tap_ || assist_owned_) {
       return;
     }
+    // The marker is desired ownership. Opens still require the accept loop.
     gesture_tap_->EnableAssist();
     assist_owned_ = true;
     PostAssistWatch(/*running=*/true, recording_);

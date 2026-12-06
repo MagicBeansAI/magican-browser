@@ -12,6 +12,7 @@
 #include <dispatch/dispatch.h>
 #include <stdint.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -422,12 +423,10 @@ void NoteAssistMenuOpen(bool open);
   NSString* _assistPresentation;
   NSString* _assistRequest;
   void (^_assistReply)(id, NSString*);
-  std::string _boundApp;
-  std::string _boundWindow;
+  std::optional<magican::helpers::InsertionTarget> _boundTarget;
   BOOL _inserting;
   NSUInteger _insertGeneration;
   void (^_insertReply)(id, NSString*);
-  std::optional<magican::helpers::PasteboardTicket> _pasteTicket;
   base::DictValue _selection;
   magican::helpers::SurfaceStateCallback _emitState;
   NSUInteger _blackboardGeneration;
@@ -1132,13 +1131,7 @@ void NoteAssistMenuOpen(bool open);
        presentation:(NSString*)presentation {
   [self abortInsert];
   [self dismissAssistPresentation];
-  const auto* app = body.FindString("app");
-  const auto* window = body.FindString("windowTitle");
-  _boundApp = app ? std::string(base::TrimWhitespaceASCII(*app, base::TRIM_ALL))
-                  : std::string();
-  _boundWindow =
-      window ? std::string(base::TrimWhitespaceASCII(*window, base::TRIM_ALL))
-             : std::string();
+  _boundTarget = magican::helpers::InsertionTargetFromBody(body);
   _assistPresentation = [presentation copy];
   const auto x = body.FindDouble("anchorX");
   const auto y = body.FindDouble("anchorY");
@@ -1178,7 +1171,6 @@ void NoteAssistMenuOpen(bool open);
   }
   _inserting = NO;
   ++_insertGeneration;
-  _pasteTicket.reset();
   if (returnFocus && !_disposed && _wantsVisible) {
     _panel.admitsKey = YES;
     [_panel makeKeyAndOrderFront:nil];
@@ -1210,7 +1202,7 @@ void NoteAssistMenuOpen(bool open);
           nil);
     return;
   }
-  if (_disposed || !_wantsVisible || _boundApp.empty()) {
+  if (_disposed || !_wantsVisible || !_boundTarget) {
     reply(@{@"ok" : @NO, @"reason" : @"no insertion target is bound"}, nil);
     return;
   }
@@ -1228,6 +1220,7 @@ void NoteAssistMenuOpen(bool open);
   const NSUInteger generation = ++_insertGeneration;
   _insertReply = [reply copy];
   NSString* staged = base::SysUTF8ToNSString(trimmed);
+  const magican::helpers::InsertionTarget bound = *_boundTarget;
   // Resign key before the delay so a focus-lost event sees the flag.
   [self stopTakingKeys];
   __weak MagicanDesktopSurface* weak = self;
@@ -1241,14 +1234,14 @@ void NoteAssistMenuOpen(bool open);
                      return;
                    }
                    const std::string utf8 = base::SysNSStringToUTF8(staged);
-                   auto names = magican::helpers::ReadFrontNames();
+                   const auto front = magican::helpers::ReadInsertionFocus();
                    const bool secure =
-                       names && magican::helpers::IsSecureTextRole(
-                                    names->role, names->subrole);
+                       front && front->security_verified &&
+                       magican::helpers::IsSecureTextRole(front->role,
+                                                          front->subrole);
                    const bool matches =
-                       names && magican::helpers::InsertionTargetMatches(
-                                    names->app, names->window_title,
-                                    surface->_boundApp, surface->_boundWindow);
+                       front && magican::helpers::InsertionTargetMatches(
+                                    *front, bound);
                    if (magican::helpers::DecidePaste(true, utf8, matches,
                                                      secure) !=
                        magican::helpers::PasteDecision::kStage) {
@@ -1259,23 +1252,33 @@ void NoteAssistMenuOpen(bool open);
                      return;
                    }
                    auto ticket =
-                       magican::helpers::PasteboardTicket::StageAndPaste(utf8);
+                       magican::helpers::PasteboardTicket::StageAndPaste(
+                           utf8, bound);
                    if (!ticket) {
                      [surface finishInsert:NO
                                     reason:@"could not stage the paste"
                                returnFocus:YES];
                      return;
                    }
-                   surface->_pasteTicket = std::move(*ticket);
+                   // The settle block owns the ticket. Hiding the surface
+                   // must not restore the clipboard before this runs.
+                   auto* held = new magican::helpers::PasteboardTicket(
+                       std::move(*ticket));
                    dispatch_after(
                        dispatch_time(DISPATCH_TIME_NOW, kPasteSettleNs),
                        dispatch_get_main_queue(), ^{
+                         std::unique_ptr<magican::helpers::PasteboardTicket>
+                             owner(held);
+                         owner->Restore();
                          MagicanDesktopSurface* later = weak;
                          if (!later || later->_disposed ||
                              later->_insertGeneration != generation) {
                            return;
                          }
-                         [later finishInsert:YES reason:nil returnFocus:NO];
+                         [later finishInsert:NO
+                                      reason:@"paste was staged; insertion "
+                                             @"was not confirmed"
+                                 returnFocus:NO];
                        });
                  });
 }
@@ -1936,13 +1939,7 @@ void NoteAssistMenuOpen(bool open);
   if (!screen) {
     return;
   }
-  const auto* app = body.FindString("app");
-  const auto* window = body.FindString("windowTitle");
-  _boundApp = app ? std::string(base::TrimWhitespaceASCII(*app, base::TRIM_ALL))
-                  : std::string();
-  _boundWindow =
-      window ? std::string(base::TrimWhitespaceASCII(*window, base::TRIM_ALL))
-             : std::string();
+  _boundTarget = magican::helpers::InsertionTargetFromBody(body);
   _screen = screen;
   _anchor = cursor;
   _expanded = NO;
@@ -2219,12 +2216,12 @@ bool AppExcluded(const base::DictValue& params, std::string_view app) {
   return false;
 }
 
-// A hotkey sets display and sends no target. An open that already has a
-// state is the browser's follow-up, or an HTTP open, and is not read again.
+// A hotkey sets display menu and sends no target. An open that already has
+// a state is the browser's follow-up, or an HTTP open, and is not read again.
 bool UntargetedHotkey(const base::DictValue& params,
                       const base::DictValue& body) {
   const auto* display = params.FindString("display");
-  if (!display || (*display != "menu" && *display != "hud")) {
+  if (!display || *display != "menu") {
     return false;
   }
   return !body.FindString("state") && !body.Find("hasSelection") &&
@@ -2372,7 +2369,8 @@ void PollAssistChip() {
       return;
     }
     ChipSample sample;
-    if (std::optional<FrontApp> front = ReadChipFrontmost()) {
+    if (std::optional<FrontApp> front =
+            ReadChipFrontmost(policy.excluded_apps)) {
       sample = SampleChipTarget(*front, policy);
     }
     const ChipMotion motion =
@@ -2558,6 +2556,44 @@ Message HandleSurfaceRequest(
     return FinishAssistBrowserReply(request);
   }
 
+  if (request.name == "desktop.hud_open") {
+    const auto* hud_lease = params.FindString("lease");
+    if (!params.FindBool("enabled").value_or(false)) {
+      return {Message::Kind::kResult, request.id, {},
+              base::DictValue().Set("ok", false).Set("reason", "disabled")};
+    }
+    if (!hud_lease || !ValidLease(*hud_lease) || NSScreen.screens.count == 0) {
+      return Failure(request, "desktop_body_or_display_unavailable");
+    }
+    NSString* lease_text = base::SysUTF8ToNSString(*hud_lease);
+    MagicanDesktopSurface* hud = Surfaces()[@"overlay"];
+    if (hud && ![hud.lease isEqualToString:lease_text]) {
+      return Failure(request, "surface_owned");
+    }
+    if (!hud) {
+      auto acquire = base::DictValue()
+                         .Set("label", "overlay")
+                         .Set("lease", *hud_lease)
+                         .Set("hidden", false);
+      auto result = HandleSurfaceRequest(
+          {Message::Kind::kRequest, request.id, "surface.acquire",
+           std::move(acquire)},
+          emit_state, emit_event);
+      if (result.kind != Message::Kind::kResult) {
+        return result;
+      }
+      hud = Surfaces()[@"overlay"];
+    } else {
+      hud.browserPresented = YES;
+      [hud show];
+    }
+    if (!hud) {
+      return Failure(request, "surface_unavailable");
+    }
+    return {Message::Kind::kResult, request.id, {},
+            base::DictValue().Set("ok", true)};
+  }
+
   if (request.name.starts_with("desktop.")) {
     const auto* body = params.FindDict("body");
     const auto* duty_lease = params.FindString("lease");
@@ -2599,38 +2635,56 @@ Message HandleSurfaceRequest(
         }
       }
       if (UntargetedHotkey(params, *body)) {
-        auto front = ReadFrontmostApp();
-        if (!front) {
+        auto front = ReadFrontIdentity();
+        if (!front || front->pid <= 0 || front->app.empty() ||
+            front->pid == getpid() || front->bundle_id == kHelperBundleId) {
           return refusal("ineligible");
         }
+        if (AppExcluded(params, front->app)) {
+          return refusal("excluded_app");
+        }
+        // Finder Automation is not approved on this helper yet.
         if (front->bundle_id == kFinderBundleId) {
-          front->finder_paths = ReadFinderSelection();
-        }
-        HotkeyOpen open = DecideHotkey(*front);
-        if (open.decision == HotkeyDecision::kRefuse) {
           return refusal("ineligible");
         }
-        if (open.decision == HotkeyDecision::kProbeBrowser) {
-          if (AppExcluded(params, front->app)) {
-            return refusal("excluded_app");
+        CollectHotkeyTarget(*front);
+        if (front->bundle_id == kBrowserBundleId) {
+          if (front->window_title.empty() || front->window_key.empty()) {
+            return refusal("ineligible");
           }
           if (!emit_event) {
             return refusal("ineligible");
           }
           base::DictValue payload;
-          payload.Set("display", *params.FindString("display"));
-          if (!front->app.empty()) {
-            payload.Set("app", front->app);
-          }
-          if (!front->window_title.empty()) {
-            payload.Set("windowTitle", front->window_title);
-          }
+          payload.Set("display", "menu");
+          payload.Set("app", front->app);
+          payload.Set("windowTitle", front->window_title);
+          payload.Set("windowKey", front->window_key);
+          payload.Set("bundleId", front->bundle_id);
+          payload.Set("pid", front->pid);
           emit_event.Run({Message::Kind::kEvent, 0, kAssistProbeEvent,
                           std::move(payload)});
           return {Message::Kind::kResult, request.id, {},
                   base::DictValue().Set("ok", true).Set("deferred", true)};
         }
+        if (!front->security_verified ||
+            IsSecureTextRole(front->role, front->subrole)) {
+          return refusal("ineligible");
+        }
+        HotkeyOpen open = DecideHotkey(*front);
+        if (open.decision != HotkeyDecision::kOpen) {
+          return refusal("ineligible");
+        }
+        AttachInsertionFields(open.body, *front);
         hotkey_body = std::move(open.body);
+        open_body = &hotkey_body;
+      } else if (ClaimsBrowserAdmission(*open_body)) {
+        const auto live = ReadInsertionFocus();
+        if (!live || !BrowserAdmissionHolds(*open_body, *live)) {
+          return refusal("target_changed");
+        }
+        hotkey_body = open_body->Clone();
+        AttachInsertionFields(hotkey_body, *live);
         open_body = &hotkey_body;
       }
       if (AppExcluded(params, Text(*open_body, "app"))) {
@@ -2641,10 +2695,10 @@ Message HandleSurfaceRequest(
         return refusal("ineligible");
       }
       if (const auto* requested = params.FindString("display")) {
-        if (*requested != "menu" && *requested != "hud") {
+        if (*requested != "menu") {
           return refusal("ineligible");
         }
-        display = *requested;
+        display = "menu";
       }
       event.Set("state", state);
       for (const auto& [from, to] :
