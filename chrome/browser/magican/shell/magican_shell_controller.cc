@@ -77,7 +77,7 @@ namespace {
 constexpr char16_t kQuickAutomateLabel[] = u"Quick Automate…";
 constexpr char16_t kOpenAppLabel[] = u"Open App";
 #if !BUILDFLAG(IS_LINUX)
-constexpr char16_t kViewLogsLabel[] = u"View Logs…";
+constexpr char16_t kThisMacLabel[] = u"This Mac…";
 #endif
 
 // Open App lands on Home, as Desktop's open_app (tray.rs:1053) does.
@@ -458,10 +458,9 @@ void MagicanShellController::Start(Profile* profile) {
       base::BindRepeating(&MagicanShellController::OpenApp,
                           base::Unretained(this)));
 #if !BUILDFLAG(IS_LINUX)
-  // View Logs opens "This Mac", a macOS page: Linux has no such page, so the
-  // item is not offered there (P7-linux L13).
+  // The macOS settings page is served by the browser even with the engine down.
   shell_items.emplace_back(
-      TraySlot::kLogs, kViewLogsLabel,
+      TraySlot::kLogs, kThisMacLabel,
       base::BindRepeating(&MagicanShellController::ViewLogs,
                           base::Unretained(this)));
 #endif

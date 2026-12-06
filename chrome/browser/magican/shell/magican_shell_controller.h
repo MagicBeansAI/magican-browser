@@ -51,7 +51,7 @@ class MagicanQuickBox;
 // plans/work/out/design-P1quick.md, plans/work/out/design-C2-p2-06.md.
 //
 // Primary click on the item toggles the quick box; secondary click opens the
-// menu (Quick Automate, Open App, View Logs, Restart Magican, Quit Magican).
+// menu (Quick Automate, Open App, This Mac, Restart Magican, Quit Magican).
 // Desktop's other tray items join it as their duties move in Phase 2
 // (AddTrayDuty()).
 class MagicanShellController : public ProfileManagerObserver,
@@ -197,7 +197,7 @@ class MagicanShellController : public ProfileManagerObserver,
   void ShowQuickBox();
   void ToggleQuickBox();
   void OpenApp();
-  // Desktop's View Logs…: opens This Mac in a tab (see ViewLogsUrl()).
+  // Opens This Mac in a tab (see ViewLogsUrl()).
   void ViewLogs();
   // Opens the link HandleAttentionDeepLink() held, now that the shell has a
   // profile. Posted by Start().
@@ -223,7 +223,7 @@ class MagicanShellController : public ProfileManagerObserver,
   bool browser_startup_complete_ = false;
   raw_ptr<StatusIcon> status_icon_ = nullptr;
   TrayMenu tray_menu_;
-  // The shell's own items (Quick Automate, Open App, View Logs), added by
+  // The shell's own items (Quick Automate, Open App, This Mac), added by
   // Start().
   TrayMenu::DutyId shell_duty_;
   int pending_approval_count_ = 0;
