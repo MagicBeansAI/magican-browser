@@ -240,6 +240,7 @@ class VoiceSessionMac final : public VoiceSession {
   bool recording_ = false;
   bool recording_ready_ = false;
   bool recording_test_ = false;
+  std::string recording_test_id_;
   bool transcribe_pending_ = false;
   NSSound* __strong test_sound_ = nil;
 };
@@ -258,6 +259,7 @@ void VoiceSessionMac::Clear() {
   recording_ = false;
   recording_ready_ = false;
   recording_test_ = false;
+  recording_test_id_.clear();
   transcribe_pending_ = false;
   test_sound_ = nil;
 }
@@ -281,6 +283,7 @@ bool VoiceSessionMac::StartSpeech(NSString* operation, NSString* file) {
 }
 
 Message VoiceSessionMac::FinishRecordingTest(bool ready) {
+  const std::string test_id = std::exchange(recording_test_id_, {});
   recording_ = false;
   recording_ready_ = false;
   recording_test_ = false;
@@ -322,6 +325,7 @@ Message VoiceSessionMac::FinishRecordingTest(bool ready) {
   }
   auto payload = base::DictValue()
                      .Set("lease", lease_)
+                     .Set("test_id", test_id)
                      .Set("audio_bytes", reported)
                      .Set("playback_ok", playback_ok);
   if (playback_error) {
@@ -613,8 +617,12 @@ Message VoiceSessionMac::Handle(const Message& request) {
     }
   }
 
-  if (name == "voice.recording.test" && params.size() == 1 &&
+  if (name == "voice.recording.test" && params.size() == 2 &&
       *duty_ != Duty::kPlayback) {
+    const std::string* test_id = params.FindString("test_id");
+    if (!test_id || !ValidLease(*test_id)) {
+      return Error(request, "invalid_recording_test");
+    }
     if (recording_ || recording_test_ || !note_id_.empty() ||
         (speech_ && !speech_->Finished())) {
       return Error(request, "voice_busy");
@@ -623,15 +631,29 @@ Message VoiceSessionMac::Handle(const Message& request) {
       return Error(request, "recording_unavailable");
     }
     recording_test_ = true;
+    recording_test_id_ = *test_id;
     return Result(request);
   }
-  if (name == "voice.recording.test.stop" && params.size() == 1 &&
-      recording_test_) {
-    if (!recording_ ||
-        !Submit(base::DictValue().Set("method", "stop_recording"))) {
-      return Error(request, "voice_busy");
+  if ((name == "voice.recording.test.stop" ||
+       name == "voice.recording.test.abort") &&
+      params.size() == 2 && recording_test_) {
+    const std::string* test_id = params.FindString("test_id");
+    if (!test_id || !ValidLease(*test_id) || *test_id != recording_test_id_) {
+      return Error(request, "recording_test_mismatch");
     }
-    return Result(request);
+    const bool stop = name == "voice.recording.test.stop";
+    if (stop && recording_ &&
+        Submit(base::DictValue().Set("method", "stop_recording"))) {
+      return Result(request);
+    }
+    if (recording_ && !Submit(base::DictValue().Set("method", "cancel"))) {
+      Clear();
+      return Error(request, "voice_unavailable");
+    }
+    recording_ = false;
+    recording_test_ = false;
+    recording_test_id_.clear();
+    return Error(request, "recording_test_settled");
   }
 
   if (command.empty()) {

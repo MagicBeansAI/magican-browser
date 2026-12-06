@@ -11,6 +11,7 @@
 
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "base/test/bind.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::helpers {
@@ -186,6 +187,214 @@ TEST_F(WakeCheckpointTest, RestartDoesNotResetWakeFailure) {
   ASSERT_TRUE(replacement.Start(request_, {}));
   ASSERT_TRUE(replacement.Poll(request_, send_));
   EXPECT_EQ(WakeArms(), 1);
+}
+
+class RecordingCheckpointTest : public testing::Test {
+ protected:
+  enum class Reply { kAccept, kMissing, kSettled, kUnavailable, kMismatch };
+
+  void SetUp() override {
+    checkpoint_.OnMicrophoneStatus("granted");
+    ASSERT_TRUE(checkpoint_.Start(request_, {}));
+  }
+
+  std::optional<Message> Request(std::string method, base::DictValue params) {
+    methods_.push_back(std::move(method));
+    if (methods_.back() == "voice.acquire") {
+      lease_ = *params.FindString("lease");
+    }
+    if (methods_.back() == "voice.recording.test") {
+      const std::string* id = params.FindString("test_id");
+      started_id_ = id ? *id : std::string();
+    }
+    if (methods_.back() == "voice.recording.test.stop") {
+      return CodedReply(stop_reply_);
+    }
+    if (methods_.back() == "voice.recording.test.abort") {
+      return CodedReply(abort_reply_);
+    }
+    return Message{Message::Kind::kResult, 1, {}, {}};
+  }
+
+  std::optional<Message> CodedReply(Reply reply) const {
+    switch (reply) {
+      case Reply::kAccept:
+        return Message{Message::Kind::kResult, 1, {}, {}};
+      case Reply::kMissing:
+        return std::nullopt;
+      case Reply::kSettled:
+        return Message{Message::Kind::kError,
+                       1,
+                       {},
+                       base::DictValue().Set("code", "recording_test_settled")};
+      case Reply::kUnavailable:
+        return Message{Message::Kind::kError,
+                       1,
+                       {},
+                       base::DictValue().Set("code", "voice_unavailable")};
+      case Reply::kMismatch:
+        return Message{
+            Message::Kind::kError,
+            1,
+            {},
+            base::DictValue().Set("code", "recording_test_mismatch")};
+    }
+    return std::nullopt;
+  }
+
+  bool Send(Message message) { return true; }
+
+  bool Poll() { return checkpoint_.Poll(request_, send_); }
+
+  bool Begin() {
+    auto done = base::BindLambdaForTesting([this](base::DictValue result) {
+      ++completions_;
+      last_ok_ = result.FindBool("ok").value_or(false);
+      if (const std::string* error = result.FindString("error")) {
+        last_error_ = *error;
+      }
+    });
+    return ui_->BeginRecordingTest(&done, &test_id_);
+  }
+
+  void Ready(std::string_view test_id) {
+    checkpoint_.OnEvent({Message::Kind::kEvent, 0, "voice.recording.test",
+                         base::DictValue()
+                             .Set("lease", lease_)
+                             .Set("test_id", std::string(test_id))
+                             .Set("audio_bytes", 80)
+                             .Set("playback_ok", true)});
+  }
+
+  scoped_refptr<VoiceUiBridge> ui_ = base::MakeRefCounted<VoiceUiBridge>();
+  const scoped_refptr<WakeRecovery> wake_recovery_ =
+      base::MakeRefCounted<WakeRecovery>();
+  VoiceCheckpoint checkpoint_{"speech",
+                              "",
+                              base::MakeRefCounted<GestureQueue>(),
+                              "",
+                              wake_recovery_,
+                              false,
+                              nullptr,
+                              ui_};
+  VoiceCheckpoint::Request request_ =
+      base::BindRepeating(&RecordingCheckpointTest::Request,
+                          base::Unretained(this));
+  VoiceCheckpoint::SendEvent send_ =
+      base::BindRepeating(&RecordingCheckpointTest::Send,
+                          base::Unretained(this));
+  std::string lease_;
+  std::string test_id_;
+  std::string started_id_;
+  std::vector<std::string> methods_;
+  Reply stop_reply_ = Reply::kAccept;
+  Reply abort_reply_ = Reply::kSettled;
+  int completions_ = 0;
+  bool last_ok_ = false;
+  std::string last_error_;
+};
+
+TEST_F(RecordingCheckpointTest, StopRefusalWaitsForAbortBeforeItFinishes) {
+  ASSERT_TRUE(Begin());
+  ASSERT_TRUE(Poll());
+  EXPECT_EQ(started_id_, test_id_);
+  ui_->ExpireRecordingTest(test_id_);
+  stop_reply_ = Reply::kMismatch;
+  ASSERT_TRUE(Poll());
+  EXPECT_EQ(completions_, 0);
+  EXPECT_FALSE(Begin());
+  EXPECT_TRUE(std::ranges::contains(methods_, "voice.recording.test.stop"));
+  ASSERT_TRUE(Poll());
+  EXPECT_EQ(completions_, 1);
+  EXPECT_FALSE(last_ok_);
+  EXPECT_EQ(last_error_, "The recording test timed out.");
+  EXPECT_TRUE(std::ranges::contains(methods_, "voice.recording.test.abort"));
+}
+
+TEST_F(RecordingCheckpointTest, UnavailableStopDoesNotFinishOrResume) {
+  ASSERT_TRUE(Begin());
+  ASSERT_TRUE(Poll());
+  ui_->ExpireRecordingTest(test_id_);
+  stop_reply_ = Reply::kUnavailable;
+  EXPECT_FALSE(Poll());
+  EXPECT_EQ(completions_, 0);
+  EXPECT_FALSE(std::ranges::contains(methods_, "voice.recording.test.abort"));
+}
+
+TEST_F(RecordingCheckpointTest, TimeoutKeepsTheCallbackForTheMatchingEvent) {
+  ASSERT_TRUE(Begin());
+  ASSERT_TRUE(Poll());
+  const std::string first = test_id_;
+  ui_->ExpireRecordingTest(first);
+  EXPECT_EQ(completions_, 0);
+  EXPECT_FALSE(Begin());
+  Ready(first);
+  EXPECT_EQ(completions_, 1);
+  EXPECT_TRUE(last_ok_);
+
+  ASSERT_TRUE(Begin());
+  const std::string second = test_id_;
+  ASSERT_NE(second, first);
+  ASSERT_TRUE(Poll());
+  Ready(first);
+  EXPECT_EQ(completions_, 1);
+  Ready(second);
+  EXPECT_EQ(completions_, 2);
+  EXPECT_TRUE(last_ok_);
+}
+
+TEST_F(RecordingCheckpointTest, BeginRefusesWhileACallbackIsOutstanding) {
+  ASSERT_TRUE(Begin());
+  EXPECT_FALSE(Begin());
+  ASSERT_TRUE(Poll());
+  Ready(test_id_);
+  EXPECT_EQ(completions_, 1);
+  ASSERT_TRUE(Begin());
+}
+
+TEST(VoiceTutorFocusTest, DrawFocusReachesTheBridgeWithoutATransport) {
+  auto ui = base::MakeRefCounted<VoiceUiBridge>();
+  VoiceCheckpoint checkpoint(
+      "wake", "hey assistant", base::MakeRefCounted<GestureQueue>(), "",
+      base::MakeRefCounted<WakeRecovery>(), false, nullptr, ui);
+  const auto focus = [&](bool active, std::string_view lease,
+                         std::string_view owner) {
+    checkpoint.OnEvent({Message::Kind::kEvent, 0, "voice.tutor.focus",
+                        base::DictValue()
+                            .Set("lease", std::string(lease))
+                            .Set("owner", std::string(owner))
+                            .Set("active", active)});
+  };
+  focus(true, "draw-lease", "tutor");
+  EXPECT_TRUE(ui->tutor_focus());
+  focus(false, "other-lease", "tutor");
+  EXPECT_TRUE(ui->tutor_focus());
+  ui->SetTutorFocus(true);
+  focus(false, "draw-lease", "stage");
+  EXPECT_TRUE(ui->tutor_focus());
+  ui->SetTutorFocus(false);
+  EXPECT_FALSE(ui->tutor_focus());
+  focus(true, "draw-lease", "page");
+  EXPECT_FALSE(ui->tutor_focus());
+  focus(true, "draw lease", "tutor");
+  EXPECT_FALSE(ui->tutor_focus());
+}
+
+TEST(VoiceTutorFocusTest, DisconnectClearsBothFocusBits) {
+  auto ui = base::MakeRefCounted<VoiceUiBridge>();
+  ui->SetTutorFocus(true);
+  {
+    VoiceCheckpoint checkpoint(
+        "wake", "hey assistant", base::MakeRefCounted<GestureQueue>(), "",
+        base::MakeRefCounted<WakeRecovery>(), false, nullptr, ui);
+    checkpoint.OnEvent({Message::Kind::kEvent, 0, "voice.tutor.focus",
+                        base::DictValue()
+                            .Set("lease", "draw-lease")
+                            .Set("owner", "tutor")
+                            .Set("active", true)});
+    EXPECT_TRUE(ui->tutor_focus());
+  }
+  EXPECT_FALSE(ui->tutor_focus());
 }
 
 }  // namespace

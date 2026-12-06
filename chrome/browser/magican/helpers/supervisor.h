@@ -30,11 +30,13 @@ class Supervisor {
   virtual bool StartRecordingTest(
       base::OnceCallback<void(base::DictValue)>* done) = 0;
 
-  // UI sequence. False when no helper attempt is serving, or the helper
-  // refused the window. A second call while that window is held keeps its
-  // surface lease and does not ask again.
-  virtual bool AcquireOverlay() = 0;
-  virtual void ReleaseOverlay() = 0;
+  // UI sequence. `done` runs later. It is false when no helper attempt
+  // is serving, or the helper refused the window. A second show while
+  // that window is held keeps its surface lease and runs `done` with
+  // true. G2's U1 HudSession::Present calls ShowOverlay and Hide calls
+  // HideOverlay. Neither call waits on this thread.
+  virtual void ShowOverlay(base::OnceCallback<void(bool)> done) = 0;
+  virtual void HideOverlay() = 0;
 
  protected:
   Supervisor() = default;

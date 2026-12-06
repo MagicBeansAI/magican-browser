@@ -630,19 +630,27 @@ bool Supervise(Channel& channel,
   // Label overlay is asked for on show, never at launch. A missing reply
   // is a dead connection, so a release drops the lease. An error on release
   // keeps it: the helper still owns that window.
+  // A hide that wins while acquire is in flight queues the release from
+  // Finish. Send that release before this turn returns. Two frames is the
+  // pair: the acquire that just finished, then its compensating release.
   const auto send_overlay = [&overlay, &request_voice] {
-    std::optional<OverlayFrame> frame = overlay->Take();
-    if (!frame) {
-      return true;
+    for (int sent = 0; sent < 2; ++sent) {
+      std::optional<OverlayFrame> frame = overlay->Take();
+      if (!frame) {
+        return true;
+      }
+      const std::optional<Message> reply =
+          request_voice.Run(OverlayMethod(*frame), OverlayRequestBody(*frame));
+      const bool accepted = reply && reply->kind == Message::Kind::kResult;
+      const bool dead = !reply;
+      overlay->Finish(frame->verb == OverlayFrame::Verb::kRelease
+                          ? (accepted || dead)
+                          : accepted);
+      if (dead) {
+        return false;
+      }
     }
-    const std::optional<Message> reply =
-        request_voice.Run(OverlayMethod(*frame), OverlayRequestBody(*frame));
-    const bool accepted = reply && reply->kind == Message::Kind::kResult;
-    const bool dead = !reply;
-    overlay->Finish(frame->verb == OverlayFrame::Verb::kRelease
-                        ? (accepted || dead)
-                        : accepted);
-    return !dead;
+    return true;
   };
   if (connected) {
     overlay->SetServing(true);
@@ -792,6 +800,7 @@ bool Supervise(Channel& channel,
     next_ping = base::TimeTicks::Now() + kPingInterval;
   }
   overlay->Abandon();
+  voice.ReleaseTutorFocus();
 
   disconnect_duties.RunAndReset();
   for (auto& slot : speech) {
@@ -1115,23 +1124,25 @@ class SupervisorMac final : public Supervisor {
           std::move(finish).Run(std::move(result));
         },
         weak_factory_.GetWeakPtr(), std::move(*done)));
-    if (!ui_->BeginRecordingTest(&posted)) {
+    std::string id;
+    if (!ui_->BeginRecordingTest(&posted, &id)) {
       *done = std::move(posted);
       return false;
     }
+    recording_test_id_ = std::move(id);
     test_timer_.Start(FROM_HERE, kRecordingTestTimeout, this,
                       &SupervisorMac::OnRecordingTestTimeout);
     wake_->Signal();
     return true;
   }
 
-  bool AcquireOverlay() override {
-    return overlay_->Acquire(
-        base::BindRepeating(&HostSpeechWake::Signal, wake_));
+  void ShowOverlay(base::OnceCallback<void(bool)> done) override {
+    overlay_->Show(std::move(done),
+                   base::BindRepeating(&HostSpeechWake::Signal, wake_));
   }
 
-  void ReleaseOverlay() override {
-    overlay_->Release(base::BindRepeating(&HostSpeechWake::Signal, wake_));
+  void HideOverlay() override {
+    overlay_->Hide(base::BindRepeating(&HostSpeechWake::Signal, wake_));
   }
 
  private:
@@ -1348,10 +1359,10 @@ class SupervisorMac final : public Supervisor {
   }
 
   void OnRecordingTestTimeout() {
-    ui_->CompleteRecordingTest(
-        base::DictValue()
-            .Set("ok", false)
-            .Set("error", "The recording test timed out."));
+    // The callback stays until the worker settles this id. A later test
+    // cannot be completed by this timer or by the old helper event.
+    ui_->ExpireRecordingTest(recording_test_id_);
+    wake_->Signal();
   }
 
   void StopAttempt() { control_.reset(); }
@@ -1406,6 +1417,7 @@ class SupervisorMac final : public Supervisor {
   base::ScopedFD control_;
   base::OneShotTimer retry_;
   base::OneShotTimer test_timer_;
+  std::string recording_test_id_;
   base::RepeatingTimer refresh_;
   base::RepeatingTimer watch_refresh_;
   base::TimeDelta backoff_ = kInitialBackoff;

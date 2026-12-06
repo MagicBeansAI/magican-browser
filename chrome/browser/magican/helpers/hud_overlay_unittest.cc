@@ -16,11 +16,32 @@ scoped_refptr<HudOverlay> ServingOverlay() {
   return overlay;
 }
 
+bool ShowUntilFinished(HudOverlay* overlay,
+                       std::optional<OverlayFrame>* sent,
+                       bool accepted) {
+  bool reported = false;
+  overlay->Show(base::BindLambdaForTesting([&](bool ok) { reported = ok; }),
+                base::BindLambdaForTesting([&] {
+                  auto frame = overlay->Take();
+                  ASSERT_TRUE(frame);
+                  if (sent) {
+                    *sent = frame;
+                  }
+                  overlay->Finish(accepted);
+                }));
+  return reported;
+}
+
 }  // namespace
 
 TEST(HudOverlayTest, LaunchDoesNotAcquire) {
   auto overlay = base::MakeRefCounted<HudOverlay>();
-  EXPECT_FALSE(overlay->Acquire({}));
+  bool reported = true;
+  bool woke = false;
+  overlay->Show(base::BindLambdaForTesting([&](bool ok) { reported = ok; }),
+                base::BindLambdaForTesting([&] { woke = true; }));
+  EXPECT_FALSE(reported);
+  EXPECT_FALSE(woke);
   EXPECT_FALSE(overlay->Take());
   EXPECT_TRUE(overlay->held_lease().empty());
 }
@@ -28,11 +49,7 @@ TEST(HudOverlayTest, LaunchDoesNotAcquire) {
 TEST(HudOverlayTest, ShowAcquiresOverlayOnItsOwnLease) {
   auto overlay = ServingOverlay();
   std::optional<OverlayFrame> sent;
-  EXPECT_TRUE(overlay->Acquire(base::BindLambdaForTesting([&] {
-    sent = overlay->Take();
-    ASSERT_TRUE(sent);
-    overlay->Finish(true);
-  })));
+  EXPECT_TRUE(ShowUntilFinished(overlay.get(), &sent, true));
   ASSERT_TRUE(sent);
   EXPECT_EQ(sent->verb, OverlayFrame::Verb::kAcquire);
   EXPECT_EQ(OverlayMethod(*sent), "surface.acquire");
@@ -43,59 +60,53 @@ TEST(HudOverlayTest, ShowAcquiresOverlayOnItsOwnLease) {
   EXPECT_FALSE(body.contains("hidden"));
   EXPECT_EQ(overlay->held_lease(), sent->lease);
 
-  EXPECT_TRUE(overlay->Acquire({}));
+  bool again = false;
+  bool woke = false;
+  overlay->Show(base::BindLambdaForTesting([&](bool ok) { again = ok; }),
+                base::BindLambdaForTesting([&] { woke = true; }));
+  EXPECT_TRUE(again);
+  EXPECT_FALSE(woke);
   EXPECT_FALSE(overlay->Take());
   EXPECT_EQ(overlay->held_lease(), sent->lease);
 }
 
 TEST(HudOverlayTest, HideReleasesThatLeaseAndTheNextShowMintsAnother) {
   auto overlay = ServingOverlay();
-  std::string first;
-  ASSERT_TRUE(overlay->Acquire(base::BindLambdaForTesting([&] {
-    auto sent = overlay->Take();
-    ASSERT_TRUE(sent);
-    first = sent->lease;
-    overlay->Finish(true);
-  })));
+  std::optional<OverlayFrame> first;
+  ASSERT_TRUE(ShowUntilFinished(overlay.get(), &first, true));
 
   std::optional<OverlayFrame> released;
-  overlay->Release(base::BindLambdaForTesting([&] {
+  overlay->Hide(base::BindLambdaForTesting([&] {
     released = overlay->Take();
     ASSERT_TRUE(released);
     overlay->Finish(true);
   }));
   ASSERT_TRUE(released);
   EXPECT_EQ(released->verb, OverlayFrame::Verb::kRelease);
-  EXPECT_EQ(released->lease, first);
+  EXPECT_EQ(released->lease, first->lease);
   EXPECT_EQ(OverlayMethod(*released), "surface.release");
   EXPECT_EQ(*OverlayRequestBody(*released).FindString("label"), "overlay");
   EXPECT_TRUE(overlay->held_lease().empty());
 
-  std::string second;
-  ASSERT_TRUE(overlay->Acquire(base::BindLambdaForTesting([&] {
-    auto sent = overlay->Take();
-    ASSERT_TRUE(sent);
-    second = sent->lease;
-    overlay->Finish(true);
-  })));
-  EXPECT_NE(second, first);
+  std::optional<OverlayFrame> second;
+  ASSERT_TRUE(ShowUntilFinished(overlay.get(), &second, true));
+  EXPECT_NE(second->lease, first->lease);
 }
 
 TEST(HudOverlayTest, HideWithoutAWindowDoesNotSend) {
   auto overlay = ServingOverlay();
-  overlay->Release({});
+  bool woke = false;
+  overlay->Hide(base::BindLambdaForTesting([&] { woke = true; }));
+  EXPECT_FALSE(woke);
   EXPECT_FALSE(overlay->Take());
   EXPECT_TRUE(overlay->held_lease().empty());
 }
 
 TEST(HudOverlayTest, AReleaseRefusalKeepsTheLease) {
   auto overlay = ServingOverlay();
-  ASSERT_TRUE(overlay->Acquire(base::BindLambdaForTesting([&] {
-    ASSERT_TRUE(overlay->Take());
-    overlay->Finish(true);
-  })));
+  ASSERT_TRUE(ShowUntilFinished(overlay.get(), nullptr, true));
   const std::string held = overlay->held_lease();
-  overlay->Release(base::BindLambdaForTesting([&] {
+  overlay->Hide(base::BindLambdaForTesting([&] {
     ASSERT_TRUE(overlay->Take());
     overlay->Finish(false);
   }));
@@ -105,22 +116,65 @@ TEST(HudOverlayTest, AReleaseRefusalKeepsTheLease) {
 
 TEST(HudOverlayTest, ARefusalDoesNotHoldTheWindow) {
   auto overlay = ServingOverlay();
-  EXPECT_FALSE(overlay->Acquire(base::BindLambdaForTesting([&] {
-    ASSERT_TRUE(overlay->Take());
-    overlay->Finish(false);
-  })));
+  EXPECT_FALSE(ShowUntilFinished(overlay.get(), nullptr, false));
   EXPECT_TRUE(overlay->held_lease().empty());
 }
 
 TEST(HudOverlayTest, ADeadAttemptDropsTheLease) {
   auto overlay = ServingOverlay();
-  ASSERT_TRUE(overlay->Acquire(base::BindLambdaForTesting([&] {
-    ASSERT_TRUE(overlay->Take());
-    overlay->Finish(true);
-  })));
+  ASSERT_TRUE(ShowUntilFinished(overlay.get(), nullptr, true));
   overlay->Abandon();
   EXPECT_TRUE(overlay->held_lease().empty());
-  EXPECT_FALSE(overlay->Acquire({}));
+  bool reported = true;
+  overlay->Show(base::BindLambdaForTesting([&](bool ok) { reported = ok; }),
+                {});
+  EXPECT_FALSE(reported);
+  EXPECT_FALSE(overlay->Take());
+}
+
+TEST(HudOverlayTest, HideBeforeTheWorkerTakesCancelsTheShow) {
+  auto overlay = ServingOverlay();
+  bool reported = true;
+  overlay->Show(base::BindLambdaForTesting([&](bool ok) { reported = ok; }),
+                {});
+  overlay->Hide({});
+  EXPECT_FALSE(reported);
+  EXPECT_FALSE(overlay->Take());
+  EXPECT_TRUE(overlay->held_lease().empty());
+}
+
+TEST(HudOverlayTest, HideDuringAcquireReleasesTheAcceptedWindow) {
+  auto overlay = ServingOverlay();
+  std::optional<OverlayFrame> sent;
+  std::optional<bool> reported;
+  overlay->Show(base::BindLambdaForTesting([&](bool ok) { reported = ok; }),
+                base::BindLambdaForTesting([&] { sent = overlay->Take(); }));
+  ASSERT_TRUE(sent);
+  EXPECT_FALSE(reported.has_value());
+  overlay->Hide({});
+  EXPECT_FALSE(reported.has_value());
+  overlay->Finish(true);
+  ASSERT_TRUE(reported.has_value());
+  EXPECT_FALSE(*reported);
+  EXPECT_TRUE(overlay->held_lease().empty());
+  const auto release = overlay->Take();
+  ASSERT_TRUE(release);
+  EXPECT_EQ(release->verb, OverlayFrame::Verb::kRelease);
+  EXPECT_EQ(release->lease, sent->lease);
+  EXPECT_FALSE(overlay->Take());
+}
+
+TEST(HudOverlayTest, ALateFinishAfterAbandonDoesNotHold) {
+  auto overlay = ServingOverlay();
+  std::optional<OverlayFrame> sent;
+  bool reported = true;
+  overlay->Show(base::BindLambdaForTesting([&](bool ok) { reported = ok; }),
+                base::BindLambdaForTesting([&] { sent = overlay->Take(); }));
+  ASSERT_TRUE(sent);
+  overlay->Abandon();
+  EXPECT_FALSE(reported);
+  overlay->Finish(true);
+  EXPECT_TRUE(overlay->held_lease().empty());
   EXPECT_FALSE(overlay->Take());
 }
 
