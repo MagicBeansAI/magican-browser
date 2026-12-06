@@ -540,6 +540,7 @@ class FakeGrantTransport : public credential::FetchTransport {
  public:
   int sends = 0;
   std::string authorization;
+  std::string feed_first;
   std::string url;
   std::string body;
   bool fail_send = false;
@@ -551,8 +552,14 @@ class FakeGrantTransport : public credential::FetchTransport {
     ++sends;
     url = request.url;
     body = request.body;
-    if (!request.headers.empty()) {
-      authorization = request.headers.front().second;
+    authorization.clear();
+    feed_first.clear();
+    for (const auto& header : request.headers) {
+      if (header.first == "authorization") {
+        authorization = header.second;
+      } else if (header.first == "x-magican-feed-first") {
+        feed_first = header.second;
+      }
     }
     if (fail_send) {
       return base::unexpected(std::string("down"));
@@ -613,17 +620,17 @@ TEST_F(FeedFirstSessionTest, RendererSeesAHandleAndNotTheProcessNonce) {
   EXPECT_FALSE(session_->AllowsSaved(Doc(), true, handle, "rev-1", Now()));
 }
 
-TEST_F(FeedFirstSessionTest, OfflineExchangeStaysOffUntilTheGateOpens) {
-  EXPECT_FALSE(session_->TryStartExchange(kProfile));
-  session_->SetOfflineGrantsForTesting(true);
+TEST_F(FeedFirstSessionTest, OfflineExchangeFollowsTheProductionDefault) {
+  EXPECT_TRUE(session_->offline_grants_enabled());
   EXPECT_TRUE(session_->TryStartExchange(kProfile));
   EXPECT_FALSE(session_->TryStartExchange(kProfile));
   session_->FinishExchange(kProfile);
   EXPECT_TRUE(session_->TryStartExchange(kProfile));
   session_->FinishExchange(kProfile);
   EXPECT_FALSE(session_->TryStartExchange(kProfile));
-  session_->Touch(kOtherProfile, "profile-b");
   session_->SetOfflineGrantsForTesting(false);
+  EXPECT_FALSE(session_->offline_grants_enabled());
+  session_->Touch(kOtherProfile, "profile-b");
   EXPECT_FALSE(session_->TryStartExchange(kOtherProfile));
 }
 
@@ -877,7 +884,7 @@ TEST_F(FeedFirstSessionTest, GrantPostStaysOnLoopbackAndWipesTheBody) {
   const std::array<uint8_t, 32> tag =
       crypto::hash::Sha256(std::string_view("sekret-token"));
   const std::optional<LoopbackResult> posted = FetchOfflineGrantBody(
-      engine, "{\"browserEpoch\":0}", &source, &transport);
+      engine, "{\"browserEpoch\":0}", &source, &transport, true);
   ASSERT_TRUE(posted);
   ASSERT_TRUE(posted->status);
   ASSERT_TRUE(posted->bearer_tag);
@@ -886,40 +893,51 @@ TEST_F(FeedFirstSessionTest, GrantPostStaysOnLoopbackAndWipesTheBody) {
   EXPECT_EQ(*posted->bearer_tag, tag);
   EXPECT_EQ(transport.sends, 1);
   EXPECT_EQ(transport.authorization, "Bearer sekret-token");
+  EXPECT_EQ(transport.feed_first, "3");
   EXPECT_EQ(transport.body.find("sekret-token"), std::string::npos);
   EXPECT_EQ(transport.url,
             "http://127.0.0.1:3002/api/magician/v2/startup/snapshot");
 
   FakeGrantTransport again;
   EXPECT_FALSE(FetchOfflineGrantBody(GURL("https://evil.example/"),
-                                     "{\"browserEpoch\":0}", &source,
-                                     &again));
+                                     "{\"browserEpoch\":0}", &source, &again,
+                                     true));
   EXPECT_EQ(again.sends, 0);
   EXPECT_FALSE(
-      FetchOfflineGrantBody(engine, "sekret-token", &source, &again));
+      FetchOfflineGrantBody(engine, "sekret-token", &source, &again, true));
   EXPECT_EQ(again.sends, 0);
 
   again.fail_send = true;
   const std::optional<LoopbackResult> down = FetchOfflineGrantBody(
-      engine, "{\"browserEpoch\":0}", &source, &again);
+      engine, "{\"browserEpoch\":0}", &source, &again, true);
   ASSERT_TRUE(down);
   EXPECT_FALSE(down->status);
   EXPECT_TRUE(down->body.empty());
   ASSERT_TRUE(down->bearer_tag);
   EXPECT_EQ(*down->bearer_tag, tag);
   EXPECT_EQ(again.sends, 1);
+  EXPECT_EQ(again.feed_first, "3");
 
   FakeGrantTransport denied;
   denied.status_code = 401;
   denied.response = "nope";
   const std::optional<LoopbackResult> http = FetchOfflineGrantBody(
-      engine, "{\"browserEpoch\":0}", &source, &denied);
+      engine, "{\"browserEpoch\":0}", &source, &denied, true);
   ASSERT_TRUE(http);
   ASSERT_TRUE(http->status);
   EXPECT_EQ(*http->status, 401);
   EXPECT_EQ(http->body, "nope");
   ASSERT_TRUE(http->bearer_tag);
   EXPECT_EQ(*http->bearer_tag, tag);
+  EXPECT_EQ(denied.feed_first, "3");
+
+  FakeGrantTransport closed;
+  const std::optional<LoopbackResult> quiet = FetchOfflineGrantBody(
+      engine, "{\"browserEpoch\":0}", &source, &closed, false);
+  ASSERT_TRUE(quiet);
+  EXPECT_EQ(closed.sends, 1);
+  EXPECT_EQ(closed.authorization, "Bearer sekret-token");
+  EXPECT_TRUE(closed.feed_first.empty());
 
   FakeGrantTransport document;
   const std::optional<DocumentClaim> claim = MintDocumentClaim(
@@ -927,12 +945,19 @@ TEST_F(FeedFirstSessionTest, GrantPostStaysOnLoopbackAndWipesTheBody) {
       "profile-nonce-0001", "req-1", "drop", "a note");
   ASSERT_TRUE(claim);
   const std::optional<int> status = PostDocumentClaim(
-      engine, DocumentClaimJson(*claim), &source, &document);
+      engine, DocumentClaimJson(*claim), &source, &document, true);
   ASSERT_TRUE(status);
   EXPECT_EQ(*status, 200);
+  EXPECT_EQ(document.feed_first, "3");
   EXPECT_NE(document.url.find("/api/magician/v2/startup/document"),
             std::string::npos);
   EXPECT_EQ(document.url.find("/startup/accept"), std::string::npos);
+
+  FakeGrantTransport closed_document;
+  const std::optional<int> quiet_claim = PostDocumentClaim(
+      engine, DocumentClaimJson(*claim), &source, &closed_document, false);
+  ASSERT_TRUE(quiet_claim);
+  EXPECT_TRUE(closed_document.feed_first.empty());
 }
 
 TEST_F(FeedFirstSessionTest, PlatformKeyDoesNotUseAFileFallback) {
@@ -1090,6 +1115,8 @@ QueueClaimDecision ClaimRow(StartupSession* session,
 }
 
 TEST_F(FeedFirstSessionTest, BearerTagFollowsTheAttemptThatSentIt) {
+  // This retire is about the tag, not the authority post.
+  session_->SetOfflineGrantsForTesting(false);
   EXPECT_FALSE(session_->RetireCredential(Doc(), true, "sekret-token"));
   session_->NoteBearer(kProfile, std::string("sekret-token"));
   EXPECT_FALSE(session_->RetireCredential(Doc(), true, "other-token"));
@@ -1375,6 +1402,16 @@ TEST_F(FeedFirstSessionTest, Http401RetiresOnlyTheConfirmedCurrentGrant) {
 }
 
 TEST_F(FeedFirstSessionTest, ScheduledRetirePostsTheCapturedNonce) {
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  EXPECT_TRUE(session_->SignOut(Doc(), true));
+  EXPECT_TRUE(session_->pending_retire_for_testing(kProfile));
+  StartupSession::RetirePost opened = session_->BeginRetirePost(kProfile);
+  ASSERT_TRUE(opened.started);
+  session_->CompleteRetireFetch(kProfile, opened.retire_post_id, 200);
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+  EXPECT_EQ(SavedTitle(Context()), "");
+
+  session_->SetOfflineGrantsForTesting(false);
   ASSERT_TRUE(PublishGrant(session_.get()));
   EXPECT_TRUE(session_->SignOut(Doc(), true));
   EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));

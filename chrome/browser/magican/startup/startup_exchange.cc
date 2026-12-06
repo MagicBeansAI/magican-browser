@@ -31,6 +31,8 @@ constexpr char kCipherService[] = "ai.magicbeans.magican.feed-first-cipher.v1";
 constexpr char kCipherAccount[] = "browser-grant-v1";
 constexpr char kGrantPath[] = "/api/magician/v2/startup/snapshot";
 constexpr char kDocumentPath[] = "/api/magician/v2/startup/document";
+constexpr char kFeedFirstHeader[] = "x-magican-feed-first";
+constexpr char kFeedFirstValue[] = "3";
 
 KeyKind PlatformKind() {
 #if BUILDFLAG(IS_MAC)
@@ -96,7 +98,8 @@ std::optional<LoopbackResult> PostLoopback(
     std::string_view path,
     std::string body,
     credential::SessionSource* source,
-    credential::FetchTransport* transport) {
+    credential::FetchTransport* transport,
+    bool feed_first_header) {
   if (!chrome::IsDevLoopbackMagicanUrl(engine) || !source || !transport) {
     return std::nullopt;
   }
@@ -117,8 +120,12 @@ std::optional<LoopbackResult> PostLoopback(
   request.url = url::Origin::Create(engine).Serialize() + std::string(path);
   request.has_body = true;
   request.body = std::move(body);
+  // Authorization stays first. The wipe below clears only that value.
   request.headers.emplace_back("authorization", "Bearer " + *bearer);
   request.headers.emplace_back("content-type", "application/json");
+  if (feed_first_header) {
+    request.headers.emplace_back(kFeedFirstHeader, kFeedFirstValue);
+  }
   Wipe(&*bearer);
   auto response = transport->Send(request);
   if (!request.headers.empty()) {
@@ -149,12 +156,13 @@ void OnGrantBody(uintptr_t profile_key,
   }
 }
 
-std::optional<LoopbackResult> BlockingFetch(std::string request_json) {
+std::optional<LoopbackResult> BlockingFetch(std::string request_json,
+                                            bool feed_first_header) {
   auto source = credential::CreateSessionSource();
   auto transport = credential::CreateDirectLoopbackFetchTransport();
   return FetchOfflineGrantBody(GURL(chrome::kMagicianEngineOrigin),
                                std::move(request_json), source.get(),
-                               transport.get());
+                               transport.get(), feed_first_header);
 }
 
 void ContinueAfterKey(uintptr_t profile_key,
@@ -179,11 +187,14 @@ void ContinueAfterKey(uintptr_t profile_key,
     return;
   }
   const uint64_t observed = attempt.observed_publish_generation;
+  const bool feed_first_header =
+      GetStartupSession().offline_grants_enabled();
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
        base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(&BlockingFetch, std::move(attempt.body)),
+      base::BindOnce(&BlockingFetch, std::move(attempt.body),
+                     feed_first_header),
       base::BindOnce(&OnGrantBody, profile_key, attempt_id, observed));
 }
 
@@ -242,29 +253,33 @@ std::optional<LoopbackResult> FetchOfflineGrantBody(
     const GURL& engine,
     std::string request_json,
     credential::SessionSource* source,
-    credential::FetchTransport* transport) {
+    credential::FetchTransport* transport,
+    bool feed_first_header) {
   return PostLoopback(engine, kGrantPath, std::move(request_json), source,
-                      transport);
+                      transport, feed_first_header);
 }
 
 std::optional<int> PostDocumentClaim(const GURL& engine,
                                      std::string claim_json,
                                      credential::SessionSource* source,
-                                     credential::FetchTransport* transport) {
+                                     credential::FetchTransport* transport,
+                                     bool feed_first_header) {
   std::optional<LoopbackResult> response = PostLoopback(
-      engine, kDocumentPath, std::move(claim_json), source, transport);
+      engine, kDocumentPath, std::move(claim_json), source, transport,
+      feed_first_header);
   if (!response || !response->status) {
     return std::nullopt;
   }
   return response->status;
 }
 
-std::optional<int> PostDocumentClaimBlocking(std::string claim_json) {
+std::optional<int> PostDocumentClaimBlocking(std::string claim_json,
+                                             bool feed_first_header) {
   auto source = credential::CreateSessionSource();
   auto transport = credential::CreateDirectLoopbackFetchTransport();
   return PostDocumentClaim(GURL(chrome::kMagicianEngineOrigin),
                            std::move(claim_json), source.get(),
-                           transport.get());
+                           transport.get(), feed_first_header);
 }
 
 void StartOfflineGrantExchange(uintptr_t profile_key) {
@@ -294,11 +309,14 @@ void StartOfflineGrantRevalidate(uintptr_t profile_key,
   }
   const uint64_t attempt_id = ticket.attempt_id;
   const uint64_t observed = ticket.observed_publish_generation;
+  const bool feed_first_header =
+      GetStartupSession().offline_grants_enabled();
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
        base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(&BlockingFetch, std::move(ticket.body)),
+      base::BindOnce(&BlockingFetch, std::move(ticket.body),
+                     feed_first_header),
       base::BindOnce(&OnGrantBody, profile_key, attempt_id, observed));
 }
 
@@ -309,11 +327,14 @@ void DeliverPendingRetire(uintptr_t profile_key) {
     return;
   }
   const uint64_t retire_post_id = post.retire_post_id;
+  const bool feed_first_header =
+      GetStartupSession().offline_grants_enabled();
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
        base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(&BlockingFetch, std::move(post.body)),
+      base::BindOnce(&BlockingFetch, std::move(post.body),
+                     feed_first_header),
       base::BindOnce(&OnRetireBody, profile_key, retire_post_id));
 }
 
