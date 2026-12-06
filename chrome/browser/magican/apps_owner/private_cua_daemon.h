@@ -36,6 +36,11 @@ class PrivateCuaDaemon {
   // Authenticate the connected live child and return that same socket.
   base::ScopedFD ConnectVerified() const;
 
+  // On the owner's blocking sequence with base sync primitives permitted,
+  // close the lifetime pipe and prove the child exited. Keep the desktop
+  // I/O lease on timeout and retry on the same owner.
+  bool StopAndWait(base::TimeTicks deadline);
+
  private:
   static bool PeerMatches(int fd,
                           base::ProcessId child,

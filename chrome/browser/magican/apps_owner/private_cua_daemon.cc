@@ -176,12 +176,39 @@ bool PrivateCuaDaemon::PeerMatches(int fd,
 }
 
 base::ScopedFD PrivateCuaDaemon::ConnectVerified() const {
+  if (!liveness_.is_valid()) {
+    return {};
+  }
   auto socket = Connect(socket_);
   if (!socket.is_valid() || !PeerMatches(socket.get(), process_.Pid(),
                                          requirement_.get(), cdhash_.get())) {
     return {};
   }
   return socket;
+}
+
+bool PrivateCuaDaemon::StopAndWait(base::TimeTicks deadline) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  liveness_.reset();
+  if (!process_.IsValid()) {
+    return true;
+  }
+  const auto grace = std::clamp(deadline - base::TimeTicks::Now(),
+                                base::TimeDelta(), base::Milliseconds(250));
+  if (!process_.WaitForExitWithTimeout(grace, nullptr)) {
+    const auto remaining = deadline - base::TimeTicks::Now();
+    if (!remaining.is_positive()) {
+      return false;
+    }
+    process_.Terminate(/*exit_code=*/1, /*wait=*/false);
+    if (!process_.WaitForExitWithTimeout(
+            std::max(base::TimeDelta(), deadline - base::TimeTicks::Now()),
+            nullptr)) {
+      return false;
+    }
+  }
+  process_.Close();
+  return true;
 }
 
 base::expected<std::unique_ptr<PrivateCuaDaemon>, StoreError>
