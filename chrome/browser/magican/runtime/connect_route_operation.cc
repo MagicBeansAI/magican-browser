@@ -265,8 +265,9 @@ void ConnectRouteOperation::OnCloudflare(CloudflareStep step,
   if (!ingress || !ConfigureConnectIngress(*ingress, settings_->host,
                                            settings_->target_service, rewrite)) {
     Finish(base::unexpected(rewrite
-        ? "Cloudflare ingress is unavailable or lacks the managed health, API "
-          "and browser host routes. The public route was not changed."
+        ? "Cloudflare ingress is unavailable or the managed health, API and "
+          "browser host routes are missing or shadowed. The public route was "
+          "not changed."
         : kUnconfirmed));
     return;
   }

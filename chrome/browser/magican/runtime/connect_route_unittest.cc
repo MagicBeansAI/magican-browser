@@ -63,6 +63,48 @@ TEST(ConnectRouteTest, WrongGatewayAndDuplicateRulesRefuseBeforeRewrite) {
   EXPECT_EQ(before, duplicate);
 }
 
+TEST(ConnectRouteTest, ShadowedRulesCannotBeRewrittenOrConfirmed) {
+  const auto shadows =
+      base::ListValue()
+          .Append(base::DictValue()
+                      .Set("hostname", kConnectHost)
+                      .Set("service", kOldService))
+          .Append(base::DictValue().Set("service", kOldService))
+          .Append(Rule("*.example.test", "^/api/deep$", kOldService))
+          .Append(Rule(kConnectHost, "^/(api|host)(/.*)?$", kOldService));
+  for (const auto& shadow : shadows) {
+    auto ingress = Ingress();
+    ingress.Insert(ingress.begin(), shadow.Clone());
+    const auto before = ingress.Clone();
+    EXPECT_FALSE(ConfigureConnectIngress(ingress, kConnectHost,
+                                         kRemoteService, true));
+    EXPECT_FALSE(ConfigureConnectIngress(ingress, kConnectHost,
+                                         kOldService, false));
+    EXPECT_EQ(before, ingress);
+  }
+}
+
+TEST(ConnectRouteTest, UnrelatedAndLaterRulesStayInPlace) {
+  auto ingress = Ingress();
+  ingress.Insert(ingress.begin(),
+                 base::Value(Rule(kConnectHost, "^/webhook(/.*)?$",
+                                  "http://localhost:3003")));
+  ingress.Insert(ingress.begin(),
+                 base::Value(Rule("*.another.test", "^/api(/.*)?$",
+                                  "http://localhost:3004")));
+  ingress.Insert(ingress.begin() + 3,
+                 base::Value(Rule("*.example.test", "^/host(/.*)?$",
+                                  "http://localhost:3018")));
+  const auto before = ingress.Clone();
+  ASSERT_TRUE(ConfigureConnectIngress(ingress, kConnectHost,
+                                      kRemoteService, true));
+  EXPECT_TRUE(ConfigureConnectIngress(ingress, kConnectHost,
+                                      kRemoteService, false));
+  for (size_t position : {0u, 1u, 2u, 3u, 6u, 7u}) {
+    EXPECT_EQ(before[position], ingress[position]);
+  }
+}
+
 TEST(ConnectRouteTest, RemoteOriginRefusesPublicLoopAndNonOriginInput) {
   EXPECT_EQ(GURL("https://remote.example.test:8443/"),
             ConnectRemoteOrigin("https://remote.example.test:8443", kConnectHost));

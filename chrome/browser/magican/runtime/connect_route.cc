@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/runtime/connect_route.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <string_view>
 #include <utility>
@@ -53,7 +54,66 @@ bool ValidHostname(std::string_view host) {
 bool IsPlainOrigin(const GURL& url) {
   return url.is_valid() && url.has_host() && !url.has_username() &&
          !url.has_password() && !url.has_query() && !url.has_ref() &&
-         url.path_piece() == "/";
+         url.path() == "/";
+}
+
+enum class IngressHostMatch { kNone, kExact, kPossible };
+
+IngressHostMatch MatchIngressHost(const std::string* name,
+                                  std::string_view host) {
+  if (!name || name->empty() || *name == "*") {
+    return IngressHostMatch::kPossible;
+  }
+  if (*name == host) {
+    return IngressHostMatch::kExact;
+  }
+  const bool wildcard = name->starts_with("*.");
+  const auto suffix = std::string_view(*name).substr(wildcard ? 2 : 0);
+  // Cloudflared also checks a punycode form. Treat aliases and unrecognized
+  // patterns as possible shadows, but edit only the exact managed hostname.
+  const GURL canonical(base::StrCat({"https://", suffix}));
+  if (!IsPlainOrigin(canonical) || canonical.has_port()) {
+    return IngressHostMatch::kPossible;
+  }
+  auto canonical_host = canonical.host();
+  if (canonical_host.ends_with('.')) {
+    canonical_host.remove_suffix(1);
+  }
+  if (!ValidHostname(canonical_host)) {
+    return IngressHostMatch::kPossible;
+  }
+  const bool matches = wildcard
+                           ? host.ends_with(base::StrCat({".", canonical_host}))
+                           : host == canonical_host;
+  return matches ? IngressHostMatch::kPossible : IngressHostMatch::kNone;
+}
+
+// Recognize regexes limited to one literal first path segment. In every
+// other case the rule might match a managed path, even a single deep suffix.
+std::string_view LiteralIngressRoot(const std::string* path) {
+  if (!path || !path->starts_with("^/")) {
+    return {};
+  }
+  const std::string_view body = std::string_view(*path).substr(2);
+  const auto literal_char = [](char c) {
+    return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+  };
+  const auto root_len = static_cast<size_t>(
+      std::ranges::find_if_not(body, literal_char) - body.begin());
+  if (root_len == 0) {
+    return {};
+  }
+  const auto tail = body.substr(root_len);
+  const bool literal_path =
+      tail.starts_with('/') && tail.ends_with('$') &&
+      std::ranges::all_of(tail.substr(0, tail.size() - 1), [&](char c) {
+        return c == '/' || literal_char(c);
+      });
+  if (tail == "$" || tail == "/?$" || tail == "(/.*)?$" || tail == "/.*$" ||
+      literal_path) {
+    return body.substr(0, root_len);
+  }
+  return {};
 }
 
 std::optional<uint16_t> PortOrDefault(std::string_view raw, uint16_t fallback) {
@@ -78,7 +138,7 @@ bool BrowserHostService(const std::string* service) {
   }
   const GURL url(*service);
   return IsPlainOrigin(url) && url.SchemeIs("http") &&
-         (url.host_piece() == "localhost" || url.host_piece() == "127.0.0.1") &&
+         (url.host() == "localhost" || url.host() == "127.0.0.1") &&
          url.EffectiveIntPort() == 3017;
 }
 
@@ -146,7 +206,7 @@ GURL ConnectRemoteOrigin(std::string_view raw, std::string_view connect_host) {
   }
   const GURL url(raw);
   // A DNS root dot is equivalent for loop detection.
-  auto host = url.host_piece();
+  auto host = url.host();
   if (host.ends_with('.')) {
     host.remove_suffix(1);
   }
@@ -203,6 +263,7 @@ base::expected<ConnectRouteSettings, std::string> ReadConnectRouteSettings(
   if (!ValidHostname(result.host)) {
     return base::unexpected("Set up a valid public device hostname first.");
   }
+  result.host = base::ToLowerASCII(result.host);
   result.selected_backend = base::ToLowerASCII(get(kConnectBackendKey));
   if (result.selected_backend.empty()) {
     result.selected_backend = "local";
@@ -285,37 +346,48 @@ bool ConfigureConnectIngress(base::ListValue& ingress,
                              std::string_view host,
                              std::string_view service,
                              bool rewrite) {
-  base::DictValue* health = nullptr;
-  base::DictValue* api = nullptr;
-  bool found_host = false;
+  struct ManagedRule {
+    std::string_view path;
+    std::string_view first_segment;
+    base::DictValue* rule = nullptr;
+  };
+  auto managed = std::to_array<ManagedRule>({
+      {kHostPath, "host"}, {kHealthPath, "health"}, {kApiPath, "api"}});
   for (auto& value : ingress) {
     auto* rule = value.GetIfDict();
-    const auto* name = rule ? rule->FindString("hostname") : nullptr;
-    if (!name || !base::EqualsCaseInsensitiveASCII(*name, host)) {
+    if (!rule) {
+      return false;
+    }
+    const auto match = MatchIngressHost(rule->FindString("hostname"), host);
+    if (match == IngressHostMatch::kNone) {
       continue;
     }
     const auto* path = rule->FindString("path");
-    if (!path) {
-      continue;
+    if (match == IngressHostMatch::kExact && path) {
+      auto found =
+          std::ranges::find(managed, std::string_view(*path), &ManagedRule::path);
+      if (found != managed.end()) {
+        if (found->rule) {
+          return false;
+        }
+        found->rule = rule;
+        continue;
+      }
     }
-    if (*path == kHostPath) {
-      if (found_host || !BrowserHostService(rule->FindString("service"))) {
-        return false;
-      }
-      found_host = true;
-    } else if (*path == kHealthPath) {
-      if (health) {
-        return false;
-      }
-      health = rule;
-    } else if (*path == kApiPath) {
-      if (api) {
-        return false;
-      }
-      api = rule;
+    // Cloudflared takes the first matching rule. A broad or overlapping
+    // rule only shadows managed paths that have not been claimed yet.
+    const auto root = LiteralIngressRoot(path);
+    if (std::ranges::any_of(managed, [&](const ManagedRule& entry) {
+          return !entry.rule && (root.empty() || root == entry.first_segment);
+        })) {
+      return false;
     }
   }
-  if (!found_host || !health || !api) {
+  auto* host_rule = managed[0].rule;
+  auto* health = managed[1].rule;
+  auto* api = managed[2].rule;
+  if (!host_rule || !health || !api ||
+      !BrowserHostService(host_rule->FindString("service"))) {
     return false;
   }
   if (rewrite) {
