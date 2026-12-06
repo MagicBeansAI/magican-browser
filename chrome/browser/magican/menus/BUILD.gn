@@ -84,6 +84,11 @@ source_set("menus") {
     # extension_urls: the Web Store hosts no extension may script or capture.
     deps += [ "//extensions/common" ]
   }
+
+  # The token read follows the gateway root. That target is macOS and Linux.
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/host:token_files" ]
+  }
 }
 
 source_set("unit_tests") {

@@ -16,6 +16,19 @@ source_set("route_process") {
   deps = [ "//base" ]
 }
 
+source_set("token_files") {
+  sources = [
+    "token_files.cc",
+    "token_files.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//build:buildflag_header_h",
+    "//chrome/browser/magican/settings:core",
+    "//crypto",
+  ]
+}
+
 source_set("host") {
   sources = [
     "app_open_bridge.cc",
@@ -35,9 +48,8 @@ source_set("host") {
     "host_screen_capture.cc",
     "host_screen_capture.h",
     "native_route_reply.h",
-    "token_files.cc",
-    "token_files.h",
   ]
+  public_deps = [ ":token_files" ]
   deps = [
     ":route_process",
     "//base",

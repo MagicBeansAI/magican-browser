@@ -14,6 +14,7 @@
 #endif
 
 #include <string>
+#include <string_view>
 
 #include "base/files/file_path.h"
 #include "base/functional/function_ref.h"
@@ -27,6 +28,17 @@ struct GatewayTokens {
 };
 
 base::FilePath ResolveGatewayRuntimeRoot();
+
+// `root_dir` is MAGICIAN_ROOT_DIR and `storage_path` is MAGICIAN_STORAGE_PATH.
+// A non-empty env value wins, root dir first, before home is considered.
+// Otherwise an absolute settings runtime root wins over
+// `<home>/MagicianNotes`. An empty home with no env root yields an empty
+// path, and the settings value is not consulted.
+base::FilePath GatewayRuntimeRootFrom(std::string_view root_dir,
+                                      std::string_view storage_path,
+                                      std::string_view settings_runtime_root,
+                                      const base::FilePath& home);
+
 bool BrowserOwnsHostGateway(const base::FilePath& root);
 
 enum class TokenPublishError { kUnavailable, kOwnershipIgnored };

@@ -17,7 +17,11 @@
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/host/token_files.h"
+#endif
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
@@ -96,6 +100,14 @@ void OnOpenAnswered(std::unique_ptr<network::SimpleURLLoader> loader,
   }
 }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+std::optional<std::string> ReadGatewayToken() {
+  const base::FilePath path =
+      HostGatewayTokenPath(host::ResolveGatewayRuntimeRoot());
+  return ReadHostToken(path);
+}
+#endif
+
 void SendOpen(base::DictValue payload, std::optional<std::string> token) {
   if (!token) {
     LOG(WARNING) << "magican menus: no host gateway token in the run "
@@ -151,6 +163,16 @@ std::optional<std::string> ParseHostToken(std::string_view file_contents) {
 }
 
 void PostContextualAssistOpen(base::DictValue payload) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // The gateway root, not the browser.sock directory. A settings-only root
+  // still finds the published token. A missing file does not post.
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      base::BindOnce(&ReadGatewayToken),
+      base::BindOnce(&SendOpen, std::move(payload)));
+#else
   const base::FilePath run_directory = GetRunDirectory();
   if (run_directory.empty()) {
     LOG(WARNING) << "magican menus: the browser.sock run directory is not "
@@ -164,6 +186,7 @@ void PostContextualAssistOpen(base::DictValue payload) {
       base::BindOnce(&ReadHostToken,
                      run_directory.AppendASCII(kHostTokenFileName)),
       base::BindOnce(&SendOpen, std::move(payload)));
+#endif
 }
 
 }  // namespace magican::menus

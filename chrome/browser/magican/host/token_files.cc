@@ -100,34 +100,55 @@ std::optional<std::string> StageToken(int directory, std::string_view token) {
   return name;
 }
 
+std::string EnvRoot(base::Environment& env, base::cstring_view key) {
+  const auto value = env.GetVar(key);
+  return value ? TrimRoot(*value) : std::string();
+}
+
 }  // namespace
+
+base::FilePath GatewayRuntimeRootFrom(std::string_view root_dir,
+                                      std::string_view storage_path,
+                                      std::string_view settings_runtime_root,
+                                      const base::FilePath& home) {
+  if (const std::string root = TrimRoot(root_dir); !root.empty()) {
+    return base::FilePath(root);
+  }
+  if (const std::string root = TrimRoot(storage_path); !root.empty()) {
+    return base::FilePath(root);
+  }
+  if (home.empty()) {
+    return {};
+  }
+  if (const std::string root = TrimRoot(settings_runtime_root);
+      !root.empty()) {
+    const base::FilePath settings(root);
+    if (settings.IsAbsolute()) {
+      return settings;
+    }
+  }
+  return home.AppendASCII("MagicianNotes");
+}
 
 base::FilePath ResolveGatewayRuntimeRoot() {
   std::unique_ptr<base::Environment> env = base::Environment::Create();
-  constexpr base::cstring_view kRootVars[] = {"MAGICIAN_ROOT_DIR",
-                                              "MAGICIAN_STORAGE_PATH"};
-  for (const base::cstring_view key : kRootVars) {
-    if (const auto value = env->GetVar(key); value) {
-      std::string root = TrimRoot(*value);
-      if (!root.empty()) {
-        return base::FilePath(std::move(root));
-      }
-    }
+  const std::string root_dir = EnvRoot(*env, "MAGICIAN_ROOT_DIR");
+  const std::string storage_path = EnvRoot(*env, "MAGICIAN_STORAGE_PATH");
+  // An env root wins before home or the settings file is read.
+  if (!root_dir.empty() || !storage_path.empty()) {
+    return GatewayRuntimeRootFrom(root_dir, storage_path, "", {});
   }
   const base::FilePath home = HomeDirectory(*env);
   if (home.empty()) {
     return {};
   }
-  const auto config = settings::ReadConfigFile(
-      settings::ConfigPathForHome(home, settings::CurrentOsName()));
-  if (config.has_value()) {
-    const std::string value = settings::ReadRuntimeRoot(*config);
-    const base::FilePath root{TrimRoot(value)};
-    if (root.IsAbsolute()) {
-      return root;
-    }
+  std::string settings_root;
+  if (const auto config = settings::ReadConfigFile(
+          settings::ConfigPathForHome(home, settings::CurrentOsName()));
+      config.has_value()) {
+    settings_root = settings::ReadRuntimeRoot(*config);
   }
-  return home.AppendASCII("MagicianNotes");
+  return GatewayRuntimeRootFrom("", "", settings_root, home);
 }
 
 bool BrowserOwnsHostGateway(const base::FilePath& root) {

@@ -222,6 +222,27 @@ TEST(HostGatewayTest, LegacyAxStaysForwardedAndRejectsInvalidInput) {
   EXPECT_EQ(500, invalid_body->status);
 }
 
+TEST(HostGatewayTest, SettingsRootBeatsTheHomeNotesDirectory) {
+  const base::FilePath home("/Users/someone");
+  const base::FilePath notes = home.AppendASCII("MagicianNotes");
+  const base::FilePath settings("/Volumes/SettingsRoot");
+  EXPECT_EQ(notes, GatewayRuntimeRootFrom("", "", "", home));
+  EXPECT_EQ(notes, GatewayRuntimeRootFrom("", "", "relative/notes", home));
+  EXPECT_EQ(notes, GatewayRuntimeRootFrom("", "", "  notes  ", home));
+  EXPECT_EQ(settings, GatewayRuntimeRootFrom("", "", settings.value(), home));
+  EXPECT_EQ(settings, GatewayRuntimeRootFrom(
+                          "", "", "  /Volumes/SettingsRoot\n", home));
+  EXPECT_EQ(settings, GatewayRuntimeRootFrom("  ", "", settings.value(), home));
+  EXPECT_EQ(base::FilePath("/from/env"),
+            GatewayRuntimeRootFrom("/from/env", "/from/storage",
+                                   settings.value(), home));
+  EXPECT_EQ(base::FilePath("/from/storage"),
+            GatewayRuntimeRootFrom(" ", "/from/storage", settings.value(),
+                                   home));
+  EXPECT_EQ(notes, GatewayRuntimeRootFrom("\xFF", "", "", home));
+  EXPECT_TRUE(GatewayRuntimeRootFrom("", "", settings.value(), {}).empty());
+}
+
 TEST(HostGatewayTest, RuntimeRootComesFromDecodedSettings) {
   EXPECT_EQ("/Volumes/Data Folder",
             settings::ReadRuntimeRoot(

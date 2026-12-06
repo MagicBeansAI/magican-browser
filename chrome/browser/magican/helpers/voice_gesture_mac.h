@@ -12,6 +12,7 @@
 #include "base/apple/scoped_cftyperef.h"
 #include "base/functional/callback.h"
 #include "base/timer/timer.h"
+#include "chrome/browser/magican/helpers/assist_tap.h"
 #include "chrome/browser/magican/helpers/voice_broker.h"
 
 namespace magican::helpers {
@@ -20,9 +21,13 @@ namespace magican::helpers {
 // a candidate. The callback sees hold, release or cancel, never raw key data.
 class VoiceGestureTap {
  public:
+  // `assist_enabled` is false until this process owns the host gateway.
+  // A process that started while Desktop owned it does not grow a second tap.
   static std::unique_ptr<VoiceGestureTap> Create(
       bool right_option,
-      base::RepeatingCallback<void(VoiceGesture)> emit);
+      bool assist_enabled,
+      base::RepeatingCallback<void(VoiceGesture)> emit,
+      base::RepeatingCallback<void(AssistOpen)> assist);
   ~VoiceGestureTap();
 
   bool IsActive() const;
@@ -30,22 +35,29 @@ class VoiceGestureTap {
 
  private:
   VoiceGestureTap(bool right_option,
-                  base::RepeatingCallback<void(VoiceGesture)> emit);
+                  bool assist_enabled,
+                  base::RepeatingCallback<void(VoiceGesture)> emit,
+                  base::RepeatingCallback<void(AssistOpen)> assist);
   static CGEventRef Event(CGEventTapProxy proxy,
                           CGEventType type,
                           CGEventRef event,
                           void* context);
   void HandleEvent(CGEventType type, CGEventRef event);
+  void Apply(const AssistTapResult& result);
   void OnHold();
+  void OnMenu();
   void Cancel();
 
   const bool right_option_;
   base::RepeatingCallback<void(VoiceGesture)> emit_;
+  base::RepeatingCallback<void(AssistOpen)> assist_emit_;
+  AssistTapRecognizer assist_;
+  AssistMenuScheduler menu_schedule_;
   base::apple::ScopedCFTypeRef<CFMachPortRef> tap_;
   base::apple::ScopedCFTypeRef<CFRunLoopSourceRef> source_;
   base::OneShotTimer hold_;
+  base::OneShotTimer menu_;
   bool down_ = false;
-  bool engaged_ = false;
   bool recording_ = false;
 };
 
