@@ -82,6 +82,7 @@ source_set("unit_tests") {
     "macos_pairing_store_unittest.cc",
     "macos_replay_unittest.cc",
     "owner_store_unittest.cc",
+    "private_cua_daemon_unittest.cc",
   ]
   deps = [
     ":apps_owner",

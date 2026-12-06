@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -23,6 +24,7 @@
 #include "base/posix/eintr_wrapper.h"
 #include "base/process/kill.h"
 #include "base/process/launch.h"
+#include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "chrome/browser/magican/apps_owner/cua_artifact.h"
 #include "chrome/browser/magican/os/browser_accessibility_control_mac.h"
@@ -102,7 +104,38 @@ bool RemoveStaleSocket(const base::FilePath& path) {
   return HANDLE_EINTR(unlink(path.value().c_str())) == 0;
 }
 
+internal::CuaChildState WaitForOwnedChild(base::ProcessId pid,
+                                         base::TimeTicks deadline) {
+  for (;;) {
+    int status = 0;
+    const auto result = HANDLE_EINTR(waitpid(pid, &status, WNOHANG));
+    const auto state = internal::ClassifyCuaChildWait(pid, result, status);
+    const auto remaining = deadline - base::TimeTicks::Now();
+    if (state != internal::CuaChildState::kRunning ||
+        !remaining.is_positive()) {
+      return state;
+    }
+    base::PlatformThread::Sleep(std::min(remaining, base::Milliseconds(20)));
+  }
+}
+
 }  // namespace
+
+internal::CuaChildState internal::ClassifyCuaChildWait(
+    base::ProcessId child,
+    base::ProcessId waited,
+    int status) {
+  if (child <= 1) {
+    return CuaChildState::kUncertain;
+  }
+  if (waited == 0) {
+    return CuaChildState::kRunning;
+  }
+  if (waited == child && (WIFEXITED(status) || WIFSIGNALED(status))) {
+    return CuaChildState::kExited;
+  }
+  return CuaChildState::kUncertain;
+}
 
 PrivateCuaDaemon::PrivateCuaDaemon(
     base::ScopedFD lease,
@@ -121,7 +154,11 @@ PrivateCuaDaemon::PrivateCuaDaemon(
 PrivateCuaDaemon::~PrivateCuaDaemon() {
   liveness_.reset();
   if (process_.IsValid() &&
-      !process_.WaitForExitWithTimeout(base::TimeDelta(), nullptr)) {
+      WaitForOwnedChild(process_.Pid(), base::TimeTicks::Now()) ==
+          internal::CuaChildState::kRunning) {
+    // This is the fallback for startup failure or browser shutdown. Normal
+    // physical I/O uses StopAndWait and keeps both leases until it reaps the
+    // child. An interrupted teardown leaves the durable generation fenced.
     process_.Terminate(/*exit_code=*/1, /*wait=*/false);
     base::EnsureProcessTerminated(std::move(process_));
   }
@@ -193,17 +230,21 @@ bool PrivateCuaDaemon::StopAndWait(base::TimeTicks deadline) {
   if (!process_.IsValid()) {
     return true;
   }
-  const auto grace = std::clamp(deadline - base::TimeTicks::Now(),
-                                base::TimeDelta(), base::Milliseconds(250));
-  if (!process_.WaitForExitWithTimeout(grace, nullptr)) {
-    const auto remaining = deadline - base::TimeTicks::Now();
-    if (!remaining.is_positive()) {
+  using internal::CuaChildState;
+  const auto grace =
+      std::min(deadline, base::TimeTicks::Now() + base::Milliseconds(250));
+  const auto state = WaitForOwnedChild(process_.Pid(), grace);
+  if (state == CuaChildState::kUncertain) {
+    return false;
+  }
+  if (state == CuaChildState::kRunning) {
+    if (base::TimeTicks::Now() >= deadline) {
       return false;
     }
+    // The direct wait proved this PID is still our unreaped child. Only
+    // this owner reaps it, so it cannot be reused before this signal.
     process_.Terminate(/*exit_code=*/1, /*wait=*/false);
-    if (!process_.WaitForExitWithTimeout(
-            std::max(base::TimeDelta(), deadline - base::TimeTicks::Now()),
-            nullptr)) {
+    if (WaitForOwnedChild(process_.Pid(), deadline) != CuaChildState::kExited) {
       return false;
     }
   }

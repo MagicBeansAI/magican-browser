@@ -64,6 +64,18 @@ class PrivateCuaDaemon {
   base::apple::ScopedCFTypeRef<CFDataRef> cdhash_;
 };
 
+namespace internal {
+
+enum class CuaChildState { kRunning, kExited, kUncertain };
+
+// Classifies a waitpid(child, ..., WNOHANG) result without consulting a
+// second process lookup. Only reaping the exact child proves terminal exit.
+CuaChildState ClassifyCuaChildWait(base::ProcessId child,
+                                  base::ProcessId waited,
+                                  int status);
+
+}  // namespace internal
+
 }  // namespace magican::apps_owner
 
 #endif  // CHROME_BROWSER_MAGICAN_APPS_OWNER_PRIVATE_CUA_DAEMON_H_
