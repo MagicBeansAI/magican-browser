@@ -5,6 +5,8 @@
 source_set("apps_owner") {
   assert(is_mac)
   sources = [
+    "android_authority_control.cc",
+    "android_authority_control.h",
     "android_authority_document.cc",
     "android_authority_document.h",
     "android_authority_store.cc",

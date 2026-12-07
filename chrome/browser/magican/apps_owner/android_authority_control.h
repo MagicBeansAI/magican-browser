@@ -1,0 +1,41 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_APPS_OWNER_ANDROID_AUTHORITY_CONTROL_H_
+#define CHROME_BROWSER_MAGICAN_APPS_OWNER_ANDROID_AUTHORITY_CONTROL_H_
+
+#include <string>
+#include <string_view>
+
+#include "base/functional/function_ref.h"
+#include "base/types/expected.h"
+#include "base/values.h"
+#include "chrome/browser/magican/apps_owner/android_enrollment_control.h"
+
+namespace magican::apps_owner {
+
+enum class AndroidAuthorityControl {
+  kPropose,
+  kPending,
+  kConfirmProposal,
+  kBeginRecovery,
+  kConfirmRecovery,
+};
+
+using SendAndroidOwnerRequest =
+    base::FunctionRef<base::expected<std::string, std::string>(
+        SignedAndroidEnrollmentRequest)>;
+
+// Blocking. The caller admits a trusted This Mac click and pins the local
+// engine. Only the browser-owned review display is returned to Settings.
+base::DictValue RunAndroidAuthorityControl(
+    AndroidAuthorityControl action,
+    const base::DictValue& args,
+    std::string_view engine_origin,
+    base::FunctionRef<bool()> scope_current,
+    SendAndroidOwnerRequest send);
+
+}  // namespace magican::apps_owner
+
+#endif  // CHROME_BROWSER_MAGICAN_APPS_OWNER_ANDROID_AUTHORITY_CONTROL_H_

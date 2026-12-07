@@ -5,6 +5,8 @@
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -19,11 +21,14 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "chrome/browser/magican/apps_owner/android_authority_control.h"
 #include "chrome/browser/magican/apps_owner/android_bootstrap_state.h"
 #include "chrome/browser/magican/apps_owner/android_enrollment_control.h"
 #include "chrome/browser/magican/apps_owner/android_owner_status.h"
+#include "chrome/browser/magican/apps_owner/closed_object_json.h"
 #include "chrome/browser/magican/apps_owner/macos_pairing_dispatch.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
@@ -101,6 +106,11 @@ enum class Command {
   kAndroidEnrollmentBegin,
   kAndroidEnrollmentCancel,
   kAndroidEnrollmentTargets,
+  kAndroidProposalBegin,
+  kAndroidProposalPending,
+  kAndroidProposalConfirm,
+  kAndroidRecoveryBegin,
+  kAndroidRecoveryConfirm,
   kMacosPairingStatus,
   kMacosPairingBegin,
   kMacosPairingApprove,
@@ -144,6 +154,11 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"androidEnrollmentBegin", Command::kAndroidEnrollmentBegin},
       {"androidEnrollmentCancel", Command::kAndroidEnrollmentCancel},
       {"androidEnrollmentTargets", Command::kAndroidEnrollmentTargets},
+      {"androidProposalBegin", Command::kAndroidProposalBegin},
+      {"androidProposalPending", Command::kAndroidProposalPending},
+      {"androidProposalConfirm", Command::kAndroidProposalConfirm},
+      {"androidRecoveryBegin", Command::kAndroidRecoveryBegin},
+      {"androidRecoveryConfirm", Command::kAndroidRecoveryConfirm},
       {"macosPairingStatus", Command::kMacosPairingStatus},
       {"macosPairingBegin", Command::kMacosPairingBegin},
       {"macosPairingApprove", Command::kMacosPairingApprove},
@@ -200,6 +215,25 @@ std::optional<apps_owner::AndroidEnrollmentControl> AndroidEnrollmentCommand(
   }
 }
 
+std::optional<apps_owner::AndroidAuthorityControl> AndroidAuthorityCommand(
+    Command command) {
+  using apps_owner::AndroidAuthorityControl;
+  switch (command) {
+    case Command::kAndroidProposalBegin:
+      return AndroidAuthorityControl::kPropose;
+    case Command::kAndroidProposalPending:
+      return AndroidAuthorityControl::kPending;
+    case Command::kAndroidProposalConfirm:
+      return AndroidAuthorityControl::kConfirmProposal;
+    case Command::kAndroidRecoveryBegin:
+      return AndroidAuthorityControl::kBeginRecovery;
+    case Command::kAndroidRecoveryConfirm:
+      return AndroidAuthorityControl::kConfirmRecovery;
+    default:
+      return std::nullopt;
+  }
+}
+
 bool IsSetupTokenChange(Command command) {
   return command == Command::kSetupTokenSave ||
          command == Command::kSetupTokenClear;
@@ -219,7 +253,8 @@ bool AllowsCommand(SettingsSurface surface, Command command) {
       command == Command::kAndroidBootstrapStatus ||
       command == Command::kAndroidBootstrapBegin ||
       command == Command::kAndroidBootstrapConfirm ||
-      AndroidEnrollmentCommand(command) || IsMacosPairingCommand(command)) {
+      AndroidEnrollmentCommand(command) || AndroidAuthorityCommand(command) ||
+      IsMacosPairingCommand(command)) {
     return surface == SettingsSurface::kThisMac;
   }
   if (surface == SettingsSurface::kDropLite) {
@@ -293,6 +328,31 @@ bool ValidArgs(Command command, const base::DictValue& args) {
   if (command == Command::kAndroidBootstrapConfirm) {
     return args.size() == 2 + rebind_fields && args.FindString("bootstrapNonce") &&
            args.FindString("desktopIdentityFingerprint");
+  }
+  if (const auto authority = AndroidAuthorityCommand(command)) {
+    const auto bounded = [&](std::string_view name, size_t limit) {
+      const auto* value = args.FindString(name);
+      return value && !value->empty() && value->size() <= limit;
+    };
+    if (!bounded("origin", 4096)) {
+      return false;
+    }
+    using apps_owner::AndroidAuthorityControl;
+    switch (*authority) {
+      case AndroidAuthorityControl::kPropose:
+        return args.size() == 5 && bounded("targetRef", 192) &&
+               bounded("reviewGeneration", 20) && bounded("operation", 32) &&
+               args.FindList("allowedPackages");
+      case AndroidAuthorityControl::kPending:
+      case AndroidAuthorityControl::kBeginRecovery:
+        return args.size() == 1;
+      case AndroidAuthorityControl::kConfirmProposal:
+        return args.size() == 4 && bounded("proposalId", 192) &&
+               bounded("ownerGeneration", 20) && bounded("displayDigest", 71);
+      case AndroidAuthorityControl::kConfirmRecovery:
+        return args.size() == 3 && bounded("nonce", 192) &&
+               bounded("displayDigest", 71);
+    }
   }
   if (const auto enrollment = AndroidEnrollmentCommand(command)) {
     const auto* origin = args.FindString("origin");
@@ -737,6 +797,55 @@ base::expected<std::optional<std::string>, std::string> SignInLocally(
   return runtime::SignInOverSetupSocket(root, selected.spec(), login_json);
 }
 
+// Preserve the native review generation exactly across the JavaScript bridge.
+bool NormalizeAndroidTargetGenerations(std::string_view body,
+                                       base::DictValue& reply) {
+  constexpr std::array<std::string_view, 1> kReplyFields = {"targets"};
+  constexpr auto kTargetFields = std::to_array<std::string_view>({
+      "principal",
+      "workspace",
+      "target_ref",
+      "device_label",
+      "automation_identity_digest",
+      "owner_app_package",
+      "app_version_code",
+      "app_signing_sha256",
+      "apk_sha256",
+      "attestation_root_sha256",
+      "attestation_security_level",
+      "attestation_policy_digest",
+      "paired_at_ms",
+      "last_seen_ms",
+      "review_generation",
+      "reviewed_actions",
+      "reviewed_packages",
+  });
+  std::array<std::string_view, kReplyFields.size()> fields{};
+  auto* targets = reply.FindList("targets");
+  if (!targets ||
+      !apps_owner::ReadClosedObjectTokens(body, kReplyFields, fields)) {
+    return false;
+  }
+  const auto raw_targets =
+      apps_owner::ReadObjectArrayTokens(fields[0], targets->size());
+  if (!raw_targets || raw_targets->size() != targets->size()) {
+    return false;
+  }
+  for (size_t index = 0; index < targets->size(); ++index) {
+    std::array<std::string_view, kTargetFields.size()> raw{};
+    auto* target = (*targets)[index].GetIfDict();
+    uint64_t generation = 0;
+    if (!target ||
+        !apps_owner::ReadClosedObjectTokens((*raw_targets)[index],
+                                            kTargetFields, raw) ||
+        !base::StringToUint64(raw[14], &generation)) {
+      return false;
+    }
+    target->Set("review_generation", base::NumberToString(generation));
+  }
+  return true;
+}
+
 base::DictValue RunAndroidEnrollment(
     apps_owner::AndroidEnrollmentControl operation,
     const base::DictValue& args,
@@ -760,38 +869,84 @@ base::DictValue RunAndroidEnrollment(
   if (!prepared) {
     return SettingsUiError("Android owner authorization could not be prepared");
   }
-  const auto endpoint = selected->Resolve(base::StrCat(
-      {"/api/magician/v2/android-apps-owner", prepared->route}));
   if (edge::ReadSelectedSettingsEngine() != selected) {
     return SettingsUiError(kEngineUnavailable);
   }
   auto sessions = credential::CreateLoginKeychain();
   auto transport = credential::CreateUrlSessionTransport(/*direct=*/true);
-  const auto raw = credential::HandlePageBrokerFetch(
-      base::DictValue()
-          .Set("op", "fetch")
-          .Set("method", "POST")
-          .Set("url", endpoint.spec())
-          .Set("origin", url::Origin::Create(*selected).Serialize())
-          .Set("headers", base::DictValue().Set("content-type", "application/json"))
-          .Set("body", std::move(prepared->body)),
-      *origin, *sessions, *transport);
-  const auto response = DecodeServiceReply(raw);
-  if (!response.FindBool("ok").value_or(false)) {
-    return response;
+  const auto response = credential::FetchAndroidOwner(*origin, prepared->route,
+                                                      std::move(prepared->body),
+                                                      *sessions, *transport);
+  if (!response) {
+    return SettingsUiError(response.error());
   }
-  const auto status = response.FindInt("status").value_or(0);
-  if (status == 403) {
+  if (edge::ReadSelectedSettingsEngine() != selected) {
+    return SettingsUiError(kEngineUnavailable);
+  }
+  if (response->status == 401) {
+    return SettingsUiError("Sign in to the Magican server on this Mac first");
+  }
+  if (response->status == 403) {
     return SettingsUiError("Verify the Android owner identity on this Mac first");
   }
-  const auto* body = response.FindString("body");
-  constexpr size_t kMaxOwnerResponse = 2304 * 1024;
-  if (status < 200 || status >= 300 || !body || body->size() > kMaxOwnerResponse) {
+  if (response->status >= 300) {
     return SettingsUiError("Magican could not complete the Android owner request");
   }
-  auto reply = base::JSONReader::ReadDict(*body, base::JSON_PARSE_RFC);
+  auto reply = base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+  if (reply &&
+      operation == apps_owner::AndroidEnrollmentControl::kListTargets &&
+      !NormalizeAndroidTargetGenerations(*body, *reply)) {
+    reply.reset();
+  }
   return reply ? base::DictValue().Set("ok", true).Set("reply", std::move(*reply))
                : SettingsUiError("Magican returned an invalid Android owner reply");
+}
+
+base::DictValue RunAndroidAuthority(apps_owner::AndroidAuthorityControl action,
+                                    const base::DictValue& args,
+                                    const std::optional<GURL>& selected) {
+  if (!selected || !IsLoopback(*selected) ||
+      !url::Origin::Create(*selected).IsSameOriginWith(
+          GURL(*args.FindString("origin")))) {
+    return SettingsUiError(kEngineUnavailable);
+  }
+  const auto origin = credential::ParseApiOrigin(selected->spec());
+  if (!origin) {
+    return SettingsUiError(kEngineUnavailable);
+  }
+  const auto scope_current = [&] {
+    return edge::ReadSelectedSettingsEngine() == selected;
+  };
+  // Match Desktop's authenticated engine request in addition to the
+  // typed owner envelope. The transport cannot follow redirects or proxies.
+  auto sessions = credential::CreateLoginKeychain();
+  auto transport = credential::CreateUrlSessionTransport(/*direct=*/true);
+  return apps_owner::RunAndroidAuthorityControl(
+      action, args, url::Origin::Create(*selected).Serialize(), scope_current,
+      [&](apps_owner::SignedAndroidEnrollmentRequest request)
+          -> base::expected<std::string, std::string> {
+        if (!scope_current()) {
+          return base::unexpected(std::string(kEngineUnavailable));
+        }
+        auto response = credential::FetchAndroidOwner(*origin, request.route,
+                                                      std::move(request.body),
+                                                      *sessions, *transport);
+        if (!scope_current()) {
+          return base::unexpected(std::string(kEngineUnavailable));
+        }
+        if (!response) {
+          return base::unexpected(response.error());
+        }
+        if (response->status == 401) {
+          return base::unexpected(
+              std::string("Sign in to the Magican server on this Mac first."));
+        }
+        if (response->status >= 300) {
+          return base::unexpected(std::string(
+              "Magican could not complete the Android authority request."));
+        }
+        return std::move(response->body);
+      });
 }
 
 base::DictValue RunCuaDriverSetup(Command command,
@@ -923,6 +1078,9 @@ base::DictValue RunBlocking(Command command,
   }
   if (const auto enrollment = AndroidEnrollmentCommand(command)) {
     return RunAndroidEnrollment(*enrollment, args, selected);
+  }
+  if (const auto authority = AndroidAuthorityCommand(command)) {
+    return RunAndroidAuthority(*authority, args, selected);
   }
   if (command == Command::kEngineSignIn) {
     const GURL effective_origin = chrome::IsPackagedMagicanUiUrl(caller_origin)
@@ -1339,7 +1497,8 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
         *command != Command::kMacosPairingStatus) ||
        *command == Command::kAndroidBootstrapBegin ||
        *command == Command::kAndroidBootstrapConfirm ||
-       AndroidEnrollmentCommand(*command)) &&
+       AndroidEnrollmentCommand(*command) ||
+       AndroidAuthorityCommand(*command)) &&
       !frame.ConsumeTransientUserActivation()) {
     std::move(reply).Run(SettingsUiError("Select the owner action in This Mac"));
     return;

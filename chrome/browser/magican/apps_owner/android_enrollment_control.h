@@ -9,6 +9,8 @@
 #include <string>
 #include <string_view>
 
+#include "base/values.h"
+
 namespace magican::apps_owner {
 
 enum class AndroidEnrollmentControl {
@@ -30,6 +32,16 @@ std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidEnrollmentRequest(
     std::string_view trust_mode,
     std::string_view connection_mode,
     std::string_view enrollment_id);
+
+std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidProposalRequest(
+    const base::DictValue& args);
+std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidPendingRequest();
+std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidReceiptSubmission(
+    std::string_view committed_receipt);
+std::optional<SignedAndroidEnrollmentRequest>
+PrepareAndroidRecoveryChallengeRequest();
+std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidRecoverySubmission(
+    std::string_view signed_snapshot);
 
 }  // namespace magican::apps_owner
 

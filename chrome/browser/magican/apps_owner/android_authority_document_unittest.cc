@@ -10,6 +10,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "chrome/browser/magican/apps_owner/desktop_identity.h"
+#include "chrome/browser/magican/credential/credential_policy.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::apps_owner {
@@ -49,12 +50,15 @@ constexpr std::string_view kReceipt =
     R"json("desktop_identity_key_id":"desktop-identity:fixture",)json"
     R"json("desktop_identity_signature_hex":"8496cfd64a6d3615d8dd1b9aab2b9ee822a31b57a15c02fe7821771ebf4620f7123109d18582ce3a206cdb5581ed330c1a92cd8bb730cd074c773d0b8771370f"})json";
 
+DesktopIdentityMetadata TestIdentity() {
+  return {"desktop-identity:fixture",
+          "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "blake3:"
+          "e7c1858fbf4c5d673479499b88964c9138021538d0a3ec842b8f1b2c0ff92156"};
+}
+
 TEST(AndroidAuthorityDocumentTest, VerifiesSignedSavedHeadAtFullGeneration) {
-  const DesktopIdentityMetadata identity{
-      "desktop-identity:fixture",
-      "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-      "blake3:"
-      "e7c1858fbf4c5d673479499b88964c9138021538d0a3ec842b8f1b2c0ff92156"};
+  const auto identity = TestIdentity();
   constexpr std::string_view kReceiptDigest =
       "blake3:34914b70bce9162be8e12b65df02bf765b3c2ac6557b68bc803d27e33c8c3970";
   constexpr auto kGeneration = std::numeric_limits<uint64_t>::max();
@@ -83,6 +87,59 @@ TEST(AndroidAuthorityDocumentTest, VerifiesSignedSavedHeadAtFullGeneration) {
                                          "android:changed");
   EXPECT_FALSE(
       VerifyAndroidAuthorityDocument(changed, kGeneration, identity, 30000));
+}
+
+TEST(AndroidAuthorityDocumentTest, ReviewsExactProposalAtFullGeneration) {
+  const auto identity = TestIdentity();
+  const auto schema_end = kReceipt.find(R"(,"proposal_digest")");
+  const auto proposal_start = kReceipt.find(R"(,"proposal_id")");
+  const auto signing_start = kReceipt.find(R"(,"signed_at_ms")");
+  auto proposal = base::StrCat(
+      {kReceipt.substr(0, schema_end),
+       kReceipt.substr(proposal_start, signing_start - proposal_start), "}"});
+  const auto review = VerifyAndroidProposalForReview(proposal, identity, 1200);
+  ASSERT_TRUE(review);
+  EXPECT_EQ(review->generation, std::numeric_limits<uint64_t>::max());
+  const auto* displayed = review->display.FindString("owner_generation");
+  ASSERT_TRUE(displayed);
+  EXPECT_EQ(*displayed, "18446744073709551615");
+  EXPECT_EQ(review->digest,
+            "blake3:"
+            "60cc0a13e925233db260b85ad9f6b029124af0ef57fa149eb12d4bb92d903b8e");
+  EXPECT_FALSE(VerifyAndroidProposalForReview(proposal, identity, 2000));
+  base::ReplaceFirstSubstringAfterOffset(&proposal, 0, "com.example.reader",
+                                         "com.example.other");
+  EXPECT_FALSE(VerifyAndroidProposalForReview(proposal, identity, 1200));
+}
+
+TEST(AndroidAuthorityDocumentTest, ReviewsExactRecoveryChallenge) {
+  const auto identity = TestIdentity();
+  const auto signing_material = base::StrCat({
+      R"(["magician.android-apps-owner.recovery-display.v1",)",
+      R"(["magician.android-apps-owner.v1","recovery:fixture",")",
+      identity.fingerprint,
+      R"(",0,null,1000,2000]])",
+  });
+  const auto display_digest = base::StrCat(
+      {"blake3:", credential::Blake3DocumentHex(signing_material)});
+  auto challenge = base::StrCat({
+      R"({"schema":"magician.android-apps-owner.v1","recovery_nonce":"recovery:fixture",)",
+      R"("desktop_identity_digest":")",
+      identity.fingerprint,
+      R"(","known_owner_generation":0,"known_latest_receipt_digest":null,)",
+      R"("issued_at_ms":1000,"expires_at_ms":2000,"display_digest":")",
+      display_digest,
+      R"("})",
+  });
+  const auto review = VerifyAndroidRecoveryForReview(challenge, identity, 1200);
+  ASSERT_TRUE(review);
+  const auto* generation = review->display.FindString("known_owner_generation");
+  ASSERT_TRUE(generation);
+  EXPECT_EQ(*generation, "0");
+  EXPECT_FALSE(VerifyAndroidRecoveryForReview(challenge, identity, 2000));
+  base::ReplaceFirstSubstringAfterOffset(&challenge, 0, "recovery:fixture",
+                                         "recovery:changed");
+  EXPECT_FALSE(VerifyAndroidRecoveryForReview(challenge, identity, 1200));
 }
 
 }  // namespace

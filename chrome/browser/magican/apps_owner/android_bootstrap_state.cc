@@ -525,6 +525,27 @@ void ServeAndroidBootstrap(int socket) {
   }
 }
 
+bool HasPendingAndroidBootstrap(const OwnerStore& owner,
+                                const DesktopIdentityMetadata& identity,
+                                const AndroidOwnerHighWater& high_water,
+                                int64_t now) {
+  {
+    auto& state = State();
+    base::AutoLock lock(state.lock);
+    if (state.offer && Fresh(*state.offer, now)) {
+      return true;
+    }
+  }
+  const auto directory = owner.app_data().OpenPrivateChild(kStoreDirectory);
+  if (!directory) {
+    return true;
+  }
+  const auto replay = LoadReplay(*directory, identity, high_water, now);
+  // Signing changes the head a rebind is authorized against. Wait for its
+  // durable finalization even after its in-memory approval has been consumed.
+  return !replay || (*replay && (**replay).finalized_json == "null");
+}
+
 base::DictValue ReadAndroidBootstrapOffer() {
   const auto owner = OwnerStore::OpenForBrowser();
   if (!owner) {
