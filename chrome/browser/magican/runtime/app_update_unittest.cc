@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/runtime/app_update.h"
 
+#include <fcntl.h>
+
 #include <array>
 #include <string>
 #include <string_view>
@@ -11,11 +13,14 @@
 
 #include "base/base64.h"
 #include "base/containers/span.h"
+#include "base/files/scoped_file.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/json/json_writer.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/app_update_key.h"
 #include "chrome/browser/magican/runtime/image_update.h"
+#include "chrome/common/magican_update_launch_lock.h"
 #include "crypto/keypair.h"
 #include "crypto/sign.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -241,6 +246,57 @@ TEST(MagicanAppUpdate, RefusesExchangeWithoutARecordAndRearmsAfterFailure) {
     EXPECT_EQ(writes, record_writable ? (std::vector{kSwapping, kReady})
                                       : (std::vector{kSwapping}));
   }
+}
+
+TEST(MagicanAppUpdate, LaunchAfterTheLastProcessCheckWaitsForExchange) {
+  base::ScopedTempDir directory;
+  ASSERT_TRUE(directory.CreateUniqueTempDir());
+  const auto& parent = directory.GetPath().value();
+  base::ScopedFD current(
+      open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  base::ScopedFD launch(
+      open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  ASSERT_TRUE(current.is_valid() && launch.is_valid());
+  ASSERT_EQ(MagicanUpdateFlock(current.get(), LOCK_SH), 0);
+  ASSERT_EQ(MagicanUpdateFlock(launch.get(), LOCK_SH | LOCK_NB), 0);
+  EXPECT_NE(MagicanUpdateFlock(current.get(), LOCK_EX | LOCK_NB), 0);
+  ASSERT_EQ(MagicanUpdateFlock(launch.get(), LOCK_UN), 0);
+  ASSERT_EQ(MagicanUpdateFlock(current.get(), LOCK_EX | LOCK_NB), 0);
+  // A launch that enters after the process check, before the rename, cannot
+  // enter the versioned framework while this descriptor remains exclusive.
+  EXPECT_NE(MagicanUpdateFlock(launch.get(), LOCK_SH | LOCK_NB), 0);
+  current.reset();
+  EXPECT_EQ(MagicanUpdateFlock(launch.get(), LOCK_SH | LOCK_NB), 0);
+}
+
+TEST(MagicanAppUpdate, RetiresVerifiedStageSupersededByManualInstallOrFeed) {
+  using enum AppUpdateStageAction;
+  const base::Version a("158.0.8127.88");
+  const base::Version b("158.0.8127.89");
+  const base::Version c("158.0.8127.90");
+  const base::Version d("158.0.8127.91");
+  const AppUpdateRecord ready(AppUpdatePhase::kReady, b,
+                              base::FilePath("/Applications/Magican.app"));
+  EXPECT_EQ(DecideAppUpdateStage(&ready, b, c, true, b), kRetire);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, c, d, true, b), kRetire);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, a, c, true, b), kRetire);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, a, b, true, b), kReuse);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, a, c, false, std::nullopt), kDownload);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, b, c, true, a), kRefuse);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, b, c, true, std::nullopt), kRefuse);
+  EXPECT_EQ(DecideAppUpdateStage(nullptr, b, c, true, b), kRefuse);
+}
+
+TEST(MagicanAppUpdate, ClearsMovedPreparingReceiptOnlyWithNoArtifacts) {
+  AppUpdateRecord record(AppUpdatePhase::kPreparing,
+                         base::Version("158.0.8127.89"),
+                         base::FilePath("/Applications/Old Magican.app"));
+  EXPECT_TRUE(CanClearMovedAppUpdatePreparation(record, false));
+  EXPECT_FALSE(CanClearMovedAppUpdatePreparation(record, true));
+  record.phase = AppUpdatePhase::kReady;
+  EXPECT_FALSE(CanClearMovedAppUpdatePreparation(record, false));
+  record.phase = AppUpdatePhase::kSwapping;
+  EXPECT_FALSE(CanClearMovedAppUpdatePreparation(record, false));
 }
 
 }  // namespace

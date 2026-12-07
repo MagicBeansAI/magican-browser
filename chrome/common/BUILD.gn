@@ -136,6 +136,12 @@ source_set("magican_features") {
   public_deps = [ "//base" ]
 }
 
+if (is_mac) {
+  source_set("magican_update_launch_lock") {
+    sources = [ "magican_update_launch_lock.h" ]
+  }
+}
+
 group("common") {
   public_deps = [
     ":common_lib",

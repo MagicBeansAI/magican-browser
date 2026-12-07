@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <cstdlib>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -33,12 +34,15 @@
 #include "base/posix/eintr_wrapper.h"
 #include "base/process/process_handle.h"
 #include "base/process/process_iterator.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/desktop_retire/retire_files.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/runtime/tool_runner.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_update_launch_lock.h"
+#include "components/version_info/version_info.h"
 #include "crypto/hash.h"
 
 namespace magican::runtime {
@@ -265,17 +269,42 @@ bool DropQuarantine(const base::FilePath& bundle) {
   return entries.GetError() == base::File::FILE_OK;
 }
 
+int LaunchLockDescriptor(const base::FilePath& bundle) {
+  const char* descriptor = std::getenv(MAGICAN_UPDATE_LAUNCH_LOCK_FD);
+  int fd = -1;
+  if (!descriptor || !base::StringToInt(descriptor, &fd) || fd < 0) {
+    return -1;
+  }
+  const int flags = fcntl(fd, F_GETFD);
+  struct stat locked;
+  struct stat parent;
+  if (flags < 0 || (flags & FD_CLOEXEC) == 0 || fstat(fd, &locked) != 0 ||
+      !S_ISDIR(locked.st_mode) ||
+      stat(bundle.DirName().value().c_str(), &parent) != 0 ||
+      locked.st_dev != parent.st_dev || locked.st_ino != parent.st_ino) {
+    return -1;
+  }
+  return fd;
+}
+
 bool AnotherBrowserIsRunning(const base::FilePath& bundle) {
   const auto executable =
       base::GetProcessExecutablePath(base::GetCurrentProcessHandle());
   if (executable.empty() || !bundle.IsParent(executable)) {
     return true;
   }
-  base::NamedProcessIterator candidates(executable.BaseName().value(), nullptr);
-  while (const auto* entry = candidates.NextProcessEntry()) {
-    if (entry->pid() != base::GetCurrentProcId() &&
-        base::GetProcessExecutablePath(entry->pid()) == executable) {
-      return true;
+  const std::string names[] = {executable.BaseName().value(),
+                               "Magican Fenced Browser"};
+  for (const auto& name : names) {
+    base::NamedProcessIterator candidates(name, nullptr);
+    while (const auto* entry = candidates.NextProcessEntry()) {
+      if (entry->pid() == base::GetCurrentProcId()) {
+        continue;
+      }
+      const auto path = base::GetProcessExecutablePath(entry->pid());
+      if (path.empty() || bundle.IsParent(path)) {
+        return true;
+      }
     }
   }
   return false;
@@ -339,6 +368,11 @@ AppUpdatePreparation PrepareAppUpdate(const base::FilePath& bundle,
     result.offer_manual_download = true;
     return result;
   }
+  if (LaunchLockDescriptor(bundle) < 0) {
+    result.error = "This app location does not support coordinated updates.";
+    result.offer_manual_download = true;
+    return result;
+  }
   const auto receipt = ReceiptPath();
   base::ScopedFD lease = TakeUpdateLease(receipt, true);
   if (!lease.is_valid()) {
@@ -350,35 +384,47 @@ AppUpdatePreparation PrepareAppUpdate(const base::FilePath& bundle,
     result.error = "The installed browser changed during the update check.";
     return result;
   }
-  const auto prior = ReadRecord(receipt);
-  if ((Present(receipt) && !prior) ||
-      (prior &&
-       (prior->bundle != bundle || prior->phase == AppUpdatePhase::kSwapped)) ||
-      Present(AppUpdatePreviousPath(bundle))) {
+  auto prior = ReadRecord(receipt);
+  if ((Present(receipt) && !prior) || Present(AppUpdatePreviousPath(bundle))) {
     result.error = "A previous app update needs to finish before installing.";
     return result;
   }
+  if (prior && prior->bundle != bundle) {
+    const auto& old_bundle = prior->bundle;
+    if (!CanClearMovedAppUpdatePreparation(
+            *prior, Present(old_bundle) ||
+                        Present(AppUpdateStagedPath(old_bundle)) ||
+                        Present(AppUpdatePreviousPath(old_bundle))) ||
+        !base::DeleteFile(receipt)) {
+      result.error = "A previous app update belongs to another installation.";
+      return result;
+    }
+    prior.reset();
+  }
   const auto staged = AppUpdateStagedPath(bundle);
-  if (Present(staged)) {
-    const auto version = SignedBundleVersion(staged);
-    if (!prior || !version || *version != prior->version ||
-        *version <= *current) {
-      result.error = "The existing staged app update could not be verified.";
+  const bool stage_exists = Present(staged);
+  const auto version =
+      stage_exists ? SignedBundleVersion(staged) : std::nullopt;
+  const auto action =
+      DecideAppUpdateStage(prior ? &*prior : nullptr, *current, asset.version,
+                           stage_exists, version);
+  if (action == AppUpdateStageAction::kRefuse) {
+    result.error = "The existing app update could not be reconciled.";
+    return result;
+  }
+  if (action == AppUpdateStageAction::kReuse) {
+    AppUpdateRecord ready(AppUpdatePhase::kReady, asset.version, bundle);
+    if (!DropQuarantine(staged) || !WriteRecord(receipt, ready)) {
+      result.error = "Could not prepare the verified staged app update.";
       return result;
     }
-    if (*version == asset.version && DropQuarantine(staged)) {
-      AppUpdateRecord ready(AppUpdatePhase::kReady, *version, bundle);
-      if (!WriteRecord(receipt, ready)) {
-        result.error = kRecordError;
-        return result;
-      }
-      result.install.emplace(std::move(ready), receipt, std::move(lease));
-      return result;
-    }
-    if (!RetireVerifiedBundle(staged)) {
-      result.error = "Could not clear the previous staged app update.";
-      return result;
-    }
+    result.install.emplace(std::move(ready), receipt, std::move(lease));
+    return result;
+  }
+  if (action == AppUpdateStageAction::kRetire &&
+      !RetireVerifiedBundle(staged)) {
+    result.error = "Could not clear the previous staged app update.";
+    return result;
   }
   base::FilePath cache;
   if (!base::apple::GetUserDirectory(NSCachesDirectory, &cache)) {
@@ -482,10 +528,21 @@ void SwapAppUpdateAtExit(AppUpdateInstall install) {
   const auto old_version = SignedBundleVersion(bundle);
   if (!prior || prior->phase != AppUpdatePhase::kReady ||
       prior->version != install.record.version || prior->bundle != bundle ||
-      !old_version || *old_version >= install.record.version ||
+      old_version != version_info::GetVersion() ||
+      *old_version >= install.record.version ||
       SignedBundleVersion(staged) != install.record.version ||
       AppUpdatePreflightRefusal(ReadPreflight(bundle, false)) ||
-      Present(previous) || AnotherBrowserIsRunning(bundle)) {
+      Present(previous)) {
+    LOG(WARNING) << "Magican app update remains staged";
+    return;
+  }
+  // Upgrade the descriptor owned by this launcher. It remains exclusive
+  // until process exit, including the receipt write and exchange. A new
+  // launch can enter its thin launcher but cannot load the framework yet.
+  const int launch_lock = LaunchLockDescriptor(bundle);
+  if (launch_lock < 0 ||
+      MagicanUpdateFlock(launch_lock, LOCK_EX | LOCK_NB) != 0 ||
+      AnotherBrowserIsRunning(bundle)) {
     LOG(WARNING) << "Magican app update remains staged";
     return;
   }

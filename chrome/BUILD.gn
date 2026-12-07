@@ -550,6 +550,8 @@ if (is_win) {
     }
   }
 
+  use_magican_update_launcher = chrome_mac_bundle_id == "ai.magicbeans.magican"
+
   mac_app_bundle("chrome_app") {
     # Magican: The full name gives the browser a distinct .app filename.
     output_name = chrome_product_full_name
@@ -561,22 +563,28 @@ if (is_win) {
       "CHROMIUM_CREATOR=$chrome_mac_creator_code",
     ]
 
-    sources = [ "app/chrome_exe_main_mac.c" ]
-
     deps = [
       "//base:compiler_specific",
       "//build:branding_buildflags",
       "//build/config/compiler:compiler_buildflags",
       "//chrome/common:buildflags",
-      "//content/public/app:aperitif",
     ]
 
-    # Links the framework's shared library directly, after libaperitif, so
-    # that the framework's load command follows libaperitif's. `+link` can't
-    # be used: it adds the framework as `-framework`, which the Apple link
-    # rule places before all shared libraries. The framework itself is copied
-    # into the bundle by `:chrome_versioned_bundle_data` in `bundle_deps`.
-    deps += [ ":chrome_framework+link_nested" ]
+    if (use_magican_update_launcher) {
+      sources = [ "app/magican_update_launcher_mac.c" ]
+      deps += [
+        "//chrome/common:magican_update_launch_lock",
+        "//chrome/common:version_header",
+      ]
+    } else {
+      sources = [ "app/chrome_exe_main_mac.c" ]
+      # Link the framework after Apéritif. A -framework input would precede
+      # the dylib and reverse their initialization order.
+      deps += [
+        "//content/public/app:aperitif",
+        ":chrome_framework+link_nested",
+      ]
+    }
 
     bundle_deps = [
       ":chrome_app_strings_bundle_data",
@@ -629,14 +637,11 @@ if (is_win) {
   if (!is_chrome_branded) {
     # Magican (T5; C1, 4 Dec 05:50): the fenced headless browser,
     # <app>/Contents/Helpers/Magican Fenced Browser.app. A browser-process
-    # app, not a child helper: the main executable (chrome_exe_main_mac.c,
-    # Aperitif) under its own bundle ID and code-signing identifier
+    # app, not a child helper: the browser launcher under its own bundle ID
+    # and code-signing identifier
     # (<bundle id>.fenced), LSUIElement and with no URL or document types,
     # so Launch Services never routes links to it. It runs the outer app's
-    # framework: the framework and libaperitif load commands are rewritten
-    # from @executable_path/../Frameworks to
-    # @executable_path/../../../../Frameworks (MacOS -> Contents -> fenced
-    # app -> Helpers -> the outer Contents). Signed by
+    # framework, resolving it relative to the outer app. Signed by
     # //chrome/installer/mac/signing/parts.py ('magican-fenced-browser').
     _fenced_framework_dir = "$chrome_framework_name.framework/Versions/$chrome_version_full"
 
@@ -655,19 +660,27 @@ if (is_win) {
       info_plist_target = ":magican_fenced_browser_plist"
       extra_substitutions = [ "CHROMIUM_BUNDLE_ID=$chrome_mac_bundle_id" ]
 
-      sources = [ "app/chrome_exe_main_mac.c" ]
-
       deps = [
         "//base:compiler_specific",
         "//build:branding_buildflags",
         "//build/config/compiler:compiler_buildflags",
         "//chrome/common:buildflags",
-        "//content/public/app:aperitif",
       ]
 
-      # After libaperitif, as for :chrome_app, so the framework's load command
-      # follows libaperitif's.
-      deps += [ ":chrome_framework+link_nested" ]
+      if (use_magican_update_launcher) {
+        sources = [ "app/magican_update_launcher_mac.c" ]
+        defines = [ "MAGICAN_FENCED_LAUNCHER" ]
+        deps += [
+          "//chrome/common:magican_update_launch_lock",
+          "//chrome/common:version_header",
+        ]
+      } else {
+        sources = [ "app/chrome_exe_main_mac.c" ]
+        deps += [
+          "//content/public/app:aperitif",
+          ":chrome_framework+link_nested",
+        ]
+      }
 
       ldflags = []
       if (is_component_build) {
@@ -676,7 +689,7 @@ if (is_win) {
           "-Wl,-rpath,@executable_path/../../../../Frameworks/$_fenced_framework_dir/Libraries",
         ]
         data_deps = [ ":chrome_framework" ]
-      } else {
+      } else if (!use_magican_update_launcher) {
         ldflags += [ "-Wcrl,installnametool,-change,@executable_path/../Frameworks/$_fenced_framework_dir/Libraries/libaperitif.dylib,@executable_path/../../../../Frameworks/$_fenced_framework_dir/Libraries/libaperitif.dylib,-change,@executable_path/../Frameworks/$_fenced_framework_dir/$chrome_framework_name,@executable_path/../../../../Frameworks/$_fenced_framework_dir/$chrome_framework_name" ]
       }
 
@@ -709,10 +722,16 @@ if (is_win) {
 
         # Do not --allow more libraries here without consulting with the
         # security team (security-dev@chromium.org).
-        "--allow",
-        "@executable_path/../Frameworks/$chrome_framework_name.framework/Versions/$chrome_framework_version/Libraries/libaperitif.dylib",
-        "--allow",
-        "@executable_path/../Frameworks/$chrome_framework_name.framework/Versions/$chrome_framework_version/$chrome_framework_name",
+      ]
+      if (!use_magican_update_launcher) {
+        args += [
+          "--allow",
+          "@executable_path/../Frameworks/$chrome_framework_name.framework/Versions/$chrome_framework_version/Libraries/libaperitif.dylib",
+          "--allow",
+          "@executable_path/../Frameworks/$chrome_framework_name.framework/Versions/$chrome_framework_version/$chrome_framework_name",
+        ]
+      }
+      args += [
         "--allow",
         "/usr/lib/libSystem.B.dylib",
       ]

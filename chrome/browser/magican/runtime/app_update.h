@@ -101,6 +101,25 @@ base::FilePath AppUpdatePreviousPath(const base::FilePath& bundle);
 std::optional<std::string> EncodeAppUpdateRecord(const AppUpdateRecord& record);
 std::optional<AppUpdateRecord> DecodeAppUpdateRecord(std::string_view json);
 
+enum class AppUpdateStageAction {
+  kDownload,
+  kReuse,
+  kRetire,
+  kRefuse,
+};
+
+// The caller has excluded unknown receipts and a .previous artifact. A
+// present stage is managed only if its verified version matches the receipt.
+AppUpdateStageAction DecideAppUpdateStage(
+    const AppUpdateRecord* prior,
+    const base::Version& installed,
+    const base::Version& offered,
+    bool stage_exists,
+    const std::optional<base::Version>& staged_version);
+
+bool CanClearMovedAppUpdatePreparation(const AppUpdateRecord& prior,
+                                       bool prior_path_occupied);
+
 // The caller holds the install lease and has verified both bundles. The
 // exchange keeps a bootable bundle at the public path across interruption.
 struct AppUpdateCommitOps {

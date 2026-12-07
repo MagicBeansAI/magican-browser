@@ -225,6 +225,41 @@ std::optional<AppUpdateRecord> DecodeAppUpdateRecord(std::string_view json) {
   return AppUpdateRecord(*phase, std::move(version), std::move(bundle));
 }
 
+AppUpdateStageAction DecideAppUpdateStage(
+    const AppUpdateRecord* prior,
+    const base::Version& installed,
+    const base::Version& offered,
+    bool stage_exists,
+    const std::optional<base::Version>& staged_version) {
+  using enum AppUpdateStageAction;
+  if (prior && prior->phase == AppUpdatePhase::kSwapped) {
+    return kRefuse;
+  }
+  if (!stage_exists) {
+    // An interrupted discard can leave an old ready receipt and no staged
+    // bundle. There is no artifact to touch, so a new download can proceed.
+    return prior && prior->phase == AppUpdatePhase::kSwapping &&
+                   installed >= prior->version
+               ? kRefuse
+               : kDownload;
+  }
+  if (!prior || !staged_version || *staged_version != prior->version) {
+    return kRefuse;
+  }
+  // Following a successful exchange, .update holds the previous, older
+  // app. A version matching the receipt is therefore still a verified
+  // pre-exchange stage. A manual install may already have superseded it.
+  if (*staged_version > installed && *staged_version == offered) {
+    return kReuse;
+  }
+  return kRetire;
+}
+
+bool CanClearMovedAppUpdatePreparation(const AppUpdateRecord& prior,
+                                       bool prior_path_occupied) {
+  return prior.phase == AppUpdatePhase::kPreparing && !prior_path_occupied;
+}
+
 bool CommitPreparedAppUpdate(AppUpdateRecord record,
                              const AppUpdateCommitOps& ops) {
   if (record.phase != AppUpdatePhase::kReady) {
