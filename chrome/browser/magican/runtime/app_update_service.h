@@ -67,7 +67,10 @@ class AppUpdateService {
 
   void MaybeFinalizeOnStartup();
   void Check(Factory factory, CheckCallback callback);
-  void Apply(Factory factory, Progress progress, ApplyCallback callback);
+  void Apply(Factory factory,
+             Progress progress,
+             ApplyCallback callback,
+             std::string expected_version = {});
   bool RestartPending() const;
 
  private:
@@ -86,6 +89,7 @@ class AppUpdateService {
   void FinishCheck(AppUpdateCheckState state);
   void OnApplyCheck(Factory factory,
                     Progress progress,
+                    std::string expected_version,
                     AppUpdateCheckState state);
   void OnPrepared(Factory factory,
                   Progress progress,

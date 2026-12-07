@@ -24,6 +24,7 @@
 #include "chrome/browser/magican/runtime/container_update.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/env_file.h"
+#include "chrome/browser/magican/runtime/image_update.h"
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/runtime/port_check.h"
@@ -178,6 +179,12 @@ class RuntimeLifecycleService {
                  scoped_refptr<network::SharedURLLoaderFactory> factory,
                  ReplyCallback callback);
 
+  // The scheduler enters the same mutation path with the checked image and
+  // an explicit source. Scheduled admission never reads the LAN owner.
+  void RunOfferedContainerUpdate(ContainerUpdateOffer offer,
+                                 ContainerUpdateSource source,
+                                 base::OnceCallback<void(bool)> callback);
+
   // This Mac's local remote-device Settings. The read coalesces like status.
   // A switch runs with the runtime owner and lease through tunnel verification
   // and saving the local environment selection.
@@ -220,7 +227,16 @@ class RuntimeLifecycleService {
                                      ReplyCallback callback);
   void UninstallLeased(UninstallRequest request, ReplyCallback callback);
   void SaveEnvironmentValueLeased(EnvValueEdit edit, ReplyCallback callback);
-  void RunUpdateLeased(UpdateType type, Factory factory, ReplyCallback callback);
+  void RunContainerUpdate(UpdateType type,
+                          Factory factory,
+                          std::optional<ContainerUpdateOffer> offer,
+                          ContainerUpdateSource source,
+                          ReplyCallback callback);
+  void RunUpdateLeased(UpdateType type,
+                       Factory factory,
+                       std::optional<ContainerUpdateOffer> offer,
+                       ContainerUpdateSource source,
+                       ReplyCallback callback);
   void OnContainerUpdateDone(UpdateType type,
                              Factory factory,
                              ReplyCallback callback,

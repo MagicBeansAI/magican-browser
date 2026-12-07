@@ -46,6 +46,7 @@ struct AppUpdateAsset {
 struct AppUpdateCheckState {
   std::string version;
   std::string error;
+  bool feed_checked = false;
 };
 
 // Refuses the release placeholder before constructing an Ed25519 key.

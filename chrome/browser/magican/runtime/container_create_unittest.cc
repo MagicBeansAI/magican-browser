@@ -1404,6 +1404,30 @@ TEST(MagicanContainerUpdate, AFailedPullRestoresTheReferenceAndStops) {
   EXPECT_TRUE(host.pauses.empty());
 }
 
+TEST(MagicanContainerUpdate, StaleOfferStopsBeforeReadingKeysOrReplacing) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0), Exited(0), Exited(0, "[]"), Exited(0)});
+  const std::string offered_digest = "sha256:" + std::string(64, 'a');
+  const auto progress = StartContainerUpdate(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
+      [] {
+        ADD_FAILURE() << "The image offer changed before key access";
+        return ReadBothKeys();
+      },
+      offered_digest);
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kFinished);
+  EXPECT_EQ(progress.answer,
+            base::unexpected(std::string(
+                "Backend update stopped during preparation: "
+                "The pulled backend image does not match the offer")));
+  ASSERT_EQ(cli.calls().size(), 4u);
+  EXPECT_EQ(cli.calls()[2], DockerImageDigestArgs(kImage));
+  EXPECT_EQ(cli.calls()[3], TagBack());
+  EXPECT_EQ(host.env_file_writes, 0);
+}
+
 // prepare_keyring (updater.rs:204): keys that cannot be read stop the update
 // where the pull's failure does.
 TEST(MagicanContainerUpdate, UnreadableKeysStopBeforeTheOldContainer) {

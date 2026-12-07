@@ -191,7 +191,7 @@ class Parser {
         read_arming_tables_ && (key == "voice" || key == "orb");
     if (read_route_tables_ && section_.empty() && StartsWith("{") &&
         (key == "general" || key == "network" || key == "host_gateway" ||
-         arming_table)) {
+         key == "updates" || arming_table)) {
       return section_names_.insert(key).second && seen_.insert(key).second &&
              ParseInlineTable(key) && RestOfLineIsComment();
     }
@@ -1635,6 +1635,31 @@ std::optional<bool> ReadGeneralBoolean(std::string_view on_disk,
 
 std::optional<bool> ReadLaunchAtLogin(std::string_view on_disk) {
   return ReadGeneralBoolean(on_disk, "launch_at_login", std::nullopt);
+}
+
+std::optional<UpdatePreferences> ReadUpdatePreferences(
+    std::string_view on_disk) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes) {
+    return std::nullopt;
+  }
+  const auto doc =
+      Parser(std::string(on_disk), /*read_route_tables=*/true).Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc) ||
+      FindKey(*doc, "", "updates")) {
+    return std::nullopt;
+  }
+  for (const Section& section : doc->sections) {
+    if (section.array_table && section.name == "updates") {
+      return std::nullopt;
+    }
+  }
+  UpdatePreferences preferences;
+  if (!ApplyBool(*doc, &preferences.auto_check, "updates", "auto_check") ||
+      !ApplyBool(*doc, &preferences.auto_update_container, "updates",
+                 "auto_update_container")) {
+    return std::nullopt;
+  }
+  return preferences;
 }
 
 bool ShouldReconcileLaunchAtLogin(std::optional<bool> requested,

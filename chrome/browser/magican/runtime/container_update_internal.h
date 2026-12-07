@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_RUNTIME_CONTAINER_UPDATE_INTERNAL_H_
 
 #include <string>
+#include <string_view>
 
 #include "base/functional/function_ref.h"
 #include "base/types/expected.h"
@@ -34,7 +35,8 @@ ContainerUpdateProgress StartContainerUpdate(
     const RuntimeConfig& config,
     const ContainerCreateConfig& create,
     const ContainerRecord& previous,
-    ContainerUpdateKeysReader read_keys);
+    ContainerUpdateKeysReader read_keys,
+    std::string_view expected_digest = {});
 
 // Recover using the original tool, configuration and API-key reader.
 ContainerUpdateProgress RecoverContainerUpdate(

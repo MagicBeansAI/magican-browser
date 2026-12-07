@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/containers/flat_map.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -225,7 +226,6 @@ class MagicanShellController : public ProfileManagerObserver,
     kStart,
     kStop,
     kRestart,
-    kCheckForUpdates,
   };
 #if BUILDFLAG(IS_MAC)
   static const char* TrayLifecycleName(TrayLifecycle which);
@@ -249,6 +249,10 @@ class MagicanShellController : public ProfileManagerObserver,
   void RefreshTraySurfaceActions();
   void ApplyTrayRuntimeAvailability(bool lifecycle, bool backend);
   void RunTrayBackend(bool restart);
+  void AddUpdateDuty();
+  void RefreshUpdateMenu();
+  void ClickAppUpdate();
+  void ClickBackendUpdate();
 #endif
   void ApplyTrayStatusLabels(std::u16string status, std::u16string runtime);
   // Opens the link HandleAttentionDeepLink() held, now that the shell has a
@@ -308,7 +312,14 @@ class MagicanShellController : public ProfileManagerObserver,
   base::flat_map<TrayAction, int> tray_action_ids_;
   std::array<int, 3> lifecycle_command_ids_{};
   int tray_orb_status_id_ = 0;
-  int tray_update_status_id_ = 0;
+  TrayMenu::DutyId app_update_duty_;
+  TrayMenu::DutyId backend_update_duty_;
+  int app_update_command_id_ = 0;
+  int backend_update_status_id_ = 0;
+  int backend_update_command_id_ = 0;
+  uint64_t next_update_revision_ = 0;
+  uint64_t rendered_update_revision_ = 0;
+  base::CallbackListSubscription update_subscription_;
   base::RepeatingTimer tray_status_timer_;
 #endif
   int pending_approval_count_ = 0;

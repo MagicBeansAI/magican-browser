@@ -193,6 +193,7 @@ void AppUpdateService::OnFeed(std::optional<std::string> body) {
   }
   offer_ = std::move(*update);
   AppUpdateCheckState state;
+  state.feed_checked = true;
   if (offer_) {
     state.version = offer_->version.GetString();
   }
@@ -230,7 +231,8 @@ void AppUpdateService::FinishCheck(AppUpdateCheckState state) {
 
 void AppUpdateService::Apply(Factory factory,
                              Progress progress,
-                             ApplyCallback callback) {
+                             ApplyCallback callback,
+                             std::string expected_version) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!FeedConfigured() || !InteractiveAppUpdate()) {
     std::move(callback).Run(ApplyError(kNoUpdate));
@@ -243,6 +245,10 @@ void AppUpdateService::Apply(Factory factory,
   }
   apply_ = std::move(callback);
   if (armed_) {
+    if (!expected_version.empty()) {
+      FinishApply(ApplyError("An app update is already staged."));
+      return;
+    }
     AppUpdateApplyResult result;
     result.restarting = true;
     FinishApply(std::move(result));
@@ -252,14 +258,20 @@ void AppUpdateService::Apply(Factory factory,
   auto apply_factory = factory;
   Check(std::move(factory),
         base::BindOnce(&AppUpdateService::OnApplyCheck, base::Unretained(this),
-                       std::move(apply_factory), std::move(progress)));
+                       std::move(apply_factory), std::move(progress),
+                       std::move(expected_version)));
 }
 
 void AppUpdateService::OnApplyCheck(Factory factory,
                                     Progress progress,
+                                    std::string expected_version,
                                     AppUpdateCheckState state) {
   if (!offer_ || offer_->version.GetString() != state.version) {
     FinishApply(ApplyError(state.error.empty() ? kNoUpdate : state.error));
+    return;
+  }
+  if (!expected_version.empty() && state.version != expected_version) {
+    FinishApply(ApplyError("The offered app update changed. Check again."));
     return;
   }
   auto asset = *offer_;

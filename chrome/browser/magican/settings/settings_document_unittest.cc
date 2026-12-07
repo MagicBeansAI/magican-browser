@@ -846,6 +846,30 @@ TEST(SettingsDocumentTest, InlineNetworkStillUsesDesktopVoiceDefaults) {
   EXPECT_FALSE(arming->right_option);
 }
 
+TEST(MagicanSettingsDocument, UpdatePreferencesMatchDesktopDefaults) {
+  const auto defaults = ReadUpdatePreferences("");
+  ASSERT_TRUE(defaults);
+  EXPECT_TRUE(defaults->auto_check);
+  EXPECT_FALSE(defaults->auto_update_container);
+
+  for (std::string_view document : {
+           "[updates]\nauto_check = false\nauto_update_container = true\n",
+           "updates = { auto_check = false, auto_update_container = true }\n",
+           "updates.auto_check = false\nupdates.auto_update_container = true\n",
+       }) {
+    const auto preferences = ReadUpdatePreferences(document);
+    ASSERT_TRUE(preferences) << document;
+    EXPECT_FALSE(preferences->auto_check);
+    EXPECT_TRUE(preferences->auto_update_container);
+  }
+}
+
+TEST(MagicanSettingsDocument, MalformedUpdatePreferencesAreUnresolved) {
+  EXPECT_FALSE(ReadUpdatePreferences("[updates]\nauto_check = \"false\"\n"));
+  EXPECT_FALSE(ReadUpdatePreferences("updates = false\n"));
+  EXPECT_FALSE(ReadUpdatePreferences("[[updates]]\nauto_check = true\n"));
+}
+
 TEST(MagicanSettingsDocument, NotificationsUseTheSavedGeneralPreference) {
   EXPECT_EQ(true, ReadNotificationsEnabled(""));
   EXPECT_EQ(false, ReadNotificationsEnabled(

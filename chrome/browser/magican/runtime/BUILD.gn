@@ -149,6 +149,8 @@ source_set("runtime") {
     "runtime_lifecycle_service.h",
     "setup_health_wait.cc",
     "setup_health_wait.h",
+    "update_scheduler.cc",
+    "update_scheduler.h",
   ]
   public_deps = [
     ":core",
