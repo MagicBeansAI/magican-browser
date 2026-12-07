@@ -28,6 +28,7 @@
 #include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
@@ -44,6 +45,7 @@
 #include "chrome/browser/magican/settings/settings_server.h"
 #include "chrome/browser/magican/settings/settings_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/settings_ui/cua_driver_setup.h"
 #include "chrome/browser/magican/settings_ui/settings_local_state.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/profiles/profile.h"
@@ -73,6 +75,11 @@ enum class Command {
   kSettingsSet,
   kCredentialStatus,
   kCredentialAuthorize,
+  kSetupTokenSave,
+  kSetupTokenClear,
+  kCuaDriverInstall,
+  kCuaDriverGrant,
+  kCuaDriverCheck,
   kCredentialFetch,
   kEngineSignIn,
   kGetSelectedEngineState,
@@ -111,6 +118,11 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"settingsSet", Command::kSettingsSet},
       {"credentialStatus", Command::kCredentialStatus},
       {"credentialAuthorize", Command::kCredentialAuthorize},
+      {"setupTokenSave", Command::kSetupTokenSave},
+      {"setupTokenClear", Command::kSetupTokenClear},
+      {"cuaDriverInstall", Command::kCuaDriverInstall},
+      {"cuaDriverGrant", Command::kCuaDriverGrant},
+      {"cuaDriverCheck", Command::kCuaDriverCheck},
       {"credentialFetch", Command::kCredentialFetch},
       {"engineSignIn", Command::kEngineSignIn},
       {"getSelectedEngineState", Command::kGetSelectedEngineState},
@@ -188,7 +200,21 @@ std::optional<apps_owner::AndroidEnrollmentControl> AndroidEnrollmentCommand(
   }
 }
 
+bool IsSetupTokenChange(Command command) {
+  return command == Command::kSetupTokenSave ||
+         command == Command::kSetupTokenClear;
+}
+
+bool IsCuaDriverSetup(Command command) {
+  return command == Command::kCuaDriverInstall ||
+         command == Command::kCuaDriverGrant ||
+         command == Command::kCuaDriverCheck;
+}
+
 bool AllowsCommand(SettingsSurface surface, Command command) {
+  if (IsSetupTokenChange(command) || IsCuaDriverSetup(command)) {
+    return surface == SettingsSurface::kThisMac;
+  }
   if (command == Command::kAndroidAuthorityStatus ||
       command == Command::kAndroidBootstrapStatus ||
       command == Command::kAndroidBootstrapBegin ||
@@ -303,6 +329,26 @@ bool ValidArgs(Command command, const base::DictValue& args) {
     const auto* document = args.FindString("document");
     return args.size() == 1 && document &&
            document->size() <= settings::kMaxSettingsDocumentBytes;
+  }
+  if (IsCuaDriverSetup(command)) {
+    const auto* origin = args.FindString("origin");
+    return args.size() == 1 && origin && !origin->empty() &&
+           origin->size() <= 4096;
+  }
+  if (IsSetupTokenChange(command)) {
+    const auto* origin = args.FindString("origin");
+    const auto* token = args.FindString("token");
+    if (!origin || origin->empty() || origin->size() > 4096) {
+      return false;
+    }
+    if (command == Command::kSetupTokenClear) {
+      return args.size() == 1;
+    }
+    return args.size() == 2 && token && !token->empty() &&
+           token->size() <= 8192 &&
+           std::ranges::all_of(*token, [](unsigned char value) {
+             return value > 0x20 && value < 0x7f;
+           });
   }
   if (command == Command::kCredentialAuthorize) {
     const auto* item = args.FindString("item");
@@ -748,6 +794,61 @@ base::DictValue RunAndroidEnrollment(
                : SettingsUiError("Magican returned an invalid Android owner reply");
 }
 
+base::DictValue RunCuaDriverSetup(Command command,
+                                const base::DictValue& args,
+                                const std::optional<GURL>& selected,
+                                const GURL& browser_edge_origin) {
+  if (!selected ||
+      !url::Origin::Create(*selected).IsSameOriginWith(
+          GURL(*args.FindString("origin")))) {
+    return SettingsUiError("The selected Magican server changed.");
+  }
+  const auto tag = credential::ReadEngineSessionTag(*selected);
+  auto session_current = [&] {
+    return tag && edge::ReadSelectedSettingsEngine() == selected &&
+           credential::ReadEngineSessionTag(*selected) == tag;
+  };
+  if (!session_current()) {
+    return SettingsUiError("Sign in to the selected server in Magican Browser.");
+  }
+  auto tcc = credential::CreateMacTccStatus();
+  auto sessions = credential::CreateLoginKeychain();
+  auto transport = HealthTransport(*selected, browser_edge_origin);
+  const auto result = DecodeServiceReply(credential::HandleCredentialRequest(
+      base::DictValue()
+          .Set("op", "fetch")
+          .Set("method", "GET")
+          .Set("read_session", true)
+          .Set("origin", url::Origin::Create(*selected).Serialize())
+          .Set("url", selected->Resolve("/api/magician/v2/auth/session").spec()),
+      *sessions, *transport, *tcc));
+  const auto* body = result.FindString("body");
+  const auto session =
+      body ? base::JSONReader::ReadDict(*body, base::JSON_PARSE_RFC)
+           : std::nullopt;
+  if (!result.FindBool("ok").value_or(false) ||
+      result.FindInt("status") != 200 || !session ||
+      !session->FindString("principal") || !session->FindString("workspace") ||
+      !session_current()) {
+    return SettingsUiError("The selected server did not confirm your session.");
+  }
+
+  if (command == Command::kCuaDriverInstall) {
+    const auto installed = InstallPinnedCuaDriver(session_current);
+    return installed ? base::DictValue().Set("ok", true)
+                     : SettingsUiError(installed.error());
+  }
+  const auto permissions = CheckCuaDriverPermissions(
+      command == Command::kCuaDriverGrant, session_current);
+  if (!permissions) {
+    return SettingsUiError(permissions.error());
+  }
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("accessibility", permissions->accessibility)
+      .Set("screen_recording", permissions->screen_recording);
+}
+
 base::DictValue RunBlocking(Command command,
                             base::DictValue args,
                             GURL browser_edge_origin,
@@ -783,6 +884,43 @@ base::DictValue RunBlocking(Command command,
     }
   }
   const auto selected = edge::ReadSelectedSettingsEngine();
+  if (IsCuaDriverSetup(command)) {
+    return RunCuaDriverSetup(command, args, selected, browser_edge_origin);
+  }
+  if (IsSetupTokenChange(command)) {
+    const auto selected_origin =
+        selected ? credential::ParseApiOrigin(selected->spec()) : std::nullopt;
+    const auto expected_origin =
+        credential::ParseApiOrigin(*args.FindString("origin"));
+    if (!selected_origin || selected_origin != expected_origin) {
+      return SettingsUiError("The selected Magican server changed.");
+    }
+    const std::string account =
+        credential::SetupKeychainAccount(*selected_origin);
+    if (account.empty()) {
+      return SettingsUiError(kBadArguments);
+    }
+    bool changed;
+    if (command == Command::kSetupTokenSave) {
+      auto encoded = base::WriteJson(
+          base::DictValue()
+              .Set("origin", credential::CanonicalEdgeOrigin(*selected_origin))
+              .Set("token", *args.FindString("token")));
+      if (!encoded) {
+        return SettingsUiError(kBadArguments);
+      }
+      changed = credential::StoreSecret(credential::kSetupAdminService, account,
+                                        *encoded, /*allow_ui=*/true);
+      std::ranges::fill(*encoded, '\0');
+    } else {
+      changed = credential::DeleteSecret(credential::kSetupAdminService, account,
+                                         /*allow_ui=*/true, /*missing_ok=*/true);
+    }
+    return changed
+               ? base::DictValue().Set("ok", true)
+               : SettingsUiError(
+                     "Could not change this server's setup token in Keychain.");
+  }
   if (const auto enrollment = AndroidEnrollmentCommand(command)) {
     return RunAndroidEnrollment(*enrollment, args, selected);
   }
@@ -1243,11 +1381,20 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
                        *command == Command::kOpenSharedSettings,
                        section ? *section : std::string(), std::move(reply));
   }
-  const bool authorization = *command == Command::kCredentialAuthorize;
+  const bool local_approval =
+      IsSetupTokenChange(*command) || IsCuaDriverSetup(*command);
+  if (local_approval && frame.GetLastCommittedURL().path() != "/") {
+    std::move(reply).Run(SettingsUiError(kUnavailable));
+    return;
+  }
+  const bool authorization =
+      *command == Command::kCredentialAuthorize || local_approval;
   if (authorization) {
     if (Pending().authorization || !frame.ConsumeTransientUserActivation()) {
       std::move(reply).Run(SettingsUiError(
-          "Select Authorize in Settings to approve a saved credential"));
+          local_approval
+              ? "Select the action in This Mac to continue"
+              : "Select Authorize in Settings to approve a saved credential"));
       return;
     }
     Pending().authorization = true;

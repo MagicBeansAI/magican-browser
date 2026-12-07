@@ -53,6 +53,8 @@ struct ToolOptions {
   base::FilePath current_directory;
   // Set on top of the browser's environment, as tokio's Command::env does.
   base::EnvironmentMap environment;
+  // Drop inherited variables before applying the map at an install boundary.
+  bool clear_environment = false;
   // Starts the child as the leader of a new process group, and on a timeout
   // kills the whole group, not only the child, so an installer's own
   // children do not outlive the watchdog (P2-02 slice 3 r1 m2).

@@ -261,12 +261,19 @@ void LifecycleMessageHandler::OnResult(base::Value callback_id,
 void LifecycleMessageHandler::HandleFinishSetup(const base::Value& callback_id,
                                                 const base::Value* args) {
   // DecideInvoke has checked the arguments.
-  const std::optional<FinishSetupArgs> finish = ParseFinishSetupArgs(args);
-  if (!finish || finish->capabilities_completed) {
-    RejectJavascriptCallback(callback_id,
-                             base::Value(kOnboardingCompletionNotSupported));
+  if (!ParseFinishSetupArgs(args)) {
+    RejectJavascriptCallback(
+        callback_id,
+        base::Value(InvokeRefusalText(InvokeRefusal::kBadArguments)));
     return;
   }
+  // Tauri's capabilitiesCompleted ran complete_onboarding (setup.rs:247-257,
+  // onboarding.rs:1056-1081): after the model test it set a completed flag
+  // in onboarding.json that only Desktop's own wizard read. The browser has
+  // no reader of that flag, and the model test runs on the server's own
+  // /setup after this handoff. So the flag changes nothing here: either
+  // value hands off the same way, and nothing is marked complete unchecked.
+  //
   // Tauri opens Settings, then closes the setup window (setup.rs:258-267).
   // The browser hands off to the configured server's own /setup instead
   // (C1, 3 Dec 00:10, answer 2): sign-in and client onboarding run there,

@@ -110,6 +110,7 @@ ToolResult RunToolWith(const base::FilePath& program,
   base::LaunchOptions options;
   options.current_directory = tool_options.current_directory;
   options.environment = tool_options.environment;
+  options.clear_environment = tool_options.clear_environment;
   options.new_process_group = tool_options.new_process_group;
   // stdin is /dev/null when it is not remapped (launch_mac.cc).
   options.fds_to_remap.emplace_back(out_write.get(), STDOUT_FILENO);
@@ -184,6 +185,7 @@ ToolResult RunLoggedTool(const base::FilePath& program,
   base::LaunchOptions options;
   options.current_directory = tool_options.current_directory;
   options.environment = tool_options.environment;
+  options.clear_environment = tool_options.clear_environment;
   options.new_process_group = true;
   options.fds_to_remap.emplace_back(log_fd, STDOUT_FILENO);
   options.fds_to_remap.emplace_back(log_fd, STDERR_FILENO);

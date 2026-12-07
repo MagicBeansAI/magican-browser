@@ -30,16 +30,6 @@ using SetupEmitter =
 
 using SetupResult = base::expected<base::Value, std::string>;
 
-// finish_setup with capabilitiesCompleted runs complete_onboarding
-// (setup.rs:247-257, onboarding.rs:1056-1081), which reads the engine's
-// onboarding authority, catalog and bootstrap state through the desktop
-// session. The browser reads none of those yet, so it refuses rather than
-// mark onboarding complete unchecked. Without the flag finish_setup only
-// closes the page.
-inline constexpr char kOnboardingCompletionNotSupported[] =
-    "Finishing onboarding is not available in Magican yet. Finish "
-    "it in Magican Desktop.";
-
 // approve_setup's Failed text when the selection's one save, at the end,
 // fails after the container or the native service already started with the
 // selection (self txn r1 m1): an I/O error, a magician.toml changed

@@ -213,7 +213,7 @@ TEST(MagicanLifecycleOwner, RefusedMutationsAnswerFixedTexts) {
       "Magican is busy, try again in a moment");
   EXPECT_EQ(MutationRefusalText(MutationAdmission::kBusy), kBusyText);
   EXPECT_EQ(MutationRefusalText(MutationAdmission::kNotOwner),
-            "Managed by Magican Desktop");
+            "Magican Browser does not manage this Mac's Magician runtime");
   EXPECT_EQ(MutationRefusalText(MutationAdmission::kRefused),
             "The runtime lifecycle lock is unavailable");
   EXPECT_TRUE(MutationRefusalText(MutationAdmission::kRun).empty());
