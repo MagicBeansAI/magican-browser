@@ -9,20 +9,25 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/callback_list.h"
-#include "base/process/kill.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/process/kill.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/everyday_magic/em_detectors.h"
 #include "chrome/browser/magican/everyday_magic/em_moment.h"
 #include "chrome/common/magican/em_page.mojom.h"
+#include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/render_widget_host.h"
+#include "content/public/browser/render_widget_host_observer.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 
+class BrowserWindowInterface;
 class Profile;
 
 namespace tabs {
@@ -35,9 +40,13 @@ class EmProfileService;
 
 // One regular tab's select, linger and finish detectors. Created only for a
 // non-incognito, non-guest, non-automation profile. The renderer is armed
-// only while capture is on and the page passes the browser denylist.
-// Unsent text stays in memory. UI thread.
+// only while capture is on, the tab is the activated pane of the active
+// window, and the page passes the browser denylist. Input that authorizes a
+// moment is observed on the primary document's widget. The renderer reports
+// text and geometry only. Unsent text stays in memory. UI thread.
 class EmTabHelper : public content::WebContentsObserver,
+                    public content::RenderWidgetHost::InputEventObserver,
+                    public content::RenderWidgetHostObserver,
                     public mojom::EmPageHost {
  public:
   explicit EmTabHelper(tabs::TabInterface& tab);
@@ -50,6 +59,15 @@ class EmTabHelper : public content::WebContentsObserver,
                            content::WebContents* old_contents,
                            content::WebContents* new_contents);
   void OnNoAiTabChanged(base::WeakPtr<content::WebContents> contents);
+  void OnTabActivated(tabs::TabInterface* tab);
+  void OnTabDeactivated(tabs::TabInterface* tab);
+  void OnWillDetach(tabs::TabInterface* tab,
+                    tabs::TabInterface::DetachReason reason);
+  void OnDidInsert(tabs::TabInterface* tab);
+  void OnWindowActive(BrowserWindowInterface* window);
+  void OnWindowInactive(BrowserWindowInterface* window);
+  void BindWindow();
+  void RetireForeground();
   void Recheck();
   void OnTick();
   void Arm();
@@ -58,7 +76,21 @@ class EmTabHelper : public content::WebContentsObserver,
   void ClearIdentity();
   void ResetDetectors();
   void Revoke(const char* reason);
+  void WatchFrame();
+  void Unwatch();
+  void PublishPage();
+  void CancelInputAttribution();
+  bool InActivePane() const;
   bool AcceptingReports() const;
+  bool PageStillEligible(int generation, std::string_view document_key) const;
+  // WeakPtr cannot bind a method that returns a value. This thunk returns
+  // false when the helper is gone.
+  static bool AdmitIfAlive(base::WeakPtr<EmTabHelper> helper,
+                           int generation,
+                           std::string_view document_key);
+  bool PrimaryInputFresh(const content::RenderFrameHost* frame) const;
+  void MaybeSendSelection(uint64_t epoch);
+  void OnSelectionPrivate(uint64_t epoch, bool is_private);
   std::optional<std::string> CurrentSanitized() const;
   std::string PageTitle() const;
   void Send(MomentDraft draft);
@@ -80,30 +112,49 @@ class EmTabHelper : public content::WebContentsObserver,
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
   void WebContentsDestroyed() override;
-  void DidGetUserInteraction(const blink::WebInputEvent& event) override;
+  void OnTextSelectionChanged(content::RenderFrameHost* render_frame_host,
+                              std::u16string_view selected_text) override;
   void OnVisibilityChanged(content::Visibility visibility) override;
 
+  // content::RenderWidgetHost::InputEventObserver:
+  void OnInputEvent(const content::RenderWidgetHost& host,
+                    const blink::WebInputEvent& event,
+                    input::InputEventSource source) override;
+
+  // content::RenderWidgetHostObserver:
+  void RenderWidgetHostDestroyed(
+      content::RenderWidgetHost* widget_host) override;
+
   // mojom::EmPageHost:
-  void Select(const std::string& text, bool editable) override;
   void Reading(int32_t scroll_y,
                int32_t doc_h,
                int32_t view_h,
-               bool user_scroll,
                bool article) override;
 
+  raw_ptr<tabs::TabInterface> tab_ = nullptr;
   raw_ptr<Profile> profile_ = nullptr;
   raw_ptr<EmProfileService> service_ = nullptr;
+  raw_ptr<content::RenderWidgetHost> watched_ = nullptr;
   base::CallbackListSubscription discard_subscription_;
   base::CallbackListSubscription no_ai_subscription_;
   base::CallbackListSubscription capture_subscription_;
+  base::CallbackListSubscription activated_subscription_;
+  base::CallbackListSubscription deactivated_subscription_;
+  base::CallbackListSubscription detach_subscription_;
+  base::CallbackListSubscription insert_subscription_;
+  base::CallbackListSubscription window_active_subscription_;
+  base::CallbackListSubscription window_inactive_subscription_;
 
   std::string tab_id_;
+  std::string document_key_;
   int generation_ = 0;
   bool has_identity_ = false;
   bool armed_ = false;
   bool gesture_since_nav_ = false;
   bool was_counting_ = false;
   bool have_sample_ = false;
+  bool scroll_since_sample_ = false;
+  bool committed_public_network_ = false;
 
   DwellDetector dwell_;
   FinishDetector finish_;
@@ -112,12 +163,18 @@ class EmTabHelper : public content::WebContentsObserver,
   base::TimeTicks last_user_scroll_;
   base::TimeTicks last_select_;
   base::TimeTicks last_tick_;
+  base::TimeTicks pending_selection_at_;
   std::string last_prefix_;
+  std::string pending_selection_;
+  content::GlobalRenderFrameHostId input_frame_;
+  content::GlobalRenderFrameHostId pending_selection_frame_;
   uint64_t excerpt_epoch_ = 0;
+  uint64_t selection_epoch_ = 0;
 
   mojo::AssociatedRemote<mojom::EmPageAgent> agent_;
   mojo::AssociatedReceiver<mojom::EmPageHost> receiver_{this};
   base::RepeatingTimer tick_;
+  base::OneShotTimer selection_timer_;
   base::WeakPtrFactory<EmTabHelper> weak_factory_{this};
 };
 

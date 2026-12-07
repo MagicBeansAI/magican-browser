@@ -155,7 +155,8 @@ EmProfileService* EmProfileService::Get(Profile* profile) {
           profile->GetUserData(ServiceKey()))) {
     return existing;
   }
-  auto created = std::make_unique<EmProfileService>(profile);
+  // The constructor is private. make_unique runs inside std and cannot see it.
+  std::unique_ptr<EmProfileService> created(new EmProfileService(profile));
   EmProfileService* raw = created.get();
   profile->SetUserData(ServiceKey(), std::move(created));
   return raw;
@@ -195,13 +196,24 @@ EmProfileService::~EmProfileService() {
 
 bool EmProfileService::CaptureEnabled() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!positive_ || !caller_ready_) {
+  if (!positive_ || settings_in_flight_ || !caller_ready_ ||
+      bound_origin_ != caller_.origin) {
+    return false;
+  }
+  const std::optional<std::string> authority =
+      startup::GetStartupSession().SessionAuthority(profile_key_);
+  if (!authority || *authority != bound_authority_) {
     return false;
   }
   const std::optional<startup::Scope> scope =
       startup::GetStartupSession().VerifiedScope(profile_key_);
   return scope && scope->principal == caller_.principal &&
          scope->workspace == caller_.workspace;
+}
+
+void EmProfileService::NoteHostOff() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  NoteOff();
 }
 
 Denylist EmProfileService::CurrentDenylist() const {
@@ -219,23 +231,54 @@ base::CallbackListSubscription EmProfileService::AddListener(
 
 bool EmProfileService::Enqueue(std::string tab_id,
                                int generation,
+                               std::string document_key,
                                std::string moment_id,
                                std::string body) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!CaptureEnabled() || tab_id.empty() || generation < 0) {
+  if (!CaptureEnabled() || tab_id.empty() || document_key.empty() ||
+      generation < 0) {
     Wipe(&body);
     return false;
   }
   QueuedMoment item;
   item.tab_id = std::move(tab_id);
   item.generation = generation;
+  item.document_key = std::move(document_key);
   item.moment_id = std::move(moment_id);
   item.body = std::move(body);
+  if (!PageAdmitted(item)) {
+    Wipe(&item.body);
+    return false;
+  }
   if (!queue_.Push(std::move(item))) {
     return false;
   }
   Pump();
   return true;
+}
+
+void EmProfileService::NotePage(
+    std::string tab_id,
+    int generation,
+    std::string document_key,
+    base::RepeatingCallback<bool(int, std::string_view)> eligible) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (tab_id.empty() || document_key.empty() || generation < 0 || !eligible) {
+    return;
+  }
+  LivePage page;
+  page.generation = generation;
+  page.document_key = std::move(document_key);
+  page.eligible = std::move(eligible);
+  pages_.insert_or_assign(std::move(tab_id), std::move(page));
+}
+
+void EmProfileService::ForgetPage(std::string_view tab_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const auto it = pages_.find(tab_id);
+  if (it != pages_.end()) {
+    pages_.erase(it);
+  }
 }
 
 void EmProfileService::DropTab(std::string_view tab_id,
@@ -250,6 +293,16 @@ void EmProfileService::DropTab(std::string_view tab_id,
   if (caller_ready_ && IsRevokeReason(reason)) {
     PostRevoke(tab_id, generation, reason, /*all=*/false);
   }
+  Pump();
+}
+
+void EmProfileService::DropQueued(std::string_view tab_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const QueuedMoment* front = queue_.Front();
+  if (moment_loader_ && front && front->tab_id == tab_id) {
+    CancelMoment();
+  }
+  queue_.DropTab(tab_id);
   Pump();
 }
 
@@ -270,6 +323,9 @@ void EmProfileService::RefreshSettings() {
                         caller_.workspace != scope->workspace)) {
     LoseScope();
   }
+  // The contract counts an in-flight read as off. Drop anything still queued
+  // before the bearer read returns.
+  HoldForPendingRead();
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
@@ -317,10 +373,10 @@ void EmProfileService::OnBearer(uint64_t epoch,
     }
     return;
   }
-  const bool same = caller_ready_ && caller_.origin == read.origin &&
-                    caller_.principal == principal &&
-                    caller_.workspace == workspace;
-  if (caller_ready_ && !same) {
+  const bool same_endpoint =
+      caller_ready_ && caller_.origin == read.origin &&
+      caller_.principal == principal && caller_.workspace == workspace;
+  if (caller_ready_ && !same_endpoint) {
     LoseScope();
   }
   std::optional<Caller> admitted = AdmitCaller(
@@ -330,16 +386,15 @@ void EmProfileService::OnBearer(uint64_t epoch,
     return;
   }
   Install(std::move(*admitted));
-  if (!same) {
-    // A new scope or engine starts off until this read succeeds. A bearer
-    // rotation on the same scope keeps the positive bit until the body lands.
-    positive_ = false;
-  }
+  // A new bearer, including a rotation on the same labels, stays off until
+  // this settings body succeeds.
+  positive_ = false;
   StartSettingsGet(epoch);
 }
 
 void EmProfileService::StartSettingsGet(uint64_t epoch) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  settings_in_flight_ = true;
   settings_loader_.reset();
   if (epoch != read_epoch_ || !caller_ready_) {
     return;
@@ -398,12 +453,16 @@ void EmProfileService::OnSettings(uint64_t epoch,
     }
     return;
   }
-  if (IsPositiveSettings(parsed)) {
-    const bool was = positive_;
+  settings_in_flight_ = false;
+  const std::optional<std::string> authority =
+      startup::GetStartupSession().SessionAuthority(profile_key_);
+  if (IsPositiveSettings(parsed) && authority && caller_ready_ &&
+      IsLoopbackEngine(caller_.origin)) {
+    bound_origin_ = caller_.origin;
+    bound_authority_ = *authority;
     positive_ = true;
-    if (!was) {
-      Notify();
-    }
+    had_positive_ = true;
+    Notify();
     return;
   }
   NoteOff();
@@ -414,9 +473,10 @@ void EmProfileService::OnStartup(uintptr_t profile_key, bool auth_lost) {
   if (profile_key != profile_key_) {
     return;
   }
-  // auth_lost retires the grant. The next read sees the scope that remains.
+  if (auth_lost) {
+    CloseForAuthLoss();
+  }
   RefreshSettings();
-  (void)auth_lost;
 }
 
 void EmProfileService::OnPrefsChanged(const std::string& pref) {
@@ -428,16 +488,21 @@ void EmProfileService::OnPrefsChanged(const std::string& pref) {
 void EmProfileService::NoteOff() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const bool was = positive_;
+  const bool revoke = had_positive_ && caller_ready_;
   positive_ = false;
+  had_positive_ = false;
+  settings_in_flight_ = false;
+  bound_origin_ = GURL();
+  bound_authority_.clear();
   // A settings body already in flight must not turn capture back on.
   ++settings_epoch_;
   settings_loader_.reset();
   CancelMoment();
   queue_.DropAll();
-  if (was && caller_ready_) {
+  if (revoke) {
     PostRevoke(/*tab_id=*/"", /*generation=*/0, "em_off", /*all=*/true);
   }
-  if (was) {
+  if (was || revoke) {
     Notify();
   }
 }
@@ -446,6 +511,10 @@ void EmProfileService::LoseScope() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const bool had_caller = caller_ready_;
   positive_ = false;
+  had_positive_ = false;
+  settings_in_flight_ = false;
+  bound_origin_ = GURL();
+  bound_authority_.clear();
   ++settings_epoch_;
   settings_loader_.reset();
   CancelMoment();
@@ -455,6 +524,56 @@ void EmProfileService::LoseScope() {
   }
   WipeCaller();
   Notify();
+}
+
+void EmProfileService::CloseForAuthLoss() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const bool had_caller = caller_ready_;
+  positive_ = false;
+  had_positive_ = false;
+  settings_in_flight_ = false;
+  bound_origin_ = GURL();
+  bound_authority_.clear();
+  ++settings_epoch_;
+  settings_loader_.reset();
+  CancelMoment();
+  queue_.DropAll();
+  if (had_caller) {
+    PostRevoke(/*tab_id=*/"", /*generation=*/0, "scope_change", /*all=*/true);
+  }
+  WipeCaller();
+  Notify();
+}
+
+void EmProfileService::HoldForPendingRead() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  settings_in_flight_ = true;
+  // A settings body already in flight must not turn capture back on. Its
+  // callback sees the epoch mismatch and leaves this flag set.
+  ++settings_epoch_;
+  settings_loader_.reset();
+  if (!positive_) {
+    CancelMoment();
+    queue_.DropAll();
+    return;
+  }
+  positive_ = false;
+  CancelMoment();
+  queue_.DropAll();
+  Notify();
+}
+
+bool EmProfileService::PageAdmitted(const QueuedMoment& item) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!CaptureEnabled() || item.document_key.empty() || item.generation < 0) {
+    return false;
+  }
+  const auto it = pages_.find(item.tab_id);
+  if (it == pages_.end() || it->second.generation != item.generation ||
+      it->second.document_key != item.document_key || !it->second.eligible) {
+    return false;
+  }
+  return it->second.eligible.Run(item.generation, item.document_key);
 }
 
 void EmProfileService::WipeCaller() {
@@ -489,6 +608,12 @@ void EmProfileService::Pump() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (moment_loader_ || !CaptureEnabled()) {
     return;
+  }
+  while (QueuedMoment* front = queue_.Front()) {
+    if (PageAdmitted(*front)) {
+      break;
+    }
+    queue_.PopFront();
   }
   QueuedMoment* front = queue_.Front();
   if (!front) {
@@ -533,7 +658,14 @@ void EmProfileService::OnMoment(uint64_t epoch,
     Wipe(&*body);
   }
   if (http == 409 && error == "em_disabled") {
-    NoteOff();
+    NoteHostOff();
+    RefreshSettings();
+    return;
+  }
+  if (http == 401 ||
+      (http == 403 &&
+       (error == "scope_mismatch" || error == "not_admitted"))) {
+    CloseForAuthLoss();
     RefreshSettings();
     return;
   }
@@ -548,7 +680,7 @@ void EmProfileService::OnMoment(uint64_t epoch,
     return;
   }
   if (disposition == IngressDisposition::kRetry && !front->retried &&
-      CaptureEnabled()) {
+      PageAdmitted(*front)) {
     front->retried = true;
     Pump();
     return;

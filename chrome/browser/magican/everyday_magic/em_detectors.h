@@ -26,8 +26,9 @@ inline constexpr base::TimeDelta kSelectRepeat = base::Seconds(60);
 inline constexpr base::TimeDelta kFinishStable = base::Seconds(1);
 inline constexpr int kFinishGrowPx = 200;
 
-// A selection the renderer already decided is not inside an editable,
-// password, or private control. Empty when it must not be sent.
+// A selection the browser already attributed to fresh primary-frame input
+// outside an editable control. `editable` refuses the text. Empty when the
+// text must not be sent.
 std::optional<std::string> ConsiderSelect(std::string_view text,
                                           bool editable,
                                           base::TimeTicks now,

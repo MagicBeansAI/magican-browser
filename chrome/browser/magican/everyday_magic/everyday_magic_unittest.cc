@@ -17,6 +17,7 @@
 #include "base/json/json_reader.h"
 #include "base/strings/string_util.h"
 #include "base/time/time.h"
+#include "net/base/ip_address.h"
 #include "net/base/net_errors.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -31,6 +32,7 @@ base::TimeTicks At(int seconds) {
 PageFacts PublicPage(const char* url) {
   PageFacts facts;
   facts.primary = true;
+  facts.network_public = true;
   facts.url = GURL(url);
   return facts;
 }
@@ -115,6 +117,19 @@ TEST(EmUrlTest, PrivateAndPublicHosts) {
     EXPECT_TRUE(parsed.is_valid()) << url;
     EXPECT_FALSE(IsPrivateOrInternalHost(parsed)) << url;
   }
+  EXPECT_TRUE(IsPrivateOrInternalHost(GURL("http://intranet/")));
+  EXPECT_TRUE(IsPrivateOrInternalHost(GURL("http://printer/")));
+}
+
+TEST(EmUrlTest, PublicRoutableAddressUnmaps) {
+  const net::IPAddress public_v4(1, 1, 1, 1);
+  const net::IPAddress private_v4(10, 1, 2, 3);
+  EXPECT_TRUE(IsPublicRoutableAddress(public_v4));
+  EXPECT_TRUE(IsPublicRoutableAddress(net::ConvertIPv4ToIPv4MappedIPv6(public_v4)));
+  EXPECT_FALSE(IsPublicRoutableAddress(private_v4));
+  EXPECT_FALSE(IsPublicRoutableAddress(net::IPAddress()));
+  EXPECT_FALSE(
+      IsPublicRoutableAddress(net::ConvertIPv4ToIPv4MappedIPv6(private_v4)));
 }
 
 TEST(EmUrlTest, LoopbackEngine) {
@@ -414,6 +429,11 @@ TEST(EmPageTest, BrowserExclusionsWin) {
             Exclusion::kSensitive);
   EXPECT_EQ(ExcludePage(PublicPage("https://example.com/a"), list),
             Exclusion::kNone);
+  EXPECT_EQ(ExcludePage(PublicPage("http://intranet/"), list),
+            Exclusion::kPrivateHost);
+  PageFacts unverified = PublicPage("https://example.com/a");
+  unverified.network_public = false;
+  EXPECT_EQ(ExcludePage(unverified, list), Exclusion::kPrivateHost);
   EXPECT_EQ(ExcludePage(PublicPage("https://www.google.com/"), list),
             Exclusion::kNone);
 

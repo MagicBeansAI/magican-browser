@@ -156,11 +156,24 @@ bool IsPrivateOrInternalHost(const GURL& url) {
     return true;
   }
   const net::IPAddress ip = HostAddress(url);
+  if (ip.IsValid()) {
+    return !IsPublicRoutableAddress(ip);
+  }
+  // A DNS name with no dot is a single-label intranet name. Its resolved
+  // address is not visible here; the committed socket is checked separately.
+  return bare.find('.') == std::string_view::npos;
+}
+
+bool IsPublicRoutableAddress(const net::IPAddress& address) {
+  net::IPAddress ip = address;
+  if (ip.IsIPv4MappedIPv6()) {
+    ip = net::ConvertIPv4MappedIPv6ToIPv4(ip);
+  }
   if (!ip.IsValid()) {
     return false;
   }
-  return ip.IsZero() || ip.IsLoopback() || ip.IsLinkLocal() ||
-         ip.IsUniqueLocalIPv6() || ip.IsMulticast() || !ip.IsPubliclyRoutable();
+  return !ip.IsZero() && !ip.IsLoopback() && !ip.IsLinkLocal() &&
+         !ip.IsUniqueLocalIPv6() && !ip.IsMulticast() && ip.IsPubliclyRoutable();
 }
 
 bool IsLoopbackEngine(const GURL& origin) {

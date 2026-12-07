@@ -23,8 +23,8 @@ class AssociatedInterfaceRegistry;
 namespace magican {
 
 // Observes the main frame for Everyday Magic. It does not run page script.
-// Selection text is read only after an editable and password check, and only
-// while the browser has armed this document. Deletes itself with the frame.
+// It reports geometry and, when asked, whether the selection is private.
+// It does not decide that a moment is sent. Deletes itself with the frame.
 // Built on every desktop platform. The browser arms it only on macOS and Linux.
 class EmPageAgent final : public content::RenderFrameObserver,
                           public mojom::EmPageAgent {
@@ -53,11 +53,9 @@ class EmPageAgent final : public content::RenderFrameObserver,
   void Arm(mojo::PendingAssociatedRemote<mojom::EmPageHost> host) override;
   void Disarm() override;
   void PullExcerpt(bool tail, PullExcerptCallback callback) override;
+  void SelectionIsPrivate(SelectionIsPrivateCallback callback) override;
 
   bool armed_ = false;
-  bool user_scroll_ = false;
-  std::string pending_;
-  std::string reported_;
   mojo::AssociatedReceiver<mojom::EmPageAgent> receiver_{this};
   mojo::AssociatedRemote<mojom::EmPageHost> host_;
   base::RepeatingTimer poll_timer_;

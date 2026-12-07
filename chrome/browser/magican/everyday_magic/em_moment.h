@@ -67,6 +67,8 @@ std::string IngressErrorCode(std::string_view body);
 struct QueuedMoment {
   std::string tab_id;
   int generation = 0;
+  // Browser-owned primary document. Not part of the JSON body.
+  std::string document_key;
   std::string moment_id;
   std::string body;
   bool retried = false;

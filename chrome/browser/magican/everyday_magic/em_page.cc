@@ -42,7 +42,7 @@ Exclusion ExcludePage(const PageFacts& facts, const Denylist& denylist) {
       facts.url.host().empty()) {
     return Exclusion::kScheme;
   }
-  if (IsPrivateOrInternalHost(facts.url)) {
+  if (!facts.network_public || IsPrivateOrInternalHost(facts.url)) {
     return Exclusion::kPrivateHost;
   }
   if (denylist.Matches(facts.url)) {

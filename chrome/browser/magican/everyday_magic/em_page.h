@@ -23,6 +23,9 @@ struct PageFacts {
   bool error_page = false;
   bool devtools = false;
   bool opaque_origin = false;
+  // Set from the committed socket. False until that socket is a public
+  // address, so an unverified or private resolution stays ineligible.
+  bool network_public = false;
   GURL url;
 };
 

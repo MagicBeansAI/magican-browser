@@ -54,7 +54,7 @@ bool IsTypingControl(const blink::WebElement& element) {
 
 // True when the selection sits in an editable or password control, or when
 // there are too many candidates to be sure. Does not read the selection text.
-bool SelectionIsPrivate(blink::WebLocalFrame* frame) {
+bool SelectionInControl(blink::WebLocalFrame* frame) {
   const blink::WebDocument document = frame->GetDocument();
   const blink::WebElement focused = document.FocusedElement();
   if (IsTypingControl(focused)) {
@@ -163,13 +163,52 @@ std::string HeadScalars(std::string_view text, size_t max_scalars) {
   return std::string(text.substr(0, i));
 }
 
-std::string JoinAbridged(const std::vector<blink::WebElement>& nodes,
-                         size_t begin,
-                         size_t end,
-                         bool tail) {
+bool IsReadingElement(const blink::WebElement& element) {
+  if (!element || element.IsEditable() || element.IsContentEditable() ||
+      IsTypingControl(element) || element.RootEditableElement()) {
+    return false;
+  }
+  if (element.HasHTMLTagName(Ascii("script")) ||
+      element.HasHTMLTagName(Ascii("style")) ||
+      element.HasHTMLTagName(Ascii("noscript")) ||
+      element.HasHTMLTagName(Ascii("textarea")) ||
+      element.HasHTMLTagName(Ascii("input"))) {
+    return false;
+  }
+  return !element.VisibleBoundsInWidget().IsEmpty();
+}
+
+// Text under `root` only when every element from the text node up to `root`
+// is a rendered, non-editable reading element. Hidden and editable descendants
+// are omitted. Empty when that cannot be established.
+std::string RenderedText(const blink::WebElement& root) {
+  if (!IsReadingElement(root)) {
+    return std::string();
+  }
   std::string joined;
-  for (size_t i = begin; i < end; ++i) {
-    const std::string piece = nodes[i].TextContentAbridged(500).Utf8(
+  for (blink::WebNode node = root.NextInFlatTree(root); node;
+       node = node.NextInFlatTree(root)) {
+    if (!node.IsTextNode() || node.IsInUserAgentShadowRoot() ||
+        node.RootEditableElement()) {
+      continue;
+    }
+    bool rendered = false;
+    for (blink::WebNode up = node.ParentOrShadowHostNode(); up;
+         up = up.ParentOrShadowHostNode()) {
+      const blink::WebElement element = up.DynamicTo<blink::WebElement>();
+      if (element && !IsReadingElement(element)) {
+        rendered = false;
+        break;
+      }
+      if (up.Equals(root)) {
+        rendered = true;
+        break;
+      }
+    }
+    if (!rendered) {
+      continue;
+    }
+    const std::string piece = node.NodeValue().Utf8(
         blink::WebString::Utf8ConversionMode::kStrict);
     if (piece.empty()) {
       continue;
@@ -182,8 +221,7 @@ std::string JoinAbridged(const std::vector<blink::WebElement>& nodes,
       break;
     }
   }
-  return tail ? TailScalars(joined, kMaxExcerptScalars)
-              : HeadScalars(joined, kMaxExcerptScalars);
+  return joined;
 }
 
 std::string VisibleExcerpt(blink::WebLocalFrame* frame) {
@@ -205,35 +243,55 @@ std::string VisibleExcerpt(blink::WebLocalFrame* frame) {
         bounds.bottom() <= 0) {
       continue;
     }
+    if (!IsReadingElement(node)) {
+      continue;
+    }
     visible.push_back(node);
   }
-  if (!visible.empty()) {
-    return JoinAbridged(visible, 0, visible.size(), /*tail=*/false);
+  std::string joined;
+  for (const blink::WebElement& node : visible) {
+    const std::string piece = RenderedText(node);
+    if (piece.empty()) {
+      continue;
+    }
+    if (!joined.empty()) {
+      joined.push_back(' ');
+    }
+    joined.append(piece);
+    if (joined.size() > kMaxExcerptScalars * 4) {
+      break;
+    }
   }
-  const blink::WebElement body = document.QuerySelector(Ascii("body"));
-  if (!body) {
-    return std::string();
-  }
-  return HeadScalars(body.TextContentAbridged(kMaxExcerptScalars).Utf8(
-                         blink::WebString::Utf8ConversionMode::kStrict),
-                     kMaxExcerptScalars);
+  return HeadScalars(joined, kMaxExcerptScalars);
 }
 
 std::string TailExcerpt(blink::WebLocalFrame* frame) {
   const blink::WebDocument document = frame->GetDocument();
   const std::vector<blink::WebElement> nodes =
       document.QuerySelectorAll(Ascii("p, li, h1, h2, h3, blockquote"));
-  if (!nodes.empty()) {
-    const size_t begin = nodes.size() > 40 ? nodes.size() - 40 : 0;
-    return JoinAbridged(nodes, begin, nodes.size(), /*tail=*/true);
+  std::vector<blink::WebElement> visible;
+  for (const blink::WebElement& node : nodes) {
+    if (!IsReadingElement(node)) {
+      continue;
+    }
+    visible.push_back(node);
   }
-  const blink::WebElement body = document.QuerySelector(Ascii("body"));
-  if (!body) {
+  if (visible.empty()) {
     return std::string();
   }
-  return TailScalars(body.TextContentAbridged(kMaxExcerptScalars).Utf8(
-                         blink::WebString::Utf8ConversionMode::kStrict),
-                     kMaxExcerptScalars);
+  const size_t begin = visible.size() > 40 ? visible.size() - 40 : 0;
+  std::string joined;
+  for (size_t i = begin; i < visible.size(); ++i) {
+    const std::string piece = RenderedText(visible[i]);
+    if (piece.empty()) {
+      continue;
+    }
+    if (!joined.empty()) {
+      joined.push_back(' ');
+    }
+    joined.append(piece);
+  }
+  return TailScalars(joined, kMaxExcerptScalars);
 }
 
 }  // namespace
@@ -265,10 +323,7 @@ void EmPageAgent::Bind(
 
 void EmPageAgent::Stop() {
   armed_ = false;
-  user_scroll_ = false;
   poll_timer_.Stop();
-  Wipe(&pending_);
-  Wipe(&reported_);
   if (host_.is_bound()) {
     host_.set_disconnect_handler(base::DoNothing());
     host_.reset();
@@ -286,14 +341,12 @@ void EmPageAgent::DidCreateNewDocument() {
 }
 
 void EmPageAgent::DidChangeScrollOffset(blink::mojom::ScrollType type) {
+  (void)type;
   if (!armed_ || !host_.is_bound()) {
     return;
   }
-  if (type != blink::mojom::ScrollType::kUser &&
-      type != blink::mojom::ScrollType::kCompositor) {
-    return;
-  }
-  user_scroll_ = true;
+  // Geometry only. Blink can report a programmatic scroll as kCompositor,
+  // so this callback does not authorize a moment.
   Poll();
 }
 
@@ -304,9 +357,6 @@ void EmPageAgent::Arm(
   host_.set_disconnect_handler(
       base::BindOnce(&EmPageAgent::Stop, weak_factory_.GetWeakPtr()));
   armed_ = true;
-  Wipe(&pending_);
-  Wipe(&reported_);
-  user_scroll_ = false;
   poll_timer_.Start(FROM_HERE, base::Milliseconds(450), this,
                     &EmPageAgent::Poll);
   Poll();
@@ -314,6 +364,16 @@ void EmPageAgent::Arm(
 
 void EmPageAgent::Disarm() {
   Stop();
+}
+
+void EmPageAgent::SelectionIsPrivate(SelectionIsPrivateCallback callback) {
+  bool is_private = true;
+  if (armed_) {
+    if (blink::WebLocalFrame* frame = render_frame()->GetWebFrame()) {
+      is_private = !frame->HasSelection() || SelectionInControl(frame);
+    }
+  }
+  std::move(callback).Run(is_private);
 }
 
 void EmPageAgent::PullExcerpt(bool tail, PullExcerptCallback callback) {
@@ -342,36 +402,7 @@ void EmPageAgent::Poll() {
   const int view_h =
       view ? ClampPx(view->VisualViewportSize().height()) : 0;
   const bool article = LooksLikeArticle(document);
-  const bool user_scroll = user_scroll_;
-  user_scroll_ = false;
-  host_->Reading(scroll_y, doc_h, view_h, user_scroll, article);
-
-  if (SelectionIsPrivate(frame)) {
-    Wipe(&pending_);
-    Wipe(&reported_);
-    return;
-  }
-  if (!frame->HasSelection()) {
-    Wipe(&pending_);
-    Wipe(&reported_);
-    return;
-  }
-  std::string text = frame->SelectionAsText().Utf8(
-      blink::WebString::Utf8ConversionMode::kStrict);
-  if (!text.empty() && text == pending_ && text != reported_) {
-    host_->Select(text, /*editable=*/false);
-    Wipe(&reported_);
-    reported_ = text;
-    Wipe(&pending_);
-    Wipe(&text);
-    return;
-  }
-  if (text != pending_) {
-    Wipe(&pending_);
-    pending_ = std::move(text);
-    return;
-  }
-  Wipe(&text);
+  host_->Reading(scroll_y, doc_h, view_h, article);
 }
 
 }  // namespace magican

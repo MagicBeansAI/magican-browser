@@ -19,13 +19,25 @@ auto-answers.
 
 ## Who may run
 
-Detectors run only after a positive settings read for the current verified
-scope: HTTP 200, `enabled: true`, and `set_by` of `default` or `owner`.
-Unknown, unreadable, a failed read, a read still in flight with no earlier
-success, or a scope change means off. Turning it off stops the detectors at
-once and drops the unsent queue. A re-read of the same scope keeps the last
-positive answer until the new body arrives. A failed refresh turns capture
-off.
+Detectors run only after a positive settings read bound to the live session
+authority and the admitted loopback origin: HTTP 200, `enabled: true`, and
+`set_by` of `default` or `owner`. Unknown, unreadable, a failed read, a read
+still in flight, auth loss, or a scope change means off. Starting a settings
+read turns capture off at once, drops the unsent queue, and discards a
+settings response already in flight. A same-scope re-read does not stay on
+while the new body is in flight. A failed refresh stays off.
+
+A positive result is bound to `StartupSession::SessionAuthority` (the live
+grant, `v1:<process nonce>:<epoch>`) and to that loopback origin. A restored
+scope record with no current grant is not verified. Replacing the bearer,
+including a rotation that keeps the same labels, stays off until the new
+settings body succeeds.
+
+The signed-in host reports `em_state` with `enabled: false` through
+`NoteHostOff`. This slice does not open `/magic/stream`. A moment response
+of 409 `em_disabled` takes that off path and reads settings again. A 401, or
+a 403 of `scope_mismatch` or `not_admitted`, closes admission and reads
+settings again. A 403 `denied_origin` drops that moment only.
 
 The browser calls only a selected engine whose host is the literal loopback
 address `127.0.0.1` or `::1`, with the existing engine-session bearer. A
@@ -44,8 +56,33 @@ error document, DevTools, an opaque origin, and anything that is not `http`
 or `https` are out. That covers `file:`, `chrome:`, `chrome-untrusted:`, and
 `magican:`. Private and internal hosts are out, including loopback,
 link-local, unique-local, carrier-grade NAT, `localhost`, and names ending
-in `.local`, `.localhost`, or `.internal`. Hiding a tab pauses. It does not
-revoke.
+in `.local`, `.localhost`, or `.internal`, and any DNS name with no dot.
+An IP literal is judged after unmapping an IPv4-mapped IPv6 address. The
+committed socket must be a public address before the page can arm. A commit
+with an empty socket does not arm, including some back-forward cache
+restores. A same-document navigation keeps the socket flag from the commit.
+Hiding a tab pauses. It does not revoke. Leaving the activated pane or the
+active window drops unsent bodies and does not revoke.
+
+Select, linger, and article-done are authorized only by input the browser
+observed on the primary document's widget, sourced from the browser or from
+Viz, within the last 60 seconds. The human types are mouse down, raw key
+down, touch start, gesture scroll begin, and mouse wheel. Only gesture
+scroll begin and mouse wheel count as the user scroll article-done requires.
+A keyboard-only visit does not finish an article. The renderer reports
+geometry and, when asked, whether the selection is private. It does not
+authorize a moment. A selection must sit still for about 450ms, the focused
+element must not be a typing control, and the renderer must answer that the
+selection is not private. The renderer can still answer private=false. That
+is a known limit. DevTools input that the browser forwards as a
+browser-sourced event can still look like a user. `SimulateUserInteraction`
+does not. A same-process subframe that shares the primary widget does not
+count while that subframe is focused.
+
+The queued body is pinned to the browser-owned document key (child id and
+frame routing id) and generation. That key is not part of the JSON. Upload
+and retry run the page exclusions again, so a denylist change drops a queued
+body before it is sent.
 
 The seed list lives in `em_denylist.cc` (`kSeed`): webmail and messaging,
 banking and payment, health, identity and login, password vaults, and

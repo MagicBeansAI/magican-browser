@@ -7,11 +7,14 @@
 
 #include <stdint.h>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <functional>
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
@@ -45,9 +48,10 @@ namespace magican::em {
 // page) is the engine's decision on that authenticated route. This broker
 // does not choose a gate and does not send `source`.
 //
-// Capture runs only after a positive settings read for the current verified
-// scope. Unknown, unreadable, failed, in-flight with no prior success, or a
-// scope change is off. Turning off drops the queue at once.
+// Capture runs only after a positive settings read bound to the live
+// session authority and the loopback endpoint. Unknown, unreadable, failed,
+// in flight, auth loss, or a scope change is off. Turning off, or starting
+// a settings read, drops the queue at once.
 // UI thread. One per regular, non-guest, non-automation profile.
 class EmProfileService : public base::SupportsUserData::Data {
  public:
@@ -57,8 +61,13 @@ class EmProfileService : public base::SupportsUserData::Data {
   EmProfileService& operator=(const EmProfileService&) = delete;
   ~EmProfileService() override;
 
-  // True only after a positive read for the scope this broker last admitted.
+  // True only while a positive read is current for the live grant, the
+  // admitted endpoint, and no settings read is in flight.
   bool CaptureEnabled() const;
+
+  // The signed-in host calls this when it sees `em_state` with
+  // `enabled: false`. This broker does not open `/magic/stream`.
+  void NoteHostOff();
 
   Denylist CurrentDenylist() const;
 
@@ -69,12 +78,25 @@ class EmProfileService : public base::SupportsUserData::Data {
   // is memory only. A refusal is not retried with a new moment id.
   bool Enqueue(std::string tab_id,
                int generation,
+               std::string document_key,
                std::string moment_id,
                std::string body);
+
+  // Pins `tab_id` to the browser-owned primary document. Upload and retry
+  // call `eligible` and refuse the body when it returns false.
+  void NotePage(std::string tab_id,
+                int generation,
+                std::string document_key,
+                base::RepeatingCallback<bool(int, std::string_view)> eligible);
+  void ForgetPage(std::string_view tab_id);
 
   // Cancels an in-flight moment for `tab_id`, wipes queued bodies for it,
   // then revokes that generation. A failed revoke is not re-queued.
   void DropTab(std::string_view tab_id, int generation, std::string_view reason);
+
+  // Drops unsent bodies for `tab_id` without a revoke. Used when the pane
+  // or window loses admission and the document itself is still current.
+  void DropQueued(std::string_view tab_id);
 
  private:
   explicit EmProfileService(Profile* profile);
@@ -104,6 +126,9 @@ class EmProfileService : public base::SupportsUserData::Data {
 
   void NoteOff();
   void LoseScope();
+  void CloseForAuthLoss();
+  void HoldForPendingRead();
+  bool PageAdmitted(const QueuedMoment& item) const;
   void WipeCaller();
   void Install(Caller fresh);
   void Notify();
@@ -126,9 +151,20 @@ class EmProfileService : public base::SupportsUserData::Data {
   uintptr_t profile_key_ = 0;
   uint64_t startup_listener_ = 0;
 
+  struct LivePage {
+    int generation = -1;
+    std::string document_key;
+    base::RepeatingCallback<bool(int, std::string_view)> eligible;
+  };
+
   Caller caller_;
   bool caller_ready_ = false;
   bool positive_ = false;
+  bool had_positive_ = false;
+  bool settings_in_flight_ = false;
+  GURL bound_origin_;
+  std::string bound_authority_;
+  std::map<std::string, LivePage, std::less<>> pages_;
 
   uint64_t read_epoch_ = 0;
   uint64_t settings_epoch_ = 0;

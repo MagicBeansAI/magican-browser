@@ -7,6 +7,7 @@
 
 #include <optional>
 
+#include "net/base/ip_address.h"
 #include "url/gurl.h"
 
 class GURL;
@@ -24,11 +25,15 @@ inline constexpr size_t kMaxUrlChars = 2048;
 std::optional<GURL> SanitizePageUrl(const GURL& url);
 
 // Loopback, link-local, private, unique-local, carrier-grade and other
-// non-public hosts, plus localhost and the reserved name suffixes
-// `.local`, `.localhost` and `.internal`. An IP literal is judged after
-// unmapping an IPv4-mapped IPv6 address (those report as publicly routable
-// until unmapped).
+// non-public hosts, plus localhost, single-label intranet names, and the
+// reserved name suffixes `.local`, `.localhost` and `.internal`. An IP
+// literal is judged after unmapping an IPv4-mapped IPv6 address (those
+// report as publicly routable until unmapped).
 bool IsPrivateOrInternalHost(const GURL& url);
+
+// True only for a publicly routable address. Empty, mapped-private, and
+// non-public addresses are false. IPv4-mapped IPv6 is unmapped first.
+bool IsPublicRoutableAddress(const net::IPAddress& address);
 
 // The engine the broker may call: an http(s) origin whose host is the
 // literal loopback address 127.0.0.1 or ::1, with no userinfo, query or

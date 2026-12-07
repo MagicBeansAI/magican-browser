@@ -15,6 +15,7 @@
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "crypto/hash.h"
 #include "crypto/random.h"
@@ -496,10 +497,30 @@ bool StartupSession::ChangeScope(uintptr_t profile_key,
   return ok;
 }
 
-std::optional<Scope> StartupSession::VerifiedScope(uintptr_t profile_key) const {
+std::optional<std::string> StartupSession::SessionAuthority(
+    uintptr_t profile_key) const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const Profile* profile = Find(profile_key);
-  if (!profile || !profile->scope || !IsValidScope(*profile->scope)) {
+  if (!profile || !profile->grant || !profile->scope ||
+      !IsValidScope(*profile->scope)) {
+    return std::nullopt;
+  }
+  const std::string authority = Authority(*profile);
+  if (!GrantAllows(*profile, authority, profile->grant->revision,
+                   base::Time::Now())) {
+    return std::nullopt;
+  }
+  return authority;
+}
+
+std::optional<Scope> StartupSession::VerifiedScope(
+    uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!SessionAuthority(profile_key)) {
+    return std::nullopt;
+  }
+  const Profile* profile = Find(profile_key);
+  if (!profile || !profile->scope) {
     return std::nullopt;
   }
   return *profile->scope;
