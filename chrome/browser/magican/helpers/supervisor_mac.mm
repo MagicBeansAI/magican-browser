@@ -57,6 +57,7 @@
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
 #include "chrome/browser/magican/helpers/host_speech_bridge.h"
+#include "chrome/browser/magican/helpers/hud_overlay.h"
 #include "chrome/browser/magican/helpers/socket.h"
 #include "chrome/browser/magican/helpers/voice_checkpoint.h"
 #include "chrome/browser/magican/helpers/voice_gesture_mac.h"
@@ -78,6 +79,9 @@ constexpr base::TimeDelta kEngineScopeInterval = base::Seconds(1);
 constexpr base::TimeDelta kStableRun = base::Seconds(30);
 constexpr base::TimeDelta kInitialBackoff = base::Seconds(1);
 constexpr base::TimeDelta kMaxBackoff = base::Seconds(30);
+constexpr base::TimeDelta kRecordingTestTimeout = base::Seconds(8);
+
+Supervisor* g_ui_supervisor = nullptr;
 
 constexpr base::TimeDelta kStopGrace = base::Milliseconds(750);
 constexpr base::TimeDelta kLaunchPoll = base::Milliseconds(100);
@@ -271,7 +275,10 @@ bool Supervise(Channel& channel,
                scoped_refptr<WakeRecovery> wake_recovery,
                bool desktop_duties,
                bool share_foreground,
-               scoped_refptr<VoicePowerPolicy> power_policy) {
+               scoped_refptr<VoicePowerPolicy> power_policy,
+               scoped_refptr<VoiceUiBridge> ui,
+               scoped_refptr<HostSpeechWake> speech_wake,
+               scoped_refptr<HudOverlay> overlay) {
   auto deadline = base::TimeTicks::Now() + kHandshakeTimeout;
   if (!channel.Send({Message::Kind::kRequest, 1, "hello", {}}, deadline) ||
       !EmptyResult(ReceiveReply(channel, 1, deadline))) {
@@ -404,7 +411,7 @@ bool Supervise(Channel& channel,
   VoiceCheckpoint voice(std::move(voice_duty), std::move(wake_phrase),
                         std::move(gestures), orb_lease,
                         std::move(wake_recovery), share_foreground,
-                        std::move(power_policy));
+                        std::move(power_policy), std::move(ui));
   const auto request_voice = base::BindRepeating(
       [](Channel* channel, VoiceCheckpoint* voice, CaptureUpload* capture,
          int* id, std::string method,
@@ -496,8 +503,7 @@ bool Supervise(Channel& channel,
     }
     connected = voice.Start(request_voice, config);
   }
-  const auto speech_wake = base::MakeRefCounted<HostSpeechWake>();
-  if (speech_wake->read_fd() < 0) {
+  if (!speech_wake || speech_wake->read_fd() < 0) {
     return false;
   }
   // Preference launches keep the foreground dictation worker beside a saved
@@ -621,7 +627,38 @@ bool Supervise(Channel& channel,
     }
     return result;
   };
+  // Label overlay is asked for on show, never at launch. A missing reply
+  // is a dead connection, so a release drops the lease. An error on release
+  // keeps it: the helper still owns that window.
+  // A hide that wins while acquire is in flight queues the release from
+  // Finish. Send that release before this turn returns. Two frames is the
+  // pair: the acquire that just finished, then its compensating release.
+  const auto send_overlay = [&overlay, &request_voice] {
+    for (int sent = 0; sent < 2; ++sent) {
+      std::optional<OverlayFrame> frame = overlay->Take();
+      if (!frame) {
+        return true;
+      }
+      const std::optional<Message> reply =
+          request_voice.Run(OverlayMethod(*frame), OverlayRequestBody(*frame));
+      const bool accepted = reply && reply->kind == Message::Kind::kResult;
+      const bool dead = !reply;
+      overlay->Finish(frame->verb == OverlayFrame::Verb::kRelease
+                          ? (accepted || dead)
+                          : accepted);
+      if (dead) {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (connected) {
+    overlay->SetServing(true);
+  }
   while (connected && !ControlClosed(control_fd)) {
+    if (!send_overlay()) {
+      break;
+    }
     if (engine_scope_status) {
       const auto state = engine_scope_status->data.load();
       if (state == EngineScopeState::kRevoked) {
@@ -646,6 +683,11 @@ bool Supervise(Channel& channel,
       }
     }
     speech_wake->Drain();
+    // Drain consumes the wake byte. A show that arrived before that still
+    // has to be sent before Receive blocks for the ping interval.
+    if (!send_overlay()) {
+      break;
+    }
     if (!std::ranges::all_of(speech, [&](HostSpeechClient& slot) {
           return slot.Poll(channel, request_voice);
         })) {
@@ -743,6 +785,9 @@ bool Supervise(Channel& channel,
         continue;
       }
     }
+    if (!send_overlay()) {
+      break;
+    }
     deadline = base::TimeTicks::Now() + kPingTimeout;
     if (!channel.Send({Message::Kind::kRequest, id, "ping", {}}, deadline) ||
         !EmptyResult(ReceiveReply(channel, id, deadline, &voice, &capture))) {
@@ -754,6 +799,8 @@ bool Supervise(Channel& channel,
     }
     next_ping = base::TimeTicks::Now() + kPingInterval;
   }
+  overlay->Abandon();
+  voice.ReleaseTutorFocus();
 
   disconnect_duties.RunAndReset();
   for (auto& slot : speech) {
@@ -786,6 +833,9 @@ bool RunAttempt(base::ScopedFD control,
                 bool desktop_duties,
                 bool share_foreground,
                 scoped_refptr<VoicePowerPolicy> power_policy,
+                scoped_refptr<VoiceUiBridge> ui,
+                scoped_refptr<HostSpeechWake> speech_wake,
+                scoped_refptr<HudOverlay> overlay,
                 base::OnceCallback<void(scoped_refptr<LaunchState>,
                                         base::FilePath,
                                         base::TimeTicks)> launch) {
@@ -823,7 +873,8 @@ bool RunAttempt(base::ScopedFD control,
     return Supervise(channel, control.get(), app, std::move(checkpoint_surface),
                      std::move(voice_duty), std::move(wake_phrase),
                      std::move(gestures), std::move(wake_recovery),
-                     desktop_duties, share_foreground, std::move(power_policy));
+                     desktop_duties, share_foreground, std::move(power_policy),
+                     std::move(ui), std::move(speech_wake), std::move(overlay));
   }
 }
 
@@ -949,6 +1000,7 @@ class SupervisorMac final : public Supervisor {
         right_option_(right_option),
         desktop_duties_(desktop_duties),
         from_preferences_(from_preferences) {
+    g_ui_supervisor = this;
     if (from_preferences_) {
       power_policy_ = base::MakeRefCounted<VoicePowerPolicy>();
       PostArmingRead();
@@ -968,8 +1020,7 @@ class SupervisorMac final : public Supervisor {
       // Right Option stays voice-only, so it does not read the owner file.
       if (gesture_tap_ && !right_option_) {
         base::ThreadPool::PostTaskAndReplyWithResult(
-            FROM_HERE,
-            {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
             base::BindOnce([]() -> bool {
               return magican::host::BrowserOwnsHostGateway(
                   magican::host::ResolveGatewayRuntimeRoot());
@@ -977,6 +1028,7 @@ class SupervisorMac final : public Supervisor {
             base::BindOnce(&SupervisorMac::OnHostGatewayOwner,
                            weak_factory_.GetWeakPtr()));
       }
+      ApplyShortcutSuspension();
     }
     if (bundled_speech_only) {
       base::ThreadPool::PostTaskAndReplyWithResult(
@@ -995,9 +1047,15 @@ class SupervisorMac final : public Supervisor {
   }
 
   ~SupervisorMac() override {
+    g_ui_supervisor = nullptr;
+    test_timer_.Stop();
     refresh_.Stop();
     watch_refresh_.Stop();
     retry_.Stop();
+    ui_->CompleteRecordingTest(
+        base::DictValue()
+            .Set("ok", false)
+            .Set("error", "The voice helper restarted."));
     weak_factory_.InvalidateWeakPtrs();
     StopAttempt();
   }
@@ -1028,18 +1086,69 @@ class SupervisorMac final : public Supervisor {
     return item;
   }
 
-  void SetShortcutRecording(bool recording) override {
-    recording_ = recording;
-    screen_shortcut_recording_ = recording;
-    if (recording) {
+  void SetShortcutRecording(bool recording,
+                            ShortcutDocumentId document) override {
+    const bool changed = recording ? shortcut_suspensions_.Hold(document)
+                                   : shortcut_suspensions_.Release(document);
+    if (!changed) {
+      return;
+    }
+    recording_ = shortcut_suspensions_.suspended();
+    screen_shortcut_recording_ = recording_;
+    if (recording_) {
       screen_shortcuts_.Update({});
     }
     if (gesture_tap_) {
-      gesture_tap_->SetRecording(recording);
+      gesture_tap_->SetRecording(recording_);
     }
     if (assist_owned_) {
       PostAssistWatch(host::HostGatewayServing(), recording_);
     }
+  }
+
+  void SetTutorAudioFocus(bool active) override {
+    ui_->SetTutorFocus(active);
+    wake_->Signal();
+  }
+
+  bool RecordingTestInFlight() const override {
+    return ui_->RecordingTestOutstanding();
+  }
+
+  bool StartRecordingTest(
+      base::OnceCallback<void(base::DictValue)>* done) override {
+    if (!done || !*done || ui_->RecordingTestOutstanding()) {
+      return false;
+    }
+    auto posted = base::BindPostTaskToCurrentDefault(base::BindOnce(
+        [](base::WeakPtr<SupervisorMac> self,
+           base::OnceCallback<void(base::DictValue)> finish,
+           base::DictValue result) {
+          if (self) {
+            self->test_timer_.Stop();
+          }
+          std::move(finish).Run(std::move(result));
+        },
+        weak_factory_.GetWeakPtr(), std::move(*done)));
+    std::string id;
+    if (!ui_->BeginRecordingTest(&posted, &id)) {
+      *done = std::move(posted);
+      return false;
+    }
+    recording_test_id_ = std::move(id);
+    test_timer_.Start(FROM_HERE, kRecordingTestTimeout, this,
+                      &SupervisorMac::OnRecordingTestTimeout);
+    wake_->Signal();
+    return true;
+  }
+
+  void ShowOverlay(base::OnceCallback<void(bool)> done) override {
+    overlay_->Show(std::move(done),
+                   base::BindRepeating(&HostSpeechWake::Signal, wake_));
+  }
+
+  void HideOverlay() override {
+    overlay_->Hide(base::BindRepeating(&HostSpeechWake::Signal, wake_));
   }
 
  private:
@@ -1158,8 +1267,7 @@ class SupervisorMac final : public Supervisor {
           gesture_tap_->EnableAssist();
         } else {
           base::ThreadPool::PostTaskAndReplyWithResult(
-              FROM_HERE,
-              {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+              FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
               base::BindOnce([]() -> bool {
                 return magican::host::BrowserOwnsHostGateway(
                     magican::host::ResolveGatewayRuntimeRoot());
@@ -1168,6 +1276,13 @@ class SupervisorMac final : public Supervisor {
                              weak_factory_.GetWeakPtr()));
         }
       }
+      ApplyShortcutSuspension();
+    }
+  }
+
+  void ApplyShortcutSuspension() {
+    if (gesture_tap_ && shortcut_suspensions_.suspended()) {
+      gesture_tap_->SetRecording(true);
     }
   }
 
@@ -1200,7 +1315,7 @@ class SupervisorMac final : public Supervisor {
                            checkpoint_surface_.Clone(), voice_duty_,
                            wake_phrase_, gestures_, wake_recovery_,
                            desktop_duties_, from_preferences_, power_policy_,
-                           std::move(launch)),
+                           ui_, wake_, overlay_, std::move(launch)),
             base::BindOnce(&SupervisorMac::Retry,
                            weak_factory_.GetWeakPtr()))) {
       StopAttempt();
@@ -1255,6 +1370,13 @@ class SupervisorMac final : public Supervisor {
            }];
   }
 
+  void OnRecordingTestTimeout() {
+    // The callback stays until the worker settles this id. A later test
+    // cannot be completed by this timer or by the old helper event.
+    ui_->ExpireRecordingTest(recording_test_id_);
+    wake_->Signal();
+  }
+
   void StopAttempt() { control_.reset(); }
 
   void Retry(bool stable) {
@@ -1288,9 +1410,15 @@ class SupervisorMac final : public Supervisor {
   scoped_refptr<VoicePowerPolicy> power_policy_;
   const scoped_refptr<GestureQueue> gestures_ =
       base::MakeRefCounted<GestureQueue>();
+  const scoped_refptr<VoiceUiBridge> ui_ =
+      base::MakeRefCounted<VoiceUiBridge>();
+  const scoped_refptr<HostSpeechWake> wake_ =
+      base::MakeRefCounted<HostSpeechWake>();
+  const scoped_refptr<HudOverlay> overlay_ = base::MakeRefCounted<HudOverlay>();
   std::unique_ptr<VoiceGestureTap> gesture_tap_;
   ScreenShortcutObserver screen_shortcuts_;
   bool screen_shortcut_recording_ = false;
+  ShortcutSuspensions shortcut_suspensions_;
   bool gesture_enabled_ = false;
   bool assist_owned_ = false;
   bool recording_ = false;
@@ -1301,6 +1429,8 @@ class SupervisorMac final : public Supervisor {
   uint64_t attempt_ = 0;
   base::ScopedFD control_;
   base::OneShotTimer retry_;
+  base::OneShotTimer test_timer_;
+  std::string recording_test_id_;
   base::RepeatingTimer refresh_;
   base::RepeatingTimer watch_refresh_;
   base::TimeDelta backoff_ = kInitialBackoff;
@@ -1308,6 +1438,10 @@ class SupervisorMac final : public Supervisor {
 };
 
 }  // namespace
+
+Supervisor* Supervisor::Get() {
+  return g_ui_supervisor;
+}
 
 std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
   const auto& command_line = *base::CommandLine::ForCurrentProcess();

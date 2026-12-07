@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -31,9 +32,12 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/synchronization/lock.h"
 #include "chrome/browser/magican/helpers/permission_preflight_mac.h"
+#include "chrome/browser/magican/helpers/recording_test_gate.h"
 #include "chrome/browser/magican/helpers/speech_audio_mac.h"
 
 #if defined(MAGICAN_HELPER_HAS_VOICE)
+#import <AppKit/AppKit.h>
+
 #include "chrome/browser/magican/helpers/microphone_request_mac.h"
 #endif
 
@@ -211,7 +215,10 @@ class VoiceSessionMac final : public VoiceSession {
 
  private:
   bool StartSpeech(NSString* operation, NSString* file);
-  bool BeginRecording(std::string_view note = {});
+  bool BeginRecording(std::string_view note = {},
+                      std::string_view recording_id = {});
+  Message FinishRecordingTest(bool ready);
+  Message CancelledRecordingTest();
   void RemoveNoteFile();
   std::optional<Message> ReadNoteChunk();
   void Clear();
@@ -235,7 +242,9 @@ class VoiceSessionMac final : public VoiceSession {
   size_t note_bytes_ = 0;
   bool recording_ = false;
   bool recording_ready_ = false;
+  RecordingTestAttempt recording_attempt_;
   bool transcribe_pending_ = false;
+  NSSound* __strong test_sound_ = nil;
 };
 
 void VoiceSessionMac::Clear() {
@@ -251,7 +260,9 @@ void VoiceSessionMac::Clear() {
   }
   recording_ = false;
   recording_ready_ = false;
+  recording_attempt_.Settle();
   transcribe_pending_ = false;
+  test_sound_ = nil;
 }
 
 bool VoiceSessionMac::StartSpeech(NSString* operation, NSString* file) {
@@ -272,6 +283,72 @@ bool VoiceSessionMac::StartSpeech(NSString* operation, NSString* file) {
   return true;
 }
 
+Message VoiceSessionMac::FinishRecordingTest(bool ready) {
+  const std::string test_id = recording_attempt_.id();
+  recording_attempt_.Settle();
+  recording_ = false;
+  recording_ready_ = false;
+  const auto path = recording_dir_.GetPath().Append("recording.wav");
+  const int64_t bytes = ready ? base::GetFileSize(path).value_or(0) : 0;
+  bool playback_ok = false;
+  const char* playback_error = nullptr;
+  if (!ready) {
+    playback_error = "The recording test failed.";
+  } else if (bytes <= 44) {
+    playback_error = "The recording was empty.";
+  } else {
+    NSURL* url = base::apple::FilePathToNSURL(path);
+    __block NSSound* sound = nil;
+    __block BOOL started = NO;
+    void (^play)(void) = ^{
+      sound = [[NSSound alloc] initWithContentsOfURL:url byReference:NO];
+      if (sound) {
+        started = [sound play];
+      }
+    };
+    if ([NSThread isMainThread]) {
+      play();
+    } else {
+      dispatch_sync(dispatch_get_main_queue(), play);
+    }
+    if (started) {
+      playback_ok = true;
+      test_sound_ = sound;
+    } else {
+      playback_error = "The recording could not be played.";
+    }
+  }
+  base::DeleteFile(path);
+  int reported = 0;
+  if (bytes > 0) {
+    const auto limit = static_cast<int64_t>(std::numeric_limits<int>::max());
+    reported = static_cast<int>(bytes > limit ? limit : bytes);
+  }
+  auto payload = base::DictValue()
+                     .Set("lease", lease_)
+                     .Set("test_id", test_id)
+                     .Set("audio_bytes", reported)
+                     .Set("playback_ok", playback_ok);
+  if (playback_error) {
+    payload.Set("playback_error", playback_error);
+  }
+  return {Message::Kind::kEvent, 0, "voice.recording.test", std::move(payload)};
+}
+
+Message VoiceSessionMac::CancelledRecordingTest() {
+  const std::string test_id = recording_attempt_.id();
+  recording_attempt_.Settle();
+  recording_ = false;
+  recording_ready_ = false;
+  const auto path = recording_dir_.GetPath().Append("recording.wav");
+  base::DeleteFile(path);
+  return {Message::Kind::kEvent, 0, "voice.recording.test",
+          base::DictValue()
+              .Set("lease", lease_)
+              .Set("test_id", test_id)
+              .Set("cancelled", true)};
+}
+
 void VoiceSessionMac::RemoveNoteFile() {
   note_file_.Close();
   if (!note_path_.empty()) {
@@ -281,7 +358,8 @@ void VoiceSessionMac::RemoveNoteFile() {
   note_id_.clear();
 }
 
-bool VoiceSessionMac::BeginRecording(std::string_view note) {
+bool VoiceSessionMac::BeginRecording(std::string_view note,
+                                     std::string_view recording_id) {
   if (recording_ || note_file_.IsValid() || (speech_ && !speech_->Finished()) ||
       !HasMicrophoneGrant()) {
     return false;
@@ -302,8 +380,11 @@ bool VoiceSessionMac::BeginRecording(std::string_view note) {
   }
   auto command =
       base::DictValue().Set("method", "record").Set("wav_path", path.value());
+  const std::string_view id = recording_id.empty() ? note : recording_id;
+  if (!id.empty()) {
+    command.Set("recording_id", id);
+  }
   if (!note.empty()) {
-    command.Set("recording_id", note);
     note_path_ = path;
   }
   if (!Submit(std::move(command))) {
@@ -555,6 +636,58 @@ Message VoiceSessionMac::Handle(const Message& request) {
     }
   }
 
+  if (name == "voice.recording.test" && params.size() == 2 &&
+      *duty_ != Duty::kPlayback) {
+    const std::string* test_id = params.FindString("test_id");
+    if (!test_id || !ValidLease(*test_id)) {
+      return Error(request, "invalid_recording_test");
+    }
+    if (recording_ || recording_attempt_.open() || !note_id_.empty() ||
+        (speech_ && !speech_->Finished())) {
+      return Error(request, "voice_busy");
+    }
+    if (!BeginRecording({}, *test_id)) {
+      return Error(request, "recording_unavailable");
+    }
+    recording_attempt_.Begin(*test_id);
+    return Result(request);
+  }
+  if ((name == "voice.recording.test.stop" ||
+       name == "voice.recording.test.abort") &&
+      params.size() == 2 && recording_attempt_.open()) {
+    const std::string* test_id = params.FindString("test_id");
+    if (!test_id || !ValidLease(*test_id) ||
+        *test_id != recording_attempt_.id()) {
+      return Error(request, "recording_test_mismatch");
+    }
+    const bool stop = name == "voice.recording.test.stop";
+    if (stop && recording_ &&
+        Submit(base::DictValue().Set("method", "stop_recording"))) {
+      return Result(request);
+    }
+    // The first cancel only enqueues. A repeat means that event never
+    // arrived, so retire the runtime before another test can consume it.
+    // This is not a normal settle: the lease's runtime is gone, and the
+    // browser must acquire again before the next command.
+    if (recording_attempt_.cancel_queued()) {
+      Clear();
+      return Error(request, "recording_runtime_retired");
+    }
+    if (recording_ &&
+        !Submit(base::DictValue()
+                    .Set("method", "cancel")
+                    .Set("recording_id", recording_attempt_.id()))) {
+      Clear();
+      return Error(request, "voice_unavailable");
+    }
+    if (!recording_) {
+      recording_attempt_.Settle();
+      return Error(request, "recording_test_settled");
+    }
+    recording_attempt_.NoteCancel();
+    return Result(request);
+  }
+
   if (command.empty()) {
     return Error(request, "unsupported_voice_command");
   }
@@ -586,6 +719,20 @@ std::optional<Message> VoiceSessionMac::TakeEvent() {
        *name != "voice.wake" && *name != "voice.audio" &&
        *name != "voice.recording.ready")) {
     return std::nullopt;
+  }
+  if (recording_attempt_.open() &&
+      (*name == "voice.recording.ready" || *name == "voice.error")) {
+    const auto disposition =
+        recording_attempt_.Observe(*name, params->FindString("recording_id"));
+    // A different recording id belongs to an older test. Drop it instead
+    // of stamping the current test id onto that event.
+    if (disposition == RecordingTestEvent::kUnrelated) {
+      return std::nullopt;
+    }
+    if (disposition == RecordingTestEvent::kCancelled) {
+      return CancelledRecordingTest();
+    }
+    return FinishRecordingTest(disposition == RecordingTestEvent::kReady);
   }
   if (*name == "voice.recording.ready" && *duty_ == Duty::kNote) {
     const auto* recorded = params->FindString("recording_id");

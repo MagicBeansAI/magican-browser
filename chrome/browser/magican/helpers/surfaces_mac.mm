@@ -291,7 +291,6 @@ id JSONValue(base::ValueView value) {
 - (void)_setHiddenPageDOMTimerThrottlingAutoIncreases:(BOOL)enabled;
 @end
 
-
 namespace magican::helpers {
 namespace {
 
@@ -454,6 +453,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)show;
 - (void)hide;
 - (void)hideWithState:(NSString*)state;
+- (void)releaseTutorAudioFocus;
 - (void)setSurfaceState:(NSString*)state;
 - (void)restartPicker;
 - (void)armPickerCapture:(const std::string&)captureId
@@ -534,6 +534,7 @@ void NoteAssistMenuOpen(bool open);
   BOOL _committed;
   BOOL _wantsVisible;
   BOOL _disposed;
+  BOOL _tutorFocus;
   NSMutableDictionary<NSNumber*, NSString*>* _subscriptions;
   NSMutableDictionary<NSString*, id>* _latest;
   NSMutableDictionary<NSString*, id>* _shellReplies;
@@ -924,7 +925,28 @@ void NoteAssistMenuOpen(bool open);
   [self hideWithState:@"hidden"];
 }
 
+- (void)releaseTutorAudioFocus {
+  if (!_tutorFocus) {
+    return;
+  }
+  _tutorFocus = NO;
+  if (_spec->kind != Kind::kDraw || !_emitEvent) {
+    return;
+  }
+  NSString* owner = self.drawOwner;
+  if (![owner isEqualToString:@"tutor"] && ![owner isEqualToString:@"stage"]) {
+    return;
+  }
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                  "voice.tutor.focus",
+                  base::DictValue()
+                      .Set("lease", base::SysNSStringToUTF8(_lease))
+                      .Set("owner", base::SysNSStringToUTF8(owner))
+                      .Set("active", false)});
+}
+
 - (void)hideWithState:(NSString*)state {
+  [self releaseTutorAudioFocus];
   if (_spec->kind == Kind::kAssist) {
     magican::helpers::NoteAssistMenuOpen(false);
     [self abortInsert];
@@ -1095,6 +1117,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)webView:(WKWebView*)view
     didStartProvisionalNavigation:(WKNavigation*)navigation {
   _committed = NO;
+  [self releaseTutorAudioFocus];
   [_subscriptions removeAllObjects];
 }
 
@@ -1724,6 +1747,30 @@ void NoteAssistMenuOpen(bool open);
       }
       break;
     case Kind::kDraw:
+      if ([command isEqualToString:@"set_tutor_audio_focus"]) {
+        NSNumber* active = ReadBoolean(args[@"active"]);
+        NSString* owner = self.drawOwner;
+        if (!active || args.count != 1 || _disposed || !_committed ||
+            !_browserPresented || !_panel.visible ||
+            (![owner isEqualToString:@"tutor"] &&
+             ![owner isEqualToString:@"stage"])) {
+          return nil;
+        }
+        if (_tutorFocus == active.boolValue) {
+          return NSNull.null;
+        }
+        if (!_emitEvent) {
+          return nil;
+        }
+        _tutorFocus = active.boolValue;
+        _emitEvent.Run(
+            {magican::helpers::Message::Kind::kEvent, 0, "voice.tutor.focus",
+             base::DictValue()
+                 .Set("lease", base::SysNSStringToUTF8(_lease))
+                 .Set("owner", base::SysNSStringToUTF8(owner))
+                 .Set("active", static_cast<bool>(active.boolValue))});
+        return NSNull.null;
+      }
       if ([command isEqualToString:@"take_overlay_draw_shapes"]) {
         NSArray* shapes = _latest[@"draw-shapes"] ?: @[];
         [_latest removeObjectForKey:@"draw-shapes"];

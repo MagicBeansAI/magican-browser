@@ -45,6 +45,12 @@ struct VoiceOutput {
 bool ShouldClearVoicePlayback(std::string_view kind,
                               std::optional<bool> interrupted);
 
+// A recoverable provider error leaves the live session up. A missing or
+// false flag ends it, and so does `session.ended`. Kind `error` uses the
+// same flag as `session.error`.
+bool VoiceEventEndsSession(std::string_view kind,
+                           std::optional<bool> recoverable);
+
 // Connection-owned deadlines. Only semantic events affect continuous voice;
 // a held PTT session has no deadline until release.
 class VoiceIdleTimer {

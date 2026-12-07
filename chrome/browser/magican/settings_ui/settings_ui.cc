@@ -16,6 +16,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/runtime/lifecycle_message_handler.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
@@ -25,6 +26,7 @@
 #include "chrome/common/pref_names.h"
 #include "chrome/grit/browser_resources.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/document_user_data.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
@@ -64,6 +66,37 @@ base::span<const uint8_t> ThisMacResource(std::string_view path) {
 }
 #endif
 
+helpers::ShortcutDocumentId ShortcutIdFor(content::RenderFrameHost& frame) {
+  const content::GlobalRenderFrameHostId global = frame.GetGlobalId();
+  return {global.child_id.GetUnsafeValue(), global.frame_routing_id};
+}
+
+void ReleaseShortcutDocument(helpers::ShortcutDocumentId document) {
+  if (helpers::Supervisor* supervisor = helpers::Supervisor::Get()) {
+    supervisor->SetShortcutRecording(false, document);
+  }
+}
+
+// One This Mac WebUI document. Reload, close, and the navigation after a
+// crash destroy it and release only this document's suspension. A renderer
+// crash does not destroy DocumentUserData until that later navigation, so
+// the WebUI handler also releases on Javascript disallow.
+class ShortcutCaptureDocument final
+    : public content::DocumentUserData<ShortcutCaptureDocument> {
+ public:
+  ~ShortcutCaptureDocument() override { ReleaseShortcutDocument(id_); }
+
+ private:
+  friend class content::DocumentUserData<ShortcutCaptureDocument>;
+  explicit ShortcutCaptureDocument(content::RenderFrameHost* frame)
+      : DocumentUserData(frame), id_(ShortcutIdFor(*frame)) {}
+
+  const helpers::ShortcutDocumentId id_;
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(ShortcutCaptureDocument);
+
 class SettingsMessageHandler final : public content::WebUIMessageHandler {
  public:
   void RegisterMessages() override {
@@ -81,7 +114,12 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
                             base::Unretained(this)));
   }
 
+  ~SettingsMessageHandler() override { ReleaseShortcutHold(); }
+
   void OnJavascriptDisallowed() override {
+    // Runs on renderer crash as well as navigation. DocumentUserData stays
+    // through the crash itself.
+    ReleaseShortcutHold();
     appearance_observation_.reset();
     weak_factory_.InvalidateWeakPtrs();
   }
@@ -226,6 +264,11 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
                          weak_factory_.GetWeakPtr(), std::move(callback_id)));
       return;
     }
+    if (command == "setShortcutRecording" &&
+        values[2].GetDict().FindBool("recording").value_or(false)) {
+      ShortcutCaptureDocument::GetOrCreateForCurrentDocument(frame);
+      shortcut_document_ = ShortcutIdFor(*frame);
+    }
     RunSettingsUiCommand(
         *frame, command, values[2].GetDict().Clone(),
         base::BindOnce(&SettingsMessageHandler::Reply,
@@ -289,6 +332,16 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
     }
   }
 
+  void ReleaseShortcutHold() {
+    if (!shortcut_document_) {
+      return;
+    }
+    const helpers::ShortcutDocumentId document = *shortcut_document_;
+    shortcut_document_.reset();
+    ReleaseShortcutDocument(document);
+  }
+
+  std::optional<helpers::ShortcutDocumentId> shortcut_document_;
   std::unique_ptr<theme::ProfileAppearanceObservation> appearance_observation_;
   base::WeakPtrFactory<SettingsMessageHandler> weak_factory_{this};
 };

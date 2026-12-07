@@ -996,10 +996,9 @@ using namespace magican::helpers::voice_detail;
         [self close:YES];
         return;
       }
-    } else if (*kind == "session.ended" ||
-               ((*kind == "error" || *kind == "session.error") &&
-                (!payload ||
-                 !payload->FindBool("recoverable").value_or(false)))) {
+    } else if (magican::helpers::VoiceEventEndsSession(
+                   *kind,
+                   payload ? payload->FindBool("recoverable") : std::nullopt)) {
       [self close:YES];
       return;
     }
