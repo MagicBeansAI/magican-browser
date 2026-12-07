@@ -88,6 +88,8 @@ export const magicanHost = Object.freeze({
   settingsSet: document => invoke('settingsSet', {document}),
   credentialStatus: () => invoke('credentialStatus'),
   credentialAuthorize: item => invoke('credentialAuthorize', {item}),
+  setupTokenSave: (origin, token) => invoke('setupTokenSave', {origin, token}),
+  setupTokenClear: origin => invoke('setupTokenClear', {origin}),
   onboardingProgressGet: key => invoke('onboardingProgressGet', {key}),
   onboardingProgressPatch: patchProgress,
   desktopConversationGet: key => invoke('desktopConversationGet', {key}),
