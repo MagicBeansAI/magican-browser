@@ -173,10 +173,10 @@ class RuntimeLifecycleService {
   // section 4. `type` has passed DecideInvoke, click included. `container`
   // and `all` change state: the busy guard, the lease and the owner marker,
   // as every mutation, held through two health waits at most. `all` then
-  // owes the app half, which is slice 6 and until then answers Tauri's text
-  // for a check that found nothing; `app` answers that at once and changes
-  // nothing.
-  void RunUpdate(UpdateType type, Factory factory, ReplyCallback callback);
+  // runs the app half after successful image replacement.
+  void RunUpdate(UpdateType type,
+                 scoped_refptr<network::SharedURLLoaderFactory> factory,
+                 ReplyCallback callback);
 
   // This Mac's local remote-device Settings. The read coalesces like status.
   // A switch runs with the runtime owner and lease through tunnel verification
