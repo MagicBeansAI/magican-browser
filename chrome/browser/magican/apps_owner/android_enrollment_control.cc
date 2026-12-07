@@ -157,6 +157,20 @@ std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidProposalRequest(
                     *operation, R"(","allowed_packages":)", *encoded, "}"}));
 }
 
+std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidReceiptAdmission(
+    std::string_view proposal_id,
+    std::string_view proposal_digest) {
+  if (!OwnerToken(proposal_id) || proposal_digest.size() != 71 ||
+      !proposal_digest.starts_with("blake3:") ||
+      !base::ContainsOnlyChars(proposal_digest.substr(7), "0123456789abcdef")) {
+    return std::nullopt;
+  }
+  return SignRequest(
+      "/native/receipt/prepare", "prepare_receipt",
+      base::StrCat({R"({"proposal_id":")", proposal_id,
+                    R"(","proposal_digest":")", proposal_digest, R"("})"}));
+}
+
 std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidReceiptSubmission(
     std::string_view committed_receipt) {
   return SignRequest("/native/receipt", "submit_receipt",

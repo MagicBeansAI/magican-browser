@@ -84,6 +84,7 @@ source_set("unit_tests") {
   assert(is_mac)
   testonly = true
   sources = [
+    "android_authority_control_unittest.cc",
     "android_authority_document_unittest.cc",
     "android_authority_store_unittest.cc",
     "android_bootstrap_format_unittest.cc",

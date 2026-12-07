@@ -350,8 +350,9 @@ bool ValidArgs(Command command, const base::DictValue& args) {
         return args.size() == 4 && bounded("proposalId", 192) &&
                bounded("ownerGeneration", 20) && bounded("displayDigest", 71);
       case AndroidAuthorityControl::kConfirmRecovery:
-        return args.size() == 3 && bounded("nonce", 192) &&
-               bounded("displayDigest", 71);
+        return args.size() == 5 && bounded("nonce", 192) &&
+               bounded("displayDigest", 71) && bounded("localGeneration", 20) &&
+               bounded("localReceiptDigest", 71);
     }
   }
   if (const auto enrollment = AndroidEnrollmentCommand(command)) {
@@ -895,7 +896,7 @@ base::DictValue RunAndroidEnrollment(
   auto reply = base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
   if (reply &&
       operation == apps_owner::AndroidEnrollmentControl::kListTargets &&
-      !NormalizeAndroidTargetGenerations(*body, *reply)) {
+      !NormalizeAndroidTargetGenerations(response->body, *reply)) {
     reply.reset();
   }
   return reply ? base::DictValue().Set("ok", true).Set("reply", std::move(*reply))
@@ -940,6 +941,18 @@ base::DictValue RunAndroidAuthority(apps_owner::AndroidAuthorityControl action,
         if (response->status == 401) {
           return base::unexpected(
               std::string("Sign in to the Magican server on this Mac first."));
+        }
+        if (response->status == 409) {
+          const auto diagnostic =
+              base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+          const auto* code =
+              diagnostic ? diagnostic->FindString("error") : nullptr;
+          if (code &&
+              *code == "android_owner_recovery_requires_matching_pairing") {
+            return base::unexpected(
+                std::string("Magican could not restore the paired phones from "
+                            "these records. The recovery remains pending."));
+          }
         }
         if (response->status >= 300) {
           return base::unexpected(std::string(
@@ -1077,6 +1090,12 @@ base::DictValue RunBlocking(Command command,
                      "Could not change this server's setup token in Keychain.");
   }
   if (const auto enrollment = AndroidEnrollmentCommand(command)) {
+    if (*enrollment == apps_owner::AndroidEnrollmentControl::kCancel) {
+      const auto origin = url::Origin::Create(GURL(*args.FindString("origin")));
+      return apps_owner::RunAndroidEnrollmentCancellation(
+          origin.Serialize(), *args.FindString("enrollmentId"),
+          [&] { return RunAndroidEnrollment(*enrollment, args, selected); });
+    }
     return RunAndroidEnrollment(*enrollment, args, selected);
   }
   if (const auto authority = AndroidAuthorityCommand(command)) {

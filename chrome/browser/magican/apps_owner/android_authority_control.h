@@ -36,6 +36,24 @@ base::DictValue RunAndroidAuthorityControl(
     base::FunctionRef<bool()> scope_current,
     SendAndroidOwnerRequest send);
 
+// Shares the authority-control serializer with confirmation. The callback
+// sends the existing signed cancellation after its displayed review is dropped.
+base::DictValue RunAndroidEnrollmentCancellation(
+    std::string_view engine_origin,
+    std::string_view enrollment_id,
+    base::FunctionRef<base::DictValue()> cancel);
+
+namespace internal {
+
+bool MatchesAndroidReview(const base::DictValue& display,
+                          const base::DictValue& args,
+                          bool recovery);
+base::DictValue CommitAdmittedAndroidDecision(
+    base::expected<void, std::string> admission,
+    base::FunctionRef<base::DictValue()> commit);
+
+}  // namespace internal
+
 }  // namespace magican::apps_owner
 
 #endif  // CHROME_BROWSER_MAGICAN_APPS_OWNER_ANDROID_AUTHORITY_CONTROL_H_

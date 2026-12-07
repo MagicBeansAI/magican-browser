@@ -699,6 +699,7 @@ base::expected<InboundHttp, std::string> FetchAndroidOwner(
       "/native/review/propose",
       "/native/pending",
       "/native/receipt",
+      "/native/receipt/prepare",
       "/native/recovery/challenge",
       "/native/recovery",
   });

@@ -295,18 +295,60 @@ base::DictValue SubmitDelivery(const Delivery& delivery,
 bool MatchesConfirmation(const Review& review,
                          bool recovery,
                          const base::DictValue& args) {
-  if (review.recovery != recovery) {
-    return false;
+  return review.recovery == recovery &&
+         internal::MatchesAndroidReview(review.display, args, recovery);
+}
+
+base::expected<void, std::string> AdmitDecision(const base::DictValue& args,
+                                                std::string_view origin,
+                                                SendAndroidOwnerRequest send) {
+  std::string digest;
+  const auto* proposal_id = args.FindString("proposalId");
+  {
+    const auto authority = OpenAuthority();
+    if (!authority || authority->bootstrap_pending) {
+      return base::unexpected(std::string(kUnavailable));
+    }
+    const auto replay = LoadDelivery(*authority);
+    if (!replay) {
+      return base::unexpected(replay.error());
+    }
+    if (*replay) {
+      if ((**replay).review.origin == origin &&
+          MatchesConfirmation((**replay).review, false, args)) {
+        return base::ok();
+      }
+      return base::unexpected(std::string(kWrongReview));
+    }
+    if (!proposal_id || !Pending() || Pending()->origin != origin ||
+        !MatchesConfirmation(*Pending(), false, args)) {
+      return base::unexpected(std::string(kWrongReview));
+    }
+    const auto verified = VerifyAndroidProposalForReview(
+        Pending()->body, authority->key.metadata(), NowMs());
+    if (!verified) {
+      return base::unexpected(std::string(kWrongReview));
+    }
+    digest = verified->digest;
   }
-  const auto equals = [&](std::string_view input, std::string_view displayed) {
-    const auto* value = args.FindString(input);
-    const auto* expected = review.display.FindString(displayed);
-    return value && expected && *value == *expected;
-  };
-  return equals("displayDigest", "display_digest") &&
-         (recovery ? equals("nonce", "recovery_nonce")
-                   : equals("proposalId", "proposal_id") &&
-                         equals("ownerGeneration", "owner_generation"));
+
+  const auto result =
+      Request(PrepareAndroidReceiptAdmission(*proposal_id, digest), send);
+  if (!result) {
+    return base::unexpected(result.error());
+  }
+  constexpr auto kFields =
+      std::to_array<std::string_view>({"proposal_id", "proposal_digest"});
+  std::array<std::string_view, kFields.size()> tokens{};
+  const auto reply = base::JSONReader::ReadDict(*result, base::JSON_PARSE_RFC);
+  if (!reply || !ReadClosedObjectTokens(*result, kFields, tokens) ||
+      !reply->FindString("proposal_id") ||
+      *reply->FindString("proposal_id") != *proposal_id ||
+      !reply->FindString("proposal_digest") ||
+      *reply->FindString("proposal_digest") != digest) {
+    return base::unexpected(std::string(kWrongReview));
+  }
+  return base::ok();
 }
 
 base::expected<Delivery, std::string> PrepareDelivery(
@@ -334,9 +376,9 @@ base::expected<Delivery, std::string> PrepareDelivery(
     if (MatchesConfirmation(retained.review, recovery, args)) {
       return std::move(retained);
     }
-    // A full recovery can deliver an already-committed decision when the
-    // engine has lost its pending proposal. It still needs its own consent.
-    if (!recovery) {
+    // A recovery must never replace an outstanding pairing mutation.
+    // A new challenge can replace only an earlier recovery snapshot.
+    if (!recovery || !retained.review.recovery) {
       return base::unexpected(std::string(kWrongReview));
     }
   }
@@ -462,6 +504,33 @@ base::DictValue StageReview(std::string_view raw,
 
 }  // namespace
 
+namespace internal {
+
+bool MatchesAndroidReview(const base::DictValue& display,
+                          const base::DictValue& args,
+                          bool recovery) {
+  const auto equals = [&](std::string_view input, std::string_view displayed) {
+    const auto* value = args.FindString(input);
+    const auto* expected = display.FindString(displayed);
+    return value && expected && *value == *expected;
+  };
+  return equals("displayDigest", "display_digest") &&
+         (recovery
+              ? equals("nonce", "recovery_nonce") &&
+                    equals("localGeneration", "local_owner_generation") &&
+                    equals("localReceiptDigest", "local_latest_receipt_digest")
+              : equals("proposalId", "proposal_id") &&
+                    equals("ownerGeneration", "owner_generation"));
+}
+
+base::DictValue CommitAdmittedAndroidDecision(
+    base::expected<void, std::string> admission,
+    base::FunctionRef<base::DictValue()> commit) {
+  return admission ? commit() : Error(admission.error());
+}
+
+}  // namespace internal
+
 base::DictValue RunAndroidAuthorityControl(
     AndroidAuthorityControl action,
     const base::DictValue& args,
@@ -474,14 +543,21 @@ base::DictValue RunAndroidAuthorityControl(
   }
   if (action == AndroidAuthorityControl::kConfirmProposal ||
       action == AndroidAuthorityControl::kConfirmRecovery) {
-    const auto delivery = PrepareDelivery(
-        args, action == AndroidAuthorityControl::kConfirmRecovery,
-        engine_origin, scope_current);
-    if (!delivery) {
-      return Error(delivery.error());
+    const bool recovery = action == AndroidAuthorityControl::kConfirmRecovery;
+    const auto commit = [&] {
+      const auto delivery =
+          PrepareDelivery(args, recovery, engine_origin, scope_current);
+      if (!delivery) {
+        return Error(delivery.error());
+      }
+      Pending().reset();
+      return SubmitDelivery(*delivery, send);
+    };
+    if (recovery) {
+      return commit();
     }
-    Pending().reset();
-    return SubmitDelivery(*delivery, send);
+    return internal::CommitAdmittedAndroidDecision(
+        AdmitDecision(args, engine_origin, send), commit);
   }
   {
     // Release the owner lease before the HTTP request. The engine verifies
@@ -508,8 +584,11 @@ base::DictValue RunAndroidAuthorityControl(
       if (action == AndroidAuthorityControl::kPending) {
         return ShowReview(retained.review, true);
       }
-      if (action != AndroidAuthorityControl::kBeginRecovery) {
-        return Error("Finish the signed Android decision first.");
+      if (action != AndroidAuthorityControl::kBeginRecovery ||
+          !retained.review.recovery) {
+        return Error(
+            "Retry the signed Android decision before starting another "
+            "review.");
       }
     }
   }
@@ -561,6 +640,23 @@ base::DictValue RunAndroidAuthorityControl(
     return base::DictValue().Set("ok", true).Set("available", false);
   }
   return StageReview(proposals->front(), false, engine_origin);
+}
+
+base::DictValue RunAndroidEnrollmentCancellation(
+    std::string_view engine_origin,
+    std::string_view enrollment_id,
+    base::FunctionRef<base::DictValue()> cancel) {
+  base::AutoTryLock lock(ControlLock());
+  if (!lock.is_acquired()) {
+    return Error(kUnavailable);
+  }
+  if (Pending() && Pending()->origin == engine_origin && !Pending()->recovery) {
+    const auto* displayed = Pending()->display.FindString("enrollment_id");
+    if (displayed && *displayed == enrollment_id) {
+      Pending().reset();
+    }
+  }
+  return cancel();
 }
 
 }  // namespace magican::apps_owner

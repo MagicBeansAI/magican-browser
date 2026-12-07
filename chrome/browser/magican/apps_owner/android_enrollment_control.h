@@ -36,6 +36,9 @@ std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidEnrollmentRequest(
 std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidProposalRequest(
     const base::DictValue& args);
 std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidPendingRequest();
+std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidReceiptAdmission(
+    std::string_view proposal_id,
+    std::string_view proposal_digest);
 std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidReceiptSubmission(
     std::string_view committed_receipt);
 std::optional<SignedAndroidEnrollmentRequest>
