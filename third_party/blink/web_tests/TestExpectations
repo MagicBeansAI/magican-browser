@@ -2021,6 +2021,12 @@ crbug.com/501115605 [ Mac15-arm64 ] virtual/webnn-service-with-gpu/external/wpt/
 crbug.com/501115605 [ Mac15 ] virtual/webnn-service-with-gpu/external/wpt/webnn/conformance_tests/expand.https.any.html?gpu [ Failure ]  # Flaky output
 crbug.com/501115605 [ Mac15 ] virtual/webnn-service-on-npu/external/wpt/webnn/conformance_tests/expand.https.any.html?npu [ Failure ]  # Flaky output
 crbug.com/530645748 [ Mac15 ] virtual/webnn-service-on-npu/external/wpt/webnn/conformance_tests/l2Pool2d.https.any.html?npu [ Failure ]  # Flaky output
+crbug.com/584855272 [ Mac14 ] virtual/webnn-service-with-gpu/external/wpt/webnn/conformance_tests/arg_min_max.https.any.html?gpu [ Failure ]
+crbug.com/584855272 [ Mac14 ] virtual/webnn-service-with-gpu/external/wpt/webnn/validation_tests/constant.https.any.html?gpu [ Failure ]
+crbug.com/584855272 [ Mac14 ] virtual/webnn-service-with-gpu/external/wpt/webnn/validation_tests/gather.https.any.html?gpu [ Failure ]
+crbug.com/584855272 [ Mac14 ] virtual/webnn-service-with-gpu/external/wpt/webnn/validation_tests/input.https.any.html?gpu [ Failure ]
+crbug.com/584855272 [ Mac14 ] virtual/webnn-service-with-gpu/external/wpt/webnn/validation_tests/lstmCell.https.any.html?gpu [ Failure ]
+crbug.com/584855272 [ Mac14 ] virtual/webnn-service-with-gpu/external/wpt/webnn/validation_tests/tile.https.any.html?gpu [ Failure ]
 
 # WebDriver WPT tests
 
@@ -2096,9 +2102,19 @@ crbug.com/576634461 [ Linux ] external/wpt/webdriver/tests/bidi/browsing_context
 crbug.com/575784421 [ Linux ] external/wpt/webdriver/tests/bidi/browsing_context/set_viewport/window_open.py [ Failure ]
 crbug.com/571893816 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/disable_simulation/context.py [ Failure ]
 crbug.com/571893816 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_adapter/context.py [ Failure ]
-crbug.com/575786126 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_characteristic/simulate_characteristic.py [ Failure Pass ]
-crbug.com/575786126 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_characteristic_response/invalid.py [ Failure Pass ]
-crbug.com/573052731 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_descriptor_response/invalid.py [ Timeout ]
+crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_characteristic/invalid.py [ Failure Pass ]
+crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_characteristic/simulate_characteristic.py [ Failure Pass ]
+crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_characteristic_response/invalid.py [ Failure Pass ]
+crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_characteristic_response/simulate_characteristic_response.py [ Failure Pass ]
+crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_descriptor/invalid.py [ Failure Pass ]
+crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_descriptor/simulate_descriptor.py [ Failure Pass ]
+crbug.com/573052731 crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_descriptor_response/invalid.py [ Failure Timeout ]
+crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_descriptor_response/simulate_descriptor_response.py [ Failure Pass ]
+crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_gatt_connection_response/simulate_gatt_connection_response.py [ Failure Pass ]
+crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_gatt_disconnection/simulate_gatt_disconnection.py [ Failure Pass ]
+crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_preconnected_peripheral/simulate_preconnected_peripheral.py [ Failure Pass ]
+crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_service/invalid.py [ Failure Pass ]
+crbug.com/577081408 [ Linux ] external/wpt/webdriver/tests/bidi/external/bluetooth/simulate_service/simulate_service.py [ Failure Pass ]
 crbug.com/576967791 [ Debug ] external/wpt/webdriver/tests/bidi/network/set_extra_headers/headers_name_standard_tentative.py [ Failure Pass ]
 crbug.com/576967791 [ Linux Release ] external/wpt/webdriver/tests/bidi/network/set_extra_headers/headers_name_standard_tentative.py [ Failure Pass ]
 crbug.com/574485364 [ Linux ] external/wpt/webdriver/tests/bidi/session/capabilities/unhandled_prompt_behavior/file/ignore.py [ Failure ]
@@ -2358,6 +2374,7 @@ crbug.com/480103606 [ Android ] external/wpt/visual-viewport/viewport-unscaled-s
 crbug.com/480103606 [ Android ] external/wpt/visual-viewport/viewport-unscaled-scroll.html [ Failure ]
 
 # ====== Test expectations added to unblock wpt-importer ======
+crbug.com/590522646 external/wpt/fetch/fetch-later/iframe.https.window.html [ Failure Pass ]
 crbug.com/437034328 external/wpt/html/semantics/embedded-content/the-img-element/animated-webp-update.tentative.html [ Failure ]
 crbug.com/431542979 virtual/speech-with-unified-autoplay/external/wpt/speech-api/idlharness.window.html [ Failure ]
 crbug.com/406036293 [ Mac ] external/wpt/css/css-overflow/keyboard-scroll.html [ Failure Pass ]
@@ -4062,6 +4079,7 @@ crbug.com/366553 external/wpt/svg/text/reftests/text-inline-size-006.svg [ Failu
 crbug.com/366553 external/wpt/svg/text/reftests/text-inline-size-003.svg [ Failure ]
 crbug.com/366558 external/wpt/svg/text/reftests/text-multiline-001.svg [ Failure ]
 crbug.com/366553 external/wpt/svg/text/reftests/text-inline-size-101.svg [ Failure ]
+crbug.com/570524827 external/wpt/css/css-writing-modes/wm-propagation-svg-root-scrollbar.svg [ Failure Pass ]
 crbug.com/626703 external/wpt/web-animations/timing-model/timelines/update-and-send-events.html [ Failure ]
 
 
@@ -4179,6 +4197,7 @@ crbug.com/328483408 external/wpt/css/css-break/table/table-fragmentation-003d-pr
 crbug.com/1058792 external/wpt/css/css-break/transform-007.html [ Failure ]
 crbug.com/1224888 external/wpt/css/css-break/transform-009.html [ Failure ]
 crbug.com/636055 external/wpt/css/css-multicol/multicol-span-all-margin-nested-002.xht [ Failure ]
+crbug.com/964183 external/wpt/css/css-multicol/multicol-width-005.html [ Failure ]
 crbug.com/1191124 external/wpt/css/css-multicol/spanner-fragmentation-012.html [ Failure ]
 crbug.com/1224888 external/wpt/css/css-multicol/spanner-in-opacity.html [ Failure ]
 crbug.com/1078927 external/wpt/css/css-multicol/table/balance-table-with-border-spacing.html [ Failure ]
@@ -8395,6 +8414,8 @@ crbug.com/487985494 [ Linux ] webaudio/ScriptProcessor/scriptprocessor-offlineau
 # Gardener 2026-03-11
 crbug.com/492386032 [ Linux ] external/wpt/html/dom/partial-updates/tentative/template-for-mutation-records.html [ Failure Pass ]
 
+crbug.com/573862411 external/wpt/html/dom/partial-updates/tentative/fragment/buffer-mutation-observer.html [ Failure Pass ]
+
 # Flakey on all platforms
 crbug.com/482056706 virtual/threaded/external/wpt/css/css-view-transitions/navigation/pageswap-skip-transition.html [ Failure Pass ]
 
@@ -8638,3 +8659,32 @@ crbug.com/412431600 [ Win11 ] virtual/webnn-service-on-cpu/external/wpt/webnn/co
 crbug.com/412431600 [ Win11 ] virtual/webnn-service-with-gpu/external/wpt/webnn/conformance_tests/subgraph.https.any.html?gpu [ Failure Pass Timeout ]
 crbug.com/573469817 external/wpt/html/canvas/element/manual/imagebitmap/createImageBitmap-origin.sub.html [ Failure Pass Timeout ]
 
+# Gardener 2026-10-27
+crbug.com/578287772 [ Linux ] external/wpt/webdriver/tests/bidi/input/perform_actions/pointer_touch.py [ Failure Pass ]
+
+crbug.com/574451292 crbug.com/575210275 external/wpt/largest-contentful-paint/video-data-uri.html [ Pass Timeout ]
+
+# Gardener 2026-11-18
+crbug.com/587146146 virtual/clean-up-activation-behavior-disabled/editing/pasteboard/copy-backslash-with-euc.html [ Failure Pass ]
+
+# Gardener 2026-11-20
+crbug.com/566841082 [ Mac ] external/wpt/css/css-overflow/scrollbar-gutter-propagation-001.html [ Failure Pass ]
+crbug.com/569420237 [ Mac ] external/wpt/css/css-overflow/scrollbar-gutter-propagation-002.html [ Failure Pass ]
+crbug.com/566469808 [ Mac ] external/wpt/css/css-overflow/scrollbar-gutter-propagation-003.html [ Failure Pass ]
+
+crbug.com/526682330 external/wpt/digital-credentials/create.tentative.https.html [ Crash Pass Timeout ]
+
+# Gardener 2026-11-05
+crbug.com/566874115 [ Linux ] virtual/fedcm-delegation/external/wpt/fedcm/fedcm-delegation/evt-basic.https.html [ Failure Pass ]
+# Flaky on Mac-26 CI builders
+crbug.com/585965057 [ Mac ] http/tests/inspector-protocol/emulation/prerender-emulation-overrides-cleared.js [ Failure Pass ]
+
+# Gardener 2026-11-28
+crbug.com/591173527 [ Debug Linux ] external/wpt/webdriver/tests/classic/perform_actions/key_events.py [ Failure Pass Timeout ]
+crbug.com/591308525 [ Debug Linux ] external/wpt/resource-timing/resource_nested_dedicated_worker.worker.html [ Failure Pass ]
+crbug.com/591307908 [ Debug Linux ] external/wpt/scroll-animations/scroll-timelines/scroll-animation-effect-phases.tentative.html [ Failure Pass ]
+crbug.com/591308488 [ Debug Linux ] external/wpt/encoding/unsupported-labels.window.html [ Crash Pass ]
+crbug.com/580249385 external/wpt/webmcp/declarative/executeTool-respondWith-reject.https.html [ Failure Pass Timeout ]
+
+# Gardener 2026-11-30
+crbug.com/591849311 [ Debug Linux ] external/wpt/webrtc/RTCIceConnectionState-candidate-pair.https.html [ Failure Pass ]

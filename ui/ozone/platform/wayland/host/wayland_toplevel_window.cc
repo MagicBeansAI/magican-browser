@@ -176,14 +176,35 @@ void WaylandToplevelWindow::Hide() {
   }
 
   auto weak_this = AsWeakPtr();
+  // Reject bubble activation while hiding so that hiding children doesn't
+  // reactivate a bubble or this toplevel. Cleared right before `xdg_toplevel_`
+  // is reset, which every early return below with `this` alive implies.
+  hiding_ = true;
+  ActivateBubble(nullptr);
+  if (!weak_this || !xdg_toplevel_) {
+    return;
+  }
   HideChildPopups();
   if (!weak_this || !xdg_toplevel_) {
     return;
   }
   set_child_popup(nullptr);
-  for (auto bubble : child_bubbles()) {
-    bubble->Hide();
+  // Bubbles may have active bubbles of their own, so hiding one may still run
+  // delegate code that adds or removes bubbles.
+  std::vector<base::WeakPtr<WaylandWindow>> bubbles;
+  bubbles.reserve(child_bubbles().size());
+  for (WaylandBubble* bubble : child_bubbles()) {
+    bubbles.push_back(bubble->AsWeakPtr());
   }
+  for (const auto& bubble : bubbles) {
+    if (bubble) {
+      bubble->Hide();
+    }
+    if (!weak_this || !xdg_toplevel_) {
+      return;
+    }
+  }
+  hiding_ = false;
 
   // Note that the xdg_toplevel object should be destroyed before we touch
   // anything else in order to provide the compositor a good reference point
@@ -636,8 +657,9 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
 
   // Width or height set to 0 means that we should decide on width and height by
   // ourselves, but we don't want to set them to anything else. Use restored
-  // bounds size or the current bounds iff the current state is normal (neither
-  // maximized nor fullscreen).
+  // bounds size or the current bounds when the current state is normal, or keep
+  // the size from an earlier configure in this batch (falling back to the
+  // current bounds) when maximized or fullscreen.
   //
   // Note: if the browser was started with --start-fullscreen and a user exits
   // the fullscreen mode, wayland may set the width and height to be 1. Instead,
@@ -665,6 +687,10 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
   } else if (ShouldSetBounds(window_state)) {
     bounds_dip = !restored_bounds_dip().IsEmpty() ? restored_bounds_dip()
                                                   : GetBoundsInDIP();
+  } else if (bounds_dip.IsEmpty()) {
+    // 0x0 maximized/fullscreen configure with no size from an earlier
+    // configure in this batch: keep the current bounds.
+    bounds_dip = GetBoundsInDIP();
   }
 
   if (ShouldSetBounds(window_state)) {
@@ -1113,6 +1139,10 @@ void WaylandToplevelWindow::OnDecorationModeChanged() {
   } else {
     xdg_toplevel_->SetDecoration(XdgToplevel::DecorationMode::kClientSide);
   }
+}
+
+bool WaylandToplevelWindow::CanActivateBubble() const {
+  return !hiding_;
 }
 
 void WaylandToplevelWindow::UpdateWindowMask() {

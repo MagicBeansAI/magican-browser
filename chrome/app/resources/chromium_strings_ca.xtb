@@ -215,7 +215,7 @@
 <translation id="3037190258341683404">Pots fixar la Cerca de Google a Chrome per fer preguntes mentre navegues</translation>
 <translation id="3038232873781883849">S'està esperant per instal·lar...</translation>
 <translation id="3045032126857188731">Idioma de traducció: <ph name="LANGUAGE" /></translation>
-<translation id="3047590466164881923">Tanca el quadre de diàleg de suggeriments</translation>
+<translation id="3047590466164881923">Tanca el quadre de diàleg de comentaris</translation>
 <translation id="3076739171142514861">Obre l'enllaç en una finestra d'incò&amp;gnit a Magican</translation>
 <translation id="3078601035137010583">Mantén les contrasenyes, les adreces d'interès i l'historial perfectament sincronitzats en tots els dispositius. Accedeix fàcilment a les funcions que coneixes i que tant t'agraden actualitzant el navegador predeterminat a Magican. Magican es fixarà a la barra de tasques perquè hi puguis accedir ràpidament.</translation>
 <translation id="3096942996271483884">Quan l'HTTPS no estigui disponible, Magican utilitzarà una connexió no segura sense avisar-te</translation>
@@ -729,7 +729,7 @@ Magican no pot recuperar la configuració.</translation>
 <translation id="8105840573057009683">Chromium necessita permís d'accés a la ubicació per a aquest lloc web</translation>
 <translation id="8109051983950634427">Defineix Magican com a navegador predeterminat i fixa'l a la barra de tasques</translation>
 <translation id="8109369195895205480">Sembla que un altre procés de Magican (<ph name="PROCESS_ID" />) està fent servir el perfil en un altre ordinador (<ph name="HOST_NAME" />). Magican ha bloquejat el perfil perquè no es malmeti. Si esteu segur que no hi ha cap altre procés que utilitzi el perfil, podeu desbloquejar-lo i tornar a iniciar Magican.</translation>
-<translation id="8118331347066725040">Envia suggeriments per a la cerca amb Lens</translation>
+<translation id="8118331347066725040">Envia comentaris per a la cerca amb Lens</translation>
 <translation id="8133124826068723441">Chromium OS no ha pogut sincronitzar les teves dades perquè la sincronització no està disponible per al teu domini.</translation>
 <translation id="813913629614996137">S'està inicialitzant…</translation>
 <translation id="8140101790411369876">Obre enllaços a Magican des de qualsevol aplicació. A més, perquè sigui més fàcil accedir-hi, es fixa a la barra de tasques.</translation>
@@ -874,7 +874,7 @@ Si aquesta pàgina no funciona de la manera prevista, prova de permetre l'optimi
 <translation id="925600035347119814">Un cop Magican tingui accés, els llocs web et podran demanar accés.</translation>
 <translation id="932911517588183734">No l'has visitat recentment. Magican ha suprimit <ph name="PERMISSION_1" /> i <ph name="PERMISSION_2" />.</translation>
 <translation id="93478295209880648">Pot ser que Chromium no funcioni correctament perquè ja no és compatible amb Windows XP ni Windows Vista</translation>
-<translation id="945522503751344254">Envia suggeriments</translation>
+<translation id="945522503751344254">Envia comentaris</translation>
 <translation id="953583479644189799">El desenvolupador ha anul·lat la publicació d'aquesta extensió, cosa que podria fer-la poc segura. Suprimeix-la de Magican perquè ja no pugui veure ni canviar les teves dades als llocs web que visitis, inclosa la teva informació personal.</translation>
 <translation id="968909689228076584">Torna a instal·lar Magican</translation>
 <translation id="983803489796659991">La instal·lació ha fallat perquè el servidor d'actualitzacions no disposa de dades de valor resum per a l'aplicació.</translation>

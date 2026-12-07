@@ -788,7 +788,7 @@ bool CSPDirectiveListAllowInline(
       (inline_type == ContentSecurityPolicy::InlineType::kScript ||
        inline_type ==
            ContentSecurityPolicy::InlineType::kScriptSpeculationRules) &&
-      !html_script_element->Loader()->IsParserInserted() &&
+      !html_script_element->Loader()->IsParserInsertedForCSP() &&
       CSPDirectiveListAllowDynamic(csp, type)) {
     return true;
   }
@@ -813,7 +813,7 @@ bool CSPDirectiveListAllowInline(
                                          inline_type, hash_value, type);
   }
 
-  return !directive.source_list ||
+  return CSPDirectiveListIsReportOnly(csp) || !directive.source_list ||
          CSPSourceListAllowAllInline(directive.type, inline_type,
                                      *directive.source_list);
 }

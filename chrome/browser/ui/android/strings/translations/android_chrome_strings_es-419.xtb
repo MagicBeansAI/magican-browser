@@ -1038,7 +1038,7 @@ Es posible que tu cuenta de Google tenga otros formularios de historial de naveg
 <translation id="5058506215037547387">Obtener vista previa de la página</translation>
 <translation id="506254248375231072">No hay pestañas</translation>
 <translation id="5075939510584558547">Guardar sin encriptación</translation>
-<translation id="5078638979202084724">Agregar a favoritos todas las pestañas</translation>
+<translation id="5078638979202084724">Agregar todas las pestañas a favoritos</translation>
 <translation id="5085038751173179818">Accede a este sitio y a Chrome para obtener tus favoritos y mucho más en todos tus dispositivos</translation>
 <translation id="509429900233858213">Se ha producido un error.</translation>
 <translation id="5096775069898886423">Para los sitios que no admiten conexiones seguras, recibe una advertencia antes de visitar el sitio</translation>
@@ -1266,7 +1266,7 @@ Es posible que tu cuenta de Google tenga otros formularios de historial de naveg
 <translation id="606985262342505139">Hoja inferior de pestañas en pantalla completa</translation>
 <translation id="6070608977567243308">Comprar imagen con Google Lens</translation>
 <translation id="6071995715087444295">Para revisar si hay contraseñas hackeadas, accede a tu Cuenta de Google</translation>
-<translation id="6078323886959318429">Acceso directo</translation>
+<translation id="6078323886959318429">Agregar acceso directo</translation>
 <translation id="6085886413119427067">Determina cómo conectarse a sitios web mediante una conexión segura</translation>
 <translation id="6087286598828478206">¿Quieres bloquear a ese miembro y salir del grupo?</translation>
 <translation id="6091464625487374759">Gemini ahora está en tu barra de herramientas. Para cambiar la herramienta fijada en cualquier momento, mantén presionado el ícono.</translation>
@@ -1282,7 +1282,7 @@ Es posible que tu cuenta de Google tenga otros formularios de historial de naveg
 <translation id="6125864963080902918"><ph name="BEGIN_LINK" />Más detalles<ph name="END_LINK" /></translation>
 <translation id="6127860394906721547">Abrir el grupo de pestañas <ph name="TITLE_OF_GROUP" />, en color <ph name="COLOR_NAME" />, con los sitios <ph name="URL_LIST" />.</translation>
 <translation id="6130303040046284160">Minimizar pestaña</translation>
-<translation id="6132075343662013154">Chrome te ofrecerá guardar la contraseña</translation>
+<translation id="6132075343662013154">Chrome te ofrecerá guardar la contraseña.</translation>
 <translation id="6134168885321518274">Abrir la barra de búsqueda</translation>
 <translation id="6135608400322377268">{TAB_COUNT,plural, =1{<ph name="TAB_COUNT_ONE" /> pestaña}other{<ph name="TAB_COUNT_MANY" /> pestañas}}</translation>
 <translation id="6137022273846704445">Idioma de <ph name="APP_NAME" /></translation>

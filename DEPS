@@ -326,19 +326,19 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling V8
   # and whatever else without interference from each other.
-  'src_internal_revision': '882ccf18650dffce7bbee7522dcdde77e4e1969a',
+  'src_internal_revision': 'ea80a5915b9d2421ac93889b0c9c5d4471296488',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling Skia
   # and whatever else without interference from each other.
-  'skia_revision': '3279352fdf1fbbd01a6dd024a52d3f178a6d5f07',
+  'skia_revision': '398bc27b7debbe2a494698fd090be72a86f4eaa2',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling V8
   # and whatever else without interference from each other.
-  'v8_revision': 'b601a2347f005e8bfadd32f285df97ffba5cf1bd',
+  'v8_revision': '87d7094b57ea42ac78cc43b88db46808eca9829f',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling ANGLE
   # and whatever else without interference from each other.
-  'angle_revision': '1f6526a566c27c7c33aa73a78517450a4a2a1714',
+  'angle_revision': '5325970247c108762b103c803fda46d81ce23c67',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling SwiftShader
   # and whatever else without interference from each other.
@@ -346,7 +346,7 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling PDFium
   # and whatever else without interference from each other.
-  'pdfium_revision': 'b23fee3ac22360878efaa8aa533dac892fe777ab',
+  'pdfium_revision': '65a1784fbce7c80d4e3e226f69d56e28de06425b',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling BoringSSL
   # and whatever else without interference from each other.
@@ -410,7 +410,7 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling devtools-frontend
   # and whatever else without interference from each other.
-  'devtools_frontend_revision': '047c90eca37c7170d826d72245d5df9281989cf3',
+  'devtools_frontend_revision': '42cb92fdc3b3ef7af0b2f07ad232c9439f2fa7bf',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling libprotobuf-mutator
   # and whatever else without interference from each other.
@@ -448,7 +448,7 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling feed
   # and whatever else without interference from each other.
-  'dawn_revision': '6e24542436a3ef58d4a1110f01712da9afbff3e3',
+  'dawn_revision': 'e522a029d42b98403ca6d1979e8c6607ed61b12a',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling feed
   # and whatever else without interference from each other.
@@ -2473,7 +2473,7 @@ deps = {
     Var('chromium_git') + '/chromium/deps/hunspell_dictionaries.git' + '@' + 'eb106bd524eea61487644fffeec0d229fa41791a',
 
   'src/third_party/icu':
-    Var('chromium_git') + '/chromium/deps/icu.git' + '@' + 'c670d124c9b6aa92c0b492cf543808300e0e6103',
+    Var('chromium_git') + '/chromium/deps/icu.git' + '@' + 'c66ba5d8cda8b645d16778c92c902a871c0fd45c',
 
   'src/third_party/icu4j/cipd': {
       'packages': [
@@ -2577,7 +2577,7 @@ deps = {
   },
 
   'src/third_party/leveldatabase/src':
-    Var('chromium_git') + '/external/leveldb.git' + '@' + 'bb74ef739973a70ca9f0d90788a1da89b788c0ad',
+    Var('chromium_git') + '/external/leveldb.git' + '@' + '29465588d3dfdc80fba5e198037582b8fdb5dd60',
 
   'src/third_party/libFuzzer/src':
     Var('chromium_git') + '/external/github.com/llvm/llvm-project/compiler-rt/lib/fuzzer.git' + '@' +  Var('libfuzzer_revision'),
@@ -2705,7 +2705,7 @@ deps = {
     Var('chromium_git') + '/chromiumos/platform/libva-fake-driver.git' + '@' + '04f902b9ba9f8083b19d22e7b55591bbcaae31c0',
 
   'src/third_party/libvpx/source/libvpx':
-    Var('chromium_git') + '/webm/libvpx.git' + '@' +  'fb1279dcc6db0cbfb0b6015d0ba7587759c5625a',
+    Var('chromium_git') + '/webm/libvpx.git' + '@' +  '2d4d88aa0ca3c57e57c40bf311ba4b3dec2a53e4',
 
   'src/third_party/libwebm/source':
     Var('chromium_git') + '/webm/libwebm.git' + '@' + 'a7c6662c68a90af18dd53dbb1f4262a346e9a547',
@@ -3612,7 +3612,7 @@ deps = {
 
   'src/chrome/browser/glic/e2e_test/internal': {
       'url': Var('chrome_git') + '/chrome/browser/glic/test/internal.git' + '@' +
-        '7f8f7ff793b413e91da85dcf7d08cc23202fc053',
+        '085caf455fc85600955ade052c5091e31f22a798',
       'condition': 'checkout_glic_e2e_tests',
   },
 
@@ -3839,7 +3839,7 @@ deps = {
 
   'src/components/optimization_guide/internal': {
       'url': Var('chrome_git') + '/chrome/components/optimization_guide.git' + '@' +
-        '6ee7f8edfffae6573f0723efcddb0f38ef1fcdaf',
+        'c7f24b0215001da8b7ce78640eae93c3418a7a96',
       'condition': 'checkout_src_internal',
   },
 
@@ -3917,7 +3917,7 @@ deps = {
 
   'src/ios_internal':  {
       'url': Var('chrome_git') + '/chrome/ios_internal.git' + '@' +
-        '18a22aff27d4a62ad171eb9cfdfd5a4adddb3223',
+        'f873639b89214cbba3100a94b13dee1fa9ed9018',
       'condition': 'checkout_ios and checkout_src_internal',
   },
 

@@ -554,6 +554,9 @@ crbug.com/558993697 [ android android-pixel-11-pro-xl android-webview-instrument
 crbug.com/286989320 [ linux nvidia ] Pixel_MeetEffects_ar_effect_rainbow_wig_and_eyelashes [ Failure Slow ]
 crbug.com/286989320 [ linux amd-0x7340 ] Pixel_MeetEffects_ar_effect_rainbow_wig_and_eyelashes [ Failure Slow ]
 crbug.com/286989320 [ mac no-clang-coverage no-asan  ] Pixel_MeetEffects_ar_effect_rainbow_wig_and_eyelashes [ Failure Slow ]
+crbug.com/466128059 [ mac apple-angle-metal-renderer:-apple-m2 no-clang-coverage no-asan release ] Pixel_MeetEffects_background_replace_modern_indian_living_room [ RetryOnFailure Slow ]
+crbug.com/466128059 [ mac apple-angle-metal-renderer:-apple-m3 no-clang-coverage no-asan release ] Pixel_MeetEffects_background_replace_modern_indian_living_room [ RetryOnFailure Slow ]
+crbug.com/466128059 [ mac apple-angle-metal-renderer:-apple-m3 no-clang-coverage no-asan release ] Pixel_MeetEffects_web_gpu_background_blur_gpu_mid [ RetryOnFailure Slow ]
 crbug.com/545524954 [ win target-cpu-32 ] Pixel_MeetEffects_ar_effect_rainbow_wig_and_eyelashes [ Failure ]
 
 # Mac AMD flaky directory failures
@@ -570,6 +573,7 @@ crbug.com/536089774 [ android android-pixel-10 android-webview-instrumentation ]
 crbug.com/536089774 [ android android-pixel-10 android-webview-instrumentation ] Pixel_Video_HEVC [ RetryOnFailure ]
 crbug.com/536089774 [ android android-pixel-10 android-webview-instrumentation ] Pixel_Video_MP4_FourColors_Aspect_4x3 [ RetryOnFailure ]
 crbug.com/536089774 [ android android-pixel-10 android-webview-instrumentation ] Pixel_Video_MP4_FourColors_Rot_180 [ RetryOnFailure ]
+crbug.com/536089774 [ android android-pixel-10 android-webview-instrumentation ] Pixel_ViewTransitionsCapture [ RetryOnFailure ]
 
 # M2/ASAN has flaky timeout issues in pixel tests.
 crbug.com/536977902 [ mac apple-angle-metal-renderer:-apple-m2 asan ] * [ RetryOnFailure ]
@@ -583,6 +587,10 @@ crbug.com/417782068 [ win nvidia-0x2184 target-cpu-32 ] Pixel_MediaFoundationCle
 crbug.com/563391402 [ linux nvidia-0x2783 display-server-wayland ] Pixel_OffscreenCanvasUnaccelerated2DGPUCompositing [ Failure ]
 crbug.com/563391402 [ linux nvidia-0x2783 display-server-wayland ] Pixel_OffscreenCanvasUnaccelerated2DGPUCompositingWorker [ Failure ]
 crbug.com/563391402 [ linux nvidia-0x2783 display-server-wayland ] Pixel_Video_AV1 [ Failure ]
+
+# Flaky ServiceFontManager NOTREACHED crash on Mac Release builds
+crbug.com/579448963 [ mac no-asan release ] Pixel_WebGLGreenTriangle_NotInOverlay_AA_Alpha [ RetryOnFailure ]
+crbug.com/579448963 [ mac apple-angle-metal-renderer:-apple-m2 asan ] Pixel_WebGLGreenTriangle_NotInOverlay_AA_Alpha [ Failure ]
 
 #######################################################################
 # Automated Entries After This Point - Do Not Manually Add Below Here #

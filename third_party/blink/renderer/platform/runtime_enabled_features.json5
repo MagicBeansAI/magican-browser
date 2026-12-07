@@ -2764,7 +2764,7 @@
       // See https://crbug.com/40943926 and
       // https://html.spec.whatwg.org/multipage/dnd.html#security-risks-in-the-drag-and-drop-model
       name: "DragThresholdRequiresMouseMovement",
-      status: "stable",
+      status: "test"
     },
     {
       // See: crrev.com/c/7874048
@@ -3435,6 +3435,11 @@
       // a Chromium level feature (kFontDataServiceForCSSLocalFonts).
     },
     {
+      // Kill switch for https://crbug.com/589815780.
+      name: "FontFaceCapabilitiesRangeValidation",
+      status: "stable",
+    },
+    {
       name: "FontFamilyPostscriptMatchingCTMigration",
     },
     {
@@ -3838,6 +3843,14 @@
     {
       name: "HTMLParserYieldByUserTiming",
       status: "test",
+    },
+    {
+      // Defers image loads triggered from
+      // HTMLPlugInElement::CustomStyleForLayoutObject to a DOM manipulation
+      // task instead of loading synchronously during style recalc.
+      // https://crbug.com/575053155
+      name: "HTMLPlugInDeferStyleRecalcImageLoad",
+      status: "stable",
     },
     {
       // When enabled, specifies visual affordances for printing such as headers,
@@ -4557,13 +4570,6 @@
       // https://issues.chromium.org/issues/41015847
       // This will be shipped in M151, and it can be removed in M153.
       name: "MoveParagraphsPreserveInlineStructure",
-      status: "stable",
-    },
-    {
-      // Clamp a column-count:auto multicol container's max-content inline
-      // size to column-width per css-sizing-4. Kill switch for
-      // crbug.com/41459384.
-      name: "MulticolColumnWidthMaxContentClamp",
       status: "stable",
     },
     {
@@ -5610,6 +5616,13 @@
       status: "stable",
     },
     {
+      // Retarget coalesced and predicted events in PointerEvent across shadow
+      // boundaries.
+      // crbug.com/515272369
+      name: "RetargetEventsInPointerEventLists",
+      status: "stable",
+    },
+    {
       // If enabled, makes the root scrollbars' foreground elements follow the
       // browser
       name: "RootScrollbarFollowsBrowserTheme",
@@ -5726,6 +5739,13 @@
     // Spec: https://w3c.github.io/webrtc-svc/
     {
       name: "RTCSvcScalabilityMode",
+      status: "stable",
+    },
+    {
+      // Prevents PositionLeadingFloats from positioning floats inside ruby
+      // columns, and verifies leading float item indices match in
+      // LineBreaker::HandleFloat. https://crbug.com/589800513
+      name: "RubySkipLeadingFloats",
       status: "stable",
     },
     {
@@ -5998,6 +6018,12 @@
     {
       // Killswitch M141.
       name: "SelectionHandleWithBottomClipped",
+      status: "stable",
+    },
+    {
+      // Skip pseudo-element inline leaves in AbstractLineBox::PositionForPoint.
+      // See https://crbug.com/589812279
+      name: "SelectionLineSkipPseudoElement",
       status: "stable",
     },
     {
@@ -6607,6 +6633,10 @@
     },
     {
       name: "SvgImageAnimationReset",
+      status: "stable",
+    },
+    {
+      name: "SvgImageDeferShutdown",
       status: "stable",
     },
     {

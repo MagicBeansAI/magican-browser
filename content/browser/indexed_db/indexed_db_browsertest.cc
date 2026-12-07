@@ -1701,7 +1701,7 @@ IN_PROC_BROWSER_TEST_P(IndexedDBBrowserTest, LargeValueIsWrapped) {
       GetTestUrl("indexeddb", "write_and_read_large_value.html");
   SimpleTest(kTestUrl);
 
-base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBlockingForTesting allow_blocking;
   ASSERT_OK_AND_ASSIGN(
       const storage::BucketInfo bucket_info,
       GetOrCreateBucket(storage::BucketInitParams::ForDefaultBucket(

@@ -129,6 +129,7 @@ class NavigatorDelegate;
 class PrefetchedSignedExchangeCache;
 class PrerenderHostRegistry;
 class RenderFrameHostCSPContext;
+class ServiceWorkerClient;
 class ServiceWorkerMainResourceHandle;
 class SubframeHistoryNavigationThrottle;
 
@@ -1046,6 +1047,11 @@ class CONTENT_EXPORT NavigationRequest
   //
   // Must only be called after ReadyToCommitNavigation().
   blink::mojom::PolicyContainerPtr CreatePolicyContainerForBlink();
+
+  // Returns the ServiceWorkerClient committed for this navigation, or nullptr
+  // if no ServiceWorkerClient was committed (e.g. for error pages, sandboxed
+  // documents, or non-eligible schemes).
+  base::WeakPtr<ServiceWorkerClient> GetCommittedServiceWorkerClient() const;
 
   // Returns a new refptr to this navigation's PolicyContainerHost.
   //
@@ -2170,6 +2176,7 @@ class CONTENT_EXPORT NavigationRequest
   CreateNavigationEarlyHintsManagerParams(
       const network::mojom::EarlyHints& early_hints) override;
   bool ShouldClearParsedHeadersOnTestReceiveRedirect() override;
+  bool ShouldClearParsedHeadersOnTestReceiveResponse() override;
 
   // Selecting a `RenderFrameHost` to commit a navigation may occasionally fail.
   // When this happens, the navigation will bind a closure to continue the
@@ -2594,7 +2601,7 @@ class CONTENT_EXPORT NavigationRequest
   //
   // Return whether the response's COEP is compatible with its parent's COEP. It
   // also sends COEP reports if needed.
-  bool CheckResponseAdherenceToCoep(const GURL& url);
+  bool CheckResponseAdherenceToCoep();
 
   std::optional<network::mojom::BlockedByResponseReason> EnforceCOEP();
 
@@ -3873,6 +3880,15 @@ class CONTENT_EXPORT NavigationRequest
   // checks to avoid using sanitized versions sent to the renderer in
   // `commit_params`.
   GURL original_url_;
+
+  // The URL to use in COEP violation reports sent to the parent.
+  //
+  // Goal: the parent must not learn anything new from these reports, such as
+  // a cross-origin redirect target restored by a history navigation, or the
+  // URL picked by a cross-origin child. This is the full requested URL only
+  // if a document same-origin with the parent requested it, and its origin
+  // otherwise.
+  GURL coep_report_url_;
 
   // Set to true if `this` started as a same-document navigation but couldn't
   // commit, and was restarted as a cross-document navigation. See

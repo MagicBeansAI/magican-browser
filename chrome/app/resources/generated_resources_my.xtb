@@ -535,7 +535,6 @@
 <translation id="1401216725754314428">ဆက်စပ်ဝဘ်ဆိုက်များအကြောင်း တဘ်အသစ်တွင် ပိုမိုလေ့လာရန်</translation>
 <translation id="1402426911829176748">သင့်စက်သို့ ချိတ်ဆက်နေသည်</translation>
 <translation id="1405779994569073824">ရပ်တန့်သွားသည်။</translation>
-<translation id="1406812885827747674">ဤတစ်ကြိမ် ခွင့်ပြုရန်</translation>
 <translation id="1407069428457324124">အမှောင်အပြင်အဆင်</translation>
 <translation id="1407135791313364759">အားလုံး ဖွင့်ရန်</translation>
 <translation id="140723521119632973">ဆယ်လူလာ စတင်ခြင်း</translation>
@@ -933,7 +932,7 @@
 <translation id="1703666494654169921">ပကတိအသွင်ကိရိယာများ (သို့) ဒေတာများသုံးရန် ဝဘ်ဆိုက်များကို ခွင့်မပြုပါနှင့်</translation>
 <translation id="1704097193565924901">ထိပ်စာလုံး အကြီးပြောင်းခြင်း</translation>
 <translation id="1704230497453185209">အသံဖွင့်ရန် ဝဘ်ဆိုက်များကို ခွင့်မပြုပါနှင့်</translation>
-<translation id="170494114379308411">Gemini နှင့် သင်၏ စကားဝိုင်းများ (သို့) သင်၏ <ph name="BEGIN_LINK_WORKSPACE_DATA_PRIVACY" />Google Workspace ဒေတာ<ph name="END_LINK_WORKSPACE_DATA_PRIVACY" /> တို့ကို စိစစ်မည်မဟုတ်သလို Generative AI မိုဒယ်များ လေ့ကျင့်ရန်လည်း အသုံးပြုမည်မဟုတ်ပါ။ Gemini သည် AI ဖြစ်ပြီး အမှားများ ပြုလုပ်နိုင်သည်။</translation>
+<translation id="170494114379308411">Gemini နှင့် သင်၏ စကားဝိုင်းများ (သို့) သင်၏ <ph name="BEGIN_LINK_WORKSPACE_DATA_PRIVACY" />Google Workspace ဒေတာ<ph name="END_LINK_WORKSPACE_DATA_PRIVACY" /> တို့ကို စစ်ဆေးမည်မဟုတ်သလို Generative AI မိုဒယ်များ လေ့ကျင့်ရန်လည်း အသုံးပြုမည်မဟုတ်ပါ။ Gemini သည် AI ဖြစ်ပြီး အမှားများ ပြုလုပ်နိုင်သည်။</translation>
 <translation id="170658918174941828">သင်ရွေးချယ်သည့် အထက်ပါအချက်အလက်များနှင့်အတူ
     သင့် Chrome ဗားရှင်း၊ လည်ပတ်သည့်စနစ် ဗားရှင်း၊ ကာစ်ဆက်တင်များ၊
     စခရင်ပွားခြင်း စွမ်းဆောင်ရည် စာရင်းအင်းများနှင့် ဆက်သွယ်ရေးချန်နယ်
@@ -4242,7 +4241,7 @@
 <translation id="419427585139779713">တစ်ကြိမ်လျှင် ဝဏ္ဏသံတစ်ခု ထည့်ရန်</translation>
 <translation id="4195643157523330669">တဘ်အသစ်တွင် ဖွင့်ရန်</translation>
 <translation id="4195814663415092787">သင်ချန်ထားသည့်နေရာမှ ဆက်မည်</translation>
-<translation id="4196632390211257612">Gemini နှင့် သင်၏ စကားဝိုင်းများ (သို့) သင်၏ <ph name="BEGIN_LINK_WORKSPACE_DATA_PRIVACY" />Google Workspace ဒေတာ<ph name="END_LINK_WORKSPACE_DATA_PRIVACY" /> တို့ကို စိစစ်မည်မဟုတ်သလို Generative AI မိုဒယ်များ လေ့ကျင့်ရန်လည်း အသုံးပြုမည်မဟုတ်ပါ။ Gemini သည် AI ဖြစ်ပြီး အမှားများ ပြုလုပ်နိုင်သည်။ အကြောင်းအရာအချို့သည် လူတိုင်းအတွက် မသင့်လျော်နိုင်ပါ။</translation>
+<translation id="4196632390211257612">Gemini နှင့် သင်၏ စကားဝိုင်းများ (သို့) သင်၏ <ph name="BEGIN_LINK_WORKSPACE_DATA_PRIVACY" />Google Workspace ဒေတာ<ph name="END_LINK_WORKSPACE_DATA_PRIVACY" /> တို့ကို စစ်ဆေးမည်မဟုတ်သလို Generative AI မိုဒယ်များ လေ့ကျင့်ရန်လည်း အသုံးပြုမည်မဟုတ်ပါ။ Gemini သည် AI ဖြစ်ပြီး အမှားများ ပြုလုပ်နိုင်သည်။ အကြောင်းအရာအချို့သည် လူတိုင်းအတွက် မသင့်လျော်နိုင်ပါ။</translation>
 <translation id="4198268995694216131">နောက်ထပ် ဝဘ်ဆိုက်များ</translation>
 <translation id="4200609364258658652">ဗီဒီယိုဖရိမ် မိတ္တူကူးရန်</translation>
 <translation id="4200689466366162458">မိမိကိုယ်ပိုင်စကားလုံး</translation>
@@ -5342,7 +5341,6 @@
 <translation id="5031769842769721381">{SELECTED_ITEMS,plural, =0{လိပ်စာများ}=1{လိပ်စာများ ({SELECTED_ITEMS})}other{လိပ်စာများ ({SELECTED_ITEMS})}}</translation>
 <translation id="5032430150487044192">QR ကုဒ် ပြုလုပ်၍မရပါ</translation>
 <translation id="5033137252639132982">လှုပ်ရှားမှုအာရုံခံစနစ်များ သုံးရန် ခွင့်ပြုမထားပါ</translation>
-<translation id="5034158480345261097"><ph name="ACTOR_NAME" /> သည် သင့်ကိုယ်စား လက်မှတ်ထိုးဝင်ရန် Google Password Manager ကို သုံးနိုင်သည်။ <ph name="BEGIN_LINK" /><ph name="ACTOR_NAME" /> က သင့်ဒေတာကို စီမံပုံအကြောင်း လေ့လာရန်<ph name="END_LINK" /></translation>
 <translation id="5035846135112863536"><ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> ထံမှ နောက်ထပ်အချက်အလက်များ ရယူရန် “နောက်ထပ်အသေးစိတ်” ကိုရွေးပါ။</translation>
 <translation id="5037676449506322593">အားလုံးကို ရွေးရန်</translation>
 <translation id="5038621320029329200">ယုံကြည်ရသော အသိအမှတ်ပြုလက်မှတ်များ</translation>
@@ -8005,7 +8003,7 @@
 <translation id="710224247908684995">နောက်ဆက်တွဲတစ်ခုက ‘လုံခြုံစွာ ဖွင့်ကြည့်ခြင်း’ ကိုပိတ်ထားသည်</translation>
 <translation id="7102832101143475489">တောင်းဆိုချက် အချိန်ကုန်သွားသည်</translation>
 <translation id="7103944802169726298">PC နှင့် ကာစ်လုပ်နေသည့် စက်သည် Wi-Fi ကွန်ရက်တစ်ခုတည်းတွင် ရှိသည်</translation>
-<translation id="7104134653119992646">ချတ်များကို စိစစ်ပြီး Generative AI မိုဒယ်များ လေ့ကျင့်ရန် အသုံးပြုသည်။ Gemini သည် AI ဖြစ်ပြီး အမှားများ ပြုလုပ်နိုင်သည်။ သင်၏ တည်နေရာအချက်အလက် အပါအဝင် <ph name="BEGIN_LINK_MANAGE_HISTORY" />သင့်မှတ်တမ်းကို စီမံ<ph name="END_LINK_MANAGE_HISTORY" /> နိုင်သည်။ <ph name="BEGIN_LINK_LEARN_MORE" />သင့်ရွေးချယ်မှုများအကြောင်း ပိုလေ့လာရန်<ph name="END_LINK_LEARN_MORE" />။</translation>
+<translation id="7104134653119992646">ချတ်များကို စစ်ဆေးပြီး Generative AI မိုဒယ်များ လေ့ကျင့်ရန် အသုံးပြုသည်။ Gemini သည် AI ဖြစ်ပြီး အမှားများ ပြုလုပ်နိုင်သည်။ သင်၏ တည်နေရာအချက်အလက် အပါအဝင် <ph name="BEGIN_LINK_MANAGE_HISTORY" />သင့်မှတ်တမ်းကို စီမံ<ph name="END_LINK_MANAGE_HISTORY" /> နိုင်သည်။ <ph name="BEGIN_LINK_LEARN_MORE" />သင့်ရွေးချယ်မှုများအကြောင်း ပိုလေ့လာရန်<ph name="END_LINK_LEARN_MORE" />။</translation>
 <translation id="7105387152460258846"><ph name="PROFILE_NAME" />။ Google စာရင်းသွင်းမှု</translation>
 <translation id="7107609441453408294">စပီကာအားလုံးမှ တူညီသည့် အသံကိုဖွင့်ပါ</translation>
 <translation id="7108338896283013870">ဝှက်ထားရန်</translation>
@@ -8527,7 +8525,6 @@
 <translation id="7495149565104413027">Android အက်ပ်</translation>
 <translation id="7497322070873193353">Google AI</translation>
 <translation id="7497981768003291373">သင့်ထံတွင် မကြာသေးခင်က မှတ်သားထားသည့် WebRTC စာသားမှတ်တမ်းများ မရှိပါ။</translation>
-<translation id="7499684925421947861"><ph name="ACTOR_NAME" /> ကို <ph name="DOMAIN" /> သို့ သင့်ကိုယ်စား လက်မှတ်ထိုးဝင်ခွင့်ပြုမလား</translation>
 <translation id="7501957181231305652">သို့မဟုတ်</translation>
 <translation id="7502220299952823578">“အမြဲဖွင့်ထားရမည့် ဝဘ်ဆိုက်များ” စာရင်းတွင် ထည့်ရန်</translation>
 <translation id="7502528909759062987">တဘ်ကို <ph name="DEVICE_NAME" /> သို့ ကာစ်လုပ်ခြင်း ခဏရပ်ရန်</translation>
@@ -9036,7 +9033,7 @@
 <translation id="7903925330883316394">ဝန်ဆောင်မှုလုပ်ငန်းများ- <ph name="UTILITY_TYPE" /></translation>
 <translation id="7903984238293908205">ကသကန</translation>
 <translation id="7904492297081735975">&amp;ဝဘ်လိပ်စာ စီမံစနစ် ဖွင့်ရန်</translation>
-<translation id="7904508617992122201">ချတ်များကို စိစစ်ပြီး Generative AI မိုဒယ်များ လေ့ကျင့်ရန် အသုံးပြုသည်။ Gemini သည် AI ဖြစ်ပြီး အမှားများ ပြုလုပ်နိုင်သည်။ အကြောင်းအရာအချို့သည် လူတိုင်းအတွက် မသင့်လျော်နိုင်ပါ။ သင်၏ တည်နေရာအချက်အလက် အပါအဝင် <ph name="BEGIN_LINK_MANAGE_HISTORY" />သင့်မှတ်တမ်းကို စီမံ<ph name="END_LINK_MANAGE_HISTORY" /> နိုင်သည်။ <ph name="BEGIN_LINK_LEARN_MORE" />သင့်ရွေးချယ်မှုများအကြောင်း ပိုလေ့လာရန်<ph name="END_LINK_LEARN_MORE" />။</translation>
+<translation id="7904508617992122201">ချတ်များကို စစ်ဆေးပြီး Generative AI မိုဒယ်များ လေ့ကျင့်ရန် အသုံးပြုသည်။ Gemini သည် AI ဖြစ်ပြီး အမှားများ ပြုလုပ်နိုင်သည်။ အကြောင်းအရာအချို့သည် လူတိုင်းအတွက် မသင့်လျော်နိုင်ပါ။ သင်၏ တည်နေရာအချက်အလက် အပါအဝင် <ph name="BEGIN_LINK_MANAGE_HISTORY" />သင့်မှတ်တမ်းကို စီမံ<ph name="END_LINK_MANAGE_HISTORY" /> နိုင်သည်။ <ph name="BEGIN_LINK_LEARN_MORE" />သင့်ရွေးချယ်မှုများအကြောင်း ပိုလေ့လာရန်<ph name="END_LINK_LEARN_MORE" />။</translation>
 <translation id="7904526211178107182">သင့်ကွန်ရက်ရှိ အခြားစက်ပစ္စည်းများသည် Linux ပို့တ်များကို အသုံးပြုနိုင်အောင် ပြုလုပ်ပါ။</translation>
 <translation id="7907312522152480478">အခြားစက်များမှ သင်၏တဘ်များ ရယူရန် သင်ဖြစ်ကြောင်း အတည်ပြုပြီး မှတ်တမ်းနှင့် တဘ်များကို စင့်ခ်လုပ်ပါ။ စင့်ခ်လုပ်ခြင်းကို ဆက်တင်များတွင် အချိန်မရွေး ရပ်နိုင်သည်။ Google က Search နှင့် အခြားဝန်ဆောင်မှုများကို သင့်မှတ်တမ်းပေါ်မူတည်၍ ပုဂ္ဂိုလ်ရေးသီးသန့် ပြုလုပ်နိုင်သည်။</translation>
 <translation id="7907502219904644296">အသုံးပြုခွင့် ပြောင်းရန်</translation>

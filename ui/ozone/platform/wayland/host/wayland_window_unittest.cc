@@ -1464,6 +1464,8 @@ void WaylandWindowTest::DoStartWithFullscreenTest(bool async_state) {
     wl::ScopedWlArray states = InitializeWlArrayWithActivatedState();
     states.AddStateToWlArray(XDG_TOPLEVEL_STATE_FULLSCREEN);
     SendConfigureEvent(surface_id, {0, 0}, states);
+    AdvanceFrameToCurrent(window.get(), delegate);
+    EXPECT_EQ(window->GetBoundsInDIP(), gfx::Rect(100, 100));
   }
 
   EXPECT_EQ(window->GetPlatformWindowState(), PlatformWindowState::kFullScreen);
@@ -1548,6 +1550,8 @@ void WaylandWindowTest::DoStartMaximizedTest(bool async_state) {
     wl::ScopedWlArray states = InitializeWlArrayWithActivatedState();
     states.AddStateToWlArray(XDG_TOPLEVEL_STATE_MAXIMIZED);
     SendConfigureEvent(surface_id, {0, 0}, states);
+    AdvanceFrameToCurrent(window.get(), delegate);
+    EXPECT_EQ(window->GetBoundsInDIP(), gfx::Rect(100, 100));
   }
 
   EXPECT_EQ(window->GetPlatformWindowState(), PlatformWindowState::kMaximized);
@@ -4070,6 +4074,45 @@ TEST_P(WaylandWindowTest, SizeConstraintsIgnoredWhenMaximizedOrFullscreen) {
   AdvanceFrameToCurrent(window_.get(), delegate_);
   EXPECT_EQ(window_->GetBoundsInDIP(), fullscreen_bounds);
   VerifyAndClearExpectations();
+
+  // Regression test for crbug.com/580653140: a 0x0 configure while maximized or
+  // fullscreen (where the compositor leaves size selection to the client or
+  // updates only state flags such as activation) must retain the current bounds
+  // rather than setting empty bounds and crashing
+  // XdgSurface::SetWindowGeometry.
+  ON_CALL(delegate_, CalculateInsetsInDIP(PlatformWindowState::kMaximized))
+      .WillByDefault(Return(gfx::Insets(5)));
+  PostToServerAndWait([id = surface_id_, bounds = fullscreen_bounds](
+                          wl::TestWaylandServerThread* server) {
+    wl::MockSurface* mock_surface = server->GetObject<wl::MockSurface>(id);
+    ASSERT_TRUE(mock_surface);
+    wl::MockXdgSurface* xdg_surface = mock_surface->xdg_surface();
+    gfx::Rect expected_geometry(bounds.size());
+    expected_geometry.Inset(gfx::Insets(5));
+    EXPECT_CALL(*xdg_surface, SetWindowGeometry(expected_geometry));
+    EXPECT_CALL(*xdg_surface, AckConfigure(_));
+  });
+
+  SendConfigureEvent(surface_id_, {0, 0}, maximized_state);
+  AdvanceFrameToCurrent(window_.get(), delegate_);
+  EXPECT_EQ(window_->GetBoundsInDIP(), fullscreen_bounds);
+  VerifyAndClearExpectations();
+
+  PostToServerAndWait([id = surface_id_, bounds = fullscreen_bounds](
+                          wl::TestWaylandServerThread* server) {
+    wl::MockSurface* mock_surface = server->GetObject<wl::MockSurface>(id);
+    ASSERT_TRUE(mock_surface);
+    wl::MockXdgSurface* xdg_surface = mock_surface->xdg_surface();
+    EXPECT_CALL(*xdg_surface, SetWindowGeometry(gfx::Rect(bounds.size())));
+    EXPECT_CALL(*xdg_surface, AckConfigure(_));
+  });
+
+  auto deactivated_fullscreen_state =
+      MakeStateArray({XDG_TOPLEVEL_STATE_FULLSCREEN});
+  SendConfigureEvent(surface_id_, {0, 0}, deactivated_fullscreen_state);
+  AdvanceFrameToCurrent(window_.get(), delegate_);
+  EXPECT_EQ(window_->GetBoundsInDIP(), fullscreen_bounds);
+  VerifyAndClearExpectations();
 }
 
 TEST_P(WaylandWindowTest, OnSizeConstraintsChanged) {
@@ -6237,6 +6280,47 @@ TEST_P(WaylandWindowTest, WaylandBubbleRemoveBubbleUaf) {
 
   // This should not crash and should return safely.
   window_->RemoveBubble(wayland_bubble->AsWaylandBubble());
+}
+
+// Hiding a toplevel must not activate bubbles or the toplevel while its child
+// bubbles are hidden.
+TEST_P(WaylandWindowTest, HidingToplevelRejectsBubbleActivation) {
+  auto active = MakeStateArray({XDG_TOPLEVEL_STATE_ACTIVATED});
+  SendConfigureEvent(surface_id_, {0, 0}, active);
+  AdvanceFrameToCurrent(window_.get(), delegate_);
+  VerifyAndClearExpectations();
+
+  MockWaylandPlatformWindowDelegate bubble_delegate(connection_.get());
+  auto wayland_bubble = CreateWaylandWindowWithParams(
+      PlatformWindowType::kBubble, gfx::Rect(10, 10, 50, 50), &bubble_delegate,
+      window_->GetWidget());
+  ASSERT_TRUE(wayland_bubble);
+  MockWaylandPlatformWindowDelegate other_bubble_delegate(connection_.get());
+  auto other_bubble = CreateWaylandWindowWithParams(
+      PlatformWindowType::kBubble, gfx::Rect(30, 30, 50, 50),
+      &other_bubble_delegate, window_->GetWidget());
+  ASSERT_TRUE(other_bubble);
+  wayland_bubble->Activate();
+  ASSERT_TRUE(wayland_bubble->IsActive());
+
+  EXPECT_CALL(bubble_delegate, OnActivationChanged(false)).WillOnce([&]() {
+    other_bubble->Activate();
+  });
+  EXPECT_CALL(other_bubble_delegate, OnActivationChanged(::testing::_))
+      .Times(0);
+  EXPECT_CALL(delegate_, OnActivationChanged(true)).Times(0);
+
+  window_->Hide();
+  EXPECT_FALSE(other_bubble->IsActive());
+  EXPECT_FALSE(wayland_bubble->IsVisible());
+  EXPECT_FALSE(other_bubble->IsVisible());
+
+  // Destroy the windows while the test server still processes requests.
+  // Otherwise their surface resources may be destroyed on the main thread
+  // during teardown after hiding used them on the server thread.
+  wayland_bubble.reset();
+  other_bubble.reset();
+  window_.reset();
 }
 
 TEST_P(WaylandWindowTest, WaylandBubbleUpdateWindowScaleUaf) {

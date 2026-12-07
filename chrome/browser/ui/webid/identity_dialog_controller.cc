@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "build/build_config.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
@@ -132,7 +133,14 @@ void IdentityDialogController::OnActorTaskStateChanged(actor::ActorTask& task) {
 void IdentityDialogController::UpdateTaskId(actor::TaskId task_id) {
   acting_task_id_ = task_id;
   if (account_view_) {
+    // Showing the UI again may dismiss it synchronously, which may destroy
+    // this object.
+    base::WeakPtr<IdentityDialogController> weak_this =
+        weak_ptr_factory_.GetWeakPtr();
     account_view_->SetCanShowUi(acting_task_id_.is_null());
+    if (!weak_this) {
+      return;
+    }
     if (acting_task_id_.is_null() && did_invoke_show_ui_) {
       did_show_ui_ = true;
     }
@@ -355,10 +363,14 @@ bool IdentityDialogController::ShowErrorDialog(
     return false;
   }
 
-  // Do not modify any member variables if the error dialog is not shown
-  // because the caller may have destroyed this object.
+  // Do not access any member variables if the error dialog is not shown or if
+  // showing it destroyed this object, e.g. because the dialog was dismissed
+  // right away.
+  base::WeakPtr<IdentityDialogController> weak_this =
+      weak_ptr_factory_.GetWeakPtr();
   if (account_view_->ShowErrorDialog(rp_data, idp_for_display, rp_context,
-                                     rp_mode, idp_metadata, error)) {
+                                     rp_mode, idp_metadata, error) &&
+      weak_this) {
     DidInvokeShowUi();
     NotifyEmbedderOfResult(FederatedLoginResult::kIdpReturnedError);
     return true;
@@ -413,9 +425,13 @@ bool IdentityDialogController::ShowVerifyingDialog(
     return false;
   }
   // Do not modify any member variables if the verifying dialog is not shown
-  // because the caller may have destroyed this object.
+  // or if showing it destroyed this object, e.g. because the dialog was
+  // dismissed right away.
+  base::WeakPtr<IdentityDialogController> weak_this =
+      weak_ptr_factory_.GetWeakPtr();
   if (account_view_->ShowVerifyingDialog(rp_data, idp_data, account,
-                                         sign_in_mode, rp_mode)) {
+                                         sign_in_mode, rp_mode) &&
+      weak_this) {
     DidInvokeShowUi();
     return true;
   }

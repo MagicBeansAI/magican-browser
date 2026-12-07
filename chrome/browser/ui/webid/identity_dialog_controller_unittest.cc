@@ -5,8 +5,11 @@
 #include "chrome/browser/ui/webid/identity_dialog_controller.h"
 
 #include <memory>
+#include <optional>
 #include <utility>
 
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/run_loop.h"
 #include "base/test/metrics/histogram_tester.h"
@@ -1178,6 +1181,41 @@ TEST_F(IdentityDialogControllerTest, ActiveModeDismissedWhenActorStopsActing) {
   controller->SetActingTaskIdForTesting(actor::TaskId());
 }
 
+// Tests that the controller does not access its members when it gets destroyed
+// while letting the view show UI again after an actor task stops acting.
+TEST_F(IdentityDialogControllerTest, ControllerDestroyedDuringSetCanShowUi) {
+  auto controller = std::make_unique<IdentityDialogController>(web_contents());
+  IdentityDialogController* controller_ptr = controller.get();
+  auto mock_view = std::make_unique<MockAccountSelectionView>();
+  MockAccountSelectionView* mock_view_ptr = mock_view.get();
+
+  // Simulate an active actor task.
+  EXPECT_CALL(*mock_view_ptr, SetCanShowUi(false));
+  controller->SetAccountSelectionViewForTesting(std::move(mock_view));
+  controller->SetActingTaskIdForTesting(actor::TaskId::FromUnsafeValue(1));
+
+  accounts_ = CreateAccount();
+  IdentityProviderDataPtr idp_data = CreateIdentityProviderData(accounts_);
+
+  // Store a dismiss callback for an active mode request while the UI is
+  // suppressed.
+  base::MockCallback<DismissCallback> dismiss_callback;
+  EXPECT_CALL(*mock_view_ptr, Show).Times(0);
+  EXPECT_FALSE(controller->ShowAccountsDialog(
+      content::RelyingPartyData(kTopFrameEtldPlusOne, u""), {idp_data},
+      accounts_, {}, blink::mojom::RpMode::kActive, base::DoNothing(),
+      base::DoNothing(), dismiss_callback.Get(), base::DoNothing()));
+
+  // The actor task stops acting. Letting the view show UI again destroys the
+  // controller, so the controller must not run the dismiss callback afterwards.
+  EXPECT_CALL(*mock_view_ptr, SetCanShowUi(true)).WillOnce([&controller]() {
+    controller.reset();
+  });
+  EXPECT_CALL(dismiss_callback, Run).Times(0);
+  controller_ptr->SetActingTaskIdForTesting(actor::TaskId());
+  EXPECT_FALSE(controller);
+}
+
 TEST_F(IdentityDialogControllerTest, ShowNativeAppUiSuccess) {
   std::unique_ptr<IdentityDialogController> controller =
       std::make_unique<IdentityDialogController>(web_contents());
@@ -1281,4 +1319,72 @@ TEST_F(IdentityDialogControllerTest, ShowNativeAppUiDismissed) {
       .Times(1);
   EXPECT_CALL(native_result_callback, Run).Times(0);
   controller->OnDismiss(IdentityDialogController::DismissReason::kOther);
+}
+
+// Tests that the controller does not access its members when it gets destroyed
+// while showing the verifying dialog, e.g. because the view dismissed the
+// dialog synchronously and the request completed.
+TEST_F(IdentityDialogControllerTest,
+       ControllerDestroyedDuringShowVerifyingDialog) {
+  auto controller = std::make_unique<IdentityDialogController>(web_contents());
+  IdentityDialogController* controller_ptr = controller.get();
+  auto mock_view = std::make_unique<MockAccountSelectionView>();
+  MockAccountSelectionView* mock_view_ptr = mock_view.get();
+  controller->SetAccountSelectionViewForTesting(std::move(mock_view));
+
+  accounts_ = CreateAccount();
+  IdentityProviderDataPtr idp_data = CreateIdentityProviderData(accounts_);
+
+  // The view reports that the dialog was shown even though the controller was
+  // destroyed. The controller should report that the dialog was not shown.
+  EXPECT_CALL(*mock_view_ptr, ShowVerifyingDialog).WillOnce([&controller]() {
+    controller.reset();
+    return true;
+  });
+  EXPECT_FALSE(controller_ptr->ShowVerifyingDialog(
+      content::RelyingPartyData(kTopFrameEtldPlusOne,
+                                /*iframe_for_display=*/u""),
+      idp_data, accounts_[0],
+      content::IdentityRequestAccount::SignInMode::kAuto,
+      blink::mojom::RpMode::kPassive, base::DoNothing()));
+  EXPECT_FALSE(controller);
+}
+
+// Tests that the controller does not access its members or notify the embedder
+// when it gets destroyed while showing the error dialog, e.g. because the view
+// dismissed the dialog synchronously and the request completed.
+TEST_F(IdentityDialogControllerTest, ControllerDestroyedDuringShowErrorDialog) {
+  auto controller = std::make_unique<IdentityDialogController>(web_contents());
+  IdentityDialogController* controller_ptr = controller.get();
+  auto mock_view = std::make_unique<MockAccountSelectionView>();
+  MockAccountSelectionView* mock_view_ptr = mock_view.get();
+  controller->SetAccountSelectionViewForTesting(std::move(mock_view));
+
+  base::MockCallback<
+      base::OnceCallback<void(content::webid::FederatedLoginResult)>>
+      embedder_callback;
+  content::webid::FederatedEmbedderLoginRequest::Set(
+      web_contents(), url::Origin::Create(GURL("https://idp.example")),
+      kAccountId, embedder_callback.Get());
+  base::ScopedClosureRunner remove_embedder_request(
+      base::BindOnce(&content::webid::FederatedEmbedderLoginRequest::Remove,
+                     base::Unretained(web_contents())));
+
+  // The view reports that the dialog was shown even though the controller was
+  // destroyed. The controller should report that the dialog was not shown and
+  // must not notify the embedder afterwards.
+  EXPECT_CALL(*mock_view_ptr, ShowErrorDialog).WillOnce([&controller]() {
+    controller.reset();
+    return true;
+  });
+  EXPECT_CALL(embedder_callback, Run).Times(0);
+  EXPECT_FALSE(controller_ptr->ShowErrorDialog(
+      content::RelyingPartyData(kTopFrameEtldPlusOne,
+                                /*iframe_for_display=*/u""),
+      kIdpEtldPlusOne, blink::mojom::RpContext::kSignIn,
+      blink::mojom::RpMode::kActive, content::IdentityProviderMetadata(),
+      /*error=*/std::nullopt,
+      /*dismiss_callback=*/base::DoNothing(),
+      /*more_details_callback=*/base::NullCallback()));
+  EXPECT_FALSE(controller);
 }

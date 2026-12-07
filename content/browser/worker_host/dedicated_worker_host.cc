@@ -33,6 +33,7 @@
 #include "content/browser/service_worker/service_worker_client.h"
 #include "content/browser/service_worker/service_worker_context_core.h"
 #include "content/browser/service_worker/service_worker_main_resource_handle.h"
+#include "content/browser/service_worker/service_worker_security_utils.h"
 #include "content/browser/storage_partition_impl.h"
 #include "content/browser/url_loader_factory_params_helper.h"
 #include "content/browser/websockets/websocket_connector_impl.h"
@@ -389,6 +390,12 @@ void DedicatedWorkerHost::StartScriptLoad(
   } else {
     parent_service_worker_client = creator_worker->GetServiceWorkerClient();
   }
+  if (parent_service_worker_client &&
+      !service_worker_security_utils::
+          AreOriginsCompatibleForServiceWorkerClient(
+              creator_origin_, parent_service_worker_client->key().origin())) {
+    parent_service_worker_client = nullptr;
+  }
   std::string fetch_event_client_id;
   if (parent_service_worker_client) {
     fetch_event_client_id = parent_service_worker_client->client_uuid();
@@ -609,15 +616,40 @@ void DedicatedWorkerHost::DidStartScriptLoad(
   auto policy_container_host = base::MakeRefCounted<PolicyContainerHost>(
       std::move(result->policy_container_policies));
 
-  // A worker sandboxed without `allow-same-origin` has an opaque origin and
-  // is not eligible to use service workers (mirroring
-  // `NavigationRequest::CommitNavigation()`).
-  if (base::FeatureList::IsEnabled(
-          features::kServiceWorkerDropHandleForCSPSandboxedWorker) &&
-      service_worker_handle_ &&
-      (policy_container_host->policies().sandbox_flags &
-       network::mojom::WebSandboxFlags::kOrigin) ==
-          network::mojom::WebSandboxFlags::kOrigin) {
+  // A worker sandboxed without `allow-same-origin`, or created by an
+  // opaque-origin context, runs with an opaque origin and must never receive
+  // the CacheStorageSideDataWriter for its precursor origin's CacheStorage
+  // entry. This is a security fix with no web-observable behavior and is not
+  // behind a kill switch.
+  bool is_csp_sandboxed =
+      IsSandboxedToOpaqueOrigin(policy_container_host->policies());
+  if (!is_csp_sandboxed &&
+      !base::FeatureList::IsEnabled(
+          features::kServiceWorkerDropHandleForCSPSandboxedWorker)) {
+    if (result->final_response_url.SchemeIsLocal()) {
+      is_csp_sandboxed = IsSandboxedToOpaqueOrigin(creator_policies_);
+    } else if (result->main_script_load_params->response_head &&
+               result->main_script_load_params->response_head->parsed_headers) {
+      is_csp_sandboxed = IsSandboxedToOpaqueOrigin(PolicyContainerPolicies(
+          result->final_response_url,
+          result->main_script_load_params->response_head.get(), nullptr));
+    }
+  }
+  is_csp_sandboxed_ = is_csp_sandboxed;
+  const bool has_opaque_storage_key = worker_storage_key_.origin().opaque();
+  if (is_csp_sandboxed || has_opaque_storage_key) {
+    result->main_script_load_params->response_head
+        ->cache_storage_side_data_writer.reset();
+  }
+  // An opaque-origin worker is not eligible to use service workers (mirroring
+  // `NavigationRequest::CommitNavigation()`). For an opaque StorageKey the
+  // interceptor never created a ServiceWorkerClient, so dropping the handle is
+  // unconditional; only the CSP-sandbox-derived drop is web-observable and
+  // guarded by the kill switch.
+  if (has_opaque_storage_key ||
+      (is_csp_sandboxed &&
+       base::FeatureList::IsEnabled(
+           features::kServiceWorkerDropHandleForCSPSandboxedWorker))) {
     service_worker_handle_.reset();
   }
 
@@ -911,10 +943,28 @@ void DedicatedWorkerHost::CreateNestedDedicatedWorker(
   base::WeakPtr<CrossOriginEmbedderPolicyReporter> creator_coep_reporter =
       GetWorkerCoepReporter();
 
+  blink::StorageKey creator_storage_key_for_nested_worker =
+      GetWorkerStorageKey();
+  // Nested workers of a CSP-sandboxed worker inherit its opaque origin. This
+  // is not behind kServiceWorkerDropHandleForCSPSandboxedWorker because it
+  // determines the nested worker's StorageKey, not just its service worker
+  // eligibility.
+  if (is_csp_sandboxed_ &&
+      !creator_storage_key_for_nested_worker.origin().opaque()) {
+    if (!nested_worker_storage_key_for_sandbox_) {
+      nested_worker_storage_key_for_sandbox_ =
+          creator_storage_key_for_nested_worker.WithOrigin(
+              creator_storage_key_for_nested_worker.origin()
+                  .DeriveNewOpaqueOrigin());
+    }
+    creator_storage_key_for_nested_worker =
+        *nested_worker_storage_key_for_sandbox_;
+  }
+
   DedicatedWorkerHostFactoryImpl::Create(
       *ancestor_render_frame_host, std::move(receiver),
       worker_process_host_->GetID(), /*creator=*/token_, ancestor_document_,
-      GetWorkerStorageKey(), isolation_info_,
+      creator_storage_key_for_nested_worker, isolation_info_,
       worker_client_security_state_->Clone(), creator_policies_,
       creator_coep_reporter, network_restrictions_id_);
 }

@@ -5,6 +5,7 @@
 
 import argparse
 import enum  # noqa: F401
+import itertools
 import json
 import logging as log
 import operator  # noqa: F401
@@ -12,18 +13,20 @@ import os
 import re
 import sys
 import copy
-from typing import List, Dict, Iterable, Set, Union  # noqa: F401
+from typing import List, Dict, Iterable, Set, Tuple, Union  # noqa: F401
 from pathlib import Path
 import hashlib  # noqa: F401
 import shlex  # noqa: F401
 import collections  # noqa: F401
-import gn_utils
-import targets as gn2bp_targets
-import soong_ast
-import common
-import translation_config
-import context as translation_context
-import translators
+
+sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
+import gn_utils  # noqa: E402
+import targets as gn2bp_targets  # noqa: E402
+import soong_ast  # noqa: E402
+import common  # noqa: E402
+import translation_config  # noqa: E402
+import context as translation_context  # noqa: E402
+import translators  # noqa: E402
 
 PARENT_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(__file__), os.pardir)
@@ -577,6 +580,359 @@ def _get_rust_crate_root_directory_from_crate_root(crate_root: str) -> str:
     return None
 
 
+# Directory prefixes referenced in the GN graph or blueprints that should not be
+# imported by Copybara (e.g. host toolchains, SDKs, dependencies replaced by
+# Android system libraries, or internal configs).
+COPYBARA_EXCLUDED_PREFIXES = (
+    "build/linux/",
+    "components/cronet/gn2bp/",
+    "internal/",
+    "third_party/android_build_tools/",
+    "third_party/android_deps/",
+    "third_party/android_sdk/",
+    "third_party/jdk/",
+    "third_party/rust-toolchain/",
+    # Cronet uses Android's libz via builtin_deps.
+    "third_party/zlib/",
+)
+
+# Files and globs required by templates (Android.extras.bp.template,
+# boringssl_Android.bp.template), external/cronet/Android.bp, driver scripts
+# (run_gn2bp.py), or header-only includes without a corresponding GN target.
+COPYBARA_ADDITIONAL_PATHS = {
+    # Used by run_gn2bp.py to determine the Chromium version.
+    "chrome/VERSION",
+    "build/android/java_home.py",
+    "buildtools/third_party/libc++/__assertion_handler",
+    "buildtools/third_party/libc++/__config_site",
+    "components/cronet/android/httpengine_combined_proguard_golden.cfg",
+    "components/cronet/android/test/javatests/AndroidManifest.xml",
+    "components/cronet/android/test/res/**",
+    "components/cronet/android/test/test_server/data/**",
+    "components/cronet/tools/symbols_map_generator/generate_version_script_from_symbols_intersection.py",
+    "components/cronet/tools/utils.py",
+    "net/android/unittest_support/res/**",
+    "net/base/registry_controlled_domains/**",
+    "net/data/**",
+    "net/third_party/quiche/src/quiche/common/platform/api/testdir/**",
+    "third_party/anonymous_tokens/src/anonymous_tokens/testdata/**",
+    "third_party/icu/android/**",
+    "third_party/libc++/src/include/**",
+    "third_party/libc++/src/src/support/runtime/*.ipp",
+    # Referenced by boringssl_Android.bp.template and _gen_boringssl in run_gn2bp.py.
+    "third_party/boringssl/**",
+    # Included by base/rand_util_posix.cc and base/process/process_util_unittest.cc
+    # when building for Linux host without a corresponding GN target.
+    "third_party/lss/linux_syscall_support.h",
+}
+
+
+_CPP_SOURCE_EXTENSIONS = (
+    ".c",
+    ".cc",
+    ".cpp",
+    ".cxx",
+    ".h",
+    ".hh",
+    ".hpp",
+    ".hxx",
+    ".inc",
+    ".inl",
+    ".ipp",
+    ".def",
+    ".S",
+    ".s",
+    ".m",
+    ".mm",
+)
+_CPP_INCLUDE_REGEX = re.compile(
+    r'^\s*#\s*(?:include|import)\s+[<"]([^>"]+)[>"]', re.MULTILINE
+)
+
+
+def extract_copybara_paths(
+    gn: gn_utils.GnParser,
+    top_level_blueprint: Union[soong_ast.Blueprint, None] = None,
+    final_blueprints: Union[Dict[str, soong_ast.Blueprint], None] = None,
+) -> List[str]:
+    """Extracts exact file paths and required globs for Copybara from the GN graph and blueprints."""
+    paths = set(COPYBARA_ADDITIONAL_PATHS)
+    glob_prefixes = tuple(
+        p.removesuffix("**")
+        for p in COPYBARA_ADDITIONAL_PATHS
+        if p.endswith("/**")
+    )
+
+    def _add_path(raw_path: Union[str, None]):
+        if (
+            not raw_path
+            or raw_path == "//cp"
+            or raw_path.startswith((":", "//out/", "out/"))
+        ):
+            return
+        clean_path = os.path.normpath(raw_path.removeprefix("//"))
+        if clean_path in ("", ".") or clean_path.startswith(("/", "../")):
+            return
+        if clean_path.startswith(COPYBARA_EXCLUDED_PREFIXES):
+            return
+        if clean_path == "BUILD.gn" or clean_path.endswith(
+            ("/BUILD.gn", ".gni", ".map.txt")
+        ):
+            return
+        paths.add(clean_path)
+
+    include_dirs = [""]
+    seen_include_dirs = {""}
+
+    def _add_include_dir(raw_dir: Union[str, None]):
+        if not raw_dir or raw_dir.startswith((":", "//out/", "out/")):
+            return
+        clean_dir = os.path.normpath(
+            raw_dir.removeprefix("external/cronet/tot/")
+            .removeprefix("external/cronet/stable/")
+            .removeprefix("//")
+        )
+        if clean_dir == ".":
+            clean_dir = ""
+        if clean_dir.startswith(("/", "../", "external/cronet/")):
+            return
+        if clean_dir.startswith(COPYBARA_EXCLUDED_PREFIXES):
+            return
+        if clean_dir not in seen_include_dirs and os.path.isdir(
+            os.path.join(REPOSITORY_ROOT, clean_dir)
+        ):
+            seen_include_dirs.add(clean_dir)
+            include_dirs.append(clean_dir)
+
+    build_dirs = set()
+    for target in gn.all_targets.values():
+        if target.build_file_path:
+            build_dirs.add(
+                gn2bp_targets.README_MAPPING.get(
+                    target.build_file_path, target.build_file_path
+                )
+            )
+        _add_path(target.crate_root)
+        _add_path(target.script)
+        for src in itertools.chain(
+            target.public_headers, target.transitive_jni_java_sources
+        ):
+            _add_path(src)
+        for arch in (target.common, *target.arch.values()):
+            for inc_dir in arch.include_dirs:
+                _add_include_dir(inc_dir)
+            for src in itertools.chain(arch.sources, arch.inputs):
+                _add_path(src)
+
+    for src in getattr(gn, "jni_java_sources", ()):
+        _add_path(src)
+
+    if top_level_blueprint is not None:
+        for module in top_level_blueprint.modules.values():
+            for attr in (
+                "crate_root",
+                "wrapper_src",
+                "version_script",
+                "test_config",
+                "jarjar_rules",
+            ):
+                _add_path(getattr(module, attr, None))
+            for prop in (module, *module.target.values()):
+                for attr in (
+                    "include_dirs",
+                    "local_include_dirs",
+                    "export_include_dirs",
+                ):
+                    for val in getattr(prop, attr, None) or ():
+                        _add_include_dir(val)
+                for attr in (
+                    "srcs",
+                    "tool_files",
+                    "jars",
+                    "extra_include_dir_deps",
+                    "init_rc",
+                    "linker_scripts",
+                ):
+                    for val in getattr(prop, attr, None) or ():
+                        _add_path(val)
+
+    cpp_queue = [p for p in paths if p.endswith(_CPP_SOURCE_EXTENSIONS)]
+    visited_cpp = set(cpp_queue)
+    inc_cache: Dict[str, Union[str, None]] = {}
+    file_cache: Dict[str, bool] = {}
+
+    def _is_repo_file(rel_path: str) -> bool:
+        res = file_cache.get(rel_path)
+        if res is None:
+            res = os.path.isfile(os.path.join(REPOSITORY_ROOT, rel_path))
+            file_cache[rel_path] = res
+        return res
+
+    def _is_valid_include_candidate(cand: str) -> bool:
+        return (
+            cand not in ("", ".")
+            and not cand.startswith(("/", "../"))
+            and not cand.startswith(COPYBARA_EXCLUDED_PREFIXES)
+            and not cand.startswith(glob_prefixes)
+            and _is_repo_file(cand)
+        )
+
+    def _resolve_include_from_dirs(inc: str) -> Union[str, None]:
+        if inc in inc_cache:
+            return inc_cache[inc]
+        for inc_dir in include_dirs:
+            cand = (
+                os.path.normpath(os.path.join(inc_dir, inc))
+                if inc_dir
+                else os.path.normpath(inc)
+            )
+            if _is_valid_include_candidate(cand):
+                inc_cache[inc] = cand
+                return cand
+        inc_cache[inc] = None
+        return None
+
+    while cpp_queue:
+        curr = cpp_queue.pop()
+        if not _is_repo_file(curr):
+            continue
+        try:
+            with open(
+                os.path.join(REPOSITORY_ROOT, curr), "r", errors="ignore"
+            ) as f:
+                content = f.read()
+        except OSError:
+            continue
+        curr_dir = os.path.dirname(curr)
+        for match in _CPP_INCLUDE_REGEX.finditer(content):
+            inc = match.group(1)
+            rel_cand = (
+                os.path.normpath(os.path.join(curr_dir, inc))
+                if curr_dir
+                else os.path.normpath(inc)
+            )
+            if _is_valid_include_candidate(rel_cand):
+                found = rel_cand
+            else:
+                found = _resolve_include_from_dirs(inc)
+            if found and found not in visited_cpp:
+                visited_cpp.add(found)
+                _add_path(found)
+                cpp_queue.append(found)
+
+    for inc_dir in include_dirs:
+        if (
+            inc_dir
+            and not inc_dir.startswith(glob_prefixes)
+            and not any(p.startswith(f"{inc_dir}/") for p in paths)
+        ):
+            paths.add(f"{inc_dir}/**")
+
+    if final_blueprints is not None:
+        for bp_path, blueprint in final_blueprints.items():
+            if bp_path:
+                _add_path(f"{bp_path}/Android.bp")
+            if blueprint.get_readme_location():
+                build_dirs.add(blueprint.get_readme_location())
+
+    readme_candidates = {
+        os.path.join(d, "README.chromium") for d in build_dirs if d
+    }
+    for inc_readme in license_constants.INCLUDED_README:
+        if any(inc_readme.startswith(f"{d}/") for d in build_dirs):
+            readme_candidates.add(inc_readme)
+
+    for readme_rel in readme_candidates:
+        if (
+            readme_rel in license_constants.IGNORED_README
+            or readme_rel.startswith(COPYBARA_EXCLUDED_PREFIXES)
+        ):
+            continue
+        readme_abs = os.path.join(REPOSITORY_ROOT, readme_rel)
+        if not os.path.exists(readme_abs):
+            continue
+        _add_path(readme_rel)
+        readme_dir_rel = os.path.dirname(readme_rel)
+        metadata = license_utils.parse_chromium_readme_file(
+            readme_abs,
+            license_constants.POST_PROCESS_OPERATION.get(
+                readme_rel, lambda _metadata: _metadata
+            ),
+        )
+        license_file_path = metadata.get_license_file_path()
+        if (
+            readme_dir_rel.startswith("third_party/rust/")
+            and license_file_path
+            and license_file_path.startswith("//")
+        ):
+            rel_license_dir = license_file_path[
+                2 : license_file_path.rfind("/")
+            ]
+        else:
+            rel_license_dir = readme_dir_rel
+        _add_path(f"{rel_license_dir}/LICENSE")
+        _add_path(f"{rel_license_dir}/METADATA")
+        for license_name in metadata.get_licenses():
+            _add_path(
+                f"{rel_license_dir}/MODULE_LICENSE_{license_utils.get_license_file_format(license_name)}"
+            )
+        if license_file_path:
+            resolved_abs = os.path.join(
+                REPOSITORY_ROOT,
+                license_utils.resolve_license_path(
+                    os.path.dirname(readme_abs), license_file_path
+                ),
+            )
+            _add_path(os.path.relpath(resolved_abs, REPOSITORY_ROOT))
+
+    return sorted(paths)
+
+
+def write_copybara_paths_file(
+    output_dir: str,
+    generated_paths: Iterable[str],
+):
+    """Writes a Starlark file listing generated origin paths for Copybara."""
+    header = f"""# Copyright (C) 2026 The Chromium Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# This file is automatically generated by {Path(__file__).name}. Do not edit.
+"""
+    files = [
+        path
+        for path in generated_paths
+        if not any(c in path for c in ("*", "?", "[", "{"))
+    ]
+    globs = [
+        path
+        for path in generated_paths
+        if any(c in path for c in ("*", "?", "[", "{"))
+    ]
+    formatted_files = "\n".join(f'    "{path}",' for path in files)
+    formatted_globs = "\n".join(f'    "{path}",' for path in globs)
+    content = (
+        f"{header}\n"
+        f"GENERATED_ORIGIN_FILES = [\n{formatted_files}\n]\n\n"
+        f"GENERATED_ORIGIN_GLOBS = [\n{formatted_globs}\n]\n"
+    )
+    output_file = Path(
+        os.path.join(output_dir, "copybara_generated_paths.bara.sky")
+    )
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    output_file.write_text(content)
+
+
 def _locate_android_bp_destination(module: soong_ast.Module) -> str:
     """Returns the appropriate location of the generated Android.bp for the
     specified module. Sometimes it is favourable to relocate the Android.bp to
@@ -788,6 +1144,11 @@ def main():
                 )
             )
         )
+
+    generated_paths = extract_copybara_paths(
+        gn, top_level_blueprint, final_blueprints
+    )
+    write_copybara_paths_file(args.output_dir, generated_paths)
 
     return 0
 

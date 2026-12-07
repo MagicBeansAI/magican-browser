@@ -97,7 +97,7 @@ Bazı yer işaretlerini silene kadar hesabınıza yeni yer işaretleri kaydedile
 <translation id="292371311537977079">Chrome ayarları</translation>
 <translation id="2923827943290349720">Chrome'u kapattığınızda Gizli sekmeler kilitlensin</translation>
 <translation id="2940565985148833945">Chrome İpucu: Lens ile Arama Yapın</translation>
-<translation id="2957447865124070833"><ph name="BEGIN_BOLD" />Chrome<ph name="END_BOLD" />'u seçin</translation>
+<translation id="2957447865124070833"><ph name="BEGIN_BOLD" />Chrome<ph name="END_BOLD" />'u seçin.</translation>
 <translation id="2986402782150919988">Chrome'a yer işareti ekle</translation>
 <translation id="3027236223714901838">Geçiş anahtarlarınızın güvenliğini sağlamak için önce bir kurtarma PIN'i oluşturmanız gerekir.
 
@@ -267,7 +267,7 @@ Veri kullanarak Chrome deneyiminizi iyileştiren daha fazla ayar görmek için <
 <translation id="7038674195294813388">iOS'te Varsayılan Uygulamalar ayarlarını açtıktan sonra "Tarayıcı Uygulaması"na dokunup Chrome'u seçin.</translation>
 <translation id="7056826488869329999">Chrome'da Güvenlik Kontrolü'nü açar ve yürütür.</translation>
 <translation id="7061455974939528301">Chrome simgesini basılı tutup "Ana ekranı düzenle"yi tıklayın</translation>
-<translation id="7095110968493193530"><ph name="EMAIL" /> için Google Şifre Yöneticisi'ne</translation>
+<translation id="7095110968493193530">Şifre, <ph name="EMAIL" /> için Google Şifre Yöneticisi'ne kaydedilecek</translation>
 <translation id="7124339256045485976">Chrome'u güncel tutun</translation>
 <translation id="7135936755418321901">Konumunuzu web siteleriyle paylaşmak için Ayarlar'a dokunup Chrome'un konumunuzu kullanmasına izin verin.</translation>
 <translation id="7145599899567697473">Chrome'da şifreleri kaydedip otomatik olarak doldurun</translation>
