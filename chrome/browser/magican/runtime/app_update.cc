@@ -14,6 +14,7 @@
 #include "base/json/json_writer.h"
 #include "base/notreached.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/values.h"
 #include "crypto/keypair.h"
 #include "crypto/sign.h"
@@ -24,6 +25,8 @@ namespace magican::runtime {
 namespace {
 
 constexpr int kAppUpdateRecordSchema = 1;
+constexpr int kBoundAppUpdateRecordSchema = 2;
+constexpr size_t kMaxAppUpdateRecordUrlChars = 2048;
 
 bool IsReleaseVersion(const base::Version& version) {
   return version.IsValid() && version.components().size() == 4;
@@ -184,6 +187,44 @@ AppUpdateRecord& AppUpdateRecord::operator=(const AppUpdateRecord&) = default;
 AppUpdateRecord& AppUpdateRecord::operator=(AppUpdateRecord&&) = default;
 AppUpdateRecord::~AppUpdateRecord() = default;
 
+bool BindAppUpdateArtifact(AppUpdateRecord& record,
+                           const AppUpdateAsset& asset) {
+  record.artifact_bound = false;
+  record.url = GURL();
+  record.size = 0;
+  record.sha256 = {};
+  if (!IsReleaseVersion(record.version) || record.version != asset.version ||
+      !IsAppUpdateHttpsUrl(asset.url) ||
+      asset.url.spec().size() > kMaxAppUpdateRecordUrlChars || asset.size < 1 ||
+      asset.size > kMaxAppUpdateDmgBytes) {
+    return false;
+  }
+  record.url = asset.url;
+  record.size = asset.size;
+  record.sha256 = asset.sha256;
+  record.artifact_bound = true;
+  return true;
+}
+
+bool RecordBindsAppUpdateOffer(const AppUpdateRecord& record,
+                               const AppUpdateAsset& asset) {
+  return record.artifact_bound && record.version.IsValid() &&
+         record.version == asset.version && IsAppUpdateHttpsUrl(record.url) &&
+         record.url == asset.url && record.size > 0 &&
+         record.size <= kMaxAppUpdateDmgBytes && record.size == asset.size &&
+         record.sha256 == asset.sha256;
+}
+
+bool AppUpdateReceiptsBindSameOffer(const AppUpdateRecord& left,
+                                    const AppUpdateRecord& right) {
+  return left.artifact_bound && right.artifact_bound &&
+         left.version.IsValid() && left.version == right.version &&
+         left.bundle == right.bundle && IsAppUpdateHttpsUrl(left.url) &&
+         left.url == right.url && left.size > 0 &&
+         left.size <= kMaxAppUpdateDmgBytes && left.size == right.size &&
+         left.sha256 == right.sha256;
+}
+
 base::FilePath AppUpdateRecordPath(const base::FilePath& support) {
   return support.AppendASCII("update").AppendASCII("browser-update.json");
 }
@@ -201,11 +242,25 @@ std::optional<std::string> EncodeAppUpdateRecord(
   if (!IsReleaseVersion(record.version) || !IsBundlePath(record.bundle)) {
     return std::nullopt;
   }
-  return base::WriteJson(base::DictValue()
-                             .Set("schema", kAppUpdateRecordSchema)
-                             .Set("state", PhaseName(record.phase))
-                             .Set("version", record.version.GetString())
-                             .Set("bundle", record.bundle.value()));
+  // Size is a decimal string. A JSON number would not preserve the canonical
+  // digit check used for the offer the page sends back.
+  base::DictValue dict;
+  dict.Set("schema", record.artifact_bound ? kBoundAppUpdateRecordSchema
+                                           : kAppUpdateRecordSchema);
+  dict.Set("state", PhaseName(record.phase));
+  dict.Set("version", record.version.GetString());
+  dict.Set("bundle", record.bundle.value());
+  if (record.artifact_bound) {
+    if (!IsAppUpdateHttpsUrl(record.url) ||
+        record.url.spec().size() > kMaxAppUpdateRecordUrlChars ||
+        record.size < 1 || record.size > kMaxAppUpdateDmgBytes) {
+      return std::nullopt;
+    }
+    dict.Set("url", record.url.spec());
+    dict.Set("size", base::NumberToString(record.size));
+    dict.Set("sha256", base::ToLowerASCII(base::HexEncode(record.sha256)));
+  }
+  return base::WriteJson(dict);
 }
 
 std::optional<AppUpdateRecord> DecodeAppUpdateRecord(std::string_view json) {
@@ -213,8 +268,13 @@ std::optional<AppUpdateRecord> DecodeAppUpdateRecord(std::string_view json) {
     return std::nullopt;
   }
   const auto dict = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
-  if (!dict || dict->size() != 4 ||
-      dict->FindInt("schema") != kAppUpdateRecordSchema) {
+  if (!dict) {
+    return std::nullopt;
+  }
+  const auto schema = dict->FindInt("schema");
+  const bool bound = schema == kBoundAppUpdateRecordSchema;
+  if (dict->size() != (bound ? 7u : 4u) ||
+      (schema != kAppUpdateRecordSchema && !bound)) {
     return std::nullopt;
   }
   const auto* state = dict->FindString("state");
@@ -230,7 +290,33 @@ std::optional<AppUpdateRecord> DecodeAppUpdateRecord(std::string_view json) {
   if (!phase || !IsReleaseVersion(version) || !IsBundlePath(bundle)) {
     return std::nullopt;
   }
-  return AppUpdateRecord(*phase, std::move(version), std::move(bundle));
+  AppUpdateRecord record(*phase, std::move(version), std::move(bundle));
+  if (!bound) {
+    return record;
+  }
+  const auto* url_text = dict->FindString("url");
+  const auto* size_text = dict->FindString("size");
+  const auto* digest = dict->FindString("sha256");
+  if (!url_text || url_text->size() > kMaxAppUpdateRecordUrlChars ||
+      !size_text || !digest) {
+    return std::nullopt;
+  }
+  const GURL url(*url_text);
+  int64_t size = 0;
+  std::array<uint8_t, 32> sha256;
+  if (!IsAppUpdateHttpsUrl(url) || url.spec() != *url_text ||
+      !base::StringToInt64(*size_text, &size) ||
+      base::NumberToString(size) != *size_text || size < 1 ||
+      size > kMaxAppUpdateDmgBytes || digest->size() != sha256.size() * 2 ||
+      !base::HexStringToSpan(*digest, sha256) ||
+      base::ToLowerASCII(base::HexEncode(sha256)) != *digest) {
+    return std::nullopt;
+  }
+  record.url = std::move(url);
+  record.size = size;
+  record.sha256 = sha256;
+  record.artifact_bound = true;
+  return record;
 }
 
 AppUpdateStageAction DecideAppUpdateStage(
@@ -238,7 +324,8 @@ AppUpdateStageAction DecideAppUpdateStage(
     const base::Version& installed,
     const base::Version& offered,
     bool stage_exists,
-    const std::optional<base::Version>& staged_version) {
+    const std::optional<base::Version>& staged_version,
+    const AppUpdateAsset* offered_artifact) {
   using enum AppUpdateStageAction;
   if (prior && prior->phase == AppUpdatePhase::kSwapped) {
     return kRefuse;
@@ -257,7 +344,13 @@ AppUpdateStageAction DecideAppUpdateStage(
   // Following a successful exchange, .update holds the previous, older
   // app. A version matching the receipt is therefore still a verified
   // pre-exchange stage. A manual install may already have superseded it.
-  if (*staged_version > installed && *staged_version == offered) {
+  // The same version is not enough. The receipt must already be ready and
+  // name this offer's URL, size and digest. A preparing receipt is not a
+  // verified stage, and a schema 1 receipt cannot name the artifact.
+  if (*staged_version > installed && *staged_version == offered &&
+      prior->phase == AppUpdatePhase::kReady && offered_artifact &&
+      offered_artifact->version == offered &&
+      RecordBindsAppUpdateOffer(*prior, *offered_artifact)) {
     return kReuse;
   }
   return kRetire;

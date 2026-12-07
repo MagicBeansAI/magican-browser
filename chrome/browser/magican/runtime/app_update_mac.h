@@ -24,7 +24,7 @@ struct AppUpdateInstall {
   AppUpdateRecord record;
   base::FilePath receipt;
   base::ScopedFD lease;
-  // Empty when a previously staged copy has been verified and can be reused.
+  // Empty when a previously staged copy of this exact offer is reused.
   base::FilePath download;
 };
 
