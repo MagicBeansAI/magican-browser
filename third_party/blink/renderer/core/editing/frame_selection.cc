@@ -257,8 +257,12 @@ void FrameSelection::MoveCaretSelection(const gfx::Point& point) {
 void FrameSelection::SetSelection(const SelectionInDomTree& selection,
                                   const SetSelectionOptions& data) {
   TRACE_EVENT0("blink", "FrameSelection::SetSelection");
+  const bool marked = next_set_selection_user_input_;
+  next_set_selection_user_input_ = false;
+  const bool from_user =
+      marked || data.GetSetSelectionBy() == SetSelectionBy::kUser;
   if (SetSelectionDeprecated(selection, data)) {
-    DidSetSelectionDeprecated(selection, data);
+    DidSetSelectionDeprecated(selection, data, from_user);
   } else {
     MaybeNotifyEventHandlerForSelectionChange(data);
   }
@@ -369,8 +373,12 @@ bool FrameSelection::SetSelectionDeprecated(
 
 void FrameSelection::DidSetSelectionDeprecated(
     const SelectionInDomTree& new_selection,
-    const SetSelectionOptions& options) {
+    const SetSelectionOptions& options,
+    bool from_user_input) {
   Document& current_document = GetDocument();
+  // Captured before focus listeners run. A listener that replaces the
+  // selection must not inherit this call's user-input bit.
+  const SelectionInDomTree applied = GetSelectionInDomTree();
   const SetSelectionBy set_selection_by = options.GetSetSelectionBy();
 
   // Provides details to accessibility about the selection change throughout the
@@ -464,6 +472,9 @@ void FrameSelection::DidSetSelectionDeprecated(
     frame_->DomWindow()->EnqueueDocumentEvent(
         *Event::Create(event_type_names::kSelectionchange),
         TaskType::kMiscPlatformAPI);
+  }
+  if (from_user_input && GetSelectionInDomTree() == applied) {
+    frame_->ArmSelectionChangeFromUserInput();
   }
   frame_->GetEditor().RespondToChangedSelection();
 }

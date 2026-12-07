@@ -20,6 +20,7 @@
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_element.h"
 #include "third_party/blink/public/web/web_local_frame.h"
+#include "third_party/blink/public/web/web_node.h"
 #include "third_party/blink/public/web/web_view.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size_f.h"
@@ -180,10 +181,80 @@ bool IsReadingElement(const blink::WebElement& element) {
   return true;
 }
 
+std::string_view TrimAscii(std::string_view text) {
+  while (!text.empty() && base::IsAsciiWhitespace(text.front())) {
+    text.remove_prefix(1);
+  }
+  while (!text.empty() && base::IsAsciiWhitespace(text.back())) {
+    text.remove_suffix(1);
+  }
+  return text;
+}
+
+// Computed colors serialize as rgb()/rgba() or a modern functional form.
+// An unparsed value is not proof the glyphs paint.
+bool AlphaIsPositive(std::string_view raw) {
+  std::string_view text = TrimAscii(raw);
+  if (text.empty()) {
+    return false;
+  }
+  if (text.back() == '%') {
+    text.remove_suffix(1);
+    text = TrimAscii(text);
+    double percent = 0.0;
+    return base::StringToDouble(text, &percent) && percent > 0.0;
+  }
+  double value = 0.0;
+  return base::StringToDouble(text, &value) && value > 0.0;
+}
+
+bool ColorIsOpaque(std::string_view css) {
+  // Computed sRGB is `rgb(...)` when opaque and `rgba(...)` otherwise.
+  // `rgba` shares the `rgb` prefix, so the alpha form is matched first.
+  const std::string lower = base::ToLowerASCII(TrimAscii(css));
+  css = lower;
+  if (css.empty() || css == "transparent") {
+    return false;
+  }
+  const size_t slash = css.rfind('/');
+  if (slash != std::string_view::npos) {
+    const size_t end = css.rfind(')');
+    if (end == std::string_view::npos || end <= slash) {
+      return false;
+    }
+    return AlphaIsPositive(css.substr(slash + 1, end - slash - 1));
+  }
+  if ((css.starts_with("rgba(") || css.starts_with("hsla(") ||
+       css.starts_with("hwba(")) &&
+      css.ends_with(")")) {
+    const size_t comma = css.rfind(',');
+    if (comma == std::string_view::npos) {
+      return false;
+    }
+    return AlphaIsPositive(css.substr(comma + 1, css.size() - comma - 2));
+  }
+  if (css.starts_with("rgb(") && css.ends_with(")")) {
+    return true;
+  }
+  return css.find('(') != std::string_view::npos && css.ends_with(")");
+}
+
+// The fill color paints the glyphs when it is set. Otherwise `color` does.
+// Transparent in either role rejects the text. An empty fill is not an
+// override.
+bool GlyphColorPaints(const blink::WebElement& element) {
+  const std::string fill =
+      element.GetComputedValue(Ascii("-webkit-text-fill-color")).Utf8();
+  if (!fill.empty()) {
+    return ColorIsOpaque(fill);
+  }
+  return ColorIsOpaque(element.GetComputedValue(Ascii("color")).Utf8());
+}
+
 // Computed opacity is the element's own opacity, not the multiplied ancestor
 // value, so a child of opacity:0 still has to be rejected by the walk.
 // visibility:hidden, display:none, and content-visibility:hidden do not paint.
-// An empty or unparsed value is not proof. color:transparent is not read.
+// An empty or unparsed value is not proof.
 bool ComputedAllowsPaint(blink::WebElement element) {
   if (!element || !element.IsConnected()) {
     return false;
@@ -207,6 +278,19 @@ bool ComputedAllowsPaint(blink::WebElement element) {
     return false;
   }
   return true;
+}
+
+gfx::Rect ViewportRect(const blink::WebView* view) {
+  if (!view) {
+    return gfx::Rect();
+  }
+  const gfx::SizeF size = view->VisualViewportSize();
+  const int view_w = static_cast<int>(size.width());
+  const int view_h = static_cast<int>(size.height());
+  if (view_w <= 0 || view_h <= 0) {
+    return gfx::Rect();
+  }
+  return gfx::Rect(0, 0, view_w, view_h);
 }
 
 bool IntersectsViewport(const gfx::Rect& bounds, const gfx::SizeF& viewport) {
@@ -258,11 +342,13 @@ bool NearestInViewport(const blink::WebNode& node, blink::WebView* view) {
 }
 
 // Text under `root` only when every element from the text node up through
-// the document paints, and the text's own element is inside the viewport.
-// Editable and layout-less descendants are omitted. Empty when that cannot
-// be established.
+// the document paints, the glyphs are not transparent, and the line box is
+// inside the visible rect. Editable and layout-less descendants are omitted.
+// A line that crosses the visible rect is omitted with it. Empty when that
+// cannot be established.
 std::string RenderedText(const blink::WebElement& root, blink::WebView* view) {
-  if (!view || !IsReadingElement(root) || !AncestorsPaint(root) ||
+  const gfx::Rect viewport = ViewportRect(view);
+  if (viewport.IsEmpty() || !IsReadingElement(root) || !AncestorsPaint(root) ||
       !IntersectsViewport(root.VisibleBoundsInWidget(),
                           view->VisualViewportSize())) {
     return std::string();
@@ -275,6 +361,7 @@ std::string RenderedText(const blink::WebElement& root, blink::WebView* view) {
       continue;
     }
     bool rendered = false;
+    blink::WebElement owner;
     for (blink::WebNode up = node.ParentOrShadowHostNode(); up;
          up = up.ParentOrShadowHostNode()) {
       const blink::WebElement element = up.DynamicTo<blink::WebElement>();
@@ -282,15 +369,21 @@ std::string RenderedText(const blink::WebElement& root, blink::WebView* view) {
         rendered = false;
         break;
       }
+      if (element && !owner) {
+        owner = element;
+      }
       if (up.Equals(root)) {
         rendered = true;
         break;
       }
     }
-    if (!rendered || !AncestorsPaint(node) || !NearestInViewport(node, view)) {
+    if (!rendered || !owner || !AncestorsPaint(node) ||
+        !GlyphColorPaints(owner) || !NearestInViewport(node, view)) {
       continue;
     }
-    const std::string piece = node.NodeValue().Utf8(
+    gfx::Rect visible = viewport;
+    visible.Intersect(owner.VisibleBoundsInWidget());
+    const std::string piece = node.TextInsideViewport(visible).Utf8(
         blink::WebString::Utf8ConversionMode::kStrict);
     if (piece.empty()) {
       continue;
@@ -407,6 +500,7 @@ void EmPageAgent::Bind(
 
 void EmPageAgent::Stop() {
   armed_ = false;
+  user_scroll_unreported_ = false;
   poll_timer_.Stop();
   if (host_.is_bound()) {
     host_.set_disconnect_handler(base::DoNothing());
@@ -425,12 +519,13 @@ void EmPageAgent::DidCreateNewDocument() {
 }
 
 void EmPageAgent::DidChangeScrollOffset(blink::mojom::ScrollType type) {
-  (void)type;
   if (!armed_ || !host_.is_bound()) {
     return;
   }
-  // Geometry only. Blink can report a programmatic scroll as kCompositor,
-  // so this callback does not authorize a moment.
+  // kUser is the keyboard and scrollbar user-scroll path. kCompositor is also
+  // how a programmatic scroll is reported, so it does not count, and it
+  // clears a kUser sample that has not been sent yet.
+  user_scroll_unreported_ = type == blink::mojom::ScrollType::kUser;
   Poll();
 }
 
@@ -475,6 +570,8 @@ void EmPageAgent::Poll() {
   if (!armed_ || !host_.is_bound()) {
     return;
   }
+  const bool user_operation = user_scroll_unreported_;
+  user_scroll_unreported_ = false;
   blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
   if (!frame) {
     return;
@@ -486,7 +583,7 @@ void EmPageAgent::Poll() {
   const int view_h =
       view ? ClampPx(view->VisualViewportSize().height()) : 0;
   const bool article = LooksLikeArticle(document);
-  host_->Reading(scroll_y, doc_h, view_h, article);
+  host_->Reading(scroll_y, doc_h, view_h, article, user_operation);
 }
 
 }  // namespace magican

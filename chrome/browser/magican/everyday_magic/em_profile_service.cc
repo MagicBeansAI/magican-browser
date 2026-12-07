@@ -1069,13 +1069,16 @@ void EmProfileService::OnComplete(bool success) {
   if (stream_bind_epoch_ != stream_epoch_) {
     return;
   }
-  // The off signal is the open stream. A close, error, or clean end is off
-  // until a later settings read confirms the scope is still on.
+  // A gap, a server close, or the end of this connection is off. Capture
+  // stays off until the next positive settings read starts a new stream.
+  // A frame from the closed connection does not turn capture back on.
   NoteOff();
 }
 
 void EmProfileService::OnRetry(base::OnceClosure start_retry) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // A loader reconnect is the same gap. Drop it and stay off until the
+  // next positive settings read.
   (void)start_retry;
   if (stream_bind_epoch_ != stream_epoch_) {
     return;

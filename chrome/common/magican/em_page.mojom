@@ -13,9 +13,15 @@ module magican.mojom;
 // They do not authorize a moment. The browser attributes input itself.
 interface EmPageHost {
   // Scroll and document size, in CSS pixels. `article` is the renderer's
-  // reading-surface guess. A scroll of any Blink type, including a
-  // compositor scroll, is only geometry.
-  Reading(int32 scroll_y, int32 doc_h, int32 view_h, bool article);
+  // reading-surface guess. `user_operation` is true only when this sample's
+  // offset change was Blink ScrollType::kUser. A compositor or programmatic
+  // scroll is false. The browser still requires an admitted scroll in this
+  // frame before that sample can count.
+  Reading(int32 scroll_y,
+          int32 doc_h,
+          int32 view_h,
+          bool article,
+          bool user_operation);
 };
 
 // Browser -> renderer, main frame only. Created on every desktop platform so

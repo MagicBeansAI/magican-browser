@@ -56,6 +56,9 @@ class EmPageAgent final : public content::RenderFrameObserver,
   void SelectionIsPrivate(SelectionIsPrivateCallback callback) override;
 
   bool armed_ = false;
+  // Set by DidChangeScrollOffset when the type is kUser, then consumed by
+  // the next Reading sample. A later non-user scroll clears it first.
+  bool user_scroll_unreported_ = false;
   mojo::AssociatedReceiver<mojom::EmPageAgent> receiver_{this};
   mojo::AssociatedRemote<mojom::EmPageHost> host_;
   base::RepeatingTimer poll_timer_;

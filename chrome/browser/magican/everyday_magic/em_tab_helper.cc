@@ -923,8 +923,7 @@ bool EmTabHelper::PageStillEligible(int generation,
                      service_->CurrentDenylist()) == Exclusion::kNone;
 }
 
-bool EmTabHelper::SelectCreditMatches(
-    const content::RenderFrameHost* frame) const {
+bool EmTabHelper::SelectCreditMatches(content::RenderFrameHost* frame) const {
   if (!frame || !select_credit_open_ || !frame->IsInPrimaryMainFrame() ||
       frame->GetGlobalId() != select_credit_frame_) {
     return false;
@@ -940,8 +939,7 @@ bool EmTabHelper::SelectCreditMatches(
   return primary == frame;
 }
 
-bool EmTabHelper::SelectCreditLive(
-    const content::RenderFrameHost* frame) const {
+bool EmTabHelper::SelectCreditLive(content::RenderFrameHost* frame) const {
   if (!SelectCreditMatches(frame) || select_change_credited_ ||
       select_credit_until_.is_null() ||
       base::TimeTicks::Now() > select_credit_until_) {
@@ -960,6 +958,12 @@ void EmTabHelper::OnTextSelectionChanged(
   }
   // The private check for this credit is already in flight.
   if (select_change_credited_) {
+    Wipe(&utf8);
+    return;
+  }
+  // A DOM selection in the credit window is not the admitted action. Blink
+  // sets this bit only for the user-input operation in this frame.
+  if (!render_frame_host->LastTextSelectionWasUserInput()) {
     Wipe(&utf8);
     return;
   }
@@ -1058,7 +1062,8 @@ void EmTabHelper::OnSelectionPrivate(uint64_t epoch, bool is_private) {
 void EmTabHelper::Reading(int32_t scroll_y,
                           int32_t doc_h,
                           int32_t view_h,
-                          bool article) {
+                          bool article,
+                          bool user_operation) {
   if (!AcceptingReports()) {
     return;
   }
@@ -1078,7 +1083,9 @@ void EmTabHelper::Reading(int32_t scroll_y,
       // It is not itself a user scroll.
       scroll_credit_has_baseline_ = true;
       scroll_credit_baseline_y_ = scroll_y;
-    } else if (scroll_y != scroll_credit_baseline_y_) {
+    } else if (user_operation && scroll_y != scroll_credit_baseline_y_) {
+      // This sample is Blink ScrollType::kUser, the scroll credit for this
+      // frame is still open, and the offset moved from the baseline.
       user_scroll = true;
       gesture_since_nav_ = true;
     }

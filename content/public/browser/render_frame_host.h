@@ -392,6 +392,12 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
   // the primary main frame.
   virtual bool IsInPrimaryMainFrame() = 0;
 
+  // True only while WebContentsObserver::OnTextSelectionChanged is running,
+  // and only when Blink attributed that selection change to a user-input
+  // operation in this frame. A host that does not record the bit returns
+  // false.
+  virtual bool LastTextSelectionWasUserInput() const;
+
   // Returns the topmost ancestor RenderFrameHost of this RenderFrameHost. This
   // includes any parents (in the case of subframes) and any outer documents
   // (e.g. fenced frame owners), but does not traverse out of GuestViews.

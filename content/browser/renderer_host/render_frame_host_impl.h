@@ -2448,7 +2448,9 @@ class CONTENT_EXPORT RenderFrameHostImpl
       const blink::DOMNodeIdType& editable_dom_node_id) override;
   void TextSelectionChanged(const std::u16string& text,
                             uint32_t offset,
-                            const gfx::Range& range) override;
+                            const gfx::Range& range,
+                            bool from_user_input) override;
+  bool LastTextSelectionWasUserInput() const override;
   void ShowPopupMenu(
       mojo::PendingRemote<blink::mojom::PopupMenuClient> popup_client,
       const gfx::Rect& bounds,
@@ -4823,6 +4825,9 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   // If true, then the RenderFrame has selected text.
   bool has_selection_ = false;
+
+  // Set for the duration of the TextSelectionChanged observer call.
+  bool last_text_selection_from_user_input_ = false;
 
   // Indicates the number of media streams (audio or video) that are tracked
   // via OnMediaStreamAdded/OnMediaStreamRemoved, split by the stream type.

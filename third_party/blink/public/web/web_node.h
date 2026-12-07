@@ -51,6 +51,10 @@ namespace base {
 class ScopedClosureRunner;
 }  // namespace base
 
+namespace gfx {
+class Rect;
+}  // namespace gfx
+
 namespace blink {
 
 class Node;
@@ -134,6 +138,11 @@ class BLINK_EXPORT WebNode {
   WebNode NextSkippingChildrenInFlatTree(const WebNode& stay_within) const;
   bool IsInUserAgentShadowRoot() const;
   WebString NodeValue() const;
+  // Characters of this text node whose line boxes lie entirely inside
+  // `viewport`. `viewport` uses the same coordinates as
+  // WebElement::VisibleBoundsInWidget. Empty when this is not a laid-out
+  // text node, or when no line is fully inside the rect.
+  WebString TextInsideViewport(const gfx::Rect& viewport) const;
   WebDocument GetDocument() const;
   WebNode FirstChild() const;
   WebNode LastChild() const;

@@ -2628,7 +2628,8 @@ TEST_F(RenderViewImplTextInputMessageOrder,
               TextInputStateChanged(testing::_))
       .Times(1);
   EXPECT_CALL(*GetMockLocalFrameHost(),
-              TextSelectionChanged(testing::_, testing::_, testing::_))
+              TextSelectionChanged(testing::_, testing::_, testing::_,
+                                   testing::_))
       .Times(1);
 
   main_frame_widget()->SetHandlingInputEvent(true);

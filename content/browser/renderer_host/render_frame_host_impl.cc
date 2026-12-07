@@ -2408,6 +2408,10 @@ void RenderFrameHost::AllowInjectingJavaScript() {
   g_allow_injecting_javascript = true;
 }
 
+bool RenderFrameHost::LastTextSelectionWasUserInput() const {
+  return false;
+}
+
 // static
 RenderFrameHostImpl* RenderFrameHostImpl::FromID(GlobalRenderFrameHostId id) {
   CHECK_CURRENTLY_ON(BrowserThread::UI);
@@ -10004,7 +10008,8 @@ void RenderFrameHostImpl::FocusedElementChanged(
 
 void RenderFrameHostImpl::TextSelectionChanged(const std::u16string& text,
                                                uint32_t offset,
-                                               const gfx::Range& range) {
+                                               const gfx::Range& range,
+                                               bool from_user_input) {
   has_selection_ = !text.empty();
   GetRenderWidgetHost()->SelectionChanged(text, offset, range);
 
@@ -10047,7 +10052,13 @@ void RenderFrameHostImpl::TextSelectionChanged(const std::u16string& text,
     selected_text = std::u16string_view();
   }
 
+  last_text_selection_from_user_input_ = from_user_input;
   delegate_->TextSelectionChanged(this, selected_text);
+  last_text_selection_from_user_input_ = false;
+}
+
+bool RenderFrameHostImpl::LastTextSelectionWasUserInput() const {
+  return last_text_selection_from_user_input_;
 }
 
 void RenderFrameHostImpl::DidReceiveUserActivation() {

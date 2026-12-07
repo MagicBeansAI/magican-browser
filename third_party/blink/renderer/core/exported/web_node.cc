@@ -54,18 +54,25 @@
 #include "third_party/blink/renderer/core/dom/node_list.h"
 #include "third_party/blink/renderer/core/dom/static_node_list.h"
 #include "third_party/blink/renderer/core/dom/tag_collection.h"
+#include "third_party/blink/renderer/core/dom/text.h"
 #include "third_party/blink/renderer/core/editing/editing_utilities.h"
 #include "third_party/blink/renderer/core/editing/serializers/serialization.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/exported/web_plugin_container_impl.h"
+#include "third_party/blink/renderer/core/frame/local_frame.h"
+#include "third_party/blink/renderer/core/frame/local_frame_view.h"
 #include "third_party/blink/renderer/core/html/html_collection.h"
 #include "third_party/blink/renderer/core/html/html_element.h"
+#include "third_party/blink/renderer/core/layout/geometry/physical_rect.h"
 #include "third_party/blink/renderer/core/layout/layout_box.h"
+#include "third_party/blink/renderer/core/layout/layout_text.h"
 #include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/bindings/script_regexp.h"
 #include "third_party/blink/renderer/platform/heap/persistent.h"
+#include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "third_party/blink/renderer/platform/wtf/wtf.h"
+#include "ui/gfx/geometry/rect.h"
 
 namespace blink {
 
@@ -181,6 +188,55 @@ bool WebNode::IsInUserAgentShadowRoot() const {
 
 WebString WebNode::NodeValue() const {
   return private_->nodeValue();
+}
+
+WebString WebNode::TextInsideViewport(const gfx::Rect& viewport) const {
+  if (viewport.IsEmpty() || !private_ || !private_->IsTextNode()) {
+    return WebString();
+  }
+  auto* text = DynamicTo<Text>(private_.Get());
+  if (!text) {
+    return WebString();
+  }
+  Document& document = text->GetDocument();
+  document.UpdateStyleAndLayout(DocumentUpdateReason::kUnknown);
+  auto* layout_text = DynamicTo<LayoutText>(text->GetLayoutObject());
+  LocalFrame* frame = document.GetFrame();
+  if (!layout_text || !frame || !frame->View()) {
+    return WebString();
+  }
+  LocalFrameView* view = frame->View();
+  const String& data = text->data();
+  StringBuilder kept;
+  unsigned previous_end = 0;
+  bool have_previous = false;
+  for (const LayoutText::TextBoxInfo& box : layout_text->GetTextBoxInfo()) {
+    if (!box.dom_length || box.local_rect.IsEmpty() ||
+        box.dom_start_offset >= data.length()) {
+      continue;
+    }
+    const unsigned available = data.length() - box.dom_start_offset;
+    const unsigned length =
+        box.dom_length < available ? box.dom_length : available;
+    if (!length) {
+      continue;
+    }
+    const PhysicalRect absolute =
+        layout_text->LocalToAbsoluteRect(box.local_rect);
+    const gfx::Rect widget = view->FrameToViewport(ToPixelSnappedRect(absolute));
+    // A line that crosses the visible rect is left out, so the excerpt does
+    // not include the offscreen part of that line.
+    if (widget.IsEmpty() || !viewport.Contains(widget)) {
+      continue;
+    }
+    if (have_previous && box.dom_start_offset > previous_end && !kept.empty()) {
+      kept.Append(' ');
+    }
+    kept.Append(StringView(data, box.dom_start_offset, length));
+    previous_end = box.dom_start_offset + length;
+    have_previous = true;
+  }
+  return WebString(kept.ToString());
 }
 
 WebDocument WebNode::GetDocument() const {

@@ -164,6 +164,11 @@ class CORE_EXPORT FrameSelection final
   VisibleSelection ComputeVisibleSelectionInDomTreeDeprecated() const;
 
   void SetSelection(const SelectionInDomTree&, const SetSelectionOptions&);
+  // The next SetSelection is the selection controller's own update, after
+  // selectstart. A script change during that event does not get this mark.
+  void MarkNextSetSelectionAsUserInput() {
+    next_set_selection_user_input_ = true;
+  }
   void SetSelectionAndEndTyping(const SelectionInDomTree&);
   void SelectAll(SetSelectionBy, bool canonicalize_selection = false);
   void SelectAll();
@@ -179,7 +184,8 @@ class CORE_EXPORT FrameSelection final
   bool SetSelectionDeprecated(const SelectionInDomTree&,
                               const SetSelectionOptions&);
   void DidSetSelectionDeprecated(const SelectionInDomTree&,
-                                 const SetSelectionOptions&);
+                                 const SetSelectionOptions&,
+                                 bool from_user_input = false);
   void SetSelectionForAccessibility(const SelectionInDomTree&,
                                     const SetSelectionOptions&);
 
@@ -418,6 +424,9 @@ class CORE_EXPORT FrameSelection final
 
   // The selection is currently being modified via the "Modify" method.
   bool is_being_modified_ = false;
+
+  // Consumed by the next SetSelection. See MarkNextSetSelectionAsUserInput.
+  bool next_set_selection_user_input_ = false;
 
   bool is_handle_visible_ = false;
   // TODO(editing-dev): We should change is_directional_ type to enum.

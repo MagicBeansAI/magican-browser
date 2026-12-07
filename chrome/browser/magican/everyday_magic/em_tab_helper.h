@@ -98,8 +98,8 @@ class EmTabHelper : public content::WebContentsObserver,
   static bool AdmitIfAlive(base::WeakPtr<EmTabHelper> helper,
                            int generation,
                            std::string_view document_key);
-  bool SelectCreditMatches(const content::RenderFrameHost* frame) const;
-  bool SelectCreditLive(const content::RenderFrameHost* frame) const;
+  bool SelectCreditMatches(content::RenderFrameHost* frame) const;
+  bool SelectCreditLive(content::RenderFrameHost* frame) const;
   void MaybeSendSelection(uint64_t epoch);
   void OnSelectionPrivate(uint64_t epoch, bool is_private);
   std::optional<std::string> CurrentSanitized() const;
@@ -140,7 +140,8 @@ class EmTabHelper : public content::WebContentsObserver,
   void Reading(int32_t scroll_y,
                int32_t doc_h,
                int32_t view_h,
-               bool article) override;
+               bool article,
+               bool user_operation) override;
 
   raw_ptr<tabs::TabInterface> tab_ = nullptr;
   raw_ptr<Profile> profile_ = nullptr;
