@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 
+#include <limits>
 #include <utility>
 
 #include "chrome/browser/magican/helpers/helper_appearance.h"
@@ -45,6 +46,7 @@ struct Registration {
   scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   scoped_refptr<base::SingleThreadTaskRunner> ui GUARDED_BY(lock);
   std::optional<base::DictValue> appearance GUARDED_BY(lock);
+  int appearance_revision GUARDED_BY(lock) = 0;
 };
 
 Registration& GetRegistration() {
@@ -444,16 +446,16 @@ bool QueueHelperAppearance(std::string name,
   body.Set("tokens", std::move(token_dict));
   body.Set("motion", std::move(motion));
 
-  scoped_refptr<DesktopDutyQueue> queue;
   {
     auto& registration = GetRegistration();
     base::AutoLock lock(registration.lock);
+    if (registration.appearance_revision == std::numeric_limits<int>::max()) {
+      return false;
+    }
+    const int revision = registration.appearance_revision + 1;
+    body.Set("revision", revision);
     registration.appearance = body.Clone();
-    queue = registration.queue ? registration.queue : registration.notch_queue;
-  }
-  if (queue) {
-    queue->Push({"helper.appearance", std::move(body),
-                 base::TimeTicks::Now() + base::Seconds(2), {}});
+    registration.appearance_revision = revision;
   }
   return true;
 }
@@ -465,6 +467,12 @@ std::optional<base::DictValue> RememberedHelperAppearance() {
     return std::nullopt;
   }
   return registration.appearance->Clone();
+}
+
+int RememberedHelperAppearanceRevision() {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  return registration.appearance_revision;
 }
 
 void RegisterScreenCaptureStager(ScreenCaptureStager stager) {

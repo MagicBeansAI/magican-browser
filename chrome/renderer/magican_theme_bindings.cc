@@ -14,6 +14,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/renderer/render_frame.h"
 #include "gin/arguments.h"
 #include "gin/converter.h"
@@ -88,10 +89,14 @@ void ThemeBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
       !base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
     return;
   }
-  // Candidate filter only. The browser checks the validated UI origin.
+  // Candidate filter only. The browser checks the validated UI origin,
+  // the regular profile, and the primary document. Production Mac uses
+  // chrome-untrusted://magican-app, which Settings already admits here.
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
-  if (!url.SchemeIsHTTPOrHTTPS() || url.has_username() || url.has_password() ||
-      (url.host() != "127.0.0.1" && url.host() != "localhost")) {
+  const bool loopback_candidate =
+      url.SchemeIsHTTPOrHTTPS() && !url.has_username() && !url.has_password() &&
+      (url.host() == "127.0.0.1" || url.host() == "localhost");
+  if (!loopback_candidate && !chrome::IsPackagedMagicanUiUrl(url)) {
     return;
   }
   weak_factory_.InvalidateWeakPtrs();

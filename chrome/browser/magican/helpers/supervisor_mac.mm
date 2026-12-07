@@ -506,7 +506,31 @@ bool Supervise(Channel& channel,
   bool connected = true;
   bool notch_surface_ready = false;
   std::optional<bool> notified_preference;
-  if (!checkpoint_surface.empty()) {
+  // The Orb document reads get_app_theme as soon as surface.acquire starts
+  // it. Fill the helper cache before that acquire. Later publishes carry a
+  // newer revision and are sent on the live channel, not through the duty
+  // queue.
+  int appearance_applied = 0;
+  if (RememberedHelperAppearanceRevision() > appearance_applied) {
+    if (auto appearance = RememberedHelperAppearance()) {
+      const std::optional<int> revision = appearance->FindInt("revision");
+      if (revision && *revision > appearance_applied) {
+        deadline = base::TimeTicks::Now() + kPingTimeout;
+        auto result = channel.Send({Message::Kind::kRequest, id,
+                                    "helper.appearance", std::move(*appearance)},
+                                   deadline)
+                          ? ReceiveReply(channel, id, deadline)
+                          : std::nullopt;
+        ++id;
+        if (!result) {
+          connected = false;
+        } else {
+          appearance_applied = *revision;
+        }
+      }
+    }
+  }
+  if (connected && !checkpoint_surface.empty()) {
     if (surface_label == "notify-overlay") {
       notified_preference = NotificationsEnabled();
       checkpoint_surface.Set("notifications_enabled", *notified_preference);
@@ -609,6 +633,24 @@ bool Supervise(Channel& channel,
                              base::TimeTicks::Now() + base::Milliseconds(750));
       },
       base::Unretained(&channel));
+  const auto deliver_appearance = [&]() -> bool {
+    if (RememberedHelperAppearanceRevision() <= appearance_applied) {
+      return true;
+    }
+    auto snapshot = RememberedHelperAppearance();
+    const std::optional<int> revision =
+        snapshot ? snapshot->FindInt("revision") : std::nullopt;
+    if (!snapshot || !revision || *revision <= appearance_applied) {
+      return true;
+    }
+    const auto result =
+        request_voice.Run("helper.appearance", std::move(*snapshot));
+    if (!result.has_value()) {
+      return false;
+    }
+    appearance_applied = *revision;
+    return true;
+  };
   base::ScopedClosureRunner clear_permissions(
       base::BindOnce(&ClearHelperPermissions));
   base::ScopedClosureRunner disconnect_duties;
@@ -662,14 +704,9 @@ bool Supervise(Channel& channel,
   if (connected) {
     connected = refresh_permissions();
   }
-  // A fresh helper has an empty theme cache. Send the admitted snapshot
-  // before the Orb document reads get_app_theme. Later changes use the queue.
+  // A publish that landed while the checkpoint window was opening.
   if (connected) {
-    if (auto appearance = RememberedHelperAppearance()) {
-      connected =
-          request_voice.Run("helper.appearance", std::move(*appearance))
-              .has_value();
-    }
+    connected = deliver_appearance();
   }
   if (connected && has_voice_duty) {
     settings::VoiceSettings config;
@@ -899,6 +936,9 @@ bool Supervise(Channel& channel,
     overlay->SetServing(true);
   }
   while (connected && !ControlClosed(control_fd)) {
+    if (!deliver_appearance()) {
+      break;
+    }
     if (notch_window &&
         (host::HostGatewayServingGeneration() != gateway_generation ||
          (duty_queue && duty_queue->NotchRevoked()))) {

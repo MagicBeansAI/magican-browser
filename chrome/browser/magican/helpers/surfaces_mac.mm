@@ -208,6 +208,11 @@ NSDictionary* __strong& HelperTheme() {
   return theme;
 }
 
+int& AppliedAppearanceRevision() {
+  static int revision = 0;
+  return revision;
+}
+
 NSArray<NSString*>* EventNames(Kind kind) {
   switch (kind) {
     case Kind::kHud:
@@ -3243,10 +3248,17 @@ Message ApplyHelperAppearance(const Message& request) {
   const std::string* name = params.FindString("name");
   const std::string* motion = params.FindString("motion");
   const base::DictValue* tokens = params.FindDict("tokens");
-  if (!name || !motion || !tokens || params.size() != 3 ||
-      !HelperAppearanceName(*name) || !HelperAppearanceMotion(*motion) ||
-      tokens->empty() || tokens->size() > 64) {
+  const std::optional<int> revision = params.FindInt("revision");
+  if (!name || !motion || !tokens || !revision || *revision <= 0 ||
+      params.size() != 4 || !HelperAppearanceName(*name) ||
+      !HelperAppearanceMotion(*motion) || tokens->empty() ||
+      tokens->size() > 64) {
     return Failure(request, "invalid_helper_appearance");
+  }
+  // A late copy of an older publish must not replace the theme or the
+  // motion level the helper already applied.
+  if (*revision <= AppliedAppearanceRevision()) {
+    return {Message::Kind::kResult, request.id, {}, {}};
   }
   NSMutableDictionary<NSString*, NSString*>* bounded =
       [[NSMutableDictionary alloc] init];
@@ -3266,6 +3278,7 @@ Message ApplyHelperAppearance(const Message& request) {
     @"tokens" : [bounded copy],
     @"motion" : base::SysUTF8ToNSString(*motion),
   };
+  AppliedAppearanceRevision() = *revision;
   if (![updated isEqual:HelperTheme()]) {
     HelperTheme() = updated;
     [NSNotificationCenter.defaultCenter

@@ -98,16 +98,22 @@ inline bool HelperAppearanceTokenValue(std::string_view value) {
   return true;
 }
 
-// Remembers the snapshot and queues it on the connected helper. A
-// disconnected helper keeps it and receives it on the next connection.
-// False when the payload is rejected.
+// Remembers the newest snapshot under a monotonic revision. The supervisor
+// sends that revision on the helper channel. A later publish replaces the
+// remembered value, and the helper ignores an older revision. False when
+// the payload is rejected. This does not use the duty queue: a full queue
+// or an expired request cannot drop or reorder the snapshot.
 bool QueueHelperAppearance(std::string name,
                            base::flat_map<std::string, std::string> tokens,
                            std::string motion);
 
-// The last accepted snapshot, for the supervisor to send once the helper
-// channel is up. Empty when the admitted page has not published one.
+// The last accepted snapshot, including its "revision". Empty when the
+// admitted page has not published one.
 std::optional<base::DictValue> RememberedHelperAppearance();
+
+// Zero until the first accepted snapshot. The supervisor compares this with
+// the revision the live helper has already applied.
+int RememberedHelperAppearanceRevision();
 
 }  // namespace magican::helpers
 
