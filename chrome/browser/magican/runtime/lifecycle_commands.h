@@ -39,6 +39,7 @@ enum class LifecycleCommand {
   kFinishSetup,
   kActivateOnboarding,
   kCheckForUpdates,
+  kPerformAppUpdate,
   kRestartWithNewConfig,
   kRecreateLoopback,
   kUninstall,
@@ -120,7 +121,7 @@ class StartContinuation {
 // restart_with_new_config (C1, 2 Dec 20:50); the page offers it only for a
 // container get_status reports exposed_on_network, and the browser checks
 // that again under the lease (RecreateLoopbackRefusal).
-inline constexpr std::array<LifecycleCommand, 15> kRunPageCommands = {
+inline constexpr std::array<LifecycleCommand, 16> kRunPageCommands = {
     LifecycleCommand::kGetStatus,
     LifecycleCommand::kStartContainer,
     LifecycleCommand::kStopContainer,
@@ -133,6 +134,7 @@ inline constexpr std::array<LifecycleCommand, 15> kRunPageCommands = {
     LifecycleCommand::kFinishSetup,
     LifecycleCommand::kActivateOnboarding,
     LifecycleCommand::kCheckForUpdates,
+    LifecycleCommand::kPerformAppUpdate,
     LifecycleCommand::kRecreateLoopback,
     LifecycleCommand::kGetEnvironmentSnapshot,
     LifecycleCommand::kSaveEnvironmentValue,
@@ -148,13 +150,15 @@ inline constexpr std::array<LifecycleCommand, 15> kRunPageCommands = {
 // start_container, check_ports or free_ports: a start, with its port check,
 // is Run Magician on this Mac's. The page offers no setup placement, and
 // reaches the handler on its own message (lifecycle_message_handler.h).
-inline constexpr std::array<LifecycleCommand, 6> kThisMacCommands = {
+inline constexpr std::array<LifecycleCommand, 8> kThisMacCommands = {
     LifecycleCommand::kGetStatus,
     LifecycleCommand::kStopContainer,
     LifecycleCommand::kRestartContainer,
     LifecycleCommand::kRestartWithNewConfig,
     LifecycleCommand::kUninstall,
     LifecycleCommand::kGetUninstallDataPaths,
+    LifecycleCommand::kCheckForUpdates,
+    LifecycleCommand::kPerformAppUpdate,
 };
 
 inline constexpr std::array<SetupPlacement, 0> kNoPlacements = {};

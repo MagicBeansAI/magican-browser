@@ -129,6 +129,10 @@ source_set("core") {
 # the container host relay, started by chrome_browser_main.cc.
 source_set("runtime") {
   sources = [
+    "app_update_mac.h",
+    "app_update_mac.mm",
+    "app_update_service.cc",
+    "app_update_service.h",
     "connect_route_operation.cc",
     "connect_route_operation.h",
     "host_relay_service.cc",
@@ -149,13 +153,24 @@ source_set("runtime") {
     "//url",
   ]
   deps = [
+    "//chrome/browser/lifetime",
     "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/mac",
+    "//chrome/browser/magican/automation:default_socket_policy",
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/desktop_retire:core",
     "//chrome/browser/magican/settings:core",
+    "//chrome/common:magican_features",
+    "//components/version_info",
+    "//crypto",
     "//net",
     "//services/network/public/cpp",
     "//services/network/public/mojom:url_loader_base",
+  ]
+  frameworks = [
+    "Foundation.framework",
+    "Security.framework",
   ]
 }
 

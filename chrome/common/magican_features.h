@@ -32,6 +32,10 @@ BASE_DECLARE_FEATURE(kMagicanNativeAutomation);
 // (rollback) works whatever its state.
 BASE_DECLARE_FEATURE(kMagicanRetireDesktop);
 
+// Switch off the browser-owned update checks and installs. Release feed
+// configuration is a separate gate for app updates.
+BASE_DECLARE_FEATURE(kMagicanSelfUpdate);
+
 }  // namespace chrome::features
 
 #endif  // CHROME_COMMON_MAGICAN_FEATURES_H_

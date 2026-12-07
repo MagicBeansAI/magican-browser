@@ -16,6 +16,7 @@
 
 #include "base/barrier_callback.h"
 #include "base/environment.h"
+#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
@@ -38,6 +39,7 @@
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/runtime/activation_restart.h"
+#include "chrome/browser/magican/runtime/app_update_service.h"
 #include "chrome/browser/magican/runtime/connect_route_operation.h"
 #include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
@@ -57,6 +59,7 @@
 #include "chrome/browser/magican/runtime/uninstall_runner.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/common/magican_features.h"
 #include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
 #include "net/http/http_response_headers.h"
@@ -490,6 +493,7 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
     case LifecycleCommand::kFinishSetup:
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
+    case LifecycleCommand::kPerformAppUpdate:
     case LifecycleCommand::kRestartWithNewConfig:
     case LifecycleCommand::kRecreateLoopback:
     case LifecycleCommand::kUninstall:
@@ -619,6 +623,7 @@ Reply RunContainerCommand(LifecycleCommand command, const RuntimeFacts& facts) {
     case LifecycleCommand::kFinishSetup:
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
+    case LifecycleCommand::kPerformAppUpdate:
     case LifecycleCommand::kRestartWithNewConfig:
     case LifecycleCommand::kUninstall:
     case LifecycleCommand::kGetUninstallDataPaths:
@@ -1114,7 +1119,32 @@ void RuntimeLifecycleService::Run(
         port_check_reads_.Abandon();
       }
       return;
+    case LifecycleCommand::kPerformAppUpdate:
+      AppUpdateService::Get().Apply(
+          std::move(url_loader_factory), {},
+          base::BindOnce(
+              [](ReplyCallback callback, AppUpdateApplyResult result) {
+                if (result.manual_download.is_valid()) {
+                  std::move(callback).Run(Reply(base::Value(
+                      base::DictValue()
+                          .Set("manual_download_url",
+                               result.manual_download.spec())
+                          .Set("app_update_error", std::move(result.error)))));
+                } else if (!result.restarting) {
+                  std::move(callback).Run(
+                      Reply(base::unexpected(std::move(result.error))));
+                } else {
+                  std::move(callback).Run(Reply(base::Value()));
+                }
+              },
+              std::move(callback)));
+      return;
     case LifecycleCommand::kCheckForUpdates:
+      if (!base::FeatureList::IsEnabled(chrome::features::kMagicanSelfUpdate)) {
+        std::move(callback).Run(Reply(base::unexpected(
+            std::string("Updates are disabled in this browser."))));
+        return;
+      }
       if (!update_reads_.Join(std::move(callback))) {
         return;
       }
@@ -1459,7 +1489,11 @@ void RuntimeLifecycleService::OnUpdateFacts(Factory factory,
                                             std::vector<std::string> local) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!has_runtime) {
-    update_reads_.Finish(Reply(base::unexpected(kNoRuntime)));
+    if (AppUpdateService::FeedConfigured()) {
+      OnRemoteDigest(std::move(factory), {}, {}, {});
+    } else {
+      update_reads_.Finish(Reply(base::unexpected(kNoRuntime)));
+    }
     return;
   }
   // remote_oci_digest (apple.rs:669-674): an image reference that does not
@@ -1467,18 +1501,22 @@ void RuntimeLifecycleService::OnUpdateFacts(Factory factory,
   base::expected<OciImageRef, std::string> ref = ParseOciImageRef(image);
   if (!ref.has_value() || ref->reference.starts_with("sha256:")) {
     std::string pinned = ref.has_value() ? ref->reference : std::string();
-    OnRemoteDigest(std::move(image), std::move(local), std::move(pinned));
+    OnRemoteDigest(std::move(factory), std::move(image), std::move(local),
+                   std::move(pinned));
     return;
   }
   DCHECK(!registry_fetch_);
+  auto app_factory = factory;
   registry_fetch_ = std::make_unique<RegistryDigestFetch>(
       std::move(factory), std::move(*ref),
       base::BindOnce(&RuntimeLifecycleService::OnRemoteDigest,
-                     weak_factory_.GetWeakPtr(), image, std::move(local)));
+                     weak_factory_.GetWeakPtr(), std::move(app_factory),
+                     std::move(image), std::move(local)));
   registry_fetch_->Start();
 }
 
-void RuntimeLifecycleService::OnRemoteDigest(std::string image,
+void RuntimeLifecycleService::OnRemoteDigest(Factory factory,
+                                             std::string image,
                                              std::vector<std::string> local,
                                              std::string remote_digest) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -1488,9 +1526,21 @@ void RuntimeLifecycleService::OnRemoteDigest(std::string image,
         FROM_HERE, std::move(registry_fetch_));
   }
   // An update only when no local digest is the remote one (self r2 m1).
-  const std::string local_digest = LocalDigestFor(local, remote_digest);
+  std::string local_digest = LocalDigestFor(local, remote_digest);
+  AppUpdateService::Get().Check(
+      std::move(factory),
+      base::BindOnce(&RuntimeLifecycleService::OnAppUpdateChecked,
+                     weak_factory_.GetWeakPtr(), std::move(image),
+                     std::move(local_digest), std::move(remote_digest)));
+}
+
+void RuntimeLifecycleService::OnAppUpdateChecked(std::string image,
+                                                 std::string local_digest,
+                                                 std::string remote_digest,
+                                                 AppUpdateCheckState app) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   update_reads_.Finish(Reply(base::Value(
-      UpdateStateValue(local_digest, remote_digest, image, base::Time::Now())
+      UpdateStateValue(local_digest, remote_digest, image, base::Time::Now(), app)
           .Set(
               "container_digest_checked",
               IsSha256Digest(local_digest) && IsSha256Digest(remote_digest)))));

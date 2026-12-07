@@ -269,6 +269,7 @@
 #include "chrome/browser/magican/desktop_retire/desktop_retire_service.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_native_platform.h"
+#include "chrome/browser/magican/runtime/app_update_service.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX)
@@ -1788,6 +1789,7 @@ void ChromeBrowserMainParts::PostBrowserStart() {
 #endif
 
 #if BUILDFLAG(IS_MAC)
+  magican::runtime::AppUpdateService::Get().MaybeFinalizeOnStartup();
   // Settings document socket. Not the automation client: browser.sock stays
   // behind the MagicanNativeAutomation feature, and Tauri dials this one on
   // every run. These per-user sockets have no explicit-path switch, so a test

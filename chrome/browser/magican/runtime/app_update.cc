@@ -77,7 +77,8 @@ AppUpdateAsset& AppUpdateAsset::operator=(AppUpdateAsset&&) = default;
 AppUpdateAsset::~AppUpdateAsset() = default;
 
 bool AppUpdateKeyConfigured(base::span<const uint8_t, 32> public_key) {
-  return std::ranges::any_of(public_key, [](uint8_t byte) { return byte != 0; });
+  return std::ranges::any_of(public_key,
+                             [](uint8_t byte) { return byte != 0; });
 }
 
 bool IsAppUpdateHttpsUrl(const GURL& url) {
@@ -122,7 +123,8 @@ base::expected<std::optional<AppUpdateAsset>, std::string> ReadAppUpdateFeed(
           base::as_byte_span(*payload), base::as_byte_span(signature))) {
     return base::unexpected("The app update signature is invalid.");
   }
-  const auto fields = base::JSONReader::ReadDict(*payload, base::JSON_PARSE_RFC);
+  const auto fields =
+      base::JSONReader::ReadDict(*payload, base::JSON_PARSE_RFC);
   if (!fields || fields->size() != 4) {
     return base::unexpected("The signed app update metadata is invalid.");
   }
@@ -186,7 +188,8 @@ base::FilePath AppUpdatePreviousPath(const base::FilePath& bundle) {
   return bundle.AddExtensionASCII("previous");
 }
 
-std::optional<std::string> EncodeAppUpdateRecord(const AppUpdateRecord& record) {
+std::optional<std::string> EncodeAppUpdateRecord(
+    const AppUpdateRecord& record) {
   if (!IsReleaseVersion(record.version) || !IsBundlePath(record.bundle)) {
     return std::nullopt;
   }
@@ -220,6 +223,30 @@ std::optional<AppUpdateRecord> DecodeAppUpdateRecord(std::string_view json) {
     return std::nullopt;
   }
   return AppUpdateRecord(*phase, std::move(version), std::move(bundle));
+}
+
+bool CommitPreparedAppUpdate(AppUpdateRecord record,
+                             const AppUpdateCommitOps& ops) {
+  if (record.phase != AppUpdatePhase::kReady) {
+    return false;
+  }
+  record.phase = AppUpdatePhase::kSwapping;
+  if (!ops.write(record)) {
+    return false;
+  }
+  if (!ops.exchange()) {
+    record.phase = AppUpdatePhase::kReady;
+    ops.write(record);
+    return false;
+  }
+  if (ops.park_previous()) {
+    record.phase = AppUpdatePhase::kSwapped;
+    ops.write(record);
+  }
+  // The swapping receipt survives either incomplete post-exchange step.
+  // Startup can resolve and finalize it using the running bundle's version.
+  ops.register_app();
+  return true;
 }
 
 }  // namespace magican::runtime

@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "base/auto_reset.h"
 #include "base/clang_profiling_buildflags.h"
@@ -16,6 +17,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/no_destructor.h"
 #include "base/notimplemented.h"
 #include "base/notreached.h"
 #include "base/strings/string_number_conversions.h"
@@ -85,6 +87,13 @@ bool g_trying_to_quit = false;
 
 base::Time* g_shutdown_started = nullptr;
 ShutdownType g_shutdown_type = ShutdownType::kNotValid;
+
+#if BUILDFLAG(IS_MAC)
+base::OnceClosure& MagicanUpdateAtExit() {
+  static base::NoDestructor<base::OnceClosure> update;
+  return *update;
+}
+#endif
 
 #if BUILDFLAG(IS_CHROMEOS)
 ShutdownPhase g_shutdown_phase = ShutdownPhase::kNotStarted;
@@ -369,6 +378,14 @@ RestartMode RecordShutdownInfoPrefs() {
   return restart_mode;
 }
 
+#if BUILDFLAG(IS_MAC)
+void SetMagicanUpdateAtExit(base::OnceClosure update) {
+  CheckAccessedOnCorrectThread();
+  CHECK(!MagicanUpdateAtExit());
+  MagicanUpdateAtExit() = std::move(update);
+}
+#endif
+
 void ShutdownPostThreadsStop(RestartMode restart_mode) {
   CheckAccessedOnCorrectThread();
   // At this point, no BrowserProcess instance should exist.
@@ -421,6 +438,11 @@ void ShutdownPostThreadsStop(RestartMode restart_mode) {
 
 #if BUILDFLAG(IS_CHROMEOS)
   chrome::StopSession();
+#endif
+#if BUILDFLAG(IS_MAC)
+  if (MagicanUpdateAtExit() && g_shutdown_type != ShutdownType::kEndSession) {
+    std::move(MagicanUpdateAtExit()).Run();
+  }
 #endif
 }
 #endif  // !BUILDFLAG(IS_ANDROID)

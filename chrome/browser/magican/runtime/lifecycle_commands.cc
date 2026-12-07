@@ -16,7 +16,7 @@
 namespace magican::runtime {
 namespace {
 
-constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 18>
+constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 19>
     kCommandNames = {{
         {"get_status", LifecycleCommand::kGetStatus},
         {"start_container", LifecycleCommand::kStartContainer},
@@ -30,6 +30,7 @@ constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 18>
         {"finish_setup", LifecycleCommand::kFinishSetup},
         {"activate_onboarding", LifecycleCommand::kActivateOnboarding},
         {"check_for_updates", LifecycleCommand::kCheckForUpdates},
+        {"perform_app_update", LifecycleCommand::kPerformAppUpdate},
         {"restart_with_new_config", LifecycleCommand::kRestartWithNewConfig},
         {"recreate_loopback", LifecycleCommand::kRecreateLoopback},
         {"uninstall", LifecycleCommand::kUninstall},
@@ -69,6 +70,7 @@ bool ArgumentsValid(LifecycleCommand command, const base::Value* args) {
     case LifecycleCommand::kCheckPorts:
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
+    case LifecycleCommand::kPerformAppUpdate:
     case LifecycleCommand::kGetSetupOptions:
     case LifecycleCommand::kRecreateLoopback:
       return NoArguments(args);
@@ -134,6 +136,7 @@ bool NeedsUserActivation(LifecycleCommand command) {
     case LifecycleCommand::kUninstall:
     // It writes the runtime .env, provider keys included.
     case LifecycleCommand::kSaveEnvironmentValue:
+    case LifecycleCommand::kPerformAppUpdate:
       return true;
     case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kCheckPorts:

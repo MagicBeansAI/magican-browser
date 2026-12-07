@@ -42,6 +42,7 @@ namespace magican::runtime {
 
 class ConnectRouteOperation;
 class RegistryDigestFetch;
+struct AppUpdateCheckState;
 
 // The browser's port of Tauri's get_status, start/stop/restart_container
 // (native and container placements), check_ports, free_ports, the restart
@@ -234,9 +235,14 @@ class RuntimeLifecycleService {
                      std::string image,
                      std::vector<std::string> local);
   // Answers every check_for_updates caller waiting.
-  void OnRemoteDigest(std::string image,
+  void OnRemoteDigest(Factory factory,
+                      std::string image,
                       std::vector<std::string> local,
                       std::string remote_digest);
+  void OnAppUpdateChecked(std::string image,
+                          std::string local_digest,
+                          std::string remote_digest,
+                          AppUpdateCheckState app);
 
   void OnSetupOptionsRead(base::Value options);
   void OnApplyStarted(Factory factory,

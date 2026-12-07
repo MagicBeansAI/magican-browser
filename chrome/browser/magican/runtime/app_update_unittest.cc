@@ -7,6 +7,7 @@
 #include <array>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/base64.h"
 #include "base/containers/span.h"
@@ -83,15 +84,18 @@ TEST(MagicanAppUpdate, RejectsChangedBytesMalformedEnvelopesAndPlaceholder) {
   const auto signed_text = Payload("158.0.8127.89");
   EXPECT_FALSE(ReadAppUpdateFeed(Envelope(signed_text + " ", signed_text),
                                  kTestPublicKey, GURL(kDmgBase),
-                                 base::Version("158.0.8127.88")).has_value());
+                                 base::Version("158.0.8127.88"))
+                   .has_value());
   EXPECT_FALSE(ReadAppUpdateFeed(R"({"payload":"{}","signature":"a"})",
                                  kTestPublicKey, GURL(kDmgBase),
-                                 base::Version("158.0.8127.88")).has_value());
+                                 base::Version("158.0.8127.88"))
+                   .has_value());
   constexpr std::array<uint8_t, 32> placeholder = {};
   EXPECT_FALSE(AppUpdateKeyConfigured(placeholder));
   EXPECT_FALSE(ReadAppUpdateFeed(Envelope(signed_text, signed_text),
                                  placeholder, GURL(kDmgBase),
-                                 base::Version("158.0.8127.88")).has_value());
+                                 base::Version("158.0.8127.88"))
+                   .has_value());
 }
 
 TEST(MagicanAppUpdate, BoundsTheSignedAsset) {
@@ -102,7 +106,8 @@ TEST(MagicanAppUpdate, BoundsTheSignedAsset) {
                           "https://user@updates.example/stable/Magican.dmg"}) {
     EXPECT_FALSE(Verify(Payload("158.0.8127.89", url)).has_value()) << url;
   }
-  for (const double size : {0.0, -1.0, 1.25, double{kMaxAppUpdateDmgBytes} + 1}) {
+  for (const double size :
+       {0.0, -1.0, 1.25, double{kMaxAppUpdateDmgBytes} + 1}) {
     EXPECT_FALSE(Verify(Payload("158.0.8127.89", kDmg, size)).has_value());
   }
   EXPECT_FALSE(Verify(Payload("158.0")).has_value());
@@ -110,16 +115,15 @@ TEST(MagicanAppUpdate, BoundsTheSignedAsset) {
 }
 
 TEST(MagicanAppUpdate, PreflightRefusesBeforeAnInPlaceInstall) {
-  const AppUpdatePreflight ready = {.mac = true,
-                                    .real_bundle_path = true,
-                                    .writable_parent = true};
+  const AppUpdatePreflight ready = {
+      .mac = true, .real_bundle_path = true, .writable_parent = true};
   EXPECT_FALSE(AppUpdatePreflightRefusal(ready));
-  for (auto field : {&AppUpdatePreflight::mac,
-                     &AppUpdatePreflight::from_disk_image,
-                     &AppUpdatePreflight::translocated,
-                     &AppUpdatePreflight::real_bundle_path,
-                     &AppUpdatePreflight::read_only_volume,
-                     &AppUpdatePreflight::writable_parent}) {
+  for (auto field :
+       {&AppUpdatePreflight::mac, &AppUpdatePreflight::from_disk_image,
+        &AppUpdatePreflight::translocated,
+        &AppUpdatePreflight::real_bundle_path,
+        &AppUpdatePreflight::read_only_volume,
+        &AppUpdatePreflight::writable_parent}) {
     auto facts = ready;
     facts.*field = !(facts.*field);
     EXPECT_TRUE(AppUpdatePreflightRefusal(facts));
@@ -128,8 +132,9 @@ TEST(MagicanAppUpdate, PreflightRefusesBeforeAnInPlaceInstall) {
 
 TEST(MagicanAppUpdate, RecordDerivesSiblingPathsAndRefusesInvalidState) {
   const base::FilePath bundle("/Applications/Magican.app");
-  for (const auto phase : {AppUpdatePhase::kPreparing, AppUpdatePhase::kReady,
-                          AppUpdatePhase::kSwapping, AppUpdatePhase::kSwapped}) {
+  for (const auto phase :
+       {AppUpdatePhase::kPreparing, AppUpdatePhase::kReady,
+        AppUpdatePhase::kSwapping, AppUpdatePhase::kSwapped}) {
     const auto json = EncodeAppUpdateRecord(
         AppUpdateRecord(phase, base::Version("158.0.8127.89"), bundle));
     ASSERT_TRUE(json);
@@ -161,11 +166,81 @@ TEST(MagicanAppUpdate, StateCarriesAppAndContainerResultsIndependently) {
   EXPECT_EQ(*update.FindString("app_update_error"),
             "The app update signature is invalid.");
   const auto offer = UpdateStateValue("", "", "", base::Time::UnixEpoch(),
-                                     {.version = "158.0.8127.89"});
+                                      {.version = "158.0.8127.89"});
   EXPECT_EQ(offer.FindBool("has_app_update"), true);
   ASSERT_TRUE(offer.FindString("app_update_version"));
   EXPECT_EQ(*offer.FindString("app_update_version"), "158.0.8127.89");
   EXPECT_TRUE(offer.Find("app_update_error")->is_none());
+}
+
+TEST(MagicanAppUpdate,
+     RecordsIntentBeforeExchangeAndKeepsFailedParkingPending) {
+  using enum AppUpdatePhase;
+  const AppUpdateRecord initial(kReady, base::Version("158.0.8127.89"),
+                                base::FilePath("/Applications/Magican.app"));
+  std::vector<AppUpdatePhase> writes;
+  std::vector<std::string_view> steps;
+  const auto write = [&](const AppUpdateRecord& record) {
+    steps.push_back("write");
+    writes.push_back(record.phase);
+    return true;
+  };
+  const auto exchange = [&] {
+    steps.push_back("exchange");
+    return true;
+  };
+  const auto register_app = [&] { steps.push_back("register"); };
+  for (const bool park : {true, false}) {
+    writes.clear();
+    steps.clear();
+    EXPECT_TRUE(
+        CommitPreparedAppUpdate(initial, {.write = write,
+                                          .exchange = exchange,
+                                          .park_previous =
+                                              [&] {
+                                                steps.push_back("park");
+                                                return park;
+                                              },
+                                          .register_app = register_app}));
+    EXPECT_EQ(writes, park ? (std::vector{kSwapping, kSwapped})
+                           : (std::vector{kSwapping}));
+    EXPECT_EQ(steps,
+              park ? (std::vector<std::string_view>{"write", "exchange", "park",
+                                                    "write", "register"})
+                   : (std::vector<std::string_view>{"write", "exchange", "park",
+                                                    "register"}));
+  }
+}
+
+TEST(MagicanAppUpdate, RefusesExchangeWithoutARecordAndRearmsAfterFailure) {
+  using enum AppUpdatePhase;
+  const AppUpdateRecord initial(kReady, base::Version("158.0.8127.89"),
+                                base::FilePath("/Applications/Magican.app"));
+  for (const bool record_writable : {false, true}) {
+    std::vector<AppUpdatePhase> writes;
+    int exchanges = 0;
+    EXPECT_FALSE(CommitPreparedAppUpdate(
+        initial,
+        {.write =
+             [&](const AppUpdateRecord& record) {
+               writes.push_back(record.phase);
+               return record_writable;
+             },
+         .exchange =
+             [&] {
+               ++exchanges;
+               return false;
+             },
+         .park_previous =
+             [] {
+               ADD_FAILURE() << "Parking after a failed swap";
+               return false;
+             },
+         .register_app = [] { ADD_FAILURE() << "No swap to register"; }}));
+    EXPECT_EQ(exchanges, record_writable ? 1 : 0);
+    EXPECT_EQ(writes, record_writable ? (std::vector{kSwapping, kReady})
+                                      : (std::vector{kSwapping}));
+  }
 }
 
 }  // namespace
