@@ -15,6 +15,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "chrome/browser/magican/runtime/app_update.h"
 #include "crypto/hash.h"
 #include "net/base/url_util.h"
 #include "url/url_constants.h"
@@ -394,6 +395,14 @@ base::DictValue UpdateStateValue(std::string_view local_digest,
                                  std::string_view remote_digest,
                                  std::string_view image,
                                  base::Time now) {
+  return UpdateStateValue(local_digest, remote_digest, image, now, {});
+}
+
+base::DictValue UpdateStateValue(std::string_view local_digest,
+                                 std::string_view remote_digest,
+                                 std::string_view image,
+                                 base::Time now,
+                                 const AppUpdateCheckState& app) {
   base::Value container_update;
   if (IsSha256Digest(local_digest) && IsSha256Digest(remote_digest) &&
       local_digest != remote_digest) {
@@ -404,8 +413,11 @@ base::DictValue UpdateStateValue(std::string_view local_digest,
   }
   return base::DictValue()
       .Set("container_update", std::move(container_update))
-      .Set("has_app_update", false)
-      .Set("app_update_version", base::Value())
+      .Set("has_app_update", !app.version.empty())
+      .Set("app_update_version",
+           app.version.empty() ? base::Value() : base::Value(app.version))
+      .Set("app_update_error",
+           app.error.empty() ? base::Value() : base::Value(app.error))
       .Set("last_checked", LastCheckedText(now));
 }
 

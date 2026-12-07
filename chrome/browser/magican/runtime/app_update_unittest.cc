@@ -1,0 +1,172 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/app_update.h"
+
+#include <array>
+#include <string>
+#include <string_view>
+
+#include "base/base64.h"
+#include "base/containers/span.h"
+#include "base/json/json_writer.h"
+#include "base/time/time.h"
+#include "base/values.h"
+#include "chrome/browser/magican/runtime/app_update_key.h"
+#include "chrome/browser/magican/runtime/image_update.h"
+#include "crypto/keypair.h"
+#include "crypto/sign.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::runtime {
+namespace {
+
+// Published RFC 8032 test vector 1. Used only to sign test payloads.
+constexpr std::array<uint8_t, 32> kTestSeed = {
+    0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60, 0xba, 0x84, 0x4a,
+    0xf4, 0x92, 0xec, 0x2c, 0xc4, 0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32,
+    0x69, 0x19, 0x70, 0x3b, 0xac, 0x03, 0x1c, 0xae, 0x7f, 0x60};
+constexpr std::array<uint8_t, 32> kTestPublicKey = {
+    0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe,
+    0xd3, 0xc9, 0x64, 0x07, 0x3a, 0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6,
+    0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a};
+constexpr char kDmgBase[] = "https://updates.example/stable/";
+constexpr char kDmg[] = "https://updates.example/stable/Magican.dmg";
+constexpr char kDigest[] =
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+std::string Payload(std::string_view version,
+                    std::string_view url = kDmg,
+                    double size = 70000000,
+                    std::string_view digest = kDigest) {
+  auto json = base::WriteJson(base::DictValue()
+                                  .Set("version", version)
+                                  .Set("url", url)
+                                  .Set("size", size)
+                                  .Set("sha256", digest));
+  return *json + "\n";
+}
+
+std::string Envelope(std::string_view payload, std::string_view signed_text) {
+  const auto signature = crypto::sign::Sign(
+      crypto::sign::ED25519,
+      crypto::keypair::PrivateKey::FromEd25519PrivateKey(kTestSeed),
+      base::as_byte_span(signed_text));
+  return *base::WriteJson(base::DictValue()
+                              .Set("payload", payload)
+                              .Set("signature", base::Base64Encode(signature)));
+}
+
+auto Verify(std::string_view payload,
+            std::string_view running = "158.0.8127.88") {
+  return ReadAppUpdateFeed(Envelope(payload, payload), kTestPublicKey,
+                           GURL(kDmgBase), base::Version(running));
+}
+
+TEST(MagicanAppUpdate, AcceptsOnlyAValidNewerSignedRelease) {
+  const auto offered = Verify(Payload("158.0.8127.89"));
+  ASSERT_TRUE(offered.has_value());
+  ASSERT_TRUE(offered->has_value());
+  EXPECT_EQ((*offered)->version.GetString(), "158.0.8127.89");
+  EXPECT_EQ((*offered)->url, GURL(kDmg));
+  EXPECT_EQ((*offered)->size, 70000000);
+  EXPECT_EQ((*offered)->sha256[0], 0xba);
+  for (const auto* current : {"158.0.8127.89", "158.0.8127.90"}) {
+    const auto skipped = Verify(Payload("158.0.8127.89"), current);
+    ASSERT_TRUE(skipped.has_value());
+    EXPECT_FALSE(skipped->has_value());
+  }
+}
+
+TEST(MagicanAppUpdate, RejectsChangedBytesMalformedEnvelopesAndPlaceholder) {
+  const auto signed_text = Payload("158.0.8127.89");
+  EXPECT_FALSE(ReadAppUpdateFeed(Envelope(signed_text + " ", signed_text),
+                                 kTestPublicKey, GURL(kDmgBase),
+                                 base::Version("158.0.8127.88")).has_value());
+  EXPECT_FALSE(ReadAppUpdateFeed(R"({"payload":"{}","signature":"a"})",
+                                 kTestPublicKey, GURL(kDmgBase),
+                                 base::Version("158.0.8127.88")).has_value());
+  constexpr std::array<uint8_t, 32> placeholder = {};
+  EXPECT_FALSE(AppUpdateKeyConfigured(placeholder));
+  EXPECT_FALSE(ReadAppUpdateFeed(Envelope(signed_text, signed_text),
+                                 placeholder, GURL(kDmgBase),
+                                 base::Version("158.0.8127.88")).has_value());
+}
+
+TEST(MagicanAppUpdate, BoundsTheSignedAsset) {
+  for (const auto* url : {"http://updates.example/stable/Magican.dmg",
+                          "https://updates.example.evil/stable/Magican.dmg",
+                          "https://updates.example/stable-other/Magican.dmg",
+                          "https://updates.example/stable/%2fMagican.dmg",
+                          "https://user@updates.example/stable/Magican.dmg"}) {
+    EXPECT_FALSE(Verify(Payload("158.0.8127.89", url)).has_value()) << url;
+  }
+  for (const double size : {0.0, -1.0, 1.25, double{kMaxAppUpdateDmgBytes} + 1}) {
+    EXPECT_FALSE(Verify(Payload("158.0.8127.89", kDmg, size)).has_value());
+  }
+  EXPECT_FALSE(Verify(Payload("158.0")).has_value());
+  EXPECT_FALSE(Verify(Payload("158.0.8127.89", kDmg, 1, "xyz")).has_value());
+}
+
+TEST(MagicanAppUpdate, PreflightRefusesBeforeAnInPlaceInstall) {
+  const AppUpdatePreflight ready = {.mac = true,
+                                    .real_bundle_path = true,
+                                    .writable_parent = true};
+  EXPECT_FALSE(AppUpdatePreflightRefusal(ready));
+  for (auto field : {&AppUpdatePreflight::mac,
+                     &AppUpdatePreflight::from_disk_image,
+                     &AppUpdatePreflight::translocated,
+                     &AppUpdatePreflight::real_bundle_path,
+                     &AppUpdatePreflight::read_only_volume,
+                     &AppUpdatePreflight::writable_parent}) {
+    auto facts = ready;
+    facts.*field = !(facts.*field);
+    EXPECT_TRUE(AppUpdatePreflightRefusal(facts));
+  }
+}
+
+TEST(MagicanAppUpdate, RecordDerivesSiblingPathsAndRefusesInvalidState) {
+  const base::FilePath bundle("/Applications/Magican.app");
+  for (const auto phase : {AppUpdatePhase::kPreparing, AppUpdatePhase::kReady,
+                          AppUpdatePhase::kSwapping, AppUpdatePhase::kSwapped}) {
+    const auto json = EncodeAppUpdateRecord(
+        AppUpdateRecord(phase, base::Version("158.0.8127.89"), bundle));
+    ASSERT_TRUE(json);
+    const auto record = DecodeAppUpdateRecord(*json);
+    ASSERT_TRUE(record);
+    EXPECT_EQ(record->version.GetString(), "158.0.8127.89");
+    EXPECT_EQ(record->bundle, bundle);
+    EXPECT_EQ(record->phase, phase);
+  }
+  EXPECT_EQ(AppUpdateStagedPath(bundle).value(),
+            "/Applications/Magican.app.update");
+  EXPECT_EQ(AppUpdatePreviousPath(bundle).value(),
+            "/Applications/Magican.app.previous");
+  EXPECT_FALSE(DecodeAppUpdateRecord(
+      R"({"schema":2,"state":"ready","version":"158.0.8127.89","bundle":"/a.app"})"));
+  EXPECT_FALSE(DecodeAppUpdateRecord(
+      R"({"schema":1,"state":"ready","version":"158.0.8127.89","bundle":"/A/../a.app"})"));
+}
+
+TEST(MagicanAppUpdate, StateCarriesAppAndContainerResultsIndependently) {
+  const auto update = UpdateStateValue(
+      "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "magician:latest", base::Time::UnixEpoch(),
+      {.error = "The app update signature is invalid."});
+  EXPECT_TRUE(update.FindDict("container_update"));
+  EXPECT_EQ(update.FindBool("has_app_update"), false);
+  ASSERT_TRUE(update.FindString("app_update_error"));
+  EXPECT_EQ(*update.FindString("app_update_error"),
+            "The app update signature is invalid.");
+  const auto offer = UpdateStateValue("", "", "", base::Time::UnixEpoch(),
+                                     {.version = "158.0.8127.89"});
+  EXPECT_EQ(offer.FindBool("has_app_update"), true);
+  ASSERT_TRUE(offer.FindString("app_update_version"));
+  EXPECT_EQ(*offer.FindString("app_update_version"), "158.0.8127.89");
+  EXPECT_TRUE(offer.Find("app_update_error")->is_none());
+}
+
+}  // namespace
+}  // namespace magican::runtime

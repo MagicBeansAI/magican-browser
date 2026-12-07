@@ -16,11 +16,11 @@
 #include "base/values.h"
 #include "url/gurl.h"
 
-// The pure half of Tauri's check_for_updates (commands.rs:1502,1930-1942,
-// updater.rs:32-77), P2-02 slice 4: the local against the remote image
-// digest. The browser has no app update of its own (has_app_update is
-// always false, as updater.rs:69 answers with no updater configured).
+// The update check compares local and remote container digests and projects
+// the independent signed app feed result.
 namespace magican::runtime {
+
+struct AppUpdateCheckState;
 
 // argv after the CLI.
 // Docker image_digest (container/docker.rs:368-379), but every RepoDigests
@@ -136,6 +136,11 @@ base::DictValue UpdateStateValue(std::string_view local_digest,
                                  std::string_view remote_digest,
                                  std::string_view image,
                                  base::Time now);
+base::DictValue UpdateStateValue(std::string_view local_digest,
+                                 std::string_view remote_digest,
+                                 std::string_view image,
+                                 base::Time now,
+                                 const AppUpdateCheckState& app);
 
 }  // namespace magican::runtime
 
