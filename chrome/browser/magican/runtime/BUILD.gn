@@ -41,6 +41,8 @@ source_set("core") {
   # them (self r1 I3; P2-02 slice 6 self r1 m3).
   public = [
     "activation_restart.h",
+    "app_update.h",
+    "app_update_key.h",
     "connect_route.h",
     "container_create.h",
     "container_keyring.h",
@@ -72,6 +74,7 @@ source_set("core") {
   friend = [ ":unit_tests" ]
   sources = [
     "activation_restart.cc",
+    "app_update.cc",
     "connect_route.cc",
     "connect_route_env.h",
     "container_create.cc",
@@ -160,6 +163,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "activation_restart_unittest.cc",
+    "app_update_unittest.cc",
     "connect_route_unittest.cc",
     "container_api_keys_test_access.h",
     "container_api_keys_unittest.cc",

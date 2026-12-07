@@ -1,0 +1,105 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_RUNTIME_APP_UPDATE_H_
+#define CHROME_BROWSER_MAGICAN_RUNTIME_APP_UPDATE_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <array>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/containers/span.h"
+#include "base/files/file_path.h"
+#include "base/types/expected.h"
+#include "base/version.h"
+#include "url/gurl.h"
+
+namespace magican::runtime {
+
+inline constexpr size_t kMaxAppUpdateFeedBytes = 16 * 1024;
+inline constexpr int64_t kMaxAppUpdateDmgBytes = 8LL * 1024 * 1024 * 1024;
+inline constexpr size_t kMaxAppUpdateRecordBytes = 16 * 1024;
+
+struct AppUpdateAsset {
+  AppUpdateAsset(base::Version version,
+                 GURL url,
+                 int64_t size,
+                 std::array<uint8_t, 32> sha256);
+  AppUpdateAsset(const AppUpdateAsset&);
+  AppUpdateAsset(AppUpdateAsset&&);
+  AppUpdateAsset& operator=(const AppUpdateAsset&);
+  AppUpdateAsset& operator=(AppUpdateAsset&&);
+  ~AppUpdateAsset();
+
+  base::Version version;
+  GURL url;
+  int64_t size;
+  std::array<uint8_t, 32> sha256;
+};
+
+struct AppUpdateCheckState {
+  std::string version;
+  std::string error;
+};
+
+// Refuses the release placeholder before constructing an Ed25519 key.
+bool AppUpdateKeyConfigured(base::span<const uint8_t, 32> public_key);
+bool IsAppUpdateHttpsUrl(const GURL& url);
+bool IsAppUpdateAssetUrl(const GURL& url, const GURL& dmg_base);
+
+// A successful empty result means the signed version is equal or older.
+base::expected<std::optional<AppUpdateAsset>, std::string> ReadAppUpdateFeed(
+    std::string_view envelope,
+    base::span<const uint8_t, 32> public_key,
+    const GURL& dmg_base,
+    const base::Version& running_version);
+
+struct AppUpdatePreflight {
+  bool mac = false;
+  bool from_disk_image = false;
+  bool translocated = false;
+  bool real_bundle_path = false;
+  bool read_only_volume = false;
+  bool writable_parent = false;
+};
+
+// The caller can offer the signed download URL for any refusal here.
+std::optional<std::string_view> AppUpdatePreflightRefusal(
+    const AppUpdatePreflight& facts);
+
+enum class AppUpdatePhase {
+  kPreparing,
+  kReady,
+  kSwapping,
+  kSwapped,
+};
+
+struct AppUpdateRecord {
+  AppUpdateRecord(AppUpdatePhase phase,
+                  base::Version version,
+                  base::FilePath bundle);
+  AppUpdateRecord(const AppUpdateRecord&);
+  AppUpdateRecord(AppUpdateRecord&&);
+  AppUpdateRecord& operator=(const AppUpdateRecord&);
+  AppUpdateRecord& operator=(AppUpdateRecord&&);
+  ~AppUpdateRecord();
+
+  AppUpdatePhase phase;
+  base::Version version;
+  base::FilePath bundle;
+};
+
+base::FilePath AppUpdateRecordPath(const base::FilePath& support);
+base::FilePath AppUpdateStagedPath(const base::FilePath& bundle);
+base::FilePath AppUpdatePreviousPath(const base::FilePath& bundle);
+std::optional<std::string> EncodeAppUpdateRecord(const AppUpdateRecord& record);
+std::optional<AppUpdateRecord> DecodeAppUpdateRecord(std::string_view json);
+
+}  // namespace magican::runtime
+
+#endif  // CHROME_BROWSER_MAGICAN_RUNTIME_APP_UPDATE_H_

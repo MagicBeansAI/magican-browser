@@ -1,0 +1,225 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/app_update.h"
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <utility>
+
+#include "base/base64.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/notreached.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/values.h"
+#include "crypto/keypair.h"
+#include "crypto/sign.h"
+#include "url/origin.h"
+#include "url/url_constants.h"
+
+namespace magican::runtime {
+namespace {
+
+constexpr int kAppUpdateRecordSchema = 1;
+
+bool IsReleaseVersion(const base::Version& version) {
+  return version.IsValid() && version.components().size() == 4;
+}
+
+bool IsBundlePath(const base::FilePath& bundle) {
+  return bundle.IsAbsolute() && !bundle.ReferencesParent() &&
+         bundle == bundle.StripTrailingSeparators() &&
+         bundle.MatchesFinalExtension(FILE_PATH_LITERAL(".app"));
+}
+
+using enum AppUpdatePhase;
+
+std::string_view PhaseName(AppUpdatePhase phase) {
+  switch (phase) {
+    case kPreparing:
+      return "preparing";
+    case kReady:
+      return "ready";
+    case kSwapping:
+      return "swapping";
+    case kSwapped:
+      return "swapped";
+  }
+  NOTREACHED();
+}
+
+std::optional<AppUpdatePhase> ParsePhase(std::string_view name) {
+  for (const AppUpdatePhase phase : {kPreparing, kReady, kSwapping, kSwapped}) {
+    if (PhaseName(phase) == name) {
+      return phase;
+    }
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+AppUpdateAsset::AppUpdateAsset(base::Version version,
+                               GURL url,
+                               int64_t size,
+                               std::array<uint8_t, 32> sha256)
+    : version(std::move(version)),
+      url(std::move(url)),
+      size(size),
+      sha256(sha256) {}
+AppUpdateAsset::AppUpdateAsset(const AppUpdateAsset&) = default;
+AppUpdateAsset::AppUpdateAsset(AppUpdateAsset&&) = default;
+AppUpdateAsset& AppUpdateAsset::operator=(const AppUpdateAsset&) = default;
+AppUpdateAsset& AppUpdateAsset::operator=(AppUpdateAsset&&) = default;
+AppUpdateAsset::~AppUpdateAsset() = default;
+
+bool AppUpdateKeyConfigured(base::span<const uint8_t, 32> public_key) {
+  return std::ranges::any_of(public_key, [](uint8_t byte) { return byte != 0; });
+}
+
+bool IsAppUpdateHttpsUrl(const GURL& url) {
+  return url.is_valid() && url.SchemeIs(url::kHttpsScheme) && url.has_host() &&
+         !url.has_username() && !url.has_password() && !url.has_ref();
+}
+
+bool IsAppUpdateAssetUrl(const GURL& url, const GURL& dmg_base) {
+  // The configured base is a directory. Reject encoded path components so
+  // decoding differences at the server cannot widen this prefix.
+  return IsAppUpdateHttpsUrl(url) && IsAppUpdateHttpsUrl(dmg_base) &&
+         !dmg_base.has_query() && dmg_base.path().ends_with('/') &&
+         dmg_base.path().find('%') == std::string_view::npos &&
+         url.path().find('%') == std::string_view::npos &&
+         url::Origin::Create(dmg_base).IsSameOriginWith(url) &&
+         url.path().starts_with(dmg_base.path()) &&
+         url.path().size() > dmg_base.path().size();
+}
+
+base::expected<std::optional<AppUpdateAsset>, std::string> ReadAppUpdateFeed(
+    std::string_view envelope,
+    base::span<const uint8_t, 32> public_key,
+    const GURL& dmg_base,
+    const base::Version& running_version) {
+  if (!AppUpdateKeyConfigured(public_key) || !running_version.IsValid()) {
+    return base::unexpected("App updates are not configured.");
+  }
+  if (envelope.size() > kMaxAppUpdateFeedBytes) {
+    return base::unexpected("The app update feed is too large.");
+  }
+  const auto outer = base::JSONReader::ReadDict(envelope, base::JSON_PARSE_RFC);
+  const auto* payload = outer ? outer->FindString("payload") : nullptr;
+  const auto* encoded = outer ? outer->FindString("signature") : nullptr;
+  if (!payload || !encoded || outer->size() != 2) {
+    return base::unexpected("The app update envelope is invalid.");
+  }
+  std::string signature;
+  if (!base::Base64Decode(*encoded, &signature) || signature.size() != 64 ||
+      !crypto::sign::Verify(
+          crypto::sign::ED25519,
+          crypto::keypair::PublicKey::FromEd25519PublicKey(public_key),
+          base::as_byte_span(*payload), base::as_byte_span(signature))) {
+    return base::unexpected("The app update signature is invalid.");
+  }
+  const auto fields = base::JSONReader::ReadDict(*payload, base::JSON_PARSE_RFC);
+  if (!fields || fields->size() != 4) {
+    return base::unexpected("The signed app update metadata is invalid.");
+  }
+  const auto* version_string = fields->FindString("version");
+  const auto* url_string = fields->FindString("url");
+  const auto* digest = fields->FindString("sha256");
+  const auto size = fields->FindDouble("size");
+  const base::Version version(version_string ? *version_string : "");
+  const GURL url(url_string ? *url_string : "");
+  std::array<uint8_t, 32> sha256;
+  if (!IsReleaseVersion(version) || !IsAppUpdateAssetUrl(url, dmg_base) ||
+      !size || *size < 1 || *size > kMaxAppUpdateDmgBytes ||
+      *size != std::floor(*size) || !digest ||
+      digest->size() != sha256.size() * 2 ||
+      !base::HexStringToSpan(*digest, sha256)) {
+    return base::unexpected("The signed app update metadata is invalid.");
+  }
+  if (version <= running_version) {
+    return std::optional<AppUpdateAsset>();
+  }
+  return std::optional<AppUpdateAsset>(std::in_place, version, url,
+                                       static_cast<int64_t>(*size), sha256);
+}
+
+std::optional<std::string_view> AppUpdatePreflightRefusal(
+    const AppUpdatePreflight& facts) {
+  if (!facts.mac) {
+    return "In-place app updates require macOS.";
+  }
+  if (facts.from_disk_image || facts.read_only_volume) {
+    return "Move Magican to a writable folder before installing the update.";
+  }
+  if (facts.translocated || !facts.real_bundle_path) {
+    return "Open the installed copy of Magican before installing the update.";
+  }
+  if (!facts.writable_parent) {
+    return "This account cannot replace Magican in its current folder.";
+  }
+  return std::nullopt;
+}
+
+AppUpdateRecord::AppUpdateRecord(AppUpdatePhase phase,
+                                 base::Version version,
+                                 base::FilePath bundle)
+    : phase(phase), version(std::move(version)), bundle(std::move(bundle)) {}
+AppUpdateRecord::AppUpdateRecord(const AppUpdateRecord&) = default;
+AppUpdateRecord::AppUpdateRecord(AppUpdateRecord&&) = default;
+AppUpdateRecord& AppUpdateRecord::operator=(const AppUpdateRecord&) = default;
+AppUpdateRecord& AppUpdateRecord::operator=(AppUpdateRecord&&) = default;
+AppUpdateRecord::~AppUpdateRecord() = default;
+
+base::FilePath AppUpdateRecordPath(const base::FilePath& support) {
+  return support.AppendASCII("update").AppendASCII("browser-update.json");
+}
+
+base::FilePath AppUpdateStagedPath(const base::FilePath& bundle) {
+  return bundle.AddExtensionASCII("update");
+}
+
+base::FilePath AppUpdatePreviousPath(const base::FilePath& bundle) {
+  return bundle.AddExtensionASCII("previous");
+}
+
+std::optional<std::string> EncodeAppUpdateRecord(const AppUpdateRecord& record) {
+  if (!IsReleaseVersion(record.version) || !IsBundlePath(record.bundle)) {
+    return std::nullopt;
+  }
+  return base::WriteJson(base::DictValue()
+                             .Set("schema", kAppUpdateRecordSchema)
+                             .Set("state", PhaseName(record.phase))
+                             .Set("version", record.version.GetString())
+                             .Set("bundle", record.bundle.value()));
+}
+
+std::optional<AppUpdateRecord> DecodeAppUpdateRecord(std::string_view json) {
+  if (json.size() > kMaxAppUpdateRecordBytes) {
+    return std::nullopt;
+  }
+  const auto dict = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  if (!dict || dict->size() != 4 ||
+      dict->FindInt("schema") != kAppUpdateRecordSchema) {
+    return std::nullopt;
+  }
+  const auto* state = dict->FindString("state");
+  const auto* version_string = dict->FindString("version");
+  const auto* bundle_string = dict->FindString("bundle");
+  if (!state || !version_string || !bundle_string ||
+      bundle_string->find('\0') != std::string::npos) {
+    return std::nullopt;
+  }
+  const auto phase = ParsePhase(*state);
+  base::Version version(*version_string);
+  base::FilePath bundle(*bundle_string);
+  if (!phase || !IsReleaseVersion(version) || !IsBundlePath(bundle)) {
+    return std::nullopt;
+  }
+  return AppUpdateRecord(*phase, std::move(version), std::move(bundle));
+}
+
+}  // namespace magican::runtime
