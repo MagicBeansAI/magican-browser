@@ -51,6 +51,7 @@
 #include "base/timer/timer.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/common/headless_gate.h"
+#include "chrome/browser/magican/desktop_retire/retire_files.h"
 #include "chrome/browser/magican/helpers/assist_generate.h"
 #include "chrome/browser/magican/helpers/assist_target.h"
 #include "chrome/browser/magican/helpers/capture_upload.h"
@@ -64,6 +65,7 @@
 #include "chrome/browser/magican/helpers/voice_gesture_mac.h"
 #include "chrome/browser/magican/helpers/wire.h"
 #include "chrome/browser/magican/host/token_files.h"
+#include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "content/public/common/content_switches.h"
 #include "ui/base/accelerators/command.h"
@@ -275,6 +277,77 @@ bool OwnsProductionNotch() {
          host::BrowserOwnsHostGateway(host::ResolveGatewayRuntimeRoot());
 }
 
+// Ordinary launch. The checkpoint switches do not call this.
+// host_gateway.enabled defaults to on when the field is absent, including a
+// missing magician.toml. False and a value that is not a boolean stay off.
+// `unreadable` is an IO failure. The live attempt keeps its last decision.
+struct PreferenceActivation {
+  bool unreadable = false;
+  bool settings_allow = false;
+  bool production = false;
+};
+
+bool HostGatewaySettingAllows(std::string_view document) {
+  return settings::ReadHostGatewayEnabled(document).value_or(false);
+}
+
+bool ContentsNameBrowser(const std::optional<std::string>& contents) {
+  return contents.has_value() &&
+         base::TrimWhitespaceASCII(*contents, base::TRIM_ALL) == "browser";
+}
+
+// Retirement writes these. The host-gateway file uses the same reader Assist
+// uses. Another marker counts only when its folder exists, and then it must
+// read browser. An unavailable host-gateway file stays off.
+bool OwnerMarkersNameBrowser() {
+  const base::FilePath home = runtime::HomeDirectory();
+  if (home.empty()) {
+    return false;
+  }
+  const base::FilePath root = host::ResolveGatewayRuntimeRoot();
+  if (!host::BrowserOwnsHostGateway(root)) {
+    return false;
+  }
+  const base::FilePath support = runtime::SupportDirectory(home);
+  const base::FilePath app_data = desktop_retire::DesktopAppDataDirectory(home);
+  for (const desktop_retire::OwnerMarker marker :
+       desktop_retire::kAllOwnerMarkers) {
+    if (marker == desktop_retire::OwnerMarker::kHostGateway) {
+      continue;
+    }
+    const desktop_retire::MarkerState state =
+        desktop_retire::ReadOwnerMarker(marker, support, root, app_data);
+    if (!state.location_available) {
+      continue;
+    }
+    if (!ContentsNameBrowser(state.contents)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+PreferenceActivation ReadPreferenceActivation() {
+  PreferenceActivation gate;
+  const base::FilePath path =
+      settings::ConfigPathForHome(base::GetHomeDir(), "macos");
+  if (path.empty()) {
+    gate.unreadable = true;
+    return gate;
+  }
+  const auto document = settings::ReadConfigFile(path);
+  if (!document.has_value()) {
+    gate.unreadable = true;
+    return gate;
+  }
+  if (!HostGatewaySettingAllows(*document)) {
+    return gate;
+  }
+  gate.settings_allow = true;
+  gate.production = OwnerMarkersNameBrowser();
+  return gate;
+}
+
 bool Supervise(Channel& channel,
                int control_fd,
                NSRunningApplication* app,
@@ -303,9 +376,22 @@ bool Supervise(Channel& channel,
   VLOG(1) << "Magican desktop helper is ready";
   const auto started = base::TimeTicks::Now();
   const auto gateway_generation = host::HostGatewayServingGeneration();
-  const bool notch_only = share_foreground && !desktop_duties &&
+  // The duty switch stays the developer path and does not read markers.
+  // Production is the ordinary launch: markers read browser and the gateway
+  // setting allows it. The notch window stays the narrower path when
+  // production is off, the gateway is serving, and the setting allows it.
+  const PreferenceActivation activation = share_foreground && !desktop_duties
+                                              ? ReadPreferenceActivation()
+                                              : PreferenceActivation();
+  const bool production = activation.production;
+  const bool notch_only = share_foreground && !desktop_duties && !production &&
+                          activation.settings_allow &&
                           gateway_generation != 0 && OwnsProductionNotch();
-  if (notch_only) {
+  const bool production_orb =
+      production && gateway_generation != 0 && OwnsProductionNotch();
+  const bool publish_duties = desktop_duties || production;
+  const bool notch_window = notch_only || production_orb;
+  if (notch_window) {
     const auto document = settings::ReadConfigFile(
         settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
     const auto voice =
@@ -325,7 +411,7 @@ bool Supervise(Channel& channel,
   std::string notify_lease;
   if (surface_label == "notify-overlay") {
     notify_lease = lease;
-  } else if (desktop_duties || notch_only) {
+  } else if (desktop_duties || notch_window) {
     notify_lease = base::Uuid::GenerateRandomV4().AsLowercaseString();
   }
   if (!orb_lease.empty()) {
@@ -338,7 +424,7 @@ bool Supervise(Channel& channel,
   }
   scoped_refptr<DesktopDutyQueue> duty_queue;
   bool local_screen_capture_supported = false;
-  if (desktop_duties || notch_only) {
+  if (publish_duties || notch_only) {
     deadline = base::TimeTicks::Now() + kPingTimeout;
     const auto result =
         channel.Send({Message::Kind::kRequest, id, "desktop.ready", {}},
@@ -357,7 +443,7 @@ bool Supervise(Channel& channel,
     }
     ++id;
   }
-  if (notch_only && !duty_queue) {
+  if (notch_window && !duty_queue) {
     checkpoint_surface.clear();
   }
   const auto engine_scope =
@@ -368,36 +454,36 @@ bool Supervise(Channel& channel,
                          std::in_place, EngineScopeState::kCurrent)
                    : nullptr;
   auto next_scope_check = base::TimeTicks::Now() + kEngineScopeInterval;
-  auto stage = desktop_duties && duty_queue ? GetScreenCaptureStager()
+  auto stage = publish_duties && duty_queue ? GetScreenCaptureStager()
                                             : ScreenCaptureStager();
-  if (!stage && desktop_duties && duty_queue) {
+  if (!stage && publish_duties && duty_queue) {
     stage = MakeConfiguredCaptureStager();
   }
-  const auto screen_action = desktop_duties && duty_queue
+  const auto screen_action = publish_duties && duty_queue
                                  ? MakeConfiguredScreenActionRunner()
                                  : ScreenActionRunner();
   if (duty_queue) {
     const auto notch_root =
-        notch_only ? host::ResolveGatewayRuntimeRoot() : base::FilePath();
+        notch_window ? host::ResolveGatewayRuntimeRoot() : base::FilePath();
     duty_queue->SetNotchEngineReader(MakeConfiguredNotchEngineReader());
     duty_queue->SetNotchAuthority(
         base::BindRepeating(
-            [](base::RepeatingCallback<bool()> scope, bool production,
+            [](base::RepeatingCallback<bool()> scope, bool check_owner,
                const base::FilePath& root) {
               return scope && scope.Run() &&
-                     (!production ||
+                     (!check_owner ||
                       (host::ResolveGatewayRuntimeRoot() == root &&
                        host::BrowserOwnsHostGateway(root)));
             },
-            engine_scope, notch_only, notch_root),
-        notch_only
+            engine_scope, notch_window, notch_root),
+        notch_window
             ? base::BindRepeating(
                   [](uint64_t admitted) {
                     return host::HostGatewayServingGeneration() == admitted;
                   },
                   gateway_generation)
             : base::RepeatingCallback<bool()>(),
-        notch_only
+        notch_window
             ? base::BindRepeating(&PinConfiguredNotchDelivery, notch_root)
             : PinNotchDeliveryFence());
   }
@@ -442,7 +528,10 @@ bool Supervise(Channel& channel,
 
   // The hidden notification producer has its own lease and remains available
   // when the Orb is disabled or the active auxiliary surface is the HUD.
-  if (connected && duty_queue && surface_label != "notify-overlay") {
+  // Duties without an acquired orb do not acquire it. The developer switch
+  // keeps its existing acquire, including an empty checkpoint surface.
+  if (connected && duty_queue && surface_label != "notify-overlay" &&
+      (desktop_duties || !orb_lease.empty())) {
     deadline = base::TimeTicks::Now() + kPingTimeout;
     notified_preference = NotificationsEnabled();
     auto notify = base::DictValue()
@@ -477,6 +566,13 @@ bool Supervise(Channel& channel,
     }
   }
 
+  // A preference launch keeps the saved duty only while production is on.
+  // Tauri coexistence leaves the foreground dictation worker and acquires
+  // nothing. The developer switches pass their duty through unchanged.
+  if (share_foreground && !desktop_duties && !production) {
+    voice_duty.clear();
+    wake_phrase.clear();
+  }
   const bool has_voice_duty = !voice_duty.empty();
   VoiceCheckpoint voice(std::move(voice_duty), std::move(wake_phrase),
                         std::move(gestures), orb_lease,
@@ -515,7 +611,7 @@ bool Supervise(Channel& channel,
   base::ScopedClosureRunner clear_permissions(
       base::BindOnce(&ClearHelperPermissions));
   base::ScopedClosureRunner disconnect_duties;
-  if (connected && duty_queue && desktop_duties) {
+  if (connected && duty_queue && publish_duties) {
     PublishDesktopDutyQueue(duty_queue);
     disconnect_duties.ReplaceClosure(base::BindOnce(
         [](scoped_refptr<DesktopDutyQueue> queue) {
@@ -793,7 +889,7 @@ bool Supervise(Channel& channel,
     overlay->SetServing(true);
   }
   while (connected && !ControlClosed(control_fd)) {
-    if (notch_only &&
+    if (notch_window &&
         (host::HostGatewayServingGeneration() != gateway_generation ||
          (duty_queue && duty_queue->NotchRevoked()))) {
       break;
@@ -844,7 +940,7 @@ bool Supervise(Channel& channel,
     if (duty_queue) {
       if (host::HostGatewayServing()) {
         assist_watch_down = false;
-      } else if (desktop_duties && duty_queue->connected() &&
+      } else if (publish_duties && duty_queue->connected() &&
                  !assist_watch_down) {
         assist_watch_down = true;
         PostAssistWatch(/*running=*/false, /*paused=*/false);
@@ -988,9 +1084,19 @@ bool Supervise(Channel& channel,
       break;
     }
     id = id == std::numeric_limits<int>::max() ? 2 : id + 1;
-    if (share_foreground && !desktop_duties &&
-        notch_only != OwnsProductionNotch()) {
-      break;
+    if (share_foreground && !desktop_duties) {
+      const PreferenceActivation now = ReadPreferenceActivation();
+      // A torn read is not a settings change. The arming timer applies the
+      // next complete document and keeps the last duty until then.
+      if (!now.unreadable &&
+          (now.production != production ||
+           (!production &&
+            notch_only != (now.settings_allow && OwnsProductionNotch())) ||
+           (production &&
+            production_orb != (host::HostGatewayServingGeneration() != 0 &&
+                               OwnsProductionNotch())))) {
+        break;
+      }
     }
     if (!refresh_permissions() || !refresh_notification_preference()) {
       break;
@@ -1083,7 +1189,12 @@ bool RunAttempt(base::ScopedFD control,
 
 struct SavedArming {
   bool malformed = false;
+  // The file could not be read. A running attempt keeps its last duty.
+  bool unreadable = false;
   bool helper_present = false;
+  // Markers read browser and host_gateway.enabled is not false. A voice
+  // table that cannot be read does not clear this.
+  bool production = false;
   settings::VoiceArming arming;
   settings::ScreenShortcuts screen_shortcuts;
 };
@@ -1094,16 +1205,21 @@ SavedArming ReadSavedArming(base::FilePath bundle) {
   const base::FilePath path =
       settings::ConfigPathForHome(base::GetHomeDir(), "macos");
   if (path.empty()) {
+    saved.malformed = true;
+    saved.unreadable = true;
     return saved;
   }
   const auto document = settings::ReadConfigFile(path);
   if (!document.has_value()) {
     saved.malformed = true;
+    saved.unreadable = true;
     return saved;
   }
-  saved.screen_shortcuts =
-      settings::ReadScreenShortcuts(*document).value_or(
-          settings::ScreenShortcuts());
+  if (HostGatewaySettingAllows(*document)) {
+    saved.production = OwnerMarkersNameBrowser();
+  }
+  saved.screen_shortcuts = settings::ReadScreenShortcuts(*document).value_or(
+      settings::ScreenShortcuts());
   auto arming = settings::ReadVoiceArming(*document);
   if (!arming) {
     saved.malformed = true;
@@ -1388,42 +1504,57 @@ class SupervisorMac final : public Supervisor {
                        generation));
   }
 
-  void OnSaved(uint64_t generation, SavedArming saved) {
-    if (generation != arming_generation_) {
-      return;
-    }
+  void ApplySavedScreenShortcuts(const settings::ScreenShortcuts& shortcuts,
+                                 bool enabled) {
     settings::ScreenShortcuts available;
-    if (!screen_shortcut_recording_) {
+    if (enabled && !screen_shortcut_recording_) {
       for (size_t i = 0; i < available.size(); ++i) {
         if (DesktopScreenActionAvailable(static_cast<ScreenAction>(i))) {
-          available[i] = saved.screen_shortcuts[i];
+          available[i] = shortcuts[i];
         }
       }
     }
     screen_shortcuts_.Update(available);
+  }
+
+  void OnSaved(uint64_t generation, SavedArming saved) {
+    if (generation != arming_generation_) {
+      return;
+    }
+    // An unreadable file is not a settings change. A parsed document that
+    // leaves production where it already is keeps the running duty when the
+    // voice table itself cannot be read.
+    if (from_preferences_ && started_ &&
+        (saved.unreadable ||
+         (saved.malformed && saved.production == production_))) {
+      return;
+    }
+    // Checkpoint launches keep their switch duty. Preference launches take
+    // the saved duty only while production is on, and drop screen chords
+    // while it is off so a running Tauri keeps those keys.
+    const bool allow_shortcuts =
+        !saved.malformed && (!from_preferences_ || saved.production);
+    ApplySavedScreenShortcuts(saved.screen_shortcuts, allow_shortcuts);
     if (!from_preferences_) {
       return;
     }
     if (!started_ && !saved.helper_present) {
       return;
     }
-    if (saved.malformed) {
-      if (started_) {
-        return;
-      }
-    } else if (power_policy_) {
+    if (!saved.malformed && power_policy_) {
       power_policy_->SetArmedOnBattery(saved.arming.armed_on_battery);
     }
     settings::VoiceArming next;
-    if (!saved.malformed) {
+    if (!saved.malformed && saved.production) {
       next = std::move(saved.arming);
     }
-    if (started_ && SameArming(next)) {
+    if (started_ && saved.production == production_ && SameArming(next)) {
       // This read matches the applied duty, including a revert that arrived
       // before Retry committed an older pending arming.
       pending_.reset();
       return;
     }
+    production_ = saved.production;
     pending_ = std::move(next);
     if (started_ && (launching_ || control_.is_valid())) {
       StopAttempt();
@@ -1610,6 +1741,8 @@ class SupervisorMac final : public Supervisor {
   bool right_option_;
   const bool desktop_duties_;
   const bool from_preferences_;
+  // Last preference read. The worker re-reads the files for the queue.
+  bool production_ = false;
   scoped_refptr<VoicePowerPolicy> power_policy_;
   const scoped_refptr<GestureQueue> gestures_ =
       base::MakeRefCounted<GestureQueue>();
@@ -1664,9 +1797,11 @@ std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
     if (command_line.HasSwitch(switches::kTestType)) {
       return nullptr;
     }
-    // A shipped browser serves foreground dictation immediately. Option hold,
-    // voice notes, live PTT and wake come from magician.toml. Windows and the
-    // desktop duty queue stay on the checkpoint switches below.
+    // A shipped browser serves foreground dictation immediately. When the
+    // owner markers read browser and host_gateway stays enabled, the saved
+    // voice duty, the notch orb and the desktop duty queue turn on from
+    // magician.toml. Anything short of that leaves them off. The checkpoint
+    // switches below stay the developer override and do not read markers.
     return std::make_unique<SupervisorMac>(
         bundle_path, base::DictValue(), std::string(), std::string(),
         /*right_option=*/false, /*desktop_duties=*/false,
