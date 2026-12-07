@@ -54,26 +54,18 @@
 #include "third_party/blink/renderer/core/dom/node_list.h"
 #include "third_party/blink/renderer/core/dom/static_node_list.h"
 #include "third_party/blink/renderer/core/dom/tag_collection.h"
-#include "third_party/blink/renderer/core/dom/text.h"
 #include "third_party/blink/renderer/core/editing/editing_utilities.h"
 #include "third_party/blink/renderer/core/editing/serializers/serialization.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/exported/web_plugin_container_impl.h"
-#include "third_party/blink/renderer/core/frame/local_frame.h"
-#include "third_party/blink/renderer/core/frame/local_frame_view.h"
 #include "third_party/blink/renderer/core/html/html_collection.h"
 #include "third_party/blink/renderer/core/html/html_element.h"
-#include "third_party/blink/renderer/core/layout/geometry/physical_rect.h"
-#include "third_party/blink/renderer/core/layout/inline/inline_cursor.h"
 #include "third_party/blink/renderer/core/layout/layout_box.h"
-#include "third_party/blink/renderer/core/layout/layout_text.h"
 #include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/bindings/script_regexp.h"
 #include "third_party/blink/renderer/platform/heap/persistent.h"
-#include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "third_party/blink/renderer/platform/wtf/wtf.h"
-#include "ui/gfx/geometry/rect.h"
 
 namespace blink {
 
@@ -189,77 +181,6 @@ bool WebNode::IsInUserAgentShadowRoot() const {
 
 WebString WebNode::NodeValue() const {
   return private_->nodeValue();
-}
-
-WebString WebNode::TextInsideViewport(const gfx::Rect& viewport) const {
-  if (viewport.IsEmpty() || !private_ || !private_->IsTextNode()) {
-    return WebString();
-  }
-  auto* text = DynamicTo<Text>(private_.Get());
-  if (!text) {
-    return WebString();
-  }
-  Document& document = text->GetDocument();
-  document.UpdateStyleAndLayout(DocumentUpdateReason::kUnknown);
-  auto* layout_text = DynamicTo<LayoutText>(text->GetLayoutObject());
-  LocalFrame* frame = document.GetFrame();
-  if (!layout_text || !frame || !frame->View()) {
-    return WebString();
-  }
-  // GetOffsetMapping calls FragmentItemsContainer, which rejects an
-  // out-of-flow object in debug builds. MoveTo also requires an inline
-  // formatting context. With no painted fragments the excerpt is empty.
-  if (layout_text->IsOutOfFlowPositioned() ||
-      !layout_text->IsInLayoutNGInlineFormattingContext() ||
-      !layout_text->GetOffsetMapping()) {
-    return WebString();
-  }
-  LocalFrameView* view = frame->View();
-  StringBuilder kept;
-  // A line break has no glyph box. Remember one after painted text, and emit
-  // it only when another painted box follows, so offscreen lines do not fill
-  // the excerpt with newlines.
-  bool pending_break = false;
-  InlineCursor cursor;
-  for (cursor.MoveTo(*layout_text); cursor;
-       cursor.MoveToNextForSameLayoutObject()) {
-    const InlineCursorPosition& item = cursor.Current();
-    // Hidden originals are not painted. text-overflow paints a later
-    // truncated fragment, and that fragment is the one kept. Ellipsis and
-    // hyphens are layout-generated. SVG text uses a different local rect.
-    if (!item.IsText() || item.IsLayoutGeneratedText() ||
-        item.IsHiddenDueToLayout() || item->IsSvgText()) {
-      continue;
-    }
-    // CurrentText() is the inline-item string built from TransformedText(),
-    // so a text-security mask is already in the fragment.
-    if (item.IsLineBreak()) {
-      if (!kept.empty()) {
-        pending_break = true;
-      }
-      continue;
-    }
-    const TextOffsetRange range = item.TextOffset();
-    if (range.start >= range.end) {
-      continue;
-    }
-    PhysicalRect rect = cursor.CurrentLocalRect(range.start, range.end);
-    rect.offset += item.OffsetInContainerFragment();
-    const PhysicalRect absolute = layout_text->LocalToAbsoluteRect(rect);
-    const gfx::Rect widget =
-        view->FrameToViewport(ToPixelSnappedRect(absolute));
-    // A box that crosses the visible rect is left out, so the excerpt does
-    // not include the offscreen part of that box.
-    if (widget.IsEmpty() || !viewport.Contains(widget)) {
-      continue;
-    }
-    if (pending_break) {
-      kept.Append('\n');
-      pending_break = false;
-    }
-    kept.Append(cursor.CurrentText());
-  }
-  return WebString(kept.ToString());
 }
 
 WebDocument WebNode::GetDocument() const {

@@ -67,9 +67,9 @@ constexpr net::NetworkTrafficAnnotationTag kTraffic =
           data:
             "The setting request carries the engine session bearer and the "
             "verified principal and workspace. A moment carries a sanitized "
-            "http(s) URL, a title, and either a selection, a dwell, or an "
-            "article-done excerpt. Pages the browser denylist refuses are "
-            "not sent. No cookies."
+            "http(s) URL and a title. A selection also carries the selected "
+            "text. A dwell or an article-done carries no page excerpt. "
+            "Pages the browser denylist refuses are not sent. No cookies."
           destination: OTHER
           destination_other:
             "The owner's Magician engine on 127.0.0.1 or ::1."

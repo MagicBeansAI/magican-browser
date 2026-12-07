@@ -51,10 +51,6 @@ namespace base {
 class ScopedClosureRunner;
 }  // namespace base
 
-namespace gfx {
-class Rect;
-}  // namespace gfx
-
 namespace blink {
 
 class Node;
@@ -138,14 +134,6 @@ class BLINK_EXPORT WebNode {
   WebNode NextSkippingChildrenInFlatTree(const WebNode& stay_within) const;
   bool IsInUserAgentShadowRoot() const;
   WebString NodeValue() const;
-  // Painted characters of this text node whose boxes lie entirely inside
-  // `viewport`, plus a preserved line break between those lines. The string
-  // is the inline fragments that paint, including text-transform and
-  // -webkit-text-security. Fragments layout hid, layout-generated ellipsis
-  // or hyphens, and SVG text are omitted. `viewport` uses the same
-  // coordinates as WebElement::VisibleBoundsInWidget. Empty when this is
-  // not a laid-out text node, or when nothing qualifies.
-  WebString TextInsideViewport(const gfx::Rect& viewport) const;
   WebDocument GetDocument() const;
   WebNode FirstChild() const;
   WebNode LastChild() const;

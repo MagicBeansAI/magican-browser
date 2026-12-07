@@ -17,6 +17,7 @@ namespace magican::em {
 // it. `kSpace` maps tab, LF, CR, U+0085, U+2028 and U+2029 to one space,
 // collapsing a run and trimming those spaces at the ends. Every other
 // control is still removed. The mapping is applied before the scalar cap.
+// Selection uses `kSpace`. This rollout does not clean or send an excerpt.
 enum class CleanBreaks { kDrop, kSpace };
 
 // Unicode scalar values, not bytes. Invalid UTF-8 is refused (nullopt),

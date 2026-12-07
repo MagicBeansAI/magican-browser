@@ -105,10 +105,10 @@ class EmProfileService : public base::SupportsUserData::Data,
   // does not call this. Zero leaves the caller's detector uncommitted.
   uint64_t TryReserveAmbient(base::TimeTicks now);
 
-  // True while `flight` is the pull TryReserveAmbient handed out.
+  // True while `flight` is the id TryReserveAmbient handed out.
   bool AmbientFlightOpen(uint64_t flight) const;
 
-  // The pull ended before the upload started. The quiet period stays.
+  // The flight ended before the upload started. The quiet period stays.
   void ReleaseAmbient(uint64_t flight);
 
   // Pins `tab_id` to the browser-owned primary document. Upload and retry

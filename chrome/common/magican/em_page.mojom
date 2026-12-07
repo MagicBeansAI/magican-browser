@@ -29,10 +29,6 @@ interface EmPageHost {
 interface EmPageAgent {
   Arm(pending_associated_remote<EmPageHost> host);
   Disarm();
-  // Visible reading text, or the tail of the article when `tail` is true.
-  // Empty when the rendered, non-editable text cannot be established.
-  // The browser clips and may omit it.
-  PullExcerpt(bool tail) => (string text);
   // True when the current selection sits in an editable, password, or
   // other control, or when that cannot be ruled out. The browser wipes
   // the selection text in that case and does not send it.

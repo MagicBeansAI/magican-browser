@@ -395,21 +395,17 @@ TEST(EmMomentTest, JsonKeepsTheContractFields) {
   EXPECT_EQ(select.FindString("offer_id"), nullptr);
   EXPECT_EQ(select.FindString("loudness"), nullptr);
 
-  MomentDraft with_excerpt = SelectDraft();
-  with_excerpt.excerpt = "nope";
-  EXPECT_FALSE(BuildMomentJson(with_excerpt));
-
   MomentDraft dwell = SelectDraft();
   dwell.kind = MomentKind::kDwell;
   dwell.selection.clear();
   dwell.dwell_ms = 40000;
-  dwell.excerpt = "visible words";
   const std::optional<std::string> dwell_json = BuildMomentJson(dwell);
   ASSERT_TRUE(dwell_json);
   const base::DictValue dwell_body = Parse(*dwell_json);
   EXPECT_EQ(*dwell_body.FindString("kind"), "dwell");
   EXPECT_EQ(dwell_body.FindInt("dwell_ms"), std::optional<int>(40000));
-  EXPECT_EQ(*dwell_body.FindString("excerpt"), "visible words");
+  EXPECT_EQ(dwell_body.FindString("excerpt"), nullptr);
+  EXPECT_EQ(dwell_body.FindString("selection"), nullptr);
   EXPECT_EQ(dwell_body.FindString("source"), nullptr);
 
   dwell.dwell_ms = 39999;
@@ -421,7 +417,13 @@ TEST(EmMomentTest, JsonKeepsTheContractFields) {
   MomentDraft done = SelectDraft();
   done.kind = MomentKind::kArticleDone;
   done.selection.clear();
-  ASSERT_TRUE(BuildMomentJson(done));
+  const std::optional<std::string> done_json = BuildMomentJson(done);
+  ASSERT_TRUE(done_json);
+  const base::DictValue done_body = Parse(*done_json);
+  EXPECT_EQ(*done_body.FindString("kind"), "article_done");
+  EXPECT_EQ(done_body.FindString("excerpt"), nullptr);
+  EXPECT_EQ(done_body.FindString("selection"), nullptr);
+  EXPECT_FALSE(done_body.FindInt("dwell_ms").has_value());
   done.dwell_ms = 40000;
   EXPECT_FALSE(BuildMomentJson(done));
 

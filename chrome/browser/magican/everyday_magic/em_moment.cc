@@ -53,7 +53,7 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
   body.Set("title", draft.title);
   switch (draft.kind) {
     case MomentKind::kSelect:
-      if (!draft.excerpt.empty() || draft.dwell_ms != 0 ||
+      if (draft.dwell_ms != 0 ||
           !TextOk(draft.selection, kMaxSelectionScalars, false)) {
         return std::nullopt;
       }
@@ -68,28 +68,14 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
           draft.dwell_ms > kMaxDwellMs) {
         return std::nullopt;
       }
-      if (!draft.excerpt.empty() &&
-          !TextOk(draft.excerpt, kMaxExcerptScalars, false)) {
-        return std::nullopt;
-      }
       body.Set("kind", "dwell");
       body.Set("dwell_ms", draft.dwell_ms);
-      if (!draft.excerpt.empty()) {
-        body.Set("excerpt", draft.excerpt);
-      }
       break;
     case MomentKind::kArticleDone:
       if (!draft.selection.empty() || draft.dwell_ms != 0) {
         return std::nullopt;
       }
-      if (!draft.excerpt.empty() &&
-          !TextOk(draft.excerpt, kMaxExcerptScalars, false)) {
-        return std::nullopt;
-      }
       body.Set("kind", "article_done");
-      if (!draft.excerpt.empty()) {
-        body.Set("excerpt", draft.excerpt);
-      }
       break;
   }
   return base::WriteJson(body);

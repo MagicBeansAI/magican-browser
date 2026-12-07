@@ -17,7 +17,6 @@ namespace magican::em {
 
 inline constexpr size_t kMinSelectionScalars = 12;
 inline constexpr size_t kMaxSelectionScalars = 1500;
-inline constexpr size_t kMaxExcerptScalars = 4000;
 inline constexpr size_t kMaxTitleScalars = 300;
 inline constexpr base::TimeDelta kDwellThreshold = base::Seconds(40);
 inline constexpr base::TimeDelta kDwellRepeat = base::Minutes(10);
@@ -107,11 +106,11 @@ class FinishDetector {
 };
 
 // Profile-wide quiet period between dwell and article_done. TryReserve
-// claims the next kAmbientGap and returns a pull id. Zero refuses.
+// claims the next kAmbientGap and returns a flight id. Zero refuses.
 // HoldForUpload keeps that id until the upload starts, so a body waiting
 // behind another request does not open the next window. NoteSent moves the
-// claim to the upload start. A pull that loses its id drops its body.
-// Release ends the pull and leaves the quiet period in place.
+// claim to the upload start. A body that loses its id is dropped.
+// Release ends the flight and leaves the quiet period in place.
 class AmbientGate {
  public:
   uint64_t TryReserve(base::TimeTicks now);

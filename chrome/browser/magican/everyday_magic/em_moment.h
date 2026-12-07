@@ -17,7 +17,8 @@ namespace magican::em {
 
 // The body of POST /api/magician/v2/magic/browser/moments. `source` is not
 // a field: the engine sets source to "browser" and ignores a body value.
-// No offer id, no consent, no other kind.
+// No offer id, no consent, no other kind. Dwell and article_done carry the
+// URL and the title. This rollout does not send an excerpt.
 enum class MomentKind {
   kSelect,
   kDwell,
@@ -32,7 +33,6 @@ struct MomentDraft {
   std::string url;
   std::string title;
   std::string selection;
-  std::string excerpt;
   int dwell_ms = 0;
 };
 

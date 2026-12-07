@@ -409,8 +409,8 @@ void EmTabHelper::CommitDwell(base::TimeTicks now,
     service_->ReleaseAmbient(flight);
     return;
   }
-  BeginExcerpt(MomentKind::kDwell,
-               static_cast<int>(kDwellThreshold.InMilliseconds()), flight);
+  SendAmbient(MomentKind::kDwell,
+              static_cast<int>(kDwellThreshold.InMilliseconds()), flight);
 }
 
 void EmTabHelper::CommitFinish(base::TimeTicks now) {
@@ -433,7 +433,7 @@ void EmTabHelper::CommitFinish(base::TimeTicks now) {
     service_->ReleaseAmbient(flight);
     return;
   }
-  BeginExcerpt(MomentKind::kArticleDone, 0, flight);
+  SendAmbient(MomentKind::kArticleDone, 0, flight);
 }
 
 void EmTabHelper::Arm() {
@@ -457,7 +457,6 @@ void EmTabHelper::Arm() {
 
 void EmTabHelper::OnAgentDisconnected() {
   armed_ = false;
-  ++excerpt_epoch_;
   CloseSelectCredit();
   CloseScrollCredit();
   receiver_.reset();
@@ -466,7 +465,6 @@ void EmTabHelper::OnAgentDisconnected() {
 
 void EmTabHelper::Disarm() {
   armed_ = false;
-  ++excerpt_epoch_;
   CloseSelectCredit();
   CloseScrollCredit();
   receiver_.reset();
@@ -654,7 +652,6 @@ bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
   const int generation = draft.generation;
   const std::string moment_id = draft.moment_id;
   Wipe(&draft.selection);
-  Wipe(&draft.excerpt);
   Wipe(&draft.title);
   Wipe(&draft.url);
   if (!json || !service_) {
@@ -672,54 +669,22 @@ bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
                            std::move(*json));
 }
 
-void EmTabHelper::BeginExcerpt(MomentKind kind, int dwell_ms, uint64_t flight) {
-  if (!agent_.is_bound() || !has_identity_) {
-    if (service_) {
-      service_->ReleaseAmbient(flight);
-    }
-    return;
-  }
-  // Disarm bumps the epoch. A pull started while armed stays valid until then.
-  const uint64_t epoch = excerpt_epoch_;
-  agent_->PullExcerpt(
-      kind == MomentKind::kArticleDone,
-      base::BindOnce(&EmTabHelper::OnExcerpt, weak_factory_.GetWeakPtr(), epoch,
-                     flight, kind, dwell_ms, tab_id_, generation_));
-}
-
-void EmTabHelper::OnExcerpt(uint64_t epoch,
-                            uint64_t flight,
-                            MomentKind kind,
-                            int dwell_ms,
-                            std::string tab_id,
-                            int generation,
-                            const std::string& text) {
-  std::string copy = text;
+void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {
+  // The detector is already committed. A refused send releases the flight
+  // and spends that dwell or finish. No page text is copied.
   if (!service_ || !service_->AmbientFlightOpen(flight)) {
-    Wipe(&copy);
     return;
   }
-  if (epoch != excerpt_epoch_ || tab_id != tab_id_ || generation != generation_ ||
-      !AcceptingReports()) {
-    Wipe(&copy);
+  if (!has_identity_ || !AcceptingReports()) {
     service_->ReleaseAmbient(flight);
     return;
   }
   std::optional<std::string> url = CurrentSanitized();
   if (!url) {
-    Wipe(&copy);
     service_->ReleaseAmbient(flight);
     Recheck();
     return;
   }
-  std::string excerpt;
-  if (!copy.empty()) {
-    if (std::optional<std::string> cleaned =
-            CleanClip(copy, kMaxExcerptScalars, CleanBreaks::kSpace)) {
-      excerpt = std::move(*cleaned);
-    }
-  }
-  Wipe(&copy);
   MomentDraft draft;
   draft.kind = kind;
   draft.moment_id = NewOpaqueId("m");
@@ -727,10 +692,8 @@ void EmTabHelper::OnExcerpt(uint64_t epoch,
   draft.generation = generation_;
   draft.url = std::move(*url);
   draft.title = PageTitle();
-  draft.excerpt = std::move(excerpt);
   draft.dwell_ms = dwell_ms;
-  if (!Send(std::move(draft), flight) &&
-      service_->AmbientFlightOpen(flight)) {
+  if (!Send(std::move(draft), flight) && service_->AmbientFlightOpen(flight)) {
     service_->ReleaseAmbient(flight);
   }
 }

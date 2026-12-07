@@ -44,7 +44,9 @@ class EmProfileService;
 // only while capture is on, the tab is the activated pane of the active
 // window, and the page passes the browser denylist. A moment needs input
 // the browser can attribute to the primary document, not a process tag.
-// The renderer reports text and geometry only. Unsent text stays in memory.
+// The renderer reports geometry and whether the selection is private.
+// A selection's text stays in memory until it is sent or wiped. Dwell and
+// article_done send the URL and the title and do not copy page text.
 // UI thread.
 class EmTabHelper : public content::WebContentsObserver,
                     public content::RenderWidgetHost::InputEventObserver,
@@ -109,14 +111,7 @@ class EmTabHelper : public content::WebContentsObserver,
                    base::TimeDelta elapsed,
                    std::string_view url);
   void CommitFinish(base::TimeTicks now);
-  void BeginExcerpt(MomentKind kind, int dwell_ms, uint64_t flight);
-  void OnExcerpt(uint64_t epoch,
-                 uint64_t flight,
-                 MomentKind kind,
-                 int dwell_ms,
-                 std::string tab_id,
-                 int generation,
-                 const std::string& text);
+  void SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight);
 
   // content::WebContentsObserver:
   void DidFinishNavigation(
@@ -194,7 +189,6 @@ class EmTabHelper : public content::WebContentsObserver,
   content::WeakDocumentPtr committed_document_;
   content::WeakDocumentPtr select_credit_document_;
   content::WeakDocumentPtr scroll_credit_document_;
-  uint64_t excerpt_epoch_ = 0;
   uint64_t selection_epoch_ = 0;
 
   mojo::AssociatedRemote<mojom::EmPageAgent> agent_;

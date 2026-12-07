@@ -4,6 +4,10 @@ The browser reports three moments from a regular tab: a selection (`select`),
 a linger (`dwell`), and a finished article (`article_done`). It sends them
 through the authenticated browser ingress. The engine decides the gate.
 
+Dwell and article_done send the sanitized URL and the title. They send no
+excerpt. The engine gates those two kinds on the URL and the title alone.
+A selection still sends the selected text.
+
 Contract, as published for this slice:
 
 - `GET /api/magician/v2/magic/settings`
@@ -71,6 +75,7 @@ down, touch start, gesture scroll begin, and mouse wheel. Only gesture
 scroll begin and mouse wheel count as the user scroll article-done requires.
 A keyboard-only visit does not finish an article. The renderer reports
 geometry and, when asked, whether the selection is private. It does not
+collect page text for a dwell or an article-done, and it does not
 authorize a moment. A selection must sit still for about 450ms, the focused
 element must not be a typing control, and the renderer must answer that the
 selection is not private. The renderer can still answer private=false. That
@@ -96,9 +101,10 @@ boundary: `magican.everyday_magic.denied_hosts` and
 space, port, or no dot is ignored. The admin pref is an ordinary list pref.
 A policy can set that pref name later.
 
-Page text and the bearer stay in memory. Dropped moments are wiped. Nothing
-here is queued for a later delivery, and logs do not carry page text or the
-page URL.
+A selection's text and the bearer stay in memory until the moment is sent
+or dropped. Dwell and article_done do not copy page text. Dropped moments
+are wiped. Nothing here is queued for a later delivery, and logs do not
+carry page text or the page URL.
 
 ## Revoke
 

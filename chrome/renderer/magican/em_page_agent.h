@@ -52,7 +52,6 @@ class EmPageAgent final : public content::RenderFrameObserver,
   // mojom::EmPageAgent:
   void Arm(mojo::PendingAssociatedRemote<mojom::EmPageHost> host) override;
   void Disarm() override;
-  void PullExcerpt(bool tail, PullExcerptCallback callback) override;
   void SelectionIsPrivate(SelectionIsPrivateCallback callback) override;
 
   bool armed_ = false;
