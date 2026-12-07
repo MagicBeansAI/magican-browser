@@ -2,8 +2,9 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// The Magican star (A's menu-bar template, plans/designs/brand/
-// menubar-template-18pt.svg): the star body with its two lenses cut out
+// The Magican star (A's menu-bar template, designs/brand/
+// menubar-template-18pt.svg in the magician repo's
+// docs/plans/magican-browser): the star body with its two lenses cut out
 // (even-odd), and the orb.
 
 CANVAS_DIMENSIONS, 18,

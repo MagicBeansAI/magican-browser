@@ -1,5 +1,5 @@
 {
-  "design": "plans/designs/motion-and-delight.html",
+  "design": "magician:docs/plans/magican-browser/designs/motion-and-delight.html",
   "times": [
     {"css": "--dur-press", "cpp": "kDurPress", "ms": 120, "keep": false},
     {"css": "--dur-quick", "cpp": "kDurQuick", "ms": 160, "keep": false},

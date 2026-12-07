@@ -11,11 +11,12 @@
 
 namespace magican::theme {
 
-// The six driver colours (plans/designs/design-language.html, "Driver
-// colors"). Each marks one kind of actor or state, in the frame and in
-// overlays only. Theme colours never use these hues: a frame colour near one
-// yields to neutral (magican_frame_palette.h). The mixer serves them as
-// kColorMagicanDriver* (chrome/browser/ui/color/magican_color_mixer.cc).
+// The six driver colours (design-language.html, "Driver colors", in the
+// magician repo's docs/plans/magican-browser/designs/). Each marks one kind
+// of actor or state, in the frame and in overlays only. Theme colours never
+// use these hues: a frame colour near one yields to neutral
+// (magican_frame_palette.h). The mixer serves them as kColorMagicanDriver*
+// (chrome/browser/ui/color/magican_color_mixer.cc).
 //
 // `hue` is the design value: the mark colour in both modes (cursor,
 // spotlight, halo, lane ring). The chip's label and dot never use it

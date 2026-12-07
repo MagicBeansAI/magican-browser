@@ -9,7 +9,8 @@
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/geometry/cubic_bezier.h"
 
-// Native motion tokens (plans/designs/motion-and-delight.html, "Tokens").
+// Native motion tokens (motion-and-delight.html, "Tokens", in the magician
+// repo's docs/plans/magican-browser/designs/).
 // The marked block is generated from motion.json. Names and values match
 // the CSS custom properties in unified-ui app.css.
 namespace magican::motion {
