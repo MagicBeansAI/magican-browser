@@ -811,34 +811,4 @@ ConsentContent UnverifiedNoticeFor(const RetirePlan& plan) {
   return content;
 }
 
-std::vector<RollbackStep> PlanRollback(const RetireRecord& record) {
-  std::vector<RollbackStep> steps;
-  if (record.state == RetireState::kRolledBack) {
-    return steps;
-  }
-  if (!record.markers.empty()) {
-    steps.push_back(RollbackStep::kRestoreMarkers);
-  }
-  if (!record.trashed.empty()) {
-    steps.push_back(RollbackStep::kPutBackBundles);
-  }
-  if (record.login_item) {
-    steps.push_back(RollbackStep::kRestoreLoginItem);
-  }
-  if (record.legacy_agent) {
-    steps.push_back(RollbackStep::kRestoreLegacyAgent);
-  }
-  if (record.registered_login_item) {
-    steps.push_back(RollbackStep::kUnregisterLoginItem);
-  }
-  if (record.backend_plist) {
-    steps.push_back(RollbackStep::kRestoreBackendPlist);
-  }
-  if (!record.markers.empty()) {
-    // The host gateway and Edge drop ownership only on a fresh start.
-    steps.push_back(RollbackStep::kRestartBrowser);
-  }
-  return steps;
-}
-
 }  // namespace magican::desktop_retire

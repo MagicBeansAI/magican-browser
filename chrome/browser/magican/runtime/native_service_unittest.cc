@@ -93,13 +93,6 @@ class TestServiceTools : public NativeServiceTools {
 TestServiceTools::TestServiceTools() = default;
 TestServiceTools::~TestServiceTools() = default;
 
-bool Never(const base::FilePath&) {
-  return false;
-}
-bool Always(const base::FilePath&) {
-  return true;
-}
-
 TEST(MagicanNativeService, TheBrowserRecordsOnlyTheConfig) {
   EXPECT_EQ(BrowserSupervisorArgs(base::FilePath("/Users/a/N")),
             (Args{"--magician-config", "/Users/a/N/magician-config.yaml"}));
@@ -116,33 +109,14 @@ TEST(MagicanNativeService, SplitFlagsPairsValues) {
   EXPECT_EQ(items[4], (std::pair<std::string, Args>{"loose", {"loose"}}));
 }
 
-// D5: the browser's candidate has no --desktop-app, so the recorded Tauri
-// bundle, its log and any other recorded flag are kept; the config path
-// follows the candidate.
-TEST(MagicanNativeService, MergeKeepsTheRecordedApp) {
-  const Args recorded = {"--magician-config", "/old/magician-config.yaml",
-                         "--desktop-app",     "/Applications/Magican.app",
-                         "--desktop-log",     "/old/logs/desktop.log",
-                         "--manage-desktop=0"};
-  const Args candidate = BrowserSupervisorArgs(base::FilePath("/new"));
-  EXPECT_EQ(MergeSupervisorArgs(recorded, candidate, Never, Always),
-            (Args{"--magician-config", "/new/magician-config.yaml",
-                  "--desktop-app", "/Applications/Magican.app", "--desktop-log",
-                  "/old/logs/desktop.log", "--manage-desktop=0"}));
-  // Tauri's own rule, for a candidate that has a bundle.
-  const Args tauri = {"--magician-config", "/new/magician-config.yaml",
-                      "--desktop-app",     "/tmp/Dev.app",
-                      "--desktop-log",     "/new/logs/desktop.log"};
-  EXPECT_EQ(MergeSupervisorArgs(recorded, tauri, Always, Never)[3],
-            "/Applications/Magican.app");
-  EXPECT_EQ(MergeSupervisorArgs(recorded, tauri, Never, Never)[3],
-            "/tmp/Dev.app");
-  EXPECT_TRUE(IsApplicationsBundle(base::FilePath("/Applications/X.app"),
-                                   base::FilePath("/Users/a")));
-  EXPECT_TRUE(IsApplicationsBundle(base::FilePath("/Users/a/Applications/X"),
-                                   base::FilePath("/Users/a")));
-  EXPECT_FALSE(IsApplicationsBundle(base::FilePath("/ApplicationsX/X.app"),
-                                    base::FilePath("/Users/a")));
+TEST(MagicanNativeService, MergeReplacesOnlyTheConfig) {
+  const Args recorded = {"--magician-config", "/old.yaml", "--desktop-app",
+                         "/Applications/Old Magican.app", "--manage-desktop=0"};
+  const Args candidate = {"--magician-config=/new.yaml"};
+  EXPECT_EQ(MergeSupervisorArgs(recorded, candidate),
+            (Args{"--magician-config=/new.yaml", "--desktop-app",
+                  "/Applications/Old Magican.app", "--manage-desktop=0"}));
+  EXPECT_EQ(MergeSupervisorArgs(recorded, {}), recorded);
 }
 
 TEST(MagicanNativeService, RendersAndReadsBackThePlist) {

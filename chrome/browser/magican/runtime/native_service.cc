@@ -25,8 +25,6 @@ namespace magican::runtime {
 namespace {
 
 constexpr char kConfigFlag[] = "--magician-config";
-constexpr char kDesktopAppFlag[] = "--desktop-app";
-constexpr char kDesktopLogFlag[] = "--desktop-log";
 constexpr char kProgramArgumentsKey[] = "<key>ProgramArguments</key>";
 constexpr char kArrayOpen[] = "<array>";
 constexpr char kArrayClose[] = "</array>";
@@ -61,17 +59,6 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 3>
 bool IsRegularFile(const base::FilePath& path) {
   struct stat info = {};
   return stat(path.value().c_str(), &info) == 0 && S_ISREG(info.st_mode);
-}
-
-// `args.windows(2).find(|pair| pair[0] == flag).map(|pair| pair[1])`.
-std::optional<std::string> FlagValue(const std::vector<std::string>& args,
-                                     std::string_view flag) {
-  for (size_t i = 0; i + 1 < args.size(); ++i) {
-    if (args[i] == flag) {
-      return args[i + 1];
-    }
-  }
-  return std::nullopt;
 }
 
 // seed_runtime_file_if_missing (container/mod.rs:198-227), with the
@@ -134,14 +121,7 @@ base::expected<void, std::string> RegisterAndStartService(
   if (base::ReadFileToStringWithMaxSize(plist, &existing, kMaxPlistBytes)) {
     if (std::optional<std::vector<std::string>> recorded =
             RecordedFallbackArgs(existing, prefix, runtime_root)) {
-      args = MergeSupervisorArgs(
-          *recorded, candidate,
-          [](const base::FilePath& bundle) {
-            return base::DirectoryExists(bundle);
-          },
-          [&home](const base::FilePath& bundle) {
-            return IsApplicationsBundle(bundle, home);
-          });
+      args = MergeSupervisorArgs(*recorded, candidate);
     }
   }
   const std::string body =
@@ -202,48 +182,29 @@ std::vector<std::pair<std::string, std::vector<std::string>>> SplitFlags(
 
 std::vector<std::string> MergeSupervisorArgs(
     const std::vector<std::string>& recorded,
-    const std::vector<std::string>& candidate,
-    base::FunctionRef<bool(const base::FilePath&)> bundle_exists,
-    base::FunctionRef<bool(const base::FilePath&)> preferred) {
-  std::optional<std::string> config = FlagValue(candidate, kConfigFlag);
-  if (!config) {
-    config = FlagValue(recorded, kConfigFlag);
-  }
-  const std::optional<std::string> recorded_bundle =
-      FlagValue(recorded, kDesktopAppFlag);
-  const std::optional<std::string> candidate_bundle =
-      FlagValue(candidate, kDesktopAppFlag);
-  const bool candidate_wins =
-      candidate_bundle &&
-      (preferred(base::FilePath(*candidate_bundle)) || !recorded_bundle ||
-       !bundle_exists(base::FilePath(*recorded_bundle)));
-  const std::optional<std::string>& bundle =
-      candidate_wins ? candidate_bundle : recorded_bundle;
-  const std::optional<std::string> log =
-      FlagValue(candidate_wins ? candidate : recorded, kDesktopLogFlag);
+    const std::vector<std::string>& candidate) {
   std::vector<std::string> merged;
-  if (config) {
-    merged.insert(merged.end(), {kConfigFlag, *config});
-  }
-  if (bundle) {
-    merged.insert(merged.end(), {kDesktopAppFlag, *bundle});
-    if (log) {
-      merged.insert(merged.end(), {kDesktopLogFlag, *log});
+  for (const auto& [flag, tokens] : SplitFlags(candidate)) {
+    if (flag == kConfigFlag) {
+      merged = tokens;
+      break;
     }
   }
-  for (const auto& [flag, tokens] : SplitFlags(recorded)) {
-    if (flag != kConfigFlag && flag != kDesktopAppFlag &&
-        flag != kDesktopLogFlag) {
+  const auto recorded_flags = SplitFlags(recorded);
+  if (merged.empty()) {
+    for (const auto& [flag, tokens] : recorded_flags) {
+      if (flag == kConfigFlag) {
+        merged = tokens;
+        break;
+      }
+    }
+  }
+  for (const auto& [flag, tokens] : recorded_flags) {
+    if (flag != kConfigFlag) {
       merged.insert(merged.end(), tokens.begin(), tokens.end());
     }
   }
   return merged;
-}
-
-bool IsApplicationsBundle(const base::FilePath& bundle,
-                          const base::FilePath& home) {
-  return PathStartsWith(bundle, base::FilePath("/Applications")) ||
-         (!home.empty() && PathStartsWith(bundle, home.Append("Applications")));
 }
 
 std::string XmlEscape(std::string_view value) {

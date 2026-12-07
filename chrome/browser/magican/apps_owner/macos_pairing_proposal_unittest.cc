@@ -7,6 +7,7 @@
 #include <array>
 #include <limits>
 #include <string>
+#include <utility>
 
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -57,6 +58,22 @@ TEST(MacosPairingProposalTest, VerifiesLegacyFullWidthRotation) {
                                           predecessor, 1500));
   EXPECT_FALSE(VerifyMacosPairingProposal(body, attestation, kGeneration - 1,
                                           predecessor, 2000));
+  // The native parser refuses missing scope, malformed bundle identifiers
+  // and an input above its byte ceiling before it can become review material.
+  for (const auto& malformed : {
+           std::pair{std::string("scope:pair"), std::string()},
+           std::pair{std::string("com.example.reader"), std::string("com..example")},
+           std::pair{std::string("com.example.reader"), "com." + std::string(300, 'x')},
+       }) {
+    auto invalid = body;
+    base::ReplaceFirstSubstringAfterOffset(&invalid, 0, malformed.first,
+                                           malformed.second);
+    EXPECT_FALSE(VerifyMacosPairingProposal(invalid, attestation, kGeneration - 1,
+                                            predecessor, 1500));
+  }
+  EXPECT_FALSE(VerifyMacosPairingProposal(
+      body + std::string(64 * 1024, ' '), attestation, kGeneration - 1,
+      predecessor, 1500));
   auto changed = body;
   base::ReplaceFirstSubstringAfterOffset(
       &changed, 0, R"("target_ref":)",

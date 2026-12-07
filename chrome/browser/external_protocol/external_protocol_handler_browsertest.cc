@@ -231,24 +231,6 @@ IN_PROC_BROWSER_TEST_F(ExternalProtocolHandlerBrowserTest,
 #endif
 }
 
-IN_PROC_BROWSER_TEST_F(ExternalProtocolHandlerBrowserTest,
-                       MagicanDesktopLaunchRedactsEnrollmentUrl) {
-  ASSERT_TRUE(embedded_test_server()->Start());
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-      browser(), embedded_test_server()->GetURL("/empty.html")));
-  content::WebContentsConsoleObserver observer(web_content());
-  observer.SetPattern("Launched external handler for *");
-
-  ExternalProtocolHandler::LaunchUrlWithoutSecurityCheck(
-      GURL("magican-desktop://connect?kind=desktop&secret=example"),
-      web_content(),
-      web_content()->GetPrimaryMainFrame()->GetWeakDocumentPtr());
-
-  ASSERT_TRUE(observer.Wait());
-  EXPECT_EQ("Launched external handler for 'magican-desktop:'.",
-            observer.GetMessageAt(0u));
-}
-
 // External protocol are allowed when iframe's sandbox contains one of:
 // - allow-popups
 // - allow-top-navigation
@@ -343,6 +325,33 @@ class AlwaysBlockedExternalProtocolHandlerDelegate
 };
 
 }  // namespace
+
+IN_PROC_BROWSER_TEST_F(ExternalProtocolHandlerBrowserTest,
+                       RetiredMagicanDesktopProtocolDoesNotLaunch) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/empty.html")));
+  const GURL retired_url("magican-desktop://connect?kind=desktop&secret=example");
+  content::WebContentsConsoleObserver observer(web_content());
+  observer.SetFilter(base::BindLambdaForTesting(
+      [](const content::WebContentsConsoleObserver::Message& message) {
+        return message.message.starts_with(u"Launched external handler for ") ||
+               message.message.find(u"secret=example") != std::u16string::npos;
+      }));
+
+  ExternalProtocolHandler::LaunchUrlWithoutSecurityCheck(
+      retired_url, web_content(),
+      web_content()->GetPrimaryMainFrame()->GetWeakDocumentPtr());
+  // Round-trip through the initiating renderer to collect console messages.
+  ASSERT_TRUE(ExecJs(web_content(), "void 0"));
+  EXPECT_TRUE(observer.messages().empty());
+
+  // The delegate's launch method fails the test if the retired URL reaches it.
+  AlwaysBlockedExternalProtocolHandlerDelegate blocked;
+  ExternalProtocolHandler::LaunchUrlWithoutSecurityCheck(
+      retired_url, web_content(),
+      web_content()->GetPrimaryMainFrame()->GetWeakDocumentPtr());
+}
 
 IN_PROC_BROWSER_TEST_F(ExternalProtocolHandlerLocalOnlyBrowserTest,
                        BlocksWebInitiatedNavigation) {

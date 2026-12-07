@@ -37,9 +37,7 @@ class MacRetireOs : public RetireOs {
   bool QuitDesktop() override;
   std::optional<base::FilePath> MoveToTrash(
       const base::FilePath& bundle) override;
-  bool PutBack(const TrashedBundle& bundle) override;
   bool RegisterLoginItem() override;
-  bool UnregisterLoginItem() override;
   runtime::LaunchctlRunner& Launchctl() override;
   uid_t Uid() override;
 
@@ -55,8 +53,6 @@ bool ShowConsentDialog(const ConsentContent& content);
 // (UnverifiedNoticeFor), localized.
 void ShowUnverifiedNotice(const ConsentContent& content);
 
-// UI thread: after a complete rollback, how the old app starts again.
-void ShowRestoredNotice();
 
 // UI thread: what did not work, once.
 void ShowRetireNotice(const std::string& title,

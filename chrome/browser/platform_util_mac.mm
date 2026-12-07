@@ -17,7 +17,6 @@
 #include "base/logging.h"
 #include "base/strings/strcat.h"
 #include "base/strings/sys_string_conversions.h"
-#include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/platform_util_internal.h"
 #include "chrome/common/url_constants.h"
 #include "content/public/browser/browser_task_traits.h"
@@ -99,11 +98,10 @@ void OpenExternal(const GURL& url) {
   if (!internal::AreShellOperationsAllowed()) {
     return;
   }
-  // Magican Desktop links can carry one-time enrollment credentials.
-  const std::string url_for_diagnostics =
-      url.SchemeIs(chrome::kMagicanDesktopScheme)
-          ? base::StrCat({url.scheme(), ":"})
-          : url.possibly_invalid_spec();
+  if (url.SchemeIs(chrome::kMagicanDesktopScheme)) {
+    return;
+  }
+  const std::string url_for_diagnostics = url.possibly_invalid_spec();
   NSURL* ns_url = net::NSURLWithGURL(url);
 
   if (!ns_url) {
@@ -119,22 +117,6 @@ void OpenExternal(const GURL& url) {
                        << url_for_diagnostics;
         }
       };
-  if (url.SchemeIs(chrome::kMagicanDesktopScheme)) {
-    // Only Magican Desktop itself, verified by code signature:
-    // LaunchServices' default handler is whichever app registered the
-    // scheme, and any app can claim Desktop's bundle ID. Once Desktop is
-    // retired (one Magican.app) the link goes nowhere.
-    NSURL* desktop = magican::os::SignedDesktopApplicationURL();
-    if (!desktop) {
-      LOG(WARNING) << "No Magican Desktop to open " << url_for_diagnostics;
-      return;
-    }
-    [workspace openURLs:@[ ns_url ]
-        withApplicationAtURL:desktop
-               configuration:[NSWorkspaceOpenConfiguration configuration]
-           completionHandler:completion];
-    return;
-  }
   [workspace openURL:ns_url
           configuration:[NSWorkspaceOpenConfiguration configuration]
       completionHandler:completion];

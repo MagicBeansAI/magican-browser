@@ -31,8 +31,7 @@ BASE_DECLARE_FEATURE(kMagicanNativeAutomation);
 // handover and the relaunch guard (chrome/browser/magican/desktop_retire).
 // Off by default: the cutover runbook turns it on with P2-12 and the signed
 // checkpoint, once the browser owns every Tauri duty. While it is off nothing
-// of Desktop is read, changed or asked about. --magican-restore-desktop
-// (rollback) works whatever its state.
+// of Desktop is read, changed or asked about.
 BASE_DECLARE_FEATURE(kMagicanRetireDesktop);
 
 // Switch off the browser-owned update checks and installs. Release feed

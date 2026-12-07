@@ -18,9 +18,7 @@ namespace magican::desktop_retire {
 // skipped (--magican-keep-desktop) or the first pass is slow (after 10 s).
 // When Desktop is still here, the consent dialog follows; on Replace, the
 // retirement runs and `restart` relaunches the browser if ownership moved.
-// --magican-restore-desktop runs the rollback instead. Without
-// chrome::features::kMagicanRetireDesktop (off by default until the
-// cutover) only the rollback runs; otherwise the services start at once.
+// With retirement disabled the browser-owned services start immediately.
 void MaybeStart(base::OnceClosure start_owned_services,
                 base::RepeatingClosure restart);
 

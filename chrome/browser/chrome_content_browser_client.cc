@@ -1551,22 +1551,14 @@ void LaunchURL(
   // If the URL is in allowlist, we launch it without asking the user and
   // without any additional security checks. Since the URL is allowlisted,
   // we assume it can be executed.
-  // Server-minted magican: enrollment links must reach the Edge router in
-  // LaunchUrl even when the original URL is allowlisted. Any OS fallback uses
-  // the Desktop registration so the browser cannot relaunch itself.
+  // Enrollment must reach the browser Edge router even when allowlisted.
   const bool magican_enrollment = url.SchemeIs(chrome::kMagicanScheme);
   if (is_allowlisted && !magican_enrollment) {
     ExternalProtocolHandler::LaunchUrlWithoutSecurityCheck(
         url, web_contents, std::move(initiator_document));
   } else {
-    GURL launch_url = url;
-    if (magican_enrollment) {
-      GURL::Replacements replacements;
-      replacements.SetSchemeStr(chrome::kMagicanDesktopScheme);
-      launch_url = url.ReplaceComponents(replacements);
-    }
     ExternalProtocolHandler::LaunchUrl(
-        launch_url, std::move(web_contents_getter), page_transition,
+        url, std::move(web_contents_getter), page_transition,
         has_user_gesture, is_in_fenced_frame_tree, initiating_origin,
         std::move(initiator_document)
 #if BUILDFLAG(IS_ANDROID)

@@ -298,8 +298,7 @@ TEST(MagicanNativePackage, InstallerArguments) {
           .value(),
       (std::vector<std::string>{"/src/scripts/install-source-checkout.sh",
                                 "--phase", "prepare", "--data-dir",
-                                "/Users/a/N", "--prefix", "/Users/a/.magician",
-                                "--desktop-running"}));
+                                "/Users/a/N", "--prefix", "/Users/a/.magician"}));
   EXPECT_EQ(SourceInstallArgs(base::FilePath("src"), base::FilePath("/n"),
                               base::FilePath("/p"))
                 .error(),

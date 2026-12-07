@@ -60,7 +60,6 @@
 #include "chrome/browser/mac/auth_session_request.h"
 #include "chrome/browser/mac/key_window_notifier.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
-#include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/magican/setup/setup_ui.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
@@ -163,30 +162,6 @@
 #include "url/gurl.h"
 
 namespace {
-
-// Magican: Desktop enrollment links can contain one-time credentials.
-void LogMagicanDesktopLaunchFailure() {
-  LOG(WARNING) << "NSWorkspace failed to open Magican Desktop link ("
-               << chrome::kMagicanDesktopScheme << ":)";
-}
-
-void ForwardMagicanDesktopUrl(NSURL* url) {
-  NSURLComponents* components = [NSURLComponents componentsWithURL:url
-                                             resolvingAgainstBaseURL:NO];
-  components.scheme = base::SysUTF8ToNSString(chrome::kMagicanDesktopScheme);
-  if (NSURL* desktop_url = components.URL) {
-    // Desktop itself only, never another registrant of the scheme.
-    magican::os::BrowserUrlHandler().OpenWithDesktopAsync(
-        desktop_url, base::BindOnce([](magican::os::OsResult<void> result) {
-          if (!result) {
-            LogMagicanDesktopLaunchFailure();
-          }
-        }));
-  } else {
-    LogMagicanDesktopLaunchFailure();
-  }
-}
-
 
 // True while AppController is calling chrome::NewEmptyWindow(). We need a
 // global flag here, analogue to StartupBrowserCreator::InProcessStartup()
@@ -2115,6 +2090,9 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
   StartupTabs startupTabs;
   for (NSURL* url in urls) {
     const GURL native_url = net::GURLWithNSURL(url);
+    if (native_url.SchemeIs(chrome::kMagicanDesktopScheme)) {
+      continue;
+    }
     if (magican::edge::RouteEdgeEnrollmentFromOs(
             native_url, base::BindOnce(
                 ^(bool browser_owned, Profile* selected) {
@@ -2129,7 +2107,6 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
                     }
                     return;
                   }
-                  ForwardMagicanDesktopUrl(url);
                 }))) {
       continue;
     }
@@ -2148,15 +2125,13 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
       }
     } else {
       GURL gurl = net::GURLWithNSURL(url);
-      // Magican: Forward native links without adding a tab. UI links go
-      // through the browser's usual startup navigation and alias rewrite.
+      // UI links use the browser's startup navigation and alias rewrite.
       const bool is_magican_link = gurl.SchemeIs(chrome::kMagicanScheme);
       if (is_magican_link) {
         if (!gurl.is_valid()) {
           continue;
         }
         if (chrome::IsMagicanDesktopLink(gurl)) {
-          ForwardMagicanDesktopUrl(url);
           continue;
         }
         // Attention and approvals links open the attention window while the

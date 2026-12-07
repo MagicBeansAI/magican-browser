@@ -1306,48 +1306,6 @@ class ScopedFakeExternalProtocolHandlerDelegate
 }  // namespace
 
 #if BUILDFLAG(IS_MAC)
-IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
-                       MagicanDesktopLinksUseExternalProtocol) {
-  ASSERT_TRUE(embedded_test_server()->Start());
-  const GURL page_url = embedded_test_server()->GetURL("/title1.html");
-  content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
-  // Ordinary UI aliases stay documents. A desktop link must not, or the
-  // renderer navigation is rewritten to about:blank#blocked.
-  EXPECT_TRUE(content::GetContentClientForTesting()->browser()->IsHandledURL(
-      GURL("magican://home")));
-
-  for (const GURL& link :
-       {GURL("magican-desktop://connect?kind=desktop&id=example"),
-        GURL("magican-desktop://android-observation/play-integrity"),
-        GURL("magican://connect?base=https%3A%2F%2Fa.test"
-             "&id=example&secret=fixture&kind=desktop")}) {
-    SCOPED_TRACE(link);
-    GURL::Replacements scheme;
-    scheme.SetSchemeStr(chrome::kMagicanDesktopScheme);
-    const GURL desktop_url = link.ReplaceComponents(scheme);
-    ASSERT_TRUE(desktop_url.SchemeIs(chrome::kMagicanDesktopScheme));
-    ASSERT_FALSE(
-        content::GetContentClientForTesting()->browser()->IsHandledURL(link));
-    ASSERT_FALSE(
-        content::GetContentClientForTesting()->browser()->IsHandledURL(
-            desktop_url));
-    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page_url));
-
-    ScopedFakeExternalProtocolHandlerDelegate delegate;
-    ExternalProtocolHandler::PermitLaunchUrl();
-    ASSERT_TRUE(content::ExecJs(
-        web_contents, content::JsReplace("location.assign($1)", link)));
-    delegate.WaitExternalUrlLaunchCompleted();
-
-    EXPECT_TRUE(delegate.external_protocol_dialog_called());
-    EXPECT_TRUE(delegate.has_user_gesture());
-    EXPECT_EQ(desktop_url.spec(), delegate.launched_url_with_security_check());
-    EXPECT_EQ(url::Origin::Create(page_url), delegate.initiating_origin());
-    EXPECT_EQ(page_url, web_contents->GetLastCommittedURL());
-  }
-}
-
 namespace {
 
 class TestEdgePlatform : public magican::edge::EdgeBrowserPlatform {
