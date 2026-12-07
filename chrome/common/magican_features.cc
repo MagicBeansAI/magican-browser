@@ -11,6 +11,8 @@ namespace chrome::features {
 // --disable-features expect.
 BASE_FEATURE(kMagicanPhase3, base::FEATURE_ENABLED_BY_DEFAULT);
 
+BASE_FEATURE(kMagicanEverydayMagic, base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kMagicanNativeAutomation, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Off until the cutover (P2-12 and the signed checkpoint).

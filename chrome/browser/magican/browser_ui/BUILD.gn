@@ -36,6 +36,7 @@ source_set("browser_ui") {
     "//base",
     "//chrome/browser:resources",
     "//chrome/browser/profiles:profile",
+    "//chrome/common:magican_features",
     "//chrome/common:magican_ui_origin",
     "//content/public/browser",
     "//content/public/common",

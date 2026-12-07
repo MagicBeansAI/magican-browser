@@ -16,6 +16,9 @@ namespace chrome::features {
 // --disable-features=MagicanPhase3 restores the Phase 1/2 surfaces.
 BASE_DECLARE_FEATURE(kMagicanPhase3);
 
+// Opt-in rollout of the packaged Everyday Magic Feed and Ear hosts.
+BASE_DECLARE_FEATURE(kMagicanEverydayMagic);
+
 // In-browser automation: the browser.sock client and the Phase 1 features
 // that replaced the Magican extension (side panel, menus, page signals, the
 // omnibox verbs). On by default in v1 (user, 3 Dec). It stays a kill switch:
