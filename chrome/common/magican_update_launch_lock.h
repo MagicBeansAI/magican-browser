@@ -6,7 +6,9 @@
 #define CHROME_COMMON_MAGICAN_UPDATE_LAUNCH_LOCK_H_
 
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/file.h>
+#include <unistd.h>
 
 // The minimal macOS C launcher owns this close-on-exec descriptor until
 // exit. It points to the outer app's parent directory, whose inode survives
@@ -19,6 +21,17 @@ static inline int MagicanUpdateFlock(int fd, int operation) {
     result = flock(fd, operation);
   } while (result < 0 && errno == EINTR);
   return result;
+}
+
+// A missing lease disables in-place updates for this process. A searchable
+// parent is enough to start a browser by pathname, even without read access.
+static inline int MagicanAcquireLaunchLock(const char* parent) {
+  int fd = open(*parent ? parent : "/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd >= 0 && MagicanUpdateFlock(fd, LOCK_SH) != 0) {
+    close(fd);
+    return -1;
+  }
+  return fd;
 }
 
 #endif  // CHROME_COMMON_MAGICAN_UPDATE_LAUNCH_LOCK_H_

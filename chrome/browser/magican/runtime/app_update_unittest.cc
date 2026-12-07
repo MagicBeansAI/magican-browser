@@ -13,6 +13,7 @@
 
 #include "base/base64.h"
 #include "base/containers/span.h"
+#include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/json/json_writer.h"
@@ -267,6 +268,22 @@ TEST(MagicanAppUpdate, LaunchAfterTheLastProcessCheckWaitsForExchange) {
   EXPECT_NE(MagicanUpdateFlock(launch.get(), LOCK_SH | LOCK_NB), 0);
   current.reset();
   EXPECT_EQ(MagicanUpdateFlock(launch.get(), LOCK_SH | LOCK_NB), 0);
+}
+
+TEST(MagicanAppUpdate, SearchableParentCanLaunchWithoutAnUpdateLock) {
+  base::ScopedTempDir parent;
+  ASSERT_TRUE(parent.CreateUniqueTempDir());
+  const auto executable = parent.GetPath().AppendASCII("Magican");
+  ASSERT_TRUE(base::WriteFile(executable, "launcher"));
+  ASSERT_TRUE(base::SetPosixFilePermissions(executable, 0700));
+  ASSERT_TRUE(base::SetPosixFilePermissions(parent.GetPath(), 0100));
+  EXPECT_EQ(access(executable.value().c_str(), X_OK), 0);
+  base::ScopedFD lock(MagicanAcquireLaunchLock(parent.GetPath().value().c_str()));
+  EXPECT_TRUE(base::SetPosixFilePermissions(parent.GetPath(), 0700));
+  if (geteuid() == 0) {
+    GTEST_SKIP() << "Root can read an execute-only directory";
+  }
+  EXPECT_FALSE(lock.is_valid());
 }
 
 TEST(MagicanAppUpdate, RetiresVerifiedStageSupersededByManualInstallOrFeed) {

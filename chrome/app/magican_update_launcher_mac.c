@@ -48,20 +48,27 @@ static void RestorePublicBundlePath(char* bundle,
   static const char kBackup[] = ".app.previous";
   const size_t length = strlen(bundle);
   const char* suffix = NULL;
+  // SAFETY: Each suffix offset is inside the NUL-terminated bundle string.
   if (length >= sizeof(kStage) - 1 &&
-      strcmp(bundle + length - (sizeof(kStage) - 1), kStage) == 0) {
+      strcmp(UNSAFE_BUFFERS(bundle + (length - (sizeof(kStage) - 1))),
+             kStage) == 0) {
     suffix = kStage;
   } else if (length >= sizeof(kBackup) - 1 &&
-             strcmp(bundle + length - (sizeof(kBackup) - 1), kBackup) == 0) {
+             strcmp(UNSAFE_BUFFERS(bundle + (length - (sizeof(kBackup) - 1))),
+                    kBackup) == 0) {
     suffix = kBackup;
   }
   if (!suffix) {
     return;
   }
+  if (strlen(executable) <= length) {
+    FailLaunch("Invalid launcher path");
+  }
   char path[PATH_MAX];
   const size_t public_length = length - strlen(suffix) + strlen(".app");
+  // SAFETY: The checked offset starts inside the NUL-terminated executable.
   const int size = snprintf(path, sizeof(path), "%.*s%s", (int)public_length,
-                            bundle, executable + length);
+                            bundle, UNSAFE_BUFFERS(executable + length));
   if (size < 0 || (size_t)size >= sizeof(path) ||
       (size_t)size >= executable_size) {
     FailLaunch("The installed launcher path is too long");
@@ -73,20 +80,9 @@ static void RestorePublicBundlePath(char* bundle,
 static int LockBundleParent(const char* parent,
                             const char* launch_path,
                             char* argv[]) {
-  int fd = open(*parent ? parent : "/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  int fd = MagicanAcquireLaunchLock(parent);
   if (fd < 0) {
-    FailLaunch("Could not open the app's parent directory");
-  }
-  if (MagicanUpdateFlock(fd, LOCK_SH) != 0) {
-    int error = errno;
-    close(fd);
-    // A volume without advisory locking can still run the browser. The
-    // updater requires a matching descriptor and offers a manual install.
-    if (error == ENOTSUP || error == EOPNOTSUPP || error == ENOSYS ||
-        error == EINVAL || error == EBADF || error == EROFS) {
-      return -1;
-    }
-    FailLaunch("Could not coordinate with the app updater");
+    return -1;
   }
 
   // The kernel may have entered the old launcher just before the exchange.
@@ -156,9 +152,7 @@ __attribute__((visibility("default"))) int main(int argc, char* argv[]) {
   if (launch_fd >= 0) {
     char descriptor[32];
     snprintf(descriptor, sizeof(descriptor), "%d", launch_fd);
-    if (setenv(MAGICAN_UPDATE_LAUNCH_LOCK_FD, descriptor, 1) != 0) {
-      FailLaunch("Could not retain the app update launch lock");
-    }
+    setenv(MAGICAN_UPDATE_LAUNCH_LOCK_FD, descriptor, 1);
   }
   void* framework =
       LoadAppLibrary(bundle, PRODUCT_FULLNAME_STRING " Framework");
