@@ -79,12 +79,13 @@ source_set("credential_store_mutation") {
   }
 }
 
-# P7-linux L11 (approved by C1): turning "start at login" on or off. Setup and
-# the shell's settings only, each after a user's click.
+# Login mutation is limited to setup and the browser's Settings owners.
 source_set("login_item_mutation") {
   visibility = [
+    "//chrome/browser/magican/desktop_retire:desktop_retire",
     "//chrome/browser/magican/os/linux:unit_tests",
     "//chrome/browser/magican/setup:setup",
+    "//chrome/browser/magican/settings:settings",
     "//chrome/browser/magican/shell:shell",
   ]
   sources = [
@@ -100,6 +101,12 @@ source_set("login_item_mutation") {
     deps = [
       "//chrome/browser/magican/os/linux:login_item",
       "//chrome/common",
+    ]
+  } else if (is_mac) {
+    sources += [ "login_item_mutation_mac.mm" ]
+    frameworks = [
+      "Foundation.framework",
+      "ServiceManagement.framework",
     ]
   }
 }

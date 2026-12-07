@@ -7,6 +7,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -14,19 +15,26 @@
 #include <vector>
 
 #include "base/barrier_callback.h"
+#include "base/environment.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
 #include "base/location.h"
 #include "base/logging.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "base/uuid.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/runtime/activation_restart.h"
@@ -37,6 +45,7 @@
 #include "chrome/browser/magican/runtime/image_update.h"
 #include "chrome/browser/magican/runtime/launch_agent_mac.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
+#include "chrome/browser/magican/runtime/port_check.h"
 #include "chrome/browser/magican/runtime/registry_digest_fetch.h"
 #include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
@@ -44,6 +53,7 @@
 #include "chrome/browser/magican/runtime/setup_plan.h"
 #include "chrome/browser/magican/runtime/setup_records.h"
 #include "chrome/browser/magican/runtime/setup_runner.h"
+#include "chrome/browser/magican/runtime/tool_runner.h"
 #include "chrome/browser/magican/runtime/uninstall_runner.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -93,7 +103,8 @@ constexpr net::NetworkTrafficAnnotationTag kHealthTrafficAnnotation =
             "on this computer unless the user configured a remote engine "
             "origin in magician.toml."
           trigger:
-            "The Magican setup page asks for the runtime status."
+            "The Magican setup page asks for the runtime status, or the "
+            "Mac menu bar refreshes its status."
           data: "None. A GET without cookies or credentials."
           destination: OTHER
           destination_other:
@@ -156,6 +167,176 @@ void ProbeHealth(network::SharedURLLoaderFactory* factory,
       kMaxHealthBodyBytes);
 }
 
+constexpr auto kSupervisorClientTimeout = base::Seconds(46);
+
+struct NativeTrayTarget {
+  base::FilePath executable;
+  base::FilePath runtime_root;
+  std::string pid;
+  std::string owner;
+};
+
+// The installed client's Unix socket checks the peer's UID, PID and
+// executable. The returned lifetime token also rules out reuse of that PID.
+std::optional<NativeTrayTarget> OwnedNativeSupervisor(
+    const RuntimeFacts& facts) {
+  const auto prefix = InstallPrefix(facts.home);
+  if (prefix.empty() || !facts.installed_by_desktop) {
+    return std::nullopt;
+  }
+  const auto executable =
+      base::MakeAbsoluteFilePath(prefix.AppendASCII("magic-supervisor.bin"));
+  if (executable.empty()) {
+    return std::nullopt;
+  }
+  SystemLaunchctlRunner launchctl;
+  const auto job = launchctl.Run({"print", ServiceTarget(geteuid())});
+  if (!job.success) {
+    return std::nullopt;
+  }
+  uint32_t pid = 0;
+  for (const auto line :
+       base::SplitStringPiece(job.output, "\n", base::TRIM_WHITESPACE,
+                              base::SPLIT_WANT_NONEMPTY)) {
+    if (line.starts_with("pid = ")) {
+      if (pid || !base::StringToUint(line.substr(6), &pid) || pid < 2) {
+        return std::nullopt;
+      }
+    }
+  }
+  if (!pid) {
+    return std::nullopt;
+  }
+  auto env = base::Environment::Create();
+  const auto runtime_root = NativeRuntimeRoot(
+      facts.config,
+      RuntimeRootDir(
+          [&env](std::string_view key) {
+            return env->GetVar(std::string(key));
+          },
+          facts.config, facts.home, SupportDirectory(facts.home)));
+  if (!runtime_root.IsAbsolute()) {
+    return std::nullopt;
+  }
+  const auto pid_arg = base::NumberToString(pid);
+  const auto identity = RunTool(
+      executable, {"client", "tray-identity", runtime_root.value(), pid_arg},
+      base::Seconds(5));
+  if (!identity.success()) {
+    return std::nullopt;
+  }
+  const auto response =
+      base::JSONReader::ReadDict(identity.out, base::JSON_PARSE_RFC);
+  const auto* owner = response ? response->FindString("owner") : nullptr;
+  if (!owner || !base::Uuid::ParseLowercase(*owner).is_valid()) {
+    return std::nullopt;
+  }
+  return NativeTrayTarget{executable, runtime_root, pid_arg, *owner};
+}
+
+bool IsTrayContainerName(std::string_view name) {
+  return !name.empty() && base::IsAsciiAlphaNumeric(name.front()) &&
+         std::ranges::all_of(name, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '_' || c == '-' ||
+                  c == '.';
+         });
+}
+
+std::optional<std::string> OwnedRunningContainer(ContainerCli& cli,
+                                                 const RuntimeFacts& facts) {
+  auto name = facts.config.container_name;
+  // Apple Container currently addresses exec by mutable name. Enable backend
+  // commands only when the tool can target the admitted immutable container.
+  if (cli.tool() != ContainerTool::kDocker || !facts.config_loads ||
+      !facts.config_file_exists || !IsTrayContainerName(name)) {
+    return std::nullopt;
+  }
+  const auto result = cli.Run(
+      {"container", "inspect", "--format", "{{.Id}}|{{.State.Status}}", name},
+      kInspectTimeout);
+  const auto state = base::TrimWhitespaceASCII(result.out, base::TRIM_ALL);
+  constexpr std::string_view kRunning = "|running";
+  if (!result.success() || !state.ends_with(kRunning)) {
+    return std::nullopt;
+  }
+  const auto id = state.substr(0, state.size() - kRunning.size());
+  if (id.size() != 64 || !std::ranges::all_of(id, base::IsHexDigit<char>)) {
+    return std::nullopt;
+  }
+  name = std::string(id);
+  if (ManagedContainerDataMount(
+          cli, name, ManagedContainerDataDir(facts.config, facts.home)) !=
+      DataMountCheck::kMatches) {
+    return std::nullopt;
+  }
+  return name;
+}
+
+std::optional<base::DictValue> ParseSupervisorReply(const ToolResult& result) {
+  if (!result.success()) {
+    return std::nullopt;
+  }
+  auto output = base::TrimWhitespaceASCII(result.out, base::TRIM_ALL);
+  if (output.starts_with("Response:")) {
+    output.remove_prefix(std::string_view("Response:").size());
+  }
+  auto reply = base::JSONReader::ReadDict(output, base::JSON_PARSE_RFC);
+  return reply && reply->FindBool("success") == true ? std::move(reply)
+                                                     : std::nullopt;
+}
+
+Reply RunBackendServiceNow(
+    RuntimeLifecycleService::BackendServiceAction action) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const RuntimeFacts facts = ReadRuntimeFacts();
+  const auto support = SupportDirectory(facts.home);
+  if (!BrowserOwnsRuntimeLifecycle(support)) {
+    return Reply(base::unexpected(kNotOwnerText));
+  }
+  if (!facts.config_loads || IsRemoteEngine(facts.config)) {
+    return Reply(base::unexpected(kNoRuntime));
+  }
+  const bool restart =
+      action == RuntimeLifecycleService::BackendServiceAction::kRestart;
+  ToolResult result;
+  std::optional<std::string> expected_owner;
+  if (facts.placement() == Placement::kNative) {
+    auto target = OwnedNativeSupervisor(facts);
+    if (!target || !BrowserOwnsRuntimeLifecycle(support)) {
+      return Reply(base::unexpected(kNoRuntime));
+    }
+    result = RunTool(
+        target->executable,
+        {"client", restart ? "tray-restart-magician" : "tray-stop-magician",
+         target->runtime_root.value(), target->pid, target->owner},
+        kSupervisorClientTimeout);
+    expected_owner = std::move(target->owner);
+  } else if (facts.placement() == Placement::kContainer) {
+    const auto tool = DetectContainerTool();
+    SystemContainerCli cli(tool, ResolveToolProgram(tool));
+    const auto target = OwnedRunningContainer(cli, facts);
+    if (!target || !BrowserOwnsRuntimeLifecycle(support)) {
+      return Reply(base::unexpected(kNoRuntime));
+    }
+    result = cli.Run({"exec", *target, "/app/magic-supervisor", "client",
+                      restart ? "restart-magician" : "stop-magician"},
+                     kSupervisorClientTimeout);
+  } else {
+    return Reply(base::unexpected(kNoRuntime));
+  }
+
+  // A fresh status read cannot prove an earlier stop. The supervisor must
+  // acknowledge the operation, otherwise report that its outcome is unknown.
+  if (const auto reply = ParseSupervisorReply(result)) {
+    const auto* owner = reply->FindString("owner");
+    if (!expected_owner || (owner && *owner == *expected_owner)) {
+      return Reply(base::Value());
+    }
+  }
+  return Reply(
+      base::unexpected("Magician backend operation was not confirmed."));
+}
+
 // What get_status reads, on its own pool task.
 struct StatusFacts {
   RuntimeFacts facts;
@@ -166,29 +347,57 @@ struct StatusFacts {
   // exposed on the network (self c1-1530 r2 m2) and whether 127.0.0.1 is
   // taken beside it (self c1-2050 r1 m1).
   ManagedContainerStatus container;
+  bool include_tray = false;
+  bool tray_lifecycle_available = false;
+  bool tray_backend_available = false;
 };
 
 // On a ThreadPool task (MayBlock), never the UI thread: the inspects, and
 // the in-process 127.0.0.1 probe.
-StatusFacts ReadStatusFacts() {
+StatusFacts ReadStatusFacts(bool include_tray) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   StatusFacts status;
   status.facts = ReadRuntimeFacts();
+  status.include_tray = include_tray;
+  const bool owns =
+      include_tray && status.facts.config_loads &&
+      !IsRemoteEngine(status.facts.config) &&
+      BrowserOwnsRuntimeLifecycle(SupportDirectory(status.facts.home));
+  if (status.facts.placement() == Placement::kNative) {
+    status.tray_lifecycle_available = owns;
+    status.tray_backend_available =
+        owns && OwnedNativeSupervisor(status.facts).has_value();
+    return status;
+  }
   if (status.facts.placement() != Placement::kContainer ||
       !status.facts.config_file_exists) {
     return status;
   }
   const ContainerTool tool = DetectContainerTool();
   status.tool = tool;
-  SystemContainerCli cli(tool, ResolveToolProgram(tool));
+  const auto program = ResolveToolProgram(tool);
+  SystemContainerCli cli(tool, program);
   SystemPortOps ports;
   status.container =
       ReadManagedContainerStatus(cli, status.facts.config, ports);
+  status.tray_lifecycle_available = owns && !program.empty();
+  status.tray_backend_available =
+      status.tray_lifecycle_available &&
+      status.container.status == ContainerStatus::kRunning &&
+      OwnedRunningContainer(cli, status.facts).has_value();
   return status;
 }
 
-void OnHealth(Placement placement,
-              RuntimeConfig config,
+base::Value StatusReply(base::DictValue status, const StatusFacts& facts) {
+  if (facts.include_tray) {
+    status.Set("tray_lifecycle_available", facts.tray_lifecycle_available);
+    status.Set("tray_backend_available", facts.tray_backend_available);
+    status.Set("tray_remote_engine", IsRemoteEngine(facts.facts.config));
+  }
+  return base::Value(std::move(status));
+}
+
+void OnHealth(StatusFacts status,
               ReplyCallback callback,
               std::vector<std::pair<int, bool>> results) {
   bool magician_healthy = false;
@@ -200,25 +409,26 @@ void OnHealth(Placement placement,
       magicutor_healthy = healthy;
     }
   }
-  std::move(callback).Run(Reply(base::Value(
-      StatusFor(placement, config, magician_healthy, magicutor_healthy))));
+  std::move(callback).Run(
+      Reply(StatusReply(StatusFor(status.facts.placement(), status.facts.config,
+                                  magician_healthy, magicutor_healthy),
+                        status)));
 }
 
 void OnStatusFacts(scoped_refptr<network::SharedURLLoaderFactory> factory,
                    ReplyCallback callback,
                    StatusFacts status) {
-  const Placement placement = status.facts.placement();
-  if (placement == Placement::kContainer) {
-    std::move(callback).Run(Reply(base::Value(ContainerStatusFor(
-        status.tool, status.container, status.facts.config))));
+  if (status.facts.placement() == Placement::kContainer) {
+    std::move(callback).Run(Reply(StatusReply(
+        ContainerStatusFor(status.tool, status.container, status.facts.config),
+        status)));
     return;
   }
-  const RuntimeConfig& config = status.facts.config;
-  const GURL magician = MagicianHealthUrl(config);
-  const GURL magicutor = MagicutorHealthUrl(config);
+  const GURL magician = MagicianHealthUrl(status.facts.config);
+  const GURL magicutor = MagicutorHealthUrl(status.facts.config);
   // Both checks run at once, as check_local_services joins them.
   const auto barrier = base::BarrierCallback<std::pair<int, bool>>(
-      2, base::BindOnce(&OnHealth, placement, config, std::move(callback)));
+      2, base::BindOnce(&OnHealth, std::move(status), std::move(callback)));
   ProbeHealth(factory.get(), magician,
               base::BindOnce(
                   [](base::RepeatingCallback<void(std::pair<int, bool>)> done,
@@ -881,7 +1091,8 @@ void RuntimeLifecycleService::Run(
       // Off the lifecycle sequence, so a hung command cannot stall it
       // (self r2 m3).
       if (!base::ThreadPool::PostTaskAndReplyWithResult(
-              FROM_HERE, kBlockingTraits, base::BindOnce(&ReadStatusFacts),
+              FROM_HERE, kBlockingTraits,
+              base::BindOnce(&ReadStatusFacts, /*include_tray=*/false),
               base::BindOnce(
                   &OnStatusFacts, std::move(url_loader_factory),
                   base::BindOnce(&RuntimeLifecycleService::OnStatusRead,
@@ -949,6 +1160,40 @@ void RuntimeLifecycleService::Run(
       std::move(callback),
       base::BindOnce(&RuntimeLifecycleService::RunCommandLeased,
                      weak_factory_.GetWeakPtr(), command, std::move(to_free)));
+}
+
+void RuntimeLifecycleService::ReadTrayStatus(
+    scoped_refptr<network::SharedURLLoaderFactory> factory,
+    ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, kBlockingTraits,
+      base::BindOnce(&ReadStatusFacts, /*include_tray=*/true),
+      base::BindOnce(&OnStatusFacts, std::move(factory), std::move(callback)));
+}
+
+void RuntimeLifecycleService::RunBackendService(BackendServiceAction action,
+                                                ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (busy_) {
+    std::move(callback).Run(Reply(base::unexpected(kBusyText)));
+    return;
+  }
+  busy_ = true;
+  RunMutation(std::move(callback),
+              base::BindOnce(&RuntimeLifecycleService::RunBackendServiceLeased,
+                             weak_factory_.GetWeakPtr(), action));
+}
+
+void RuntimeLifecycleService::RunBackendServiceLeased(
+    BackendServiceAction action,
+    ReplyCallback callback) {
+  if (!task_runner_->PostTaskAndReplyWithResult(
+          FROM_HERE, base::BindOnce(&RunBackendServiceNow, action),
+          base::BindOnce(&RuntimeLifecycleService::OnCommandDone,
+                         weak_factory_.GetWeakPtr(), std::move(callback)))) {
+    EndMutation();
+  }
 }
 
 void RuntimeLifecycleService::RunCommandLeased(LifecycleCommand command,
@@ -1243,9 +1488,12 @@ void RuntimeLifecycleService::OnRemoteDigest(std::string image,
         FROM_HERE, std::move(registry_fetch_));
   }
   // An update only when no local digest is the remote one (self r2 m1).
-  update_reads_.Finish(Reply(
-      base::Value(UpdateStateValue(LocalDigestFor(local, remote_digest),
-                                   remote_digest, image, base::Time::Now()))));
+  const std::string local_digest = LocalDigestFor(local, remote_digest);
+  update_reads_.Finish(Reply(base::Value(
+      UpdateStateValue(local_digest, remote_digest, image, base::Time::Now())
+          .Set(
+              "container_digest_checked",
+              IsSha256Digest(local_digest) && IsSha256Digest(remote_digest)))));
 }
 
 void RuntimeLifecycleService::RunSetup(LifecycleCommand command,

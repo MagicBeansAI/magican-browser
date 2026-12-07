@@ -1615,12 +1615,16 @@ std::optional<Doc> ReadGeneralPreferences(std::string_view on_disk) {
 }
 
 std::optional<bool> ReadGeneralBoolean(std::string_view on_disk,
-                                       std::string_view key) {
+                                       std::string_view key,
+                                       std::optional<bool> fallback = true) {
   const auto doc = ReadGeneralPreferences(on_disk);
   if (!doc) {
     return std::nullopt;
   }
-  bool enabled = true;
+  if (!FindField(*doc, "general", key)) {
+    return fallback;
+  }
+  bool enabled = false;
   if (!ApplyBool(*doc, &enabled, "general", key)) {
     return std::nullopt;
   }
@@ -1628,6 +1632,16 @@ std::optional<bool> ReadGeneralBoolean(std::string_view on_disk,
 }
 
 }  // namespace
+
+std::optional<bool> ReadLaunchAtLogin(std::string_view on_disk) {
+  return ReadGeneralBoolean(on_disk, "launch_at_login", std::nullopt);
+}
+
+bool ShouldReconcileLaunchAtLogin(std::optional<bool> requested,
+                                  std::optional<bool> applied,
+                                  bool retirement_changed_login_item) {
+  return requested && (requested != applied || retirement_changed_login_item);
+}
 
 std::optional<bool> ReadPreventSleep(std::string_view on_disk) {
   return ReadGeneralBoolean(on_disk, "prevent_sleep");

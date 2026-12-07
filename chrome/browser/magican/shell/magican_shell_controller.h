@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_SHELL_CONTROLLER_H_
 #define CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_SHELL_CONTROLLER_H_
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -12,9 +13,11 @@
 #include <string_view>
 #include <vector>
 
+#include "base/containers/flat_map.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/shell/magican_tray.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
@@ -56,7 +59,6 @@ class MagicanQuickBox;
 class NotchGeometrySource;
 class NotchOrbAcquisition;
 class OrbSession;
-class TrayActionHandler;
 
 // Magican: the browser-process owner of Magican's desktop surfaces when every
 // window is closed (Study 4, "One app"). Today it owns the menu-bar item, the
@@ -243,6 +245,11 @@ class MagicanShellController : public ProfileManagerObserver,
   void FinishTrayLifecycle(uint64_t generation, const char* command_name,
                            bool ok);
   void RefreshTrayStatus();
+#if BUILDFLAG(IS_MAC)
+  void RefreshTraySurfaceActions();
+  void ApplyTrayRuntimeAvailability(bool lifecycle, bool backend);
+  void RunTrayBackend(bool restart);
+#endif
   void ApplyTrayStatusLabels(std::u16string status, std::u16string runtime);
   // Opens the link HandleAttentionDeepLink() held, now that the shell has a
   // profile. Posted by Start().
@@ -267,7 +274,6 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<NotchOrbAcquisition> orb_window_;
   std::unique_ptr<NotchGeometrySource> orb_geometry_;
   std::unique_ptr<OrbSession> orb_session_;
-  std::unique_ptr<TrayActionHandler> tray_actions_;
   std::unique_ptr<MagicanQuickBox> quick_box_;
   // Created on the first attention request.
   std::unique_ptr<MagicanAttentionWindow> attention_window_;
@@ -288,6 +294,23 @@ class MagicanShellController : public ProfileManagerObserver,
   TrayMenu::DutyId surface_duty_;
   int status_command_id_ = 0;
   int runtime_command_id_ = 0;
+#if BUILDFLAG(IS_MAC)
+  struct OrbTrayAdmission {
+    std::string lease;
+    bool visible = false;
+    bool paused = false;
+    bool armed = false;
+
+    bool operator==(const OrbTrayAdmission&) const = default;
+  };
+  OrbTrayAdmission next_orb_menu_;
+  OrbTrayAdmission rendered_orb_menu_;
+  base::flat_map<TrayAction, int> tray_action_ids_;
+  std::array<int, 3> lifecycle_command_ids_{};
+  int tray_orb_status_id_ = 0;
+  int tray_update_status_id_ = 0;
+  base::RepeatingTimer tray_status_timer_;
+#endif
   int pending_approval_count_ = 0;
 #if BUILDFLAG(IS_LINUX)
   // Created by Start() and gone by Stop(): they hold the profile.

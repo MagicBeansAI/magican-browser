@@ -589,6 +589,28 @@ bool Supervise(Channel& channel,
       HostSpeechClient(HostSpeechOperation::kSynthesize, speech_wake),
   };
 
+  const auto refresh_tray_orb = [&] {
+    if (!duty_queue || orb_lease.empty()) {
+      return true;
+    }
+    auto result = request_voice.Run("surface.orb.tray",
+                                    base::DictValue()
+                                        .Set("label", "magician-notch-orb")
+                                        .Set("lease", orb_lease));
+    duty_queue->SetOrbTrayStatus(
+        result && result->kind == Message::Kind::kResult ? &result->payload
+                                                         : nullptr,
+        voice.CanTalkFromOrbTray(), voice.OwnsOrbWake(), share_foreground);
+    return result.has_value();
+  };
+  base::ScopedClosureRunner disconnect_tray_orb;
+  if (connected && duty_queue && !orb_lease.empty()) {
+    PublishOrbTrayQueue(duty_queue);
+    disconnect_tray_orb.ReplaceClosure(
+        base::BindOnce(&PublishOrbTrayQueue, nullptr));
+    connected = refresh_tray_orb();
+  }
+
   auto next_ping = base::TimeTicks::Now() + kPingInterval;
   bool assist_watch_down = false;
   const auto dispatch_screen_action = [&](base::DictValue body) {
@@ -865,7 +887,46 @@ bool Supervise(Channel& channel,
               !host::HostGatewayServing()) {
             request->body.Set("running", false);
           }
+          const bool orb_tray = request->method == "surface.orb.tray";
+          bool enable_saved_wake = false;
+          if (orb_tray) {
+            const auto* command = request->body.FindString("command");
+            if (!command ||
+                (*command == "talk" && !voice.CanTalkFromOrbTray()) ||
+                (*command == "pause" && !voice.OwnsOrbWake()) ||
+                (*command == "arm" && !voice.OwnsOrbWake() &&
+                 !share_foreground) ||
+                (share_foreground &&
+                 (!host::HostGatewayServing() ||
+                  !host::BrowserOwnsHostGateway(
+                      host::ResolveGatewayRuntimeRoot()))) ||
+                (engine_scope_status && engine_scope_status->data.load() !=
+                                            EngineScopeState::kCurrent)) {
+              continue;
+            }
+            enable_saved_wake = *command == "arm" && share_foreground &&
+                                !voice.OwnsOrbWake() &&
+                                request->body.FindBool("expected") == false;
+          }
           auto result = forward_duty(*request);
+          if (orb_tray) {
+            if (enable_saved_wake && result &&
+                result->kind == Message::Kind::kResult) {
+              settings::OrbSettingsPatch patch;
+              patch.enabled = true;
+              if (!settings::SaveOrbSettingsPatch(
+                      settings::ConfigPathForHome(base::GetHomeDir(), "macos"),
+                      patch)) {
+                LOG(WARNING) << "Magican tray could not enable Orb wake";
+              }
+            }
+            duty_queue->SetOrbTrayStatus(
+                result && result->kind == Message::Kind::kResult
+                    ? &result->payload
+                    : nullptr,
+                voice.CanTalkFromOrbTray(), voice.OwnsOrbWake(),
+                share_foreground);
+          }
           if (request->reply) {
             const int status = !result                                  ? 503
                                : result->kind == Message::Kind::kResult ? 200
@@ -934,11 +995,15 @@ bool Supervise(Channel& channel,
     if (!refresh_permissions() || !refresh_notification_preference()) {
       break;
     }
+    if (!refresh_tray_orb()) {
+      break;
+    }
     next_ping = base::TimeTicks::Now() + kPingInterval;
   }
   overlay->Abandon();
   voice.ReleaseTutorFocus();
 
+  disconnect_tray_orb.RunAndReset();
   disconnect_duties.RunAndReset();
   disconnect_notch.RunAndReset();
   for (auto& slot : speech) {

@@ -19,8 +19,14 @@
 #include "build/build_config.h"
 
 #if BUILDFLAG(IS_MAC)
+#include "base/task/thread_pool.h"
+#include "base/threading/sequence_bound.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/common/headless_gate.h"
+#include "chrome/browser/magican/os/login_item_mutation.h"
+#include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_server.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #endif
@@ -30,8 +36,65 @@ namespace magican::settings {
 namespace {
 
 #if BUILDFLAG(IS_MAC)
+// A bounded read on the Settings owner's worker handles both socket writers
+// and changes from Settings. Keep a pending OS approval or a manual removal
+// from triggering a new registration every tick.
+class LaunchAtLoginWatcher {
+ public:
+  explicit LaunchAtLoginWatcher(base::FilePath config)
+      : config_(std::move(config)) {}
+
+  void Start() {
+    if (os::BrowserLoginItemMutation().Availability() !=
+        os::OsAvailability::kSupported) {
+      return;
+    }
+    Apply();
+    timer_.Start(FROM_HERE, base::Seconds(2), this,
+                 &LaunchAtLoginWatcher::Apply);
+  }
+
+ private:
+  void Apply() {
+    const auto document = ReadConfigFile(config_);
+    const auto requested =
+        document ? ReadLaunchAtLogin(*document) : std::nullopt;
+    const auto adoption = os::MacLoginItemAdoptionGeneration();
+    if (!ShouldReconcileLaunchAtLogin(requested, applied_,
+                                      adoption != applied_adoption_)) {
+      return;
+    }
+    // Give a transient Service Management failure time to settle. A new
+    // preference always takes precedence over a pending retry.
+    if (requested == attempted_ && adoption == attempted_adoption_ &&
+        base::TimeTicks::Now() < retry_at_) {
+      return;
+    }
+    applied_.reset();
+    attempted_ = requested;
+    attempted_adoption_ = adoption;
+    auto result = os::BrowserLoginItemMutation().SetEnabled(*requested);
+    if (result.has_value()) {
+      applied_ = requested;
+      applied_adoption_ = adoption;
+    } else {
+      retry_at_ = base::TimeTicks::Now() + base::Minutes(1);
+      LOG(WARNING) << "Magican Settings could not apply Launch at login";
+    }
+  }
+
+  const base::FilePath config_;
+  std::optional<bool> applied_;
+  std::optional<bool> attempted_;
+  uint64_t applied_adoption_ = 0;
+  uint64_t attempted_adoption_ = 0;
+  base::TimeTicks retry_at_;
+  base::RepeatingTimer timer_;
+};
+
 struct Service {
   std::unique_ptr<SettingsServer> server;
+  base::SequenceBound<LaunchAtLoginWatcher> login_item;
   base::CallbackListSubscription on_terminating;
 };
 
@@ -96,6 +159,10 @@ void MaybeStartSettingsBridge() {
   }
   auto service = std::make_unique<Service>();
   service->server = std::move(server);
+  service->login_item = base::SequenceBound<LaunchAtLoginWatcher>(
+      base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock()}),
+      config_path);
+  service->login_item.AsyncCall(&LaunchAtLoginWatcher::Start);
   service->on_terminating =
       browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
   Slot() = std::move(service);

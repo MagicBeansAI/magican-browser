@@ -140,6 +140,8 @@ class VoiceCheckpoint {
   void OnMicrophoneStatus(std::string_view status);
   void Control(VoiceControl control);
   bool active() const;
+  bool CanTalkFromOrbTray() const;
+  bool OwnsOrbWake() const;
   void EnableDropSpeech(base::RepeatingClosure wake);
 
  private:

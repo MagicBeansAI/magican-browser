@@ -195,6 +195,22 @@ TEST(MagicanTrayTest, ActionMayRemoveItsDuty) {
   EXPECT_THAT(menu.Layout(), IsEmpty());
 }
 
+TEST(MagicanTrayTest, DisabledRowsRefuseOldMenuCommands) {
+  TrayMenu menu;
+  int actions = 0;
+  const auto duty = menu.AddDuty(
+      {TrayItem(TraySlot::kScreen, u"Screenshot + Ask",
+                base::BindLambdaForTesting([&]() { ++actions; }))});
+  menu.SetOwned(duty, true);
+  const int id = menu.CommandIdsFor(duty).front();
+  EXPECT_TRUE(menu.SetEnabled(id, false));
+  EXPECT_FALSE(menu.Execute(id));
+  EXPECT_EQ(actions, 0);
+  EXPECT_TRUE(menu.SetEnabled(id, true));
+  EXPECT_TRUE(menu.Execute(id));
+  EXPECT_EQ(actions, 1);
+}
+
 TEST(MagicanTrayTest, PendingApprovalTitle) {
   // Desktop: empty for zero, else the number (tray.rs:717-721).
   EXPECT_EQ(u"", PendingApprovalTitle(0));

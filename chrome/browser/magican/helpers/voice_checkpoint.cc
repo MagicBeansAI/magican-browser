@@ -1153,6 +1153,15 @@ bool VoiceCheckpoint::PollOrb(const Request& request) {
   return true;
 }
 
+bool VoiceCheckpoint::CanTalkFromOrbTray() const {
+  return active_ && transport_ && !microphone_yielded_ && !pending_stop_ &&
+         !capturing_;
+}
+
+bool VoiceCheckpoint::OwnsOrbWake() const {
+  return active_ && duty_ == "wake";
+}
+
 void VoiceCheckpoint::OnOrbControl(std::string_view command,
                                    const base::DictValue& payload) {
   if (command == "orb_dock_placement" || command == "orb_reset_home") {

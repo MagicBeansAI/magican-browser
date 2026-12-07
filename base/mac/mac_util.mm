@@ -72,7 +72,8 @@ class LoginItemsFileList {
   // retained reference to it. Caller is responsible for releasing the
   // reference.
   apple::ScopedCFTypeRef<LSSharedFileListItemRef> GetLoginItemForApp(
-      NSURL* url) {
+      NSURL* url,
+      bool* snapshot_read = nullptr) {
     DCHECK(login_items_) << "Initialize() failed or not called.";
 
 #pragma clang diagnostic push  // https://crbug.com/1154377
@@ -81,6 +82,12 @@ class LoginItemsFileList {
         LSSharedFileListCopySnapshot(login_items_.get(), /*inList=*/nullptr));
 #pragma clang diagnostic pop
 
+    if (snapshot_read) {
+      *snapshot_read = !!login_items_array;
+    }
+    if (!login_items_array) {
+      return {};
+    }
     for (CFIndex i = 0; i < CFArrayGetCount(login_items_array.get()); ++i) {
       LSSharedFileListItemRef item =
           (LSSharedFileListItemRef)CFArrayGetValueAtIndex(
@@ -178,22 +185,38 @@ bool AddToLoginItems(const FilePath& app_bundle_file_path,
   return true;
 }
 
-void RemoveFromLoginItems(const FilePath& app_bundle_file_path) {
+std::optional<bool> HasLoginItemForPath(const FilePath& app_bundle_file_path) {
   LoginItemsFileList login_items;
   if (!login_items.Initialize()) {
-    return;
+    return std::nullopt;
+  }
+  bool snapshot_read = false;
+  const bool present = !!login_items.GetLoginItemForApp(
+      base::apple::FilePathToNSURL(app_bundle_file_path), &snapshot_read);
+  return snapshot_read ? std::optional(present) : std::nullopt;
+}
+
+void RemoveFromLoginItems(const FilePath& app_bundle_file_path) {
+  RemoveLoginItemForPath(app_bundle_file_path);
+}
+
+bool RemoveLoginItemForPath(const FilePath& app_bundle_file_path) {
+  LoginItemsFileList login_items;
+  if (!login_items.Initialize()) {
+    return false;
   }
 
-  NSURL* app_bundle_url = base::apple::FilePathToNSURL(app_bundle_file_path);
-  apple::ScopedCFTypeRef<LSSharedFileListItemRef> item =
-      login_items.GetLoginItemForApp(app_bundle_url);
-  if (!item.get()) {
-    return;
+  bool snapshot_read = false;
+  auto item = login_items.GetLoginItemForApp(
+      base::apple::FilePathToNSURL(app_bundle_file_path), &snapshot_read);
+  if (!item) {
+    return snapshot_read;
   }
 
 #pragma clang diagnostic push  // https://crbug.com/1154377
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-  LSSharedFileListItemRemove(login_items.GetLoginFileList(), item.get());
+  return LSSharedFileListItemRemove(login_items.GetLoginFileList(),
+                                    item.get()) == noErr;
 #pragma clang diagnostic pop
 }
 

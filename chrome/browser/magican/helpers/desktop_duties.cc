@@ -40,6 +40,7 @@ struct Registration {
   ScreenCaptureStager stager GUARDED_BY(lock);
   OpenDesktopPath open GUARDED_BY(lock);
   PublishPendingApprovalCount count GUARDED_BY(lock);
+  scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   scoped_refptr<base::SingleThreadTaskRunner> ui GUARDED_BY(lock);
 };
 
@@ -65,6 +66,33 @@ DesktopDutyQueue::DesktopDutyQueue(std::string orb_lease,
       orb_lease_(std::move(orb_lease)),
       notify_lease_(std::move(notify_lease)) {}
 DesktopDutyQueue::~DesktopDutyQueue() = default;
+
+void DesktopDutyQueue::SetOrbTrayStatus(const base::DictValue* snapshot,
+                                        bool talk_ready,
+                                        bool wake_owned,
+                                        bool can_change_wake_preference) {
+  base::AutoLock lock(lock_);
+  orb_tray_status_.reset();
+  const auto* status = snapshot ? snapshot->FindString("status") : nullptr;
+  if (!connected_ || orb_lease_.empty() || !status || status->size() > 128) {
+    return;
+  }
+  orb_tray_status_ = OrbTrayStatus{
+      .lease = orb_lease_,
+      .status = *status,
+      .visible = snapshot->FindBool("visible").value_or(false),
+      .paused = snapshot->FindBool("paused").value_or(false),
+      .armed = snapshot->FindBool("armed").value_or(false),
+      .can_talk = talk_ready && snapshot->FindBool("can_talk").value_or(false),
+      .can_pause =
+          wake_owned && snapshot->FindBool("can_pause").value_or(false),
+      .can_arm = can_change_wake_preference || wake_owned};
+}
+
+std::optional<OrbTrayStatus> DesktopDutyQueue::ReadOrbTrayStatus() {
+  base::AutoLock lock(lock_);
+  return connected_ ? orb_tray_status_ : std::nullopt;
+}
 
 void DesktopDutyQueue::EnableScreenActions(std::string hud, std::string picker) {
   base::AutoLock lock(lock_);
@@ -432,6 +460,61 @@ bool TriggerDesktopScreenAction(ScreenAction action) {
 bool DesktopScreenActionAvailable(ScreenAction action) {
   const auto queue = ScreenQueue();
   return queue && queue->SupportsScreenAction(action);
+}
+
+namespace {
+
+scoped_refptr<DesktopDutyQueue> OrbTrayQueue() {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  return registration.orb_tray_queue;
+}
+
+}  // namespace
+
+void PublishOrbTrayQueue(scoped_refptr<DesktopDutyQueue> queue) {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  registration.orb_tray_queue = std::move(queue);
+}
+
+std::optional<OrbTrayStatus> GetOrbTrayStatus() {
+  auto queue = OrbTrayQueue();
+  return queue ? queue->ReadOrbTrayStatus() : std::nullopt;
+}
+
+bool TriggerOrbTrayAction(OrbTrayAction action,
+                          std::string_view rendered_lease,
+                          bool expected) {
+  auto queue = OrbTrayQueue();
+  auto status = queue ? queue->ReadOrbTrayStatus() : std::nullopt;
+  if (!status || status->lease != rendered_lease) {
+    return false;
+  }
+  const char* command = nullptr;
+  switch (action) {
+    case OrbTrayAction::kToggleVisibility:
+      command = status->visible == expected ? "toggle" : nullptr;
+      break;
+    case OrbTrayAction::kTalk:
+      command = status->can_talk ? "talk" : nullptr;
+      break;
+    case OrbTrayAction::kPauseOrResume:
+      command =
+          status->can_pause && status->paused == expected ? "pause" : nullptr;
+      break;
+    case OrbTrayAction::kArmOrRest:
+      command = status->can_arm && status->armed == expected ? "arm" : nullptr;
+      break;
+  }
+  return command && queue->Push({"surface.orb.tray",
+                                 base::DictValue()
+                                     .Set("label", "magician-notch-orb")
+                                     .Set("lease", queue->ShellLease(false))
+                                     .Set("command", command)
+                                     .Set("expected", expected),
+                                 base::TimeTicks::Now() + base::Seconds(2),
+                                 {}});
 }
 
 bool DesktopScreenActionsAvailable() {
