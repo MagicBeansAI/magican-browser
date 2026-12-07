@@ -68,7 +68,8 @@ fail as missing resources. The frameless `/everyday-magic` page and Ear
 load from the Magician unified-ui bundle.
 
 The made-frame posts ready after the enforced CSP violation from its
-`blob:` child probe. The host keeps the static offer visible until ready.
+`blob:` child probe. The probe accepts Chromium's bare `blob` report and
+`blob:` URLs. The host keeps the static offer visible until ready.
 The inner `srcdoc` runs with `sandbox="allow-scripts"`. YouTube messaging
 from `chrome-untrusted:` is unverified. A player that sends no messages
 can play without providing playback signals.

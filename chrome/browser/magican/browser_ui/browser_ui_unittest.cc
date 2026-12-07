@@ -88,8 +88,9 @@ TEST(MagicanBrowserUiTest, MadeFrameUsesOnlyTheEnginePolicy) {
   const auto document =
       ReadEverydayMagicFrameDocument(PackagedUrl("/everyday-magic/made-frame"));
   ASSERT_TRUE(document);
-  EXPECT_EQ(1778u, document->body.size());
+  EXPECT_EQ(1798u, document->body.size());
   EXPECT_TRUE(document->body.contains("securitypolicyviolation"));
+  EXPECT_TRUE(document->body.contains("b!==\"blob\""));
   EXPECT_FALSE(document->body.contains("loaded"));
   EXPECT_EQ(
       "default-src 'none'; script-src 'unsafe-inline'; style-src "

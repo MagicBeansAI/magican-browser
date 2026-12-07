@@ -88,8 +88,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
 
   static bool IsSupported(Profile* profile);
 
-  // Attaches a main-frame navigation throttle when `registry` belongs to a
-  // Magican side-panel WebContents.
+  // Attaches the panel throttle to main-frame navigations and to child
+  // navigations while the panel is showing the Everyday Magic Ear.
   static void MaybeAddNavigationThrottle(
       content::NavigationThrottleRegistry& registry);
 

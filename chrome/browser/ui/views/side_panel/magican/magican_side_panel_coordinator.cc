@@ -264,11 +264,21 @@ bool MagicanSidePanelCoordinator::IsSupported(Profile* profile) {
 void MagicanSidePanelCoordinator::MaybeAddNavigationThrottle(
     content::NavigationThrottleRegistry& registry) {
   content::NavigationHandle& handle = registry.GetNavigationHandle();
-  if (!handle.IsInPrimaryMainFrame() && !handle.IsInPrerenderedMainFrame()) {
+  auto* contents = handle.GetWebContents();
+  if (!MagicanSidePanelTag::FromWebContents(contents)) {
     return;
   }
-  if (!MagicanSidePanelTag::FromWebContents(handle.GetWebContents())) {
+  if (!handle.IsInPrimaryMainFrame() && !handle.IsInPrerenderedMainFrame()) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    // The Ear confines its children even when a navigation, such as srcdoc,
+    // commits without a URL loader. Other panel documents keep the usual
+    // main-frame scope.
+    if (!magican::browser_ui::IsEverydayMagicEarDocument(*contents)) {
+      return;
+    }
+#else
     return;
+#endif
   }
   registry.AddThrottle(
       std::make_unique<MagicanSidePanelNavigationThrottle>(registry));
