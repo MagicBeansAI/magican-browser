@@ -53,6 +53,7 @@ struct ContainerCreateConfig {
   std::string name;
   // runtime_root_dir(), bind-mounted at /data by the keyring's launch args.
   base::FilePath data_dir;
+  std::string update_label;
   uint16_t magician_port = 3002;
   uint16_t magicutor_port = 3003;
   // network.expose_lan: Magician's port on every interface
@@ -301,6 +302,20 @@ inline constexpr base::TimeDelta kAdminScriptTimeout = base::Minutes(10);
 ContainerResult RemoveContainerForReplace(ContainerCli& cli,
                                           std::string_view name,
                                           ContainerStatus status);
+
+// What RecreateContainer does after RemoveContainerForReplace succeeded
+// (container_create_internal.h), and the image update's replace after its
+// own removal (container_update.h): kAfterRemovePause, then the port
+// pre-flight (PreflightPorts), then the stage's `run`. A refusal, or the
+// managed container running again by then (which only another create under
+// this lease could do): no `run`. The caller holds the lease. `stage` is
+// destroyed on return, so its env-file is gone on every path. Blocking.
+ContainerStartResult RunStagedCreateAfterRemoval(
+    ContainerCli& cli,
+    ContainerCreateHost& host,
+    PortOps& ports,
+    const RuntimeConfig& config,
+    std::unique_ptr<ContainerCreateStage> stage);
 
 // The progress hook of a step: Tauri's ProgressCallback(fraction, message).
 using CreateProgress = base::FunctionRef<void(double, std::string_view)>;

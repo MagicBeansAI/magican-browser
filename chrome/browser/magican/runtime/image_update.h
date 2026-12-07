@@ -128,6 +128,78 @@ std::string LastCheckedText(base::Time now);
 // Whether `digest` is `sha256:` and 64 lowercase hex digits (self r1 m5).
 bool IsSha256Digest(std::string_view digest);
 
+// The image update's refusals, as one rule for the check and the apply (R1
+// design, section 4). Tauri decided them twice, in check_container_update
+// and in perform_container_update (updater.rs:87-92, 118-143); here both
+// read this. The check turns any refusal into no container_update and keeps
+// its own error for the first; the apply answers the text.
+enum class ImageUpdateRefusal {
+  // Nothing refuses the update.
+  kNone,
+  // Tauri would hold no container runtime: no magician.toml, a stack it
+  // does not manage, or a remote engine (activation_restart.h).
+  kNoRuntime,
+  // magician.toml does not load, so the container's name and image are not
+  // the file's.
+  kConfigUnreadable,
+  // The managed container does not exist.
+  kNoContainer,
+  // The configured image is pinned by a digest, so no pull changes it.
+  kPinnedByDigest,
+  // The container was created from another image than the configured one.
+  kOtherImage,
+};
+
+// What the rule reads: whether Tauri would hold a container runtime
+// (HasContainerRuntime), whether magician.toml loaded (RuntimeFacts), and
+// the managed container's record of itself (ContainerRecord), if it has one.
+struct ImageUpdateSubject {
+  bool has_runtime = false;
+  bool config_loads = false;
+  bool has_container = false;
+  std::string_view recorded_image;
+  std::string_view configured_image;
+};
+
+// The rule's first two answers, which need no CLI: who reads the record
+// asks them before any inspect runs.
+ImageUpdateRefusal ImageUpdateFactsRefusal(bool has_runtime,
+                                           bool config_loads);
+
+// The whole rule, in the order Tauri's apply asks it (updater.rs:129-143):
+// the runtime and the file, then the container, the digest pin and the
+// image its record names.
+ImageUpdateRefusal ImageUpdateRefusalFor(const ImageUpdateSubject& subject);
+
+// managed_container_image_matches (setup.rs:321-330): the record names no
+// image, the configured reference, or the legacy tag an older Desktop
+// updater started a recovered backend under.
+bool ManagedContainerImageMatches(std::string_view current,
+                                  std::string_view configured);
+
+// "No runtime available": Tauri's answer to a runtime command when it holds
+// no container runtime (commands.rs:1847 for start_container, :1886 for
+// stop_container). The design gives the check's error and the apply's the
+// same text (R1 design, section 4); Tauri's apply said "This Desktop does
+// not manage the selected backend container" (updater.rs:118-120).
+inline constexpr char kImageUpdateNoRuntimeError[] = "No runtime available";
+// Worded as RecreateLoopbackRefusal's (container_runtime.h): a file that
+// does not load would update a container the defaults name.
+inline constexpr char kImageUpdateConfigError[] =
+    "Nothing was updated: magician.toml could not be read. Fix it, then try "
+    "again.";
+inline constexpr char kImageUpdateNoContainerError[] =
+    "Install the managed backend before updating it";
+inline constexpr char kImageUpdatePinnedError[] =
+    "This container image is pinned by digest. Change the configured image "
+    "to update it.";
+inline constexpr char kImageUpdateOtherImageError[] =
+    "The current backend uses a different image. Run setup to change the "
+    "image.";
+
+// The apply's text for a refusal; empty for kNone.
+std::string_view ImageUpdateRefusalText(ImageUpdateRefusal refusal);
+
 // UpdateState (updater.rs:15-29): container_update when both digests are
 // known and differ; empty means unknown, as Tauri's unwrap_or_default. A
 // digest that is not IsSha256Digest is unknown too, so registry or CLI

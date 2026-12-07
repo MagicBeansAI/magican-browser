@@ -95,6 +95,11 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
             LifecycleCommand::kGetEnvironmentSnapshot);
   EXPECT_EQ(LifecycleCommandFromName("save_environment_value"),
             LifecycleCommand::kSaveEnvironmentValue);
+  EXPECT_EQ(LifecycleCommandFromName("perform_update"),
+            LifecycleCommand::kPerformUpdate);
+  // The app update's own command comes with that update (R1 design, slice 6).
+  EXPECT_FALSE(
+      LifecycleCommandFromName("perform_app_update").has_value());
   // It answers a value whole, so it is not ported (env_file.h).
   EXPECT_FALSE(
       LifecycleCommandFromName("reveal_environment_value").has_value());
@@ -127,6 +132,8 @@ TEST(MagicanLifecycleCommands, StateChangingCommandsNeedAClick) {
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetUninstallDataPaths));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetEnvironmentSnapshot));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kSaveEnvironmentValue));
+  // It pulls an image and replaces the managed backend.
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kPerformUpdate));
 }
 
 // Settings' Environment card (Settings.svelte:1069,1171,1190,1217): the
@@ -341,6 +348,66 @@ TEST(MagicanLifecycleCommands, RecreateLoopbackTakesNothingButAClick) {
   EXPECT_EQ(activation.consumed, 3);
 }
 
+// perform_update {updateType} (commands.rs:1530-1537): "container", "app"
+// or "all", one key and nothing else, and a click, which only a valid call
+// spends. Tauri answers "Unknown update type" at run time; here another word
+// is an argument refusal, so it costs no click.
+TEST(MagicanLifecycleCommands, PerformUpdateTakesItsTypeAndAClick) {
+  const auto typed = [](const char* word) {
+    return base::Value(base::DictValue().Set("updateType", word));
+  };
+  const base::Value container = typed("container");
+  const base::Value app = typed("app");
+  const base::Value all = typed("all");
+  EXPECT_EQ(ParseUpdateTypeArgs(&container), UpdateType::kContainer);
+  EXPECT_EQ(ParseUpdateTypeArgs(&app), UpdateType::kApp);
+  EXPECT_EQ(ParseUpdateTypeArgs(&all), UpdateType::kAll);
+  const base::Value empty(base::Value::Type::DICT);
+  EXPECT_FALSE(ParseUpdateTypeArgs(nullptr).has_value());
+  EXPECT_FALSE(ParseUpdateTypeArgs(&empty).has_value());
+  // Another word, in any case; Tauri's snake_case key; a second key; a value
+  // that is not a string; a list.
+  EXPECT_FALSE(ParseUpdateTypeArgs(&typed("Container")).has_value());
+  EXPECT_FALSE(ParseUpdateTypeArgs(&typed("images")).has_value());
+  EXPECT_FALSE(ParseUpdateTypeArgs(&typed("")).has_value());
+  const base::Value snake(base::DictValue().Set("update_type", "container"));
+  EXPECT_FALSE(ParseUpdateTypeArgs(&snake).has_value());
+  const base::Value twice(base::DictValue()
+                              .Set("updateType", "all")
+                              .Set("extra", 1));
+  EXPECT_FALSE(ParseUpdateTypeArgs(&twice).has_value());
+  const base::Value number(base::DictValue().Set("updateType", 1));
+  EXPECT_FALSE(ParseUpdateTypeArgs(&number).has_value());
+  const base::Value list(base::ListValue().Append("container"));
+  EXPECT_FALSE(ParseUpdateTypeArgs(&list).has_value());
+
+  Activation activation{.granted = false};
+  EXPECT_EQ(Decide("perform_update", nullptr, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(Decide("perform_update", &empty, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(activation.consumed, 0);
+  EXPECT_EQ(Decide("perform_update", &container, activation),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  EXPECT_EQ(activation.consumed, 1);
+  activation.granted = true;
+  EXPECT_EQ(Decide("perform_update", &app, activation),
+            LifecycleCommand::kPerformUpdate);
+  EXPECT_EQ(activation.consumed, 2);
+  // On This Mac's list too, from its own click (R1 design, section 6).
+  Activation unclicked{.granted = false};
+  EXPECT_EQ(DecideOnThisMac("perform_update", &all, unclicked),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  unclicked.granted = true;
+  EXPECT_EQ(DecideOnThisMac("perform_update", &all, unclicked),
+            LifecycleCommand::kPerformUpdate);
+  // Not on Connect to a Magician, whose page changes nothing here.
+  EXPECT_EQ(Decide("perform_update", &container, activation,
+                   kConnectPageCommands, kConnectPlacements),
+            base::unexpected(InvokeRefusal::kNotAvailable));
+  EXPECT_EQ(activation.consumed, 2);
+}
+
 // Every command by its invoke name, once each.
 constexpr auto kEveryCommand =
     std::to_array<std::pair<std::string_view, LifecycleCommand>>({
@@ -364,16 +431,19 @@ constexpr auto kEveryCommand =
          LifecycleCommand::kGetUninstallDataPaths},
         {"get_environment_snapshot", LifecycleCommand::kGetEnvironmentSnapshot},
         {"save_environment_value", LifecycleCommand::kSaveEnvironmentValue},
+        {"perform_update", LifecycleCommand::kPerformUpdate},
     });
 
 // Each page's list holds its commands once, and each name maps to its
-// command. What both pages read is on two lists; every other command is on
-// one. restart_with_new_config and uninstall are This Mac's only (they were
-// the Run page's until This Mac mounted them, lifecycle_commands.h).
+// command. What both pages change or read is on two lists; every other
+// command is on one. restart_with_new_config and uninstall are This Mac's
+// only (they were the Run page's until This Mac mounted them,
+// lifecycle_commands.h), and perform_update is on both (R1 design, section
+// 6): it is Run Magician on this Mac's backend either way.
 TEST(MagicanLifecycleCommands, EachPageHoldsItsCommandsOnce) {
   static_assert(kRunPageCommands.size() == 16);
-  static_assert(kThisMacCommands.size() == 8);
-  static_assert(kEveryCommand.size() == 19);
+  static_assert(kThisMacCommands.size() == 9);
+  static_assert(kEveryCommand.size() == 20);
   for (const auto& [name, command] : kEveryCommand) {
     EXPECT_EQ(LifecycleCommandFromName(name), command) << name;
     const size_t on_run = std::ranges::count(kRunPageCommands, command);
@@ -385,18 +455,19 @@ TEST(MagicanLifecycleCommands, EachPageHoldsItsCommandsOnce) {
                       command == LifecycleCommand::kStopContainer ||
                       command == LifecycleCommand::kRestartContainer ||
                       command == LifecycleCommand::kCheckForUpdates ||
-                      command == LifecycleCommand::kPerformAppUpdate;
+                      command == LifecycleCommand::kPerformAppUpdate ||
+                      command == LifecycleCommand::kPerformUpdate;
     EXPECT_EQ(on_run + on_this_mac, both ? 2u : 1u) << name;
   }
 }
 
 // This Mac (parity lane D, D2): only its runtime management. Status and the
-// review need no click; stop, restart, restart_with_new_config and
-// uninstall need one. Everything else, a start and its port commands
-// included, is refused before any click, as is any setup placement.
+// review need no click; stop, restart, restart_with_new_config, uninstall
+// and perform_update need one. Everything else, a start and its port
+// commands included, is refused before any click, as is any setup placement.
 TEST(MagicanLifecycleCommands, ThisMacAllowsOnlyItsRuntimeManagement) {
   EXPECT_EQ(kThisMacCommands,
-            (std::array<LifecycleCommand, 8>{
+            (std::array<LifecycleCommand, 9>{
                 LifecycleCommand::kGetStatus,
                 LifecycleCommand::kStopContainer,
                 LifecycleCommand::kRestartContainer,
@@ -404,7 +475,8 @@ TEST(MagicanLifecycleCommands, ThisMacAllowsOnlyItsRuntimeManagement) {
                 LifecycleCommand::kUninstall,
                 LifecycleCommand::kGetUninstallDataPaths,
                 LifecycleCommand::kCheckForUpdates,
-                LifecycleCommand::kPerformAppUpdate}));
+                LifecycleCommand::kPerformAppUpdate,
+                LifecycleCommand::kPerformUpdate}));
   for (std::string_view name :
        {"start_container", "check_ports", "free_ports", "get_setup_options",
         "apply_setup_selection", "approve_setup", "finish_setup",
@@ -449,6 +521,12 @@ TEST(MagicanLifecycleCommands, ThisMacAllowsOnlyItsRuntimeManagement) {
   EXPECT_EQ(DecideOnThisMac("restart_container", nullptr, unclicked),
             LifecycleCommand::kRestartContainer);
   EXPECT_EQ(unclicked.consumed, 6);
+  // perform_update replaces this Mac's backend, from a click (R1 design,
+  // section 4).
+  const base::Value update(base::DictValue().Set("updateType", "container"));
+  EXPECT_EQ(DecideOnThisMac("perform_update", &update, unclicked),
+            LifecycleCommand::kPerformUpdate);
+  EXPECT_EQ(unclicked.consumed, 7);
 }
 
 // Connect to a Magician's allowlist (C2 review I-1): reads, the connect
@@ -464,8 +542,8 @@ TEST(MagicanLifecycleCommands, TheConnectPageAllowsOnlyWhatConnectingNeeds) {
        {"start_container", "stop_container", "restart_container", "check_ports",
         "free_ports", "approve_setup", "activate_onboarding",
         "check_for_updates", "perform_app_update", "restart_with_new_config",
-        "recreate_loopback",
-        "uninstall", "get_environment_snapshot", "save_environment_value"}) {
+        "recreate_loopback", "uninstall", "get_environment_snapshot",
+        "save_environment_value", "perform_update"}) {
     Activation activation;
     EXPECT_EQ(Decide(name, nullptr, activation, kConnectPageCommands,
                      kConnectPlacements),
@@ -648,7 +726,7 @@ TEST_F(MagicanStartContinuationTest, TheWindowStartsAtTheAnswer) {
 TEST_F(MagicanStartContinuationTest, ADifferentCommandClearsTheGrant) {
   for (const char* other : {"stop_container", "restart_container", "uninstall",
                             "save_environment_value", "recreate_loopback",
-                            "perform_app_update"}) {
+                            "perform_app_update", "perform_update"}) {
     FreePortsWithAClick();
     clicks_.clicks = 0;
     EXPECT_NE(Invoke(other), LifecycleCommand::kStartContainer) << other;

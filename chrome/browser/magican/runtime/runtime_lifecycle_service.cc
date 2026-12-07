@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -43,6 +44,7 @@
 #include "chrome/browser/magican/runtime/connect_route_operation.h"
 #include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
+#include "chrome/browser/magican/runtime/container_update.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/image_update.h"
 #include "chrome/browser/magican/runtime/launch_agent_mac.h"
@@ -88,6 +90,8 @@ constexpr char kNotAvailable[] = "This command is not available here.";
 // (:911,916).
 constexpr base::TimeDelta kConnectHealthTimeout = base::Seconds(12);
 constexpr base::TimeDelta kNativeHealthTimeout = base::Seconds(120);
+// perform_update's app half until it exists (R1 design, slice 6): Tauri's
+// text for a check that found nothing (updater.rs:285).
 
 // Every child runs under the watchdog, which waits on the child.
 constexpr base::TaskTraits kBlockingTraits = {
@@ -500,6 +504,7 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
     case LifecycleCommand::kGetUninstallDataPaths:
     case LifecycleCommand::kGetEnvironmentSnapshot:
     case LifecycleCommand::kSaveEnvironmentValue:
+    case LifecycleCommand::kPerformUpdate:
       break;
   }
   NOTREACHED();
@@ -629,6 +634,7 @@ Reply RunContainerCommand(LifecycleCommand command, const RuntimeFacts& facts) {
     case LifecycleCommand::kGetUninstallDataPaths:
     case LifecycleCommand::kGetEnvironmentSnapshot:
     case LifecycleCommand::kSaveEnvironmentValue:
+    case LifecycleCommand::kPerformUpdate:
       break;
   }
   NOTREACHED();
@@ -834,6 +840,10 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
 // (self r1 I2). Every failure is none, as Tauri's unwrap_or_default.
 struct UpdateFacts {
   bool has_runtime = false;
+  // The image update's one rule refused (image_update.h): the answer has no
+  // container_update, and no registry is asked. For no runtime the check
+  // still answers its own error (`has_runtime`).
+  bool refused = false;
   std::string image;
   // Docker: every RepoDigests digest of the configured repository (self r2
   // m1). Apple Container: extract_digest's one.
@@ -846,12 +856,36 @@ UpdateFacts ReadUpdateFacts() {
   const RuntimeFacts facts = ReadRuntimeFacts();
   update.has_runtime = HasContainerRuntime(
       facts.config, facts.config_file_exists, facts.env_manage);
-  if (!update.has_runtime) {
+  // The rule the apply reads too (R1 design, section 4): Tauri's check
+  // wanted a container that runs the configured image, and answered none
+  // for a missing container, a pinned image or another one (updater.rs:84-92).
+  ImageUpdateSubject subject;
+  subject.has_runtime = update.has_runtime;
+  subject.config_loads = facts.config_loads;
+  subject.configured_image = facts.config.container_image;
+  update.image = facts.config.container_image;
+  update.refused = ImageUpdateFactsRefusal(subject.has_runtime,
+                                           subject.config_loads) !=
+                   ImageUpdateRefusal::kNone;
+  if (update.refused) {
+    // No CLI runs for what the two facts refuse.
     return update;
   }
-  update.image = facts.config.container_image;
   const ContainerTool tool = DetectContainerTool();
   SystemContainerCli cli(tool, ResolveToolProgram(tool));
+  // An inspect that cannot run is a refusal too, as Tauri's `.ok()?` is.
+  update.refused = true;
+  if (const base::expected<ContainerRecord, std::string> record =
+          ReadContainerRecord(cli, facts.config.container_name);
+      record.has_value()) {
+    subject.has_container = record->status != ContainerStatus::kNotFound;
+    subject.recorded_image = record->image;
+    update.refused =
+        ImageUpdateRefusalFor(subject) != ImageUpdateRefusal::kNone;
+  }
+  if (update.refused) {
+    return update;
+  }
   if (tool == ContainerTool::kDocker) {
     // The configured repository's RepoDigests entries, without `repo@`, so
     // they compare with the registry's index digest. Tauri compared the
@@ -874,11 +908,74 @@ UpdateFacts ReadUpdateFacts() {
   return update;
 }
 
-void UnpackUpdateFacts(
-    base::OnceCallback<void(bool, std::string, std::vector<std::string>)> next,
-    UpdateFacts facts) {
-  std::move(next).Run(facts.has_runtime, std::move(facts.image),
+using UpdateFactsCallback =
+    base::OnceCallback<void(bool, bool, std::string, std::vector<std::string>)>;
+
+void UnpackUpdateFacts(UpdateFactsCallback next, UpdateFacts facts) {
+  std::move(next).Run(facts.has_runtime, facts.refused, std::move(facts.image),
                       std::move(facts.local_digests));
+}
+
+// perform_update's image half (updater.rs:111-167; "container", and "all"
+// before its app half), on the lifecycle sequence once the lease is held:
+// the owner marker, then the one refusal rule, then with network.expose_lan
+// on the gates recreate_loopback passes, then replace and verify the backend.
+// Admission refusals leave the image and container alone.
+ContainerResult RunImageUpdate(base::ScopedFD lease) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  DCHECK(lease.is_valid());
+  const RuntimeFacts facts = ReadRuntimeFacts();
+  if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(facts.home))) {
+    return base::unexpected(std::string(kNotOwnerText));
+  }
+  // The two facts of the rule that need no CLI come first, so one of them
+  // refuses before any inspect runs (image_update.h).
+  ImageUpdateSubject subject;
+  subject.has_runtime = HasContainerRuntime(
+      facts.config, facts.config_file_exists, facts.env_manage);
+  subject.config_loads = facts.config_loads;
+  subject.configured_image = facts.config.container_image;
+  if (ImageUpdateRefusal refusal = ImageUpdateFactsRefusal(
+          subject.has_runtime, subject.config_loads);
+      refusal != ImageUpdateRefusal::kNone) {
+    return base::unexpected(std::string(ImageUpdateRefusalText(refusal)));
+  }
+  const ContainerTool tool = DetectContainerTool();
+  const base::FilePath program = ResolveToolProgram(tool);
+  SystemContainerCli cli(tool, program);
+  const base::expected<ContainerRecord, std::string> previous =
+      ReadContainerRecord(cli, facts.config.container_name);
+  if (!previous.has_value()) {
+    return base::unexpected(previous.error());
+  }
+  subject.has_container = previous->status != ContainerStatus::kNotFound;
+  subject.recorded_image = previous->image;
+  if (ImageUpdateRefusal refusal = ImageUpdateRefusalFor(subject);
+      refusal != ImageUpdateRefusal::kNone) {
+    return base::unexpected(std::string(ImageUpdateRefusalText(refusal)));
+  }
+  // With the LAN opt-in on the update recreates a container shared on the
+  // network, so it passes the gates recreate_loopback passes (R1 design,
+  // section 4): the running server mounts the folder that stays shared, the
+  // owner read may go to 127.0.0.1, and the owner agrees.
+  if (facts.config.expose_lan) {
+    SystemPortOps ports;
+    if (std::optional<std::string> refusal = ShareDataMountRefusal(
+            cli, facts.config.container_name,
+            ManagedContainerDataDir(facts.config, facts.home))) {
+      return base::unexpected(std::move(*refusal));
+    }
+    if (std::optional<std::string> refusal = OwnerReadLoopbackRefusal(
+            cli, facts.config, ports, OwnerReadSite::kContainerUpdate)) {
+      return base::unexpected(std::move(*refusal));
+    }
+    if (std::optional<std::string> refusal =
+            LanOwnerRefusal(facts.config, SystemCredentialBroker())) {
+      return base::unexpected(std::move(*refusal));
+    }
+  }
+  return RunManagedContainerUpdate(cli, program, facts.config, facts.home,
+                                   *previous);
 }
 
 // The per-user lease for one mutation (X1 r1 I3), on the lifecycle
@@ -1169,8 +1266,9 @@ void RuntimeLifecycleService::Run(
     case LifecycleCommand::kUninstall:
     case LifecycleCommand::kGetEnvironmentSnapshot:
     case LifecycleCommand::kSaveEnvironmentValue:
+    case LifecycleCommand::kPerformUpdate:
       // RunSetup's, RunRestartWithNewConfig's, Uninstall's,
-      // GetEnvironmentSnapshot's and SaveEnvironmentValue's.
+      // GetEnvironmentSnapshot's, SaveEnvironmentValue's and RunUpdate's.
       std::move(callback).Run(Reply(base::unexpected(kNotAvailable)));
       return;
     case LifecycleCommand::kStartContainer:
@@ -1426,6 +1524,61 @@ void RuntimeLifecycleService::SaveEnvironmentValueLeased(
   }
 }
 
+void RuntimeLifecycleService::RunUpdate(UpdateType type,
+                                        Factory factory,
+                                        ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (type == UpdateType::kApp) {
+    Run(LifecycleCommand::kPerformAppUpdate, std::move(factory), {},
+        std::move(callback));
+    return;
+  }
+  if (busy_) {
+    std::move(callback).Run(Reply(base::unexpected(kBusyText)));
+    return;
+  }
+  busy_ = true;
+  RunMutation(std::move(callback),
+              base::BindOnce(&RuntimeLifecycleService::RunUpdateLeased,
+                             weak_factory_.GetWeakPtr(), type,
+                             std::move(factory)));
+}
+
+void RuntimeLifecycleService::RunUpdateLeased(UpdateType type,
+                                              Factory factory,
+                                              ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // The worker owns the lease through replacement, health and rollback.
+  // Chromium may discard the UI reply when quitting. Shutdown still waits
+  // for this one bounded transaction to settle.
+  constexpr base::TaskTraits kUpdateTraits = {
+      base::MayBlock(), base::WithBaseSyncPrimitives(),
+      base::TaskPriority::USER_VISIBLE,
+      base::TaskShutdownBehavior::BLOCK_SHUTDOWN};
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, kUpdateTraits,
+          base::BindOnce(&RunImageUpdate, std::move(lease_)),
+          base::BindOnce(&RuntimeLifecycleService::OnContainerUpdateDone,
+                         weak_factory_.GetWeakPtr(), type, std::move(factory),
+                         std::move(callback)))) {
+    EndMutation();
+  }
+}
+
+void RuntimeLifecycleService::OnContainerUpdateDone(UpdateType type,
+                                                    Factory factory,
+                                                    ReplyCallback callback,
+                                                    ContainerResult result) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (result.has_value() && type == UpdateType::kAll) {
+    EndMutation();
+    Run(LifecycleCommand::kPerformAppUpdate, std::move(factory), {},
+        std::move(callback));
+    return;
+  }
+  OnCommandDone(std::move(callback), FromContainer(std::move(result)));
+}
+
 void RuntimeLifecycleService::GetConnectRouteStatus(Factory factory,
                                                     ReplyCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -1485,6 +1638,7 @@ void RuntimeLifecycleService::OnConnectRouteWritten(
 
 void RuntimeLifecycleService::OnUpdateFacts(Factory factory,
                                             bool has_runtime,
+                                            bool refused,
                                             std::string image,
                                             std::vector<std::string> local) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -1494,6 +1648,13 @@ void RuntimeLifecycleService::OnUpdateFacts(Factory factory,
     } else {
       update_reads_.Finish(Reply(base::unexpected(kNoRuntime)));
     }
+    return;
+  }
+  if (refused) {
+    // Tauri's check answered none before it read a digest (updater.rs:87-92),
+    // so no registry is asked, and no update is offered for a click that the
+    // apply would refuse (R1 design, section 4).
+    OnRemoteDigest(std::move(factory), std::move(image), {}, {});
     return;
   }
   // remote_oci_digest (apple.rs:669-674): an image reference that does not

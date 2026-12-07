@@ -58,6 +58,9 @@ ContainerResult CreateContainer(ContainerCli& cli,
 // `port-conflict` (D6). Its already_running (the managed container running
 // again after the removal, its own record publishing the configured
 // ports) answers success without `run`.
+// The part after the removal is RunStagedCreateAfterRemoval
+// (container_create.h), which the image update runs after a re-reading of
+// the container's record instead (container_update.h).
 ContainerStartResult RecreateContainer(ContainerCli& cli,
                                        ContainerCreateHost& host,
                                        PortOps& ports,

@@ -21,6 +21,7 @@
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/connect_route.h"
+#include "chrome/browser/magican/runtime/container_update.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/env_file.h"
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
@@ -48,8 +49,9 @@ struct AppUpdateCheckState;
 // (native and container placements), check_ports, free_ports, the restart
 // half of activate_onboarding, check_for_updates' digest check, uninstall
 // with its data-folder review (get_uninstall_data_paths), and the local env
-// editor's snapshot and save, plus setup's recreate_loopback (C1, 2 Dec
-// 20:50), a mutation through Run. UI thread.
+// editor's snapshot and save, setup's recreate_loopback (C1, 2 Dec 20:50)
+// and perform_update's image update (container_update.h), mutations through
+// Run, RunUpdate and the others. UI thread.
 //
 // Commands that change state run on one sequence, one at a time: another
 // answers kBusyText. Each also holds the per-user runtime-lifecycle lease
@@ -167,6 +169,15 @@ class RuntimeLifecycleService {
   // .env on the lifecycle sequence and answers the new snapshot.
   void SaveEnvironmentValue(EnvValueEdit edit, ReplyCallback callback);
 
+  // perform_update (commands.rs:1530-1537), the image update of R1 design
+  // section 4. `type` has passed DecideInvoke, click included. `container`
+  // and `all` change state: the busy guard, the lease and the owner marker,
+  // as every mutation, held through two health waits at most. `all` then
+  // owes the app half, which is slice 6 and until then answers Tauri's text
+  // for a check that found nothing; `app` answers that at once and changes
+  // nothing.
+  void RunUpdate(UpdateType type, Factory factory, ReplyCallback callback);
+
   // This Mac's local remote-device Settings. The read coalesces like status.
   // A switch runs with the runtime owner and lease through tunnel verification
   // and saving the local environment selection.
@@ -209,6 +220,11 @@ class RuntimeLifecycleService {
                                      ReplyCallback callback);
   void UninstallLeased(UninstallRequest request, ReplyCallback callback);
   void SaveEnvironmentValueLeased(EnvValueEdit edit, ReplyCallback callback);
+  void RunUpdateLeased(UpdateType type, Factory factory, ReplyCallback callback);
+  void OnContainerUpdateDone(UpdateType type,
+                             Factory factory,
+                             ReplyCallback callback,
+                             ContainerResult result);
   void SetConnectRouteLeased(ConnectRouteSelection selection,
                              Factory factory,
                              ReplyCallback callback);
@@ -230,8 +246,13 @@ class RuntimeLifecycleService {
   // check_for_updates (commands.rs:1502,1930-1942): the remote digest comes
   // from the registry here, for Docker and Apple Container alike (self r1
   // I2). `local` holds every local digest of the image (self r2 m1).
+  // `refused`: the image update's one rule refused (image_update.h), so the
+  // check answers no container_update without asking the registry, as
+  // Tauri's check did for a container that is missing, a pinned image or
+  // another image (updater.rs:87-92).
   void OnUpdateFacts(Factory factory,
                      bool has_runtime,
+                     bool refused,
                      std::string image,
                      std::vector<std::string> local);
   // Answers every check_for_updates caller waiting.
