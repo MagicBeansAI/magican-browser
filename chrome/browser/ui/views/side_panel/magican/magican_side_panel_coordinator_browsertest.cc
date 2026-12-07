@@ -5,10 +5,14 @@
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 
 #include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted_memory.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
@@ -27,14 +31,134 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_ui_data_source.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/test_navigation_observer.h"
+#include "net/base/net_errors.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
+#include "services/network/public/mojom/content_security_policy.mojom.h"
+#include "url/gurl.h"
 #include "url/origin.h"
 
 namespace {
+
+constexpr char kEarDocument[] =
+    "chrome-untrusted://magican-app/everyday-magic/ear";
+constexpr char kMadeFrame[] =
+    "chrome-untrusted://magican-app/everyday-magic/made-frame";
+constexpr char kSetChildUrl[] = "document.getElementById('child').src = $1";
+
+class MagicanEarPanelBrowserTest : public InProcessBrowserTest {
+ public:
+  MagicanEarPanelBrowserTest() {
+    features_.InitWithFeatures({chrome::features::kMagicanNativeAutomation,
+                               chrome::features::kMagicanEverydayMagic,
+                               chrome::features::kMagicanEverydayMagicFrames},
+                              {});
+  }
+
+ protected:
+  void SetUpOnMainThread() override {
+    // A minimal packaged page that permits these child navigations at the
+    // renderer layer. The production throttle decides where they can commit.
+    auto* source = content::WebUIDataSource::CreateAndAdd(
+        browser()->GetProfile(), "chrome-untrusted://magican-app/");
+    using CSP = network::mojom::CSPDirectiveName;
+    source->OverrideContentSecurityPolicy(CSP::ChildSrc,
+                                          "child-src 'self' about:;");
+    source->OverrideContentSecurityPolicy(CSP::FrameSrc,
+                                          "frame-src 'self' about:;");
+    source->DisableTrustedTypesCSP();
+    source->DisableDenyXFrameOptions();
+    source->SetRequestFilter(
+        base::BindRepeating([](const std::string&) { return true; }),
+        base::BindRepeating(
+            [](const std::string&,
+               content::WebUIDataSource::GotDataCallback reply) {
+              std::move(reply).Run(base::MakeRefCounted<base::RefCountedString>(
+                  "<!doctype html><iframe id=child></iframe>"));
+            }));
+  }
+
+  void OpenPanel() {
+    auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+    ASSERT_TRUE(coordinator);
+    SidePanelUI::From(browser())->Show(
+        SidePanelEntryKey(SidePanelEntryId::kMagican));
+    ASSERT_TRUE(base::test::RunUntil(
+        [&] { return coordinator->web_contents() != nullptr; }));
+    ASSERT_TRUE(content::WaitForLoadStop(coordinator->web_contents()));
+  }
+
+  content::WebContents* panel() {
+    return MagicanSidePanelCoordinator::From(browser())->web_contents();
+  }
+
+  net::Error NavigateChild(content::RenderFrameHost* parent,
+                           const GURL& url,
+                           std::string_view script) {
+    content::TestNavigationObserver observer(
+        panel(), content::MessageLoopRunner::QuitMode::IMMEDIATE,
+        /*ignore_uncommitted_navigations=*/false);
+    observer.set_expected_initial_url(url);
+    content::ExecuteScriptAsyncWithoutUserGesture(parent, script);
+    observer.WaitForNavigationFinished();
+    return observer.last_net_error_code();
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+IN_PROC_BROWSER_TEST_F(MagicanEarPanelBrowserTest,
+                       EarThrottlesChildNavigationsWithUrlLoader) {
+  ASSERT_NO_FATAL_FAILURE(OpenPanel());
+  ASSERT_TRUE(content::NavigateToURL(panel(), GURL(kEarDocument)));
+
+  auto* ear = panel()->GetPrimaryMainFrame();
+  const GURL other("chrome-untrusted://magican-app/unrelated-frame");
+  EXPECT_EQ(net::ERR_ABORTED,
+            NavigateChild(ear, other, content::JsReplace(kSetChildUrl, other)));
+  const GURL made(kMadeFrame);
+  EXPECT_EQ(net::OK,
+            NavigateChild(ear, made, content::JsReplace(kSetChildUrl, made)));
+  auto* child = content::ChildFrameAt(ear, 0);
+  ASSERT_TRUE(child);
+  EXPECT_EQ(made, child->GetLastCommittedURL());
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanEarPanelBrowserTest,
+                       EarThrottlesChildCommitsWithoutUrlLoader) {
+  ASSERT_NO_FATAL_FAILURE(OpenPanel());
+  const GURL srcdoc("about:srcdoc");
+  constexpr char kSetSrcdoc[] =
+      "document.getElementById('child').srcdoc = '<p>Fixture</p>'";
+  // The ordinary panel allows its srcdoc navigation.
+  ASSERT_EQ(net::OK,
+            NavigateChild(panel()->GetPrimaryMainFrame(), srcdoc, kSetSrcdoc));
+
+  ASSERT_TRUE(content::NavigateToURL(panel(), GURL(kEarDocument)));
+  auto* ear = panel()->GetPrimaryMainFrame();
+  EXPECT_EQ(net::ERR_ABORTED, NavigateChild(ear, srcdoc, kSetSrcdoc));
+
+  const GURL made(kMadeFrame);
+  ASSERT_EQ(net::OK,
+            NavigateChild(ear, made, content::JsReplace(kSetChildUrl, made)));
+  ASSERT_TRUE(content::WaitForLoadStop(panel()));
+  auto* wrapper = content::ChildFrameAt(ear, 0);
+  ASSERT_TRUE(wrapper);
+  ASSERT_EQ(net::OK, NavigateChild(wrapper, srcdoc, kSetSrcdoc));
+  constexpr char kClearSrcdoc[] =
+      "document.getElementById('child').removeAttribute('srcdoc')";
+  EXPECT_EQ(net::ERR_ABORTED,
+            NavigateChild(wrapper, GURL("about:blank"), kClearSrcdoc));
+  auto* inner = content::ChildFrameAt(wrapper, 0);
+  ASSERT_TRUE(inner);
+  EXPECT_EQ(srcdoc, inner->GetLastCommittedURL());
+}
 
 // Capture accepts this regular browser profile. This link is the older
 // automation fixture; it is not what admits the page. An off-the-record

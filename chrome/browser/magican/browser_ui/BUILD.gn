@@ -10,13 +10,19 @@ assert(is_mac || is_linux)
 # developer checkout may use the preview flag without building the UI.
 action("assets") {
   script = "stage_resources.py"
+  inputs = [
+    "everyday_magic_frames/made_frame.html",
+    "everyday_magic_frames/video_frame.html",
+  ]
   outputs = [
     "$target_gen_dir/assets.bin",
     "$target_gen_dir/index.json",
+    "$target_gen_dir/made_frame.html",
+    "$target_gen_dir/video_frame.html",
   ]
   args = [ "--output", rebase_path(target_gen_dir, root_build_dir) ]
   if (magican_browser_ui_assets_dir != "") {
-    inputs = [
+    inputs += [
       "$magican_browser_ui_assets_dir/assets.bin",
       "$magican_browser_ui_assets_dir/index.json",
     ]
@@ -31,6 +37,8 @@ source_set("browser_ui") {
   sources = [
     "browser_ui.cc",
     "browser_ui.h",
+    "everyday_magic_frames.cc",
+    "everyday_magic_frames.h",
   ]
   deps = [
     "//base",
@@ -52,7 +60,11 @@ source_set("unit_tests") {
   sources = [ "browser_ui_unittest.cc" ]
   deps = [
     ":browser_ui",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/common:magican_features",
     "//chrome/common:magican_ui_origin",
+    "//content/public/browser",
     "//testing/gtest",
     "//url",
   ]

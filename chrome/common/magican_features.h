@@ -18,6 +18,7 @@ BASE_DECLARE_FEATURE(kMagicanPhase3);
 
 // Opt-in rollout of the packaged Everyday Magic Feed and Ear hosts.
 BASE_DECLARE_FEATURE(kMagicanEverydayMagic);
+BASE_DECLARE_FEATURE(kMagicanEverydayMagicFrames);
 
 // In-browser automation: the browser.sock client and the Phase 1 features
 // that replaced the Magican extension (side panel, menus, page signals, the

@@ -61,6 +61,7 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/memory/self_deleting.h"
 #include "chrome/browser/magican/browser_ui/browser_ui.h"
+#include "chrome/browser/magican/browser_ui/everyday_magic_frames.h"
 #include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
@@ -263,11 +264,21 @@ bool MagicanSidePanelCoordinator::IsSupported(Profile* profile) {
 void MagicanSidePanelCoordinator::MaybeAddNavigationThrottle(
     content::NavigationThrottleRegistry& registry) {
   content::NavigationHandle& handle = registry.GetNavigationHandle();
-  if (!handle.IsInPrimaryMainFrame() && !handle.IsInPrerenderedMainFrame()) {
+  auto* contents = handle.GetWebContents();
+  if (!MagicanSidePanelTag::FromWebContents(contents)) {
     return;
   }
-  if (!MagicanSidePanelTag::FromWebContents(handle.GetWebContents())) {
+  if (!handle.IsInPrimaryMainFrame() && !handle.IsInPrerenderedMainFrame()) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    // The Ear confines its children even when a navigation, such as srcdoc,
+    // commits without a URL loader. Other panel documents keep the usual
+    // main-frame scope.
+    if (!magican::browser_ui::IsEverydayMagicEarDocument(*contents)) {
+      return;
+    }
+#else
     return;
+#endif
   }
   registry.AddThrottle(
       std::make_unique<MagicanSidePanelNavigationThrottle>(registry));
@@ -516,7 +527,10 @@ bool MagicanSidePanelCoordinator::AllowNavigation(
   const bool from_ear =
       magican::browser_ui::IsEverydayMagicEarDocument(*handle.GetWebContents());
   if (from_ear && !handle.IsInPrimaryMainFrame()) {
-    return false;
+    const auto* parent = handle.GetParentFrame();
+    return parent && !parent->IsErrorDocument() &&
+           magican::browser_ui::IsEverydayMagicEarChildNavigation(
+               parent->GetLastCommittedURL(), url);
   }
   if (url.path() == magican::browser_ui::kEverydayMagicEarPath &&
       chrome::IsPackagedMagicanUiUrl(url)) {

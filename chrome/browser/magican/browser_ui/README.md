@@ -45,11 +45,31 @@ running.
 `--enable-features=MagicanEverydayMagic` enables the Everyday Magic Feed
 and Ear mounts on the packaged regular-profile UI. The existing Magican
 toolbar entry opens the side panel. Choose Ear in the panel's view switch.
-The Ear's path is `/everyday-magic/ear`. That document is outside the
-Thread binding path and cannot create child frames in the panel.
+The Ear's path is `/everyday-magic/ear`, outside the Thread binding path.
+With `MagicanEverydayMagicFrames` enabled, the Ear may frame the packaged
+made-frame and video-frame documents. A made-frame may load `about:srcdoc`.
+A video-frame may load the YouTube no-cookie embed for its own video ID.
+The initial synchronous empty document is created by Chromium. The panel
+denies subsequent `about:blank` navigations.
 
 `/_magican/everyday-magic.txt` is a presentation marker for the current
 document. It returns `feed` for Home or Feed and `panel` or `ear` for
 the relevant document in the browser-owned Magican panel. Other documents
 get an empty marker. The authenticated Magician session still governs all
 offers and owner actions.
+
+`MagicanEverydayMagicFrames` defaults off. With it enabled, the packaged
+`/everyday-magic/made-frame` and `/everyday-magic/video-frame?v=…` documents
+use the byte-pinned templates in `everyday_magic_frames/`. Resource staging
+checks both SHA-256 hashes. The video response fills its ID and a fresh nonce.
+Each wrapper sends its own engine CSP as the entire header, `no-store` and
+`nosniff`, and omits `X-Frame-Options`. Invalid or disabled wrapper routes
+fail as missing resources. The frameless `/everyday-magic` page and Ear
+load from the Magician unified-ui bundle.
+
+The made-frame posts ready after the enforced CSP violation from its
+`blob:` child probe. The probe accepts Chromium's bare `blob` report and
+`blob:` URLs. The host keeps the static offer visible until ready.
+The inner `srcdoc` runs with `sandbox="allow-scripts"`. YouTube messaging
+from `chrome-untrusted:` is unverified. A player that sends no messages
+can play without providing playback signals.

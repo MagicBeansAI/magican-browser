@@ -15,6 +15,7 @@
 #include "base/debug/crash_logging.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/memory/self_deleting.h"
 #include "base/metrics/histogram_macros.h"
@@ -45,6 +46,8 @@
 #include "mojo/public/cpp/bindings/receiver_set.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "net/http/http_byte_range.h"
+#include "net/http/http_response_headers.h"
+#include "net/http/http_version.h"
 #include "services/network/public/cpp/parsed_headers.h"
 #include "services/network/public/cpp/self_deleting_url_loader_factory.h"
 #include "services/network/public/mojom/network_service.mojom.h"
@@ -208,23 +211,47 @@ void StartURLLoader(
       request.headers.GetHeader(net::HttpRequestHeaders::kOrigin)
           .value_or(std::string());
 
-  scoped_refptr<net::HttpResponseHeaders> headers =
-      URLDataManagerBackend::GetHeaders(source, request.url, origin_header);
-
   auto resource_response = network::mojom::URLResponseHead::New();
+  auto document = source->source()->GetHtmlDocument(request.url);
+  if (document) {
+    CHECK(request.url.SchemeIs(kChromeUIUntrustedScheme));
+    CHECK(!document->content_security_policy.empty());
+    resource_response->headers =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+            .AddHeader("Content-Type", "text/html; charset=utf-8")
+            .AddHeader("Content-Security-Policy",
+                       document->content_security_policy)
+            .AddHeader("Cache-Control", "no-store")
+            .AddHeader("X-Content-Type-Options", "nosniff")
+            .Build();
+    resource_response->mime_type = "text/html";
+    resource_response->charset = "utf-8";
+  } else {
+    resource_response->headers =
+        URLDataManagerBackend::GetHeaders(source, request.url, origin_header);
+    resource_response->mime_type = source->source()->GetMimeType(request.url);
+  }
 
-  resource_response->headers = headers;
   // Headers from WebUI are trusted, so parsing can happen from a non-sandboxed
   // process.
   resource_response->parsed_headers = network::PopulateParsedHeaders(
       resource_response->headers.get(), request.url);
-  resource_response->mime_type = source->source()->GetMimeType(request.url);
   auto now_time = base::Time::Now();
   auto now_ticks = base::TimeTicks::Now();
   resource_response->request_time = now_time;
   resource_response->request_start = now_ticks;
   resource_response->load_timing.request_start_time = now_time;
   resource_response->load_timing.request_start = now_ticks;
+
+  if (document) {
+    DataAvailable(std::move(resource_response), /*replacements=*/nullptr,
+                  /*replace_in_js=*/false, base::WrapRefCounted(source),
+                  std::move(client_remote), /*requested_range=*/std::nullopt,
+                  std::move(url_request_elapsed_timer),
+                  base::MakeRefCounted<base::RefCountedString>(
+                      std::move(document->body)));
+    return;
+  }
 
   WebContents::Getter wc_getter;
 

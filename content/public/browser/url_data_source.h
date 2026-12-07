@@ -6,6 +6,7 @@
 #define CONTENT_PUBLIC_BROWSER_URL_DATA_SOURCE_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "base/functional/callback.h"
@@ -64,6 +65,17 @@ class CONTENT_EXPORT URLDataSource {
   virtual void StartDataRequest(const GURL& url,
                                 const WebContents::Getter& wc_getter,
                                 GotDataCallback callback) = 0;
+
+  struct HtmlDocument {
+    std::string body;
+    std::string content_security_policy;
+  };
+
+  // Opt in to a standalone chrome-untrusted HTML response. The response
+  // carries its complete CSP and body together so a per-request nonce can be
+  // used in both. It is uncacheable and bypasses source-wide headers and
+  // template replacements. The policy must specify frame-ancestors.
+  virtual std::optional<HtmlDocument> GetHtmlDocument(const GURL& url);
 
   // Return the mimetype that should be sent with this response, or empty
   // string to specify no mime type.
