@@ -23,11 +23,20 @@ static inline int MagicanUpdateFlock(int fd, int operation) {
   return result;
 }
 
-// A missing lease disables in-place updates for this process. A searchable
-// parent is enough to start a browser by pathname, even without read access.
+// Search permission suffices for both pathname launch and the lock,
+// including accounts that cannot list the shared parent directory.
+static inline int MagicanIsSearchDescriptor(int fd) {
+  const int flags = fcntl(fd, F_GETFL);
+  return flags >= 0 && (flags & O_EXEC) != 0;
+}
+
 static inline int MagicanAcquireLaunchLock(const char* parent) {
-  int fd = open(*parent ? parent : "/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  if (fd >= 0 && MagicanUpdateFlock(fd, LOCK_SH) != 0) {
+  int fd;
+  do {
+    fd = open(*parent ? parent : "/", O_SEARCH | O_CLOEXEC);
+  } while (fd < 0 && errno == EINTR);
+  if (fd >= 0 &&
+      (!MagicanIsSearchDescriptor(fd) || MagicanUpdateFlock(fd, LOCK_SH) != 0)) {
     close(fd);
     return -1;
   }

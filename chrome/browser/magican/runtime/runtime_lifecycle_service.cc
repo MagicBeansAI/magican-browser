@@ -1528,6 +1528,11 @@ void RuntimeLifecycleService::RunUpdate(UpdateType type,
                                         Factory factory,
                                         ReplyCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanSelfUpdate)) {
+    std::move(callback).Run(Reply(base::unexpected(
+        std::string("Updates are disabled in this browser."))));
+    return;
+  }
   if (type == UpdateType::kApp) {
     Run(LifecycleCommand::kPerformAppUpdate, std::move(factory), {},
         std::move(callback));

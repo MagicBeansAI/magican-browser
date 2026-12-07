@@ -270,20 +270,35 @@ TEST(MagicanAppUpdate, LaunchAfterTheLastProcessCheckWaitsForExchange) {
   EXPECT_EQ(MagicanUpdateFlock(launch.get(), LOCK_SH | LOCK_NB), 0);
 }
 
-TEST(MagicanAppUpdate, SearchableParentCanLaunchWithoutAnUpdateLock) {
+TEST(MagicanAppUpdate, SearchOnlyParentStillParticipatesInUpdateLock) {
   base::ScopedTempDir parent;
   ASSERT_TRUE(parent.CreateUniqueTempDir());
   const auto executable = parent.GetPath().AppendASCII("Magican");
   ASSERT_TRUE(base::WriteFile(executable, "launcher"));
   ASSERT_TRUE(base::SetPosixFilePermissions(executable, 0700));
+  base::ScopedFD installer(
+      MagicanAcquireLaunchLock(parent.GetPath().value().c_str()));
+  ASSERT_TRUE(installer.is_valid());
+
   ASSERT_TRUE(base::SetPosixFilePermissions(parent.GetPath(), 0100));
   EXPECT_EQ(access(executable.value().c_str(), X_OK), 0);
-  base::ScopedFD lock(MagicanAcquireLaunchLock(parent.GetPath().value().c_str()));
-  EXPECT_TRUE(base::SetPosixFilePermissions(parent.GetPath(), 0700));
-  if (geteuid() == 0) {
-    GTEST_SKIP() << "Root can read an execute-only directory";
+  base::ScopedFD reader(
+      open(parent.GetPath().value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  base::ScopedFD launcher(
+      MagicanAcquireLaunchLock(parent.GetPath().value().c_str()));
+  ASSERT_TRUE(base::SetPosixFilePermissions(parent.GetPath(), 0700));
+  if (geteuid() != 0) {
+    EXPECT_FALSE(reader.is_valid());
   }
-  EXPECT_FALSE(lock.is_valid());
+  ASSERT_TRUE(launcher.is_valid());
+  EXPECT_NE(MagicanUpdateFlock(installer.get(), LOCK_EX | LOCK_NB), 0);
+}
+
+TEST(MagicanAppUpdate, UnavailableLaunchLockReturnsWithoutALease) {
+  base::ScopedTempDir parent;
+  ASSERT_TRUE(parent.CreateUniqueTempDir());
+  const auto missing = parent.GetPath().AppendASCII("missing");
+  EXPECT_EQ(MagicanAcquireLaunchLock(missing.value().c_str()), -1);
 }
 
 TEST(MagicanAppUpdate, RetiresVerifiedStageSupersededByManualInstallOrFeed) {

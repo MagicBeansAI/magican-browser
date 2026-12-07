@@ -278,7 +278,8 @@ int LaunchLockDescriptor(const base::FilePath& bundle) {
   const int flags = fcntl(fd, F_GETFD);
   struct stat locked;
   struct stat parent;
-  if (flags < 0 || (flags & FD_CLOEXEC) == 0 || fstat(fd, &locked) != 0 ||
+  if (flags < 0 || (flags & FD_CLOEXEC) == 0 ||
+      !MagicanIsSearchDescriptor(fd) || fstat(fd, &locked) != 0 ||
       !S_ISDIR(locked.st_mode) ||
       stat(bundle.DirName().value().c_str(), &parent) != 0 ||
       locked.st_dev != parent.st_dev || locked.st_ino != parent.st_ino) {
