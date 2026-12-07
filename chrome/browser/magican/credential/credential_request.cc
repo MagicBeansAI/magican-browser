@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/credential/credential_request.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <string>
 #include <utility>
@@ -683,6 +684,67 @@ std::string HandlePageBrokerFetch(const base::DictValue& request,
     }
   }
   return json;
+}
+
+base::expected<InboundHttp, std::string> FetchAndroidOwner(
+    const ApiOrigin& selected,
+    std::string_view route,
+    std::string signed_request,
+    SessionSource& sessions,
+    FetchTransport& transport) {
+  constexpr auto kRoutes = std::to_array<std::string_view>({
+      "/native/enrollment/begin",
+      "/native/enrollment/cancel",
+      "/native/targets",
+      "/native/review/propose",
+      "/native/pending",
+      "/native/receipt",
+      "/native/receipt/prepare",
+      "/native/recovery/challenge",
+      "/native/recovery",
+  });
+  if ((selected.scheme != "https" && selected.scheme != "http") ||
+      !IsLoopbackHost(selected.host) ||
+      std::ranges::find(kRoutes, route) == kRoutes.end() ||
+      signed_request.empty() ||
+      signed_request.size() > kMaxAndroidOwnerBodyBytes) {
+    return base::unexpected(std::string(kOutside));
+  }
+  const auto url = base::StrCat({CanonicalEngineOrigin(selected),
+                                 "/api/magician/v2/android-apps-owner", route});
+  const auto account = EngineKeychainAccount(selected);
+  if (!IsTrustedApiUrl(url, selected) || !IsKeychainAccount(account)) {
+    return base::unexpected(std::string(kOutside));
+  }
+  auto bearer = LoadSession(selected, /*read_session=*/true, account, sessions);
+  if (!bearer) {
+    return base::unexpected(bearer.error());
+  }
+  OutboundHttp request{
+      .method = "POST",
+      .url = url,
+      .headers = {{"content-type", "application/json"}},
+      .body = std::move(signed_request),
+      .has_body = true,
+  };
+  if (*bearer) {
+    request.headers.emplace_back("authorization", "Bearer " + **bearer);
+    Wipe(&**bearer);
+  }
+  auto response = transport.Send(request);
+  for (auto& header : request.headers) {
+    Wipe(&header.second);
+  }
+  Wipe(&request.body);
+  if (!response || response->status < 200 || response->status > 599 ||
+      (response->status >= 300 && response->status < 400)) {
+    return base::unexpected(std::string(kUnreachable));
+  }
+  if (response->body.size() > kMaxAndroidOwnerBodyBytes) {
+    Wipe(&response->body);
+    return base::unexpected(std::string(kResponseTooLarge));
+  }
+  return response;
 }
 
 std::string HandleLocalEngineSignIn(const ApiOrigin& selected,

@@ -22,6 +22,14 @@ namespace {
 
 constexpr std::string_view kSchema = "magician.android-apps-owner.v1";
 
+bool OwnerToken(std::string_view value) {
+  return !value.empty() && value.size() <= 192 &&
+         std::ranges::all_of(value, [](char ch) {
+           return base::IsAsciiAlphaNumeric(ch) ||
+                  std::string_view("_-.:/@#").contains(ch);
+         });
+}
+
 std::optional<SignedAndroidEnrollmentRequest> SignRequest(
     std::string_view route,
     std::string_view operation,
@@ -97,11 +105,7 @@ std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidEnrollmentRequest(
                                        R"(","connection_mode":")",
                                        connection_mode, R"("})"}));
     case AndroidEnrollmentControl::kCancel:
-      if (enrollment_id.empty() || enrollment_id.size() > 192 ||
-          !std::ranges::all_of(enrollment_id, [](char ch) {
-            return base::IsAsciiAlphaNumeric(ch) ||
-                   std::string_view("_-.:/@#").contains(ch);
-          })) {
+      if (!OwnerToken(enrollment_id)) {
         return std::nullopt;
       }
       return SignRequest(
@@ -111,6 +115,82 @@ std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidEnrollmentRequest(
       return SignRequest("/native/targets", "list_targets", std::nullopt);
   }
   return std::nullopt;
+}
+
+std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidProposalRequest(
+    const base::DictValue& args) {
+  const auto* target = args.FindString("targetRef");
+  const auto* generation = args.FindString("reviewGeneration");
+  const auto* operation = args.FindString("operation");
+  const auto* packages = args.FindList("allowedPackages");
+  uint64_t expected = 0;
+  if (!target || !target->starts_with("android-device:") ||
+      !OwnerToken(*target) || !generation ||
+      !base::StringToUint64(*generation, &expected) || !operation ||
+      (*operation != "approve_actions" && *operation != "revoke_actions") ||
+      !packages || packages->empty() || packages->size() > 128) {
+    return std::nullopt;
+  }
+  std::string_view previous;
+  for (const auto& entry : *packages) {
+    if (!entry.is_string()) {
+      return std::nullopt;
+    }
+    const auto& package = entry.GetString();
+    if (package <= previous || package.size() > 255 ||
+        !base::ContainsOnlyChars(package,
+                                 "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS"
+                                 "TUVWXYZ0123456789._")) {
+      return std::nullopt;
+    }
+    previous = package;
+  }
+  auto encoded = base::WriteJson(*packages);
+  if (!encoded) {
+    return std::nullopt;
+  }
+  return SignRequest(
+      "/native/review/propose", "propose_review",
+      base::StrCat({R"({"target_ref":")", *target,
+                    R"(","expected_review_generation":)",
+                    base::NumberToString(expected), R"(,"operation":")",
+                    *operation, R"(","allowed_packages":)", *encoded, "}"}));
+}
+
+std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidReceiptAdmission(
+    std::string_view proposal_id,
+    std::string_view proposal_digest) {
+  if (!OwnerToken(proposal_id) || proposal_digest.size() != 71 ||
+      !proposal_digest.starts_with("blake3:") ||
+      !base::ContainsOnlyChars(proposal_digest.substr(7), "0123456789abcdef")) {
+    return std::nullopt;
+  }
+  return SignRequest(
+      "/native/receipt/prepare", "prepare_receipt",
+      base::StrCat({R"({"proposal_id":")", proposal_id,
+                    R"(","proposal_digest":")", proposal_digest, R"("})"}));
+}
+
+std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidReceiptSubmission(
+    std::string_view committed_receipt) {
+  return SignRequest("/native/receipt", "submit_receipt",
+                     std::string(committed_receipt));
+}
+
+std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidPendingRequest() {
+  return SignRequest("/native/pending", "list_pending", std::nullopt);
+}
+
+std::optional<SignedAndroidEnrollmentRequest>
+PrepareAndroidRecoveryChallengeRequest() {
+  return SignRequest("/native/recovery/challenge", "begin_recovery",
+                     std::nullopt);
+}
+
+std::optional<SignedAndroidEnrollmentRequest> PrepareAndroidRecoverySubmission(
+    std::string_view signed_snapshot) {
+  return SignRequest("/native/recovery", "submit_recovery",
+                     std::string(signed_snapshot));
 }
 
 }  // namespace magican::apps_owner

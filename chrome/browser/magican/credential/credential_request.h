@@ -121,6 +121,16 @@ std::string HandlePageBrokerFetch(const base::DictValue& request,
                                   SessionSource& sessions,
                                   FetchTransport& transport);
 
+// The typed Android owner bridge may send a complete signed authority
+// snapshot. The renderer-controlled page broker retains its smaller ceiling.
+inline constexpr size_t kMaxAndroidOwnerBodyBytes = 2304 * 1024;
+base::expected<InboundHttp, std::string> FetchAndroidOwner(
+    const ApiOrigin& selected,
+    std::string_view route,
+    std::string signed_request,
+    SessionSource& sessions,
+    FetchTransport& transport);
+
 // An owner-only local enrollment transport. A missing route permits ordinary
 // login; an authentication error must not fall back to an HTTP login.
 using LocalEnrollmentTransport =

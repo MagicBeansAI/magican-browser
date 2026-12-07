@@ -5,6 +5,8 @@
 source_set("apps_owner") {
   assert(is_mac)
   sources = [
+    "android_authority_control.cc",
+    "android_authority_control.h",
     "android_authority_document.cc",
     "android_authority_document.h",
     "android_authority_store.cc",
@@ -82,6 +84,7 @@ source_set("unit_tests") {
   assert(is_mac)
   testonly = true
   sources = [
+    "android_authority_control_unittest.cc",
     "android_authority_document_unittest.cc",
     "android_authority_store_unittest.cc",
     "android_bootstrap_format_unittest.cc",
