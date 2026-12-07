@@ -45,6 +45,20 @@ base::DictValue RunAndroidEnrollmentCancellation(
 
 namespace internal {
 
+struct AndroidDeliveryIdentity {
+  std::string_view origin;
+  std::string_view generation;
+  std::string_view latest_digest;
+  std::string_view accepted_digest;
+};
+
+// Removes both signed records only when the recovery acknowledgement
+// exactly covers the retained decision's committed authority head.
+bool ClearRecoveredAndroidDecision(std::string_view acknowledgement,
+                                   const AndroidDeliveryIdentity& decision,
+                                   const AndroidDeliveryIdentity& recovery,
+                                   base::DictValue& journal);
+
 bool MatchesAndroidReview(const base::DictValue& display,
                           const base::DictValue& args,
                           bool recovery);

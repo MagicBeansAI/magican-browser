@@ -55,6 +55,16 @@ struct Delivery {
   std::string review_generation;
 };
 
+struct DeliveryJournal {
+  base::DictValue encoded;
+  std::optional<Delivery> decision;
+  std::optional<Delivery> recovery;
+};
+
+std::string_view DeliveryKind(bool recovery) {
+  return recovery ? "recovery" : "decision";
+}
+
 struct Authority {
   DesktopIdentityKey key;
   AndroidAuthorityStore store;
@@ -136,7 +146,8 @@ std::string DeliverySigningBytes(std::string_view material) {
       {"magican.browser.android-authority-delivery.v1\n", material});
 }
 
-bool SaveDelivery(const Authority& authority, const Delivery& delivery) {
+std::optional<base::DictValue> EncodeDelivery(const Authority& authority,
+                                              const Delivery& delivery) {
   const auto material =
       base::WriteJson(base::DictValue()
                           .Set("origin", delivery.review.origin)
@@ -149,37 +160,28 @@ bool SaveDelivery(const Authority& authority, const Delivery& delivery) {
                           .Set("target", delivery.target)
                           .Set("reviewGeneration", delivery.review_generation));
   if (!material || material->size() > kDeliveryLimit) {
-    return false;
+    return std::nullopt;
   }
   const auto signature =
       authority.key.SignCanonical(DeliverySigningBytes(*material));
   if (signature.empty()) {
-    return false;
-  }
-  const auto encoded = base::WriteJson(
-      base::DictValue().Set("material", *material).Set("signature", signature));
-  return encoded &&
-         authority.directory.Replace(kDeliveryFile, *encoded, kDeliveryLimit)
-             .has_value();
-}
-
-base::expected<std::optional<Delivery>, std::string> LoadDelivery(
-    const Authority& authority) {
-  const auto encoded = authority.directory.Read(kDeliveryFile, kDeliveryLimit);
-  constexpr char kInvalid[] = "The signed Android delivery record is invalid.";
-  if (!encoded) {
-    return base::unexpected(std::string(kInvalid));
-  }
-  if (!*encoded || **encoded == "{}") {
     return std::nullopt;
   }
-  const auto outer =
-      base::JSONReader::ReadDict(**encoded, base::JSON_PARSE_RFC);
-  const auto* material = outer ? outer->FindString("material") : nullptr;
-  const auto* signature = outer ? outer->FindString("signature") : nullptr;
+  return base::DictValue()
+      .Set("material", *material)
+      .Set("signature", signature);
+}
+
+base::expected<std::optional<Delivery>, std::string> DecodeDelivery(
+    const Authority& authority,
+    const base::DictValue& envelope,
+    bool expected_recovery) {
+  constexpr char kInvalid[] = "The signed Android delivery record is invalid.";
+  const auto* material = envelope.FindString("material");
+  const auto* signature = envelope.FindString("signature");
   std::array<uint8_t, 32> public_key{};
   std::array<uint8_t, 64> signature_bytes{};
-  if (!material || !signature || outer->size() != 2) {
+  if (!material || !signature || envelope.size() != 2) {
     return base::unexpected(std::string(kInvalid));
   }
   const auto signing_bytes = DeliverySigningBytes(*material);
@@ -207,8 +209,8 @@ base::expected<std::optional<Delivery>, std::string> LoadDelivery(
   const auto* target = parsed->FindString("target");
   const auto* review_generation = parsed->FindString("reviewGeneration");
   uint64_t signed_generation = 0;
-  if (!origin || !display || !body || !recovery || !generation || !latest ||
-      !accepted || !target || !review_generation ||
+  if (!origin || !display || !body || recovery != expected_recovery ||
+      !generation || !latest || !accepted || !target || !review_generation ||
       !base::StringToUint64(*generation, &signed_generation)) {
     return base::unexpected(std::string(kInvalid));
   }
@@ -228,17 +230,100 @@ base::expected<std::optional<Delivery>, std::string> LoadDelivery(
                *generation, *latest, *accepted, *target, *review_generation});
 }
 
-bool ClearMatchingDelivery(const Authority& authority,
-                           const Delivery& delivery) {
-  const auto current = LoadDelivery(authority);
-  return current && *current &&
-         (**current).review.origin == delivery.review.origin &&
-         (**current).accepted_digest == delivery.accepted_digest &&
-         authority.directory.Replace(kDeliveryFile, "{}", kDeliveryLimit)
+base::expected<DeliveryJournal, std::string> LoadJournal(
+    const Authority& authority) {
+  constexpr char kInvalid[] = "The signed Android delivery record is invalid.";
+  const auto bytes = authority.directory.Read(kDeliveryFile, kDeliveryLimit);
+  if (!bytes) {
+    return base::unexpected(std::string(kInvalid));
+  }
+  DeliveryJournal journal;
+  if (!*bytes) {
+    return journal;
+  }
+  auto object = base::JSONReader::ReadDict(**bytes, base::JSON_PARSE_RFC);
+  if (!object) {
+    return base::unexpected(std::string(kInvalid));
+  }
+  // The first slice stored a single signed envelope. Normalize that form
+  // before verifying it with the same decoder as a two-entry journal.
+  if (const auto* material = object->FindString("material")) {
+    const auto parsed =
+        base::JSONReader::ReadDict(*material, base::JSON_PARSE_RFC);
+    const auto recovery = parsed ? parsed->FindBool("recovery") : std::nullopt;
+    if (!recovery) {
+      return base::unexpected(std::string(kInvalid));
+    }
+    journal.encoded.Set(DeliveryKind(*recovery), std::move(*object));
+  } else {
+    journal.encoded = std::move(*object);
+  }
+  for (const auto [name, value] : journal.encoded) {
+    if ((name != "decision" && name != "recovery") || !value.is_dict()) {
+      return base::unexpected(std::string(kInvalid));
+    }
+    const bool recovery = name == "recovery";
+    auto decoded = DecodeDelivery(authority, value.GetDict(), recovery);
+    if (!decoded) {
+      return base::unexpected(decoded.error());
+    }
+    (recovery ? journal.recovery : journal.decision) = std::move(*decoded);
+  }
+  return journal;
+}
+
+bool WriteJournal(const Authority& authority, const DeliveryJournal& journal) {
+  const auto bytes = base::WriteJson(journal.encoded);
+  return bytes &&
+         authority.directory.Replace(kDeliveryFile, *bytes, kDeliveryLimit)
              .has_value();
 }
 
-bool ExactAck(std::string_view body, const Delivery& delivery) {
+bool SaveDelivery(const Authority& authority, const Delivery& delivery) {
+  auto journal = LoadJournal(authority);
+  auto envelope = EncodeDelivery(authority, delivery);
+  if (!journal || !envelope) {
+    return false;
+  }
+  journal->encoded.Set(DeliveryKind(delivery.review.recovery),
+                       std::move(*envelope));
+  return WriteJournal(authority, *journal);
+}
+
+bool ClearMatchingDelivery(const Authority& authority,
+                           const Delivery& delivery,
+                           std::string_view acknowledgement) {
+  auto journal = LoadJournal(authority);
+  if (!journal) {
+    return false;
+  }
+  const bool recovery = delivery.review.recovery;
+  const auto& current = recovery ? journal->recovery : journal->decision;
+  if (!current || current->review.origin != delivery.review.origin ||
+      current->accepted_digest != delivery.accepted_digest) {
+    return false;
+  }
+  if (recovery && journal->decision) {
+    const auto& decision = *journal->decision;
+    if (!internal::ClearRecoveredAndroidDecision(
+            acknowledgement,
+            {decision.review.origin, decision.generation,
+             decision.latest_digest, decision.accepted_digest},
+            {delivery.review.origin, delivery.generation,
+             delivery.latest_digest, delivery.accepted_digest},
+            journal->encoded)) {
+      return false;
+    }
+  } else {
+    journal->encoded.Remove(DeliveryKind(recovery));
+  }
+  return WriteJournal(authority, *journal);
+}
+
+bool ExactAck(
+    std::string_view body,
+    const internal::AndroidDeliveryIdentity& delivery,
+    std::optional<std::pair<std::string_view, std::string_view>> target) {
   constexpr auto kFields = std::to_array<std::string_view>(
       {"owner_generation", "latest_receipt_digest", "accepted_receipt_digest",
        "target_ref", "review_generation"});
@@ -254,9 +339,9 @@ bool ExactAck(std::string_view body, const Delivery& delivery) {
   return raw[0] == delivery.generation &&
          equals("latest_receipt_digest", delivery.latest_digest) &&
          equals("accepted_receipt_digest", delivery.accepted_digest) &&
-         (delivery.review.recovery ? raw[3] == "null" && raw[4] == "null"
-                                   : equals("target_ref", delivery.target) &&
-                                         raw[4] == delivery.review_generation);
+         (target
+              ? equals("target_ref", target->first) && raw[4] == target->second
+              : raw[3] == "null" && raw[4] == "null");
 }
 
 base::expected<std::string, std::string> Request(
@@ -279,12 +364,20 @@ base::DictValue SubmitDelivery(const Delivery& delivery,
   if (!result) {
     return Error(result.error());
   }
-  if (!ExactAck(*result, delivery)) {
+  const auto target =
+      delivery.review.recovery
+          ? std::nullopt
+          : std::optional(std::pair<std::string_view, std::string_view>(
+                delivery.target, delivery.review_generation));
+  if (!ExactAck(*result,
+                {delivery.review.origin, delivery.generation,
+                 delivery.latest_digest, delivery.accepted_digest},
+                target)) {
     return Error(
         "The engine did not acknowledge the exact signed Android review.");
   }
   const auto authority = OpenAuthority();
-  if (!authority || !ClearMatchingDelivery(*authority, delivery)) {
+  if (!authority || !ClearMatchingDelivery(*authority, delivery, *result)) {
     return Error(
         "The engine accepted the Android review. Refresh to finish local "
         "delivery.");
@@ -309,15 +402,18 @@ base::expected<void, std::string> AdmitDecision(const base::DictValue& args,
     if (!authority || authority->bootstrap_pending) {
       return base::unexpected(std::string(kUnavailable));
     }
-    const auto replay = LoadDelivery(*authority);
-    if (!replay) {
-      return base::unexpected(replay.error());
+    const auto journal = LoadJournal(*authority);
+    if (!journal) {
+      return base::unexpected(journal.error());
     }
-    if (*replay) {
-      if ((**replay).review.origin == origin &&
-          MatchesConfirmation((**replay).review, false, args)) {
+    if (journal->decision) {
+      if (journal->decision->review.origin == origin &&
+          MatchesConfirmation(journal->decision->review, false, args)) {
         return base::ok();
       }
+      return base::unexpected(std::string(kWrongReview));
+    }
+    if (journal->recovery) {
       return base::unexpected(std::string(kWrongReview));
     }
     if (!proposal_id || !Pending() || Pending()->origin != origin ||
@@ -364,24 +460,23 @@ base::expected<Delivery, std::string> PrepareDelivery(
     return base::unexpected(std::string(
         "Finish the Android owner identity approval before signing."));
   }
-  auto replay = LoadDelivery(*authority);
-  if (!replay) {
-    return base::unexpected(replay.error());
+  auto journal = LoadJournal(*authority);
+  if (!journal) {
+    return base::unexpected(journal.error());
   }
-  if (*replay) {
-    auto& retained = **replay;
-    if (retained.review.origin != origin) {
-      return base::unexpected(std::string(kWrongReview));
-    }
-    if (MatchesConfirmation(retained.review, recovery, args)) {
-      return std::move(retained);
-    }
-    // A recovery must never replace an outstanding pairing mutation.
-    // A new challenge can replace only an earlier recovery snapshot.
-    if (!recovery || !retained.review.recovery) {
-      return base::unexpected(std::string(kWrongReview));
-    }
+  if ((journal->decision && journal->decision->review.origin != origin) ||
+      (journal->recovery && journal->recovery->review.origin != origin)) {
+    return base::unexpected(std::string(kWrongReview));
   }
+  auto& retained = recovery ? journal->recovery : journal->decision;
+  if (retained && MatchesConfirmation(retained->review, recovery, args)) {
+    return std::move(*retained);
+  }
+  if (!recovery && (journal->decision || journal->recovery)) {
+    return base::unexpected(std::string(kWrongReview));
+  }
+  // Recovery saves a distinct signed snapshot and leaves the receipt
+  // available until the engine confirms both the head and paired targets.
   if (!Pending() || Pending()->origin != origin ||
       !MatchesConfirmation(*Pending(), recovery, args)) {
     return base::unexpected(std::string(kWrongReview));
@@ -472,14 +567,17 @@ base::DictValue StageReview(std::string_view raw,
                         base::NumberToString(authority->head.generation));
     review->display.Set("local_latest_receipt_digest",
                         *authority->head.latest_receipt_digest);
-    const auto replay = LoadDelivery(*authority);
-    if (!replay) {
-      return Error(replay.error());
+    const auto journal = LoadJournal(*authority);
+    if (!journal) {
+      return Error(journal.error());
     }
-    if (*replay && (**replay).review.recovery &&
-        (**replay).review.origin == origin &&
-        (**replay).review.display == review->display) {
-      return ShowReview((**replay).review, true);
+    if ((journal->decision && journal->decision->review.origin != origin) ||
+        (journal->recovery && journal->recovery->review.origin != origin)) {
+      return Error(kWrongReview);
+    }
+    if (journal->recovery &&
+        journal->recovery->review.display == review->display) {
+      return ShowReview(journal->recovery->review, true);
     }
     Pending() = Review{std::string(origin), std::string(raw),
                        std::move(review->display), true};
@@ -505,6 +603,22 @@ base::DictValue StageReview(std::string_view raw,
 }  // namespace
 
 namespace internal {
+
+bool ClearRecoveredAndroidDecision(std::string_view acknowledgement,
+                                   const AndroidDeliveryIdentity& decision,
+                                   const AndroidDeliveryIdentity& recovery,
+                                   base::DictValue& journal) {
+  if (decision.origin != recovery.origin ||
+      decision.generation != recovery.generation ||
+      decision.latest_digest != recovery.latest_digest ||
+      decision.accepted_digest != recovery.latest_digest ||
+      !ExactAck(acknowledgement, recovery, std::nullopt)) {
+    return false;
+  }
+  journal.Remove(DeliveryKind(false));
+  journal.Remove(DeliveryKind(true));
+  return true;
+}
 
 bool MatchesAndroidReview(const base::DictValue& display,
                           const base::DictValue& args,
@@ -572,20 +686,23 @@ base::DictValue RunAndroidAuthorityControl(
           "Finish the Android owner identity approval before starting "
           "recovery.");
     }
-    const auto replay = LoadDelivery(*authority);
-    if (!replay) {
-      return Error(replay.error());
+    const auto journal = LoadJournal(*authority);
+    if (!journal) {
+      return Error(journal.error());
     }
-    if (*replay) {
-      const auto& retained = **replay;
-      if (retained.review.origin != engine_origin) {
-        return Error(kWrongReview);
-      }
+    if ((journal->decision &&
+         journal->decision->review.origin != engine_origin) ||
+        (journal->recovery &&
+         journal->recovery->review.origin != engine_origin)) {
+      return Error(kWrongReview);
+    }
+    if (journal->decision || journal->recovery) {
       if (action == AndroidAuthorityControl::kPending) {
+        const auto& retained =
+            journal->decision ? *journal->decision : *journal->recovery;
         return ShowReview(retained.review, true);
       }
-      if (action != AndroidAuthorityControl::kBeginRecovery ||
-          !retained.review.recovery) {
+      if (action != AndroidAuthorityControl::kBeginRecovery) {
         return Error(
             "Retry the signed Android decision before starting another "
             "review.");
