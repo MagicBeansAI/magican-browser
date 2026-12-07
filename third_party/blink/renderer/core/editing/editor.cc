@@ -940,14 +940,22 @@ void Editor::SyncSelection(SyncCondition force_sync) {
 
   // When EditContext is active, it takes care of selection synchronization.
   if (frame_->GetInputMethodController().GetActiveEditContext()) {
+    frame_->ClearSelectionChangeFromUserInput();
     return;
   }
 
   // Update frame Client() provided the iframe has not been removed already. See
   // https://crbug.com/459123383 .
+  if (!frame_->Client()) {
+    frame_->ClearSelectionChangeFromUserInput();
+    return;
+  }
+  frame_->Client()->DidChangeSelection(
+      !GetFrameSelection().GetSelectionInDomTree().IsRange(), force_sync);
+  // The report copies the bit. A sync that did not send must not leave it
+  // set for a later selection.
   if (frame_->Client()) {
-    frame_->Client()->DidChangeSelection(
-        !GetFrameSelection().GetSelectionInDomTree().IsRange(), force_sync);
+    frame_->ClearSelectionChangeFromUserInput();
   }
 }
 

@@ -1,0 +1,202 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_TAB_HELPER_H_
+#define CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_TAB_HELPER_H_
+
+#include <stdint.h>
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/callback_list.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/process/kill.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
+#include "chrome/browser/magican/everyday_magic/em_detectors.h"
+#include "chrome/browser/magican/everyday_magic/em_moment.h"
+#include "chrome/common/magican/em_page.mojom.h"
+#include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/render_widget_host.h"
+#include "content/public/browser/weak_document_ptr.h"
+#include "content/public/browser/render_widget_host_observer.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "mojo/public/cpp/bindings/associated_receiver.h"
+#include "mojo/public/cpp/bindings/associated_remote.h"
+
+class BrowserWindowInterface;
+class Profile;
+
+namespace tabs {
+class TabInterface;
+}  // namespace tabs
+
+namespace magican::em {
+
+class EmProfileService;
+
+// One regular tab's select, linger and finish detectors. Created only for a
+// non-incognito, non-guest, non-automation profile. The renderer is armed
+// only while capture is on, the tab is the activated pane of the active
+// window, and the page passes the browser denylist. A moment needs input
+// the browser can attribute to the primary document, not a process tag.
+// The renderer reports geometry and whether the selection is private.
+// A selection's text stays in memory until it is sent or wiped. Dwell and
+// article_done send the URL and the title and do not copy page text.
+// UI thread.
+class EmTabHelper : public content::WebContentsObserver,
+                    public content::RenderWidgetHost::InputEventObserver,
+                    public content::RenderWidgetHostObserver,
+                    public mojom::EmPageHost {
+ public:
+  explicit EmTabHelper(tabs::TabInterface& tab);
+  EmTabHelper(const EmTabHelper&) = delete;
+  EmTabHelper& operator=(const EmTabHelper&) = delete;
+  ~EmTabHelper() override;
+
+ private:
+  void WillDiscardContents(tabs::TabInterface* tab,
+                           content::WebContents* old_contents,
+                           content::WebContents* new_contents);
+  void OnNoAiTabChanged(base::WeakPtr<content::WebContents> contents);
+  void OnTabActivated(tabs::TabInterface* tab);
+  void OnTabDeactivated(tabs::TabInterface* tab);
+  void OnWillDetach(tabs::TabInterface* tab,
+                    tabs::TabInterface::DetachReason reason);
+  void OnDidInsert(tabs::TabInterface* tab);
+  void OnWindowActive(BrowserWindowInterface* window);
+  void OnWindowInactive(BrowserWindowInterface* window);
+  void BindWindow();
+  void RetireForeground();
+  void Recheck();
+  void OnTick();
+  void Arm();
+  void Disarm();
+  void OnAgentDisconnected();
+  void ClearIdentity();
+  void ResetDetectors();
+  void Revoke(const char* reason);
+  void WatchFrame();
+  void Unwatch();
+  void PublishPage();
+  void CancelInputAttribution();
+  void OpenSelectCredit(content::RenderFrameHost* frame);
+  void CloseSelectCredit();
+  void OpenScrollCredit(content::RenderFrameHost* frame);
+  void CloseScrollCredit();
+  void ClearNetworkEvidence();
+  void ExpireNetworkEvidence();
+  bool NetworkEvidenceCurrent() const;
+  void RetireFinishSample();
+  bool InActivePane() const;
+  bool AcceptingReports() const;
+  bool PageStillEligible(int generation, std::string_view document_key) const;
+  // WeakPtr cannot bind a method that returns a value. This thunk returns
+  // false when the helper is gone.
+  static bool AdmitIfAlive(base::WeakPtr<EmTabHelper> helper,
+                           int generation,
+                           std::string_view document_key);
+  bool SelectCreditMatches(content::RenderFrameHost* frame) const;
+  bool SelectCreditLive(content::RenderFrameHost* frame) const;
+  void MaybeSendSelection(uint64_t epoch);
+  void OnSelectionPrivate(uint64_t epoch, bool is_private);
+  std::optional<std::string> CurrentSanitized() const;
+  std::string PageTitle() const;
+  bool Send(MomentDraft draft, uint64_t flight = 0);
+  void CommitDwell(base::TimeTicks now,
+                   base::TimeDelta elapsed,
+                   std::string_view url);
+  void CommitFinish(base::TimeTicks now);
+  void SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight);
+
+  // content::WebContentsObserver:
+  void DidFinishNavigation(
+      content::NavigationHandle* navigation_handle) override;
+  void RenderFrameHostStateChanged(
+      content::RenderFrameHost* host,
+      content::RenderFrameHost::LifecycleState old_state,
+      content::RenderFrameHost::LifecycleState new_state) override;
+  void PrimaryMainFrameRenderProcessGone(
+      base::TerminationStatus status) override;
+  void WebContentsDestroyed() override;
+  void OnTextSelectionChanged(content::RenderFrameHost* render_frame_host,
+                              std::u16string_view selected_text) override;
+  void OnVisibilityChanged(content::Visibility visibility) override;
+
+  // content::RenderWidgetHost::InputEventObserver:
+  void OnInputEvent(const content::RenderWidgetHost& host,
+                    const blink::WebInputEvent& event,
+                    input::InputEventSource source) override;
+
+  // content::RenderWidgetHostObserver:
+  void RenderWidgetHostDestroyed(
+      content::RenderWidgetHost* widget_host) override;
+
+  // mojom::EmPageHost:
+  void Reading(int32_t scroll_y,
+               int32_t doc_h,
+               int32_t view_h,
+               bool article,
+               bool user_operation) override;
+
+  raw_ptr<tabs::TabInterface> tab_ = nullptr;
+  raw_ptr<Profile> profile_ = nullptr;
+  raw_ptr<EmProfileService> service_ = nullptr;
+  raw_ptr<content::RenderWidgetHost> watched_ = nullptr;
+  base::CallbackListSubscription discard_subscription_;
+  base::CallbackListSubscription no_ai_subscription_;
+  base::CallbackListSubscription capture_subscription_;
+  base::CallbackListSubscription activated_subscription_;
+  base::CallbackListSubscription deactivated_subscription_;
+  base::CallbackListSubscription detach_subscription_;
+  base::CallbackListSubscription insert_subscription_;
+  base::CallbackListSubscription window_active_subscription_;
+  base::CallbackListSubscription window_inactive_subscription_;
+
+  std::string tab_id_;
+  std::string document_key_;
+  int generation_ = 0;
+  bool has_identity_ = false;
+  bool armed_ = false;
+  bool gesture_since_nav_ = false;
+  bool have_sample_ = false;
+  bool committed_public_network_ = false;
+  bool select_credit_open_ = false;
+  bool select_change_credited_ = false;
+  bool scroll_credit_open_ = false;
+  bool scroll_credit_has_baseline_ = false;
+  int scroll_credit_baseline_y_ = 0;
+
+  DwellDetector dwell_;
+  DwellClock dwell_clock_;
+  FinishDetector finish_;
+  FinishSample last_sample_;
+  base::TimeTicks last_input_;
+  base::TimeTicks last_select_;
+  base::TimeTicks select_credit_until_;
+  base::TimeTicks scroll_credit_until_;
+  base::TimeTicks pending_selection_at_;
+  std::string last_prefix_;
+  std::string pending_selection_;
+  content::GlobalRenderFrameHostId input_frame_;
+  content::GlobalRenderFrameHostId select_credit_frame_;
+  content::GlobalRenderFrameHostId pending_selection_frame_;
+  content::WeakDocumentPtr committed_document_;
+  content::WeakDocumentPtr select_credit_document_;
+  content::WeakDocumentPtr scroll_credit_document_;
+  uint64_t selection_epoch_ = 0;
+
+  mojo::AssociatedRemote<mojom::EmPageAgent> agent_;
+  mojo::AssociatedReceiver<mojom::EmPageHost> receiver_{this};
+  base::RepeatingTimer tick_;
+  base::OneShotTimer selection_timer_;
+  base::WeakPtrFactory<EmTabHelper> weak_factory_{this};
+};
+
+}  // namespace magican::em
+
+#endif  // CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_TAB_HELPER_H_

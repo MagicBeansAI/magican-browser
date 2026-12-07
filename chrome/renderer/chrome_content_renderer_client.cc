@@ -217,6 +217,7 @@
 #include "chrome/renderer/indigo/indigo_agent.h"
 #include "chrome/renderer/indigo/onboarding_agent.h"
 #include "chrome/renderer/magican/automation_overlay_agent.h"
+#include "chrome/renderer/magican/em_page_agent.h"
 #include "chrome/renderer/magican/page_signals_agent.h"
 #include "chrome/renderer/password_manager/remote_actor_credential_sharing_extension.h"
 #include "components/record_replay/content/renderer/record_replay_agent.h"
@@ -821,6 +822,7 @@ static_assert(!magican::kInstallThreadBindings);
   indigo::OnboardingAgent::MaybeCreate(render_frame, associated_interfaces);
   magican::AutomationOverlayAgent::MaybeCreate(render_frame,
                                                 associated_interfaces);
+  magican::EmPageAgent::MaybeCreate(render_frame, associated_interfaces);
   magican::PageSignalsAgent::MaybeCreate(render_frame, associated_interfaces);
 #endif
 

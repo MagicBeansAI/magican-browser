@@ -1960,10 +1960,21 @@ String LocalFrame::SelectedTextForClipboard() const {
   return Selection().SelectedTextForClipboard();
 }
 
+void LocalFrame::ArmSelectionChangeFromUserInput() {
+  selection_change_from_user_input_ = true;
+}
+
+void LocalFrame::ClearSelectionChangeFromUserInput() const {
+  selection_change_from_user_input_ = false;
+}
+
 void LocalFrame::TextSelectionChanged(const String& selection_text,
                                       uint32_t offset,
                                       const gfx::Range& range) const {
-  GetLocalFrameHostRemote().TextSelectionChanged(selection_text, offset, range);
+  const bool from_user_input = selection_change_from_user_input_;
+  selection_change_from_user_input_ = false;
+  GetLocalFrameHostRemote().TextSelectionChanged(selection_text, offset, range,
+                                                 from_user_input);
 }
 
 PositionWithAffinity LocalFrame::PositionForPoint(

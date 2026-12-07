@@ -1,0 +1,1190 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/everyday_magic/em_profile_service.h"
+
+#include <utility>
+
+#include <algorithm>
+
+#include "base/functional/bind.h"
+#include "base/strings/string_util.h"
+#include "base/task/thread_pool.h"
+#include "chrome/browser/magican/common/automation_link.h"
+#include "chrome/browser/magican/credential/credential_platform.h"
+#include "chrome/browser/magican/credential/credential_policy.h"
+#include "chrome/browser/magican/edge/selected_engine.h"
+#include "chrome/browser/magican/everyday_magic/em_switch.h"
+#include "chrome/browser/magican/everyday_magic/em_text.h"
+#include "chrome/browser/magican/everyday_magic/em_url.h"
+#include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/pref_service.h"
+#include "content/public/browser/storage_partition.h"
+#include "net/base/load_flags.h"
+#include "net/base/net_errors.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
+#include "url/gurl.h"
+
+namespace magican::em {
+namespace {
+
+constexpr char kSettingsPath[] = "/api/magician/v2/magic/settings";
+constexpr char kStreamPath[] = "/api/magician/v2/magic/stream";
+constexpr char kMomentsPath[] = "/api/magician/v2/magic/browser/moments";
+constexpr char kRevokePath[] = "/api/magician/v2/magic/browser/revoke";
+constexpr size_t kMaxStreamLine = 512;
+
+constexpr size_t kMaxSettingsBytes = 4096;
+constexpr size_t kMaxMomentResponseBytes = 2048;
+constexpr size_t kMaxRevokeResponseBytes = 1024;
+constexpr size_t kMaxRevokes = 8;
+constexpr base::TimeDelta kRequestTimeout = base::Seconds(15);
+constexpr base::TimeDelta kRefreshInterval = base::Seconds(60);
+
+constexpr net::NetworkTrafficAnnotationTag kTraffic =
+    net::DefineNetworkTrafficAnnotation("magican_everyday_magic_browser", R"(
+        semantics {
+          sender: "Magican Everyday Magic"
+          description:
+            "Reads the owner's Everyday Magic on/off setting, listens on "
+            "that scope's authenticated event stream for em_state, and sends "
+            "a real-tab moment or a revocation to the owner's loopback "
+            "Magician engine. The engine decides the gate. Other stream "
+            "events are discarded. The browser does not send this to a "
+            "remote, dev-preview, or container engine, and it does not "
+            "answer a consent prompt."
+          trigger:
+            "The owner has a verified scope, the selected engine is "
+            "loopback, and a positive settings read is current. The stream "
+            "stays open while that read is current. Revocations also run "
+            "when that read or the stream turns off, or the scope changes."
+          data:
+            "The setting request carries the engine session bearer and the "
+            "verified principal and workspace. A moment carries a sanitized "
+            "http(s) URL and a title. A selection also carries the selected "
+            "text. A dwell or an article-done carries no page excerpt. "
+            "Pages the browser denylist refuses are not sent. No cookies."
+          destination: OTHER
+          destination_other:
+            "The owner's Magician engine on 127.0.0.1 or ::1."
+          internal {
+            contacts {
+              owners: "//chrome/browser/magican/everyday_magic/BUILD.gn"
+            }
+          }
+          user_data {
+            type: SENSITIVE_URL
+            type: OTHER
+          }
+          last_reviewed: "2026-12-07"
+        }
+        policy {
+          cookies_allowed: NO
+          setting:
+            "Sent only while Everyday Magic reads on for the verified "
+            "scope. Turning it off drops unsent moments."
+          policy_exception_justification:
+            "A loopback call to the owner's own Magician engine."
+        })");
+
+const void* ServiceKey() {
+  static const int kKey = 0;
+  return &kKey;
+}
+
+std::vector<std::string> HostsFromPref(const PrefService* prefs,
+                                       const char* name) {
+  std::vector<std::string> hosts;
+  if (!prefs) {
+    return hosts;
+  }
+  for (const base::Value& entry : prefs->GetList(name)) {
+    if (const std::string* host = entry.GetIfString()) {
+      hosts.push_back(*host);
+    }
+  }
+  return hosts;
+}
+
+std::string_view TrimView(std::string_view text) {
+  while (!text.empty() &&
+         (text.front() == ' ' || text.front() == '\t')) {
+    text.remove_prefix(1);
+  }
+  while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) {
+    text.remove_suffix(1);
+  }
+  return text;
+}
+
+}  // namespace
+
+// Off the UI thread. The token is wiped on every failure path. A non-loopback
+// selected engine is refused here so this function never dials it.
+EmProfileService::BearerRead EmProfileService::ReadLoopbackBearer() {
+  EmProfileService::BearerRead read;
+  const std::optional<GURL> engine = edge::ReadSelectedSettingsEngine();
+  if (!engine || !IsLoopbackEngine(*engine)) {
+    read.engine_refused = true;
+    return read;
+  }
+  read.origin = *engine;
+  const std::optional<credential::ApiOrigin> parsed =
+      credential::ParseApiOrigin(engine->spec());
+  if (!parsed) {
+    read.engine_refused = true;
+    return read;
+  }
+  const std::string account = credential::EngineKeychainAccount(*parsed);
+  if (!credential::IsKeychainAccount(account)) {
+    return read;
+  }
+  base::expected<std::optional<std::string>, std::string> item =
+      credential::CopyStoredSecret(credential::kEngineSessionService, account,
+                                   /*allow_ui=*/false);
+  if (!item.has_value() || !item.value()) {
+    return read;
+  }
+  std::string raw = std::move(*item.value());
+  base::expected<std::optional<std::string>, std::string> decoded =
+      credential::DecodeEngineSession(*parsed, raw);
+  Wipe(&raw);
+  if (!decoded.has_value() || !decoded.value()) {
+    return read;
+  }
+  read.token = std::move(*decoded.value());
+  return read;
+}
+
+// static
+EmProfileService* EmProfileService::Get(Profile* profile) {
+  if (!profile || profile->IsOffTheRecord() || profile->IsGuestSession() ||
+      IsAutomationProfile(profile)) {
+    return nullptr;
+  }
+  if (auto* existing = static_cast<EmProfileService*>(
+          profile->GetUserData(ServiceKey()))) {
+    return existing;
+  }
+  // The constructor is private. make_unique runs inside std and cannot see it.
+  std::unique_ptr<EmProfileService> created(new EmProfileService(profile));
+  EmProfileService* raw = created.get();
+  profile->SetUserData(ServiceKey(), std::move(created));
+  return raw;
+}
+
+EmProfileService::EmProfileService(Profile* profile)
+    : profile_(profile),
+      profile_key_(reinterpret_cast<uintptr_t>(profile)) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  prefs_.Init(profile_->GetPrefs());
+  prefs_.Add(prefs::kMagicanEmDeniedHosts,
+             base::BindRepeating(&EmProfileService::OnPrefsChanged,
+                                 base::Unretained(this)));
+  prefs_.Add(prefs::kMagicanEmDeniedHostsAdmin,
+             base::BindRepeating(&EmProfileService::OnPrefsChanged,
+                                 base::Unretained(this)));
+  startup_listener_ = startup::GetStartupSession().AddListener(
+      base::BindRepeating(&EmProfileService::OnStartup,
+                          weak_factory_.GetWeakPtr()));
+  refresh_timer_.Start(FROM_HERE, kRefreshInterval, this,
+                       &EmProfileService::RefreshSettings);
+  RefreshSettings();
+}
+
+EmProfileService::~EmProfileService() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  refresh_timer_.Stop();
+  ambient_wait_.Stop();
+  if (startup_listener_ != 0) {
+    startup::GetStartupSession().RemoveListener(startup_listener_);
+  }
+  StopStream();
+  settings_loader_.reset();
+  moment_loader_.reset();
+  revokes_.clear();
+  queue_.DropAll();
+  WipeCaller();
+}
+
+bool EmProfileService::CaptureEnabled() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!positive_ || settings_in_flight_ || !stream_live_ || !caller_ready_ ||
+      bound_origin_ != caller_.origin) {
+    return false;
+  }
+  const std::optional<std::string> authority =
+      startup::GetStartupSession().SessionAuthority(profile_key_);
+  if (!authority || *authority != bound_authority_) {
+    return false;
+  }
+  const std::optional<startup::Scope> scope =
+      startup::GetStartupSession().VerifiedScope(profile_key_);
+  return scope && scope->principal == caller_.principal &&
+         scope->workspace == caller_.workspace;
+}
+
+void EmProfileService::NoteHostOff() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  NoteOff();
+}
+
+bool EmProfileService::SettingsReadInFlight() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return settings_in_flight_;
+}
+
+bool EmProfileService::StreamConnecting() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return stream_connecting_;
+}
+
+Denylist EmProfileService::CurrentDenylist() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const PrefService* prefs = profile_ ? profile_->GetPrefs() : nullptr;
+  return Denylist(HostsFromPref(prefs, prefs::kMagicanEmDeniedHosts),
+                  HostsFromPref(prefs, prefs::kMagicanEmDeniedHostsAdmin));
+}
+
+base::CallbackListSubscription EmProfileService::AddListener(
+    base::RepeatingClosure listener) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return listeners_.Add(std::move(listener));
+}
+
+bool EmProfileService::Enqueue(std::string tab_id,
+                               int generation,
+                               std::string document_key,
+                               content::WeakDocumentPtr document,
+                               std::string moment_id,
+                               bool ambient,
+                               uint64_t flight,
+                               std::string body) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!CaptureEnabled() || tab_id.empty() || document_key.empty() ||
+      moment_id.empty() || generation < 0 ||
+      !document.AsRenderFrameHostIfValid()) {
+    Wipe(&body);
+    return false;
+  }
+  QueuedMoment item;
+  item.tab_id = std::move(tab_id);
+  item.generation = generation;
+  item.document_key = std::move(document_key);
+  item.moment_id = std::move(moment_id);
+  item.ambient = ambient;
+  item.flight = ambient ? flight : 0;
+  item.body = std::move(body);
+  const std::string id = item.moment_id;
+  moment_documents_.insert_or_assign(id, std::move(document));
+  if (!PageAdmitted(item)) {
+    moment_documents_.erase(id);
+    Wipe(&item.body);
+    return false;
+  }
+  if (ambient) {
+    HoldAmbient(flight, item.tab_id);
+  }
+  if (!queue_.Push(std::move(item))) {
+    moment_documents_.erase(id);
+    if (ambient) {
+      ReleaseAmbient(flight);
+    }
+    return false;
+  }
+  Pump();
+  return true;
+}
+
+uint64_t EmProfileService::TryReserveAmbient(base::TimeTicks now) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return ambient_gate_.TryReserve(now);
+}
+
+bool EmProfileService::AmbientFlightOpen(uint64_t flight) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return ambient_gate_.Owns(flight);
+}
+
+void EmProfileService::ReleaseAmbient(uint64_t flight) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (ambient_flight_ == flight) {
+    ambient_flight_ = 0;
+    ambient_tab_.clear();
+  }
+  ambient_gate_.Release(flight);
+}
+
+void EmProfileService::HoldAmbient(uint64_t flight, std::string_view tab_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ambient_gate_.HoldForUpload(flight);
+  if (!ambient_gate_.Owns(flight)) {
+    return;
+  }
+  ambient_flight_ = flight;
+  ambient_tab_ = std::string(tab_id);
+}
+
+void EmProfileService::NoteAmbientUpload(uint64_t flight) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ambient_gate_.NoteSent(flight, base::TimeTicks::Now());
+  if (ambient_flight_ == flight) {
+    ambient_flight_ = 0;
+    ambient_tab_.clear();
+  }
+}
+
+void EmProfileService::ReleaseUnsentAmbient() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (ambient_flight_ == 0) {
+    return;
+  }
+  const uint64_t flight = ambient_flight_;
+  ambient_flight_ = 0;
+  ambient_tab_.clear();
+  ambient_gate_.Release(flight);
+}
+
+void EmProfileService::NotePage(
+    std::string tab_id,
+    int generation,
+    std::string document_key,
+    content::WeakDocumentPtr document,
+    base::RepeatingCallback<bool(int, std::string_view)> eligible) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (tab_id.empty() || document_key.empty() || generation < 0 || !eligible ||
+      !document.AsRenderFrameHostIfValid()) {
+    return;
+  }
+  LivePage page;
+  page.generation = generation;
+  page.document_key = std::move(document_key);
+  page.document = std::move(document);
+  page.eligible = std::move(eligible);
+  pages_.insert_or_assign(std::move(tab_id), std::move(page));
+}
+
+void EmProfileService::ForgetPage(std::string_view tab_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const auto it = pages_.find(tab_id);
+  if (it != pages_.end()) {
+    pages_.erase(it);
+  }
+}
+
+void EmProfileService::DropTab(std::string_view tab_id,
+                               int generation,
+                               std::string_view reason) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const QueuedMoment* front = queue_.Front();
+  if (moment_loader_ && front && front->tab_id == tab_id) {
+    CancelMoment();
+  }
+  DiscardTabQueue(tab_id);
+  if (caller_ready_ && IsRevokeReason(reason)) {
+    PostRevoke(tab_id, generation, reason, /*all=*/false);
+  }
+  Pump();
+}
+
+void EmProfileService::DropQueued(std::string_view tab_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const QueuedMoment* front = queue_.Front();
+  if (moment_loader_ && front && front->tab_id == tab_id) {
+    CancelMoment();
+  }
+  DiscardTabQueue(tab_id);
+  Pump();
+}
+
+void EmProfileService::RefreshSettings() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const uint64_t epoch = ++read_epoch_;
+  const std::optional<startup::Scope> scope =
+      startup::GetStartupSession().VerifiedScope(profile_key_);
+  if (!scope) {
+    if (caller_ready_) {
+      LoseScope();
+    } else {
+      NoteOff();
+    }
+    return;
+  }
+  if (caller_ready_ && (caller_.principal != scope->principal ||
+                        caller_.workspace != scope->workspace)) {
+    LoseScope();
+  }
+  // The contract counts an in-flight read as off. Drop anything still queued
+  // before the bearer read returns.
+  HoldForPendingRead();
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      base::BindOnce(&EmProfileService::ReadLoopbackBearer),
+      base::BindOnce(&EmProfileService::OnBearer, weak_factory_.GetWeakPtr(),
+                     epoch, scope->principal, scope->workspace));
+}
+
+void EmProfileService::OnBearer(uint64_t epoch,
+                                std::string principal,
+                                std::string workspace,
+                                BearerRead read) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (epoch != read_epoch_) {
+    Wipe(&read.token);
+    return;
+  }
+  const std::optional<startup::Scope> scope =
+      startup::GetStartupSession().VerifiedScope(profile_key_);
+  if (!scope || scope->principal != principal ||
+      scope->workspace != workspace) {
+    Wipe(&read.token);
+    if (caller_ready_) {
+      LoseScope();
+    } else {
+      NoteOff();
+    }
+    return;
+  }
+  if (read.engine_refused) {
+    Wipe(&read.token);
+    if (caller_ready_) {
+      LoseScope();
+    } else {
+      NoteOff();
+    }
+    return;
+  }
+  if (read.token.empty()) {
+    if (caller_ready_ && caller_.origin != read.origin) {
+      LoseScope();
+    } else {
+      NoteOff();
+    }
+    return;
+  }
+  const bool same_endpoint =
+      caller_ready_ && caller_.origin == read.origin &&
+      caller_.principal == principal && caller_.workspace == workspace;
+  if (caller_ready_ && !same_endpoint) {
+    LoseScope();
+  }
+  std::optional<Caller> admitted = AdmitCaller(
+      std::move(read.origin), std::move(read.token), principal, workspace);
+  if (!admitted) {
+    NoteOff();
+    return;
+  }
+  Install(std::move(*admitted));
+  // A new bearer, including a rotation on the same labels, stays off until
+  // this settings body succeeds.
+  positive_ = false;
+  StartSettingsGet(epoch);
+}
+
+void EmProfileService::StartSettingsGet(uint64_t epoch) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  settings_in_flight_ = true;
+  settings_loader_.reset();
+  if (epoch != read_epoch_ || !caller_ready_) {
+    return;
+  }
+  scoped_refptr<network::SharedURLLoaderFactory> factory = Factory();
+  const GURL url = caller_.origin.Resolve(kSettingsPath);
+  if (!factory || !url.is_valid()) {
+    NoteOff();
+    return;
+  }
+  const uint64_t settings_epoch = ++settings_epoch_;
+  auto request = Request(url, "GET");
+  settings_loader_ =
+      network::SimpleURLLoader::Create(std::move(request), kTraffic);
+  settings_loader_->SetTimeoutDuration(kRequestTimeout);
+  settings_loader_->SetAllowHttpErrorResults(true);
+  settings_loader_->DownloadToString(
+      factory.get(),
+      base::BindOnce(&EmProfileService::OnSettings, weak_factory_.GetWeakPtr(),
+                     settings_epoch),
+      kMaxSettingsBytes);
+}
+
+void EmProfileService::OnSettings(uint64_t epoch,
+                                  std::optional<std::string> body) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (epoch != settings_epoch_ || !settings_loader_) {
+    if (body) {
+      Wipe(&*body);
+    }
+    return;
+  }
+  const int net_error = settings_loader_->NetError();
+  const network::mojom::URLResponseHead* head =
+      settings_loader_->ResponseInfo();
+  const int http = head && head->headers ? head->headers->response_code() : 0;
+  settings_loader_.reset();
+  const std::optional<startup::Scope> scope =
+      startup::GetStartupSession().VerifiedScope(profile_key_);
+  const bool scope_ok = scope && caller_ready_ &&
+                        scope->principal == caller_.principal &&
+                        scope->workspace == caller_.workspace;
+  SettingsRead parsed;
+  if (scope_ok && net_error == net::OK) {
+    parsed = ParseSettingsBody(http, body ? std::string_view(*body)
+                                         : std::string_view());
+  }
+  if (body) {
+    Wipe(&*body);
+  }
+  if (!scope_ok) {
+    if (caller_ready_) {
+      LoseScope();
+    } else {
+      NoteOff();
+    }
+    return;
+  }
+  settings_in_flight_ = false;
+  const std::optional<std::string> authority =
+      startup::GetStartupSession().SessionAuthority(profile_key_);
+  if (IsPositiveSettings(parsed) && authority && caller_ready_ &&
+      IsLoopbackEngine(caller_.origin)) {
+    bound_origin_ = caller_.origin;
+    bound_authority_ = *authority;
+    positive_ = true;
+    had_positive_ = true;
+    // A stream already bound to this scope keeps listening across the
+    // refresh. A new positive read opens one. Capture stays off until
+    // em_state confirms enabled.
+    if (!stream_loader_ && !StartStream()) {
+      NoteOff();
+      return;
+    }
+    Notify();
+    return;
+  }
+  NoteOff();
+}
+
+void EmProfileService::OnStartup(uintptr_t profile_key, bool auth_lost) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (profile_key != profile_key_) {
+    return;
+  }
+  if (auth_lost) {
+    CloseForAuthLoss();
+  }
+  RefreshSettings();
+}
+
+void EmProfileService::OnPrefsChanged(const std::string& pref) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  (void)pref;
+  Notify();
+}
+
+void EmProfileService::NoteOff() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  StopStream();
+  const bool was = positive_;
+  const bool revoke = had_positive_ && caller_ready_;
+  positive_ = false;
+  had_positive_ = false;
+  settings_in_flight_ = false;
+  bound_origin_ = GURL();
+  bound_authority_.clear();
+  // A settings body already in flight must not turn capture back on.
+  ++settings_epoch_;
+  settings_loader_.reset();
+  CancelMoment();
+  DiscardQueue();
+  if (revoke) {
+    PostRevoke(/*tab_id=*/"", /*generation=*/0, "em_off", /*all=*/true);
+  }
+  if (was || revoke) {
+    Notify();
+  }
+}
+
+void EmProfileService::LoseScope() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  StopStream();
+  const bool had_caller = caller_ready_;
+  positive_ = false;
+  had_positive_ = false;
+  settings_in_flight_ = false;
+  bound_origin_ = GURL();
+  bound_authority_.clear();
+  ++settings_epoch_;
+  settings_loader_.reset();
+  CancelMoment();
+  DiscardQueue();
+  if (had_caller) {
+    PostRevoke(/*tab_id=*/"", /*generation=*/0, "scope_change", /*all=*/true);
+  }
+  WipeCaller();
+  Notify();
+}
+
+void EmProfileService::CloseForAuthLoss() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  StopStream();
+  const bool had_caller = caller_ready_;
+  positive_ = false;
+  had_positive_ = false;
+  settings_in_flight_ = false;
+  bound_origin_ = GURL();
+  bound_authority_.clear();
+  ++settings_epoch_;
+  settings_loader_.reset();
+  CancelMoment();
+  DiscardQueue();
+  if (had_caller) {
+    PostRevoke(/*tab_id=*/"", /*generation=*/0, "scope_change", /*all=*/true);
+  }
+  WipeCaller();
+  Notify();
+}
+
+void EmProfileService::HoldForPendingRead() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  settings_in_flight_ = true;
+  // A settings body already in flight must not turn capture back on. Its
+  // callback sees the epoch mismatch and leaves this flag set.
+  ++settings_epoch_;
+  settings_loader_.reset();
+  // The stream stays up across this read so an em_state Off is not delayed
+  // until the next poll. Detectors are kept: this hold is not definite off.
+  if (!positive_) {
+    CancelMoment();
+    DiscardQueue();
+    return;
+  }
+  positive_ = false;
+  CancelMoment();
+  DiscardQueue();
+  Notify();
+}
+
+bool EmProfileService::PageAdmitted(const QueuedMoment& item) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!CaptureEnabled() || item.document_key.empty() || item.generation < 0) {
+    return false;
+  }
+  const auto it = pages_.find(item.tab_id);
+  if (it == pages_.end() || it->second.generation != item.generation ||
+      it->second.document_key != item.document_key || !it->second.eligible) {
+    return false;
+  }
+  const auto document = moment_documents_.find(item.moment_id);
+  if (document == moment_documents_.end() ||
+      !SameDocument(document->second, it->second.document)) {
+    return false;
+  }
+  return it->second.eligible.Run(item.generation, item.document_key);
+}
+
+bool EmProfileService::SameDocument(
+    const content::WeakDocumentPtr& left,
+    const content::WeakDocumentPtr& right) const {
+  content::RenderFrameHost* const a = left.AsRenderFrameHostIfValid();
+  content::RenderFrameHost* const b = right.AsRenderFrameHostIfValid();
+  return a && a == b;
+}
+
+void EmProfileService::DiscardFront() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (QueuedMoment* front = queue_.Front()) {
+    // Release this body's id only. A newer hold on the same tab stays.
+    if (front->flight != 0) {
+      ReleaseAmbient(front->flight);
+    }
+    moment_documents_.erase(front->moment_id);
+  }
+  queue_.PopFront();
+}
+
+void EmProfileService::DiscardQueue() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ambient_wait_.Stop();
+  ReleaseUnsentAmbient();
+  moment_documents_.clear();
+  queue_.DropAll();
+}
+
+void EmProfileService::DiscardTabQueue(std::string_view tab_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (ambient_flight_ != 0 && ambient_tab_ == tab_id) {
+    ReleaseUnsentAmbient();
+  }
+  for (const std::string& id : queue_.MomentIdsForTab(tab_id)) {
+    moment_documents_.erase(id);
+  }
+  queue_.DropTab(tab_id);
+}
+
+void EmProfileService::WipeCaller() {
+  Wipe(&caller_.bearer);
+  Wipe(&caller_.principal);
+  Wipe(&caller_.workspace);
+  caller_.origin = GURL();
+  caller_ready_ = false;
+}
+
+void EmProfileService::Install(Caller fresh) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  WipeCaller();
+  caller_.origin = std::move(fresh.origin);
+  caller_.bearer = std::move(fresh.bearer);
+  caller_.principal = std::move(fresh.principal);
+  caller_.workspace = std::move(fresh.workspace);
+  caller_ready_ = true;
+}
+
+void EmProfileService::Notify() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  listeners_.Notify();
+}
+
+void EmProfileService::CancelMoment() {
+  ++moment_epoch_;
+  moment_loader_.reset();
+}
+
+void EmProfileService::Pump() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (moment_loader_) {
+    return;
+  }
+  if (!CaptureEnabled()) {
+    ambient_wait_.Stop();
+    return;
+  }
+  for (;;) {
+    while (QueuedMoment* front = queue_.Front()) {
+      if (PageAdmitted(*front)) {
+        break;
+      }
+      DiscardFront();
+    }
+    QueuedMoment* front = queue_.Front();
+    if (!front) {
+      ambient_wait_.Stop();
+      return;
+    }
+    scoped_refptr<network::SharedURLLoaderFactory> factory = Factory();
+    const GURL url = caller_.origin.Resolve(kMomentsPath);
+    if (!factory || !url.is_valid()) {
+      DiscardQueue();
+      return;
+    }
+    if (front->ambient) {
+      const base::TimeTicks now = base::TimeTicks::Now();
+      base::TimeTicks ready;
+      const AmbientAction action = ambient_gate_.NextAction(
+          front->flight, front->retried, now, &ready);
+      if (action == AmbientAction::kDrop) {
+        DiscardFront();
+        continue;
+      }
+      if (action == AmbientAction::kWait) {
+        ambient_wait_.Start(
+            FROM_HERE, ready - now,
+            base::BindOnce(&EmProfileService::Pump, base::Unretained(this)));
+        return;
+      }
+      if (action == AmbientAction::kSend) {
+        NoteAmbientUpload(front->flight);
+      } else {
+        // A retry of this body. The owned id, if any, belongs to a later
+        // body and keeps its reservation.
+        ambient_gate_.NoteAttempt(now);
+      }
+    }
+    ambient_wait_.Stop();
+    const uint64_t epoch = moment_epoch_;
+    auto request = Request(url, "POST");
+    moment_loader_ =
+        network::SimpleURLLoader::Create(std::move(request), kTraffic);
+    moment_loader_->AttachStringForUpload(front->body, "application/json");
+    moment_loader_->SetTimeoutDuration(kRequestTimeout);
+    moment_loader_->SetAllowHttpErrorResults(true);
+    moment_loader_->DownloadToString(
+        factory.get(),
+        base::BindOnce(&EmProfileService::OnMoment, weak_factory_.GetWeakPtr(),
+                       epoch),
+        kMaxMomentResponseBytes);
+    return;
+  }
+}
+
+void EmProfileService::OnMoment(uint64_t epoch,
+                                std::optional<std::string> body) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (epoch != moment_epoch_ || !moment_loader_) {
+    if (body) {
+      Wipe(&*body);
+    }
+    return;
+  }
+  const int net_error = moment_loader_->NetError();
+  const network::mojom::URLResponseHead* head = moment_loader_->ResponseInfo();
+  const int http = head && head->headers ? head->headers->response_code() : 0;
+  moment_loader_.reset();
+  std::string error;
+  if (body) {
+    error = IngressErrorCode(*body);
+    Wipe(&*body);
+  }
+  if (http == 409 && error == "em_disabled") {
+    NoteHostOff();
+    RefreshSettings();
+    return;
+  }
+  if (http == 401 ||
+      (http == 403 &&
+       (error == "scope_mismatch" || error == "not_admitted"))) {
+    CloseForAuthLoss();
+    RefreshSettings();
+    return;
+  }
+  QueuedMoment* front = queue_.Front();
+  if (!front) {
+    return;
+  }
+  const IngressDisposition disposition = ClassifyIngress(net_error, http);
+  if (disposition == IngressDisposition::kAccept) {
+    DiscardFront();
+    Pump();
+    return;
+  }
+  if (disposition == IngressDisposition::kRetry && !front->retried &&
+      PageAdmitted(*front)) {
+    front->retried = true;
+    Pump();
+    return;
+  }
+  DiscardFront();
+  Pump();
+}
+
+void EmProfileService::PostRevoke(std::string_view tab_id,
+                                  int generation,
+                                  std::string_view reason,
+                                  bool all) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!caller_ready_) {
+    return;
+  }
+  std::optional<std::string> json =
+      BuildRevokeJson(tab_id, generation, reason, all);
+  if (!json) {
+    return;
+  }
+  scoped_refptr<network::SharedURLLoaderFactory> factory = Factory();
+  const GURL url = caller_.origin.Resolve(kRevokePath);
+  if (!factory || !url.is_valid()) {
+    Wipe(&*json);
+    return;
+  }
+  if (revokes_.size() >= kMaxRevokes) {
+    revokes_.erase(revokes_.begin());
+  }
+  auto request = Request(url, "POST");
+  RevokeInFlight inflight;
+  inflight.id = next_revoke_id_++;
+  inflight.loader =
+      network::SimpleURLLoader::Create(std::move(request), kTraffic);
+  inflight.loader->AttachStringForUpload(std::move(*json), "application/json");
+  inflight.loader->SetTimeoutDuration(kRequestTimeout);
+  inflight.loader->SetAllowHttpErrorResults(true);
+  const uint64_t id = inflight.id;
+  network::SimpleURLLoader* raw = inflight.loader.get();
+  revokes_.push_back(std::move(inflight));
+  raw->DownloadToString(
+      factory.get(),
+      base::BindOnce(&EmProfileService::OnRevoke, weak_factory_.GetWeakPtr(),
+                     id),
+      kMaxRevokeResponseBytes);
+}
+
+void EmProfileService::OnRevoke(uint64_t id, std::optional<std::string> body) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (body) {
+    Wipe(&*body);
+  }
+  std::erase_if(revokes_, [id](const RevokeInFlight& item) {
+    return item.id == id;
+  });
+}
+
+scoped_refptr<network::SharedURLLoaderFactory> EmProfileService::Factory()
+    const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!profile_) {
+    return nullptr;
+  }
+  content::StoragePartition* partition =
+      profile_->GetDefaultStoragePartition();
+  if (!partition) {
+    return nullptr;
+  }
+  return partition->GetURLLoaderFactoryForBrowserProcess();
+}
+
+std::unique_ptr<network::ResourceRequest> EmProfileService::Request(
+    const GURL& url,
+    const char* method) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = url;
+  request->method = method;
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+  request->redirect_mode = network::mojom::RedirectMode::kError;
+  request->load_flags = net::LOAD_BYPASS_PROXY | net::LOAD_DISABLE_CACHE;
+  if (caller_ready_) {
+    request->headers.SetHeader("Authorization", "Bearer " + caller_.bearer);
+    request->headers.SetHeader("X-Principal", caller_.principal);
+    request->headers.SetHeader("X-Workspace", caller_.workspace);
+  }
+  return request;
+}
+
+void EmProfileService::StopStream() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ++stream_epoch_;
+  stream_loader_.reset();
+  stream_live_ = false;
+  stream_connecting_ = false;
+  stream_origin_ = GURL();
+  stream_authority_.clear();
+  stream_principal_.clear();
+  stream_workspace_.clear();
+  ClearStreamParse();
+}
+
+bool EmProfileService::StartStream() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (stream_loader_) {
+    return true;
+  }
+  if (!positive_ || !caller_ready_ || bound_origin_.is_empty() ||
+      bound_origin_ != caller_.origin || !IsLoopbackEngine(caller_.origin) ||
+      bound_authority_.empty()) {
+    return false;
+  }
+  scoped_refptr<network::SharedURLLoaderFactory> factory = Factory();
+  const GURL url = caller_.origin.Resolve(kStreamPath);
+  if (!factory || !url.is_valid()) {
+    return false;
+  }
+  stream_bind_epoch_ = stream_epoch_;
+  stream_origin_ = caller_.origin;
+  stream_authority_ = bound_authority_;
+  stream_principal_ = caller_.principal;
+  stream_workspace_ = caller_.workspace;
+  stream_live_ = false;
+  stream_connecting_ = true;
+  ClearStreamParse();
+  const uint64_t epoch = stream_bind_epoch_;
+  auto request = Request(url, "GET");
+  stream_loader_ = network::SimpleURLLoader::Create(std::move(request), kTraffic);
+  stream_loader_->SetAllowHttpErrorResults(true);
+  stream_loader_->SetOnResponseStartedCallback(base::BindOnce(
+      &EmProfileService::OnStreamResponse, weak_factory_.GetWeakPtr(), epoch));
+  stream_loader_->DownloadAsStream(factory.get(), this);
+  return true;
+}
+
+bool EmProfileService::StreamScopeCurrent() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // positive_ is false during a settings re-read. The stream still belongs
+  // to the bound scope, so an em_state Off in that window is honored.
+  if (stream_bind_epoch_ != stream_epoch_ || !caller_ready_) {
+    return false;
+  }
+  if (stream_origin_ != caller_.origin || stream_origin_ != bound_origin_ ||
+      stream_authority_ != bound_authority_ ||
+      stream_principal_ != caller_.principal ||
+      stream_workspace_ != caller_.workspace) {
+    return false;
+  }
+  const std::optional<startup::Scope> scope =
+      startup::GetStartupSession().VerifiedScope(profile_key_);
+  return scope && scope->principal == stream_principal_ &&
+         scope->workspace == stream_workspace_ &&
+         IsLoopbackEngine(stream_origin_);
+}
+
+void EmProfileService::ClearStreamParse() {
+  Wipe(&stream_line_);
+  Wipe(&stream_event_);
+  Wipe(&stream_data_);
+  stream_line_overflow_ = false;
+  stream_frame_unsafe_ = false;
+}
+
+bool EmProfileService::ConsumeStream(std::string_view chunk) {
+  for (char c : chunk) {
+    if (c == '\r') {
+      continue;
+    }
+    if (c != '\n') {
+      if (stream_line_.size() >= kMaxStreamLine) {
+        stream_line_overflow_ = true;
+        continue;
+      }
+      stream_line_.push_back(c);
+      continue;
+    }
+    if (stream_line_overflow_) {
+      stream_frame_unsafe_ = true;
+    } else if (stream_line_.empty()) {
+      if (!FinishStreamFrame()) {
+        return false;
+      }
+    } else {
+      const std::string_view line = TrimView(stream_line_);
+      if (base::StartsWith(line, "event:")) {
+        stream_event_ = std::string(TrimView(line.substr(6)));
+        // A frame that is not em_state can carry page text. Drop it as soon
+        // as the name is known.
+        if (!stream_event_.empty() && stream_event_ != "em_state") {
+          Wipe(&stream_data_);
+        }
+      } else if (base::StartsWith(line, "data:")) {
+        const bool keep =
+            stream_event_.empty() || stream_event_ == "em_state";
+        if (keep) {
+          const std::string_view payload = TrimView(line.substr(5));
+          if (stream_data_.size() + payload.size() + 1 > kMaxStreamLine) {
+            stream_frame_unsafe_ = true;
+          } else {
+            if (!stream_data_.empty()) {
+              stream_data_.push_back('\n');
+            }
+            stream_data_.append(payload);
+          }
+        }
+      }
+    }
+    stream_line_.clear();
+    stream_line_overflow_ = false;
+  }
+  return stream_loader_ != nullptr;
+}
+
+bool EmProfileService::FinishStreamFrame() {
+  const bool named = !stream_event_.empty();
+  const std::string event = named ? stream_event_ : std::string("message");
+  std::string data = std::move(stream_data_);
+  const bool unsafe = stream_frame_unsafe_;
+  stream_event_.clear();
+  stream_data_.clear();
+  stream_frame_unsafe_ = false;
+  // A line too long to be the contract's em_state fails closed when this
+  // frame is em_state or the name never arrived. A named other event is
+  // discarded above.
+  if (unsafe && (!named || event == "em_state")) {
+    Wipe(&data);
+    NoteOff();
+    return false;
+  }
+  if (event != "em_state") {
+    Wipe(&data);
+    return true;
+  }
+  if (!StreamScopeCurrent()) {
+    Wipe(&data);
+    StopStream();
+    Notify();
+    return false;
+  }
+  if (unsafe) {
+    Wipe(&data);
+    NoteOff();
+    return false;
+  }
+  const SettingsRead read = ParseSettingsBody(200, data);
+  Wipe(&data);
+  if (!IsPositiveSettings(read)) {
+    NoteOff();
+    return false;
+  }
+  if (!stream_live_) {
+    stream_live_ = true;
+    stream_connecting_ = false;
+    Notify();
+  }
+  return true;
+}
+
+void EmProfileService::OnStreamResponse(
+    uint64_t epoch,
+    const GURL& final_url,
+    const network::mojom::URLResponseHead& head) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  (void)final_url;
+  // A stale callback belongs to a loader this scope already dropped. Stopping
+  // again would tear down a stream the new scope just opened.
+  if (epoch != stream_epoch_) {
+    return;
+  }
+  if (!StreamScopeCurrent()) {
+    StopStream();
+    Notify();
+    return;
+  }
+  const int http = head.headers ? head.headers->response_code() : 0;
+  if (http != 200) {
+    NoteOff();
+  }
+}
+
+void EmProfileService::OnDataReceived(std::string_view string_piece,
+                                      base::OnceClosure resume) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (stream_bind_epoch_ != stream_epoch_) {
+    return;
+  }
+  if (!StreamScopeCurrent()) {
+    StopStream();
+    Notify();
+    return;
+  }
+  if (!ConsumeStream(string_piece)) {
+    return;
+  }
+  std::move(resume).Run();
+}
+
+void EmProfileService::OnComplete(bool success) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  (void)success;
+  if (stream_bind_epoch_ != stream_epoch_) {
+    return;
+  }
+  // A gap, a server close, or the end of this connection is off. Capture
+  // stays off until the next positive settings read starts a new stream.
+  // A frame from the closed connection does not turn capture back on.
+  NoteOff();
+}
+
+void EmProfileService::OnRetry(base::OnceClosure start_retry) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // A loader reconnect is the same gap. Drop it and stay off until the
+  // next positive settings read.
+  (void)start_retry;
+  if (stream_bind_epoch_ != stream_epoch_) {
+    return;
+  }
+  NoteOff();
+}
+
+}  // namespace magican::em

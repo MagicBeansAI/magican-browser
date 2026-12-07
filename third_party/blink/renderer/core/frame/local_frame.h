@@ -476,6 +476,11 @@ class CORE_EXPORT LocalFrame final
   void TextSelectionChanged(const String& selection_text,
                             uint32_t offset,
                             const gfx::Range& range) const;
+  // The next TextSelectionChanged reports a user-input operation. Cleared
+  // when that report is sent, or when the sync ends without one. Script
+  // selection does not set it.
+  void ArmSelectionChangeFromUserInput();
+  void ClearSelectionChangeFromUserInput() const;
 
   PositionWithAffinityTemplate<EditingAlgorithm<NodeTraversal>>
   PositionForPoint(const PhysicalOffset& frame_point);
@@ -1285,6 +1290,10 @@ class CORE_EXPORT LocalFrame final
 
   // Whether caret browsing mode has been overridden by the embedder or not.
   bool is_caret_browsing_overridden_ = false;
+
+  // See ArmSelectionChangeFromUserInput. Mutable so the const selection
+  // report can consume it.
+  mutable bool selection_change_from_user_input_ = false;
 
   // Whether this frame is hidden for the purposes of the
   // media-playback-while-not-visible permission policy. Uses std::optional so

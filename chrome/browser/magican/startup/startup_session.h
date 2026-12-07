@@ -156,6 +156,13 @@ class StartupSession {
                         std::string_view expected_bearer);
   // Browser-side transitions. They do not require a renderer document.
   bool ChangeScope(uintptr_t profile_key, std::optional<Scope> scope);
+  // Authority of the live grant (`v1:<process nonce>:<epoch>`), or nullopt
+  // when the grant is missing, expired, or no longer bound to this process.
+  // A restored scope record without that grant is not authority.
+  std::optional<std::string> SessionAuthority(uintptr_t profile_key) const;
+  // The live grant's scope. Missing, unreadable, invalid, or a restored
+  // record with no current grant is nullopt. This does not load a key.
+  std::optional<Scope> VerifiedScope(uintptr_t profile_key) const;
   bool ConfirmRevocation(uintptr_t profile_key);
   bool ReplaceServer(uintptr_t profile_key);
 

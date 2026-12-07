@@ -1,0 +1,185 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/everyday_magic/em_moment.h"
+
+#include <utility>
+
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/values.h"
+#include "chrome/browser/magican/everyday_magic/em_detectors.h"
+#include "chrome/browser/magican/everyday_magic/em_text.h"
+#include "chrome/browser/magican/everyday_magic/em_url.h"
+#include "net/base/net_errors.h"
+#include "url/gurl.h"
+
+namespace magican::em {
+namespace {
+
+constexpr int kMaxDwellMs = 24 * 60 * 60 * 1000;
+
+bool TextOk(std::string_view text, size_t max_scalars, bool allow_empty) {
+  const std::optional<size_t> count = ScalarCount(text);
+  if (!count || HasControlScalar(text)) {
+    return false;
+  }
+  if (*count > max_scalars) {
+    return false;
+  }
+  return allow_empty || *count > 0;
+}
+
+}  // namespace
+
+std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
+  if (!IsOpaqueId(draft.moment_id) || !IsOpaqueId(draft.tab_id) ||
+      draft.generation < 0) {
+    return std::nullopt;
+  }
+  const GURL url(draft.url);
+  if (!SanitizePageUrl(url) || url.spec() != draft.url) {
+    return std::nullopt;
+  }
+  if (!TextOk(draft.title, kMaxTitleScalars, /*allow_empty=*/true)) {
+    return std::nullopt;
+  }
+  base::DictValue body;
+  body.Set("moment_id", draft.moment_id);
+  body.Set("tab_id", draft.tab_id);
+  body.Set("generation", draft.generation);
+  body.Set("url", draft.url);
+  body.Set("title", draft.title);
+  switch (draft.kind) {
+    case MomentKind::kSelect:
+      if (draft.dwell_ms != 0 ||
+          !TextOk(draft.selection, kMaxSelectionScalars, false)) {
+        return std::nullopt;
+      }
+      if (ScalarCount(draft.selection).value_or(0) < kMinSelectionScalars) {
+        return std::nullopt;
+      }
+      body.Set("kind", "select");
+      body.Set("selection", draft.selection);
+      break;
+    case MomentKind::kDwell:
+      if (!draft.selection.empty() || draft.dwell_ms < 40000 ||
+          draft.dwell_ms > kMaxDwellMs) {
+        return std::nullopt;
+      }
+      body.Set("kind", "dwell");
+      body.Set("dwell_ms", draft.dwell_ms);
+      break;
+    case MomentKind::kArticleDone:
+      if (!draft.selection.empty() || draft.dwell_ms != 0) {
+        return std::nullopt;
+      }
+      body.Set("kind", "article_done");
+      break;
+  }
+  return base::WriteJson(body);
+}
+
+IngressDisposition ClassifyIngress(int net_error, int http_status) {
+  if (net_error != net::OK) {
+    return IngressDisposition::kRetry;
+  }
+  if (http_status == 202) {
+    return IngressDisposition::kAccept;
+  }
+  if (http_status == 429 || http_status == 503) {
+    return IngressDisposition::kRetry;
+  }
+  return IngressDisposition::kDrop;
+}
+
+bool IsRevokeReason(std::string_view reason) {
+  return reason == "navigated" || reason == "tab_closed" ||
+         reason == "discarded" || reason == "excluded" || reason == "em_off" ||
+         reason == "scope_change";
+}
+
+std::optional<std::string> BuildRevokeJson(std::string_view tab_id,
+                                           int generation,
+                                           std::string_view reason,
+                                           bool all) {
+  if (!IsRevokeReason(reason)) {
+    return std::nullopt;
+  }
+  base::DictValue body;
+  body.Set("reason", std::string(reason));
+  if (all) {
+    body.Set("all", true);
+  } else {
+    if (!IsOpaqueId(tab_id) || generation < 0) {
+      return std::nullopt;
+    }
+    body.Set("tab_id", std::string(tab_id));
+    body.Set("generation", generation);
+  }
+  return base::WriteJson(body);
+}
+
+std::string IngressErrorCode(std::string_view body) {
+  const std::optional<base::DictValue> dict =
+      base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+  if (!dict) {
+    return std::string();
+  }
+  const std::string* error = dict->FindString("error");
+  return error ? *error : std::string();
+}
+
+std::vector<std::string> MomentQueue::MomentIdsForTab(
+    std::string_view tab_id) const {
+  std::vector<std::string> ids;
+  for (const QueuedMoment& item : items_) {
+    if (item.tab_id == tab_id) {
+      ids.push_back(item.moment_id);
+    }
+  }
+  return ids;
+}
+
+bool MomentQueue::Push(QueuedMoment item) {
+  if (item.body.empty() || item.moment_id.empty() || items_.size() >= kCap) {
+    Wipe(&item.body);
+    return false;
+  }
+  items_.push_back(std::move(item));
+  return true;
+}
+
+void MomentQueue::DropTab(std::string_view tab_id) {
+  std::deque<QueuedMoment> kept;
+  for (QueuedMoment& item : items_) {
+    if (item.tab_id == tab_id) {
+      Wipe(&item.body);
+      continue;
+    }
+    kept.push_back(std::move(item));
+  }
+  items_ = std::move(kept);
+}
+
+void MomentQueue::DropAll() {
+  for (QueuedMoment& item : items_) {
+    Wipe(&item.body);
+  }
+  items_.clear();
+}
+
+QueuedMoment* MomentQueue::Front() {
+  return items_.empty() ? nullptr : &items_.front();
+}
+
+void MomentQueue::PopFront() {
+  if (items_.empty()) {
+    return;
+  }
+  Wipe(&items_.front().body);
+  items_.pop_front();
+}
+
+}  // namespace magican::em

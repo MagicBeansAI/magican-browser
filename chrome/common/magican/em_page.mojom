@@ -1,0 +1,36 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module magican.mojom;
+
+// Everyday Magic real-tab observation. The renderer reports selection and
+// reading geometry. It does not see the credential, and it does not decide
+// whether a moment is sent. The browser arms the agent only after the
+// page is eligible and the owner's setting has read on.
+
+// Renderer -> browser, for the armed document. These are measurements.
+// They do not authorize a moment. The browser attributes input itself.
+interface EmPageHost {
+  // Scroll and document size, in CSS pixels. `article` is the renderer's
+  // reading-surface guess. `user_operation` is true only when this sample's
+  // offset change was Blink ScrollType::kUser. A compositor or programmatic
+  // scroll is false. The browser still requires an admitted scroll in this
+  // frame before that sample can count.
+  Reading(int32 scroll_y,
+          int32 doc_h,
+          int32 view_h,
+          bool article,
+          bool user_operation);
+};
+
+// Browser -> renderer, main frame only. Created on every desktop platform so
+// the renderer builds; the browser arms it only on macOS and Linux.
+interface EmPageAgent {
+  Arm(pending_associated_remote<EmPageHost> host);
+  Disarm();
+  // True when the current selection sits in an editable, password, or
+  // other control, or when that cannot be ruled out. The browser wipes
+  // the selection text in that case and does not send it.
+  SelectionIsPrivate() => (bool is_private);
+};

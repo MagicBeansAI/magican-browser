@@ -1035,6 +1035,10 @@ void SelectionController::SetNonDirectionalSelectionIfNeeded(
   // If selection has not changed we do not clear editing style.
   if (selection_remains_the_same)
     return;
+  // After selectstart, so a listener that selects during that event stays
+  // unmarked. This does not set SetSelectionBy::kUser, which would reveal
+  // the selection.
+  Selection().MarkNextSetSelectionAsUserInput();
   Selection().SetSelection(
       ConvertToSelectionInDomTree(selection_in_flat_tree),
       SetSelectionOptions::Builder(set_selection_options)
@@ -1286,6 +1290,7 @@ bool SelectionController::HandleMouseReleaseEvent(
     const SelectionInFlatTree new_selection = builder.Build();
     if (Selection().ComputeVisibleSelectionInFlatTree() !=
         CreateVisibleSelection(new_selection)) {
+      Selection().MarkNextSetSelectionAsUserInput();
       Selection().SetSelectionAndEndTyping(
           ConvertToSelectionInDomTree(new_selection));
     }

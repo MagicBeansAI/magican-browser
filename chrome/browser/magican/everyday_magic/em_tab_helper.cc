@@ -1,0 +1,1117 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/everyday_magic/em_tab_helper.h"
+
+#include <optional>
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/utf_string_conversions.h"
+#include "chrome/browser/magican/common/automation_link.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/everyday_magic/em_page.h"
+#include "chrome/browser/magican/everyday_magic/em_profile_service.h"
+#include "chrome/browser/magican/everyday_magic/em_text.h"
+#include "chrome/browser/magican/everyday_magic/em_url.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "components/input/input_event_source.h"
+#include "net/base/ip_endpoint.h"
+#include "net/base/proxy_chain.h"
+#include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
+#include "third_party/blink/public/common/input/web_keyboard_event.h"
+#include "ui/base/ime/text_input_type.h"
+#include "url/origin.h"
+
+namespace magican::em {
+namespace {
+
+std::string DocumentKey(const content::RenderFrameHost* frame) {
+  if (!frame) {
+    return std::string();
+  }
+  const content::GlobalRenderFrameHostId id = frame->GetGlobalId();
+  return base::StrCat({base::NumberToString(id.child_id.value()), ":",
+                       base::NumberToString(id.frame_routing_id)});
+}
+
+// One admitted action. Long enough for the selection debounce and one
+// geometry sample, short enough that a later DOM or script change is a
+// different event.
+constexpr base::TimeDelta kActionCredit = base::Milliseconds(1500);
+
+// Process attribution is not user intent. DevTools forwards input as
+// kBrowser and sets kFromDebugger. Magican synthesis, cursor-relative
+// motion, and touch compatibility events are not a person's action either.
+constexpr int kSyntheticModifiers = blink::WebInputEvent::kFromDebugger |
+                                    blink::WebInputEvent::kFromMagican |
+                                    blink::WebInputEvent::kRelativeMotionEvent |
+                                    blink::WebInputEvent::kIsCompatibilityEventForTouch;
+
+// Windows virtual keys. Admission does not depend on which keyboard_codes
+// header the platform flag selects.
+constexpr int kKeySpace = 0x20;
+constexpr int kKeyPageUp = 0x21;
+constexpr int kKeyPageDown = 0x22;
+constexpr int kKeyEnd = 0x23;
+constexpr int kKeyHome = 0x24;
+constexpr int kKeyLeft = 0x25;
+constexpr int kKeyUp = 0x26;
+constexpr int kKeyRight = 0x27;
+constexpr int kKeyDown = 0x28;
+constexpr int kKeyA = 0x41;
+
+bool SyntheticInput(const blink::WebInputEvent& event) {
+  return (event.GetModifiers() & kSyntheticModifiers) != 0;
+}
+
+// Pointer, wheel, and touch hit-testing happens in the renderer. When any
+// other frame shares this widget, the browser cannot name the target.
+bool PrimaryIsSoleFrame(content::WebContents* contents) {
+  content::RenderFrameHost* primary =
+      contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!primary) {
+    return false;
+  }
+  bool sole = true;
+  primary->ForEachRenderFrameHostWithAction(
+      [&](content::RenderFrameHost* host) {
+        if (host != primary) {
+          sole = false;
+          return content::RenderFrameHost::FrameIterationAction::kStop;
+        }
+        return content::RenderFrameHost::FrameIterationAction::kContinue;
+      });
+  return sole;
+}
+
+bool IsSelectKey(const blink::WebKeyboardEvent& key) {
+  const int mods = key.GetModifiers() & blink::WebInputEvent::kKeyModifiers;
+  const int code = key.windows_key_code;
+  if (mods == blink::WebInputEvent::kControlKey ||
+      mods == blink::WebInputEvent::kMetaKey) {
+    return code == kKeyA;
+  }
+  if (mods != blink::WebInputEvent::kShiftKey) {
+    return false;
+  }
+  return code == kKeyLeft || code == kKeyRight || code == kKeyUp ||
+         code == kKeyDown || code == kKeyHome || code == kKeyEnd ||
+         code == kKeyPageUp || code == kKeyPageDown;
+}
+
+bool IsScrollKey(const blink::WebKeyboardEvent& key) {
+  if ((key.GetModifiers() & blink::WebInputEvent::kKeyModifiers) != 0) {
+    return false;
+  }
+  const int code = key.windows_key_code;
+  return code == kKeySpace || code == kKeyPageUp || code == kKeyPageDown ||
+         code == kKeyHome || code == kKeyEnd || code == kKeyUp ||
+         code == kKeyDown;
+}
+
+bool SocketIsPublic(const net::IPEndPoint& endpoint) {
+  const net::IPAddress& address = endpoint.address();
+  return address.IsValid() && IsPublicRoutableAddress(address);
+}
+
+// The socket peer can be the proxy. A direct public commit is a valid
+// zero-proxy chain plus a public peer, and it is not an error or cache
+// restore. An invalid chain is not direct.
+bool DirectPublicCommit(content::NavigationHandle* handle) {
+  if (!handle || handle->IsErrorPage() ||
+      handle->IsServedFromBackForwardCache()) {
+    return false;
+  }
+  const net::ProxyChain chain = handle->GetProxyChain();
+  if (!chain.IsValid() || !chain.is_direct()) {
+    return false;
+  }
+  return SocketIsPublic(handle->GetSocketAddress());
+}
+
+// Reading text is not a focused control. A paragraph selection reports no
+// text-input type (nullopt), not TEXT_INPUT_TYPE_NONE. A focused editable
+// is refused before that type arrives. Any reported type other than NONE,
+// including password (2), is refused.
+bool SelectionAllowed(content::RenderFrameHost* frame) {
+  if (!frame ||
+      frame->GetFocusedEditableLevel() != content::EditableLevel::kNotEditable ||
+      frame->IsFocusedElementPasswordLike()) {
+    return false;
+  }
+  const std::optional<ui::TextInputType> type =
+      frame->GetFocusedElementTextInputType();
+  return !type.has_value() || *type == ui::TEXT_INPUT_TYPE_NONE;
+}
+
+PageFacts FactsFor(content::WebContents* contents,
+                   Profile* profile,
+                   bool network_public) {
+  PageFacts facts;
+  if (!contents || !profile) {
+    facts.off_the_record = true;
+    return facts;
+  }
+  facts.off_the_record = profile->IsOffTheRecord();
+  facts.guest = profile->IsGuestSession();
+  facts.automation = IsAutomationProfile(profile);
+  facts.no_ai = NoAiTab(contents) || HasNoAiSiteRule(contents);
+  // IsInPrimaryMainFrame is non-const. Use the mutable primary frame.
+  content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
+  if (!frame) {
+    return facts;
+  }
+  facts.primary = frame->IsInPrimaryMainFrame();
+  facts.prerender = contents->IsPrerenderedFrame(frame->GetFrameTreeNodeId());
+  facts.error_page = frame->IsErrorDocument();
+  facts.url = frame->GetLastCommittedURL();
+  facts.opaque_origin = frame->GetLastCommittedOrigin().opaque();
+  facts.devtools = facts.url.SchemeIs("devtools") ||
+                   facts.url.SchemeIs("chrome-devtools");
+  facts.network_public = network_public;
+  return facts;
+}
+
+}  // namespace
+
+EmTabHelper::EmTabHelper(tabs::TabInterface& tab)
+    : content::WebContentsObserver(tab.GetContents()),
+      tab_(&tab),
+      profile_(Profile::FromBrowserContext(
+          tab.GetContents()->GetBrowserContext())) {
+  discard_subscription_ = tab.RegisterWillDiscardContents(base::BindRepeating(
+      &EmTabHelper::WillDiscardContents, base::Unretained(this)));
+  activated_subscription_ = tab.RegisterDidActivate(base::BindRepeating(
+      &EmTabHelper::OnTabActivated, base::Unretained(this)));
+  deactivated_subscription_ = tab.RegisterWillDeactivate(base::BindRepeating(
+      &EmTabHelper::OnTabDeactivated, base::Unretained(this)));
+  detach_subscription_ = tab.RegisterWillDetach(base::BindRepeating(
+      &EmTabHelper::OnWillDetach, base::Unretained(this)));
+  insert_subscription_ = tab.RegisterDidInsert(base::BindRepeating(
+      &EmTabHelper::OnDidInsert, base::Unretained(this)));
+  no_ai_subscription_ = ObserveNoAiTabChanges(base::BindRepeating(
+      &EmTabHelper::OnNoAiTabChanged, base::Unretained(this)));
+  if (profile_) {
+    service_ = EmProfileService::Get(profile_);
+  }
+  if (service_) {
+    capture_subscription_ = service_->AddListener(base::BindRepeating(
+        &EmTabHelper::Recheck, base::Unretained(this)));
+  }
+  BindWindow();
+  tick_.Start(FROM_HERE, base::Seconds(1), this, &EmTabHelper::OnTick);
+  Recheck();
+}
+
+EmTabHelper::~EmTabHelper() {
+  Unwatch();
+  Revoke("tab_closed");
+}
+
+void EmTabHelper::WillDiscardContents(tabs::TabInterface* tab,
+                                      content::WebContents* old_contents,
+                                      content::WebContents* new_contents) {
+  (void)tab;
+  (void)old_contents;
+  // The replacement document's commit was not observed here.
+  ClearNetworkEvidence();
+  Revoke("discarded");
+  Observe(new_contents);
+  Recheck();
+}
+
+void EmTabHelper::OnNoAiTabChanged(
+    base::WeakPtr<content::WebContents> contents) {
+  if (contents && contents.get() == web_contents()) {
+    Recheck();
+  }
+}
+
+void EmTabHelper::OnTabActivated(tabs::TabInterface* tab) {
+  (void)tab;
+  Recheck();
+}
+
+void EmTabHelper::OnTabDeactivated(tabs::TabInterface* tab) {
+  (void)tab;
+  RetireForeground();
+}
+
+void EmTabHelper::OnWillDetach(tabs::TabInterface* tab,
+                               tabs::TabInterface::DetachReason reason) {
+  (void)tab;
+  (void)reason;
+  RetireForeground();
+  window_active_subscription_ = {};
+  window_inactive_subscription_ = {};
+}
+
+void EmTabHelper::OnDidInsert(tabs::TabInterface* tab) {
+  (void)tab;
+  BindWindow();
+  Recheck();
+}
+
+void EmTabHelper::OnWindowActive(BrowserWindowInterface* window) {
+  (void)window;
+  Recheck();
+}
+
+void EmTabHelper::OnWindowInactive(BrowserWindowInterface* window) {
+  (void)window;
+  RetireForeground();
+}
+
+void EmTabHelper::BindWindow() {
+  window_active_subscription_ = {};
+  window_inactive_subscription_ = {};
+  if (!tab_) {
+    return;
+  }
+  BrowserWindowInterface* window = tab_->GetBrowserWindowInterface();
+  if (!window) {
+    return;
+  }
+  window_active_subscription_ = window->RegisterDidBecomeActive(
+      base::BindRepeating(&EmTabHelper::OnWindowActive, base::Unretained(this)));
+  window_inactive_subscription_ = window->RegisterDidBecomeInactive(
+      base::BindRepeating(&EmTabHelper::OnWindowInactive,
+                          base::Unretained(this)));
+}
+
+void EmTabHelper::RetireForeground() {
+  selection_timer_.Stop();
+  ++selection_epoch_;
+  Wipe(&pending_selection_);
+  if (service_ && has_identity_) {
+    service_->DropQueued(tab_id_);
+  }
+  Disarm();
+  ResetDetectors();
+}
+
+void EmTabHelper::Recheck() {
+  WatchFrame();
+  if (!service_ || !service_->CaptureEnabled()) {
+    // Off, in flight, and auth loss drop the queue in the service. Keep the
+    // tab id so a settings re-read does not mint a new document. A missing
+    // service has nothing left to pin. A settings read in flight, and a
+    // stream that is still connecting, are not definite off: dwell stays.
+    Disarm();
+    if (!service_) {
+      ClearIdentity();
+    } else if (!service_->SettingsReadInFlight() &&
+               !service_->StreamConnecting()) {
+      ResetDetectors();
+    }
+    return;
+  }
+  const bool network_public = NetworkEvidenceCurrent();
+  const Exclusion exclusion = ExcludePage(
+      FactsFor(web_contents(), profile_, network_public),
+      service_->CurrentDenylist());
+  if (exclusion != Exclusion::kNone) {
+    if (has_identity_) {
+      Revoke("excluded");
+    } else {
+      Disarm();
+    }
+    return;
+  }
+  content::WebContents* contents = web_contents();
+  content::RenderFrameHost* frame =
+      contents ? contents->GetPrimaryMainFrame() : nullptr;
+  const bool visible =
+      contents && contents->GetVisibility() == content::Visibility::VISIBLE;
+  const bool live = frame && frame->IsRenderFrameLive() &&
+                    frame->IsInPrimaryMainFrame() && !frame->IsErrorDocument();
+  if (!visible || !live || !InActivePane()) {
+    // Hidden pauses and keeps the document id. It also drops anything not
+    // yet accepted, including an upload that already left the queue. Leaving
+    // the activated pane or the active window drops unsent bodies too.
+    if (!InActivePane()) {
+      RetireForeground();
+    } else {
+      if (!visible) {
+        RetireFinishSample();
+        if (service_ && has_identity_) {
+          service_->DropQueued(tab_id_);
+        }
+      }
+      Disarm();
+    }
+    return;
+  }
+  if (!has_identity_) {
+    tab_id_ = NewOpaqueId("tab");
+    generation_ = 0;
+    has_identity_ = true;
+    ResetDetectors();
+  }
+  document_key_ = DocumentKey(frame);
+  if (document_key_.empty()) {
+    Disarm();
+    return;
+  }
+  PublishPage();
+  Arm();
+}
+
+void EmTabHelper::OnTick() {
+  const base::TimeTicks now = base::TimeTicks::Now();
+  const bool recent_input =
+      !last_input_.is_null() && now - last_input_ <= kRecentInput;
+  const bool count = AcceptingReports() && recent_input;
+  // Both ends of the gap must be admitted, and Disarm or a hide must not
+  // have broken the clock in between.
+  const base::TimeDelta elapsed = dwell_clock_.Advance(count, now);
+  if (!count) {
+    return;
+  }
+  const std::optional<std::string> url = CurrentSanitized();
+  if (url) {
+    CommitDwell(now, elapsed, *url);
+  }
+  CommitFinish(now);
+}
+
+void EmTabHelper::CommitDwell(base::TimeTicks now,
+                              base::TimeDelta elapsed,
+                              std::string_view url) {
+  if (!dwell_.Tick(true, true, elapsed, url, now, /*commit=*/false)) {
+    return;
+  }
+  if (!service_) {
+    return;
+  }
+  const uint64_t flight = service_->TryReserveAmbient(now);
+  if (flight == 0) {
+    return;
+  }
+  if (!dwell_.Tick(true, true, base::TimeDelta(), url, now, /*commit=*/true)) {
+    service_->ReleaseAmbient(flight);
+    return;
+  }
+  SendAmbient(MomentKind::kDwell,
+              static_cast<int>(kDwellThreshold.InMilliseconds()), flight);
+}
+
+void EmTabHelper::CommitFinish(base::TimeTicks now) {
+  if (!have_sample_) {
+    return;
+  }
+  if (finish_.Consider(last_sample_, now, /*commit=*/false) !=
+      FinishSignal::kFire) {
+    return;
+  }
+  if (!service_) {
+    return;
+  }
+  const uint64_t flight = service_->TryReserveAmbient(now);
+  if (flight == 0) {
+    return;
+  }
+  if (finish_.Consider(last_sample_, now, /*commit=*/true) !=
+      FinishSignal::kFire) {
+    service_->ReleaseAmbient(flight);
+    return;
+  }
+  SendAmbient(MomentKind::kArticleDone, 0, flight);
+}
+
+void EmTabHelper::Arm() {
+  content::RenderFrameHost* frame =
+      web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+  if (!frame || !frame->IsRenderFrameLive()) {
+    return;
+  }
+  if (armed_ && agent_.is_bound() && receiver_.is_bound()) {
+    return;
+  }
+  if (!agent_.is_bound()) {
+    frame->GetRemoteAssociatedInterfaces()->GetInterface(&agent_);
+    agent_.set_disconnect_handler(base::BindOnce(
+        &EmTabHelper::OnAgentDisconnected, weak_factory_.GetWeakPtr()));
+  }
+  receiver_.reset();
+  agent_->Arm(receiver_.BindNewEndpointAndPassRemote());
+  armed_ = true;
+}
+
+void EmTabHelper::OnAgentDisconnected() {
+  armed_ = false;
+  CloseSelectCredit();
+  CloseScrollCredit();
+  receiver_.reset();
+  agent_.reset();
+}
+
+void EmTabHelper::Disarm() {
+  // Capture off, a hide, or leaving the pane lands here. The gap until the
+  // next admitted tick does not count.
+  dwell_clock_.Break();
+  armed_ = false;
+  CloseSelectCredit();
+  CloseScrollCredit();
+  receiver_.reset();
+  if (!agent_.is_bound()) {
+    return;
+  }
+  // Drop the handler first so resetting the pipe does not re-enter.
+  agent_.set_disconnect_handler(base::DoNothing());
+  agent_->Disarm();
+  agent_.reset();
+}
+
+void EmTabHelper::ClearIdentity() {
+  if (service_ && !tab_id_.empty()) {
+    service_->ForgetPage(tab_id_);
+  }
+  has_identity_ = false;
+  tab_id_.clear();
+  document_key_.clear();
+  generation_ = 0;
+  ResetDetectors();
+}
+
+void EmTabHelper::ResetDetectors() {
+  dwell_.Reset();
+  finish_.Reset();
+  have_sample_ = false;
+  last_sample_ = FinishSample();
+  dwell_clock_.Break();
+  Wipe(&last_prefix_);
+  last_select_ = base::TimeTicks();
+  CancelInputAttribution();
+}
+
+void EmTabHelper::CancelInputAttribution() {
+  input_frame_ = content::GlobalRenderFrameHostId();
+  last_input_ = base::TimeTicks();
+  gesture_since_nav_ = false;
+  CloseSelectCredit();
+  CloseScrollCredit();
+}
+
+void EmTabHelper::OpenSelectCredit(content::RenderFrameHost* frame) {
+  if (!frame) {
+    CloseSelectCredit();
+    return;
+  }
+  select_credit_open_ = true;
+  select_change_credited_ = false;
+  select_credit_until_ = base::TimeTicks::Now() + kActionCredit;
+  select_credit_frame_ = frame->GetGlobalId();
+  select_credit_document_ = frame->GetWeakDocumentPtr();
+}
+
+void EmTabHelper::CloseSelectCredit() {
+  selection_timer_.Stop();
+  ++selection_epoch_;
+  Wipe(&pending_selection_);
+  pending_selection_at_ = base::TimeTicks();
+  pending_selection_frame_ = content::GlobalRenderFrameHostId();
+  select_credit_open_ = false;
+  select_change_credited_ = false;
+  select_credit_until_ = base::TimeTicks();
+  select_credit_frame_ = content::GlobalRenderFrameHostId();
+  select_credit_document_ = content::WeakDocumentPtr();
+}
+
+void EmTabHelper::OpenScrollCredit(content::RenderFrameHost* frame) {
+  if (!frame) {
+    CloseScrollCredit();
+    return;
+  }
+  scroll_credit_open_ = true;
+  scroll_credit_until_ = base::TimeTicks::Now() + kActionCredit;
+  scroll_credit_document_ = frame->GetWeakDocumentPtr();
+  if (have_sample_) {
+    scroll_credit_has_baseline_ = true;
+    scroll_credit_baseline_y_ = last_sample_.scroll_y;
+  } else {
+    scroll_credit_has_baseline_ = false;
+    scroll_credit_baseline_y_ = 0;
+  }
+}
+
+void EmTabHelper::CloseScrollCredit() {
+  scroll_credit_open_ = false;
+  scroll_credit_has_baseline_ = false;
+  scroll_credit_baseline_y_ = 0;
+  scroll_credit_until_ = base::TimeTicks();
+  scroll_credit_document_ = content::WeakDocumentPtr();
+}
+
+void EmTabHelper::ClearNetworkEvidence() {
+  committed_public_network_ = false;
+  committed_document_ = content::WeakDocumentPtr();
+}
+
+void EmTabHelper::ExpireNetworkEvidence() {
+  if (NetworkEvidenceCurrent()) {
+    return;
+  }
+  ClearNetworkEvidence();
+}
+
+bool EmTabHelper::NetworkEvidenceCurrent() const {
+  if (!committed_public_network_) {
+    return false;
+  }
+  content::WebContents* contents = web_contents();
+  content::RenderFrameHost* frame =
+      contents ? contents->GetPrimaryMainFrame() : nullptr;
+  content::RenderFrameHost* committed =
+      committed_document_.AsRenderFrameHostIfValid();
+  return frame && committed == frame && frame->IsInPrimaryMainFrame();
+}
+
+void EmTabHelper::RetireFinishSample() {
+  finish_.Reset();
+  have_sample_ = false;
+  last_sample_ = FinishSample();
+  CloseScrollCredit();
+  CloseSelectCredit();
+}
+
+void EmTabHelper::Revoke(const char* reason) {
+  if (has_identity_ && service_) {
+    service_->DropTab(tab_id_, generation_, reason);
+  }
+  Disarm();
+  ClearIdentity();
+}
+
+bool EmTabHelper::AcceptingReports() const {
+  if (!armed_ || !has_identity_ || !service_ || !service_->CaptureEnabled() ||
+      !InActivePane()) {
+    return false;
+  }
+  content::WebContents* contents = web_contents();
+  if (!contents || contents->GetVisibility() != content::Visibility::VISIBLE) {
+    return false;
+  }
+  content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
+  if (!frame || !frame->IsRenderFrameLive() || !frame->IsInPrimaryMainFrame()) {
+    return false;
+  }
+  return ExcludePage(FactsFor(contents, profile_, NetworkEvidenceCurrent()),
+                     service_->CurrentDenylist()) == Exclusion::kNone;
+}
+
+std::optional<std::string> EmTabHelper::CurrentSanitized() const {
+  const content::RenderFrameHost* frame =
+      web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+  if (!frame || !service_) {
+    return std::nullopt;
+  }
+  if (ExcludePage(FactsFor(web_contents(), profile_, NetworkEvidenceCurrent()),
+                  service_->CurrentDenylist()) != Exclusion::kNone) {
+    return std::nullopt;
+  }
+  const std::optional<GURL> sanitized = SanitizePageUrl(frame->GetLastCommittedURL());
+  if (!sanitized) {
+    return std::nullopt;
+  }
+  return sanitized->spec();
+}
+
+std::string EmTabHelper::PageTitle() const {
+  if (!web_contents()) {
+    return std::string();
+  }
+  std::string utf8 = base::UTF16ToUTF8(web_contents()->GetTitle());
+  std::optional<std::string> cleaned = CleanClip(utf8, kMaxTitleScalars);
+  Wipe(&utf8);
+  if (!cleaned) {
+    return std::string();
+  }
+  return std::move(*cleaned);
+}
+
+bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
+  const bool ambient = draft.kind == MomentKind::kDwell ||
+                       draft.kind == MomentKind::kArticleDone;
+  std::optional<std::string> json = BuildMomentJson(draft);
+  const std::string tab_id = draft.tab_id;
+  const int generation = draft.generation;
+  const std::string moment_id = draft.moment_id;
+  Wipe(&draft.selection);
+  Wipe(&draft.title);
+  Wipe(&draft.url);
+  if (!json || !service_) {
+    if (json) {
+      Wipe(&*json);
+    }
+    return false;
+  }
+  if (document_key_.empty() || !NetworkEvidenceCurrent()) {
+    Wipe(&*json);
+    return false;
+  }
+  return service_->Enqueue(tab_id, generation, document_key_,
+                           committed_document_, moment_id, ambient, flight,
+                           std::move(*json));
+}
+
+void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {
+  // The detector is already committed. A refused send releases the flight
+  // and spends that dwell or finish. No page text is copied.
+  if (!service_ || !service_->AmbientFlightOpen(flight)) {
+    return;
+  }
+  if (!has_identity_ || !AcceptingReports()) {
+    service_->ReleaseAmbient(flight);
+    return;
+  }
+  std::optional<std::string> url = CurrentSanitized();
+  if (!url) {
+    service_->ReleaseAmbient(flight);
+    Recheck();
+    return;
+  }
+  MomentDraft draft;
+  draft.kind = kind;
+  draft.moment_id = NewOpaqueId("m");
+  draft.tab_id = tab_id_;
+  draft.generation = generation_;
+  draft.url = std::move(*url);
+  draft.title = PageTitle();
+  draft.dwell_ms = dwell_ms;
+  if (!Send(std::move(draft), flight) && service_->AmbientFlightOpen(flight)) {
+    service_->ReleaseAmbient(flight);
+  }
+}
+
+void EmTabHelper::DidFinishNavigation(
+    content::NavigationHandle* navigation_handle) {
+  if (!navigation_handle->HasCommitted() ||
+      !navigation_handle->IsInPrimaryMainFrame()) {
+    return;
+  }
+  if (navigation_handle->IsSameDocument()) {
+    // The cross-document commit still describes this document, and only
+    // while that document is the primary frame.
+    ExpireNetworkEvidence();
+    if (has_identity_ && service_) {
+      service_->DropTab(tab_id_, generation_, "navigated");
+      ++generation_;
+    }
+    ResetDetectors();
+  } else {
+    // A proxy peer, a missing chain, an error page, and a back-forward
+    // cache restore do not arm. The flag and the document identity are set
+    // together.
+    ClearNetworkEvidence();
+    content::RenderFrameHost* committed =
+        navigation_handle->GetRenderFrameHost();
+    if (committed && DirectPublicCommit(navigation_handle)) {
+      committed_document_ = committed->GetWeakDocumentPtr();
+      committed_public_network_ =
+          committed_document_.AsRenderFrameHostIfValid() == committed;
+    }
+    if (has_identity_) {
+      Revoke("navigated");
+    } else {
+      ResetDetectors();
+    }
+  }
+  Disarm();
+  Recheck();
+}
+
+void EmTabHelper::RenderFrameHostStateChanged(
+    content::RenderFrameHost* host,
+    content::RenderFrameHost::LifecycleState old_state,
+    content::RenderFrameHost::LifecycleState new_state) {
+  (void)old_state;
+  if (new_state == content::RenderFrameHost::LifecycleState::kInBackForwardCache &&
+      host->IsInPrimaryMainFrame()) {
+    ClearNetworkEvidence();
+    Revoke("discarded");
+  }
+}
+
+void EmTabHelper::PrimaryMainFrameRenderProcessGone(
+    base::TerminationStatus status) {
+  (void)status;
+  ClearNetworkEvidence();
+  Revoke("discarded");
+}
+
+void EmTabHelper::WebContentsDestroyed() {
+  Revoke("tab_closed");
+}
+
+void EmTabHelper::OnVisibilityChanged(content::Visibility visibility) {
+  // OCCLUDED and HIDDEN both fail the visible check. The finish sample and
+  // both credits die with the occlusion. Dwell stays until definite off.
+  if (visibility != content::Visibility::VISIBLE) {
+    dwell_clock_.Break();
+    RetireFinishSample();
+  }
+  Recheck();
+}
+
+void EmTabHelper::OnInputEvent(const content::RenderWidgetHost& host,
+                               const blink::WebInputEvent& event,
+                               input::InputEventSource source) {
+  if (&host != watched_ || !service_ || !service_->CaptureEnabled() ||
+      !InActivePane()) {
+    return;
+  }
+  // kBrowser is the process that dispatched the event, not proof a person
+  // produced it. kViz and kUnknown never count. Synthetic bits never count.
+  if (source != input::InputEventSource::kBrowser || SyntheticInput(event)) {
+    return;
+  }
+  content::WebContents* contents = web_contents();
+  content::RenderFrameHost* frame =
+      contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!frame || !frame->IsRenderFrameLive() || !frame->IsInPrimaryMainFrame() ||
+      frame->GetRenderWidgetHost() != &host || !NetworkEvidenceCurrent()) {
+    return;
+  }
+  if (ExcludePage(FactsFor(contents, profile_, /*network_public=*/true),
+                  service_->CurrentDenylist()) != Exclusion::kNone) {
+    return;
+  }
+  const blink::WebInputEvent::Type type = event.GetType();
+  const bool sole = PrimaryIsSoleFrame(contents);
+  const content::RenderFrameHost* focused = contents->GetFocusedFrame();
+  const bool focused_primary = focused == frame;
+
+  if (type == blink::WebInputEvent::Type::kRawKeyDown) {
+    // The keyboard target is the focused frame at dispatch.
+    if (!focused_primary) {
+      return;
+    }
+    const auto& key = static_cast<const blink::WebKeyboardEvent&>(event);
+    last_input_ = base::TimeTicks::Now();
+    input_frame_ = frame->GetGlobalId();
+    if (IsSelectKey(key) && SelectionAllowed(frame)) {
+      CloseScrollCredit();
+      CloseSelectCredit();
+      OpenSelectCredit(frame);
+      return;
+    }
+    if (IsScrollKey(key) && SelectionAllowed(frame)) {
+      CloseSelectCredit();
+      OpenScrollCredit(frame);
+      return;
+    }
+    CloseSelectCredit();
+    CloseScrollCredit();
+    return;
+  }
+
+  // Pointer, wheel, gesture, and touch are a renderer hit-test. Admit them
+  // only when this primary frame is the only frame on the widget.
+  if (!sole) {
+    return;
+  }
+  if (type == blink::WebInputEvent::Type::kMouseDown) {
+    last_input_ = base::TimeTicks::Now();
+    input_frame_ = frame->GetGlobalId();
+    CloseScrollCredit();
+    if (SelectionAllowed(frame)) {
+      CloseSelectCredit();
+      OpenSelectCredit(frame);
+    } else {
+      CloseSelectCredit();
+    }
+    return;
+  }
+  if (type == blink::WebInputEvent::Type::kMouseWheel ||
+      type == blink::WebInputEvent::Type::kGestureScrollBegin) {
+    last_input_ = base::TimeTicks::Now();
+    input_frame_ = frame->GetGlobalId();
+    CloseSelectCredit();
+    OpenScrollCredit(frame);
+    return;
+  }
+  if (type == blink::WebInputEvent::Type::kTouchStart) {
+    last_input_ = base::TimeTicks::Now();
+    input_frame_ = frame->GetGlobalId();
+    CloseSelectCredit();
+    CloseScrollCredit();
+  }
+}
+
+void EmTabHelper::RenderWidgetHostDestroyed(
+    content::RenderWidgetHost* widget_host) {
+  // The host is notifying observers. Do not remove this observer here.
+  if (widget_host == watched_) {
+    watched_ = nullptr;
+  }
+}
+
+void EmTabHelper::WatchFrame() {
+  content::RenderFrameHost* frame =
+      web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+  content::RenderWidgetHost* widget =
+      frame ? frame->GetRenderWidgetHost() : nullptr;
+  if (widget == watched_) {
+    return;
+  }
+  Unwatch();
+  CancelInputAttribution();
+  if (!widget) {
+    return;
+  }
+  widget->AddInputEventObserver(this);
+  widget->AddObserver(this);
+  watched_ = widget;
+}
+
+void EmTabHelper::Unwatch() {
+  if (!watched_) {
+    return;
+  }
+  watched_->RemoveInputEventObserver(this);
+  watched_->RemoveObserver(this);
+  watched_ = nullptr;
+}
+
+void EmTabHelper::PublishPage() {
+  if (!service_ || !has_identity_ || tab_id_.empty() || document_key_.empty() ||
+      generation_ < 0 || !NetworkEvidenceCurrent()) {
+    return;
+  }
+  service_->NotePage(
+      tab_id_, generation_, document_key_, committed_document_,
+      base::BindRepeating(&EmTabHelper::AdmitIfAlive,
+                          weak_factory_.GetWeakPtr()));
+}
+
+bool EmTabHelper::AdmitIfAlive(base::WeakPtr<EmTabHelper> helper,
+                               int generation,
+                               std::string_view document_key) {
+  if (!helper) {
+    return false;
+  }
+  return helper->PageStillEligible(generation, document_key);
+}
+
+bool EmTabHelper::InActivePane() const {
+  if (!tab_ || !tab_->IsActivated()) {
+    return false;
+  }
+  const BrowserWindowInterface* window = tab_->GetBrowserWindowInterface();
+  return window && window->IsActive();
+}
+
+bool EmTabHelper::PageStillEligible(int generation,
+                                   std::string_view document_key) const {
+  // Revalidates exclusions for a queued body. Must not enqueue or pump.
+  // The activated pane, the active window, and visibility are checked again
+  // here so a body queued while the page was showing does not upload after
+  // it is occluded.
+  if (!has_identity_ || !service_ || generation != generation_ ||
+      document_key.empty() || document_key != document_key_ ||
+      !InActivePane()) {
+    return false;
+  }
+  content::WebContents* contents = web_contents();
+  if (!contents || contents->GetVisibility() != content::Visibility::VISIBLE) {
+    return false;
+  }
+  content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
+  if (!frame || !frame->IsRenderFrameLive() || !frame->IsInPrimaryMainFrame() ||
+      DocumentKey(frame) != document_key_ || !NetworkEvidenceCurrent()) {
+    return false;
+  }
+  return ExcludePage(FactsFor(contents, profile_, /*network_public=*/true),
+                     service_->CurrentDenylist()) == Exclusion::kNone;
+}
+
+bool EmTabHelper::SelectCreditMatches(content::RenderFrameHost* frame) const {
+  if (!frame || !select_credit_open_ || !frame->IsInPrimaryMainFrame() ||
+      frame->GetGlobalId() != select_credit_frame_) {
+    return false;
+  }
+  content::RenderFrameHost* credited =
+      select_credit_document_.AsRenderFrameHostIfValid();
+  if (credited != frame) {
+    return false;
+  }
+  content::WebContents* contents = web_contents();
+  content::RenderFrameHost* primary =
+      contents ? contents->GetPrimaryMainFrame() : nullptr;
+  return primary == frame;
+}
+
+bool EmTabHelper::SelectCreditLive(content::RenderFrameHost* frame) const {
+  if (!SelectCreditMatches(frame) || select_change_credited_ ||
+      select_credit_until_.is_null() ||
+      base::TimeTicks::Now() > select_credit_until_) {
+    return false;
+  }
+  return true;
+}
+
+void EmTabHelper::OnTextSelectionChanged(
+    content::RenderFrameHost* render_frame_host,
+    std::u16string_view selected_text) {
+  std::string utf8 = base::UTF16ToUTF8(selected_text);
+  if (!render_frame_host || !render_frame_host->IsInPrimaryMainFrame()) {
+    Wipe(&utf8);
+    return;
+  }
+  // The private check for this credit is already in flight.
+  if (select_change_credited_) {
+    Wipe(&utf8);
+    return;
+  }
+  // A DOM selection in the credit window is not the admitted action. Blink
+  // sets this bit only for the user-input operation in this frame.
+  if (!render_frame_host->LastTextSelectionWasUserInput()) {
+    Wipe(&utf8);
+    return;
+  }
+  // Clearing the selection does not extend or cancel the credit. The action
+  // that opened it is what the later text has to match.
+  if (utf8.empty()) {
+    selection_timer_.Stop();
+    ++selection_epoch_;
+    Wipe(&pending_selection_);
+    Wipe(&utf8);
+    pending_selection_at_ = base::TimeTicks();
+    pending_selection_frame_ = content::GlobalRenderFrameHostId();
+    return;
+  }
+  if (!AcceptingReports() || !SelectCreditLive(render_frame_host) ||
+      !SelectionAllowed(render_frame_host)) {
+    Wipe(&utf8);
+    CloseSelectCredit();
+    return;
+  }
+  pending_selection_ = std::move(utf8);
+  pending_selection_frame_ = render_frame_host->GetGlobalId();
+  pending_selection_at_ = base::TimeTicks::Now();
+  const uint64_t epoch = ++selection_epoch_;
+  selection_timer_.Start(
+      FROM_HERE, base::Milliseconds(450),
+      base::BindOnce(&EmTabHelper::MaybeSendSelection, weak_factory_.GetWeakPtr(),
+                     epoch));
+}
+
+void EmTabHelper::MaybeSendSelection(uint64_t epoch) {
+  if (epoch != selection_epoch_ || pending_selection_.empty()) {
+    return;
+  }
+  content::RenderFrameHost* frame =
+      web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+  if (!frame || !AcceptingReports() || !SelectCreditLive(frame) ||
+      frame->GetGlobalId() != pending_selection_frame_ ||
+      !SelectionAllowed(frame) || !agent_.is_bound()) {
+    CloseSelectCredit();
+    return;
+  }
+  // One selection moment for this action. Later DOM changes do not open
+  // another, and they do not move the deadline.
+  select_change_credited_ = true;
+  agent_->SelectionIsPrivate(base::BindOnce(&EmTabHelper::OnSelectionPrivate,
+                                            weak_factory_.GetWeakPtr(), epoch));
+}
+
+void EmTabHelper::OnSelectionPrivate(uint64_t epoch, bool is_private) {
+  // A newer selection owns pending_selection_. Leave it for that timer.
+  if (epoch != selection_epoch_) {
+    return;
+  }
+  std::string text = std::move(pending_selection_);
+  pending_selection_.clear();
+  content::RenderFrameHost* frame =
+      web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+  const bool held = frame && SelectCreditMatches(frame) &&
+                    select_change_credited_ && !select_credit_until_.is_null() &&
+                    base::TimeTicks::Now() <= select_credit_until_ &&
+                    frame->GetGlobalId() == pending_selection_frame_;
+  if (is_private || text.empty() || !held || !AcceptingReports() ||
+      !SelectionAllowed(frame)) {
+    Wipe(&text);
+    CloseSelectCredit();
+    return;
+  }
+  std::optional<std::string> url = CurrentSanitized();
+  if (!url) {
+    Wipe(&text);
+    CloseSelectCredit();
+    Recheck();
+    return;
+  }
+  std::optional<std::string> selection = ConsiderSelect(
+      text, /*editable=*/false, base::TimeTicks::Now(), &last_select_,
+      &last_prefix_);
+  Wipe(&text);
+  if (!selection) {
+    CloseSelectCredit();
+    return;
+  }
+  MomentDraft draft;
+  draft.kind = MomentKind::kSelect;
+  draft.moment_id = NewOpaqueId("m");
+  draft.tab_id = tab_id_;
+  draft.generation = generation_;
+  draft.url = std::move(*url);
+  draft.title = PageTitle();
+  draft.selection = std::move(*selection);
+  Send(std::move(draft));
+  CloseSelectCredit();
+}
+
+void EmTabHelper::Reading(int32_t scroll_y,
+                          int32_t doc_h,
+                          int32_t view_h,
+                          bool article,
+                          bool user_operation) {
+  if (!AcceptingReports()) {
+    return;
+  }
+  bool user_scroll = false;
+  content::WebContents* contents = web_contents();
+  content::RenderFrameHost* frame =
+      contents ? contents->GetPrimaryMainFrame() : nullptr;
+  content::RenderFrameHost* credited =
+      scroll_credit_document_.AsRenderFrameHostIfValid();
+  const bool credit_open = scroll_credit_open_ && frame && credited == frame &&
+                           frame->IsInPrimaryMainFrame() &&
+                           !scroll_credit_until_.is_null() &&
+                           base::TimeTicks::Now() <= scroll_credit_until_;
+  if (credit_open) {
+    if (!scroll_credit_has_baseline_) {
+      // The first sample after the action records where the document was.
+      // It is not itself a user scroll.
+      scroll_credit_has_baseline_ = true;
+      scroll_credit_baseline_y_ = scroll_y;
+    } else if (user_operation && scroll_y != scroll_credit_baseline_y_) {
+      // This sample is Blink ScrollType::kUser, the scroll credit for this
+      // frame is still open, and the offset moved from the baseline.
+      user_scroll = true;
+      gesture_since_nav_ = true;
+    }
+  }
+  const base::TimeTicks now = base::TimeTicks::Now();
+  last_sample_.scroll_y = scroll_y;
+  last_sample_.doc_h = doc_h;
+  last_sample_.view_h = view_h;
+  last_sample_.user_scroll = user_scroll;
+  last_sample_.article = article;
+  last_sample_.gesture_since_navigation = gesture_since_nav_;
+  have_sample_ = true;
+  CommitFinish(now);
+}
+
+}  // namespace magican::em
