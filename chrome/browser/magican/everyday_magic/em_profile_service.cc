@@ -262,6 +262,8 @@ bool EmProfileService::Enqueue(std::string tab_id,
                                std::string document_key,
                                content::WeakDocumentPtr document,
                                std::string moment_id,
+                               bool ambient,
+                               uint64_t flight,
                                std::string body) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!CaptureEnabled() || tab_id.empty() || document_key.empty() ||
@@ -275,6 +277,7 @@ bool EmProfileService::Enqueue(std::string tab_id,
   item.generation = generation;
   item.document_key = std::move(document_key);
   item.moment_id = std::move(moment_id);
+  item.ambient = ambient;
   item.body = std::move(body);
   const std::string id = item.moment_id;
   moment_documents_.insert_or_assign(id, std::move(document));
@@ -283,12 +286,67 @@ bool EmProfileService::Enqueue(std::string tab_id,
     Wipe(&item.body);
     return false;
   }
+  if (ambient) {
+    HoldAmbient(flight, item.tab_id);
+  }
   if (!queue_.Push(std::move(item))) {
     moment_documents_.erase(id);
+    if (ambient) {
+      ReleaseAmbient(flight);
+    }
     return false;
   }
   Pump();
   return true;
+}
+
+uint64_t EmProfileService::TryReserveAmbient(base::TimeTicks now) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return ambient_gate_.TryReserve(now);
+}
+
+bool EmProfileService::AmbientFlightOpen(uint64_t flight) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return ambient_gate_.Owns(flight);
+}
+
+void EmProfileService::ReleaseAmbient(uint64_t flight) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (ambient_flight_ == flight) {
+    ambient_flight_ = 0;
+    ambient_tab_.clear();
+  }
+  ambient_gate_.Release(flight);
+}
+
+void EmProfileService::HoldAmbient(uint64_t flight, std::string_view tab_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ambient_gate_.HoldForUpload(flight);
+  if (!ambient_gate_.Owns(flight)) {
+    return;
+  }
+  ambient_flight_ = flight;
+  ambient_tab_ = std::string(tab_id);
+}
+
+void EmProfileService::NoteAmbientUpload(uint64_t flight) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ambient_gate_.NoteSent(flight, base::TimeTicks::Now());
+  if (ambient_flight_ == flight) {
+    ambient_flight_ = 0;
+    ambient_tab_.clear();
+  }
+}
+
+void EmProfileService::ReleaseUnsentAmbient() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (ambient_flight_ == 0) {
+    return;
+  }
+  const uint64_t flight = ambient_flight_;
+  ambient_flight_ = 0;
+  ambient_tab_.clear();
+  ambient_gate_.Release(flight);
 }
 
 void EmProfileService::NotePage(
@@ -641,6 +699,10 @@ bool EmProfileService::SameDocument(
 void EmProfileService::DiscardFront() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (QueuedMoment* front = queue_.Front()) {
+    if (front->ambient && ambient_flight_ != 0 &&
+        front->tab_id == ambient_tab_) {
+      ReleaseUnsentAmbient();
+    }
     moment_documents_.erase(front->moment_id);
   }
   queue_.PopFront();
@@ -648,12 +710,16 @@ void EmProfileService::DiscardFront() {
 
 void EmProfileService::DiscardQueue() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ReleaseUnsentAmbient();
   moment_documents_.clear();
   queue_.DropAll();
 }
 
 void EmProfileService::DiscardTabQueue(std::string_view tab_id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (ambient_flight_ != 0 && ambient_tab_ == tab_id) {
+    ReleaseUnsentAmbient();
+  }
   for (const std::string& id : queue_.MomentIdsForTab(tab_id)) {
     moment_documents_.erase(id);
   }
@@ -710,6 +776,9 @@ void EmProfileService::Pump() {
     return;
   }
   const uint64_t epoch = moment_epoch_;
+  if (front->ambient && ambient_flight_ != 0) {
+    NoteAmbientUpload(ambient_flight_);
+  }
   auto request = Request(url, "POST");
   moment_loader_ =
       network::SimpleURLLoader::Create(std::move(request), kTraffic);

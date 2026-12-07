@@ -104,9 +104,14 @@ class EmTabHelper : public content::WebContentsObserver,
   void OnSelectionPrivate(uint64_t epoch, bool is_private);
   std::optional<std::string> CurrentSanitized() const;
   std::string PageTitle() const;
-  void Send(MomentDraft draft);
-  void BeginExcerpt(MomentKind kind, int dwell_ms);
+  bool Send(MomentDraft draft, uint64_t flight = 0);
+  void CommitDwell(base::TimeTicks now,
+                   base::TimeDelta elapsed,
+                   std::string_view url);
+  void CommitFinish(base::TimeTicks now);
+  void BeginExcerpt(MomentKind kind, int dwell_ms, uint64_t flight);
   void OnExcerpt(uint64_t epoch,
+                 uint64_t flight,
                  MomentKind kind,
                  int dwell_ms,
                  std::string tab_id,

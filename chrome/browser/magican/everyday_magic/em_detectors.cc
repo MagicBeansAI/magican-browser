@@ -60,7 +60,8 @@ bool DwellDetector::Tick(bool visible,
                          bool recent_input,
                          base::TimeDelta elapsed,
                          std::string_view sanitized_url,
-                         base::TimeTicks now) {
+                         base::TimeTicks now,
+                         bool commit) {
   if (sanitized_url.empty()) {
     url_.clear();
     visible_ = base::TimeDelta();
@@ -76,11 +77,15 @@ bool DwellDetector::Tick(bool visible,
   if (visible_ < kDwellThreshold) {
     return false;
   }
-  visible_ = base::TimeDelta();
   if (has_sent_ && sent_url_ == sanitized_url &&
       now - last_sent_ < kDwellRepeat) {
+    visible_ = base::TimeDelta();
     return false;
   }
+  if (!commit) {
+    return true;
+  }
+  visible_ = base::TimeDelta();
   has_sent_ = true;
   last_sent_ = now;
   sent_url_ = std::string(sanitized_url);
@@ -96,7 +101,8 @@ void DwellDetector::Reset() {
 }
 
 FinishSignal FinishDetector::Consider(const FinishSample& sample,
-                                      base::TimeTicks now) {
+                                      base::TimeTicks now,
+                                      bool commit) {
   if (fired_) {
     return FinishSignal::kNone;
   }
@@ -121,6 +127,9 @@ FinishSignal FinishDetector::Consider(const FinishSample& sample,
       return FinishSignal::kCancel;
     }
     if (now - pending_at_ >= kFinishStable) {
+      if (!commit) {
+        return FinishSignal::kFire;
+      }
       pending_ = false;
       fired_ = true;
       return FinishSignal::kFire;
@@ -141,6 +150,55 @@ void FinishDetector::Reset() {
   pending_ = false;
   pending_doc_h_ = 0;
   pending_at_ = base::TimeTicks();
+}
+
+uint64_t AmbientGate::TryReserve(base::TimeTicks now) {
+  if (flight_ != 0 && now < flight_until_) {
+    return 0;
+  }
+  flight_ = 0;
+  flight_until_ = base::TimeTicks();
+  if (!reserved_at_.is_null() && now - reserved_at_ < kAmbientGap) {
+    return 0;
+  }
+  ++next_flight_;
+  if (next_flight_ == 0) {
+    ++next_flight_;
+  }
+  flight_ = next_flight_;
+  reserved_at_ = now;
+  flight_until_ = now + kAmbientGap;
+  return flight_;
+}
+
+bool AmbientGate::Owns(uint64_t flight) const {
+  return flight != 0 && flight == flight_;
+}
+
+void AmbientGate::HoldForUpload(uint64_t flight) {
+  if (!Owns(flight)) {
+    return;
+  }
+  flight_until_ = base::TimeTicks::Max();
+}
+
+void AmbientGate::NoteSent(uint64_t flight, base::TimeTicks now) {
+  if (!Owns(flight)) {
+    return;
+  }
+  flight_ = 0;
+  flight_until_ = base::TimeTicks();
+  if (reserved_at_.is_null() || now > reserved_at_) {
+    reserved_at_ = now;
+  }
+}
+
+void AmbientGate::Release(uint64_t flight) {
+  if (!Owns(flight)) {
+    return;
+  }
+  flight_ = 0;
+  flight_until_ = base::TimeTicks();
 }
 
 }  // namespace magican::em

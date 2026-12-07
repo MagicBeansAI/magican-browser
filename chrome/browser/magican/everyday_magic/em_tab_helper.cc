@@ -386,16 +386,54 @@ void EmTabHelper::OnTick() {
     return;
   }
   const std::optional<std::string> url = CurrentSanitized();
-  if (url && dwell_.Tick(true, true, elapsed, *url, now)) {
-    BeginExcerpt(MomentKind::kDwell,
-                 static_cast<int>(kDwellThreshold.InMilliseconds()));
+  if (url) {
+    CommitDwell(now, elapsed, *url);
   }
+  CommitFinish(now);
+}
+
+void EmTabHelper::CommitDwell(base::TimeTicks now,
+                              base::TimeDelta elapsed,
+                              std::string_view url) {
+  if (!dwell_.Tick(true, true, elapsed, url, now, /*commit=*/false)) {
+    return;
+  }
+  if (!service_) {
+    return;
+  }
+  const uint64_t flight = service_->TryReserveAmbient(now);
+  if (flight == 0) {
+    return;
+  }
+  if (!dwell_.Tick(true, true, base::TimeDelta(), url, now, /*commit=*/true)) {
+    service_->ReleaseAmbient(flight);
+    return;
+  }
+  BeginExcerpt(MomentKind::kDwell,
+               static_cast<int>(kDwellThreshold.InMilliseconds()), flight);
+}
+
+void EmTabHelper::CommitFinish(base::TimeTicks now) {
   if (!have_sample_) {
     return;
   }
-  if (finish_.Consider(last_sample_, now) == FinishSignal::kFire) {
-    BeginExcerpt(MomentKind::kArticleDone, 0);
+  if (finish_.Consider(last_sample_, now, /*commit=*/false) !=
+      FinishSignal::kFire) {
+    return;
   }
+  if (!service_) {
+    return;
+  }
+  const uint64_t flight = service_->TryReserveAmbient(now);
+  if (flight == 0) {
+    return;
+  }
+  if (finish_.Consider(last_sample_, now, /*commit=*/true) !=
+      FinishSignal::kFire) {
+    service_->ReleaseAmbient(flight);
+    return;
+  }
+  BeginExcerpt(MomentKind::kArticleDone, 0, flight);
 }
 
 void EmTabHelper::Arm() {
@@ -608,7 +646,9 @@ std::string EmTabHelper::PageTitle() const {
   return std::move(*cleaned);
 }
 
-void EmTabHelper::Send(MomentDraft draft) {
+bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
+  const bool ambient = draft.kind == MomentKind::kDwell ||
+                       draft.kind == MomentKind::kArticleDone;
   std::optional<std::string> json = BuildMomentJson(draft);
   const std::string tab_id = draft.tab_id;
   const int generation = draft.generation;
@@ -621,20 +661,22 @@ void EmTabHelper::Send(MomentDraft draft) {
     if (json) {
       Wipe(&*json);
     }
-    return;
+    return false;
   }
   if (document_key_.empty() || !NetworkEvidenceCurrent()) {
     Wipe(&*json);
-    return;
+    return false;
   }
-  if (!service_->Enqueue(tab_id, generation, document_key_, committed_document_,
-                         moment_id, std::move(*json))) {
-    return;
-  }
+  return service_->Enqueue(tab_id, generation, document_key_,
+                           committed_document_, moment_id, ambient, flight,
+                           std::move(*json));
 }
 
-void EmTabHelper::BeginExcerpt(MomentKind kind, int dwell_ms) {
+void EmTabHelper::BeginExcerpt(MomentKind kind, int dwell_ms, uint64_t flight) {
   if (!agent_.is_bound() || !has_identity_) {
+    if (service_) {
+      service_->ReleaseAmbient(flight);
+    }
     return;
   }
   // Disarm bumps the epoch. A pull started while armed stays valid until then.
@@ -642,24 +684,31 @@ void EmTabHelper::BeginExcerpt(MomentKind kind, int dwell_ms) {
   agent_->PullExcerpt(
       kind == MomentKind::kArticleDone,
       base::BindOnce(&EmTabHelper::OnExcerpt, weak_factory_.GetWeakPtr(), epoch,
-                     kind, dwell_ms, tab_id_, generation_));
+                     flight, kind, dwell_ms, tab_id_, generation_));
 }
 
 void EmTabHelper::OnExcerpt(uint64_t epoch,
+                            uint64_t flight,
                             MomentKind kind,
                             int dwell_ms,
                             std::string tab_id,
                             int generation,
                             const std::string& text) {
   std::string copy = text;
+  if (!service_ || !service_->AmbientFlightOpen(flight)) {
+    Wipe(&copy);
+    return;
+  }
   if (epoch != excerpt_epoch_ || tab_id != tab_id_ || generation != generation_ ||
       !AcceptingReports()) {
     Wipe(&copy);
+    service_->ReleaseAmbient(flight);
     return;
   }
   std::optional<std::string> url = CurrentSanitized();
   if (!url) {
     Wipe(&copy);
+    service_->ReleaseAmbient(flight);
     Recheck();
     return;
   }
@@ -680,7 +729,10 @@ void EmTabHelper::OnExcerpt(uint64_t epoch,
   draft.title = PageTitle();
   draft.excerpt = std::move(excerpt);
   draft.dwell_ms = dwell_ms;
-  Send(std::move(draft));
+  if (!Send(std::move(draft), flight) &&
+      service_->AmbientFlightOpen(flight)) {
+    service_->ReleaseAmbient(flight);
+  }
 }
 
 void EmTabHelper::DidFinishNavigation(
@@ -1099,9 +1151,7 @@ void EmTabHelper::Reading(int32_t scroll_y,
   last_sample_.article = article;
   last_sample_.gesture_since_navigation = gesture_since_nav_;
   have_sample_ = true;
-  if (finish_.Consider(last_sample_, now) == FinishSignal::kFire) {
-    BeginExcerpt(MomentKind::kArticleDone, 0);
-  }
+  CommitFinish(now);
 }
 
 }  // namespace magican::em

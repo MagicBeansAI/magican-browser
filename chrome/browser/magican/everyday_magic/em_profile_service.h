@@ -24,6 +24,7 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/everyday_magic/em_admit.h"
 #include "chrome/browser/magican/everyday_magic/em_denylist.h"
+#include "chrome/browser/magican/everyday_magic/em_detectors.h"
 #include "chrome/browser/magican/everyday_magic/em_moment.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -96,7 +97,19 @@ class EmProfileService : public base::SupportsUserData::Data,
                std::string document_key,
                content::WeakDocumentPtr document,
                std::string moment_id,
+               bool ambient,
+               uint64_t flight,
                std::string body);
+
+  // Claims the profile quiet period for one dwell or article_done. Select
+  // does not call this. Zero leaves the caller's detector uncommitted.
+  uint64_t TryReserveAmbient(base::TimeTicks now);
+
+  // True while `flight` is the pull TryReserveAmbient handed out.
+  bool AmbientFlightOpen(uint64_t flight) const;
+
+  // The pull ended before the upload started. The quiet period stays.
+  void ReleaseAmbient(uint64_t flight);
 
   // Pins `tab_id` to the browser-owned primary document. Upload and retry
   // call `eligible` and refuse the body when it returns false. `document`
@@ -159,6 +172,9 @@ class EmProfileService : public base::SupportsUserData::Data,
 
   void CancelMoment();
   void Pump();
+  void HoldAmbient(uint64_t flight, std::string_view tab_id);
+  void NoteAmbientUpload(uint64_t flight);
+  void ReleaseUnsentAmbient();
   void OnMoment(uint64_t epoch, std::optional<std::string> body);
 
   void PostRevoke(std::string_view tab_id,
@@ -217,6 +233,9 @@ class EmProfileService : public base::SupportsUserData::Data,
   uint64_t moment_epoch_ = 0;
   uint64_t next_revoke_id_ = 1;
 
+  AmbientGate ambient_gate_;
+  uint64_t ambient_flight_ = 0;
+  std::string ambient_tab_;
   MomentQueue queue_;
   std::unique_ptr<network::SimpleURLLoader> settings_loader_;
   std::unique_ptr<network::SimpleURLLoader> moment_loader_;

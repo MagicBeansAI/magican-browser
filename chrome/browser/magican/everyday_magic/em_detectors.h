@@ -25,6 +25,10 @@ inline constexpr base::TimeDelta kRecentInput = base::Seconds(60);
 inline constexpr base::TimeDelta kSelectRepeat = base::Seconds(60);
 inline constexpr base::TimeDelta kFinishStable = base::Seconds(1);
 inline constexpr int kFinishGrowPx = 200;
+// The engine refuses a non-explicit moment until 4s after the one it
+// admitted. Enqueue precedes that admission by the loopback trip, so the
+// browser quiet period is one second longer. Select does not use it.
+inline constexpr base::TimeDelta kAmbientGap = base::Seconds(5);
 
 // A selection the browser already attributed to fresh primary-frame input
 // outside an editable control. `editable` refuses the text. Empty when the
@@ -40,15 +44,19 @@ class DwellDetector {
   DwellDetector() = default;
 
   // Adds `elapsed` only while the page is visible and the owner was active
-  // within kRecentInput. Fires once per sanitized URL per kDwellRepeat.
-  // Crossing 40s inside that window zeroes the accumulator and does not
-  // fire again for that same URL. A different URL has its own window.
+  // within kRecentInput. With `commit`, fires once per sanitized URL per
+  // kDwellRepeat and records that send. A false `commit` still accumulates
+  // and still applies the repeat window. It returns true when a send is
+  // due, and the accumulator stays so a later commit can record it.
+  // Crossing 40s inside the repeat window zeroes the accumulator and does
+  // not fire again for that same URL. A different URL has its own window.
   // An empty URL clears the accumulator and does not count.
   bool Tick(bool visible,
             bool recent_input,
             base::TimeDelta elapsed,
             std::string_view sanitized_url,
-            base::TimeTicks now);
+            base::TimeTicks now,
+            bool commit = true);
   void Reset();
 
  private:
@@ -81,10 +89,14 @@ struct FinishSample {
 // the document height stays put for kFinishStable. The user scroll starts
 // the wait. A later sample confirms it without a second scroll. Leaving
 // the end, or growth of more than kFinishGrowPx, cancels the wait (an
-// infinite scroller grows). Fires once until Reset.
+// infinite scroller grows). Fires once until Reset. A false `commit`
+// returns kFire and leaves the pending wait, so a later sample can still
+// cancel it.
 class FinishDetector {
  public:
-  FinishSignal Consider(const FinishSample& sample, base::TimeTicks now);
+  FinishSignal Consider(const FinishSample& sample,
+                        base::TimeTicks now,
+                        bool commit = true);
   void Reset();
 
  private:
@@ -92,6 +104,27 @@ class FinishDetector {
   bool pending_ = false;
   int pending_doc_h_ = 0;
   base::TimeTicks pending_at_;
+};
+
+// Profile-wide quiet period between dwell and article_done. TryReserve
+// claims the next kAmbientGap and returns a pull id. Zero refuses.
+// HoldForUpload keeps that id until the upload starts, so a body waiting
+// behind another request does not open the next window. NoteSent moves the
+// claim to the upload start. A pull that loses its id drops its body.
+// Release ends the pull and leaves the quiet period in place.
+class AmbientGate {
+ public:
+  uint64_t TryReserve(base::TimeTicks now);
+  bool Owns(uint64_t flight) const;
+  void HoldForUpload(uint64_t flight);
+  void NoteSent(uint64_t flight, base::TimeTicks now);
+  void Release(uint64_t flight);
+
+ private:
+  uint64_t next_flight_ = 0;
+  uint64_t flight_ = 0;
+  base::TimeTicks reserved_at_;
+  base::TimeTicks flight_until_;
 };
 
 }  // namespace magican::em

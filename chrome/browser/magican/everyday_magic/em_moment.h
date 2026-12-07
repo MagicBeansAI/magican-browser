@@ -73,6 +73,9 @@ struct QueuedMoment {
   std::string moment_id;
   std::string body;
   bool retried = false;
+  // Dwell and article_done. The profile quiet period starts when this
+  // body's upload starts. Select leaves it false.
+  bool ambient = false;
 };
 
 class MomentQueue {

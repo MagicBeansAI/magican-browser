@@ -232,6 +232,19 @@ TEST(EmDwellTest, ThresholdWindowAndEmptyUrl) {
   EXPECT_FALSE(empty.Tick(true, false, base::Seconds(40), other, At(14)));
 }
 
+TEST(EmDwellTest, UncommittedFireStaysReady) {
+  DwellDetector dwell;
+  const std::string_view page = "https://example.com/a";
+  EXPECT_FALSE(
+      dwell.Tick(true, true, base::Seconds(39), page, At(10), false));
+  EXPECT_TRUE(dwell.Tick(true, true, base::Seconds(1), page, At(11), false));
+  EXPECT_TRUE(dwell.Tick(true, true, base::Seconds(1), page, At(12), false));
+  EXPECT_TRUE(
+      dwell.Tick(true, true, base::TimeDelta(), page, At(12), true));
+  EXPECT_FALSE(
+      dwell.Tick(true, true, base::Seconds(40), page, At(13), false));
+}
+
 TEST(EmFinishTest, OneCrossingThenStable) {
   FinishDetector finish;
   FinishSample sample;
@@ -291,6 +304,82 @@ TEST(EmFinishTest, OneCrossingThenStable) {
   zero.gesture_since_navigation = true;
   EXPECT_EQ(gap.Consider(zero, At(3)), FinishSignal::kWait);
   EXPECT_EQ(gap.Consider(sample, At(4)), FinishSignal::kFire);
+}
+
+TEST(EmFinishTest, UncommittedFireCanStillCancel) {
+  FinishDetector finish;
+  FinishSample sample;
+  sample.scroll_y = 110;
+  sample.doc_h = 250;
+  sample.view_h = 100;
+  sample.user_scroll = true;
+  sample.article = true;
+  sample.gesture_since_navigation = true;
+  EXPECT_EQ(finish.Consider(sample, At(2)), FinishSignal::kWait);
+  sample.user_scroll = false;
+  EXPECT_EQ(finish.Consider(sample, At(3), false), FinishSignal::kFire);
+  sample.doc_h = 500;
+  EXPECT_EQ(finish.Consider(sample, At(4), false), FinishSignal::kCancel);
+  sample.doc_h = 250;
+  sample.user_scroll = true;
+  EXPECT_EQ(finish.Consider(sample, At(5)), FinishSignal::kWait);
+  sample.user_scroll = false;
+  EXPECT_EQ(finish.Consider(sample, At(6)), FinishSignal::kFire);
+
+  FinishDetector held;
+  sample.doc_h = 250;
+  sample.user_scroll = true;
+  EXPECT_EQ(held.Consider(sample, At(2)), FinishSignal::kWait);
+  sample.user_scroll = false;
+  EXPECT_EQ(held.Consider(sample, At(3), false), FinishSignal::kFire);
+  EXPECT_EQ(held.Consider(sample, At(3), true), FinishSignal::kFire);
+  EXPECT_EQ(held.Consider(sample, At(4)), FinishSignal::kNone);
+}
+
+TEST(EmAmbientGateTest, QuietPeriodFollowsUpload) {
+  AmbientGate gate;
+  const uint64_t first = gate.TryReserve(At(10));
+  EXPECT_NE(first, 0u);
+  EXPECT_EQ(gate.TryReserve(At(14)), 0u);
+  const uint64_t second = gate.TryReserve(At(15));
+  EXPECT_NE(second, 0u);
+  EXPECT_NE(second, first);
+  EXPECT_FALSE(gate.Owns(first));
+  EXPECT_TRUE(gate.Owns(second));
+  gate.NoteSent(first, At(16));
+  EXPECT_TRUE(gate.Owns(second));
+  gate.NoteSent(second, At(16));
+  EXPECT_FALSE(gate.Owns(second));
+  EXPECT_EQ(gate.TryReserve(At(20)), 0u);
+  EXPECT_NE(gate.TryReserve(At(21)), 0u);
+
+  AmbientGate early;
+  const uint64_t held = early.TryReserve(At(15));
+  early.NoteSent(held, At(12));
+  EXPECT_EQ(early.TryReserve(At(19)), 0u);
+  EXPECT_NE(early.TryReserve(At(20)), 0u);
+
+  AmbientGate dropped;
+  const uint64_t flight = dropped.TryReserve(At(10));
+  dropped.Release(flight);
+  EXPECT_FALSE(dropped.Owns(flight));
+  EXPECT_EQ(dropped.TryReserve(At(14)), 0u);
+  const uint64_t again = dropped.TryReserve(At(15));
+  EXPECT_NE(again, 0u);
+  dropped.Release(0);
+  dropped.NoteSent(0, At(16));
+  EXPECT_TRUE(dropped.Owns(again));
+  EXPECT_EQ(dropped.TryReserve(At(19)), 0u);
+
+  AmbientGate waiting;
+  const uint64_t queued = waiting.TryReserve(At(10));
+  waiting.HoldForUpload(queued);
+  EXPECT_TRUE(waiting.Owns(queued));
+  EXPECT_EQ(waiting.TryReserve(At(30)), 0u);
+  waiting.NoteSent(queued, At(30));
+  EXPECT_FALSE(waiting.Owns(queued));
+  EXPECT_EQ(waiting.TryReserve(At(34)), 0u);
+  EXPECT_NE(waiting.TryReserve(At(35)), 0u);
 }
 
 TEST(EmMomentTest, JsonKeepsTheContractFields) {
