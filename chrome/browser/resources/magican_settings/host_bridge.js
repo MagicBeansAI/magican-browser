@@ -78,6 +78,13 @@ export const magicanRuntime = Object.freeze({
   getUninstallDataPaths: () => runtimeInvoke('get_uninstall_data_paths'),
   uninstall: (mode, confirmation, approvedDataPaths) => runtimeInvoke(
       'uninstall', uninstallArgs(mode, confirmation, approvedDataPaths)),
+  // Updates (parity lane R, s8). A check reads. Install sends the verified
+  // offer the card showed (version, url, size, sha256). A typed app or all
+  // update sends that offer too. The card does not call performUpdate.
+  checkForUpdates: () => runtimeInvoke('check_for_updates'),
+  performUpdate: (updateType, offer) => runtimeInvoke(
+      'perform_update', offer ? {updateType, ...offer} : {updateType}),
+  performAppUpdate: offer => runtimeInvoke('perform_app_update', {...offer}),
   // `port-conflict`, as a restart_with_new_config reports it when a port is
   // taken (PortCheckToValue). Freeing ports is Run Magician on this Mac's.
   onPortConflict: callback => addWebUiListener('port-conflict', callback),

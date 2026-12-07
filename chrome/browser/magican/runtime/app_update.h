@@ -43,11 +43,32 @@ struct AppUpdateAsset {
   std::array<uint8_t, 32> sha256;
 };
 
+// The release a page showed on Install or Restart. Apply admits a download
+// only when a fresh signed feed still names this version, URL, size and
+// digest. A staged app restarts only when this is the staged release.
+struct AppUpdateOfferMatch {
+  std::string version;
+  GURL url;
+  int64_t size = 0;
+  std::array<uint8_t, 32> sha256{};
+};
+
 struct AppUpdateCheckState {
   std::string version;
   std::string error;
   bool feed_checked = false;
+  // False when the feed URL, key or feature is not configured. That is a
+  // different result from a configured feed with no newer release.
+  bool feed_configured = false;
+  std::string url;
+  // Decimal digits, the asset's exact byte length.
+  std::string size;
+  // Lowercase hex of the 32-byte digest.
+  std::string sha256;
 };
+
+bool SameAppUpdateOffer(const AppUpdateAsset& asset,
+                        const AppUpdateOfferMatch& expected);
 
 // Refuses the release placeholder before constructing an Ed25519 key.
 bool AppUpdateKeyConfigured(base::span<const uint8_t, 32> public_key);
@@ -94,7 +115,26 @@ struct AppUpdateRecord {
   AppUpdatePhase phase;
   base::Version version;
   base::FilePath bundle;
+  // Set together by BindAppUpdateArtifact. A schema 1 receipt leaves these
+  // empty; that stage is unverifiable and is downloaded again.
+  GURL url;
+  int64_t size = 0;
+  std::array<uint8_t, 32> sha256{};
+  bool artifact_bound = false;
 };
+
+// Records the admitted DMG on `record`. The receipt version must already be
+// that release. A refusal clears any previous binding.
+bool BindAppUpdateArtifact(AppUpdateRecord& record,
+                           const AppUpdateAsset& asset);
+
+// True when `record` names this exact admitted release.
+bool RecordBindsAppUpdateOffer(const AppUpdateRecord& record,
+                               const AppUpdateAsset& asset);
+
+// True when both receipts name one admitted release. Phase is not compared.
+bool AppUpdateReceiptsBindSameOffer(const AppUpdateRecord& left,
+                                    const AppUpdateRecord& right);
 
 base::FilePath AppUpdateRecordPath(const base::FilePath& support);
 base::FilePath AppUpdateStagedPath(const base::FilePath& bundle);
@@ -111,12 +151,17 @@ enum class AppUpdateStageAction {
 
 // The caller has excluded unknown receipts and a .previous artifact. A
 // present stage is managed only if its verified version matches the receipt.
+// It is reused only when the receipt is ready and `offered_artifact` is
+// that receipt's bound release.
+// Any other offer, including the same version with a different URL, size or
+// digest, retires the stage for a new download.
 AppUpdateStageAction DecideAppUpdateStage(
     const AppUpdateRecord* prior,
     const base::Version& installed,
     const base::Version& offered,
     bool stage_exists,
-    const std::optional<base::Version>& staged_version);
+    const std::optional<base::Version>& staged_version,
+    const AppUpdateAsset* offered_artifact);
 
 bool CanClearMovedAppUpdatePreparation(const AppUpdateRecord& prior,
                                        bool prior_path_occupied);

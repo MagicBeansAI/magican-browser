@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/strings/string_number_conversions.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/env_file.h"
 #include "chrome/browser/magican/runtime/port_check.h"
@@ -16,7 +17,7 @@
 namespace magican::runtime {
 namespace {
 
-constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 19>
+constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 20>
     kCommandNames = {{
         {"get_status", LifecycleCommand::kGetStatus},
         {"start_container", LifecycleCommand::kStartContainer},
@@ -34,8 +35,7 @@ constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 19>
         {"restart_with_new_config", LifecycleCommand::kRestartWithNewConfig},
         {"recreate_loopback", LifecycleCommand::kRecreateLoopback},
         {"uninstall", LifecycleCommand::kUninstall},
-        {"get_uninstall_data_paths",
-         LifecycleCommand::kGetUninstallDataPaths},
+        {"get_uninstall_data_paths", LifecycleCommand::kGetUninstallDataPaths},
         {"get_environment_snapshot", LifecycleCommand::kGetEnvironmentSnapshot},
         {"save_environment_value", LifecycleCommand::kSaveEnvironmentValue},
         {"perform_update", LifecycleCommand::kPerformUpdate},
@@ -62,8 +62,21 @@ bool ArgumentsValid(LifecycleCommand command, const base::Value* args) {
       return ParseUninstallArgs(args).has_value();
     case LifecycleCommand::kSaveEnvironmentValue:
       return ParseSaveEnvironmentValueArgs(args).has_value();
-    case LifecycleCommand::kPerformUpdate:
-      return ParseUpdateTypeArgs(args).has_value();
+    case LifecycleCommand::kPerformUpdate: {
+      const std::optional<UpdateType> type = ParseUpdateTypeArgs(args);
+      if (!type || !args || !args->is_dict()) {
+        return false;
+      }
+      if (*type == UpdateType::kContainer) {
+        return args->GetDict().size() == 1;
+      }
+      // app and all install the release the page showed. A type alone does
+      // not spend the click.
+      return ParseAppUpdateOfferArgs(args).has_value();
+    }
+    case LifecycleCommand::kPerformAppUpdate:
+      return ParseAppUpdateOfferArgs(args).has_value() && args &&
+             args->is_dict() && args->GetDict().size() == 4;
     case LifecycleCommand::kGetEnvironmentSnapshot:
     case LifecycleCommand::kGetUninstallDataPaths:
     case LifecycleCommand::kGetStatus:
@@ -73,7 +86,6 @@ bool ArgumentsValid(LifecycleCommand command, const base::Value* args) {
     case LifecycleCommand::kCheckPorts:
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
-    case LifecycleCommand::kPerformAppUpdate:
     case LifecycleCommand::kGetSetupOptions:
     case LifecycleCommand::kRecreateLoopback:
       return NoArguments(args);
@@ -114,24 +126,75 @@ std::optional<LifecycleCommand> LifecycleCommandFromName(
 }
 
 std::optional<UpdateType> ParseUpdateTypeArgs(const base::Value* args) {
-  // One key, as ParseFreePortsArgs reads its dictionary.
-  if (!args || !args->is_dict() || args->GetDict().size() != 1) {
+  if (!args || !args->is_dict()) {
     return std::nullopt;
   }
-  const std::string* type = args->GetDict().FindString("updateType");
+  const base::DictValue& dict = args->GetDict();
+  const std::string* type = dict.FindString("updateType");
   if (!type) {
     return std::nullopt;
   }
+  std::optional<UpdateType> parsed;
   if (*type == "container") {
-    return UpdateType::kContainer;
+    parsed = UpdateType::kContainer;
+  } else if (*type == "app") {
+    parsed = UpdateType::kApp;
+  } else if (*type == "all") {
+    parsed = UpdateType::kAll;
   }
-  if (*type == "app") {
-    return UpdateType::kApp;
+  if (!parsed) {
+    return std::nullopt;
   }
-  if (*type == "all") {
-    return UpdateType::kAll;
+  for (const auto [key, unused] : dict) {
+    if (key != "updateType" && key != "version" && key != "url" &&
+        key != "size" && key != "sha256") {
+      return std::nullopt;
+    }
   }
-  return std::nullopt;
+  // container stays one key. app and all may carry the offer; ArgumentsValid
+  // requires it.
+  if (*parsed == UpdateType::kContainer && dict.size() != 1) {
+    return std::nullopt;
+  }
+  return parsed;
+}
+
+std::optional<AppUpdateOfferMatch> ParseAppUpdateOfferArgs(
+    const base::Value* args) {
+  if (!args || !args->is_dict()) {
+    return std::nullopt;
+  }
+  const base::DictValue& dict = args->GetDict();
+  const bool typed = dict.FindString("updateType") != nullptr;
+  if (dict.size() != (typed ? 5u : 4u)) {
+    return std::nullopt;
+  }
+  const std::string* version = dict.FindString("version");
+  const std::string* url_text = dict.FindString("url");
+  const std::string* size_text = dict.FindString("size");
+  const std::string* sha256 = dict.FindString("sha256");
+  if (!version || version->empty() || version->size() > 128 || !url_text ||
+      url_text->size() > 2048 || !size_text || !sha256) {
+    return std::nullopt;
+  }
+  const GURL url(*url_text);
+  if (!IsAppUpdateHttpsUrl(url) || url.spec() != *url_text) {
+    return std::nullopt;
+  }
+  int64_t size = 0;
+  if (!base::StringToInt64(*size_text, &size) || size <= 0 ||
+      base::NumberToString(size) != *size_text) {
+    return std::nullopt;
+  }
+  AppUpdateOfferMatch offer;
+  offer.version = *version;
+  offer.url = url;
+  offer.size = size;
+  if (sha256->size() != offer.sha256.size() * 2 ||
+      !base::HexStringToSpan(*sha256, offer.sha256)) {
+    return std::nullopt;
+  }
+  return offer;
 }
 
 bool NeedsUserActivation(LifecycleCommand command) {

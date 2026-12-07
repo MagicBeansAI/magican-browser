@@ -14,6 +14,7 @@
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/values.h"
+#include "chrome/browser/magican/runtime/app_update.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
 
 namespace magican::runtime {
@@ -64,11 +65,19 @@ enum class UpdateType {
 };
 
 // perform_update's argument, as Tauri renames a page's camelCase key to its
-// snake_case parameter: {"updateType": "container" | "app" | "all"}. Tauri
+// snake_case parameter: {"updateType": "container" | "app" | "all"}. `app`
+// and `all` also carry the verified offer (ParseAppUpdateOfferArgs). Tauri
 // answers "Unknown update type" for another word at run time; here only
 // those three are valid, so nothing else spends the click. nullopt for
 // anything else.
 std::optional<UpdateType> ParseUpdateTypeArgs(const base::Value* args);
+
+// The release Install or Restart showed. perform_app_update sends exactly
+// version, url, size and sha256. perform_update's app and all add
+// updateType. nullopt unless those four fields are the shape the page
+// shows, so a missing offer does not spend the click.
+std::optional<AppUpdateOfferMatch> ParseAppUpdateOfferArgs(
+    const base::Value* args);
 
 std::optional<LifecycleCommand> LifecycleCommandFromName(std::string_view name);
 
@@ -140,9 +149,10 @@ class StartContinuation {
 // Mac's list below, their only caller. recreate_loopback sits next to
 // restart_with_new_config (C1, 2 Dec 20:50); the page offers it only for a
 // container get_status reports exposed_on_network, and the browser checks
-// that again under the lease (RecreateLoopbackRefusal). The Updates card's
-// install buttons are slice 8.
-inline constexpr std::array<LifecycleCommand, 16> kRunPageCommands = {
+// that again under the lease (RecreateLoopbackRefusal). check_for_updates
+// reads. perform_update and perform_app_update are This Mac's only: Run
+// does not install.
+inline constexpr std::array<LifecycleCommand, 15> kRunPageCommands = {
     LifecycleCommand::kGetStatus,
     LifecycleCommand::kStartContainer,
     LifecycleCommand::kStopContainer,
@@ -155,11 +165,9 @@ inline constexpr std::array<LifecycleCommand, 16> kRunPageCommands = {
     LifecycleCommand::kFinishSetup,
     LifecycleCommand::kActivateOnboarding,
     LifecycleCommand::kCheckForUpdates,
-    LifecycleCommand::kPerformAppUpdate,
     LifecycleCommand::kRecreateLoopback,
     LifecycleCommand::kGetEnvironmentSnapshot,
     LifecycleCommand::kSaveEnvironmentValue,
-    LifecycleCommand::kPerformUpdate,
 };
 
 // chrome://magican-settings/, This Mac: the runtime management its Settings
@@ -168,12 +176,13 @@ inline constexpr std::array<LifecycleCommand, 16> kRunPageCommands = {
 // 705); restart_with_new_config, which saves the config it is sent and then
 // restarts the native backend or recreates the managed container (:653-665);
 // uninstall, with get_uninstall_data_paths for the review the user approves
-// before typing DELETE (:1309-1358; uninstall_runner.h); perform_update,
-// whose image update replaces this Mac's backend (R1 design, section 4) and
-// whose buttons the Updates card gets in slice 8. Never
-// start_container, check_ports or free_ports: a start, with its port check,
-// is Run Magican on this Mac's. The page offers no setup placement, and
-// reaches the handler on its own message (lifecycle_message_handler.h).
+// before typing DELETE (:1309-1358; uninstall_runner.h); perform_update and
+// perform_app_update, the only page that may apply an update (R1 design,
+// sections 4 and 6). perform_app_update carries the verified offer the
+// Updates card showed. Never start_container, check_ports or free_ports: a
+// start, with its port check, is Run Magican on this Mac's. The page offers
+// no setup placement, and reaches the handler on its own message
+// (lifecycle_message_handler.h).
 inline constexpr std::array<LifecycleCommand, 9> kThisMacCommands = {
     LifecycleCommand::kGetStatus,
     LifecycleCommand::kStopContainer,

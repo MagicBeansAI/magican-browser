@@ -149,6 +149,7 @@ TEST(MagicanAppUpdate, RecordDerivesSiblingPathsAndRefusesInvalidState) {
     EXPECT_EQ(record->version.GetString(), "158.0.8127.89");
     EXPECT_EQ(record->bundle, bundle);
     EXPECT_EQ(record->phase, phase);
+    EXPECT_FALSE(record->artifact_bound);
   }
   EXPECT_EQ(AppUpdateStagedPath(bundle).value(),
             "/Applications/Magican.app.update");
@@ -177,6 +178,17 @@ TEST(MagicanAppUpdate, StateCarriesAppAndContainerResultsIndependently) {
   ASSERT_TRUE(offer.FindString("app_update_version"));
   EXPECT_EQ(*offer.FindString("app_update_version"), "158.0.8127.89");
   EXPECT_TRUE(offer.Find("app_update_error")->is_none());
+  EXPECT_EQ(update.FindBool("app_updates_configured"), false);
+  const AppUpdateAsset asset(base::Version("158.0.8127.89"),
+                             GURL("https://downloads.example/Magican.dmg"), 42,
+                             std::array<uint8_t, 32>{});
+  AppUpdateOfferMatch match;
+  match.version = "158.0.8127.89";
+  match.url = asset.url;
+  match.size = 42;
+  EXPECT_TRUE(SameAppUpdateOffer(asset, match));
+  match.size = 43;
+  EXPECT_FALSE(SameAppUpdateOffer(asset, match));
 }
 
 TEST(MagicanAppUpdate,
@@ -309,14 +321,97 @@ TEST(MagicanAppUpdate, RetiresVerifiedStageSupersededByManualInstallOrFeed) {
   const base::Version d("158.0.8127.91");
   const AppUpdateRecord ready(AppUpdatePhase::kReady, b,
                               base::FilePath("/Applications/Magican.app"));
-  EXPECT_EQ(DecideAppUpdateStage(&ready, b, c, true, b), kRetire);
-  EXPECT_EQ(DecideAppUpdateStage(&ready, c, d, true, b), kRetire);
-  EXPECT_EQ(DecideAppUpdateStage(&ready, a, c, true, b), kRetire);
-  EXPECT_EQ(DecideAppUpdateStage(&ready, a, b, true, b), kReuse);
-  EXPECT_EQ(DecideAppUpdateStage(&ready, a, c, false, std::nullopt), kDownload);
-  EXPECT_EQ(DecideAppUpdateStage(&ready, b, c, true, a), kRefuse);
-  EXPECT_EQ(DecideAppUpdateStage(&ready, b, c, true, std::nullopt), kRefuse);
-  EXPECT_EQ(DecideAppUpdateStage(nullptr, b, c, true, b), kRefuse);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, b, c, true, b, nullptr), kRetire);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, c, d, true, b, nullptr), kRetire);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, a, c, true, b, nullptr), kRetire);
+  // A schema 1 receipt names the version only. The staged app is
+  // unverifiable, so the same version is retired and downloaded again.
+  EXPECT_EQ(DecideAppUpdateStage(&ready, a, b, true, b, nullptr), kRetire);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, a, c, false, std::nullopt, nullptr),
+            kDownload);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, b, c, true, a, nullptr), kRefuse);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, b, c, true, std::nullopt, nullptr),
+            kRefuse);
+  EXPECT_EQ(DecideAppUpdateStage(nullptr, b, c, true, b, nullptr), kRefuse);
+}
+
+TEST(MagicanAppUpdate, ReusesStagedBundleOnlyWhenTheBoundArtifactMatches) {
+  using enum AppUpdateStageAction;
+  const base::Version installed("158.0.8127.88");
+  const base::Version version("158.0.8127.89");
+  const base::FilePath bundle("/Applications/Magican.app");
+  constexpr char kUrl[] = "https://downloads.example/Magican.dmg";
+  std::array<uint8_t, 32> sha256;
+  sha256.fill(0xab);
+  const AppUpdateAsset offer(version, GURL(kUrl), 42, sha256);
+  AppUpdateRecord ready(AppUpdatePhase::kReady, version, bundle);
+  ASSERT_TRUE(BindAppUpdateArtifact(ready, offer));
+  EXPECT_TRUE(RecordBindsAppUpdateOffer(ready, offer));
+  EXPECT_EQ(
+      DecideAppUpdateStage(&ready, installed, version, true, version, &offer),
+      kReuse);
+  AppUpdateRecord preparing = ready;
+  preparing.phase = AppUpdatePhase::kPreparing;
+  EXPECT_EQ(DecideAppUpdateStage(&preparing, installed, version, true, version,
+                                 &offer),
+            kRetire);
+
+  AppUpdateAsset other_digest = offer;
+  other_digest.sha256[0] ^= 0xff;
+  EXPECT_EQ(DecideAppUpdateStage(&ready, installed, version, true, version,
+                                 &other_digest),
+            kRetire);
+  const AppUpdateAsset other_url(
+      version, GURL("https://downloads.example/Other.dmg"), 42, sha256);
+  EXPECT_EQ(DecideAppUpdateStage(&ready, installed, version, true, version,
+                                 &other_url),
+            kRetire);
+  AppUpdateAsset other_size = offer;
+  other_size.size = 43;
+  EXPECT_EQ(DecideAppUpdateStage(&ready, installed, version, true, version,
+                                 &other_size),
+            kRetire);
+  const AppUpdateRecord unbound(AppUpdatePhase::kReady, version, bundle);
+  EXPECT_EQ(
+      DecideAppUpdateStage(&unbound, installed, version, true, version, &offer),
+      kRetire);
+
+  const auto json = EncodeAppUpdateRecord(ready);
+  ASSERT_TRUE(json);
+  const auto decoded = DecodeAppUpdateRecord(*json);
+  ASSERT_TRUE(decoded);
+  EXPECT_TRUE(decoded->artifact_bound);
+  EXPECT_EQ(decoded->phase, AppUpdatePhase::kReady);
+  EXPECT_EQ(decoded->url, offer.url);
+  EXPECT_EQ(decoded->size, 42);
+  EXPECT_EQ(decoded->sha256, sha256);
+  EXPECT_TRUE(AppUpdateReceiptsBindSameOffer(ready, *decoded));
+  AppUpdateRecord swapped = *decoded;
+  swapped.phase = AppUpdatePhase::kSwapping;
+  EXPECT_TRUE(AppUpdateReceiptsBindSameOffer(ready, swapped));
+  swapped.sha256[0] ^= 0xff;
+  EXPECT_FALSE(AppUpdateReceiptsBindSameOffer(ready, swapped));
+
+  constexpr char kBound[] =
+      R"({"schema":2,"state":"ready","version":"158.0.8127.89","bundle":"/Applications/Magican.app","url":"https://downloads.example/Magican.dmg","size":"42","sha256":"abababababababababababababababababababababababababababababababab"})";
+  const auto parsed = DecodeAppUpdateRecord(kBound);
+  ASSERT_TRUE(parsed);
+  EXPECT_TRUE(RecordBindsAppUpdateOffer(*parsed, offer));
+  EXPECT_FALSE(DecodeAppUpdateRecord(
+      R"({"schema":2,"state":"ready","version":"158.0.8127.89","bundle":"/Applications/Magican.app","url":"https://downloads.example/Magican.dmg","size":42,"sha256":"abababababababababababababababababababababababababababababababab"})"));
+  EXPECT_FALSE(DecodeAppUpdateRecord(
+      R"({"schema":2,"state":"ready","version":"158.0.8127.89","bundle":"/Applications/Magican.app","url":"https://downloads.example/Magican.dmg","size":"042","sha256":"abababababababababababababababababababababababababababababababab"})"));
+  EXPECT_FALSE(DecodeAppUpdateRecord(
+      R"({"schema":2,"state":"ready","version":"158.0.8127.89","bundle":"/Applications/Magican.app","url":"https://downloads.example/Magican.dmg","size":"42","sha256":"ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB"})"));
+  EXPECT_FALSE(DecodeAppUpdateRecord(
+      R"({"schema":2,"state":"ready","version":"158.0.8127.89","bundle":"/Applications/Magican.app","url":"http://downloads.example/Magican.dmg","size":"42","sha256":"abababababababababababababababababababababababababababababababab"})"));
+  EXPECT_FALSE(DecodeAppUpdateRecord(
+      R"({"schema":1,"state":"ready","version":"158.0.8127.89","bundle":"/Applications/Magican.app","url":"https://downloads.example/Magican.dmg","size":"42","sha256":"abababababababababababababababababababababababababababababababab"})"));
+  AppUpdateRecord rejected(AppUpdatePhase::kReady, version, bundle);
+  EXPECT_FALSE(BindAppUpdateArtifact(
+      rejected, AppUpdateAsset(version, GURL("http://downloads.example/m.dmg"),
+                               42, sha256)));
+  EXPECT_FALSE(rejected.artifact_bound);
 }
 
 TEST(MagicanAppUpdate, ClearsMovedPreparingReceiptOnlyWithNoArtifacts) {

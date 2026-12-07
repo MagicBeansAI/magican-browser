@@ -171,17 +171,38 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
       return;
     }
     case LifecycleCommand::kPerformUpdate: {
-      // DecideInvoke has checked the arguments.
+      // DecideInvoke has checked the arguments. app and all still re-parse
+      // the offer, as save_environment_value re-parses its edit.
       const std::optional<UpdateType> type =
           ParseUpdateTypeArgs(command_args);
-      if (!type) {
+      std::optional<AppUpdateOfferMatch> app_offer;
+      if (type && *type != UpdateType::kContainer) {
+        app_offer = ParseAppUpdateOfferArgs(command_args);
+      }
+      if (!type || (*type != UpdateType::kContainer && !app_offer)) {
         RejectJavascriptCallback(
             callback_id,
             base::Value(InvokeRefusalText(InvokeRefusal::kBadArguments)));
         return;
       }
       RuntimeLifecycleService::GetInstance().RunUpdate(
-          *type, std::move(factory),
+          *type, std::move(factory), std::move(app_offer),
+          base::BindOnce(&LifecycleMessageHandler::OnResult,
+                         weak_factory_.GetWeakPtr(), std::move(callback_id)));
+      return;
+    }
+    case LifecycleCommand::kPerformAppUpdate: {
+      std::optional<AppUpdateOfferMatch> offer =
+          ParseAppUpdateOfferArgs(command_args);
+      if (!offer || !command_args || !command_args->is_dict() ||
+          command_args->GetDict().size() != 4) {
+        RejectJavascriptCallback(
+            callback_id,
+            base::Value(InvokeRefusalText(InvokeRefusal::kBadArguments)));
+        return;
+      }
+      RuntimeLifecycleService::GetInstance().ApplyOfferedAppUpdate(
+          std::move(*offer), std::move(factory),
           base::BindOnce(&LifecycleMessageHandler::OnResult,
                          weak_factory_.GetWeakPtr(), std::move(callback_id)));
       return;
@@ -204,7 +225,6 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
     case LifecycleCommand::kFreePorts:
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
-    case LifecycleCommand::kPerformAppUpdate:
     case LifecycleCommand::kRecreateLoopback:
       break;
   }

@@ -408,13 +408,20 @@ AppUpdatePreparation PrepareAppUpdate(const base::FilePath& bundle,
       stage_exists ? SignedBundleVersion(staged) : std::nullopt;
   const auto action =
       DecideAppUpdateStage(prior ? &*prior : nullptr, *current, asset.version,
-                           stage_exists, version);
+                           stage_exists, version, &asset);
   if (action == AppUpdateStageAction::kRefuse) {
     result.error = "The existing app update could not be reconciled.";
     return result;
   }
   if (action == AppUpdateStageAction::kReuse) {
-    AppUpdateRecord ready(AppUpdatePhase::kReady, asset.version, bundle);
+    // Keep the receipt's binding. Stamping the current feed onto this
+    // bundle would accept a republished artifact that was never downloaded.
+    if (!prior || !RecordBindsAppUpdateOffer(*prior, asset)) {
+      result.error = "The existing app update could not be reconciled.";
+      return result;
+    }
+    AppUpdateRecord ready = *prior;
+    ready.phase = AppUpdatePhase::kReady;
     if (!DropQuarantine(staged) || !WriteRecord(receipt, ready)) {
       result.error = "Could not prepare the verified staged app update.";
       return result;
@@ -444,7 +451,8 @@ AppUpdatePreparation PrepareAppUpdate(const base::FilePath& bundle,
       base::FileEnumerator::FILES | base::FileEnumerator::SHOW_SYM_LINKS);
   stale.ForEach([](const base::FilePath& path) { RemoveStaleDownload(path); });
   AppUpdateRecord preparing(AppUpdatePhase::kPreparing, asset.version, bundle);
-  if (!WriteRecord(receipt, preparing)) {
+  if (!BindAppUpdateArtifact(preparing, asset) ||
+      !WriteRecord(receipt, preparing)) {
     result.error = kRecordError;
     return result;
   }
@@ -466,7 +474,8 @@ base::expected<AppUpdateInstall, std::string> StageDownloadedAppUpdate(
   base::ScopedClosureRunner remove_image(
       base::BindOnce([](base::FilePath path) { RemoveStaleDownload(path); },
                      install.download));
-  if (!DownloadMatches(install.download, asset)) {
+  if (!RecordBindsAppUpdateOffer(install.record, asset) ||
+      !DownloadMatches(install.download, asset)) {
     return base::unexpected(
         "The downloaded app update did not match the feed.");
   }
@@ -529,6 +538,7 @@ void SwapAppUpdateAtExit(AppUpdateInstall install) {
   const auto old_version = SignedBundleVersion(bundle);
   if (!prior || prior->phase != AppUpdatePhase::kReady ||
       prior->version != install.record.version || prior->bundle != bundle ||
+      !AppUpdateReceiptsBindSameOffer(*prior, install.record) ||
       old_version != version_info::GetVersion() ||
       *old_version >= install.record.version ||
       SignedBundleVersion(staged) != install.record.version ||
