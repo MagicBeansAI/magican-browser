@@ -86,7 +86,7 @@ class LoginItemsFileList {
       *snapshot_read = !!login_items_array;
     }
     if (!login_items_array) {
-      return {};
+      return apple::ScopedCFTypeRef<LSSharedFileListItemRef>();
     }
     for (CFIndex i = 0; i < CFArrayGetCount(login_items_array.get()); ++i) {
       LSSharedFileListItemRef item =
