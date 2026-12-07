@@ -145,6 +145,17 @@ std::string IngressErrorCode(std::string_view body) {
   return error ? *error : std::string();
 }
 
+std::vector<std::string> MomentQueue::MomentIdsForTab(
+    std::string_view tab_id) const {
+  std::vector<std::string> ids;
+  for (const QueuedMoment& item : items_) {
+    if (item.tab_id == tab_id) {
+      ids.push_back(item.moment_id);
+    }
+  }
+  return ids;
+}
+
 bool MomentQueue::Push(QueuedMoment item) {
   if (item.body.empty() || item.moment_id.empty() || items_.size() >= kCap) {
     Wipe(&item.body);

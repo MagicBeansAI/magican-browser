@@ -26,7 +26,9 @@
 #include "chrome/browser/magican/everyday_magic/em_denylist.h"
 #include "chrome/browser/magican/everyday_magic/em_moment.h"
 #include "components/prefs/pref_change_registrar.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/cpp/simple_url_loader_stream_consumer.h"
 
 class Profile;
 
@@ -49,11 +51,15 @@ namespace magican::em {
 // does not choose a gate and does not send `source`.
 //
 // Capture runs only after a positive settings read bound to the live
-// session authority and the loopback endpoint. Unknown, unreadable, failed,
-// in flight, auth loss, or a scope change is off. Turning off, or starting
-// a settings read, drops the queue at once.
+// session authority and the loopback endpoint, and after that same scope's
+// authenticated GET /api/magician/v2/magic/stream has delivered em_state
+// enabled. Unknown, unreadable, failed, in flight, auth loss, a scope
+// change, or an em_state that is off or malformed is off. Turning off, or
+// starting a settings read, drops the queue at once. The stream is how
+// app-host Off reaches this broker. Other stream events are discarded.
 // UI thread. One per regular, non-guest, non-automation profile.
-class EmProfileService : public base::SupportsUserData::Data {
+class EmProfileService : public base::SupportsUserData::Data,
+                         public network::SimpleURLLoaderStreamConsumer {
  public:
   static EmProfileService* Get(Profile* profile);
 
@@ -62,11 +68,20 @@ class EmProfileService : public base::SupportsUserData::Data {
   ~EmProfileService() override;
 
   // True only while a positive read is current for the live grant, the
-  // admitted endpoint, and no settings read is in flight.
+  // admitted endpoint, the scope's em_state stream is on, and no settings
+  // read is in flight.
   bool CaptureEnabled() const;
 
-  // The signed-in host calls this when it sees `em_state` with
-  // `enabled: false`. This broker does not open `/magic/stream`.
+  // True during a settings read. Capture is off, and a tab keeps its dwell
+  // across that read. Definite off is capture off without this hold and
+  // without a stream that is still connecting.
+  bool SettingsReadInFlight() const;
+
+  // True after a positive read until the stream's first em_state arrives.
+  // Capture is off. This is not definite off.
+  bool StreamConnecting() const;
+
+  // em_state enabled:false, a malformed em_state, or a dead stream.
   void NoteHostOff();
 
   Denylist CurrentDenylist() const;
@@ -79,14 +94,18 @@ class EmProfileService : public base::SupportsUserData::Data {
   bool Enqueue(std::string tab_id,
                int generation,
                std::string document_key,
+               content::WeakDocumentPtr document,
                std::string moment_id,
                std::string body);
 
   // Pins `tab_id` to the browser-owned primary document. Upload and retry
-  // call `eligible` and refuse the body when it returns false.
+  // call `eligible` and refuse the body when it returns false. `document`
+  // expires when that document is replaced, including when the frame host
+  // is reused.
   void NotePage(std::string tab_id,
                 int generation,
                 std::string document_key,
+                content::WeakDocumentPtr document,
                 base::RepeatingCallback<bool(int, std::string_view)> eligible);
   void ForgetPage(std::string_view tab_id);
 
@@ -129,6 +148,11 @@ class EmProfileService : public base::SupportsUserData::Data {
   void CloseForAuthLoss();
   void HoldForPendingRead();
   bool PageAdmitted(const QueuedMoment& item) const;
+  bool SameDocument(const content::WeakDocumentPtr& left,
+                    const content::WeakDocumentPtr& right) const;
+  void DiscardFront();
+  void DiscardQueue();
+  void DiscardTabQueue(std::string_view tab_id);
   void WipeCaller();
   void Install(Caller fresh);
   void Notify();
@@ -147,6 +171,23 @@ class EmProfileService : public base::SupportsUserData::Data {
   std::unique_ptr<network::ResourceRequest> Request(const GURL& url,
                                                     const char* method) const;
 
+  void StopStream();
+  bool StartStream();
+  bool StreamScopeCurrent() const;
+  void ClearStreamParse();
+  // False when the frame turned capture off and the loader is gone.
+  bool ConsumeStream(std::string_view chunk);
+  bool FinishStreamFrame();
+  void OnStreamResponse(uint64_t epoch,
+                        const GURL& final_url,
+                        const network::mojom::URLResponseHead& head);
+
+  // network::SimpleURLLoaderStreamConsumer:
+  void OnDataReceived(std::string_view string_piece,
+                      base::OnceClosure resume) override;
+  void OnComplete(bool success) override;
+  void OnRetry(base::OnceClosure start_retry) override;
+
   raw_ptr<Profile> profile_;
   uintptr_t profile_key_ = 0;
   uint64_t startup_listener_ = 0;
@@ -154,6 +195,7 @@ class EmProfileService : public base::SupportsUserData::Data {
   struct LivePage {
     int generation = -1;
     std::string document_key;
+    content::WeakDocumentPtr document;
     base::RepeatingCallback<bool(int, std::string_view)> eligible;
   };
 
@@ -162,9 +204,13 @@ class EmProfileService : public base::SupportsUserData::Data {
   bool positive_ = false;
   bool had_positive_ = false;
   bool settings_in_flight_ = false;
+  bool stream_live_ = false;
+  bool stream_connecting_ = false;
   GURL bound_origin_;
   std::string bound_authority_;
   std::map<std::string, LivePage, std::less<>> pages_;
+  std::map<std::string, content::WeakDocumentPtr, std::less<>>
+      moment_documents_;
 
   uint64_t read_epoch_ = 0;
   uint64_t settings_epoch_ = 0;
@@ -174,7 +220,20 @@ class EmProfileService : public base::SupportsUserData::Data {
   MomentQueue queue_;
   std::unique_ptr<network::SimpleURLLoader> settings_loader_;
   std::unique_ptr<network::SimpleURLLoader> moment_loader_;
+  std::unique_ptr<network::SimpleURLLoader> stream_loader_;
   std::vector<RevokeInFlight> revokes_;
+
+  uint64_t stream_epoch_ = 0;
+  uint64_t stream_bind_epoch_ = 0;
+  GURL stream_origin_;
+  std::string stream_authority_;
+  std::string stream_principal_;
+  std::string stream_workspace_;
+  std::string stream_line_;
+  std::string stream_event_;
+  std::string stream_data_;
+  bool stream_line_overflow_ = false;
+  bool stream_frame_unsafe_ = false;
 
   PrefChangeRegistrar prefs_;
   base::RepeatingCallbackList<void()> listeners_;

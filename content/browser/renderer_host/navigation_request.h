@@ -469,6 +469,7 @@ class CONTENT_EXPORT NavigationRequest
   bool ShouldUpdateHistory() override;
   const GURL& GetPreviousPrimaryMainFrameURL() override;
   net::IPEndPoint GetSocketAddress() override;
+  net::ProxyChain GetProxyChain() override;
   const net::HttpRequestHeaders& GetRequestHeaders() override;
   void RemoveRequestHeader(std::string_view header_name) override;
   void SetRequestHeader(std::string_view header_name,

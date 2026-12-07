@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace magican::em {
 
@@ -79,6 +80,7 @@ class MomentQueue {
   static constexpr size_t kCap = 8;
 
   bool Push(QueuedMoment item);
+  std::vector<std::string> MomentIdsForTab(std::string_view tab_id) const;
   void DropTab(std::string_view tab_id);
   void DropAll();
   QueuedMoment* Front();

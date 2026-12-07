@@ -32,6 +32,7 @@
 #include "content/public/common/referrer.h"
 #include "net/base/auth.h"
 #include "net/base/ip_endpoint.h"
+#include "net/base/proxy_chain.h"
 #include "net/base/net_errors.h"
 #include "net/dns/public/resolve_error_info.h"
 #include "net/http/http_connection_info.h"
@@ -547,6 +548,13 @@ class CONTENT_EXPORT NavigationHandle : public base::SupportsUserData {
 
   // Returns the remote address of the socket which fetched this resource.
   virtual net::IPEndPoint GetSocketAddress() = 0;
+
+  // Proxy chain of the response that committed this navigation. The default
+  // is an invalid chain, which is not a direct connection. A direct chain is
+  // a valid chain of length zero. The socket from GetSocketAddress() can be
+  // the proxy, so a caller that needs the origin itself has to require
+  // IsValid() and is_direct() as well.
+  virtual net::ProxyChain GetProxyChain();
 
   // Returns the headers used for this request.
   virtual const net::HttpRequestHeaders& GetRequestHeaders() = 0;

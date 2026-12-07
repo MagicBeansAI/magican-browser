@@ -23,8 +23,9 @@ struct PageFacts {
   bool error_page = false;
   bool devtools = false;
   bool opaque_origin = false;
-  // Set from the committed socket. False until that socket is a public
-  // address, so an unverified or private resolution stays ineligible.
+  // True only for a commit whose proxy chain is direct and whose socket
+  // peer is public. A proxy peer, a missing chain, or a reused frame host
+  // leaves this false.
   bool network_public = false;
   GURL url;
 };

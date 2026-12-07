@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "base/functional/bind.h"
+#include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
@@ -34,8 +35,10 @@ namespace magican::em {
 namespace {
 
 constexpr char kSettingsPath[] = "/api/magician/v2/magic/settings";
+constexpr char kStreamPath[] = "/api/magician/v2/magic/stream";
 constexpr char kMomentsPath[] = "/api/magician/v2/magic/browser/moments";
 constexpr char kRevokePath[] = "/api/magician/v2/magic/browser/revoke";
+constexpr size_t kMaxStreamLine = 512;
 
 constexpr size_t kMaxSettingsBytes = 4096;
 constexpr size_t kMaxMomentResponseBytes = 2048;
@@ -49,15 +52,18 @@ constexpr net::NetworkTrafficAnnotationTag kTraffic =
         semantics {
           sender: "Magican Everyday Magic"
           description:
-            "Reads the owner's Everyday Magic on/off setting and sends a "
-            "real-tab moment or a revocation to the owner's loopback "
-            "Magician engine. The engine decides the gate. The browser "
-            "does not send this to a remote, dev-preview, or container "
-            "engine, and it does not answer a consent prompt."
+            "Reads the owner's Everyday Magic on/off setting, listens on "
+            "that scope's authenticated event stream for em_state, and sends "
+            "a real-tab moment or a revocation to the owner's loopback "
+            "Magician engine. The engine decides the gate. Other stream "
+            "events are discarded. The browser does not send this to a "
+            "remote, dev-preview, or container engine, and it does not "
+            "answer a consent prompt."
           trigger:
             "The owner has a verified scope, the selected engine is "
-            "loopback, and a positive settings read is current. Revocations "
-            "also run when that read turns off or the scope changes."
+            "loopback, and a positive settings read is current. The stream "
+            "stays open while that read is current. Revocations also run "
+            "when that read or the stream turns off, or the scope changes."
           data:
             "The setting request carries the engine session bearer and the "
             "verified principal and workspace. A moment carries a sanitized "
@@ -104,6 +110,17 @@ std::vector<std::string> HostsFromPref(const PrefService* prefs,
     }
   }
   return hosts;
+}
+
+std::string_view TrimView(std::string_view text) {
+  while (!text.empty() &&
+         (text.front() == ' ' || text.front() == '\t')) {
+    text.remove_prefix(1);
+  }
+  while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) {
+    text.remove_suffix(1);
+  }
+  return text;
 }
 
 }  // namespace
@@ -187,6 +204,7 @@ EmProfileService::~EmProfileService() {
   if (startup_listener_ != 0) {
     startup::GetStartupSession().RemoveListener(startup_listener_);
   }
+  StopStream();
   settings_loader_.reset();
   moment_loader_.reset();
   revokes_.clear();
@@ -196,7 +214,7 @@ EmProfileService::~EmProfileService() {
 
 bool EmProfileService::CaptureEnabled() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!positive_ || settings_in_flight_ || !caller_ready_ ||
+  if (!positive_ || settings_in_flight_ || !stream_live_ || !caller_ready_ ||
       bound_origin_ != caller_.origin) {
     return false;
   }
@@ -216,6 +234,16 @@ void EmProfileService::NoteHostOff() {
   NoteOff();
 }
 
+bool EmProfileService::SettingsReadInFlight() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return settings_in_flight_;
+}
+
+bool EmProfileService::StreamConnecting() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return stream_connecting_;
+}
+
 Denylist EmProfileService::CurrentDenylist() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const PrefService* prefs = profile_ ? profile_->GetPrefs() : nullptr;
@@ -232,11 +260,13 @@ base::CallbackListSubscription EmProfileService::AddListener(
 bool EmProfileService::Enqueue(std::string tab_id,
                                int generation,
                                std::string document_key,
+                               content::WeakDocumentPtr document,
                                std::string moment_id,
                                std::string body) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!CaptureEnabled() || tab_id.empty() || document_key.empty() ||
-      generation < 0) {
+      moment_id.empty() || generation < 0 ||
+      !document.AsRenderFrameHostIfValid()) {
     Wipe(&body);
     return false;
   }
@@ -246,11 +276,15 @@ bool EmProfileService::Enqueue(std::string tab_id,
   item.document_key = std::move(document_key);
   item.moment_id = std::move(moment_id);
   item.body = std::move(body);
+  const std::string id = item.moment_id;
+  moment_documents_.insert_or_assign(id, std::move(document));
   if (!PageAdmitted(item)) {
+    moment_documents_.erase(id);
     Wipe(&item.body);
     return false;
   }
   if (!queue_.Push(std::move(item))) {
+    moment_documents_.erase(id);
     return false;
   }
   Pump();
@@ -261,14 +295,17 @@ void EmProfileService::NotePage(
     std::string tab_id,
     int generation,
     std::string document_key,
+    content::WeakDocumentPtr document,
     base::RepeatingCallback<bool(int, std::string_view)> eligible) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (tab_id.empty() || document_key.empty() || generation < 0 || !eligible) {
+  if (tab_id.empty() || document_key.empty() || generation < 0 || !eligible ||
+      !document.AsRenderFrameHostIfValid()) {
     return;
   }
   LivePage page;
   page.generation = generation;
   page.document_key = std::move(document_key);
+  page.document = std::move(document);
   page.eligible = std::move(eligible);
   pages_.insert_or_assign(std::move(tab_id), std::move(page));
 }
@@ -289,7 +326,7 @@ void EmProfileService::DropTab(std::string_view tab_id,
   if (moment_loader_ && front && front->tab_id == tab_id) {
     CancelMoment();
   }
-  queue_.DropTab(tab_id);
+  DiscardTabQueue(tab_id);
   if (caller_ready_ && IsRevokeReason(reason)) {
     PostRevoke(tab_id, generation, reason, /*all=*/false);
   }
@@ -302,7 +339,7 @@ void EmProfileService::DropQueued(std::string_view tab_id) {
   if (moment_loader_ && front && front->tab_id == tab_id) {
     CancelMoment();
   }
-  queue_.DropTab(tab_id);
+  DiscardTabQueue(tab_id);
   Pump();
 }
 
@@ -462,6 +499,13 @@ void EmProfileService::OnSettings(uint64_t epoch,
     bound_authority_ = *authority;
     positive_ = true;
     had_positive_ = true;
+    // A stream already bound to this scope keeps listening across the
+    // refresh. A new positive read opens one. Capture stays off until
+    // em_state confirms enabled.
+    if (!stream_loader_ && !StartStream()) {
+      NoteOff();
+      return;
+    }
     Notify();
     return;
   }
@@ -487,6 +531,7 @@ void EmProfileService::OnPrefsChanged(const std::string& pref) {
 
 void EmProfileService::NoteOff() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  StopStream();
   const bool was = positive_;
   const bool revoke = had_positive_ && caller_ready_;
   positive_ = false;
@@ -498,7 +543,7 @@ void EmProfileService::NoteOff() {
   ++settings_epoch_;
   settings_loader_.reset();
   CancelMoment();
-  queue_.DropAll();
+  DiscardQueue();
   if (revoke) {
     PostRevoke(/*tab_id=*/"", /*generation=*/0, "em_off", /*all=*/true);
   }
@@ -509,6 +554,7 @@ void EmProfileService::NoteOff() {
 
 void EmProfileService::LoseScope() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  StopStream();
   const bool had_caller = caller_ready_;
   positive_ = false;
   had_positive_ = false;
@@ -518,7 +564,7 @@ void EmProfileService::LoseScope() {
   ++settings_epoch_;
   settings_loader_.reset();
   CancelMoment();
-  queue_.DropAll();
+  DiscardQueue();
   if (had_caller) {
     PostRevoke(/*tab_id=*/"", /*generation=*/0, "scope_change", /*all=*/true);
   }
@@ -528,6 +574,7 @@ void EmProfileService::LoseScope() {
 
 void EmProfileService::CloseForAuthLoss() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  StopStream();
   const bool had_caller = caller_ready_;
   positive_ = false;
   had_positive_ = false;
@@ -537,7 +584,7 @@ void EmProfileService::CloseForAuthLoss() {
   ++settings_epoch_;
   settings_loader_.reset();
   CancelMoment();
-  queue_.DropAll();
+  DiscardQueue();
   if (had_caller) {
     PostRevoke(/*tab_id=*/"", /*generation=*/0, "scope_change", /*all=*/true);
   }
@@ -552,14 +599,16 @@ void EmProfileService::HoldForPendingRead() {
   // callback sees the epoch mismatch and leaves this flag set.
   ++settings_epoch_;
   settings_loader_.reset();
+  // The stream stays up across this read so an em_state Off is not delayed
+  // until the next poll. Detectors are kept: this hold is not definite off.
   if (!positive_) {
     CancelMoment();
-    queue_.DropAll();
+    DiscardQueue();
     return;
   }
   positive_ = false;
   CancelMoment();
-  queue_.DropAll();
+  DiscardQueue();
   Notify();
 }
 
@@ -573,7 +622,42 @@ bool EmProfileService::PageAdmitted(const QueuedMoment& item) const {
       it->second.document_key != item.document_key || !it->second.eligible) {
     return false;
   }
+  const auto document = moment_documents_.find(item.moment_id);
+  if (document == moment_documents_.end() ||
+      !SameDocument(document->second, it->second.document)) {
+    return false;
+  }
   return it->second.eligible.Run(item.generation, item.document_key);
+}
+
+bool EmProfileService::SameDocument(
+    const content::WeakDocumentPtr& left,
+    const content::WeakDocumentPtr& right) const {
+  content::RenderFrameHost* const a = left.AsRenderFrameHostIfValid();
+  content::RenderFrameHost* const b = right.AsRenderFrameHostIfValid();
+  return a && a == b;
+}
+
+void EmProfileService::DiscardFront() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (QueuedMoment* front = queue_.Front()) {
+    moment_documents_.erase(front->moment_id);
+  }
+  queue_.PopFront();
+}
+
+void EmProfileService::DiscardQueue() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  moment_documents_.clear();
+  queue_.DropAll();
+}
+
+void EmProfileService::DiscardTabQueue(std::string_view tab_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  for (const std::string& id : queue_.MomentIdsForTab(tab_id)) {
+    moment_documents_.erase(id);
+  }
+  queue_.DropTab(tab_id);
 }
 
 void EmProfileService::WipeCaller() {
@@ -613,7 +697,7 @@ void EmProfileService::Pump() {
     if (PageAdmitted(*front)) {
       break;
     }
-    queue_.PopFront();
+    DiscardFront();
   }
   QueuedMoment* front = queue_.Front();
   if (!front) {
@@ -622,7 +706,7 @@ void EmProfileService::Pump() {
   scoped_refptr<network::SharedURLLoaderFactory> factory = Factory();
   const GURL url = caller_.origin.Resolve(kMomentsPath);
   if (!factory || !url.is_valid()) {
-    queue_.DropAll();
+    DiscardQueue();
     return;
   }
   const uint64_t epoch = moment_epoch_;
@@ -675,7 +759,7 @@ void EmProfileService::OnMoment(uint64_t epoch,
   }
   const IngressDisposition disposition = ClassifyIngress(net_error, http);
   if (disposition == IngressDisposition::kAccept) {
-    queue_.PopFront();
+    DiscardFront();
     Pump();
     return;
   }
@@ -685,7 +769,7 @@ void EmProfileService::OnMoment(uint64_t epoch,
     Pump();
     return;
   }
-  queue_.PopFront();
+  DiscardFront();
   Pump();
 }
 
@@ -769,6 +853,234 @@ std::unique_ptr<network::ResourceRequest> EmProfileService::Request(
     request->headers.SetHeader("X-Workspace", caller_.workspace);
   }
   return request;
+}
+
+void EmProfileService::StopStream() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ++stream_epoch_;
+  stream_loader_.reset();
+  stream_live_ = false;
+  stream_connecting_ = false;
+  stream_origin_ = GURL();
+  stream_authority_.clear();
+  stream_principal_.clear();
+  stream_workspace_.clear();
+  ClearStreamParse();
+}
+
+bool EmProfileService::StartStream() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (stream_loader_) {
+    return true;
+  }
+  if (!positive_ || !caller_ready_ || bound_origin_.is_empty() ||
+      bound_origin_ != caller_.origin || !IsLoopbackEngine(caller_.origin) ||
+      bound_authority_.empty()) {
+    return false;
+  }
+  scoped_refptr<network::SharedURLLoaderFactory> factory = Factory();
+  const GURL url = caller_.origin.Resolve(kStreamPath);
+  if (!factory || !url.is_valid()) {
+    return false;
+  }
+  stream_bind_epoch_ = stream_epoch_;
+  stream_origin_ = caller_.origin;
+  stream_authority_ = bound_authority_;
+  stream_principal_ = caller_.principal;
+  stream_workspace_ = caller_.workspace;
+  stream_live_ = false;
+  stream_connecting_ = true;
+  ClearStreamParse();
+  const uint64_t epoch = stream_bind_epoch_;
+  auto request = Request(url, "GET");
+  stream_loader_ = network::SimpleURLLoader::Create(std::move(request), kTraffic);
+  stream_loader_->SetAllowHttpErrorResults(true);
+  stream_loader_->SetOnResponseStartedCallback(base::BindOnce(
+      &EmProfileService::OnStreamResponse, weak_factory_.GetWeakPtr(), epoch));
+  stream_loader_->DownloadAsStream(factory.get(), this);
+  return true;
+}
+
+bool EmProfileService::StreamScopeCurrent() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // positive_ is false during a settings re-read. The stream still belongs
+  // to the bound scope, so an em_state Off in that window is honored.
+  if (stream_bind_epoch_ != stream_epoch_ || !caller_ready_) {
+    return false;
+  }
+  if (stream_origin_ != caller_.origin || stream_origin_ != bound_origin_ ||
+      stream_authority_ != bound_authority_ ||
+      stream_principal_ != caller_.principal ||
+      stream_workspace_ != caller_.workspace) {
+    return false;
+  }
+  const std::optional<startup::Scope> scope =
+      startup::GetStartupSession().VerifiedScope(profile_key_);
+  return scope && scope->principal == stream_principal_ &&
+         scope->workspace == stream_workspace_ &&
+         IsLoopbackEngine(stream_origin_);
+}
+
+void EmProfileService::ClearStreamParse() {
+  Wipe(&stream_line_);
+  Wipe(&stream_event_);
+  Wipe(&stream_data_);
+  stream_line_overflow_ = false;
+  stream_frame_unsafe_ = false;
+}
+
+bool EmProfileService::ConsumeStream(std::string_view chunk) {
+  for (char c : chunk) {
+    if (c == '\r') {
+      continue;
+    }
+    if (c != '\n') {
+      if (stream_line_.size() >= kMaxStreamLine) {
+        stream_line_overflow_ = true;
+        continue;
+      }
+      stream_line_.push_back(c);
+      continue;
+    }
+    if (stream_line_overflow_) {
+      stream_frame_unsafe_ = true;
+    } else if (stream_line_.empty()) {
+      if (!FinishStreamFrame()) {
+        return false;
+      }
+    } else {
+      const std::string_view line = TrimView(stream_line_);
+      if (base::StartsWith(line, "event:")) {
+        stream_event_ = std::string(TrimView(line.substr(6)));
+        // A frame that is not em_state can carry page text. Drop it as soon
+        // as the name is known.
+        if (!stream_event_.empty() && stream_event_ != "em_state") {
+          Wipe(&stream_data_);
+        }
+      } else if (base::StartsWith(line, "data:")) {
+        const bool keep =
+            stream_event_.empty() || stream_event_ == "em_state";
+        if (keep) {
+          const std::string_view payload = TrimView(line.substr(5));
+          if (stream_data_.size() + payload.size() + 1 > kMaxStreamLine) {
+            stream_frame_unsafe_ = true;
+          } else {
+            if (!stream_data_.empty()) {
+              stream_data_.push_back('\n');
+            }
+            stream_data_.append(payload);
+          }
+        }
+      }
+    }
+    stream_line_.clear();
+    stream_line_overflow_ = false;
+  }
+  return stream_loader_ != nullptr;
+}
+
+bool EmProfileService::FinishStreamFrame() {
+  const bool named = !stream_event_.empty();
+  const std::string event = named ? stream_event_ : std::string("message");
+  std::string data = std::move(stream_data_);
+  const bool unsafe = stream_frame_unsafe_;
+  stream_event_.clear();
+  stream_data_.clear();
+  stream_frame_unsafe_ = false;
+  // A line too long to be the contract's em_state fails closed when this
+  // frame is em_state or the name never arrived. A named other event is
+  // discarded above.
+  if (unsafe && (!named || event == "em_state")) {
+    Wipe(&data);
+    NoteOff();
+    return false;
+  }
+  if (event != "em_state") {
+    Wipe(&data);
+    return true;
+  }
+  if (!StreamScopeCurrent()) {
+    Wipe(&data);
+    StopStream();
+    Notify();
+    return false;
+  }
+  if (unsafe) {
+    Wipe(&data);
+    NoteOff();
+    return false;
+  }
+  const SettingsRead read = ParseSettingsBody(200, data);
+  Wipe(&data);
+  if (!IsPositiveSettings(read)) {
+    NoteOff();
+    return false;
+  }
+  if (!stream_live_) {
+    stream_live_ = true;
+    stream_connecting_ = false;
+    Notify();
+  }
+  return true;
+}
+
+void EmProfileService::OnStreamResponse(
+    uint64_t epoch,
+    const GURL& final_url,
+    const network::mojom::URLResponseHead& head) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  (void)final_url;
+  // A stale callback belongs to a loader this scope already dropped. Stopping
+  // again would tear down a stream the new scope just opened.
+  if (epoch != stream_epoch_) {
+    return;
+  }
+  if (!StreamScopeCurrent()) {
+    StopStream();
+    Notify();
+    return;
+  }
+  const int http = head.headers ? head.headers->response_code() : 0;
+  if (http != 200) {
+    NoteOff();
+  }
+}
+
+void EmProfileService::OnDataReceived(std::string_view string_piece,
+                                      base::OnceClosure resume) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (stream_bind_epoch_ != stream_epoch_) {
+    return;
+  }
+  if (!StreamScopeCurrent()) {
+    StopStream();
+    Notify();
+    return;
+  }
+  if (!ConsumeStream(string_piece)) {
+    return;
+  }
+  std::move(resume).Run();
+}
+
+void EmProfileService::OnComplete(bool success) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  (void)success;
+  if (stream_bind_epoch_ != stream_epoch_) {
+    return;
+  }
+  // The off signal is the open stream. A close, error, or clean end is off
+  // until a later settings read confirms the scope is still on.
+  NoteOff();
+}
+
+void EmProfileService::OnRetry(base::OnceClosure start_retry) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  (void)start_retry;
+  if (stream_bind_epoch_ != stream_epoch_) {
+    return;
+  }
+  NoteOff();
 }
 
 }  // namespace magican::em

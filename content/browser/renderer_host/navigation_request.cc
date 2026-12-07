@@ -162,6 +162,7 @@
 #include "net/base/features.h"
 #include "net/base/filename_util.h"
 #include "net/base/ip_endpoint.h"
+#include "net/base/proxy_chain.h"
 #include "net/base/is_potentially_trustworthy.h"
 #include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
@@ -10822,6 +10823,12 @@ net::IPEndPoint NavigationRequest::GetSocketAddress() {
   // it won't be triggered.
   DCHECK_GE(state_, WILL_PROCESS_RESPONSE);
   return response() ? response()->remote_endpoint : net::IPEndPoint();
+}
+
+net::ProxyChain NavigationRequest::GetProxyChain() {
+  // A missing response has no chain. The default ProxyChain is invalid, and
+  // an invalid chain is not direct, so callers fail closed.
+  return response() ? response()->proxy_chain : net::ProxyChain();
 }
 
 bool NavigationRequest::HasCommitted() const {

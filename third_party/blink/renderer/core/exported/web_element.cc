@@ -802,7 +802,14 @@ WebString WebElement::GetComputedValue(const WebString& property_name) {
   element->GetDocument().UpdateStyleAndLayoutTree();
   auto* computed_style =
       MakeGarbageCollected<CSSComputedStyleDeclaration>(element);
-  return computed_style->GetPropertyCSSValue(property_id)->CssText();
+  // GetPropertyCSSValue returns null when the element has no style or the
+  // property has no CSSValue. Callers, including excerpt collection, treat
+  // an empty string as "does not paint" and must not crash.
+  const CSSValue* value = computed_style->GetPropertyCSSValue(property_id);
+  if (!value) {
+    return WebString();
+  }
+  return value->CssText();
 }
 
 WebElement::WebElement(Element* elem) : WebNode(elem) {}

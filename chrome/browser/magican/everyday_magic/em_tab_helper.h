@@ -22,6 +22,7 @@
 #include "chrome/common/magican/em_page.mojom.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/render_widget_host.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/render_widget_host_observer.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "mojo/public/cpp/bindings/associated_receiver.h"
@@ -41,9 +42,10 @@ class EmProfileService;
 // One regular tab's select, linger and finish detectors. Created only for a
 // non-incognito, non-guest, non-automation profile. The renderer is armed
 // only while capture is on, the tab is the activated pane of the active
-// window, and the page passes the browser denylist. Input that authorizes a
-// moment is observed on the primary document's widget. The renderer reports
-// text and geometry only. Unsent text stays in memory. UI thread.
+// window, and the page passes the browser denylist. A moment needs input
+// the browser can attribute to the primary document, not a process tag.
+// The renderer reports text and geometry only. Unsent text stays in memory.
+// UI thread.
 class EmTabHelper : public content::WebContentsObserver,
                     public content::RenderWidgetHost::InputEventObserver,
                     public content::RenderWidgetHostObserver,
@@ -80,6 +82,14 @@ class EmTabHelper : public content::WebContentsObserver,
   void Unwatch();
   void PublishPage();
   void CancelInputAttribution();
+  void OpenSelectCredit(content::RenderFrameHost* frame);
+  void CloseSelectCredit();
+  void OpenScrollCredit(content::RenderFrameHost* frame);
+  void CloseScrollCredit();
+  void ClearNetworkEvidence();
+  void ExpireNetworkEvidence();
+  bool NetworkEvidenceCurrent() const;
+  void RetireFinishSample();
   bool InActivePane() const;
   bool AcceptingReports() const;
   bool PageStillEligible(int generation, std::string_view document_key) const;
@@ -88,7 +98,8 @@ class EmTabHelper : public content::WebContentsObserver,
   static bool AdmitIfAlive(base::WeakPtr<EmTabHelper> helper,
                            int generation,
                            std::string_view document_key);
-  bool PrimaryInputFresh(const content::RenderFrameHost* frame) const;
+  bool SelectCreditMatches(const content::RenderFrameHost* frame) const;
+  bool SelectCreditLive(const content::RenderFrameHost* frame) const;
   void MaybeSendSelection(uint64_t epoch);
   void OnSelectionPrivate(uint64_t epoch, bool is_private);
   std::optional<std::string> CurrentSanitized() const;
@@ -153,21 +164,30 @@ class EmTabHelper : public content::WebContentsObserver,
   bool gesture_since_nav_ = false;
   bool was_counting_ = false;
   bool have_sample_ = false;
-  bool scroll_since_sample_ = false;
   bool committed_public_network_ = false;
+  bool select_credit_open_ = false;
+  bool select_change_credited_ = false;
+  bool scroll_credit_open_ = false;
+  bool scroll_credit_has_baseline_ = false;
+  int scroll_credit_baseline_y_ = 0;
 
   DwellDetector dwell_;
   FinishDetector finish_;
   FinishSample last_sample_;
   base::TimeTicks last_input_;
-  base::TimeTicks last_user_scroll_;
   base::TimeTicks last_select_;
+  base::TimeTicks select_credit_until_;
+  base::TimeTicks scroll_credit_until_;
   base::TimeTicks last_tick_;
   base::TimeTicks pending_selection_at_;
   std::string last_prefix_;
   std::string pending_selection_;
   content::GlobalRenderFrameHostId input_frame_;
+  content::GlobalRenderFrameHostId select_credit_frame_;
   content::GlobalRenderFrameHostId pending_selection_frame_;
+  content::WeakDocumentPtr committed_document_;
+  content::WeakDocumentPtr select_credit_document_;
+  content::WeakDocumentPtr scroll_credit_document_;
   uint64_t excerpt_epoch_ = 0;
   uint64_t selection_epoch_ = 0;
 

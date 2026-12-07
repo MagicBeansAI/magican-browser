@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "content/public/renderer/render_frame.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
@@ -21,6 +22,7 @@
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_view.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size_f.h"
 
 namespace magican {
 namespace {
@@ -175,14 +177,94 @@ bool IsReadingElement(const blink::WebElement& element) {
       element.HasHTMLTagName(Ascii("input"))) {
     return false;
   }
-  return !element.VisibleBoundsInWidget().IsEmpty();
+  return true;
 }
 
-// Text under `root` only when every element from the text node up to `root`
-// is a rendered, non-editable reading element. Hidden and editable descendants
-// are omitted. Empty when that cannot be established.
-std::string RenderedText(const blink::WebElement& root) {
-  if (!IsReadingElement(root)) {
+// Computed opacity is the element's own opacity, not the multiplied ancestor
+// value, so a child of opacity:0 still has to be rejected by the walk.
+// visibility:hidden, display:none, and content-visibility:hidden do not paint.
+// An empty or unparsed value is not proof. color:transparent is not read.
+bool ComputedAllowsPaint(blink::WebElement element) {
+  if (!element || !element.IsConnected()) {
+    return false;
+  }
+  const std::string opacity = element.GetComputedValue(Ascii("opacity")).Utf8();
+  double parsed = 0.0;
+  if (opacity.empty() || !base::StringToDouble(opacity, &parsed) ||
+      !(parsed > 0.0)) {
+    return false;
+  }
+  if (element.GetComputedValue(Ascii("visibility")).Utf8() != "visible") {
+    return false;
+  }
+  const std::string display = element.GetComputedValue(Ascii("display")).Utf8();
+  if (display.empty() || display == "none") {
+    return false;
+  }
+  const std::string content_visibility =
+      element.GetComputedValue(Ascii("content-visibility")).Utf8();
+  if (content_visibility.empty() || content_visibility == "hidden") {
+    return false;
+  }
+  return true;
+}
+
+bool IntersectsViewport(const gfx::Rect& bounds, const gfx::SizeF& viewport) {
+  if (bounds.IsEmpty()) {
+    return false;
+  }
+  const int view_w = static_cast<int>(viewport.width());
+  const int view_h = static_cast<int>(viewport.height());
+  if (view_w <= 0 || view_h <= 0) {
+    return false;
+  }
+  if (bounds.x() >= view_w || bounds.right() <= 0) {
+    return false;
+  }
+  if (bounds.y() >= view_h || bounds.bottom() <= 0) {
+    return false;
+  }
+  return true;
+}
+
+// Every element from `node` through the document. One opacity:0 ancestor
+// hides the text even when the child's own computed opacity is 1.
+bool AncestorsPaint(const blink::WebNode& node) {
+  bool saw_element = false;
+  for (blink::WebNode up = node; up; up = up.ParentOrShadowHostNode()) {
+    blink::WebElement element = up.DynamicTo<blink::WebElement>();
+    if (!element) {
+      continue;
+    }
+    saw_element = true;
+    if (!ComputedAllowsPaint(element)) {
+      return false;
+    }
+  }
+  return saw_element;
+}
+
+bool NearestInViewport(const blink::WebNode& node, blink::WebView* view) {
+  if (!view) {
+    return false;
+  }
+  const blink::WebElement element =
+      node.ParentOrShadowHostNode().DynamicTo<blink::WebElement>();
+  if (!element) {
+    return false;
+  }
+  return IntersectsViewport(element.VisibleBoundsInWidget(),
+                            view->VisualViewportSize());
+}
+
+// Text under `root` only when every element from the text node up through
+// the document paints, and the text's own element is inside the viewport.
+// Editable and layout-less descendants are omitted. Empty when that cannot
+// be established.
+std::string RenderedText(const blink::WebElement& root, blink::WebView* view) {
+  if (!view || !IsReadingElement(root) || !AncestorsPaint(root) ||
+      !IntersectsViewport(root.VisibleBoundsInWidget(),
+                          view->VisualViewportSize())) {
     return std::string();
   }
   std::string joined;
@@ -205,7 +287,7 @@ std::string RenderedText(const blink::WebElement& root) {
         break;
       }
     }
-    if (!rendered) {
+    if (!rendered || !AncestorsPaint(node) || !NearestInViewport(node, view)) {
       continue;
     }
     const std::string piece = node.NodeValue().Utf8(
@@ -229,7 +311,6 @@ std::string VisibleExcerpt(blink::WebLocalFrame* frame) {
   if (!view) {
     return std::string();
   }
-  const float view_h = view->VisualViewportSize().height();
   const blink::WebDocument document = frame->GetDocument();
   const std::vector<blink::WebElement> nodes =
       document.QuerySelectorAll(Ascii("p, li, h1, h2, h3, blockquote"));
@@ -238,19 +319,16 @@ std::string VisibleExcerpt(blink::WebLocalFrame* frame) {
     if (visible.size() >= kMaxControls) {
       break;
     }
-    const gfx::Rect bounds = node.VisibleBoundsInWidget();
-    if (bounds.IsEmpty() || bounds.y() >= static_cast<int>(view_h) ||
-        bounds.bottom() <= 0) {
-      continue;
-    }
-    if (!IsReadingElement(node)) {
+    if (!IsReadingElement(node) ||
+        !IntersectsViewport(node.VisibleBoundsInWidget(),
+                            view->VisualViewportSize())) {
       continue;
     }
     visible.push_back(node);
   }
   std::string joined;
   for (const blink::WebElement& node : visible) {
-    const std::string piece = RenderedText(node);
+    const std::string piece = RenderedText(node, view);
     if (piece.empty()) {
       continue;
     }
@@ -266,12 +344,18 @@ std::string VisibleExcerpt(blink::WebLocalFrame* frame) {
 }
 
 std::string TailExcerpt(blink::WebLocalFrame* frame) {
+  blink::WebView* view = frame->View();
+  if (!view) {
+    return std::string();
+  }
   const blink::WebDocument document = frame->GetDocument();
   const std::vector<blink::WebElement> nodes =
       document.QuerySelectorAll(Ascii("p, li, h1, h2, h3, blockquote"));
   std::vector<blink::WebElement> visible;
   for (const blink::WebElement& node : nodes) {
-    if (!IsReadingElement(node)) {
+    if (!IsReadingElement(node) ||
+        !IntersectsViewport(node.VisibleBoundsInWidget(),
+                            view->VisualViewportSize())) {
       continue;
     }
     visible.push_back(node);
@@ -282,7 +366,7 @@ std::string TailExcerpt(blink::WebLocalFrame* frame) {
   const size_t begin = visible.size() > 40 ? visible.size() - 40 : 0;
   std::string joined;
   for (size_t i = begin; i < visible.size(); ++i) {
-    const std::string piece = RenderedText(visible[i]);
+    const std::string piece = RenderedText(visible[i], view);
     if (piece.empty()) {
       continue;
     }
