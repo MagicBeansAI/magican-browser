@@ -90,11 +90,13 @@ struct ContainerUpdateProgress {
 
 // Settles replacement, health and any rollback before returning. The caller
 // admits the update and keeps the lease and shutdown-blocking task alive.
-ContainerResult RunManagedContainerUpdate(ContainerCli& cli,
-                                          const base::FilePath& program,
-                                          const RuntimeConfig& config,
-                                          const base::FilePath& home,
-                                          const ContainerRecord& previous);
+ContainerResult RunManagedContainerUpdate(
+    ContainerCli& cli,
+    const base::FilePath& program,
+    const RuntimeConfig& config,
+    const base::FilePath& home,
+    const ContainerRecord& previous,
+    std::string_view expected_digest = {});
 
 // The answer once the restored backend's health wait answered: Tauri's
 // first sentence for a failure whose recovery held, or its third for one

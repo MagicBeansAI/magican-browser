@@ -86,6 +86,7 @@ RuntimeFacts ReadRuntimeFacts() {
   if (toml.has_value()) {
     std::optional<RuntimeConfig> parsed = ParseRuntimeConfigStrictly(*toml);
     facts.config_loads = parsed.has_value();
+    facts.updates = settings::ReadUpdatePreferences(*toml);
     // ParseRuntimeConfig's fallback to every default.
     facts.config = std::move(parsed).value_or(RuntimeConfig());
   }

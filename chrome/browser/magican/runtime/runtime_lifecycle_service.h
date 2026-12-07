@@ -24,6 +24,7 @@
 #include "chrome/browser/magican/runtime/container_update.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/env_file.h"
+#include "chrome/browser/magican/runtime/image_update.h"
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/runtime/port_check.h"
@@ -43,6 +44,7 @@ namespace magican::runtime {
 
 class ConnectRouteOperation;
 class RegistryDigestFetch;
+struct AppUpdateCheckState;
 
 // The browser's port of Tauri's get_status, start/stop/restart_container
 // (native and container placements), check_ports, free_ports, the restart
@@ -172,10 +174,16 @@ class RuntimeLifecycleService {
   // section 4. `type` has passed DecideInvoke, click included. `container`
   // and `all` change state: the busy guard, the lease and the owner marker,
   // as every mutation, held through two health waits at most. `all` then
-  // owes the app half, which is slice 6 and until then answers Tauri's text
-  // for a check that found nothing; `app` answers that at once and changes
-  // nothing.
-  void RunUpdate(UpdateType type, ReplyCallback callback);
+  // runs the app half after successful image replacement.
+  void RunUpdate(UpdateType type,
+                 scoped_refptr<network::SharedURLLoaderFactory> factory,
+                 ReplyCallback callback);
+
+  // The scheduler enters the same mutation path with the checked image and
+  // an explicit source. Scheduled admission never reads the LAN owner.
+  void RunOfferedContainerUpdate(ContainerUpdateOffer offer,
+                                 ContainerUpdateSource source,
+                                 base::OnceCallback<void(bool)> callback);
 
   // This Mac's local remote-device Settings. The read coalesces like status.
   // A switch runs with the runtime owner and lease through tunnel verification
@@ -219,8 +227,18 @@ class RuntimeLifecycleService {
                                      ReplyCallback callback);
   void UninstallLeased(UninstallRequest request, ReplyCallback callback);
   void SaveEnvironmentValueLeased(EnvValueEdit edit, ReplyCallback callback);
-  void RunUpdateLeased(UpdateType type, ReplyCallback callback);
+  void RunContainerUpdate(UpdateType type,
+                          Factory factory,
+                          std::optional<ContainerUpdateOffer> offer,
+                          ContainerUpdateSource source,
+                          ReplyCallback callback);
+  void RunUpdateLeased(UpdateType type,
+                       Factory factory,
+                       std::optional<ContainerUpdateOffer> offer,
+                       ContainerUpdateSource source,
+                       ReplyCallback callback);
   void OnContainerUpdateDone(UpdateType type,
+                             Factory factory,
                              ReplyCallback callback,
                              ContainerResult result);
   void SetConnectRouteLeased(ConnectRouteSelection selection,
@@ -254,9 +272,14 @@ class RuntimeLifecycleService {
                      std::string image,
                      std::vector<std::string> local);
   // Answers every check_for_updates caller waiting.
-  void OnRemoteDigest(std::string image,
+  void OnRemoteDigest(Factory factory,
+                      std::string image,
                       std::vector<std::string> local,
                       std::string remote_digest);
+  void OnAppUpdateChecked(std::string image,
+                          std::string local_digest,
+                          std::string remote_digest,
+                          AppUpdateCheckState app);
 
   void OnSetupOptionsRead(base::Value options);
   void OnApplyStarted(Factory factory,

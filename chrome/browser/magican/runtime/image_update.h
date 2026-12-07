@@ -22,6 +22,14 @@ namespace magican::runtime {
 
 struct AppUpdateCheckState;
 
+enum class ContainerUpdateSource { kManual, kScheduled };
+
+struct ContainerUpdateOffer {
+  std::string image;
+  std::string current_digest;
+  std::string remote_digest;
+};
+
 // argv after the CLI.
 // Docker image_digest (container/docker.rs:368-379), but every RepoDigests
 // entry as JSON, not only the first, so the configured repository's entry

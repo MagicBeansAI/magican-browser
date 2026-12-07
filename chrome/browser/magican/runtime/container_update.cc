@@ -120,6 +120,16 @@ bool AppleImageMatches(ContainerCli& cli,
   return actual && *actual == digest;
 }
 
+bool DockerImageMatches(ContainerCli& cli,
+                        std::string_view reference,
+                        std::string_view configured_image,
+                        std::string_view digest) {
+  const auto image = cli.Run(DockerImageDigestArgs(reference), kInspectTimeout);
+  return image.success() &&
+         LocalDigestFor(DockerLocalDigests(image.out, configured_image),
+                        digest) == digest;
+}
+
 // Apple deletion addresses a name. Re-check the stopped object before removing
 // it. Docker can address the original object's immutable ID throughout.
 ContainerResult StopAndRemove(ContainerCli& cli,
@@ -336,7 +346,8 @@ ContainerUpdateProgress StartContainerUpdate(
     const RuntimeConfig& config,
     const ContainerCreateConfig& create,
     const ContainerRecord& previous,
-    ContainerUpdateKeysReader read_keys) {
+    ContainerUpdateKeysReader read_keys,
+    std::string_view expected_digest) {
   const GURL origin(EngineBaseUrl(config));
   if (!origin.SchemeIs("http") ||
       origin.EffectiveIntPort() != config.magician_port) {
@@ -382,6 +393,13 @@ ContainerUpdateProgress StartContainerUpdate(
             PullContainerImage(cli, create.image, &NoProgress);
         !pulled.has_value()) {
       return pulled;
+    }
+    if (!expected_digest.empty() &&
+        !(apple ? AppleImageMatches(cli, create.image, expected_digest)
+                : DockerImageMatches(cli, create.image, create.image,
+                                     expected_digest))) {
+      return base::unexpected(
+          std::string("The pulled backend image does not match the offer"));
     }
     // prepare_keyring, and all else the create needs, staged while the old
     // container is intact (X1 r2 I2).
@@ -433,6 +451,13 @@ ContainerUpdateProgress StartContainerUpdate(
       return base::unexpected(std::string(kChangedContainer));
     }
     state.health_target = *after_create;
+    if (!expected_digest.empty() &&
+        !(apple ? after_create->image_id == expected_digest
+                : DockerImageMatches(cli, after_create->image_id, create.image,
+                                     expected_digest))) {
+      return base::unexpected(std::string(
+          "The replacement backend image does not match the offer"));
+    }
     return base::ok();
   };
   if (ContainerResult result = update(); !result.has_value()) {

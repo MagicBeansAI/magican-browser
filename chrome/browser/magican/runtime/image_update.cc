@@ -472,6 +472,7 @@ base::DictValue UpdateStateValue(std::string_view local_digest,
   return base::DictValue()
       .Set("container_update", std::move(container_update))
       .Set("has_app_update", !app.version.empty())
+      .Set("app_feed_checked", app.feed_checked)
       .Set("app_update_version",
            app.version.empty() ? base::Value() : base::Value(app.version))
       .Set("app_update_error",

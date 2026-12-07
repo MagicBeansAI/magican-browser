@@ -238,6 +238,14 @@ std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk);
 // An explicit choice only. An absent or invalid field must not change login
 // registration adopted by the retirement flow.
 std::optional<bool> ReadLaunchAtLogin(std::string_view on_disk);
+struct UpdatePreferences {
+  bool auto_check = true;
+  bool auto_update_container = false;
+};
+
+std::optional<UpdatePreferences> ReadUpdatePreferences(
+    std::string_view on_disk);
+
 bool ShouldReconcileLaunchAtLogin(std::optional<bool> requested,
                                   std::optional<bool> applied,
                                   bool retirement_changed_login_item);

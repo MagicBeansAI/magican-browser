@@ -17,6 +17,7 @@
 
 #include "base/barrier_callback.h"
 #include "base/environment.h"
+#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
@@ -39,6 +40,7 @@
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/runtime/activation_restart.h"
+#include "chrome/browser/magican/runtime/app_update_service.h"
 #include "chrome/browser/magican/runtime/connect_route_operation.h"
 #include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
@@ -59,6 +61,7 @@
 #include "chrome/browser/magican/runtime/uninstall_runner.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/common/magican_features.h"
 #include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
 #include "net/http/http_response_headers.h"
@@ -89,7 +92,6 @@ constexpr base::TimeDelta kConnectHealthTimeout = base::Seconds(12);
 constexpr base::TimeDelta kNativeHealthTimeout = base::Seconds(120);
 // perform_update's app half until it exists (R1 design, slice 6): Tauri's
 // text for a check that found nothing (updater.rs:285).
-constexpr char kNoAppUpdateError[] = "No app update available";
 
 // Every child runs under the watchdog, which waits on the child.
 constexpr base::TaskTraits kBlockingTraits = {
@@ -495,6 +497,7 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
     case LifecycleCommand::kFinishSetup:
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
+    case LifecycleCommand::kPerformAppUpdate:
     case LifecycleCommand::kRestartWithNewConfig:
     case LifecycleCommand::kRecreateLoopback:
     case LifecycleCommand::kUninstall:
@@ -625,6 +628,7 @@ Reply RunContainerCommand(LifecycleCommand command, const RuntimeFacts& facts) {
     case LifecycleCommand::kFinishSetup:
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
+    case LifecycleCommand::kPerformAppUpdate:
     case LifecycleCommand::kRestartWithNewConfig:
     case LifecycleCommand::kUninstall:
     case LifecycleCommand::kGetUninstallDataPaths:
@@ -846,6 +850,23 @@ struct UpdateFacts {
   std::vector<std::string> local_digests;
 };
 
+std::vector<std::string> ReadLocalUpdateDigests(ContainerCli& cli,
+                                                std::string_view image) {
+  if (cli.tool() == ContainerTool::kDocker) {
+    // Compare against the registry index digest for the configured repository.
+    const auto local = cli.Run(DockerImageDigestArgs(image), kInspectTimeout);
+    return local.success() ? DockerLocalDigests(local.out, image)
+                           : std::vector<std::string>();
+  }
+  const auto local = cli.Run(AppleImageInspectArgs(image), kInspectTimeout);
+  if (local.success()) {
+    if (auto digest = AppleImageDigest(local.out)) {
+      return {std::move(*digest)};
+    }
+  }
+  return {};
+}
+
 UpdateFacts ReadUpdateFacts() {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   UpdateFacts update;
@@ -882,25 +903,7 @@ UpdateFacts ReadUpdateFacts() {
   if (update.refused) {
     return update;
   }
-  if (tool == ContainerTool::kDocker) {
-    // The configured repository's RepoDigests entries, without `repo@`, so
-    // they compare with the registry's index digest. Tauri compared the
-    // first whole entry with a platform digest from `docker manifest
-    // inspect` (docker.rs:368-423), which never matched a multi-arch image.
-    const ToolResult local =
-        cli.Run(DockerImageDigestArgs(update.image), kInspectTimeout);
-    if (local.success()) {
-      update.local_digests = DockerLocalDigests(local.out, update.image);
-    }
-    return update;
-  }
-  const ToolResult local =
-      cli.Run(AppleImageInspectArgs(update.image), kInspectTimeout);
-  if (local.success()) {
-    if (std::optional<std::string> digest = AppleImageDigest(local.out)) {
-      update.local_digests.push_back(std::move(*digest));
-    }
-  }
+  update.local_digests = ReadLocalUpdateDigests(cli, update.image);
   return update;
 }
 
@@ -917,12 +920,22 @@ void UnpackUpdateFacts(UpdateFactsCallback next, UpdateFacts facts) {
 // the owner marker, then the one refusal rule, then with network.expose_lan
 // on the gates recreate_loopback passes, then replace and verify the backend.
 // Admission refusals leave the image and container alone.
-ContainerResult RunImageUpdate(base::ScopedFD lease) {
+ContainerResult RunImageUpdate(std::optional<ContainerUpdateOffer> offer,
+                               ContainerUpdateSource source,
+                               base::ScopedFD lease) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   DCHECK(lease.is_valid());
   const RuntimeFacts facts = ReadRuntimeFacts();
   if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(facts.home))) {
     return base::unexpected(std::string(kNotOwnerText));
+  }
+  if (source == ContainerUpdateSource::kScheduled &&
+      (!facts.config_loads || facts.config.expose_lan || !facts.updates ||
+       !facts.updates->auto_check || !facts.updates->auto_update_container)) {
+    return base::unexpected(std::string("Automatic backend updates are off."));
+  }
+  if (offer && offer->image != facts.config.container_image) {
+    return base::unexpected(std::string("The backend update offer changed."));
   }
   // The two facts of the rule that need no CLI come first, so one of them
   // refuses before any inspect runs (image_update.h).
@@ -950,6 +963,12 @@ ContainerResult RunImageUpdate(base::ScopedFD lease) {
       refusal != ImageUpdateRefusal::kNone) {
     return base::unexpected(std::string(ImageUpdateRefusalText(refusal)));
   }
+  if (offer) {
+    const auto local = ReadLocalUpdateDigests(cli, offer->image);
+    if (LocalDigestFor(local, offer->remote_digest) != offer->current_digest) {
+      return base::unexpected(std::string("The backend update offer changed."));
+    }
+  }
   // With the LAN opt-in on the update recreates a container shared on the
   // network, so it passes the gates recreate_loopback passes (R1 design,
   // section 4): the running server mounts the folder that stays shared, the
@@ -970,8 +989,9 @@ ContainerResult RunImageUpdate(base::ScopedFD lease) {
       return base::unexpected(std::move(*refusal));
     }
   }
-  return RunManagedContainerUpdate(cli, program, facts.config, facts.home,
-                                   *previous);
+  return RunManagedContainerUpdate(
+      cli, program, facts.config, facts.home, *previous,
+      offer ? std::string_view(offer->remote_digest) : std::string_view());
 }
 
 // The per-user lease for one mutation (X1 r1 I3), on the lifecycle
@@ -1212,7 +1232,32 @@ void RuntimeLifecycleService::Run(
         port_check_reads_.Abandon();
       }
       return;
+    case LifecycleCommand::kPerformAppUpdate:
+      AppUpdateService::Get().Apply(
+          std::move(url_loader_factory), {},
+          base::BindOnce(
+              [](ReplyCallback callback, AppUpdateApplyResult result) {
+                if (result.manual_download.is_valid()) {
+                  std::move(callback).Run(Reply(base::Value(
+                      base::DictValue()
+                          .Set("manual_download_url",
+                               result.manual_download.spec())
+                          .Set("app_update_error", std::move(result.error)))));
+                } else if (!result.restarting) {
+                  std::move(callback).Run(
+                      Reply(base::unexpected(std::move(result.error))));
+                } else {
+                  std::move(callback).Run(Reply(base::Value()));
+                }
+              },
+              std::move(callback)));
+      return;
     case LifecycleCommand::kCheckForUpdates:
+      if (!base::FeatureList::IsEnabled(chrome::features::kMagicanSelfUpdate)) {
+        std::move(callback).Run(Reply(base::unexpected(
+            std::string("Updates are disabled in this browser."))));
+        return;
+      }
       if (!update_reads_.Join(std::move(callback))) {
         return;
       }
@@ -1496,13 +1541,40 @@ void RuntimeLifecycleService::SaveEnvironmentValueLeased(
 }
 
 void RuntimeLifecycleService::RunUpdate(UpdateType type,
+                                        Factory factory,
                                         ReplyCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (type == UpdateType::kApp) {
-    // perform_app_update is the app update, slice 6 of the R1 design. Until
-    // it exists nothing runs and nothing is held, and the page gets Tauri's
-    // text for an app check that found nothing (updater.rs:285).
-    std::move(callback).Run(Reply(base::unexpected(kNoAppUpdateError)));
+    Run(LifecycleCommand::kPerformAppUpdate, std::move(factory), {},
+        std::move(callback));
+    return;
+  }
+  RunContainerUpdate(type, std::move(factory), std::nullopt,
+                     ContainerUpdateSource::kManual, std::move(callback));
+}
+
+void RuntimeLifecycleService::RunOfferedContainerUpdate(
+    ContainerUpdateOffer offer,
+    ContainerUpdateSource source,
+    base::OnceCallback<void(bool)> callback) {
+  RunContainerUpdate(UpdateType::kContainer, {}, std::move(offer), source,
+                     base::BindOnce(
+                         [](base::OnceCallback<void(bool)> done, Reply reply) {
+                           std::move(done).Run(reply.result.has_value());
+                         },
+                         std::move(callback)));
+}
+
+void RuntimeLifecycleService::RunContainerUpdate(
+    UpdateType type,
+    Factory factory,
+    std::optional<ContainerUpdateOffer> offer,
+    ContainerUpdateSource source,
+    ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanSelfUpdate)) {
+    std::move(callback).Run(Reply(base::unexpected(
+        std::string("Updates are disabled in this browser."))));
     return;
   }
   if (busy_) {
@@ -1512,11 +1584,16 @@ void RuntimeLifecycleService::RunUpdate(UpdateType type,
   busy_ = true;
   RunMutation(std::move(callback),
               base::BindOnce(&RuntimeLifecycleService::RunUpdateLeased,
-                             weak_factory_.GetWeakPtr(), type));
+                             weak_factory_.GetWeakPtr(), type,
+                             std::move(factory), std::move(offer), source));
 }
 
-void RuntimeLifecycleService::RunUpdateLeased(UpdateType type,
-                                              ReplyCallback callback) {
+void RuntimeLifecycleService::RunUpdateLeased(
+    UpdateType type,
+    Factory factory,
+    std::optional<ContainerUpdateOffer> offer,
+    ContainerUpdateSource source,
+    ReplyCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   // The worker owns the lease through replacement, health and rollback.
   // Chromium may discard the UI reply when quitting. Shutdown still waits
@@ -1527,21 +1604,25 @@ void RuntimeLifecycleService::RunUpdateLeased(UpdateType type,
       base::TaskShutdownBehavior::BLOCK_SHUTDOWN};
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE, kUpdateTraits,
-          base::BindOnce(&RunImageUpdate, std::move(lease_)),
+          base::BindOnce(&RunImageUpdate, std::move(offer), source,
+                         std::move(lease_)),
           base::BindOnce(&RuntimeLifecycleService::OnContainerUpdateDone,
-                         weak_factory_.GetWeakPtr(), type,
+                         weak_factory_.GetWeakPtr(), type, std::move(factory),
                          std::move(callback)))) {
     EndMutation();
   }
 }
 
 void RuntimeLifecycleService::OnContainerUpdateDone(UpdateType type,
+                                                    Factory factory,
                                                     ReplyCallback callback,
                                                     ContainerResult result) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (result.has_value() && type == UpdateType::kAll) {
-    // S6 supplies the app half. The worker has already released the lease.
-    result = base::unexpected(std::string(kNoAppUpdateError));
+    EndMutation();
+    Run(LifecycleCommand::kPerformAppUpdate, std::move(factory), {},
+        std::move(callback));
+    return;
   }
   OnCommandDone(std::move(callback), FromContainer(std::move(result)));
 }
@@ -1610,15 +1691,18 @@ void RuntimeLifecycleService::OnUpdateFacts(Factory factory,
                                             std::vector<std::string> local) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!has_runtime) {
-    update_reads_.Finish(Reply(base::unexpected(kNoRuntime)));
+    if (AppUpdateService::FeedConfigured()) {
+      OnRemoteDigest(std::move(factory), {}, {}, {});
+    } else {
+      update_reads_.Finish(Reply(base::unexpected(kNoRuntime)));
+    }
     return;
   }
   if (refused) {
     // Tauri's check answered none before it read a digest (updater.rs:87-92),
     // so no registry is asked, and no update is offered for a click that the
     // apply would refuse (R1 design, section 4).
-    update_reads_.Finish(Reply(base::Value(UpdateStateValue(
-        std::string_view(), std::string_view(), image, base::Time::Now()))));
+    OnRemoteDigest(std::move(factory), std::move(image), {}, {});
     return;
   }
   // remote_oci_digest (apple.rs:669-674): an image reference that does not
@@ -1626,18 +1710,22 @@ void RuntimeLifecycleService::OnUpdateFacts(Factory factory,
   base::expected<OciImageRef, std::string> ref = ParseOciImageRef(image);
   if (!ref.has_value() || ref->reference.starts_with("sha256:")) {
     std::string pinned = ref.has_value() ? ref->reference : std::string();
-    OnRemoteDigest(std::move(image), std::move(local), std::move(pinned));
+    OnRemoteDigest(std::move(factory), std::move(image), std::move(local),
+                   std::move(pinned));
     return;
   }
   DCHECK(!registry_fetch_);
+  auto app_factory = factory;
   registry_fetch_ = std::make_unique<RegistryDigestFetch>(
       std::move(factory), std::move(*ref),
       base::BindOnce(&RuntimeLifecycleService::OnRemoteDigest,
-                     weak_factory_.GetWeakPtr(), image, std::move(local)));
+                     weak_factory_.GetWeakPtr(), std::move(app_factory),
+                     std::move(image), std::move(local)));
   registry_fetch_->Start();
 }
 
-void RuntimeLifecycleService::OnRemoteDigest(std::string image,
+void RuntimeLifecycleService::OnRemoteDigest(Factory factory,
+                                             std::string image,
                                              std::vector<std::string> local,
                                              std::string remote_digest) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -1647,9 +1735,21 @@ void RuntimeLifecycleService::OnRemoteDigest(std::string image,
         FROM_HERE, std::move(registry_fetch_));
   }
   // An update only when no local digest is the remote one (self r2 m1).
-  const std::string local_digest = LocalDigestFor(local, remote_digest);
+  std::string local_digest = LocalDigestFor(local, remote_digest);
+  AppUpdateService::Get().Check(
+      std::move(factory),
+      base::BindOnce(&RuntimeLifecycleService::OnAppUpdateChecked,
+                     weak_factory_.GetWeakPtr(), std::move(image),
+                     std::move(local_digest), std::move(remote_digest)));
+}
+
+void RuntimeLifecycleService::OnAppUpdateChecked(std::string image,
+                                                 std::string local_digest,
+                                                 std::string remote_digest,
+                                                 AppUpdateCheckState app) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   update_reads_.Finish(Reply(base::Value(
-      UpdateStateValue(local_digest, remote_digest, image, base::Time::Now())
+      UpdateStateValue(local_digest, remote_digest, image, base::Time::Now(), app)
           .Set(
               "container_digest_checked",
               IsSha256Digest(local_digest) && IsSha256Digest(remote_digest)))));

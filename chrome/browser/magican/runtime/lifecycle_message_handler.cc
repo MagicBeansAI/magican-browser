@@ -181,7 +181,7 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
         return;
       }
       RuntimeLifecycleService::GetInstance().RunUpdate(
-          *type,
+          *type, std::move(factory),
           base::BindOnce(&LifecycleMessageHandler::OnResult,
                          weak_factory_.GetWeakPtr(), std::move(callback_id)));
       return;
@@ -204,6 +204,7 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
     case LifecycleCommand::kFreePorts:
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
+    case LifecycleCommand::kPerformAppUpdate:
     case LifecycleCommand::kRecreateLoopback:
       break;
   }

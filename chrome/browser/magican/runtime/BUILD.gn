@@ -133,6 +133,10 @@ source_set("core") {
 # the container host relay, started by chrome_browser_main.cc.
 source_set("runtime") {
   sources = [
+    "app_update_mac.h",
+    "app_update_mac.mm",
+    "app_update_service.cc",
+    "app_update_service.h",
     "connect_route_operation.cc",
     "connect_route_operation.h",
     "host_relay_service.cc",
@@ -145,6 +149,8 @@ source_set("runtime") {
     "runtime_lifecycle_service.h",
     "setup_health_wait.cc",
     "setup_health_wait.h",
+    "update_scheduler.cc",
+    "update_scheduler.h",
   ]
   public_deps = [
     ":core",
@@ -153,13 +159,25 @@ source_set("runtime") {
     "//url",
   ]
   deps = [
+    "//chrome/browser/lifetime",
     "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/mac",
+    "//chrome/browser/magican/automation:default_socket_policy",
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/desktop_retire:core",
     "//chrome/browser/magican/settings:core",
+    "//chrome/common:magican_features",
+    "//chrome/common:magican_update_launch_lock",
+    "//components/version_info",
+    "//crypto",
     "//net",
     "//services/network/public/cpp",
     "//services/network/public/mojom:url_loader_base",
+  ]
+  frameworks = [
+    "Foundation.framework",
+    "Security.framework",
   ]
 }
 
@@ -204,6 +222,7 @@ source_set("unit_tests") {
     "//base",
     "//base/test:test_support",
     "//chrome/browser/magican/settings:core",
+    "//chrome/common:magican_update_launch_lock",
     "//crypto",
     "//testing/gtest",
     "//url",

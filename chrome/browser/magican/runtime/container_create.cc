@@ -859,7 +859,8 @@ ContainerResult RunManagedContainerUpdate(ContainerCli& cli,
                                           const base::FilePath& program,
                                           const RuntimeConfig& config,
                                           const base::FilePath& home,
-                                          const ContainerRecord& previous) {
+                                          const ContainerRecord& previous,
+                                          std::string_view expected_digest) {
   SystemContainerCreateHost host(program, InstallPrefix(home),
                                  SupportDirectory(home));
   SystemPortOps ports;
@@ -871,7 +872,7 @@ ContainerResult RunManagedContainerUpdate(ContainerCli& cli,
   return SettleContainerUpdate(
       cli, host, config, create,
       StartContainerUpdate(cli, host, ports, config, create, previous,
-                           read_keys),
+                           read_keys, expected_digest),
       read_keys);
 }
 

@@ -269,6 +269,9 @@
 #include "chrome/browser/magican/desktop_retire/desktop_retire_service.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_native_platform.h"
+#include "chrome/browser/magican/runtime/app_update_service.h"
+#include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
+#include "chrome/browser/magican/runtime/update_scheduler.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX)
@@ -1788,6 +1791,7 @@ void ChromeBrowserMainParts::PostBrowserStart() {
 #endif
 
 #if BUILDFLAG(IS_MAC)
+  magican::runtime::AppUpdateService::Get().MaybeFinalizeOnStartup();
   // Settings document socket. Not the automation client: browser.sock stays
   // behind the MagicanNativeAutomation feature, and Tauri dials this one on
   // every run. These per-user sockets have no explicit-path switch, so a test
@@ -1836,6 +1840,14 @@ void ChromeBrowserMainParts::PostBrowserStart() {
         !skip_default_sockets && !test_browser &&
         !command_line.HasSwitch(magican::automation::kControlFdSwitch);
     if (may_retire_desktop) {
+      magican::runtime::UpdateScheduler::Get().Start(
+          browser_process_->system_network_context_manager()
+              ->GetSharedURLLoaderFactory(),
+          base::BindRepeating(
+              &magican::runtime::RuntimeLifecycleService::
+                  RunOfferedContainerUpdate,
+              base::Unretained(
+                  &magican::runtime::RuntimeLifecycleService::GetInstance())));
       magican::desktop_retire::MaybeStart(
           std::move(start_owned_services),
           base::BindRepeating(&chrome::AttemptRestart));
@@ -2388,6 +2400,9 @@ void ChromeBrowserMainParts::OnFirstIdle() {
 void ChromeBrowserMainParts::PostMainMessageLoopRun() {
   TRACE_EVENT_END("toplevel", perfetto::Track::FromPointer(this));
   TRACE_EVENT0("startup", "ChromeBrowserMainParts::PostMainMessageLoopRun");
+#if BUILDFLAG(IS_MAC)
+  magican::runtime::UpdateScheduler::Get().Stop();
+#endif
 #if BUILDFLAG(IS_ANDROID)
   // Chrome on Android does not use default MessageLoop. It has its own
   // Android specific MessageLoop

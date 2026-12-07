@@ -17,6 +17,7 @@
 #include "base/location.h"
 #include "base/logging.h"
 #include "base/notreached.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
@@ -27,12 +28,12 @@
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/draw_tutor_session.h"
 #include "chrome/browser/magican/shell/hud_session.h"
-#include "chrome/browser/magican/shell/orb_session.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
 #include "chrome/browser/magican/shell/magican_attention_window.h"
 #include "chrome/browser/magican/shell/magican_os_url_rules.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_features.h"
+#include "chrome/browser/magican/shell/orb_session.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -68,6 +69,7 @@
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/host/android_observation_route.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
+#include "chrome/browser/magican/runtime/update_scheduler.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX)
@@ -671,7 +673,16 @@ void MagicanShellController::Stop() {
   rendered_orb_menu_ = {};
   lifecycle_command_ids_.fill(0);
   tray_orb_status_id_ = 0;
-  tray_update_status_id_ = 0;
+  update_subscription_ = {};
+  tray_menu_.RemoveDuty(app_update_duty_);
+  tray_menu_.RemoveDuty(backend_update_duty_);
+  app_update_duty_ = {};
+  backend_update_duty_ = {};
+  app_update_command_id_ = 0;
+  backend_update_status_id_ = 0;
+  backend_update_command_id_ = 0;
+  next_update_revision_ = 0;
+  rendered_update_revision_ = 0;
 #endif
   magican::host::SetOpenAppPathHandler({});
   magican::host::SetPendingApprovalsHandler({});
@@ -802,6 +813,7 @@ void MagicanShellController::RebuildMenu() {
   }
 #if BUILDFLAG(IS_MAC)
   rendered_orb_menu_ = next_orb_menu_;
+  rendered_update_revision_ = next_update_revision_;
 #endif
   status_icon_->SetContextMenu(std::move(menu));
 }
@@ -935,11 +947,6 @@ void MagicanShellController::AddSurfaceDuty() {
              TrayAction::kStopSupervisor);
   items.push_back(DisabledLabel(TraySlot::kServices, u"Restart UI Dev Server"));
   items.push_back(DisabledLabel(TraySlot::kServices, u"Stop UI Dev Server"));
-  items.push_back(LifecycleRow(TraySlot::kUpdates, u"Check for Updates…",
-                               TrayLifecycle::kCheckForUpdates));
-  const size_t update_status = items.size();
-  items.push_back(
-      DisabledLabel(TraySlot::kUpdates, u"Runtime image not checked"));
 #else
   items.push_back(DisabledLabel(TraySlot::kRuntimeControls, u"Start"));
   items.push_back(DisabledLabel(TraySlot::kRuntimeControls, u"Stop"));
@@ -967,7 +974,7 @@ void MagicanShellController::AddSurfaceDuty() {
     lifecycle_command_ids_[i] = ids[lifecycle + i];
   }
   tray_orb_status_id_ = ids[orb_status];
-  tray_update_status_id_ = ids[update_status];
+  AddUpdateDuty();
 #endif
 }
 
@@ -1033,8 +1040,6 @@ const char* MagicanShellController::TrayLifecycleName(TrayLifecycle which) {
       return "stop_container";
     case TrayLifecycle::kRestart:
       return "restart_container";
-    case TrayLifecycle::kCheckForUpdates:
-      return "check_for_updates";
   }
   NOTREACHED();
 }
@@ -1049,8 +1054,6 @@ MagicanShellController::TrayLifecycleCommand(TrayLifecycle which) {
       return Command::kStopContainer;
     case TrayLifecycle::kRestart:
       return Command::kRestartContainer;
-    case TrayLifecycle::kCheckForUpdates:
-      return Command::kCheckForUpdates;
   }
   NOTREACHED();
 }
@@ -1071,28 +1074,14 @@ void MagicanShellController::RunTrayLifecycle(TrayLifecycle which) {
   auto* service = &magican::runtime::RuntimeLifecycleService::GetInstance();
   auto on_done = base::BindOnce(
       [](base::WeakPtr<MagicanShellController> controller, uint64_t generation,
-         const char* name, TrayLifecycle which, Reply reply) {
+         const char* name, Reply reply) {
         if (!controller || controller->app_open_generation_ != generation) {
           return;
         }
         const bool ok = reply.result.has_value();
-        if (which == TrayLifecycle::kCheckForUpdates) {
-          const auto* state = ok ? reply.result->GetIfDict() : nullptr;
-          const char16_t* label = u"Could not check runtime image";
-          if (state && state->FindDict("container_update")) {
-            label = u"Runtime image update available";
-          } else if (state &&
-                     state->FindBool("container_digest_checked") == true) {
-            label = u"Runtime image is current";
-          }
-          if (controller->tray_menu_.SetLabel(
-                  controller->tray_update_status_id_, label)) {
-            controller->RebuildMenu();
-          }
-        }
         controller->FinishTrayLifecycle(generation, name, ok);
       },
-      weak_factory_.GetWeakPtr(), generation, name, which);
+      weak_factory_.GetWeakPtr(), generation, name);
   service->Run(TrayLifecycleCommand(which), std::move(factory), {},
                std::move(on_done));
 }
@@ -1113,6 +1102,116 @@ void MagicanShellController::FinishTrayLifecycle(uint64_t generation,
 }
 
 #if BUILDFLAG(IS_MAC)
+void MagicanShellController::AddUpdateDuty() {
+  std::vector<TrayItem> rows;
+  rows.emplace_back(TraySlot::kUpdates, u"Check for Updates…",
+                    base::BindRepeating(&MagicanShellController::ClickAppUpdate,
+                                        base::Unretained(this)));
+  rows.push_back(
+      DisabledLabel(TraySlot::kUpdates, u"Runtime image not checked"));
+  app_update_duty_ = tray_menu_.AddDuty(std::move(rows));
+  const auto ids = tray_menu_.CommandIdsFor(app_update_duty_);
+  app_update_command_id_ = ids[0];
+  backend_update_status_id_ = ids[1];
+  backend_update_duty_ = tray_menu_.AddDuty(
+      {TrayItem(TraySlot::kUpdates, u"Update Magican’s backend",
+                base::BindRepeating(&MagicanShellController::ClickBackendUpdate,
+                                    base::Unretained(this)))});
+  backend_update_command_id_ =
+      tray_menu_.CommandIdsFor(backend_update_duty_).front();
+
+  update_subscription_ = runtime::UpdateScheduler::Get().Observe(
+      base::BindRepeating(&MagicanShellController::RefreshUpdateMenu,
+                          weak_factory_.GetWeakPtr()));
+  RefreshUpdateMenu();
+}
+
+void MagicanShellController::RefreshUpdateMenu() {
+  using runtime::AppUpdateStatus;
+  using runtime::BackendUpdateStatus;
+  const auto& state = runtime::UpdateScheduler::Get().state();
+  next_update_revision_ = state.revision;
+
+  std::u16string label = u"Check for Updates…";
+  bool enabled = state.backend != BackendUpdateStatus::kApplying;
+  switch (state.app) {
+    case AppUpdateStatus::kIdle:
+      break;
+    case AppUpdateStatus::kChecking:
+      label = u"Checking…";
+      enabled = false;
+      break;
+    case AppUpdateStatus::kAvailable:
+      label = u"Magican " + base::UTF8ToUTF16(state.version) + u" is available";
+      break;
+    case AppUpdateStatus::kDownloading:
+      label = u"Downloading…";
+      if (state.download_percent >= 0) {
+        label += u" " + base::NumberToString16(state.download_percent) + u"%";
+      }
+      enabled = false;
+      break;
+    case AppUpdateStatus::kRestart:
+      label = u"Restart to finish the update";
+      break;
+    case AppUpdateStatus::kCurrent:
+      label = u"Magican is up to date";
+      break;
+    case AppUpdateStatus::kManualDownload:
+      label = u"Download Magican " + base::UTF8ToUTF16(state.version);
+      break;
+    case AppUpdateStatus::kFailed:
+      label = u"Could not update Magican · Check again";
+      break;
+  }
+  const char16_t* backend = u"Runtime image not checked";
+  switch (state.backend) {
+    case BackendUpdateStatus::kUnchecked:
+      break;
+    case BackendUpdateStatus::kUnavailable:
+      backend = u"Could not check runtime image";
+      break;
+    case BackendUpdateStatus::kCurrent:
+      backend = u"Runtime image is current";
+      break;
+    case BackendUpdateStatus::kAvailable:
+      backend = u"Runtime image update available";
+      break;
+    case BackendUpdateStatus::kApplying:
+      backend = u"Updating Magican’s backend…";
+      break;
+    case BackendUpdateStatus::kUpdated:
+      backend = u"Magican’s backend updated";
+      break;
+    case BackendUpdateStatus::kFailed:
+      backend = u"Could not update Magican’s backend";
+      break;
+  }
+  tray_menu_.SetOwned(app_update_duty_, state.enabled);
+  tray_menu_.SetLabel(app_update_command_id_, std::move(label));
+  tray_menu_.SetEnabled(app_update_command_id_, enabled);
+  tray_menu_.SetLabel(backend_update_status_id_, backend);
+  tray_menu_.SetOwned(
+      backend_update_duty_,
+      state.enabled && state.backend == BackendUpdateStatus::kAvailable);
+  tray_menu_.SetEnabled(backend_update_command_id_,
+                        state.app != AppUpdateStatus::kChecking &&
+                            state.app != AppUpdateStatus::kDownloading);
+  RebuildMenu();
+}
+
+void MagicanShellController::ClickAppUpdate() {
+  const GURL manual =
+      runtime::UpdateScheduler::Get().ClickApp(rendered_update_revision_);
+  if (manual.is_valid()) {
+    OpenInTab(manual);
+  }
+}
+
+void MagicanShellController::ClickBackendUpdate() {
+  runtime::UpdateScheduler::Get().ClickBackend(rendered_update_revision_);
+}
+
 void MagicanShellController::RunTrayBackend(bool restart) {
   using Service = runtime::RuntimeLifecycleService;
   const auto action = restart ? Service::BackendServiceAction::kRestart

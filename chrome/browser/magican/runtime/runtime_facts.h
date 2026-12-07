@@ -9,6 +9,7 @@
 
 #include "base/files/file_path.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
+#include "chrome/browser/magican/settings/settings_document.h"
 
 namespace magican::runtime {
 
@@ -34,6 +35,7 @@ struct RuntimeFacts {
   // missing file reads as the empty document and loads. Self c1-2050 r1
   // m5: recreate_loopback refuses a file that does not.
   bool config_loads = false;
+  std::optional<settings::UpdatePreferences> updates;
   bool installed_by_desktop = false;
   std::optional<bool> env_manage;
 };

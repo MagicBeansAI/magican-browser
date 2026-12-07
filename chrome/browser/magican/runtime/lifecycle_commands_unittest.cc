@@ -423,6 +423,7 @@ constexpr auto kEveryCommand =
         {"finish_setup", LifecycleCommand::kFinishSetup},
         {"activate_onboarding", LifecycleCommand::kActivateOnboarding},
         {"check_for_updates", LifecycleCommand::kCheckForUpdates},
+        {"perform_app_update", LifecycleCommand::kPerformAppUpdate},
         {"restart_with_new_config", LifecycleCommand::kRestartWithNewConfig},
         {"recreate_loopback", LifecycleCommand::kRecreateLoopback},
         {"uninstall", LifecycleCommand::kUninstall},
@@ -441,8 +442,8 @@ constexpr auto kEveryCommand =
 // 6): it is Run Magician on this Mac's backend either way.
 TEST(MagicanLifecycleCommands, EachPageHoldsItsCommandsOnce) {
   static_assert(kRunPageCommands.size() == 16);
-  static_assert(kThisMacCommands.size() == 7);
-  static_assert(kEveryCommand.size() == 19);
+  static_assert(kThisMacCommands.size() == 9);
+  static_assert(kEveryCommand.size() == 20);
   for (const auto& [name, command] : kEveryCommand) {
     EXPECT_EQ(LifecycleCommandFromName(name), command) << name;
     const size_t on_run = std::ranges::count(kRunPageCommands, command);
@@ -453,6 +454,8 @@ TEST(MagicanLifecycleCommands, EachPageHoldsItsCommandsOnce) {
     const bool both = command == LifecycleCommand::kGetStatus ||
                       command == LifecycleCommand::kStopContainer ||
                       command == LifecycleCommand::kRestartContainer ||
+                      command == LifecycleCommand::kCheckForUpdates ||
+                      command == LifecycleCommand::kPerformAppUpdate ||
                       command == LifecycleCommand::kPerformUpdate;
     EXPECT_EQ(on_run + on_this_mac, both ? 2u : 1u) << name;
   }
@@ -464,18 +467,20 @@ TEST(MagicanLifecycleCommands, EachPageHoldsItsCommandsOnce) {
 // commands included, is refused before any click, as is any setup placement.
 TEST(MagicanLifecycleCommands, ThisMacAllowsOnlyItsRuntimeManagement) {
   EXPECT_EQ(kThisMacCommands,
-            (std::array<LifecycleCommand, 7>{
+            (std::array<LifecycleCommand, 9>{
                 LifecycleCommand::kGetStatus,
                 LifecycleCommand::kStopContainer,
                 LifecycleCommand::kRestartContainer,
                 LifecycleCommand::kRestartWithNewConfig,
                 LifecycleCommand::kUninstall,
                 LifecycleCommand::kGetUninstallDataPaths,
+                LifecycleCommand::kCheckForUpdates,
+                LifecycleCommand::kPerformAppUpdate,
                 LifecycleCommand::kPerformUpdate}));
   for (std::string_view name :
        {"start_container", "check_ports", "free_ports", "get_setup_options",
         "apply_setup_selection", "approve_setup", "finish_setup",
-        "activate_onboarding", "check_for_updates", "recreate_loopback",
+        "activate_onboarding", "recreate_loopback",
         "get_environment_snapshot", "save_environment_value"}) {
     Activation activation;
     EXPECT_EQ(DecideOnThisMac(name, nullptr, activation),
@@ -536,9 +541,9 @@ TEST(MagicanLifecycleCommands, TheConnectPageAllowsOnlyWhatConnectingNeeds) {
   for (std::string_view name :
        {"start_container", "stop_container", "restart_container", "check_ports",
         "free_ports", "approve_setup", "activate_onboarding",
-        "check_for_updates", "restart_with_new_config", "recreate_loopback",
-        "uninstall", "get_environment_snapshot", "save_environment_value",
-        "perform_update"}) {
+        "check_for_updates", "perform_app_update", "restart_with_new_config",
+        "recreate_loopback", "uninstall", "get_environment_snapshot",
+        "save_environment_value", "perform_update"}) {
     Activation activation;
     EXPECT_EQ(Decide(name, nullptr, activation, kConnectPageCommands,
                      kConnectPlacements),
@@ -624,7 +629,8 @@ TEST(MagicanLifecycleCommands, EveryCommandIsDecided) {
   for (std::string_view name :
        {"get_status", "start_container", "stop_container", "restart_container",
         "check_ports", "get_setup_options", "activate_onboarding",
-        "check_for_updates", "recreate_loopback", "get_environment_snapshot",
+        "check_for_updates", "perform_app_update", "recreate_loopback",
+        "get_environment_snapshot",
         "get_uninstall_data_paths"}) {
     EXPECT_TRUE(Decide(name, nullptr, activation, every).has_value()) << name;
   }
@@ -720,7 +726,7 @@ TEST_F(MagicanStartContinuationTest, TheWindowStartsAtTheAnswer) {
 TEST_F(MagicanStartContinuationTest, ADifferentCommandClearsTheGrant) {
   for (const char* other : {"stop_container", "restart_container", "uninstall",
                             "save_environment_value", "recreate_loopback",
-                            "perform_update"}) {
+                            "perform_app_update", "perform_update"}) {
     FreePortsWithAClick();
     clicks_.clicks = 0;
     EXPECT_NE(Invoke(other), LifecycleCommand::kStartContainer) << other;

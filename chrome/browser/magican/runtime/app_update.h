@@ -15,6 +15,7 @@
 
 #include "base/containers/span.h"
 #include "base/files/file_path.h"
+#include "base/functional/function_ref.h"
 #include "base/types/expected.h"
 #include "base/version.h"
 #include "url/gurl.h"
@@ -45,6 +46,7 @@ struct AppUpdateAsset {
 struct AppUpdateCheckState {
   std::string version;
   std::string error;
+  bool feed_checked = false;
 };
 
 // Refuses the release placeholder before constructing an Ed25519 key.
@@ -99,6 +101,37 @@ base::FilePath AppUpdateStagedPath(const base::FilePath& bundle);
 base::FilePath AppUpdatePreviousPath(const base::FilePath& bundle);
 std::optional<std::string> EncodeAppUpdateRecord(const AppUpdateRecord& record);
 std::optional<AppUpdateRecord> DecodeAppUpdateRecord(std::string_view json);
+
+enum class AppUpdateStageAction {
+  kDownload,
+  kReuse,
+  kRetire,
+  kRefuse,
+};
+
+// The caller has excluded unknown receipts and a .previous artifact. A
+// present stage is managed only if its verified version matches the receipt.
+AppUpdateStageAction DecideAppUpdateStage(
+    const AppUpdateRecord* prior,
+    const base::Version& installed,
+    const base::Version& offered,
+    bool stage_exists,
+    const std::optional<base::Version>& staged_version);
+
+bool CanClearMovedAppUpdatePreparation(const AppUpdateRecord& prior,
+                                       bool prior_path_occupied);
+
+// The caller holds the install lease and has verified both bundles. The
+// exchange keeps a bootable bundle at the public path across interruption.
+struct AppUpdateCommitOps {
+  base::FunctionRef<bool(const AppUpdateRecord&)> write;
+  base::FunctionRef<bool()> exchange;
+  base::FunctionRef<bool()> park_previous;
+  base::FunctionRef<void()> register_app;
+};
+
+bool CommitPreparedAppUpdate(AppUpdateRecord record,
+                             const AppUpdateCommitOps& ops);
 
 }  // namespace magican::runtime
 

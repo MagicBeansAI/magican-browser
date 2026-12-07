@@ -8,11 +8,18 @@
 #include <stdint.h>
 
 #include "base/auto_reset.h"
+#include "base/functional/callback_forward.h"
 #include "build/build_config.h"
 
 class PrefRegistrySimple;
 
 namespace browser_shutdown {
+
+#if BUILDFLAG(IS_MAC)
+// The sole staged browser update, run after the relauncher begins watching
+// this process and after the browser threads have gone away.
+void SetMagicanUpdateAtExit(base::OnceClosure update);
+#endif
 
 #if !BUILDFLAG(IS_ANDROID)
 
