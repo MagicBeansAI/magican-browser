@@ -43,6 +43,8 @@ if (magican_settings_assets_dir != "") {
 source_set("settings_ui") {
   assert(is_mac)
   sources = [
+    "cua_driver_setup.cc",
+    "cua_driver_setup.h",
     "server_settings_document.cc",
     "server_settings_document.h",
     "settings_local_state.cc",
@@ -96,6 +98,7 @@ source_set("settings_ui") {
     "//components/prefs",
     "//components/sync/base",
     "//components/sync_device_info",
+    "//crypto",
     "//net",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
