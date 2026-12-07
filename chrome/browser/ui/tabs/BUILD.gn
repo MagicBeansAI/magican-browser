@@ -791,6 +791,10 @@ if (!is_android) {
       ]
     }
 
+    if (is_mac || is_linux) {
+      deps += [ "//chrome/browser/magican/everyday_magic" ]
+    }
+
     if (is_win || is_mac || is_linux || is_chromeos) {
       deps += [
         "//chrome/browser/multistep_filter",

@@ -31,6 +31,7 @@
 
 #include "base/callback_list.h"
 #include "base/memory/weak_ptr.h"
+#include "build/build_config.h"
 #include "chrome/common/buildflags.h"
 #include "components/compose/buildflags.h"
 #include "components/offline_pages/buildflags/buildflags.h"
@@ -397,6 +398,12 @@ class IndigoPageActionController;
 namespace magican::signals {
 class PageSignalsTabHelper;
 }  // namespace magican::signals
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+namespace magican::em {
+class EmTabHelper;
+}  // namespace magican::em
+#endif
 
 namespace multistep_filter {
 class ChromeFilterNavigationObserver;
@@ -921,6 +928,10 @@ class TabFeatures {
   std::unique_ptr<magican::signals::PageSignalsTabHelper>
       magican_page_signals_tab_helper_;
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  std::unique_ptr<magican::em::EmTabHelper> magican_em_tab_helper_;
+#endif
 
   std::unique_ptr<multistep_filter::FilterUiController> filter_ui_controller_;
   std::unique_ptr<multistep_filter::ChromeFilterNavigationObserver>

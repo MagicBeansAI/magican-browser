@@ -1,0 +1,93 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_MOMENT_H_
+#define CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_MOMENT_H_
+
+#include <stdint.h>
+
+#include <deque>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace magican::em {
+
+// The body of POST /api/magician/v2/magic/browser/moments. `source` is not
+// a field: the engine sets source to "browser" and ignores a body value.
+// No offer id, no consent, no other kind.
+enum class MomentKind {
+  kSelect,
+  kDwell,
+  kArticleDone,
+};
+
+struct MomentDraft {
+  MomentKind kind = MomentKind::kSelect;
+  std::string moment_id;
+  std::string tab_id;
+  int generation = 0;
+  std::string url;
+  std::string title;
+  std::string selection;
+  std::string excerpt;
+  int dwell_ms = 0;
+};
+
+// nullopt when a field breaks the contract. The caller wipes `draft`'s
+// text either way. Over-cap text is refused here, not clipped again.
+std::optional<std::string> BuildMomentJson(const MomentDraft& draft);
+
+enum class IngressDisposition {
+  kAccept,
+  kDrop,
+  kRetry,
+};
+
+// 202 accepts. 429, 503 and a transport failure may be retried once.
+// 400, 401, 403 and 409 are dropped and never retried. `net_error` is a
+// net::Error. net::OK is 0.
+IngressDisposition ClassifyIngress(int net_error, int http_status);
+
+// Closed set for POST /api/magician/v2/magic/browser/revoke.
+bool IsRevokeReason(std::string_view reason);
+
+// `all` revokes every moment this broker sent for the scope.
+std::optional<std::string> BuildRevokeJson(std::string_view tab_id,
+                                           int generation,
+                                           std::string_view reason,
+                                           bool all);
+
+// The `error` string of an ingress JSON body, or empty when there is none.
+std::string IngressErrorCode(std::string_view body);
+
+// In-memory send queue. Cap 8. A full queue drops the new body. Dropped
+// and popped bodies are wiped. Nothing here is written to disk.
+struct QueuedMoment {
+  std::string tab_id;
+  int generation = 0;
+  std::string moment_id;
+  std::string body;
+  bool retried = false;
+};
+
+class MomentQueue {
+ public:
+  static constexpr size_t kCap = 8;
+
+  bool Push(QueuedMoment item);
+  void DropTab(std::string_view tab_id);
+  void DropAll();
+  QueuedMoment* Front();
+  void PopFront();
+  size_t size() const { return items_.size(); }
+  bool empty() const { return items_.empty(); }
+
+ private:
+  std::deque<QueuedMoment> items_;
+};
+
+}  // namespace magican::em
+
+#endif  // CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_MOMENT_H_

@@ -35,6 +35,12 @@ inline constexpr char kMagicanEdgeBrowserControl[] =
 inline constexpr char kMagicanEdgeIrohSelection[] =
     "magican.edge.iroh_selection";
 inline constexpr char kMagicanNoAiSites[] = "magican.privacy.no_ai_sites";
+// Host suffixes Everyday Magic never sends. The admin list is the same
+// shape; a policy can set that pref name later. Entries are not fetched.
+inline constexpr char kMagicanEmDeniedHosts[] =
+    "magican.everyday_magic.denied_hosts";
+inline constexpr char kMagicanEmDeniedHostsAdmin[] =
+    "magican.everyday_magic.denied_hosts_admin";
 
 // *************** PROFILE PREFS ***************
 // These are attached to the user profile

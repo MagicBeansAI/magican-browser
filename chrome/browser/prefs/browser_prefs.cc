@@ -2066,6 +2066,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                           const std::string& locale) {
   TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
   registry->RegisterListPref(prefs::kMagicanNoAiSites);
+  registry->RegisterListPref(prefs::kMagicanEmDeniedHosts);
+  registry->RegisterListPref(prefs::kMagicanEmDeniedHostsAdmin);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   registry->RegisterDictionaryPref(prefs::kMagicanEdgeBrowserControl);
   registry->RegisterDictionaryPref(prefs::kMagicanEdgeIrohSelection);

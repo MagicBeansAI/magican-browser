@@ -1,0 +1,434 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/everyday_magic/em_admit.h"
+#include "chrome/browser/magican/everyday_magic/em_denylist.h"
+#include "chrome/browser/magican/everyday_magic/em_detectors.h"
+#include "chrome/browser/magican/everyday_magic/em_moment.h"
+#include "chrome/browser/magican/everyday_magic/em_page.h"
+#include "chrome/browser/magican/everyday_magic/em_switch.h"
+#include "chrome/browser/magican/everyday_magic/em_text.h"
+#include "chrome/browser/magican/everyday_magic/em_url.h"
+
+#include <optional>
+#include <string>
+
+#include "base/json/json_reader.h"
+#include "base/strings/string_util.h"
+#include "base/time/time.h"
+#include "net/base/net_errors.h"
+#include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
+
+namespace magican::em {
+namespace {
+
+base::TimeTicks At(int seconds) {
+  return base::TimeTicks() + base::Seconds(seconds);
+}
+
+PageFacts PublicPage(const char* url) {
+  PageFacts facts;
+  facts.primary = true;
+  facts.url = GURL(url);
+  return facts;
+}
+
+std::string Repeat(char c, size_t n) {
+  return std::string(n, c);
+}
+
+base::DictValue Parse(std::string_view json) {
+  std::optional<base::DictValue> dict =
+      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  EXPECT_TRUE(dict);
+  return dict ? std::move(*dict) : base::DictValue();
+}
+
+MomentDraft SelectDraft() {
+  MomentDraft draft;
+  draft.kind = MomentKind::kSelect;
+  draft.moment_id = "momentid12";
+  draft.tab_id = "tabid123456";
+  draft.generation = 2;
+  draft.url = "https://example.com/a?id=1";
+  draft.title = "A public page";
+  draft.selection = "hello world!";
+  return draft;
+}
+
+}  // namespace
+
+TEST(EmUrlTest, SanitizeStripsTrackingAndFragment) {
+  const std::optional<GURL> cleaned = SanitizePageUrl(GURL(
+      "https://Example.COM/A?utm_source=x&id=1#frag"));
+  ASSERT_TRUE(cleaned);
+  EXPECT_EQ(cleaned->spec(), "https://example.com/A?id=1");
+
+  const std::optional<GURL> encoded = SanitizePageUrl(
+      GURL("https://example.com/a?utm%5Fsource=x&id=2"));
+  ASSERT_TRUE(encoded);
+  EXPECT_EQ(encoded->spec(), "https://example.com/a?id=2");
+
+  const std::optional<GURL> only_tracking =
+      SanitizePageUrl(GURL("https://example.com/A?utm_source=1#x"));
+  ASSERT_TRUE(only_tracking);
+  EXPECT_EQ(only_tracking->spec(), "https://example.com/A");
+}
+
+TEST(EmUrlTest, SanitizeRefusesNonPageUrls) {
+  EXPECT_FALSE(SanitizePageUrl(GURL("file:///tmp/secret")));
+  EXPECT_FALSE(SanitizePageUrl(GURL("https://user:pass@example.com/a")));
+  EXPECT_FALSE(SanitizePageUrl(GURL("chrome://settings")));
+  const std::string huge = "https://example.com/" + Repeat('a', 2100);
+  EXPECT_FALSE(SanitizePageUrl(GURL(huge)));
+}
+
+TEST(EmUrlTest, PrivateAndPublicHosts) {
+  const char* private_hosts[] = {
+      "http://10.1.2.3/",
+      "http://192.168.1.1/",
+      "http://127.0.0.1/",
+      "http://[::1]/",
+      "http://169.254.1.1/",
+      "http://localhost/",
+      "http://foo.local/",
+      "http://foo.internal/",
+      "http://foo.localhost/",
+      "http://100.64.0.1/",
+      "http://[::ffff:10.1.2.3]/",
+      "http://[::ffff:127.0.0.1]/",
+      "http://0.0.0.0/",
+  };
+  for (const char* url : private_hosts) {
+    EXPECT_TRUE(IsPrivateOrInternalHost(GURL(url))) << url;
+  }
+  const char* public_hosts[] = {
+      "http://1.1.1.1/",
+      "http://8.8.8.8/",
+      "https://example.com/a",
+      "http://[::ffff:1.1.1.1]/",
+  };
+  for (const char* url : public_hosts) {
+    const GURL parsed(url);
+    EXPECT_TRUE(parsed.is_valid()) << url;
+    EXPECT_FALSE(IsPrivateOrInternalHost(parsed)) << url;
+  }
+}
+
+TEST(EmUrlTest, LoopbackEngine) {
+  EXPECT_TRUE(IsLoopbackEngine(GURL("http://127.0.0.1:3002/")));
+  EXPECT_TRUE(IsLoopbackEngine(GURL("http://[::1]:3002/")));
+  EXPECT_TRUE(IsLoopbackEngine(GURL("http://[::ffff:127.0.0.1]:3002/")));
+  EXPECT_FALSE(IsLoopbackEngine(GURL("http://localhost:3002/")));
+  EXPECT_FALSE(IsLoopbackEngine(GURL("https://1.1.1.1:3002/")));
+  EXPECT_FALSE(IsLoopbackEngine(GURL("http://user:pw@127.0.0.1:3002/")));
+  EXPECT_FALSE(IsLoopbackEngine(GURL("http://127.0.0.1:3002/?q=1")));
+}
+
+TEST(EmDenylistTest, SeedAndBoundary) {
+  const Denylist list({}, {});
+  EXPECT_TRUE(list.Matches(GURL("https://mail.google.com/mail")));
+  EXPECT_FALSE(list.Matches(GURL("https://notmail.google.com/")));
+  EXPECT_TRUE(list.Matches(GURL("https://www.chase.com/")));
+  EXPECT_FALSE(list.Matches(GURL("https://notchase.com/")));
+  EXPECT_FALSE(list.Matches(GURL("https://www.google.com/")));
+  EXPECT_TRUE(list.Matches(GURL("https://docs.google.com/document/d/1")));
+}
+
+TEST(EmDenylistTest, UserAndAdminSuffixes) {
+  const Denylist list({"https://bad.com", "has space.com", "nodot",
+                       "example.test.", "Example.Test"},
+                      {"admin.example"});
+  EXPECT_TRUE(list.Matches(GURL("https://www.example.test/a")));
+  EXPECT_FALSE(list.Matches(GURL("https://notexample.test/")));
+  EXPECT_TRUE(list.Matches(GURL("https://notes.admin.example/")));
+  EXPECT_FALSE(list.Matches(GURL("https://bad.com/")));
+  EXPECT_FALSE(HostMatchesSuffix("notchase.com", "chase.com"));
+  EXPECT_TRUE(HostMatchesSuffix("www.chase.com", "chase.com"));
+}
+
+TEST(EmSwitchTest, PositiveReadIsDefaultOrOwner) {
+  const SettingsRead on = ParseSettingsBody(
+      200, R"({"enabled":true,"set_by":"default"})");
+  EXPECT_TRUE(IsPositiveSettings(on));
+  const SettingsRead owner = ParseSettingsBody(
+      200, R"({"enabled":true,"set_by":"owner"})");
+  EXPECT_TRUE(IsPositiveSettings(owner));
+  const SettingsRead unreadable = ParseSettingsBody(
+      200, R"({"enabled":true,"set_by":"unreadable"})");
+  EXPECT_FALSE(IsPositiveSettings(unreadable));
+  const SettingsRead off =
+      ParseSettingsBody(200, R"({"enabled":false,"set_by":"owner"})");
+  EXPECT_FALSE(IsPositiveSettings(off));
+  EXPECT_FALSE(IsPositiveSettings(ParseSettingsBody(500, "{}")));
+  EXPECT_FALSE(IsPositiveSettings(ParseSettingsBody(200, "{")));
+  EXPECT_FALSE(IsPositiveSettings(
+      ParseSettingsBody(200, R"({"enabled":true})")));
+}
+
+TEST(EmSelectTest, FloorClipDedupAndUtf8) {
+  std::string prefix;
+  base::TimeTicks last;
+  EXPECT_FALSE(ConsiderSelect("short", false, At(10), &last, &prefix));
+  EXPECT_FALSE(
+      ConsiderSelect("hello world!", true, At(10), &last, &prefix));
+  EXPECT_FALSE(ConsiderSelect("hello \xff world", false, At(10), &last,
+                              &prefix));
+
+  const std::optional<std::string> first =
+      ConsiderSelect("hello world!", false, At(10), &last, &prefix);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(*first, "hello world!");
+  EXPECT_FALSE(
+      ConsiderSelect("hello world!", false, At(69), &last, &prefix));
+  const std::optional<std::string> later =
+      ConsiderSelect("hello world!", false, At(70), &last, &prefix);
+  ASSERT_TRUE(later);
+
+  const std::optional<std::string> other =
+      ConsiderSelect("another phrase", false, At(71), &last, &prefix);
+  ASSERT_TRUE(other);
+  EXPECT_EQ(*other, "another phrase");
+
+  const std::optional<std::string> clipped =
+      ConsiderSelect(Repeat('a', 1600), false, At(200), &last, &prefix);
+  ASSERT_TRUE(clipped);
+  EXPECT_EQ(clipped->size(), 1500u);
+}
+
+TEST(EmDwellTest, ThresholdWindowAndEmptyUrl) {
+  DwellDetector dwell;
+  const std::string_view page = "https://example.com/a";
+  const std::string_view other = "https://example.com/b";
+  EXPECT_FALSE(dwell.Tick(true, true, base::Seconds(39), page, At(10)));
+  EXPECT_FALSE(dwell.Tick(false, true, base::Seconds(40), page, At(11)));
+  EXPECT_TRUE(dwell.Tick(true, true, base::Seconds(1), page, At(12)));
+  EXPECT_FALSE(dwell.Tick(true, true, base::Seconds(40), page, At(20)));
+  EXPECT_TRUE(dwell.Tick(true, true, base::Seconds(40), other, At(21)));
+  EXPECT_TRUE(dwell.Tick(true, true, base::Seconds(40), page, At(700)));
+
+  DwellDetector empty;
+  EXPECT_FALSE(empty.Tick(true, true, base::Seconds(30), page, At(10)));
+  EXPECT_FALSE(empty.Tick(true, true, base::Seconds(30), "", At(11)));
+  EXPECT_FALSE(empty.Tick(true, true, base::Seconds(20), page, At(12)));
+  EXPECT_TRUE(empty.Tick(true, true, base::Seconds(20), page, At(13)));
+  EXPECT_FALSE(empty.Tick(true, false, base::Seconds(40), other, At(14)));
+}
+
+TEST(EmFinishTest, OneCrossingThenStable) {
+  FinishDetector finish;
+  FinishSample sample;
+  sample.scroll_y = 110;
+  sample.doc_h = 250;
+  sample.view_h = 100;
+  sample.user_scroll = false;
+  sample.article = true;
+  sample.gesture_since_navigation = true;
+  EXPECT_EQ(finish.Consider(sample, At(1)), FinishSignal::kNone);
+
+  sample.user_scroll = true;
+  EXPECT_EQ(finish.Consider(sample, At(2)), FinishSignal::kWait);
+  sample.user_scroll = false;
+  EXPECT_EQ(finish.Consider(sample, At(2)), FinishSignal::kWait);
+  EXPECT_EQ(finish.Consider(sample, At(3)), FinishSignal::kFire);
+  EXPECT_EQ(finish.Consider(sample, At(4)), FinishSignal::kNone);
+
+  FinishDetector grew;
+  sample.user_scroll = true;
+  EXPECT_EQ(grew.Consider(sample, At(2)), FinishSignal::kWait);
+  sample.doc_h = 500;
+  sample.user_scroll = false;
+  EXPECT_EQ(grew.Consider(sample, At(4)), FinishSignal::kCancel);
+
+  FinishDetector left;
+  sample.doc_h = 250;
+  sample.user_scroll = true;
+  EXPECT_EQ(left.Consider(sample, At(2)), FinishSignal::kWait);
+  sample.scroll_y = 0;
+  EXPECT_EQ(left.Consider(sample, At(4)), FinishSignal::kCancel);
+
+  FinishDetector short_page;
+  sample.scroll_y = 0;
+  sample.doc_h = 150;
+  sample.view_h = 100;
+  sample.user_scroll = true;
+  EXPECT_EQ(short_page.Consider(sample, At(2)), FinishSignal::kNone);
+
+  FinishDetector no_article;
+  sample.doc_h = 250;
+  sample.scroll_y = 110;
+  sample.article = false;
+  EXPECT_EQ(no_article.Consider(sample, At(2)), FinishSignal::kNone);
+
+  FinishDetector no_gesture;
+  sample.article = true;
+  sample.gesture_since_navigation = false;
+  EXPECT_EQ(no_gesture.Consider(sample, At(2)), FinishSignal::kNone);
+
+  FinishDetector gap;
+  sample.gesture_since_navigation = true;
+  sample.user_scroll = true;
+  EXPECT_EQ(gap.Consider(sample, At(2)), FinishSignal::kWait);
+  FinishSample zero;
+  zero.article = true;
+  zero.gesture_since_navigation = true;
+  EXPECT_EQ(gap.Consider(zero, At(3)), FinishSignal::kWait);
+  EXPECT_EQ(gap.Consider(sample, At(4)), FinishSignal::kFire);
+}
+
+TEST(EmMomentTest, JsonKeepsTheContractFields) {
+  const std::optional<std::string> select_json = BuildMomentJson(SelectDraft());
+  ASSERT_TRUE(select_json);
+  const base::DictValue select = Parse(*select_json);
+  EXPECT_EQ(*select.FindString("kind"), "select");
+  EXPECT_EQ(*select.FindString("selection"), "hello world!");
+  EXPECT_EQ(select.FindInt("generation"), std::optional<int>(2));
+  EXPECT_EQ(select.FindString("excerpt"), nullptr);
+  EXPECT_FALSE(select.FindInt("dwell_ms").has_value());
+  EXPECT_EQ(select.FindString("source"), nullptr);
+  EXPECT_EQ(select.FindString("offer_id"), nullptr);
+  EXPECT_EQ(select.FindString("loudness"), nullptr);
+
+  MomentDraft with_excerpt = SelectDraft();
+  with_excerpt.excerpt = "nope";
+  EXPECT_FALSE(BuildMomentJson(with_excerpt));
+
+  MomentDraft dwell = SelectDraft();
+  dwell.kind = MomentKind::kDwell;
+  dwell.selection.clear();
+  dwell.dwell_ms = 40000;
+  dwell.excerpt = "visible words";
+  const std::optional<std::string> dwell_json = BuildMomentJson(dwell);
+  ASSERT_TRUE(dwell_json);
+  const base::DictValue dwell_body = Parse(*dwell_json);
+  EXPECT_EQ(*dwell_body.FindString("kind"), "dwell");
+  EXPECT_EQ(dwell_body.FindInt("dwell_ms"), std::optional<int>(40000));
+  EXPECT_EQ(*dwell_body.FindString("excerpt"), "visible words");
+  EXPECT_EQ(dwell_body.FindString("source"), nullptr);
+
+  dwell.dwell_ms = 39999;
+  EXPECT_FALSE(BuildMomentJson(dwell));
+  dwell.dwell_ms = 40000;
+  dwell.selection = "hello world!";
+  EXPECT_FALSE(BuildMomentJson(dwell));
+
+  MomentDraft done = SelectDraft();
+  done.kind = MomentKind::kArticleDone;
+  done.selection.clear();
+  ASSERT_TRUE(BuildMomentJson(done));
+  done.dwell_ms = 40000;
+  EXPECT_FALSE(BuildMomentJson(done));
+
+  MomentDraft over = SelectDraft();
+  over.selection = Repeat('b', 1501);
+  EXPECT_FALSE(BuildMomentJson(over));
+}
+
+TEST(EmMomentTest, ClassifyAndQueue) {
+  EXPECT_EQ(ClassifyIngress(net::OK, 202), IngressDisposition::kAccept);
+  EXPECT_EQ(ClassifyIngress(net::ERR_FAILED, 0), IngressDisposition::kRetry);
+  EXPECT_EQ(ClassifyIngress(net::OK, 429), IngressDisposition::kRetry);
+  EXPECT_EQ(ClassifyIngress(net::OK, 503), IngressDisposition::kRetry);
+  EXPECT_EQ(ClassifyIngress(net::OK, 400), IngressDisposition::kDrop);
+  EXPECT_EQ(ClassifyIngress(net::OK, 401), IngressDisposition::kDrop);
+  EXPECT_EQ(ClassifyIngress(net::OK, 403), IngressDisposition::kDrop);
+  EXPECT_EQ(ClassifyIngress(net::OK, 409), IngressDisposition::kDrop);
+  EXPECT_EQ(IngressErrorCode(R"({"error":"em_disabled"})"), "em_disabled");
+  EXPECT_TRUE(IngressErrorCode("nope").empty());
+
+  MomentQueue queue;
+  for (int i = 0; i < 8; ++i) {
+    QueuedMoment item;
+    item.tab_id = i < 3 ? "tab-a" : "tab-b";
+    item.moment_id = "m" + std::to_string(i);
+    item.body = "body";
+    EXPECT_TRUE(queue.Push(std::move(item)));
+  }
+  QueuedMoment extra;
+  extra.tab_id = "tab-c";
+  extra.moment_id = "m8";
+  extra.body = "overflow";
+  EXPECT_FALSE(queue.Push(std::move(extra)));
+  EXPECT_EQ(queue.size(), 8u);
+  queue.DropTab("tab-a");
+  EXPECT_EQ(queue.size(), 5u);
+  queue.DropAll();
+  EXPECT_TRUE(queue.empty());
+
+  EXPECT_FALSE(BuildRevokeJson("tab", -1, "nope", false));
+  const std::optional<std::string> all =
+      BuildRevokeJson("", 0, "em_off", true);
+  ASSERT_TRUE(all);
+  const base::DictValue all_body = Parse(*all);
+  EXPECT_EQ(all_body.FindBool("all"), std::optional<bool>(true));
+  EXPECT_EQ(*all_body.FindString("reason"), "em_off");
+  EXPECT_EQ(all_body.FindString("tab_id"), nullptr);
+
+  const std::optional<std::string> one =
+      BuildRevokeJson("tabid123456", 4, "navigated", false);
+  ASSERT_TRUE(one);
+  const base::DictValue one_body = Parse(*one);
+  EXPECT_EQ(*one_body.FindString("tab_id"), "tabid123456");
+  EXPECT_EQ(one_body.FindInt("generation"), std::optional<int>(4));
+  EXPECT_FALSE(one_body.FindBool("all").has_value());
+}
+
+TEST(EmAdmitTest, LoopbackScopeOnly) {
+  std::optional<Caller> ok = AdmitCaller(GURL("http://127.0.0.1:3002/"),
+                                         "sekret", "owner-1", "ws_1");
+  ASSERT_TRUE(ok);
+  EXPECT_EQ(ok->bearer, "sekret");
+  EXPECT_EQ(ok->principal, "owner-1");
+  EXPECT_EQ(ok->workspace, "ws_1");
+  EXPECT_TRUE(IsLoopbackEngine(ok->origin));
+
+  EXPECT_TRUE(AdmitCaller(GURL("http://[::1]:3002/"), "sekret", "owner-1",
+                          "ws_1"));
+  EXPECT_FALSE(AdmitCaller(GURL("https://engine.example/"), "sekret",
+                           "owner-1", "ws_1"));
+  EXPECT_FALSE(AdmitCaller(GURL("http://localhost:3002/"), "sekret", "owner-1",
+                           "ws_1"));
+  EXPECT_FALSE(AdmitCaller(GURL("http://127.0.0.1:3002/"), "", "owner-1",
+                           "ws_1"));
+  EXPECT_FALSE(AdmitCaller(GURL("http://127.0.0.1:3002/"), "sekret", "own\ner",
+                           "ws_1"));
+  EXPECT_FALSE(AdmitCaller(GURL("http://user:pw@127.0.0.1:3002/"), "sekret",
+                           "owner-1", "ws_1"));
+  EXPECT_FALSE(AdmitCaller(GURL("http://127.0.0.1:3002/"), "sekret", "a:b",
+                           "ws_1"));
+}
+
+TEST(EmPageTest, BrowserExclusionsWin) {
+  const Denylist list({}, {});
+  PageFacts incognito = PublicPage("https://example.com/");
+  incognito.off_the_record = true;
+  EXPECT_EQ(ExcludePage(incognito, list), Exclusion::kIncognito);
+  EXPECT_EQ(ExcludePage(PublicPage("file:///tmp/a"), list), Exclusion::kScheme);
+  EXPECT_EQ(ExcludePage(PublicPage("chrome://settings/"), list),
+            Exclusion::kScheme);
+  EXPECT_EQ(ExcludePage(PublicPage("http://10.1.2.3/"), list),
+            Exclusion::kPrivateHost);
+  EXPECT_EQ(ExcludePage(PublicPage("https://www.chase.com/"), list),
+            Exclusion::kSensitive);
+  EXPECT_EQ(ExcludePage(PublicPage("https://example.com/a"), list),
+            Exclusion::kNone);
+  EXPECT_EQ(ExcludePage(PublicPage("https://www.google.com/"), list),
+            Exclusion::kNone);
+
+  PageFacts devtools = PublicPage("https://example.com/");
+  devtools.devtools = true;
+  EXPECT_EQ(ExcludePage(devtools, list), Exclusion::kDevTools);
+}
+
+TEST(EmTextTest, RefusesInvalidUtf8) {
+  EXPECT_FALSE(CleanClip("bad\xff", 20));
+  EXPECT_FALSE(ScalarCount("bad\xff"));
+  const std::optional<std::string> clipped = CleanClip("a\nb", 10);
+  ASSERT_TRUE(clipped);
+  EXPECT_EQ(*clipped, "ab");
+  EXPECT_TRUE(IsOpaqueId(NewOpaqueId("tab")));
+}
+
+}  // namespace magican::em

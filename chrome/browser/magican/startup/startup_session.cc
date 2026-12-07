@@ -496,6 +496,15 @@ bool StartupSession::ChangeScope(uintptr_t profile_key,
   return ok;
 }
 
+std::optional<Scope> StartupSession::VerifiedScope(uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  if (!profile || !profile->scope || !IsValidScope(*profile->scope)) {
+    return std::nullopt;
+  }
+  return *profile->scope;
+}
+
 bool StartupSession::ConfirmRevocation(uintptr_t profile_key) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Ensure(profile_key);

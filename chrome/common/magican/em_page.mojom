@@ -1,0 +1,31 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module magican.mojom;
+
+// Everyday Magic real-tab observation. The renderer reports selection and
+// reading geometry. It does not see the credential, and it does not decide
+// whether a moment is sent. The browser arms the agent only after the
+// page is eligible and the owner's setting has read on.
+
+// Renderer -> browser, for the armed document.
+interface EmPageHost {
+  // `text` is empty when `editable` is true. The browser wipes it either way
+  // and never sends a selection that came from an editable or password field.
+  Select(string text, bool editable);
+  // Scroll and document size, in CSS pixels. `user_scroll` is true only for
+  // a user or compositor scroll, never a programmatic, clamping, anchoring
+  // or scroll-start scroll. `article` is the renderer's reading-surface guess.
+  Reading(int32 scroll_y, int32 doc_h, int32 view_h, bool user_scroll, bool article);
+};
+
+// Browser -> renderer, main frame only. Created on every desktop platform so
+// the renderer builds; the browser arms it only on macOS and Linux.
+interface EmPageAgent {
+  Arm(pending_associated_remote<EmPageHost> host);
+  Disarm();
+  // Visible reading text, or the tail of the article when `tail` is true.
+  // Empty when there is nothing to send. The browser clips and may omit it.
+  PullExcerpt(bool tail) => (string text);
+};

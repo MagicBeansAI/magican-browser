@@ -1,0 +1,81 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Everyday Magic real-tab signals. The browser broker is macOS and Linux.
+# The renderer agent is built on every desktop (see chrome/renderer) and is
+# armed only from here. Design: plans/work/out/design-X1-em-browser.md.
+# Contract: docs/components/magician/everyday-magic-browser-ingress.md.
+
+assert(is_mac || is_linux)
+
+# URL, denylist, settings parse, detectors, and the moment body. No //content.
+source_set("core") {
+  sources = [
+    "em_admit.cc",
+    "em_admit.h",
+    "em_denylist.cc",
+    "em_denylist.h",
+    "em_detectors.cc",
+    "em_detectors.h",
+    "em_moment.cc",
+    "em_moment.h",
+    "em_page.cc",
+    "em_page.h",
+    "em_switch.cc",
+    "em_switch.h",
+    "em_text.cc",
+    "em_text.h",
+    "em_url.cc",
+    "em_url.h",
+  ]
+  public_deps = [
+    "//base",
+    "//url",
+  ]
+  deps = [ "//net" ]
+}
+
+source_set("everyday_magic") {
+  sources = [
+    "em_profile_service.cc",
+    "em_profile_service.h",
+    "em_tab_helper.cc",
+    "em_tab_helper.h",
+  ]
+  public_deps = [
+    ":core",
+    "//chrome/common:mojo_bindings",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+  ]
+  deps = [
+    "//chrome/browser/magican/common",
+    "//chrome/browser/magican/common:no_ai_tab",
+    "//chrome/browser/magican/credential:credential",
+    "//chrome/browser/magican/edge:selected_engine",
+    "//chrome/browser/magican/startup",
+    "//chrome/browser/profiles:profile",
+    "//chrome/common",
+    "//components/prefs",
+    "//components/tabs:public",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+    "//third_party/blink/public/common",
+    "//url",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "everyday_magic_unittest.cc" ]
+  deps = [
+    ":core",
+    "//base",
+    "//base/test:test_support",
+    "//net",
+    "//testing/gtest",
+    "//url",
+  ]
+}

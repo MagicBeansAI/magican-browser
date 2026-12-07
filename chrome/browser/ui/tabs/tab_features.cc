@@ -64,6 +64,9 @@
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/signals/page_signals_tab_helper.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/everyday_magic/em_tab_helper.h"
+#endif
 #include "chrome/browser/media/media_engagement_service.h"
 #include "chrome/browser/metrics/variations/google_groups_manager_factory.h"
 #include "chrome/browser/multistep_filter/chrome_filter_navigation_observer.h"
@@ -1095,6 +1098,15 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
     magican_page_signals_tab_helper_ =
         std::make_unique<magican::signals::PageSignalsTabHelper>(tab);
   }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Everyday Magic real-tab signals. Regular profiles only. Capture still
+  // waits for a positive settings read inside the helper.
+  if (!profile->IsOffTheRecord() && !profile->IsGuestSession() &&
+      !magican::IsAutomationProfile(profile)) {
+    magican_em_tab_helper_ = std::make_unique<magican::em::EmTabHelper>(tab);
+  }
+#endif
 
   if (base::FeatureList::IsEnabled(
           payments::features::kThreeDSecureTelemetry)) {

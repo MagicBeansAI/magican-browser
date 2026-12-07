@@ -464,6 +464,8 @@ static_library("renderer") {
       "indigo/onboarding_agent.h",
       "magican/automation_overlay_agent.cc",
       "magican/automation_overlay_agent.h",
+      "magican/em_page_agent.cc",
+      "magican/em_page_agent.h",
       "magican/page_signals_agent.cc",
       "magican/page_signals_agent.h",
     ]
