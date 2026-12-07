@@ -53,6 +53,7 @@ struct ContainerCreateConfig {
   std::string name;
   // runtime_root_dir(), bind-mounted at /data by the keyring's launch args.
   base::FilePath data_dir;
+  std::string update_label;
   uint16_t magician_port = 3002;
   uint16_t magicutor_port = 3003;
   // network.expose_lan: Magician's port on every interface

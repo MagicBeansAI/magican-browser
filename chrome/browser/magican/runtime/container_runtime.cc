@@ -120,9 +120,11 @@ constexpr auto kDockerNotFoundPrefixes = std::to_array<std::string_view>({
 // container_info's four fields (docker.rs:302): the state, the image
 // reference, the creation time and the image id. The state is all that
 // ParseDockerInspect and the free_ports gate read; ReadContainerRecord reads
-// all four.
+// the full record.
 constexpr char kDockerInspectFormat[] =
-    "{{.State.Status}}|{{.Config.Image}}|{{.Created}}|{{.Image}}";
+    "{{.State.Status}}|{{.Config.Image}}|{{.Created}}|{{.Image}}|{{.Id}}|"
+    "{{with .Config.Labels}}"
+    "{{index . \"ai.magicbeans.magican.backend-update\"}}{{end}}";
 
 // The free_ports gate for one state the CLI named. Apple container calls
 // an exited container stopped (ParseAppleInspect); Docker has no such
@@ -359,9 +361,7 @@ base::expected<ContainerStatus, std::string> ParseAppleInspect(
 }
 
 ContainerRecord ParseDockerRecord(std::string_view out) {
-  // Tauri's splitn(4, '|') (docker.rs:331) keeps an empty field, and so does
-  // SPLIT_WANT_ALL; every '|' splits, which differs only for output that has
-  // more than three.
+  // Keep empty fields so the optional label cannot shift the preceding fields.
   const std::vector<std::string_view> parts = base::SplitStringPiece(
       out, "|", base::TRIM_WHITESPACE, base::SPLIT_WANT_ALL);
   ContainerRecord record;
@@ -372,9 +372,14 @@ ContainerRecord ParseDockerRecord(std::string_view out) {
   if (parts.size() > 2) {
     record.created_at = std::string(parts[2]);
   }
-  // Tauri's empty id is None.
-  if (parts.size() > 3 && !parts[3].empty()) {
+  if (parts.size() > 3) {
     record.image_id = std::string(parts[3]);
+  }
+  if (parts.size() > 4) {
+    record.container_id = std::string(parts[4]);
+  }
+  if (parts.size() > 5 && parts[5] != "<no value>") {
+    record.update_label = std::string(parts[5]);
   }
   return record;
 }
@@ -394,9 +399,7 @@ base::expected<ContainerRecord, std::string> ParseAppleRecord(
   if (!status.has_value()) {
     return base::unexpected(status.error());
   }
-  // get_string_path's chains (apple.rs:450-459). Only these two fields
-  // leave the output: the rest describes the container's environment. The
-  // record has no image id (apple.rs:468), so image_id stays empty.
+  // Read the reference separately from the descriptor of the actual image.
   ContainerRecord record;
   record.status = *status;
   const std::string* image =
@@ -429,6 +432,24 @@ base::expected<ContainerRecord, std::string> ParseAppleRecord(
   }
   if (created) {
     record.created_at = *created;
+  }
+  if (const auto* configuration =
+          item.is_dict() ? item.GetDict().FindDict("configuration") : nullptr) {
+    if (record.created_at.empty()) {
+      if (auto numeric_date = configuration->FindDouble("creationDate");
+          numeric_date && *numeric_date > 0) {
+        record.created_at = base::NumberToString(*numeric_date);
+      }
+    }
+    if (const auto* labels = configuration->FindDict("labels")) {
+      if (const auto* label = labels->FindString(kContainerUpdateLabel)) {
+        record.update_label = *label;
+      }
+    }
+  }
+  if (const auto* digest =
+          StringAt(item, {"configuration", "image", "descriptor", "digest"})) {
+    record.image_id = *digest;
   }
   return record;
 }

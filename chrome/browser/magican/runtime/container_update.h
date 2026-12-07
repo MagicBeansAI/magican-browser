@@ -20,11 +20,10 @@
 // mutation, which the service runs under its busy guard, the per-user lease
 // and the owner marker (runtime_lifecycle_service.h), from a click.
 //
-// Tauri's one async function becomes blocking parts on the lifecycle
-// sequence, each returning what comes next (ContainerUpdateStep), with the
-// service's health waits (SetupHealthWait, UI thread) between them:
+// Replacement, health verification and recovery settle in one blocking task
+// under the lifecycle lease:
 //
-//   StartManagedContainerUpdate   a port no probe can check: refused, with
+//   StartContainerUpdate          a port no probe can check: refused, with
 //                                nothing tagged. Else tag, pull, stage,
 //                                re-read, stop, remove, pre-flight, run
 //                             ->  kAwaitingHealth
@@ -33,7 +32,7 @@
 //   health wait                   120 s
 //       | failed
 //       v
-//   RecoverManagedContainerUpdate tag back, remove the new container,
+//   RecoverContainerUpdate        tag back, remove the new container,
 //                                start or recreate the previous one
 //       v
 //   health wait                   ->  RecoveredContainerUpdateText
@@ -42,8 +41,7 @@
 // text, since its environment holds the API keys (container_runtime.h).
 namespace magican::runtime {
 
-// wait_for_health's limit for the update (updater.rs:144-145). The wait is
-// the service's, so it does not run here.
+// A replacement and a restored container each get their own health deadline.
 inline constexpr base::TimeDelta kImageUpdateHealthTimeout = base::Seconds(120);
 
 // "magician:previous-<12 hex>" (updater.rs:188-189). Tauri hashed the
@@ -54,11 +52,11 @@ std::string ImageUpdateRollbackTag(std::string_view container_name);
 // What replace_container knows between its blocking parts, and what the
 // recovery and the service's health waits need after them (updater.rs:196-201).
 struct ContainerUpdateState {
-  // The configuration the update runs with, and the home its keys and its
-  // data folder are read from. Set by the managed entry points for the
-  // recovery's create and the health URL.
-  RuntimeConfig config;
-  base::FilePath home;
+  ContainerRecord previous;
+  // The nonce attached to the replacement before asking the CLI to create it.
+  std::string replacement_label;
+  // The replacement or recovered container whose health must be checked.
+  ContainerRecord health_target;
   // The tag the running image got before anything was pulled.
   std::string rollback_tag;
   // The previous container was running or restarting.
@@ -90,31 +88,13 @@ struct ContainerUpdateProgress {
   ContainerUpdateState state;
 };
 
-// replace_container's first part (updater.rs:179-226) for the managed
-// container whose record is `previous`: the running image is tagged, the
-// configured image pulled, the create staged with the keys from
-// magician.toml under `home`, the record read again, and then the old
-// container stopped and removed, the ports checked and the new container
-// created. The caller has admitted the update (ImageUpdateRefusalFor, and
-// the LAN gates of container_runtime.h when network.expose_lan is on) and
-// holds the lease. A port no probe can check is refused first, as the
-// recreate's is, and nothing is touched. A failure from the tag on runs the
-// recovery here and ends kFinished, or kAwaitingRecoveryHealth once the
-// previous backend was started again.
-// Blocking.
-ContainerUpdateProgress StartManagedContainerUpdate(
-    ContainerCli& cli,
-    const base::FilePath& program,
-    const RuntimeConfig& config,
-    const base::FilePath& home,
-    const ContainerRecord& previous);
-
-// The recovery (updater.rs:230-266) after the new container's health wait
-// failed with `health_error`. `replaced` is the kAwaitingHealth step's
-// progress. The caller holds the lease. Blocking.
-ContainerUpdateProgress RecoverManagedContainerUpdate(
-    ContainerUpdateProgress replaced,
-    std::string health_error);
+// Settles replacement, health and any rollback before returning. The caller
+// admits the update and keeps the lease and shutdown-blocking task alive.
+ContainerResult RunManagedContainerUpdate(ContainerCli& cli,
+                                          const base::FilePath& program,
+                                          const RuntimeConfig& config,
+                                          const base::FilePath& home,
+                                          const ContainerRecord& previous);
 
 // The answer once the restored backend's health wait answered: Tauri's
 // first sentence for a failure whose recovery held, or its third for one

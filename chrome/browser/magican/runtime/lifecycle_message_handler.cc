@@ -181,7 +181,7 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
         return;
       }
       RuntimeLifecycleService::GetInstance().RunUpdate(
-          *type, std::move(factory),
+          *type,
           base::BindOnce(&LifecycleMessageHandler::OnResult,
                          weak_factory_.GetWeakPtr(), std::move(callback_id)));
       return;

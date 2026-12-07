@@ -23,6 +23,8 @@
 #include "base/files/scoped_file.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/posix/eintr_wrapper.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/runtime/container_api_keys.h"
@@ -90,6 +92,7 @@ class ScriptedCli : public ContainerCli {
   std::vector<Args> calls_;
   std::optional<std::string> env_file_contents_;
   std::optional<base::FilePath> env_file_;
+  std::string update_label_;
 };
 
 ScriptedCli::ScriptedCli(ContainerTool tool, std::deque<ToolResult> results)
@@ -107,6 +110,10 @@ ToolResult ScriptedCli::Run(const Args& args, base::TimeDelta timeout) {
     watched_dir_held_something.push_back(!base::IsDirectoryEmpty(*watched_dir));
   }
   for (size_t i = 0; i + 1 < args.size(); ++i) {
+    const std::string label_prefix = base::StrCat({kContainerUpdateLabel, "="});
+    if (args[i] == "--label" && args[i + 1].starts_with(label_prefix)) {
+      update_label_ = args[i + 1].substr(label_prefix.size());
+    }
     if (args[i] == "--env-file") {
       env_file_ = base::FilePath(args[i + 1]);
       std::string contents;
@@ -121,6 +128,8 @@ ToolResult ScriptedCli::Run(const Args& args, base::TimeDelta timeout) {
   }
   ToolResult next = std::move(results_.front());
   results_.pop_front();
+  base::ReplaceSubstringsAfterOffset(&next.out, 0, "$UPDATE_LABEL",
+                                     update_label_);
   return next;
 }
 
@@ -1199,6 +1208,9 @@ TEST(MagicanContainerEnvSweep, SystemHostNeverWritesThroughASymlinkedRun) {
 // SHA-256 of "magician", its first twelve hex digits. Tauri hashed the name
 // with BLAKE3 for the same tag (updater.rs:188-189).
 constexpr char kRollbackTag[] = "magician:previous-8bc345e4ff21";
+constexpr char kOldContainerId[] = "old-container-id";
+constexpr char kNewContainerId[] = "new-container-id";
+constexpr char kNewContainerLabel[] = "this-update";
 
 // The managed container as the update finds it: running the configured
 // image, its image id known to Docker.
@@ -1208,13 +1220,20 @@ ContainerRecord Running() {
   record.image = kImage;
   record.created_at = "2026-12-01T00:00:00Z";
   record.image_id = "sha256:old";
+  record.container_id = kOldContainerId;
   return record;
 }
 
 // `docker inspect --format` printing that record.
-std::string RunningOutput() {
-  return "running|" + std::string(kImage) +
-         "|2026-12-01T00:00:00Z|sha256:old\n";
+std::string RunningOutput(std::string_view status = "running") {
+  return base::StrCat({status, "|", kImage, "|2026-12-01T00:00:00Z|sha256:old|",
+                       kOldContainerId, "|\n"});
+}
+
+std::string ReplacementOutput(std::string_view label = kNewContainerLabel,
+                              std::string_view id = kNewContainerId) {
+  return base::StrCat({"running|", kImage, "|2026-12-07T00:00:00Z|sha256:new|",
+                       id, "|", label, "\n"});
 }
 
 base::expected<ContainerApiKeys, std::string> ReadBothKeys() {
@@ -1229,7 +1248,7 @@ base::expected<ContainerApiKeys, std::string> ReadNoKeys() {
 // The recovery's first step, always: the configured reference gets the
 // previous image back.
 Args TagBack() {
-  return {"tag", kRollbackTag, kImage};
+  return {"tag", "sha256:old", kImage};
 }
 
 // replace_container's kAwaitingHealth step, as a first part that went whole
@@ -1238,6 +1257,9 @@ ContainerUpdateProgress AwaitedHealth() {
   ContainerUpdateProgress progress;
   progress.step = ContainerUpdateStep::kAwaitingHealth;
   progress.state.rollback_tag = kRollbackTag;
+  progress.state.previous = Running();
+  progress.state.replacement_label = kNewContainerLabel;
+  progress.state.health_target = ParseDockerRecord(ReplacementOutput());
   progress.state.was_active = true;
   progress.state.touched = true;
   progress.state.removed = true;
@@ -1278,9 +1300,10 @@ TEST(MagicanContainerUpdate, TheFinalSentencesAreTauris) {
 TEST(MagicanContainerUpdate, TagsPullsReplacesAndWaitsForHealth) {
   FakeCreateHost host;
   RecordingPorts ports({});
-  ScriptedCli cli(ContainerTool::kDocker,
-                  {Exited(0), Exited(0), Exited(0, RunningOutput()),
-                   Exited(0), Exited(0), Exited(0)});
+  ScriptedCli cli(
+      ContainerTool::kDocker,
+      {Exited(0), Exited(0), Exited(0, RunningOutput()), Exited(0), Exited(0),
+       Exited(0), Exited(0, ReplacementOutput("$UPDATE_LABEL"))});
   cli.watched_dir = host.run_dir.GetPath();
   const ContainerUpdateProgress progress = StartContainerUpdate(
       cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
@@ -1291,19 +1314,19 @@ TEST(MagicanContainerUpdate, TagsPullsReplacesAndWaitsForHealth) {
   EXPECT_TRUE(progress.state.touched);
   EXPECT_TRUE(progress.state.removed);
   EXPECT_TRUE(progress.state.update_error.empty());
-  ASSERT_EQ(cli.calls().size(), 6u);
+  ASSERT_EQ(cli.calls().size(), 7u);
   // The image id the record names: the image the container runs.
   EXPECT_EQ(cli.calls()[0], (Args{"tag", "sha256:old", kRollbackTag}));
   EXPECT_EQ(cli.calls()[1], (Args{"pull", kImage}));
   EXPECT_EQ(cli.calls()[2], InspectArgs(ContainerTool::kDocker, "magician"));
-  EXPECT_EQ(cli.calls()[3], (Args{"stop", "magician"}));
-  EXPECT_EQ(cli.calls()[4], (Args{"rm", "magician"}));
+  EXPECT_EQ(cli.calls()[3], (Args{"stop", kOldContainerId}));
+  EXPECT_EQ(cli.calls()[4], (Args{"rm", kOldContainerId}));
   EXPECT_EQ(cli.calls()[5].front(), "run");
   // Staged while the old container was intact (X1 r2 I2): the env-file is
   // there before the record is read again, so before the stop. One port
   // pre-flight, after the removal.
   EXPECT_EQ(cli.watched_dir_held_something,
-            (std::vector<bool>{false, false, true, true, true, true}));
+            (std::vector<bool>{false, false, true, true, true, true, false}));
   EXPECT_EQ(host.env_file_writes, 1);
   EXPECT_EQ(host.keyring_calls, 1);
   EXPECT_EQ(host.pauses,
@@ -1478,12 +1501,9 @@ TEST(MagicanContainerUpdate, AFailedRemovalStartsThePreviousContainerAgain) {
   FakeCreateHost host;
   RecordingPorts ports({});
   ScriptedCli cli(ContainerTool::kDocker,
-                  {Exited(0), Exited(0), Exited(0, RunningOutput()),
-                   Exited(0), Exited(2, KeyBearingOutput(), KeyBearingOutput()),
-                   Exited(0),
-                   Exited(0, "exited|" + std::string(kImage) +
-                             "|2026-12-01T00:00:00Z|sha256:old\n"),
-                   Exited(0)});
+                  {Exited(0), Exited(0), Exited(0, RunningOutput()), Exited(0),
+                   Exited(2, KeyBearingOutput(), KeyBearingOutput()), Exited(0),
+                   Exited(0, RunningOutput("exited")), Exited(0)});
   const ContainerUpdateProgress progress = StartContainerUpdate(
       cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
       [] { return ReadBothKeys(); });
@@ -1494,7 +1514,7 @@ TEST(MagicanContainerUpdate, AFailedRemovalStartsThePreviousContainerAgain) {
   ASSERT_EQ(cli.calls().size(), 8u);
   EXPECT_EQ(cli.calls()[5], TagBack());
   EXPECT_EQ(cli.calls()[6], InspectArgs(ContainerTool::kDocker, "magician"));
-  EXPECT_EQ(cli.calls()[7], (Args{"start", "magician"}));
+  EXPECT_EQ(cli.calls()[7], (Args{"start", kOldContainerId}));
   EXPECT_EQ(host.env_file_writes, 1);
 }
 
@@ -1506,9 +1526,7 @@ TEST(MagicanContainerUpdate, AContainerStoppedBeforeTheUpdateStaysStopped) {
   RecordingPorts ports({});
   ContainerRecord stopped = Running();
   stopped.status = ContainerStatus::kStopped;
-  const std::string exited =
-      "exited|" + std::string(kImage) +
-      "|2026-12-01T00:00:00Z|sha256:old\n";
+  const std::string exited = RunningOutput("exited");
   ScriptedCli cli(ContainerTool::kDocker,
                   {Exited(0), Exited(0), Exited(0, exited), Exited(2),
                    Exited(0), Exited(0, exited)});
@@ -1521,7 +1539,7 @@ TEST(MagicanContainerUpdate, AContainerStoppedBeforeTheUpdateStaysStopped) {
                 "Backend update failed: Removing the old container failed "
                 "(exit 2). Restored the previous version.")));
   ASSERT_EQ(cli.calls().size(), 6u);
-  EXPECT_EQ(cli.calls()[3], (Args{"rm", "magician"}));
+  EXPECT_EQ(cli.calls()[3], (Args{"rm", kOldContainerId}));
   EXPECT_EQ(cli.calls()[4], TagBack());
 }
 
@@ -1531,20 +1549,21 @@ TEST(MagicanContainerUpdate, AContainerStoppedBeforeTheUpdateStaysStopped) {
 TEST(MagicanContainerUpdate, AFailedCreateRecreatesThePreviousBackend) {
   FakeCreateHost host;
   RecordingPorts ports({});
-  ScriptedCli cli(ContainerTool::kDocker,
-                  {Exited(0), Exited(0), Exited(0, RunningOutput()),
-                   Exited(0), Exited(0),
-                   Exited(125, KeyBearingOutput(), KeyBearingOutput()),
-                   Exited(0),
-                   Exited(1, "", "Error: No such container: magician"),
-                   Exited(0)});
+  ScriptedCli cli(
+      ContainerTool::kDocker,
+      {Exited(0), Exited(0), Exited(0, RunningOutput()), Exited(0), Exited(0),
+       Exited(125, KeyBearingOutput(), KeyBearingOutput()), Exited(0),
+       Exited(1, "", "Error: No such container: magician"), Exited(0),
+       Exited(0, base::StrCat({"running|", kImage,
+                               "|recovered|sha256:old|restored-id|",
+                               "$UPDATE_LABEL\n"}))});
   const ContainerUpdateProgress progress = StartContainerUpdate(
       cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
       [] { return ReadBothKeys(); });
   EXPECT_EQ(progress.step, ContainerUpdateStep::kAwaitingRecoveryHealth);
   EXPECT_EQ(progress.state.update_error, "Container create failed (exit 125)");
   EXPECT_TRUE(progress.state.removed);
-  ASSERT_EQ(cli.calls().size(), 9u);
+  ASSERT_EQ(cli.calls().size(), 10u);
   EXPECT_EQ(cli.calls()[6], TagBack());
   EXPECT_EQ(cli.calls()[7], InspectArgs(ContainerTool::kDocker, "magician"));
   EXPECT_EQ(cli.calls()[8].front(), "run");
@@ -1563,10 +1582,11 @@ TEST(MagicanContainerUpdate, AFailedHealthWaitRollsBackToThePreviousImage) {
   FakeCreateHost host;
   RecordingPorts ports({});
   ScriptedCli cli(ContainerTool::kDocker,
-                  {Exited(0),
-                   Exited(0, "running|" + std::string(kImage) +
-                             "|2026-12-07T00:00:00Z|sha256:new\n"),
-                   Exited(0), Exited(0), Exited(0)});
+                  {Exited(0), Exited(0, ReplacementOutput()), Exited(0),
+                   Exited(0), Exited(0),
+                   Exited(0, base::StrCat({"running|", kImage,
+                                           "|recovered|sha256:old|restored-id|",
+                                           "$UPDATE_LABEL\n"}))});
   ContainerUpdateProgress awaited = AwaitedHealth();
   const ContainerUpdateProgress progress = RecoverContainerUpdate(
       cli, host, DefaultCreate(), std::move(awaited.state),
@@ -1576,11 +1596,11 @@ TEST(MagicanContainerUpdate, AFailedHealthWaitRollsBackToThePreviousImage) {
   EXPECT_EQ(progress.state.update_error,
             "Health check timed out after 120s");
   EXPECT_EQ(progress.state.rollback_tag, kRollbackTag);
-  ASSERT_EQ(cli.calls().size(), 5u);
+  ASSERT_EQ(cli.calls().size(), 6u);
   EXPECT_EQ(cli.calls()[0], TagBack());
   EXPECT_EQ(cli.calls()[1], InspectArgs(ContainerTool::kDocker, "magician"));
-  EXPECT_EQ(cli.calls()[2], (Args{"stop", "magician"}));
-  EXPECT_EQ(cli.calls()[3], (Args{"rm", "magician"}));
+  EXPECT_EQ(cli.calls()[2], (Args{"stop", kNewContainerId}));
+  EXPECT_EQ(cli.calls()[3], (Args{"rm", kNewContainerId}));
   EXPECT_EQ(cli.calls()[4].front(), "run");
   EXPECT_EQ(ports.probes, 0);
   EXPECT_TRUE(host.pauses.empty());
@@ -1592,8 +1612,9 @@ TEST(MagicanContainerUpdate, AFailedHealthWaitRollsBackToThePreviousImage) {
 // (updater.rs:238-241).
 TEST(MagicanContainerUpdate, RecoveryLeavesAnotherImagesContainer) {
   FakeCreateHost host;
-  ScriptedCli cli(ContainerTool::kDocker,
-                  {Exited(0), Exited(0, "running|other:1|2026|x\n")});
+  ScriptedCli cli(
+      ContainerTool::kDocker,
+      {Exited(0), Exited(0, ReplacementOutput("operator", "other-container"))});
   ContainerUpdateProgress awaited = AwaitedHealth();
   const ContainerUpdateProgress progress = RecoverContainerUpdate(
       cli, host, DefaultCreate(), std::move(awaited.state),
@@ -1616,7 +1637,7 @@ TEST(MagicanContainerUpdate, RecoveryLeavesAnotherImagesContainer) {
 TEST(MagicanContainerUpdate, AFailedRecoveryNamesThePreviousImageAndNoKey) {
   FakeCreateHost host;
   ScriptedCli cli(ContainerTool::kDocker,
-                  {Exited(0), Exited(0, RunningOutput()),
+                  {Exited(0), Exited(0, ReplacementOutput()),
                    Exited(1, KeyBearingOutput(), KeyBearingOutput())});
   ContainerUpdateProgress awaited = AwaitedHealth();
   const ContainerUpdateProgress progress = RecoverContainerUpdate(
@@ -1630,43 +1651,147 @@ TEST(MagicanContainerUpdate, AFailedRecoveryNamesThePreviousImageAndNoKey) {
                         "container failed (exit 1). Previous image: ") +
                 kRollbackTag);
   ASSERT_EQ(cli.calls().size(), 3u);
-  EXPECT_EQ(cli.calls()[2], (Args{"stop", "magician"}));
+  EXPECT_EQ(cli.calls()[2], (Args{"stop", kNewContainerId}));
   EXPECT_EQ(progress.answer.error().find("sk-open"), std::string::npos);
   EXPECT_EQ(progress.answer.error().find("OPENAI"), std::string::npos);
 }
 
-// Apple Container: its record has no image id, so the tag names the recorded
-// reference (updater.rs:169-177), and each step asks the system first.
-TEST(MagicanContainerUpdate, AppleTagsTheRecordedReference) {
+std::string AppleUpdateRecord(std::string_view digest,
+                              std::string_view status,
+                              std::string_view label = "") {
+  return base::StrCat(
+      {R"([{"status":")", status, R"(","configuration":{"creationDate":1234,)",
+       R"("image":{"reference":")", kImage, R"(","descriptor":{"digest":")",
+       digest, R"("}},"labels":{")", kContainerUpdateLabel, R"(":")", label,
+       R"("}}}])"});
+}
+
+constexpr char kAppleOldDigest[] =
+    "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+constexpr char kAppleNewDigest[] =
+    "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+std::string AppleInspectedImage(std::string_view digest) {
+  return base::StrCat(
+      {R"([{"configuration":{"descriptor":{"digest":")", digest, R"("}}}])"});
+}
+
+TEST(MagicanContainerUpdate, AppleRefusesAMovedTagBeforeThePull) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kAppleContainer,
+                  {Exited(0, AppleInspectedImage(kAppleNewDigest))});
+  const auto previous = ParseAppleRecord(
+      "magician", AppleUpdateRecord(kAppleOldDigest, "running"));
+  ASSERT_TRUE(previous.has_value());
+  const auto progress =
+      StartContainerUpdate(cli, host, ports, RuntimeConfig(), DefaultCreate(),
+                           *previous, [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kFinished);
+  EXPECT_FALSE(progress.answer.has_value());
+  EXPECT_EQ(cli.calls(), (std::vector<Args>{{"image", "inspect", kImage}}));
+}
+
+TEST(MagicanContainerUpdate, AppleChecksTheSavedDescriptorBeforePulling) {
   FakeCreateHost host;
   host.program = base::FilePath("/opt/homebrew/bin/container");
   RecordingPorts ports({});
-  const std::string record =
-      std::string(R"([{"status":"running","configuration":)")
-      R"("image":{"reference":")" + std::string(kImage) +
-      R"("},"creationDate":"2026-12-01T00:00:00Z"}])";
-  ScriptedCli cli(ContainerTool::kAppleContainer,
-                  {Exited(0), Exited(0), Exited(0), Exited(0), Exited(0),
-                   Exited(0, "host.container.internal\n"), Exited(0, record),
-                   Exited(0), Exited(0), Exited(0)});
-  ContainerRecord previous = Running();
-  previous.image_id.clear();
-  const ContainerUpdateProgress progress = StartContainerUpdate(
-      cli, host, ports, RuntimeConfig(), DefaultCreate(), previous,
-      [] { return ReadBothKeys(); });
+  const std::string record = AppleUpdateRecord(kAppleOldDigest, "running");
+  const auto previous = ParseAppleRecord("magician", record);
+  ASSERT_TRUE(previous.has_value());
+  const std::string image = AppleInspectedImage(kAppleOldDigest);
+  ScriptedCli cli(
+      ContainerTool::kAppleContainer,
+      {Exited(0, image), Exited(0), Exited(0), Exited(0, image), Exited(0),
+       Exited(0), Exited(0), Exited(0, "host.container.internal\n"),
+       Exited(0, record), Exited(0),
+       Exited(0, AppleUpdateRecord(kAppleOldDigest, "stopped")), Exited(0),
+       Exited(0),
+       Exited(0,
+              AppleUpdateRecord(kAppleNewDigest, "running", "$UPDATE_LABEL"))});
+  const ContainerUpdateProgress progress =
+      StartContainerUpdate(cli, host, ports, RuntimeConfig(), DefaultCreate(),
+                           *previous, [] { return ReadBothKeys(); });
   EXPECT_EQ(progress.step, ContainerUpdateStep::kAwaitingHealth);
-  ASSERT_EQ(cli.calls().size(), 10u);
-  EXPECT_EQ(cli.calls()[0], (Args{"system", "status"}));
-  EXPECT_EQ(cli.calls()[1], (Args{"image", "tag", kImage, kRollbackTag}));
-  EXPECT_EQ(cli.calls()[2], (Args{"system", "status"}));
-  EXPECT_EQ(cli.calls()[3], (Args{"image", "pull", kImage}));
-  EXPECT_EQ(cli.calls()[4], (Args{"system", "status"}));
-  EXPECT_EQ(cli.calls()[5], (Args{"system", "dns", "list", "--quiet"}));
-  EXPECT_EQ(cli.calls()[6], (Args{"inspect", "magician"}));
-  EXPECT_EQ(cli.calls()[7], (Args{"stop", "magician"}));
-  EXPECT_EQ(cli.calls()[8], (Args{"rm", "magician"}));
-  EXPECT_EQ(cli.calls()[9].front(), "run");
+  EXPECT_EQ(progress.state.health_target.image_id, kAppleNewDigest);
+  ASSERT_EQ(cli.calls().size(), 14u);
+  EXPECT_EQ(cli.calls()[0], (Args{"image", "inspect", kImage}));
+  EXPECT_EQ(cli.calls()[2], (Args{"image", "tag", kImage, kRollbackTag}));
+  EXPECT_EQ(cli.calls()[3], (Args{"image", "inspect", kRollbackTag}));
+  EXPECT_EQ(cli.calls()[5], (Args{"image", "pull", kImage}));
+  EXPECT_EQ(cli.calls()[9], (Args{"stop", "magician"}));
+  EXPECT_EQ(cli.calls()[11], (Args{"rm", "magician"}));
+  EXPECT_EQ(cli.calls()[12].front(), "run");
   ExpectNoValueOnArgv(cli);
+}
+
+constexpr char kManagedPublishes[] =
+    R"({"3002/tcp":[{"HostIp":"127.0.0.1","HostPort":"3002"}],)"
+    R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})";
+
+TEST(MagicanContainerUpdate, PreflightOccupantIsNeverStoppedByRecovery) {
+  FakeCreateHost host;
+  RecordingPorts ports({PortConflict(3002, {})});
+  const std::string occupant = ReplacementOutput("operator", "other-container");
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0), Exited(0), Exited(0, RunningOutput()), Exited(0),
+                   Exited(0), Exited(0, occupant), Exited(0, kManagedPublishes),
+                   Exited(0), Exited(0, occupant)});
+  const auto progress =
+      StartContainerUpdate(cli, host, ports, RuntimeConfig(), DefaultCreate(),
+                           Running(), [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kFinished);
+  EXPECT_FALSE(progress.answer.has_value());
+  ASSERT_EQ(cli.calls().size(), 9u);
+  EXPECT_EQ(cli.calls()[3], (Args{"stop", kOldContainerId}));
+  EXPECT_EQ(cli.calls()[4], (Args{"rm", kOldContainerId}));
+  EXPECT_EQ(cli.calls()[7], TagBack());
+  EXPECT_EQ(cli.calls()[8], InspectArgs(ContainerTool::kDocker, "magician"));
+}
+
+TEST(MagicanContainerUpdate, RefusesADifferentOriginBeforeChangingTheTag) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  RuntimeConfig config;
+  config.engine_base_url = "http://127.0.0.1:4000";
+  ScriptedCli cli(ContainerTool::kDocker, {});
+  const auto progress =
+      StartContainerUpdate(cli, host, ports, config, DefaultCreate(), Running(),
+                           [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kFinished);
+  EXPECT_FALSE(progress.answer.has_value());
+  EXPECT_TRUE(cli.calls().empty());
+}
+
+TEST(MagicanContainerUpdate,
+     SettlementProbesTheReplacementThenItsPublishedPorts) {
+  FakeCreateHost host;
+  ScriptedCli cli(
+      ContainerTool::kDocker,
+      {Exited(0, ReplacementOutput()), Exited(0, "200"),
+       Exited(0, kManagedPublishes), Exited(0, ReplacementOutput())});
+  EXPECT_TRUE(SettleContainerUpdate(cli, host, RuntimeConfig(), DefaultCreate(),
+                                    AwaitedHealth(),
+                                    [] { return ReadBothKeys(); })
+                  .has_value());
+  ASSERT_EQ(cli.calls().size(), 4u);
+  EXPECT_EQ(cli.calls()[1][0], "exec");
+  EXPECT_EQ(cli.calls()[1][1], kNewContainerId);
+  EXPECT_EQ(cli.calls()[1].back(), "http://127.0.0.1:3002/health");
+}
+
+TEST(MagicanContainerUpdate, LostReplacementRestoresTagWithoutAnotherTask) {
+  FakeCreateHost host;
+  const std::string occupant = ReplacementOutput("operator", "other-container");
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0, occupant), Exited(0), Exited(0, occupant)});
+  const auto result =
+      SettleContainerUpdate(cli, host, RuntimeConfig(), DefaultCreate(),
+                            AwaitedHealth(), [] { return ReadBothKeys(); });
+  EXPECT_FALSE(result.has_value());
+  ASSERT_EQ(cli.calls().size(), 3u);
+  EXPECT_EQ(cli.calls()[1], TagBack());
+  EXPECT_EQ(cli.calls()[2], InspectArgs(ContainerTool::kDocker, "magician"));
 }
 
 }  // namespace

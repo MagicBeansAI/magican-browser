@@ -227,16 +227,19 @@ struct ContainerRecord {
   // the CLI prints each. Never parsed: the update compares two readings of
   // it (container_update.h). Empty when there is none.
   std::string created_at;
-  // Docker's .Image, the id of the image the container runs. Apple
-  // Container's record has none (apple.rs:468), so it is always empty there.
+  // Docker's .Image or Apple Container's configuration.image.descriptor.digest.
   std::string image_id;
+  // Docker's immutable container ID. Apple's ID is the container name.
+  std::string container_id;
+  std::string update_label;
 };
 
-// A successful `docker inspect --format` (docker.rs:330-355): four `|`
+inline constexpr char kContainerUpdateLabel[] =
+    "ai.magicbeans.magican.backend-update";
+
+// A successful `docker inspect --format` (docker.rs:330-355): six `|`
 // fields, each trimmed, in order the state, the image reference, the
-// creation time and the image id. The state is read as ParseDockerInspect
-// reads it; a missing field is empty, and so is an empty image id, which is
-// Tauri's None.
+// creation time, image ID, container ID, and update label.
 ContainerRecord ParseDockerRecord(std::string_view out);
 
 // A successful `container inspect` (apple.rs:375-384, 433-470): JSON, the
@@ -244,9 +247,8 @@ ContainerRecord ParseDockerRecord(std::string_view out);
 // reads it, with its fixed error; then configuration.image.reference (or, as
 // Tauri's chain falls back: configuration.image,
 // configuration.imageReference, image, Config.Image) and
-// configuration.creationDate (or created, createdAt, Created). Only those
-// leave the output: the rest describes the container's environment, which
-// holds the API keys. The record has no image id.
+// configuration.creationDate (or created, createdAt, Created), the image
+// descriptor digest and the update label. The environment is never returned.
 base::expected<ContainerRecord, std::string> ParseAppleRecord(
     std::string_view name,
     std::string_view out);

@@ -233,6 +233,11 @@ std::vector<std::string> ContainerRunArgs(
     const std::vector<std::string>& keyring_args,
     const base::FilePath& env_file) {
   std::vector<std::string> args = {"run", "-d", "--name", config.name};
+  if (!config.update_label.empty()) {
+    args.push_back("--label");
+    args.push_back(
+        base::StrCat({kContainerUpdateLabel, "=", config.update_label}));
+  }
   if (tool == ContainerTool::kDocker) {
     args.push_back("--restart");
     args.push_back("unless-stopped");
@@ -850,43 +855,24 @@ ContainerStartResult RecreateManagedContainer(ContainerCli& cli,
 // The image update's managed entry points (container_update.h) live here,
 // as RecreateManagedContainer does: they read the keys with the one reader
 // :core has (ContainerCreateKeyAccess).
-ContainerUpdateProgress StartManagedContainerUpdate(
-    ContainerCli& cli,
-    const base::FilePath& program,
-    const RuntimeConfig& config,
-    const base::FilePath& home,
-    const ContainerRecord& previous) {
+ContainerResult RunManagedContainerUpdate(ContainerCli& cli,
+                                          const base::FilePath& program,
+                                          const RuntimeConfig& config,
+                                          const base::FilePath& home,
+                                          const ContainerRecord& previous) {
   SystemContainerCreateHost host(program, InstallPrefix(home),
                                  SupportDirectory(home));
   SystemPortOps ports;
   const ContainerCreateConfig create =
       ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home));
-  ContainerUpdateProgress progress = StartContainerUpdate(
-      cli, host, ports, config, create, previous,
-      [&home] { return ContainerCreateKeyAccess::ReadManaged(home); });
-  // What the recovery, and the service's health wait, need of the steps
-  // that are not finished.
-  progress.state.config = config;
-  progress.state.home = home;
-  return progress;
-}
-
-ContainerUpdateProgress RecoverManagedContainerUpdate(
-    ContainerUpdateProgress replaced,
-    std::string health_error) {
-  // Copies, before the state is moved below.
-  const RuntimeConfig config = replaced.state.config;
-  const base::FilePath home = replaced.state.home;
-  const ContainerTool tool = DetectContainerTool();
-  const base::FilePath program = ResolveToolProgram(tool);
-  SystemContainerCli cli(tool, program);
-  SystemContainerCreateHost host(program, InstallPrefix(home),
-                                 SupportDirectory(home));
-  const ContainerCreateConfig create =
-      ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home));
-  return RecoverContainerUpdate(
-      cli, host, create, std::move(replaced.state), std::move(health_error),
-      [&home] { return ContainerCreateKeyAccess::ReadManaged(home); });
+  const auto read_keys = [&home] {
+    return ContainerCreateKeyAccess::ReadManaged(home);
+  };
+  return SettleContainerUpdate(
+      cli, host, config, create,
+      StartContainerUpdate(cli, host, ports, config, create, previous,
+                           read_keys),
+      read_keys);
 }
 
 base::expected<base::FilePath, std::string> InstallContainerRuntime(

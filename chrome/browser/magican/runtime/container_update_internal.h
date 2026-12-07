@@ -25,7 +25,7 @@ namespace magican::runtime {
 using ContainerUpdateKeysReader =
     base::FunctionRef<base::expected<ContainerApiKeys, std::string>()>;
 
-// StartManagedContainerUpdate (container_update.h), whose admission is the
+// RunManagedContainerUpdate (container_update.h), whose admission is the
 // caller's as well. Blocking.
 ContainerUpdateProgress StartContainerUpdate(
     ContainerCli& cli,
@@ -36,8 +36,7 @@ ContainerUpdateProgress StartContainerUpdate(
     const ContainerRecord& previous,
     ContainerUpdateKeysReader read_keys);
 
-// RecoverManagedContainerUpdate (container_update.h), for the create
-// `create` of `state`'s configuration. Blocking.
+// Recover using the original tool, configuration and API-key reader.
 ContainerUpdateProgress RecoverContainerUpdate(
     ContainerCli& cli,
     ContainerCreateHost& host,
@@ -45,6 +44,14 @@ ContainerUpdateProgress RecoverContainerUpdate(
     ContainerUpdateState replaced,
     std::string health_error,
     ContainerUpdateKeysReader read_keys);
+
+// Wait for the specific replacement, then perform and verify any recovery.
+ContainerResult SettleContainerUpdate(ContainerCli& cli,
+                                      ContainerCreateHost& host,
+                                      const RuntimeConfig& config,
+                                      const ContainerCreateConfig& create,
+                                      ContainerUpdateProgress progress,
+                                      ContainerUpdateKeysReader read_keys);
 
 }  // namespace magican::runtime
 

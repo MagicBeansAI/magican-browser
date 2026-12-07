@@ -174,11 +174,8 @@ class RuntimeLifecycleService {
   // as every mutation, held through two health waits at most. `all` then
   // owes the app half, which is slice 6 and until then answers Tauri's text
   // for a check that found nothing; `app` answers that at once and changes
-  // nothing. `url_loader_factory` runs the health waits.
-  void RunUpdate(
-      UpdateType type,
-      scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
-      ReplyCallback callback);
+  // nothing.
+  void RunUpdate(UpdateType type, ReplyCallback callback);
 
   // This Mac's local remote-device Settings. The read coalesces like status.
   // A switch runs with the runtime owner and lease through tunnel verification
@@ -222,20 +219,10 @@ class RuntimeLifecycleService {
                                      ReplyCallback callback);
   void UninstallLeased(UninstallRequest request, ReplyCallback callback);
   void SaveEnvironmentValueLeased(EnvValueEdit edit, ReplyCallback callback);
-  void RunUpdateLeased(UpdateType type,
-                       Factory factory,
-                       ReplyCallback callback);
-  // Where a blocking part of the image update leaves it: answered, or
-  // waiting for the backend's health, which decides the next part.
-  void OnUpdateProgress(Factory factory,
-                        UpdateType type,
-                        ReplyCallback callback,
-                        ContainerUpdateProgress progress);
-  void OnUpdateHealth(Factory factory,
-                      UpdateType type,
-                      ReplyCallback callback,
-                      ContainerUpdateProgress progress,
-                      HealthResult health);
+  void RunUpdateLeased(UpdateType type, ReplyCallback callback);
+  void OnContainerUpdateDone(UpdateType type,
+                             ReplyCallback callback,
+                             ContainerResult result);
   void SetConnectRouteLeased(ConnectRouteSelection selection,
                              Factory factory,
                              ReplyCallback callback);

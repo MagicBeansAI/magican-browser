@@ -29,10 +29,11 @@ namespace {
 
 using Args = std::vector<std::string>;
 
-// container_info's four fields (docker.rs:302). The fourth, the image id, is
-// the image update's record (container_update.h).
+// The fields the update reads from the Docker container record.
 constexpr char kDockerFormat[] =
-    "{{.State.Status}}|{{.Config.Image}}|{{.Created}}|{{.Image}}";
+    "{{.State.Status}}|{{.Config.Image}}|{{.Created}}|{{.Image}}|{{.Id}}|"
+    "{{with .Config.Labels}}"
+    "{{index . \"ai.magicbeans.magican.backend-update\"}}{{end}}";
 
 ToolResult Exited(int code, std::string out = "", std::string err = "") {
   ToolResult result;
@@ -412,8 +413,7 @@ TEST(MagicanContainerRuntime, DockerRecordReadsAllFourFields) {
   EXPECT_EQ(record.created_at, "2026");
   EXPECT_TRUE(record.image_id.empty());
 
-  // Three fields, as every earlier test scripts the CLI: no image id, so
-  // the update tags the recorded reference.
+  // The read parser also handles older, shorter records.
   record = ParseDockerRecord("running|img|x");
   EXPECT_EQ(record.status, ContainerStatus::kRunning);
   EXPECT_EQ(record.image, "img");
@@ -427,13 +427,13 @@ TEST(MagicanContainerRuntime, DockerRecordReadsAllFourFields) {
 }
 
 TEST(MagicanContainerRuntime, AppleRecordKeepsTheImageAndTheCreationDate) {
-  // configuration.image.reference and configuration.creationDate are read;
-  // the environment, which holds the API keys, and the other fields are not.
+  // Read the descriptor and creation time without copying the environment.
   const base::expected<ContainerRecord, std::string> record = ParseAppleRecord(
       "magician",
       R"([{"status":{"state":"running"},)"
-      R"("configuration":{"image":{"reference":"ghcr.io/x/magician:latest"},)"
-      R"("creationDate":"2026-12-02T10:20:30Z",)"
+      R"("configuration":{"image":{"reference":"ghcr.io/x/magician:latest",)"
+      R"("descriptor":{"digest":"sha256:old"}},"creationDate":1234.25,)"
+      R"("labels":{"ai.magicbeans.magican.backend-update":"update-1"},)"
       R"("initProcess":{"environment":[)"
       R"("OPENAI_API_KEY=sk-test-0123456789abcdef"]}},)"
       R"("created":"not the creation date",)"
@@ -441,9 +441,9 @@ TEST(MagicanContainerRuntime, AppleRecordKeepsTheImageAndTheCreationDate) {
   ASSERT_TRUE(record.has_value());
   EXPECT_EQ(record->status, ContainerStatus::kRunning);
   EXPECT_EQ(record->image, "ghcr.io/x/magician:latest");
-  EXPECT_EQ(record->created_at, "2026-12-02T10:20:30Z");
-  // Apple Container's record has no image id (apple.rs:468).
-  EXPECT_TRUE(record->image_id.empty());
+  EXPECT_EQ(record->created_at, "1234.25");
+  EXPECT_EQ(record->image_id, "sha256:old");
+  EXPECT_EQ(record->update_label, "update-1");
 
   // Tauri's chains (apple.rs:448-459), each link once.
   struct Case {
