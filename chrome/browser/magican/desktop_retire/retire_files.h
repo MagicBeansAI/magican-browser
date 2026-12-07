@@ -86,7 +86,6 @@ bool OnReadOnlyVolume(const base::FilePath& path);
 // Copies `moved.backup` back to `moved.original` with mode 0644, replacing
 // whatever is there only when `overwrite`. False when the backup is gone or
 // the original exists and `overwrite` is false.
-bool RestoreFromBackup(const MovedPlist& moved, bool overwrite);
 
 // The marker's state as PlanRetirement reads it. A run/ folder that does
 // not exist yet counts as available when its parent exists (it is created
@@ -113,7 +112,6 @@ bool WriteOwnerMarker(OwnerMarker marker,
 // did not exist is unlinked, except the Apps marker, which the Apps store
 // cannot unlink: it is written `desktop`, which Desktop reads the same as a
 // missing marker (apps_owner_replay.rs). Creates no folder but run/.
-bool RestoreOwnerMarker(const MarkerPrior& prior);
 
 // Writes `contents` to the clean-quit marker the supervisor watches
 // (runtime::DesktopQuitMarkerPath), creating its folder.

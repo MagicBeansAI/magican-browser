@@ -51,10 +51,8 @@ inline constexpr char kRecordFile[] = "desktop-retire.json";
 inline constexpr char kBackupDirectory[] = "backup";
 
 // Command-line switches. --magican-keep-desktop skips retirement for this
-// run (coexistence checkpoints, dev machines). --magican-restore-desktop
-// runs the rollback instead.
+// run (coexistence checkpoints, dev machines).
 inline constexpr char kKeepDesktopSwitch[] = "magican-keep-desktop";
-inline constexpr char kRestoreDesktopSwitch[] = "magican-restore-desktop";
 
 // "Not Now" asks again after this long.
 inline constexpr base::TimeDelta kAskAgainAfter = base::Hours(24);
@@ -139,12 +137,8 @@ enum class RetireState {
   // "Not Now": asked again after kAskAgainAfter.
   kDeclined,
   kDone,
-  // --magican-restore-desktop restored everything. Nothing of retirement
-  // runs again, not even a silent marker write, until the record is
-  // deleted (Fable r1 #3).
+  // A legacy rollback suppresses retirement.
   kRolledBack,
-  // A rollback that left something to restore: suppressed like kRolledBack,
-  // and the next --magican-restore-desktop resumes it (Fable r1 #2).
   kRollbackPartial,
 };
 
@@ -416,22 +410,6 @@ ConsentContent UnverifiedNoticeFor(const RetirePlan& plan);
 inline constexpr size_t kMaxListedCopies = 3;
 
 ConsentContent ConsentContentFor(const RetirePlan& plan, bool desktop_running);
-
-// What rollback does with `record`, in order.
-// The markers go back first, so no Desktop can start under `browser`
-// markers; the agent plists are restored as files only (launchd loads them
-// at the next login), and the backend, whose supervisor may launch Desktop
-// after its boot grace, is reloaded last (Fable r1 #1).
-enum class RollbackStep {
-  kRestoreMarkers,
-  kPutBackBundles,
-  kRestoreLoginItem,
-  kRestoreLegacyAgent,
-  kUnregisterLoginItem,
-  kRestoreBackendPlist,
-  kRestartBrowser,
-};
-std::vector<RollbackStep> PlanRollback(const RetireRecord& record);
 
 // One hidden login item. An enabled SMAppService registration is removed
 // only after that item is installed. call_register stays false: that

@@ -450,30 +450,6 @@ TEST(DesktopRetirePlanTest, AskRules) {
   EXPECT_EQ(ShouldAsk(record, now), PromptDecision::kAsk);
 }
 
-TEST(DesktopRetirePlanTest, RollbackUndoesWhatWasRecorded) {
-  RetireRecord record;
-  record.state = RetireState::kDone;
-  EXPECT_TRUE(PlanRollback(record).empty());
-  record.trashed.push_back({base::FilePath("/Applications/Magican.app"),
-                            base::FilePath("/t/M.app")});
-  record.login_item = MovedPlist{base::FilePath("/l"), base::FilePath("/b")};
-  record.backend_plist = MovedPlist{base::FilePath("/p"), base::FilePath("/q")};
-  record.markers.push_back(
-      {OwnerMarker::kRuntimeLifecycle, base::FilePath("/m"), std::nullopt});
-  record.registered_login_item = true;
-  // Markers first, the backend last (Fable r1 #1).
-  EXPECT_EQ(
-      PlanRollback(record),
-      (std::vector<RollbackStep>{
-          RollbackStep::kRestoreMarkers, RollbackStep::kPutBackBundles,
-          RollbackStep::kRestoreLoginItem, RollbackStep::kUnregisterLoginItem,
-          RollbackStep::kRestoreBackendPlist, RollbackStep::kRestartBrowser}));
-  record.state = RetireState::kRollbackPartial;
-  EXPECT_FALSE(PlanRollback(record).empty()) << "a partial rollback resumes";
-  record.state = RetireState::kRolledBack;
-  EXPECT_TRUE(PlanRollback(record).empty());
-}
-
 TEST(DesktopRetirePlanTest, ARollbackSuppressesEverything) {
   Footprint footprint;
   footprint.markers = AllMarkers(std::nullopt);

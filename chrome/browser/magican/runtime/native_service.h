@@ -14,7 +14,6 @@
 #include <vector>
 
 #include "base/files/file_path.h"
-#include "base/functional/function_ref.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "chrome/browser/magican/runtime/host_prerequisites.h"
@@ -26,8 +25,7 @@
 namespace magican::runtime {
 
 // supervisor_args (native_runtime.rs:1062-1080) as the browser records them:
-// the runtime config only. D5: the browser never records itself as
-// --desktop-app, so the supervisor keeps relaunching Tauri.
+// the runtime config only.
 std::vector<std::string> BrowserSupervisorArgs(
     const base::FilePath& runtime_root);
 
@@ -35,16 +33,10 @@ std::vector<std::string> BrowserSupervisorArgs(
 std::vector<std::pair<std::string, std::vector<std::string>>> SplitFlags(
     const std::vector<std::string>& args);
 
-// merge_supervisor_args (native_runtime.rs:944-998).
+// Replace the recorded config path, keeping other arguments opaque.
 std::vector<std::string> MergeSupervisorArgs(
     const std::vector<std::string>& recorded,
-    const std::vector<std::string>& candidate,
-    base::FunctionRef<bool(const base::FilePath&)> bundle_exists,
-    base::FunctionRef<bool(const base::FilePath&)> preferred);
-
-// is_applications_bundle (native_runtime.rs:937-942).
-bool IsApplicationsBundle(const base::FilePath& bundle,
-                          const base::FilePath& home);
+    const std::vector<std::string>& candidate);
 
 // xml_escape and xml_unescape (native_runtime.rs:1047-1055,1628-1635).
 std::string XmlEscape(std::string_view value);

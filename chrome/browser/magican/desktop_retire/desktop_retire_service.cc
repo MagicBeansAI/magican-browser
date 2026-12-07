@@ -38,7 +38,7 @@ constexpr base::TimeDelta kDialogDelay = base::Seconds(3);
 // The owner-gated services never wait longer than this for the first pass.
 constexpr base::TimeDelta kStartFallback = base::Seconds(10);
 
-// Writes that rollback depends on finish before the browser exits.
+// Retirement writes finish before the browser exits.
 constexpr base::TaskTraits kRetireTraits = {
     base::MayBlock(), base::TaskPriority::USER_VISIBLE,
     base::TaskShutdownBehavior::BLOCK_SHUTDOWN};
@@ -60,7 +60,6 @@ struct FirstPass {
   Footprint footprint;
   RetirePlan plan;
   PromptDecision ask = PromptDecision::kNever;
-  bool rollback = false;
   RunResult result;
 };
 
@@ -72,18 +71,13 @@ RetirePaths CurrentPaths() {
       base::apple::OuterBundlePath(), env->GetVar(kQuitMarkerVar));
 }
 
-FirstPass RunFirstPass(BundleProbe probe, bool rollback) {
+FirstPass RunFirstPass(BundleProbe probe) {
   FirstPass pass;
-  pass.rollback = rollback;
   pass.paths = CurrentPaths();
   if (pass.paths.home.empty()) {
     return pass;
   }
   MacRetireOs os;
-  if (rollback) {
-    pass.result = RunRollback(pass.paths, os);
-    return pass;
-  }
   pass.footprint = CollectFootprint(probe, pass.paths, os);
   WriteRelaunchGuard(pass.footprint, pass.paths);
   RetirePlan plan = PlanRetirement(pass.footprint);
@@ -164,21 +158,6 @@ void OnFirstPass(scoped_refptr<StartHolder> start,
                  base::RepeatingClosure restart,
                  FirstPass pass) {
   RunStartOnce(std::move(start));
-  if (pass.rollback) {
-    if (!pass.result.failures.empty()) {
-      ShowRetireNotice(pass.result.record_failed
-                           ? "Magican couldn't save its changes"
-                           : "The old Magican was only partly restored",
-                       pass.result.failures);
-    } else if (pass.result.rolled_back) {
-      // Nothing starts the old app here (Fable r1 #1): say how it starts.
-      ShowRestoredNotice();
-    }
-    if (pass.result.restart_browser) {
-      restart.Run();
-    }
-    return;
-  }
   if (!pass.result.failures.empty()) {
     // A silent run shows nothing; these are for the log, names only.
     LOG(WARNING) << "Magican: " << pass.result.failures.size()
@@ -209,13 +188,8 @@ void MaybeStart(base::OnceClosure start_owned_services,
                 base::RepeatingClosure restart) {
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
-  const bool rollback = command_line.HasSwitch(kRestoreDesktopSwitch);
-  // Off until the cutover (P2-12 and the signed checkpoint): then nothing of
-  // Desktop is read, changed or asked about, and no owner marker is written.
-  // A rollback is never gated, so a cutover can always be undone.
   if (command_line.HasSwitch(kKeepDesktopSwitch) ||
-      (!rollback && !base::FeatureList::IsEnabled(
-                        chrome::features::kMagicanRetireDesktop))) {
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanRetireDesktop)) {
     std::move(start_owned_services).Run();
     return;
   }
@@ -226,7 +200,7 @@ void MaybeStart(base::OnceClosure start_owned_services,
   scoped_refptr<base::SequencedTaskRunner> runner =
       base::ThreadPool::CreateSequencedTaskRunner(kRetireTraits);
   runner->PostTaskAndReplyWithResult(
-      FROM_HERE, base::BindOnce(&RunFirstPass, ProbeDesktopApps(), rollback),
+      FROM_HERE, base::BindOnce(&RunFirstPass, ProbeDesktopApps()),
       base::BindOnce(&OnFirstPass, std::move(start), runner,
                      std::move(restart)));
 }

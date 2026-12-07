@@ -109,15 +109,8 @@ class FakeOs : public RetireOs {
     }
     return to;
   }
-  bool PutBack(const TrashedBundle& bundle) override {
-    return !base::PathExists(bundle.from) && base::Move(bundle.to, bundle.from);
-  }
   bool RegisterLoginItem() override {
     ++register_calls;
-    return true;
-  }
-  bool UnregisterLoginItem() override {
-    ++unregister_calls;
     return true;
   }
   runtime::LaunchctlRunner& Launchctl() override { return launchctl; }
@@ -133,7 +126,6 @@ class FakeOs : public RetireOs {
   bool trash_works = true;
   int quit_calls = 0;
   int register_calls = 0;
-  int unregister_calls = 0;
   FakeLaunchctl launchctl;
 
  private:
@@ -503,104 +495,6 @@ TEST_F(DesktopRetireRunnerTest, DeclineIsRecordedAndChangesNothing) {
   EXPECT_EQ(ShouldAsk(record, now_ + base::Hours(1)), PromptDecision::kWait);
   EXPECT_TRUE(base::PathExists(paths_.login_item_plist));
   EXPECT_EQ(MarkerContents(OwnerMarker::kRuntimeLifecycle), std::nullopt);
-}
-
-TEST_F(DesktopRetireRunnerTest, RollbackRestoresTheOldApp) {
-  const base::FilePath desktop =
-      MakeBundle(home_.Append("Applications/Magican.app"), kDesktopBundleId);
-  WriteLoginItem(desktop);
-  WriteBackend(desktop);
-  ASSERT_TRUE(base::CreateDirectory(root_.Append("run")));
-  ASSERT_TRUE(
-      base::WriteFile(root_.Append("run/edge-client.owner"), "tauri\n"));
-  ASSERT_TRUE(Retire().failures.empty());
-  ASSERT_FALSE(base::PathExists(desktop));
-
-  // The backend, whose supervisor may launch the old app, comes back only
-  // after the markers have (Fable r1 #1).
-  std::optional<std::string> host_marker_at_backend_start = "unset";
-  os_->launchctl.on_backend_bootstrap = base::BindLambdaForTesting([&] {
-    host_marker_at_backend_start = MarkerContents(OwnerMarker::kHostGateway);
-  });
-  const size_t calls_before = os_->launchctl.calls.size();
-  const RunResult result = RunRollback(paths_, *os_);
-  EXPECT_TRUE(result.failures.empty()) << result.failures.front();
-  EXPECT_TRUE(result.restart_browser);
-  EXPECT_TRUE(result.rolled_back) << "the closing notice is shown";
-  EXPECT_EQ(host_marker_at_backend_start, std::nullopt);
-  // The login item is restored as a file only: nothing starts the old app
-  // while this browser still holds :3017.
-  for (size_t i = calls_before; i < os_->launchctl.calls.size(); ++i) {
-    EXPECT_EQ(os_->launchctl.calls[i].find(paths_.login_item_plist.value()),
-              std::string::npos)
-        << os_->launchctl.calls[i];
-  }
-  EXPECT_TRUE(base::PathExists(desktop));
-  EXPECT_TRUE(IsDesktopLoginItem(*Read(paths_.login_item_plist)));
-  EXPECT_TRUE(SupervisesDesktop(*Read(paths_.backend_plist)));
-  EXPECT_EQ(MarkerContents(OwnerMarker::kRuntimeLifecycle), std::nullopt);
-  EXPECT_EQ(MarkerContents(OwnerMarker::kHostGateway), std::nullopt);
-  EXPECT_EQ(MarkerContents(OwnerMarker::kEdgeClient), "tauri\n");
-  // The Apps store cannot unlink: Desktop reads `desktop` as absent.
-  EXPECT_EQ(MarkerContents(OwnerMarker::kAppsOwner), "desktop\n");
-  EXPECT_EQ(os_->unregister_calls, 1);
-
-  const std::optional<RetireRecord> record = ReadRecord(paths_.support);
-  ASSERT_TRUE(record);
-  EXPECT_EQ(record->state, RetireState::kRolledBack);
-  EXPECT_EQ(ShouldAsk(record, now_), PromptDecision::kNever);
-  EXPECT_TRUE(record->markers.empty());
-  EXPECT_TRUE(record->trashed.empty());
-  // A second rollback does nothing.
-  EXPECT_FALSE(RunRollback(paths_, *os_).restart_browser);
-
-  // Nor does an ordinary start, even with the old app gone again: the
-  // markers are never handed back silently (Fable r1 #3).
-  ASSERT_TRUE(base::DeletePathRecursively(desktop));
-  ASSERT_TRUE(base::DeleteFile(paths_.login_item_plist));
-  const Footprint after = CollectFootprint(BundleProbe(), paths_, *os_);
-  EXPECT_TRUE(PlanRetirement(after).empty());
-  EXPECT_FALSE(RelaunchGuardNeeded(after));
-  EXPECT_EQ(MarkerContents(OwnerMarker::kHostGateway), std::nullopt);
-}
-
-TEST_F(DesktopRetireRunnerTest, APartialRollbackIsKeptAndResumed) {
-  // DMG case: the recorded path holds the browser at retirement time.
-  const base::FilePath app_path = home_.Append("Applications/Magican.app");
-  MakeBundle(app_path, kBrowserBundleId);
-  WriteBackend(app_path);
-  ASSERT_TRUE(Retire().failures.empty());
-
-  // Restored before the old app is reinstalled: supervision must wait.
-  RunResult result = RunRollback(paths_, *os_);
-  EXPECT_FALSE(result.failures.empty());
-  EXPECT_FALSE(SupervisesDesktop(*Read(paths_.backend_plist)));
-  std::optional<RetireRecord> record = ReadRecord(paths_.support);
-  ASSERT_TRUE(record);
-  EXPECT_EQ(record->state, RetireState::kRollbackPartial);
-  EXPECT_TRUE(record->backend_plist);
-  EXPECT_TRUE(record->markers.empty()) << "the markers are already back";
-  // Suppressed meanwhile: no silent handover, no dialog.
-  EXPECT_TRUE(
-      PlanRetirement(CollectFootprint(BundleProbe(), paths_, *os_)).empty());
-  EXPECT_EQ(ShouldAsk(record, now_), PromptDecision::kNever);
-
-  // The old app is reinstalled; the next restore finishes the job.
-  ASSERT_TRUE(base::DeletePathRecursively(app_path));
-  MakeBundle(app_path, kDesktopBundleId);
-  result = RunRollback(paths_, *os_);
-  EXPECT_TRUE(result.failures.empty()) << result.failures.front();
-  EXPECT_TRUE(SupervisesDesktop(*Read(paths_.backend_plist)));
-  record = ReadRecord(paths_.support);
-  ASSERT_TRUE(record);
-  EXPECT_EQ(record->state, RetireState::kRolledBack);
-}
-
-TEST_F(DesktopRetireRunnerTest, RollbackWithoutARecordIsReported) {
-  const RunResult result = RunRollback(paths_, *os_);
-  ASSERT_EQ(result.failures.size(), 1u);
-  EXPECT_FALSE(result.restart_browser);
-  EXPECT_FALSE(ReadRecord(paths_.support));
 }
 
 TEST_F(DesktopRetireRunnerTest, AnUnwritableRecordStopsBeforeAnyChange) {

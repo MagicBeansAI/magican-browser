@@ -168,7 +168,7 @@ base::expected<std::pair<std::string, bool>, std::string> PackageSummary(
 bool PathStartsWith(const base::FilePath& path, const base::FilePath& base);
 
 // SourceInstall::new's checks and arguments (source_install.rs:31-76), run
-// by /bin/bash with the `prepare` stage and --desktop-running, as
+// by /bin/bash with the `prepare` stage, as
 // prepare_source_install does (native_runtime.rs:298-304).
 base::expected<std::vector<std::string>, std::string> SourceInstallArgs(
     const base::FilePath& checkout,

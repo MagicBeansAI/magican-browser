@@ -223,17 +223,6 @@ std::optional<base::FilePath> MacRetireOs::MoveToTrash(
   return base::apple::NSURLToFilePath(trashed);
 }
 
-bool MacRetireOs::PutBack(const TrashedBundle& bundle) {
-  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  NSFileManager* files = NSFileManager.defaultManager;
-  NSString* from = base::apple::FilePathToNSString(bundle.from);
-  NSString* to = base::apple::FilePathToNSString(bundle.to);
-  if ([files fileExistsAtPath:from] || ![files fileExistsAtPath:to]) {
-    return false;
-  }
-  return [files moveItemAtPath:to toPath:from error:nil];
-}
-
 bool MacRetireOs::RegisterLoginItem() {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const base::FilePath bundle =
@@ -257,10 +246,6 @@ bool MacRetireOs::RegisterLoginItem() {
     os::NoteMacLoginItemAdopted();
   }
   return adopted;
-}
-
-bool MacRetireOs::UnregisterLoginItem() {
-  return [SMAppService.mainAppService unregisterAndReturnError:nil];
 }
 
 runtime::LaunchctlRunner& MacRetireOs::Launchctl() {
@@ -303,17 +288,6 @@ void ShowUnverifiedNotice(const ConsentContent& content) {
       l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_UNVERIFIED_TITLE));
   alert.informativeText =
       base::SysUTF16ToNSString(base::JoinString(lines, u"\n\n"));
-  [alert addButtonWithTitle:l10n_util::GetNSString(IDS_APP_OK)];
-  [alert runModal];
-}
-
-void ShowRestoredNotice() {
-  NSAlert* alert = [[NSAlert alloc] init];
-  alert.alertStyle = NSAlertStyleInformational;
-  alert.messageText = base::SysUTF16ToNSString(
-      l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_RESTORED_TITLE));
-  alert.informativeText = base::SysUTF16ToNSString(
-      l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_RESTORED));
   [alert addButtonWithTitle:l10n_util::GetNSString(IDS_APP_OK)];
   [alert runModal];
 }

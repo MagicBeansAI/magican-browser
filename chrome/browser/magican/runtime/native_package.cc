@@ -568,8 +568,7 @@ base::expected<std::vector<std::string>, std::string> SourceInstallArgs(
       "--data-dir",
       data_root.value(),
       "--prefix",
-      prefix.value(),
-      "--desktop-running"};
+      prefix.value()};
 }
 
 std::vector<std::string> PackageInstallerArgs(const base::FilePath& root,

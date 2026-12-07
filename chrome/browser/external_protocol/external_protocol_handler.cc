@@ -92,6 +92,7 @@ constexpr auto kDeniedSchemes = base::MakeFixedFlatSet<std::string_view>({
     "hcp",
     "ie.http",
     "javascript",
+    "magican-desktop",
     "mk",
     "ms-help",
     "nntp",
@@ -188,6 +189,10 @@ void LaunchUrlWithoutSecurityCheckWithDelegate(
     content::WebContents* web_contents,
     content::WeakDocumentPtr initiator_document,
     ExternalProtocolHandler::Delegate* delegate) {
+  if (url.SchemeIs(chrome::kMagicanDesktopScheme) ||
+      url.SchemeIs(chrome::kMagicanScheme)) {
+    return;
+  }
   if (delegate) {
     delegate->LaunchUrlWithoutSecurityCheck(url, web_contents);
     return;
@@ -541,6 +546,10 @@ void ExternalProtocolHandler::LaunchUrl(
 ) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M161);
 
+  if (url.SchemeIs(chrome::kMagicanDesktopScheme)) {
+    return;
+  }
+
   // Disable anti-flood protection if the user is invoking a bookmark or
   // navigating directly using the omnibox.
   if (!g_accept_requests &&
@@ -602,6 +611,11 @@ void ExternalProtocolHandler::LaunchUrl(
     }
   }
 #endif
+
+  // Native Magican links have no external fallback.
+  if (url.SchemeIs(chrome::kMagicanScheme)) {
+    return;
+  }
 
   // Shell integration code below doesn't work on Android - default handler
   // checks are instead handled through the InterceptNavigationDelegate. See

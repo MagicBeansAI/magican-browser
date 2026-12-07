@@ -85,10 +85,8 @@ class RetireOs {
   virtual std::optional<base::FilePath> MoveToTrash(
       const base::FilePath& bundle) = 0;
   // Moves `bundle.to` back to `bundle.from`; false when `from` is taken.
-  virtual bool PutBack(const TrashedBundle& bundle) = 0;
   // The browser as a login item (SMAppService.mainAppService).
   virtual bool RegisterLoginItem() = 0;
-  virtual bool UnregisterLoginItem() = 0;
   virtual runtime::LaunchctlRunner& Launchctl() = 0;
   virtual uid_t Uid() = 0;
 };
@@ -144,8 +142,6 @@ struct RunResult {
   bool aborted = false;
   // The abort was a record that could not be saved.
   bool record_failed = false;
-  // A rollback that restored everything (state kRolledBack).
-  bool rolled_back = false;
 };
 
 // Runs `plan` (made from `footprint`) and records it. Each step re-checks
@@ -178,16 +174,6 @@ bool WriteRelaunchGuard(const Footprint& footprint, const RetirePaths& paths);
 bool RecordDeclined(const std::optional<RetireRecord>& record,
                     const RetirePaths& paths,
                     base::Time now);
-
-// --magican-restore-desktop. Markers first, then the bundles, the agent
-// plists as files (launchd loads them at the next login), the browser's
-// login item, and the backend last (Fable r1 #1). Each restored item leaves
-// the record, which is saved after every step: the state is kRolledBack
-// only when nothing is left, otherwise kRollbackPartial, which a later run
-// resumes (Fable r1 #2). A missing record is reported as a failure; one
-// already rolled back does nothing. `restart_browser` when a marker was
-// restored.
-RunResult RunRollback(const RetirePaths& paths, RetireOs& os);
 
 }  // namespace magican::desktop_retire
 

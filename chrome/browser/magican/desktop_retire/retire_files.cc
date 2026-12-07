@@ -379,23 +379,6 @@ bool OnReadOnlyVolume(const base::FilePath& path) {
          (volume.f_flags & MNT_RDONLY);
 }
 
-bool RestoreFromBackup(const MovedPlist& moved, bool overwrite) {
-  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  const std::optional<std::string> contents =
-      ReadSmallRegularFile(moved.backup, kPlistLimit);
-  if (!contents) {
-    return false;
-  }
-  struct stat existing = {};
-  if (!overwrite && lstat(moved.original.value().c_str(), &existing) == 0) {
-    return false;
-  }
-  if (!base::CreateDirectory(moved.original.DirName())) {
-    return false;
-  }
-  return AtomicReplaceFile(moved.original, *contents, 0644);
-}
-
 MarkerState ReadOwnerMarker(OwnerMarker marker,
                             const base::FilePath& support,
                             const base::FilePath& root,
@@ -434,20 +417,6 @@ bool WriteOwnerMarker(OwnerMarker marker,
       marker, OwnerMarkerPath(marker, support, root, app_data),
       std::optional<std::string_view>(contents),
       /*create_parent=*/marker == OwnerMarker::kRuntimeLifecycle);
-}
-
-bool RestoreOwnerMarker(const MarkerPrior& prior) {
-  if (prior.contents && prior.contents->empty()) {
-    // An empty marker cannot be written through the Apps store; for a run
-    // marker it reads as absent anyway.
-    return SetMarkerFile(prior.marker, prior.path, std::nullopt,
-                         /*create_parent=*/false);
-  }
-  return SetMarkerFile(prior.marker, prior.path,
-                       prior.contents
-                           ? std::optional<std::string_view>(*prior.contents)
-                           : std::nullopt,
-                       /*create_parent=*/false);
 }
 
 bool WriteQuitMarker(const base::FilePath& marker, std::string_view contents) {
