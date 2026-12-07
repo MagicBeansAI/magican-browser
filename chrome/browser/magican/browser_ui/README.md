@@ -39,3 +39,17 @@ entry already adopted by Desktop retirement and removes both its own modern
 and legacy entries when the user turns the preference off. Missing or invalid
 preferences leave the login setting alone. Changes apply while the browser is
 running.
+
+### Everyday Magic hosts
+
+`--enable-features=MagicanEverydayMagic` enables the Everyday Magic Feed
+and Ear mounts on the packaged regular-profile UI. The existing Magican
+toolbar entry opens the side panel. Choose Ear in the panel's view switch.
+The Ear's path is `/everyday-magic/ear`. That document is outside the
+Thread binding path and cannot create child frames in the panel.
+
+`/_magican/everyday-magic.txt` is a presentation marker for the current
+document. It returns `feed` for Home or Feed and `panel` or `ear` for
+the relevant document in the browser-owned Magican panel. Other documents
+get an empty marker. The authenticated Magician session still governs all
+offers and owner actions.

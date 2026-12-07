@@ -60,6 +60,7 @@
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/memory/self_deleting.h"
+#include "chrome/browser/magican/browser_ui/browser_ui.h"
 #include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
@@ -511,6 +512,31 @@ bool MagicanSidePanelCoordinator::AllowNavigation(
     content::NavigationHandle& handle,
     bool is_start) {
   const GURL& url = handle.GetURL();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  const bool from_ear =
+      magican::browser_ui::IsEverydayMagicEarDocument(*handle.GetWebContents());
+  if (from_ear && !handle.IsInPrimaryMainFrame()) {
+    return false;
+  }
+  if (url.path() == magican::browser_ui::kEverydayMagicEarPath &&
+      chrome::IsPackagedMagicanUiUrl(url)) {
+    const auto* primary = handle.GetWebContents()->GetPrimaryMainFrame();
+    const bool returning_from_login =
+        primary && primary->GetLastCommittedURL().path() == "/login" &&
+        IsAllowedNavigationUrl(GetUiOrigin(), primary->GetLastCommittedURL());
+    return IsSupported(browser_->GetProfile()) &&
+           chrome::IsPackagedMagicanUiUrl(GetUiOrigin()) &&
+           base::FeatureList::IsEnabled(
+               chrome::features::kMagicanEverydayMagic) &&
+           handle.IsInPrimaryMainFrame() && !url.has_query() && !url.has_ref() &&
+           (!handle.IsRendererInitiated() || handle.HasUserGesture() ||
+            from_ear || returning_from_login);
+  }
+  if (from_ear && !IsAllowedNavigationUrl(GetUiOrigin(), url) &&
+      !handle.HasUserGesture() && handle.IsRendererInitiated()) {
+    return false;
+  }
+#endif
   if (IsAllowedPanelNavigationUrl(
           GetUiOrigin(), url,
           base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3))) {
@@ -591,6 +617,12 @@ content::WebContents* MagicanSidePanelCoordinator::HandleOpenURLFromTab(
     return source;
   }
   if (params.url.is_valid() && params.url.SchemeIsHTTPOrHTTPS()) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    if (magican::browser_ui::IsEverydayMagicEarDocument(*source) &&
+        !params.user_gesture) {
+      return nullptr;
+    }
+#endif
     OpenInBrowserTab(params.url, params.user_gesture);
   }
   return nullptr;
@@ -661,6 +693,11 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
     return;
   }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (navigation_handle->HasCommitted() &&
+      navigation_handle->GetURL().path() ==
+          magican::browser_ui::kEverydayMagicEarPath) {
+    click_.reset();
+  }
   if (ThreadBindingEnabled() && navigation_handle->HasCommitted()) {
     UpdateThreadDocument(*navigation_handle);
   }
@@ -711,6 +748,9 @@ MagicanSidePanelCoordinator::CreateMagicanWebView(
   MagicanSidePanelTag::CreateForWebContents(contents,
                                             weak_factory_.GetWeakPtr());
   Observe(contents);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  magican::browser_ui::SetEverydayMagicPanel(*contents, true);
+#endif
   web_view->LoadInitialURL(initial_url,
                            views::WebView::HttpsUpgradePolicy::kNoUpgrade);
   MaybeMarkSidePanel(contents);
@@ -852,6 +892,13 @@ void MagicanSidePanelCoordinator::DidGetUserInteraction(
       (event.GetModifiers() & blink::WebInputEvent::kFromDebugger)) {
     return;
   }
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (web_contents() &&
+      magican::browser_ui::IsEverydayMagicEarDocument(*web_contents())) {
+    click_.reset();
+    return;
+  }
+#endif
   // Input with a subframe present never arms: the activation must be the
   // panel document's own (re-check, Important).
   if (PanelHasSubframe()) {
@@ -1038,6 +1085,9 @@ void MagicanSidePanelCoordinator::DetachObservedWebContents() {
   side_panel_marked_ = false;
   if (content::WebContents* contents = web_contents()) {
     contents->RemoveUserData(MagicanSidePanelTag::UserDataKey());
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    magican::browser_ui::SetEverydayMagicPanel(*contents, false);
+#endif
     Observe(nullptr);
   }
   ClearPendingPush();
@@ -1450,8 +1500,10 @@ void MagicanSidePanelCoordinator::OnEntryShown(SidePanelEntry* entry) {
     case SidePanelOpenTrigger::kComboboxSelected:
     case SidePanelOpenTrigger::kAppMenu:
     case SidePanelOpenTrigger::kOverflowMenu:
-      if (!web_contents() || web_contents()->GetLastCommittedURL().path() !=
-                                 "/loom") {
+      if (!web_contents() ||
+          (web_contents()->GetLastCommittedURL().path() != "/loom" &&
+           !magican::browser_ui::IsEverydayMagicEarDocument(
+               *web_contents()))) {
         CaptureActiveThreadTab();
       }
       break;

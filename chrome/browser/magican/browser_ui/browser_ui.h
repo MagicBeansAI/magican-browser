@@ -10,7 +10,18 @@
 #include "content/public/browser/webui_config.h"
 #include "content/public/browser/web_ui_controller.h"
 
+namespace content {
+class WebContents;
+}
+
 namespace magican::browser_ui {
+
+inline constexpr char kEverydayMagicEarPath[] = "/everyday-magic/ear";
+
+// Marks WebContents owned by the existing Magican side panel. Used only for
+// presentation admission, independent of native Thread binding authority.
+void SetEverydayMagicPanel(content::WebContents& contents, bool is_panel);
+bool IsEverydayMagicEarDocument(const content::WebContents& contents);
 
 // An exact asset wins. Unknown paths can fall back to the SPA document only
 // when they look like a client route, never an API or generated asset path.
