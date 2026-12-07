@@ -6,7 +6,9 @@ module chrome.mojom;
 
 // Document-scoped theme publish. Separate from MagicanThreadBinding, which
 // stays read-only. The browser admits the primary main frame of the
-// validated Magician UI origin and accepts only baked theme ids.
+// validated Magician UI origin. SetTheme accepts only baked theme ids.
+// PublishAppearance carries the computed token snapshot and the saved
+// motion level to the desktop helper. It does not change the frame theme.
 interface MagicanThemeObserver {
   OnPreferenceChanged();
 };
@@ -14,6 +16,9 @@ interface MagicanThemeObserver {
 interface MagicanTheme {
   Probe() => (bool admitted);
   SetTheme(string theme_id);
+  // `motion` is "full", "calm", or "still". Token keys are the theme-sync
+  // names. The browser and the helper both bound the map.
+  PublishAppearance(string name, map<string, string> tokens, string motion);
   GetPreference() => (string theme_id, string auto_family);
   SetPreference(string theme_id, string auto_family);
   ObservePreference(pending_remote<MagicanThemeObserver> observer);

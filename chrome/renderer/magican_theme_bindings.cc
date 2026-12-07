@@ -8,7 +8,9 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
+#include "base/containers/flat_map.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "chrome/common/magican_features.h"
@@ -34,7 +36,7 @@ constexpr size_t kMaxThemeIdLength = 64;
 // Adds theme.setTheme on the existing window.magican object when that
 // object is absent or is a plain object without its own theme property.
 constexpr char kInstallTheme[] = R"js(
-  (setTheme, getPreference, setPreference) => {
+  (setTheme, getPreference, setPreference, publishAppearance) => {
     const existing = window.magican;
     let root = existing;
     if (existing == null) {
@@ -59,6 +61,12 @@ constexpr char kInstallTheme[] = R"js(
       setTheme(id) {
         if (typeof id === 'string') {
           setTheme(id);
+        }
+      },
+      publishAppearance(name, tokens, motion) {
+        if (typeof name === 'string' && tokens && typeof tokens === 'object' &&
+            typeof motion === 'string') {
+          publishAppearance(name, tokens, motion);
         }
       },
     });
@@ -144,6 +152,7 @@ void ThemeBindings::Install(bool admitted) {
   v8::Local<v8::Function> set_theme;
   v8::Local<v8::Function> get_preference;
   v8::Local<v8::Function> set_preference;
+  v8::Local<v8::Function> publish_appearance;
   if (!gin::CreateFunctionTemplate(
            isolate, base::BindRepeating(&ThemeBindings::SetTheme,
                                         weak_factory_.GetWeakPtr()))
@@ -158,7 +167,12 @@ void ThemeBindings::Install(bool admitted) {
            isolate, base::BindRepeating(&ThemeBindings::SetPreference,
                                         weak_factory_.GetWeakPtr()))
            ->GetFunction(context)
-           .ToLocal(&set_preference)) {
+           .ToLocal(&set_preference) ||
+      !gin::CreateFunctionTemplate(
+           isolate, base::BindRepeating(&ThemeBindings::PublishAppearance,
+                                        weak_factory_.GetWeakPtr()))
+           ->GetFunction(context)
+           .ToLocal(&publish_appearance)) {
     return;
   }
   v8::Local<v8::Script> script;
@@ -168,8 +182,8 @@ void ThemeBindings::Install(bool admitted) {
       !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
     return;
   }
-  std::array<v8::Local<v8::Value>, 3> args = {set_theme, get_preference,
-                                              set_preference};
+  std::array<v8::Local<v8::Value>, 4> args = {
+      set_theme, get_preference, set_preference, publish_appearance};
   v8::Local<v8::Value> installed;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())
@@ -197,6 +211,47 @@ void ThemeBindings::SetTheme(gin::Arguments* arguments) {
     return;
   }
   remote_->SetTheme(id);
+}
+
+void ThemeBindings::PublishAppearance(gin::Arguments* arguments) {
+  std::string name;
+  v8::Local<v8::Value> tokens_value;
+  std::string motion;
+  if (!arguments->GetNext(&name) || !arguments->GetNext(&tokens_value) ||
+      !arguments->GetNext(&motion) || !tokens_value->IsObject() ||
+      tokens_value->IsArray() || name.size() > kMaxThemeIdLength ||
+      (motion != "full" && motion != "calm" && motion != "still") ||
+      !remote_.is_connected()) {
+    return;
+  }
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
+  v8::HandleScope handles(isolate);
+  v8::TryCatch try_catch(isolate);
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::Object> token_object = tokens_value.As<v8::Object>();
+  v8::Local<v8::Array> names;
+  if (!token_object->GetOwnPropertyNames(context).ToLocal(&names) ||
+      names->Length() == 0 || names->Length() > 64) {
+    return;
+  }
+  std::vector<std::pair<std::string, std::string>> pairs;
+  pairs.reserve(names->Length());
+  for (uint32_t i = 0; i < names->Length(); ++i) {
+    v8::Local<v8::Value> key;
+    v8::Local<v8::Value> value;
+    std::string key_text;
+    std::string value_text;
+    if (!names->Get(context, i).ToLocal(&key) ||
+        !token_object->Get(context, key).ToLocal(&value) ||
+        !gin::ConvertFromV8(isolate, key, &key_text) ||
+        !gin::ConvertFromV8(isolate, value, &value_text) ||
+        key_text.size() > 64 || value_text.size() > 512) {
+      return;
+    }
+    pairs.emplace_back(std::move(key_text), std::move(value_text));
+  }
+  remote_->PublishAppearance(
+      name, base::flat_map<std::string, std::string>(std::move(pairs)), motion);
 }
 
 void ThemeBindings::GetPreference(gin::Arguments* arguments) {

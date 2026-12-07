@@ -9,12 +9,14 @@
 #include <utility>
 
 #include "base/command_line.h"
+#include "base/containers/flat_map.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/self_deleting.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "chrome/browser/magican/helpers/helper_appearance.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/themes/theme_service.h"
@@ -122,6 +124,18 @@ class ThemeDocument final
       return;
     }
     service->SetMagicanTheme(theme_id);
+  }
+
+  // The admitted page's computed tokens and saved motion level. This does
+  // not change the frame theme. The helper stores the snapshot for the Orb.
+  void PublishAppearance(
+      const std::string& name,
+      const base::flat_map<std::string, std::string>& tokens,
+      const std::string& motion) override {
+    if (!IsAdmittedThemeDocument(render_frame_host()) || !limiter_.Allow()) {
+      return;
+    }
+    ::magican::helpers::QueueHelperAppearance(name, tokens, motion);
   }
 
   void GetPreference(GetPreferenceCallback reply) override {

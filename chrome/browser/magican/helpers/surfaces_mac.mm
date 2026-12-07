@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/helpers/surfaces_mac.h"
 
+#include "chrome/browser/magican/helpers/helper_appearance.h"
+
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreFoundation/CoreFoundation.h>
@@ -1775,7 +1777,19 @@ void NoteAssistMenuOpen(bool open);
       }
       bounded[word] = value;
     }
-    NSDictionary* updated = @{@"name" : name, @"tokens" : [bounded copy]};
+    NSString* carried =
+        base::apple::ObjCCast<NSString>(HelperTheme()[@"motion"]);
+    const bool keep_motion =
+        carried && ([carried isEqualToString:@"full"] ||
+                    [carried isEqualToString:@"calm"] ||
+                    [carried isEqualToString:@"still"]);
+    NSDictionary* updated =
+        keep_motion ? @{
+          @"name" : name,
+          @"tokens" : [bounded copy],
+          @"motion" : carried,
+        }
+                    : @{@"name" : name, @"tokens" : [bounded copy]};
     if (![updated isEqual:HelperTheme()]) {
       HelperTheme() = updated;
       [NSNotificationCenter.defaultCenter
@@ -1804,6 +1818,12 @@ void NoteAssistMenuOpen(bool open);
       return nil;
     }
     _subscriptions[handler] = event;
+    if ([event isEqualToString:@"app-theme-changed"]) {
+      id retained = _latest[event];
+      if (retained) {
+        [self sendEvent:event payload:retained];
+      }
+    }
     if ([event isEqualToString:@"overlay-draw-shape"]) {
       NSArray* pending = _latest[@"draw-shapes"];
       [_latest removeObjectForKey:@"draw-shapes"];
@@ -3217,12 +3237,54 @@ void NoteAssistMenuOpen(bool open) {
   SetAssistMenuOpen(open);
 }
 
+Message ApplyHelperAppearance(const Message& request) {
+  CHECK(NSThread.isMainThread);
+  const auto& params = request.payload;
+  const std::string* name = params.FindString("name");
+  const std::string* motion = params.FindString("motion");
+  const base::DictValue* tokens = params.FindDict("tokens");
+  if (!name || !motion || !tokens || params.size() != 3 ||
+      !HelperAppearanceName(*name) || !HelperAppearanceMotion(*motion) ||
+      tokens->empty() || tokens->size() > 64) {
+    return Failure(request, "invalid_helper_appearance");
+  }
+  NSMutableDictionary<NSString*, NSString*>* bounded =
+      [[NSMutableDictionary alloc] init];
+  for (const auto [key, value] : *tokens) {
+    const std::string* text = value.GetIfString();
+    if (!text || !HelperAppearanceTokenKey(key) ||
+        !HelperAppearanceTokenValue(*text)) {
+      return Failure(request, "invalid_helper_appearance");
+    }
+    bounded[base::SysUTF8ToNSString(key)] = base::SysUTF8ToNSString(*text);
+  }
+  if (bounded.count != tokens->size()) {
+    return Failure(request, "invalid_helper_appearance");
+  }
+  NSDictionary* updated = @{
+    @"name" : base::SysUTF8ToNSString(*name),
+    @"tokens" : [bounded copy],
+    @"motion" : base::SysUTF8ToNSString(*motion),
+  };
+  if (![updated isEqual:HelperTheme()]) {
+    HelperTheme() = updated;
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:kThemeNotification
+                      object:nil
+                    userInfo:updated];
+  }
+  return {Message::Kind::kResult, request.id, {}, {}};
+}
+
 Message HandleSurfaceRequest(
     const Message& request,
     const SurfaceStateCallback& emit_state,
     const base::RepeatingCallback<void(Message)>& emit_event) {
   CHECK(NSThread.isMainThread);
   const auto& params = request.payload;
+  if (request.name == "helper.appearance") {
+    return ApplyHelperAppearance(request);
+  }
   if (request.name == "desktop.ready") {
 #if defined(MAGICAN_HELPER_HAS_VOICE)
     if (params.empty() && HasSurfaceAssets(false)) {

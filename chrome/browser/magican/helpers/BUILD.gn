@@ -112,6 +112,7 @@ source_set("supervisor") {
     "checkpoint_capture_stage.h",
     "desktop_duties.cc",
     "desktop_duties.h",
+    "helper_appearance.h",
     "helper_permissions.cc",
     "helper_permissions.h",
     "host_speech_bridge.cc",
@@ -185,6 +186,7 @@ mac_app_bundle("helper_app") {
   sources = [
     "desktop_duties.h",
     "helper_main_mac.mm",
+    "helper_appearance.h",
     "host_speech_mac.h",
     "host_speech_mac.mm",
     "permission_preflight_mac.h",

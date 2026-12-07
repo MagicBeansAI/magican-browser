@@ -285,6 +285,7 @@ void Serve(const base::FilePath& path, int pid) {
         reply = voice->Handle(*request);
       } else if (request->name.starts_with("surface.") ||
                  request->name.starts_with("desktop.") ||
+                 request->name == "helper.appearance" ||
                  request->name == "hud.capture.complete") {
         // All window and WebKit state belongs to the AppKit thread. If it
         // stops responding, the browser's I/O deadline still ends the peer.

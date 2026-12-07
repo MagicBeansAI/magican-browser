@@ -48,6 +48,7 @@ if (is_mac) {
     ]
     deps = [
       ":palette",
+      "//chrome/browser/magican/helpers:supervisor",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/themes",
       "//chrome/common",

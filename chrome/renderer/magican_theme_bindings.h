@@ -42,6 +42,7 @@ class ThemeBindings final : public content::RenderFrameObserver,
   void Probe();
   void Install(bool admitted);
   void SetTheme(gin::Arguments* arguments);
+  void PublishAppearance(gin::Arguments* arguments);
   void GetPreference(gin::Arguments* arguments);
   void ReplyWithPreference(v8::Global<v8::Function> callback,
                            const std::string& theme_id,

@@ -6,6 +6,8 @@
 
 #include <utility>
 
+#include "chrome/browser/magican/helpers/helper_appearance.h"
+
 #include "base/check.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
@@ -42,6 +44,7 @@ struct Registration {
   PublishPendingApprovalCount count GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   scoped_refptr<base::SingleThreadTaskRunner> ui GUARDED_BY(lock);
+  std::optional<base::DictValue> appearance GUARDED_BY(lock);
 };
 
 Registration& GetRegistration() {
@@ -420,6 +423,48 @@ void PublishDesktopDutyQueue(scoped_refptr<DesktopDutyQueue> queue) {
 
 void PublishNotchDutyQueue(scoped_refptr<DesktopDutyQueue> queue) {
   PublishSurfaceDutyQueue(std::move(queue), /*notch_only=*/true);
+}
+
+bool QueueHelperAppearance(std::string name,
+                           base::flat_map<std::string, std::string> tokens,
+                           std::string motion) {
+  if (!HelperAppearanceName(name) || !HelperAppearanceMotion(motion) ||
+      tokens.empty() || tokens.size() > 64) {
+    return false;
+  }
+  base::DictValue token_dict;
+  for (const auto& [key, value] : tokens) {
+    if (!HelperAppearanceTokenKey(key) || !HelperAppearanceTokenValue(value)) {
+      return false;
+    }
+    token_dict.Set(key, value);
+  }
+  base::DictValue body;
+  body.Set("name", std::move(name));
+  body.Set("tokens", std::move(token_dict));
+  body.Set("motion", std::move(motion));
+
+  scoped_refptr<DesktopDutyQueue> queue;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    registration.appearance = body.Clone();
+    queue = registration.queue ? registration.queue : registration.notch_queue;
+  }
+  if (queue) {
+    queue->Push({"helper.appearance", std::move(body),
+                 base::TimeTicks::Now() + base::Seconds(2), {}});
+  }
+  return true;
+}
+
+std::optional<base::DictValue> RememberedHelperAppearance() {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  if (!registration.appearance) {
+    return std::nullopt;
+  }
+  return registration.appearance->Clone();
 }
 
 void RegisterScreenCaptureStager(ScreenCaptureStager stager) {

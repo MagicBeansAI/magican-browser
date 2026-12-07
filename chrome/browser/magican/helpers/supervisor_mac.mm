@@ -57,6 +57,7 @@
 #include "chrome/browser/magican/helpers/capture_upload.h"
 #include "chrome/browser/magican/helpers/checkpoint_capture_stage.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/helpers/helper_appearance.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
 #include "chrome/browser/magican/helpers/host_speech_bridge.h"
 #include "chrome/browser/magican/helpers/hud_overlay.h"
@@ -660,6 +661,15 @@ bool Supervise(Channel& channel,
   };
   if (connected) {
     connected = refresh_permissions();
+  }
+  // A fresh helper has an empty theme cache. Send the admitted snapshot
+  // before the Orb document reads get_app_theme. Later changes use the queue.
+  if (connected) {
+    if (auto appearance = RememberedHelperAppearance()) {
+      connected =
+          request_voice.Run("helper.appearance", std::move(*appearance))
+              .has_value();
+    }
   }
   if (connected && has_voice_duty) {
     settings::VoiceSettings config;
