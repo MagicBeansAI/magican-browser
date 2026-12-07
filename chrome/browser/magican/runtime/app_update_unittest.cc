@@ -177,6 +177,17 @@ TEST(MagicanAppUpdate, StateCarriesAppAndContainerResultsIndependently) {
   ASSERT_TRUE(offer.FindString("app_update_version"));
   EXPECT_EQ(*offer.FindString("app_update_version"), "158.0.8127.89");
   EXPECT_TRUE(offer.Find("app_update_error")->is_none());
+  EXPECT_EQ(update.FindBool("app_updates_configured"), false);
+  const AppUpdateAsset asset(base::Version("158.0.8127.89"),
+                             GURL("https://downloads.example/Magican.dmg"), 42,
+                             std::array<uint8_t, 32>{});
+  AppUpdateOfferMatch match;
+  match.version = "158.0.8127.89";
+  match.url = asset.url;
+  match.size = 42;
+  EXPECT_TRUE(SameAppUpdateOffer(asset, match));
+  match.size = 43;
+  EXPECT_FALSE(SameAppUpdateOffer(asset, match));
 }
 
 TEST(MagicanAppUpdate,

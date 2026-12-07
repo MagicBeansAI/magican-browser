@@ -90,8 +90,24 @@ constexpr char kNotAvailable[] = "This command is not available here.";
 // (:911,916).
 constexpr base::TimeDelta kConnectHealthTimeout = base::Seconds(12);
 constexpr base::TimeDelta kNativeHealthTimeout = base::Seconds(120);
-// perform_update's app half until it exists (R1 design, slice 6): Tauri's
-// text for a check that found nothing (updater.rs:285).
+constexpr char kOfferChanged[] = "The offered app update changed. Check again.";
+
+// The page's install reply. A manual download keeps the verified URL. A
+// restart tells the card to offer Restart to finish. Anything else is the
+// error string.
+Reply AppApplyReply(AppUpdateApplyResult result) {
+  if (result.manual_download.is_valid()) {
+    return Reply(base::Value(
+        base::DictValue()
+            .Set("manual_download_url", result.manual_download.spec())
+            .Set("app_update_error", std::move(result.error))
+            .Set("restart_pending", false)));
+  }
+  if (!result.restarting) {
+    return Reply(base::unexpected(std::move(result.error)));
+  }
+  return Reply(base::Value(base::DictValue().Set("restart_pending", true)));
+}
 
 // Every child runs under the watchdog, which waits on the child.
 constexpr base::TaskTraits kBlockingTraits = {
@@ -1233,24 +1249,11 @@ void RuntimeLifecycleService::Run(
       }
       return;
     case LifecycleCommand::kPerformAppUpdate:
-      AppUpdateService::Get().Apply(
-          std::move(url_loader_factory), {},
-          base::BindOnce(
-              [](ReplyCallback callback, AppUpdateApplyResult result) {
-                if (result.manual_download.is_valid()) {
-                  std::move(callback).Run(Reply(base::Value(
-                      base::DictValue()
-                          .Set("manual_download_url",
-                               result.manual_download.spec())
-                          .Set("app_update_error", std::move(result.error)))));
-                } else if (!result.restarting) {
-                  std::move(callback).Run(
-                      Reply(base::unexpected(std::move(result.error))));
-                } else {
-                  std::move(callback).Run(Reply(base::Value()));
-                }
-              },
-              std::move(callback)));
+      // No offer is attached to this call. The page uses
+      // ApplyOfferedAppUpdate, which refuses a release it did not show.
+      // Downloading here would install whatever the feed says now.
+      std::move(callback).Run(
+          Reply(base::unexpected(std::string(kOfferChanged))));
       return;
     case LifecycleCommand::kCheckForUpdates:
       if (!base::FeatureList::IsEnabled(chrome::features::kMagicanSelfUpdate)) {
@@ -1540,17 +1543,43 @@ void RuntimeLifecycleService::SaveEnvironmentValueLeased(
   }
 }
 
-void RuntimeLifecycleService::RunUpdate(UpdateType type,
-                                        Factory factory,
-                                        ReplyCallback callback) {
+void RuntimeLifecycleService::ApplyOfferedAppUpdate(AppUpdateOfferMatch offer,
+                                                    Factory factory,
+                                                    ReplyCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (type == UpdateType::kApp) {
-    Run(LifecycleCommand::kPerformAppUpdate, std::move(factory), {},
-        std::move(callback));
+  AppUpdateService::Get().Apply(
+      std::move(factory), {},
+      base::BindOnce(
+          [](ReplyCallback callback, AppUpdateApplyResult result) {
+            std::move(callback).Run(AppApplyReply(std::move(result)));
+          },
+          std::move(callback)),
+      /*expected_version=*/{}, std::move(offer));
+}
+
+void RuntimeLifecycleService::RunUpdate(
+    UpdateType type,
+    Factory factory,
+    std::optional<AppUpdateOfferMatch> app_offer,
+    ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (type != UpdateType::kContainer && !app_offer) {
+    std::move(callback).Run(
+        Reply(base::unexpected(std::string(kOfferChanged))));
     return;
   }
+  if (type == UpdateType::kApp) {
+    ApplyOfferedAppUpdate(std::move(*app_offer), std::move(factory),
+                          std::move(callback));
+    return;
+  }
+  std::optional<AppUpdateOfferMatch> after_image;
+  if (type == UpdateType::kAll) {
+    after_image = std::move(app_offer);
+  }
   RunContainerUpdate(type, std::move(factory), std::nullopt,
-                     ContainerUpdateSource::kManual, std::move(callback));
+                     ContainerUpdateSource::kManual, std::move(after_image),
+                     std::move(callback));
 }
 
 void RuntimeLifecycleService::RunOfferedContainerUpdate(
@@ -1558,6 +1587,7 @@ void RuntimeLifecycleService::RunOfferedContainerUpdate(
     ContainerUpdateSource source,
     base::OnceCallback<void(bool)> callback) {
   RunContainerUpdate(UpdateType::kContainer, {}, std::move(offer), source,
+                     /*app_offer=*/std::nullopt,
                      base::BindOnce(
                          [](base::OnceCallback<void(bool)> done, Reply reply) {
                            std::move(done).Run(reply.result.has_value());
@@ -1570,6 +1600,7 @@ void RuntimeLifecycleService::RunContainerUpdate(
     Factory factory,
     std::optional<ContainerUpdateOffer> offer,
     ContainerUpdateSource source,
+    std::optional<AppUpdateOfferMatch> app_offer,
     ReplyCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!base::FeatureList::IsEnabled(chrome::features::kMagicanSelfUpdate)) {
@@ -1582,10 +1613,11 @@ void RuntimeLifecycleService::RunContainerUpdate(
     return;
   }
   busy_ = true;
-  RunMutation(std::move(callback),
-              base::BindOnce(&RuntimeLifecycleService::RunUpdateLeased,
-                             weak_factory_.GetWeakPtr(), type,
-                             std::move(factory), std::move(offer), source));
+  RunMutation(
+      std::move(callback),
+      base::BindOnce(&RuntimeLifecycleService::RunUpdateLeased,
+                     weak_factory_.GetWeakPtr(), type, std::move(factory),
+                     std::move(offer), source, std::move(app_offer)));
 }
 
 void RuntimeLifecycleService::RunUpdateLeased(
@@ -1593,6 +1625,7 @@ void RuntimeLifecycleService::RunUpdateLeased(
     Factory factory,
     std::optional<ContainerUpdateOffer> offer,
     ContainerUpdateSource source,
+    std::optional<AppUpdateOfferMatch> app_offer,
     ReplyCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   // The worker owns the lease through replacement, health and rollback.
@@ -1608,20 +1641,27 @@ void RuntimeLifecycleService::RunUpdateLeased(
                          std::move(lease_)),
           base::BindOnce(&RuntimeLifecycleService::OnContainerUpdateDone,
                          weak_factory_.GetWeakPtr(), type, std::move(factory),
-                         std::move(callback)))) {
+                         std::move(app_offer), std::move(callback)))) {
     EndMutation();
   }
 }
 
-void RuntimeLifecycleService::OnContainerUpdateDone(UpdateType type,
-                                                    Factory factory,
-                                                    ReplyCallback callback,
-                                                    ContainerResult result) {
+void RuntimeLifecycleService::OnContainerUpdateDone(
+    UpdateType type,
+    Factory factory,
+    std::optional<AppUpdateOfferMatch> app_offer,
+    ReplyCallback callback,
+    ContainerResult result) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (result.has_value() && type == UpdateType::kAll) {
     EndMutation();
-    Run(LifecycleCommand::kPerformAppUpdate, std::move(factory), {},
-        std::move(callback));
+    if (!app_offer) {
+      std::move(callback).Run(
+          Reply(base::unexpected(std::string(kOfferChanged))));
+      return;
+    }
+    ApplyOfferedAppUpdate(std::move(*app_offer), std::move(factory),
+                          std::move(callback));
     return;
   }
   OnCommandDone(std::move(callback), FromContainer(std::move(result)));
@@ -1691,11 +1731,9 @@ void RuntimeLifecycleService::OnUpdateFacts(Factory factory,
                                             std::vector<std::string> local) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!has_runtime) {
-    if (AppUpdateService::FeedConfigured()) {
-      OnRemoteDigest(std::move(factory), {}, {}, {});
-    } else {
-      update_reads_.Finish(Reply(base::unexpected(kNoRuntime)));
-    }
+    // The app feed still answers, including when it is not configured.
+    // An empty container digest is not "No runtime available".
+    OnRemoteDigest(std::move(factory), {}, {}, {});
     return;
   }
   if (refused) {
@@ -1748,11 +1786,27 @@ void RuntimeLifecycleService::OnAppUpdateChecked(std::string image,
                                                  std::string remote_digest,
                                                  AppUpdateCheckState app) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  update_reads_.Finish(Reply(base::Value(
-      UpdateStateValue(local_digest, remote_digest, image, base::Time::Now(), app)
-          .Set(
-              "container_digest_checked",
-              IsSha256Digest(local_digest) && IsSha256Digest(remote_digest)))));
+  base::DictValue state =
+      UpdateStateValue(local_digest, remote_digest, image, base::Time::Now(),
+                       app)
+          .Set("container_digest_checked",
+               IsSha256Digest(local_digest) && IsSha256Digest(remote_digest));
+  if (std::optional<AppUpdateAsset> staged =
+          AppUpdateService::Get().StagedOffer()) {
+    // The card's Restart click must name the staged release, not a newer
+    // feed that arrived after the stage.
+    state.Set("restart_pending", true);
+    state.Set("has_app_update", true);
+    state.Set("app_update_version", staged->version.GetString());
+    state.Set("app_update_url", staged->url.spec());
+    state.Set("app_update_size", base::NumberToString(staged->size));
+    state.Set("app_update_sha256",
+              base::ToLowerASCII(base::HexEncode(staged->sha256)));
+    state.Set("app_update_error", base::Value());
+  } else {
+    state.Set("restart_pending", false);
+  }
+  update_reads_.Finish(Reply(base::Value(std::move(state))));
 }
 
 void RuntimeLifecycleService::RunSetup(LifecycleCommand command,

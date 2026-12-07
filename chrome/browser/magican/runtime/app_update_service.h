@@ -67,11 +67,18 @@ class AppUpdateService {
 
   void MaybeFinalizeOnStartup();
   void Check(Factory factory, CheckCallback callback);
+  // `expected_version` is the tray's optional pin. `expected_offer`, when
+  // set, is the release the page showed: version and artifact must both
+  // match the fresh signed feed, or Apply refuses before any download. An
+  // empty pin still restarts a staged app; a page offer restarts one only
+  // when it is that staged release.
   void Apply(Factory factory,
              Progress progress,
              ApplyCallback callback,
-             std::string expected_version = {});
+             std::string expected_version = {},
+             std::optional<AppUpdateOfferMatch> expected_offer = std::nullopt);
   bool RestartPending() const;
+  std::optional<AppUpdateAsset> StagedOffer() const;
 
  private:
   friend class base::NoDestructor<AppUpdateService>;
@@ -90,6 +97,7 @@ class AppUpdateService {
   void OnApplyCheck(Factory factory,
                     Progress progress,
                     std::string expected_version,
+                    std::optional<AppUpdateOfferMatch> expected_offer,
                     AppUpdateCheckState state);
   void OnPrepared(Factory factory,
                   Progress progress,
@@ -108,6 +116,9 @@ class AppUpdateService {
   ApplyCallback apply_;
   std::optional<AppUpdateInstall> download_install_;
   std::optional<AppUpdateAsset> download_asset_;
+  // The release being prepared, then the one waiting for a restart.
+  std::optional<AppUpdateAsset> pending_stage_;
+  std::optional<AppUpdateAsset> staged_;
   bool armed_ = false;
 };
 

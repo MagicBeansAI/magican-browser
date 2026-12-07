@@ -76,6 +76,14 @@ AppUpdateAsset& AppUpdateAsset::operator=(const AppUpdateAsset&) = default;
 AppUpdateAsset& AppUpdateAsset::operator=(AppUpdateAsset&&) = default;
 AppUpdateAsset::~AppUpdateAsset() = default;
 
+bool SameAppUpdateOffer(const AppUpdateAsset& asset,
+                        const AppUpdateOfferMatch& expected) {
+  return asset.version.IsValid() &&
+         asset.version.GetString() == expected.version &&
+         asset.url.is_valid() && asset.url == expected.url && asset.size > 0 &&
+         asset.size == expected.size && asset.sha256 == expected.sha256;
+}
+
 bool AppUpdateKeyConfigured(base::span<const uint8_t, 32> public_key) {
   return std::ranges::any_of(public_key,
                              [](uint8_t byte) { return byte != 0; });

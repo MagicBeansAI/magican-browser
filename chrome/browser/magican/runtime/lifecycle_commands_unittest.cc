@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -97,9 +98,8 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
             LifecycleCommand::kSaveEnvironmentValue);
   EXPECT_EQ(LifecycleCommandFromName("perform_update"),
             LifecycleCommand::kPerformUpdate);
-  // The app update's own command comes with that update (R1 design, slice 6).
-  EXPECT_FALSE(
-      LifecycleCommandFromName("perform_app_update").has_value());
+  EXPECT_EQ(LifecycleCommandFromName("perform_app_update"),
+            LifecycleCommand::kPerformAppUpdate);
   // It answers a value whole, so it is not ported (env_file.h).
   EXPECT_FALSE(
       LifecycleCommandFromName("reveal_environment_value").has_value());
@@ -134,6 +134,8 @@ TEST(MagicanLifecycleCommands, StateChangingCommandsNeedAClick) {
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kSaveEnvironmentValue));
   // It pulls an image and replaces the managed backend.
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kPerformUpdate));
+  // It downloads or restarts the release the page showed.
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kPerformAppUpdate));
 }
 
 // Settings' Environment card (Settings.svelte:1069,1171,1190,1217): the
@@ -349,9 +351,9 @@ TEST(MagicanLifecycleCommands, RecreateLoopbackTakesNothingButAClick) {
 }
 
 // perform_update {updateType} (commands.rs:1530-1537): "container", "app"
-// or "all", one key and nothing else, and a click, which only a valid call
-// spends. Tauri answers "Unknown update type" at run time; here another word
-// is an argument refusal, so it costs no click.
+// or "all". container is one key. app and all also carry the verified
+// offer. A click is spent only by a valid call. Both apply commands are
+// This Mac's: Run and Connect refuse them before a click.
 TEST(MagicanLifecycleCommands, PerformUpdateTakesItsTypeAndAClick) {
   const auto typed = [](const char* word) {
     return base::Value(base::DictValue().Set("updateType", word));
@@ -381,31 +383,81 @@ TEST(MagicanLifecycleCommands, PerformUpdateTakesItsTypeAndAClick) {
   const base::Value list(base::ListValue().Append("container"));
   EXPECT_FALSE(ParseUpdateTypeArgs(&list).has_value());
 
-  Activation activation{.granted = false};
-  EXPECT_EQ(Decide("perform_update", nullptr, activation),
-            base::unexpected(InvokeRefusal::kBadArguments));
-  EXPECT_EQ(Decide("perform_update", &empty, activation),
-            base::unexpected(InvokeRefusal::kBadArguments));
-  EXPECT_EQ(activation.consumed, 0);
-  EXPECT_EQ(Decide("perform_update", &container, activation),
-            base::unexpected(InvokeRefusal::kNeedsUserActivation));
-  EXPECT_EQ(activation.consumed, 1);
-  activation.granted = true;
-  EXPECT_EQ(Decide("perform_update", &app, activation),
-            LifecycleCommand::kPerformUpdate);
-  EXPECT_EQ(activation.consumed, 2);
-  // On This Mac's list too, from its own click (R1 design, section 6).
-  Activation unclicked{.granted = false};
-  EXPECT_EQ(DecideOnThisMac("perform_update", &all, unclicked),
-            base::unexpected(InvokeRefusal::kNeedsUserActivation));
-  unclicked.granted = true;
-  EXPECT_EQ(DecideOnThisMac("perform_update", &all, unclicked),
-            LifecycleCommand::kPerformUpdate);
-  // Not on Connect to a Magician, whose page changes nothing here.
-  EXPECT_EQ(Decide("perform_update", &container, activation,
-                   kConnectPageCommands, kConnectPlacements),
+  const base::Value offer(
+      base::DictValue()
+          .Set("version", "158.0.8127.89")
+          .Set("url", "https://downloads.example/Magican.dmg")
+          .Set("size", "42")
+          .Set("sha256", std::string(64, 'a')));
+  const base::Value app_offer(
+      base::DictValue()
+          .Set("updateType", "app")
+          .Set("version", "158.0.8127.89")
+          .Set("url", "https://downloads.example/Magican.dmg")
+          .Set("size", "42")
+          .Set("sha256", std::string(63, 'a')));
+  // One digit short of a digest. It must not parse.
+  EXPECT_FALSE(ParseAppUpdateOfferArgs(&app_offer).has_value());
+  const base::Value all_offer(
+      base::DictValue()
+          .Set("updateType", "all")
+          .Set("version", "158.0.8127.89")
+          .Set("url", "https://downloads.example/Magican.dmg")
+          .Set("size", "42")
+          .Set("sha256", std::string(64, 'a')));
+  EXPECT_TRUE(ParseAppUpdateOfferArgs(&offer).has_value());
+  EXPECT_TRUE(ParseAppUpdateOfferArgs(&all_offer).has_value());
+  EXPECT_FALSE(ParseAppUpdateOfferArgs(&app).has_value());
+  EXPECT_FALSE(ParseAppUpdateOfferArgs(&container).has_value());
+
+  // Run refuses both apply commands, offer or not, and spends nothing.
+  Activation run{.granted = true};
+  EXPECT_EQ(Decide("perform_update", nullptr, run),
             base::unexpected(InvokeRefusal::kNotAvailable));
-  EXPECT_EQ(activation.consumed, 2);
+  EXPECT_EQ(Decide("perform_update", &container, run),
+            base::unexpected(InvokeRefusal::kNotAvailable));
+  EXPECT_EQ(Decide("perform_update", &all_offer, run),
+            base::unexpected(InvokeRefusal::kNotAvailable));
+  EXPECT_EQ(Decide("perform_app_update", &offer, run),
+            base::unexpected(InvokeRefusal::kNotAvailable));
+  EXPECT_EQ(Decide("perform_update", &container, run, kConnectPageCommands,
+                   kConnectPlacements),
+            base::unexpected(InvokeRefusal::kNotAvailable));
+  EXPECT_EQ(Decide("perform_app_update", &offer, run, kConnectPageCommands,
+                   kConnectPlacements),
+            base::unexpected(InvokeRefusal::kNotAvailable));
+  EXPECT_EQ(run.consumed, 0);
+
+  // This Mac: a missing offer does not spend the click. A complete one does.
+  Activation unclicked{.granted = false};
+  EXPECT_EQ(DecideOnThisMac("perform_update", nullptr, unclicked),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(DecideOnThisMac("perform_update", &empty, unclicked),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(DecideOnThisMac("perform_update", &app, unclicked),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(DecideOnThisMac("perform_update", &all, unclicked),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(DecideOnThisMac("perform_app_update", nullptr, unclicked),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(DecideOnThisMac("perform_app_update", &app_offer, unclicked),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(unclicked.consumed, 0);
+  EXPECT_EQ(DecideOnThisMac("perform_update", &container, unclicked),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  EXPECT_EQ(DecideOnThisMac("perform_update", &all_offer, unclicked),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  EXPECT_EQ(DecideOnThisMac("perform_app_update", &offer, unclicked),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  EXPECT_EQ(unclicked.consumed, 3);
+  unclicked.granted = true;
+  EXPECT_EQ(DecideOnThisMac("perform_update", &container, unclicked),
+            LifecycleCommand::kPerformUpdate);
+  EXPECT_EQ(DecideOnThisMac("perform_update", &all_offer, unclicked),
+            LifecycleCommand::kPerformUpdate);
+  EXPECT_EQ(DecideOnThisMac("perform_app_update", &offer, unclicked),
+            LifecycleCommand::kPerformAppUpdate);
+  EXPECT_EQ(unclicked.consumed, 6);
 }
 
 // Every command by its invoke name, once each.
@@ -436,12 +488,10 @@ constexpr auto kEveryCommand =
 
 // Each page's list holds its commands once, and each name maps to its
 // command. What both pages change or read is on two lists; every other
-// command is on one. restart_with_new_config and uninstall are This Mac's
-// only (they were the Run page's until This Mac mounted them,
-// lifecycle_commands.h), and perform_update is on both (R1 design, section
-// 6): it is Run Magician on this Mac's backend either way.
+// command is on one. restart_with_new_config, uninstall, perform_update
+// and perform_app_update are This Mac's only.
 TEST(MagicanLifecycleCommands, EachPageHoldsItsCommandsOnce) {
-  static_assert(kRunPageCommands.size() == 16);
+  static_assert(kRunPageCommands.size() == 15);
   static_assert(kThisMacCommands.size() == 9);
   static_assert(kEveryCommand.size() == 20);
   for (const auto& [name, command] : kEveryCommand) {
@@ -454,9 +504,7 @@ TEST(MagicanLifecycleCommands, EachPageHoldsItsCommandsOnce) {
     const bool both = command == LifecycleCommand::kGetStatus ||
                       command == LifecycleCommand::kStopContainer ||
                       command == LifecycleCommand::kRestartContainer ||
-                      command == LifecycleCommand::kCheckForUpdates ||
-                      command == LifecycleCommand::kPerformAppUpdate ||
-                      command == LifecycleCommand::kPerformUpdate;
+                      command == LifecycleCommand::kCheckForUpdates;
     EXPECT_EQ(on_run + on_this_mac, both ? 2u : 1u) << name;
   }
 }
@@ -629,8 +677,7 @@ TEST(MagicanLifecycleCommands, EveryCommandIsDecided) {
   for (std::string_view name :
        {"get_status", "start_container", "stop_container", "restart_container",
         "check_ports", "get_setup_options", "activate_onboarding",
-        "check_for_updates", "perform_app_update", "recreate_loopback",
-        "get_environment_snapshot",
+        "check_for_updates", "recreate_loopback", "get_environment_snapshot",
         "get_uninstall_data_paths"}) {
     EXPECT_TRUE(Decide(name, nullptr, activation, every).has_value()) << name;
   }

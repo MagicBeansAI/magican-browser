@@ -43,11 +43,32 @@ struct AppUpdateAsset {
   std::array<uint8_t, 32> sha256;
 };
 
+// The release a page showed on Install or Restart. Apply admits a download
+// only when a fresh signed feed still names this version, URL, size and
+// digest. A staged app restarts only when this is the staged release.
+struct AppUpdateOfferMatch {
+  std::string version;
+  GURL url;
+  int64_t size = 0;
+  std::array<uint8_t, 32> sha256{};
+};
+
 struct AppUpdateCheckState {
   std::string version;
   std::string error;
   bool feed_checked = false;
+  // False when the feed URL, key or feature is not configured. That is a
+  // different result from a configured feed with no newer release.
+  bool feed_configured = false;
+  std::string url;
+  // Decimal digits, the asset's exact byte length.
+  std::string size;
+  // Lowercase hex of the 32-byte digest.
+  std::string sha256;
 };
+
+bool SameAppUpdateOffer(const AppUpdateAsset& asset,
+                        const AppUpdateOfferMatch& expected);
 
 // Refuses the release placeholder before constructing an Ed25519 key.
 bool AppUpdateKeyConfigured(base::span<const uint8_t, 32> public_key);

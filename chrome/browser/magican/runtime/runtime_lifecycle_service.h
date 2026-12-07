@@ -20,6 +20,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/types/expected.h"
 #include "base/values.h"
+#include "chrome/browser/magican/runtime/app_update.h"
 #include "chrome/browser/magican/runtime/connect_route.h"
 #include "chrome/browser/magican/runtime/container_update.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
@@ -173,11 +174,21 @@ class RuntimeLifecycleService {
   // perform_update (commands.rs:1530-1537), the image update of R1 design
   // section 4. `type` has passed DecideInvoke, click included. `container`
   // and `all` change state: the busy guard, the lease and the owner marker,
-  // as every mutation, held through two health waits at most. `all` then
-  // runs the app half after successful image replacement.
+  // as every mutation, held through two health waits at most. `app` and
+  // `all` carry the release the page showed; `all` runs that app half only
+  // after a successful image replacement.
   void RunUpdate(UpdateType type,
                  scoped_refptr<network::SharedURLLoaderFactory> factory,
+                 std::optional<AppUpdateOfferMatch> app_offer,
                  ReplyCallback callback);
+
+  // perform_app_update. `offer` is the release the page showed. A fresh
+  // signed feed must still name it, or nothing is downloaded. A staged
+  // release restarts only when `offer` is that release.
+  void ApplyOfferedAppUpdate(
+      AppUpdateOfferMatch offer,
+      scoped_refptr<network::SharedURLLoaderFactory> factory,
+      ReplyCallback callback);
 
   // The scheduler enters the same mutation path with the checked image and
   // an explicit source. Scheduled admission never reads the LAN owner.
@@ -231,14 +242,17 @@ class RuntimeLifecycleService {
                           Factory factory,
                           std::optional<ContainerUpdateOffer> offer,
                           ContainerUpdateSource source,
+                          std::optional<AppUpdateOfferMatch> app_offer,
                           ReplyCallback callback);
   void RunUpdateLeased(UpdateType type,
                        Factory factory,
                        std::optional<ContainerUpdateOffer> offer,
                        ContainerUpdateSource source,
+                       std::optional<AppUpdateOfferMatch> app_offer,
                        ReplyCallback callback);
   void OnContainerUpdateDone(UpdateType type,
                              Factory factory,
+                             std::optional<AppUpdateOfferMatch> app_offer,
                              ReplyCallback callback,
                              ContainerResult result);
   void SetConnectRouteLeased(ConnectRouteSelection selection,

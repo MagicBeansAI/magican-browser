@@ -12,6 +12,8 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
@@ -38,6 +40,7 @@ namespace {
 constexpr char kFeedError[] = "Could not check the browser update feed.";
 constexpr char kDownloadError[] = "Could not download the browser update.";
 constexpr char kNoUpdate[] = "No app update available";
+constexpr char kOfferChanged[] = "The offered app update changed. Check again.";
 constexpr base::TaskTraits kAppUpdateTasks = {base::MayBlock(),
                                               base::WithBaseSyncPrimitives(),
                                               base::TaskPriority::USER_VISIBLE};
@@ -133,7 +136,9 @@ void AppUpdateService::MaybeFinalizeOnStartup() {
 void AppUpdateService::Check(Factory factory, CheckCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!FeedConfigured() || !InteractiveAppUpdate()) {
-    std::move(callback).Run({});
+    AppUpdateCheckState state;
+    state.feed_configured = FeedConfigured();
+    std::move(callback).Run(std::move(state));
     return;
   }
   checks_.push_back(std::move(callback));
@@ -196,6 +201,9 @@ void AppUpdateService::OnFeed(std::optional<std::string> body) {
   state.feed_checked = true;
   if (offer_) {
     state.version = offer_->version.GetString();
+    state.url = offer_->url.spec();
+    state.size = base::NumberToString(offer_->size);
+    state.sha256 = base::ToLowerASCII(base::HexEncode(offer_->sha256));
   }
   FinishCheck(std::move(state));
 }
@@ -220,6 +228,9 @@ void AppUpdateService::OnRedirect(
 }
 
 void AppUpdateService::FinishCheck(AppUpdateCheckState state) {
+  // FinishCheck runs only after the feed gate. An unconfigured check
+  // returns before this, with feed_configured left false.
+  state.feed_configured = true;
   if (state.version.empty()) {
     offer_.reset();
   }
@@ -229,10 +240,12 @@ void AppUpdateService::FinishCheck(AppUpdateCheckState state) {
   }
 }
 
-void AppUpdateService::Apply(Factory factory,
-                             Progress progress,
-                             ApplyCallback callback,
-                             std::string expected_version) {
+void AppUpdateService::Apply(
+    Factory factory,
+    Progress progress,
+    ApplyCallback callback,
+    std::string expected_version,
+    std::optional<AppUpdateOfferMatch> expected_offer) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!FeedConfigured() || !InteractiveAppUpdate()) {
     std::move(callback).Run(ApplyError(kNoUpdate));
@@ -245,7 +258,16 @@ void AppUpdateService::Apply(Factory factory,
   }
   apply_ = std::move(callback);
   if (armed_) {
-    if (!expected_version.empty()) {
+    // A page click names the staged release and restarts it. Any other
+    // release is refused. The tray's empty pin still restarts; its version
+    // pin, used only while a download is offered, does not restart a
+    // different staged app.
+    if (expected_offer) {
+      if (!staged_ || !SameAppUpdateOffer(*staged_, *expected_offer)) {
+        FinishApply(ApplyError(kOfferChanged));
+        return;
+      }
+    } else if (!expected_version.empty()) {
       FinishApply(ApplyError("An app update is already staged."));
       return;
     }
@@ -259,19 +281,26 @@ void AppUpdateService::Apply(Factory factory,
   Check(std::move(factory),
         base::BindOnce(&AppUpdateService::OnApplyCheck, base::Unretained(this),
                        std::move(apply_factory), std::move(progress),
-                       std::move(expected_version)));
+                       std::move(expected_version), std::move(expected_offer)));
 }
 
-void AppUpdateService::OnApplyCheck(Factory factory,
-                                    Progress progress,
-                                    std::string expected_version,
-                                    AppUpdateCheckState state) {
+void AppUpdateService::OnApplyCheck(
+    Factory factory,
+    Progress progress,
+    std::string expected_version,
+    std::optional<AppUpdateOfferMatch> expected_offer,
+    AppUpdateCheckState state) {
   if (!offer_ || offer_->version.GetString() != state.version) {
     FinishApply(ApplyError(state.error.empty() ? kNoUpdate : state.error));
     return;
   }
-  if (!expected_version.empty() && state.version != expected_version) {
-    FinishApply(ApplyError("The offered app update changed. Check again."));
+  if (expected_offer) {
+    if (!SameAppUpdateOffer(*offer_, *expected_offer)) {
+      FinishApply(ApplyError(kOfferChanged));
+      return;
+    }
+  } else if (!expected_version.empty() && state.version != expected_version) {
+    FinishApply(ApplyError(kOfferChanged));
     return;
   }
   auto asset = *offer_;
@@ -293,7 +322,9 @@ void AppUpdateService::OnPrepared(Factory factory,
                                   Progress progress,
                                   AppUpdateAsset asset,
                                   AppUpdatePreparation preparation) {
+  pending_stage_ = asset;
   if (!preparation.install) {
+    pending_stage_.reset();
     auto result = ApplyError(std::move(preparation.error));
     if (preparation.offer_manual_download) {
       result.manual_download = asset.url;
@@ -306,6 +337,7 @@ void AppUpdateService::OnPrepared(Factory factory,
     return;
   }
   if (!factory) {
+    pending_stage_.reset();
     FinishApply(ApplyError(kDownloadError));
     return;
   }
@@ -334,6 +366,7 @@ void AppUpdateService::OnDownloaded(base::FilePath file) {
   if (!downloaded) {
     download_install_.reset();
     download_asset_.reset();
+    pending_stage_.reset();
     FinishApply(ApplyError(kDownloadError));
     return;
   }
@@ -346,6 +379,7 @@ void AppUpdateService::OnDownloaded(base::FilePath file) {
           base::BindOnce(&StageDownloadedAppUpdate, std::move(install),
                          std::move(asset)),
           base::BindOnce(&AppUpdateService::OnStage, base::Unretained(this)))) {
+    pending_stage_.reset();
     FinishApply(ApplyError("Could not stage the app update."));
   }
 }
@@ -353,9 +387,11 @@ void AppUpdateService::OnDownloaded(base::FilePath file) {
 void AppUpdateService::OnStage(
     base::expected<AppUpdateInstall, std::string> result) {
   if (!result.has_value()) {
+    pending_stage_.reset();
     FinishApply(ApplyError(std::move(result.error())));
     return;
   }
+  staged_ = std::move(pending_stage_);
   armed_ = true;
   browser_shutdown::SetMagicanUpdateAtExit(
       base::BindOnce(&SwapAppUpdateAtExit, std::move(*result)));
@@ -372,6 +408,11 @@ void AppUpdateService::FinishApply(AppUpdateApplyResult result) {
 bool AppUpdateService::RestartPending() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return armed_;
+}
+
+std::optional<AppUpdateAsset> AppUpdateService::StagedOffer() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return staged_;
 }
 
 }  // namespace magican::runtime

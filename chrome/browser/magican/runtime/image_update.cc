@@ -473,8 +473,15 @@ base::DictValue UpdateStateValue(std::string_view local_digest,
       .Set("container_update", std::move(container_update))
       .Set("has_app_update", !app.version.empty())
       .Set("app_feed_checked", app.feed_checked)
+      .Set("app_updates_configured", app.feed_configured)
       .Set("app_update_version",
            app.version.empty() ? base::Value() : base::Value(app.version))
+      .Set("app_update_url",
+           app.url.empty() ? base::Value() : base::Value(app.url))
+      .Set("app_update_size",
+           app.size.empty() ? base::Value() : base::Value(app.size))
+      .Set("app_update_sha256",
+           app.sha256.empty() ? base::Value() : base::Value(app.sha256))
       .Set("app_update_error",
            app.error.empty() ? base::Value() : base::Value(app.error))
       .Set("last_checked", LastCheckedText(now));
