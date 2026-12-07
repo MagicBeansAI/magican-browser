@@ -241,8 +241,8 @@ bool ColorIsOpaque(std::string_view css) {
 
 // The fill color paints the glyphs when it is set. Otherwise `color` does.
 // Transparent in either role rejects the text. An empty fill is not an
-// override.
-bool GlyphColorPaints(const blink::WebElement& element) {
+// override. GetComputedValue is non-const; the caller holds a mutable element.
+bool GlyphColorPaints(blink::WebElement element) {
   const std::string fill =
       element.GetComputedValue(Ascii("-webkit-text-fill-color")).Utf8();
   if (!fill.empty()) {

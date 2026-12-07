@@ -64,6 +64,7 @@
 #include "third_party/blink/renderer/core/html/html_collection.h"
 #include "third_party/blink/renderer/core/html/html_element.h"
 #include "third_party/blink/renderer/core/layout/geometry/physical_rect.h"
+#include "third_party/blink/renderer/core/layout/inline/inline_cursor.h"
 #include "third_party/blink/renderer/core/layout/layout_box.h"
 #include "third_party/blink/renderer/core/layout/layout_text.h"
 #include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"
@@ -205,36 +206,58 @@ WebString WebNode::TextInsideViewport(const gfx::Rect& viewport) const {
   if (!layout_text || !frame || !frame->View()) {
     return WebString();
   }
+  // GetOffsetMapping calls FragmentItemsContainer, which rejects an
+  // out-of-flow object in debug builds. MoveTo also requires an inline
+  // formatting context. With no painted fragments the excerpt is empty.
+  if (layout_text->IsOutOfFlowPositioned() ||
+      !layout_text->IsInLayoutNGInlineFormattingContext() ||
+      !layout_text->GetOffsetMapping()) {
+    return WebString();
+  }
   LocalFrameView* view = frame->View();
-  const String& data = text->data();
   StringBuilder kept;
-  unsigned previous_end = 0;
-  bool have_previous = false;
-  for (const LayoutText::TextBoxInfo& box : layout_text->GetTextBoxInfo()) {
-    if (!box.dom_length || box.local_rect.IsEmpty() ||
-        box.dom_start_offset >= data.length()) {
+  // A line break has no glyph box. Remember one after painted text, and emit
+  // it only when another painted box follows, so offscreen lines do not fill
+  // the excerpt with newlines.
+  bool pending_break = false;
+  InlineCursor cursor;
+  for (cursor.MoveTo(*layout_text); cursor;
+       cursor.MoveToNextForSameLayoutObject()) {
+    const InlineCursorPosition& item = cursor.Current();
+    // Hidden originals are not painted. text-overflow paints a later
+    // truncated fragment, and that fragment is the one kept. Ellipsis and
+    // hyphens are layout-generated. SVG text uses a different local rect.
+    if (!item.IsText() || item.IsLayoutGeneratedText() ||
+        item.IsHiddenDueToLayout() || item->IsSvgText()) {
       continue;
     }
-    const unsigned available = data.length() - box.dom_start_offset;
-    const unsigned length =
-        box.dom_length < available ? box.dom_length : available;
-    if (!length) {
+    // CurrentText() is the inline-item string built from TransformedText(),
+    // so a text-security mask is already in the fragment.
+    if (item.IsLineBreak()) {
+      if (!kept.empty()) {
+        pending_break = true;
+      }
       continue;
     }
-    const PhysicalRect absolute =
-        layout_text->LocalToAbsoluteRect(box.local_rect);
-    const gfx::Rect widget = view->FrameToViewport(ToPixelSnappedRect(absolute));
-    // A line that crosses the visible rect is left out, so the excerpt does
-    // not include the offscreen part of that line.
+    const TextOffsetRange range = item.TextOffset();
+    if (range.start >= range.end) {
+      continue;
+    }
+    PhysicalRect rect = cursor.CurrentLocalRect(range.start, range.end);
+    rect.offset += item.OffsetInContainerFragment();
+    const PhysicalRect absolute = layout_text->LocalToAbsoluteRect(rect);
+    const gfx::Rect widget =
+        view->FrameToViewport(ToPixelSnappedRect(absolute));
+    // A box that crosses the visible rect is left out, so the excerpt does
+    // not include the offscreen part of that box.
     if (widget.IsEmpty() || !viewport.Contains(widget)) {
       continue;
     }
-    if (have_previous && box.dom_start_offset > previous_end && !kept.empty()) {
-      kept.Append(' ');
+    if (pending_break) {
+      kept.Append('\n');
+      pending_break = false;
     }
-    kept.Append(StringView(data, box.dom_start_offset, length));
-    previous_end = box.dom_start_offset + length;
-    have_previous = true;
+    kept.Append(cursor.CurrentText());
   }
   return WebString(kept.ToString());
 }

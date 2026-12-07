@@ -29,7 +29,8 @@ std::optional<std::string> ConsiderSelect(std::string_view text,
   if (editable || !last_same || !last_prefix) {
     return std::nullopt;
   }
-  std::optional<std::string> cleaned = CleanClip(text, kMaxSelectionScalars);
+  std::optional<std::string> cleaned =
+      CleanClip(text, kMaxSelectionScalars, CleanBreaks::kSpace);
   if (!cleaned) {
     return std::nullopt;
   }

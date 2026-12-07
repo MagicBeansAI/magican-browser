@@ -61,6 +61,13 @@ bool IsControl(uint32_t scalar) {
   return scalar < 0x20 || scalar == 0x7F || (scalar >= 0x80 && scalar <= 0x9F);
 }
 
+// Breaks that `CleanBreaks::kSpace` turns into a separator. VT and FF stay
+// controls and are dropped.
+bool IsBreak(uint32_t scalar) {
+  return scalar == '\t' || scalar == '\n' || scalar == '\r' || scalar == 0x85 ||
+         scalar == 0x2028 || scalar == 0x2029;
+}
+
 }  // namespace
 
 std::optional<size_t> ScalarCount(std::string_view utf8) {
@@ -90,10 +97,14 @@ bool HasControlScalar(std::string_view utf8) {
   return false;
 }
 
-std::optional<std::string> CleanClip(std::string_view utf8, size_t max_scalars) {
+std::optional<std::string> CleanClip(std::string_view utf8,
+                                     size_t max_scalars,
+                                     CleanBreaks breaks) {
   std::string out;
   out.reserve(std::min(utf8.size(), max_scalars * 4));
   size_t kept = 0;
+  bool started = false;
+  bool pending_space = false;
   while (!utf8.empty() && kept < max_scalars) {
     const std::string_view before = utf8;
     uint32_t scalar = 0;
@@ -101,11 +112,32 @@ std::optional<std::string> CleanClip(std::string_view utf8, size_t max_scalars) 
     if (!NextScalar(utf8, &scalar, &width)) {
       return std::nullopt;
     }
+    if (breaks == CleanBreaks::kSpace && IsBreak(scalar)) {
+      // A leading break is trimmed. A run collapses to one pending space.
+      if (started) {
+        pending_space = true;
+      }
+      continue;
+    }
     if (IsControl(scalar)) {
       continue;
     }
+    if (pending_space) {
+      // The space counts. Leave it out when the next word cannot fit after it,
+      // so the clip does not end on that separator.
+      if (kept + 1 >= max_scalars) {
+        break;
+      }
+      out.push_back(' ');
+      ++kept;
+      pending_space = false;
+    }
+    if (kept >= max_scalars) {
+      break;
+    }
     out.append(before.substr(0, width));
     ++kept;
+    started = true;
   }
   // The unread tail must still be valid UTF-8. A clipped moment is not a
   // place to hide a corrupt byte.

@@ -665,7 +665,8 @@ void EmTabHelper::OnExcerpt(uint64_t epoch,
   }
   std::string excerpt;
   if (!copy.empty()) {
-    if (std::optional<std::string> cleaned = CleanClip(copy, kMaxExcerptScalars)) {
+    if (std::optional<std::string> cleaned =
+            CleanClip(copy, kMaxExcerptScalars, CleanBreaks::kSpace)) {
       excerpt = std::move(*cleaned);
     }
   }

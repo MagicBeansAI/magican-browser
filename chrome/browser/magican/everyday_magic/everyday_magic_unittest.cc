@@ -448,7 +448,54 @@ TEST(EmTextTest, RefusesInvalidUtf8) {
   const std::optional<std::string> clipped = CleanClip("a\nb", 10);
   ASSERT_TRUE(clipped);
   EXPECT_EQ(*clipped, "ab");
+  const std::optional<std::string> tab = CleanClip("a\tb", 10);
+  ASSERT_TRUE(tab);
+  EXPECT_EQ(*tab, "ab");
   EXPECT_TRUE(IsOpaqueId(NewOpaqueId("tab")));
+}
+
+TEST(EmTextTest, MapsBreaksToOneSpace) {
+  const std::optional<std::string> line =
+      CleanClip("a\nb", 10, CleanBreaks::kSpace);
+  ASSERT_TRUE(line);
+  EXPECT_EQ(*line, "a b");
+  EXPECT_FALSE(HasControlScalar(*line));
+
+  const std::optional<std::string> crlf =
+      CleanClip("a\r\n\r\nb", 10, CleanBreaks::kSpace);
+  ASSERT_TRUE(crlf);
+  EXPECT_EQ(*crlf, "a b");
+
+  const std::optional<std::string> tab =
+      CleanClip("a\tb", 10, CleanBreaks::kSpace);
+  ASSERT_TRUE(tab);
+  EXPECT_EQ(*tab, "a b");
+
+  const std::optional<std::string> nel =
+      CleanClip("a\xC2\x85" "b", 10, CleanBreaks::kSpace);
+  ASSERT_TRUE(nel);
+  EXPECT_EQ(*nel, "a b");
+  const std::optional<std::string> separators = CleanClip(
+      "a\xE2\x80\xA8" "b\xE2\x80\xA9" "c", 10, CleanBreaks::kSpace);
+  ASSERT_TRUE(separators);
+  EXPECT_EQ(*separators, "a b c");
+
+  const std::optional<std::string> trimmed =
+      CleanClip("\n\ta\r\n", 10, CleanBreaks::kSpace);
+  ASSERT_TRUE(trimmed);
+  EXPECT_EQ(*trimmed, "a");
+
+  const std::optional<std::string> other =
+      CleanClip("a\x01" "b\v" "c", 10, CleanBreaks::kSpace);
+  ASSERT_TRUE(other);
+  EXPECT_EQ(*other, "abc");
+
+  const std::optional<std::string> capped =
+      CleanClip("a\nbc", 3, CleanBreaks::kSpace);
+  ASSERT_TRUE(capped);
+  EXPECT_EQ(*capped, "a b");
+
+  EXPECT_FALSE(CleanClip("a\n\xff", 10, CleanBreaks::kSpace));
 }
 
 }  // namespace magican::em
