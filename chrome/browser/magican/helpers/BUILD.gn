@@ -65,6 +65,8 @@ source_set("ipc") {
     "assist_bridge.cc",
     "assist_bridge.h",
     "host_speech_protocol.h",
+    "notch_answer_queue.cc",
+    "notch_answer_queue.h",
     "socket.cc",
     "socket.h",
     "wire.cc",

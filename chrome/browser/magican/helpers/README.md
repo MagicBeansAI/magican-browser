@@ -339,3 +339,26 @@ Known orb and Notify leases forward Open App and the pending approval count
 to the browser UI sequence. A visible Open App action yields activation to
 the browser on macOS 14 and later. The browser clears the tray count when
 the Notify lease ends and rejects shell actions from a retired lease.
+
+The ordinary browser that owns the host runtime acquires the signed Orb and
+hidden Notify publisher. Its Notch lease can read the canonical Attention,
+live work and agent summaries using the browser's pinned engine session.
+Only the signed Notify page can request those reads. The browser delivers
+bounded fragments through the helper channel. The publisher is bound to the
+host listener's serving lifetime and the selected engine session. The browser
+pauses fragments while checking scope, verifies the publisher before releasing
+a complete reply or dispatching a shell action, and retires a revoked lease. The UI commit checks a per-delivery fence for the
+owner file and selected engine settings, and the generation of the browser’s
+Keychain session writes, without reopening those resources on UI.
+
+The Orb's Needs you drawer opens the selected item in the browser's existing
+Attention window. Each gesture carries the rendered correlation and a unique
+attempt. Notify drains and reports that attempt from its current document. A
+navigation or missing report releases the Orb without replaying the action.
+Open commits in the admitted Notify document before dispatch. That attempt
+remains consumed across reload and expiration, and browser authority is
+checked again before opening the destination. When the result of a committed
+Open is missing, the Orb asks the person to check the browser.
+Attention owns approval and form submission. Dismiss applies to the
+notch display, and the run drawer opens the selected item in Live work.
+The signed Orb bounds the drawer height and widens for a hovered run label.

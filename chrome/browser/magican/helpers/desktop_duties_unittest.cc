@@ -20,6 +20,7 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/magican/helpers/capture_upload.h"
+#include "chrome/browser/magican/helpers/notch_answer_queue.h"
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -305,6 +306,37 @@ TEST(DesktopDutiesTest, WatchStopsWhenTheListenerIsDown) {
   EXPECT_FALSE(watch->body.FindBool("running").value_or(true));
 }
 
+TEST(DesktopDutiesTest, OrdinaryNotchLeaseRoutesOnlyThroughTheShell) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      base::Uuid::GenerateRandomV4().AsLowercaseString(),
+      base::Uuid::GenerateRandomV4().AsLowercaseString());
+  PublishNotchDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    PublishNotchDutyQueue(nullptr);
+    RegisterDesktopShell({}, {});
+  }));
+  std::optional<std::string> opened;
+  RegisterDesktopShell(base::BindLambdaForTesting([&](std::string_view path) {
+                         opened = std::string(path);
+                         return true;
+                       }),
+                       {});
+  auto request =
+      base::DictValue()
+          .Set("label", "notify-overlay")
+          .Set("verb", "open")
+          .Set("lease", queue->ShellLease(/*notify=*/true))
+          .Set("id", base::Uuid::GenerateRandomV4().AsLowercaseString())
+          .Set("path", "/attention?attention_item=known");
+  DispatchDesktopShellRequest(request);
+  tasks.RunUntilIdle();
+  EXPECT_EQ(opened, "/attention?attention_item=known");
+  ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, request, true));
+  EXPECT_FALSE(DesktopScreenActionsAvailable());
+  EXPECT_FALSE(QueueLocalAssist(/*hud=*/false, /*enabled=*/true, {}));
+}
+
 TEST(DesktopDutiesTest, LocalCaptureAvailabilityDoesNotDisableRecording) {
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
   queue->EnableScreenActions("hud", "picker");
@@ -368,6 +400,197 @@ TEST(DesktopDutiesTest, OlderUploadCannotReplaceNewerPresentation) {
   ASSERT_TRUE(request_id);
   EXPECT_EQ(older, *request_id);
   EXPECT_FALSE(upload.TakeScreenCaptureResult(*request_id));
+}
+
+base::ListValue Inbox(std::string_view correlation) {
+  return base::ListValue().Append(
+      base::DictValue().Set("id", "item").Set("correlationId", correlation));
+}
+
+base::DictValue NotchGesture(std::string_view correlation) {
+  return base::DictValue()
+      .Set("id", "item")
+      .Set("kind", "open")
+      .Set("correlationId", correlation)
+      .Set("attempt", base::Uuid::GenerateRandomV4().AsLowercaseString());
+}
+
+TEST(NotchAnswerQueueTest, RejectsClickOnAnOlderPublicationOfTheSameRow) {
+  NotchAnswerQueue queue;
+  queue.Publish(Inbox("first"));
+  const auto stale = NotchGesture("first");
+  queue.Publish(Inbox("replacement"));
+  EXPECT_FALSE(queue.Enqueue(stale));
+  ASSERT_TRUE(queue.Enqueue(NotchGesture("replacement")));
+  auto batch = queue.Drain();
+  ASSERT_EQ(batch.size(), 1u);
+  EXPECT_EQ(*batch[0].GetDict().FindString("correlationId"), "replacement");
+  EXPECT_TRUE(queue.Drain().empty());
+}
+
+TEST(NotchAnswerQueueTest, DroppedReportDoesNotReplayOrSettleAFreshAttempt) {
+  NotchAnswerQueue queue;
+  queue.Publish(Inbox("first"));
+  const auto first = NotchGesture("first");
+  const auto& attempt = *first.FindString("attempt");
+  ASSERT_TRUE(queue.Enqueue(first));
+  EXPECT_FALSE(queue.Enqueue(first));
+  EXPECT_FALSE(queue.Settle("item", attempt, true));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  EXPECT_EQ(queue.CommitOpen("item", attempt), "first");
+  EXPECT_FALSE(queue.CommitOpen("item", attempt));
+
+  EXPECT_EQ(queue.Expire("item", attempt),
+            NotchAnswerQueue::Expiry::kOpenUnconfirmed);
+  EXPECT_TRUE(queue.Drain().empty());
+  const auto retry = NotchGesture("first");
+  const auto& retry_attempt = *retry.FindString("attempt");
+  ASSERT_TRUE(queue.Enqueue(retry));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  EXPECT_FALSE(queue.CommitOpen("item", attempt));
+  EXPECT_FALSE(queue.Settle("item", attempt, true));
+  EXPECT_EQ(queue.Expire("item", attempt), NotchAnswerQueue::Expiry::kNone);
+  EXPECT_EQ(queue.CommitOpen("item", retry_attempt), "first");
+}
+
+TEST(NotchAnswerQueueTest,
+     NavigationDropsOldDrainAndReplacementCannotRetarget) {
+  NotchAnswerQueue queue;
+  queue.Publish(Inbox("first"));
+  const auto first = NotchGesture("first");
+  const auto& attempt = *first.FindString("attempt");
+  ASSERT_TRUE(queue.Enqueue(first));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  queue.Publish(Inbox("replacement"));
+  EXPECT_FALSE(queue.CommitOpen("item", attempt));
+  EXPECT_FALSE(queue.Settle("item", attempt, false));
+
+  const auto replacement = NotchGesture("replacement");
+  ASSERT_TRUE(queue.Enqueue(replacement));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  queue.Clear();
+  EXPECT_FALSE(queue.CommitOpen("item", *replacement.FindString("attempt")));
+  EXPECT_FALSE(queue.Enqueue(replacement));
+}
+
+TEST(NotchAnswerQueueTest, ExpiryBeforeOpenCommitIsUndelivered) {
+  NotchAnswerQueue queue;
+  queue.Publish(Inbox("first"));
+  const auto gesture = NotchGesture("first");
+  const auto& attempt = *gesture.FindString("attempt");
+  ASSERT_TRUE(queue.Enqueue(gesture));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  EXPECT_EQ(queue.Expire("item", attempt),
+            NotchAnswerQueue::Expiry::kUndelivered);
+  EXPECT_FALSE(queue.CommitOpen("item", attempt));
+}
+
+TEST(NotchAnswerQueueTest, OpenCommittedBeforeNavigationCannotBeReplayed) {
+  NotchAnswerQueue queue;
+  queue.Publish(Inbox("first"));
+  const auto gesture = NotchGesture("first");
+  const auto& attempt = *gesture.FindString("attempt");
+  ASSERT_TRUE(queue.Enqueue(gesture));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  EXPECT_EQ(queue.CommitOpen("item", attempt), "first");
+  const auto retired = queue.RetireDocument();
+  ASSERT_EQ(retired.size(), 1u);
+  EXPECT_EQ(retired[0].item, "item");
+  EXPECT_EQ(retired[0].attempt, attempt);
+  queue.Publish(Inbox("first"));
+  EXPECT_FALSE(queue.Enqueue(gesture));
+  EXPECT_FALSE(queue.CommitOpen("item", attempt));
+  EXPECT_FALSE(queue.Settle("item", attempt, true));
+  EXPECT_TRUE(queue.Enqueue(NotchGesture("first")));
+}
+
+TEST(DesktopDutiesTest, AuthorityChangeFencesAlreadyPostedShellWork) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      "", base::Uuid::GenerateRandomV4().AsLowercaseString());
+  PublishNotchDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    PublishNotchDutyQueue(nullptr);
+    RegisterDesktopShell({}, {});
+  }));
+  RegisterDesktopShell(base::BindLambdaForTesting([](std::string_view) {
+                         ADD_FAILURE() << "A queued open crossed authorities";
+                         return false;
+                       }),
+                       base::BindLambdaForTesting([](int) {
+                         ADD_FAILURE() << "A queued badge crossed authorities";
+                         return false;
+                       }));
+  int generation = 1;
+  queue->SetNotchAuthority(
+      base::BindLambdaForTesting([] { return true; }),
+      base::BindLambdaForTesting([] { return true; }),
+      base::BindLambdaForTesting([&generation] {
+        const int admitted = generation;
+        return base::BindLambdaForTesting(
+            [&generation, admitted] { return admitted == generation; });
+      }));
+  const auto notified = base::DictValue()
+                            .Set("label", "notify-overlay")
+                            .Set("lease", queue->ShellLease(true));
+  const auto open =
+      notified.Clone()
+          .Set("verb", "open")
+          .Set("id", base::Uuid::GenerateRandomV4().AsLowercaseString())
+          .Set("path", "/attention?attention_item=known");
+  const auto count =
+      notified.Clone()
+          .Set("verb", "count")
+          .Set("id", base::Uuid::GenerateRandomV4().AsLowercaseString())
+          .Set("count", 7);
+
+  DispatchDesktopShellRequest(open);
+  DispatchDesktopShellRequest(count);
+  ++generation;
+  ASSERT_TRUE(queue->NotchScopeReady());
+  tasks.RunUntilIdle();
+  ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, open, false));
+  ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, count, false));
+}
+
+TEST(DesktopDutiesTest, ScopeCheckFencesAQueuedOpenAndFinalFeedDelivery) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      "", base::Uuid::GenerateRandomV4().AsLowercaseString());
+  PublishNotchDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    PublishNotchDutyQueue(nullptr);
+    RegisterDesktopShell({}, {});
+  }));
+  RegisterDesktopShell(base::BindLambdaForTesting([](std::string_view) {
+                         ADD_FAILURE() << "The retired publisher cannot open";
+                         return false;
+                       }),
+                       {});
+  bool scope_current = true;
+  queue->SetNotchAuthority(
+      base::BindLambdaForTesting([&] { return scope_current; }), {});
+  const auto request =
+      base::DictValue()
+          .Set("label", "notify-overlay")
+          .Set("verb", "open")
+          .Set("lease", queue->ShellLease(true))
+          .Set("id", base::Uuid::GenerateRandomV4().AsLowercaseString())
+          .Set("path", "/attention?attention_item=known");
+
+  EXPECT_TRUE(queue->AuthorizeNotchDelivery());
+  DispatchDesktopShellRequest(request);
+  queue->SetNotchScopeSettled(false);
+  EXPECT_FALSE(queue->AuthorizeNotchDelivery());
+  tasks.RunUntilIdle();
+  ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, request, false));
+
+  queue->SetNotchScopeSettled(true);
+  scope_current = false;
+  EXPECT_FALSE(queue->AuthorizeNotchDelivery());
+  EXPECT_TRUE(queue->NotchRevoked());
+  scope_current = true;
+  EXPECT_FALSE(queue->AuthorizeNotchDelivery());
 }
 
 }  // namespace

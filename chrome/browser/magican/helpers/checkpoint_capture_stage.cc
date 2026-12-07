@@ -4,16 +4,25 @@
 
 #include "chrome/browser/magican/helpers/checkpoint_capture_stage.h"
 
+#include <fcntl.h>
+#include <sys/event.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "base/base64.h"
 #include "base/containers/span.h"
 #include "base/files/file_util.h"
+#include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/memory/ref_counted.h"
+#include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
@@ -25,6 +34,67 @@ namespace magican::helpers {
 namespace {
 
 using SessionTag = decltype(crypto::hash::Sha256(std::string_view()));
+
+// One fence belongs to one completion, first checked on the transport and
+// then on UI. kevent with a zero timeout consumes notification state only. UI
+// never reads either file or enters Keychain.
+class NotchDeliveryWatch
+    : public base::RefCountedThreadSafe<NotchDeliveryWatch> {
+ public:
+  explicit NotchDeliveryWatch(uint64_t engine_session)
+      : engine_session_(engine_session), queue_(kqueue()) {}
+
+  bool Arm(const base::FilePath& path) {
+    if (!queue_.is_valid() || !path.IsAbsolute() ||
+        fcntl(queue_.get(), F_SETFD, FD_CLOEXEC) < 0) {
+      return false;
+    }
+    base::ScopedFD file(
+        HANDLE_EINTR(open(path.value().c_str(),
+                          O_EVTONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)));
+    struct stat info = {};
+    if (!file.is_valid() || fstat(file.get(), &info) != 0 ||
+        !S_ISREG(info.st_mode)) {
+      return false;
+    }
+    struct kevent change;
+    EV_SET(&change, file.get(), EVFILT_VNODE, EV_ADD | EV_CLEAR,
+           NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE | NOTE_ATTRIB,
+           0, nullptr);
+    if (HANDLE_EINTR(kevent(queue_.get(), &change, 1, nullptr, 0, nullptr)) !=
+        0) {
+      return false;
+    }
+    // Reject a replacement that raced open and registration.
+    struct stat current = {};
+    if (lstat(path.value().c_str(), &current) != 0 ||
+        current.st_dev != info.st_dev || current.st_ino != info.st_ino) {
+      return false;
+    }
+    files_.push_back(std::move(file));
+    return true;
+  }
+
+  bool Current() {
+    if (invalidated_ ||
+        credential::EngineSessionGeneration() != engine_session_) {
+      return false;
+    }
+    struct kevent event;
+    struct timespec immediate = {};
+    invalidated_ = kevent(queue_.get(), nullptr, 0, &event, 1, &immediate) != 0;
+    return !invalidated_;
+  }
+
+ private:
+  friend class base::RefCountedThreadSafe<NotchDeliveryWatch>;
+  ~NotchDeliveryWatch() = default;
+
+  const uint64_t engine_session_;
+  const base::ScopedFD queue_;
+  std::vector<base::ScopedFD> files_;
+  bool invalidated_ = false;
+};
 
 std::optional<credential::ApiOrigin> ConfiguredEngine() {
   auto file = settings::ReadConfigFile(
@@ -296,6 +366,77 @@ ScreenActionRunner MakeConfiguredScreenActionRunner() {
           return std::optional<base::DictValue>();
         }
         return RunScreenAction(admitted, tag, action);
+      },
+      std::move(*origin), *tag);
+}
+
+NotchDeliveryFence PinConfiguredNotchDelivery(
+    const base::FilePath& runtime_root) {
+  const auto engine_session = credential::EngineSessionGeneration();
+  if (engine_session == 0) {
+    return {};
+  }
+  auto watch = base::MakeRefCounted<NotchDeliveryWatch>(engine_session);
+  if (!watch->Arm(settings::ConfigPathForHome(base::GetHomeDir(), "macos")) ||
+      !watch->Arm(runtime_root.AppendASCII("run/host-gateway.owner"))) {
+    return {};
+  }
+  return base::BindRepeating(&NotchDeliveryWatch::Current, std::move(watch));
+}
+
+NotchEngineReader MakeConfiguredNotchEngineReader() {
+  auto origin = ConfiguredEngine();
+  if (!origin) {
+    return {};
+  }
+  const auto tag =
+      CaptureCredentialTag(*origin, credential::EngineKeychainAccount(*origin));
+  if (!tag) {
+    return {};
+  }
+  return base::BindRepeating(
+      [](const credential::ApiOrigin& admitted, SessionTag expected,
+         std::string_view path) -> std::optional<base::DictValue> {
+        if (path.size() > 4096 || !path.starts_with("/api/magician/v2/") ||
+            ConfiguredEngine() != admitted) {
+          return std::nullopt;
+        }
+        const auto engine = credential::CanonicalEdgeOrigin(admitted);
+        const GURL url(base::StrCat({engine, path}));
+        if (!url.is_valid() || url.has_ref() || url.has_username() ||
+            url.has_password() ||
+            (url.path() != "/api/magician/v2/feed/attention" &&
+             url.path() != "/api/magician/v2/work/live" &&
+             url.path() != "/api/magician/v2/agents")) {
+          return std::nullopt;
+        }
+        auto request = base::WriteJson(base::DictValue()
+                                           .Set("op", "fetch")
+                                           .Set("url", url.spec())
+                                           .Set("origin", engine)
+                                           .Set("method", "GET")
+                                           .Set("read_session", true));
+        if (!request) {
+          return std::nullopt;
+        }
+        auto sessions = credential::CreateLoginKeychain();
+        AuthenticatedFetch transport(expected, /*long_running=*/false);
+        auto tcc = credential::CreateMacTccStatus();
+        auto reply = base::JSONReader::ReadDict(
+            credential::HandleCredentialPayload(*request, *sessions, transport,
+                                                *tcc),
+            base::JSON_PARSE_RFC);
+        const auto* body = reply ? reply->FindString("body") : nullptr;
+        const auto status = reply ? reply->FindInt("status") : std::nullopt;
+        if (!body || !status || *status < 200 || *status > 599 ||
+            body->size() > kNotchReadResponseBytes ||
+            reply->contains("body_encoding") ||
+            ConfiguredEngine() != admitted ||
+            CaptureCredentialTag(admitted, credential::EngineKeychainAccount(
+                                               admitted)) != expected) {
+          return std::nullopt;
+        }
+        return base::DictValue().Set("status", *status).Set("body", *body);
       },
       std::move(*origin), *tag);
 }

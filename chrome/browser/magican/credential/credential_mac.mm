@@ -23,6 +23,7 @@
 #include "base/apple/foundation_util.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
@@ -618,6 +619,34 @@ class MacCredentialMutation final : public os::CredentialStoreMutation {
   const bool replace_existing_;
 };
 
+std::atomic<uint64_t> g_engine_session_generation{2};
+
+base::Lock& EngineSessionWriteLock() {
+  static base::NoDestructor<base::Lock> lock;
+  return *lock;
+}
+
+// The gate closes before SecItem changes and reopens with a new generation
+// when the operation settles. The UI never acquires this writer lock.
+class ScopedEngineSessionWrite {
+ public:
+  explicit ScopedEngineSessionWrite(std::string_view service) {
+    if (service == kEngineSessionService) {
+      lock_.emplace(EngineSessionWriteLock());
+      g_engine_session_generation.fetch_add(1, std::memory_order_release);
+    }
+  }
+
+  ~ScopedEngineSessionWrite() {
+    if (lock_) {
+      g_engine_session_generation.fetch_add(1, std::memory_order_release);
+    }
+  }
+
+ private:
+  std::optional<base::AutoLock> lock_;
+};
+
 os::OsResult<void> MacCredentialMutation::Store(std::string_view service,
                                                 std::string_view account,
                                                 std::string_view secret) {
@@ -627,6 +656,7 @@ os::OsResult<void> MacCredentialMutation::Store(std::string_view service,
                            : kMaxStoredSecretBytes)) {
     return base::unexpected(kKeychainUnavailable);
   }
+  ScopedEngineSessionWrite session_write(service);
   @autoreleasepool {
     LAContext* context = AuthenticationContext(allow_ui_);
     NSData* data = [NSData dataWithBytes:secret.data() length:secret.size()];
@@ -663,6 +693,7 @@ os::OsResult<void> MacCredentialMutation::Delete(std::string_view service,
   if (!IsMacKeychainService(service) || account.empty()) {
     return base::unexpected(kKeychainUnavailable);
   }
+  ScopedEngineSessionWrite session_write(service);
   @autoreleasepool {
     LAContext* context = AuthenticationContext(allow_ui_);
     NSDictionary* query = @{
@@ -681,6 +712,12 @@ os::OsResult<void> MacCredentialMutation::Delete(std::string_view service,
 }
 
 }  // namespace
+
+uint64_t EngineSessionGeneration() {
+  const auto generation =
+      g_engine_session_generation.load(std::memory_order_acquire);
+  return (generation & 1u) == 0 ? generation : 0;
+}
 
 base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
     std::string_view service,
