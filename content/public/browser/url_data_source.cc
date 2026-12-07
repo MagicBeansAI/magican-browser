@@ -47,6 +47,11 @@ std::string URLDataSource::URLToRequestPath(const GURL& url) {
   return std::string();
 }
 
+std::optional<URLDataSource::HtmlDocument> URLDataSource::GetHtmlDocument(
+    const GURL& url) {
+  return std::nullopt;
+}
+
 bool URLDataSource::ShouldReplaceExistingSource() {
   return true;
 }

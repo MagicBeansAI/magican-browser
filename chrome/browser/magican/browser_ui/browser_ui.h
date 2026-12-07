@@ -23,8 +23,8 @@ inline constexpr char kEverydayMagicEarPath[] = "/everyday-magic/ear";
 void SetEverydayMagicPanel(content::WebContents& contents, bool is_panel);
 bool IsEverydayMagicEarDocument(const content::WebContents& contents);
 
-// An exact asset wins. Unknown paths can fall back to the SPA document only
-// when they look like a client route, never an API or generated asset path.
+// Resolve packaged assets and SPA routes. API and generated asset misses
+// fail. Standalone Everyday Magic frame routes bypass the asset index.
 std::string_view ResolveAssetPath(std::string_view path, bool asset_exists);
 
 class BrowserUI : public content::WebUIController {

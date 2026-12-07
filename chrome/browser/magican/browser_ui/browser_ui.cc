@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/browser_ui/browser_ui.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -17,6 +18,7 @@
 #include "base/strings/strcat.h"
 #include "base/supports_user_data.h"
 #include "base/values.h"
+#include "chrome/browser/magican/browser_ui/everyday_magic_frames.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -34,6 +36,9 @@
 namespace magican::browser_ui {
 
 std::string_view ResolveAssetPath(std::string_view path, bool asset_exists) {
+  if (IsEverydayMagicFrameRoute(path)) {
+    return {};
+  }
   if (asset_exists) {
     return path;
   }
@@ -170,7 +175,13 @@ class BrowserAppSource final : public content::URLDataSource {
           base::MakeRefCounted<base::RefCountedString>(std::move(host)));
       return;
     }
-    std::move(reply).Run(GetAssets().Read(GetAssets().Path(url)));
+    const auto& assets = GetAssets();
+    const std::string_view path = assets.Path(url);
+    std::move(reply).Run(path.empty() ? nullptr : assets.Read(path));
+  }
+
+  std::optional<HtmlDocument> GetHtmlDocument(const GURL& url) override {
+    return ReadEverydayMagicFrameDocument(url);
   }
 
   std::string GetMimeType(const GURL& url) override {

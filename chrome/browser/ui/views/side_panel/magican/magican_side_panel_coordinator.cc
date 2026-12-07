@@ -61,6 +61,7 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/memory/self_deleting.h"
 #include "chrome/browser/magican/browser_ui/browser_ui.h"
+#include "chrome/browser/magican/browser_ui/everyday_magic_frames.h"
 #include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
@@ -516,7 +517,10 @@ bool MagicanSidePanelCoordinator::AllowNavigation(
   const bool from_ear =
       magican::browser_ui::IsEverydayMagicEarDocument(*handle.GetWebContents());
   if (from_ear && !handle.IsInPrimaryMainFrame()) {
-    return false;
+    const auto* parent = handle.GetParentFrame();
+    return parent && !parent->IsErrorDocument() &&
+           magican::browser_ui::IsEverydayMagicEarChildNavigation(
+               parent->GetLastCommittedURL(), url);
   }
   if (url.path() == magican::browser_ui::kEverydayMagicEarPath &&
       chrome::IsPackagedMagicanUiUrl(url)) {
