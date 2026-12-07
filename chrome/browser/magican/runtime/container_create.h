@@ -302,6 +302,20 @@ ContainerResult RemoveContainerForReplace(ContainerCli& cli,
                                           std::string_view name,
                                           ContainerStatus status);
 
+// What RecreateContainer does after RemoveContainerForReplace succeeded
+// (container_create_internal.h), and the image update's replace after its
+// own removal (container_update.h): kAfterRemovePause, then the port
+// pre-flight (PreflightPorts), then the stage's `run`. A refusal, or the
+// managed container running again by then (which only another create under
+// this lease could do): no `run`. The caller holds the lease. `stage` is
+// destroyed on return, so its env-file is gone on every path. Blocking.
+ContainerStartResult RunStagedCreateAfterRemoval(
+    ContainerCli& cli,
+    ContainerCreateHost& host,
+    PortOps& ports,
+    const RuntimeConfig& config,
+    std::unique_ptr<ContainerCreateStage> stage);
+
 // The progress hook of a step: Tauri's ProgressCallback(fraction, message).
 using CreateProgress = base::FunctionRef<void(double, std::string_view)>;
 

@@ -29,6 +29,8 @@
 #include "chrome/browser/magican/runtime/container_api_keys_test_access.h"
 #include "chrome/browser/magican/runtime/container_create_internal.h"
 #include "chrome/browser/magican/runtime/container_env_file.h"
+#include "chrome/browser/magican/runtime/container_update.h"
+#include "chrome/browser/magican/runtime/container_update_internal.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -1190,6 +1192,481 @@ TEST(MagicanContainerEnvSweep, SystemHostNeverWritesThroughASymlinkedRun) {
   ASSERT_FALSE(file.has_value());
   EXPECT_EQ(file.error().find("sk-system-host"), std::string::npos);
   EXPECT_TRUE(base::IsDirectoryEmpty(elsewhere.GetPath()));
+}
+
+// ---- The image update (container_update.h) ----
+
+// SHA-256 of "magician", its first twelve hex digits. Tauri hashed the name
+// with BLAKE3 for the same tag (updater.rs:188-189).
+constexpr char kRollbackTag[] = "magician:previous-8bc345e4ff21";
+
+// The managed container as the update finds it: running the configured
+// image, its image id known to Docker.
+ContainerRecord Running() {
+  ContainerRecord record;
+  record.status = ContainerStatus::kRunning;
+  record.image = kImage;
+  record.created_at = "2026-12-01T00:00:00Z";
+  record.image_id = "sha256:old";
+  return record;
+}
+
+// `docker inspect --format` printing that record.
+std::string RunningOutput() {
+  return "running|" + std::string(kImage) +
+         "|2026-12-01T00:00:00Z|sha256:old\n";
+}
+
+base::expected<ContainerApiKeys, std::string> ReadBothKeys() {
+  return base::expected<ContainerApiKeys, std::string>(BothKeys());
+}
+
+base::expected<ContainerApiKeys, std::string> ReadNoKeys() {
+  return base::expected<ContainerApiKeys, std::string>(
+      base::unexpected(std::string("The keys could not be read")));
+}
+
+// The recovery's first step, always: the configured reference gets the
+// previous image back.
+Args TagBack() {
+  return {"tag", kRollbackTag, kImage};
+}
+
+// replace_container's kAwaitingHealth step, as a first part that went whole
+// ends.
+ContainerUpdateProgress AwaitedHealth() {
+  ContainerUpdateProgress progress;
+  progress.step = ContainerUpdateStep::kAwaitingHealth;
+  progress.state.rollback_tag = kRollbackTag;
+  progress.state.was_active = true;
+  progress.state.touched = true;
+  progress.state.removed = true;
+  return progress;
+}
+
+TEST(MagicanContainerUpdate, RollbackTagIsTwelveHexOfTheName) {
+  EXPECT_EQ(ImageUpdateRollbackTag("magician"), kRollbackTag);
+  EXPECT_EQ(ImageUpdateRollbackTag("box"), "magician:previous-26f8567f2569");
+  // wait_for_health's limit (updater.rs:145).
+  EXPECT_EQ(kImageUpdateHealthTimeout, base::Seconds(120));
+}
+
+TEST(MagicanContainerUpdate, TheFinalSentencesAreTauris) {
+  ContainerUpdateState state;
+  state.update_error = "Health check timed out after 120s";
+  state.rollback_tag = kRollbackTag;
+  const char* restored =
+      "Backend update failed: Health check timed out after 120s. Restored the "
+      "previous version.";
+  EXPECT_EQ(RecoveredContainerUpdateText(
+                state, base::expected<bool, std::string>(true)),
+            restored);
+  EXPECT_EQ(RecoveredContainerUpdateText(
+                state, base::expected<bool, std::string>(false)),
+            restored);
+  EXPECT_EQ(RecoveredContainerUpdateText(
+                state, base::unexpected(std::string("refused"))),
+            std::string("Backend update failed: Health check timed out "
+                        "after 120s. Recovery also failed: refused. Previous "
+                        "image: ") +
+                kRollbackTag);
+}
+
+// replace_container's first part in Tauri's order (updater.rs:179-226): the
+// running image is tagged, the image pulled, the create staged, the record
+// read again, and only then the old container stopped, removed and replaced.
+TEST(MagicanContainerUpdate, TagsPullsReplacesAndWaitsForHealth) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0), Exited(0), Exited(0, RunningOutput()),
+                   Exited(0), Exited(0), Exited(0)});
+  cli.watched_dir = host.run_dir.GetPath();
+  const ContainerUpdateProgress progress = StartContainerUpdate(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
+      [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kAwaitingHealth);
+  EXPECT_EQ(progress.state.rollback_tag, kRollbackTag);
+  EXPECT_TRUE(progress.state.was_active);
+  EXPECT_TRUE(progress.state.touched);
+  EXPECT_TRUE(progress.state.removed);
+  EXPECT_TRUE(progress.state.update_error.empty());
+  ASSERT_EQ(cli.calls().size(), 6u);
+  // The image id the record names: the image the container runs.
+  EXPECT_EQ(cli.calls()[0], (Args{"tag", "sha256:old", kRollbackTag}));
+  EXPECT_EQ(cli.calls()[1], (Args{"pull", kImage}));
+  EXPECT_EQ(cli.calls()[2], InspectArgs(ContainerTool::kDocker, "magician"));
+  EXPECT_EQ(cli.calls()[3], (Args{"stop", "magician"}));
+  EXPECT_EQ(cli.calls()[4], (Args{"rm", "magician"}));
+  EXPECT_EQ(cli.calls()[5].front(), "run");
+  // Staged while the old container was intact (X1 r2 I2): the env-file is
+  // there before the record is read again, so before the stop. One port
+  // pre-flight, after the removal.
+  EXPECT_EQ(cli.watched_dir_held_something,
+            (std::vector<bool>{false, false, true, true, true, true}));
+  EXPECT_EQ(host.env_file_writes, 1);
+  EXPECT_EQ(host.keyring_calls, 1);
+  EXPECT_EQ(host.pauses,
+            (std::vector<base::TimeDelta>{base::Milliseconds(500)}));
+  EXPECT_EQ(ports.probes, 1);
+  ExpectNoValueOnArgv(cli);
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+}
+
+// As the recreate's (C1, 3 Dec 00:05): a port the probe cannot check would
+// fail the pre-flight after the removal, so the update is refused before
+// anything is tagged or pulled, and nothing is touched.
+TEST(MagicanContainerUpdate, APortItCannotCheckRefusesBeforeTheTag) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ports.unknown_at_once = 3003;
+  ScriptedCli cli(ContainerTool::kDocker, {});
+  const ContainerUpdateProgress progress = StartContainerUpdate(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
+      [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kFinished);
+  EXPECT_EQ(progress.answer,
+            base::unexpected(std::string("Can't check port 3003")));
+  EXPECT_TRUE(cli.calls().empty());
+  EXPECT_EQ(host.env_file_writes, 0);
+  EXPECT_EQ(host.keyring_calls, 0);
+  EXPECT_TRUE(host.pauses.empty());
+  EXPECT_EQ(ports.probes, 0);
+  EXPECT_EQ(ports.unknown_probes, 1);
+}
+
+TEST(MagicanContainerUpdate, AFailedTagTouchesNothing) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(1, "", "No such image\nsecond line")});
+  const ContainerUpdateProgress progress = StartContainerUpdate(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
+      [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kFinished);
+  EXPECT_EQ(progress.answer,
+            base::unexpected(std::string(
+                "Could not save the previous backend image: `docker tag "
+                "sha256:old ") + kRollbackTag +
+                "` failed (exit 1): No such image"));
+  EXPECT_EQ(cli.calls().size(), 1u);
+  EXPECT_EQ(host.env_file_writes, 0);
+  EXPECT_EQ(host.keyring_calls, 0);
+  EXPECT_TRUE(host.pauses.empty());
+  EXPECT_EQ(ports.probes, 0);
+}
+
+// A failure before the old container was touched: the configured reference
+// gets the previous image back, first and always (the pull may have moved
+// it), and nothing is started (updater.rs:231-236, 263).
+TEST(MagicanContainerUpdate, AFailedPullRestoresTheReferenceAndStops) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0), Exited(1, "", "manifest unknown\nmore"),
+                   Exited(0)});
+  const ContainerUpdateProgress progress = StartContainerUpdate(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
+      [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kFinished);
+  EXPECT_EQ(progress.answer,
+            base::unexpected(
+                std::string("Backend update stopped during preparation: "
+                            "`docker pull ") +
+                kImage + "` failed (exit 1): manifest unknown"));
+  ASSERT_EQ(cli.calls().size(), 3u);
+  EXPECT_EQ(cli.calls()[2], TagBack());
+  EXPECT_EQ(host.env_file_writes, 0);
+  EXPECT_EQ(ports.probes, 0);
+  EXPECT_TRUE(host.pauses.empty());
+}
+
+// prepare_keyring (updater.rs:204): keys that cannot be read stop the update
+// where the pull's failure does.
+TEST(MagicanContainerUpdate, UnreadableKeysStopBeforeTheOldContainer) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker, {Exited(0), Exited(0), Exited(0)});
+  const ContainerUpdateProgress progress = StartContainerUpdate(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
+      [] { return ReadNoKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kFinished);
+  EXPECT_EQ(progress.answer,
+            base::unexpected(std::string(
+                "Backend update stopped during preparation: The keys could "
+                "not be read")));
+  ASSERT_EQ(cli.calls().size(), 3u);
+  EXPECT_EQ(cli.calls()[2], TagBack());
+  EXPECT_EQ(host.keyring_calls, 0);
+  EXPECT_EQ(host.env_file_writes, 0);
+}
+
+// The record once more, right before the old container is touched
+// (updater.rs:205-212): a container that differs however it differs is not
+// touched, and the reference is restored.
+TEST(MagicanContainerUpdate, AChangedRecordStopsBeforeTheOldContainer) {
+  const std::string answer =
+      "Backend update stopped during preparation: The backend container "
+      "changed during update preparation";
+  struct Case {
+    const char* name;
+    std::string output;
+  };
+  const Case cases[] = {
+      {"recreated since", "running|" + std::string(kImage) +
+                              "|2026-12-02T00:00:00Z|sha256:old\n"},
+      {"gone", ""},
+      {"another image id", "running|" + std::string(kImage) +
+                               "|2026-12-01T00:00:00Z|sha256:new\n"},
+      {"another reference",
+       "running|other:1|2026-12-01T00:00:00Z|sha256:old\n"},
+  };
+  for (const Case& item : cases) {
+    SCOPED_TRACE(item.name);
+    FakeCreateHost host;
+    RecordingPorts ports({});
+    const bool gone = std::string_view(item.name) == "gone";
+    ScriptedCli cli(ContainerTool::kDocker,
+                    {Exited(0), Exited(0),
+                     gone ? Exited(1, "", "Error: No such container: magician")
+                          : Exited(0, item.output),
+                     Exited(0)});
+    const ContainerUpdateProgress progress = StartContainerUpdate(
+        cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
+        [] { return ReadBothKeys(); });
+    EXPECT_EQ(progress.step, ContainerUpdateStep::kFinished);
+    EXPECT_EQ(progress.answer, base::unexpected(std::string(answer)));
+    ASSERT_EQ(cli.calls().size(), 4u);
+    EXPECT_EQ(cli.calls()[2], InspectArgs(ContainerTool::kDocker, "magician"));
+    EXPECT_EQ(cli.calls()[3], TagBack());
+    EXPECT_EQ(host.env_file_writes, 1);
+    EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+    EXPECT_EQ(ports.probes, 0);
+  }
+}
+
+// The old container failed to stop, so it still runs: the reference is
+// restored, nothing is started, and its health decides (updater.rs:237-257).
+TEST(MagicanContainerUpdate, AFailedStopWaitsForTheUntouchedBackend) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0), Exited(0), Exited(0, RunningOutput()),
+                   Exited(1, KeyBearingOutput(), KeyBearingOutput()),
+                   Exited(0), Exited(0, RunningOutput())});
+  const ContainerUpdateProgress progress = StartContainerUpdate(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
+      [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kAwaitingRecoveryHealth);
+  EXPECT_EQ(progress.state.update_error,
+            "Stopping the old container failed (exit 1)");
+  EXPECT_EQ(progress.state.rollback_tag, kRollbackTag);
+  EXPECT_TRUE(progress.state.was_active);
+  EXPECT_TRUE(progress.state.touched);
+  EXPECT_FALSE(progress.state.removed);
+  ASSERT_EQ(cli.calls().size(), 6u);
+  EXPECT_EQ(cli.calls()[4], TagBack());
+  EXPECT_EQ(cli.calls()[5], InspectArgs(ContainerTool::kDocker, "magician"));
+  // Its environment holds the keys: a fixed text, never the CLI's.
+  EXPECT_EQ(progress.state.update_error.find("sk-"), std::string::npos);
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+}
+
+// Stopped by the update, then failed to be removed: the previous container
+// itself is started again (updater.rs:252-253).
+TEST(MagicanContainerUpdate, AFailedRemovalStartsThePreviousContainerAgain) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0), Exited(0), Exited(0, RunningOutput()),
+                   Exited(0), Exited(2, KeyBearingOutput(), KeyBearingOutput()),
+                   Exited(0),
+                   Exited(0, "exited|" + std::string(kImage) +
+                             "|2026-12-01T00:00:00Z|sha256:old\n"),
+                   Exited(0)});
+  const ContainerUpdateProgress progress = StartContainerUpdate(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
+      [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kAwaitingRecoveryHealth);
+  EXPECT_EQ(progress.state.update_error,
+            "Removing the old container failed (exit 2)");
+  EXPECT_FALSE(progress.state.removed);
+  ASSERT_EQ(cli.calls().size(), 8u);
+  EXPECT_EQ(cli.calls()[5], TagBack());
+  EXPECT_EQ(cli.calls()[6], InspectArgs(ContainerTool::kDocker, "magician"));
+  EXPECT_EQ(cli.calls()[7], (Args{"start", "magician"}));
+  EXPECT_EQ(host.env_file_writes, 1);
+}
+
+// A container that was stopped before the update and still is needs nothing
+// started: it is as it was, and no health is waited for (updater.rs:255,
+// 262).
+TEST(MagicanContainerUpdate, AContainerStoppedBeforeTheUpdateStaysStopped) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ContainerRecord stopped = Running();
+  stopped.status = ContainerStatus::kStopped;
+  const std::string exited =
+      "exited|" + std::string(kImage) +
+      "|2026-12-01T00:00:00Z|sha256:old\n";
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0), Exited(0), Exited(0, exited), Exited(2),
+                   Exited(0), Exited(0, exited)});
+  const ContainerUpdateProgress progress = StartContainerUpdate(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), stopped,
+      [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kFinished);
+  EXPECT_EQ(progress.answer,
+            base::unexpected(std::string(
+                "Backend update failed: Removing the old container failed "
+                "(exit 2). Restored the previous version.")));
+  ASSERT_EQ(cli.calls().size(), 6u);
+  EXPECT_EQ(cli.calls()[3], (Args{"rm", "magician"}));
+  EXPECT_EQ(cli.calls()[4], TagBack());
+}
+
+// The new backend could not be created after the removal: the previous one
+// is recreated from the restored reference, and its health decides. That
+// create has no port pre-flight, as Tauri's rt.start (updater.rs:250-251).
+TEST(MagicanContainerUpdate, AFailedCreateRecreatesThePreviousBackend) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0), Exited(0), Exited(0, RunningOutput()),
+                   Exited(0), Exited(0),
+                   Exited(125, KeyBearingOutput(), KeyBearingOutput()),
+                   Exited(0),
+                   Exited(1, "", "Error: No such container: magician"),
+                   Exited(0)});
+  const ContainerUpdateProgress progress = StartContainerUpdate(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), Running(),
+      [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kAwaitingRecoveryHealth);
+  EXPECT_EQ(progress.state.update_error, "Container create failed (exit 125)");
+  EXPECT_TRUE(progress.state.removed);
+  ASSERT_EQ(cli.calls().size(), 9u);
+  EXPECT_EQ(cli.calls()[6], TagBack());
+  EXPECT_EQ(cli.calls()[7], InspectArgs(ContainerTool::kDocker, "magician"));
+  EXPECT_EQ(cli.calls()[8].front(), "run");
+  EXPECT_EQ(host.env_file_writes, 2);
+  EXPECT_EQ(host.keyring_calls, 2);
+  EXPECT_EQ(ports.probes, 1);
+  EXPECT_EQ(host.pauses,
+            (std::vector<base::TimeDelta>{base::Milliseconds(500)}));
+  ExpectNoValueOnArgv(cli);
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+}
+
+// The new backend failed its health wait (updater.rs:223, 226-228):
+// restored() removes it and recreates the previous one.
+TEST(MagicanContainerUpdate, AFailedHealthWaitRollsBackToThePreviousImage) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0),
+                   Exited(0, "running|" + std::string(kImage) +
+                             "|2026-12-07T00:00:00Z|sha256:new\n"),
+                   Exited(0), Exited(0), Exited(0)});
+  ContainerUpdateProgress awaited = AwaitedHealth();
+  const ContainerUpdateProgress progress = RecoverContainerUpdate(
+      cli, host, DefaultCreate(), std::move(awaited.state),
+      "Health check timed out after 120s",
+      [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kAwaitingRecoveryHealth);
+  EXPECT_EQ(progress.state.update_error,
+            "Health check timed out after 120s");
+  EXPECT_EQ(progress.state.rollback_tag, kRollbackTag);
+  ASSERT_EQ(cli.calls().size(), 5u);
+  EXPECT_EQ(cli.calls()[0], TagBack());
+  EXPECT_EQ(cli.calls()[1], InspectArgs(ContainerTool::kDocker, "magician"));
+  EXPECT_EQ(cli.calls()[2], (Args{"stop", "magician"}));
+  EXPECT_EQ(cli.calls()[3], (Args{"rm", "magician"}));
+  EXPECT_EQ(cli.calls()[4].front(), "run");
+  EXPECT_EQ(ports.probes, 0);
+  EXPECT_TRUE(host.pauses.empty());
+  ExpectNoValueOnArgv(cli);
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+}
+
+// The container there now is not the configured image's: not ours to remove
+// (updater.rs:238-241).
+TEST(MagicanContainerUpdate, RecoveryLeavesAnotherImagesContainer) {
+  FakeCreateHost host;
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0), Exited(0, "running|other:1|2026|x\n")});
+  ContainerUpdateProgress awaited = AwaitedHealth();
+  const ContainerUpdateProgress progress = RecoverContainerUpdate(
+      cli, host, DefaultCreate(), std::move(awaited.state),
+      "Health check timed out after 120s",
+      [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kFinished);
+  ASSERT_FALSE(progress.answer.has_value());
+  EXPECT_EQ(progress.answer,
+            base::unexpected(
+                std::string("Backend update failed: Health check timed out "
+                            "after 120s. Recovery also failed: A different "
+                            "backend container appeared during the update. "
+                            "Previous image: ") +
+                kRollbackTag));
+  EXPECT_EQ(cli.calls().size(), 2u);
+}
+
+// A step of the recovery that fails ends in Tauri's third sentence, with the
+// step's fixed text: the container's environment holds the keys.
+TEST(MagicanContainerUpdate, AFailedRecoveryNamesThePreviousImageAndNoKey) {
+  FakeCreateHost host;
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0), Exited(0, RunningOutput()),
+                   Exited(1, KeyBearingOutput(), KeyBearingOutput())});
+  ContainerUpdateProgress awaited = AwaitedHealth();
+  const ContainerUpdateProgress progress = RecoverContainerUpdate(
+      cli, host, DefaultCreate(), std::move(awaited.state),
+      "Health check timed out after 120s",
+      [] { return ReadBothKeys(); });
+  ASSERT_FALSE(progress.answer.has_value());
+  EXPECT_EQ(progress.answer.error(),
+            std::string("Backend update failed: Health check timed out after "
+                        "120s. Recovery also failed: Stopping the updated "
+                        "container failed (exit 1). Previous image: ") +
+                kRollbackTag);
+  ASSERT_EQ(cli.calls().size(), 3u);
+  EXPECT_EQ(cli.calls()[2], (Args{"stop", "magician"}));
+  EXPECT_EQ(progress.answer.error().find("sk-open"), std::string::npos);
+  EXPECT_EQ(progress.answer.error().find("OPENAI"), std::string::npos);
+}
+
+// Apple Container: its record has no image id, so the tag names the recorded
+// reference (updater.rs:169-177), and each step asks the system first.
+TEST(MagicanContainerUpdate, AppleTagsTheRecordedReference) {
+  FakeCreateHost host;
+  host.program = base::FilePath("/opt/homebrew/bin/container");
+  RecordingPorts ports({});
+  const std::string record =
+      std::string(R"([{"status":"running","configuration":)")
+      R"("image":{"reference":")" + std::string(kImage) +
+      R"("},"creationDate":"2026-12-01T00:00:00Z"}])";
+  ScriptedCli cli(ContainerTool::kAppleContainer,
+                  {Exited(0), Exited(0), Exited(0), Exited(0), Exited(0),
+                   Exited(0, "host.container.internal\n"), Exited(0, record),
+                   Exited(0), Exited(0), Exited(0)});
+  ContainerRecord previous = Running();
+  previous.image_id.clear();
+  const ContainerUpdateProgress progress = StartContainerUpdate(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), previous,
+      [] { return ReadBothKeys(); });
+  EXPECT_EQ(progress.step, ContainerUpdateStep::kAwaitingHealth);
+  ASSERT_EQ(cli.calls().size(), 10u);
+  EXPECT_EQ(cli.calls()[0], (Args{"system", "status"}));
+  EXPECT_EQ(cli.calls()[1], (Args{"image", "tag", kImage, kRollbackTag}));
+  EXPECT_EQ(cli.calls()[2], (Args{"system", "status"}));
+  EXPECT_EQ(cli.calls()[3], (Args{"image", "pull", kImage}));
+  EXPECT_EQ(cli.calls()[4], (Args{"system", "status"}));
+  EXPECT_EQ(cli.calls()[5], (Args{"system", "dns", "list", "--quiet"}));
+  EXPECT_EQ(cli.calls()[6], (Args{"inspect", "magician"}));
+  EXPECT_EQ(cli.calls()[7], (Args{"stop", "magician"}));
+  EXPECT_EQ(cli.calls()[8], (Args{"rm", "magician"}));
+  EXPECT_EQ(cli.calls()[9].front(), "run");
+  ExpectNoValueOnArgv(cli);
 }
 
 }  // namespace

@@ -391,6 +391,64 @@ bool IsSha256Digest(std::string_view digest) {
   return true;
 }
 
+ImageUpdateRefusal ImageUpdateFactsRefusal(bool has_runtime,
+                                           bool config_loads) {
+  if (!has_runtime) {
+    return ImageUpdateRefusal::kNoRuntime;
+  }
+  if (!config_loads) {
+    return ImageUpdateRefusal::kConfigUnreadable;
+  }
+  return ImageUpdateRefusal::kNone;
+}
+
+ImageUpdateRefusal ImageUpdateRefusalFor(const ImageUpdateSubject& subject) {
+  if (ImageUpdateRefusal refusal = ImageUpdateFactsRefusal(
+          subject.has_runtime, subject.config_loads);
+      refusal != ImageUpdateRefusal::kNone) {
+    return refusal;
+  }
+  if (!subject.has_container) {
+    return ImageUpdateRefusal::kNoContainer;
+  }
+  // container.image.contains('@') (updater.rs:133).
+  if (subject.configured_image.find('@') != std::string_view::npos) {
+    return ImageUpdateRefusal::kPinnedByDigest;
+  }
+  if (!ManagedContainerImageMatches(subject.recorded_image,
+                                    subject.configured_image)) {
+    return ImageUpdateRefusal::kOtherImage;
+  }
+  return ImageUpdateRefusal::kNone;
+}
+
+bool ManagedContainerImageMatches(std::string_view current,
+                                  std::string_view configured) {
+  // Older Desktop updaters started recovered backends under this tag and
+  // left the original image in the receipt (setup.rs:322-329).
+  return current.empty() || current == configured ||
+         current == "magician:previous" ||
+         current == "docker.io/library/magician:previous";
+}
+
+std::string_view ImageUpdateRefusalText(ImageUpdateRefusal refusal) {
+  switch (refusal) {
+    case ImageUpdateRefusal::kNoRuntime:
+      return kImageUpdateNoRuntimeError;
+    case ImageUpdateRefusal::kConfigUnreadable:
+      return kImageUpdateConfigError;
+    case ImageUpdateRefusal::kNoContainer:
+      return kImageUpdateNoContainerError;
+    case ImageUpdateRefusal::kPinnedByDigest:
+      return kImageUpdatePinnedError;
+    case ImageUpdateRefusal::kOtherImage:
+      return kImageUpdateOtherImageError;
+    case ImageUpdateRefusal::kNone:
+      break;
+  }
+  return std::string_view();
+}
+
 base::DictValue UpdateStateValue(std::string_view local_digest,
                                  std::string_view remote_digest,
                                  std::string_view image,

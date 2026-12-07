@@ -76,6 +76,38 @@ const std::string* AppleStateOf(const base::Value& item) {
   return raw;
 }
 
+// first_json_item (apple.rs:472-474): the first array item, else the value
+// itself.
+const base::Value& FirstJsonItem(const base::Value& json) {
+  if (json.is_list() && !json.GetList().empty()) {
+    return json.GetList().front();
+  }
+  return json;
+}
+
+// parse_container_info's status (apple.rs:434-448), for one inspect item:
+// ParseAppleInspect's answer, read by ParseAppleRecord too.
+base::expected<ContainerStatus, std::string> AppleStatusOf(
+    std::string_view name,
+    const base::Value& item) {
+  const std::string* raw = AppleStateOf(item);
+  const std::string_view state = raw ? std::string_view(*raw) : "";
+  if (state == "running") {
+    return ContainerStatus::kRunning;
+  }
+  if (state == "restarting") {
+    return ContainerStatus::kRestarting;
+  }
+  if (state == "exited" || state == "stopped") {
+    return ContainerStatus::kStopped;
+  }
+  // Tauri appends {status_raw:?}. `container inspect` describes the managed
+  // container, whose environment holds the API keys, so no byte of its
+  // output is passed on: the name is the configured one (X3 I1).
+  return base::unexpected(
+      base::StrCat({"Unknown Apple Container state for ", name}));
+}
+
 // Docker's own words for a missing container, each followed by the name
 // inspected (self c1-1530 r2 m1): the newer CLI's and the older one's. The
 // gate's `container inspect` never says "No such object", which is the
@@ -85,8 +117,12 @@ constexpr auto kDockerNotFoundPrefixes = std::to_array<std::string_view>({
     "Error response from daemon: No such container: ",
 });
 
+// container_info's four fields (docker.rs:302): the state, the image
+// reference, the creation time and the image id. The state is all that
+// ParseDockerInspect and the free_ports gate read; ReadContainerRecord reads
+// all four.
 constexpr char kDockerInspectFormat[] =
-    "{{.State.Status}}|{{.Config.Image}}|{{.Created}}";
+    "{{.State.Status}}|{{.Config.Image}}|{{.Created}}|{{.Image}}";
 
 // The free_ports gate for one state the CLI named. Apple container calls
 // an exited container stopped (ParseAppleInspect); Docker has no such
@@ -283,6 +319,15 @@ std::vector<std::string> StopArgs(std::string_view name) {
   return {"stop", std::string(name)};
 }
 
+std::vector<std::string> TagArgs(ContainerTool tool,
+                                 std::string_view image,
+                                 std::string_view new_tag) {
+  if (tool == ContainerTool::kDocker) {
+    return {"tag", std::string(image), std::string(new_tag)};
+  }
+  return {"image", "tag", std::string(image), std::string(new_tag)};
+}
+
 std::vector<std::string> HostRelayArgs(std::string_view name,
                                        std::string_view worker) {
   return {
@@ -310,26 +355,82 @@ base::expected<ContainerStatus, std::string> ParseAppleInspect(
     return base::unexpected(base::StrCat(
         {"Failed to parse container inspect JSON for '", name, "'"}));
   }
-  const base::Value* item = &*json;
-  if (json->is_list() && !json->GetList().empty()) {
-    item = &json->GetList().front();
+  return AppleStatusOf(name, FirstJsonItem(*json));
+}
+
+ContainerRecord ParseDockerRecord(std::string_view out) {
+  // Tauri's splitn(4, '|') (docker.rs:331) keeps an empty field, and so does
+  // SPLIT_WANT_ALL; every '|' splits, which differs only for output that has
+  // more than three.
+  const std::vector<std::string_view> parts = base::SplitStringPiece(
+      out, "|", base::TRIM_WHITESPACE, base::SPLIT_WANT_ALL);
+  ContainerRecord record;
+  record.status = ParseDockerInspect(out);
+  if (parts.size() > 1) {
+    record.image = std::string(parts[1]);
   }
-  const std::string* raw = AppleStateOf(*item);
-  const std::string_view state = raw ? std::string_view(*raw) : "";
-  if (state == "running") {
-    return ContainerStatus::kRunning;
+  if (parts.size() > 2) {
+    record.created_at = std::string(parts[2]);
   }
-  if (state == "restarting") {
-    return ContainerStatus::kRestarting;
+  // Tauri's empty id is None.
+  if (parts.size() > 3 && !parts[3].empty()) {
+    record.image_id = std::string(parts[3]);
   }
-  if (state == "exited" || state == "stopped") {
-    return ContainerStatus::kStopped;
+  return record;
+}
+
+base::expected<ContainerRecord, std::string> ParseAppleRecord(
+    std::string_view name,
+    std::string_view out) {
+  const std::optional<base::Value> json =
+      base::JSONReader::Read(out, base::JSON_PARSE_RFC);
+  if (!json) {
+    return base::unexpected(base::StrCat(
+        {"Failed to parse container inspect JSON for '", name, "'"}));
   }
-  // Tauri appends {status_raw:?}. `container inspect` describes the managed
-  // container, whose environment holds the API keys, so no byte of its
-  // output is passed on: the name is the configured one (X3 I1).
-  return base::unexpected(
-      base::StrCat({"Unknown Apple Container state for ", name}));
+  const base::Value& item = FirstJsonItem(*json);
+  const base::expected<ContainerStatus, std::string> status =
+      AppleStatusOf(name, item);
+  if (!status.has_value()) {
+    return base::unexpected(status.error());
+  }
+  // get_string_path's chains (apple.rs:450-459). Only these two fields
+  // leave the output: the rest describes the container's environment. The
+  // record has no image id (apple.rs:468), so image_id stays empty.
+  ContainerRecord record;
+  record.status = *status;
+  const std::string* image =
+      StringAt(item, {"configuration", "image", "reference"});
+  if (!image) {
+    image = StringAt(item, {"configuration", "image"});
+  }
+  if (!image) {
+    image = StringAt(item, {"configuration", "imageReference"});
+  }
+  if (!image) {
+    image = StringAt(item, {"image"});
+  }
+  if (!image) {
+    image = StringAt(item, {"Config", "Image"});
+  }
+  if (image) {
+    record.image = *image;
+  }
+  const std::string* created =
+      StringAt(item, {"configuration", "creationDate"});
+  if (!created) {
+    created = StringAt(item, {"created"});
+  }
+  if (!created) {
+    created = StringAt(item, {"createdAt"});
+  }
+  if (!created) {
+    created = StringAt(item, {"Created"});
+  }
+  if (created) {
+    record.created_at = *created;
+  }
+  return record;
 }
 
 std::string_view ContainerStatusName(ContainerStatus status) {
@@ -466,6 +567,42 @@ base::expected<ContainerStatus, std::string> InspectedStatus(
   return ParseAppleInspect(name, result.out);
 }
 
+// Whether a failed inspect (ReadContainerRecord) says the container `name`
+// is missing, as Tauri's container_info told that from a CLI that cannot
+// answer (docker.rs:310-328; apple.rs:351-373). Docker says so on a line of
+// its stderr. Apple Container's inspect does not, so its list is asked,
+// once, and only here: missing when the list answers and has no such name.
+// None of the output is passed on.
+bool InspectSaysMissing(ContainerCli& cli,
+                        std::string_view name,
+                        const ToolResult& failed) {
+  if (cli.tool() == ContainerTool::kDocker) {
+    for (std::string_view line : base::SplitStringPiece(
+             failed.err, "\n", base::TRIM_WHITESPACE,
+             base::SPLIT_WANT_NONEMPTY)) {
+      if (line.ends_with(
+              base::StrCat({"No such container: ", name})) ||
+          line.ends_with(base::StrCat({"No such object: ", name}))) {
+        return true;
+      }
+    }
+    return false;
+  }
+  const ToolResult listed =
+      cli.Run({"list", "--all", "--quiet"}, kInspectTimeout);
+  if (!listed.success()) {
+    return false;
+  }
+  for (std::string_view line : base::SplitStringPiece(
+           listed.out, "\n", base::TRIM_WHITESPACE,
+           base::SPLIT_WANT_NONEMPTY)) {
+    if (line == name) {
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 base::expected<ContainerStatus, std::string> InspectContainer(
@@ -474,6 +611,32 @@ base::expected<ContainerStatus, std::string> InspectContainer(
   return InspectedStatus(
       cli.tool(), name,
       cli.Run(InspectArgs(cli.tool(), name), kInspectTimeout));
+}
+
+base::expected<ContainerRecord, std::string> ReadContainerRecord(
+    ContainerCli& cli,
+    std::string_view name) {
+  const ContainerTool tool = cli.tool();
+  const ToolResult result = cli.Run(InspectArgs(tool, name), kInspectTimeout);
+  const base::expected<ContainerStatus, std::string> status =
+      InspectedStatus(tool, name, result);
+  if (!status.has_value()) {
+    return base::unexpected(status.error());
+  }
+  if (*status == ContainerStatus::kNotFound) {
+    // InspectedStatus reads every failed inspect as NotFound, as the status
+    // commands do. The record is refused or acted on, so it tells the two
+    // apart: "Install the managed backend" is no answer to a stopped Docker.
+    if (!InspectSaysMissing(cli, name, result)) {
+      return base::unexpected(
+          std::string(kContainerRecordUnreadableError));
+    }
+    return ContainerRecord();
+  }
+  if (tool == ContainerTool::kDocker) {
+    return ParseDockerRecord(result.out);
+  }
+  return ParseAppleRecord(name, result.out);
 }
 
 namespace {
@@ -1038,6 +1201,7 @@ std::string OwnerReadRecordRefusal(OwnerReadSite site, bool unreadable) {
                         : kRunningWithOtherPortsError;
     case OwnerReadSite::kRecreateLoopback:
     case OwnerReadSite::kRestartWithNewConfig:
+    case OwnerReadSite::kContainerUpdate:
       break;
   }
   return unreadable ? kSharedPortsUnreadableError : kSharedWithOtherPortsError;

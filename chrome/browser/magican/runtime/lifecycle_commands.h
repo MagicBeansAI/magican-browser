@@ -19,7 +19,7 @@
 namespace magican::runtime {
 
 // The Tauri commands this lane has ported, by their `invoke` names
-// (commands.rs:192,293,298,303,1143,1502,1545,1569,1623,1634;
+// (commands.rs:192,293,298,303,1143,1502,1530,1545,1569,1623,1634;
 // setup.rs:242,272,311; onboarding/bootstrap.rs:264; env_file.rs:58,78).
 // env_file.rs:64's reveal_environment_value is not ported: it answers a
 // value whole, provider keys included (env_file.h). recreate_loopback is
@@ -47,7 +47,27 @@ enum class LifecycleCommand {
   kGetUninstallDataPaths,
   kGetEnvironmentSnapshot,
   kSaveEnvironmentValue,
+  // perform_update {updateType} (commands.rs:1530-1537): the managed
+  // backend's image (R1 design, section 4), then with "all" the app.
+  kPerformUpdate,
 };
+
+// perform_update's `update_type` (commands.rs:1531-1536).
+enum class UpdateType {
+  // "container": the managed backend's image.
+  kContainer,
+  // "app": the app update, which is slice 6 of the R1 design.
+  kApp,
+  // "all": the image first, then the app.
+  kAll,
+};
+
+// perform_update's argument, as Tauri renames a page's camelCase key to its
+// snake_case parameter: {"updateType": "container" | "app" | "all"}. Tauri
+// answers "Unknown update type" for another word at run time; here only
+// those three are valid, so nothing else spends the click. nullopt for
+// anything else.
+std::optional<UpdateType> ParseUpdateTypeArgs(const base::Value* args);
 
 std::optional<LifecycleCommand> LifecycleCommandFromName(std::string_view name);
 
@@ -59,7 +79,7 @@ std::optional<LifecycleCommand> LifecycleCommandFromName(std::string_view name);
 // the install plan, start/stop/restart_container, activate_onboarding,
 // restart_with_new_config, recreate_loopback, uninstall,
 // save_environment_value and finish_setup, which opens a foreground tab,
-// are gated.
+// are gated. So is perform_update, which replaces the backend's image.
 // The runtime-lifecycle owner marker (D2, D3) is checked separately, by the
 // service, for every command that changes state.
 bool NeedsUserActivation(LifecycleCommand command);
@@ -119,8 +139,10 @@ class StartContinuation {
 // Mac's list below, their only caller. recreate_loopback sits next to
 // restart_with_new_config (C1, 2 Dec 20:50); the page offers it only for a
 // container get_status reports exposed_on_network, and the browser checks
-// that again under the lease (RecreateLoopbackRefusal).
-inline constexpr std::array<LifecycleCommand, 15> kRunPageCommands = {
+// that again under the lease (RecreateLoopbackRefusal). perform_update waits
+// here as check_for_updates does (R1 design, section 6): the Updates card's
+// install button is slice 8.
+inline constexpr std::array<LifecycleCommand, 16> kRunPageCommands = {
     LifecycleCommand::kGetStatus,
     LifecycleCommand::kStartContainer,
     LifecycleCommand::kStopContainer,
@@ -136,6 +158,7 @@ inline constexpr std::array<LifecycleCommand, 15> kRunPageCommands = {
     LifecycleCommand::kRecreateLoopback,
     LifecycleCommand::kGetEnvironmentSnapshot,
     LifecycleCommand::kSaveEnvironmentValue,
+    LifecycleCommand::kPerformUpdate,
 };
 
 // chrome://magican-settings/, This Mac: the runtime management its Settings
@@ -144,17 +167,20 @@ inline constexpr std::array<LifecycleCommand, 15> kRunPageCommands = {
 // 705); restart_with_new_config, which saves the config it is sent and then
 // restarts the native backend or recreates the managed container (:653-665);
 // uninstall, with get_uninstall_data_paths for the review the user approves
-// before typing DELETE (:1309-1358; uninstall_runner.h). Never
+// before typing DELETE (:1309-1358; uninstall_runner.h); perform_update,
+// whose image update replaces this Mac's backend (R1 design, section 4) and
+// whose buttons the Updates card gets in slice 8. Never
 // start_container, check_ports or free_ports: a start, with its port check,
-// is Run Magician on this Mac's. The page offers no setup placement, and
+// is Run Magican on this Mac's. The page offers no setup placement, and
 // reaches the handler on its own message (lifecycle_message_handler.h).
-inline constexpr std::array<LifecycleCommand, 6> kThisMacCommands = {
+inline constexpr std::array<LifecycleCommand, 7> kThisMacCommands = {
     LifecycleCommand::kGetStatus,
     LifecycleCommand::kStopContainer,
     LifecycleCommand::kRestartContainer,
     LifecycleCommand::kRestartWithNewConfig,
     LifecycleCommand::kUninstall,
     LifecycleCommand::kGetUninstallDataPaths,
+    LifecycleCommand::kPerformUpdate,
 };
 
 inline constexpr std::array<SetupPlacement, 0> kNoPlacements = {};
@@ -192,8 +218,9 @@ std::string_view InvokeRefusalText(InvokeRefusal refusal);
 // their screens' arguments (setup_plan.h), restart_with_new_config
 // {"config": {...}} (desktop_config.h), uninstall {"mode": "..."} with, for
 // a mode that removes data, `confirmation` and `approvedDataPaths`
-// (uninstall_plan.h) and save_environment_value {"request": {...}}
-// (env_file.h); every other command, recreate_loopback and
+// (uninstall_plan.h), save_environment_value {"request": {...}}
+// (env_file.h) and perform_update {"updateType": "..."} (ParseUpdateTypeArgs);
+// every other command, recreate_loopback and
 // get_uninstall_data_paths included, takes none, so only absent, null and
 // an empty dictionary pass.
 // `consume_activation` runs only for an allowed gated command with valid

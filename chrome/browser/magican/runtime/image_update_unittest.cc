@@ -396,5 +396,106 @@ TEST(MagicanImageUpdate, UpdateStateAsTauriSerializesIt) {
   EXPECT_TRUE(NoUpdate(Digest('a'), ""));
 }
 
+// The image update's one rule (R1 design, section 4), in the order Tauri's
+// apply asks it (updater.rs:129-143): a missing container answers before a
+// digest pin, and a pin before another image.
+TEST(MagicanImageUpdate, TheRuleRefusesInTaurisOrder) {
+  ImageUpdateSubject subject;
+  EXPECT_EQ(ImageUpdateRefusalFor(subject), ImageUpdateRefusal::kNoRuntime);
+  EXPECT_EQ(ImageUpdateFactsRefusal(false, true),
+            ImageUpdateRefusal::kNoRuntime);
+  EXPECT_EQ(ImageUpdateFactsRefusal(false, false),
+            ImageUpdateRefusal::kNoRuntime);
+  subject.has_runtime = true;
+  EXPECT_EQ(ImageUpdateRefusalFor(subject),
+            ImageUpdateRefusal::kConfigUnreadable);
+  EXPECT_EQ(ImageUpdateFactsRefusal(true, false),
+            ImageUpdateRefusal::kConfigUnreadable);
+  subject.config_loads = true;
+  EXPECT_EQ(ImageUpdateFactsRefusal(true, true), ImageUpdateRefusal::kNone);
+  // The record is read only once the two facts pass, and there is as yet no
+  // container.
+  EXPECT_EQ(ImageUpdateRefusalFor(subject),
+            ImageUpdateRefusal::kNoContainer);
+  // A pinned image with no container is the missing container, as Tauri's.
+  subject.configured_image = "ghcr.io/x/magician@sha256:abc";
+  EXPECT_EQ(ImageUpdateRefusalFor(subject),
+            ImageUpdateRefusal::kNoContainer);
+  subject.has_container = true;
+  subject.recorded_image = "ghcr.io/x/magician@sha256:abc";
+  EXPECT_EQ(ImageUpdateRefusalFor(subject),
+            ImageUpdateRefusal::kPinnedByDigest);
+  // A pin answers before another image does.
+  subject.recorded_image = "other:1";
+  EXPECT_EQ(ImageUpdateRefusalFor(subject),
+            ImageUpdateRefusal::kPinnedByDigest);
+  subject.configured_image = "ghcr.io/x/magician:latest";
+  EXPECT_EQ(ImageUpdateRefusalFor(subject), ImageUpdateRefusal::kOtherImage);
+  subject.recorded_image = subject.configured_image;
+  EXPECT_EQ(ImageUpdateRefusalFor(subject), ImageUpdateRefusal::kNone);
+  // The legacy tag matches (setup.rs:321-330).
+  subject.recorded_image = "magician:previous";
+  EXPECT_EQ(ImageUpdateRefusalFor(subject), ImageUpdateRefusal::kNone);
+}
+
+TEST(MagicanImageUpdate, TheRecordedImageMatchesAsTauris) {
+  constexpr std::string_view kConfigured = "ghcr.io/x/magician:latest";
+  // No image in the record, the configured reference, or the tag an older
+  // Desktop updater started a recovered backend under.
+  EXPECT_TRUE(ManagedContainerImageMatches("", kConfigured));
+  EXPECT_TRUE(ManagedContainerImageMatches(kConfigured, kConfigured));
+  EXPECT_TRUE(ManagedContainerImageMatches("magician:previous", kConfigured));
+  EXPECT_TRUE(ManagedContainerImageMatches(
+      "docker.io/library/magician:previous", kConfigured));
+  EXPECT_FALSE(ManagedContainerImageMatches(
+      "ghcr.io/x/magician:previous", kConfigured));
+  EXPECT_FALSE(
+      ManagedContainerImageMatches("ghcr.io/x/magician:v1", kConfigured));
+  EXPECT_FALSE(
+      ManagedContainerImageMatches("other/magician:latest", kConfigured));
+  EXPECT_FALSE(ManagedContainerImageMatches(kConfigured, ""));
+}
+
+TEST(MagicanImageUpdate, EachRefusalHasItsText) {
+  EXPECT_TRUE(ImageUpdateRefusalText(ImageUpdateRefusal::kNone).empty());
+  EXPECT_EQ(ImageUpdateRefusalText(ImageUpdateRefusal::kNoRuntime),
+            "No runtime available");
+  // Tauri's four (updater.rs:130-142).
+  EXPECT_EQ(ImageUpdateRefusalText(ImageUpdateRefusal::kNoContainer),
+            "Install the managed backend before updating it");
+  EXPECT_EQ(
+      ImageUpdateRefusalText(ImageUpdateRefusal::kPinnedByDigest),
+      "This container image is pinned by digest. Change the configured image "
+      "to update it.");
+  EXPECT_EQ(ImageUpdateRefusalText(ImageUpdateRefusal::kOtherImage),
+            "The current backend uses a different image. Run setup to change "
+            "the image.");
+  // Worded as recreate_loopback's refusal of the same file
+  // (container_runtime.h).
+  EXPECT_EQ(ImageUpdateRefusalText(ImageUpdateRefusal::kConfigUnreadable),
+            "Nothing was updated: magician.toml could not be read. Fix it, "
+            "then try again.");
+  // Every refusal but kNone has one.
+  for (ImageUpdateRefusal refusal :
+       {ImageUpdateRefusal::kNoRuntime, ImageUpdateRefusal::kConfigUnreadable,
+        ImageUpdateRefusal::kNoContainer,
+        ImageUpdateRefusal::kPinnedByDigest,
+        ImageUpdateRefusal::kOtherImage}) {
+    SCOPED_TRACE(static_cast<int>(refusal));
+    EXPECT_FALSE(ImageUpdateRefusalText(refusal).empty());
+  }
+}
+
+// A refusal is the check's "no container_update" (updater.rs:87-92): no
+// digest is known, so nothing is offered.
+TEST(MagicanImageUpdate, ARefusedCheckOffersNothing) {
+  const base::Time now = base::Time::UnixEpoch() + base::Seconds(1700000000);
+  const base::DictValue refused =
+      UpdateStateValue("", "", "img", now);
+  ASSERT_TRUE(refused.Find("container_update"));
+  EXPECT_TRUE(refused.Find("container_update")->is_none());
+  EXPECT_EQ(refused.FindBool("has_app_update"), false);
+}
+
 }  // namespace
 }  // namespace magican::runtime

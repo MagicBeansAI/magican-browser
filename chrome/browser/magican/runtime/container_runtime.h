@@ -74,6 +74,11 @@ std::vector<std::string> InspectArgs(ContainerTool tool, std::string_view name);
 // start_existing and stop: docker.rs:57-61,297-301; apple.rs:330-340.
 std::vector<std::string> StartExistingArgs(std::string_view name);
 std::vector<std::string> StopArgs(std::string_view name);
+// tag_image: docker.rs:384-388; apple.rs:408-413, whose system the caller
+// starts first.
+std::vector<std::string> TagArgs(ContainerTool tool,
+                                 std::string_view image,
+                                 std::string_view new_tag);
 // host_relay_command + session (container_host_relay.rs:109-117).
 std::vector<std::string> HostRelayArgs(std::string_view name,
                                        std::string_view worker);
@@ -205,6 +210,58 @@ std::string KeyedContainerFailure(std::string_view operation,
 // NotFound; a CLI that cannot run, or unknown output, is an error. The port
 // list Tauri also reads is not: nothing here uses it.
 base::expected<ContainerStatus, std::string> InspectContainer(
+    ContainerCli& cli,
+    std::string_view name);
+
+// What the managed container's record says of itself, for the image update
+// (Tauri's ContainerInfo, container/mod.rs:22-30): what
+// check_container_update and perform_container_update read of it
+// (updater.rs:79-143).
+struct ContainerRecord {
+  ContainerStatus status = ContainerStatus::kNotFound;
+  // The reference the container was created with: Docker's .Config.Image and
+  // Apple Container's configuration.image.reference. Empty when the record
+  // has none.
+  std::string image;
+  // Docker's .Created and Apple Container's configuration.creationDate, as
+  // the CLI prints each. Never parsed: the update compares two readings of
+  // it (container_update.h). Empty when there is none.
+  std::string created_at;
+  // Docker's .Image, the id of the image the container runs. Apple
+  // Container's record has none (apple.rs:468), so it is always empty there.
+  std::string image_id;
+};
+
+// A successful `docker inspect --format` (docker.rs:330-355): four `|`
+// fields, each trimmed, in order the state, the image reference, the
+// creation time and the image id. The state is read as ParseDockerInspect
+// reads it; a missing field is empty, and so is an empty image id, which is
+// Tauri's None.
+ContainerRecord ParseDockerRecord(std::string_view out);
+
+// A successful `container inspect` (apple.rs:375-384, 433-470): JSON, the
+// first array item or the value itself. The state is read as ParseAppleInspect
+// reads it, with its fixed error; then configuration.image.reference (or, as
+// Tauri's chain falls back: configuration.image,
+// configuration.imageReference, image, Config.Image) and
+// configuration.creationDate (or created, createdAt, Created). Only those
+// leave the output: the rest describes the container's environment, which
+// holds the API keys. The record has no image id.
+base::expected<ContainerRecord, std::string> ParseAppleRecord(
+    std::string_view name,
+    std::string_view out);
+
+// container_info (docker.rs:295-356, apple.rs:344-385) for the container
+// `name`: one inspect (InspectArgs) when the container is there. A failed
+// inspect is NotFound when it says the container is missing: Docker's on a
+// line of its stderr, Apple Container's through its list, asked then and
+// only then. Any other failed inspect, a CLI that cannot run, a timeout or
+// output that does not parse is an error, the first as
+// kContainerRecordUnreadableError. InspectContainer, which the status
+// commands read, still answers NotFound for every failed inspect. Blocking.
+inline constexpr char kContainerRecordUnreadableError[] =
+    "Could not read the backend container's record";
+base::expected<ContainerRecord, std::string> ReadContainerRecord(
     ContainerCli& cli,
     std::string_view name);
 
@@ -607,13 +664,16 @@ enum class OwnerReadSite {
   kRecreateLoopback,
   // restart_with_new_config that keeps Magician shared.
   kRestartWithNewConfig,
+  // perform_update's image update, which recreates the shared container
+  // (container_update.h).
+  kContainerUpdate,
 };
 
-// OwnerReadLoopbackRefusal's record refusals at the two sites that recreate
-// the shared container themselves (kRecreateLoopback,
-// kRestartWithNewConfig). There "Restart it with the new config" names the
-// action just refused, so they give C1's way out instead (C2 swap r1 I-1;
-// C1, 3 Dec 07:30 and 11:05).
+// OwnerReadLoopbackRefusal's record refusals at the sites that recreate the
+// shared container themselves (kRecreateLoopback, kRestartWithNewConfig,
+// kContainerUpdate). There "Restart it with the new config" names the action
+// just refused, so they give C1's way out instead (C2 swap r1 I-1; C1, 3 Dec
+// 07:30 and 11:05).
 inline constexpr char kSharedWithOtherPortsError[] =
     "The container is running with other ports than the configured ones. "
     "Turn off sharing, recreate Magican, sign in, then share again.";
