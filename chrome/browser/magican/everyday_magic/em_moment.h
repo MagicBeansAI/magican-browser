@@ -76,6 +76,9 @@ struct QueuedMoment {
   // Dwell and article_done. The profile quiet period starts when this
   // body's upload starts. Select leaves it false.
   bool ambient = false;
+  // The reservation this body took. Dispatch and discard use this id.
+  // Select leaves it 0. A later body on the same tab has its own id.
+  uint64_t flight = 0;
 };
 
 class MomentQueue {

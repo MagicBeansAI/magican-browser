@@ -234,6 +234,9 @@ class EmProfileService : public base::SupportsUserData::Data,
   uint64_t next_revoke_id_ = 1;
 
   AmbientGate ambient_gate_;
+  // The flight the gate still owns, and the tab that queued it. A body
+  // carries its own id. Stamping or releasing one body clears this only
+  // when the ids match.
   uint64_t ambient_flight_ = 0;
   std::string ambient_tab_;
   MomentQueue queue_;
@@ -257,6 +260,8 @@ class EmProfileService : public base::SupportsUserData::Data,
   PrefChangeRegistrar prefs_;
   base::RepeatingCallbackList<void()> listeners_;
   base::RepeatingTimer refresh_timer_;
+  // Wakes Pump when an owned ambient body must wait out a later attempt.
+  base::OneShotTimer ambient_wait_;
 
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<EmProfileService> weak_factory_{this};

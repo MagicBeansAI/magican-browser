@@ -20,6 +20,9 @@ inline constexpr size_t kMaxSelectionScalars = 1500;
 inline constexpr size_t kMaxTitleScalars = 300;
 inline constexpr base::TimeDelta kDwellThreshold = base::Seconds(40);
 inline constexpr base::TimeDelta kDwellRepeat = base::Minutes(10);
+// One tick credits at most this long. A longer gap is a stalled timer,
+// not a visit.
+inline constexpr base::TimeDelta kDwellTickCap = base::Seconds(2);
 inline constexpr base::TimeDelta kRecentInput = base::Seconds(60);
 inline constexpr base::TimeDelta kSelectRepeat = base::Seconds(60);
 inline constexpr base::TimeDelta kFinishStable = base::Seconds(1);
@@ -66,6 +69,20 @@ class DwellDetector {
   bool has_sent_ = false;
 };
 
+// Credits a tick gap only when the previous tick was admitted, this tick
+// is admitted, and Break did not run between them. Break is how a hide or
+// capture turning off drops that gap. The cap is kDwellTickCap. This does
+// not clear the detector's accumulated time.
+class DwellClock {
+ public:
+  void Break();
+  base::TimeDelta Advance(bool admitted, base::TimeTicks now);
+
+ private:
+  bool counting_ = false;
+  base::TimeTicks last_;
+};
+
 enum class FinishSignal {
   kNone,
   kWait,
@@ -105,24 +122,51 @@ class FinishDetector {
   base::TimeTicks pending_at_;
 };
 
+// What Pump does with one queued ambient body. The body's own flight id
+// is the argument. kDrop loses a reservation that is not a retry. kWait
+// holds an owned flight whose clock was moved by a later attempt. kSend
+// stamps that owned flight and uploads. kRetry uploads a body that already
+// started once, and NoteAttempt moves the clock without dropping whoever
+// is owned now.
+enum class AmbientAction {
+  kDrop,
+  kWait,
+  kSend,
+  kRetry,
+};
+
 // Profile-wide quiet period between dwell and article_done. TryReserve
 // claims the next kAmbientGap and returns a flight id. Zero refuses.
 // HoldForUpload keeps that id until the upload starts, so a body waiting
 // behind another request does not open the next window. NoteSent moves the
-// claim to the upload start. A body that loses its id is dropped.
-// Release ends the flight and leaves the quiet period in place.
+// claim to the upload start and drops only that id. NoteAttempt moves the
+// claim forward for a retry and leaves the owned id in place. A body the
+// gate no longer owns is dropped unless that body already started an
+// upload. Release ends the flight and leaves the quiet period in place.
 class AmbientGate {
  public:
   uint64_t TryReserve(base::TimeTicks now);
   bool Owns(uint64_t flight) const;
   void HoldForUpload(uint64_t flight);
   void NoteSent(uint64_t flight, base::TimeTicks now);
+  void NoteAttempt(base::TimeTicks now);
+  // Null when `flight` is not owned, or it is owned and the clock has not
+  // moved past its reserve time. A non-null time is when that owned flight
+  // may start.
+  base::TimeTicks UploadReadyAt(uint64_t flight) const;
+  AmbientAction NextAction(uint64_t flight,
+                           bool retried,
+                           base::TimeTicks now,
+                           base::TimeTicks* ready) const;
   void Release(uint64_t flight);
 
  private:
   uint64_t next_flight_ = 0;
   uint64_t flight_ = 0;
   base::TimeTicks reserved_at_;
+  // reserved_at_ at the moment `flight_` was reserved. A later NoteAttempt
+  // or NoteSent can move reserved_at_ past this without taking the id.
+  base::TimeTicks flight_reserved_at_;
   base::TimeTicks flight_until_;
 };
 

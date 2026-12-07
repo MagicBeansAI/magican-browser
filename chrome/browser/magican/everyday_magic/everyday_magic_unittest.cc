@@ -336,6 +336,20 @@ TEST(EmFinishTest, UncommittedFireCanStillCancel) {
   EXPECT_EQ(held.Consider(sample, At(4)), FinishSignal::kNone);
 }
 
+TEST(EmDwellClockTest, CreditsOnlyAdmittedIntervals) {
+  DwellClock clock;
+  EXPECT_EQ(clock.Advance(true, At(10)), base::TimeDelta());
+  EXPECT_EQ(clock.Advance(true, At(11)), base::Seconds(1));
+  clock.Break();
+  EXPECT_EQ(clock.Advance(true, At(12)), base::TimeDelta());
+  EXPECT_EQ(clock.Advance(true, At(13)), base::Seconds(1));
+  EXPECT_EQ(clock.Advance(false, At(14)), base::TimeDelta());
+  EXPECT_EQ(clock.Advance(true, At(15)), base::TimeDelta());
+  EXPECT_EQ(clock.Advance(true, At(18)), kDwellTickCap);
+  EXPECT_EQ(clock.Advance(true, At(18)), base::TimeDelta());
+  EXPECT_EQ(clock.Advance(true, At(17)), base::TimeDelta());
+}
+
 TEST(EmAmbientGateTest, QuietPeriodFollowsUpload) {
   AmbientGate gate;
   const uint64_t first = gate.TryReserve(At(10));
@@ -380,6 +394,54 @@ TEST(EmAmbientGateTest, QuietPeriodFollowsUpload) {
   EXPECT_FALSE(waiting.Owns(queued));
   EXPECT_EQ(waiting.TryReserve(At(34)), 0u);
   EXPECT_NE(waiting.TryReserve(At(35)), 0u);
+}
+
+TEST(EmAmbientGateTest, OlderAttemptDoesNotReleaseNewerFlight) {
+  AmbientGate gate;
+  const uint64_t older = gate.TryReserve(At(10));
+  ASSERT_NE(older, 0u);
+  gate.HoldForUpload(older);
+  base::TimeTicks ready;
+  EXPECT_EQ(gate.NextAction(older, /*retried=*/false, At(10), &ready),
+            AmbientAction::kSend);
+  gate.NoteSent(older, At(10));
+  EXPECT_EQ(gate.NextAction(0, /*retried=*/true, At(10), &ready),
+            AmbientAction::kDrop);
+
+  const uint64_t newer = gate.TryReserve(At(15));
+  ASSERT_NE(newer, 0u);
+  EXPECT_NE(newer, older);
+  gate.HoldForUpload(newer);
+  EXPECT_EQ(gate.NextAction(newer, /*retried=*/false, At(15), &ready),
+            AmbientAction::kSend);
+
+  // The older body's retry and its discard use the older id. An earlier
+  // stamp does not move the newer body's clock.
+  EXPECT_EQ(gate.NextAction(older, /*retried=*/true, At(16), &ready),
+            AmbientAction::kRetry);
+  gate.Release(older);
+  EXPECT_TRUE(gate.Owns(newer));
+  gate.NoteAttempt(At(14));
+  EXPECT_EQ(gate.NextAction(newer, /*retried=*/false, At(15), &ready),
+            AmbientAction::kSend);
+  gate.NoteAttempt(At(16));
+  EXPECT_TRUE(gate.Owns(newer));
+  EXPECT_EQ(gate.TryReserve(At(20)), 0u);
+  EXPECT_EQ(gate.NextAction(newer, /*retried=*/false, At(20), &ready),
+            AmbientAction::kWait);
+  EXPECT_EQ(ready, At(21));
+  EXPECT_EQ(gate.UploadReadyAt(newer), At(21));
+  EXPECT_EQ(gate.NextAction(older, /*retried=*/true, At(20), &ready),
+            AmbientAction::kRetry);
+
+  EXPECT_EQ(gate.NextAction(newer, /*retried=*/false, At(21), &ready),
+            AmbientAction::kSend);
+  gate.NoteSent(newer, At(21));
+  EXPECT_FALSE(gate.Owns(newer));
+  EXPECT_EQ(gate.NextAction(newer, /*retried=*/false, At(22), &ready),
+            AmbientAction::kDrop);
+  EXPECT_EQ(gate.TryReserve(At(25)), 0u);
+  EXPECT_NE(gate.TryReserve(At(26)), 0u);
 }
 
 TEST(EmMomentTest, JsonKeepsTheContractFields) {

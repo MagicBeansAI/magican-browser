@@ -201,6 +201,7 @@ EmProfileService::EmProfileService(Profile* profile)
 EmProfileService::~EmProfileService() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   refresh_timer_.Stop();
+  ambient_wait_.Stop();
   if (startup_listener_ != 0) {
     startup::GetStartupSession().RemoveListener(startup_listener_);
   }
@@ -278,6 +279,7 @@ bool EmProfileService::Enqueue(std::string tab_id,
   item.document_key = std::move(document_key);
   item.moment_id = std::move(moment_id);
   item.ambient = ambient;
+  item.flight = ambient ? flight : 0;
   item.body = std::move(body);
   const std::string id = item.moment_id;
   moment_documents_.insert_or_assign(id, std::move(document));
@@ -699,9 +701,9 @@ bool EmProfileService::SameDocument(
 void EmProfileService::DiscardFront() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (QueuedMoment* front = queue_.Front()) {
-    if (front->ambient && ambient_flight_ != 0 &&
-        front->tab_id == ambient_tab_) {
-      ReleaseUnsentAmbient();
+    // Release this body's id only. A newer hold on the same tab stays.
+    if (front->flight != 0) {
+      ReleaseAmbient(front->flight);
     }
     moment_documents_.erase(front->moment_id);
   }
@@ -710,6 +712,7 @@ void EmProfileService::DiscardFront() {
 
 void EmProfileService::DiscardQueue() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ambient_wait_.Stop();
   ReleaseUnsentAmbient();
   moment_documents_.clear();
   queue_.DropAll();
@@ -756,40 +759,69 @@ void EmProfileService::CancelMoment() {
 
 void EmProfileService::Pump() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (moment_loader_ || !CaptureEnabled()) {
+  if (moment_loader_) {
     return;
   }
-  while (QueuedMoment* front = queue_.Front()) {
-    if (PageAdmitted(*front)) {
-      break;
+  if (!CaptureEnabled()) {
+    ambient_wait_.Stop();
+    return;
+  }
+  for (;;) {
+    while (QueuedMoment* front = queue_.Front()) {
+      if (PageAdmitted(*front)) {
+        break;
+      }
+      DiscardFront();
     }
-    DiscardFront();
-  }
-  QueuedMoment* front = queue_.Front();
-  if (!front) {
+    QueuedMoment* front = queue_.Front();
+    if (!front) {
+      ambient_wait_.Stop();
+      return;
+    }
+    scoped_refptr<network::SharedURLLoaderFactory> factory = Factory();
+    const GURL url = caller_.origin.Resolve(kMomentsPath);
+    if (!factory || !url.is_valid()) {
+      DiscardQueue();
+      return;
+    }
+    if (front->ambient) {
+      const base::TimeTicks now = base::TimeTicks::Now();
+      base::TimeTicks ready;
+      const AmbientAction action = ambient_gate_.NextAction(
+          front->flight, front->retried, now, &ready);
+      if (action == AmbientAction::kDrop) {
+        DiscardFront();
+        continue;
+      }
+      if (action == AmbientAction::kWait) {
+        ambient_wait_.Start(
+            FROM_HERE, ready - now,
+            base::BindOnce(&EmProfileService::Pump, base::Unretained(this)));
+        return;
+      }
+      if (action == AmbientAction::kSend) {
+        NoteAmbientUpload(front->flight);
+      } else {
+        // A retry of this body. The owned id, if any, belongs to a later
+        // body and keeps its reservation.
+        ambient_gate_.NoteAttempt(now);
+      }
+    }
+    ambient_wait_.Stop();
+    const uint64_t epoch = moment_epoch_;
+    auto request = Request(url, "POST");
+    moment_loader_ =
+        network::SimpleURLLoader::Create(std::move(request), kTraffic);
+    moment_loader_->AttachStringForUpload(front->body, "application/json");
+    moment_loader_->SetTimeoutDuration(kRequestTimeout);
+    moment_loader_->SetAllowHttpErrorResults(true);
+    moment_loader_->DownloadToString(
+        factory.get(),
+        base::BindOnce(&EmProfileService::OnMoment, weak_factory_.GetWeakPtr(),
+                       epoch),
+        kMaxMomentResponseBytes);
     return;
   }
-  scoped_refptr<network::SharedURLLoaderFactory> factory = Factory();
-  const GURL url = caller_.origin.Resolve(kMomentsPath);
-  if (!factory || !url.is_valid()) {
-    DiscardQueue();
-    return;
-  }
-  const uint64_t epoch = moment_epoch_;
-  if (front->ambient && ambient_flight_ != 0) {
-    NoteAmbientUpload(ambient_flight_);
-  }
-  auto request = Request(url, "POST");
-  moment_loader_ =
-      network::SimpleURLLoader::Create(std::move(request), kTraffic);
-  moment_loader_->AttachStringForUpload(front->body, "application/json");
-  moment_loader_->SetTimeoutDuration(kRequestTimeout);
-  moment_loader_->SetAllowHttpErrorResults(true);
-  moment_loader_->DownloadToString(
-      factory.get(),
-      base::BindOnce(&EmProfileService::OnMoment, weak_factory_.GetWeakPtr(),
-                     epoch),
-      kMaxMomentResponseBytes);
 }
 
 void EmProfileService::OnMoment(uint64_t epoch,

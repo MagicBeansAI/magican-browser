@@ -100,6 +100,23 @@ void DwellDetector::Reset() {
   has_sent_ = false;
 }
 
+void DwellClock::Break() {
+  counting_ = false;
+}
+
+base::TimeDelta DwellClock::Advance(bool admitted, base::TimeTicks now) {
+  base::TimeDelta credited;
+  if (counting_ && admitted && !last_.is_null() && now > last_) {
+    credited = now - last_;
+    if (credited > kDwellTickCap) {
+      credited = kDwellTickCap;
+    }
+  }
+  last_ = now;
+  counting_ = admitted;
+  return credited;
+}
+
 FinishSignal FinishDetector::Consider(const FinishSample& sample,
                                       base::TimeTicks now,
                                       bool commit) {
@@ -158,6 +175,7 @@ uint64_t AmbientGate::TryReserve(base::TimeTicks now) {
   }
   flight_ = 0;
   flight_until_ = base::TimeTicks();
+  flight_reserved_at_ = base::TimeTicks();
   if (!reserved_at_.is_null() && now - reserved_at_ < kAmbientGap) {
     return 0;
   }
@@ -167,6 +185,7 @@ uint64_t AmbientGate::TryReserve(base::TimeTicks now) {
   }
   flight_ = next_flight_;
   reserved_at_ = now;
+  flight_reserved_at_ = now;
   flight_until_ = now + kAmbientGap;
   return flight_;
 }
@@ -188,9 +207,49 @@ void AmbientGate::NoteSent(uint64_t flight, base::TimeTicks now) {
   }
   flight_ = 0;
   flight_until_ = base::TimeTicks();
+  flight_reserved_at_ = base::TimeTicks();
   if (reserved_at_.is_null() || now > reserved_at_) {
     reserved_at_ = now;
   }
+}
+
+void AmbientGate::NoteAttempt(base::TimeTicks now) {
+  if (reserved_at_.is_null() || now > reserved_at_) {
+    reserved_at_ = now;
+  }
+}
+
+base::TimeTicks AmbientGate::UploadReadyAt(uint64_t flight) const {
+  if (!Owns(flight) || flight_reserved_at_.is_null() ||
+      reserved_at_ <= flight_reserved_at_) {
+    return base::TimeTicks();
+  }
+  return reserved_at_ + kAmbientGap;
+}
+
+AmbientAction AmbientGate::NextAction(uint64_t flight,
+                                      bool retried,
+                                      base::TimeTicks now,
+                                      base::TimeTicks* ready) const {
+  if (ready) {
+    *ready = base::TimeTicks();
+  }
+  // A missing id is not a retry. A retry keeps the id it was reserved with
+  // even after NoteSent cleared ownership.
+  if (flight == 0 || (!Owns(flight) && !retried)) {
+    return AmbientAction::kDrop;
+  }
+  if (Owns(flight)) {
+    const base::TimeTicks at = UploadReadyAt(flight);
+    if (!at.is_null() && now < at) {
+      if (ready) {
+        *ready = at;
+      }
+      return AmbientAction::kWait;
+    }
+    return AmbientAction::kSend;
+  }
+  return AmbientAction::kRetry;
 }
 
 void AmbientGate::Release(uint64_t flight) {
@@ -199,6 +258,7 @@ void AmbientGate::Release(uint64_t flight) {
   }
   flight_ = 0;
   flight_until_ = base::TimeTicks();
+  flight_reserved_at_ = base::TimeTicks();
 }
 
 }  // namespace magican::em

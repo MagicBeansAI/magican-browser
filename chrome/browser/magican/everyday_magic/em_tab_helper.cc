@@ -209,7 +209,6 @@ EmTabHelper::EmTabHelper(tabs::TabInterface& tab)
         &EmTabHelper::Recheck, base::Unretained(this)));
   }
   BindWindow();
-  last_tick_ = base::TimeTicks::Now();
   tick_.Start(FROM_HERE, base::Seconds(1), this, &EmTabHelper::OnTick);
   Recheck();
 }
@@ -373,15 +372,9 @@ void EmTabHelper::OnTick() {
   const bool recent_input =
       !last_input_.is_null() && now - last_input_ <= kRecentInput;
   const bool count = AcceptingReports() && recent_input;
-  base::TimeDelta elapsed;
-  if (count && was_counting_) {
-    elapsed = now - last_tick_;
-    if (elapsed > base::Seconds(2)) {
-      elapsed = base::Seconds(2);
-    }
-  }
-  last_tick_ = now;
-  was_counting_ = count;
+  // Both ends of the gap must be admitted, and Disarm or a hide must not
+  // have broken the clock in between.
+  const base::TimeDelta elapsed = dwell_clock_.Advance(count, now);
   if (!count) {
     return;
   }
@@ -464,6 +457,9 @@ void EmTabHelper::OnAgentDisconnected() {
 }
 
 void EmTabHelper::Disarm() {
+  // Capture off, a hide, or leaving the pane lands here. The gap until the
+  // next admitted tick does not count.
+  dwell_clock_.Break();
   armed_ = false;
   CloseSelectCredit();
   CloseScrollCredit();
@@ -493,7 +489,7 @@ void EmTabHelper::ResetDetectors() {
   finish_.Reset();
   have_sample_ = false;
   last_sample_ = FinishSample();
-  was_counting_ = false;
+  dwell_clock_.Break();
   Wipe(&last_prefix_);
   last_select_ = base::TimeTicks();
   CancelInputAttribution();
@@ -762,6 +758,7 @@ void EmTabHelper::OnVisibilityChanged(content::Visibility visibility) {
   // OCCLUDED and HIDDEN both fail the visible check. The finish sample and
   // both credits die with the occlusion. Dwell stays until definite off.
   if (visibility != content::Visibility::VISIBLE) {
+    dwell_clock_.Break();
     RetireFinishSample();
   }
   Recheck();

@@ -163,7 +163,6 @@ class EmTabHelper : public content::WebContentsObserver,
   bool has_identity_ = false;
   bool armed_ = false;
   bool gesture_since_nav_ = false;
-  bool was_counting_ = false;
   bool have_sample_ = false;
   bool committed_public_network_ = false;
   bool select_credit_open_ = false;
@@ -173,13 +172,13 @@ class EmTabHelper : public content::WebContentsObserver,
   int scroll_credit_baseline_y_ = 0;
 
   DwellDetector dwell_;
+  DwellClock dwell_clock_;
   FinishDetector finish_;
   FinishSample last_sample_;
   base::TimeTicks last_input_;
   base::TimeTicks last_select_;
   base::TimeTicks select_credit_until_;
   base::TimeTicks scroll_credit_until_;
-  base::TimeTicks last_tick_;
   base::TimeTicks pending_selection_at_;
   std::string last_prefix_;
   std::string pending_selection_;
