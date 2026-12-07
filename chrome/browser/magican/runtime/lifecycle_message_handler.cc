@@ -170,6 +170,22 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
                          weak_factory_.GetWeakPtr(), std::move(callback_id)));
       return;
     }
+    case LifecycleCommand::kPerformUpdate: {
+      // DecideInvoke has checked the arguments.
+      const std::optional<UpdateType> type =
+          ParseUpdateTypeArgs(command_args);
+      if (!type) {
+        RejectJavascriptCallback(
+            callback_id,
+            base::Value(InvokeRefusalText(InvokeRefusal::kBadArguments)));
+        return;
+      }
+      RuntimeLifecycleService::GetInstance().RunUpdate(
+          *type,
+          base::BindOnce(&LifecycleMessageHandler::OnResult,
+                         weak_factory_.GetWeakPtr(), std::move(callback_id)));
+      return;
+    }
     case LifecycleCommand::kGetSetupOptions:
     case LifecycleCommand::kApplySetupSelection:
     case LifecycleCommand::kApproveSetup:

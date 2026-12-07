@@ -34,8 +34,9 @@ source_set("container_api_keys") {
 # the unit tests build without a browser.
 source_set("core") {
   # Every header but container_create_internal.h, which declares the create
-  # functions that take the API keys, env_file_internal.h, which declares
-  # the env editor's functions that answer raw values, and
+  # functions that take the API keys, container_update_internal.h, which
+  # declares the image update's functions that take them, env_file_internal.h,
+  # which declares the env editor's functions that answer raw values, and
   # setup_runner_internal.h, the managed container approval's test seam:
   # private to :core and its friend :unit_tests, so :runtime cannot include
   # them (self r1 I3; P2-02 slice 6 self r1 m3).
@@ -48,6 +49,7 @@ source_set("core") {
     "container_keyring.h",
     "container_keyring_script.h",
     "container_runtime.h",
+    "container_update.h",
     "desktop_config.h",
     "env_file.h",
     "host_prerequisites.h",
@@ -82,6 +84,8 @@ source_set("core") {
     "container_keyring.cc",
     "container_keyring_script.cc",
     "container_runtime.cc",
+    "container_update.cc",
+    "container_update_internal.h",
     "desktop_config.cc",
     "env_file.cc",
     "env_file_internal.h",

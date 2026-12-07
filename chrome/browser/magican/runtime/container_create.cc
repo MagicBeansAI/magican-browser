@@ -31,6 +31,8 @@
 #include "chrome/browser/magican/runtime/container_create_internal.h"
 #include "chrome/browser/magican/runtime/container_env_file.h"
 #include "chrome/browser/magican/runtime/container_keyring.h"
+#include "chrome/browser/magican/runtime/container_update.h"
+#include "chrome/browser/magican/runtime/container_update_internal.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/runtime/native_service.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
@@ -231,6 +233,11 @@ std::vector<std::string> ContainerRunArgs(
     const std::vector<std::string>& keyring_args,
     const base::FilePath& env_file) {
   std::vector<std::string> args = {"run", "-d", "--name", config.name};
+  if (!config.update_label.empty()) {
+    args.push_back("--label");
+    args.push_back(
+        base::StrCat({kContainerUpdateLabel, "=", config.update_label}));
+  }
   if (tool == ContainerTool::kDocker) {
     args.push_back("--restart");
     args.push_back("unless-stopped");
@@ -747,15 +754,25 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
     recreate.result = std::move(removed);
     return recreate;
   }
+  return RunStagedCreateAfterRemoval(cli, host, ports, config,
+                                     std::move(stage));
+}
+
+ContainerStartResult RunStagedCreateAfterRemoval(
+    ContainerCli& cli,
+    ContainerCreateHost& host,
+    PortOps& ports,
+    const RuntimeConfig& config,
+    std::unique_ptr<ContainerCreateStage> stage) {
   host.Pause(kAfterRemovePause);
-  recreate = PreflightPorts(cli, config, ports);
+  ContainerStartResult start = PreflightPorts(cli, config, ports);
   // A refusal, or the managed container running again by now (which only
   // another create under this lease could do): no `run`.
-  if (!recreate.result.has_value() || recreate.already_running) {
-    return recreate;
+  if (!start.result.has_value() || start.already_running) {
+    return start;
   }
-  recreate.result = (*stage)->Run(cli);
-  return recreate;
+  start.result = (*stage)->Run(cli);
+  return start;
 }
 
 ContainerStartResult RecreateContainerReadingKeys(
@@ -833,6 +850,29 @@ ContainerStartResult RecreateManagedContainer(ContainerCli& cli,
       cli, host, ports, config,
       ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home)),
       [&home] { return ContainerCreateKeyAccess::ReadManaged(home); });
+}
+
+// The image update's managed entry points (container_update.h) live here,
+// as RecreateManagedContainer does: they read the keys with the one reader
+// :core has (ContainerCreateKeyAccess).
+ContainerResult RunManagedContainerUpdate(ContainerCli& cli,
+                                          const base::FilePath& program,
+                                          const RuntimeConfig& config,
+                                          const base::FilePath& home,
+                                          const ContainerRecord& previous) {
+  SystemContainerCreateHost host(program, InstallPrefix(home),
+                                 SupportDirectory(home));
+  SystemPortOps ports;
+  const ContainerCreateConfig create =
+      ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home));
+  const auto read_keys = [&home] {
+    return ContainerCreateKeyAccess::ReadManaged(home);
+  };
+  return SettleContainerUpdate(
+      cli, host, config, create,
+      StartContainerUpdate(cli, host, ports, config, create, previous,
+                           read_keys),
+      read_keys);
 }
 
 base::expected<base::FilePath, std::string> InstallContainerRuntime(

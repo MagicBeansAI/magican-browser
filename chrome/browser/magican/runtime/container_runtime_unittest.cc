@@ -29,8 +29,11 @@ namespace {
 
 using Args = std::vector<std::string>;
 
+// The fields the update reads from the Docker container record.
 constexpr char kDockerFormat[] =
-    "{{.State.Status}}|{{.Config.Image}}|{{.Created}}";
+    "{{.State.Status}}|{{.Config.Image}}|{{.Created}}|{{.Image}}|{{.Id}}|"
+    "{{with .Config.Labels}}"
+    "{{index . \"ai.magicbeans.magican.backend-update\"}}{{end}}";
 
 ToolResult Exited(int code, std::string out = "", std::string err = "") {
   ToolResult result;
@@ -312,6 +315,12 @@ TEST(MagicanContainerRuntime, ArgvIsTauris) {
             (Args{"inspect", "magician"}));
   EXPECT_EQ(StartExistingArgs("magician"), (Args{"start", "magician"}));
   EXPECT_EQ(StopArgs("magician"), (Args{"stop", "magician"}));
+  // tag_image (docker.rs:384-388, apple.rs:408-413).
+  EXPECT_EQ(TagArgs(ContainerTool::kDocker, "img:1", "magician:previous-abc"),
+            (Args{"tag", "img:1", "magician:previous-abc"}));
+  EXPECT_EQ(
+      TagArgs(ContainerTool::kAppleContainer, "img:1", "magician:previous-abc"),
+      (Args{"image", "tag", "img:1", "magician:previous-abc"}));
   EXPECT_EQ(HostRelayArgs("magician", "print(1)"),
             (Args{"exec", "--interactive", "magician", "/usr/bin/python3", "-u",
                   "-c", "print(1)"}));
@@ -384,6 +393,250 @@ TEST(MagicanContainerRuntime, AppleInspectOutputStaysOutOfErrors) {
           << inspected.error();
     }
   }
+}
+
+// The image update's record (container_update.h): Tauri's splitn(4, '|')
+// of the one inspect, whole.
+TEST(MagicanContainerRuntime, DockerRecordReadsAllFourFields) {
+  ContainerRecord record = ParseDockerRecord(
+      " running | ghcr.io/x/magician:latest |"
+      " 2026-12-02T10:20:30.123456789Z | sha256:abc123\n");
+  EXPECT_EQ(record.status, ContainerStatus::kRunning);
+  EXPECT_EQ(record.image, "ghcr.io/x/magician:latest");
+  EXPECT_EQ(record.created_at, "2026-12-02T10:20:30.123456789Z");
+  EXPECT_EQ(record.image_id, "sha256:abc123");
+
+  // An empty field stays a field, and an empty image id is Tauri's None.
+  record = ParseDockerRecord("exited||2026|");
+  EXPECT_EQ(record.status, ContainerStatus::kStopped);
+  EXPECT_TRUE(record.image.empty());
+  EXPECT_EQ(record.created_at, "2026");
+  EXPECT_TRUE(record.image_id.empty());
+
+  // The read parser also handles older, shorter records.
+  record = ParseDockerRecord("running|img|x");
+  EXPECT_EQ(record.status, ContainerStatus::kRunning);
+  EXPECT_EQ(record.image, "img");
+  EXPECT_EQ(record.created_at, "x");
+  EXPECT_TRUE(record.image_id.empty());
+
+  record = ParseDockerRecord("");
+  EXPECT_EQ(record.status, ContainerStatus::kStopped);
+  EXPECT_TRUE(record.image.empty());
+  EXPECT_TRUE(record.created_at.empty());
+}
+
+TEST(MagicanContainerRuntime, AppleRecordKeepsTheImageAndTheCreationDate) {
+  // Read the descriptor and creation time without copying the environment.
+  const base::expected<ContainerRecord, std::string> record = ParseAppleRecord(
+      "magician",
+      R"([{"status":{"state":"running"},)"
+      R"("configuration":{"image":{"reference":"ghcr.io/x/magician:latest",)"
+      R"("descriptor":{"digest":"sha256:old"}},"creationDate":1234.25,)"
+      R"("labels":{"ai.magicbeans.magican.backend-update":"update-1"},)"
+      R"("initProcess":{"environment":[)"
+      R"("OPENAI_API_KEY=sk-test-0123456789abcdef"]}},)"
+      R"("created":"not the creation date",)"
+      R"("Config":{"Image":"not the image"}}])");
+  ASSERT_TRUE(record.has_value());
+  EXPECT_EQ(record->status, ContainerStatus::kRunning);
+  EXPECT_EQ(record->image, "ghcr.io/x/magician:latest");
+  EXPECT_EQ(record->created_at, "1234.25");
+  EXPECT_EQ(record->image_id, "sha256:old");
+  EXPECT_EQ(record->update_label, "update-1");
+
+  // Tauri's chains (apple.rs:448-459), each link once.
+  struct Case {
+    const char* out;
+    const char* image;
+    const char* created_at;
+  };
+  for (const Case& item : {
+           Case{R"({"status":"running","created":"c1"})", "", "c1"},
+           Case{R"({"status":"running","createdAt":"c2"})", "", "c2"},
+           Case{R"({"status":"running","Created":"c3"})", "", "c3"},
+           // An image object with no reference is not a reference: the chain
+           // goes on.
+           Case{R"({"status":"running","configuration":{"image":{"id":"no"}},)"
+               R"("image":"img:6"})",
+                "img:6", ""},
+           Case{R"({"status":"stopped"})", "", ""},
+       }) {
+    SCOPED_TRACE(item.out);
+    const base::expected<ContainerRecord, std::string> fallback =
+        ParseAppleRecord("magician", item.out);
+    ASSERT_TRUE(fallback.has_value());
+    EXPECT_EQ(fallback->image, item.image);
+    EXPECT_EQ(fallback->created_at, item.created_at);
+    EXPECT_TRUE(fallback->image_id.empty());
+  }
+}
+
+// X3 I1, for the record as for the status: `container inspect` describes the
+// managed container, whose environment holds the API keys. Its refusals are
+// fixed texts, and no byte of the output is in them.
+TEST(MagicanContainerRuntime, AppleRecordErrorsStayFixed) {
+  constexpr std::array<const char*, 3> kOutputs = {
+      R"({"status":{"state":"OPENAI_API_KEY=sk-test-0123456789abcdef"},)"
+      R"("configuration":{"image":{"reference":"secret-image:1"}},)"
+      R"("created":"2026-12-02T12:25:00Z"})",
+      R"({"status":"sk-test-fedcba9876543210","image":"secret-image:2"})",
+      "sk-test-0123 not json",
+  };
+  for (const char* out : kOutputs) {
+    SCOPED_TRACE(out);
+    const base::expected<ContainerRecord, std::string> parsed =
+        ParseAppleRecord("magician", out);
+    ASSERT_FALSE(parsed.has_value());
+    const bool json = std::string_view(out).starts_with("{");
+    EXPECT_EQ(parsed.error(),
+              json ? "Unknown Apple Container state for magician"
+                   : "Failed to parse container inspect JSON for 'magician'");
+
+    FakeCli cli(ContainerTool::kAppleContainer, {Exited(0, out)});
+    const base::expected<ContainerRecord, std::string> read =
+        ReadContainerRecord(cli, "magician");
+    ASSERT_FALSE(read.has_value());
+    EXPECT_EQ(read.error(), parsed.error());
+  }
+}
+
+// One inspect for the whole record, read as InspectContainer reads a status:
+// an inspect that says the container is missing is NotFound, and a CLI that
+// cannot run is an error.
+TEST(MagicanContainerRuntime, ReadContainerRecordUsesOneInspect) {
+  FakeCli running(ContainerTool::kDocker,
+                  {Exited(0, "running|img|x|sha256:1\n")});
+  const base::expected<ContainerRecord, std::string> record =
+      ReadContainerRecord(running, "magician");
+  ASSERT_TRUE(record.has_value());
+  EXPECT_EQ(record->status, ContainerStatus::kRunning);
+  EXPECT_EQ(record->image, "img");
+  EXPECT_EQ(record->created_at, "x");
+  EXPECT_EQ(record->image_id, "sha256:1");
+  EXPECT_EQ(running.calls(),
+            (std::vector<Args>{{"inspect", "--format", kDockerFormat,
+                                "magician"}}));
+
+  FakeCli failed(ContainerTool::kDocker,
+                 {Exited(1, "", "Error: No such container: magician")});
+  const base::expected<ContainerRecord, std::string> missing =
+      ReadContainerRecord(failed, "magician");
+  ASSERT_TRUE(missing.has_value());
+  EXPECT_EQ(missing->status, ContainerStatus::kNotFound);
+  EXPECT_TRUE(missing->image.empty());
+  EXPECT_TRUE(missing->created_at.empty());
+  EXPECT_TRUE(missing->image_id.empty());
+
+  FakeCli not_started(ContainerTool::kDocker, {ToolResult()});
+  EXPECT_EQ(ReadContainerRecord(not_started, "magician"),
+            base::unexpected(std::string(
+                "Failed to inspect container: the program could not be "
+                "started")));
+  EXPECT_EQ(not_started.calls().size(), 1u);
+
+  FakeCli apple(ContainerTool::kAppleContainer,
+                {Exited(0, R"([{"status":"exited","configuration":)"
+                             R"("image":{"reference":"img:2"},)"
+                             R"("creationDate":"c"}])")});
+  const base::expected<ContainerRecord, std::string> apple_record =
+      ReadContainerRecord(apple, "magician");
+  ASSERT_TRUE(apple_record.has_value());
+  EXPECT_EQ(apple_record->status, ContainerStatus::kStopped);
+  EXPECT_EQ(apple_record->image, "img:2");
+  EXPECT_EQ(apple_record->created_at, "c");
+  EXPECT_EQ(apple.calls(), (std::vector<Args>{{"inspect", "magician"}}));
+
+  // As InspectContainer, an unknown state is a refusal.
+  FakeCli unknown(ContainerTool::kAppleContainer,
+                  {Exited(0, R"({"status":"sk-test-0123456789"})")});
+  EXPECT_EQ(ReadContainerRecord(unknown, "magician"),
+            base::unexpected(
+                std::string("Unknown Apple Container state for magician")));
+}
+
+// The record reader's refusal for an inspect that does not say the container
+// is missing (ContainerRecord has no equality).
+void ExpectUnreadable(
+    const base::expected<ContainerRecord, std::string>& record) {
+  if (record.has_value()) {
+    ADD_FAILURE() << "a record was read, status "
+                  << static_cast<int>(record->status);
+    return;
+  }
+  EXPECT_EQ(record.error(), kContainerRecordUnreadableError);
+}
+
+// InspectContainer reads every failed inspect as NotFound, as the status
+// commands want. The record, which the update refuses or acts on, tells a
+// missing container from a CLI that cannot answer, as Tauri's container_info
+// did (docker.rs:310-328, apple.rs:351-373): "Install the managed backend"
+// is no answer to a stopped Docker.
+TEST(MagicanContainerRuntime, ARecordTellsAMissingContainerFromAFailingCli) {
+  // Docker says so on any line of its stderr, for this container.
+  for (const char* text :
+       {"Error: No such container: magician\n",
+        "Error response from daemon: No such container: magician\n",
+        "Cannot connect to the Docker daemon\nError: No such object: "
+        "magician\n"}) {
+    SCOPED_TRACE(text);
+    FakeCli missing(ContainerTool::kDocker, {Exited(1, "", text)});
+    const base::expected<ContainerRecord, std::string> record =
+        ReadContainerRecord(missing, "magician");
+    ASSERT_TRUE(record.has_value());
+    EXPECT_EQ(record->status, ContainerStatus::kNotFound);
+    // No second call: the list is Apple Container's.
+    EXPECT_EQ(missing.calls().size(), 1u);
+  }
+
+  // Another container's message is not this container's.
+  FakeCli other(ContainerTool::kDocker,
+                {Exited(1, "", "Error: No such container: xmagician\n")});
+  ExpectUnreadable(ReadContainerRecord(other, "magician"));
+  EXPECT_EQ(other.calls().size(), 1u);
+
+  // Docker stopped. The status command's reading is as it was.
+  const char* daemon_down =
+      "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. "
+      "Is the docker daemon running?\n";
+  FakeCli down(ContainerTool::kDocker, {Exited(1, "", daemon_down)});
+  ExpectUnreadable(ReadContainerRecord(down, "magician"));
+  EXPECT_EQ(down.calls().size(), 1u);
+  FakeCli down_status(ContainerTool::kDocker, {Exited(1, "", daemon_down)});
+  EXPECT_EQ(InspectContainer(down_status, "magician"),
+            ContainerStatus::kNotFound);
+
+  // Apple Container's inspect says nothing useful: its list is asked once,
+  // and the container is missing when the list answers without it.
+  FakeCli gone(ContainerTool::kAppleContainer,
+               {Exited(1, "", "inspection failed\n"),
+                Exited(0, "other-box\nthird\n")});
+  const base::expected<ContainerRecord, std::string> listed =
+      ReadContainerRecord(gone, "magician");
+  ASSERT_TRUE(listed.has_value());
+  EXPECT_EQ(listed->status, ContainerStatus::kNotFound);
+  EXPECT_EQ(gone.calls(),
+            (std::vector<Args>{{"inspect", "magician"},
+                               {"list", "--all", "--quiet"}}));
+
+  // There by the list, so the inspect failed for another reason.
+  FakeCli present(ContainerTool::kAppleContainer,
+                  {Exited(1, "", "x\n"), Exited(0, "magician\n")});
+  ExpectUnreadable(ReadContainerRecord(present, "magician"));
+  EXPECT_EQ(present.calls().size(), 2u);
+
+  // Or the list cannot answer: a failure, or a timeout.
+  FakeCli no_list(ContainerTool::kAppleContainer,
+                  {Exited(1, "", "x\n"), Exited(1)});
+  ExpectUnreadable(ReadContainerRecord(no_list, "magician"));
+  EXPECT_EQ(no_list.calls().size(), 2u);
+  ToolResult timed_out;
+  timed_out.launched = true;
+  timed_out.timed_out = true;
+  FakeCli unanswered(ContainerTool::kAppleContainer,
+                     {Exited(1, "", "x\n"), timed_out});
+  ExpectUnreadable(ReadContainerRecord(unanswered, "magician"));
+  EXPECT_EQ(unanswered.calls().size(), 2u);
 }
 
 TEST(MagicanContainerRuntime, StatusShapes) {
@@ -1498,6 +1751,10 @@ TEST(MagicanContainerRuntime, OwnerReadRecordRefusalsAreNeverCircular) {
                 kSharedPortsUnreadableError},
            Case{OwnerReadSite::kRestartWithNewConfig,
                 kSharedWithOtherPortsError, kSharedPortsUnreadableError},
+           // The image update passes the recreate's gates with sharing on
+           // (R1 design, section 4), so it answers the recreate's way out.
+           Case{OwnerReadSite::kContainerUpdate, kSharedWithOtherPortsError,
+                kSharedPortsUnreadableError},
        }) {
     SCOPED_TRACE(static_cast<int>(site_case.site));
     RuntimeConfig shared;

@@ -16,7 +16,7 @@
 namespace magican::runtime {
 namespace {
 
-constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 18>
+constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 19>
     kCommandNames = {{
         {"get_status", LifecycleCommand::kGetStatus},
         {"start_container", LifecycleCommand::kStartContainer},
@@ -37,6 +37,7 @@ constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 18>
          LifecycleCommand::kGetUninstallDataPaths},
         {"get_environment_snapshot", LifecycleCommand::kGetEnvironmentSnapshot},
         {"save_environment_value", LifecycleCommand::kSaveEnvironmentValue},
+        {"perform_update", LifecycleCommand::kPerformUpdate},
     }};
 
 bool NoArguments(const base::Value* args) {
@@ -60,6 +61,8 @@ bool ArgumentsValid(LifecycleCommand command, const base::Value* args) {
       return ParseUninstallArgs(args).has_value();
     case LifecycleCommand::kSaveEnvironmentValue:
       return ParseSaveEnvironmentValueArgs(args).has_value();
+    case LifecycleCommand::kPerformUpdate:
+      return ParseUpdateTypeArgs(args).has_value();
     case LifecycleCommand::kGetEnvironmentSnapshot:
     case LifecycleCommand::kGetUninstallDataPaths:
     case LifecycleCommand::kGetStatus:
@@ -108,6 +111,27 @@ std::optional<LifecycleCommand> LifecycleCommandFromName(
   return std::nullopt;
 }
 
+std::optional<UpdateType> ParseUpdateTypeArgs(const base::Value* args) {
+  // One key, as ParseFreePortsArgs reads its dictionary.
+  if (!args || !args->is_dict() || args->GetDict().size() != 1) {
+    return std::nullopt;
+  }
+  const std::string* type = args->GetDict().FindString("updateType");
+  if (!type) {
+    return std::nullopt;
+  }
+  if (*type == "container") {
+    return UpdateType::kContainer;
+  }
+  if (*type == "app") {
+    return UpdateType::kApp;
+  }
+  if (*type == "all") {
+    return UpdateType::kAll;
+  }
+  return std::nullopt;
+}
+
 bool NeedsUserActivation(LifecycleCommand command) {
   switch (command) {
     case LifecycleCommand::kFreePorts:
@@ -134,6 +158,8 @@ bool NeedsUserActivation(LifecycleCommand command) {
     case LifecycleCommand::kUninstall:
     // It writes the runtime .env, provider keys included.
     case LifecycleCommand::kSaveEnvironmentValue:
+    // It pulls an image and replaces the managed backend (updater.rs:111).
+    case LifecycleCommand::kPerformUpdate:
       return true;
     case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kCheckPorts:
