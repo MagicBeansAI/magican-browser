@@ -9,15 +9,19 @@
 #include <utility>
 
 #include "base/containers/span.h"
+#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/json/json_reader.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
+#include "base/supports_user_data.h"
 #include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/grit/browser_resources.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
@@ -42,6 +46,44 @@ std::string_view ResolveAssetPath(std::string_view path, bool asset_exists) {
 }
 
 namespace {
+
+constexpr char kEverydayMagicHostProbe[] = "/_magican/everyday-magic.txt";
+const char kEverydayMagicPanelKey[] = "magican.everyday_magic_panel";
+
+std::string EverydayMagicHost(content::WebContents* contents) {
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanEverydayMagic) ||
+      !contents) {
+    return {};
+  }
+  const auto* profile =
+      Profile::FromBrowserContext(contents->GetBrowserContext());
+  const auto* frame = contents->GetPrimaryMainFrame();
+  if (!frame || !frame->IsActive() || frame->IsErrorDocument()) {
+    return {};
+  }
+  // WebContents returns the virtual magican:// URL. Use the actual document.
+  const GURL& document = frame->GetLastCommittedURL();
+  if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord() ||
+      !chrome::IsPackagedMagicanUiUrl(document)) {
+    return {};
+  }
+  const std::string_view path = document.path();
+  if (contents->GetUserData(kEverydayMagicPanelKey)) {
+    if (IsEverydayMagicEarDocument(*contents)) {
+      return "ear";
+    }
+    if (path == "/thread" || path == "/loom" || path == "/side-panel" ||
+        path == "/side-panel/") {
+      return "panel";
+    }
+    return {};
+  }
+  if (path == "/feed" || path == "/feed/" || path == "/home" ||
+      path == "/home/") {
+    return "feed";
+  }
+  return {};
+}
 
 class Assets {
  public:
@@ -118,12 +160,23 @@ class BrowserAppSource final : public content::URLDataSource {
   }
 
   void StartDataRequest(const GURL& url,
-                        const content::WebContents::Getter&,
+                        const content::WebContents::Getter& wc_getter,
                         GotDataCallback reply) override {
+    // This marker only selects a UI mount. It confers no API or native rights.
+    if (url.path() == kEverydayMagicHostProbe) {
+      std::string host =
+          url.has_query() ? "" : EverydayMagicHost(wc_getter.Run());
+      std::move(reply).Run(
+          base::MakeRefCounted<base::RefCountedString>(std::move(host)));
+      return;
+    }
     std::move(reply).Run(GetAssets().Read(GetAssets().Path(url)));
   }
 
   std::string GetMimeType(const GURL& url) override {
+    if (url.path() == kEverydayMagicHostProbe) {
+      return "text/plain";
+    }
     std::string mime;
     if (net::GetWellKnownMimeTypeFromFile(
             base::FilePath::FromUTF8Unsafe(GetAssets().Path(url)), &mime)) {
@@ -173,6 +226,26 @@ class BrowserAppSource final : public content::URLDataSource {
 };
 
 }  // namespace
+
+void SetEverydayMagicPanel(content::WebContents& contents, bool is_panel) {
+  if (is_panel) {
+    contents.SetUserData(kEverydayMagicPanelKey,
+                         std::make_unique<base::SupportsUserData::Data>());
+  } else {
+    contents.RemoveUserData(kEverydayMagicPanelKey);
+  }
+}
+
+bool IsEverydayMagicEarDocument(const content::WebContents& contents) {
+  const auto* frame = contents.GetPrimaryMainFrame();
+  if (!frame || frame->IsErrorDocument()) {
+    return false;
+  }
+  const GURL& url = frame->GetLastCommittedURL();
+  return chrome::IsPackagedMagicanUiUrl(url) &&
+         url.path() == kEverydayMagicEarPath && !url.has_query() &&
+         !url.has_ref();
+}
 
 BrowserUI::BrowserUI(content::WebUI* web_ui)
     : content::WebUIController(web_ui) {
