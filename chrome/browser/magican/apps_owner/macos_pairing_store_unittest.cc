@@ -65,14 +65,19 @@ TEST(MacosPairingStoreTest, RequiresSettingsAndRejectsStaleOrEarlierState) {
 }
 
 TEST(MacosPairingStoreTest, RevocationFencesAdmissionUntilHeldActionSettles) {
+  constexpr std::string_view kInitial = "verified initial pairing state";
   constexpr std::string_view kActive = "verified active pairing";
   constexpr std::string_view kRevoked = "verified revocation tombstone";
+  const std::string host_identity_digest = "blake3:" + std::string(64, 'a');
   const auto verify =
       [&](std::string_view bytes) -> std::optional<MacosPairingFloor> {
+    if (bytes == kInitial) {
+      return MacosPairingFloor{host_identity_digest, 0, 0};
+    }
     if (bytes != kActive && bytes != kRevoked) {
       return std::nullopt;
     }
-    return MacosPairingFloor{"blake3:" + std::string(64, 'a'),
+    return MacosPairingFloor{host_identity_digest,
                              bytes == kActive ? 3u : 4u, 1u};
   };
   base::ScopedTempDir temporary;
@@ -89,7 +94,12 @@ TEST(MacosPairingStoreTest, RevocationFencesAdmissionUntilHeldActionSettles) {
     ASSERT_TRUE(owner);
     const auto store = MacosPairingStore::Open(*owner);
     ASSERT_TRUE(store);
-    ASSERT_TRUE(store->Replace(std::nullopt, kActive, verify, true));
+    // Settings initializes a missing record at generation and TCC epoch zero.
+    const auto initial = store->Replace(
+        std::nullopt, kInitial, verify,
+        /*trusted_settings_initialization=*/true);
+    ASSERT_TRUE(initial.has_value());
+    ASSERT_TRUE(store->Replace(initial->digest, kActive, verify).has_value());
     EXPECT_FALSE(MacosRevocationPending(*control));
     held_action = owner->HoldLease();
     ASSERT_TRUE(held_action.is_valid());
