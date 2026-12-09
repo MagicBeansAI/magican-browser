@@ -226,6 +226,10 @@ class BrowserAppSource final : public content::URLDataSource {
         return "default-src 'self';";
       case CSP::BaseURI:
         return "base-uri 'none';";
+      case CSP::TrustedTypes:
+        // Svelte creates its own policy; with no require-trusted-types-for
+        // there is nothing to restrict, and an empty list would throw.
+        return {};
       case CSP::RequireTrustedTypesFor:
         // The untrusted app uses Svelte's DOM renderer and has no WebUI
         // JavaScript bindings. Executable code still needs the script CSP.
@@ -259,7 +263,7 @@ bool IsEverydayMagicEarDocument(const content::WebContents& contents) {
 }
 
 BrowserUI::BrowserUI(content::WebUI* web_ui)
-    : content::WebUIController(web_ui) {
+    : ui::UntrustedWebUIController(web_ui) {
   content::URLDataSource::Add(web_ui->GetWebContents()->GetBrowserContext(),
                               std::make_unique<BrowserAppSource>());
 }

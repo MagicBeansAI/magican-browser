@@ -53,6 +53,8 @@ source_set("browser_ui") {
     "//ui/base",
     "//url",
   ]
+  # browser_ui.h exposes ui::UntrustedWebUIController.
+  public_deps = [ "//ui/webui" ]
 }
 
 source_set("unit_tests") {

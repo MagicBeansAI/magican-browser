@@ -8,7 +8,7 @@
 #include <string_view>
 
 #include "content/public/browser/webui_config.h"
-#include "content/public/browser/web_ui_controller.h"
+#include "ui/webui/untrusted_web_ui_controller.h"
 
 namespace content {
 class WebContents;
@@ -27,7 +27,8 @@ bool IsEverydayMagicEarDocument(const content::WebContents& contents);
 // fail. Standalone Everyday Magic frame routes bypass the asset index.
 std::string_view ResolveAssetPath(std::string_view path, bool asset_exists);
 
-class BrowserUI : public content::WebUIController {
+// Untrusted: no WebUI bindings, so the packaged app keeps network access.
+class BrowserUI : public ui::UntrustedWebUIController {
  public:
   explicit BrowserUI(content::WebUI* web_ui);
 };
