@@ -12,6 +12,10 @@
 
 class GURL;
 
+namespace content {
+class BrowserContext;
+}
+
 namespace magican::browser_ui {
 
 // Reserves the wrapper namespace, including malformed paths, against SPA
@@ -19,11 +23,14 @@ namespace magican::browser_ui {
 bool IsEverydayMagicFrameRoute(std::string_view path);
 
 std::optional<content::URLDataSource::HtmlDocument>
-ReadEverydayMagicFrameDocument(const GURL& url);
+ReadEverydayMagicFrameDocument(const GURL& url,
+                               content::BrowserContext* context);
 
 // Checks a throttled child navigation of the Ear WebContents. Chromium's
 // synchronous initial empty document is created without a navigation throttle.
-bool IsEverydayMagicEarChildNavigation(const GURL& parent, const GURL& child);
+bool IsEverydayMagicEarChildNavigation(const GURL& parent,
+                                       const GURL& child,
+                                       content::BrowserContext* context);
 
 }  // namespace magican::browser_ui
 

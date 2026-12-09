@@ -70,6 +70,37 @@ source_set("everyday_magic") {
   ]
 }
 
+source_set("enabled") {
+  sources = [
+    "everyday_magic_enabled.cc",
+    "everyday_magic_enabled.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/profiles:profile",
+    "//chrome/common:constants",
+    "//chrome/common:magican_features",
+    "//components/prefs",
+    "//content/public/browser",
+  ]
+}
+
+source_set("enabled_unit_tests") {
+  testonly = true
+  sources = [ "everyday_magic_enabled_unittest.cc" ]
+  deps = [
+    ":enabled",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/common:constants",
+    "//chrome/common:magican_features",
+    "//chrome/test:test_support",
+    "//components/prefs",
+    "//content/test:test_support",
+    "//testing/gtest",
+  ]
+}
+
 source_set("unit_tests") {
   testonly = true
   sources = [ "everyday_magic_unittest.cc" ]

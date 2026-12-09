@@ -43,8 +43,8 @@ source_set("browser_ui") {
   deps = [
     "//base",
     "//chrome/browser:resources",
+    "//chrome/browser/magican/everyday_magic:enabled",
     "//chrome/browser/profiles:profile",
-    "//chrome/common:magican_features",
     "//chrome/common:magican_ui_origin",
     "//content/public/browser",
     "//content/public/common",
@@ -64,9 +64,13 @@ source_set("unit_tests") {
     ":browser_ui",
     "//base",
     "//base/test:test_support",
+    "//chrome/common:constants",
     "//chrome/common:magican_features",
     "//chrome/common:magican_ui_origin",
+    "//chrome/test:test_support",
+    "//components/prefs",
     "//content/public/browser",
+    "//content/test:test_support",
     "//testing/gtest",
     "//url",
   ]

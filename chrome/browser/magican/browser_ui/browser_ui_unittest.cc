@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/browser_ui/browser_ui.h"
 
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -13,6 +14,10 @@
 #include "chrome/common/magican_chrome_untrusted_scheme_for_test.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "chrome/common/pref_names.h"
+#include "chrome/test/base/testing_profile.h"
+#include "components/prefs/pref_service.h"
+#include "content/public/test/browser_task_environment.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -74,19 +79,36 @@ TEST(MagicanBrowserUiTest, DisabledEverydayMagicFramesHaveNoDocument) {
   features.InitAndDisableFeature(chrome::features::kMagicanEverydayMagicFrames);
   const ScopedChromeUntrustedAuthorityForTest authority;
   const auto made = PackagedUrl("/everyday-magic/made-frame");
-  EXPECT_FALSE(ReadEverydayMagicFrameDocument(made));
+  EXPECT_FALSE(ReadEverydayMagicFrameDocument(made, nullptr));
   EXPECT_FALSE(ReadEverydayMagicFrameDocument(
-      PackagedUrl("/everyday-magic/video-frame?v=dQw4w9WgXcQ")));
+      PackagedUrl("/everyday-magic/video-frame?v=dQw4w9WgXcQ"), nullptr));
   EXPECT_FALSE(IsEverydayMagicEarChildNavigation(
-      PackagedUrl("/everyday-magic/ear"), made));
+      PackagedUrl("/everyday-magic/ear"), made, nullptr));
 }
 
-TEST(MagicanBrowserUiTest, MadeFrameUsesOnlyTheEnginePolicy) {
-  base::test::ScopedFeatureList features(
-      chrome::features::kMagicanEverydayMagicFrames);
+// The switch is on and the frames feature is explicitly enabled, which does
+// not by itself force frames off. Document shape stays covered.
+class EverydayMagicFramesOn : public testing::Test {
+ public:
+  EverydayMagicFramesOn() {
+    features_.InitAndEnableFeature(
+        chrome::features::kMagicanEverydayMagicFrames);
+    profile_ = std::make_unique<TestingProfile>();
+    profile_->GetPrefs()->SetBoolean(prefs::kMagicanEverydayMagicEnabled, true);
+  }
+
+ protected:
+  TestingProfile* context() { return profile_.get(); }
+
+  content::BrowserTaskEnvironment task_environment_;
+  base::test::ScopedFeatureList features_;
+  std::unique_ptr<TestingProfile> profile_;
+};
+
+TEST_F(EverydayMagicFramesOn, MadeFrameUsesOnlyTheEnginePolicy) {
   const ScopedChromeUntrustedAuthorityForTest authority;
-  const auto document =
-      ReadEverydayMagicFrameDocument(PackagedUrl("/everyday-magic/made-frame"));
+  const auto document = ReadEverydayMagicFrameDocument(
+      PackagedUrl("/everyday-magic/made-frame"), context());
   ASSERT_TRUE(document);
   EXPECT_EQ(1798u, document->body.size());
   EXPECT_TRUE(document->body.contains("securitypolicyviolation"));
@@ -107,21 +129,20 @@ TEST(MagicanBrowserUiTest, MadeFrameUsesOnlyTheEnginePolicy) {
                           "/everyday-magic/%6dade-frame",
                           "/everyday-magic/Made-frame"}) {
     SCOPED_TRACE(path);
-    EXPECT_FALSE(ReadEverydayMagicFrameDocument(PackagedUrl(path)));
+    EXPECT_FALSE(ReadEverydayMagicFrameDocument(PackagedUrl(path), context()));
   }
   EXPECT_FALSE(ReadEverydayMagicFrameDocument(
-      GURL("http://127.0.0.1:3002/everyday-magic/made-frame")));
+      GURL("http://127.0.0.1:3002/everyday-magic/made-frame"), context()));
   EXPECT_FALSE(ReadEverydayMagicFrameDocument(
-      GURL("chrome-untrusted://magican-app:9/everyday-magic/made-frame")));
+      GURL("chrome-untrusted://magican-app:9/everyday-magic/made-frame"),
+      context()));
 }
 
-TEST(MagicanBrowserUiTest, VideoFrameBindsFirstIdAndFreshNonceToItsPolicy) {
-  base::test::ScopedFeatureList features(
-      chrome::features::kMagicanEverydayMagicFrames);
+TEST_F(EverydayMagicFramesOn, VideoFrameBindsFirstIdAndFreshNonceToItsPolicy) {
   const ScopedChromeUntrustedAuthorityForTest authority;
   const GURL url = PackagedUrl(
       "/everyday-magic/video-frame?x=1&v=dQw4w9WgXcQ&v=ignored");
-  const auto document = ReadEverydayMagicFrameDocument(url);
+  const auto document = ReadEverydayMagicFrameDocument(url, context());
   ASSERT_TRUE(document);
   const auto& body = document->body;
   const size_t attribute = body.find("nonce=\"");
@@ -140,7 +161,7 @@ TEST(MagicanBrowserUiTest, VideoFrameBindsFirstIdAndFreshNonceToItsPolicy) {
            nonce, "'; style-src 'nonce-", nonce,
            "'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"}),
       document->content_security_policy);
-  const auto next = ReadEverydayMagicFrameDocument(url);
+  const auto next = ReadEverydayMagicFrameDocument(url, context());
   ASSERT_TRUE(next);
   EXPECT_NE(document->content_security_policy, next->content_security_policy);
 
@@ -149,17 +170,17 @@ TEST(MagicanBrowserUiTest, VideoFrameBindsFirstIdAndFreshNonceToItsPolicy) {
                            "?v=Abc+123", "?v=dQw4w9WgXcQ#ref"}) {
     SCOPED_TRACE(query);
     EXPECT_FALSE(ReadEverydayMagicFrameDocument(
-        PackagedUrl(base::StrCat({"/everyday-magic/video-frame", query}))));
+        PackagedUrl(base::StrCat({"/everyday-magic/video-frame", query})),
+        context()));
   }
   EXPECT_TRUE(ReadEverydayMagicFrameDocument(
-      PackagedUrl("/everyday-magic/video-frame?v=Ab_-12")));
+      PackagedUrl("/everyday-magic/video-frame?v=Ab_-12"), context()));
   EXPECT_TRUE(ReadEverydayMagicFrameDocument(
-      PackagedUrl("/everyday-magic/video-frame?v=01234567890123456789")));
+      PackagedUrl("/everyday-magic/video-frame?v=01234567890123456789"),
+      context()));
 }
 
-TEST(MagicanBrowserUiTest, EarChildPolicyRequiresExactParentChildPairs) {
-  base::test::ScopedFeatureList features(
-      chrome::features::kMagicanEverydayMagicFrames);
+TEST_F(EverydayMagicFramesOn, EarChildPolicyRequiresExactParentChildPairs) {
   const ScopedChromeUntrustedAuthorityForTest authority;
   const GURL ear = PackagedUrl("/everyday-magic/ear");
   const GURL made = PackagedUrl("/everyday-magic/made-frame");
@@ -169,30 +190,34 @@ TEST(MagicanBrowserUiTest, EarChildPolicyRequiresExactParentChildPairs) {
       "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?"
       "enablejsapi=1&origin=chrome-untrusted%3A%2F%2Fmagican-app");
 
-  EXPECT_TRUE(IsEverydayMagicEarChildNavigation(ear, made));
-  EXPECT_TRUE(IsEverydayMagicEarChildNavigation(ear, video));
-  EXPECT_TRUE(IsEverydayMagicEarChildNavigation(made, srcdoc));
-  EXPECT_TRUE(IsEverydayMagicEarChildNavigation(video, player));
+  EXPECT_TRUE(IsEverydayMagicEarChildNavigation(ear, made, context()));
+  EXPECT_TRUE(IsEverydayMagicEarChildNavigation(ear, video, context()));
+  EXPECT_TRUE(IsEverydayMagicEarChildNavigation(made, srcdoc, context()));
+  EXPECT_TRUE(IsEverydayMagicEarChildNavigation(video, player, context()));
   EXPECT_TRUE(IsEverydayMagicEarChildNavigation(
-      video, GURL("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?"
-                  "origin=chrome-untrusted%3A%2F%2Fmagican-app&enablejsapi=1")));
+      video,
+      GURL("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?"
+           "origin=chrome-untrusted%3A%2F%2Fmagican-app&enablejsapi=1"),
+      context()));
 
   for (const GURL& parent : {ear, made, video, srcdoc, player}) {
     SCOPED_TRACE(parent.spec());
-    EXPECT_FALSE(IsEverydayMagicEarChildNavigation(parent, GURL("about:blank")));
+    EXPECT_FALSE(IsEverydayMagicEarChildNavigation(
+        parent, GURL("about:blank"), context()));
   }
-  EXPECT_FALSE(IsEverydayMagicEarChildNavigation(ear, player));
-  EXPECT_FALSE(IsEverydayMagicEarChildNavigation(ear, srcdoc));
-  EXPECT_FALSE(IsEverydayMagicEarChildNavigation(made, video));
-  EXPECT_FALSE(IsEverydayMagicEarChildNavigation(made, GURL("about:srcdoc#x")));
-  EXPECT_FALSE(IsEverydayMagicEarChildNavigation(srcdoc, made));
-  EXPECT_FALSE(IsEverydayMagicEarChildNavigation(player, player));
+  EXPECT_FALSE(IsEverydayMagicEarChildNavigation(ear, player, context()));
+  EXPECT_FALSE(IsEverydayMagicEarChildNavigation(ear, srcdoc, context()));
+  EXPECT_FALSE(IsEverydayMagicEarChildNavigation(made, video, context()));
   EXPECT_FALSE(IsEverydayMagicEarChildNavigation(
-      PackagedUrl("/everyday-magic/video-frame?v=another"), player));
+      made, GURL("about:srcdoc#x"), context()));
+  EXPECT_FALSE(IsEverydayMagicEarChildNavigation(srcdoc, made, context()));
+  EXPECT_FALSE(IsEverydayMagicEarChildNavigation(player, player, context()));
   EXPECT_FALSE(IsEverydayMagicEarChildNavigation(
-      video, GURL(player.spec() + "&autoplay=1")));
+      PackagedUrl("/everyday-magic/video-frame?v=another"), player, context()));
   EXPECT_FALSE(IsEverydayMagicEarChildNavigation(
-      video, GURL(player.spec() + "#autoplay")));
+      video, GURL(player.spec() + "&autoplay=1"), context()));
+  EXPECT_FALSE(IsEverydayMagicEarChildNavigation(
+      video, GURL(player.spec() + "#autoplay"), context()));
 }
 
 }  // namespace magican::browser_ui

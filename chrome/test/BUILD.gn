@@ -3760,7 +3760,10 @@ test("unit_tests") {
 
   # Everyday Magic real-tab signals. The browser side is macOS and Linux.
   if (is_mac || is_linux) {
-    deps += [ "//chrome/browser/magican/everyday_magic:unit_tests" ]
+    deps += [
+      "//chrome/browser/magican/everyday_magic:enabled_unit_tests",
+      "//chrome/browser/magican/everyday_magic:unit_tests",
+    ]
   }
 
   if (is_mac) {

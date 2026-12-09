@@ -9,7 +9,6 @@
 #include <string_view>
 #include <utility>
 
-#include "base/feature_list.h"
 #include "base/rand_util.h"
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
@@ -17,7 +16,7 @@
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "chrome/browser/magican/browser_ui/browser_ui.h"
-#include "chrome/common/magican_features.h"
+#include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/grit/browser_resources.h"
 #include "ui/base/resource/resource_bundle.h"
@@ -90,10 +89,10 @@ bool IsEverydayMagicFrameRoute(std::string_view path) {
 }
 
 std::optional<content::URLDataSource::HtmlDocument>
-ReadEverydayMagicFrameDocument(const GURL& url) {
+ReadEverydayMagicFrameDocument(const GURL& url,
+                               content::BrowserContext* context) {
   if ((url.path() != kMadeFramePath && url.path() != kVideoFramePath) ||
-      !base::FeatureList::IsEnabled(
-          chrome::features::kMagicanEverydayMagicFrames)) {
+      !magican::everyday_magic::AreFramesEnabled(context)) {
     return std::nullopt;
   }
   const bool made_frame = IsMadeFrameUrl(url);
@@ -127,9 +126,10 @@ ReadEverydayMagicFrameDocument(const GURL& url) {
            "'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"})};
 }
 
-bool IsEverydayMagicEarChildNavigation(const GURL& parent, const GURL& child) {
-  if (!base::FeatureList::IsEnabled(
-          chrome::features::kMagicanEverydayMagicFrames)) {
+bool IsEverydayMagicEarChildNavigation(const GURL& parent,
+                                       const GURL& child,
+                                       content::BrowserContext* context) {
+  if (!magican::everyday_magic::AreFramesEnabled(context)) {
     return false;
   }
   if (chrome::IsPackagedMagicanUiUrl(parent) &&
