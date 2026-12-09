@@ -488,8 +488,10 @@ source_set("impl") {
       "task_info_metrics_provider_mac.cc",
     ]
     deps += [
+      "//chrome/browser/ui/omnibox",
       "//chrome/browser/updater",
       "//chrome/updater:public_sources",
+      "//components/feature_engagement/public:feature_constants",
     ]
   }
 

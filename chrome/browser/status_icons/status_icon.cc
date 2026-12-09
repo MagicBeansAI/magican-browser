@@ -50,6 +50,8 @@ void StatusIcon::ForceVisible() {}
 void StatusIcon::SetOpenMenuWithSecondaryClick(
     bool open_menu_with_secondary_click) {}
 
+void StatusIcon::OpenContextMenu() {}
+
 void StatusIcon::SetImageTemplate(bool is_template) {}
 
 void StatusIcon::SetTitle(const std::u16string& title) {}

@@ -53,5 +53,30 @@ TEST(MagicanQuickBoxTest, NativeCloseThenShowThenHideReleasesOnceEach) {
   EXPECT_EQ(2, window.release_count());
 }
 
+TEST(MagicanQuickBoxTest, ToggleReportsWhenAnotherHudScopeOwnsTheSession) {
+  StubHudWindowAcquisition window;
+  HudSession session(&window);
+  MagicanQuickBox box(nullptr);
+  box.SetHudSession(&session);
+  HudScope other;
+  other.thread_id = "another-thread";
+  ASSERT_EQ(HudResult::kOk, session.Show(other));
+
+  EXPECT_FALSE(box.Toggle());
+  EXPECT_EQ(session.state().thread_id, other.thread_id);
+  EXPECT_FALSE(box.IsShowing());
+}
+
 }  // namespace
+
+TEST(MagicanQuickBoxTest, AcceptsPackagedHudDocument) {
+  EXPECT_TRUE(MagicanQuickBox::IsHudPath(
+      GURL("chrome-untrusted://magican-app/hud")));
+  EXPECT_TRUE(MagicanQuickBox::IsHudPath(GURL("http://localhost:5173/hud/")));
+  EXPECT_FALSE(MagicanQuickBox::IsHudPath(
+      GURL("chrome-untrusted://magican-app/home")));
+  EXPECT_FALSE(MagicanQuickBox::IsHudPath(
+      GURL("chrome-untrusted://other-app/hud")));
+}
+
 }  // namespace magican::shell

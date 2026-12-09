@@ -84,6 +84,9 @@ class StatusIcon {
   virtual void SetOpenMenuWithSecondaryClick(
       bool open_menu_with_secondary_click);
 
+  // Opens the status menu on demand, if one is installed.
+  virtual void OpenContextMenu();
+
   // Use template property on the status icon image so that it changes color
   // based on contrast with the wallpaper.
   virtual void SetImageTemplate(bool is_template);

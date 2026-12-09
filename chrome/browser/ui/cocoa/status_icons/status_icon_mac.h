@@ -46,11 +46,9 @@ class StatusIconMac : public StatusIcon, public StatusIconMenuModel::Observer {
 
   bool HasStatusIconMenu();
 
-  // When open_menu_with_secondary_click_ is true, do not set the status item's
-  // menu, so that left click will not open a menu. When a secondary click is
-  // detected, this function is called which creates and sets the menu on the
-  // status item, simulates a click, and then unsets the menu afterwards.
-  void CreateAndOpenMenu();
+  // Temporarily attaches the menu to a secondary-click status item, then
+  // lets AppKit present it with the regular status-item anchor.
+  void OpenContextMenu() override;
 
   bool open_menu_with_secondary_click() {
     return open_menu_with_secondary_click_;
@@ -94,7 +92,7 @@ class StatusIconMac : public StatusIcon, public StatusIconMenuModel::Observer {
   NSCellImagePosition untitled_image_position_ = NSImageOnly;
 
   // Stores the menu model so that it can be created later in
-  // CreateAndOpenMenu() or so its observers can be cleaned up.
+  // OpenContextMenu() or so its observers can be cleaned up.
   raw_ptr<StatusIconMenuModel> menu_model_ = nullptr;
 
   base::ScopedObservation<StatusIconMenuModel, StatusIconMenuModel::Observer>

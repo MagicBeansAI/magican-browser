@@ -21,6 +21,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
+#include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
@@ -46,7 +47,6 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/policy/core/common/policy_pref_names.h"
-#include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/storage_partition.h"
@@ -363,8 +363,26 @@ void MagicanShellController::OnProfileWillBeDestroyed(Profile* profile) {
 }
 
 void MagicanShellController::OnStatusIconClicked() {
+#if BUILDFLAG(IS_MAC)
+  const uint64_t generation = app_open_generation_;
+  if (!quick_box_ ||
+      !quick_box_->Toggle(base::BindOnce(
+          &MagicanShellController::OpenStatusMenuIfCurrent,
+          weak_factory_.GetWeakPtr(), generation))) {
+    OpenStatusMenuIfCurrent(generation);
+  }
+#else
   ToggleQuickBox();
+#endif
 }
+
+#if BUILDFLAG(IS_MAC)
+void MagicanShellController::OpenStatusMenuIfCurrent(uint64_t generation) {
+  if (generation == app_open_generation_ && status_icon_) {
+    status_icon_->OpenContextMenu();
+  }
+}
+#endif
 
 void MagicanShellController::ExecuteCommand(int command_id,
                                             int event_flags) {
@@ -743,7 +761,7 @@ void MagicanShellController::ShowStatusIcon() {
     return;
   }
   const gfx::ImageSkia icon = gfx::CreateVectorIcon(
-      vector_icons::kButtonMagicIcon, kIconDipSize, kIconColor);
+      kMagicanStarIcon, kIconDipSize, kIconColor);
   status_icon_ = status_tray->CreateStatusIcon(
       StatusTray::OTHER_ICON, icon, TrayToolTip(pending_approval_count_));
   if (!status_icon_) {

@@ -9,6 +9,8 @@
 #include <optional>
 #include <string>
 
+#include "base/functional/callback.h"
+#include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
@@ -71,12 +73,14 @@ class MagicanQuickBox : public content::WebContentsDelegate,
 
   // Called by the box's navigation throttle for every main-frame document
   // navigation, at start (`is_start`) and at each redirect. Returns false to
-  // cancel; an http(s) URL that is not /hud then continues in a browser tab.
+  // cancel; packaged UI and HTTP(S) destinations outside /hud continue in a
+  // browser tab.
   bool AllowNavigation(content::NavigationHandle& handle, bool is_start);
 
-  // Shows the box, or hides it if it is showing.
-  void Toggle();
-  void Show();
+  // A close counts as handled. A show refused before loading returns false.
+  // If the initial HUD load fails, runs the optional callback after hiding.
+  bool Toggle(base::OnceClosure on_load_failure = {});
+  bool Show();
   void Hide();
   bool IsShowing() const;
 
@@ -151,18 +155,20 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void OnWidgetDestroying(views::Widget* widget) override;
 
  private:
+  FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, AcceptsPackagedHudDocument);
+
   void EnsureWebContents();
   void EnsureWidget();
   void LoadHud();
+  void OnHudLoadFailure();
   void HideIfInactive();
   // The chooser's own flag, or the session's, holds the panel up.
   bool FileChooserBlocksHide() const;
   void LeaveHud(const GURL& url);
   void ResetWebContents();
-  // True for any http(s) URL whose path is /hud.
+  // True for /hud at the packaged origin or an HTTP(S) preview.
   static bool IsHudPath(const GURL& url);
-  // True for an http(s) /hud URL on the UI origin. False until the origin is
-  // known from the box's own load.
+  // True for /hud on the UI origin pinned by the box's own load.
   bool IsHudUrl(const GURL& url) const;
   gfx::Rect ComputeBounds() const;
 
@@ -180,6 +186,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   std::optional<url::Origin> hud_origin_;
   // The page left /hud or died; load it again on the next show.
   bool reload_on_show_ = false;
+  base::OnceClosure on_load_failure_;
   bool file_chooser_open_ = false;
   raw_ptr<HudSession> hud_session_ = nullptr;
   // When the box last hid itself on losing key status.
