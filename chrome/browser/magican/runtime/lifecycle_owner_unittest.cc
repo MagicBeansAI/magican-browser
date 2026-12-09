@@ -22,6 +22,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/strings/string_util.h"
 #include "base/uuid.h"
@@ -414,7 +415,8 @@ TEST(MagicanLifecycleOwner, CanonicalClosedEnrollmentIgnoresUnsafeLegacyProof) {
   const auto guest = SignInOverSetupSocketAt(notes, run, origin, "{}",
                                              /*verified_container=*/true);
   ASSERT_TRUE(guest.has_value());
-  EXPECT_FALSE(guest->has_value());
+  EXPECT_FALSE(guest->reply.has_value());
+  EXPECT_EQ(guest->verified_http_host, "127.0.0.1");
 
   const auto socket_path = dir.Append("s").value();
   sockaddr_un address = {};
@@ -466,8 +468,96 @@ TEST(MagicanLifecycleOwner, CanonicalClosedEnrollmentIgnoresUnsafeLegacyProof) {
   const auto result = SignInOverSetupSocketAt(notes, run, origin, "{}");
   engine.join();
   ASSERT_TRUE(result.has_value());
-  EXPECT_FALSE(result->has_value());
+  EXPECT_FALSE(result->reply.has_value());
+  EXPECT_EQ(result->verified_http_host, "127.0.0.1");
   EXPECT_TRUE(base::PathExists(old_run.Append("setup-enrollment.proof")));
+}
+
+class UnusedLoginSessionStore : public credential::SessionSource {
+ public:
+  base::expected<std::optional<std::string>, std::string> Read(
+      std::string_view,
+      std::string_view) override {
+    ADD_FAILURE() << "Password login must not read credentials";
+    return std::nullopt;
+  }
+
+  base::expected<std::optional<std::string>, std::string> Authorize(
+      std::string_view,
+      std::string_view) override {
+    ADD_FAILURE() << "Password login must not prompt for credentials";
+    return std::nullopt;
+  }
+};
+
+class PasswordDestination : public credential::FetchTransport {
+ public:
+  base::expected<credential::InboundHttp, std::string> Send(
+      const credential::OutboundHttp& request) override {
+    ++calls;
+    destination = request.url;
+    EXPECT_EQ(request.method, "POST");
+    EXPECT_TRUE(request.has_body);
+    return credential::InboundHttp{.status = 200, .headers = {}, .body = "{}"};
+  }
+
+  int calls = 0;
+  std::string destination;
+};
+
+TEST(MagicanLifecycleOwner,
+     VerifiedIpv4PublishPinsPasswordPostWithIpv6Present) {
+  // One checked IPv4 publish and an independent IPv6 listener share a port.
+  const base::ScopedFD published(socket(AF_INET, SOCK_STREAM, 0));
+  const base::ScopedFD unrelated(socket(AF_INET6, SOCK_STREAM, 0));
+  ASSERT_TRUE(published.is_valid());
+  ASSERT_TRUE(unrelated.is_valid());
+  const int ipv6_only = 1;
+  ASSERT_EQ(setsockopt(unrelated.get(), IPPROTO_IPV6, IPV6_V6ONLY, &ipv6_only,
+                       sizeof(ipv6_only)),
+            0);
+  sockaddr_in ipv4 = {};
+  ipv4.sin_len = sizeof(ipv4);
+  ipv4.sin_family = AF_INET;
+  ipv4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  ASSERT_EQ(bind(published.get(), reinterpret_cast<const sockaddr*>(&ipv4),
+                 sizeof(ipv4)),
+            0);
+  ASSERT_EQ(listen(published.get(), 1), 0);
+  socklen_t size = sizeof(ipv4);
+  ASSERT_EQ(
+      getsockname(published.get(), reinterpret_cast<sockaddr*>(&ipv4), &size),
+      0);
+  sockaddr_in6 ipv6 = {};
+  ipv6.sin6_len = sizeof(ipv6);
+  ipv6.sin6_family = AF_INET6;
+  ipv6.sin6_addr = in6addr_loopback;
+  ipv6.sin6_port = ipv4.sin_port;
+  ASSERT_EQ(bind(unrelated.get(), reinterpret_cast<const sockaddr*>(&ipv6),
+                 sizeof(ipv6)),
+            0);
+  ASSERT_EQ(listen(unrelated.get(), 1), 0);
+
+  const auto port = std::to_string(ntohs(ipv4.sin_port));
+  const auto selected = credential::ParseApiOrigin("http://localhost:" + port);
+  ASSERT_TRUE(selected);
+  UnusedLoginSessionStore sessions;
+  PasswordDestination transport;
+  const auto reply = credential::HandleLocalEngineSignIn(
+      *selected, "{}", sessions, transport,
+      base::BindOnce(
+          [](std::string origin, std::string_view body) {
+            return SignInOverSetupSocketAt(base::FilePath(), base::FilePath(),
+                                           origin, body,
+                                           /*verified_container=*/true);
+          },
+          "http://localhost:" + port + "/"));
+  const auto parsed = base::JSONReader::ReadDict(reply, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(parsed);
+  EXPECT_EQ(parsed->FindInt("status"), 200);
+  EXPECT_EQ(transport.calls, 1);
+  EXPECT_EQ(transport.destination,
+            "http://127.0.0.1:" + port + "/api/magician/v2/auth/login");
 }
 
 }  // namespace

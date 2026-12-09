@@ -195,7 +195,8 @@ base::expected<std::optional<std::string>, std::string> LoadSetup(
 
 std::string HandleFetch(const base::DictValue& request,
                         SessionSource& sessions,
-                        FetchTransport& transport) {
+                        FetchTransport& transport,
+                        std::string_view pinned_login_url = {}) {
   const std::string* method = request.FindString("method");
   const std::string* url = request.FindString("url");
   const std::string* origin_text = request.FindString("origin");
@@ -300,7 +301,10 @@ std::string HandleFetch(const base::DictValue& request,
 
   OutboundHttp outbound;
   outbound.method = *method;
-  outbound.url = *url;
+  // The policy check above and the custody lookup use the selected origin.
+  // Only the native sign-in entry can supply a separate wire destination.
+  outbound.url =
+      pinned_login_url.empty() ? *url : std::string(pinned_login_url);
   outbound.headers = std::move(headers);
   outbound.body = std::move(body);
   outbound.has_body = has_body;
@@ -757,26 +761,46 @@ std::string HandleLocalEngineSignIn(const ApiOrigin& selected,
       selected.port > 65535) {
     return ErrorJson(kRemote);
   }
+  LocalEnrollmentResult enrollment;
   if (local_enrollment) {
-    auto response = std::move(local_enrollment).Run(body);
-    if (!response.has_value()) {
+    auto result = std::move(local_enrollment).Run(body);
+    if (!result.has_value()) {
       Wipe(&body);
-      return ErrorJson(response.error());
+      return ErrorJson(result.error());
     }
-    if (*response) {
+    enrollment = std::move(*result);
+    if (enrollment.reply) {
       Wipe(&body);
-      return std::move(**response);
+      return std::move(*enrollment.reply);
     }
   }
+
+  constexpr std::string_view kLoginPath = "/api/magician/v2/auth/login";
   const std::string origin = CanonicalEngineOrigin(selected);
+  std::string pinned_login_url;
+  if (selected.host == "localhost") {
+    // Rewriting HTTPS to an address changes which TLS identity is checked.
+    // Keep hostname TLS and unresolved localhost outside this native path.
+    if (selected.scheme != "http" ||
+        (enrollment.verified_http_host != "127.0.0.1" &&
+         enrollment.verified_http_host != "::1")) {
+      Wipe(&body);
+      return ErrorJson("Select a verified loopback address to sign in.");
+    }
+    ApiOrigin destination = selected;
+    destination.host = std::move(enrollment.verified_http_host);
+    pinned_login_url =
+        base::StrCat({CanonicalEngineOrigin(destination), kLoginPath});
+  }
   base::DictValue request;
   request.Set("method", "POST");
-  request.Set("url", origin + "/api/magician/v2/auth/login");
+  request.Set("url", base::StrCat({origin, kLoginPath}));
   request.Set("origin", origin);
   request.Set("headers",
               base::DictValue().Set("content-type", "application/json"));
   request.Set("body", std::move(body));
-  std::string result = HandleFetch(request, sessions, transport);
+  std::string result =
+      HandleFetch(request, sessions, transport, pinned_login_url);
   Wipe(request.FindString("body"));
   return result;
 }

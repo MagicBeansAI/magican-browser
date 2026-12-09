@@ -713,11 +713,10 @@ TEST(MagicanCredentialRequest, OwnerSocketRefusalCannotFallBackToTcp) {
   const std::string reply = HandleLocalEngineSignIn(
       LoopbackEngine(), R"({"username":"owner","password":"test"})", sessions,
       transport,
-      base::BindOnce(
-          [](std::string_view)
-              -> base::expected<std::optional<std::string>, std::string> {
-            return base::unexpected(std::string("unverified local socket"));
-          }));
+      base::BindOnce([](std::string_view)
+                         -> base::expected<LocalEnrollmentResult, std::string> {
+        return base::unexpected(std::string("unverified local socket"));
+      }));
   EXPECT_FALSE(Parse(reply).FindBool("ok").value_or(true));
   EXPECT_EQ(transport.calls, 0);
   EXPECT_TRUE(sessions.calls.empty());
@@ -729,14 +728,65 @@ TEST(MagicanCredentialRequest, VerifiedOwnerSocketBypassesTcp) {
   const std::string reply = HandleLocalEngineSignIn(
       LoopbackEngine(), R"({"username":"owner","password":"test"})", sessions,
       transport,
-      base::BindOnce(
-          [](std::string_view)
-              -> base::expected<std::optional<std::string>, std::string> {
-            return std::make_optional(
-                std::string(R"({"ok":true,"status":201,"body":"{}"})"));
-          }));
+      base::BindOnce([](std::string_view)
+                         -> base::expected<LocalEnrollmentResult, std::string> {
+        return LocalEnrollmentResult{
+            .reply = R"({"ok":true,"status":201,"body":"{}"})",
+            .verified_http_host = {}};
+      }));
   EXPECT_EQ(Parse(reply).FindInt("status"), 201);
   EXPECT_EQ(transport.calls, 0);
+}
+
+TEST(MagicanCredentialRequest, LocalhostLoginUsesTheNativeAddressPin) {
+  const auto selected = ParseApiOrigin("http://localhost:3002");
+  ASSERT_TRUE(selected);
+  MapSource sessions;
+  for (const std::string_view host : {"127.0.0.1", "::1"}) {
+    ScriptedTransport transport;
+    transport.reply.status = 200;
+    transport.reply.body = "{}";
+    auto native = base::BindOnce(
+        [](std::string_view host, std::string_view)
+            -> base::expected<LocalEnrollmentResult, std::string> {
+          return LocalEnrollmentResult{.reply = std::nullopt,
+                                       .verified_http_host = std::string(host)};
+        },
+        host);
+    const auto reply = HandleLocalEngineSignIn(*selected, "{}", sessions,
+                                               transport, std::move(native));
+    EXPECT_EQ(Parse(reply).FindInt("status"), 200);
+    ASSERT_EQ(transport.calls, 1);
+    EXPECT_EQ(transport.last.url,
+              host == "127.0.0.1"
+                  ? "http://127.0.0.1:3002/api/magician/v2/auth/login"
+                  : "http://[::1]:3002/api/magician/v2/auth/login");
+    EXPECT_EQ(transport.last.method, "POST");
+    EXPECT_TRUE(transport.last.has_body);
+  }
+  EXPECT_TRUE(sessions.calls.empty());
+}
+
+TEST(MagicanCredentialRequest, LocalhostTcpLoginRequiresAnHttpAddressPin) {
+  MapSource sessions;
+  ScriptedTransport transport;
+  const auto selected = ParseApiOrigin("http://localhost:3002");
+  const auto tls = ParseApiOrigin("https://localhost:3002");
+  ASSERT_TRUE(selected);
+  ASSERT_TRUE(tls);
+  const auto reply =
+      HandleLocalEngineSignIn(*selected, "{}", sessions, transport);
+  EXPECT_EQ(Parse(reply).FindBool("ok"), false);
+  const auto tls_reply = HandleLocalEngineSignIn(
+      *tls, "{}", sessions, transport,
+      base::BindOnce([](std::string_view)
+                         -> base::expected<LocalEnrollmentResult, std::string> {
+        return LocalEnrollmentResult{.reply = std::nullopt,
+                                     .verified_http_host = "127.0.0.1"};
+      }));
+  EXPECT_EQ(Parse(tls_reply).FindBool("ok"), false);
+  EXPECT_EQ(transport.calls, 0);
+  EXPECT_TRUE(sessions.calls.empty());
 }
 
 TEST(MagicanCredentialRequest, PageAdminFetchInjectsSetupAndHidesIt) {

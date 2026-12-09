@@ -30,6 +30,14 @@ bridge still brokers a local password sign-in from the committed login page.
 The offline screen still uses the loopback health check and its existing
 recovery flow. Loading a packaged document itself requires no engine.
 
+For native Mac password sign-in with an HTTP `localhost` engine selected,
+the browser sends the login POST to the literal loopback address checked
+by the native enrollment exchange or the managed IPv4 container publish.
+The selected origin still identifies the session. When no address is
+verified, or when changing the host would change the TLS identity, this
+password path requires a literal loopback selection. A managed container
+requires an explicit IPv4 API publish even when the selection is literal.
+
 ### Launch at login
 
 The macOS Settings socket owner applies an explicit saved

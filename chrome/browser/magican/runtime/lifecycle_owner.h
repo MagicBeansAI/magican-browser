@@ -16,6 +16,7 @@
 #include "base/files/scoped_file.h"
 #include "base/functional/function_ref.h"
 #include "base/types/expected.h"
+#include "chrome/browser/magican/credential/credential_request.h"
 
 namespace magican::runtime {
 
@@ -155,21 +156,22 @@ std::optional<std::string> ReadHostGatewayToken(
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
 // Verify the selected engine's launch and enrollment state on its checked
-// socket before sending credentials. A verified closed state or a missing
-// legacy proof permits HTTP sign-in; an invalid endpoint fails closed.
-base::expected<std::optional<std::string>, std::string> SignInOverSetupSocket(
-    const base::FilePath& runtime_root,
-    std::string_view origin,
-    std::string_view login_json,
-    bool verified_container = false);
+// socket before sending credentials. A verified closed localhost result
+// retains its listener for HTTP login. A missing legacy proof only permits
+// HTTP login to a literal selected address.
+base::expected<credential::LocalEnrollmentResult, std::string>
+SignInOverSetupSocket(const base::FilePath& runtime_root,
+                      std::string_view origin,
+                      std::string_view login_json,
+                      bool verified_container = false);
 
 // Direct path for isolated tests. Production selects its run directory once.
-base::expected<std::optional<std::string>, std::string> SignInOverSetupSocketAt(
-    const base::FilePath& runtime_root,
-    const base::FilePath& run_path,
-    std::string_view origin,
-    std::string_view login_json,
-    bool verified_container = false);
+base::expected<credential::LocalEnrollmentResult, std::string>
+SignInOverSetupSocketAt(const base::FilePath& runtime_root,
+                        const base::FilePath& run_path,
+                        std::string_view origin,
+                        std::string_view login_json,
+                        bool verified_container = false);
 
 }  // namespace magican::runtime
 

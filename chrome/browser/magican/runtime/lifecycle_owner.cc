@@ -446,20 +446,13 @@ std::optional<std::string> ExchangeEnrollmentFrame(int fd,
   return response;
 }
 
-base::expected<std::optional<std::string>, std::string> SignInAt(
+base::expected<credential::LocalEnrollmentResult, std::string> SignInAt(
     const base::FilePath& run_path,
     const base::ScopedFD& run,
     const std::optional<std::string>& launch,
     std::string_view origin,
     std::string_view login_json) {
   std::string_view listener;
-  if (launch) {
-    const auto pinned = LocalhostListener(origin);
-    if (!pinned.has_value()) {
-      return base::unexpected(pinned.error());
-    }
-    listener = *pinned;
-  }
   const base::ScopedFD dir(HANDLE_EINTR(openat(
       run.get(), "enroll", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
   struct stat dir_info = {};
@@ -501,6 +494,11 @@ base::expected<std::optional<std::string>, std::string> SignInAt(
   }
 
   if (launch) {
+    const auto pinned = LocalhostListener(origin);
+    if (!pinned.has_value()) {
+      return base::unexpected(pinned.error());
+    }
+    listener = *pinned;
     base::DictValue request;
     request.Set("launch", *launch);
     request.Set("origin", origin);
@@ -517,7 +515,13 @@ base::expected<std::optional<std::string>, std::string> SignInAt(
     const std::string* state =
         status ? status->FindString("enrollment") : nullptr;
     if (state && *state == "closed") {
-      return std::nullopt;
+      // An empty listener in a localhost probe required the engine to
+      // attest both families. Choose the attested IPv4 address in that case.
+      if (GURL(origin).host() == "localhost" && listener.empty()) {
+        listener = "127.0.0.1";
+      }
+      return credential::LocalEnrollmentResult{
+          .reply = std::nullopt, .verified_http_host = std::string(listener)};
     }
     if (!state || *state != "open") {
       return base::unexpected(std::string(kEnrollmentUnavailable));
@@ -543,20 +547,23 @@ base::expected<std::optional<std::string>, std::string> SignInAt(
   if (!reply) {
     return base::unexpected(std::string(kEnrollmentUnavailable));
   }
-  return reply;
+  return credential::LocalEnrollmentResult{.reply = std::move(reply),
+                                           .verified_http_host = {}};
 }
 
 }  // namespace
 
-base::expected<std::optional<std::string>, std::string> SignInOverSetupSocketAt(
-    const base::FilePath& runtime_root,
-    const base::FilePath& run_path,
-    std::string_view origin,
-    std::string_view login_json,
-    bool verified_container) {
+base::expected<credential::LocalEnrollmentResult, std::string>
+SignInOverSetupSocketAt(const base::FilePath& runtime_root,
+                        const base::FilePath& run_path,
+                        std::string_view origin,
+                        std::string_view login_json,
+                        bool verified_container) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   if (verified_container) {
-    return std::nullopt;
+    // The managed publish check in Settings verifies the IPv4 host route.
+    return credential::LocalEnrollmentResult{.reply = std::nullopt,
+                                             .verified_http_host = "127.0.0.1"};
   }
   const auto canonical = OpenPrivateRunDirectory(run_path);
   struct stat info = {};
@@ -598,7 +605,7 @@ base::expected<std::optional<std::string>, std::string> SignInOverSetupSocketAt(
   }
   if (fstatat(root.get(), "run", &info, AT_SYMLINK_NOFOLLOW) != 0 &&
       errno == ENOENT) {
-    return std::nullopt;
+    return credential::LocalEnrollmentResult();
   }
   const base::ScopedFD run = OpenRunIn(root.get(), &fstatfs);
   if (!run.is_valid()) {
@@ -607,7 +614,7 @@ base::expected<std::optional<std::string>, std::string> SignInOverSetupSocketAt(
   if (fstatat(run.get(), kEnrollmentProofFile, &info, AT_SYMLINK_NOFOLLOW) !=
       0) {
     if (errno == ENOENT) {
-      return std::nullopt;
+      return credential::LocalEnrollmentResult();
     }
     return base::unexpected(std::string(kEnrollmentUnavailable));
   }
@@ -615,11 +622,11 @@ base::expected<std::optional<std::string>, std::string> SignInOverSetupSocketAt(
                   login_json);
 }
 
-base::expected<std::optional<std::string>, std::string> SignInOverSetupSocket(
-    const base::FilePath& runtime_root,
-    std::string_view origin,
-    std::string_view login_json,
-    bool verified_container) {
+base::expected<credential::LocalEnrollmentResult, std::string>
+SignInOverSetupSocket(const base::FilePath& runtime_root,
+                      std::string_view origin,
+                      std::string_view login_json,
+                      bool verified_container) {
   return SignInOverSetupSocketAt(
       runtime_root, GetPrivateRunDirectory().value_or(base::FilePath()), origin,
       login_json, verified_container);

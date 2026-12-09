@@ -782,7 +782,7 @@ base::DictValue ReadEngineState(const std::optional<GURL>& origin,
   return state;
 }
 
-base::expected<std::optional<std::string>, std::string> SignInLocally(
+base::expected<credential::LocalEnrollmentResult, std::string> SignInLocally(
     const GURL& selected,
     std::string_view login_json) {
   const auto facts = runtime::ReadRuntimeFacts();
@@ -810,9 +810,15 @@ base::expected<std::optional<std::string>, std::string> SignInLocally(
               cli, name,
               runtime::ManagedContainerDataDir(facts.config, facts.home)) ==
               runtime::DataMountCheck::kMatches &&
-          runtime::CheckRunningContainerPorts(cli, facts.config, ports)
+          runtime::CheckRunningContainerPorts(
+              cli, facts.config, ports, /*require_verified_ipv4_api=*/true)
               .already_running;
     }
+  }
+  if (facts.placement() == runtime::Placement::kContainer &&
+      !verified_container) {
+    return base::unexpected(
+        std::string("Could not verify the local Magician container's API."));
   }
   const auto resolve_root = [](const runtime::RuntimeFacts& snapshot) {
     auto env = base::Environment::Create();

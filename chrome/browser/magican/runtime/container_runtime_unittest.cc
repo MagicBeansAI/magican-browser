@@ -1390,6 +1390,36 @@ TEST(MagicanContainerRuntime, ASharedRunningContainerSaysSo) {
   EXPECT_TRUE(stopped.Find("status_text")->is_none());
 }
 
+TEST(MagicanContainerRuntime, PasswordLoginRequiresARecordedIpv4ApiPublish) {
+  RuntimeConfig config;
+  constexpr char kUnknownApiHost[] =
+      R"({"3002/tcp":[{"HostPort":"3002"}],)"
+      R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})";
+  FakeCli status(ContainerTool::kDocker, {Exited(0, kUnknownApiHost)});
+  FakePorts ports({}, {});
+  EXPECT_TRUE(
+      CheckRunningContainerPorts(status, config, ports).already_running);
+  FakeCli unknown(ContainerTool::kDocker, {Exited(0, kUnknownApiHost)});
+  EXPECT_FALSE(CheckRunningContainerPorts(unknown, config, ports,
+                                          /*require_verified_ipv4_api=*/true)
+                   .already_running);
+  FakeCli loopback(ContainerTool::kDocker, {Exited(0, kOurDockerPorts)});
+  EXPECT_TRUE(CheckRunningContainerPorts(loopback, config, ports,
+                                         /*require_verified_ipv4_api=*/true)
+                  .already_running);
+  EXPECT_TRUE(ports.loopback_probed.empty());
+  constexpr char kWildcardAndUnknownApiHost[] =
+      R"({"3002/tcp":[{"HostPort":"3002"},{"HostIp":"0.0.0.0","HostPort":"3002"}],)"
+      R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})";
+  FakeCli wildcard(ContainerTool::kDocker,
+                   {Exited(0, kWildcardAndUnknownApiHost)});
+  ports.loopback_held = {3002};
+  EXPECT_FALSE(CheckRunningContainerPorts(wildcard, config, ports,
+                                          /*require_verified_ipv4_api=*/true)
+                   .already_running);
+  EXPECT_EQ(ports.loopback_probed, (std::vector<uint16_t>{3002}));
+}
+
 // With the opt-in, a running shared container is already running and not
 // exposed. A socket on exactly 127.0.0.1 beside it is refused with a text
 // that offers no recreate (C2 review I-5).
