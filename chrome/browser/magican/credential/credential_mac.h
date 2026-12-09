@@ -31,6 +31,8 @@ std::unique_ptr<SessionSource> CreateLoginKeychain();
 std::unique_ptr<FetchTransport> CreateUrlSessionTransport();
 // A direct session for a caller that has verified a literal loopback origin.
 std::unique_ptr<FetchTransport> CreateDirectLoopbackUrlSessionTransport();
+std::unique_ptr<FetchTransport> CreateDirectLoopbackUrlSessionTransport(
+    base::TimeDelta budget);
 std::unique_ptr<FetchTransport> CreateUrlSessionTransport(bool direct);
 // The contextual-writing service may wait for a model response. Keep the
 // ordinary credential broker budget unchanged.

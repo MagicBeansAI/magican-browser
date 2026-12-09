@@ -8,8 +8,6 @@
 #include <utility>
 #include <vector>
 
-#include "chrome/browser/magican/startup/startup_exchange.h"
-
 #include "base/containers/span.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
@@ -17,9 +15,16 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "build/build_config.h"
+#include "chrome/browser/magican/startup/startup_exchange.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "crypto/hash.h"
 #include "crypto/random.h"
 #include "crypto/secure_util.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/settings/settings_store.h"
+#endif
 
 namespace magican::startup {
 namespace {
@@ -557,7 +562,10 @@ std::string StartupSession::ContextJson(const StartupDocument& document,
       GrantAllows(*profile, Authority(*profile), profile->grant->revision, now);
   base::DictValue root;
   root.Set("authority", profile->display_handle);
-  if (profile->scope) {
+  const bool packaged_owner =
+      profile->requires_native_custody &&
+      document.origin == chrome::kPackagedMagicanUiOrigin;
+  if (profile->scope && (!packaged_owner || show)) {
     root.Set("scope", base::DictValue()
                           .Set("principal", profile->scope->principal)
                           .Set("workspace", profile->scope->workspace));
@@ -569,6 +577,11 @@ std::string StartupSession::ContextJson(const StartupDocument& document,
                .Set("generation", profile->generation)
                .Set("state", RecoveryStateWire(profile->recovery)));
   root.Set("mode", DisplayModeWire(profile->mode));
+  if (profile->acquisition == AcquisitionState::kSignIn) {
+    root.Set("acquisition", "sign-in");
+  } else if (profile->acquisition == AcquisitionState::kRetry) {
+    root.Set("acquisition", "retry");
+  }
   if (show && profile->grant) {
     root.Set("saved",
              base::DictValue()
@@ -583,6 +596,115 @@ std::string StartupSession::ContextJson(const StartupDocument& document,
     root.Set("localError", true);
   }
   return base::WriteJson(root).value_or(std::string());
+}
+
+StartupSession::AcquisitionState StartupSession::acquisition_state(
+    uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile ? profile->acquisition : AcquisitionState::kIdle;
+}
+
+void StartupSession::SetAcquisitionState(uintptr_t profile_key,
+                                         AcquisitionState state) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(profile_key);
+  if (!profile || profile->acquisition == state) {
+    return;
+  }
+  profile->acquisition = state;
+  Notify(profile_key, state == AcquisitionState::kSignIn);
+}
+
+void StartupSession::FenceNativeCredentials(uintptr_t profile_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(profile_key);
+  if (!profile) {
+    return;
+  }
+  profile->exchange_attempts = 0;
+  profile->probe_armed = false;
+  profile->native_route_revision.reset();
+  profile->pending_retire = false;
+  profile->retire_in_flight = false;
+  ++profile->retire_post_id;
+  // An old best-effort retire addresses the previous pair even if it arrives
+  // after a replacement credential has acquired its grant.
+  profile->profile_nonce = base::HexEncodeLower(crypto::RandBytesAsArray<32>());
+  Retire(profile_key, profile, std::nullopt, false);
+}
+
+bool StartupSession::MatchesProfile(uintptr_t profile_key,
+                                    std::string_view stable_id) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile && profile->stable_id == stable_id;
+}
+
+void StartupSession::RequireNativeCustody(uintptr_t profile_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (Profile* profile = Find(profile_key);
+      profile && !profile->requires_native_custody) {
+    profile->requires_native_custody = true;
+    if (profile->grant && !profile->native_route_revision) {
+      FenceNativeCredentials(profile_key);
+    }
+  }
+}
+
+void StartupSession::BindNativeRoute(uintptr_t profile_key,
+                                     uint64_t route_revision) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (Profile* profile = Find(profile_key)) {
+    profile->native_route_revision = route_revision;
+  }
+}
+
+void StartupSession::NotifyNativeAcquisitionSettled(uintptr_t profile_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Notify(profile_key, false);
+}
+
+bool StartupSession::TryStartNativeAcquisition(uintptr_t profile_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(profile_key);
+  if (!offline_grants_enabled_ || !profile || profile->exchange_in_flight ||
+      profile->acquisition != AcquisitionState::kIdle) {
+    return false;
+  }
+  ++profile->attempt_id;
+  profile->exchange_in_flight = true;
+  SetAcquisitionState(profile_key, AcquisitionState::kConnecting);
+  return true;
+}
+
+bool StartupSession::NativeAcquisitionCurrent(
+    uintptr_t profile_key,
+    uint64_t attempt_id,
+    uint64_t publish_generation,
+    std::string_view recovery_generation) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile && profile->attempt_id == attempt_id &&
+         profile->publish_generation == publish_generation &&
+         profile->generation == recovery_generation;
+}
+
+std::string StartupSession::RecoveryGeneration(uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile ? profile->generation : std::string();
+}
+
+std::string StartupSession::NativeRetireBody(uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  if (!profile || !offline_grants_enabled_) {
+    return {};
+  }
+  return GrantRequestBody(profile->epoch + 1, profile->profile_nonce,
+                          process_nonce_hex_, cipher_->status().key_id, true,
+                          std::nullopt);
 }
 
 uint64_t StartupSession::AddListener(Listener listener) {
@@ -801,6 +923,10 @@ bool StartupSession::Retire(uintptr_t profile_key,
                             bool schedule_authority_post) {
   profile->attempt_id++;
   profile->exchange_in_flight = false;
+  if (profile->requires_native_custody &&
+      profile->acquisition == AcquisitionState::kConnecting) {
+    profile->acquisition = AcquisitionState::kRetry;
+  }
   profile->grant.reset();
   profile->bearer_tag.reset();
   profile->ciphertext.clear();
@@ -882,6 +1008,13 @@ bool StartupSession::GrantAllows(const Profile& profile,
                                  std::string_view authority,
                                  std::string_view revision,
                                  base::Time now) const {
+#if BUILDFLAG(IS_MAC)
+  if (profile.requires_native_custody &&
+      (!profile.native_route_revision ||
+       *profile.native_route_revision != settings::EngineRouteRevision())) {
+    return false;
+  }
+#endif
   if (!profile.grant || !SameBytes(authority, Authority(profile)) ||
       !SameBytes(revision, profile.grant->revision) ||
       now >= profile.grant->expiry || profile.grant->epoch != profile.epoch ||

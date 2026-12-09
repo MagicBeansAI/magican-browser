@@ -21,3 +21,12 @@ code should be in subdirectories of the product.
 
 
 If you found a bug, please file it at https://crbug.com/new.
+
+### Feed-first in a macOS Dev build
+
+The packaged Feed acquires its native session after you sign in from Magican's
+login page. Its Keychain item is separate from older Desktop sign-ins and from
+other browser profiles. Keychain access is tied to the app's code signature.
+After replacing an ad-hoc build or re-signing it, Feed may offer **Sign in** or
+**Reconnect**. Its background read never opens a Keychain prompt or retries an
+access denial. Start the sign-in explicitly from Feed to reconnect.

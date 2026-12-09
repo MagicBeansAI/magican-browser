@@ -72,6 +72,7 @@ source_set("settings_ui") {
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/drop_lite",
     "//chrome/browser/magican/edge",
+    "//chrome/browser/magican/edge:selected_engine",
     "//chrome/browser/magican/helpers:supervisor",
     "//chrome/browser/magican/host",
     # This Mac's runtime controls: the lifecycle service and its WebUI seam
@@ -86,6 +87,7 @@ source_set("settings_ui") {
     "//chrome/browser/magican/sync:endpoint",
     "//chrome/browser/magican/sync:key",
     "//chrome/browser/magican/shell",
+    "//chrome/browser/magican/startup",
     "//chrome/browser/magican/theme",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
