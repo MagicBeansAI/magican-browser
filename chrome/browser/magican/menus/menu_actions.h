@@ -34,10 +34,8 @@ void RunMenuWritingAction(MenuClick click,
                           bool page);
 
 // "Save selection to Magican Notes". The same secure-field admission as Ask
-// runs first. The browser then attaches its engine session, off the UI
-// thread and with no prompt, so Magician can resolve the scope the way
-// POST /notes/capture-selection does. The token is wiped after the event
-// is sent and is not logged.
+// runs first. The event is the bearerless saveSelectionToNotes capture.
+// No session is attached.
 void RunSaveSelectionToNotes(MenuClick click);
 
 // True only when the page script affirmatively says the field is not

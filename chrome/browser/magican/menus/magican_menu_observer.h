@@ -5,12 +5,10 @@
 #ifndef CHROME_BROWSER_MAGICAN_MENUS_MAGICAN_MENU_OBSERVER_H_
 #define CHROME_BROWSER_MAGICAN_MENUS_MAGICAN_MENU_OBSERVER_H_
 
-#include <cstdint>
 #include <optional>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
-#include "base/memory/weak_ptr.h"
 #include "components/renderer_context_menu/render_view_context_menu_observer.h"
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -34,9 +32,10 @@ std::vector<int> MarkEngineActionsEnabled(ui::SimpleMenuModel& model,
 
 // Hybrid Magican menu: a top-level "Ask Magican" and a "Magican" submenu of
 // the per-context actions. Shown on regular windows when native automation
-// is on. Off-the-record and guest windows stay hidden. Engine actions stay
-// grey until the selected engine accepts this browser's session. The
-// Everyday Magic check, on macOS and Linux, is not gated on that session.
+// is on. Off-the-record and guest windows stay hidden. Engine actions start
+// enabled. The menu does not probe the engine and does not send a bearer.
+// A click reports a missing engine. The Everyday Magic check, on macOS and
+// Linux, is independent of that.
 class MagicanMenuObserver : public RenderViewContextMenuObserver {
  public:
   MagicanMenuObserver(RenderViewContextMenuProxy* proxy,
@@ -56,18 +55,14 @@ class MagicanMenuObserver : public RenderViewContextMenuObserver {
   void ExecuteCommand(int command_id) override;
 
  private:
-  void OnActionsEnabled(uint64_t generation, bool enabled);
-
   const raw_ptr<RenderViewContextMenuProxy> proxy_;
   ui::SimpleMenuModel submenu_model_;
   std::optional<content::ContextMenuParams> params_;
   content::WeakDocumentPtr ask_document_;
   bool top_level_ask_ = false;
-  // Fail closed until the off-thread check replies for this menu.
+  // False until InitMenu sees an engine row. There is no live probe, so
+  // those rows are enabled before the native menu snapshots them.
   bool actions_enabled_ = false;
-  uint64_t reachability_generation_ = 0;
-
-  base::WeakPtrFactory<MagicanMenuObserver> weak_factory_{this};
 };
 
 // The Everyday Magic row. Visible for a usable profile on macOS and Linux.

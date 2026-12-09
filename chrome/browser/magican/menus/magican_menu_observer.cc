@@ -8,14 +8,11 @@
 #include <vector>
 
 #include "base/feature_list.h"
-#include "base/functional/bind.h"
-#include "base/task/thread_pool.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/magican/menus/assist_payloads.h"
 #include "chrome/browser/magican/menus/menu_actions.h"
-#include "chrome/browser/magican/menus/menu_reachability.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/profiles/profile.h"
@@ -227,12 +224,17 @@ void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
   ask_document_ = content::WeakDocumentPtr();
   top_level_ask_ = false;
   actions_enabled_ = false;
-  const uint64_t generation = ++reachability_generation_;
 
   const ContextMenuLayout layout =
       LayoutContextMenu(params, EverydayMagicRowVisible(proxy_->GetBrowserContext()));
   if (!layout.top_level_ask && layout.submenu.empty()) {
     return;
+  }
+  // No live probe. A missing credential is not evidence the engine is down,
+  // and a bearer is never sent from this menu. Rows start enabled so the
+  // native menu does not snapshot them grey. A click reports a missing engine.
+  if (NeedsEngine(layout)) {
+    actions_enabled_ = true;
   }
   params_.emplace(params);
   if (NeedsEngine(layout)) {
@@ -265,27 +267,6 @@ void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
                                           IDS_CONTENT_CONTEXT_MAGICAN,
                                           &submenu_model_, StarIcon());
   }
-  if (!NeedsEngine(layout)) {
-    return;
-  }
-#if BUILDFLAG(IS_LINUX)
-  const base::TaskTraits traits{base::MayBlock(),
-                                base::WithBaseSyncPrimitives(),
-                                base::TaskPriority::USER_VISIBLE,
-                                base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN};
-#elif BUILDFLAG(IS_MAC)
-  const base::TaskTraits traits{base::MayBlock(),
-                                base::TaskPriority::USER_VISIBLE,
-                                base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN};
-#endif
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, traits, base::BindOnce(&CurrentEngineActionsEnabled),
-      base::BindOnce(&MagicanMenuObserver::OnActionsEnabled,
-                     weak_factory_.GetWeakPtr(), generation));
-#else
-  (void)generation;
-#endif
 }
 
 bool MagicanMenuObserver::IsCommandIdSupported(int command_id) {
@@ -346,28 +327,6 @@ std::vector<int> MarkEngineActionsEnabled(ui::SimpleMenuModel& model,
     commands.push_back(command_id);
   }
   return commands;
-}
-
-void MagicanMenuObserver::OnActionsEnabled(uint64_t generation, bool enabled) {
-  if (generation != reachability_generation_) {
-    return;
-  }
-  actions_enabled_ = enabled;
-  const std::vector<int> commands =
-      MarkEngineActionsEnabled(submenu_model_, top_level_ask_, enabled);
-  for (const int command_id : commands) {
-    std::u16string title;
-    if (command_id == IDC_CONTENT_CONTEXT_MAGICAN_ASK) {
-      title = l10n_util::GetStringUTF16(IDS_CONTENT_CONTEXT_MAGICAN_ASK);
-    } else if (const std::optional<size_t> index =
-                   submenu_model_.GetIndexOfCommandId(command_id)) {
-      title = submenu_model_.GetLabelAt(*index);
-    }
-    if (title.empty()) {
-      continue;
-    }
-    proxy_->UpdateMenuItem(command_id, enabled, /*hidden=*/false, title);
-  }
 }
 
 void MagicanMenuObserver::ExecuteCommand(int command_id) {

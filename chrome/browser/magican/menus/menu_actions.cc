@@ -4,14 +4,12 @@
 
 #include "chrome/browser/magican/menus/menu_actions.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <utility>
 
 #include "base/functional/bind.h"
 #include "base/logging.h"
-#include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
@@ -20,7 +18,6 @@
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/host_gateway_client.h"
-#include "chrome/browser/magican/menus/menu_reachability.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -120,47 +117,6 @@ void RunSelectionAssist(MenuClick click,
                      std::move(action_id)));
 }
 
-void WipeSecret(std::string& secret) {
-  if (secret.capacity() > secret.size()) {
-    secret.resize(secret.capacity(), '\0');
-  }
-  std::ranges::fill(secret, '\0');
-  secret.clear();
-}
-
-// The pool reply owns the token until the UI thread sends it. Destruction
-// wipes it, including when shutdown drops the reply.
-struct WipingToken {
-  std::optional<std::string> token;
-  WipingToken() = default;
-  explicit WipingToken(std::optional<std::string> value)
-      : token(std::move(value)) {}
-  WipingToken(WipingToken&&) = default;
-  WipingToken& operator=(WipingToken&&) = default;
-  WipingToken(const WipingToken&) = delete;
-  ~WipingToken() {
-    if (token) {
-      WipeSecret(*token);
-    }
-  }
-};
-
-void DeliverNotes(base::DictValue payload, WipingToken token) {
-  if (token.token && !token.token->empty()) {
-    payload.Set("session_token", std::move(*token.token));
-  }
-  AutomationLink* link = GetAutomationLink();
-  const bool sent =
-      link && link->SendControlEvent(kSaveSelectionToNotesEvent, payload);
-  if (std::string* field = payload.FindString("session_token")) {
-    WipeSecret(*field);
-  }
-  if (!sent) {
-    LOG(WARNING) << "magican menus: no Magician control connection took the "
-                    "event, so the selection was not saved to Notes";
-  }
-}
-
 void OnSaveContext(MenuClick click,
                    content::GlobalRenderFrameHostId frame_id,
                    int64_t navigation_id,
@@ -176,26 +132,11 @@ void OnSaveContext(MenuClick click,
   if (!payload) {
     return;
   }
-#if BUILDFLAG(IS_LINUX)
-  const base::TaskTraits traits{base::MayBlock(),
-                                base::WithBaseSyncPrimitives(),
-                                base::TaskPriority::USER_VISIBLE,
-                                base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN};
-  base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, traits,
-      base::BindOnce([] { return WipingToken(ReadPresentedEngineSession()); }),
-      base::BindOnce(&DeliverNotes, std::move(*payload)));
-#elif BUILDFLAG(IS_MAC)
-  const base::TaskTraits traits{base::MayBlock(),
-                                base::TaskPriority::USER_VISIBLE,
-                                base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN};
-  base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, traits,
-      base::BindOnce([] { return WipingToken(ReadPresentedEngineSession()); }),
-      base::BindOnce(&DeliverNotes, std::move(*payload)));
-#else
-  DeliverNotes(std::move(*payload), WipingToken());
-#endif
+  AutomationLink* link = GetAutomationLink();
+  if (!link || !link->SendControlEvent(kSaveSelectionToNotesEvent, *payload)) {
+    LOG(WARNING) << "magican menus: no Magician control connection took the "
+                    "event, so the selection was not saved to Notes";
+  }
 }
 
 }  // namespace

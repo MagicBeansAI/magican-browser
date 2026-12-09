@@ -22,7 +22,6 @@
 #include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "chrome/browser/magican/menus/magican_menu_observer.h"
 #include "chrome/browser/magican/menus/menu_actions.h"
-#include "chrome/browser/magican/menus/menu_reachability.h"
 #include "ui/menus/simple_menu_model.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/testing_profile.h"
@@ -368,19 +367,6 @@ TEST(MagicanMenusTest, HybridLinkOrImageIsEverydayMagicOrHidden) {
   image.media_type = blink::mojom::ContextMenuDataMediaType::kImage;
   ExpectLayout(LayoutContextMenu(image, true), false,
                {ContextMenuRow::kEverydayMagic});
-}
-
-TEST(MagicanMenusTest, StoppedAndExpiredRoutesStayGrey) {
-  EXPECT_FALSE(ActionsEnabled(RouteReadiness::kStopped));
-  EXPECT_FALSE(ActionsEnabled(RouteReadiness::kExpired));
-  EXPECT_TRUE(ActionsEnabled(RouteReadiness::kReady));
-  EXPECT_EQ(ClassifyRouteReply(false, 200), RouteReadiness::kStopped);
-  EXPECT_EQ(ClassifyRouteReply(true, 200), RouteReadiness::kReady);
-  EXPECT_EQ(ClassifyRouteReply(true, 401), RouteReadiness::kExpired);
-  EXPECT_EQ(ClassifyRouteReply(true, 403), RouteReadiness::kExpired);
-  EXPECT_EQ(ClassifyRouteReply(true, 500), RouteReadiness::kStopped);
-  EXPECT_EQ(ClassifyRouteReply(true, 404), RouteReadiness::kStopped);
-  EXPECT_EQ(ClassifyRouteReply(true, 0), RouteReadiness::kStopped);
 }
 
 TEST(MagicanMenusTest, SelectionProbeRejectsASecureOrFailedAnswer) {
