@@ -437,7 +437,7 @@ void RetirePackagedCredential(const CustodyOwner& owner,
                               uintptr_t profile_key,
                               std::optional<BearerTag> expected,
                               bool logout,
-                              base::OnceCallback<void(bool)> done) {
+                              base::OnceCallback<void(CustodyResult)> done) {
   auto& startup = GetStartupSession();
   if (!startup.MatchesProfile(profile_key, owner.stable_id)) {
     profile_key = 0;
@@ -456,7 +456,7 @@ void RetirePackagedCredential(const CustodyOwner& owner,
               [](uintptr_t profile_key, std::string stable_id,
                  CustodyTicket ticket, bool conditional,
                  std::string retire_body, bool logout,
-                 base::OnceCallback<void(bool)> done,
+                 base::OnceCallback<void(CustodyResult)> done,
                  CustodyRetirement result) {
                 const bool retired = result.result == CustodyResult::kRetired;
                 if (conditional && result.fenced_revision != 0 &&
@@ -474,12 +474,16 @@ void RetirePackagedCredential(const CustodyOwner& owner,
                                      std::move(*result.previous),
                                      std::move(retire_body), logout));
                 }
-                std::move(done).Run(retired &&
-                                    (conditional || ticket.current()));
+                const bool current =
+                    conditional && result.fenced_revision != 0
+                        ? ticket.revision->data.load() == result.fenced_revision
+                        : ticket.current();
+                std::move(done).Run(retired && !current ? CustodyResult::kStale
+                                                        : result.result);
               },
               profile_key, owner.stable_id, ticket, expected.has_value(),
               std::move(retire_body), logout, std::move(replies.first)))) {
-    std::move(replies.second).Run(false);
+    std::move(replies.second).Run(CustodyResult::kFailed);
   }
 }
 

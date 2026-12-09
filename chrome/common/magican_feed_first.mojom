@@ -11,6 +11,12 @@ interface MagicanFeedFirstClient {
   AuthLost();
 };
 
+enum StartupRetirementResult {
+  kRetired,
+  kStale,
+  kFailed,
+};
+
 // Document-scoped Feed-first bridge. Sync reads touch only in-memory state.
 interface MagicanFeedFirst {
   // Registers the event sink for this committed document.
@@ -30,10 +36,9 @@ interface MagicanFeedFirst {
   [Sync]
   ClaimLaunch() => (bool claimed);
 
-  // Both requests close the current native admission. Sign-out additionally
-  // attempts server logout, whereas workspace rotation retains the web
-  // session until the engine rotates it. A true reply means local retirement.
-  SignOut(bool logout) => (bool retired);
+  // Packaged custody can retire only the bearer captured for this action.
+  // Sign-out additionally attempts server logout for that retired credential.
+  SignOut(bool logout, string expected_bearer) => (StartupRetirementResult result);
 
   RetireCredential(string expected_bearer) => (bool retired);
 

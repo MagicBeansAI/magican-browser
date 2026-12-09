@@ -485,16 +485,43 @@ void FeedFirstBindings::SignOut(bool logout, gin::Arguments* arguments) {
     return;
   }
   arguments->Return(resolver->GetPromise());
-  if (!remote_.is_connected()) {
+  using Result = chrome::mojom::StartupRetirementResult;
+  std::string bearer;
+  if (!arguments->GetNext(&bearer) || bearer.empty() || bearer.size() > 4096 ||
+      !remote_.is_connected()) {
+    std::ranges::fill(bearer, '\0');
     (void)resolver->Resolve(context, v8::Boolean::New(isolate, false));
     return;
   }
   remote_->SignOut(
-      logout, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-                  base::BindOnce(
-                      &FeedFirstBindings::RetryDone, weak_factory_.GetWeakPtr(),
-                      v8::Global<v8::Promise::Resolver>(isolate, resolver)),
-                  false));
+      logout, bearer,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&FeedFirstBindings::SignOutDone,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+          Result::kFailed));
+  std::ranges::fill(bearer, '\0');
+}
+
+void FeedFirstBindings::SignOutDone(
+    v8::Global<v8::Promise::Resolver> resolver,
+    chrome::mojom::StartupRetirementResult result) {
+  using Result = chrome::mojom::StartupRetirementResult;
+  if (result != Result::kStale) {
+    RetryDone(std::move(resolver), result == Result::kRetired);
+    return;
+  }
+  if (context_.IsEmpty() || !render_frame() || !render_frame()->GetWebFrame()) {
+    return;
+  }
+  v8::Isolate* isolate =
+      render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
+  v8::HandleScope handles(isolate);
+  const auto context = context_.Get(isolate);
+  v8::MicrotasksScope microtasks(context, v8::MicrotasksScope::kRunMicrotasks);
+  v8::Context::Scope entered(context);
+  (void)resolver.Get(isolate)->Resolve(context,
+                                       gin::StringToV8(isolate, "stale"));
 }
 
 void FeedFirstBindings::RetireCredential(gin::Arguments* arguments) {

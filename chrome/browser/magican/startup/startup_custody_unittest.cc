@@ -101,6 +101,35 @@ TEST(StartupCustodyTest, InactiveHeadAndForeignOriginRefuseBeforeKeychain) {
   EXPECT_EQ(mismatch.error(), CustodyResult::kRetired);
 }
 
+TEST(StartupCustodyTest, ConditionalRetirementLeavesSupersededHeadUntouched) {
+  base::ScopedTempDir profile;
+  ASSERT_TRUE(profile.CreateUniqueTempDir());
+  const auto owner = MakeCustodyOwner(profile.GetPath());
+  auto parent = apps_owner::StateDirectory::OpenAppData(profile.GetPath());
+  ASSERT_TRUE(parent.has_value());
+  auto dir = parent->OpenPrivateChild("feed-first-session", true);
+  ASSERT_TRUE(dir.has_value());
+  auto revision = base::MakeRefCounted<CustodyRevision>(std::in_place, 1u);
+  const CustodyTicket ticket{revision, 1u, nullptr};
+  const BearerTag expected{};
+  EXPECT_EQ(RetireCustody(owner, ticket, expected).result,
+            CustodyResult::kRetired);
+
+  const auto head = base::WriteJson(
+      base::DictValue()
+          .Set("origin", "http://127.0.0.1:3002")
+          .Set("record", base::Uuid::GenerateRandomV4().AsLowercaseString())
+          .Set("active", true));
+  ASSERT_TRUE(head.has_value());
+  ASSERT_TRUE(dir->Replace("activation.json", *head, 1024).has_value());
+  revision->data.store(2u);
+  EXPECT_EQ(RetireCustody(owner, ticket, expected).result,
+            CustodyResult::kStale);
+  const auto persisted = dir->Read("activation.json", 1024);
+  ASSERT_TRUE(persisted.has_value());
+  EXPECT_TRUE(*persisted == head);
+}
+
 TEST(StartupCustodyTest, ProfileAcquisitionHasFiveBackoffs) {
   constexpr std::array delays{1, 2, 4, 8, 16};
   for (size_t i = 0; i < delays.size(); ++i) {

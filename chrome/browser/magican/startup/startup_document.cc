@@ -226,21 +226,38 @@ class FeedFirstDocument final
         GetStartupSession().ClaimLaunch(Current(), AllowDevOrigin()));
   }
 
-  void SignOut(bool logout, SignOutCallback reply) override {
+  void SignOut(bool logout,
+               const std::string& expected_bearer,
+               SignOutCallback reply) override {
+    using Result = chrome::mojom::StartupRetirementResult;
 #if BUILDFLAG(IS_MAC)
     if (IsPackaged()) {
       if (!IsStartupSurface(Current(), AllowDevOrigin()) ||
-          !render_frame_host().IsActive()) {
-        std::move(reply).Run(false);
+          !render_frame_host().IsActive() || expected_bearer.empty() ||
+          expected_bearer.size() > 4096) {
+        std::move(reply).Run(Result::kFailed);
         return;
       }
-      RetirePackagedCredential(Owner(), profile_key_, std::nullopt, logout,
-                               std::move(reply));
+      RetirePackagedCredential(
+          Owner(), profile_key_, crypto::hash::Sha256(expected_bearer), logout,
+          base::BindOnce(
+              [](SignOutCallback reply, CustodyResult result) {
+                if (result == CustodyResult::kRetired) {
+                  std::move(reply).Run(Result::kRetired);
+                } else if (result == CustodyResult::kStale) {
+                  std::move(reply).Run(Result::kStale);
+                } else {
+                  std::move(reply).Run(Result::kFailed);
+                }
+              },
+              std::move(reply)));
       return;
     }
 #endif
     std::move(reply).Run(
-        GetStartupSession().SignOut(Current(), AllowDevOrigin()));
+        GetStartupSession().SignOut(Current(), AllowDevOrigin())
+            ? Result::kRetired
+            : Result::kFailed);
   }
 
   void RetireCredential(const std::string& expected_bearer,
@@ -253,9 +270,13 @@ class FeedFirstDocument final
         std::move(reply).Run(false);
         return;
       }
-      RetirePackagedCredential(Owner(), profile_key_,
-                               crypto::hash::Sha256(expected_bearer), false,
-                               std::move(reply));
+      RetirePackagedCredential(
+          Owner(), profile_key_, crypto::hash::Sha256(expected_bearer), false,
+          base::BindOnce(
+              [](RetireCredentialCallback reply, CustodyResult result) {
+                std::move(reply).Run(result == CustodyResult::kRetired);
+              },
+              std::move(reply)));
       return;
     }
 #endif

@@ -68,6 +68,8 @@ class FeedFirstBindings final : public content::RenderFrameObserver,
   void AllowsSaved(gin::Arguments* arguments);
   void ClaimLaunch(gin::Arguments* arguments);
   void SignOut(bool logout, gin::Arguments* arguments);
+  void SignOutDone(v8::Global<v8::Promise::Resolver> resolver,
+                   chrome::mojom::StartupRetirementResult result);
   void RetireCredential(gin::Arguments* arguments);
   void Retry(gin::Arguments* arguments);
   void RetryDone(v8::Global<v8::Promise::Resolver> resolver, bool accepted);

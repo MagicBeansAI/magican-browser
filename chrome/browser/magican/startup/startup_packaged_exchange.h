@@ -33,7 +33,7 @@ void RetirePackagedCredential(const CustodyOwner& owner,
                               uintptr_t profile_key,
                               std::optional<BearerTag> expected,
                               bool logout,
-                              base::OnceCallback<void(bool)> done);
+                              base::OnceCallback<void(CustodyResult)> done);
 
 // Blocking queue-claim post. Only an active, matching packaged custody item
 // can authenticate it.

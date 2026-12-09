@@ -83,7 +83,7 @@ bool ValidBearer(std::string_view bearer) {
 base::expected<std::optional<Head>, CustodyResult> ReadHead(
     const apps_owner::StateDirectory& dir) {
   auto data = dir.Read(kHeadFile, kHeadLimit);
-  if (!data) {
+  if (!data.has_value()) {
     return base::unexpected(CustodyResult::kFailed);
   }
   if (!*data) {
@@ -125,7 +125,7 @@ base::expected<CustodySession, CustodyResult> ReadItem(
     return base::unexpected(CustodyResult::kFailed);
   }
   auto blob = credential::CopyStoredSecret(kService, account, false);
-  if (!blob) {
+  if (!blob.has_value()) {
     return base::unexpected(CustodyResult::kDenied);
   }
   if (!*blob) {
@@ -365,7 +365,7 @@ base::expected<CustodySession, CustodyResult> ReadCustody(
     return base::unexpected(CustodyResult::kMissing);
   }
   auto head = ReadHead(*dir);
-  if (!head) {
+  if (!head.has_value()) {
     return base::unexpected(head.error());
   }
   if (!*head) {
@@ -388,7 +388,7 @@ void DiscardCustodyRecord(const CustodyOwner& owner, const base::Uuid& record) {
     return;
   }
   auto head = ReadHead(*dir);
-  if (!head || !*head || (**head).record != record) {
+  if (!head.has_value() || !*head || (**head).record != record) {
     return;
   }
   (**head).active = false;
@@ -416,17 +416,18 @@ CustodyRetirement RetireCustody(const CustodyOwner& owner,
     return {.result = CustodyResult::kFailed};
   }
   auto head = ReadHead(*dir);
-  if (!head) {
+  if (!head.has_value()) {
     return {.result = head.error()};
   }
-  if (!*head) {
-    return {.result = CustodyResult::kRetired};
+  if (!*head || (expected && !(**head).active)) {
+    return {.result = ticket.current() ? CustodyResult::kRetired
+                                       : CustodyResult::kStale};
   }
   auto previous = ReadItem(owner, **head);
   uint64_t fenced_revision = ticket.observed;
   if (expected) {
     if (!previous) {
-      return {.result = CustodyResult::kStale};
+      return {.result = previous.error()};
     }
     const auto tag = crypto::hash::Sha256(previous->bearer());
     if (!crypto::SecureMemEqual(base::as_byte_span(tag),
@@ -438,8 +439,10 @@ CustodyRetirement RetireCustody(const CustodyOwner& owner,
     ++fenced_revision;
   }
   (**head).active = false;
-  if ((expected && ticket.revision->data.load() != fenced_revision) ||
-      !WriteHead(*dir, **head)) {
+  if (expected && ticket.revision->data.load() != fenced_revision) {
+    return {.result = CustodyResult::kStale};
+  }
+  if (!WriteHead(*dir, **head)) {
     return {.result = CustodyResult::kFailed,
             .fenced_revision = fenced_revision};
   }
