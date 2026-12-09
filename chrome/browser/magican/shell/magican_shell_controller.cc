@@ -178,7 +178,7 @@ class TrayMenuModel : public StatusIconMenuModel {
     auto section = std::make_unique<StatusIconMenuModel>(controller_);
     auto* model = section.get();
     sections_.push_back(std::move(section));
-    AddSubMenu(-1 - static_cast<int>(slot), label, model);
+    AddSubMenu(TraySubmenuCommandId(slot), label, model);
     return model;
   }
 #endif
