@@ -343,15 +343,19 @@ class PackagedAcquisition {
 
   void MarkState(State state) {
     if (ticket_.current() &&
+        GetStartupSession().MatchesProfile(profile_key_, owner_.stable_id) &&
         GetStartupSession().exchange_attempt_id(profile_key_) == attempt_) {
       GetStartupSession().SetAcquisitionState(profile_key_, state);
     }
   }
 
   void Finish(State state) {
-    MarkState(state);
-    GetStartupSession().FinishExchangeAttempt(profile_key_, attempt_);
-    GetStartupSession().NotifyNativeAcquisitionSettled(profile_key_);
+    auto& startup = GetStartupSession();
+    if (startup.MatchesProfile(profile_key_, owner_.stable_id)) {
+      MarkState(state);
+      startup.FinishExchangeAttempt(profile_key_, attempt_);
+      startup.NotifyNativeAcquisitionSettled(profile_key_);
+    }
     const base::FilePath path = owner_.path;
     Active().erase(path);
   }
