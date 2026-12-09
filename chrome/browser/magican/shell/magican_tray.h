@@ -69,6 +69,14 @@ struct TrayItem {
 // A row of the composed menu that is a separator, not an item.
 inline constexpr int kTraySeparator = 0;
 
+// Reserve one positive command id per slot for native submenu headers.
+// Action ids start after the last slot so a header cannot dispatch an action.
+constexpr int TraySubmenuCommandId(TraySlot slot) {
+  return kTraySeparator + 1 + static_cast<int>(slot);
+}
+inline constexpr int kFirstTrayActionCommandId =
+    TraySubmenuCommandId(TraySlot::kApp) + 1;
+
 // The menu-bar item's menu, composed from duties. A duty is one lane's set of
 // items (for example P2-02's runtime items); its items are shown only while
 // the browser owns that duty, so Desktop's tray keeps the items it still
@@ -109,7 +117,7 @@ class TrayMenu {
 
   std::vector<Duty> duties_;
   DutyId::Generator duty_ids_;
-  int next_command_id_ = kTraySeparator + 1;
+  int next_command_id_ = kFirstTrayActionCommandId;
 };
 
 // The largest count shown as a number; a larger count shows as "999+".
