@@ -220,6 +220,19 @@ BrowserWindowInterface* ActivateBrowser(Profile* profile) {
   return browser;
 }
 
+// Settings belongs in a normal tabbed window. ActivateBrowser() follows the
+// last active browser, and a popup or app is not a floating window, so that
+// path would open Settings inside it.
+BrowserWindowInterface* FindTabbedBrowserForSettings(Profile* profile) {
+  Profile* browser_profile =
+      profile->IsGuestSession()
+          ? profile->GetPrimaryOTRProfile(/*create_if_needed=*/true)
+          : profile;
+  ProfileBrowserCollection* collection =
+      ProfileBrowserCollection::GetForProfile(browser_profile);
+  return collection ? collection->FindTabbedBrowser() : nullptr;
+}
+
 // Launches a browser window associated with |profile|. Checks if we are in the
 // first run of Chrome to decide if we need to launch a browser or not.
 // The profile can be `nullptr` and in that case the last-used profile will be
@@ -1849,13 +1862,16 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
     case IDC_OPTIONS:
       [self showPreferences:sender];
       break;
-    case IDC_MAGICAN_SETTINGS:
-      if (BrowserWindowInterface* browser = ActivateBrowser(profile)) {
+    case IDC_MAGICAN_SETTINGS: {
+      if (BrowserWindowInterface* browser =
+              FindTabbedBrowserForSettings(profile)) {
+        browser->GetWindow()->Activate();
         chrome::ShowMagicanSettings(browser);
       } else {
         chrome::OpenMagicanSettingsWindow(profile);
       }
       break;
+    }
   }
 }
 
@@ -1984,6 +2000,9 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
   _menuState->UpdateCommandEnabled(IDC_MANAGE_EXTENSIONS, true);
   _menuState->UpdateCommandEnabled(IDC_HELP_PAGE_VIA_MENU, true);
   _menuState->UpdateCommandEnabled(IDC_IMPORT_SETTINGS, true);
+  // setLastProfile: returns before the shared incognito updater when no
+  // profile is loaded. validateUserInterfaceItem: then ignores this command.
+  _menuState->UpdateCommandEnabled(IDC_MAGICAN_SETTINGS, true);
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
   _menuState->UpdateCommandEnabled(
       IDC_FEEDBACK,

@@ -65,6 +65,8 @@
 #include "components/signin/public/base/consent_level.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/browser_url_handler.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/browser/extension_prefs.h"
 #include "extensions/common/constants.h"
@@ -117,9 +119,32 @@ bool IsMagicanSettingsRoot(const GURL& url, Profile* profile) {
   if (!url.is_valid() || !profile) {
     return false;
   }
+  // RewriteURLIfNecessary skips handlers scoped to browser-initiated loads.
+  // The Magican alias handler is one of those, so magican://settings would
+  // stay a magican URL and never match /settings. Join the host and path the
+  // same way that handler does. A URL that is already on the UI origin is
+  // not an alias; the public rewrite still applies to it.
   GURL rewritten = url;
-  content::BrowserURLHandler::GetInstance()->RewriteURLIfNecessary(&rewritten,
-                                                                   profile);
+  if (url.SchemeIs(kMagicanScheme)) {
+    std::string path = url.has_host()
+                           ? base::StrCat({"/", url.host(), url.path()})
+                           : url.GetPath();
+    std::string_view trimmed =
+        base::TrimWhitespaceASCII(path, base::TRIM_ALL);
+    if (trimmed.empty() || trimmed == "/") {
+      path = "/home";
+    }
+    const GURL ui_origin = GetMagicanUiOrigin();
+    if (!ui_origin.is_valid()) {
+      return false;
+    }
+    GURL::Replacements replacements;
+    replacements.SetPathStr(path);
+    rewritten = ui_origin.ReplaceComponents(replacements);
+  } else {
+    content::BrowserURLHandler::GetInstance()->RewriteURLIfNecessary(
+        &rewritten, profile);
+  }
   if (rewritten.path() != "/settings" && rewritten.path() != "/settings/") {
     return false;
   }
@@ -499,10 +524,16 @@ void ShowMagicanSettings(BrowserWindowInterface* browser) {
     if (!contents) {
       continue;
     }
-    const GURL visible = contents->GetVisibleURL();
-    const GURL committed = contents->GetLastCommittedURL();
-    if (!IsMagicanSettingsRoot(visible, profile) &&
-        !IsMagicanSettingsRoot(committed, profile)) {
+    // An outstanding primary navigation is where this tab is going. That
+    // includes a renderer-initiated one the address bar still hides.
+    // GetVisibleURL() only shows a pending entry when it is safe to display.
+    // Matching the committed Settings URL as well would pull a tab back from
+    // Feed. Query stripping uses this same URL, not the other entry.
+    const content::NavigationEntry* pending =
+        contents->GetController().GetPendingEntry();
+    const GURL matched =
+        pending ? pending->GetVirtualURL() : contents->GetVisibleURL();
+    if (!IsMagicanSettingsRoot(matched, profile)) {
       continue;
     }
     if (i != tabs->active_index()) {
@@ -512,7 +543,7 @@ void ShowMagicanSettings(BrowserWindowInterface* browser) {
     }
     // A query is still the settings root, but the menu opens the bare URL.
     // A hash stays: it is an in-page location on that same document.
-    if (visible.has_query() || committed.has_query()) {
+    if (matched.has_query()) {
       NavigateParams params(browser, target,
                             ui::PAGE_TRANSITION_AUTO_BOOKMARK);
       params.disposition = WindowOpenDisposition::kCurrentTab;
