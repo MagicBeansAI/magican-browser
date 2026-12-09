@@ -24,10 +24,10 @@ struct Caller {
   std::string principal;
   std::string workspace;
 
-  Caller() = default;
+  Caller();
   Caller(const Caller&) = delete;
   Caller& operator=(const Caller&) = delete;
-  Caller(Caller&&) = default;
+  Caller(Caller&&);
   Caller& operator=(Caller&&) = default;
   ~Caller();
 };

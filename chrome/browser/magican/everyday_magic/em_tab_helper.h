@@ -20,6 +20,7 @@
 #include "chrome/browser/magican/everyday_magic/em_detectors.h"
 #include "chrome/browser/magican/everyday_magic/em_moment.h"
 #include "chrome/common/magican/em_page.mojom.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -30,10 +31,6 @@
 
 class BrowserWindowInterface;
 class Profile;
-
-namespace tabs {
-class TabInterface;
-}  // namespace tabs
 
 namespace magican::em {
 

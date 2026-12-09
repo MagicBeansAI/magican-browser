@@ -159,6 +159,10 @@ std::vector<std::string> NormalizeExtraHosts(const std::vector<std::string>& raw
   return out;
 }
 
+Denylist::Denylist(const Denylist&) = default;
+
+Denylist::~Denylist() = default;
+
 Denylist::Denylist(std::vector<std::string> user, std::vector<std::string> admin) {
   extra_ = NormalizeExtraHosts(user);
   const std::vector<std::string> managed = NormalizeExtraHosts(admin);

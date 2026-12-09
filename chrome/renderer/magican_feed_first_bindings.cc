@@ -536,7 +536,7 @@ void FeedFirstBindings::QueueRead(gin::Arguments* arguments) {
   if (!v8::JSON::Parse(context, gin::StringToV8(isolate, json))
            .ToLocal(&parsed) ||
       !parsed->IsArray()) {
-    arguments->Return(v8::Array::New(isolate, 0));
+    arguments->Return(v8::Local<v8::Value>(v8::Array::New(isolate, 0)));
     return;
   }
   arguments->Return(parsed);

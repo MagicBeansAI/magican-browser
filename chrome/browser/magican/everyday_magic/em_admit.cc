@@ -24,6 +24,10 @@ bool HeaderSafe(std::string_view value, size_t max_chars) {
 
 }  // namespace
 
+Caller::Caller() = default;
+
+Caller::Caller(Caller&&) = default;
+
 Caller::~Caller() {
   Wipe(&bearer);
   Wipe(&principal);

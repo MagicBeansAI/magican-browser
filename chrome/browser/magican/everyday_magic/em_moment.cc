@@ -131,6 +131,13 @@ std::string IngressErrorCode(std::string_view body) {
   return error ? *error : std::string();
 }
 
+MomentQueue::MomentQueue() = default;
+MomentQueue::MomentQueue(const MomentQueue&) = default;
+MomentQueue& MomentQueue::operator=(const MomentQueue&) = default;
+MomentQueue::MomentQueue(MomentQueue&&) = default;
+MomentQueue& MomentQueue::operator=(MomentQueue&&) = default;
+MomentQueue::~MomentQueue() = default;
+
 std::vector<std::string> MomentQueue::MomentIdsForTab(
     std::string_view tab_id) const {
   std::vector<std::string> ids;

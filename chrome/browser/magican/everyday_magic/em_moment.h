@@ -85,6 +85,13 @@ class MomentQueue {
  public:
   static constexpr size_t kCap = 8;
 
+  MomentQueue();
+  MomentQueue(const MomentQueue&);
+  MomentQueue& operator=(const MomentQueue&);
+  MomentQueue(MomentQueue&&);
+  MomentQueue& operator=(MomentQueue&&);
+  ~MomentQueue();
+
   bool Push(QueuedMoment item);
   std::vector<std::string> MomentIdsForTab(std::string_view tab_id) const;
   void DropTab(std::string_view tab_id);
