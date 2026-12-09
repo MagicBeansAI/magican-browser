@@ -11,9 +11,7 @@ interface MagicanFeedFirstClient {
   AuthLost();
 };
 
-// Document-scoped Feed-first bridge. Read, AllowsSaved, ClaimLaunch, SignOut
-// and RetireCredential are sync because the packaged page calls them as
-// ordinary functions. Handlers touch only the in-memory session.
+// Document-scoped Feed-first bridge. Sync reads touch only in-memory state.
 interface MagicanFeedFirst {
   // Registers the event sink for this committed document.
   Attach(pending_remote<MagicanFeedFirstClient> client)
@@ -32,10 +30,11 @@ interface MagicanFeedFirst {
   [Sync]
   ClaimLaunch() => (bool claimed);
 
-  [Sync]
-  SignOut() => ();
+  // Both requests close the current native admission. Sign-out additionally
+  // attempts server logout, whereas workspace rotation retains the web
+  // session until the engine rotates it. A true reply means local retirement.
+  SignOut(bool logout) => (bool retired);
 
-  [Sync]
   RetireCredential(string expected_bearer) => (bool retired);
 
   // Async. The page awaits a generation-checked request. This is not a

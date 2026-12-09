@@ -23,6 +23,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/types/expected.h"
 #include "chrome/browser/magican/apps_owner/android_authority_control.h"
@@ -42,6 +43,7 @@
 #include "chrome/browser/magican/edge/edge_host.h"
 #include "chrome/browser/magican/edge/edge_native_platform.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
+#include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
@@ -54,8 +56,12 @@
 #include "chrome/browser/magican/settings_ui/cua_driver_setup.h"
 #include "chrome/browser/magican/settings_ui/settings_local_state.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
+#include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/startup_packaged_exchange.h"
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "content/public/browser/document_user_data.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -1103,11 +1109,8 @@ base::DictValue RunBlocking(Command command,
     return RunAndroidAuthority(*authority, args, selected);
   }
   if (command == Command::kEngineSignIn) {
-    const GURL effective_origin = chrome::IsPackagedMagicanUiUrl(caller_origin)
-                                     ? GURL(chrome::kMagicianEngineOrigin)
-                                     : caller_origin;
     if (!selected || !IsLoopback(*selected) ||
-        !url::Origin::Create(*selected).IsSameOriginWith(effective_origin)) {
+        !url::Origin::Create(*selected).IsSameOriginWith(caller_origin)) {
       return SettingsUiError(kEngineUnavailable).Set("useWebLogin", true);
     }
     const auto origin = credential::ParseApiOrigin(selected->spec());
@@ -1235,6 +1238,206 @@ void Finish(bool authorization, SettingsReply reply, base::DictValue result) {
     --Pending().normal;
   }
   std::move(reply).Run(std::move(result));
+}
+
+class PackagedLoginDocument
+    : public content::DocumentUserData<PackagedLoginDocument> {
+ public:
+  ~PackagedLoginDocument() override { live->data.store(false); }
+
+  const scoped_refptr<startup::CustodyLiveness> live =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+
+ private:
+  friend class content::DocumentUserData<PackagedLoginDocument>;
+  explicit PackagedLoginDocument(content::RenderFrameHost* frame)
+      : DocumentUserData(frame) {}
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(PackagedLoginDocument);
+
+struct PreparedLogin {
+  base::DictValue response;
+  std::optional<startup::CustodySession> session = std::nullopt;
+};
+
+void DiscardPreparedLogin(PreparedLogin login) {
+  if (auto* body = login.response.FindString("body")) {
+    std::ranges::fill(*body, '\0');
+  }
+  if (login.session) {
+    auto transport =
+        credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
+    startup::LogoutCustodySession(*login.session, *transport);
+  }
+}
+
+PreparedLogin PreparePackagedLogin(base::DictValue args,
+                                   startup::CustodyTicket ticket,
+                                   uint64_t route_revision) {
+  auto route = edge::ReadSelectedSettingsEngineRoute();
+  if (!ticket.current() || !route || route->revision != route_revision ||
+      !url::Origin::Create(route->url)
+           .IsSameOriginWith(GURL(chrome::kMagicianEngineOrigin))) {
+    std::ranges::fill(*args.FindString("password"), '\0');
+    return {SettingsUiError("The selected Magician server changed.")};
+  }
+  const auto origin = credential::ParseApiOrigin(route->url.spec());
+  auto body = base::WriteJson(args);
+  std::ranges::fill(*args.FindString("password"), '\0');
+  if (!origin || !body) {
+    return {SettingsUiError(kBadArguments)};
+  }
+  auto sessions = credential::CreateLoginKeychain();
+  auto transport = credential::CreateDirectLoopbackFetchTransport();
+  auto wire = credential::HandleLocalEngineSignIn(
+      *origin, std::move(*body), *sessions, *transport,
+      base::BindOnce(&SignInLocally, route->url));
+  PreparedLogin login{DecodeServiceReply(wire)};
+  std::ranges::fill(wire, '\0');
+  if (!login.response.FindBool("ok").value_or(false) ||
+      login.response.FindInt("status") != 200) {
+    return login;
+  }
+  auto* login_body = login.response.FindString("body");
+  startup::Scope scope;
+  auto session =
+      login_body ? startup::ParseCustodyLogin(route->url, *login_body, &scope)
+                 : std::nullopt;
+  if (session && ticket.current() &&
+      startup::VerifyCustodySession(*session, *transport) == scope) {
+    return {std::move(login.response), std::move(session)};
+  }
+  DiscardPreparedLogin({std::move(login.response), std::move(session)});
+  return {SettingsUiError("Magician could not verify the new sign-in.")};
+}
+
+PreparedLogin CommitPackagedLogin(startup::CustodyOwner owner,
+                                  startup::CustodyTicket ticket,
+                                  uint64_t route_revision,
+                                  PreparedLogin login) {
+  if (startup::ActivateCustody(owner, ticket, *login.session, route_revision) ==
+      startup::CustodyResult::kReady) {
+    return login;
+  }
+  DiscardPreparedLogin(std::move(login));
+  return {SettingsUiError(
+      "Magican could not save this sign-in. Sign in again to reconnect.")};
+}
+
+bool IsCurrentPackagedLogin(content::RenderFrameHost* frame) {
+  if (!frame || !IsActiveRegularPrimaryFrame(*frame)) {
+    return false;
+  }
+  const auto& url = frame->GetLastCommittedURL();
+  return chrome::IsPackagedMagicanUiUrl(url) &&
+         (url.path() == "/login" || url.path() == "/login/");
+}
+
+void FinishPreparedPackagedLogin(content::WeakDocumentPtr document,
+                                 startup::CustodyOwner owner,
+                                 startup::CustodyTicket ticket,
+                                 uint64_t route_revision,
+                                 SettingsReply reply,
+                                 PreparedLogin login) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  if (!ticket.current() || !IsCurrentPackagedLogin(frame)) {
+    base::ThreadPool::PostTask(
+        FROM_HERE, {base::MayBlock()},
+        base::BindOnce(&DiscardPreparedLogin, std::move(login)));
+    Finish(false, std::move(reply), SettingsUiError("Sign-in was superseded."));
+    return;
+  }
+  const uintptr_t key = reinterpret_cast<uintptr_t>(
+      Profile::FromBrowserContext(frame->GetBrowserContext()));
+  if (!login.session) {
+    if (startup::GetStartupSession().acquisition_state(key) ==
+        startup::StartupSession::AcquisitionState::kConnecting) {
+      startup::GetStartupSession().SetAcquisitionState(
+          key, startup::StartupSession::AcquisitionState::kSignIn);
+    }
+    Finish(false, std::move(reply), std::move(login.response));
+    return;
+  }
+  startup::GetStartupSession().Touch(key, owner.stable_id);
+  startup::GetStartupSession().FenceNativeCredentials(key);
+  startup::GetStartupSession().SetAcquisitionState(
+      key, startup::StartupSession::AcquisitionState::kConnecting);
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  auto worker = startup::CustodyTaskRunner(owner);
+  if (!worker->PostTaskAndReplyWithResult(
+          FROM_HERE,
+          base::BindOnce(&CommitPackagedLogin, owner, ticket, route_revision,
+                         std::move(login)),
+          base::BindOnce(
+              [](uintptr_t key, startup::CustodyOwner owner,
+                 startup::CustodyTicket ticket,
+                 content::WeakDocumentPtr document, uint64_t route_revision,
+                 SettingsReply reply, PreparedLogin login) {
+                if (!ticket.current() ||
+                    !IsCurrentPackagedLogin(
+                        document.AsRenderFrameHostIfValid()) ||
+                    settings::EngineRouteRevision() != route_revision) {
+                  if (login.session) {
+                    startup::CustodyTaskRunner(owner)->PostTask(
+                        FROM_HERE,
+                        base::BindOnce(
+                            [](startup::CustodyOwner owner,
+                               PreparedLogin discarded) {
+                              startup::DiscardCustodyRecord(
+                                  owner, discarded.session->record());
+                              DiscardPreparedLogin(std::move(discarded));
+                            },
+                            owner, std::move(login)));
+                  }
+                  if (ticket.revision->data.load() == ticket.observed &&
+                      startup::GetStartupSession().MatchesProfile(
+                          key, owner.stable_id)) {
+                    startup::GetStartupSession().SetAcquisitionState(
+                        key,
+                        startup::StartupSession::AcquisitionState::kSignIn);
+                  }
+                  Finish(false, std::move(reply),
+                         SettingsUiError("Sign-in was superseded."));
+                  return;
+                }
+                startup::GetStartupSession().SetAcquisitionState(
+                    key,
+                    login.session
+                        ? startup::StartupSession::AcquisitionState::kIdle
+                        : startup::StartupSession::AcquisitionState::kSignIn);
+                Finish(false, std::move(reply), std::move(login.response));
+              },
+              key, owner, ticket, std::move(document), route_revision,
+              std::move(replies.first)))) {
+    startup::GetStartupSession().SetAcquisitionState(
+        key, startup::StartupSession::AcquisitionState::kSignIn);
+    Finish(false, std::move(replies.second), SettingsUiError(kUnavailable));
+  }
+}
+
+void StartPackagedLogin(content::RenderFrameHost& frame,
+                        base::DictValue args,
+                        SettingsReply reply) {
+  auto* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
+  auto owner = startup::MakeCustodyOwner(profile->GetPath());
+  startup::ObservePackagedRoute(owner, reinterpret_cast<uintptr_t>(profile));
+  auto ticket = startup::BeginCustodyChange(owner);
+  ticket.document =
+      PackagedLoginDocument::GetOrCreateForCurrentDocument(&frame)->live;
+  const uint64_t revision = settings::EngineRouteRevision();
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&PreparePackagedLogin, std::move(args), ticket,
+                         revision),
+          base::BindOnce(&FinishPreparedPackagedLogin,
+                         frame.GetWeakDocumentPtr(), owner, ticket, revision,
+                         std::move(replies.first)))) {
+    Finish(false, std::move(replies.second), SettingsUiError(kUnavailable));
+  }
 }
 
 base::DictValue OpenSettings(
@@ -1583,6 +1786,13 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
       return;
     }
     ++Pending().normal;
+  }
+
+  if (*command == Command::kEngineSignIn &&
+      *surface == SettingsSurface::kLocalLogin &&
+      chrome::IsPackagedMagicanUiUrl(caller_origin)) {
+    StartPackagedLogin(frame, std::move(args), std::move(reply));
+    return;
   }
 
   if (*command == Command::kSetTutorAudioFocus ||

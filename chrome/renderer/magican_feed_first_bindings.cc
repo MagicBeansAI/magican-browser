@@ -4,11 +4,13 @@
 
 #include "chrome/renderer/magican_feed_first_bindings.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/no_destructor.h"
 #include "base/task/sequenced_task_runner.h"
@@ -334,7 +336,11 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   v8::Local<v8::Function> retry = NativeFunction(
       isolate, context, base::BindRepeating(&FeedFirstBindings::Retry, weak));
   v8::Local<v8::Function> sign_out = NativeFunction(
-      isolate, context, base::BindRepeating(&FeedFirstBindings::SignOut, weak));
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::SignOut, weak, true));
+  v8::Local<v8::Function> retire_for_workspace = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::SignOut, weak, false));
   v8::Local<v8::Function> retire = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::RetireCredential, weak));
@@ -363,8 +369,8 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::QueueFinish, weak));
   if (read.IsEmpty() || allows.IsEmpty() || claim.IsEmpty() ||
-      retry.IsEmpty() || sign_out.IsEmpty() || retire.IsEmpty() ||
-      queue_read.IsEmpty() || queue_enqueue.IsEmpty() ||
+      retry.IsEmpty() || sign_out.IsEmpty() || retire_for_workspace.IsEmpty() ||
+      retire.IsEmpty() || queue_read.IsEmpty() || queue_enqueue.IsEmpty() ||
       queue_inspect.IsEmpty() || queue_cancel.IsEmpty() ||
       queue_bind.IsEmpty() || queue_refresh.IsEmpty() ||
       queue_claim.IsEmpty() || queue_finish.IsEmpty()) {
@@ -373,6 +379,8 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   v8::Local<v8::Object> auth = v8::Object::New(isolate);
   if (!SetProperty(context, auth, "version", v8::Integer::New(isolate, 1)) ||
       !SetProperty(context, auth, "signOut", sign_out) ||
+      !SetProperty(context, auth, "retireForWorkspaceSwitch",
+                   retire_for_workspace) ||
       !SetProperty(context, auth, "retireCredential", retire) ||
       !auth->SetIntegrityLevel(context, v8::IntegrityLevel::kFrozen)
            .FromMaybe(false)) {
@@ -469,21 +477,33 @@ void FeedFirstBindings::ClaimLaunch(gin::Arguments* arguments) {
   arguments->Return(claimed);
 }
 
-void FeedFirstBindings::SignOut(gin::Arguments* arguments) {
-  (void)arguments;
-  if (remote_.is_connected()) {
-    remote_->SignOut();
+void FeedFirstBindings::SignOut(bool logout, gin::Arguments* arguments) {
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
   }
+  arguments->Return(resolver->GetPromise());
+  if (!remote_.is_connected()) {
+    (void)resolver->Resolve(context, v8::Boolean::New(isolate, false));
+    return;
+  }
+  remote_->SignOut(
+      logout, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                  base::BindOnce(
+                      &FeedFirstBindings::RetryDone, weak_factory_.GetWeakPtr(),
+                      v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+                  false));
 }
 
 void FeedFirstBindings::RetireCredential(gin::Arguments* arguments) {
   std::string bearer;
-  bool retired = false;
   if (arguments->GetNext(&bearer) && bearer.size() <= 4096 &&
       remote_.is_connected()) {
-    remote_->RetireCredential(bearer, &retired);
+    remote_->RetireCredential(bearer, base::DoNothing());
   }
-  (void)retired;
+  std::ranges::fill(bearer, '\0');
 }
 
 void FeedFirstBindings::Retry(gin::Arguments* arguments) {

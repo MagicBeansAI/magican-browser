@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_EDGE_SELECTED_ENGINE_H_
 #define CHROME_BROWSER_MAGICAN_EDGE_SELECTED_ENGINE_H_
 
+#include <stdint.h>
+
 #include <optional>
 
 #include "url/gurl.h"
@@ -15,6 +17,13 @@ namespace magican::edge {
 // Its own target so that callers outside Edge (tab purposes) need not depend
 // on the Edge service, which depends on automation.
 std::optional<GURL> ReadSelectedSettingsEngine();
+
+struct SelectedEngineRoute {
+  GURL url;
+  uint64_t revision;
+};
+
+std::optional<SelectedEngineRoute> ReadSelectedSettingsEngineRoute();
 
 }  // namespace magican::edge
 

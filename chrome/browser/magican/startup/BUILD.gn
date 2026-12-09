@@ -32,6 +32,19 @@ source_set("startup") {
     "//crypto",
     "//url",
   ]
+  if (is_mac) {
+    sources += [
+      "startup_custody.cc",
+      "startup_custody.h",
+      "startup_packaged_exchange.cc",
+      "startup_packaged_exchange.h",
+    ]
+    deps += [
+      "//chrome/browser/magican/apps_owner",
+      "//chrome/browser/magican/edge:selected_engine",
+      "//chrome/browser/magican/settings",
+    ]
+  }
 }
 
 source_set("unit_tests") {
@@ -46,4 +59,8 @@ source_set("unit_tests") {
     "//testing/gtest",
     "//url",
   ]
+  if (is_mac) {
+    sources += [ "startup_custody_unittest.cc" ]
+    deps += [ "//chrome/browser/magican/apps_owner" ]
+  }
 }

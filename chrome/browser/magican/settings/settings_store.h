@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_SETTINGS_SETTINGS_STORE_H_
 #define CHROME_BROWSER_MAGICAN_SETTINGS_SETTINGS_STORE_H_
 
+#include <stdint.h>
+
 #include <string>
 #include <string_view>
 
@@ -42,6 +44,21 @@ base::expected<std::string, DocumentError> ReadConfigFile(
 // not chmod'd. Parent directories are created. False on any IO failure, and
 // the temp file is removed.
 bool WriteConfigFile(const base::FilePath& path, std::string_view document);
+
+// Advances when a successful browser settings write changes the route.
+uint64_t EngineRouteRevision();
+
+class EngineRouteObserver {
+ public:
+  virtual void OnEngineRouteChanged(uint64_t revision) = 0;
+
+ protected:
+  virtual ~EngineRouteObserver() = default;
+};
+
+// Invokes the observer on the sequence that registered it.
+void AddEngineRouteObserver(EngineRouteObserver* observer);
+void RemoveEngineRouteObserver(EngineRouteObserver* observer);
 
 // Serialize in-process updates with the settings socket's writer.
 base::Lock& SettingsWriteLock();

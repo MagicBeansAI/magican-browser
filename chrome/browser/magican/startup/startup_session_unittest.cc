@@ -423,6 +423,30 @@ TEST_F(FeedFirstSessionTest, RetryChecksGenerationAndDocument) {
   EXPECT_FALSE(session_->Retry(Doc(), true, session_->generation_for_testing(kProfile)));
 }
 
+TEST_F(FeedFirstSessionTest, PackagedAcquisitionWaitsForPriorAttemptToSettle) {
+  using State = StartupSession::AcquisitionState;
+  EXPECT_TRUE(session_->TryStartNativeAcquisition(kProfile));
+  const auto attempt = session_->exchange_attempt_id(kProfile);
+  EXPECT_FALSE(session_->TryStartNativeAcquisition(kProfile));
+  session_->SetAcquisitionState(kProfile, State::kRetry);
+  EXPECT_FALSE(session_->TryStartNativeAcquisition(kProfile));
+  session_->FinishExchangeAttempt(kProfile, attempt);
+  EXPECT_FALSE(session_->TryStartNativeAcquisition(kProfile));
+  session_->SetAcquisitionState(kProfile, State::kIdle);
+  EXPECT_TRUE(session_->TryStartNativeAcquisition(kProfile));
+  EXPECT_GT(session_->exchange_attempt_id(kProfile), attempt);
+}
+
+TEST_F(FeedFirstSessionTest, NativeReplacementFencesThePreviousEnginePair) {
+  ASSERT_TRUE(Accept(Envelope()));
+  const auto previous = session_->profile_nonce_for_testing(kProfile);
+  const auto epoch = session_->publish_generation_for_testing(kProfile);
+  session_->FenceNativeCredentials(kProfile);
+  EXPECT_TRUE(previous != session_->profile_nonce_for_testing(kProfile));
+  EXPECT_GT(session_->publish_generation_for_testing(kProfile), epoch);
+  EXPECT_FALSE(session_->VerifiedScope(kProfile));
+}
+
 TEST_F(FeedFirstSessionTest, RetireCredentialMatchesTheNotedBearer) {
   EXPECT_TRUE(Accept(Envelope()));
   session_->NoteBearer(kProfile, std::string("sekret"));

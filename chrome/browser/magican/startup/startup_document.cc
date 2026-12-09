@@ -14,9 +14,11 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/startup/startup_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
@@ -25,6 +27,10 @@
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/startup_packaged_exchange.h"
+#endif
 
 namespace magican::startup {
 namespace {
@@ -79,6 +85,9 @@ class FeedFirstDocument final
 
  private:
   ~FeedFirstDocument() override {
+#if BUILDFLAG(IS_MAC)
+    custody_document_->data.store(false);
+#endif
     weak_factory_.InvalidateWeakPtrs();
     // The worker reply is dropped with these weak pointers. Once that
     // post has started, document end still supplies the minted id. A
@@ -122,8 +131,40 @@ class FeedFirstDocument final
     }
     if (IsFeedFirstDocument(Current(), AllowDevOrigin())) {
       client_->ContextChanged();
+#if BUILDFLAG(IS_MAC)
+      if (IsPackaged()) {
+        StartPackaged(false);
+      }
+#endif
     }
   }
+
+#if BUILDFLAG(IS_MAC)
+  bool IsPackaged() const {
+    return chrome::IsPackagedMagicanUiUrl(
+        render_frame_host().GetLastCommittedURL());
+  }
+
+  CustodyOwner Owner() const {
+    auto* profile =
+        Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
+    return MakeCustodyOwner(profile->GetPath());
+  }
+
+  bool StartPackaged(bool explicit_retry) {
+    return StartPackagedAcquisition(
+        Owner(), profile_key_, custody_document_,
+        base::BindRepeating(
+            [](base::WeakPtr<FeedFirstDocument> document, int64_t navigation) {
+              return document && document->IsPackaged() &&
+                     document->render_frame_host().IsActive() &&
+                     document->Current().navigation_id == navigation &&
+                     IsFeedFirstDocument(document->Current(), AllowDevOrigin());
+            },
+            weak_factory_.GetWeakPtr(), Current().navigation_id),
+        explicit_retry);
+  }
+#endif
 
   void Attach(mojo::PendingRemote<chrome::mojom::MagicanFeedFirstClient> client,
               AttachCallback reply) override {
@@ -135,6 +176,12 @@ class FeedFirstDocument final
     std::move(reply).Run(IsStartupSurface(document, AllowDevOrigin()),
                          IsFeedFirstDocument(document, AllowDevOrigin()));
     if (IsFeedFirstDocument(document, AllowDevOrigin())) {
+#if BUILDFLAG(IS_MAC)
+      if (IsPackaged()) {
+        StartPackaged(false);
+        return;
+      }
+#endif
       const StartupSession::FeedAttachPlan plan =
           GetStartupSession().OnFeedAttach(profile_key_,
                                           document.navigation_id);
@@ -179,13 +226,39 @@ class FeedFirstDocument final
         GetStartupSession().ClaimLaunch(Current(), AllowDevOrigin()));
   }
 
-  void SignOut(SignOutCallback reply) override {
-    GetStartupSession().SignOut(Current(), AllowDevOrigin());
-    std::move(reply).Run();
+  void SignOut(bool logout, SignOutCallback reply) override {
+#if BUILDFLAG(IS_MAC)
+    if (IsPackaged()) {
+      if (!IsStartupSurface(Current(), AllowDevOrigin()) ||
+          !render_frame_host().IsActive()) {
+        std::move(reply).Run(false);
+        return;
+      }
+      RetirePackagedCredential(Owner(), profile_key_, std::nullopt, logout,
+                               std::move(reply));
+      return;
+    }
+#endif
+    std::move(reply).Run(
+        GetStartupSession().SignOut(Current(), AllowDevOrigin()));
   }
 
   void RetireCredential(const std::string& expected_bearer,
                         RetireCredentialCallback reply) override {
+#if BUILDFLAG(IS_MAC)
+    if (IsPackaged()) {
+      if (!IsStartupSurface(Current(), AllowDevOrigin()) ||
+          !render_frame_host().IsActive() || expected_bearer.empty() ||
+          expected_bearer.size() > 4096) {
+        std::move(reply).Run(false);
+        return;
+      }
+      RetirePackagedCredential(Owner(), profile_key_,
+                               crypto::hash::Sha256(expected_bearer), false,
+                               std::move(reply));
+      return;
+    }
+#endif
     std::move(reply).Run(GetStartupSession().RetireCredential(
         Current(), AllowDevOrigin(), expected_bearer));
   }
@@ -294,12 +367,23 @@ class FeedFirstDocument final
     claim_post_started_ = true;
     const bool feed_first_header =
         GetStartupSession().offline_grants_enabled();
+    base::OnceCallback<std::optional<int>()> post;
+#if BUILDFLAG(IS_MAC)
+    if (IsPackaged()) {
+      const auto owner = Owner();
+      post = base::BindOnce(&PostPackagedClaim, owner, ObserveCustody(owner),
+                            std::move(wire_json), feed_first_header);
+    } else
+#endif
+    {
+      post = base::BindOnce(&PostDocumentClaimBlocking, std::move(wire_json),
+                            feed_first_header);
+    }
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
         {base::MayBlock(), base::WithBaseSyncPrimitives(),
          base::TaskPriority::USER_VISIBLE},
-        base::BindOnce(&PostDocumentClaimBlocking, std::move(wire_json),
-                       feed_first_header),
+        std::move(post),
         base::BindOnce(&FeedFirstDocument::OnQueueClaim,
                        weak_factory_.GetWeakPtr(), std::move(id), minted,
                        std::move(reply)));
@@ -323,6 +407,15 @@ class FeedFirstDocument final
   }
 
   void Retry(const std::string& generation, RetryCallback reply) override {
+#if BUILDFLAG(IS_MAC)
+    if (IsPackaged() &&
+        GetStartupSession().acquisition_state(profile_key_) ==
+            StartupSession::AcquisitionState::kRetry &&
+        generation == GetStartupSession().RecoveryGeneration(profile_key_)) {
+      std::move(reply).Run(StartPackaged(true));
+      return;
+    }
+#endif
     // Accept or reject from memory. S1 owns the supervisor attempt. A stale
     // generation, origin, subframe or off-the-record document is rejected.
     std::move(reply).Run(
@@ -330,6 +423,10 @@ class FeedFirstDocument final
   }
 
   const uintptr_t profile_key_;
+#if BUILDFLAG(IS_MAC)
+  const scoped_refptr<CustodyLiveness> custody_document_ =
+      base::MakeRefCounted<CustodyLiveness>(std::in_place, true);
+#endif
   // Navigation id of a claim this document minted and has not discarded.
   // Teardown demotes that row. It records the id only after the post.
   int64_t inflight_claim_navigation_ = 0;

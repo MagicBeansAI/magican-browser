@@ -4,6 +4,9 @@
 
 #include "chrome/browser/magican/edge/selected_engine.h"
 
+#include <utility>
+
+#include "base/synchronization/lock.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_service.h"
@@ -31,6 +34,15 @@ std::optional<GURL> ReadSelectedSettingsEngine() {
     return std::nullopt;
   }
   return url;
+}
+
+std::optional<SelectedEngineRoute> ReadSelectedSettingsEngineRoute() {
+  base::AutoLock lock(settings::SettingsWriteLock());
+  auto url = ReadSelectedSettingsEngine();
+  if (!url) {
+    return std::nullopt;
+  }
+  return SelectedEngineRoute{std::move(*url), settings::EngineRouteRevision()};
 }
 
 }  // namespace magican::edge

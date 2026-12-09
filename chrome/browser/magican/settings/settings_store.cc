@@ -7,11 +7,14 @@
 #include <stdint.h>
 
 #include <array>
+#include <atomic>
 
 #include "base/base_paths.h"
 #include "base/files/file.h"
 #include "base/files/file_util.h"
+#include "base/location.h"
 #include "base/no_destructor.h"
+#include "base/observer_list_threadsafe.h"
 #include "base/path_service.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "build/build_config.h"
@@ -29,6 +32,16 @@
 namespace magican::settings {
 
 namespace {
+
+std::atomic<uint64_t> engine_route_revision{0};
+
+base::ObserverListThreadSafe<EngineRouteObserver>& EngineRouteObservers() {
+  static base::NoDestructor<
+      scoped_refptr<base::ObserverListThreadSafe<EngineRouteObserver>>>
+      observers(base::MakeRefCounted<
+                base::ObserverListThreadSafe<EngineRouteObserver>>());
+  return **observers;
+}
 
 base::FilePath SupportDir(const base::FilePath& home, std::string_view os) {
   if (home.empty()) {
@@ -149,6 +162,12 @@ bool WriteConfigFile(const base::FilePath& path, std::string_view document) {
   if (tmp.empty()) {
     return false;
   }
+  bool engine_changed = false;
+  if (path.BaseName().MaybeAsASCII() == "magician.toml") {
+    auto previous = ReadConfigFile(path);
+    engine_changed = !previous || ReadSettingsEngineUrl(*previous) !=
+                                      ReadSettingsEngineUrl(document);
+  }
   // A symlink at the temp name is removed, not followed.
   if (!base::DeleteFile(tmp)) {
     return false;
@@ -162,7 +181,24 @@ bool WriteConfigFile(const base::FilePath& path, std::string_view document) {
     base::DeleteFile(tmp);
     return false;
   }
+  if (engine_changed) {
+    const uint64_t revision = engine_route_revision.fetch_add(1u) + 1u;
+    EngineRouteObservers().Notify(
+        FROM_HERE, &EngineRouteObserver::OnEngineRouteChanged, revision);
+  }
   return true;
+}
+
+uint64_t EngineRouteRevision() {
+  return engine_route_revision.load();
+}
+
+void AddEngineRouteObserver(EngineRouteObserver* observer) {
+  EngineRouteObservers().AddObserver(observer);
+}
+
+void RemoveEngineRouteObserver(EngineRouteObserver* observer) {
+  EngineRouteObservers().RemoveObserver(observer);
 }
 
 base::Lock& SettingsWriteLock() {
