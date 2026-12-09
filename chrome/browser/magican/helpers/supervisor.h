@@ -23,6 +23,7 @@ class Supervisor {
 
   // UI-sequence surface for the trusted This Mac hotkey settings.
   virtual base::DictValue GetGestureMapping() const = 0;
+  virtual const char* OrbUnavailableReason() const = 0;
   // Suspends the Option tap for `document`. A false from another document
   // does not resume it. Replacing the tap keeps a holder that remains.
   virtual void SetShortcutRecording(bool recording,

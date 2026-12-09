@@ -40,6 +40,10 @@ struct SpeechFiles {
 std::unique_ptr<Listener> CreateListener(
     std::string_view directory_name = "magican-helper");
 
+// Local signing preflight for explaining an unavailable helper. Real IPC
+// still verifies both protocol peers against the signed process requirement.
+bool HasSignedHelperPeerIdentity();
+
 // Closing the browser end cancels the attempt and wakes its worker.
 bool ControlClosed(int control_fd);
 

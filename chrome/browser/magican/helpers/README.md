@@ -98,6 +98,17 @@ The directory is copied into the helper's signed resources. Leave the GN
 argument empty for a transport-only build. Replace the staging directory by
 using a new path for each UI revision so the bundle copy is regenerated.
 
+The menu and This Mac report when an ad-hoc build cannot authenticate the
+helper. A signed bundle still needs a serving browser-owned host gateway and
+the packaged window assets. Screen shortcuts are registered only for available
+capture actions. Option hold also needs macOS event-tap access. After the
+user grants access, the ordinary supervisor retries a missing tap without
+requiring a change to the saved gesture.
+
+Changing the saved Orb visibility refreshes its helper window on the next
+supervision heartbeat. With the ambient Orb off, the notch is attention-only
+and appears for pending questions and active runs.
+
 For the Attention checkpoint also provide
 `--magican-desktop-helper-server-origin=<selected Magician origin>` and
 `--magican-desktop-helper-attention-url=<origin>/attention?native_attention=1&notch_attention=1`

@@ -92,6 +92,13 @@ WaitResult Wait(int fd,
   }
 }
 
+auto PeerRequirement(std::string_view identifier) {
+  return base::mac::ProcessRequirement::Builder()
+      .Identifier(std::string(identifier))
+      .SignedWithSameIdentity()
+      .Build();
+}
+
 bool CheckPeer(int fd, pid_t pid, std::string_view identifier) {
   uid_t uid;
   gid_t gid;
@@ -106,10 +113,7 @@ bool CheckPeer(int fd, pid_t pid, std::string_view identifier) {
     return false;
   }
 
-  auto requirement = base::mac::ProcessRequirement::Builder()
-                         .Identifier(std::string(identifier))
-                         .SignedWithSameIdentity()
-                         .Build();
+  auto requirement = PeerRequirement(identifier);
   if (!requirement) {
     return false;
   }
@@ -155,6 +159,11 @@ bool CheckSpeechFile(int fd, int access, struct stat& info) {
 }
 
 }  // namespace
+
+bool HasSignedHelperPeerIdentity() {
+  auto requirement = PeerRequirement(kHelperSigningId);
+  return requirement && requirement->AsSecRequirement();
+}
 
 std::unique_ptr<Listener> CreateListener(std::string_view directory_name) {
   // Use the login user's directory even when browser instances disagree on
