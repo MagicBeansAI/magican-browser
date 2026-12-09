@@ -32,8 +32,9 @@ namespace magican::em {
 class Denylist {
  public:
   Denylist(std::vector<std::string> user, std::vector<std::string> admin);
-  Denylist(const Denylist&) = default;
+  Denylist(const Denylist&);
   Denylist& operator=(const Denylist&) = default;
+  ~Denylist();
 
   bool Matches(const GURL& url) const;
 
