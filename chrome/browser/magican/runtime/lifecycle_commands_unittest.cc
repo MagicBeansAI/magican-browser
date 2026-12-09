@@ -369,9 +369,10 @@ TEST(MagicanLifecycleCommands, PerformUpdateTakesItsTypeAndAClick) {
   EXPECT_FALSE(ParseUpdateTypeArgs(&empty).has_value());
   // Another word, in any case; Tauri's snake_case key; a second key; a value
   // that is not a string; a list.
-  EXPECT_FALSE(ParseUpdateTypeArgs(&typed("Container")).has_value());
-  EXPECT_FALSE(ParseUpdateTypeArgs(&typed("images")).has_value());
-  EXPECT_FALSE(ParseUpdateTypeArgs(&typed("")).has_value());
+  for (const char* invalid : {"Container", "images", ""}) {
+    const base::Value args = typed(invalid);
+    EXPECT_FALSE(ParseUpdateTypeArgs(&args).has_value()) << invalid;
+  }
   const base::Value snake(base::DictValue().Set("update_type", "container"));
   EXPECT_FALSE(ParseUpdateTypeArgs(&snake).has_value());
   const base::Value twice(base::DictValue()

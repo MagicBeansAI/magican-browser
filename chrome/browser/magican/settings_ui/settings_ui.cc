@@ -397,7 +397,8 @@ SettingsUI::SettingsUI(content::WebUI* web_ui) : WebUIController(web_ui) {
   // page has no finish_setup.
   web_ui->AddMessageHandler(std::make_unique<runtime::LifecycleMessageHandler>(
       GURL(kSettingsUrl), runtime::kThisMacCommands, runtime::kNoPlacements,
-      nullptr, {.message = runtime::kThisMacInvokeMessage, .path = "/"}));
+      nullptr, runtime::LifecycleMessageHandler::Options{
+                   .message = runtime::kThisMacInvokeMessage, .path = "/"}));
 }
 
 SettingsUI::~SettingsUI() = default;

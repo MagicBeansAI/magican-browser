@@ -755,7 +755,7 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
     return recreate;
   }
   return RunStagedCreateAfterRemoval(cli, host, ports, config,
-                                     std::move(stage));
+                                     std::move(stage).value());
 }
 
 ContainerStartResult RunStagedCreateAfterRemoval(
@@ -771,7 +771,7 @@ ContainerStartResult RunStagedCreateAfterRemoval(
   if (!start.result.has_value() || start.already_running) {
     return start;
   }
-  start.result = (*stage)->Run(cli);
+  start.result = stage->Run(cli);
   return start;
 }
 

@@ -24,6 +24,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "base/types/expected.h"
 #include "chrome/browser/magican/apps_owner/android_authority_control.h"
 #include "chrome/browser/magican/apps_owner/android_bootstrap_state.h"
 #include "chrome/browser/magican/apps_owner/android_enrollment_control.h"
@@ -958,7 +959,7 @@ base::DictValue RunAndroidAuthority(apps_owner::AndroidAuthorityControl action,
           return base::unexpected(std::string(
               "Magican could not complete the Android authority request."));
         }
-        return std::move(response->body);
+        return base::ok(std::move(response->body));
       });
 }
 

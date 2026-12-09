@@ -227,7 +227,7 @@ class Cleanup {
   // (C1, 2 Dec 15:30), so the whole run is refused before any step. Read
   // after ReadRegisteredRoot, with the roots every step uses.
   bool RecordsALinkOnARuntimeRoute() const {
-    return AnyDataDirIsALinkOnARuntimeRoute(manifest_, roots_);
+    return AnyDataDirIsALinkOnARuntimeRoute(*manifest_, roots_);
   }
 
   // The roots every step uses, with the registered root's run/ protected.

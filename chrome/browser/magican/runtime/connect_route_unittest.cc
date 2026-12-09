@@ -128,9 +128,9 @@ TEST(ConnectRouteTest, BothEnvEditsArePreparedAndChangedFilesArePreserved) {
   ASSERT_TRUE(base::WriteFile(production, kOriginal));
   ASSERT_TRUE(base::WriteFile(development, kOriginal));
   auto pending = PrepareConnectRouteEnv(temp.GetPath(), "remote", kRemoteService);
-  ASSERT_TRUE(pending);
+  ASSERT_TRUE(pending.has_value());
   ASSERT_TRUE(base::WriteFile(development, kConcurrent));
-  EXPECT_FALSE(std::move(*pending).Run());
+  EXPECT_FALSE(std::move(pending).value().Run().has_value());
   std::string content;
   ASSERT_TRUE(base::ReadFileToString(production, &content));
   EXPECT_EQ(kOriginal, content);
@@ -138,8 +138,8 @@ TEST(ConnectRouteTest, BothEnvEditsArePreparedAndChangedFilesArePreserved) {
   EXPECT_EQ(kConcurrent, content);
 
   pending = PrepareConnectRouteEnv(temp.GetPath(), "remote", kRemoteService);
-  ASSERT_TRUE(pending);
-  ASSERT_TRUE(std::move(*pending).Run());
+  ASSERT_TRUE(pending.has_value());
+  ASSERT_TRUE(std::move(pending).value().Run().has_value());
   for (const auto& path : {production, development}) {
     ASSERT_TRUE(base::ReadFileToString(path, &content));
     EXPECT_NE(std::string::npos, content.find("OTHER_SETTING="));

@@ -46,6 +46,7 @@ namespace magican::runtime {
 class ConnectRouteOperation;
 class RegistryDigestFetch;
 struct AppUpdateCheckState;
+struct UninstallRequest;
 
 // The browser's port of Tauri's get_status, start/stop/restart_container
 // (native and container placements), check_ports, free_ports, the restart

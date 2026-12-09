@@ -244,13 +244,12 @@ TEST(MagicanMenusTest, IneligibleReasons) {
   EXPECT_EQ(SummarizeIneligible(answers), "no_eligible_dom_context");
   EXPECT_EQ(SummarizeIneligible(answers, /*complete=*/false),
             "content_script_unavailable");
-  base::DictValue blank;
-  blank.Set("ok", true);
-  EXPECT_EQ(SummarizeIneligible({blank}), "content_script_unavailable");
-  base::DictValue eligible;
-  eligible.Set("eligible", true);
-  eligible.Set("reason", "none");
-  EXPECT_EQ(SummarizeIneligible({eligible}), "content_script_unavailable");
+  std::vector<base::DictValue> blank;
+  blank.emplace_back().Set("ok", true);
+  EXPECT_EQ(SummarizeIneligible(blank), "content_script_unavailable");
+  std::vector<base::DictValue> eligible;
+  eligible.emplace_back().Set("eligible", true).Set("reason", "none");
+  EXPECT_EQ(SummarizeIneligible(eligible), "content_script_unavailable");
   base::DictValue secure;
   secure.Set("ok", true);
   secure.Set("reason", "secure_field");
