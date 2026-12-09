@@ -77,6 +77,7 @@ struct EdgeConfiguration {
   std::vector<std::string> cua_operations;
   bool messages_available;
   scoped_refptr<iroh::VerifiedPipeLease> pipe_lease;
+  std::optional<base::FilePath> private_run_dir_for_testing;
 
   bool operator==(const EdgeConfiguration&) const = default;
 };

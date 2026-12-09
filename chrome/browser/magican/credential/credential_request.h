@@ -131,10 +131,15 @@ base::expected<InboundHttp, std::string> FetchAndroidOwner(
     SessionSource& sessions,
     FetchTransport& transport);
 
-// An owner-only local enrollment transport. A missing route permits ordinary
-// login; an authentication error must not fall back to an HTTP login.
+// A checked native enrollment reply, or the verified literal host for
+// ordinary HTTP login to a selected localhost origin. Without a pin, only
+// an already literal loopback origin can use HTTP login.
+struct LocalEnrollmentResult {
+  std::optional<std::string> reply;
+  std::string verified_http_host;
+};
 using LocalEnrollmentTransport =
-    base::OnceCallback<base::expected<std::optional<std::string>, std::string>(
+    base::OnceCallback<base::expected<LocalEnrollmentResult, std::string>(
         std::string_view)>;
 std::string HandleLocalEngineSignIn(
     const ApiOrigin& selected,

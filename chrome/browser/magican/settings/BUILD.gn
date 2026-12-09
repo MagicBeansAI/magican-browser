@@ -62,4 +62,7 @@ source_set("settings") {
   if (is_mac) {
     deps += [ "//chrome/browser/magican/os:login_item_mutation" ]
   }
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/common:private_run_dir" ]
+  }
 }

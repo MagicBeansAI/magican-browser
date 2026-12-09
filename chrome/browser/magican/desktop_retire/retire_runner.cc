@@ -15,6 +15,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/threading/platform_thread.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/desktop_retire/retire_files.h"
 #include "chrome/browser/magican/runtime/launch_agent_mac.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
@@ -111,7 +112,7 @@ bool UnloadAndBackUp(const base::FilePath& plist,
 // browser's runtime mutation interleaves.
 void ReloadBackend(const RetirePaths& paths, RetireOs& os, RunResult& result) {
   base::ScopedFD lease;
-  if (runtime::TakeRuntimeLifecycleLease(paths.support, &lease) ==
+  if (runtime::TakeRuntimeLifecycleLease(paths.run, &lease) ==
       runtime::RunLockResult::kHeldElsewhere) {
     result.failures.push_back(
         "Magican's background service is busy, so it picks up the change at "
@@ -175,6 +176,7 @@ RetirePaths RetirePathsFor(
   }
   paths.home = home;
   paths.support = runtime::SupportDirectory(home);
+  paths.run = GetPrivateRunDirectory().value_or(base::FilePath());
   if (runtime_root.IsAbsolute()) {
     paths.runtime_root = runtime_root;
   }
@@ -280,8 +282,8 @@ Footprint CollectFootprint(const BundleProbe& probe,
       footprint.unverified_running || !footprint.unverified_bundles.empty();
 
   for (OwnerMarker marker : kAllOwnerMarkers) {
-    footprint.markers.push_back(ReadOwnerMarker(
-        marker, paths.support, paths.runtime_root, paths.app_data));
+    footprint.markers.push_back(
+        ReadOwnerMarker(marker, paths.run, paths.runtime_root, paths.app_data));
   }
   return footprint;
 }
@@ -457,8 +459,8 @@ RunResult RunRetirement(const RetirePlan& plan,
 
   bool ownership_moved = false;
   for (OwnerMarker marker : plan.markers_to_write) {
-    const base::FilePath path = OwnerMarkerPath(
-        marker, paths.support, paths.runtime_root, paths.app_data);
+    const base::FilePath path =
+        OwnerMarkerPath(marker, paths.run, paths.runtime_root, paths.app_data);
     // Re-read: the plan's view may be old.
     std::optional<std::string> contents =
         ReadSmallRegularFile(path, kMarkerLimit);
@@ -470,7 +472,7 @@ RunResult RunRetirement(const RetirePlan& plan,
     if (!save()) {
       return abort_run();
     }
-    if (!WriteOwnerMarker(marker, kBrowserMarkerContents, paths.support,
+    if (!WriteOwnerMarker(marker, kBrowserMarkerContents, paths.run,
                           paths.runtime_root, paths.app_data)) {
       if (plan.needs_consent) {
         result.failures.push_back(

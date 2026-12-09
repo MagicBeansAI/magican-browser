@@ -138,6 +138,7 @@ source_set("supervisor") {
     ":ipc",
     "//chrome/browser/magican/common",
     "//chrome/browser/magican/common:contextual_assist_target",
+    "//chrome/browser/magican/common:private_run_dir",
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/desktop_retire:core",

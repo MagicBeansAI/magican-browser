@@ -27,6 +27,7 @@
 #include "base/threading/thread.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/common/headless_gate.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/host_relay_session.h"
@@ -82,13 +83,14 @@ void RelayMain(base::ScopedFD wake_read) {
     // while another process holds the lease (X1 r2 I3). Only this browser
     // writes them, so this runs whoever the marker names
     // (container_create.h).
-    SweepStaleContainerEnvFilesAtStartup(support);
+    const auto run = GetPrivateRunDirectory().value_or(base::FilePath());
+    SweepStaleContainerEnvFilesAtStartup(run);
     const bool owner = BrowserOwnsRuntimeLifecycle(support);
     // Self r1 m3: the marker is per user, so every browser process of the
     // user would pass it. Only the one that takes the lock relays; the
     // others stay idle until stop, as a browser that is not the owner does.
-    const RunLockResult lock = owner ? TakeHostRelayLock(support, &relay_lock)
-                                     : RunLockResult::kRefused;
+    const RunLockResult lock =
+        owner ? TakeHostRelayLock(run, &relay_lock) : RunLockResult::kRefused;
     if (!ShouldRelay(owner, lock)) {
       // Self r2 n3: an owner that cannot take the lock says why, once.
       if (owner) {

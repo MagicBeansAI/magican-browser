@@ -257,6 +257,9 @@ source_set("automation") {
     "//ui/views",
     "//url",
   ]
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/common:private_run_dir" ]
+  }
 }
 
 source_set("browser_tests") {

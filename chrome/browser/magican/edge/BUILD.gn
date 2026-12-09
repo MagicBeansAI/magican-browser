@@ -54,6 +54,7 @@ source_set("edge") {
     # edge_browser_control.h: InternalRole and the private endpoint client.
     "//chrome/browser/magican/automation:core",
     "//chrome/browser/magican/automation:private_endpoint",
+    "//chrome/browser/magican/common:private_run_dir",
     "//chrome/browser/magican/iroh:supervisor",
     "//components/streaming_client",
     "//content/public/browser",
@@ -117,4 +118,5 @@ source_set("unit_tests") {
     # that the pipe is unavailable (iroh/pipe_supervisor_linux.cc).
     sources -= [ "../iroh/pipe_supervisor_unittest.cc" ]
   }
+  deps += [ "//chrome/browser/magican/common:private_run_dir" ]
 }

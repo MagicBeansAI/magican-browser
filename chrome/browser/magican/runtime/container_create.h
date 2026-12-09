@@ -194,12 +194,12 @@ class ContainerCreateHost {
 
 // The real host: SeedContainerRuntimeConfig from the installed prefix,
 // PrepareContainerKeyring, SweepStaleContainerEnvFiles and the env-file
-// under <support>/run.
+// in the private run directory.
 class SystemContainerCreateHost : public ContainerCreateHost {
  public:
   SystemContainerCreateHost(base::FilePath program,
                             base::FilePath prefix,
-                            base::FilePath support_dir);
+                            base::FilePath run_dir);
   ~SystemContainerCreateHost() override;
 
   base::FilePath ContainerProgram() override;
@@ -217,7 +217,7 @@ class SystemContainerCreateHost : public ContainerCreateHost {
  private:
   const base::FilePath program_;
   const base::FilePath prefix_;
-  const base::FilePath support_dir_;
+  const base::FilePath run_dir_;
 };
 
 // Who owns an env-file (X1 r2 I3). Every create holds the runtime-lifecycle
@@ -241,14 +241,14 @@ class SystemContainerCreateHost : public ContainerCreateHost {
 
 // Removes every container-env.* directory, and the env file in each, under
 // <support>/run (self r1 I1), whatever its age: only for a caller that holds
-// the lease (see above). <support>/run must pass OpenCheckedRunDirectory's
+// the lease (see above). The directory must pass the private runtime path
 // checks; then only entries with that prefix directly under it are touched,
 // each opened without following a symlink and skipped unless it is this
 // user's (RemoveStaleContainerEnvFiles). The service runs it each time it
 // takes the lease, for any mutation, and every create runs it again. False
 // when an unlink of this user's entry failed (the caller schedules
 // ScheduleContainerEnvSweep). Blocking.
-bool SweepStaleContainerEnvFiles(const base::FilePath& support_dir);
+bool SweepStaleContainerEnvFiles(const base::FilePath& run_dir);
 
 enum class EnvSweepResult {
   // Nothing of this user's is left, or nothing can be removed safely: the
@@ -267,8 +267,7 @@ enum class EnvSweepResult {
 // file. Otherwise it takes the lease without waiting and, when it gets it,
 // sweeps everything (SweepStaleContainerEnvFiles) and releases it. When
 // another process holds it, nothing is touched. Blocking.
-EnvSweepResult SweepContainerEnvFilesIfLeaseFree(
-    const base::FilePath& support_dir);
+EnvSweepResult SweepContainerEnvFilesIfLeaseFree(const base::FilePath& run_dir);
 
 // SweepContainerEnvFilesIfLeaseFree on the thread pool kEnvSweepRetryDelay
 // from now, and again after each kRetryLater, kEnvSweepRetries runs at most.
@@ -277,7 +276,7 @@ EnvSweepResult SweepContainerEnvFilesIfLeaseFree(
 // One chain per support dir at most (self x1r2 m3): a request while one is
 // pending posts nothing, resets its count to kEnvSweepRetries runs and keeps
 // it going past its next run. Needs the thread pool. Any thread.
-void ScheduleContainerEnvSweep(const base::FilePath& support_dir);
+void ScheduleContainerEnvSweep(const base::FilePath& run_dir);
 inline constexpr base::TimeDelta kEnvSweepRetryDelay = base::Minutes(1);
 inline constexpr int kEnvSweepRetries = 120;
 
@@ -285,7 +284,7 @@ inline constexpr int kEnvSweepRetries = 120;
 // (host_relay_service.cc): SweepContainerEnvFilesIfLeaseFree, so a leftover
 // of a browser that crashed during a create goes now, however young (X1 r2
 // I3), and ScheduleContainerEnvSweep when it answers kRetryLater. Blocking.
-void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& support_dir);
+void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& run_dir);
 
 // Limits. Tauri waits on every one of these without a limit. `run` may pull
 // the image first, as `docker run` and `container run` do when it is

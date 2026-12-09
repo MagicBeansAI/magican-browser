@@ -12,6 +12,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/json/json_reader.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/edge/edge_host.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -200,23 +201,30 @@ TEST(EdgeProtocolTest, DeadlineExpiryIsNonRetryable) {
 TEST(EdgeOwnershipTest, RequiresOperatorMarkerAndAnExclusiveLease) {
   base::ScopedTempDir root;
   ASSERT_TRUE(root.CreateUniqueTempDir());
-  const auto run = root.GetPath().AppendASCII("run");
+  const auto run =
+      base::MakeAbsoluteFilePath(root.GetPath()).AppendASCII("run");
   ASSERT_TRUE(base::CreateDirectory(run));
-  const auto marker = run.AppendASCII("edge-client.owner");
-  auto unselected = AcquireEdgeOwnership(root.GetPath());
+  ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
+  const auto marker = run.AppendASCII(
+      ScopedRuntimeOwnerMarker(root.GetPath(), "edge-client.owner"));
+  auto unselected = AcquireEdgeOwnership(root.GetPath(), run);
   EXPECT_FALSE(unselected.browser_selected);
   EXPECT_FALSE(unselected.lease.is_valid());
   EXPECT_FALSE(base::PathExists(marker));
   ASSERT_TRUE(base::WriteFile(marker, "browser\n"));
   ASSERT_TRUE(base::SetPosixFilePermissions(marker, 0600));
-  auto first = AcquireEdgeOwnership(root.GetPath());
+  auto first = AcquireEdgeOwnership(root.GetPath(), run);
   ASSERT_TRUE(first.browser_selected);
   ASSERT_TRUE(first.lease.is_valid());
-  auto busy = AcquireEdgeOwnership(root.GetPath());
+  base::ScopedTempDir other_root;
+  ASSERT_TRUE(other_root.CreateUniqueTempDir());
+  EXPECT_FALSE(
+      AcquireEdgeOwnership(other_root.GetPath(), run).browser_selected);
+  auto busy = AcquireEdgeOwnership(root.GetPath(), run);
   EXPECT_TRUE(busy.browser_selected);
   EXPECT_FALSE(busy.lease.is_valid());
   first.lease.reset();
-  EXPECT_TRUE(AcquireEdgeOwnership(root.GetPath()).lease.is_valid());
+  EXPECT_TRUE(AcquireEdgeOwnership(root.GetPath(), run).lease.is_valid());
 }
 
 }  // namespace

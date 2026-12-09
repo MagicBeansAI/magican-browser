@@ -24,6 +24,7 @@ source_set("core") {
     "//chrome/browser/magican/apps_owner",
     "//chrome/browser/magican/runtime:core",
   ]
+  deps += [ "//chrome/browser/magican/common:private_run_dir" ]
 }
 
 # AppKit, LaunchServices and ServiceManagement, and the startup service

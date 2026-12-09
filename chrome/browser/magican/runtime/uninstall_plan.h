@@ -110,6 +110,7 @@ base::FilePath LegacyLaunchAgentPlistPath(const base::FilePath& home);
 // root_from_macos_plist (native_runtime.rs:1434-1442): MAGICIAN_ROOT_DIR's
 // <string>, XML-unescaped; nullopt when missing or empty.
 std::optional<base::FilePath> RuntimeRootFromPlist(std::string_view plist);
+std::optional<base::FilePath> PrivateRunDirFromPlist(std::string_view plist);
 
 // Where uninstall may delete, and what it never deletes.
 struct UninstallRoots {
@@ -139,13 +140,17 @@ struct UninstallRoots {
 
 // The roots for `home`, `support_dir` and `browser_bundle` (empty to leave
 // it out). Blocking: it resolves symlinks.
-UninstallRoots UninstallRootsFor(const base::FilePath& home,
-                                 const base::FilePath& support_dir,
-                                 const base::FilePath& browser_bundle);
+UninstallRoots UninstallRootsFor(
+    const base::FilePath& home,
+    const base::FilePath& support_dir,
+    const base::FilePath& browser_bundle,
+    std::optional<base::FilePath> private_run_dir_for_testing = std::nullopt);
 
 // Adds `root`'s run/ folder to `roots->runtime_run_dirs`, as given and with
 // `root` canonicalised. Nothing for an empty or relative root. Blocking: it
 // resolves symlinks.
+void ProtectUninstallPath(const base::FilePath& path, UninstallRoots* roots);
+
 void ProtectRuntimeRoot(const base::FilePath& root, UninstallRoots* roots);
 
 // What one deletion removes.

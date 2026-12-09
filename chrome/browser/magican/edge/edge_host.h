@@ -41,7 +41,9 @@ struct EdgeOwnershipAttempt {
   base::ScopedFD lease;
   bool browser_selected = false;
 };
-EdgeOwnershipAttempt AcquireEdgeOwnership(const base::FilePath& runtime_root);
+EdgeOwnershipAttempt AcquireEdgeOwnership(
+    const base::FilePath& runtime_root,
+    const std::optional<base::FilePath>& run_dir_for_testing = std::nullopt);
 
 struct Invocation;
 

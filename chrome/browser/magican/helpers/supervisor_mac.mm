@@ -51,6 +51,7 @@
 #include "base/timer/timer.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/common/headless_gate.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/desktop_retire/retire_files.h"
 #include "chrome/browser/magican/helpers/assist_generate.h"
 #include "chrome/browser/magican/helpers/assist_target.h"
@@ -309,7 +310,10 @@ bool OwnerMarkersNameBrowser() {
   if (!host::BrowserOwnsHostGateway(root)) {
     return false;
   }
-  const base::FilePath support = runtime::SupportDirectory(home);
+  const auto run = GetPrivateRunDirectory();
+  if (!run.has_value()) {
+    return false;
+  }
   const base::FilePath app_data = desktop_retire::DesktopAppDataDirectory(home);
   for (const desktop_retire::OwnerMarker marker :
        desktop_retire::kAllOwnerMarkers) {
@@ -317,7 +321,7 @@ bool OwnerMarkersNameBrowser() {
       continue;
     }
     const desktop_retire::MarkerState state =
-        desktop_retire::ReadOwnerMarker(marker, support, root, app_data);
+        desktop_retire::ReadOwnerMarker(marker, *run, root, app_data);
     if (!state.location_available) {
       continue;
     }

@@ -46,6 +46,28 @@ source_set("unit_tests") {
     "//testing/gtest",
     "//ui/gfx:gfx_switches",
   ]
+  if (is_mac || is_linux) {
+    sources += [ "private_run_dir_unittest.cc" ]
+    data = [
+      "private-run-bootstrap.tsv",
+      "private-run-dir.tsv",
+    ]
+    deps += [ ":private_run_dir" ]
+  }
+}
+
+if (is_mac || is_linux) {
+  source_set("private_run_dir") {
+    sources = [
+      "private_run_dir.cc",
+      "private_run_dir.h",
+    ]
+    public_deps = [ "//base" ]
+    deps = [
+      "//crypto",
+      "//third_party/tomlplusplus",
+    ]
+  }
 }
 
 source_set("contextual_assist_target") {

@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/edge/edge_host.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/mount.h>
@@ -23,6 +24,7 @@
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
 #include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
@@ -39,7 +41,7 @@ constexpr std::string_view kGateway = "http://127.0.0.1:3017";
 // The gateway bounds queueing, startup and the full AX action independently.
 constexpr auto kCuaHandlerLimit = base::Seconds(130);
 
-base::ScopedFD OpenRunDirectory(const base::FilePath& runtime_root) {
+base::ScopedFD OpenLegacyRunDirectory(const base::FilePath& runtime_root) {
   if (!runtime_root.IsAbsolute()) {
     return {};
   }
@@ -61,6 +63,42 @@ base::ScopedFD OpenRunDirectory(const base::FilePath& runtime_root) {
     return {};
   }
   return run;
+}
+
+// Keep the complete Edge authority in one directory generation.
+base::ScopedFD OpenRunDirectory(const base::FilePath& runtime_root,
+                                std::string* owner_leaf = nullptr) {
+  const auto scoped_leaf =
+      ScopedRuntimeOwnerMarker(runtime_root, "edge-client.owner");
+  if (scoped_leaf.empty()) {
+    return {};
+  }
+  const auto path = GetPrivateRunDirectory();
+  if (!path.has_value()) {
+    return {};
+  }
+  auto run = OpenPrivateRunDirectory(*path);
+  if (run.has_value()) {
+    // A present or unreadable canonical entry is authoritative for the group.
+    for (const char* leaf : {scoped_leaf.c_str(), "edge-client.lock",
+                             "host-gateway.token", "host-imessage.token"}) {
+      struct stat info = {};
+      if (fstatat(run->get(), leaf, &info, AT_SYMLINK_NOFOLLOW) == 0 ||
+          errno != ENOENT) {
+        if (owner_leaf) {
+          *owner_leaf = scoped_leaf;
+        }
+        return std::move(*run);
+      }
+    }
+  } else if (run.error() != RunDirError::kMissing) {
+    return {};
+  }
+  // TODO: Remove this checked read after the cutover release.
+  if (owner_leaf) {
+    *owner_leaf = "edge-client.owner";
+  }
+  return OpenLegacyRunDirectory(runtime_root);
 }
 
 std::optional<std::string> ReadOwnedSmallFile(int directory,
@@ -115,9 +153,10 @@ constexpr net::NetworkTrafficAnnotationTag kHostTraffic =
 }  // namespace
 
 bool BrowserEdgeSelected(const base::FilePath& runtime_root) {
-  const auto run = OpenRunDirectory(runtime_root);
+  std::string leaf;
+  const auto run = OpenRunDirectory(runtime_root, &leaf);
   return run.is_valid() &&
-         ReadOwnedSmallFile(run.get(), "edge-client.owner", false) == "browser";
+         ReadOwnedSmallFile(run.get(), leaf.c_str(), false) == "browser";
 }
 
 HostReadinessTokens CheckHostReadinessTokens(
@@ -130,14 +169,23 @@ HostReadinessTokens CheckHostReadinessTokens(
           .messages = ReadToken(run.get(), "host-imessage.token").has_value()};
 }
 
-EdgeOwnershipAttempt AcquireEdgeOwnership(const base::FilePath& runtime_root) {
-  const auto run = OpenRunDirectory(runtime_root);
-  if (!run.is_valid() ||
-      ReadOwnedSmallFile(run.get(), "edge-client.owner", false) != "browser") {
+EdgeOwnershipAttempt AcquireEdgeOwnership(
+    const base::FilePath& runtime_root,
+    const std::optional<base::FilePath>& run_dir_for_testing) {
+  const auto leaf = ScopedRuntimeOwnerMarker(runtime_root, "edge-client.owner");
+  if (leaf.empty()) {
+    return {};
+  }
+  const auto path = run_dir_for_testing
+                        ? *run_dir_for_testing
+                        : GetPrivateRunDirectory().value_or(base::FilePath());
+  const auto run = OpenPrivateRunDirectory(path);
+  if (!run.has_value() ||
+      ReadOwnedSmallFile(run->get(), leaf.c_str(), false) != "browser") {
     return {};
   }
   base::ScopedFD lock(HANDLE_EINTR(
-      openat(run.get(), "edge-client.lock",
+      openat(run->get(), "edge-client.lock",
              O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600)));
   struct stat status;
   if (!lock.is_valid() || fstat(lock.get(), &status) != 0 ||
@@ -146,7 +194,7 @@ EdgeOwnershipAttempt AcquireEdgeOwnership(const base::FilePath& runtime_root) {
       HANDLE_EINTR(flock(lock.get(), LOCK_EX | LOCK_NB)) != 0) {
     return {.lease = {}, .browser_selected = true};
   }
-  if (ReadOwnedSmallFile(run.get(), "edge-client.owner", false) != "browser") {
+  if (ReadOwnedSmallFile(run->get(), leaf.c_str(), false) != "browser") {
     return {};
   }
   return {.lease = std::move(lock), .browser_selected = true};

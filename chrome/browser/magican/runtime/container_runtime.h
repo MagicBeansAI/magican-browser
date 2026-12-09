@@ -348,17 +348,20 @@ struct PublishedPortsRecord {
 
 // ParseDockerPublishedPorts' or ParseApplePublishedPorts' reading of `out`,
 // for `tool`, with the exposure. Unreadable output is a default record.
+// When a host port requires a known address, ignore its address-less entries.
 PublishedPortsRecord ParsePublishedPortsRecord(
     ContainerTool tool,
     std::string_view out,
-    base::span<const ContainerPublish> expected);
+    base::span<const ContainerPublish> expected,
+    std::optional<uint16_t> require_known_address_for = std::nullopt);
 
 // Runs PublishedPortsArgs on the managed container `name` and parses the
 // output in process. kUnreadable for an empty name. Blocking.
 PublishedPortsRecord ReadPublishedPorts(
     ContainerCli& cli,
     std::string_view name,
-    base::span<const ContainerPublish> expected);
+    base::span<const ContainerPublish> expected,
+    std::optional<uint16_t> require_known_address_for = std::nullopt);
 
 // get_status's read of the managed container `config.container_name`
 // (ContainerStatusFor): one inspect (InspectArgs); for a running container
@@ -503,9 +506,11 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
 // these sets `port_conflict`: nothing is offered for freeing while the
 // managed container runs, and our forwarder holds the same port. No
 // forwarder name is consulted. Blocking.
-ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
-                                                const RuntimeConfig& config,
-                                                PortOps& ports);
+ContainerStartResult CheckRunningContainerPorts(
+    ContainerCli& cli,
+    const RuntimeConfig& config,
+    PortOps& ports,
+    bool require_verified_ipv4_api = false);
 
 // free_ports' refusals: fixed texts, and nothing was signalled.
 inline constexpr char kFreePortsWhileRunningError[] =

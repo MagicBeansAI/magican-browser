@@ -18,6 +18,7 @@
 #include "base/strings/string_util.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/values.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/runtime/native_package.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
 
@@ -124,9 +125,14 @@ base::expected<void, std::string> RegisterAndStartService(
       args = MergeSupervisorArgs(*recorded, candidate);
     }
   }
-  const std::string body =
-      RenderMacosService(prefix, runtime_root, args,
-                         ServicePathEnv(prefix, home, tools.host().PathEnv()));
+  const auto run = GetPrivateRunDirectory();
+  if (!run.has_value() ||
+      !OpenPrivateRunDirectory(*run, RunDirMode::kCreate).has_value()) {
+    return base::unexpected("The private runtime directory is unavailable");
+  }
+  const std::string body = RenderMacosService(
+      prefix, runtime_root, args,
+      ServicePathEnv(prefix, home, tools.host().PathEnv()), *run);
   if (!base::WriteFile(plist, body)) {
     return base::unexpected(base::StrCat({"Could not write ", plist.value()}));
   }
@@ -338,7 +344,8 @@ std::string ServicePathEnv(const base::FilePath& prefix,
 std::string RenderMacosService(const base::FilePath& prefix,
                                const base::FilePath& runtime_root,
                                const std::vector<std::string>& supervisor_args,
-                               std::string_view service_path) {
+                               std::string_view service_path,
+                               const base::FilePath& run_dir) {
   std::string program_arguments = base::StrCat(
       {kStringOpen, XmlEscape(prefix.Append("magic-supervisor.bin").value()),
        kStringClose});
@@ -349,6 +356,11 @@ std::string RenderMacosService(const base::FilePath& prefix,
   const std::string working = XmlEscape(prefix.value());
   const std::string runtime = XmlEscape(runtime_root.value());
   const std::string path = XmlEscape(service_path);
+  const std::string ipc =
+      run_dir.empty()
+          ? std::string()
+          : base::StrCat({"    <key>MAGICIAN_RUN_DIR</key><string>",
+                          XmlEscape(run_dir.value()), "</string>\n"});
   const std::string log = XmlEscape(
       runtime_root.Append("logs").Append("native-supervisor.log").value());
   return base::StrCat({
@@ -368,7 +380,8 @@ std::string RenderMacosService(const base::FilePath& prefix,
       "  <key>EnvironmentVariables</key><dict>\n"
       "    <key>MAGICIAN_ROOT_DIR</key><string>",
       runtime,
-      "</string>\n"
+      "</string>\n",
+      ipc,
       "    <key>MAGICIAN_HOST_GATEWAY_URL</key>"
       "<string>http://127.0.0.1:3017</string>\n"
       "    <key>PATH</key><string>",

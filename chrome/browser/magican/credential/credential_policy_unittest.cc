@@ -278,16 +278,5 @@ TEST(MagicanCredentialPolicy, FrameRejectsTrailingAndOversize) {
   EXPECT_EQ(ParseCredentialFrame("").status, FrameStatus::kMalformed);
 }
 
-TEST(MagicanCredentialPolicy, SocketPathSitsBesideSettings) {
-  const base::FilePath home(FILE_PATH_LITERAL("/Users/magican"));
-  EXPECT_EQ(CredentialSocketForHome(home, "macos"),
-            base::FilePath(FILE_PATH_LITERAL(
-                "/Users/magican/Library/Application Support/dev.magician.desktop/run/credential.sock")));
-  EXPECT_EQ(CredentialSocketForHome(home, "linux"),
-            base::FilePath(FILE_PATH_LITERAL("/Users/magican/.config/magician/run/credential.sock")));
-  EXPECT_TRUE(CredentialSocketForHome(base::FilePath(), "macos").empty());
-  EXPECT_TRUE(CredentialSocketForHome(home, "windows").empty());
-}
-
 }  // namespace
 }  // namespace magican::credential

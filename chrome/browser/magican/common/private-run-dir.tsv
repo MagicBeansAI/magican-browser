@@ -1,0 +1,12 @@
+# platform	home	environment	bootstrap	validated XDG	expected
+mac	/Users/test	-	-	-	/Users/test/Library/Application Support/Magican/run
+linux	/home/test	-	-	/run/user/1000	/run/user/1000/magican
+linux	/home/test	-	-	-	/home/test/.local/state/magican/run
+mac	/Users/test	/opt/private/run	/opt/unused	-	/opt/private/run
+linux	/home/test	-	/opt/private/run	/run/user/1000	/opt/private/run
+linux	/home/test		/opt/private/run	-	error
+linux	/home/test	-	relative/run	-	error
+linux	/home/test	/opt/../run	-	-	error
+linux	/home/test	/opt//run	-	-	error
+linux	/home/test	/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	-	-	error
+mac	relative	-	-	-	error

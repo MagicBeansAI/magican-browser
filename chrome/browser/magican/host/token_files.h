@@ -14,6 +14,7 @@
 #endif
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -41,6 +42,10 @@ base::FilePath GatewayRuntimeRootFrom(std::string_view root_dir,
                                       const base::FilePath& home);
 
 bool BrowserOwnsHostGateway(const base::FilePath& root);
+bool BrowserOwnsHostGatewayAt(const base::FilePath& root,
+                              const base::FilePath& private_run_dir);
+base::FilePath GatewayOwnerMarkerPath(const base::FilePath& root);
+std::optional<std::string> ReadGatewayToken(const base::FilePath& root);
 
 // True only while this process is inside the :3017 accept loop after a
 // successful bind. The owner file does not set this. Local Assist opens
@@ -55,7 +60,7 @@ enum class TokenPublishError { kUnavailable, kOwnershipIgnored };
 // Call only once the public listener has bound successfully. The statfs
 // callback is injectable to exercise mount policy without remounting a disk.
 base::expected<GatewayTokens, TokenPublishError> PublishGatewayTokens(
-    const base::FilePath& root,
+    const base::FilePath& run_path,
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
 }  // namespace magican::host

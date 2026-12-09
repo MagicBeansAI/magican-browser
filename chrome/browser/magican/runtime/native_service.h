@@ -67,7 +67,8 @@ std::string ServicePathEnv(const base::FilePath& prefix,
 std::string RenderMacosService(const base::FilePath& prefix,
                                const base::FilePath& runtime_root,
                                const std::vector<std::string>& supervisor_args,
-                               std::string_view service_path);
+                               std::string_view service_path,
+                               const base::FilePath& run_dir = {});
 
 // seed_runtime_root (native_runtime.rs:756-786). Tauri seeds the runtime
 // config, router tables, the reliability goal and three agent definitions

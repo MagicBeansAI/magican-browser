@@ -79,6 +79,7 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
             "A loopback call to the user's own Magican host."
         })");
 
+#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_LINUX)
 std::optional<std::string> ReadHostToken(const base::FilePath& path) {
   std::string contents;
   if (!base::ReadFileToStringWithMaxSize(path, &contents,
@@ -87,6 +88,7 @@ std::optional<std::string> ReadHostToken(const base::FilePath& path) {
   }
   return ParseHostToken(contents);
 }
+#endif
 
 void OnOpenAnswered(std::unique_ptr<network::SimpleURLLoader> loader,
                     scoped_refptr<net::HttpResponseHeaders> headers) {
@@ -100,9 +102,7 @@ void OnOpenAnswered(std::unique_ptr<network::SimpleURLLoader> loader,
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 std::optional<std::string> ReadGatewayToken() {
-  const base::FilePath path =
-      HostGatewayTokenPath(host::ResolveGatewayRuntimeRoot());
-  return ReadHostToken(path);
+  return host::ReadGatewayToken(host::ResolveGatewayRuntimeRoot());
 }
 #endif
 
@@ -162,8 +162,7 @@ std::optional<std::string> ParseHostToken(std::string_view file_contents) {
 
 void PostContextualAssistOpen(base::DictValue payload) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  // The gateway root, not the browser.sock directory. A settings-only root
-  // still finds the published token. A missing file does not post.
+  // Read the checked gateway token independently of automation overrides.
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::MayBlock(), base::TaskPriority::USER_VISIBLE,

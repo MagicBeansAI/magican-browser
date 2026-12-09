@@ -152,6 +152,8 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
       configuration && configuration_ &&
       configuration->origin == configuration_->origin &&
       configuration->runtime_root == configuration_->runtime_root &&
+      configuration->private_run_dir_for_testing ==
+          configuration_->private_run_dir_for_testing &&
       configuration->credential_revision == configuration_->credential_revision;
   if (same_identity &&
       (ownership_ || ownership_pending_ || ownership_retry_.IsRunning())) {
@@ -209,7 +211,8 @@ void EdgeService::AcquireOwnership() {
   ownership_pending_ = true;
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock()},
-      base::BindOnce(&AcquireEdgeOwnership, configuration_->runtime_root),
+      base::BindOnce(&AcquireEdgeOwnership, configuration_->runtime_root,
+                     configuration_->private_run_dir_for_testing),
       base::BindOnce(&EdgeService::OnOwnership, weak_factory_.GetWeakPtr(),
                      settings_revision_));
 }

@@ -24,8 +24,8 @@
 #include "base/containers/span.h"
 #include "base/environment.h"
 #include "base/files/file_path.h"
-#include "base/files/scoped_file.h"
 #include "base/files/file_util.h"
+#include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
@@ -40,6 +40,7 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
@@ -522,7 +523,9 @@ bool WokenWithin(int wake, base::TimeDelta delay) {
 
 void RunHostGateway(base::ScopedFD wake) {
   const base::FilePath root = ResolveGatewayRuntimeRoot();
-  if (!BrowserOwnsHostGateway(root) || Stopping(wake.get())) {
+  const auto run = GetPrivateRunDirectory();
+  if (!run.has_value() || !BrowserOwnsHostGateway(root) ||
+      Stopping(wake.get())) {
     return;
   }
 #if BUILDFLAG(IS_MAC)
@@ -560,7 +563,7 @@ void RunHostGateway(base::ScopedFD wake) {
   bool warned_ownership = false;
   while (!Stopping(state->wake.get())) {
     if (!next_publish.is_null() && base::TimeTicks::Now() >= next_publish) {
-      if (auto published = PublishGatewayTokens(root)) {
+      if (auto published = PublishGatewayTokens(*run)) {
         tokens = std::move(*published);
         next_publish = {};
       } else {

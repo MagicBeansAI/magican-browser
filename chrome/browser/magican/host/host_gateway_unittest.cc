@@ -15,6 +15,7 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/strings/strcat.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
 #include "chrome/browser/magican/host/host_group2.h"
@@ -38,21 +39,20 @@ TEST(HostGatewayTest, RefusesVolumesThatIgnoreOwnership) {
   const auto run = root.GetPath().AppendASCII("run");
   ASSERT_TRUE(base::CreateDirectory(run));
   ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
-  for (int ignored_check : {1, 2}) {
-    int calls = 0;
-    const auto result =
-        PublishGatewayTokens(root.GetPath(), [&](int, struct statfs* volume) {
-          volume->f_flags = ++calls == ignored_check ? MNT_IGNORE_OWNERSHIP : 0;
-          return 0;
-        });
-    ASSERT_FALSE(result.has_value());
-    EXPECT_EQ(TokenPublishError::kOwnershipIgnored, result.error());
-    EXPECT_FALSE(base::PathExists(run.AppendASCII("host-gateway.token")));
-    EXPECT_FALSE(base::PathExists(run.AppendASCII("host-imessage.token")));
-  }
-  EXPECT_FALSE(PublishGatewayTokens(root.GetPath(), [](int, struct statfs*) {
-                 return -1;
-               }).has_value());
+  const auto result = PublishGatewayTokens(
+      base::MakeAbsoluteFilePath(run), [](int, struct statfs* volume) {
+        volume->f_flags = MNT_IGNORE_OWNERSHIP;
+        return 0;
+      });
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(TokenPublishError::kOwnershipIgnored, result.error());
+  EXPECT_FALSE(base::PathExists(run.AppendASCII("host-gateway.token")));
+  EXPECT_FALSE(base::PathExists(run.AppendASCII("host-imessage.token")));
+  EXPECT_FALSE(
+      PublishGatewayTokens(base::MakeAbsoluteFilePath(run), [](int,
+                                                               struct statfs*) {
+        return -1;
+      }).has_value());
 }
 
 TEST(HostGatewayTest, ExactSingleRequestAndPartialBody) {
@@ -339,7 +339,8 @@ TEST(HostGatewayTest, FailedPublicationLeavesExemptAdmissionOpen) {
   ASSERT_TRUE(base::CreateDirectory(run));
   ASSERT_TRUE(base::SetPosixFilePermissions(run, 0770));
   EXPECT_FALSE(
-      PublishGatewayTokens(root.GetPath(), &OwnershipEnforced).has_value());
+      PublishGatewayTokens(base::MakeAbsoluteFilePath(run), &OwnershipEnforced)
+          .has_value());
 
   auto health = ParseGatewayRequestHead("GET /health HTTP/1.1\r\n\r\n");
   auto guarded = ParseGatewayRequestHead(
@@ -353,7 +354,8 @@ TEST(HostGatewayTest, FailedPublicationLeavesExemptAdmissionOpen) {
 
   ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
   EXPECT_TRUE(
-      PublishGatewayTokens(root.GetPath(), &OwnershipEnforced).has_value());
+      PublishGatewayTokens(base::MakeAbsoluteFilePath(run), &OwnershipEnforced)
+          .has_value());
 }
 
 TEST(HostGatewayTest, OperatorMarkerAndPrivateTokenRotation) {
@@ -361,17 +363,25 @@ TEST(HostGatewayTest, OperatorMarkerAndPrivateTokenRotation) {
   ASSERT_TRUE(root.CreateUniqueTempDir());
   const base::FilePath run = root.GetPath().AppendASCII("run");
   ASSERT_TRUE(base::CreateDirectory(run));
-  const auto marker = run.AppendASCII("host-gateway.owner");
-  EXPECT_FALSE(BrowserOwnsHostGateway(root.GetPath()));
+  ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
+  const auto canon = base::MakeAbsoluteFilePath(run);
+  const auto marker = canon.AppendASCII(
+      ScopedRuntimeOwnerMarker(root.GetPath(), "host-gateway.owner"));
+  EXPECT_FALSE(BrowserOwnsHostGatewayAt(root.GetPath(), canon));
   EXPECT_FALSE(base::PathExists(marker));
   ASSERT_TRUE(base::WriteFile(marker, "browser\nextra"));
-  EXPECT_FALSE(BrowserOwnsHostGateway(root.GetPath()));
+  EXPECT_FALSE(BrowserOwnsHostGatewayAt(root.GetPath(), canon));
   ASSERT_TRUE(base::WriteFile(marker, "browser\n"));
-  EXPECT_TRUE(BrowserOwnsHostGateway(root.GetPath()));
+  EXPECT_TRUE(BrowserOwnsHostGatewayAt(root.GetPath(), canon));
+  base::ScopedTempDir other_root;
+  ASSERT_TRUE(other_root.CreateUniqueTempDir());
+  EXPECT_FALSE(BrowserOwnsHostGatewayAt(other_root.GetPath(), canon));
 
-  const auto first = PublishGatewayTokens(root.GetPath(), &OwnershipEnforced);
+  const auto first =
+      PublishGatewayTokens(base::MakeAbsoluteFilePath(run), &OwnershipEnforced);
   ASSERT_TRUE(first.has_value());
-  const auto second = PublishGatewayTokens(root.GetPath(), &OwnershipEnforced);
+  const auto second =
+      PublishGatewayTokens(base::MakeAbsoluteFilePath(run), &OwnershipEnforced);
   ASSERT_TRUE(second.has_value());
   EXPECT_EQ(64u, second->host.size());
   EXPECT_EQ(64u, second->messages.size());

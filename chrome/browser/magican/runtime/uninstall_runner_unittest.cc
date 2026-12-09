@@ -695,6 +695,31 @@ TEST_F(MagicanUninstallRunnerTest, ADataFolderAboveTheRegisteredRootKeepsRun) {
   EXPECT_TRUE(StillProtected());
 }
 
+TEST_F(MagicanUninstallRunnerTest, ProtectsRegisteredIpcAfterOverrideChanges) {
+  // A short home also keeps the registered socket within the Darwin limit.
+  const base::FilePath data = home_.Append("d");
+  const base::FilePath previous = data.Append("i");
+  const base::FilePath current = home_.Append("new-ipc");
+  Write(previous.Append("active"), "fixture");
+  Write(data.Append("other.txt"), "delete");
+  context_.roots =
+      UninstallRootsFor(home_, support_, base::FilePath(), current);
+  WriteManifest(ContainerInstallManifest(
+      "2026-12-02T00:00:00Z", "Docker", "ghcr.io/o/app:latest", "magician",
+      PreExistingState{false, false, false, false}, true, data));
+  const auto registration = RenderMacosService(context_.install_prefix, notes_,
+                                               {}, "/usr/bin:/bin", previous);
+  ASSERT_EQ(PrivateRunDirFromPlist(registration), previous);
+  Write(context_.service_plist, registration);
+
+  auto paths = UninstallDataPaths(context_);
+  ASSERT_TRUE(paths.has_value());
+  EXPECT_EQ(*paths, std::vector<std::string>({data.value()}));
+  Run(kUninstallOnlyData);
+  EXPECT_TRUE(base::PathExists(previous.Append("active")));
+  EXPECT_FALSE(base::PathExists(data.Append("other.txt")));
+}
+
 // A service that predates Desktop is never touched.
 TEST_F(MagicanUninstallRunnerTest, OnlyDataLeavesAForeignServiceRunning) {
   WriteManifest(NativeManifest(/*service_ours=*/false));

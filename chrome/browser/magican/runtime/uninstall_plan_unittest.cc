@@ -262,7 +262,9 @@ class MagicanUninstallPathsTest : public testing::Test {
     Write(support_.Append("app-owners").Append("active-owner"), "browser");
     bundle_ = home_.Append("Applications").Append("Magican.app");
     ASSERT_TRUE(base::CreateDirectory(bundle_.Append("Contents")));
-    roots_ = UninstallRootsFor(home_, support_, bundle_);
+    run_ = home_.Append("runtime override");
+    ASSERT_TRUE(base::CreateDirectory(run_));
+    roots_ = UninstallRootsFor(home_, support_, bundle_, run_);
   }
 
   void Write(const base::FilePath& path, std::string_view contents) {
@@ -276,13 +278,14 @@ class MagicanUninstallPathsTest : public testing::Test {
   base::FilePath outside_;
   base::FilePath support_;
   base::FilePath bundle_;
+  base::FilePath run_;
   UninstallRoots roots_;
 };
 
 TEST_F(MagicanUninstallPathsTest, RootsAreTheHomeAndTheNeverDeletedPaths) {
   EXPECT_EQ(roots_.home, home_);
   for (const base::FilePath& kept :
-       {support_.Append("run"), support_.Append("app-owners"), bundle_}) {
+       {support_.Append("run"), support_.Append("app-owners"), bundle_, run_}) {
     EXPECT_TRUE(std::ranges::contains(roots_.protected_paths, kept)) << kept;
   }
 }

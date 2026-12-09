@@ -22,6 +22,7 @@
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/desktop_retire/retire_files.h"
 #include "chrome/browser/magican/desktop_retire/retire_mac.h"
 #include "chrome/browser/magican/desktop_retire/retire_plan.h"
 #include "chrome/browser/magican/desktop_retire/retire_runner.h"
@@ -71,7 +72,22 @@ RetirePaths CurrentPaths() {
       base::apple::OuterBundlePath(), env->GetVar(kQuitMarkerVar));
 }
 
+void MigrateOwnerMarkersOnStartup() {
+  // TODO: Remove the legacy import after the cutover release.
+  const RetirePaths paths = CurrentPaths();
+  if (FlowSuppressed(ReadRecord(paths.support))) {
+    return;
+  }
+  MigrateLegacyOwnerMarker(OwnerMarker::kRuntimeLifecycle, paths.support,
+                           paths.run);
+  MigrateLegacyOwnerMarker(OwnerMarker::kHostGateway, paths.runtime_root,
+                           paths.run);
+  MigrateLegacyOwnerMarker(OwnerMarker::kEdgeClient, paths.runtime_root,
+                           paths.run);
+}
+
 FirstPass RunFirstPass(BundleProbe probe) {
+  MigrateOwnerMarkersOnStartup();
   FirstPass pass;
   pass.paths = CurrentPaths();
   if (pass.paths.home.empty()) {
@@ -190,7 +206,14 @@ void MaybeStart(base::OnceClosure start_owned_services,
       *base::CommandLine::ForCurrentProcess();
   if (command_line.HasSwitch(kKeepDesktopSwitch) ||
       !base::FeatureList::IsEnabled(chrome::features::kMagicanRetireDesktop)) {
-    std::move(start_owned_services).Run();
+    if (command_line.HasSwitch(kKeepDesktopSwitch)) {
+      std::move(start_owned_services).Run();
+    } else {
+      base::ThreadPool::PostTaskAndReply(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&MigrateOwnerMarkersOnStartup),
+          std::move(start_owned_services));
+    }
     return;
   }
   auto start =

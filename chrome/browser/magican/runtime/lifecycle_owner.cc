@@ -28,6 +28,8 @@
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/threading/scoped_blocking_call.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
+#include "url/gurl.h"
 
 namespace magican::runtime {
 namespace {
@@ -86,13 +88,6 @@ base::ScopedFD OpenRunDirectory(
 
 }  // namespace
 
-base::ScopedFD OpenCheckedRunDirectory(
-    const base::FilePath& support_dir,
-    base::FunctionRef<int(int, struct statfs*)> stat_volume) {
-  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  return OpenRunDirectory(support_dir, stat_volume);
-}
-
 bool MarkerNamesBrowser(std::string_view contents) {
   return contents == "browser" || contents == "browser\n" ||
          contents == "browser\r\n";
@@ -102,7 +97,30 @@ bool BrowserOwnsRuntimeLifecycle(
     const base::FilePath& support_dir,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  const base::ScopedFD run = OpenRunDirectory(support_dir, stat_volume);
+  if (!support_dir.IsAbsolute()) {
+    return false;
+  }
+  const auto path = GetPrivateRunDirectory();
+  if (!path.has_value()) {
+    return false;
+  }
+  auto current = OpenPrivateRunDirectory(*path);
+  base::ScopedFD run;
+  if (current.has_value()) {
+    struct stat entry = {};
+    if (fstatat(current->get(), kLifecycleOwnerMarker, &entry,
+                AT_SYMLINK_NOFOLLOW) == 0) {
+      run = std::move(*current);
+    } else if (errno != ENOENT) {
+      return false;
+    }
+  } else if (current.error() != RunDirError::kMissing) {
+    return false;
+  }
+  // TODO: Remove the checked legacy owner read after the cutover release.
+  if (!run.is_valid()) {
+    run = OpenRunDirectory(support_dir, stat_volume);
+  }
   if (!run.is_valid()) {
     return false;
   }
@@ -141,21 +159,20 @@ bool ShouldRelay(bool browser_owns_lifecycle, RunLockResult lock) {
 
 namespace {
 
-// <support>/run/<name>, opened with the owner marker's checks and held
-// with an exclusive non-blocking flock.
+// Held with an exclusive non-blocking flock in the private run directory.
 RunLockResult TakeRunLock(
-    const base::FilePath& support_dir,
+    const base::FilePath& run_path,
     const char* name,
     base::ScopedFD* lock,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  const base::ScopedFD run = OpenRunDirectory(support_dir, stat_volume);
-  if (!run.is_valid()) {
+  const auto run = OpenPrivateRunDirectory(run_path, RunDirMode::kCreate);
+  if (!run.has_value()) {
     return RunLockResult::kRefused;
   }
   // O_NONBLOCK: a FIFO planted under the lock's name must not hang the open.
   base::ScopedFD file(HANDLE_EINTR(
-      openat(run.get(), name,
+      openat(run->get(), name,
              O_RDONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600)));
   struct stat info = {};
   if (!file.is_valid() || fstat(file.get(), &info) != 0 ||
@@ -174,17 +191,17 @@ RunLockResult TakeRunLock(
 }  // namespace
 
 RunLockResult TakeHostRelayLock(
-    const base::FilePath& support_dir,
+    const base::FilePath& run_path,
     base::ScopedFD* lock,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {
-  return TakeRunLock(support_dir, kHostRelayLock, lock, stat_volume);
+  return TakeRunLock(run_path, kHostRelayLock, lock, stat_volume);
 }
 
 RunLockResult TakeRuntimeLifecycleLease(
-    const base::FilePath& support_dir,
+    const base::FilePath& run_path,
     base::ScopedFD* lease,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {
-  return TakeRunLock(support_dir, kRuntimeLifecycleLease, lease, stat_volume);
+  return TakeRunLock(run_path, kRuntimeLifecycleLease, lease, stat_volume);
 }
 
 MutationAdmission DecideMutation(bool browser_owns_lifecycle,
@@ -220,21 +237,12 @@ std::string_view MutationRefusalText(MutationAdmission admission) {
 namespace {
 
 std::optional<std::string> ReadPrivateRunToken(
-    const base::FilePath& runtime_root,
+    int run,
     const char* filename,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {
-  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  const base::ScopedFD root = OpenAbsoluteDirectory(runtime_root);
-  if (!root.is_valid() || !OwnershipEnforced(root.get(), stat_volume)) {
-    return std::nullopt;
-  }
-  const base::ScopedFD run = OpenRunIn(root.get(), stat_volume);
-  if (!run.is_valid()) {
-    return std::nullopt;
-  }
   // O_NONBLOCK: a FIFO planted under the token's name must not hang the read.
-  base::ScopedFD file(HANDLE_EINTR(openat(
-      run.get(), filename, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)));
+  base::ScopedFD file(HANDLE_EINTR(
+      openat(run, filename, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)));
   struct stat info = {};
   if (!file.is_valid() || fstat(file.get(), &info) != 0 ||
       !S_ISREG(info.st_mode) || info.st_uid != geteuid() ||
@@ -262,12 +270,42 @@ std::optional<std::string> ReadPrivateRunToken(
 std::optional<std::string> ReadHostGatewayToken(
     const base::FilePath& runtime_root,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {
-  return ReadPrivateRunToken(runtime_root, kHostGatewayTokenFile, stat_volume);
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  if (!runtime_root.IsAbsolute()) {
+    return std::nullopt;
+  }
+  const auto path = GetPrivateRunDirectory();
+  if (!path.has_value()) {
+    return std::nullopt;
+  }
+  auto canonical = OpenPrivateRunDirectory(*path, RunDirMode::kExisting);
+  if (canonical.has_value()) {
+    struct stat info = {};
+    if (fstatat(canonical->get(), kHostGatewayTokenFile, &info,
+                AT_SYMLINK_NOFOLLOW) == 0 ||
+        errno != ENOENT) {
+      return ReadPrivateRunToken(canonical->get(), kHostGatewayTokenFile,
+                                 stat_volume);
+    }
+  } else if (canonical.error() != RunDirError::kMissing) {
+    return std::nullopt;
+  }
+  // TODO: Remove the checked legacy token read in the release after cutover.
+  const auto root = OpenAbsoluteDirectory(runtime_root);
+  if (!root.is_valid() || !OwnershipEnforced(root.get(), stat_volume)) {
+    return std::nullopt;
+  }
+  const auto legacy = OpenRunIn(root.get(), stat_volume);
+  return legacy.is_valid()
+             ? ReadPrivateRunToken(legacy.get(), kHostGatewayTokenFile,
+                                   stat_volume)
+             : std::nullopt;
 }
 
 namespace {
 
 constexpr char kEnrollmentProofFile[] = "setup-enrollment.proof";
+constexpr char kEnrollmentStatusFile[] = "setup-enrollment.status";
 constexpr size_t kMaxEnrollmentMessage = 16 * 1024;
 constexpr char kEnrollmentUnavailable[] =
     "Could not authenticate the local Magician enrollment socket.";
@@ -278,30 +316,87 @@ bool OwnedSocket(int dir, struct stat* info) {
          (info->st_mode & 07777) == 0600;
 }
 
-bool ConnectEnrollmentSocket(int fd, const sockaddr_un& address) {
+// A loopback refusal is the only absence evidence for a TCP listener.
+int ConnectWithDeadline(int fd, const sockaddr* address, socklen_t size) {
   const int flags = fcntl(fd, F_GETFL);
   if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-    return false;
+    return errno;
   }
-  if (connect(fd, reinterpret_cast<const sockaddr*>(&address),
-              sizeof(address)) != 0) {
+  if (connect(fd, address, size) != 0) {
     if (errno != EINPROGRESS) {
-      return false;
+      return errno;
     }
     pollfd waiting{fd, POLLOUT, 0};
-    if (HANDLE_EINTR(poll(&waiting, 1, 3000)) != 1) {
-      return false;
+    if (HANDLE_EINTR(poll(&waiting, 1, 1500)) != 1) {
+      return ETIMEDOUT;
     }
     int error = 0;
-    socklen_t size = sizeof(error);
-    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) != 0 || error) {
-      return false;
+    socklen_t error_size = sizeof(error);
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &error_size) != 0) {
+      return errno;
     }
+    if (error) {
+      return error;
+    }
+  }
+  return fcntl(fd, F_SETFL, flags) == 0 ? 0 : errno;
+}
+
+int ProbeLoopbackListener(const sockaddr* address, socklen_t size) {
+  const base::ScopedFD fd(socket(address->sa_family, SOCK_STREAM, 0));
+  if (!fd.is_valid() || fcntl(fd.get(), F_SETFD, FD_CLOEXEC) != 0) {
+    return errno;
+  }
+  return ConnectWithDeadline(fd.get(), address, size);
+}
+
+// Credentials still carry the selected origin. If localhost only has one
+// reachable family, the engine must attest that particular local listener.
+// With two reachable families, both must belong to the same engine.
+base::expected<std::string_view, std::string> LocalhostListener(
+    std::string_view origin) {
+  const GURL url(origin);
+  if (url.host() != "localhost") {
+    return std::string_view();
+  }
+  const int port = url.EffectiveIntPort();
+  if (port <= 0 || port > 65535) {
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  sockaddr_in v4 = {};
+  v4.sin_len = sizeof(v4);
+  v4.sin_family = AF_INET;
+  v4.sin_port = htons(static_cast<uint16_t>(port));
+  v4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  sockaddr_in6 v6 = {};
+  v6.sin6_len = sizeof(v6);
+  v6.sin6_family = AF_INET6;
+  v6.sin6_port = v4.sin_port;
+  v6.sin6_addr = in6addr_loopback;
+  const int ipv4 =
+      ProbeLoopbackListener(reinterpret_cast<const sockaddr*>(&v4), sizeof(v4));
+  const int ipv6 =
+      ProbeLoopbackListener(reinterpret_cast<const sockaddr*>(&v6), sizeof(v6));
+  if (ipv4 == 0 && ipv6 == 0) {
+    return std::string_view();
+  }
+  if (ipv4 == 0 && (ipv6 == ECONNREFUSED || ipv6 == EAFNOSUPPORT)) {
+    return std::string_view("127.0.0.1");
+  }
+  if (ipv6 == 0 && (ipv4 == ECONNREFUSED || ipv4 == EAFNOSUPPORT)) {
+    return std::string_view("::1");
+  }
+  return base::unexpected(std::string(kEnrollmentUnavailable));
+}
+
+bool ConnectEnrollmentSocket(int fd, const sockaddr_un& address) {
+  if (ConnectWithDeadline(fd, reinterpret_cast<const sockaddr*>(&address),
+                          sizeof(address)) != 0) {
+    return false;
   }
   const timeval timeout{5, 0};
   const int no_sigpipe = 1;
-  return fcntl(fd, F_SETFL, flags) == 0 &&
-         fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 &&
+  return fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 &&
          setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
                     sizeof(no_sigpipe)) == 0 &&
          setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) ==
@@ -323,34 +418,41 @@ bool TransferEnrollmentBytes(int fd, base::span<uint8_t> buffer, bool send) {
   return true;
 }
 
-}  // namespace
-
-base::expected<std::optional<std::string>, std::string> SignInOverSetupSocket(
-    const base::FilePath& runtime_root,
-    std::string_view origin,
-    std::string_view login_json) {
-  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  const base::ScopedFD root = OpenAbsoluteDirectory(runtime_root);
-  if (!root.is_valid()) {
-    return base::unexpected(std::string(kEnrollmentUnavailable));
-  }
-  struct stat run_info = {};
-  if (fstatat(root.get(), "run", &run_info, AT_SYMLINK_NOFOLLOW) != 0 &&
-      errno == ENOENT) {
+std::optional<std::string> ExchangeEnrollmentFrame(int fd,
+                                                   std::string message) {
+  if (message.empty() || message.size() > kMaxEnrollmentMessage) {
+    std::ranges::fill(message, '\0');
     return std::nullopt;
   }
-  const base::ScopedFD run = OpenRunIn(root.get(), &fstatfs);
-  if (!run.is_valid()) {
-    return base::unexpected(std::string(kEnrollmentUnavailable));
+  uint32_t size = htonl(static_cast<uint32_t>(message.size()));
+  const bool sent =
+      TransferEnrollmentBytes(fd, base::byte_span_from_ref(size), true) &&
+      TransferEnrollmentBytes(fd, base::as_writable_byte_span(message), true);
+  std::ranges::fill(message, '\0');
+  if (!sent ||
+      !TransferEnrollmentBytes(fd, base::byte_span_from_ref(size), false)) {
+    return std::nullopt;
   }
-  struct stat proof_info = {};
-  if (fstatat(run.get(), kEnrollmentProofFile, &proof_info,
-              AT_SYMLINK_NOFOLLOW) != 0) {
-    if (errno == ENOENT) {
-      return std::nullopt;
-    }
-    return base::unexpected(std::string(kEnrollmentUnavailable));
+  const auto length = ntohl(size);
+  if (length == 0 || length > kMaxEnrollmentMessage) {
+    return std::nullopt;
   }
+  std::string response(length, '\0');
+  if (!TransferEnrollmentBytes(fd, base::as_writable_byte_span(response),
+                               false)) {
+    std::ranges::fill(response, '\0');
+    return std::nullopt;
+  }
+  return response;
+}
+
+base::expected<credential::LocalEnrollmentResult, std::string> SignInAt(
+    const base::FilePath& run_path,
+    const base::ScopedFD& run,
+    const std::optional<std::string>& launch,
+    std::string_view origin,
+    std::string_view login_json) {
+  std::string_view listener;
   const base::ScopedFD dir(HANDLE_EINTR(openat(
       run.get(), "enroll", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
   struct stat dir_info = {};
@@ -362,15 +464,14 @@ base::expected<std::optional<std::string>, std::string> SignInOverSetupSocket(
       !OwnedSocket(dir.get(), &before)) {
     return base::unexpected(std::string(kEnrollmentUnavailable));
   }
-  const std::string path =
-      runtime_root.Append("run").Append("enroll").Append("s").value();
+  const auto path = PrivateRunSocketPath(run_path, "enroll/s");
   sockaddr_un address = {};
   address.sun_family = AF_UNIX;
   address.sun_len = sizeof(address);
-  if (path.size() >= sizeof(address.sun_path)) {
+  if (!path.has_value()) {
     return base::unexpected(std::string(kEnrollmentUnavailable));
   }
-  base::span(address.sun_path).copy_prefix_from(base::span(path));
+  base::span(address.sun_path).copy_prefix_from(base::span(path->value()));
   base::ScopedFD socket_fd(socket(AF_UNIX, SOCK_STREAM, 0));
   uid_t peer = 0;
   gid_t peer_group = 0;
@@ -382,8 +483,52 @@ base::expected<std::optional<std::string>, std::string> SignInOverSetupSocket(
     return base::unexpected(std::string(kEnrollmentUnavailable));
   }
 
-  auto proof =
-      ReadPrivateRunToken(runtime_root, kEnrollmentProofFile, &fstatfs);
+  // Check the pathname reached the pinned directory as well as the socket
+  // leaf. A replacement directory does not inherit the original authority.
+  const auto opened = OpenAbsoluteDirectory(run_path.Append("enroll"));
+  struct stat current_dir = {};
+  if (!opened.is_valid() || fstat(opened.get(), &current_dir) != 0 ||
+      current_dir.st_dev != dir_info.st_dev ||
+      current_dir.st_ino != dir_info.st_ino) {
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+
+  if (launch) {
+    const auto pinned = LocalhostListener(origin);
+    if (!pinned.has_value()) {
+      return base::unexpected(pinned.error());
+    }
+    listener = *pinned;
+    base::DictValue request;
+    request.Set("launch", *launch);
+    request.Set("origin", origin);
+    if (!listener.empty()) {
+      request.Set("listener", listener);
+    }
+    auto probe = base::WriteJson(request);
+    auto response =
+        probe ? ExchangeEnrollmentFrame(socket_fd.get(), std::move(*probe))
+              : std::nullopt;
+    auto status =
+        response ? base::JSONReader::ReadDict(*response, base::JSON_PARSE_RFC)
+                 : std::nullopt;
+    const std::string* state =
+        status ? status->FindString("enrollment") : nullptr;
+    if (state && *state == "closed") {
+      // An empty listener in a localhost probe required the engine to
+      // attest both families. Choose the attested IPv4 address in that case.
+      if (GURL(origin).host() == "localhost" && listener.empty()) {
+        listener = "127.0.0.1";
+      }
+      return credential::LocalEnrollmentResult{
+          .reply = std::nullopt, .verified_http_host = std::string(listener)};
+    }
+    if (!state || *state != "open") {
+      return base::unexpected(std::string(kEnrollmentUnavailable));
+    }
+  }
+
+  auto proof = ReadPrivateRunToken(run.get(), kEnrollmentProofFile, &fstatfs);
   auto payload = base::JSONReader::ReadDict(login_json, base::JSON_PARSE_RFC);
   if (!proof || !payload) {
     return base::unexpected(std::string(kEnrollmentUnavailable));
@@ -396,31 +541,95 @@ base::expected<std::optional<std::string>, std::string> SignInOverSetupSocket(
   if (auto* password = payload->FindString("password")) {
     std::ranges::fill(*password, '\0');
   }
-  if (!outbound || outbound->size() > kMaxEnrollmentMessage) {
+  auto reply =
+      outbound ? ExchangeEnrollmentFrame(socket_fd.get(), std::move(*outbound))
+               : std::nullopt;
+  if (!reply) {
     return base::unexpected(std::string(kEnrollmentUnavailable));
   }
-  uint32_t size = htonl(static_cast<uint32_t>(outbound->size()));
-  const bool sent =
-      TransferEnrollmentBytes(socket_fd.get(), base::byte_span_from_ref(size),
-                              true) &&
-      TransferEnrollmentBytes(socket_fd.get(),
-                              base::as_writable_byte_span(*outbound), true);
-  std::ranges::fill(*outbound, '\0');
-  if (!sent || !TransferEnrollmentBytes(
-                   socket_fd.get(), base::byte_span_from_ref(size), false)) {
+  return credential::LocalEnrollmentResult{.reply = std::move(reply),
+                                           .verified_http_host = {}};
+}
+
+}  // namespace
+
+base::expected<credential::LocalEnrollmentResult, std::string>
+SignInOverSetupSocketAt(const base::FilePath& runtime_root,
+                        const base::FilePath& run_path,
+                        std::string_view origin,
+                        std::string_view login_json,
+                        bool verified_container) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  if (verified_container) {
+    // The managed publish check in Settings verifies the IPv4 host route.
+    return credential::LocalEnrollmentResult{.reply = std::nullopt,
+                                             .verified_http_host = "127.0.0.1"};
+  }
+  const auto canonical = OpenPrivateRunDirectory(run_path);
+  struct stat info = {};
+  if (canonical.has_value()) {
+    if (fstatat(canonical->get(), kEnrollmentStatusFile, &info,
+                AT_SYMLINK_NOFOLLOW) == 0) {
+      auto launch = ReadPrivateRunToken(canonical->get(), kEnrollmentStatusFile,
+                                        &fstatfs);
+      if (!launch) {
+        return base::unexpected(std::string(kEnrollmentUnavailable));
+      }
+      return SignInAt(run_path, *canonical, launch, origin, login_json);
+    }
+    if (errno != ENOENT ||
+        fstatat(canonical->get(), kEnrollmentProofFile, &info,
+                AT_SYMLINK_NOFOLLOW) == 0 ||
+        errno != ENOENT) {
+      return base::unexpected(std::string(kEnrollmentUnavailable));
+    }
+    const base::ScopedFD enrollment(
+        openat(canonical->get(), "enroll",
+               O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    if (enrollment.is_valid()) {
+      if (fstatat(enrollment.get(), "s", &info, AT_SYMLINK_NOFOLLOW) == 0 ||
+          errno != ENOENT) {
+        return base::unexpected(std::string(kEnrollmentUnavailable));
+      }
+    } else if (errno != ENOENT) {
+      return base::unexpected(std::string(kEnrollmentUnavailable));
+    }
+  } else if (canonical.error() != RunDirError::kMissing) {
     return base::unexpected(std::string(kEnrollmentUnavailable));
   }
-  const auto length = ntohl(size);
-  if (length == 0 || length > kMaxEnrollmentMessage) {
+
+  // TODO: Remove the checked legacy enrollment read after the cutover release.
+  const base::ScopedFD root = OpenAbsoluteDirectory(runtime_root);
+  if (!root.is_valid()) {
     return base::unexpected(std::string(kEnrollmentUnavailable));
   }
-  std::string response(length, '\0');
-  if (!TransferEnrollmentBytes(socket_fd.get(),
-                               base::as_writable_byte_span(response), false)) {
-    std::ranges::fill(response, '\0');
+  if (fstatat(root.get(), "run", &info, AT_SYMLINK_NOFOLLOW) != 0 &&
+      errno == ENOENT) {
+    return credential::LocalEnrollmentResult();
+  }
+  const base::ScopedFD run = OpenRunIn(root.get(), &fstatfs);
+  if (!run.is_valid()) {
     return base::unexpected(std::string(kEnrollmentUnavailable));
   }
-  return std::make_optional(std::move(response));
+  if (fstatat(run.get(), kEnrollmentProofFile, &info, AT_SYMLINK_NOFOLLOW) !=
+      0) {
+    if (errno == ENOENT) {
+      return credential::LocalEnrollmentResult();
+    }
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  return SignInAt(runtime_root.Append("run"), run, std::nullopt, origin,
+                  login_json);
+}
+
+base::expected<credential::LocalEnrollmentResult, std::string>
+SignInOverSetupSocket(const base::FilePath& runtime_root,
+                      std::string_view origin,
+                      std::string_view login_json,
+                      bool verified_container) {
+  return SignInOverSetupSocketAt(
+      runtime_root, GetPrivateRunDirectory().value_or(base::FilePath()), origin,
+      login_json, verified_container);
 }
 
 bool IsHostGatewayToken(std::string_view token) {

@@ -27,10 +27,6 @@ std::string_view CurrentOsName();
 base::FilePath ConfigPathForHome(const base::FilePath& home,
                                  std::string_view os);
 
-// <support dir>/run/settings.sock. Same support dir as ConfigPathForHome.
-base::FilePath SettingsSocketForHome(const base::FilePath& home,
-                                     std::string_view os);
-
 // A missing file (POSIX ENOENT) is an empty document, not an error. ENOTDIR
 // is kIo: a parent component is not a directory, which is not an absent
 // file. A file over the cap is kTooLarge. A short read is kIo and the bytes

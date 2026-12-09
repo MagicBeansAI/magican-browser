@@ -925,11 +925,18 @@ std::vector<std::string> PublishedPortsArgs(ContainerTool tool,
 PublishedPortsRecord ParsePublishedPortsRecord(
     ContainerTool tool,
     std::string_view out,
-    base::span<const ContainerPublish> expected) {
-  const std::optional<std::vector<PortBinding>> bindings =
+    base::span<const ContainerPublish> expected,
+    std::optional<uint16_t> require_known_address_for) {
+  std::optional<std::vector<PortBinding>> bindings =
       tool == ContainerTool::kDocker ? DockerBindings(out) : AppleBindings(out);
   if (!bindings) {
     return PublishedPortsRecord();
+  }
+  if (require_known_address_for) {
+    std::erase_if(*bindings, [port = *require_known_address_for](
+                                 const PortBinding& binding) {
+      return binding.host_port == port && binding.host == BindingHost::kUnknown;
+    });
   }
   return RecordOf(*bindings, expected);
 }
@@ -951,7 +958,8 @@ PublishedPorts ParseApplePublishedPorts(
 PublishedPortsRecord ReadPublishedPorts(
     ContainerCli& cli,
     std::string_view name,
-    base::span<const ContainerPublish> expected) {
+    base::span<const ContainerPublish> expected,
+    std::optional<uint16_t> require_known_address_for) {
   if (name.empty()) {
     return PublishedPortsRecord();
   }
@@ -960,7 +968,8 @@ PublishedPortsRecord ReadPublishedPorts(
   if (!result.success()) {
     return PublishedPortsRecord();
   }
-  return ParsePublishedPortsRecord(cli.tool(), result.out, expected);
+  return ParsePublishedPortsRecord(cli.tool(), result.out, expected,
+                                   require_known_address_for);
 }
 
 ManagedContainerStatus ReadManagedContainerStatus(ContainerCli& cli,
@@ -1130,13 +1139,20 @@ bool CoveredOnLoopbackOnly(ContainerCli& cli, const RuntimeConfig& config) {
 
 }  // namespace
 
-ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
-                                                const RuntimeConfig& config,
-                                                PortOps& ports) {
+ContainerStartResult CheckRunningContainerPorts(
+    ContainerCli& cli,
+    const RuntimeConfig& config,
+    PortOps& ports,
+    bool require_verified_ipv4_api) {
   ContainerStartResult start;
   const std::array<ContainerPublish, 2> publishes = ContainerPublishes(config);
+  // Legacy address-less records may still report the runtime as running.
+  // They cannot attest where the API is published for password delivery.
+  const std::optional<uint16_t> known_api_port =
+      require_verified_ipv4_api ? std::make_optional(config.magician_port)
+                                : std::nullopt;
   const PublishedPortsRecord record =
-      ReadPublishedPorts(cli, config.container_name, publishes);
+      ReadPublishedPorts(cli, config.container_name, publishes, known_api_port);
   switch (record.state) {
     case PublishedPorts::kCovered:
       break;

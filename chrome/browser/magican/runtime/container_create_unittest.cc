@@ -975,7 +975,7 @@ class MagicanContainerEnvSweepTest : public testing::Test {
  protected:
   void SetUp() override {
     ASSERT_TRUE(support_.CreateUniqueTempDir());
-    run_ = support_.GetPath().Append("run");
+    run_ = base::MakeAbsoluteFilePath(support_.GetPath()).Append("run");
     ASSERT_TRUE(base::CreateDirectory(run_));
     ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0700));
   }
@@ -1004,7 +1004,7 @@ TEST_F(MagicanContainerEnvSweepTest, SweepRemovesLeftoversAndNothingElse) {
   ASSERT_TRUE(base::WriteFile(relay_lock, ""));
   const base::FilePath other = run_.Append("keep");
   ASSERT_TRUE(base::CreateDirectory(other));
-  EXPECT_TRUE(SweepStaleContainerEnvFiles(support_.GetPath()));
+  EXPECT_TRUE(SweepStaleContainerEnvFiles(run_));
   EXPECT_FALSE(base::PathExists(first));
   EXPECT_FALSE(base::PathExists(second));
   EXPECT_TRUE(base::PathExists(relay_lock));
@@ -1014,9 +1014,8 @@ TEST_F(MagicanContainerEnvSweepTest, SweepRemovesLeftoversAndNothingElse) {
 TEST_F(MagicanContainerEnvSweepTest, SweepRefusesASharedRunDirectory) {
   const base::FilePath leftover = Leftover(run_, "dead");
   ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0770));
-  EXPECT_TRUE(SweepStaleContainerEnvFiles(support_.GetPath()));
-  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(support_.GetPath()),
-            EnvSweepResult::kDone);
+  EXPECT_TRUE(SweepStaleContainerEnvFiles(run_));
+  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(run_), EnvSweepResult::kDone);
   EXPECT_TRUE(base::PathExists(leftover.Append(kContainerEnvFileName)));
 }
 
@@ -1032,20 +1031,20 @@ TEST(MagicanContainerEnvSweep, SweepNeverFollowsASymlinkedRunDirectory) {
   ASSERT_TRUE(base::WriteFile(target.Append(kContainerEnvFileName), "keep"));
   ASSERT_TRUE(base::CreateSymbolicLink(elsewhere.GetPath(),
                                        support.GetPath().Append("run")));
-  EXPECT_TRUE(SweepStaleContainerEnvFiles(support.GetPath()));
-  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(support.GetPath()),
+  EXPECT_TRUE(SweepStaleContainerEnvFiles(
+      base::MakeAbsoluteFilePath(support.GetPath()).Append("run")));
+  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(
+                base::MakeAbsoluteFilePath(support.GetPath()).Append("run")),
             EnvSweepResult::kDone);
   EXPECT_TRUE(base::PathExists(target.Append(kContainerEnvFileName)));
 }
 
 TEST_F(MagicanContainerEnvSweepTest, StartupSweepTakesAndReleasesTheLease) {
   const base::FilePath leftover = Leftover(run_, "crashed");
-  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(support_.GetPath()),
-            EnvSweepResult::kDone);
+  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(run_), EnvSweepResult::kDone);
   EXPECT_FALSE(base::PathExists(leftover));
   base::ScopedFD lease;
-  EXPECT_EQ(TakeRuntimeLifecycleLease(support_.GetPath(), &lease),
-            RunLockResult::kTaken);
+  EXPECT_EQ(TakeRuntimeLifecycleLease(run_, &lease), RunLockResult::kTaken);
 }
 
 // Another browser process's create in flight holds the lease, and the file
@@ -1057,15 +1056,13 @@ TEST_F(MagicanContainerEnvSweepTest, StartupSweepLeavesAHeldLeaseAlone) {
   ASSERT_TRUE(base::TouchFile(in_flight, long_ago, long_ago));
   {
     base::ScopedFD lease;
-    ASSERT_EQ(TakeRuntimeLifecycleLease(support_.GetPath(), &lease),
-              RunLockResult::kTaken);
-    EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(support_.GetPath()),
+    ASSERT_EQ(TakeRuntimeLifecycleLease(run_, &lease), RunLockResult::kTaken);
+    EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(run_),
               EnvSweepResult::kRetryLater);
     EXPECT_TRUE(base::PathExists(in_flight.Append(kContainerEnvFileName)));
   }
   // The retry, once the lease is free.
-  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(support_.GetPath()),
-            EnvSweepResult::kDone);
+  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(run_), EnvSweepResult::kDone);
   EXPECT_FALSE(base::PathExists(in_flight));
 }
 
@@ -1073,8 +1070,7 @@ TEST_F(MagicanContainerEnvSweepTest, StartupSweepLeavesAHeldLeaseAlone) {
 // the lease, so the leftover is its own and goes at once, however young.
 TEST_F(MagicanContainerEnvSweepTest, StartupSweepTakesAYoungLeftover) {
   const base::FilePath young = Leftover(run_, "crashed-just-now");
-  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(support_.GetPath()),
-            EnvSweepResult::kDone);
+  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(run_), EnvSweepResult::kDone);
   EXPECT_FALSE(base::PathExists(young));
   EXPECT_TRUE(base::PathExists(run_.Append(kRuntimeLifecycleLease)));
 }
@@ -1085,12 +1081,11 @@ TEST_F(MagicanContainerEnvSweepTest, AFailedUnlinkAsksForARetry) {
       run_.Append(std::string(kContainerEnvDirPrefix) + "stuck");
   // unlink() refuses a directory, so an `env` that is one cannot go.
   ASSERT_TRUE(base::CreateDirectory(stuck.Append(kContainerEnvFileName)));
-  EXPECT_FALSE(SweepStaleContainerEnvFiles(support_.GetPath()));
-  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(support_.GetPath()),
+  EXPECT_FALSE(SweepStaleContainerEnvFiles(run_));
+  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(run_),
             EnvSweepResult::kRetryLater);
   ASSERT_TRUE(base::DeleteFile(stuck.Append(kContainerEnvFileName)));
-  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(support_.GetPath()),
-            EnvSweepResult::kDone);
+  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(run_), EnvSweepResult::kDone);
   EXPECT_FALSE(base::PathExists(stuck));
 }
 
@@ -1099,41 +1094,39 @@ TEST_F(MagicanContainerEnvSweepTest, AFailedUnlinkAsksForARetry) {
 TEST_F(MagicanContainerEnvSweepTest, RetryRequestsShareOneChain) {
   base::test::TaskEnvironment environment(
       base::test::TaskEnvironment::TimeSource::MOCK_TIME);
-  const base::FilePath support = support_.GetPath();
   const base::FilePath stuck =
       run_.Append(std::string(kContainerEnvDirPrefix) + "stuck");
   ASSERT_TRUE(base::CreateDirectory(stuck.Append(kContainerEnvFileName)));
   for (int i = 0; i < 3; ++i) {
-    ScheduleContainerEnvSweep(support);
+    ScheduleContainerEnvSweep(run_);
   }
-  EXPECT_EQ(ContainerEnvSweepRunsForTesting(support), 0);
+  EXPECT_EQ(ContainerEnvSweepRunsForTesting(run_), 0);
   environment.FastForwardBy(kEnvSweepRetryDelay);
-  EXPECT_EQ(ContainerEnvSweepRunsForTesting(support), 1);
+  EXPECT_EQ(ContainerEnvSweepRunsForTesting(run_), 1);
 
   // The leftover still cannot go; a request tops the chain up.
-  ScheduleContainerEnvSweep(support);
+  ScheduleContainerEnvSweep(run_);
   environment.FastForwardBy(kEnvSweepRetryDelay);
-  EXPECT_EQ(ContainerEnvSweepRunsForTesting(support), 2);
+  EXPECT_EQ(ContainerEnvSweepRunsForTesting(run_), 2);
 
   // The next run removes it, and the chain stops.
   ASSERT_TRUE(base::DeleteFile(stuck.Append(kContainerEnvFileName)));
   environment.FastForwardBy(kEnvSweepRetryDelay);
-  EXPECT_EQ(ContainerEnvSweepRunsForTesting(support), 3);
+  EXPECT_EQ(ContainerEnvSweepRunsForTesting(run_), 3);
   EXPECT_FALSE(base::PathExists(stuck));
   environment.FastForwardBy(kEnvSweepRetryDelay * 5);
-  EXPECT_EQ(ContainerEnvSweepRunsForTesting(support), 3);
+  EXPECT_EQ(ContainerEnvSweepRunsForTesting(run_), 3);
 
   // A later request starts a new chain.
-  ScheduleContainerEnvSweep(support);
+  ScheduleContainerEnvSweep(run_);
   environment.FastForwardBy(kEnvSweepRetryDelay * 5);
-  EXPECT_EQ(ContainerEnvSweepRunsForTesting(support), 4);
+  EXPECT_EQ(ContainerEnvSweepRunsForTesting(run_), 4);
 }
 
 // A browser that never created an env-file does not make the lease file.
 TEST_F(MagicanContainerEnvSweepTest, StartupSweepWithNothingLeftDoesNothing) {
-  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(support_.GetPath()),
-            EnvSweepResult::kDone);
-  SweepStaleContainerEnvFilesAtStartup(support_.GetPath());
+  EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(run_), EnvSweepResult::kDone);
+  SweepStaleContainerEnvFilesAtStartup(run_);
   EXPECT_TRUE(base::IsDirectoryEmpty(run_));
 }
 
@@ -1146,8 +1139,7 @@ int PermissionsOf(const base::FilePath& path) {
 
 // Self r1 m10: the production WriteEnvFile, under the checked <support>/run.
 TEST_F(MagicanContainerEnvSweepTest, SystemHostWritesAPrivateFileAndRemovesIt) {
-  SystemContainerCreateHost host(base::FilePath(), base::FilePath(),
-                                 support_.GetPath());
+  SystemContainerCreateHost host(base::FilePath(), base::FilePath(), run_);
   base::expected<std::unique_ptr<ContainerEnvFile>, std::string> file =
       host.WriteEnvFile(kSystemHostContents);
   ASSERT_TRUE(file.has_value());
@@ -1170,8 +1162,7 @@ TEST_F(MagicanContainerEnvSweepTest, SystemHostWritesAPrivateFileAndRemovesIt) {
 
 TEST_F(MagicanContainerEnvSweepTest, SystemHostRefusesASharedRunDirectory) {
   ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0777));
-  SystemContainerCreateHost host(base::FilePath(), base::FilePath(),
-                                 support_.GetPath());
+  SystemContainerCreateHost host(base::FilePath(), base::FilePath(), run_);
   const auto file = host.WriteEnvFile(kSystemHostContents);
   ASSERT_FALSE(file.has_value());
   EXPECT_EQ(file.error().find("sk-system-host"), std::string::npos);
@@ -1181,8 +1172,9 @@ TEST_F(MagicanContainerEnvSweepTest, SystemHostRefusesASharedRunDirectory) {
 TEST(MagicanContainerEnvSweep, SystemHostRefusesAMissingRunDirectory) {
   base::ScopedTempDir support;
   ASSERT_TRUE(support.CreateUniqueTempDir());
-  SystemContainerCreateHost host(base::FilePath(), base::FilePath(),
-                                 support.GetPath());
+  SystemContainerCreateHost host(
+      base::FilePath(), base::FilePath(),
+      base::MakeAbsoluteFilePath(support.GetPath()).Append("run"));
   EXPECT_FALSE(host.WriteEnvFile(kSystemHostContents).has_value());
   EXPECT_TRUE(base::IsDirectoryEmpty(support.GetPath()));
 }
@@ -1195,8 +1187,9 @@ TEST(MagicanContainerEnvSweep, SystemHostNeverWritesThroughASymlinkedRun) {
   ASSERT_TRUE(base::SetPosixFilePermissions(elsewhere.GetPath(), 0700));
   ASSERT_TRUE(base::CreateSymbolicLink(elsewhere.GetPath(),
                                        support.GetPath().Append("run")));
-  SystemContainerCreateHost host(base::FilePath(), base::FilePath(),
-                                 support.GetPath());
+  SystemContainerCreateHost host(
+      base::FilePath(), base::FilePath(),
+      base::MakeAbsoluteFilePath(support.GetPath()).Append("run"));
   const auto file = host.WriteEnvFile(kSystemHostContents);
   ASSERT_FALSE(file.has_value());
   EXPECT_EQ(file.error().find("sk-system-host"), std::string::npos);

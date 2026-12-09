@@ -26,6 +26,7 @@
 #include "base/strings/strcat.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
+#include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "crypto/hash.h"
 #include "url/gurl.h"
@@ -379,7 +380,7 @@ NotchDeliveryFence PinConfiguredNotchDelivery(
   }
   auto watch = base::MakeRefCounted<NotchDeliveryWatch>(engine_session);
   if (!watch->Arm(settings::ConfigPathForHome(base::GetHomeDir(), "macos")) ||
-      !watch->Arm(runtime_root.AppendASCII("run/host-gateway.owner"))) {
+      !watch->Arm(host::GatewayOwnerMarkerPath(runtime_root))) {
     return {};
   }
   return base::BindRepeating(&NotchDeliveryWatch::Current, std::move(watch));

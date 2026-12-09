@@ -35,6 +35,7 @@ struct RetirePaths {
   base::FilePath home;
   // runtime::SupportDirectory(home).
   base::FilePath support;
+  base::FilePath run;
   // host::ResolveGatewayRuntimeRoot(); empty when there is none.
   base::FilePath runtime_root;
   // DesktopAppDataDirectory(home).

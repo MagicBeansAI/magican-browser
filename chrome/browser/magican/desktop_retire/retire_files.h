@@ -38,12 +38,18 @@ base::FilePath DesktopAppDataDirectory(const base::FilePath& home);
 // the host gateway's runtime root (empty when there is none), `app_data`
 // DesktopAppDataDirectory.
 base::FilePath OwnerMarkerPath(OwnerMarker marker,
-                               const base::FilePath& support,
+                               const base::FilePath& run,
                                const base::FilePath& root,
                                const base::FilePath& app_data);
 
 // A regular file that is not a symlink, at most `limit` bytes. nullopt when
 // it is missing, larger, or anything else.
+// One-release import of a verified legacy browser marker. Mode, inode and
+// placement are checked independently of any retirement plan.
+void MigrateLegacyOwnerMarker(OwnerMarker marker,
+                              const base::FilePath& legacy_parent,
+                              const base::FilePath& run);
+
 std::optional<std::string> ReadSmallRegularFile(const base::FilePath& path,
                                                 size_t limit);
 
@@ -92,7 +98,7 @@ bool OnReadOnlyVolume(const base::FilePath& path);
 // on write), except under an empty root. The runtime-lifecycle marker's
 // support folder is always available (created on write).
 MarkerState ReadOwnerMarker(OwnerMarker marker,
-                            const base::FilePath& support,
+                            const base::FilePath& run,
                             const base::FilePath& root,
                             const base::FilePath& app_data);
 
@@ -104,7 +110,7 @@ MarkerState ReadOwnerMarker(OwnerMarker marker,
 // runtime root, and the Apps folders (0700). Never creates a runtime root.
 bool WriteOwnerMarker(OwnerMarker marker,
                       std::string_view contents,
-                      const base::FilePath& support,
+                      const base::FilePath& run,
                       const base::FilePath& root,
                       const base::FilePath& app_data);
 

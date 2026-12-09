@@ -44,16 +44,6 @@ TEST(MagicanSettingsStore, CurrentOsNameNamesThisBuild) {
 #endif
 }
 
-TEST(MagicanSettingsStore, SocketPathIsTheSupportRunDir) {
-  EXPECT_EQ(
-      base::FilePath("/Users/someone/Library/Application "
-                     "Support/dev.magician.desktop/run/settings.sock"),
-      SettingsSocketForHome(Home(), "macos"));
-  EXPECT_EQ(base::FilePath("/Users/someone/.config/magician/run/settings.sock"),
-            SettingsSocketForHome(Home(), "linux"));
-  EXPECT_TRUE(SettingsSocketForHome(base::FilePath(), "linux").empty());
-}
-
 TEST(MagicanSettingsStore, ReadsOnlyARegularFileWithinTheCap) {
   base::ScopedTempDir dir;
   ASSERT_TRUE(dir.CreateUniqueTempDir());

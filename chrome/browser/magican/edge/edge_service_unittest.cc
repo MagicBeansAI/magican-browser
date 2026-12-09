@@ -21,6 +21,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/private_endpoint.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/edge/edge_browser_control.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_registry_simple.h"
@@ -162,9 +163,12 @@ class EdgeServiceOwnershipTest : public testing::Test {
  protected:
   void SetUp() override {
     ASSERT_TRUE(root_.CreateUniqueTempDir());
-    const auto run = root_.GetPath().AppendASCII("run");
+    const auto run =
+        base::MakeAbsoluteFilePath(root_.GetPath()).AppendASCII("run");
     ASSERT_TRUE(base::CreateDirectory(run));
-    marker_ = run.AppendASCII("edge-client.owner");
+    ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
+    marker_ = run.AppendASCII(
+        ScopedRuntimeOwnerMarker(root_.GetPath(), "edge-client.owner"));
     ASSERT_TRUE(base::WriteFile(marker_, "browser\n"));
     ASSERT_TRUE(base::SetPosixFilePermissions(marker_, 0600));
     prefs_.registry()->RegisterDictionaryPref(
@@ -180,6 +184,7 @@ class EdgeServiceOwnershipTest : public testing::Test {
         .engine_session_active = true,
         .cua_operations = {},
         .messages_available = false,
+        .private_run_dir_for_testing = marker_.DirName(),
     };
   }
 
@@ -222,7 +227,10 @@ TEST_F(EdgeServiceOwnershipTest,
 }
 
 TEST_F(EdgeServiceOwnershipTest, StopsRetryingWhenMarkerSelectsDesktop) {
-  auto previous_owner = AcquireEdgeOwnership(root_.GetPath());
+  const auto run =
+      base::MakeAbsoluteFilePath(root_.GetPath()).AppendASCII("run");
+  ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
+  auto previous_owner = AcquireEdgeOwnership(root_.GetPath(), run);
   ASSERT_TRUE(previous_owner.lease.is_valid());
   service_.Configure(Configuration(1));
   tasks_.RunUntilIdle();

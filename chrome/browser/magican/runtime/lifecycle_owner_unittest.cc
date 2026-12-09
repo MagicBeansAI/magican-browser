@@ -4,18 +4,28 @@
 
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
+#include <poll.h>
 #include <sys/mount.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 
+#include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
+#include "base/json/json_reader.h"
+#include "base/strings/string_util.h"
+#include "base/uuid.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::runtime {
@@ -25,7 +35,7 @@ class MagicanLifecycleOwnerTest : public testing::Test {
  protected:
   void SetUp() override {
     ASSERT_TRUE(temp_.CreateUniqueTempDir());
-    run_ = temp_.GetPath().AppendASCII("run");
+    run_ = base::MakeAbsoluteFilePath(temp_.GetPath()).AppendASCII("run");
     ASSERT_TRUE(base::CreateDirectory(run_));
     ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0700));
   }
@@ -39,7 +49,7 @@ class MagicanLifecycleOwnerTest : public testing::Test {
   bool Owns() { return BrowserOwnsRuntimeLifecycle(temp_.GetPath()); }
 
   RunLockResult TakeLock(base::ScopedFD* lock) {
-    return TakeHostRelayLock(temp_.GetPath(), lock);
+    return TakeHostRelayLock(run_, lock);
   }
 
   base::ScopedTempDir temp_;
@@ -176,7 +186,7 @@ TEST_F(MagicanLifecycleOwnerTest, SymlinkedRelayLockIsRefused) {
 TEST_F(MagicanLifecycleOwnerTest,
        RelayLockOnAnOwnershipIgnoredVolumeIsRefused) {
   base::ScopedFD lock;
-  EXPECT_EQ(TakeHostRelayLock(temp_.GetPath(), &lock,
+  EXPECT_EQ(TakeHostRelayLock(run_, &lock,
                               [](int, struct statfs* volume) {
                                 volume->f_flags = MNT_IGNORE_OWNERSHIP;
                                 return 0;
@@ -223,8 +233,7 @@ TEST(MagicanLifecycleOwner, RefusedMutationsAnswerFixedTexts) {
 // support directory, as for the relay lock.
 TEST_F(MagicanLifecycleOwnerTest, LeaseIsHeldByOneMutationAtATime) {
   base::ScopedFD first;
-  ASSERT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &first),
-            RunLockResult::kTaken);
+  ASSERT_EQ(TakeRuntimeLifecycleLease(run_, &first), RunLockResult::kTaken);
   EXPECT_TRUE(first.is_valid());
   int mode = 0;
   ASSERT_TRUE(base::GetPosixFilePermissions(
@@ -232,14 +241,13 @@ TEST_F(MagicanLifecycleOwnerTest, LeaseIsHeldByOneMutationAtATime) {
   EXPECT_EQ(mode & 0077, 0);
 
   base::ScopedFD second;
-  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &second),
+  EXPECT_EQ(TakeRuntimeLifecycleLease(run_, &second),
             RunLockResult::kHeldElsewhere);
   EXPECT_FALSE(second.is_valid());
 
   // The finished mutation closes its lease, and the next one gets it.
   first.reset();
-  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &second),
-            RunLockResult::kTaken);
+  EXPECT_EQ(TakeRuntimeLifecycleLease(run_, &second), RunLockResult::kTaken);
   EXPECT_TRUE(second.is_valid());
 }
 
@@ -247,12 +255,11 @@ TEST_F(MagicanLifecycleOwnerTest, LeaseIsHeldByOneMutationAtATime) {
 // hold up a mutation, and a mutation does not stop a relay.
 TEST_F(MagicanLifecycleOwnerTest, LeaseAndRelayLockAreIndependent) {
   base::ScopedFD relay;
-  ASSERT_EQ(TakeHostRelayLock(temp_.GetPath(), &relay), RunLockResult::kTaken);
+  ASSERT_EQ(TakeHostRelayLock(run_, &relay), RunLockResult::kTaken);
   base::ScopedFD lease;
-  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease),
-            RunLockResult::kTaken);
+  EXPECT_EQ(TakeRuntimeLifecycleLease(run_, &lease), RunLockResult::kTaken);
   relay.reset();
-  EXPECT_EQ(TakeHostRelayLock(temp_.GetPath(), &relay), RunLockResult::kTaken);
+  EXPECT_EQ(TakeHostRelayLock(run_, &relay), RunLockResult::kTaken);
 }
 
 TEST_F(MagicanLifecycleOwnerTest, LeaseHasTheRelayLocksChecks) {
@@ -260,19 +267,17 @@ TEST_F(MagicanLifecycleOwnerTest, LeaseHasTheRelayLocksChecks) {
   const base::FilePath path = run_.AppendASCII(kRuntimeLifecycleLease);
   ASSERT_TRUE(base::WriteFile(path, ""));
   ASSERT_TRUE(base::SetPosixFilePermissions(path, 0620));
-  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease),
-            RunLockResult::kRefused);
+  EXPECT_EQ(TakeRuntimeLifecycleLease(run_, &lease), RunLockResult::kRefused);
   ASSERT_TRUE(base::DeleteFile(path));
 
   const base::FilePath target = temp_.GetPath().AppendASCII("elsewhere");
   ASSERT_TRUE(base::WriteFile(target, ""));
   ASSERT_TRUE(base::SetPosixFilePermissions(target, 0600));
   ASSERT_TRUE(base::CreateSymbolicLink(target, path));
-  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease),
-            RunLockResult::kRefused);
+  EXPECT_EQ(TakeRuntimeLifecycleLease(run_, &lease), RunLockResult::kRefused);
   ASSERT_TRUE(base::DeleteFile(path));
 
-  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease,
+  EXPECT_EQ(TakeRuntimeLifecycleLease(run_, &lease,
                                       [](int, struct statfs* volume) {
                                         volume->f_flags = MNT_IGNORE_OWNERSHIP;
                                         return 0;
@@ -280,8 +285,7 @@ TEST_F(MagicanLifecycleOwnerTest, LeaseHasTheRelayLocksChecks) {
             RunLockResult::kRefused);
 
   ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0770));
-  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease),
-            RunLockResult::kRefused);
+  EXPECT_EQ(TakeRuntimeLifecycleLease(run_, &lease), RunLockResult::kRefused);
   EXPECT_FALSE(lease.is_valid());
 }
 
@@ -363,6 +367,197 @@ TEST_F(MagicanHostGatewayTokenTest, OwnershipIgnoredVolumeIsNone) {
   EXPECT_EQ(ReadHostGatewayToken(temp_.GetPath(),
                                  [](int, struct statfs*) { return -1; }),
             std::nullopt);
+}
+
+TEST(MagicanLifecycleOwner, CanonicalClosedEnrollmentIgnoresUnsafeLegacyProof) {
+  base::ScopedTempDir temp;
+  ASSERT_TRUE(temp.CreateUniqueTempDir());
+  const auto root = base::MakeAbsoluteFilePath(temp.GetPath());
+  const auto notes = root.Append("notes");
+  const auto old_run = notes.Append("run");
+  ASSERT_TRUE(base::CreateDirectory(old_run));
+  ASSERT_TRUE(base::WriteFile(old_run.Append("setup-enrollment.proof"),
+                              "invalid legacy proof"));
+  ASSERT_TRUE(base::SetPosixFilePermissions(old_run, 0770));
+
+  const auto run = root.Append("ipc");
+  const auto dir = run.Append("enroll");
+  ASSERT_TRUE(base::CreateDirectory(dir));
+  ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
+  ASSERT_TRUE(base::SetPosixFilePermissions(dir, 0700));
+
+  // A v4-only existing engine can be selected as localhost.
+  const base::ScopedFD tcp(socket(AF_INET, SOCK_STREAM, 0));
+  ASSERT_TRUE(tcp.is_valid());
+  sockaddr_in loopback = {};
+  loopback.sin_len = sizeof(loopback);
+  loopback.sin_family = AF_INET;
+  loopback.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  ASSERT_EQ(bind(tcp.get(), reinterpret_cast<const sockaddr*>(&loopback),
+                 sizeof(loopback)),
+            0);
+  ASSERT_EQ(listen(tcp.get(), 1), 0);
+  socklen_t length = sizeof(loopback);
+  ASSERT_EQ(
+      getsockname(tcp.get(), reinterpret_cast<sockaddr*>(&loopback), &length),
+      0);
+  const std::string origin =
+      "http://localhost:" + std::to_string(ntohs(loopback.sin_port)) + "/";
+  const auto status = run.Append("setup-enrollment.status");
+  const std::string first = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  const std::string second = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  std::string generation;
+  base::RemoveChars(first + second, "-", &generation);
+  ASSERT_TRUE(base::WriteFile(status, generation));
+  ASSERT_TRUE(base::SetPosixFilePermissions(status, 0600));
+  // A record alone is insufficient, even if a legacy proof exists.
+  EXPECT_FALSE(SignInOverSetupSocketAt(notes, run, origin, "{}").has_value());
+  const auto guest = SignInOverSetupSocketAt(notes, run, origin, "{}",
+                                             /*verified_container=*/true);
+  ASSERT_TRUE(guest.has_value());
+  EXPECT_FALSE(guest->reply.has_value());
+  EXPECT_EQ(guest->verified_http_host, "127.0.0.1");
+
+  const auto socket_path = dir.Append("s").value();
+  sockaddr_un address = {};
+  address.sun_family = AF_UNIX;
+  address.sun_len = sizeof(address);
+  ASSERT_LT(socket_path.size(), sizeof(address.sun_path));
+  base::span(address.sun_path).copy_prefix_from(base::span(socket_path));
+  const base::ScopedFD listener(socket(AF_UNIX, SOCK_STREAM, 0));
+  ASSERT_TRUE(listener.is_valid());
+  ASSERT_EQ(bind(listener.get(), reinterpret_cast<const sockaddr*>(&address),
+                 sizeof(address)),
+            0);
+  ASSERT_EQ(listen(listener.get(), 1), 0);
+  ASSERT_TRUE(base::SetPosixFilePermissions(dir.Append("s"), 0600));
+  std::thread engine([&] {
+    pollfd ready{listener.get(), POLLIN, 0};
+    ASSERT_EQ(poll(&ready, 1, 5000), 1);
+    const base::ScopedFD fd(accept(listener.get(), nullptr, nullptr));
+    ASSERT_TRUE(fd.is_valid());
+    const timeval timeout{5, 0};
+    ASSERT_EQ(setsockopt(fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                         sizeof(timeout)),
+              0);
+    uint32_t size = 0;
+    ASSERT_TRUE(base::ReadFromFD(
+        fd.get(), base::as_writable_chars(base::span_from_ref(size))));
+    const uint32_t length = ntohl(size);
+    ASSERT_GT(length, 0u);
+    ASSERT_LE(length, 1024u);
+    std::string payload(length, '\0');
+    ASSERT_TRUE(base::ReadFromFD(fd.get(), base::span(payload)));
+    const auto probe =
+        base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
+    ASSERT_TRUE(probe);
+    EXPECT_EQ(probe->size(), 3u);
+    ASSERT_TRUE(probe->FindString("listener"));
+    EXPECT_EQ(*probe->FindString("listener"), "127.0.0.1");
+    ASSERT_TRUE(probe->FindString("launch"));
+    EXPECT_EQ(*probe->FindString("launch"), generation);
+    ASSERT_TRUE(probe->FindString("origin"));
+    EXPECT_EQ(*probe->FindString("origin"), origin);
+    constexpr std::string_view reply = R"({"enrollment":"closed"})";
+    size = htonl(static_cast<uint32_t>(reply.size()));
+    ASSERT_TRUE(base::WriteFileDescriptor(
+        fd.get(),
+        std::string_view(reinterpret_cast<const char*>(&size), sizeof(size))));
+    ASSERT_TRUE(base::WriteFileDescriptor(fd.get(), reply));
+  });
+  const auto result = SignInOverSetupSocketAt(notes, run, origin, "{}");
+  engine.join();
+  ASSERT_TRUE(result.has_value());
+  EXPECT_FALSE(result->reply.has_value());
+  EXPECT_EQ(result->verified_http_host, "127.0.0.1");
+  EXPECT_TRUE(base::PathExists(old_run.Append("setup-enrollment.proof")));
+}
+
+class UnusedLoginSessionStore : public credential::SessionSource {
+ public:
+  base::expected<std::optional<std::string>, std::string> Read(
+      std::string_view,
+      std::string_view) override {
+    ADD_FAILURE() << "Password login must not read credentials";
+    return std::nullopt;
+  }
+
+  base::expected<std::optional<std::string>, std::string> Authorize(
+      std::string_view,
+      std::string_view) override {
+    ADD_FAILURE() << "Password login must not prompt for credentials";
+    return std::nullopt;
+  }
+};
+
+class PasswordDestination : public credential::FetchTransport {
+ public:
+  base::expected<credential::InboundHttp, std::string> Send(
+      const credential::OutboundHttp& request) override {
+    ++calls;
+    destination = request.url;
+    EXPECT_EQ(request.method, "POST");
+    EXPECT_TRUE(request.has_body);
+    return credential::InboundHttp{.status = 200, .headers = {}, .body = "{}"};
+  }
+
+  int calls = 0;
+  std::string destination;
+};
+
+TEST(MagicanLifecycleOwner,
+     VerifiedIpv4PublishPinsPasswordPostWithIpv6Present) {
+  // One checked IPv4 publish and an independent IPv6 listener share a port.
+  const base::ScopedFD published(socket(AF_INET, SOCK_STREAM, 0));
+  const base::ScopedFD unrelated(socket(AF_INET6, SOCK_STREAM, 0));
+  ASSERT_TRUE(published.is_valid());
+  ASSERT_TRUE(unrelated.is_valid());
+  const int ipv6_only = 1;
+  ASSERT_EQ(setsockopt(unrelated.get(), IPPROTO_IPV6, IPV6_V6ONLY, &ipv6_only,
+                       sizeof(ipv6_only)),
+            0);
+  sockaddr_in ipv4 = {};
+  ipv4.sin_len = sizeof(ipv4);
+  ipv4.sin_family = AF_INET;
+  ipv4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  ASSERT_EQ(bind(published.get(), reinterpret_cast<const sockaddr*>(&ipv4),
+                 sizeof(ipv4)),
+            0);
+  ASSERT_EQ(listen(published.get(), 1), 0);
+  socklen_t size = sizeof(ipv4);
+  ASSERT_EQ(
+      getsockname(published.get(), reinterpret_cast<sockaddr*>(&ipv4), &size),
+      0);
+  sockaddr_in6 ipv6 = {};
+  ipv6.sin6_len = sizeof(ipv6);
+  ipv6.sin6_family = AF_INET6;
+  ipv6.sin6_addr = in6addr_loopback;
+  ipv6.sin6_port = ipv4.sin_port;
+  ASSERT_EQ(bind(unrelated.get(), reinterpret_cast<const sockaddr*>(&ipv6),
+                 sizeof(ipv6)),
+            0);
+  ASSERT_EQ(listen(unrelated.get(), 1), 0);
+
+  const auto port = std::to_string(ntohs(ipv4.sin_port));
+  const auto selected = credential::ParseApiOrigin("http://localhost:" + port);
+  ASSERT_TRUE(selected);
+  UnusedLoginSessionStore sessions;
+  PasswordDestination transport;
+  const auto reply = credential::HandleLocalEngineSignIn(
+      *selected, "{}", sessions, transport,
+      base::BindOnce(
+          [](std::string origin, std::string_view body) {
+            return SignInOverSetupSocketAt(base::FilePath(), base::FilePath(),
+                                           origin, body,
+                                           /*verified_container=*/true);
+          },
+          "http://localhost:" + port + "/"));
+  const auto parsed = base::JSONReader::ReadDict(reply, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(parsed);
+  EXPECT_EQ(parsed->FindInt("status"), 200);
+  EXPECT_EQ(transport.calls, 1);
+  EXPECT_EQ(transport.destination,
+            "http://127.0.0.1:" + port + "/api/magician/v2/auth/login");
 }
 
 }  // namespace
