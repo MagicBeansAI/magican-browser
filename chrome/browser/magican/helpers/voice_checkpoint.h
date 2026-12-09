@@ -84,6 +84,11 @@ class VoiceUiBridge : public base::RefCountedThreadSafe<VoiceUiBridge> {
   // True when either the settings bit or a draw lease holds focus.
   bool tutor_focus() const;
 
+  // The worker publishes readiness only after the authenticated helper
+  // accepts the configured voice duty. The UI also checks the local tap.
+  void SetVoiceShortcutReady(bool ready);
+  bool VoiceShortcutActive(bool tap_active) const;
+
   bool RecordingTestOutstanding() const;
   // False when a test is already waiting for its result. The callback
   // stays with the caller in that case. `id` receives the minted test id.
@@ -103,6 +108,7 @@ class VoiceUiBridge : public base::RefCountedThreadSafe<VoiceUiBridge> {
   ~VoiceUiBridge();
 
   std::atomic<bool> settings_focus_{false};
+  std::atomic<bool> voice_shortcut_ready_{false};
   mutable base::Lock lock_;
   bool draw_focus_ GUARDED_BY(lock_) = false;
   std::string draw_focus_lease_ GUARDED_BY(lock_);

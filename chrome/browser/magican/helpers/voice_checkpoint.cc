@@ -135,6 +135,14 @@ bool VoiceUiBridge::tutor_focus() const {
   return draw_focus_;
 }
 
+void VoiceUiBridge::SetVoiceShortcutReady(bool ready) {
+  voice_shortcut_ready_.store(ready, std::memory_order_release);
+}
+
+bool VoiceUiBridge::VoiceShortcutActive(bool tap_active) const {
+  return tap_active && voice_shortcut_ready_.load(std::memory_order_acquire);
+}
+
 bool VoiceUiBridge::RecordingTestOutstanding() const {
   base::AutoLock lock(lock_);
   return static_cast<bool>(recording_done_);

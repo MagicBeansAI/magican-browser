@@ -18,6 +18,18 @@
 namespace magican::helpers {
 namespace {
 
+TEST(VoiceUiBridgeTest, WorkingTapNeedsAnAcceptedHelperDuty) {
+  auto ui = base::MakeRefCounted<VoiceUiBridge>();
+  EXPECT_FALSE(ui->VoiceShortcutActive(/*tap_active=*/true));
+
+  ui->SetVoiceShortcutReady(true);
+  EXPECT_TRUE(ui->VoiceShortcutActive(/*tap_active=*/true));
+  EXPECT_FALSE(ui->VoiceShortcutActive(/*tap_active=*/false));
+
+  ui->SetVoiceShortcutReady(false);
+  EXPECT_FALSE(ui->VoiceShortcutActive(/*tap_active=*/true));
+}
+
 class WakeCheckpointTest : public testing::Test {
  protected:
   void SetUp() override {

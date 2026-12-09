@@ -604,7 +604,9 @@ bool Supervise(Channel& channel,
   VoiceCheckpoint voice(std::move(voice_duty), std::move(wake_phrase),
                         std::move(gestures), orb_lease,
                         std::move(wake_recovery), share_foreground,
-                        std::move(power_policy), std::move(ui));
+                        std::move(power_policy), ui);
+  base::ScopedClosureRunner disconnect_voice_shortcut(
+      base::BindOnce(&VoiceUiBridge::SetVoiceShortcutReady, ui, false));
   const auto request_voice = base::BindRepeating(
       [](Channel* channel, VoiceCheckpoint* voice, CaptureUpload* capture,
          int* id, std::string method,
@@ -717,6 +719,9 @@ bool Supervise(Channel& channel,
       config = settings::ReadVoiceSettings(*document).value_or(config);
     }
     connected = voice.Start(request_voice, config);
+    // At this point foreground dictation has not joined, so active() here
+    // reports the accepted voice duty. A live event tap alone cannot do so.
+    ui->SetVoiceShortcutReady(connected && voice.active());
   }
   if (!speech_wake || speech_wake->read_fd() < 0) {
     return false;
@@ -1449,12 +1454,15 @@ class SupervisorMac final : public Supervisor {
       label = "Wake";
       description = "Listen for the saved wake phrase.";
     }
+    const bool tap_active = gesture_tap_ && gesture_tap_->IsActive();
+    const bool active = signed_helper_identity_ && control_.is_valid() &&
+                        ui_->VoiceShortcutActive(tap_active);
     auto item = base::DictValue()
                     .Set("id", "desktop-voice-hold")
                     .Set("label", label)
                     .Set("description", description)
                     .Set("source", "macOS event tap")
-                    .Set("active", gesture_tap_ && gesture_tap_->IsActive());
+                    .Set("active", active);
     if (gesture_enabled_) {
       item.Set("binding",
                right_option_ ? "Hold Right Option" : "Hold Left Option");
@@ -1477,6 +1485,9 @@ class SupervisorMac final : public Supervisor {
       }
     } else if (from_preferences_ && !production_) {
       item.Set("note", "The browser must own the local host gateway.");
+    } else if (tap_active && !active) {
+      item.Set("note",
+               "Waiting for the Magican Desktop Helper to accept voice.");
     }
     if (!GetOrbTrayStatus()) {
       item.Set("orb_unavailable_reason", OrbUnavailableReason());
