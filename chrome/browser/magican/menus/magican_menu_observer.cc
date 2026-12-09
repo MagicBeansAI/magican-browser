@@ -6,11 +6,17 @@
 
 #include <utility>
 
+#include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "base/task/thread_pool.h"
+#include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/magican/menus/assist_payloads.h"
 #include "chrome/browser/magican/menus/menu_actions.h"
-#include "chrome/browser/magican/menus/thread_ask_handler.h"
+#include "chrome/browser/magican/menus/menu_reachability.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
+#include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/grit/generated_resources.h"
@@ -21,20 +27,96 @@
 #include "content/public/browser/web_contents.h"
 #include "ui/base/base_window.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/models/image_model.h"
+#include "ui/color/color_id.h"
 #include "ui/gfx/geometry/rect.h"
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
+#include "chrome/common/magican_features.h"
+#include "chrome/common/pref_names.h"
+#endif
 
 namespace magican::menus {
 
 namespace {
 
-// The extension's `tab` for a click in `contents`, plus the window centre
-// (contextual_assist_menu.js:97-118).
+constexpr int kStarDip = 16;
+
+ui::ImageModel StarIcon() {
+  return ui::ImageModel::FromVectorIcon(kMagicanStarIcon, ui::kColorMenuIcon,
+                                        kStarDip);
+}
+
+bool UsableProfile(content::BrowserContext* context) {
+  const auto* profile = Profile::FromBrowserContext(context);
+  return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
+         !profile->IsGuestSession();
+}
+
+bool NeedsEngine(const ContextMenuLayout& layout) {
+  if (layout.top_level_ask) {
+    return true;
+  }
+  for (const ContextMenuRow row : layout.submenu) {
+    if (row != ContextMenuRow::kSeparator &&
+        row != ContextMenuRow::kEverydayMagic) {
+      return true;
+    }
+  }
+  return false;
+}
+
+int StringIdFor(ContextMenuRow row) {
+  switch (row) {
+    case ContextMenuRow::kSummarize:
+      return IDS_CONTENT_CONTEXT_MAGICAN_SUMMARIZE;
+    case ContextMenuRow::kRewrite:
+      return IDS_CONTENT_CONTEXT_MAGICAN_REWRITE;
+    case ContextMenuRow::kShorten:
+      return IDS_CONTENT_CONTEXT_MAGICAN_SHORTEN;
+    case ContextMenuRow::kClarify:
+      return IDS_CONTENT_CONTEXT_MAGICAN_CLARIFY;
+    case ContextMenuRow::kSaveToNotes:
+      return IDS_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES;
+    case ContextMenuRow::kAskPage:
+      return IDS_CONTENT_CONTEXT_MAGICAN_ASK_PAGE;
+    case ContextMenuRow::kSummarizePage:
+      return IDS_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE;
+    case ContextMenuRow::kEverydayMagic:
+      return IDS_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC;
+    case ContextMenuRow::kSeparator:
+      return 0;
+  }
+}
+
+int CommandIdFor(ContextMenuRow row) {
+  switch (row) {
+    case ContextMenuRow::kSummarize:
+      return IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE;
+    case ContextMenuRow::kRewrite:
+      return IDC_CONTENT_CONTEXT_MAGICAN_REWRITE;
+    case ContextMenuRow::kShorten:
+      return IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN;
+    case ContextMenuRow::kClarify:
+      return IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY;
+    case ContextMenuRow::kSaveToNotes:
+      return IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES;
+    case ContextMenuRow::kAskPage:
+      return IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE;
+    case ContextMenuRow::kSummarizePage:
+      return IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE;
+    case ContextMenuRow::kEverydayMagic:
+      return IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC;
+    case ContextMenuRow::kSeparator:
+      return 0;
+  }
+}
+
 void FillTabFields(content::WebContents* contents, MenuClick& click) {
   if (!contents) {
     return;
   }
-  // A menu inside a guest (the PDF viewer) still belongs to the tab around
-  // it, which is the `tab` the extension got.
   contents = contents->GetOutermostWebContents();
   click.tab_title = contents->GetTitle();
   click.tab_url = contents->GetLastCommittedURL();
@@ -52,7 +134,6 @@ void FillTabFields(content::WebContents* contents, MenuClick& click) {
       tab ? tab->GetBrowserWindowInterface() : nullptr;
   ui::BaseWindow* base_window = window ? window->GetWindow() : nullptr;
   if (!base_window) {
-    // The host gateway falls back to the monitor centre.
     return;
   }
   const gfx::Rect bounds = base_window->GetBounds();
@@ -62,64 +143,209 @@ void FillTabFields(content::WebContents* contents, MenuClick& click) {
   }
 }
 
+const char* WritingActionId(int command_id) {
+  switch (command_id) {
+    case IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE:
+      return "summarize";
+    case IDC_CONTENT_CONTEXT_MAGICAN_REWRITE:
+      return "rewrite";
+    case IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN:
+      return "shorten";
+    case IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY:
+      return "clarify";
+    case IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE:
+      return "summarize_page";
+    default:
+      return nullptr;
+  }
+}
+
 }  // namespace
 
-MagicanMenuObserver::MagicanMenuObserver(RenderViewContextMenuProxy* proxy)
-    : proxy_(proxy) {}
+bool EverydayMagicRowVisible(content::BrowserContext* context) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return UsableProfile(context);
+#else
+  (void)context;
+  return false;
+#endif
+}
+
+bool EverydayMagicItemEnabled(content::BrowserContext* context) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return UsableProfile(context) &&
+         !base::FeatureList::GetStateIfOverridden(
+              chrome::features::kMagicanEverydayMagic)
+              .has_value();
+#else
+  (void)context;
+  return false;
+#endif
+}
+
+bool EverydayMagicItemChecked(content::BrowserContext* context) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return everyday_magic::IsEnabled(context);
+#else
+  (void)context;
+  return false;
+#endif
+}
+
+void ToggleEverydayMagicFromMenu(content::BrowserContext* context) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (!EverydayMagicItemEnabled(context)) {
+    return;
+  }
+  const bool next = !Profile::FromBrowserContext(context)->GetPrefs()->GetBoolean(
+      prefs::kMagicanEverydayMagicEnabled);
+  base::DictValue args;
+  args.Set("enabled", next);
+  everyday_magic::ApplySettingsCommand(context, "everydayMagicSet", args);
+#else
+  (void)context;
+#endif
+}
+
+MagicanMenuObserver::MagicanMenuObserver(
+    RenderViewContextMenuProxy* proxy,
+    ui::SimpleMenuModel::Delegate* delegate)
+    : proxy_(proxy), submenu_model_(delegate) {}
 
 MagicanMenuObserver::~MagicanMenuObserver() = default;
 
 // static
 bool MagicanMenuObserver::ShouldShow(content::BrowserContext* context) {
-  return IsNativeAutomationEnabled() && IsAutomationProfile(context);
+  return IsNativeAutomationEnabled() && UsableProfile(context);
 }
 
 void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
-  params_.emplace(params);
-  const bool ask = ShowsAskItem(params);
-  const bool ask_page = ShowsAskPageItem(params);
-  const bool notes = ShowsNotesItem(params);
-  if (!ask && !ask_page && !notes) {
+  submenu_model_.Clear();
+  params_.reset();
+  ask_document_ = content::WeakDocumentPtr();
+  top_level_ask_ = false;
+  actions_enabled_ = false;
+  const uint64_t generation = ++reachability_generation_;
+
+  const ContextMenuLayout layout =
+      LayoutContextMenu(params, EverydayMagicRowVisible(proxy_->GetBrowserContext()));
+  if (!layout.top_level_ask && layout.submenu.empty()) {
     return;
   }
-  if (ask || ask_page) {
+  params_.emplace(params);
+  if (NeedsEngine(layout)) {
     if (auto* frame = proxy_->GetRenderFrameHost()) {
       ask_document_ = frame->GetWeakDocumentPtr();
     }
   }
-  // Extension items start after a separator too.
   proxy_->AddSeparator();
-  if (ask) {
-    proxy_->AddMenuItem(
+  if (layout.top_level_ask) {
+    top_level_ask_ = true;
+    proxy_->AddMenuItemWithIcon(
         IDC_CONTENT_CONTEXT_MAGICAN_ASK,
-        l10n_util::GetStringUTF16(IDS_CONTENT_CONTEXT_MAGICAN_ASK));
+        l10n_util::GetStringUTF16(IDS_CONTENT_CONTEXT_MAGICAN_ASK), StarIcon());
   }
-  if (ask_page) {
-    proxy_->AddMenuItem(
-        IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE,
-        l10n_util::GetStringUTF16(IDS_CONTENT_CONTEXT_MAGICAN_ASK_PAGE));
+  if (!layout.submenu.empty()) {
+    for (const ContextMenuRow row : layout.submenu) {
+      if (row == ContextMenuRow::kSeparator) {
+        submenu_model_.AddSeparator(ui::NORMAL_SEPARATOR);
+        continue;
+      }
+      const std::u16string title =
+          l10n_util::GetStringUTF16(StringIdFor(row));
+      if (row == ContextMenuRow::kEverydayMagic) {
+        submenu_model_.AddCheckItem(CommandIdFor(row), title);
+      } else {
+        submenu_model_.AddItem(CommandIdFor(row), title);
+      }
+    }
+    proxy_->AddSubMenuWithStringIdAndIcon(IDC_CONTENT_CONTEXT_MAGICAN,
+                                          IDS_CONTENT_CONTEXT_MAGICAN,
+                                          &submenu_model_, StarIcon());
   }
-  if (notes) {
-    proxy_->AddMenuItem(
-        IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES,
-        l10n_util::GetStringUTF16(IDS_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES));
+  if (!NeedsEngine(layout)) {
+    return;
   }
+#if BUILDFLAG(IS_LINUX)
+  const base::TaskTraits traits{base::MayBlock(),
+                                base::WithBaseSyncPrimitives(),
+                                base::TaskPriority::USER_VISIBLE,
+                                base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN};
+#elif BUILDFLAG(IS_MAC)
+  const base::TaskTraits traits{base::MayBlock(),
+                                base::TaskPriority::USER_VISIBLE,
+                                base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN};
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, traits, base::BindOnce(&CurrentEngineActionsEnabled),
+      base::BindOnce(&MagicanMenuObserver::OnActionsEnabled,
+                     weak_factory_.GetWeakPtr(), generation));
+#else
+  (void)generation;
+#endif
 }
 
 bool MagicanMenuObserver::IsCommandIdSupported(int command_id) {
-  return command_id == IDC_CONTENT_CONTEXT_MAGICAN_ASK ||
-         command_id == IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE ||
-         command_id == IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES;
+  switch (command_id) {
+    case IDC_CONTENT_CONTEXT_MAGICAN:
+    case IDC_CONTENT_CONTEXT_MAGICAN_ASK:
+    case IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE:
+    case IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES:
+    case IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE:
+    case IDC_CONTENT_CONTEXT_MAGICAN_REWRITE:
+    case IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN:
+    case IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY:
+    case IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE:
+    case IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool MagicanMenuObserver::IsCommandIdChecked(int command_id) {
+  if (command_id != IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC) {
+    return false;
+  }
+  return EverydayMagicItemChecked(proxy_->GetBrowserContext());
 }
 
 bool MagicanMenuObserver::IsCommandIdEnabled(int command_id) {
-  return IsCommandIdSupported(command_id);
+  if (!IsCommandIdSupported(command_id)) {
+    return false;
+  }
+  if (command_id == IDC_CONTENT_CONTEXT_MAGICAN) {
+    return true;
+  }
+  if (command_id == IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC) {
+    return EverydayMagicItemEnabled(proxy_->GetBrowserContext());
+  }
+  return actions_enabled_;
+}
+
+void MagicanMenuObserver::OnActionsEnabled(uint64_t generation, bool enabled) {
+  if (generation != reachability_generation_) {
+    return;
+  }
+  actions_enabled_ = enabled;
+  if (!top_level_ask_) {
+    return;
+  }
+  proxy_->UpdateMenuItem(
+      IDC_CONTENT_CONTEXT_MAGICAN_ASK, enabled, /*hidden=*/false,
+      l10n_util::GetStringUTF16(IDS_CONTENT_CONTEXT_MAGICAN_ASK));
 }
 
 void MagicanMenuObserver::ExecuteCommand(int command_id) {
-  // The automation profile may have been unloaded or replaced since the menu
-  // opened.
+  if (command_id == IDC_CONTENT_CONTEXT_MAGICAN) {
+    return;
+  }
   if (!params_ || !ShouldShow(proxy_->GetBrowserContext())) {
+    return;
+  }
+  if (command_id == IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC) {
+    ToggleEverydayMagicFromMenu(proxy_->GetBrowserContext());
     return;
   }
   MenuClick click;
@@ -129,21 +355,19 @@ void MagicanMenuObserver::ExecuteCommand(int command_id) {
   click.page_url = params_->page_url;
   click.frame_url = params_->frame_url;
   FillTabFields(proxy_->GetWebContents(), click);
+  content::RenderFrameHost* frame = proxy_->GetRenderFrameHost();
+  const content::GlobalRenderFrameHostId frame_id =
+      frame ? frame->GetGlobalId() : content::GlobalRenderFrameHostId();
 
   switch (command_id) {
-    case IDC_CONTENT_CONTEXT_MAGICAN_ASK: {
-      // The frame the menu opened in (the extension's info.frameId).
-      content::RenderFrameHost* frame = proxy_->GetRenderFrameHost();
+    case IDC_CONTENT_CONTEXT_MAGICAN_ASK:
       if (!click.selection_text.empty() &&
           ThreadAskHandler::TryOpen(proxy_->GetWebContents(), frame,
                                     /*require_selection=*/true)) {
         return;
       }
-      RunAskFromMenu(std::move(click), frame
-                                           ? frame->GetGlobalId()
-                                           : content::GlobalRenderFrameHostId());
+      RunAskFromMenu(std::move(click), frame_id);
       return;
-    }
     case IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE:
       if (ThreadAskHandler::TryOpen(proxy_->GetWebContents(), nullptr,
                                     /*require_selection=*/false)) {
@@ -153,6 +377,17 @@ void MagicanMenuObserver::ExecuteCommand(int command_id) {
       return;
     case IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES:
       RunSaveSelectionToNotes(std::move(click));
+      return;
+    case IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE:
+    case IDC_CONTENT_CONTEXT_MAGICAN_REWRITE:
+    case IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN:
+    case IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY:
+      RunMenuWritingAction(std::move(click), frame_id, WritingActionId(command_id),
+                           /*page=*/false);
+      return;
+    case IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE:
+      RunMenuWritingAction(std::move(click), frame_id, WritingActionId(command_id),
+                           /*page=*/true);
       return;
     default:
       return;

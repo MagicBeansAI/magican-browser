@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/menus/host_gateway_client.h"
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -158,6 +159,19 @@ std::optional<std::string> ParseHostToken(std::string_view file_contents) {
     }
   }
   return std::string(token);
+}
+
+bool HostGatewayTokenParses() {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  std::optional<std::string> token = ReadGatewayToken();
+  const bool parses = token.has_value();
+  if (token) {
+    std::ranges::fill(*token, '\0');
+  }
+  return parses;
+#else
+  return false;
+#endif
 }
 
 void PostContextualAssistOpen(base::DictValue payload) {

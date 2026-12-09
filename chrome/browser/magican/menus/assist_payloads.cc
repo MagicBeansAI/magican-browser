@@ -171,6 +171,27 @@ bool ShowsNotesItem(const content::ContextMenuParams& params) {
   return !params.selection_text.empty();
 }
 
+ContextMenuLayout LayoutContextMenu(const content::ContextMenuParams& params,
+                                    bool show_everyday_magic) {
+  ContextMenuLayout layout;
+  layout.top_level_ask = ShowsAskItem(params);
+  if (!params.selection_text.empty() && params.is_editable) {
+    layout.submenu = {ContextMenuRow::kRewrite, ContextMenuRow::kShorten,
+                      ContextMenuRow::kClarify, ContextMenuRow::kSaveToNotes};
+  } else if (!params.selection_text.empty()) {
+    layout.submenu = {ContextMenuRow::kSummarize, ContextMenuRow::kSaveToNotes};
+  } else if (ShowsAskPageItem(params)) {
+    layout.submenu = {ContextMenuRow::kAskPage, ContextMenuRow::kSummarizePage};
+  }
+  if (show_everyday_magic) {
+    if (!layout.submenu.empty()) {
+      layout.submenu.push_back(ContextMenuRow::kSeparator);
+    }
+    layout.submenu.push_back(ContextMenuRow::kEverydayMagic);
+  }
+  return layout;
+}
+
 std::optional<base::DictValue> BuildAskPayload(
     const MenuClick& click,
     const base::DictValue* page_context) {

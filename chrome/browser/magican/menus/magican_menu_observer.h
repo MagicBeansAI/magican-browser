@@ -5,12 +5,15 @@
 #ifndef CHROME_BROWSER_MAGICAN_MENUS_MAGICAN_MENU_OBSERVER_H_
 #define CHROME_BROWSER_MAGICAN_MENUS_MAGICAN_MENU_OBSERVER_H_
 
+#include <cstdint>
 #include <optional>
 
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "components/renderer_context_menu/render_view_context_menu_observer.h"
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/weak_document_ptr.h"
+#include "ui/menus/simple_menu_model.h"
 
 class RenderViewContextMenuProxy;
 
@@ -20,35 +23,52 @@ class BrowserContext;
 
 namespace magican::menus {
 
-// Adds the extension's three context menu items natively: "Magican"
-// (selection and editable), "Ask Magican about this page" and "Save
-// selection to Magican Notes". RenderViewContextMenu owns it and appends it
-// where extension items go.
+// Hybrid Magican menu: a top-level "Ask Magican" and a "Magican" submenu of
+// the per-context actions. Shown on regular windows when native automation
+// is on. Off-the-record and guest windows stay hidden. Engine actions stay
+// grey until a stored session is reachable. The Everyday Magic check, on
+// macOS and Linux, is not gated on that session.
 class MagicanMenuObserver : public RenderViewContextMenuObserver {
  public:
-  explicit MagicanMenuObserver(RenderViewContextMenuProxy* proxy);
+  MagicanMenuObserver(RenderViewContextMenuProxy* proxy,
+                      ui::SimpleMenuModel::Delegate* delegate);
   MagicanMenuObserver(const MagicanMenuObserver&) = delete;
   MagicanMenuObserver& operator=(const MagicanMenuObserver&) = delete;
   ~MagicanMenuObserver() override;
 
-  // Whether the items belong in menus of `context`: only with
-  // --magican-native-automation, and only in the automation profile, the one
-  // the extension lived in (never off the record).
+  // Native automation, and a regular non-off-the-record non-guest profile.
   static bool ShouldShow(content::BrowserContext* context);
 
   // RenderViewContextMenuObserver:
   void InitMenu(const content::ContextMenuParams& params) override;
   bool IsCommandIdSupported(int command_id) override;
+  bool IsCommandIdChecked(int command_id) override;
   bool IsCommandIdEnabled(int command_id) override;
   void ExecuteCommand(int command_id) override;
 
  private:
+  void OnActionsEnabled(uint64_t generation, bool enabled);
+
   const raw_ptr<RenderViewContextMenuProxy> proxy_;
-  // Copied in InitMenu (copy construction only: ContextMenuParams declares
-  // no copy assignment).
+  ui::SimpleMenuModel submenu_model_;
   std::optional<content::ContextMenuParams> params_;
   content::WeakDocumentPtr ask_document_;
+  bool top_level_ask_ = false;
+  // Fail closed until the off-thread check replies for this menu.
+  bool actions_enabled_ = false;
+  uint64_t reachability_generation_ = 0;
+
+  base::WeakPtrFactory<MagicanMenuObserver> weak_factory_{this};
 };
+
+// The Everyday Magic row. Visible for a usable profile on macOS and Linux.
+// A command-line override still shows the row and disables it. The check
+// follows IsEnabled, so the override wins. Toggle writes the stored pref
+// through the settings helper and refuses while the override is set.
+bool EverydayMagicRowVisible(content::BrowserContext* context);
+bool EverydayMagicItemEnabled(content::BrowserContext* context);
+bool EverydayMagicItemChecked(content::BrowserContext* context);
+void ToggleEverydayMagicFromMenu(content::BrowserContext* context);
 
 }  // namespace magican::menus
 

@@ -1,0 +1,41 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Disables Chromium's own AI context-menu features. Depends only on the
+# public feature targets, not on //chrome/browser/glic (that target depends
+# on metrics, and metrics depends on this one).
+
+source_set("ai_overrides") {
+  sources = [
+    "ai_overrides.cc",
+    "ai_overrides.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/context_hub:features",
+    "//chrome/browser/glic/public:features",
+    "//chrome/common:chrome_features",
+    "//components/compose/core/browser:features",
+    "//components/contextual_tasks/public:feature_list",
+    "//components/lens:features",
+    "//media",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "ai_overrides_unittest.cc" ]
+  deps = [
+    ":ai_overrides",
+    "//base",
+    "//chrome/browser/context_hub:features",
+    "//chrome/browser/glic/public:features",
+    "//chrome/common:chrome_features",
+    "//components/compose/core/browser:features",
+    "//components/contextual_tasks/public:feature_list",
+    "//components/lens:features",
+    "//media",
+    "//testing/gtest",
+  ]
+}

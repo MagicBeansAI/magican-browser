@@ -55,6 +55,7 @@ void PostMenuOpen(base::DictValue payload, content::RenderFrameHost& frame) {
 
 void OnAskContext(MenuClick click,
                   int64_t navigation_id,
+                  std::string action_id,
                   std::optional<base::DictValue> context) {
   auto* frame = click.document.AsRenderFrameHostIfValid();
   // Fail closed: the menu's saved selection may come from a password field
@@ -76,30 +77,37 @@ void OnAskContext(MenuClick click,
     // without posting (contextual_assist_menu.js:122-124, :129).
     return;
   }
+  if (!action_id.empty()) {
+    payload->Set("actionId", action_id);
+    payload->Set("display", "menu");
+  }
   PostMenuOpen(std::move(*payload), *frame);
 }
 
-}  // namespace
-
-void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame) {
+void RunSelectionAssist(MenuClick click,
+                        content::GlobalRenderFrameHostId frame,
+                        std::string action_id) {
   auto* host = click.document.AsRenderFrameHostIfValid();
-  // Only the automation profile's pages are read, as only its pages had the
-  // extension's content script.
   if (!MayReadMenuSource(host) || host->GetGlobalId() != frame ||
-      !IsAutomationProfile(host->GetBrowserContext()) ||
       (!click.frame_url.is_empty() &&
        click.frame_url != host->GetLastCommittedURL())) {
     return;
   }
   RunAssistScriptInFrame(
       host, AssistScript::kContext, kAskContextTimeout,
-      base::BindOnce(&OnAskContext, std::move(click), host->GetNavigationId()));
+      base::BindOnce(&OnAskContext, std::move(click), host->GetNavigationId(),
+                     std::move(action_id)));
+}
+
+}  // namespace
+
+void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame) {
+  RunSelectionAssist(std::move(click), frame, std::string());
 }
 
 void RunAskAboutPage(MenuClick click) {
   auto* frame = click.document.AsRenderFrameHostIfValid();
   if (!MayReadMenuSource(frame) ||
-      !IsAutomationProfile(frame->GetBrowserContext()) ||
       click.frame_url != frame->GetLastCommittedURL()) {
     return;
   }
@@ -108,6 +116,31 @@ void RunAskAboutPage(MenuClick click) {
     return;
   }
   PostMenuOpen(std::move(*payload), *frame);
+}
+
+void RunMenuWritingAction(MenuClick click,
+                          content::GlobalRenderFrameHostId frame,
+                          std::string action_id,
+                          bool page) {
+  if (action_id.empty()) {
+    return;
+  }
+  if (page) {
+    auto* host = click.document.AsRenderFrameHostIfValid();
+    if (!MayReadMenuSource(host) ||
+        click.frame_url != host->GetLastCommittedURL()) {
+      return;
+    }
+    std::optional<base::DictValue> payload = BuildAskPagePayload(click);
+    if (!payload) {
+      return;
+    }
+    payload->Set("actionId", action_id);
+    payload->Set("display", "menu");
+    PostMenuOpen(std::move(*payload), *host);
+    return;
+  }
+  RunSelectionAssist(std::move(click), frame, std::move(action_id));
 }
 
 void RunSaveSelectionToNotes(MenuClick click) {

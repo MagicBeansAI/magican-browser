@@ -851,6 +851,11 @@ bool DispatchDesktopHelperRoute(std::string_view method,
                 token,
                 [&](base::DictValue menu_context, base::DictValue probe,
                     base::OnceClosure publish_document) {
+                  if (const std::string* display =
+                          menu_context.FindString("display");
+                      display && *display == "menu") {
+                    params.Set("display", "menu");
+                  }
                   params.Set("body", std::move(menu_context));
                   if (assist_enabled) {
                     return queue->PushBrowserAssist(

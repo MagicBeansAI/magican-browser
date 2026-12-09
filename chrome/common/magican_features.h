@@ -27,6 +27,9 @@ BASE_DECLARE_FEATURE(kMagicanEverydayMagicFrames);
 // the legacy --magican-native-automation switch no longer overrides it.
 BASE_DECLARE_FEATURE(kMagicanNativeAutomation);
 
+// Chromium's own AI context-menu features are disabled for Magican in
+// chrome/browser/magican/ai_overrides. A command-line override still wins.
+
 // Retires the Tauri Desktop (ai.magicbeans.magican.desktop) on first run so
 // one Magican.app remains: detection, the consent dialog, the owner-marker
 // handover and the relaunch guard (chrome/browser/magican/desktop_retire).

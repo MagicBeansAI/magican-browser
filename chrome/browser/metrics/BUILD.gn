@@ -281,6 +281,7 @@ source_set("impl") {
     "//chrome/browser/google",
     "//chrome/browser/history",
     "//chrome/browser/lifetime",
+    "//chrome/browser/magican/ai_overrides",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/metrics/structured",
     "//chrome/browser/net",

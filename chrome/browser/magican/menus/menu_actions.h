@@ -22,6 +22,15 @@ void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame);
 // "Ask Magican about this page" (contextual_assist_menu.js:163-193).
 void RunAskAboutPage(MenuClick click);
 
+// A writing item. `action_id` is the catalog id. The payload carries
+// actionId and display "menu". A page action does not read the field and
+// does not open Thread. A selection action uses the same secure-field
+// script as Ask.
+void RunMenuWritingAction(MenuClick click,
+                          content::GlobalRenderFrameHostId frame,
+                          std::string action_id,
+                          bool page);
+
 // "Save selection to Magican Notes" (notes_capture_menu.js:71-104): sends
 // Magican.saveSelectionToNotes to Magician, which files the note. No
 // credential sits in the browser.

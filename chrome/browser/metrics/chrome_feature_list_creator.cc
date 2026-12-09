@@ -19,6 +19,7 @@
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "chrome/browser/about_flags.h"
+#include "chrome/browser/magican/ai_overrides/ai_overrides.h"
 #include "chrome/browser/devtools/features.h"
 #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
 #include "chrome/browser/first_run/first_run.h"
@@ -256,11 +257,20 @@ void ChromeFeatureListCreator::SetUpFieldTrials() {
 
   variations::VariationsService* variations_service =
       metrics_services_manager_->GetVariationsService();
-  variations_service->SetUpFieldTrials(
-      variation_ids,
+  // SetUpFieldTrials applies the command line before these extra overrides,
+  // so an explicit enable still wins. The extras only block a field trial
+  // from turning Chromium's AI context-menu items back on.
+  std::vector<base::FeatureList::FeatureOverrideInfo> feature_overrides =
       content::GetSwitchDependentFeatureOverrides(
-          *base::CommandLine::ForCurrentProcess()),
-      std::move(feature_list), browser_field_trials_.get());
+          *base::CommandLine::ForCurrentProcess());
+  const std::vector<base::FeatureList::FeatureOverrideInfo> magican_overrides =
+      magican::ChromiumAiFeatureOverrides();
+  feature_overrides.insert(feature_overrides.end(), magican_overrides.begin(),
+                           magican_overrides.end());
+  variations_service->SetUpFieldTrials(variation_ids,
+                                       std::move(feature_overrides),
+                                       std::move(feature_list),
+                                       browser_field_trials_.get());
   metrics_services_manager_client_->OnFieldTrialsInitialized();
 
   initial_seed_.reset();
