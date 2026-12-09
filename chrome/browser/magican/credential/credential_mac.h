@@ -39,6 +39,9 @@ std::unique_ptr<FetchTransport> CreateUrlSessionTransportForAssist();
 // CreateUrlSessionTransportForAssist.
 std::unique_ptr<FetchTransport> CreateUrlSessionTransportForBudget(
     base::TimeDelta budget);
+// Loopback HTTP with the same budget. A proxy must not sit on this probe.
+std::unique_ptr<FetchTransport> CreateDirectLoopbackUrlSessionTransportForBudget(
+    base::TimeDelta budget);
 std::unique_ptr<TccStatusSource> CreateMacTccStatus();
 
 // Native browser sync only. The credential broker uses its own service policy.

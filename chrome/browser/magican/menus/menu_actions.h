@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_MENUS_MENU_ACTIONS_H_
 #define CHROME_BROWSER_MAGICAN_MENUS_MENU_ACTIONS_H_
 
+#include <optional>
+
 #include "chrome/browser/magican/menus/assist_payloads.h"
 #include "content/public/browser/global_routing_id.h"
 
@@ -31,10 +33,22 @@ void RunMenuWritingAction(MenuClick click,
                           std::string action_id,
                           bool page);
 
-// "Save selection to Magican Notes" (notes_capture_menu.js:71-104): sends
-// Magican.saveSelectionToNotes to Magician, which files the note. No
-// credential sits in the browser.
+// "Save selection to Magican Notes". The same secure-field admission as Ask
+// runs first. The browser then attaches its engine session, off the UI
+// thread and with no prompt, so Magician can resolve the scope the way
+// POST /notes/capture-selection does. The token is wiped after the event
+// is sent and is not logged.
 void RunSaveSelectionToNotes(MenuClick click);
+
+// True only when the page script affirmatively says the field is not
+// secure, the document and navigation are still the ones that were
+// clicked, and the frame URL still matches. A missing script answer is
+// not an admission.
+bool SelectionProbeAdmits(bool may_read,
+                          bool same_document,
+                          bool same_navigation,
+                          bool url_still_matches,
+                          std::optional<bool> secure);
 
 }  // namespace magican::menus
 

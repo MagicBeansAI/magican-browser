@@ -3698,6 +3698,9 @@ Message HandleSurfaceRequest(
     }
     if (assist) {
       const auto* presentation = params.FindString("assist_presentation");
+      if (presentation && !presentation->empty()) {
+        event.Set("presentation_id", *presentation);
+      }
       [surface placeAssist:*open_body
               presentation:presentation ? base::SysUTF8ToNSString(*presentation)
                                         : nil];

@@ -5,19 +5,43 @@
 #ifndef CHROME_BROWSER_MAGICAN_MENUS_MENU_REACHABILITY_H_
 #define CHROME_BROWSER_MAGICAN_MENUS_MENU_REACHABILITY_H_
 
-// Whether a Magican context-menu action may call the engine. The pure
-// function is the test seam. The current-engine check reads the token file
-// and the session store and must run off the UI thread.
+#include <optional>
+#include <string>
+
+// Whether a Magican context-menu action may call the selected engine.
+// A stored token is not reachability. The pure functions are the test seam.
+// The current-engine check speaks to that route, off the UI thread, and
+// wipes any session it reads.
 namespace magican::menus {
 
-// Both have to hold. A token with no stored session, or a session with no
-// token, leaves the action grey.
-bool ActionsEnabled(bool host_token_parses, bool session_stored);
+// What a bounded check of the selected engine route found.
+enum class RouteReadiness {
+  // No route, or the route did not answer as an authenticated session.
+  kStopped,
+  // The route answered and refused the session (missing, expired, revoked).
+  kExpired,
+  // The route accepted the session.
+  kReady,
+};
 
-// Blocking. Parses the host-gateway token and the engine session, then
-// wipes both. False when either is missing, and on platforms with no
-// session store. Never call this on the UI thread.
+// Only a ready route enables engine actions. The Everyday Magic check does
+// not use this.
+bool ActionsEnabled(RouteReadiness readiness);
+
+// `reached` is false when the request was not completed. 200 is ready.
+// 401 and 403 are an expired or rejected session. Any other answer is
+// treated as stopped.
+RouteReadiness ClassifyRouteReply(bool reached, int http_status);
+
+// Blocking. Asks the selected engine whether this browser's session is
+// accepted. No keychain prompt. False off macOS and Linux, and when the
+// call must not run. Never call this on the UI thread.
 bool CurrentEngineActionsEnabled();
+
+// Blocking. The engine session for the selected route, or nullopt when
+// there is none. No keychain prompt. The caller wipes the returned token.
+// Never call this on the UI thread.
+std::optional<std::string> ReadPresentedEngineSession();
 
 }  // namespace magican::menus
 

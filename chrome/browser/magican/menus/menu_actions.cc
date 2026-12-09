@@ -4,12 +4,14 @@
 
 #include "chrome/browser/magican/menus/menu_actions.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <utility>
 
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
@@ -18,6 +20,7 @@
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/host_gateway_client.h"
+#include "chrome/browser/magican/menus/menu_reachability.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -53,7 +56,25 @@ void PostMenuOpen(base::DictValue payload, content::RenderFrameHost& frame) {
 #endif
 }
 
+bool Admitted(const MenuClick& click,
+              content::RenderFrameHost* frame,
+              content::GlobalRenderFrameHostId frame_id,
+              int64_t navigation_id,
+              const std::optional<base::DictValue>& context) {
+  const bool same_document = frame && frame->GetGlobalId() == frame_id;
+  const bool same_navigation =
+      frame && frame->GetNavigationId() == navigation_id;
+  const bool url_still_matches =
+      frame && (click.frame_url.is_empty() ||
+                click.frame_url == frame->GetLastCommittedURL());
+  const std::optional<bool> secure =
+      context ? context->FindBool("secure") : std::nullopt;
+  return SelectionProbeAdmits(MayReadMenuSource(frame), same_document,
+                              same_navigation, url_still_matches, secure);
+}
+
 void OnAskContext(MenuClick click,
+                  content::GlobalRenderFrameHostId frame_id,
                   int64_t navigation_id,
                   std::string action_id,
                   std::optional<base::DictValue> context) {
@@ -63,10 +84,8 @@ void OnAskContext(MenuClick click,
   // (contextual_assist_context.js:50-56, :128-147). Without its affirmative
   // "not secure" answer (no answer in time, a frame it cannot run in, a
   // script error), nothing is sent.
-  if (!MayReadMenuSource(frame) || frame->GetNavigationId() != navigation_id ||
-      (!click.frame_url.is_empty() &&
-       click.frame_url != frame->GetLastCommittedURL()) ||
-      !context || context->FindBool("secure") != false) {
+  if (!frame || !context ||
+      !Admitted(click, frame, frame_id, navigation_id, context)) {
     LOG(WARNING) << "magican menus: could not confirm the field is not "
                     "secure, so Ask sent nothing";
     return;
@@ -93,13 +112,102 @@ void RunSelectionAssist(MenuClick click,
        click.frame_url != host->GetLastCommittedURL())) {
     return;
   }
+  const content::GlobalRenderFrameHostId frame_id = host->GetGlobalId();
+  const int64_t navigation_id = host->GetNavigationId();
   RunAssistScriptInFrame(
       host, AssistScript::kContext, kAskContextTimeout,
-      base::BindOnce(&OnAskContext, std::move(click), host->GetNavigationId(),
+      base::BindOnce(&OnAskContext, std::move(click), frame_id, navigation_id,
                      std::move(action_id)));
 }
 
+void WipeSecret(std::string& secret) {
+  if (secret.capacity() > secret.size()) {
+    secret.resize(secret.capacity(), '\0');
+  }
+  std::ranges::fill(secret, '\0');
+  secret.clear();
+}
+
+// The pool reply owns the token until the UI thread sends it. Destruction
+// wipes it, including when shutdown drops the reply.
+struct WipingToken {
+  std::optional<std::string> token;
+  WipingToken() = default;
+  explicit WipingToken(std::optional<std::string> value)
+      : token(std::move(value)) {}
+  WipingToken(WipingToken&&) = default;
+  WipingToken& operator=(WipingToken&&) = default;
+  WipingToken(const WipingToken&) = delete;
+  ~WipingToken() {
+    if (token) {
+      WipeSecret(*token);
+    }
+  }
+};
+
+void DeliverNotes(base::DictValue payload, WipingToken token) {
+  if (token.token && !token.token->empty()) {
+    payload.Set("session_token", std::move(*token.token));
+  }
+  AutomationLink* link = GetAutomationLink();
+  const bool sent =
+      link && link->SendControlEvent(kSaveSelectionToNotesEvent, payload);
+  if (std::string* field = payload.FindString("session_token")) {
+    WipeSecret(*field);
+  }
+  if (!sent) {
+    LOG(WARNING) << "magican menus: no Magician control connection took the "
+                    "event, so the selection was not saved to Notes";
+  }
+}
+
+void OnSaveContext(MenuClick click,
+                   content::GlobalRenderFrameHostId frame_id,
+                   int64_t navigation_id,
+                   std::optional<base::DictValue> context) {
+  auto* frame = click.document.AsRenderFrameHostIfValid();
+  if (!frame || !Admitted(click, frame, frame_id, navigation_id, context)) {
+    LOG(WARNING) << "magican menus: could not confirm the field is not "
+                    "secure, so the selection was not saved";
+    return;
+  }
+  std::optional<base::DictValue> payload = BuildNotesPayload(
+      click, base::Uuid::GenerateRandomV4().AsLowercaseString());
+  if (!payload) {
+    return;
+  }
+#if BUILDFLAG(IS_LINUX)
+  const base::TaskTraits traits{base::MayBlock(),
+                                base::WithBaseSyncPrimitives(),
+                                base::TaskPriority::USER_VISIBLE,
+                                base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN};
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, traits,
+      base::BindOnce([] { return WipingToken(ReadPresentedEngineSession()); }),
+      base::BindOnce(&DeliverNotes, std::move(*payload)));
+#elif BUILDFLAG(IS_MAC)
+  const base::TaskTraits traits{base::MayBlock(),
+                                base::TaskPriority::USER_VISIBLE,
+                                base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN};
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, traits,
+      base::BindOnce([] { return WipingToken(ReadPresentedEngineSession()); }),
+      base::BindOnce(&DeliverNotes, std::move(*payload)));
+#else
+  DeliverNotes(std::move(*payload), WipingToken());
+#endif
+}
+
 }  // namespace
+
+bool SelectionProbeAdmits(bool may_read,
+                          bool same_document,
+                          bool same_navigation,
+                          bool url_still_matches,
+                          std::optional<bool> secure) {
+  return may_read && same_document && same_navigation && url_still_matches &&
+         secure.has_value() && !secure.value();
+}
 
 void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame) {
   RunSelectionAssist(std::move(click), frame, std::string());
@@ -144,23 +252,17 @@ void RunMenuWritingAction(MenuClick click,
 }
 
 void RunSaveSelectionToNotes(MenuClick click) {
-  if (!MayReadMenuSource(click.document.AsRenderFrameHostIfValid())) {
+  auto* host = click.document.AsRenderFrameHostIfValid();
+  if (!MayReadMenuSource(host) ||
+      (!click.frame_url.is_empty() &&
+       click.frame_url != host->GetLastCommittedURL())) {
     return;
   }
-  // One id per click, so Magician files a resent capture once
-  // (notes_capture_menu.js:59-69).
-  std::optional<base::DictValue> payload = BuildNotesPayload(
-      click, base::Uuid::GenerateRandomV4().AsLowercaseString());
-  if (!payload) {
-    // The selection vanished between the right-click and the dispatch
-    // (notes_capture_menu.js:73-77).
-    return;
-  }
-  AutomationLink* link = GetAutomationLink();
-  if (!link || !link->SendControlEvent(kSaveSelectionToNotesEvent, *payload)) {
-    LOG(WARNING) << "magican menus: no Magician control connection took the "
-                    "event, so the selection was not saved to Notes";
-  }
+  const content::GlobalRenderFrameHostId frame_id = host->GetGlobalId();
+  const int64_t navigation_id = host->GetNavigationId();
+  RunAssistScriptInFrame(
+      host, AssistScript::kContext, kAskContextTimeout,
+      base::BindOnce(&OnSaveContext, std::move(click), frame_id, navigation_id));
 }
 
 }  // namespace magican::menus

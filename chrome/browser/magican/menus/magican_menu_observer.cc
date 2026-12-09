@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/menus/magican_menu_observer.h"
 
 #include <utility>
+#include <vector>
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -35,6 +36,7 @@
 #include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
+#include "components/prefs/pref_service.h"
 #endif
 
 namespace magican::menus {
@@ -324,17 +326,48 @@ bool MagicanMenuObserver::IsCommandIdEnabled(int command_id) {
   return actions_enabled_;
 }
 
+std::vector<int> MarkEngineActionsEnabled(ui::SimpleMenuModel& model,
+                                          bool top_level_ask,
+                                          bool enabled) {
+  std::vector<int> commands;
+  if (top_level_ask) {
+    commands.push_back(IDC_CONTENT_CONTEXT_MAGICAN_ASK);
+  }
+  for (size_t index = 0; index < model.GetItemCount(); ++index) {
+    if (model.GetTypeAt(index) == ui::MenuModel::TYPE_SEPARATOR) {
+      continue;
+    }
+    const int command_id = model.GetCommandIdAt(index);
+    if (command_id == 0 ||
+        command_id == IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC) {
+      continue;
+    }
+    model.SetEnabledAt(index, enabled);
+    commands.push_back(command_id);
+  }
+  return commands;
+}
+
 void MagicanMenuObserver::OnActionsEnabled(uint64_t generation, bool enabled) {
   if (generation != reachability_generation_) {
     return;
   }
   actions_enabled_ = enabled;
-  if (!top_level_ask_) {
-    return;
+  const std::vector<int> commands =
+      MarkEngineActionsEnabled(submenu_model_, top_level_ask_, enabled);
+  for (const int command_id : commands) {
+    std::u16string title;
+    if (command_id == IDC_CONTENT_CONTEXT_MAGICAN_ASK) {
+      title = l10n_util::GetStringUTF16(IDS_CONTENT_CONTEXT_MAGICAN_ASK);
+    } else if (const std::optional<size_t> index =
+                   submenu_model_.GetIndexOfCommandId(command_id)) {
+      title = submenu_model_.GetLabelAt(*index);
+    }
+    if (title.empty()) {
+      continue;
+    }
+    proxy_->UpdateMenuItem(command_id, enabled, /*hidden=*/false, title);
   }
-  proxy_->UpdateMenuItem(
-      IDC_CONTENT_CONTEXT_MAGICAN_ASK, enabled, /*hidden=*/false,
-      l10n_util::GetStringUTF16(IDS_CONTENT_CONTEXT_MAGICAN_ASK));
 }
 
 void MagicanMenuObserver::ExecuteCommand(int command_id) {

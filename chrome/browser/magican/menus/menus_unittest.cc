@@ -16,11 +16,14 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/host/token_files.h"
 #endif
+#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/magican/menus/assist_payloads.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "chrome/browser/magican/menus/magican_menu_observer.h"
+#include "chrome/browser/magican/menus/menu_actions.h"
 #include "chrome/browser/magican/menus/menu_reachability.h"
+#include "ui/menus/simple_menu_model.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/testing_profile.h"
 #include "content/public/test/browser_task_environment.h"
@@ -367,11 +370,95 @@ TEST(MagicanMenusTest, HybridLinkOrImageIsEverydayMagicOrHidden) {
                {ContextMenuRow::kEverydayMagic});
 }
 
-TEST(MagicanMenusTest, ActionsNeedBothTokenAndSession) {
-  EXPECT_FALSE(ActionsEnabled(false, false));
-  EXPECT_FALSE(ActionsEnabled(true, false));
-  EXPECT_FALSE(ActionsEnabled(false, true));
-  EXPECT_TRUE(ActionsEnabled(true, true));
+TEST(MagicanMenusTest, StoppedAndExpiredRoutesStayGrey) {
+  EXPECT_FALSE(ActionsEnabled(RouteReadiness::kStopped));
+  EXPECT_FALSE(ActionsEnabled(RouteReadiness::kExpired));
+  EXPECT_TRUE(ActionsEnabled(RouteReadiness::kReady));
+  EXPECT_EQ(ClassifyRouteReply(false, 200), RouteReadiness::kStopped);
+  EXPECT_EQ(ClassifyRouteReply(true, 200), RouteReadiness::kReady);
+  EXPECT_EQ(ClassifyRouteReply(true, 401), RouteReadiness::kExpired);
+  EXPECT_EQ(ClassifyRouteReply(true, 403), RouteReadiness::kExpired);
+  EXPECT_EQ(ClassifyRouteReply(true, 500), RouteReadiness::kStopped);
+  EXPECT_EQ(ClassifyRouteReply(true, 404), RouteReadiness::kStopped);
+  EXPECT_EQ(ClassifyRouteReply(true, 0), RouteReadiness::kStopped);
+}
+
+TEST(MagicanMenusTest, SelectionProbeRejectsASecureOrFailedAnswer) {
+  EXPECT_TRUE(SelectionProbeAdmits(true, true, true, true, false));
+  EXPECT_FALSE(SelectionProbeAdmits(true, true, true, true, true));
+  EXPECT_FALSE(SelectionProbeAdmits(true, true, true, true, std::nullopt));
+  EXPECT_FALSE(SelectionProbeAdmits(false, true, true, true, false));
+  EXPECT_FALSE(SelectionProbeAdmits(true, false, true, true, false));
+  EXPECT_FALSE(SelectionProbeAdmits(true, true, false, true, false));
+  EXPECT_FALSE(SelectionProbeAdmits(true, true, true, false, false));
+}
+
+class RecordsCommands : public ui::SimpleMenuModel::Delegate {
+ public:
+  void ExecuteCommand(int /*command_id*/, int /*event_flags*/) override {}
+};
+
+TEST(MagicanMenusTest, PageMenuRefreshUpdatesTheChildActions) {
+  RecordsCommands delegate;
+  ui::SimpleMenuModel model(&delegate);
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE, u"Ask page");
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE, u"Summarize page");
+  model.AddSeparator(ui::NORMAL_SEPARATOR);
+  model.AddCheckItem(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC,
+                     u"Everyday Magic");
+
+  const std::vector<int> disabled =
+      MarkEngineActionsEnabled(model, /*top_level_ask=*/false, false);
+  EXPECT_EQ(disabled, std::vector<int>({IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE,
+                                        IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE}));
+  EXPECT_FALSE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE).value()));
+  EXPECT_FALSE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE)
+          .value()));
+  EXPECT_TRUE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC)
+          .value()));
+  EXPECT_FALSE(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_ASK).has_value());
+
+  const std::vector<int> enabled =
+      MarkEngineActionsEnabled(model, /*top_level_ask=*/false, true);
+  EXPECT_EQ(enabled, disabled);
+  EXPECT_TRUE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE).value()));
+  EXPECT_TRUE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC)
+          .value()));
+}
+
+TEST(MagicanMenusTest, EditableSubmenuRefreshIncludesTopLevelAsk) {
+  RecordsCommands delegate;
+  ui::SimpleMenuModel model(&delegate);
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_REWRITE, u"Rewrite");
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN, u"Shorten");
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY, u"Clarify");
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES, u"Save");
+  model.AddSeparator(ui::NORMAL_SEPARATOR);
+  model.AddCheckItem(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC,
+                     u"Everyday Magic");
+
+  const std::vector<int> disabled =
+      MarkEngineActionsEnabled(model, /*top_level_ask=*/true, false);
+  EXPECT_EQ(disabled,
+            std::vector<int>({IDC_CONTENT_CONTEXT_MAGICAN_ASK,
+                              IDC_CONTENT_CONTEXT_MAGICAN_REWRITE,
+                              IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN,
+                              IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY,
+                              IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES}));
+  EXPECT_FALSE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES)
+          .value()));
+  EXPECT_TRUE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC)
+          .value()));
+  EXPECT_FALSE(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_ASK).has_value());
 }
 
 class MagicanMenuVisibilityTest : public testing::Test {

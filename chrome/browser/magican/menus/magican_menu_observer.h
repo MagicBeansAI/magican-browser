@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -23,11 +24,19 @@ class BrowserContext;
 
 namespace magican::menus {
 
+// Writes `enabled` onto the engine rows in `model` and returns the command
+// ids a native menu must refresh. A top-level Ask is included when
+// `top_level_ask` is set, even though it is not a child of `model`.
+// Everyday Magic and separators are left alone.
+std::vector<int> MarkEngineActionsEnabled(ui::SimpleMenuModel& model,
+                                          bool top_level_ask,
+                                          bool enabled);
+
 // Hybrid Magican menu: a top-level "Ask Magican" and a "Magican" submenu of
 // the per-context actions. Shown on regular windows when native automation
 // is on. Off-the-record and guest windows stay hidden. Engine actions stay
-// grey until a stored session is reachable. The Everyday Magic check, on
-// macOS and Linux, is not gated on that session.
+// grey until the selected engine accepts this browser's session. The
+// Everyday Magic check, on macOS and Linux, is not gated on that session.
 class MagicanMenuObserver : public RenderViewContextMenuObserver {
  public:
   MagicanMenuObserver(RenderViewContextMenuProxy* proxy,
