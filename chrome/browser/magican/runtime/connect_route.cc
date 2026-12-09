@@ -15,6 +15,7 @@
 #include "base/environment.h"
 #include "base/files/file_util.h"
 #include "base/json/json_reader.h"
+#include "base/memory/raw_ptr.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
@@ -335,10 +336,10 @@ base::expected<ConnectRouteSettings, std::string> ReadConnectRouteSettings(
   }
   auto edit =
       PrepareConnectRouteEnv(resolved_root, selection->backend, remote_edit);
-  if (!edit) {
+  if (!edit.has_value()) {
     return base::unexpected(edit.error());
   }
-  result.commit = std::move(*edit);
+  result.commit = std::move(edit).value();
   return result;
 }
 
@@ -349,7 +350,7 @@ bool ConfigureConnectIngress(base::ListValue& ingress,
   struct ManagedRule {
     std::string_view path;
     std::string_view first_segment;
-    base::DictValue* rule = nullptr;
+    raw_ptr<base::DictValue> rule = nullptr;
   };
   auto managed = std::to_array<ManagedRule>({
       {kHostPath, "host"}, {kHealthPath, "health"}, {kApiPath, "api"}});
@@ -383,9 +384,9 @@ bool ConfigureConnectIngress(base::ListValue& ingress,
       return false;
     }
   }
-  auto* host_rule = managed[0].rule;
-  auto* health = managed[1].rule;
-  auto* api = managed[2].rule;
+  auto* host_rule = managed[0].rule.get();
+  auto* health = managed[1].rule.get();
+  auto* api = managed[2].rule.get();
   if (!host_rule || !health || !api ||
       !BrowserHostService(host_rule->FindString("service"))) {
     return false;

@@ -34,6 +34,14 @@ LifecycleMessageHandler::LifecycleMessageHandler(
     const GURL& page_url,
     base::span<const LifecycleCommand> allowed,
     base::span<const SetupPlacement> placements,
+    OpenHandoff open_handoff)
+    : LifecycleMessageHandler(page_url, allowed, placements, open_handoff,
+                              Options{}) {}
+
+LifecycleMessageHandler::LifecycleMessageHandler(
+    const GURL& page_url,
+    base::span<const LifecycleCommand> allowed,
+    base::span<const SetupPlacement> placements,
     OpenHandoff open_handoff,
     Options options)
     : page_origin_(url::Origin::Create(page_url)),

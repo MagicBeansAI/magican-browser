@@ -111,7 +111,7 @@ TEST(MagicanUninstallPlan, ArgumentsAreAModeWithAnOptionalReview) {
       ParseUninstallArgs(&nothing);
   ASSERT_TRUE(nothing_request);
   EXPECT_EQ(nothing_request->approved_data_paths,
-            std::optional(std::vector<std::string>>()));
+            std::optional(std::vector<std::string>{}));
   // The word is checked when uninstall runs, not here: only-tools sends
   // the empty one, and a mistyped one is Tauri's own refusal.
   const base::Value mistyped(base::DictValue()

@@ -79,8 +79,12 @@ class LifecycleMessageHandler : public content::WebUIMessageHandler {
   LifecycleMessageHandler(const GURL& page_url,
                           base::span<const LifecycleCommand> allowed,
                           base::span<const SetupPlacement> placements,
+                          OpenHandoff open_handoff);
+  LifecycleMessageHandler(const GURL& page_url,
+                          base::span<const LifecycleCommand> allowed,
+                          base::span<const SetupPlacement> placements,
                           OpenHandoff open_handoff,
-                          Options options = Options());
+                          Options options);
   LifecycleMessageHandler(const LifecycleMessageHandler&) = delete;
   LifecycleMessageHandler& operator=(const LifecycleMessageHandler&) = delete;
   ~LifecycleMessageHandler() override;

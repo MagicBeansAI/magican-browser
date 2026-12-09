@@ -58,6 +58,7 @@
 #include "chrome/browser/magican/runtime/setup_records.h"
 #include "chrome/browser/magican/runtime/setup_runner.h"
 #include "chrome/browser/magican/runtime/tool_runner.h"
+#include "chrome/browser/magican/runtime/uninstall_plan.h"
 #include "chrome/browser/magican/runtime/uninstall_runner.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
