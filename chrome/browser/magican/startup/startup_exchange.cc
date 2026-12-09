@@ -8,7 +8,9 @@
 #include <utility>
 
 #include "base/containers/span.h"
+#include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
@@ -249,6 +251,13 @@ PlatformKeyMaterial LoadOrCreatePlatformKey(PlatformKeyStore* store) {
   return material;
 }
 
+PlatformKeyMaterial LoadPlatformKeyBlocking() {
+  static base::NoDestructor<base::Lock> lock;
+  base::AutoLock guard(*lock);
+  KeychainPlatformKeyStore store;
+  return LoadOrCreatePlatformKey(&store);
+}
+
 std::optional<LoopbackResult> FetchOfflineGrantBody(
     const GURL& engine,
     std::string request_json,
@@ -293,10 +302,7 @@ void StartOfflineGrantExchange(uintptr_t profile_key) {
       FROM_HERE,
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
        base::TaskPriority::USER_VISIBLE},
-      base::BindOnce([] {
-        KeychainPlatformKeyStore store;
-        return LoadOrCreatePlatformKey(&store);
-      }),
+      base::BindOnce(&LoadPlatformKeyBlocking),
       base::BindOnce(&ContinueAfterKey, profile_key, attempt_id));
 }
 

@@ -771,6 +771,10 @@ std::unique_ptr<FetchTransport> CreateDirectLoopbackUrlSessionTransport() {
   return std::make_unique<UrlSessionTransport>(/*direct=*/true);
 }
 
+std::unique_ptr<FetchTransport> CreateDirectLoopbackUrlSessionTransport(
+    base::TimeDelta budget) {
+  return std::make_unique<UrlSessionTransport>(/*direct=*/true, budget);
+}
 std::unique_ptr<FetchTransport> CreateUrlSessionTransportForAssist() {
   return std::make_unique<UrlSessionTransport>(/*direct=*/false,
                                                base::Minutes(3));

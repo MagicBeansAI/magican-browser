@@ -166,6 +166,24 @@ class StartupSession {
   bool ConfirmRevocation(uintptr_t profile_key);
   bool ReplaceServer(uintptr_t profile_key);
 
+  // Native packaged session acquisition is independent of supervisor
+  // recovery. Expose only these safe UI states.
+  enum class AcquisitionState { kIdle, kConnecting, kSignIn, kRetry };
+  AcquisitionState acquisition_state(uintptr_t profile_key) const;
+  void SetAcquisitionState(uintptr_t profile_key, AcquisitionState state);
+  void FenceNativeCredentials(uintptr_t profile_key);
+  bool MatchesProfile(uintptr_t profile_key, std::string_view stable_id) const;
+  void RequireNativeCustody(uintptr_t profile_key);
+  void BindNativeRoute(uintptr_t profile_key, uint64_t route_revision);
+  void NotifyNativeAcquisitionSettled(uintptr_t profile_key);
+  bool TryStartNativeAcquisition(uintptr_t profile_key);
+  bool NativeAcquisitionCurrent(uintptr_t profile_key,
+                                uint64_t attempt_id,
+                                uint64_t publish_generation,
+                                std::string_view recovery_generation) const;
+  std::string RecoveryGeneration(uintptr_t profile_key) const;
+  std::string NativeRetireBody(uintptr_t profile_key) const;
+
   std::string ReadStartupQueue(const StartupDocument& document, bool allow_dev);
   bool EnqueueStartupRequest(const StartupDocument& document,
                              bool allow_dev,
@@ -281,6 +299,9 @@ class StartupSession {
     KeyStatus key;
     bool saw_key = false;
     bool local_error = false;
+    AcquisitionState acquisition = AcquisitionState::kIdle;
+    bool requires_native_custody = false;
+    std::optional<uint64_t> native_route_revision;
     bool exchange_in_flight = false;
     int exchange_attempts = 0;
     uint64_t attempt_id = 0;

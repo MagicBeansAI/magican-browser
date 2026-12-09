@@ -47,6 +47,7 @@ struct PlatformKeyMaterial {
 };
 
 PlatformKeyMaterial LoadOrCreatePlatformKey(PlatformKeyStore* store);
+PlatformKeyMaterial LoadPlatformKeyBlocking();
 
 // One loopback POST. `bearer_tag` is the SHA-256 of the bearer, computed
 // before that bearer is wiped. The bearer string is not in this result.

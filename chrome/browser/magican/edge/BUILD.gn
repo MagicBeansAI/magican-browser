@@ -15,6 +15,7 @@ source_set("selected_engine") {
   ]
   public_deps = [ "//url" ]
   deps = [
+    "//base",
     "//chrome/browser/magican/credential:core",
     "//chrome/browser/magican/settings",
   ]
