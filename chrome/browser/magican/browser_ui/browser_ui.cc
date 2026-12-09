@@ -10,19 +10,20 @@
 #include <utility>
 
 #include "base/containers/span.h"
-#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/json/json_reader.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
 #include "base/supports_user_data.h"
 #include "base/values.h"
 #include "chrome/browser/magican/browser_ui/everyday_magic_frames.h"
+#include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/grit/browser_resources.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
@@ -56,8 +57,8 @@ constexpr char kEverydayMagicHostProbe[] = "/_magican/everyday-magic.txt";
 const char kEverydayMagicPanelKey[] = "magican.everyday_magic_panel";
 
 std::string EverydayMagicHost(content::WebContents* contents) {
-  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanEverydayMagic) ||
-      !contents) {
+  if (!contents || !magican::everyday_magic::IsEnabled(
+                       contents->GetBrowserContext())) {
     return {};
   }
   const auto* profile =
@@ -160,6 +161,9 @@ const Assets& GetAssets() {
 
 class BrowserAppSource final : public content::URLDataSource {
  public:
+  explicit BrowserAppSource(content::BrowserContext* context)
+      : context_(context) {}
+
   std::string GetSource() override {
     return base::StrCat({chrome::kPackagedMagicanUiOrigin, "/"});
   }
@@ -181,7 +185,7 @@ class BrowserAppSource final : public content::URLDataSource {
   }
 
   std::optional<HtmlDocument> GetHtmlDocument(const GURL& url) override {
-    return ReadEverydayMagicFrameDocument(url);
+    return ReadEverydayMagicFrameDocument(url, context_);
   }
 
   std::string GetMimeType(const GURL& url) override {
@@ -238,6 +242,9 @@ class BrowserAppSource final : public content::URLDataSource {
         return URLDataSource::GetContentSecurityPolicy(directive);
     }
   }
+
+ private:
+  const raw_ptr<content::BrowserContext> context_;
 };
 
 }  // namespace
@@ -264,8 +271,9 @@ bool IsEverydayMagicEarDocument(const content::WebContents& contents) {
 
 BrowserUI::BrowserUI(content::WebUI* web_ui)
     : ui::UntrustedWebUIController(web_ui) {
-  content::URLDataSource::Add(web_ui->GetWebContents()->GetBrowserContext(),
-                              std::make_unique<BrowserAppSource>());
+  auto* context = web_ui->GetWebContents()->GetBrowserContext();
+  content::URLDataSource::Add(context,
+                              std::make_unique<BrowserAppSource>(context));
 }
 
 BrowserUIConfig::BrowserUIConfig()

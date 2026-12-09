@@ -195,6 +195,7 @@ source_set("side_panel") {
     ]
     deps += [
       "//chrome/browser/magican/browser_ui",
+      "//chrome/browser/magican/everyday_magic:enabled",
       "//chrome/browser/magican/menus",
       "//chrome/browser/magican/purposes",
       "//chrome/browser/magican/thread_binding",

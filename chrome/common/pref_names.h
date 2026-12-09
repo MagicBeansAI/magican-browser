@@ -41,6 +41,10 @@ inline constexpr char kMagicanEmDeniedHosts[] =
     "magican.everyday_magic.denied_hosts";
 inline constexpr char kMagicanEmDeniedHostsAdmin[] =
     "magican.everyday_magic.denied_hosts_admin";
+// Unsynced. Regular profiles only; off-the-record and guest ignore it.
+// Default off, so Everyday Magic stays dark until Magican settings turns it on.
+inline constexpr char kMagicanEverydayMagicEnabled[] =
+    "magican.everyday_magic.enabled";
 
 // *************** PROFILE PREFS ***************
 // These are attached to the user profile

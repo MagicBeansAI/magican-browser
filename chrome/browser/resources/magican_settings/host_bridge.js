@@ -47,6 +47,21 @@ export const profileAppearance = Object.freeze({
   },
 });
 
+async function everydayMagic(command, args) {
+  const reply = await invoke(command, args);
+  if (!reply?.ok || typeof reply.value !== 'boolean') {
+    throw new Error(reply?.error ?? 'Everyday Magic is unavailable.');
+  }
+  return reply.value;
+}
+
+// The Browser tab's switch. The value is the profile pref. New tabs and
+// panel opens read it; an open Feed or panel keeps its current page.
+export const everydayMagicSwitch = Object.freeze({
+  getEnabled: () => everydayMagic('everydayMagicGet'),
+  setEnabled: enabled => everydayMagic('everydayMagicSet', {enabled}),
+});
+
 // This Mac's runtime controls (parity lane D, D2): stop, restart, apply the
 // saved settings, and uninstall with its review. The bundled This Mac page
 // imports this export; it is not installed on window, as the settings

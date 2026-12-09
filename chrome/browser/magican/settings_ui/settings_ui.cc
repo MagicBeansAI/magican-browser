@@ -16,6 +16,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
 #include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/runtime/lifecycle_message_handler.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
@@ -255,6 +256,10 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
       HandleAppearance(*frame, callback_id, command, values[2].GetDict());
       return;
     }
+    if (command == "everydayMagicGet" || command == "everydayMagicSet") {
+      HandleEverydayMagic(*frame, callback_id, command, values[2].GetDict());
+      return;
+    }
     // Magican sync stays off the security-sensitive command map. The frame
     // is already admitted, and only this page can reach the handler.
     if (command.starts_with("sync")) {
@@ -314,6 +319,27 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
         base::DictValue()
             .Set("ok", true)
             .Set("value", theme::ProfileAppearanceValue(*profile)));
+  }
+
+  void HandleEverydayMagic(content::RenderFrameHost& frame,
+                           const base::Value& callback_id,
+                           std::string_view command,
+                           const base::DictValue& args) {
+    if (frame.GetLastCommittedURL().path() != "/") {
+      ResolveJavascriptCallback(
+          callback_id,
+          SettingsUiError("Open Magican Settings to change Everyday Magic."));
+      return;
+    }
+    if (command == "everydayMagicSet" &&
+        !frame.ConsumeTransientUserActivation()) {
+      ResolveJavascriptCallback(
+          callback_id, SettingsUiError("Could not save Everyday Magic."));
+      return;
+    }
+    ResolveJavascriptCallback(
+        callback_id, magican::everyday_magic::ApplySettingsCommand(
+                         frame.GetBrowserContext(), command, args));
   }
 
   void NotifyAppearance() {
