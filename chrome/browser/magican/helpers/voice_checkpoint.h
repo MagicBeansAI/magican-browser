@@ -54,6 +54,8 @@ using WakeRecovery = base::RefCountedData<WakeRecoveryState>;
 // wake without restarting the helper.
 class VoicePowerPolicy : public base::RefCountedThreadSafe<VoicePowerPolicy> {
  public:
+  VoicePowerPolicy();
+
   bool armed_on_battery() const {
     return armed_.load(std::memory_order_acquire);
   }

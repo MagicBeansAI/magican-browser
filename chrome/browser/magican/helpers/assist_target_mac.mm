@@ -18,6 +18,7 @@
 
 #include "base/apple/bridging.h"
 #include "base/apple/foundation_util.h"
+#include "base/no_destructor.h"
 #include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
 #include "base/strings/stringprintf.h"
@@ -236,8 +237,8 @@ struct PasteElementSlot {
 };
 
 PasteElementSlot& PasteElement() {
-  static PasteElementSlot slot;
-  return slot;
+  static base::NoDestructor<PasteElementSlot> slot;
+  return *slot;
 }
 
 std::atomic<int> g_paste_transactions{0};
@@ -424,10 +425,11 @@ struct PasteboardTicket::Storage {
         if (!data) {
           continue;
         }
-        const auto* bytes = static_cast<const uint8_t*>(data.bytes);
+        const base::span<const uint8_t> bytes =
+            base::apple::NSDataToSpan(data);
         entry.chunks.push_back(
             {base::SysNSStringToUTF8(type),
-             std::vector<uint8_t>(bytes, bytes + data.length)});
+             std::vector<uint8_t>(bytes.begin(), bytes.end())});
       }
       saved.items.push_back(std::move(entry));
     }

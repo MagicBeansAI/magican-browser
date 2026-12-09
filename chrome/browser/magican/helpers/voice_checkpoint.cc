@@ -66,6 +66,8 @@ const char* GestureName(VoiceGesture gesture) {
 GestureQueue::GestureQueue() = default;
 GestureQueue::~GestureQueue() = default;
 
+VoicePowerPolicy::VoicePowerPolicy() = default;
+
 void GestureQueue::Push(VoiceGesture event) {
   base::AutoLock lock(lock_);
   holding_ = event == VoiceGesture::kHoldStart;

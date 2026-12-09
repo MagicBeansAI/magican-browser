@@ -24,6 +24,9 @@ struct ShortcutDocumentId {
 // true across a gesture-tap replacement so the new tap starts suspended.
 class ShortcutSuspensions {
  public:
+  ShortcutSuspensions();
+  ~ShortcutSuspensions();
+
   // True when this document is the one that suspends the tap.
   bool Hold(ShortcutDocumentId document);
   // True when this document was the last holder and the tap should resume.
