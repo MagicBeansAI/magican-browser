@@ -26,6 +26,7 @@
 #include "chrome/common/chrome_switches.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_navigation_observer.h"
@@ -69,7 +70,10 @@ int ClosedLoopbackPort() {
 class MagicanViewLogsBrowserTest : public InProcessBrowserTest {
  public:
   MagicanViewLogsBrowserTest() {
-    feature_list_.InitAndEnableFeature(kMagicanMenuBarItem);
+    // Skip the startup toolbar paint wait. This fixture exercises the native
+    // tray and the separate This Mac WebUI tab.
+    feature_list_.InitWithFeatures({kMagicanMenuBarItem},
+                                   {::features::kInitialWebUI});
   }
 
  protected:
