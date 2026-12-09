@@ -43,7 +43,7 @@ std::unique_ptr<MacosPrivateIo> MacosPrivateIo::Start(
   auto daemon = PrivateCuaDaemon::Start(owner, authority.cua_binary,
                                         authority.cua_binary_digest, deadline,
                                         wake_fd, cancel_fd);
-  if (!daemon) {
+  if (!daemon.has_value()) {
     return nullptr;
   }
   auto socket = (*daemon)->ConnectVerified();

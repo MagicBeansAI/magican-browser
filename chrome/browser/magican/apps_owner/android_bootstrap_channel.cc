@@ -9,6 +9,7 @@
 #include <poll.h>
 #include <stdint.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -25,6 +26,11 @@ namespace magican::apps_owner {
 namespace {
 
 constexpr size_t kMaxFrame = 64 * 1024;
+constexpr SecCSFlags kLiveValidationFlags =
+    static_cast<SecCSFlags>(kSecCSStrictValidate) |
+    static_cast<SecCSFlags>(kSecCSNoNetworkAccess);
+constexpr SecCSFlags kStaticValidationFlags =
+    kLiveValidationFlags | static_cast<SecCSFlags>(kSecCSCheckNestedCode);
 using base::apple::ScopedCFTypeRef;
 
 bool Await(int socket, short events, base::TimeTicks deadline) {
@@ -124,15 +130,12 @@ bool VerifyAndroidBootstrapRuntime(int socket) {
          SecCodeCopyGuestWithAttributes(nullptr, attributes.get(),
                                         kSecCSDefaultFlags,
                                         live.InitializeInto()) == errSecSuccess &&
-         SecCodeCheckValidity(live.get(),
-                               kSecCSStrictValidate | kSecCSNoNetworkAccess,
-                               requirement.get()) == errSecSuccess &&
+         SecCodeCheckValidity(live.get(), kLiveValidationFlags,
+                              requirement.get()) == errSecSuccess &&
          SecCodeCopyStaticCode(live.get(), kSecCSDefaultFlags,
                                image.InitializeInto()) == errSecSuccess &&
-         SecStaticCodeCheckValidity(
-             image.get(),
-             kSecCSStrictValidate | kSecCSCheckNestedCode | kSecCSNoNetworkAccess,
-             requirement.get()) == errSecSuccess;
+         SecStaticCodeCheckValidity(image.get(), kStaticValidationFlags,
+                                    requirement.get()) == errSecSuccess;
 }
 
 std::optional<std::string> ReadAndroidBootstrapFrame(int socket,

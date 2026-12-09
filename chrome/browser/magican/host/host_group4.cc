@@ -412,7 +412,7 @@ RouteReply RunFencedLegacyAx(const apps_owner::StateDirectory& coordination,
     return base::TimeTicks::Now() + base::Seconds(5);
   };
   const auto pending = apps_owner::ReadCuaFence(coordination);
-  if (!pending) {
+  if (!pending.has_value()) {
     return Error("CuaDriver completion state unavailable");
   }
   if (*pending) {

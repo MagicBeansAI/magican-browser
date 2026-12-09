@@ -408,7 +408,7 @@ base::expected<base::ScopedFD, StoreError> OwnerStore::AcquireCuaIoLease(
     return lease;
   }
   const auto fence = ReadCuaFence(coordination_);
-  if (!fence) {
+  if (!fence.has_value()) {
     return base::unexpected(fence.error());
   }
   if (*fence && (!CuaDaemonExited(**fence) || !ClearCuaFence(coordination_))) {

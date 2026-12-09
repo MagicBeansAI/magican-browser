@@ -81,7 +81,7 @@ std::optional<CuaDaemonGeneration> IdentifyCuaDaemon(
 base::expected<std::optional<CuaDaemonGeneration>, StoreError>
 ReadCuaFence(const StateDirectory& coordination) {
   auto data = coordination.Read(kFenceFile, kFenceLimit);
-  if (!data) {
+  if (!data.has_value()) {
     return base::unexpected(data.error());
   }
   if (!*data || **data == "{}") {
