@@ -115,13 +115,21 @@ source_set("settings_ui") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "sync_settings_state_unittest.cc" ]
+  sources = [
+    "cua_driver_setup_unittest.cc",
+    "sync_settings_state_unittest.cc",
+  ]
   deps = [
     ":settings_ui",
     "//base",
+    "//chrome/browser/magican/credential:core",
+    "//chrome/browser/magican/edge:selected_engine",
+    "//chrome/browser/magican/startup",
     "//chrome/common:constants",
+    "//chrome/common:magican_ui_origin",
     "//components/prefs:test_support",
     "//content/test:test_support",
     "//testing/gtest",
+    "//url",
   ]
 }
