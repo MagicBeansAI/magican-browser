@@ -248,7 +248,9 @@ TEST(MagicanMenusTest, IneligibleReasons) {
   blank.emplace_back().Set("ok", true);
   EXPECT_EQ(SummarizeIneligible(blank), "content_script_unavailable");
   std::vector<base::DictValue> eligible;
-  eligible.emplace_back().Set("eligible", true).Set("reason", "none");
+  auto& eligible_answer = eligible.emplace_back();
+  eligible_answer.Set("eligible", true);
+  eligible_answer.Set("reason", "none");
   EXPECT_EQ(SummarizeIneligible(eligible), "content_script_unavailable");
   base::DictValue secure;
   secure.Set("ok", true);
