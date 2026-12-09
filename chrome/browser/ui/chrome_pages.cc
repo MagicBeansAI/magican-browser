@@ -48,6 +48,7 @@
 #include "chrome/browser/user_education/user_education_service.h"
 #include "chrome/browser/user_education/user_education_service_factory.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
@@ -63,6 +64,7 @@
 #include "components/search_engines/search_engines_switches.h"
 #include "components/signin/public/base/consent_level.h"
 #include "components/version_info/version_info.h"
+#include "content/public/browser/browser_url_handler.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/browser/extension_prefs.h"
 #include "extensions/common/constants.h"
@@ -71,6 +73,7 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
+#include "url/origin.h"
 #include "url/url_util.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -104,6 +107,28 @@ void FocusWebContents(BrowserWindowInterface* browser) {
   if (contents) {
     contents->Focus();
   }
+}
+
+// True when |url| is the Magican settings root on the current UI origin.
+// magican://settings rewrites to that origin with path /settings. Query and
+// hash are ignored. /feed, /thread, and a longer path such as /settings/setup
+// do not match, including when every Magican page shares one host.
+bool IsMagicanSettingsRoot(const GURL& url, Profile* profile) {
+  if (!url.is_valid() || !profile) {
+    return false;
+  }
+  GURL rewritten = url;
+  content::BrowserURLHandler::GetInstance()->RewriteURLIfNecessary(&rewritten,
+                                                                   profile);
+  if (rewritten.path() != "/settings" && rewritten.path() != "/settings/") {
+    return false;
+  }
+  if (rewritten.has_username() || rewritten.has_password()) {
+    return false;
+  }
+  const GURL ui_origin = GetMagicanUiOrigin();
+  return ui_origin.is_valid() &&
+         url::Origin::Create(rewritten).IsSameOriginWith(ui_origin);
 }
 
 // Shows |url| in a tab in |browser|. If a tab is already open to |url|,
@@ -466,7 +491,43 @@ void ShowSettings(BrowserWindowInterface* browser) {
 
 void ShowMagicanSettings(BrowserWindowInterface* browser) {
   FocusWebContents(browser);
-  ShowSingletonTabIgnorePathOverwriteNTP(browser, GURL("magican://settings"));
+  TabStripModel* tabs = browser->GetTabStripModel();
+  Profile* profile = browser->GetProfile();
+  const GURL target("magican://settings");
+  for (int i = 0; i < tabs->count(); ++i) {
+    content::WebContents* contents = tabs->GetWebContentsAt(i);
+    if (!contents) {
+      continue;
+    }
+    const GURL visible = contents->GetVisibleURL();
+    const GURL committed = contents->GetLastCommittedURL();
+    if (!IsMagicanSettingsRoot(visible, profile) &&
+        !IsMagicanSettingsRoot(committed, profile)) {
+      continue;
+    }
+    if (i != tabs->active_index()) {
+      tabs->ActivateTabAt(
+          i, TabStripUserGestureDetails(
+                 TabStripUserGestureDetails::GestureType::kOther));
+    }
+    // A query is still the settings root, but the menu opens the bare URL.
+    // A hash stays: it is an in-page location on that same document.
+    if (visible.has_query() || committed.has_query()) {
+      NavigateParams params(browser, target,
+                            ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+      params.disposition = WindowOpenDisposition::kCurrentTab;
+      params.window_action = NavigateParams::WindowAction::kShowWindow;
+      params.user_gesture = true;
+      Navigate(&params);
+    }
+    return;
+  }
+
+  NavigateParams params(browser, target, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  params.user_gesture = true;
+  Navigate(&params);
 }
 
 void ShowSettingsSubPage(BrowserWindowInterface* browser,
