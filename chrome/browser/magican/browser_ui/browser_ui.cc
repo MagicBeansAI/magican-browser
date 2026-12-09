@@ -12,7 +12,7 @@
 #include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/json/json_reader.h"
-#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
@@ -161,8 +161,10 @@ const Assets& GetAssets() {
 
 class BrowserAppSource final : public content::URLDataSource {
  public:
+  // The loader can retain this source after the profile is gone.
   explicit BrowserAppSource(content::BrowserContext* context)
-      : context_(context) {}
+      : context_(context ? context->GetWeakPtr()
+                         : base::WeakPtr<content::BrowserContext>()) {}
 
   std::string GetSource() override {
     return base::StrCat({chrome::kPackagedMagicanUiOrigin, "/"});
@@ -185,7 +187,7 @@ class BrowserAppSource final : public content::URLDataSource {
   }
 
   std::optional<HtmlDocument> GetHtmlDocument(const GURL& url) override {
-    return ReadEverydayMagicFrameDocument(url, context_);
+    return ReadEverydayMagicFrameDocument(url, context_.get());
   }
 
   std::string GetMimeType(const GURL& url) override {
@@ -244,7 +246,7 @@ class BrowserAppSource final : public content::URLDataSource {
   }
 
  private:
-  const raw_ptr<content::BrowserContext> context_;
+  const base::WeakPtr<content::BrowserContext> context_;
 };
 
 }  // namespace
