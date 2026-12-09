@@ -380,7 +380,8 @@ std::string RenderMacosService(const base::FilePath& prefix,
       "  <key>EnvironmentVariables</key><dict>\n"
       "    <key>MAGICIAN_ROOT_DIR</key><string>",
       runtime,
-      "</string>\n" ipc,
+      "</string>\n",
+      ipc,
       "    <key>MAGICIAN_HOST_GATEWAY_URL</key>"
       "<string>http://127.0.0.1:3017</string>\n"
       "    <key>PATH</key><string>",

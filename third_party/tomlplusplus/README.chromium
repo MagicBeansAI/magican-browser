@@ -1,0 +1,12 @@
+Name: toml++
+URL: https://github.com/marzer/tomlplusplus
+Version: 3.4.0
+License: MIT
+License File: LICENSE
+Shipped: yes
+Security Critical: yes
+
+Description:
+TOML 1.0 parser used by the private run directory bootstrap reader. The
+amalgamated header is the unmodified upstream v3.4.0 release header.
+SHA-256: 6b5172ad4dd6519aec67b919181fa7a38a2234131e5b2afa232dfe444819783e

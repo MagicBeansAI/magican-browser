@@ -21,6 +21,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/private_endpoint.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/edge/edge_browser_control.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_registry_simple.h"
@@ -166,7 +167,8 @@ class EdgeServiceOwnershipTest : public testing::Test {
         base::MakeAbsoluteFilePath(root_.GetPath()).AppendASCII("run");
     ASSERT_TRUE(base::CreateDirectory(run));
     ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
-    marker_ = run.AppendASCII("edge-client.owner");
+    marker_ = run.AppendASCII(
+        ScopedRuntimeOwnerMarker(root_.GetPath(), "edge-client.owner"));
     ASSERT_TRUE(base::WriteFile(marker_, "browser\n"));
     ASSERT_TRUE(base::SetPosixFilePermissions(marker_, 0600));
     prefs_.registry()->RegisterDictionaryPref(

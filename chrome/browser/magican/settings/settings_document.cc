@@ -1022,29 +1022,6 @@ std::string ReadRuntimeRoot(std::string_view on_disk) {
   return ReadStringField(on_disk, "general", "runtime_root");
 }
 
-base::expected<std::optional<std::string>, DocumentError>
-ReadPrivateRunDirectoryOverride(std::string_view on_disk) {
-  if (on_disk.size() > kMaxSettingsDocumentBytes) {
-    return base::unexpected(DocumentError::kTooLarge);
-  }
-  const auto doc =
-      Parser(std::string(on_disk), /*read_route_tables=*/true).Parse();
-  if (!doc || DuplicateFields(*doc) || FindKey(*doc, "", "general") ||
-      std::ranges::any_of(doc->sections, [](const Section& section) {
-        return section.array_table && section.name == "general";
-      })) {
-    return base::unexpected(DocumentError::kMalformed);
-  }
-  const auto* value = FindField(*doc, "general", "run_dir");
-  if (!value) {
-    return std::nullopt;
-  }
-  if (!value->is_string || value->decoded.contains('\0')) {
-    return base::unexpected(DocumentError::kMalformed);
-  }
-  return value->decoded;
-}
-
 std::string ReadEngineBaseUrl(std::string_view on_disk) {
   return ReadStringField(on_disk, "network", "engine_base_url");
 }

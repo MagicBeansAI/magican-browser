@@ -385,7 +385,23 @@ TEST(MagicanLifecycleOwner, CanonicalClosedEnrollmentIgnoresUnsafeLegacyProof) {
   ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
   ASSERT_TRUE(base::SetPosixFilePermissions(dir, 0700));
 
-  constexpr char kOrigin[] = "http://127.0.0.1:3002/";
+  // A v4-only existing engine can be selected as localhost.
+  const base::ScopedFD tcp(socket(AF_INET, SOCK_STREAM, 0));
+  ASSERT_TRUE(tcp.is_valid());
+  sockaddr_in loopback = {};
+  loopback.sin_len = sizeof(loopback);
+  loopback.sin_family = AF_INET;
+  loopback.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  ASSERT_EQ(bind(tcp.get(), reinterpret_cast<const sockaddr*>(&loopback),
+                 sizeof(loopback)),
+            0);
+  ASSERT_EQ(listen(tcp.get(), 1), 0);
+  socklen_t length = sizeof(loopback);
+  ASSERT_EQ(
+      getsockname(tcp.get(), reinterpret_cast<sockaddr*>(&loopback), &length),
+      0);
+  const std::string origin =
+      "http://localhost:" + std::to_string(ntohs(loopback.sin_port)) + "/";
   const auto status = run.Append("setup-enrollment.status");
   const std::string first = base::Uuid::GenerateRandomV4().AsLowercaseString();
   const std::string second = base::Uuid::GenerateRandomV4().AsLowercaseString();
@@ -394,7 +410,11 @@ TEST(MagicanLifecycleOwner, CanonicalClosedEnrollmentIgnoresUnsafeLegacyProof) {
   ASSERT_TRUE(base::WriteFile(status, generation));
   ASSERT_TRUE(base::SetPosixFilePermissions(status, 0600));
   // A record alone is insufficient, even if a legacy proof exists.
-  EXPECT_FALSE(SignInOverSetupSocketAt(notes, run, kOrigin, "{}").has_value());
+  EXPECT_FALSE(SignInOverSetupSocketAt(notes, run, origin, "{}").has_value());
+  const auto guest = SignInOverSetupSocketAt(notes, run, origin, "{}",
+                                             /*verified_container=*/true);
+  ASSERT_TRUE(guest.has_value());
+  EXPECT_FALSE(guest->has_value());
 
   const auto socket_path = dir.Append("s").value();
   sockaddr_un address = {};
@@ -429,11 +449,13 @@ TEST(MagicanLifecycleOwner, CanonicalClosedEnrollmentIgnoresUnsafeLegacyProof) {
     const auto probe =
         base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
     ASSERT_TRUE(probe);
-    EXPECT_EQ(probe->size(), 2u);
+    EXPECT_EQ(probe->size(), 3u);
+    ASSERT_TRUE(probe->FindString("listener"));
+    EXPECT_EQ(*probe->FindString("listener"), "127.0.0.1");
     ASSERT_TRUE(probe->FindString("launch"));
     EXPECT_EQ(*probe->FindString("launch"), generation);
     ASSERT_TRUE(probe->FindString("origin"));
-    EXPECT_EQ(*probe->FindString("origin"), kOrigin);
+    EXPECT_EQ(*probe->FindString("origin"), origin);
     constexpr std::string_view reply = R"({"enrollment":"closed"})";
     size = htonl(static_cast<uint32_t>(reply.size()));
     ASSERT_TRUE(base::WriteFileDescriptor(
@@ -441,7 +463,7 @@ TEST(MagicanLifecycleOwner, CanonicalClosedEnrollmentIgnoresUnsafeLegacyProof) {
         std::string_view(reinterpret_cast<const char*>(&size), sizeof(size))));
     ASSERT_TRUE(base::WriteFileDescriptor(fd.get(), reply));
   });
-  const auto result = SignInOverSetupSocketAt(notes, run, kOrigin, "{}");
+  const auto result = SignInOverSetupSocketAt(notes, run, origin, "{}");
   engine.join();
   ASSERT_TRUE(result.has_value());
   EXPECT_FALSE(result->has_value());

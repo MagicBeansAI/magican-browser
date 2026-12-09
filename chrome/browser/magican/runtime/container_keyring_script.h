@@ -10,7 +10,7 @@ namespace magican::runtime {
 // The managed container's keyring provisioner, which Tauri embeds with
 // include_str! and runs as `python3 -c <script> ...` (container/keyring.rs:
 // 10-11,66-112): magician's scripts/prepare-container-keyring.py at
-// meetable_bot ef2b2b765 (blob 228a40cec695f727bd2b2c32a4cf3182fe367879),
+// blob 032b9376befb9aab4dd0de2e66f9bbc148f775e3,
 // shared with the installer. It creates or validates the private custody
 // bundle outside the data folder, checks an existing container's mounts and
 // the image's access, and prints only paths and launch arguments; the unlock

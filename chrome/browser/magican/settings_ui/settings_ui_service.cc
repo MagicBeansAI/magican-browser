@@ -44,7 +44,11 @@
 #include "chrome/browser/magican/edge/edge_protocol.h"
 #include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/host/token_files.h"
+#include "chrome/browser/magican/runtime/container_create.h"
+#include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
+#include "chrome/browser/magican/runtime/port_check.h"
+#include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
@@ -781,22 +785,64 @@ base::DictValue ReadEngineState(const std::optional<GURL>& origin,
 base::expected<std::optional<std::string>, std::string> SignInLocally(
     const GURL& selected,
     std::string_view login_json) {
-  const auto document =
-      settings::ReadConfigFile(settings::SettingsConfigPath());
-  auto config =
-      document ? runtime::ParseRuntimeConfigStrictly(*document) : std::nullopt;
-  if (!config || edge::ReadSelectedSettingsEngine() != selected ||
-      !url::Origin::Create(GURL(runtime::EngineBaseUrl(*config)))
+  const auto facts = runtime::ReadRuntimeFacts();
+  if (!facts.config_loads || edge::ReadSelectedSettingsEngine() != selected ||
+      !url::Origin::Create(GURL(runtime::EngineBaseUrl(facts.config)))
            .IsSameOriginWith(url::Origin::Create(selected))) {
     return base::unexpected(
         std::string("The selected Magician engine changed during sign-in."));
   }
-  auto env = base::Environment::Create();
-  const auto home = runtime::HomeDirectory();
-  const auto root = runtime::RuntimeRootDir(
-      [&env](std::string_view key) { return env->GetVar(std::string(key)); },
-      *config, home, runtime::SupportDirectory(home));
-  return runtime::SignInOverSetupSocket(root, selected.spec(), login_json);
+  bool verified_container = false;
+  if (facts.placement() == runtime::Placement::kContainer &&
+      facts.config_file_exists &&
+      selected.EffectiveIntPort() == facts.config.magician_port &&
+      (selected.host() == "127.0.0.1" || selected.host() == "localhost")) {
+    const auto tool = runtime::DetectContainerTool();
+    const auto program = runtime::ResolveToolProgram(tool);
+    if (!program.empty()) {
+      runtime::SystemContainerCli cli(tool, program);
+      runtime::SystemPortOps ports;
+      const auto& name = facts.config.container_name;
+      const auto status = runtime::InspectContainer(cli, name);
+      verified_container =
+          status.has_value() && *status == runtime::ContainerStatus::kRunning &&
+          runtime::ManagedContainerDataMount(
+              cli, name,
+              runtime::ManagedContainerDataDir(facts.config, facts.home)) ==
+              runtime::DataMountCheck::kMatches &&
+          runtime::CheckRunningContainerPorts(cli, facts.config, ports)
+              .already_running;
+    }
+  }
+  const auto resolve_root = [](const runtime::RuntimeFacts& snapshot) {
+    auto env = base::Environment::Create();
+    return runtime::RuntimeRootDir(
+        [&env](std::string_view key) { return env->GetVar(std::string(key)); },
+        snapshot.config, snapshot.home,
+        runtime::SupportDirectory(snapshot.home));
+  };
+  const auto root = resolve_root(facts);
+  // Inspect may block. Recheck the selected origin, runtime mode, and
+  // mounted notes identity before bypassing the host enrollment endpoint.
+  if (edge::ReadSelectedSettingsEngine() != selected) {
+    return base::unexpected(
+        std::string("The selected Magician engine changed during sign-in."));
+  }
+  if (verified_container) {
+    const auto current = runtime::ReadRuntimeFacts();
+    if (!current.config_loads || !current.config_file_exists ||
+        current.placement() != runtime::Placement::kContainer ||
+        current.config.container_name != facts.config.container_name ||
+        current.config.magician_port != facts.config.magician_port ||
+        runtime::ManagedContainerDataDir(current.config, current.home) !=
+            runtime::ManagedContainerDataDir(facts.config, facts.home) ||
+        resolve_root(current) != root) {
+      return base::unexpected(
+          std::string("The selected Magician runtime changed during sign-in."));
+    }
+  }
+  return runtime::SignInOverSetupSocket(root, selected.spec(), login_json,
+                                        verified_container);
 }
 
 // Preserve the native review generation exactly across the JavaScript bridge.

@@ -29,6 +29,7 @@
 #include "base/strings/string_view_util.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "chrome/browser/magican/common/private_run_dir.h"
+#include "url/gurl.h"
 
 namespace magican::runtime {
 namespace {
@@ -315,30 +316,87 @@ bool OwnedSocket(int dir, struct stat* info) {
          (info->st_mode & 07777) == 0600;
 }
 
-bool ConnectEnrollmentSocket(int fd, const sockaddr_un& address) {
+// A loopback refusal is the only absence evidence for a TCP listener.
+int ConnectWithDeadline(int fd, const sockaddr* address, socklen_t size) {
   const int flags = fcntl(fd, F_GETFL);
   if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-    return false;
+    return errno;
   }
-  if (connect(fd, reinterpret_cast<const sockaddr*>(&address),
-              sizeof(address)) != 0) {
+  if (connect(fd, address, size) != 0) {
     if (errno != EINPROGRESS) {
-      return false;
+      return errno;
     }
     pollfd waiting{fd, POLLOUT, 0};
-    if (HANDLE_EINTR(poll(&waiting, 1, 3000)) != 1) {
-      return false;
+    if (HANDLE_EINTR(poll(&waiting, 1, 1500)) != 1) {
+      return ETIMEDOUT;
     }
     int error = 0;
-    socklen_t size = sizeof(error);
-    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) != 0 || error) {
-      return false;
+    socklen_t error_size = sizeof(error);
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &error_size) != 0) {
+      return errno;
     }
+    if (error) {
+      return error;
+    }
+  }
+  return fcntl(fd, F_SETFL, flags) == 0 ? 0 : errno;
+}
+
+int ProbeLoopbackListener(const sockaddr* address, socklen_t size) {
+  const base::ScopedFD fd(socket(address->sa_family, SOCK_STREAM, 0));
+  if (!fd.is_valid() || fcntl(fd.get(), F_SETFD, FD_CLOEXEC) != 0) {
+    return errno;
+  }
+  return ConnectWithDeadline(fd.get(), address, size);
+}
+
+// Credentials still carry the selected origin. If localhost only has one
+// reachable family, the engine must attest that particular local listener.
+// With two reachable families, both must belong to the same engine.
+base::expected<std::string_view, std::string> LocalhostListener(
+    std::string_view origin) {
+  const GURL url(origin);
+  if (url.host() != "localhost") {
+    return std::string_view();
+  }
+  const int port = url.EffectiveIntPort();
+  if (port <= 0 || port > 65535) {
+    return base::unexpected(std::string(kEnrollmentUnavailable));
+  }
+  sockaddr_in v4 = {};
+  v4.sin_len = sizeof(v4);
+  v4.sin_family = AF_INET;
+  v4.sin_port = htons(static_cast<uint16_t>(port));
+  v4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  sockaddr_in6 v6 = {};
+  v6.sin6_len = sizeof(v6);
+  v6.sin6_family = AF_INET6;
+  v6.sin6_port = v4.sin_port;
+  v6.sin6_addr = in6addr_loopback;
+  const int ipv4 =
+      ProbeLoopbackListener(reinterpret_cast<const sockaddr*>(&v4), sizeof(v4));
+  const int ipv6 =
+      ProbeLoopbackListener(reinterpret_cast<const sockaddr*>(&v6), sizeof(v6));
+  if (ipv4 == 0 && ipv6 == 0) {
+    return std::string_view();
+  }
+  if (ipv4 == 0 && (ipv6 == ECONNREFUSED || ipv6 == EAFNOSUPPORT)) {
+    return std::string_view("127.0.0.1");
+  }
+  if (ipv6 == 0 && (ipv4 == ECONNREFUSED || ipv4 == EAFNOSUPPORT)) {
+    return std::string_view("::1");
+  }
+  return base::unexpected(std::string(kEnrollmentUnavailable));
+}
+
+bool ConnectEnrollmentSocket(int fd, const sockaddr_un& address) {
+  if (ConnectWithDeadline(fd, reinterpret_cast<const sockaddr*>(&address),
+                          sizeof(address)) != 0) {
+    return false;
   }
   const timeval timeout{5, 0};
   const int no_sigpipe = 1;
-  return fcntl(fd, F_SETFL, flags) == 0 &&
-         fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 &&
+  return fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 &&
          setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
                     sizeof(no_sigpipe)) == 0 &&
          setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) ==
@@ -394,6 +452,14 @@ base::expected<std::optional<std::string>, std::string> SignInAt(
     const std::optional<std::string>& launch,
     std::string_view origin,
     std::string_view login_json) {
+  std::string_view listener;
+  if (launch) {
+    const auto pinned = LocalhostListener(origin);
+    if (!pinned.has_value()) {
+      return base::unexpected(pinned.error());
+    }
+    listener = *pinned;
+  }
   const base::ScopedFD dir(HANDLE_EINTR(openat(
       run.get(), "enroll", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
   struct stat dir_info = {};
@@ -438,6 +504,9 @@ base::expected<std::optional<std::string>, std::string> SignInAt(
     base::DictValue request;
     request.Set("launch", *launch);
     request.Set("origin", origin);
+    if (!listener.empty()) {
+      request.Set("listener", listener);
+    }
     auto probe = base::WriteJson(request);
     auto response =
         probe ? ExchangeEnrollmentFrame(socket_fd.get(), std::move(*probe))
@@ -483,8 +552,12 @@ base::expected<std::optional<std::string>, std::string> SignInOverSetupSocketAt(
     const base::FilePath& runtime_root,
     const base::FilePath& run_path,
     std::string_view origin,
-    std::string_view login_json) {
+    std::string_view login_json,
+    bool verified_container) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  if (verified_container) {
+    return std::nullopt;
+  }
   const auto canonical = OpenPrivateRunDirectory(run_path);
   struct stat info = {};
   if (canonical.has_value()) {
@@ -545,10 +618,11 @@ base::expected<std::optional<std::string>, std::string> SignInOverSetupSocketAt(
 base::expected<std::optional<std::string>, std::string> SignInOverSetupSocket(
     const base::FilePath& runtime_root,
     std::string_view origin,
-    std::string_view login_json) {
+    std::string_view login_json,
+    bool verified_container) {
   return SignInOverSetupSocketAt(
       runtime_root, GetPrivateRunDirectory().value_or(base::FilePath()), origin,
-      login_json);
+      login_json, verified_container);
 }
 
 bool IsHostGatewayToken(std::string_view token) {

@@ -126,10 +126,6 @@ base::expected<std::string, DocumentError> EditSettingsFields(
 // malformed settings. Callers validate the resulting filesystem path.
 std::string ReadRuntimeRoot(std::string_view on_disk);
 
-// A missing override is distinct from a malformed explicit setting.
-base::expected<std::optional<std::string>, DocumentError>
-ReadPrivateRunDirectoryOverride(std::string_view on_disk);
-
 // Reads only the configured engine URL. Callers validate its scheme and origin.
 std::string ReadEngineBaseUrl(std::string_view on_disk);
 

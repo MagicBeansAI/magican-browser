@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_COMMON_PRIVATE_RUN_DIR_H_
 
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "base/files/file_path.h"
@@ -16,6 +17,9 @@ namespace magican {
 
 enum class RunDirError { kMissing, kInvalid, kUnavailable };
 enum class RunDirMode { kExisting, kCreate };
+
+base::expected<std::optional<std::string>, RunDirError>
+ParsePrivateRunDirectoryBootstrap(std::string_view document);
 
 // xdg_base, when provided, has already passed the private directory checks.
 base::expected<base::FilePath, RunDirError> ResolvePrivateRunDirectory(
@@ -34,6 +38,11 @@ base::expected<base::ScopedFD, RunDirError> OpenPrivateRunDirectory(
 base::expected<base::FilePath, RunDirError> PrivateRunSocketPath(
     const base::FilePath& directory,
     std::string_view relative_name);
+
+// Leaves stored outside the notes volume retain the selected root's binding.
+// Returns empty for a root that cannot be resolved to an existing directory.
+std::string ScopedRuntimeOwnerMarker(const base::FilePath& root,
+                                     std::string_view leaf);
 
 }  // namespace magican
 

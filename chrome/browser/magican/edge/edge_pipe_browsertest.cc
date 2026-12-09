@@ -30,6 +30,7 @@
 #include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/browser/magican/edge/edge_service.h"
@@ -353,7 +354,8 @@ class StoredCredentials : public EdgeCredentialReader {
 base::FilePath WriteBrowserOwnerMarker(const base::ScopedTempDir& root) {
   const auto run =
       base::MakeAbsoluteFilePath(root.GetPath()).AppendASCII("run");
-  const auto marker = run.AppendASCII("edge-client.owner");
+  const auto marker = run.AppendASCII(
+      ScopedRuntimeOwnerMarker(root.GetPath(), "edge-client.owner"));
   if (!base::CreateDirectory(run) || !base::WriteFile(marker, "browser\n") ||
       !base::SetPosixFilePermissions(marker, 0600)) {
     return {};
@@ -394,7 +396,8 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
       base::MakeAbsoluteFilePath(root.GetPath()).AppendASCII("run");
   ASSERT_TRUE(base::CreateDirectory(run));
   ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
-  const auto marker = run.AppendASCII("edge-client.owner");
+  const auto marker = run.AppendASCII(
+      ScopedRuntimeOwnerMarker(root.GetPath(), "edge-client.owner"));
   ASSERT_TRUE(base::WriteFile(marker, "browser\n"));
   ASSERT_TRUE(base::SetPosixFilePermissions(marker, 0600));
   const GURL origin("https://engine.example/");

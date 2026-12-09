@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/runtime/uninstall_plan.h"
 
+#include <CoreFoundation/CoreFoundation.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -17,12 +18,15 @@
 #include <utility>
 #include <vector>
 
+#include "base/apple/foundation_util.h"
+#include "base/apple/scoped_cftyperef.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/posix/safe_strerror.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "base/strings/sys_string_conversions.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/runtime/native_service.h"
@@ -592,6 +596,55 @@ std::optional<base::FilePath> RuntimeRootFromPlist(std::string_view plist) {
   return base::FilePath(XmlUnescape(rest.substr(0, close)));
 }
 
+std::optional<base::FilePath> PrivateRunDirFromPlist(std::string_view plist) {
+  base::apple::ScopedCFTypeRef<CFDataRef> bytes(CFDataCreate(
+      kCFAllocatorDefault, reinterpret_cast<const UInt8*>(plist.data()),
+      static_cast<CFIndex>(plist.size())));
+  if (!bytes) {
+    return std::nullopt;
+  }
+  base::apple::ScopedCFTypeRef<CFPropertyListRef> document(
+      CFPropertyListCreateWithData(kCFAllocatorDefault, bytes.get(),
+                                   kCFPropertyListImmutable, nullptr, nullptr));
+  const auto top = base::apple::CFCast<CFDictionaryRef>(document.get());
+  if (!top) {
+    return std::nullopt;
+  }
+  const auto environment = base::apple::GetValueFromDictionary<CFDictionaryRef>(
+      top, CFSTR("EnvironmentVariables"));
+  if (!environment) {
+    return std::nullopt;
+  }
+  const auto value = base::apple::GetValueFromDictionary<CFStringRef>(
+      environment, CFSTR("MAGICIAN_RUN_DIR"));
+  if (!value) {
+    return std::nullopt;
+  }
+  const std::string utf8 = base::SysCFStringRefToUTF8(value);
+  if (utf8.find('\0') != std::string::npos) {
+    return std::nullopt;
+  }
+  const base::FilePath path(utf8);
+  // The registered path must meet the IPC path contract. Protect both the
+  // configured pathname and its resolved identity even if it is now offline.
+  if (!PrivateRunSocketPath(path, "decision-engine.sock").has_value()) {
+    return std::nullopt;
+  }
+  return path;
+}
+
+void ProtectUninstallPath(const base::FilePath& path, UninstallRoots* roots) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  if (!path.IsAbsolute()) {
+    return;
+  }
+  roots->protected_paths.push_back(path);
+  const base::FilePath canonical = base::MakeAbsoluteFilePath(path);
+  if (!canonical.empty() && canonical != path) {
+    roots->protected_paths.push_back(canonical);
+  }
+}
+
 UninstallRoots::UninstallRoots() = default;
 UninstallRoots::UninstallRoots(const UninstallRoots&) = default;
 UninstallRoots& UninstallRoots::operator=(const UninstallRoots&) = default;
@@ -610,14 +663,7 @@ UninstallRoots UninstallRootsFor(
     roots.home = canonical.empty() ? home : canonical;
   }
   const auto protect = [&roots](const base::FilePath& path) {
-    if (path.empty() || !path.IsAbsolute()) {
-      return;
-    }
-    roots.protected_paths.push_back(path);
-    const base::FilePath canonical = base::MakeAbsoluteFilePath(path);
-    if (!canonical.empty() && canonical != path) {
-      roots.protected_paths.push_back(canonical);
-    }
+    ProtectUninstallPath(path, &roots);
   };
   if (!support_dir.empty()) {
     protect(support_dir.Append(kRunFolder));

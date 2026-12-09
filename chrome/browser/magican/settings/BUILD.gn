@@ -8,23 +8,14 @@
 
 # Document rules and the atomic file. No //chrome/browser deps, so the unit
 # tests build without a browser.
-source_set("document") {
+source_set("core") {
   sources = [
     "settings_document.cc",
     "settings_document.h",
-  ]
-  public_deps = [ "//base" ]
-}
-
-source_set("core") {
-  sources = [
     "settings_store.cc",
     "settings_store.h",
   ]
-  public_deps = [
-    ":document",
-    "//base",
-  ]
+  public_deps = [ "//base" ]
   deps = [ "//build:buildflag_header_h" ]
 }
 

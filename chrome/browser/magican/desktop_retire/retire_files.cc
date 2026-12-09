@@ -167,12 +167,16 @@ base::FilePath OwnerMarkerPath(OwnerMarker marker,
     case OwnerMarker::kRuntimeLifecycle:
       return !run.empty() ? run.AppendASCII(runtime::kLifecycleOwnerMarker)
                           : base::FilePath();
-    case OwnerMarker::kHostGateway:
-      return !run.empty() && !root.empty() ? run.AppendASCII(kHostGatewayMarker)
-                                           : base::FilePath();
-    case OwnerMarker::kEdgeClient:
-      return !run.empty() && !root.empty() ? run.AppendASCII(kEdgeClientMarker)
-                                           : base::FilePath();
+    case OwnerMarker::kHostGateway: {
+      const auto leaf = ScopedRuntimeOwnerMarker(root, kHostGatewayMarker);
+      return run.empty() || leaf.empty() ? base::FilePath()
+                                         : run.AppendASCII(leaf);
+    }
+    case OwnerMarker::kEdgeClient: {
+      const auto leaf = ScopedRuntimeOwnerMarker(root, kEdgeClientMarker);
+      return run.empty() || leaf.empty() ? base::FilePath()
+                                         : run.AppendASCII(leaf);
+    }
     case OwnerMarker::kAppsOwner:
       return app_data.empty()
                  ? app_data
@@ -199,6 +203,10 @@ void MigrateLegacyOwnerMarker(OwnerMarker marker,
     return;
   }
   const std::string leaf = target.BaseName().value();
+  const char* legacy_leaf =
+      marker == OwnerMarker::kHostGateway  ? kHostGatewayMarker
+      : marker == OwnerMarker::kEdgeClient ? kEdgeClientMarker
+                                           : runtime::kLifecycleOwnerMarker;
   struct stat info = {};
   if (fstatat(directory->get(), leaf.c_str(), &info, AT_SYMLINK_NOFOLLOW) ==
           0 ||
@@ -224,7 +232,7 @@ void MigrateLegacyOwnerMarker(OwnerMarker marker,
     return;
   }
   const base::ScopedFD source(
-      HANDLE_EINTR(openat(old_run.get(), leaf.c_str(),
+      HANDLE_EINTR(openat(old_run.get(), legacy_leaf,
                           O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)));
   if (!source.is_valid() || fstat(source.get(), &info) != 0 ||
       !S_ISREG(info.st_mode) || info.st_uid != geteuid() ||
@@ -242,8 +250,7 @@ void MigrateLegacyOwnerMarker(OwnerMarker marker,
   }
 
   struct stat current = {};
-  if (fstatat(old_run.get(), leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW) !=
-          0 ||
+  if (fstatat(old_run.get(), legacy_leaf, &current, AT_SYMLINK_NOFOLLOW) != 0 ||
       current.st_dev != info.st_dev || current.st_ino != info.st_ino ||
       current.st_mode != info.st_mode || current.st_uid != info.st_uid) {
     return;

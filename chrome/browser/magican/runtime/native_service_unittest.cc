@@ -17,6 +17,7 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/strings/strcat.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/runtime/uninstall_plan.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::runtime {
@@ -123,7 +124,11 @@ TEST(MagicanNativeService, RendersAndReadsBackThePlist) {
   const base::FilePath prefix("/Users/a/.magician");
   const base::FilePath root("/Users/a/Notes & <x>");
   const Args args = {"--magician-config", "/Users/a/Notes & <x>/c.yaml"};
-  const std::string plist = RenderMacosService(prefix, root, args, "/bin");
+  const base::FilePath ipc("/Users/a/IPC & sockets");
+  const std::string plist = RenderMacosService(prefix, root, args, "/bin", ipc);
+  EXPECT_EQ(PrivateRunDirFromPlist(plist), ipc);
+  EXPECT_FALSE(
+      PrivateRunDirFromPlist(RenderMacosService(prefix, root, args, "/bin")));
   EXPECT_NE(plist.find("<key>Label</key><string>ai.magicbeans.magican.backend"
                        "</string>"),
             std::string::npos);

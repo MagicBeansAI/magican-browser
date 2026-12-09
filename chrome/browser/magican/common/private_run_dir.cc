@@ -19,10 +19,13 @@
 #include "base/files/file_util.h"
 #include "base/no_destructor.h"
 #include "base/posix/eintr_wrapper.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "build/build_config.h"
-#include "chrome/browser/magican/settings/settings_document.h"
+#include "crypto/hash.h"
+#include "third_party/tomlplusplus/parser.h"
 
 #if BUILDFLAG(IS_MAC)
 #include <sys/mount.h>
@@ -35,6 +38,7 @@ namespace {
 
 constexpr int kDirectoryFlags =
     O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+constexpr size_t kMaxBootstrapBytes = 1024 * 1024;
 constexpr size_t kSocketPathBytes = BUILDFLAG(IS_MAC) ? 103 : 104;
 
 bool NormalizedAbsolutePath(const base::FilePath& path) {
@@ -173,8 +177,7 @@ base::expected<std::optional<std::string>, RunDirError> BootstrapOverride(
   if (fstat(file.get(), &info) != 0 || !S_ISREG(info.st_mode) ||
       info.st_uid != geteuid() || (info.st_mode & 0022) != 0 ||
       info.st_size < 0 ||
-      static_cast<uint64_t>(info.st_size) >
-          settings::kMaxSettingsDocumentBytes) {
+      static_cast<uint64_t>(info.st_size) > kMaxBootstrapBytes) {
     return base::unexpected(RunDirError::kInvalid);
   }
   std::string data(static_cast<size_t>(info.st_size), '\0');
@@ -185,11 +188,7 @@ base::expected<std::optional<std::string>, RunDirError> BootstrapOverride(
   if (HANDLE_EINTR(read(file.get(), &extra, 1)) != 0) {
     return base::unexpected(RunDirError::kUnavailable);
   }
-  auto configured = settings::ReadPrivateRunDirectoryOverride(data);
-  if (!configured.has_value()) {
-    return base::unexpected(RunDirError::kInvalid);
-  }
-  return std::move(configured).value();
+  return ParsePrivateRunDirectoryBootstrap(data);
 }
 
 base::expected<base::FilePath, RunDirError> SelectCurrent() {
@@ -218,6 +217,35 @@ base::expected<base::FilePath, RunDirError> SelectCurrent() {
 }
 
 }  // namespace
+
+base::expected<std::optional<std::string>, RunDirError>
+ParsePrivateRunDirectoryBootstrap(std::string_view document) {
+  if (document.size() > kMaxBootstrapBytes ||
+      document.starts_with("\xef\xbb\xbf")) {
+    return base::unexpected(RunDirError::kInvalid);
+  }
+  const auto parsed = toml::parse(document);
+  if (!parsed) {
+    return base::unexpected(RunDirError::kInvalid);
+  }
+  const auto* general = parsed.table().get("general");
+  if (!general) {
+    return std::nullopt;
+  }
+  const auto* table = general->as_table();
+  if (!table) {
+    return base::unexpected(RunDirError::kInvalid);
+  }
+  const auto* entry = table->get("run_dir");
+  if (!entry) {
+    return std::nullopt;
+  }
+  const auto* value = entry->as_string();
+  if (!value || value->get().find('\0') != std::string::npos) {
+    return base::unexpected(RunDirError::kInvalid);
+  }
+  return value->get();
+}
 
 base::expected<base::FilePath, RunDirError> ResolvePrivateRunDirectory(
     bool is_mac,
@@ -277,6 +305,21 @@ base::expected<base::FilePath, RunDirError> PrivateRunSocketPath(
     return base::unexpected(RunDirError::kInvalid);
   }
   return path;
+}
+
+std::string ScopedRuntimeOwnerMarker(const base::FilePath& root,
+                                     std::string_view leaf) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  if (!root.IsAbsolute()) {
+    return {};
+  }
+  const auto canonical = base::MakeAbsoluteFilePath(root);
+  if (canonical.empty() || !base::DirectoryExists(canonical)) {
+    return {};
+  }
+  return base::StrCat(
+      {leaf, ".",
+       base::HexEncodeLower(crypto::hash::Sha256(canonical.value()))});
 }
 
 }  // namespace magican

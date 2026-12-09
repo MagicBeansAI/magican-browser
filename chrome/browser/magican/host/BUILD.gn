@@ -146,4 +146,5 @@ source_set("unit_tests") {
       "//url",
     ]
   }
+  deps += [ "//chrome/browser/magican/common:private_run_dir" ]
 }

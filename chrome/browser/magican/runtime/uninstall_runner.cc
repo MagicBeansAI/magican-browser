@@ -148,6 +148,9 @@ RegisteredRoot ProtectRegisteredRoot(const UninstallContext& context,
                                          kMaxPlistBytes)) {
     return registered;
   }
+  if (const auto ipc = PrivateRunDirFromPlist(plist)) {
+    ProtectUninstallPath(*ipc, roots);
+  }
   registered.root = RuntimeRootFromPlist(plist);
   if (registered.root) {
     ProtectRuntimeRoot(*registered.root, roots);

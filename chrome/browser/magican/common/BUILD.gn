@@ -48,7 +48,10 @@ source_set("unit_tests") {
   ]
   if (is_mac || is_linux) {
     sources += [ "private_run_dir_unittest.cc" ]
-    data = [ "private-run-dir.tsv" ]
+    data = [
+      "private-run-bootstrap.tsv",
+      "private-run-dir.tsv",
+    ]
     deps += [ ":private_run_dir" ]
   }
 }
@@ -60,7 +63,10 @@ if (is_mac || is_linux) {
       "private_run_dir.h",
     ]
     public_deps = [ "//base" ]
-    deps = [ "//chrome/browser/magican/settings:document" ]
+    deps = [
+      "//crypto",
+      "//third_party/tomlplusplus",
+    ]
   }
 }
 

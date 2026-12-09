@@ -266,13 +266,18 @@ base::FilePath GatewayOwnerMarkerPathAt(const base::FilePath& root,
                                         const base::FilePath& private_run_dir) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   constexpr char kOwnerMarker[] = "host-gateway.owner";
+  const auto canonical_leaf = ScopedRuntimeOwnerMarker(root, kOwnerMarker);
+  if (canonical_leaf.empty()) {
+    return {};
+  }
   const auto [dir, path] =
-      SelectGatewayRun(root, private_run_dir, kOwnerMarker);
-  const auto owner = dir.is_valid()
-                         ? ReadGatewayFile(dir.get(), kOwnerMarker, false)
-                         : std::nullopt;
+      SelectGatewayRun(root, private_run_dir, canonical_leaf.c_str());
+  const char* leaf =
+      path == private_run_dir ? canonical_leaf.c_str() : kOwnerMarker;
+  const auto owner =
+      dir.is_valid() ? ReadGatewayFile(dir.get(), leaf, false) : std::nullopt;
   return (owner == "browser" || owner == "browser\n" || owner == "browser\r\n")
-             ? path.AppendASCII(kOwnerMarker)
+             ? path.AppendASCII(leaf)
              : base::FilePath();
 }
 

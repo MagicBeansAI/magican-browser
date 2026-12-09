@@ -15,6 +15,7 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/strings/strcat.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
 #include "chrome/browser/magican/host/host_group2.h"
@@ -364,13 +365,17 @@ TEST(HostGatewayTest, OperatorMarkerAndPrivateTokenRotation) {
   ASSERT_TRUE(base::CreateDirectory(run));
   ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
   const auto canon = base::MakeAbsoluteFilePath(run);
-  const auto marker = canon.AppendASCII("host-gateway.owner");
+  const auto marker = canon.AppendASCII(
+      ScopedRuntimeOwnerMarker(root.GetPath(), "host-gateway.owner"));
   EXPECT_FALSE(BrowserOwnsHostGatewayAt(root.GetPath(), canon));
   EXPECT_FALSE(base::PathExists(marker));
   ASSERT_TRUE(base::WriteFile(marker, "browser\nextra"));
   EXPECT_FALSE(BrowserOwnsHostGatewayAt(root.GetPath(), canon));
   ASSERT_TRUE(base::WriteFile(marker, "browser\n"));
   EXPECT_TRUE(BrowserOwnsHostGatewayAt(root.GetPath(), canon));
+  base::ScopedTempDir other_root;
+  ASSERT_TRUE(other_root.CreateUniqueTempDir());
+  EXPECT_FALSE(BrowserOwnsHostGatewayAt(other_root.GetPath(), canon));
 
   const auto first =
       PublishGatewayTokens(base::MakeAbsoluteFilePath(run), &OwnershipEnforced);

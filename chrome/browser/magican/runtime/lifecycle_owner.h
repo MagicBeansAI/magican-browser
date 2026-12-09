@@ -160,14 +160,16 @@ std::optional<std::string> ReadHostGatewayToken(
 base::expected<std::optional<std::string>, std::string> SignInOverSetupSocket(
     const base::FilePath& runtime_root,
     std::string_view origin,
-    std::string_view login_json);
+    std::string_view login_json,
+    bool verified_container = false);
 
 // Direct path for isolated tests. Production selects its run directory once.
 base::expected<std::optional<std::string>, std::string> SignInOverSetupSocketAt(
     const base::FilePath& runtime_root,
     const base::FilePath& run_path,
     std::string_view origin,
-    std::string_view login_json);
+    std::string_view login_json,
+    bool verified_container = false);
 
 }  // namespace magican::runtime
 
