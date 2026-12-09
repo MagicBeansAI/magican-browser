@@ -64,6 +64,10 @@ const struct AcceleratorMapping {
 
     // Accelerators used in the Main Menu, but not the toolbar menu.
     {IDC_OPTIONS, ui::EF_COMMAND_DOWN, ui::VKEY_OEM_COMMA},
+    // Command-Shift-Comma. The shifted comma is the "<" key equivalent, so
+    // this does not take Command-Comma from IDC_OPTIONS.
+    {IDC_MAGICAN_SETTINGS, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
+     ui::VKEY_OEM_COMMA},
     {IDC_WEB_APP_SETTINGS, ui::EF_COMMAND_DOWN, ui::VKEY_OEM_COMMA},
     {IDC_HIDE_APP, ui::EF_COMMAND_DOWN, ui::VKEY_H},
     {IDC_EXIT, ui::EF_COMMAND_DOWN, ui::VKEY_Q},

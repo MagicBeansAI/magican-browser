@@ -112,6 +112,30 @@ TEST(MainMenuBuilderTest, Hidden) {
   EXPECT_EQ(true, [item isHidden]);
 }
 
+TEST(MainMenuBuilderTest, MagicanSettingsFollowsSettings) {
+  NSMenu* mainMenu = chrome::BuildMainMenu(nil, nil, u"", /*is_pwa=*/false,
+                                           /*is_rtl=*/false);
+  NSMenu* appMenu = [mainMenu itemAtIndex:0].submenu;
+  NSMenuItem* settings = [appMenu itemWithTag:IDC_OPTIONS];
+  NSMenuItem* magican = [appMenu itemWithTag:IDC_MAGICAN_SETTINGS];
+  ASSERT_TRUE(settings);
+  ASSERT_TRUE(magican);
+  EXPECT_EQ([appMenu indexOfItem:settings] + 1, [appMenu indexOfItem:magican]);
+  EXPECT_NSEQ(l10n_util::GetNSStringWithFixup(IDS_MAGICAN_SETTINGS),
+              magican.title);
+  // Command-Shift-Comma. Shift is folded into the "<" key equivalent.
+  EXPECT_NSEQ(@"<", magican.keyEquivalent);
+  EXPECT_EQ(NSEventModifierFlagCommand, magican.keyEquivalentModifierMask);
+  EXPECT_EQ(@selector(commandDispatch:), magican.action);
+  EXPECT_NSEQ(@",", settings.keyEquivalent);
+  EXPECT_EQ(NSEventModifierFlagCommand, settings.keyEquivalentModifierMask);
+
+  NSMenu* pwaMenu = chrome::BuildMainMenu(nil, nil, u"", /*is_pwa=*/true,
+                                          /*is_rtl=*/false);
+  EXPECT_EQ(nil, [[pwaMenu itemAtIndex:0].submenu
+                      itemWithTag:IDC_MAGICAN_SETTINGS]);
+}
+
 TEST(MainMenuBuilderTest, CloseWindowKeyEquivalentApp) {
   // Close Window shortcut for browser mode.
   NSMenu* mainMenu = chrome::BuildMainMenu(nil, nil, u"", /* is_pwa */ false,

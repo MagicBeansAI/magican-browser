@@ -2495,6 +2495,9 @@ void AppMenuModel::Build() {
   AddItemWithStringIdAndVectorIcon(
       this, IDC_OPTIONS, IDS_SETTINGS,
       features::IsRoundedIconsEnabled() ? kSettingsIcon : kSettingsMenuOldIcon);
+  AddItemWithStringIdAndVectorIcon(
+      this, IDC_MAGICAN_SETTINGS, IDS_MAGICAN_SETTINGS,
+      features::IsRoundedIconsEnabled() ? kSettingsIcon : kSettingsMenuOldIcon);
 
   if (browser_defaults::kShowExitMenuItem) {
     AddItemWithStringIdAndVectorIcon(

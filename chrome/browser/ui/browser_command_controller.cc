@@ -1356,6 +1356,9 @@ void BrowserCommandController::HandleCommandWithDisposition(
     case IDC_OPTIONS:
       ShowSettings(webui::GetBrowserForOpeningWebUi(browser_));
       break;
+    case IDC_MAGICAN_SETTINGS:
+      ShowMagicanSettings(webui::GetBrowserForOpeningWebUi(browser_));
+      break;
     case IDC_EDIT_SEARCH_ENGINES:
       ShowSearchEngineSettings(webui::GetBrowserForOpeningWebUi(browser_));
       break;
@@ -2192,6 +2195,8 @@ void BrowserCommandController::UpdateSharedCommandsForIncognitoAvailability(
                                         !forced_incognito && !is_guest);
   command_updater->UpdateCommandEnabled(IDC_OPTIONS,
                                         !forced_incognito || is_guest);
+  command_updater->UpdateCommandEnabled(IDC_MAGICAN_SETTINGS,
+                                        !forced_incognito || is_guest);
   command_updater->UpdateCommandEnabled(IDC_PERFORMANCE,
                                         !forced_incognito && !is_guest);
 }
@@ -2223,6 +2228,7 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
   if (!IsShowingMainUI()) {
     command_updater_->UpdateCommandEnabled(IDC_IMPORT_SETTINGS, false);
     command_updater_->UpdateCommandEnabled(IDC_OPTIONS, false);
+    command_updater_->UpdateCommandEnabled(IDC_MAGICAN_SETTINGS, false);
   }
 }
 

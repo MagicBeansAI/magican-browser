@@ -14,15 +14,22 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/test/scoped_command_line.h"
 #include "base/threading/thread_restrictions.h"
+#include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/chrome_test_utils.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/page_navigator.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/test_navigation_observer.h"
 #include "net/http/http_status_code.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 namespace {
 
@@ -265,6 +272,125 @@ IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
           onSettingsChannel.error === 'Invalid Magican Settings arguments';
     })()
   )"));
+}
+
+// Feed shares the Magican UI origin. Settings must open beside it, and a later
+// call must reuse the settings tab even when that tab carries a query.
+// GetLastCommittedURL() is the virtual URL (magican://feed). The loaded
+// document is the embedded /feed URL. A pending Feed navigation wins over the
+// committed Settings entry, with or without a query.
+IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest, SettingsLeavesFeedAlone) {
+  UseUiOverride();
+  const GURL feed_alias("magican://feed");
+  const GURL settings_alias("magican://settings");
+  const GURL feed_url = embedded_test_server()->GetURL("/feed");
+  const GURL settings_url = embedded_test_server()->GetURL("/settings");
+  const GURL settings_query = embedded_test_server()->GetURL("/settings?pane=1");
+  TabStripModel* tabs = browser()->tab_strip_model();
+  content::WebContents* feed_tab = tabs->GetActiveWebContents();
+
+  content::TestNavigationObserver feed_nav(feed_tab);
+  browser()->OpenGURL(feed_alias, WindowOpenDisposition::kCurrentTab);
+  feed_nav.Wait();
+  ASSERT_TRUE(feed_nav.last_navigation_succeeded());
+  ASSERT_EQ(feed_alias, feed_tab->GetLastCommittedURL());
+  ASSERT_EQ(feed_url,
+            feed_tab->GetController().GetLastCommittedEntry()->GetURL());
+
+  const int before = tabs->count();
+  ui_test_utils::TabAddedWaiter added(browser());
+  chrome::ShowMagicanSettings(browser());
+  content::WebContents* settings_tab = added.Wait();
+  ASSERT_EQ(before + 1, tabs->count());
+  if (settings_tab->GetLastCommittedURL() != settings_alias) {
+    content::TestNavigationObserver settings_nav(settings_tab);
+    settings_nav.Wait();
+    ASSERT_TRUE(settings_nav.last_navigation_succeeded());
+  }
+  EXPECT_EQ(settings_alias, settings_tab->GetLastCommittedURL());
+  EXPECT_EQ(settings_url,
+            settings_tab->GetController().GetLastCommittedEntry()->GetURL());
+  EXPECT_EQ(feed_alias, feed_tab->GetLastCommittedURL());
+  EXPECT_EQ(feed_url,
+            feed_tab->GetController().GetLastCommittedEntry()->GetURL());
+  EXPECT_EQ(settings_tab, tabs->GetActiveWebContents());
+
+  chrome::ShowMagicanSettings(browser());
+  EXPECT_EQ(before + 1, tabs->count());
+  EXPECT_EQ(settings_tab, tabs->GetActiveWebContents());
+  EXPECT_EQ(feed_alias, feed_tab->GetLastCommittedURL());
+
+  content::TestNavigationObserver query_nav(settings_tab);
+  browser()->OpenGURL(settings_query, WindowOpenDisposition::kCurrentTab);
+  query_nav.Wait();
+  ASSERT_TRUE(query_nav.last_navigation_succeeded());
+  ASSERT_EQ(settings_query, settings_tab->GetLastCommittedURL());
+
+  content::TestNavigationObserver bare_nav(settings_tab);
+  chrome::ShowMagicanSettings(browser());
+  bare_nav.Wait();
+  ASSERT_TRUE(bare_nav.last_navigation_succeeded());
+  EXPECT_EQ(before + 1, tabs->count());
+  EXPECT_EQ(settings_alias, settings_tab->GetLastCommittedURL());
+  EXPECT_EQ(settings_url,
+            settings_tab->GetController().GetLastCommittedEntry()->GetURL());
+  EXPECT_EQ(feed_alias, feed_tab->GetLastCommittedURL());
+  EXPECT_EQ(settings_tab, tabs->GetActiveWebContents());
+
+  // Committed /settings?pane=1 while Feed is the pending primary navigation.
+  content::TestNavigationObserver query_again(settings_tab);
+  browser()->OpenGURL(settings_query, WindowOpenDisposition::kCurrentTab);
+  query_again.Wait();
+  ASSERT_TRUE(query_again.last_navigation_succeeded());
+
+  content::TestNavigationManager pending_query(settings_tab, feed_url);
+  browser()->OpenGURL(feed_url, WindowOpenDisposition::kCurrentTab);
+  ASSERT_TRUE(pending_query.WaitForRequestStart());
+  const int during_query = tabs->count();
+  ui_test_utils::TabAddedWaiter added_during_query(browser());
+  chrome::ShowMagicanSettings(browser());
+  content::WebContents* opened_during_query = added_during_query.Wait();
+  EXPECT_EQ(during_query + 1, tabs->count());
+  EXPECT_NE(opened_during_query, settings_tab);
+  EXPECT_EQ(settings_query, settings_tab->GetLastCommittedURL());
+  content::NavigationEntry* query_pending =
+      settings_tab->GetController().GetPendingEntry();
+  EXPECT_TRUE(query_pending);
+  if (query_pending) {
+    EXPECT_EQ(feed_url, query_pending->GetVirtualURL());
+  }
+  ASSERT_TRUE(pending_query.WaitForNavigationFinished());
+  EXPECT_TRUE(pending_query.was_committed());
+  EXPECT_EQ(feed_url,
+            settings_tab->GetController().GetLastCommittedEntry()->GetURL());
+
+  // Committed bare Settings, then the same pending Feed transition.
+  if (opened_during_query->GetLastCommittedURL() != settings_alias) {
+    content::TestNavigationObserver opened_nav(opened_during_query);
+    opened_nav.Wait();
+    ASSERT_TRUE(opened_nav.last_navigation_succeeded());
+  }
+  ASSERT_EQ(settings_alias, opened_during_query->GetLastCommittedURL());
+  ASSERT_EQ(opened_during_query, tabs->GetActiveWebContents());
+  content::TestNavigationManager pending_bare(opened_during_query, feed_url);
+  browser()->OpenGURL(feed_url, WindowOpenDisposition::kCurrentTab);
+  ASSERT_TRUE(pending_bare.WaitForRequestStart());
+  const int during_bare = tabs->count();
+  ui_test_utils::TabAddedWaiter added_during_bare(browser());
+  chrome::ShowMagicanSettings(browser());
+  content::WebContents* opened_during_bare = added_during_bare.Wait();
+  EXPECT_EQ(during_bare + 1, tabs->count());
+  EXPECT_NE(opened_during_bare, opened_during_query);
+  EXPECT_EQ(settings_alias, opened_during_query->GetLastCommittedURL());
+  content::NavigationEntry* bare_pending =
+      opened_during_query->GetController().GetPendingEntry();
+  EXPECT_TRUE(bare_pending);
+  if (bare_pending) {
+    EXPECT_EQ(feed_url, bare_pending->GetVirtualURL());
+  }
+  ASSERT_TRUE(pending_bare.WaitForNavigationFinished());
+  EXPECT_TRUE(pending_bare.was_committed());
+  EXPECT_EQ(feed_alias, feed_tab->GetLastCommittedURL());
 }
 
 // `/sync` shares This Mac's host and origin. The runtime handler answers only

@@ -60,6 +60,7 @@
 #include "chrome/browser/signin/signin_util.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.h"
 #include "chrome/browser/ui/cocoa/confirm_quit_panel_controller.h"
@@ -87,6 +88,7 @@
 #include "components/prefs/pref_service.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -797,6 +799,48 @@ IN_PROC_BROWSER_TEST_F(AppControllerFirstRunBrowserTest,
   profiles::testing::WaitForPickerClosed();
   EXPECT_FALSE(ProfilePicker::IsFirstRunOpen());
   EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), 1u);
+}
+
+// The menu aims a tab at magican://settings. An unbundled build has no
+// packaged document, so the load can finish with ERR_FAILED. The pending
+// entry, or the committed entry once that load has settled, still carries
+// the virtual URL. This does not require the document to load.
+content::NavigationEntry* MagicanSettingsNavigationTarget(
+    content::WebContents* tab) {
+  content::NavigationController& controller = tab->GetController();
+  if (content::NavigationEntry* pending = controller.GetPendingEntry()) {
+    return pending;
+  }
+  return controller.GetLastCommittedEntry();
+}
+
+// No window is open and setLastProfile: has not registered the command.
+// The initMenuState seed is what makes the item reachable.
+IN_PROC_BROWSER_TEST_F(AppControllerFirstRunBrowserTest,
+                       MagicanSettingsEnabledWithNoWindow) {
+  EXPECT_TRUE(ProfilePicker::IsFirstRunOpen());
+  EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), 0u);
+  AppController* app_controller = AppController.sharedController;
+  NSMenu* app_menu = [[NSApp.mainMenu itemWithTag:IDC_CHROME_MENU] submenu];
+  NSMenuItem* item = [app_menu itemWithTag:IDC_MAGICAN_SETTINGS];
+  ASSERT_TRUE(item);
+  ASSERT_EQ(@selector(commandDispatch:), item.action);
+  EXPECT_TRUE([app_controller validateUserInterfaceItem:item]);
+
+  ui_test_utils::BrowserCreatedObserver created;
+  [app_controller commandDispatch:item];
+  BrowserWindowInterface* opened = created.Wait();
+  EXPECT_EQ(opened->GetType(), BrowserWindowInterface::Type::TYPE_NORMAL);
+
+  content::WebContents* tab =
+      opened->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(tab);
+  content::NavigationEntry* entry = MagicanSettingsNavigationTarget(tab);
+  ASSERT_TRUE(entry);
+  EXPECT_EQ(GURL("magican://settings"), entry->GetVirtualURL());
+  if (ProfilePicker::IsOpen()) {
+    ProfilePicker::Hide();
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(AppControllerFirstRunBrowserTest,
@@ -1632,6 +1676,44 @@ IN_PROC_BROWSER_TEST_F(AppControllerMainMenuBrowserTest,
   EXPECT_NE(provider.GetColor(ui::kColorSysPrimary), SK_ColorTRANSPARENT);
 
   CloseBrowserSynchronously(browser2);
+}
+
+// The last active window can be a popup. Magican Settings still opens in a
+// normal tabbed browser, and the popup's tabs stay as they were.
+IN_PROC_BROWSER_TEST_F(AppControllerMainMenuBrowserTest,
+                       MagicanSettingsOpensTabbedBrowserNotPopup) {
+  Profile* profile = browser()->GetProfile();
+  BrowserWindowInterface* popup = CreateBrowserWindow(
+      BrowserWindowCreateParams(BrowserWindowInterface::TYPE_POPUP, profile,
+                                /*from_user_gesture=*/true));
+  ASSERT_EQ(popup->GetType(), BrowserWindowInterface::Type::TYPE_POPUP);
+  popup->GetWindow()->Show();
+  popup->GetWindow()->Activate();
+  const int popup_tabs = popup->GetTabStripModel()->count();
+
+  ui_test_utils::BrowserDestroyedObserver destroyed(browser());
+  CloseBrowserSynchronously(browser());
+  destroyed.Wait();
+
+  AppController* app_controller = AppController.sharedController;
+  NSMenu* app_menu = [[NSApp.mainMenu itemWithTag:IDC_CHROME_MENU] submenu];
+  NSMenuItem* item = [app_menu itemWithTag:IDC_MAGICAN_SETTINGS];
+  ASSERT_TRUE(item);
+  EXPECT_TRUE([app_controller validateUserInterfaceItem:item]);
+
+  ui_test_utils::BrowserCreatedObserver created;
+  [app_controller commandDispatch:item];
+  BrowserWindowInterface* opened = created.Wait();
+  EXPECT_EQ(opened->GetType(), BrowserWindowInterface::Type::TYPE_NORMAL);
+  EXPECT_NE(opened, popup);
+  EXPECT_EQ(popup_tabs, popup->GetTabStripModel()->count());
+
+  content::WebContents* tab =
+      opened->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(tab);
+  content::NavigationEntry* entry = MagicanSettingsNavigationTarget(tab);
+  ASSERT_TRUE(entry);
+  EXPECT_EQ(GURL("magican://settings"), entry->GetVirtualURL());
 }
 
 }  // namespace
