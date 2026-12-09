@@ -111,6 +111,31 @@ bool IsSetupWrite(const base::DictValue& args) {
          IsSetupIdentifier(args.Find("idempotency_key"));
 }
 
+bool IsDecisionProviderUpdate(const base::Value* value) {
+  if (!value || !value->is_dict()) {
+    return false;
+  }
+  const auto& selection = value->GetDict();
+  const auto* update_value = selection.FindDict("update");
+  if (selection.size() != 2 || !IsSetupIdentifier(selection.Find("scope")) ||
+      !update_value) {
+    return false;
+  }
+  const auto& update = *update_value;
+  const auto* provider = update.Find("provider");
+  const auto* routing_revision = update.Find("routing_revision");
+  const auto* key = update.Find("key");
+  const auto* use_saved = update.Find("use_saved");
+  return update.size() == 3u + !!key + !!use_saved &&
+         IsSetupIdentifier(update.Find("revision")) && provider &&
+         (provider->is_none() || IsSetupIdentifier(provider)) &&
+         routing_revision &&
+         (routing_revision->is_none() ||
+          IsSetupIdentifier(routing_revision)) &&
+         (!key || (IsShortString(key, 4096) && !provider->is_none())) &&
+         (!use_saved || use_saved->is_bool());
+}
+
 bool IsPlan(const base::Value* value) {
   if (!value || !value->is_dict()) {
     return false;
@@ -182,6 +207,12 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   }
   if (operation == "requestPermission") {
     return args.size() == 1 && IsOneOf(args.Find("permission"), {"microphone"});
+  }
+  if (operation == "continueStep" && args.contains("decision_provider")) {
+    return args.size() == 6 && IsSetupWrite(args) &&
+           IsSetupIdentifier(args.Find("setup_id")) &&
+           IsOneOf(args.Find("step_id"), {"decision"}) &&
+           IsDecisionProviderUpdate(args.Find("decision_provider"));
   }
   if (args.size() != 5 || !IsSetupWrite(args)) {
     return false;
@@ -268,6 +299,17 @@ base::DictValue FetchSetup(std::string operation, base::DictValue args) {
   if (status == 401 || status == 403) {
     return SetupError(status == 401 ? "unauthorized" : "forbidden",
                       "Sign in as an administrator on the selected engine.");
+  }
+  if (args.contains("decision_provider") && payload) {
+    const auto* code = payload->Find("code");
+    if (IsOneOf(code, {"decision_settings_changed", "decision_provider_invalid",
+                       "decision_key_invalid", "decision_key_missing",
+                       "decision_key_refused", "decision_model_access",
+                       "decision_provider_quota", "decision_provider_timeout",
+                       "decision_local_not_ready", "decision_provider_unavailable",
+                       "decision_settings_unavailable", "decision_scope_changed"})) {
+      return SetupError(code->GetString(), "Couldn’t confirm the decision provider.");
+    }
   }
   if (status == 400) {
     return SetupError("invalid_request",

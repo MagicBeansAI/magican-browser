@@ -68,3 +68,9 @@ profile and system changes so Auto previews and saved values follow the
 same authority. After confirming Auto,
 the browser's theme service resolves the saved family on OS changes and
 updates existing Magician documents through their admitted theme bindings.
+
+For the Decision Engine setup step, `continueStep` may carry the bounded
+`decision_provider` payload. The native bridge sends it only to the current
+loopback engine with the browser-owned setup session. The selected engine
+authorizes the setup revision and provider. Replies expose status and
+provider choices without key values.
