@@ -313,10 +313,11 @@ std::optional<base::DictValue> RunScreenAction(
     }
     std::string capture_id = *id;
     const auto* title = reply->FindString("purpose");
-    reply->Set("session_title", title ? *title : "")
-        .Set("capture_id", std::move(capture_id))
-        .Set("mode", "observe")
-        .Set("attachments", base::ListValue());
+    // DictValue::Set on an lvalue returns the stored Value, not the dict.
+    reply->Set("session_title", title ? *title : "");
+    reply->Set("capture_id", std::move(capture_id));
+    reply->Set("mode", "observe");
+    reply->Set("attachments", base::ListValue());
     return ProjectCapture(*reply, 0);
   }
   if (action == ScreenAction::kClip && (!phase || *phase != "staged")) {

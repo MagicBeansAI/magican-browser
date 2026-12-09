@@ -8,6 +8,9 @@
 
 namespace magican::helpers {
 
+ShortcutSuspensions::ShortcutSuspensions() = default;
+ShortcutSuspensions::~ShortcutSuspensions() = default;
+
 bool ShortcutSuspensions::Hold(ShortcutDocumentId document) {
   if (document.child_id <= 0) {
     return false;

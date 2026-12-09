@@ -264,13 +264,16 @@ class RecordingCheckpointTest : public testing::Test {
   bool Poll() { return checkpoint_.Poll(request_, send_); }
 
   bool Begin() {
-    auto done = base::BindLambdaForTesting([this](base::DictValue result) {
-      ++completions_;
-      last_ok_ = result.FindBool("ok").value_or(false);
-      if (const std::string* error = result.FindString("error")) {
-        last_error_ = *error;
-      }
-    });
+    // BindLambdaForTesting returns a repeating callback. The bridge takes
+    // the once callback it stores for the single completion.
+    VoiceUiBridge::RecordingDone done =
+        base::BindLambdaForTesting([this](base::DictValue result) {
+          ++completions_;
+          last_ok_ = result.FindBool("ok").value_or(false);
+          if (const std::string* error = result.FindString("error")) {
+            last_error_ = *error;
+          }
+        });
     return ui_->BeginRecordingTest(&done, &test_id_);
   }
 

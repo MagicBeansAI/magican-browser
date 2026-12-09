@@ -23,6 +23,7 @@
 #include "base/apple/foundation_util.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "base/memory/stack_allocated.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "base/strings/string_util.h"
@@ -628,7 +629,10 @@ base::Lock& EngineSessionWriteLock() {
 
 // The gate closes before SecItem changes and reopens with a new generation
 // when the operation settles. The UI never acquires this writer lock.
+// `AutoLock` is stack-only, so this guard stays on the stack too.
 class ScopedEngineSessionWrite {
+  STACK_ALLOCATED();
+
  public:
   explicit ScopedEngineSessionWrite(std::string_view service) {
     if (service == kEngineSessionService) {
