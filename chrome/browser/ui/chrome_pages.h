@@ -105,6 +105,10 @@ bool IsTrustedPopupWindowWithScheme(const BrowserWindowInterface* browser,
 // Various things that open in a settings UI.
 // NOTE: For Chrome OS settings, use SettingsWindowManager::ShowOSSettings().
 void ShowSettings(BrowserWindowInterface* browser);
+
+// Opens magican://settings in one tab, the same way ShowSettings opens
+// Chrome settings. A tab already on that host is selected and navigated.
+void ShowMagicanSettings(BrowserWindowInterface* browser);
 void ShowSettingsSubPage(BrowserWindowInterface* browser,
                          std::string_view sub_page);
 void ShowSettingsSubPageForProfile(Profile* profile, std::string_view sub_page);

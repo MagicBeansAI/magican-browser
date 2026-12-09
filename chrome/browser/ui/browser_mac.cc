@@ -45,6 +45,13 @@ void OpenOptionsWindow(Profile* profile) {
   browser->GetWindow()->Show();
 }
 
+void OpenMagicanSettingsWindow(Profile* profile) {
+  BrowserWindowInterface* browser =
+      CreateBrowserWindow(BrowserWindowCreateParams(profile, true));
+  ShowMagicanSettings(browser);
+  browser->GetWindow()->Show();
+}
+
 void OpenClearBrowsingDataDialogWindow(Profile* profile) {
   BrowserWindowInterface* browser =
       CreateBrowserWindow(BrowserWindowCreateParams(profile, true));

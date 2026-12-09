@@ -464,6 +464,11 @@ void ShowSettings(BrowserWindowInterface* browser) {
   ShowSettingsSubPage(browser, std::string());
 }
 
+void ShowMagicanSettings(BrowserWindowInterface* browser) {
+  FocusWebContents(browser);
+  ShowSingletonTabIgnorePathOverwriteNTP(browser, GURL("magican://settings"));
+}
+
 void ShowSettingsSubPage(BrowserWindowInterface* browser,
                          std::string_view sub_page) {
 #if BUILDFLAG(IS_CHROMEOS)

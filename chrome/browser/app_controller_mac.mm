@@ -1646,6 +1646,7 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
         case IDC_MANAGE_EXTENSIONS:
         case IDC_HELP_PAGE_VIA_MENU:
         case IDC_OPTIONS:
+        case IDC_MAGICAN_SETTINGS:
           enable = canOpenNewBrowser && ![self keyWindowIsModal];
           break;
         // Browser-level items that open in new windows: allow the user to open
@@ -1847,6 +1848,13 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
       break;
     case IDC_OPTIONS:
       [self showPreferences:sender];
+      break;
+    case IDC_MAGICAN_SETTINGS:
+      if (BrowserWindowInterface* browser = ActivateBrowser(profile)) {
+        chrome::ShowMagicanSettings(browser);
+      } else {
+        chrome::OpenMagicanSettingsWindow(profile);
+      }
       break;
   }
 }

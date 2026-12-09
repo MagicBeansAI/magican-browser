@@ -62,6 +62,9 @@ NSMenuItem* BuildAppMenu(NSApplication* nsapp,
                   .target(app_delegate)
                   .action(@selector(showPreferences:))
                   .remove_if(is_pwa),
+              Item(IDS_MAGICAN_SETTINGS)
+                  .command_id(IDC_MAGICAN_SETTINGS)
+                  .remove_if(is_pwa),
               Item(IDS_PREFERENCES)
                   .command_id(IDC_WEB_APP_SETTINGS)
                   .remove_if(!is_pwa),

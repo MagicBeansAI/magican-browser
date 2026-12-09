@@ -566,6 +566,10 @@
 
 #define IDC_MAGICAN_TOGGLE_NO_AI 54036
 
+// Opens magican://settings. Distinct from IDC_OPTIONS, which stays on
+// Chrome settings.
+#define IDC_MAGICAN_SETTINGS 54037
+
 
 // NOTE: The last valid command value is 57343 (0xDFFF)
 // See http://msdn.microsoft.com/en-us/library/t2zechd4(VS.71).aspx

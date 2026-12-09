@@ -51,6 +51,7 @@
 #include "chrome/browser/upgrade_detector/upgrade_detector.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/pref_names.h"
+#include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/contextual_tasks/public/features.h"
@@ -74,6 +75,7 @@
 #include "content/public/test/browser_test.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/actions/actions.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/views/widget/any_widget_observer.h"
 #include "ui/views/widget/widget.h"
@@ -1265,6 +1267,17 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelTest, DisableSettingsItem) {
 }
 
 #endif  // BUILDFLAG(IS_CHROMEOS)
+
+IN_PROC_BROWSER_TEST_F(AppMenuModelTest, MagicanSettingsFollowsSettings) {
+  AppMenuModel model(this, browser());
+  model.Init();
+  const size_t options_index = model.GetIndexOfCommandId(IDC_OPTIONS).value();
+  const size_t magican_index =
+      model.GetIndexOfCommandId(IDC_MAGICAN_SETTINGS).value();
+  EXPECT_EQ(options_index + 1, magican_index);
+  EXPECT_EQ(l10n_util::GetStringUTF16(IDS_MAGICAN_SETTINGS),
+            model.GetLabelAt(magican_index));
+}
 
 class TestAppMenuModelSafetyHubTest : public AppMenuModelTest {
  public:
