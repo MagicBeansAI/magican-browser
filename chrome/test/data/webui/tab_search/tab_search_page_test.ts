@@ -54,7 +54,10 @@ suite('TabSearchAppTest', () => {
       sampleData: ProfileData,
       loadTimeOverriddenData?: {[key: string]: number|string|boolean}) {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
-    initLoadTimeDataWithDefaults(loadTimeOverriddenData);
+    initLoadTimeDataWithDefaults({
+      showTabOverview: true,
+      ...loadTimeOverriddenData,
+    });
 
     MetricsReporterImpl.setInstanceForTest(new MockedMetricsReporter());
 
@@ -70,6 +73,79 @@ suite('TabSearchAppTest', () => {
     await eventToPromise('viewport-filled', tabSearchPage.$.tabsList);
     await microtasksFinished();
   }
+
+  test('overview row uses the list metrics and localized label', async () => {
+    await setupTest(createProfileData());
+    const {divider, purposeOverview, searchField, tabsList} = tabSearchPage.$;
+    const firstTab = queryRows()[0]!;
+    assertFalse(purposeOverview.hidden);
+    assertEquals(0, purposeOverview.tabIndex);
+    assertEquals('button', purposeOverview.type);
+    assertEquals(
+        loadTimeData.getString('tabOverview'),
+        purposeOverview.textContent.trim());
+    assertEquals(searchField, purposeOverview.previousElementSibling);
+    assertEquals(divider, purposeOverview.nextElementSibling);
+    assertEquals(searchField.offsetWidth, purposeOverview.offsetWidth);
+    assertEquals(firstTab.offsetHeight, purposeOverview.offsetHeight);
+    assertEquals(
+        getComputedStyle(firstTab).paddingInlineStart,
+        getComputedStyle(purposeOverview).paddingInlineStart);
+    assertEquals(
+        500 - searchField.offsetHeight - purposeOverview.offsetHeight -
+            divider.offsetHeight,
+        tabsList.maxHeight);
+  });
+
+  test('overview row opens the overview', async () => {
+    await setupTest(createProfileData());
+    const originalSend = chrome.send;
+    let opened = false;
+    chrome.send = (message, args) => {
+      if (message === 'openTabOverview') {
+        opened = true;
+      } else {
+        originalSend(message, args);
+      }
+    };
+    try {
+      tabSearchPage.$.purposeOverview.click();
+      assertTrue(opened);
+    } finally {
+      chrome.send = originalSend;
+    }
+  });
+
+  test('overview row precedes the first tab in keyboard navigation', async () => {
+    await setupTest(createProfileData());
+    const {purposeOverview, searchInput} = tabSearchPage.$;
+    searchInput.focus();
+    keyDownOn(searchInput, 0, [], 'ArrowDown');
+    assertEquals(purposeOverview, tabSearchPage.shadowRoot.activeElement);
+
+    keyDownOn(purposeOverview, 0, [], 'ArrowUp');
+    assertEquals(searchInput, tabSearchPage.shadowRoot.activeElement);
+
+    keyDownOn(searchInput, 0, [], 'ArrowDown');
+    keyDownOn(purposeOverview, 0, [], 'ArrowDown');
+    await microtasksFinished();
+    assertEquals(queryRows()[0], tabSearchPage.shadowRoot.activeElement);
+  });
+
+  test('overview row is omitted when unavailable', async () => {
+    await setupTest(createProfileData(), {showTabOverview: false});
+    const {divider, purposeOverview, searchField, searchInput, tabsList} =
+        tabSearchPage.$;
+    assertTrue(purposeOverview.hidden);
+    assertEquals(0, purposeOverview.offsetHeight);
+    assertEquals(
+        500 - searchField.offsetHeight - divider.offsetHeight,
+        tabsList.maxHeight);
+    searchInput.focus();
+    keyDownOn(searchInput, 0, [], 'ArrowDown');
+    assertEquals(searchInput, tabSearchPage.shadowRoot.activeElement);
+    assertEquals(1, tabSearchPage.getSelectedTabIndex());
+  });
 
   test('return all tabs', async () => {
     await setupTest(createProfileData());
@@ -430,6 +506,7 @@ suite('TabSearchAppTest', () => {
     await setupTest(testData);
 
     const searchField = tabSearchPage.$.searchField;
+    keyDownOn(searchField, 0, [], 'Home');
     keyDownOn(searchField, 0, [], 'ArrowDown');
     assertEquals(1, tabSearchPage.getSelectedTabIndex());
 
