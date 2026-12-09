@@ -39,6 +39,9 @@ class AutomationLink {
   // null while it is unloaded. The extension lived in that profile only.
   virtual Profile* GetAutomationProfile() = 0;
 
+  // Whether a verified Magician control session completed hello. UI thread.
+  virtual bool HasVerifiedControlConnection() const;
+
   // Whether a live automation lane owns the exact contents.
   virtual bool OwnsTab(content::WebContents& contents) const;
 };
@@ -46,6 +49,11 @@ class AutomationLink {
 // Registers the link. It must stay alive until it is cleared with nullptr.
 void SetAutomationLink(AutomationLink* link);
 AutomationLink* GetAutomationLink();
+
+// Records whether normal macOS peer verification requires a signed build.
+// UI thread. A skipped or busy startup does not imply a signing failure.
+void SetAutomationNeedsSignedBuild(bool needs_signed_build);
+bool AutomationNeedsSignedBuild();
 
 // Whether `context` is the automation profile. False when automation is not
 // running or its profile is unloaded, so callers fail closed. Off-the-record

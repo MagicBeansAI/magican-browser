@@ -43,6 +43,7 @@ source_set("browser_ui") {
   deps = [
     "//base",
     "//chrome/browser:resources",
+    "//chrome/browser/magican/common",
     "//chrome/browser/magican/everyday_magic:enabled",
     "//chrome/browser/profiles:profile",
     "//chrome/common:magican_ui_origin",

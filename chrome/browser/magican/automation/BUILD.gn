@@ -208,6 +208,7 @@ source_set("automation") {
     "//chrome/browser:browser_process",
     "//chrome/browser/bookmarks",
     "//chrome/browser/headless",
+    "//chrome/browser/magican/common",
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/infobars",
     "//chrome/browser/lifetime",

@@ -19,6 +19,7 @@
 #include "base/supports_user_data.h"
 #include "base/values.h"
 #include "chrome/browser/magican/browser_ui/everyday_magic_frames.h"
+#include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -54,7 +55,37 @@ std::string_view ResolveAssetPath(std::string_view path, bool asset_exists) {
 namespace {
 
 constexpr char kEverydayMagicHostProbe[] = "/_magican/everyday-magic.txt";
+constexpr char kSidePanelAutomationProbe[] =
+    "/_magican/side-panel-automation.txt";
 const char kEverydayMagicPanelKey[] = "magican.everyday_magic_panel";
+
+std::optional<std::string> SidePanelAutomationStatus(
+    content::WebContents* contents) {
+  // Only the browser-owned Run panel may read this presentation signal.
+  if (!contents || !contents->GetUserData(kEverydayMagicPanelKey)) {
+    return std::nullopt;
+  }
+  const auto* frame = contents->GetPrimaryMainFrame();
+  if (!frame || !frame->IsActive() || frame->IsErrorDocument()) {
+    return std::nullopt;
+  }
+  const GURL& document = frame->GetLastCommittedURL();
+  if (!chrome::IsPackagedMagicanUiUrl(document) ||
+      (document.path() != "/side-panel" && document.path() != "/side-panel/")) {
+    return std::nullopt;
+  }
+  if (!IsNativeAutomationEnabled()) {
+    return "unavailable";
+  }
+  if (AutomationNeedsSignedBuild()) {
+    return "needs_signing";
+  }
+  if (!IsAutomationProfile(contents->GetBrowserContext())) {
+    return "unavailable";
+  }
+  return GetAutomationLink()->HasVerifiedControlConnection() ? "connected"
+                                                             : "disconnected";
+}
 
 std::string EverydayMagicHost(content::WebContents* contents) {
   if (!contents || !magican::everyday_magic::IsEnabled(
@@ -181,6 +212,18 @@ class BrowserAppSource final : public content::URLDataSource {
           base::MakeRefCounted<base::RefCountedString>(std::move(host)));
       return;
     }
+    if (url.path() == kSidePanelAutomationProbe) {
+      auto status = url.has_query()
+                        ? std::nullopt
+                        : SidePanelAutomationStatus(wc_getter.Run());
+      if (status) {
+        std::move(reply).Run(
+            base::MakeRefCounted<base::RefCountedString>(std::move(*status)));
+      } else {
+        std::move(reply).Run(nullptr);
+      }
+      return;
+    }
     const auto& assets = GetAssets();
     const std::string_view path = assets.Path(url);
     std::move(reply).Run(path.empty() ? nullptr : assets.Read(path));
@@ -191,7 +234,8 @@ class BrowserAppSource final : public content::URLDataSource {
   }
 
   std::string GetMimeType(const GURL& url) override {
-    if (url.path() == kEverydayMagicHostProbe) {
+    if (url.path() == kEverydayMagicHostProbe ||
+        url.path() == kSidePanelAutomationProbe) {
       return "text/plain";
     }
     std::string mime;

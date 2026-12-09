@@ -29,6 +29,7 @@
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/automation/data_root.h"
+#include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
 #include "chrome/common/chrome_paths_internal.h"
@@ -197,6 +198,9 @@ StartResult TryStart(const base::FilePath& socket_path,
                      base::ScopedFD supervisor_channel) {
   std::unique_ptr<PeerVerifier> verifier =
       PeerVerifier::Create(allow_unverified);
+#if BUILDFLAG(IS_MAC)
+  SetAutomationNeedsSignedBuild(!verifier);
+#endif
   if (!verifier) {
     return StartResult::kFailed;
   }
