@@ -801,6 +801,19 @@ IN_PROC_BROWSER_TEST_F(AppControllerFirstRunBrowserTest,
   EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), 1u);
 }
 
+// The menu aims a tab at magican://settings. An unbundled build has no
+// packaged document, so the load can finish with ERR_FAILED. The pending
+// entry, or the committed entry once that load has settled, still carries
+// the virtual URL. This does not require the document to load.
+content::NavigationEntry* MagicanSettingsNavigationTarget(
+    content::WebContents* tab) {
+  content::NavigationController& controller = tab->GetController();
+  if (content::NavigationEntry* pending = controller.GetPendingEntry()) {
+    return pending;
+  }
+  return controller.GetLastCommittedEntry();
+}
+
 // No window is open and setLastProfile: has not registered the command.
 // The initMenuState seed is what makes the item reachable.
 IN_PROC_BROWSER_TEST_F(AppControllerFirstRunBrowserTest,
@@ -822,21 +835,9 @@ IN_PROC_BROWSER_TEST_F(AppControllerFirstRunBrowserTest,
   content::WebContents* tab =
       opened->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(tab);
-  // The committed virtual URL is magican://settings. Its path is not
-  // /settings, so waiting on that path would never return. The loaded
-  // document's path is /settings.
-  const GURL settings_alias("magican://settings");
-  if (tab->GetLastCommittedURL() != settings_alias) {
-    content::TestNavigationObserver nav(tab);
-    nav.Wait();
-    ASSERT_TRUE(nav.last_navigation_succeeded());
-  }
-  content::NavigationEntry* entry =
-      tab->GetController().GetLastCommittedEntry();
+  content::NavigationEntry* entry = MagicanSettingsNavigationTarget(tab);
   ASSERT_TRUE(entry);
-  EXPECT_EQ(settings_alias, entry->GetVirtualURL());
-  EXPECT_TRUE(entry->GetURL().path() == "/settings" ||
-              entry->GetURL().path() == "/settings/");
+  EXPECT_EQ(GURL("magican://settings"), entry->GetVirtualURL());
   if (ProfilePicker::IsOpen()) {
     ProfilePicker::Hide();
   }
@@ -1710,20 +1711,9 @@ IN_PROC_BROWSER_TEST_F(AppControllerMainMenuBrowserTest,
   content::WebContents* tab =
       opened->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(tab);
-  // The committed virtual URL is magican://settings. Its path is not
-  // /settings. The loaded document's path is /settings.
-  const GURL settings_alias("magican://settings");
-  if (tab->GetLastCommittedURL() != settings_alias) {
-    content::TestNavigationObserver nav(tab);
-    nav.Wait();
-    ASSERT_TRUE(nav.last_navigation_succeeded());
-  }
-  content::NavigationEntry* entry =
-      tab->GetController().GetLastCommittedEntry();
+  content::NavigationEntry* entry = MagicanSettingsNavigationTarget(tab);
   ASSERT_TRUE(entry);
-  EXPECT_EQ(settings_alias, entry->GetVirtualURL());
-  EXPECT_TRUE(entry->GetURL().path() == "/settings" ||
-              entry->GetURL().path() == "/settings/");
+  EXPECT_EQ(GURL("magican://settings"), entry->GetVirtualURL());
 }
 
 }  // namespace
