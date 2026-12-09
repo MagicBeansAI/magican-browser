@@ -226,6 +226,7 @@ class BrowserAutomationHost : public AutomationHost,
   bool SendControlEvent(std::string_view method,
                         const base::DictValue& params) override;
   Profile* GetAutomationProfile() override;
+  bool HasVerifiedControlConnection() const override;
   bool OwnsTab(content::WebContents& contents) const override;
 
   // ProfileObserver:

@@ -1182,6 +1182,12 @@ Profile* BrowserAutomationHost::GetAutomationProfile() {
   return AutomationProfile();
 }
 
+bool BrowserAutomationHost::HasVerifiedControlConnection() const {
+  return std::ranges::any_of(control_sessions_, [](const auto& session) {
+    return session->has_verified_peer();
+  });
+}
+
 bool BrowserAutomationHost::OwnsTab(content::WebContents& contents) const {
   const auto* tab = tabs::TabInterface::MaybeGetFromContents(&contents);
   return tab && !magican::NoAiTab(&contents) &&

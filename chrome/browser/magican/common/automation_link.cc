@@ -18,7 +18,16 @@ AutomationLink*& LinkSlot() {
   return link;
 }
 
+bool& NeedsSignedBuildSlot() {
+  static bool needs_signed_build = false;
+  return needs_signed_build;
+}
+
 }  // namespace
+
+bool AutomationLink::HasVerifiedControlConnection() const {
+  return false;
+}
 
 bool AutomationLink::OwnsTab(content::WebContents& contents) const {
   return false;
@@ -37,6 +46,16 @@ void SetAutomationLink(AutomationLink* link) {
 AutomationLink* GetAutomationLink() {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   return LinkSlot();
+}
+
+void SetAutomationNeedsSignedBuild(bool needs_signed_build) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  NeedsSignedBuildSlot() = needs_signed_build;
+}
+
+bool AutomationNeedsSignedBuild() {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  return NeedsSignedBuildSlot();
 }
 
 bool IsAutomationProfile(content::BrowserContext* context) {

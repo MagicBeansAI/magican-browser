@@ -347,6 +347,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void OnClientMessage(std::string_view message);
 
   bool hello_done() const { return hello_done_; }
+  bool has_verified_peer() const { return peer_.verified; }
 
   // The client closed its write side (EOF). Replies to messages already
   // read still go out while the connection drains, but the client is gone:
