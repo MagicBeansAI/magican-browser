@@ -123,8 +123,9 @@ base::expected<base::ScopedFD, std::string> AcquireSetupLease() {
     return base::unexpected("Computer use is busy. Try again once it finishes.");
   }
   const auto fence = apps_owner::ReadCuaFence(*directory);
-  if (!fence || (*fence && (!apps_owner::CuaDaemonExited(**fence) ||
-                           !apps_owner::ClearCuaFence(*directory)))) {
+  if (!fence.has_value() ||
+      (*fence && (!apps_owner::CuaDaemonExited(**fence) ||
+                  !apps_owner::ClearCuaFence(*directory)))) {
     return base::unexpected("Prior computer-use work is still settling.");
   }
   return std::move(*lease);

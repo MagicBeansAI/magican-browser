@@ -745,8 +745,9 @@ base::DictValue RunNativePairing(
   }
   const auto document = store->Load(
       [&](std::string_view json) { return VerifiedFloor(json, *identity); });
-  auto record = document && *document ? VerifyRecord((**document).json, *identity)
-                                      : std::nullopt;
+  auto record = document.has_value() && *document
+                    ? VerifyRecord((**document).json, *identity)
+                    : std::nullopt;
   if (!record) {
     return SettingsFailure("The Mac pairing record could not be verified.");
   }
@@ -774,7 +775,7 @@ std::optional<MacosActionAuthority> ReadMacosActionAuthority(
     }
     return record->floor;
   });
-  return document ? std::move(authority) : std::nullopt;
+  return document.has_value() ? std::move(authority) : std::nullopt;
 }
 
 credential::AppsOwnerReply DispatchMacosPairing(
@@ -793,7 +794,7 @@ credential::AppsOwnerReply DispatchMacosPairing(
     return record ? std::optional(record->floor) : std::nullopt;
   };
   const auto document = store->Load(verify);
-  if (!document || !*document) {
+  if (!document.has_value() || !*document) {
     return Refuse();
   }
   auto record = VerifyRecord((**document).json, *identity);
@@ -1017,7 +1018,8 @@ base::DictValue ReadMacosPairingSettings() {
     }
     return record->floor;
   });
-  return doc ? std::move(status)
+  return doc.has_value()
+             ? std::move(status)
              : refused("The Mac pairing record could not be verified.");
 }
 
@@ -1041,7 +1043,7 @@ base::DictValue BeginMacosPairingIdentityApproval() {
     return record ? std::optional(record->floor) : std::nullopt;
   };
   const auto document = store->Load(verify);
-  if (!document) {
+  if (!document.has_value()) {
     return SettingsFailure("The Mac pairing record could not be verified.");
   }
   if (!*document) {
@@ -1194,7 +1196,7 @@ base::DictValue RevokeMacosPairingSettings() {
     return SettingsFailure("The browser Apps owner is unavailable.");
   }
   const auto marker = coordination->Read(kOwnerMarker, 16);
-  if (!marker || !*marker ||
+  if (!marker.has_value() || !*marker ||
       base::TrimWhitespaceASCII(**marker, base::TRIM_ALL) != "browser") {
     return SettingsFailure("The browser Apps owner is unavailable.");
   }

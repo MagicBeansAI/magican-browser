@@ -117,7 +117,8 @@ TEST(MacosPairingStoreTest, RevocationFencesAdmissionUntilHeldActionSettles) {
     const auto store = MacosPairingStore::Open(*owner);
     ASSERT_TRUE(store);
     const auto previous = store->Load(verify);
-    ASSERT_TRUE(previous && *previous);
+    ASSERT_TRUE(previous.has_value());
+    ASSERT_TRUE(previous->has_value());
     ASSERT_TRUE(store->Replace((**previous).digest, kRevoked, verify));
     ASSERT_TRUE(SetMacosRevocationPending(owner->coordination(), false));
     CompleteBrowserMacosRevocation();
@@ -128,7 +129,8 @@ TEST(MacosPairingStoreTest, RevocationFencesAdmissionUntilHeldActionSettles) {
   const auto store = MacosPairingStore::Open(*reopened);
   ASSERT_TRUE(store);
   const auto record = store->Load(verify);
-  ASSERT_TRUE(record && *record);
+  ASSERT_TRUE(record.has_value());
+  ASSERT_TRUE(record->has_value());
   EXPECT_EQ(kRevoked, (**record).json);
   EXPECT_FALSE(MacosRevocationPending(reopened->coordination()));
 }

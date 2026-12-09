@@ -418,7 +418,7 @@ std::optional<ParsedProposal> ParseLiveProposal(
     std::array<std::string_view, kSigned - 1> names{};
     names[0] = kReceiptFields[kSchema];
     for (size_t index = kProposalId; index < kSigned; ++index) {
-      base::span(names)[index - 1] = base::span(kReceiptFields)[index];
+      names.at(index - 1) = kReceiptFields.at(index);
     }
     return names;
   }();
@@ -434,7 +434,7 @@ std::optional<ParsedProposal> ParseLiveProposal(
   ReceiptTokens tokens{};
   tokens[kSchema] = projected[0];
   for (size_t index = kProposalId; index < kSigned; ++index) {
-    base::span(tokens)[index] = base::span(projected)[index - 1];
+    base::span(tokens).at(index) = base::span(projected).at(index - 1);
   }
   auto decision = EncodeDecision(*value, tokens, identity, now_ms);
   if (!decision || decision->issued_at_ms > now_ms ||
@@ -836,7 +836,7 @@ std::optional<AndroidSignedDecision> SignAndroidOwnerDecision(
   const auto index = static_cast<size_t>(replacement - records->begin());
   AppendField(receipt, decision, kSignature);
   receipt.push_back('}');
-  base::span(*records)[index] = receipt;
+  base::span(*records).at(index) = receipt;
   const auto digest =
       DomainDigest("magician.android-apps-owner.receipt-digest.v1", receipt);
   auto next = base::StrCat(

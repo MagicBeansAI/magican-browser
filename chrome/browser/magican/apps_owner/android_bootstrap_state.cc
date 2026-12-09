@@ -100,7 +100,7 @@ base::expected<std::optional<Replay>, StoreError> LoadReplay(
     const AndroidOwnerHighWater& high_water,
     int64_t now) {
   const auto bytes = directory.Read(kBootstrapFile, kReplayLimit);
-  if (!bytes) {
+  if (!bytes.has_value()) {
     return base::unexpected(bytes.error());
   }
   if (!*bytes) {
@@ -204,7 +204,7 @@ std::optional<AndroidOwnerHighWater> ReadAuthority(
         return verified.has_value();
       },
       /*trusted_settings_confirmation=*/false);
-  if (!recovered) {
+  if (!recovered.has_value()) {
     return std::nullopt;
   }
   return *recovered ? verified
@@ -270,7 +270,7 @@ std::optional<HelloReply> HandleHello(
       return std::nullopt;
     }
     const auto retained = LoadReplay(*directory, metadata, *high_water, now);
-    if (!retained) {
+    if (!retained.has_value()) {
       return std::nullopt;
     }
     const bool spent = *retained && (**retained).request.bootstrap == nonce;
@@ -304,7 +304,7 @@ std::optional<HelloReply> HandleHello(
     }
     if (previous) {
       const auto pending_recovery = directory->Read("recovery.json", 2 * 1024 * 1024);
-      if (!pending_recovery || *pending_recovery) {
+      if (!pending_recovery.has_value() || *pending_recovery) {
         return std::nullopt;
       }
       rebind = MakeAndroidBootstrapRebind(nonce, metadata, *previous, *high_water);
@@ -315,7 +315,8 @@ std::optional<HelloReply> HandleHello(
   } else {
     const auto retained = directory->Read(kBootstrapFile, kReplayLimit);
     const auto authority = directory->Read("authority.json", 2 * 1024 * 1024);
-    if (recovery || !retained || *retained || !authority || *authority) {
+    if (recovery || !retained.has_value() || *retained ||
+        !authority.has_value() || *authority) {
       return std::nullopt;
     }
   }
@@ -378,8 +379,9 @@ std::optional<std::string> SignCompletion(const AndroidBootstrapNonce& nonce,
       state.rebind ? VerifyAndroidBootstrapRebind(
                          state.rebind->json, nonce, identity->metadata(), *high_water)
                          .has_value()
-                   : replay && !*replay && high_water->generation == 0;
-  if (!replay || !identity_can_bind || !state.approval ||
+                   : replay.has_value() && !*replay &&
+                         high_water->generation == 0;
+  if (!replay.has_value() || !identity_can_bind || !state.approval ||
       !state.approval->confirmed || state.approval->request.bootstrap != nonce ||
       !Fresh(nonce, now)) {
     return std::nullopt;
@@ -428,7 +430,7 @@ std::optional<std::string> Finalize(std::string_view status) {
     return std::nullopt;
   }
   const auto replay = LoadReplay(*directory, identity->metadata(), *high_water, now);
-  if (!replay || !*replay) {
+  if (!replay.has_value() || !*replay) {
     return std::nullopt;
   }
   const auto& record = **replay;
@@ -543,7 +545,8 @@ bool HasPendingAndroidBootstrap(const OwnerStore& owner,
   const auto replay = LoadReplay(*directory, identity, high_water, now);
   // Signing changes the head a rebind is authorized against. Wait for its
   // durable finalization even after its in-memory approval has been consumed.
-  return !replay || (*replay && (**replay).finalized_json == "null");
+  return !replay.has_value() ||
+         (*replay && (**replay).finalized_json == "null");
 }
 
 base::DictValue ReadAndroidBootstrapOffer() {

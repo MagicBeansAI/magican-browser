@@ -131,7 +131,7 @@ std::optional<Authority> OpenAuthority() {
         return true;
       },
       /*trusted_settings_confirmation=*/false);
-  if (!document) {
+  if (!document.has_value()) {
     return std::nullopt;
   }
   const bool bootstrap_pending =
@@ -234,7 +234,7 @@ base::expected<DeliveryJournal, std::string> LoadJournal(
     const Authority& authority) {
   constexpr char kInvalid[] = "The signed Android delivery record is invalid.";
   const auto bytes = authority.directory.Read(kDeliveryFile, kDeliveryLimit);
-  if (!bytes) {
+  if (!bytes.has_value()) {
     return base::unexpected(std::string(kInvalid));
   }
   DeliveryJournal journal;
@@ -264,7 +264,7 @@ base::expected<DeliveryJournal, std::string> LoadJournal(
     }
     const bool recovery = name == "recovery";
     auto decoded = DecodeDelivery(authority, value.GetDict(), recovery);
-    if (!decoded) {
+    if (!decoded.has_value()) {
       return base::unexpected(decoded.error());
     }
     (recovery ? journal.recovery : journal.decision) = std::move(*decoded);

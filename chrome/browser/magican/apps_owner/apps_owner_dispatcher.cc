@@ -298,7 +298,7 @@ std::optional<base::ScopedClosureRunner> BeginBrowserMacosRevocation() {
 
 bool MacosRevocationPending(const StateDirectory& coordination) {
   const auto fence = coordination.Read(kRevocationFence, 8);
-  return !fence || (*fence && **fence != "clear");
+  return !fence.has_value() || (*fence && **fence != "clear");
 }
 
 bool SetMacosRevocationPending(const StateDirectory& coordination,

@@ -717,7 +717,7 @@ base::expected<InboundHttp, std::string> FetchAndroidOwner(
     return base::unexpected(std::string(kOutside));
   }
   auto bearer = LoadSession(selected, /*read_session=*/true, account, sessions);
-  if (!bearer) {
+  if (!bearer.has_value()) {
     return base::unexpected(bearer.error());
   }
   OutboundHttp request{
