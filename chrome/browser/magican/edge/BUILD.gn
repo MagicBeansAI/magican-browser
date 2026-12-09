@@ -85,6 +85,7 @@ source_set("edge") {
   if (is_mac) {
     deps += [ "//chrome/browser/magican/os:browser_accessibility_control" ]
   }
+  deps += [ "//chrome/browser/magican/common:private_run_dir" ]
 }
 
 source_set("unit_tests") {

@@ -545,22 +545,4 @@ const char* FrameStatusText(FrameStatus status) {
   return kMalformedFrame;
 }
 
-base::FilePath CredentialSocketForHome(const base::FilePath& home,
-                                       std::string_view os) {
-  if (home.empty()) {
-    return base::FilePath();
-  }
-  base::FilePath support;
-  if (os == "macos") {
-    support = home.Append("Library")
-                  .Append("Application Support")
-                  .Append("dev.magician.desktop");
-  } else if (os == "linux") {
-    support = home.Append(".config").Append("magician");
-  } else {
-    return base::FilePath();
-  }
-  return support.Append("run").Append("credential.sock");
-}
-
 }  // namespace magican::credential

@@ -162,8 +162,10 @@ class EdgeServiceOwnershipTest : public testing::Test {
  protected:
   void SetUp() override {
     ASSERT_TRUE(root_.CreateUniqueTempDir());
-    const auto run = root_.GetPath().AppendASCII("run");
+    const auto run =
+        base::MakeAbsoluteFilePath(root_.GetPath()).AppendASCII("run");
     ASSERT_TRUE(base::CreateDirectory(run));
+    ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
     marker_ = run.AppendASCII("edge-client.owner");
     ASSERT_TRUE(base::WriteFile(marker_, "browser\n"));
     ASSERT_TRUE(base::SetPosixFilePermissions(marker_, 0600));
@@ -180,6 +182,7 @@ class EdgeServiceOwnershipTest : public testing::Test {
         .engine_session_active = true,
         .cua_operations = {},
         .messages_available = false,
+        .private_run_dir_for_testing = marker_.DirName(),
     };
   }
 
@@ -222,7 +225,10 @@ TEST_F(EdgeServiceOwnershipTest,
 }
 
 TEST_F(EdgeServiceOwnershipTest, StopsRetryingWhenMarkerSelectsDesktop) {
-  auto previous_owner = AcquireEdgeOwnership(root_.GetPath());
+  const auto run =
+      base::MakeAbsoluteFilePath(root_.GetPath()).AppendASCII("run");
+  ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
+  auto previous_owner = AcquireEdgeOwnership(root_.GetPath(), run);
   ASSERT_TRUE(previous_owner.lease.is_valid());
   service_.Configure(Configuration(1));
   tasks_.RunUntilIdle();

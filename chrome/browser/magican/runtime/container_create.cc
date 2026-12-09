@@ -27,6 +27,7 @@
 #include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/types/pass_key.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/runtime/container_api_keys.h"
 #include "chrome/browser/magican/runtime/container_create_internal.h"
 #include "chrome/browser/magican/runtime/container_env_file.h"
@@ -331,10 +332,10 @@ base::FilePath ColimaProgram(HostTools& tools) {
 
 SystemContainerCreateHost::SystemContainerCreateHost(base::FilePath program,
                                                      base::FilePath prefix,
-                                                     base::FilePath support_dir)
+                                                     base::FilePath run_dir)
     : program_(std::move(program)),
       prefix_(std::move(prefix)),
-      support_dir_(std::move(support_dir)) {}
+      run_dir_(std::move(run_dir)) {}
 
 SystemContainerCreateHost::~SystemContainerCreateHost() = default;
 
@@ -355,15 +356,15 @@ SystemContainerCreateHost::PrepareKeyring(ContainerTool tool,
 }
 
 void SystemContainerCreateHost::RemoveStaleEnvFiles() {
-  if (!SweepStaleContainerEnvFiles(support_dir_)) {
-    ScheduleContainerEnvSweep(support_dir_);
+  if (!SweepStaleContainerEnvFiles(run_dir_)) {
+    ScheduleContainerEnvSweep(run_dir_);
   }
 }
 
 base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
 SystemContainerCreateHost::WriteEnvFile(std::string_view contents) {
-  base::ScopedFD run = OpenCheckedRunDirectory(support_dir_);
-  if (!run.is_valid()) {
+  auto run = OpenPrivateRunDirectory(run_dir_);
+  if (!run.has_value()) {
     return base::unexpected(std::string(
         "The private run folder for the container's API keys is unavailable"));
   }
@@ -372,8 +373,8 @@ SystemContainerCreateHost::WriteEnvFile(std::string_view contents) {
   // write, sync or check fails and its cleanup cannot unlink what was
   // written, since the retry is installed before the file exists (X3 I3).
   return ContainerEnvFile::Create(
-      std::move(run), support_dir_.Append("run"), contents,
-      base::BindOnce(&ScheduleContainerEnvSweep, support_dir_));
+      std::move(*run), run_dir_, contents,
+      base::BindOnce(&ScheduleContainerEnvSweep, run_dir_));
 }
 
 namespace {
@@ -402,60 +403,60 @@ EnvSweepChains& Chains() {
   return *chains;
 }
 
-void PostContainerEnvSweep(base::FilePath support_dir);
+void PostContainerEnvSweep(base::FilePath run_dir);
 
-void SweepAndMaybeRetry(base::FilePath support_dir) {
+void SweepAndMaybeRetry(base::FilePath run_dir) {
   EnvSweepChains& chains = Chains();
   {
     base::AutoLock lock(chains.lock);
-    EnvSweepChain& chain = chains.chains[support_dir];
+    EnvSweepChain& chain = chains.chains[run_dir];
     chain.requested = false;
     --chain.runs_left;
     ++chain.runs;
   }
-  const EnvSweepResult result = SweepContainerEnvFilesIfLeaseFree(support_dir);
+  const EnvSweepResult result = SweepContainerEnvFilesIfLeaseFree(run_dir);
   {
     base::AutoLock lock(chains.lock);
-    EnvSweepChain& chain = chains.chains[support_dir];
+    EnvSweepChain& chain = chains.chains[run_dir];
     if (chain.runs_left <= 0 ||
         (result == EnvSweepResult::kDone && !chain.requested)) {
       chain.pending = false;
       return;
     }
   }
-  PostContainerEnvSweep(std::move(support_dir));
+  PostContainerEnvSweep(std::move(run_dir));
 }
 
-void PostContainerEnvSweep(base::FilePath support_dir) {
+void PostContainerEnvSweep(base::FilePath run_dir) {
   base::ThreadPool::PostDelayedTask(
       FROM_HERE,
       {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
        base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
-      base::BindOnce(&SweepAndMaybeRetry, std::move(support_dir)),
+      base::BindOnce(&SweepAndMaybeRetry, std::move(run_dir)),
       kEnvSweepRetryDelay);
 }
 
 }  // namespace
 
-bool SweepStaleContainerEnvFiles(const base::FilePath& support_dir) {
-  const base::ScopedFD run = OpenCheckedRunDirectory(support_dir);
-  if (!run.is_valid()) {
+bool SweepStaleContainerEnvFiles(const base::FilePath& run_dir) {
+  const auto run = OpenPrivateRunDirectory(run_dir);
+  if (!run.has_value()) {
     // Nothing here can be removed safely, now or on a retry.
     return true;
   }
-  return RemoveStaleContainerEnvFiles(run.get(), support_dir.Append("run"));
+  return RemoveStaleContainerEnvFiles(run->get(), run_dir);
 }
 
 EnvSweepResult SweepContainerEnvFilesIfLeaseFree(
-    const base::FilePath& support_dir) {
+    const base::FilePath& run_dir) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   {
-    const base::ScopedFD run = OpenCheckedRunDirectory(support_dir);
-    if (!run.is_valid()) {
+    const auto run = OpenPrivateRunDirectory(run_dir);
+    if (!run.has_value()) {
       return EnvSweepResult::kDone;
     }
     // Names only, to decide whether the lease is worth taking.
-    base::FileEnumerator entries(support_dir.Append("run"),
+    base::FileEnumerator entries(run_dir,
                                  /*recursive=*/false,
                                  base::FileEnumerator::DIRECTORIES,
                                  base::StrCat({kContainerEnvDirPrefix, "*"}));
@@ -465,13 +466,12 @@ EnvSweepResult SweepContainerEnvFilesIfLeaseFree(
   }
   // Closing `lease` on return releases it.
   base::ScopedFD lease;
-  switch (TakeRuntimeLifecycleLease(support_dir, &lease)) {
+  switch (TakeRuntimeLifecycleLease(run_dir, &lease)) {
     case RunLockResult::kTaken:
       // No live process is inside a create while this one holds the lease,
       // so every entry is a leftover: all go, whatever their age.
-      return SweepStaleContainerEnvFiles(support_dir)
-                 ? EnvSweepResult::kDone
-                 : EnvSweepResult::kRetryLater;
+      return SweepStaleContainerEnvFiles(run_dir) ? EnvSweepResult::kDone
+                                                  : EnvSweepResult::kRetryLater;
     case RunLockResult::kHeldElsewhere:
       // Each entry may be the env-file of that process's create in flight.
       return EnvSweepResult::kRetryLater;
@@ -483,11 +483,11 @@ EnvSweepResult SweepContainerEnvFilesIfLeaseFree(
   NOTREACHED();
 }
 
-void ScheduleContainerEnvSweep(const base::FilePath& support_dir) {
+void ScheduleContainerEnvSweep(const base::FilePath& run_dir) {
   {
     EnvSweepChains& chains = Chains();
     base::AutoLock lock(chains.lock);
-    EnvSweepChain& chain = chains.chains[support_dir];
+    EnvSweepChain& chain = chains.chains[run_dir];
     chain.requested = true;
     chain.runs_left = kEnvSweepRetries;
     if (chain.pending) {
@@ -495,20 +495,20 @@ void ScheduleContainerEnvSweep(const base::FilePath& support_dir) {
     }
     chain.pending = true;
   }
-  PostContainerEnvSweep(support_dir);
+  PostContainerEnvSweep(run_dir);
 }
 
-int ContainerEnvSweepRunsForTesting(const base::FilePath& support_dir) {
+int ContainerEnvSweepRunsForTesting(const base::FilePath& run_dir) {
   EnvSweepChains& chains = Chains();
   base::AutoLock lock(chains.lock);
-  const auto chain = chains.chains.find(support_dir);
+  const auto chain = chains.chains.find(run_dir);
   return chain == chains.chains.end() ? 0 : chain->second.runs;
 }
 
-void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& support_dir) {
-  if (SweepContainerEnvFilesIfLeaseFree(support_dir) ==
+void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& run_dir) {
+  if (SweepContainerEnvFilesIfLeaseFree(run_dir) ==
       EnvSweepResult::kRetryLater) {
-    ScheduleContainerEnvSweep(support_dir);
+    ScheduleContainerEnvSweep(run_dir);
   }
 }
 
@@ -816,8 +816,9 @@ ContainerResult CreateManagedContainer(ContainerCli& cli,
                                        const RuntimeConfig& config,
                                        const base::FilePath& home,
                                        const ManagedContainerKeys& keys) {
-  SystemContainerCreateHost host(program, InstallPrefix(home),
-                                 SupportDirectory(home));
+  SystemContainerCreateHost host(
+      program, InstallPrefix(home),
+      GetPrivateRunDirectory().value_or(base::FilePath()));
   return CreateContainer(
       cli, host,
       ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home)),
@@ -831,8 +832,9 @@ StageManagedContainerCreate(ContainerCli& cli,
                             const base::FilePath& home,
                             const ManagedContainerKeys& keys) {
   // The stage holds no reference to the host, so it may outlive it.
-  SystemContainerCreateHost host(program, InstallPrefix(home),
-                                 SupportDirectory(home));
+  SystemContainerCreateHost host(
+      program, InstallPrefix(home),
+      GetPrivateRunDirectory().value_or(base::FilePath()));
   return StageContainerCreate(
       cli, host,
       ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home)),
@@ -843,8 +845,9 @@ ContainerStartResult RecreateManagedContainer(ContainerCli& cli,
                                               const base::FilePath& program,
                                               const RuntimeConfig& config,
                                               const base::FilePath& home) {
-  SystemContainerCreateHost host(program, InstallPrefix(home),
-                                 SupportDirectory(home));
+  SystemContainerCreateHost host(
+      program, InstallPrefix(home),
+      GetPrivateRunDirectory().value_or(base::FilePath()));
   SystemPortOps ports;
   return RecreateContainerReadingKeys(
       cli, host, ports, config,
@@ -861,8 +864,9 @@ ContainerResult RunManagedContainerUpdate(ContainerCli& cli,
                                           const base::FilePath& home,
                                           const ContainerRecord& previous,
                                           std::string_view expected_digest) {
-  SystemContainerCreateHost host(program, InstallPrefix(home),
-                                 SupportDirectory(home));
+  SystemContainerCreateHost host(
+      program, InstallPrefix(home),
+      GetPrivateRunDirectory().value_or(base::FilePath()));
   SystemPortOps ports;
   const ContainerCreateConfig create =
       ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home));
@@ -879,7 +883,7 @@ ContainerResult RunManagedContainerUpdate(ContainerCli& cli,
 base::expected<base::FilePath, std::string> InstallContainerRuntime(
     ContainerTool tool,
     HostTools& tools,
-    const base::FilePath& support_dir,
+    const base::FilePath& /*support_dir*/,
     CreateProgress progress) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const base::FilePath brew = FindBrewPath(tools);
@@ -944,7 +948,9 @@ base::expected<base::FilePath, std::string> InstallContainerRuntime(
       !started.has_value()) {
     return base::unexpected(std::move(started.error()));
   }
-  SystemContainerCreateHost host(program, base::FilePath(), support_dir);
+  SystemContainerCreateHost host(
+      program, base::FilePath(),
+      GetPrivateRunDirectory().value_or(base::FilePath()));
   if (ContainerResult dns = EnsureAppleHostDns(cli, host, progress);
       !dns.has_value()) {
     return base::unexpected(std::move(dns.error()));

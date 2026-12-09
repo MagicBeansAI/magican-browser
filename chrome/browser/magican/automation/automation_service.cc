@@ -28,7 +28,11 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/common/private_run_dir.h"
+#else
 #include "chrome/browser/magican/automation/data_root.h"
+#endif
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
 #include "chrome/common/chrome_paths_internal.h"
@@ -65,7 +69,7 @@ std::unique_ptr<Service>& ServiceSlot() {
   return *slot;
 }
 
-#if BUILDFLAG(IS_POSIX)
+#if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_LINUX)
 // An existing root is resolved to its physical directory, as the daemon
 // pins it (pin_existing_runtime_root, workspace.rs:411); a missing one is
 // left as it is. realpath(3) directly, like the server's other checks of
@@ -82,11 +86,19 @@ base::FilePath CanonicalIfExists(const base::FilePath& path) {
 #endif
 
 // Contract v1 §1.1-1.2: --magican-automation-socket when given (development
-// and custom data roots), else <data_root>/run/browser.sock.
+// and supervised instances), else browser.sock in the private run directory.
 base::FilePath SocketPath(const base::CommandLine& command_line) {
   if (command_line.HasSwitch(kAutomationSocketSwitch)) {
     return command_line.GetSwitchValuePath(kAutomationSocketSwitch);
   }
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  const auto run = GetPrivateRunDirectory();
+  if (!run.has_value() ||
+      !OpenPrivateRunDirectory(*run, RunDirMode::kCreate).has_value()) {
+    return {};
+  }
+  return PrivateRunSocketPath(*run, "browser.sock").value_or(base::FilePath());
+#else
   std::unique_ptr<base::Environment> env = base::Environment::Create();
   // $HOME first, as the daemon reads it (default_magician_notes_root,
   // workspace.rs:429); on macOS DIR_HOME is NSHomeDirectory(), which
@@ -107,6 +119,7 @@ base::FilePath SocketPath(const base::CommandLine& command_line) {
   }
 #endif
   return SocketPathIn(root);
+#endif
 }
 
 #if BUILDFLAG(IS_POSIX)
@@ -316,7 +329,7 @@ void MaybeStartFromCommandLine() {
       ServiceSlot() || RetryTimer().IsRunning()) {
     return;
   }
-  // The implicit <data_root>/run/browser.sock is per user, not per profile,
+  // The implicit browser.sock is per user, not per profile,
   // and the first binder wins. Test binaries, scratch profiles and
   // third-party-driven or headless launches must not take it from the
   // user's browser; they serve only on an explicit --magican-automation-socket

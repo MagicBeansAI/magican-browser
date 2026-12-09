@@ -69,5 +69,16 @@ TEST(PrivateRunDirectoryTest, RefusesLinksAndSharedDirectory) {
   EXPECT_FALSE(PrivateRunSocketPath(parent, "../outside").has_value());
 }
 
+TEST(PrivateRunDirectoryTest, SettingsAndCredentialShareTheRunDirectory) {
+  auto run = ResolvePrivateRunDirectory(
+      /*is_mac=*/true, base::FilePath("/Users/test"), std::nullopt,
+      std::nullopt, base::FilePath());
+  ASSERT_TRUE(run.has_value());
+  EXPECT_EQ(PrivateRunSocketPath(*run, "settings.sock").value(),
+            run->Append("settings.sock"));
+  EXPECT_EQ(PrivateRunSocketPath(*run, "credential.sock").value(),
+            run->Append("credential.sock"));
+}
+
 }  // namespace
 }  // namespace magican

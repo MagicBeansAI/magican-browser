@@ -25,6 +25,7 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/common/headless_gate.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/os/login_item_mutation.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_server.h"
@@ -140,20 +141,20 @@ void MaybeStartSettingsBridge() {
   if (SkipDesktopSingletonWhenHeadless("settings")) {
     return;
   }
-  const base::FilePath home = HomeDir();
-  if (home.empty()) {
-    LOG(ERROR) << "magican settings: no home directory; not listening";
+  const auto run = GetPrivateRunDirectory();
+  if (!run.has_value() ||
+      !OpenPrivateRunDirectory(*run, RunDirMode::kCreate).has_value()) {
+    LOG(ERROR) << "magican settings: private run directory unavailable";
     return;
   }
-  const base::FilePath socket_path = SettingsSocketForHome(home, "macos");
+  const auto socket_path = PrivateRunSocketPath(*run, "settings.sock");
   const base::FilePath config_path = SettingsConfigPath();
-  if (socket_path.empty() || !socket_path.IsAbsolute() || config_path.empty() ||
-      !config_path.IsAbsolute()) {
+  if (!socket_path.has_value() || !config_path.IsAbsolute()) {
     LOG(ERROR) << "magican settings: the socket path must be absolute";
     return;
   }
   std::unique_ptr<SettingsServer> server =
-      SettingsServer::Start(socket_path, config_path);
+      SettingsServer::Start(*socket_path, config_path);
   if (!server) {
     return;
   }

@@ -24,6 +24,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/threading/scoped_blocking_call.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/runtime/native_service.h"
 
 namespace magican::runtime {
@@ -596,9 +597,11 @@ UninstallRoots::UninstallRoots(const UninstallRoots&) = default;
 UninstallRoots& UninstallRoots::operator=(const UninstallRoots&) = default;
 UninstallRoots::~UninstallRoots() = default;
 
-UninstallRoots UninstallRootsFor(const base::FilePath& home,
-                                 const base::FilePath& support_dir,
-                                 const base::FilePath& browser_bundle) {
+UninstallRoots UninstallRootsFor(
+    const base::FilePath& home,
+    const base::FilePath& support_dir,
+    const base::FilePath& browser_bundle,
+    std::optional<base::FilePath> private_run_dir_for_testing) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   UninstallRoots roots;
   if (!home.empty() && home.IsAbsolute()) {
@@ -627,6 +630,9 @@ UninstallRoots UninstallRootsFor(const base::FilePath& home,
       protect(canonical_support.Append("app-owners"));
     }
   }
+  protect(private_run_dir_for_testing
+              ? *private_run_dir_for_testing
+              : GetPrivateRunDirectory().value_or(base::FilePath()));
   protect(browser_bundle);
   return roots;
 }

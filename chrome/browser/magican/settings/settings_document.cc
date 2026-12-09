@@ -1027,9 +1027,9 @@ ReadPrivateRunDirectoryOverride(std::string_view on_disk) {
   if (on_disk.size() > kMaxSettingsDocumentBytes) {
     return base::unexpected(DocumentError::kTooLarge);
   }
-  const auto doc = Parser(std::string(on_disk)).Parse();
-  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc) ||
-      FindKey(*doc, "", "general") ||
+  const auto doc =
+      Parser(std::string(on_disk), /*read_route_tables=*/true).Parse();
+  if (!doc || DuplicateFields(*doc) || FindKey(*doc, "", "general") ||
       std::ranges::any_of(doc->sections, [](const Section& section) {
         return section.array_table && section.name == "general";
       })) {

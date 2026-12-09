@@ -896,5 +896,19 @@ TEST(MagicanSettingsDocument, ScreenChordsFollowTheDesktopSettings) {
   EXPECT_FALSE(ReadScreenShortcuts("[[general]]\nscreen_watch_shortcut = ''\n"));
 }
 
+TEST(MagicanSettingsDocument, ReadsPrivateRunDirectoryFromBootstrapTable) {
+  for (auto toml : {R"([general]
+run_dir = "/opt/example ipc"
+)",
+                    R"(general.run_dir = "/opt/example ipc")",
+                    R"(general = { run_dir = "/opt/example ipc" })"}) {
+    const auto run = ReadPrivateRunDirectoryOverride(toml);
+    ASSERT_TRUE(run.has_value());
+    EXPECT_EQ(*run, "/opt/example ipc");
+  }
+  EXPECT_FALSE(ReadPrivateRunDirectoryOverride("[general]\nrun_dir = false")
+                   .has_value());
+}
+
 }  // namespace
 }  // namespace magician::settings

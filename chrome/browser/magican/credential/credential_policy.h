@@ -180,11 +180,6 @@ CredentialFrame ParseCredentialFrame(std::string_view bytes);
 
 const char* FrameStatusText(FrameStatus status);
 
-// <support dir>/run/credential.sock. Same support dir as the settings socket.
-// Not settings.sock, not browser.sock, and not port 3017.
-base::FilePath CredentialSocketForHome(const base::FilePath& home,
-                                       std::string_view os);
-
 struct OutboundHttp {
   std::string method;
   std::string url;

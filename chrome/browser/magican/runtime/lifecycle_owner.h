@@ -42,18 +42,9 @@ bool BrowserOwnsRuntimeLifecycle(
     const base::FilePath& support_dir,
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
-// <support>/run opened as a directory, with the owner marker's checks: owned
-// by this user without group or other write, not reached through a symlink,
-// on a volume that enforces ownership. Invalid otherwise. The container
-// create path keeps its private env-file directory under it (P2-02 slice
-// 4b). Blocking.
-base::ScopedFD OpenCheckedRunDirectory(
-    const base::FilePath& support_dir,
-    base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
-
 // One container host relay per user (self r1 m3): the relaying browser
-// holds an exclusive flock on <support>/run/host-relay.lock. Another
-// browser process of the same user (a second instance with its own
+// holds an exclusive flock on host-relay.lock in the private run directory.
+// Another browser process of the same user (a second instance with its own
 // --user-data-dir, or a test browser) finds it held and does not relay.
 inline constexpr char kHostRelayLock[] = "host-relay.lock";
 
@@ -71,14 +62,14 @@ RunLockResult RunLockResultFor(int flock_result, int flock_errno);
 // The relay runs only in the owner (D3) that holds the lock.
 bool ShouldRelay(bool browser_owns_lifecycle, RunLockResult lock);
 
-// Opens the lock under `support_dir`, creating it 0600, with the owner
+// Opens the lock under `run_path`, creating it 0600, with the owner
 // marker's checks: `run` and the lock owned by this user without group or
 // other write, neither a symlink, neither on a volume that ignores
 // ownership, and the lock a regular file. Then takes an exclusive
 // non-blocking flock. On kTaken, `*lock` holds it until it is closed. The fd
 // is close-on-exec, so no child inherits the lock. Blocking.
 RunLockResult TakeHostRelayLock(
-    const base::FilePath& support_dir,
+    const base::FilePath& run_path,
     base::ScopedFD* lock,
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
@@ -86,12 +77,11 @@ RunLockResult TakeHostRelayLock(
 // command that changes the runtime (start, stop and restart, free_ports,
 // apply_setup_selection, approve_setup, activate_onboarding,
 // restart_with_new_config, uninstall and save_environment_value) holds an
-// exclusive flock on <support>/run/runtime-lifecycle.lock for its whole run,
-// health waits included, on top of the service's process-local busy flag.
-// A second browser
-// process of the same user finds it held and answers kBusyText, so two
-// instances with their own --user-data-dir cannot interleave their launchctl
-// or container commands.
+// exclusive flock on runtime-lifecycle.lock in the private run directory for
+// its whole run, health waits included, on top of the service's process-local
+// busy flag. A second browser process of the same user finds it held and
+// answers kBusyText, so two instances with their own --user-data-dir cannot
+// interleave their launchctl or container commands.
 //
 // The lease and the relay lock are independent: the relay lock is held by
 // one browser process for as long as it relays, the lease by whichever
@@ -108,7 +98,7 @@ inline constexpr char kRuntimeLifecycleLease[] = "runtime-lifecycle.lock";
 // TakeHostRelayLock's checks and flock, for the lease. On kTaken, `*lease`
 // holds it until it is closed. Blocking.
 RunLockResult TakeRuntimeLifecycleLease(
-    const base::FilePath& support_dir,
+    const base::FilePath& run_path,
     base::ScopedFD* lease,
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
@@ -164,11 +154,18 @@ std::optional<std::string> ReadHostGatewayToken(
     const base::FilePath& runtime_root,
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
-// Sign in on the owner-only Unix socket when this install has a native
-// enrollment proof. Missing proof permits ordinary HTTP sign-in. A present
-// proof with an unverified endpoint fails closed.
+// Verify the selected engine's launch and enrollment state on its checked
+// socket before sending credentials. A verified closed state or a missing
+// legacy proof permits HTTP sign-in; an invalid endpoint fails closed.
 base::expected<std::optional<std::string>, std::string> SignInOverSetupSocket(
     const base::FilePath& runtime_root,
+    std::string_view origin,
+    std::string_view login_json);
+
+// Direct path for isolated tests. Production selects its run directory once.
+base::expected<std::optional<std::string>, std::string> SignInOverSetupSocketAt(
+    const base::FilePath& runtime_root,
+    const base::FilePath& run_path,
     std::string_view origin,
     std::string_view login_json);
 

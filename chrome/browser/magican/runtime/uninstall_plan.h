@@ -139,9 +139,11 @@ struct UninstallRoots {
 
 // The roots for `home`, `support_dir` and `browser_bundle` (empty to leave
 // it out). Blocking: it resolves symlinks.
-UninstallRoots UninstallRootsFor(const base::FilePath& home,
-                                 const base::FilePath& support_dir,
-                                 const base::FilePath& browser_bundle);
+UninstallRoots UninstallRootsFor(
+    const base::FilePath& home,
+    const base::FilePath& support_dir,
+    const base::FilePath& browser_bundle,
+    std::optional<base::FilePath> private_run_dir_for_testing = std::nullopt);
 
 // Adds `root`'s run/ folder to `roots->runtime_run_dirs`, as given and with
 // `root` canonicalised. Nothing for an empty or relative root. Blocking: it

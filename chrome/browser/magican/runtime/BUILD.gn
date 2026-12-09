@@ -127,6 +127,7 @@ source_set("core") {
 
   # port_check.cc reads an app bundle's Info.plist with CoreFoundation.
   frameworks = [ "CoreFoundation.framework" ]
+  deps += [ "//chrome/browser/magican/common:private_run_dir" ]
 }
 
 # The service and the WebUI seam (D1), started from the setup WebUI, and

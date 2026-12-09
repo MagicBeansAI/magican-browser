@@ -66,15 +66,6 @@ base::FilePath ConfigPathForHome(const base::FilePath& home,
   return support.Append("config").Append("magician.toml");
 }
 
-base::FilePath SettingsSocketForHome(const base::FilePath& home,
-                                     std::string_view os) {
-  const base::FilePath support = SupportDir(home, os);
-  if (support.empty()) {
-    return base::FilePath();
-  }
-  return support.Append("run").Append("settings.sock");
-}
-
 base::expected<std::string, DocumentError> ReadConfigFile(
     const base::FilePath& path) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);

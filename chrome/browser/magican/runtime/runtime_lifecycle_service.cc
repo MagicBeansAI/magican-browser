@@ -37,6 +37,7 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/runtime/activation_restart.h"
@@ -1017,9 +1018,10 @@ std::pair<MutationAdmission, base::ScopedFD> TakeLease() {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const base::FilePath support = SupportDirectory(HomeDirectory());
   const bool owner = BrowserOwnsRuntimeLifecycle(support);
+  const auto run = GetPrivateRunDirectory().value_or(base::FilePath());
   base::ScopedFD lease;
-  const RunLockResult lock = owner ? TakeRuntimeLifecycleLease(support, &lease)
-                                   : RunLockResult::kRefused;
+  const RunLockResult lock =
+      owner ? TakeRuntimeLifecycleLease(run, &lease) : RunLockResult::kRefused;
   const MutationAdmission admission = DecideMutation(owner, lock);
   if (admission == MutationAdmission::kRun) {
     // Self r1 I1: an env-file a browser left when it quit or died during a
@@ -1027,8 +1029,8 @@ std::pair<MutationAdmission, base::ScopedFD> TakeLease() {
     // mutation, not only before the next create that has keys. Holding the
     // lease, it owns every one, whatever its age (X1 r2 I3); one that
     // cannot be unlinked is retried once the lease is free again.
-    if (!SweepStaleContainerEnvFiles(support)) {
-      ScheduleContainerEnvSweep(support);
+    if (!SweepStaleContainerEnvFiles(run)) {
+      ScheduleContainerEnvSweep(run);
     }
   }
   return {admission, std::move(lease)};

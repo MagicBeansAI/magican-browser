@@ -351,7 +351,8 @@ class StoredCredentials : public EdgeCredentialReader {
 };
 
 base::FilePath WriteBrowserOwnerMarker(const base::ScopedTempDir& root) {
-  const auto run = root.GetPath().AppendASCII("run");
+  const auto run =
+      base::MakeAbsoluteFilePath(root.GetPath()).AppendASCII("run");
   const auto marker = run.AppendASCII("edge-client.owner");
   if (!base::CreateDirectory(run) || !base::WriteFile(marker, "browser\n") ||
       !base::SetPosixFilePermissions(marker, 0600)) {
@@ -389,8 +390,10 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
 
   base::ScopedTempDir root;
   ASSERT_TRUE(root.CreateUniqueTempDir());
-  const auto run = root.GetPath().AppendASCII("run");
+  const auto run =
+      base::MakeAbsoluteFilePath(root.GetPath()).AppendASCII("run");
   ASSERT_TRUE(base::CreateDirectory(run));
+  ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
   const auto marker = run.AppendASCII("edge-client.owner");
   ASSERT_TRUE(base::WriteFile(marker, "browser\n"));
   ASSERT_TRUE(base::SetPosixFilePermissions(marker, 0600));
@@ -431,6 +434,8 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
       .cua_operations = {},
       .messages_available = false,
       .pipe_lease = MakeFixtureLease(first_server.GetURL("/"), target, 1),
+      .private_run_dir_for_testing =
+          base::MakeAbsoluteFilePath(root.GetPath()).AppendASCII("run"),
   };
   auto fresh_target = target;
   fresh_target.direct = {"192.168.1.22:49152"};
@@ -507,18 +512,20 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   https_server.StartAcceptingConnections();
 
   std::optional<std::string> stored_profile;
-  auto edge =
-      OverrideEdgeBrowserForTesting(*g_browser_process->profile_manager(),
-                                    std::make_unique<HostedEdgePlatform>(
-                                        EdgeConfiguration{
-                                            .runtime_root = root.GetPath(),
-                                            .origin = origin,
-                                            .credential_revision = 1,
-                                            .engine_session_active = true,
-                                            .cua_operations = {},
-                                            .messages_available = false,
-                                        },
-                                        &stored_profile));
+  auto edge = OverrideEdgeBrowserForTesting(
+      *g_browser_process->profile_manager(),
+      std::make_unique<HostedEdgePlatform>(
+          EdgeConfiguration{
+              .runtime_root = root.GetPath(),
+              .origin = origin,
+              .credential_revision = 1,
+              .engine_session_active = true,
+              .cua_operations = {},
+              .messages_available = false,
+              .private_run_dir_for_testing =
+                  base::MakeAbsoluteFilePath(root.GetPath()).AppendASCII("run"),
+          },
+          &stored_profile));
   auto* service = GetEdgeSettingsService(*GetProfile());
   ASSERT_TRUE(service);
   ASSERT_TRUE(base::test::RunUntil([service] {
@@ -678,6 +685,8 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
       .engine_session_active = true,
       .cua_operations = {},
       .messages_available = false,
+      .private_run_dir_for_testing =
+          base::MakeAbsoluteFilePath(root.GetPath()).AppendASCII("run"),
   };
   std::optional<iroh::PipeTarget> opened;
   EdgeService* opening_service = nullptr;

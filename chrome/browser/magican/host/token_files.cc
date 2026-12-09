@@ -4,12 +4,14 @@
 
 #include "chrome/browser/magican/host/token_files.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <memory>
@@ -30,7 +32,9 @@
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/threading/scoped_blocking_call.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/common/private_run_dir.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "crypto/random.h"
@@ -180,71 +184,152 @@ void SetHostGatewayServing(bool serving) {
   }
 }
 
-bool BrowserOwnsHostGateway(const base::FilePath& root) {
-  if (root.empty()) {
-    return false;
+namespace {
+
+base::ScopedFD OpenLegacyGatewayRun(const base::FilePath& runtime_root) {
+  if (!runtime_root.IsAbsolute()) {
+    return {};
   }
-  const base::FilePath path = root.AppendASCII("run/host-gateway.owner");
-  base::ScopedFD fd(HANDLE_EINTR(open(
-      path.value().c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)));
+  base::ScopedFD root(HANDLE_EINTR(
+      open(runtime_root.value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
+  if (!root.is_valid() || !CheckVolume(root.get(), &fstatfs).has_value()) {
+    return {};
+  }
+  base::ScopedFD dir(HANDLE_EINTR(openat(
+      root.get(), "run", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)));
+  struct stat info = {};
+  if (!dir.is_valid() || fstat(dir.get(), &info) != 0 ||
+      info.st_uid != geteuid() || (info.st_mode & 0022) ||
+      !CheckVolume(dir.get(), &fstatfs).has_value()) {
+    return {};
+  }
+  return dir;
+}
+
+std::optional<std::string> ReadGatewayFile(int dir,
+                                           const char* name,
+                                           bool token) {
+  base::ScopedFD fd(HANDLE_EINTR(
+      openat(dir, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)));
   struct stat info = {};
   if (!fd.is_valid() || fstat(fd.get(), &info) != 0 || !S_ISREG(info.st_mode) ||
-      info.st_size < 7 || info.st_size > 9) {
-    return false;
+      info.st_uid != geteuid() ||
+      (token
+           ? ((info.st_mode & 07777) != 0600 || info.st_size != 64)
+           : ((info.st_mode & 0022) || info.st_size < 7 || info.st_size > 9)) ||
+      !CheckVolume(fd.get(), &fstatfs).has_value()) {
+    return std::nullopt;
   }
-  std::array<char, 10> buffer;
-  const ssize_t n = HANDLE_EINTR(read(fd.get(), buffer.data(), buffer.size()));
-  if (n != info.st_size) {
-    return false;
+  std::array<char, 65> buffer;
+  const ssize_t count =
+      HANDLE_EINTR(read(fd.get(), buffer.data(), buffer.size()));
+  if (count != info.st_size) {
+    return std::nullopt;
   }
-  const std::string_view line =
-      base::as_string_view(base::span(buffer).first(static_cast<size_t>(n)));
-  return line == "browser" || line == "browser\n" || line == "browser\r\n";
+  std::string value(base::as_string_view(
+      base::span(buffer).first(static_cast<size_t>(count))));
+  if (token &&
+      !std::ranges::all_of(value, [](char c) { return base::IsHexDigit(c); })) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+// TODO: Remove the checked legacy reads in the release after cutover.
+std::pair<base::ScopedFD, base::FilePath> SelectGatewayRun(
+    const base::FilePath& runtime_root,
+    const base::FilePath& path,
+    const char* entry) {
+  if (!runtime_root.IsAbsolute()) {
+    return {};
+  }
+  auto dir = OpenPrivateRunDirectory(path);
+  if (dir.has_value()) {
+    struct stat info = {};
+    if (fstatat(dir->get(), entry, &info, AT_SYMLINK_NOFOLLOW) == 0) {
+      return {std::move(*dir), path};
+    }
+    if (errno != ENOENT) {
+      return {};
+    }
+  } else if (dir.error() != RunDirError::kMissing) {
+    return {};
+  }
+  return {OpenLegacyGatewayRun(runtime_root), runtime_root.Append("run")};
+}
+
+}  // namespace
+
+namespace {
+
+base::FilePath GatewayOwnerMarkerPathAt(const base::FilePath& root,
+                                        const base::FilePath& private_run_dir) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  constexpr char kOwnerMarker[] = "host-gateway.owner";
+  const auto [dir, path] =
+      SelectGatewayRun(root, private_run_dir, kOwnerMarker);
+  const auto owner = dir.is_valid()
+                         ? ReadGatewayFile(dir.get(), kOwnerMarker, false)
+                         : std::nullopt;
+  return (owner == "browser" || owner == "browser\n" || owner == "browser\r\n")
+             ? path.AppendASCII(kOwnerMarker)
+             : base::FilePath();
+}
+
+}  // namespace
+
+base::FilePath GatewayOwnerMarkerPath(const base::FilePath& root) {
+  return GatewayOwnerMarkerPathAt(
+      root, GetPrivateRunDirectory().value_or(base::FilePath()));
+}
+
+bool BrowserOwnsHostGatewayAt(const base::FilePath& root,
+                              const base::FilePath& private_run_dir) {
+  return !GatewayOwnerMarkerPathAt(root, private_run_dir).empty();
+}
+
+bool BrowserOwnsHostGateway(const base::FilePath& root) {
+  return !GatewayOwnerMarkerPath(root).empty();
+}
+
+std::optional<std::string> ReadGatewayToken(const base::FilePath& root) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  constexpr char kToken[] = "host-gateway.token";
+  auto selection = SelectGatewayRun(
+      root, GetPrivateRunDirectory().value_or(base::FilePath()), kToken);
+  const auto& dir = selection.first;
+  return dir.is_valid() ? ReadGatewayFile(dir.get(), kToken, true)
+                        : std::nullopt;
 }
 
 base::expected<GatewayTokens, TokenPublishError> PublishGatewayTokens(
-    const base::FilePath& root,
+    const base::FilePath& run_path,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {
-  base::ScopedFD root_fd(HANDLE_EINTR(
-      open(root.value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
-  if (!root_fd.is_valid()) {
+  auto dir = OpenPrivateRunDirectory(run_path, RunDirMode::kCreate);
+  if (!dir.has_value()) {
     return base::unexpected(TokenPublishError::kUnavailable);
   }
-  if (auto result = CheckVolume(root_fd.get(), stat_volume); !result) {
+  if (auto result = CheckVolume(dir->get(), stat_volume); !result) {
     return base::unexpected(result.error());
-  }
-  base::ScopedFD dir(HANDLE_EINTR(openat(
-      root_fd.get(), "run", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)));
-  if (!dir.is_valid()) {
-    return base::unexpected(TokenPublishError::kUnavailable);
-  }
-  if (auto result = CheckVolume(dir.get(), stat_volume); !result) {
-    return base::unexpected(result.error());
-  }
-  // Validate the same directory descriptor used to publish the tokens.
-  struct stat info = {};
-  if (fstat(dir.get(), &info) != 0 || info.st_uid != geteuid() ||
-      (info.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
-    return base::unexpected(TokenPublishError::kUnavailable);
   }
 
   GatewayTokens tokens{base::HexEncodeLower(crypto::RandBytesAsArray<32>()),
                        base::HexEncodeLower(crypto::RandBytesAsArray<32>())};
-  auto host_temp = StageToken(dir.get(), tokens.host);
-  auto messages_temp = StageToken(dir.get(), tokens.messages);
+  auto host_temp = StageToken(dir->get(), tokens.host);
+  auto messages_temp = StageToken(dir->get(), tokens.messages);
   // Stage both values before publishing either. Each rename is atomic.
   if (host_temp && messages_temp &&
-      renameat(dir.get(), messages_temp->c_str(), dir.get(),
+      renameat(dir->get(), messages_temp->c_str(), dir->get(),
                "host-imessage.token") == 0 &&
-      renameat(dir.get(), host_temp->c_str(), dir.get(),
+      renameat(dir->get(), host_temp->c_str(), dir->get(),
                "host-gateway.token") == 0) {
     return tokens;
   }
   if (host_temp) {
-    unlinkat(dir.get(), host_temp->c_str(), 0);
+    unlinkat(dir->get(), host_temp->c_str(), 0);
   }
   if (messages_temp) {
-    unlinkat(dir.get(), messages_temp->c_str(), 0);
+    unlinkat(dir->get(), messages_temp->c_str(), 0);
   }
   return base::unexpected(TokenPublishError::kUnavailable);
 }

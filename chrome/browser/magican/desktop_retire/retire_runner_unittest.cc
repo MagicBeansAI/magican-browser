@@ -157,6 +157,7 @@ class DesktopRetireRunnerTest : public testing::Test {
     // The browser's own bundle, inside the fixture too.
     own_bundle_ = base_.Append("Own/Magican.app");
     paths_ = RetirePathsFor(home_, root_, own_bundle_, std::nullopt);
+    paths_.run = base_.Append("ipc");
     os_.emplace(home_.Append(".Trash"));
   }
 
@@ -202,8 +203,7 @@ class DesktopRetireRunnerTest : public testing::Test {
   }
 
   std::optional<std::string> MarkerContents(OwnerMarker marker) {
-    return Read(
-        OwnerMarkerPath(marker, paths_.support, root_, paths_.app_data));
+    return Read(OwnerMarkerPath(marker, paths_.run, root_, paths_.app_data));
   }
 
   RunResult Retire() {
@@ -632,6 +632,30 @@ TEST_F(DesktopRetireRunnerTest,
   EXPECT_FALSE(footprint.bundles[0].removable);
   Retire();
   EXPECT_TRUE(base::PathExists(real));
+}
+
+TEST_F(DesktopRetireRunnerTest, ImportsOnlyTheCheckedLegacyBrowserMarker) {
+  const auto legacy = root_.Append("run");
+  ASSERT_TRUE(base::CreateDirectory(legacy));
+  ASSERT_TRUE(base::SetPosixFilePermissions(legacy, 0700));
+  const auto old = legacy.Append("host-gateway.owner");
+  ASSERT_TRUE(base::WriteFile(old, kBrowserMarkerContents));
+  ASSERT_TRUE(base::SetPosixFilePermissions(old, 0600));
+
+  const auto marker = OwnerMarker::kHostGateway;
+  MigrateLegacyOwnerMarker(marker, root_, paths_.run);
+  EXPECT_EQ(MarkerContents(marker), kBrowserMarkerContents);
+  EXPECT_EQ(Read(old), kBrowserMarkerContents);
+
+  ASSERT_TRUE(WriteOwnerMarker(marker, "desktop\n", paths_.run, root_,
+                               paths_.app_data));
+  MigrateLegacyOwnerMarker(marker, root_, paths_.run);
+  EXPECT_EQ(MarkerContents(marker), "desktop\n");
+
+  const auto edge = legacy.Append("edge-client.owner");
+  ASSERT_TRUE(base::CreateSymbolicLink(old, edge));
+  MigrateLegacyOwnerMarker(OwnerMarker::kEdgeClient, root_, paths_.run);
+  EXPECT_FALSE(MarkerContents(OwnerMarker::kEdgeClient));
 }
 
 }  // namespace
