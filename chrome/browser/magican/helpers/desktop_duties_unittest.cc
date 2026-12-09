@@ -545,8 +545,10 @@ TEST(DesktopDutiesTest, AuthorityChangeFencesAlreadyPostedShellWork) {
       "", base::Uuid::GenerateRandomV4().AsLowercaseString());
   PublishNotchDutyQueue(queue);
   base::ScopedClosureRunner cleanup(base::BindOnce([] {
-    PublishNotchDutyQueue(nullptr);
+    // Drop the tripwire before the queue. Clearing the notch posts a zero
+    // badge, and that disconnect clear is not the queued count.
     RegisterDesktopShell({}, {});
+    PublishNotchDutyQueue(nullptr);
   }));
   RegisterDesktopShell(base::BindLambdaForTesting([](std::string_view) {
                          ADD_FAILURE() << "A queued open crossed authorities";

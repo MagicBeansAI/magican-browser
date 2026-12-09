@@ -226,7 +226,14 @@ bool DesktopDutyQueue::Push(DesktopRequest request) {
     return false;
   }
   if (completion) {
-    requests_.push_front(std::move(request));
+    // A completion is taken before work that has not started. Two completions
+    // keep the order they finished, so the earlier result is not hidden
+    // behind the later one.
+    auto pending = requests_.begin();
+    while (pending != requests_.end() && pending->reply.is_null()) {
+      ++pending;
+    }
+    requests_.insert(pending, std::move(request));
   } else {
     requests_.push_back(std::move(request));
   }
