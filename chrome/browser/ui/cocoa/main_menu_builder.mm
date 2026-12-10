@@ -11,6 +11,7 @@
 #include "base/mac/mac_util.h"
 #include "build/branding_buildflags.h"
 #include "chrome/app/chrome_command_ids.h"
+#import "chrome/browser/app_controller_mac.h"
 #include "chrome/browser/browser_features.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/feedback/report_unsafe_site_dialog.h"
@@ -65,8 +66,9 @@ NSMenuItem* BuildAppMenu(NSApplication* nsapp,
               // A popup window can disable its Settings command. Let the app
               // controller open Magican Settings in a normal tabbed browser.
               Item(IDS_MAGICAN_SETTINGS)
-                  .command_id(IDC_MAGICAN_SETTINGS)
+                  .tag(IDC_MAGICAN_SETTINGS)
                   .target(app_delegate)
+                  .action(@selector(showMagicanSettings:))
                   .remove_if(is_pwa),
               Item(IDS_PREFERENCES)
                   .command_id(IDC_WEB_APP_SETTINGS)

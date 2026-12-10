@@ -68,6 +68,7 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/webui_config_map.h"
 #include "extensions/browser/extension_prefs.h"
 #include "extensions/common/constants.h"
 #include "extensions/common/extension_urls.h"
@@ -115,7 +116,7 @@ void FocusWebContents(BrowserWindowInterface* browser) {
 // magican://settings rewrites to that origin with path /settings. Query and
 // hash are ignored. /feed, /thread, and a longer path such as /settings/setup
 // do not match, including when every Magican page shares one host.
-bool IsMagicanSettingsRoot(const GURL& url, Profile* profile) {
+bool IsEngineMagicanSettingsRoot(const GURL& url, Profile* profile) {
   if (!url.is_valid() || !profile) {
     return false;
   }
@@ -518,7 +519,14 @@ void ShowMagicanSettings(BrowserWindowInterface* browser) {
   FocusWebContents(browser);
   TabStripModel* tabs = browser->GetTabStripModel();
   Profile* profile = browser->GetProfile();
-  const GURL target("magican://settings");
+  const GURL local_settings(kChromeUIMagicanSettingsURL);
+  const bool has_local_settings =
+      content::WebUIConfigMap::GetInstance().GetConfig(profile, local_settings);
+  const GURL target =
+      has_local_settings ? local_settings : GURL("magican://settings");
+  GURL::Replacements ignore_query_and_ref;
+  ignore_query_and_ref.ClearQuery();
+  ignore_query_and_ref.ClearRef();
   for (int i = 0; i < tabs->count(); ++i) {
     content::WebContents* contents = tabs->GetWebContentsAt(i);
     if (!contents) {
@@ -533,7 +541,13 @@ void ShowMagicanSettings(BrowserWindowInterface* browser) {
         contents->GetController().GetPendingEntry();
     const GURL matched =
         pending ? pending->GetVirtualURL() : contents->GetVisibleURL();
-    if (!IsMagicanSettingsRoot(matched, profile)) {
+    // /sync and /connect share the local Settings origin. Only the root
+    // qualifies for reuse.
+    const bool is_settings_root =
+        has_local_settings
+            ? matched.ReplaceComponents(ignore_query_and_ref) == target
+            : IsEngineMagicanSettingsRoot(matched, profile);
+    if (!is_settings_root) {
       continue;
     }
     if (i != tabs->active_index()) {
