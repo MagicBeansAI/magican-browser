@@ -40,7 +40,6 @@ namespace {
 
 // The extension's Magician timeout (E/config.js:13).
 constexpr base::TimeDelta kRequestTimeout = base::Seconds(20);
-constexpr size_t kMaxHostTokenFileBytes = 512;
 constexpr size_t kMaxHostTokenLength = 256;
 
 constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
@@ -81,6 +80,10 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
         })");
 
 #if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_LINUX)
+// Mac and Linux read the token through the host gateway. This cap is only
+// compiled with the direct file read.
+constexpr size_t kMaxHostTokenFileBytes = 512;
+
 std::optional<std::string> ReadHostToken(const base::FilePath& path) {
   std::string contents;
   if (!base::ReadFileToStringWithMaxSize(path, &contents,
