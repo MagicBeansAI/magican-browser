@@ -26,6 +26,7 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/result_codes.h"
@@ -43,6 +44,7 @@
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_delegate.h"
 #include "url/gurl.h"
 
 namespace magican::theme {
@@ -157,6 +159,19 @@ class ThemePickerBrowserTest : public InProcessBrowserTest {
  private:
   base::test::ScopedFeatureList features_;
 };
+
+IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, FirstPaintUsesCommittedPaper) {
+  browser()->GetProfile()->GetPrefs()->SetString(kThemeIdPref, "sorbet-dark");
+  browser_view()->ToggleMagicanThemePicker();
+  ASSERT_TRUE(session());
+  auto* contents = session()->picker_for_testing();
+  ASSERT_TRUE(contents);
+  const auto* palette = FindFramePalette("sorbet-dark");
+  ASSERT_TRUE(palette);
+  auto* render_view = contents->GetRenderWidgetHostView();
+  ASSERT_TRUE(render_view);
+  EXPECT_EQ(palette->frame, render_view->GetBackgroundColor());
+}
 
 IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, CommitClearsPreview) {
   auto* widget = browser_view()->GetWidget();
@@ -337,6 +352,9 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest,
       session()->picker_for_testing()->GetNativeView());
   ASSERT_TRUE(widget);
   ASSERT_NE(browser_view()->GetWidget(), widget);
+  auto* initial_focus = widget->widget_delegate()->GetInitiallyFocusedView();
+  ASSERT_TRUE(initial_focus);
+  EXPECT_EQ(initial_focus, widget->GetFocusManager()->GetFocusedView());
   EXPECT_TRUE(widget->GetFocusManager()->ProcessAccelerator(
       ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE)));
   ASSERT_TRUE(base::test::RunUntil([&] { return !session(); }));
