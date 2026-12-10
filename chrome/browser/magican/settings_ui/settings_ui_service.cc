@@ -1454,8 +1454,9 @@ void FinishPreparedPackagedLogin(content::WeakDocumentPtr document,
                                  PreparedLogin login) {
   auto* frame = document.AsRenderFrameHostIfValid();
   if (!ticket.current() || !IsCurrentPackagedLogin(frame)) {
+    // The logout transport waits on a WaitableEvent for its response.
     base::ThreadPool::PostTask(
-        FROM_HERE, {base::MayBlock()},
+        FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
         base::BindOnce(&DiscardPreparedLogin, std::move(login)));
     Finish(false, std::move(reply), SettingsUiError("Sign-in was superseded."));
     return;
@@ -1539,8 +1540,11 @@ void StartPackagedLogin(content::RenderFrameHost& frame,
       PackagedLoginDocument::GetOrCreateForCurrentDocument(&frame)->live;
   const uint64_t revision = settings::EngineRouteRevision();
   auto replies = base::SplitOnceCallback(std::move(reply));
+  // The sign-in transport waits on a WaitableEvent for its response.
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
-          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
           base::BindOnce(&PreparePackagedLogin, std::move(args), ticket,
                          revision),
           base::BindOnce(&FinishPreparedPackagedLogin,
