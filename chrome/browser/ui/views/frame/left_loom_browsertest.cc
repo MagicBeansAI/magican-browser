@@ -33,6 +33,7 @@
 #include "content/public/test/test_navigation_observer.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/views/controls/button/label_button.h"
@@ -153,6 +154,54 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     EXPECT_FALSE(controller->GetPreferredCollapsed());
     widget->CloseNow();
   }
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       LoomChevronFoldsTabsBeforeTheyCanPeekAgain) {
+  auto rich_animation = gfx::AnimationTestApi::SetRichAnimationRenderMode(
+      gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  auto reduced_motion =
+      gfx::AnimationTestApi::SetPrefersReducedMotionForTesting(false);
+  gfx::ScopedAnimationDurationScaleMode duration(
+      gfx::ScopedAnimationDurationScaleMode::NON_ZERO_DURATION);
+  auto* view = browser_view();
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  auto* controller = tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(controller);
+  controller->SetVerticalTabsEnabled(true);
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  auto* tabs_view = view->vertical_tab_strip_region_view_for_testing();
+  ASSERT_TRUE(tabs_view);
+  controller->RequestCollapse(false);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !controller->IsCollapsed() &&
+           tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth;
+  }));
+  // This request cannot peek while Tabs is pinned open, but would otherwise
+  // start a peek as soon as the chevron forces the strip to fold.
+  auto hover_lock =
+      tabs_view->GetExpandOnHoverLock(ExpandOnHoverLockType::kKeepExpanded);
+  ASSERT_FALSE(tabs_view->IsExpandedOnHover());
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                              "location.replace('#expand/full');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return loom()->width() == LeftLoomCoordinator::kDefaultWidth &&
+           controller->IsCollapsed();
+  }));
+  EXPECT_FALSE(controller->GetPreferredCollapsed());
+  EXPECT_FALSE(tabs_view->IsExpandedOnHover());
+  EXPECT_EQ(tabs::kVerticalTabStripCollapsedWidth, tabs_view->width());
+
+  view->SetFocusToLocationBar(/*is_user_initiated=*/true);
+  auto* tab_focus = tabs_view->GetDefaultFocusableChild();
+  ASSERT_TRUE(tab_focus);
+  const auto page_bounds = view->GetContentsView()->GetBoundsInScreen();
+  tab_focus->RequestFocus();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return tabs_view->IsExpandedOnHover() &&
+           tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth;
+  }));
+  EXPECT_EQ(page_bounds, view->GetContentsView()->GetBoundsInScreen());
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, DedicatedViewConfinesItsDocument) {

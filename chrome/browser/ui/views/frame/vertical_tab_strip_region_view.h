@@ -133,6 +133,7 @@ class VerticalTabStripRegionView final
   void RequestCollapse(bool collapse) override;
 
   bool IsExpandedOnHover() const { return is_expanded_on_hover_; }
+  void DismissHoverForCompanionRail();
   void SetOrganizerPanelShowPercent(double percent);
   void UpdatePanelClipAndOpacity();
 
@@ -263,6 +264,7 @@ class VerticalTabStripRegionView final
   base::OneShotTimer expand_on_hover_timer_;
   bool is_expanded_on_hover_ = false;
   bool suppress_expand_on_hover_ = false;
+  bool suppress_hover_after_rail_switch_ = false;
   std::optional<base::TimeTicks> expand_on_hover_start_time_;
   base::RetainingOneShotTimer expand_on_hover_heuristic_timer_;
   magican::RailHoverDwell expand_on_hover_dwell_;

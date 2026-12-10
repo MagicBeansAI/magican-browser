@@ -746,7 +746,7 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
     SetPeek(true);
   }
 
-  bool Dismiss(bool restore_focus) {
+  bool Dismiss(bool restore_focus, bool for_dock_change = false) {
     tick_.Stop();
     dwell_.Reset();
     const bool loom_peeking = view_->left_loom_coordinator_->IsLoomPeeking();
@@ -757,8 +757,8 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
         restore_focus &&
         ((loom_peeking && view_->left_loom_rail_->Contains(focused)) ||
          (tabs_peeking && tabs->Contains(focused)));
-    if (loom_peeking) {
-      SetPeek(false);
+    if (loom_peeking || (for_dock_change && peek_motion_.is_animating())) {
+      SetPeek(false, for_dock_change);
       suppress_loom_ = true;
     }
     // Keep tabs folded until the Loom exit completes, or until the pointer
@@ -836,12 +836,12 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
     }
   }
 
-  void SetPeek(bool peeking) {
+  void SetPeek(bool peeking, bool settle_immediately = false) {
     view_->left_loom_coordinator_->SetLoomPeeking(peeking);
     const base::TimeDelta duration =
         view_->LeftRailAnimationDuration(/*peek=*/true)
             .value_or(base::TimeDelta());
-    if (duration.is_zero()) {
+    if (settle_immediately || duration.is_zero()) {
       peek_motion_.Reset(peeking ? 1.0 : 0.0);
       view_->left_loom_coordinator_->SetPeekProgress(peeking ? 1.0 : 0.0);
     } else {
@@ -1985,11 +1985,17 @@ void BrowserView::OnLeftLoomDocumentEvent(
                                  ? Loom::kFoldedWidth
                                  : left_loom_rail_->width();
       if (left_loom_input_) {
-        left_loom_input_->Dismiss(/*restore_focus=*/false);
+        left_loom_input_->Dismiss(/*restore_focus=*/false,
+                                  /*for_dock_change=*/true);
       }
       if (event == Event::kExpand && IsMagicanPanelOnLeft()) {
         left_loom_move_panel_->RequestFocus();
         return;
+      }
+      if (event == Event::kExpand && previous != Loom::Dock::kLoom &&
+          vertical_tab_strip_region_view_ &&
+          vertical_tab_strip_region_view_->GetVisible()) {
+        vertical_tab_strip_region_view_->DismissHoverForCompanionRail();
       }
       left_loom_coordinator_->RequestLoomExpansion(event == Event::kExpand);
       RememberLeftLoomDock();
@@ -2150,8 +2156,10 @@ bool BrowserView::IsLeftLoomRailReserved() const {
 }
 
 void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
-  if (left_loom_input_ && left_loom_coordinator_->IsLoomPeeking()) {
-    left_loom_input_->Dismiss(/*restore_focus=*/false);
+  if (left_loom_input_ &&
+      (!collapse || left_loom_coordinator_->IsLoomPeeking())) {
+    left_loom_input_->Dismiss(/*restore_focus=*/false,
+                              /*for_dock_change=*/true);
   }
   const auto previous = left_loom_coordinator_->dock();
   left_loom_coordinator_->RequestTabsCollapse(collapse);

@@ -68,6 +68,7 @@
 #include "ui/compositor/layer.h"
 #include "ui/display/screen.h"
 #include "ui/events/event.h"
+#include "ui/events/event_constants.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/focus_ring.h"
@@ -582,6 +583,9 @@ void VerticalTabStripRegionView::OnMouseEntered(const ui::MouseEvent& event) {
 }
 
 void VerticalTabStripRegionView::OnMouseMoved(const ui::MouseEvent& event) {
+  if (!(event.flags() & ui::EF_IS_SYNTHESIZED)) {
+    suppress_hover_after_rail_switch_ = false;
+  }
   if (mouse_exit_timer_.IsRunning()) {
     mouse_exit_timer_.Stop();
   }
@@ -798,6 +802,22 @@ bool VerticalTabStripRegionView::IsCollapsing() {
          TabStripAnimations::kCollapse;
 }
 
+void VerticalTabStripRegionView::DismissHoverForCompanionRail() {
+  // The outgoing dock may still own focus or a keep-expanded lock when its
+  // reserved width folds. Wait for new input in Tabs before peeking again.
+  suppress_hover_after_rail_switch_ = true;
+  ResetExpandOnHoverTimers();
+  if (is_expanded_on_hover_) {
+    AnimateExpandOnHover(/*expand=*/false);
+  }
+  auto* animations = BrowserAnimationController::From(browser_view()->browser());
+  if (animations->GetCurrentMotion(TabStripAnimations::kVerticalTabStrip) ==
+      TabStripAnimations::kCollapseOnHover) {
+    animations->Reset(TabStripAnimations::kVerticalTabStrip,
+                      TabStripAnimations::kCollapseOnHover);
+  }
+}
+
 void VerticalTabStripRegionView::RequestCollapse(bool collapse) {
   target_collapse_state_.collapsed = collapse;
   if (collapse) {
@@ -805,6 +825,7 @@ void VerticalTabStripRegionView::RequestCollapse(bool collapse) {
     ResetExpandOnHoverTimers();
   } else {
     suppress_expand_on_hover_ = false;
+    suppress_hover_after_rail_switch_ = false;
   }
   // Do not trigger the animation before tab_strip_view() is set, as the region
   // view only subscribes to animation updates once tab_strip_view() has been
@@ -854,8 +875,12 @@ VerticalTabStripRegionView::RegionViewFocusListener::RegionViewFocusListener(
 void VerticalTabStripRegionView::RegionViewFocusListener::OnDidChangeFocus(
     views::View* focused_before,
     views::View* focused_now) {
-  if ((focused_before && region_view_->Contains(focused_before)) ||
-      (focused_now && region_view_->Contains(focused_now))) {
+  const bool had_focus = focused_before && region_view_->Contains(focused_before);
+  const bool has_focus = focused_now && region_view_->Contains(focused_now);
+  if (has_focus && !had_focus) {
+    region_view_->suppress_hover_after_rail_switch_ = false;
+  }
+  if (had_focus || has_focus) {
     region_view_->UpdateExpandOnHoverState();
   }
 }
@@ -909,6 +934,7 @@ std::unique_ptr<views::View> VerticalTabStripRegionView::RemoveTabStripView(
   omnibox_tab_helper_observation_.Reset();
   ResetExpandOnHoverTimers();
   is_expanded_on_hover_ = false;
+  suppress_hover_after_rail_switch_ = false;
   return BaseTabStripRegionView::RemoveTabStripView(view);
 }
 
@@ -994,7 +1020,7 @@ void VerticalTabStripRegionView::UpdateExpandOnHoverState(
   }
 
   // If the force collapse lock is held, collapse the tab strip.
-  if (force_collapse_lock_count_ > 0) {
+  if (suppress_hover_after_rail_switch_ || force_collapse_lock_count_ > 0) {
     if (is_expanded_on_hover_) {
       AnimateExpandOnHover(/*expand=*/false);
     }
