@@ -16,6 +16,7 @@
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/location_bar/doors_host.h"
+#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/side_panel.h"
 #include "chrome/common/magican_features.h"
@@ -32,6 +33,7 @@
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
+#include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/widget/widget.h"
@@ -263,6 +265,64 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   EXPECT_EQ(loom()->width(), LeftLoomCoordinator::kFoldedWidth);
   EXPECT_EQ(panel->CommittedPanelUrlForTesting(), panel_url);
   EXPECT_EQ(PageAndThreadBounds(), bounds);
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       ToolbarDoorsFollowsTheLeftLoomReservation) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  auto* view = browser_view();
+  auto* widget = view->GetWidget();
+  const gfx::Rect wide(10, 10, 1440, 850);
+  widget->SetBounds(wide);
+  RunScheduledLayouts();
+  auto* doors_button = view->GetLocationBarView()->doors_button_for_testing();
+  ASSERT_TRUE(doors_button);
+  EXPECT_FALSE(view->IsLeftLoomRailReserved());
+  EXPECT_TRUE(doors_button->GetVisible());
+
+  auto* tabs_controller =
+      tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(tabs_controller);
+  tabs_controller->SetVerticalTabsEnabled(true);
+  tabs_controller->RequestCollapse(true);
+  ASSERT_NO_FATAL_FAILURE(ShowRightThread());
+  view->side_panel()->SetPanelWidth(720);
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  ASSERT_TRUE(
+      base::test::RunUntil([&] { return !doors_button->GetVisible(); }));
+
+  // The large Thread panel leaves room for the folded rail at the wide size
+  // but can consume the rail budget alongside the tabs when the window narrows.
+  widget->SetBounds(gfx::Rect(10, 10, 850, 850));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !view->IsLeftLoomRailReserved() && doors_button->GetVisible();
+  }));
+  auto* focus_manager = view->GetFocusManager();
+  EXPECT_TRUE(focus_manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
+  auto* doors = DoorsHost::GetForTesting(browser());
+  ASSERT_TRUE(doors);
+  auto* contents = doors->web_contents_for_testing();
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  ASSERT_TRUE(content::ExecJs(contents, "location.assign('#focus-loom');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !DoorsHost::GetForTesting(browser()) &&
+           MagicanSidePanelCoordinator::From(browser())
+                   ->CommittedPanelUrlForTesting()
+                   .path() == "/loom";
+  }));
+
+  widget->SetBounds(wide);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return view->IsLeftLoomRailReserved() && !doors_button->GetVisible();
+  }));
+  // Lite and a disconnected host both report unavailability.
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                              "location.replace('#unavailable');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !view->IsLeftLoomRailReserved() && doors_button->GetVisible();
+  }));
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,

@@ -1117,10 +1117,14 @@ void LocationBarView::Layout(PassKey) {
 #endif
 
   if (doors_button_) {
-    doors_button_->SetVisible(!ShouldShowKeywordBubble());
+    const auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_);
+    doors_button_->SetVisible(
+        !ShouldShowKeywordBubble() &&
+        (!browser_view || !browser_view->IsLeftLoomRailReserved()));
     if (doors_button_->GetVisible()) {
+      // Doors is the fallback when a narrow window cannot reserve Loom.
       leading_decorations.AddDecoration(
-          vertical_padding, location_height, /*auto_collapse=*/true,
+          vertical_padding, location_height, /*auto_collapse=*/false,
           /*max_fraction=*/0, /*intra_item_padding=*/0, icon_left,
           doors_button_);
     }

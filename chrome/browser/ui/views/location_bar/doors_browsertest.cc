@@ -37,8 +37,9 @@ bool IsPanelDocument(const GURL& url) {
 class DoorsButtonBrowserTest : public InProcessBrowserTest {
  public:
   DoorsButtonBrowserTest() {
-    feature_list_.InitAndDisableFeature(
-        chrome::features::kMagicanNativeAutomation);
+    feature_list_.InitWithFeatures({},
+                                   {chrome::features::kMagicanNativeAutomation,
+                                    chrome::features::kMagicanLeftLoom});
   }
 
  private:
@@ -54,6 +55,7 @@ IN_PROC_BROWSER_TEST_F(DoorsButtonBrowserTest, ButtonWithoutVerbFeature) {
   ASSERT_TRUE(bar);
   views::LabelButton* button = bar->doors_button_for_testing();
   ASSERT_TRUE(button);
+  EXPECT_TRUE(button->GetVisible());
   EXPECT_EQ(button->GetID(), magican::kDoorsButtonViewId);
   EXPECT_EQ(button->GetText(), u"Doors");
   EXPECT_FALSE(bar->has_magican_verb_chip_for_testing());

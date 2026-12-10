@@ -2107,9 +2107,12 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
   if (!left_loom_rail_) {
     return LeftLoomFocusResult::kCannotShowNow;
   }
-  if (IsFullscreen() || !left_loom_rail_->GetVisible()) {
+  if (IsFullscreen()) {
     GetViewAccessibility().AnnounceText(u"Loom is hidden in this window.");
     return LeftLoomFocusResult::kCannotShowNow;
+  }
+  if (!IsLeftLoomRailReserved()) {
+    return LeftLoomFocusResult::kNoReservedRail;
   }
   if (IsMagicanPanelOnLeft() && left_loom_move_panel_->GetVisible()) {
     left_loom_move_panel_->RequestFocus();
@@ -2132,6 +2135,18 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
   }
   left_loom_rail_->RequestFocus();
   return LeftLoomFocusResult::kShown;
+}
+
+// static
+bool BrowserView::ShouldUseLoomFallback(LeftLoomFocusResult result) {
+  return result == LeftLoomFocusResult::kHostUnavailable ||
+         result == LeftLoomFocusResult::kNoReservedRail;
+}
+
+bool BrowserView::IsLeftLoomRailReserved() const {
+  // The tabbed layout shows this view only when ReservedWidth is positive.
+  // A hover peek can change the painted width without changing the reservation.
+  return left_loom_rail_ && left_loom_rail_->GetVisible();
 }
 
 void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
@@ -5517,7 +5532,15 @@ void BrowserView::Layout(PassKey) {
     left_loom_coordinator_->SetThreadOnLeft(IsMagicanPanelOnLeft());
     UpdateLeftLoomTabCollapse();
   }
+  const bool had_left_loom_rail = IsLeftLoomRailReserved();
   LayoutSuperclass<views::View>(this);
+  if (had_left_loom_rail != IsLeftLoomRailReserved()) {
+    if (auto* bar = GetLocationBarView()) {
+      // The toolbar may have laid out before the rail. Update its decorations
+      // once when the reservation changes, including when its width is stable.
+      bar->InvalidateLayout();
+    }
+  }
 
   // TODO(jamescook): Why was this in the middle of layout code?
   toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
@@ -5923,14 +5946,14 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
       return true;
     }
     using Loom = magican::LeftLoomCoordinator;
-    if (!IsFullscreen() && left_loom_rail_->GetVisible() &&
+    if (!IsFullscreen() && IsLeftLoomRailReserved() &&
         left_loom_coordinator_->dock() == Loom::Dock::kLoom &&
         left_loom_rail_->width() >= Loom::kMinOpenWidth) {
       OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kFold);
       if (auto* page = GetActiveContentsWebView()) {
         page->RequestFocus();
       }
-    } else if (FocusLeftLoom() == LeftLoomFocusResult::kHostUnavailable) {
+    } else if (ShouldUseLoomFallback(FocusLeftLoom())) {
       magican::DoorsHost::Show(browser_);
     }
     return true;
