@@ -85,6 +85,7 @@ export type TabSearchAction =
 export interface TabSearchPageElement {
   $: {
     divider: HTMLElement,
+    purposeOverview: HTMLButtonElement,
     searchField: HTMLElement,
     searchInput: HTMLInputElement,
     searchWrapper: HTMLElement,
@@ -134,6 +135,8 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
   private accessor searchText_: string = '';
   protected accessor listMaxHeight_: number|undefined;
   protected accessor listItemSize_: number|undefined;
+  protected readonly showTabOverview_: boolean =
+      loadTimeData.getBoolean('showTabOverview');
   protected accessor searchQueryMaxLength_: number = SEARCH_QUERY_MAX_LENGTH;
   protected accessor activeDescendantEnabled_: boolean = false;
   protected accessor filteredItems_:
@@ -266,13 +269,11 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
     if (changedProperties.has('availableHeight')) {
       assert(this.availableHeight !== undefined);
 
-      /**
-       * Calculate the list's available height by subtracting the height used by
-       * the search and feedback fields.
-       */
+      // Subtract the search field, overview action, and divider from the
+      // height available to the scrollable results.
       this.listMaxHeight_ = Math.max(
           this.availableHeight - this.$.searchField.offsetHeight -
-              this.$.divider.offsetHeight,
+              this.$.purposeOverview.offsetHeight - this.$.divider.offsetHeight,
           Math.round(
               MINIMUM_AVAILABLE_HEIGHT_LIST_ITEM_COUNT *
               this.getStylePropertyPixelValue_('--mwb-item-height')));
@@ -814,6 +815,24 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
     chrome.send('openTabOverview');
   }
 
+  protected onPurposeOverviewKeydown_(e: KeyboardEvent) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {
+      return;
+    }
+
+    if (e.key === 'ArrowUp') {
+      this.activeDescendantEnabled_ = false;
+      this.getSearchInput().focus();
+    } else if (e.key === 'ArrowDown' &&
+               this.$.tabsList.selected !== NO_SELECTION) {
+      this.$.tabsList.navigate('Home', true);
+    } else {
+      return;
+    }
+    e.stopPropagation();
+    e.preventDefault();
+  }
+
   /**
    * Handles key events when the search field has focus.
    */
@@ -833,7 +852,16 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
       return;
     }
 
-    if (this.$.tabsList.selected === -1) {
+    if (e.key === 'ArrowDown' && e.target === this.getSearchInput() &&
+        this.showTabOverview_ && !this.searchText_ &&
+        !this.activeDescendantEnabled_ && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      this.$.purposeOverview.focus();
+      e.stopPropagation();
+      e.preventDefault();
+      return;
+    }
+
+    if (this.$.tabsList.selected === NO_SELECTION) {
       // No tabs matching the search text criteria.
       return;
     }

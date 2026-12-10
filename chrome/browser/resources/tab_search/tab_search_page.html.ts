@@ -33,8 +33,16 @@ export function getHtml(this: TabSearchPageElement) {
           aria-controls="tabsList" aria-owns="tabsList">
     </div>
   </div>
-  <button id="purposeOverview" type="button"
-      @click="${this.onOpenPurposeOverviewClick_}">Tab overview</button>
+  <button id="purposeOverview" type="button" ?hidden="${!this.showTabOverview_}"
+      @click="${this.onOpenPurposeOverviewClick_}"
+      @keydown="${this.onPurposeOverviewKeydown_}">
+    <span id="overviewIconContainer" aria-hidden="true">
+      <cr-icon icon="tab-search:overview"></cr-icon>
+    </span>
+    <span id="overviewLabel">$i18n{tabOverview}</span>
+    <cr-icon id="overviewChevron" icon="tab-search:overview-chevron"
+        aria-hidden="true"></cr-icon>
+  </button>
   <div id="divider"></div>
   <div ?hidden="${!this.filteredItems_.length}">
     <selectable-lazy-list id="tabsList" max-height="${this.listMaxHeight_}"

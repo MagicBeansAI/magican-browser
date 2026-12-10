@@ -15,14 +15,15 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/views/tabs/tab_overview_host.h"
 #include "chrome/browser/ui/webui/favicon_source.h"
 #include "chrome/browser/ui/webui/metrics_reporter/metrics_reporter_service.h"
 #include "chrome/browser/ui/webui/plural_string_handler.h"
 #include "chrome/browser/ui/webui/tab_search/search_handler.h"
 #include "chrome/browser/ui/webui/tab_search/tab_search_page_handler.h"
-#include "chrome/browser/ui/views/tabs/tab_overview_host.h"
 #include "chrome/browser/ui/webui/tab_search/tab_search_sync_handler.h"
 #include "chrome/browser/ui/webui/theme_source.h"
+#include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/grit/tab_group_shared_resources.h"
@@ -64,7 +65,8 @@ class TabOverviewMessageHandler : public content::WebUIMessageHandler {
 
  private:
   void HandleOpen(const base::ListValue&) {
-    magican::TabOverviewHost::ShowLastActive();
+    magican::TabOverviewHost::Show(
+        webui::GetBrowserWindowInterface(web_ui()->GetWebContents()));
   }
 };
 
@@ -131,6 +133,7 @@ TabSearchUI::TabSearchUI(content::WebUI* web_ui)
        IDS_TAB_SEARCH_EXPAND_RECENTLY_CLOSED_ITEMS},
       {"searchTabs", IDS_TAB_SEARCH_SEARCH_TABS},
       {"tabCount", IDS_TAB_SEARCH_TAB_COUNT},
+      {"tabOverview", IDS_TAB_SEARCH_TAB_OVERVIEW},
       {"tabSearchTabName", IDS_TAB_SEARCH_TAB_NAME},
       {"viewSourceSource", IDS_HOVER_CARD_VIEW_SOURCE_URL_SOURCE},
       // Split view new tab page strings
@@ -142,6 +145,9 @@ TabSearchUI::TabSearchUI(content::WebUI* web_ui)
        IDS_SPLIT_VIEW_NTP_CLOSE_BUTTON_ARIA_LABEL},
   };
   source->AddLocalizedStrings(kStrings);
+  const bool show_tab_overview =
+      profile->IsRegularProfile() && !profile->IsOffTheRecord();
+  source->AddBoolean("showTabOverview", show_tab_overview);
   source->AddBoolean("useRipples", views::PlatformStyle::kUseRipples);
   source->AddBoolean("useTabGroupColorRefresh",
                      features::IsTabGroupColorRefreshEnabled());
@@ -178,7 +184,9 @@ TabSearchUI::TabSearchUI(content::WebUI* web_ui)
   web_ui->AddMessageHandler(std::move(plural_string_handler));
 
   web_ui->AddMessageHandler(std::make_unique<TabSearchSyncHandler>(profile));
-  web_ui->AddMessageHandler(std::make_unique<TabOverviewMessageHandler>());
+  if (show_tab_overview) {
+    web_ui->AddMessageHandler(std::make_unique<TabOverviewMessageHandler>());
+  }
 
   page_handler_timer_ = base::ElapsedTimer();
   TRACE_EVENT_BEGIN("browser", "TabSearchPageHandlerConstructionDelay",
