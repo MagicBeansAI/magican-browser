@@ -317,6 +317,10 @@ bool TestBrowserWindow::IsLocationBarVisible() const {
   return false;
 }
 
+bool TestBrowserWindow::IsLeftLoomRailReserved() const {
+  return false;
+}
+
 bool TestBrowserWindow::IsUnframedModeEnabled() const {
   return false;
 }

@@ -946,6 +946,10 @@ bool WebUIBrowserWindow::IsLocationBarVisible() const {
   return true;
 }
 
+bool WebUIBrowserWindow::IsLeftLoomRailReserved() const {
+  return false;
+}
+
 void WebUIBrowserWindow::ShowUpdateChromeDialog() {
   NOTIMPLEMENTED_LOG_ONCE();
 }

@@ -337,7 +337,7 @@ class BrowserWindow : public ui::BaseWindow {
 
   // A folded rail still reserves space. Windows without a Left Loom return
   // false.
-  virtual bool IsLeftLoomRailReserved() const { return false; }
+  virtual bool IsLeftLoomRailReserved() const = 0;
 
   // Shows the Update Recommended dialog box.
   virtual void ShowUpdateChromeDialog() = 0;

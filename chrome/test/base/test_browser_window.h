@@ -136,6 +136,7 @@ class TestBrowserWindow : public BrowserWindow,
   void SetIsTabStripEditable(bool is_editable);
   bool IsToolbarVisible() const override;
   bool IsLocationBarVisible() const override;
+  bool IsLeftLoomRailReserved() const override;
   bool IsToolbarShowing() const override;
   bool IsUnframedModeEnabled() const override;
   void ShowChromeLabs() override {}
