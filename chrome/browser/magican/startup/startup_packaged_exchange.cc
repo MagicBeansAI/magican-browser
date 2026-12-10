@@ -277,7 +277,9 @@ class PackagedAcquisition {
       return;
     }
     worker_running_ = base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
         base::BindOnce(&ExchangeOnce, owner_, ticket_, route_revision_, record_,
                        body_, stop_),
         base::BindOnce(&PackagedAcquisition::OnReply, weak_.GetWeakPtr()));
@@ -469,7 +471,8 @@ void RetirePackagedCredential(const CustodyOwner& owner,
                 }
                 if (retired && result.previous) {
                   base::ThreadPool::PostTask(
-                      FROM_HERE, {base::MayBlock()},
+                      FROM_HERE,
+                      {base::MayBlock(), base::WithBaseSyncPrimitives()},
                       base::BindOnce(&DeliverRetirement,
                                      std::move(*result.previous),
                                      std::move(retire_body), logout));

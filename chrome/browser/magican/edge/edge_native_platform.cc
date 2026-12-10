@@ -275,9 +275,11 @@ class NativeEdgePlatform final : public EdgeBrowserPlatform {
     if (refresh_pending_) {
       return;
     }
+    // The Linux engine session read waits on the Secret Service bus.
     refresh_pending_ = base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
-        {base::MayBlock(), base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
         base::BindOnce(
             &ReadProviderState,
             configuration_ ? configuration_->runtime_root : base::FilePath(),
