@@ -1514,11 +1514,6 @@ class VIEWS_EXPORT Widget : public internal::NativeWidgetDelegate,
 
   // ui::ColorProviderSource:
   const ui::ColorProvider* GetColorProvider() const override;
-
-  // Native Views paint may use intermediate colors while content consumers
-  // keep using the published ColorProvider.
-  virtual const ui::ColorProvider* GetColorProviderForViews() const;
-
   ui::RendererColorMap GetRendererColorMap(
       ui::ColorProviderKey::ColorMode color_mode,
       ui::ColorProviderKey::ForcedColors forced_colors) const override;

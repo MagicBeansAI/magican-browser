@@ -19,13 +19,9 @@ namespace ui {
 
 ColorProvider::ColorProvider() = default;
 
-ColorProvider::ColorProvider(base::RepeatingCallback<SkColor(ColorId)> lookup)
-    : lookup_(std::move(lookup)) {}
-
 ColorProvider::~ColorProvider() = default;
 
 ColorMixer& ColorProvider::AddMixer() {
-  DCHECK(!lookup_);
   color_map_.clear();
   mixers_.emplace_after(
       first_postprocessing_mixer_,
@@ -38,7 +34,6 @@ ColorMixer& ColorProvider::AddMixer() {
 }
 
 ColorMixer& ColorProvider::AddPostprocessingMixer() {
-  DCHECK(!lookup_);
   color_map_.clear();
   if (first_postprocessing_mixer_ == mixers_.before_begin()) {
     // The first postprocessing mixer points to the last regular mixer.
@@ -57,9 +52,6 @@ ColorMixer& ColorProvider::AddPostprocessingMixer() {
 }
 
 SkColor ColorProvider::GetColor(ColorId id) const {
-  if (lookup_) {
-    return lookup_.Run(id);
-  }
   auto i = color_map_.find(id);
   if (i == color_map_.end()) {
     if (mixers_.empty()) {

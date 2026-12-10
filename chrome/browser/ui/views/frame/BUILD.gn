@@ -3405,11 +3405,10 @@ source_set("browser_widget_impl") {
       "//chrome/browser/magican/theme:motion",
       "//chrome/browser/magican/theme:palette",
       "//chrome/browser/magican/theme:preview",
-      "//chrome/browser/ui/color:color_headers",
       "//chrome/common:magican_features",
       "//components/prefs",
-      "//ui/gfx:color_utils",
-      "//ui/gfx/animation",
+      "//ui/compositor",
+      "//ui/gfx",
     ]
   }
 }

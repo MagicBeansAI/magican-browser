@@ -11,7 +11,6 @@
 #include <optional>
 
 #include "base/component_export.h"
-#include "base/functional/callback.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/color/color_id.h"
 #include "ui/color/color_mixer.h"
@@ -29,9 +28,6 @@ class COMPONENT_EXPORT(COLOR) ColorProvider {
   using ColorMap = std::map<ColorId, SkColor>;
 
   ColorProvider();
-  // A transient provider backed by a lookup that can change between paints.
-  // It does not cache results or use mixers.
-  explicit ColorProvider(base::RepeatingCallback<SkColor(ColorId)> lookup);
   ColorProvider(const ColorProvider&) = delete;
   ColorProvider& operator=(const ColorProvider&) = delete;
   ~ColorProvider();
@@ -57,8 +53,6 @@ class COMPONENT_EXPORT(COLOR) ColorProvider {
 
  private:
   using Mixers = std::forward_list<ColorMixer>;
-
-  const base::RepeatingCallback<SkColor(ColorId)> lookup_;
 
   // Returns the last mixer in the chain that is not a "postprocessing" mixer,
   // or nullptr.

@@ -33,7 +33,6 @@ struct NativeWebKeyboardEvent;
 #if BUILDFLAG(IS_MAC)
 namespace magican::theme {
 struct FramePalette;
-class ThemePickerSession;
 }  // namespace magican::theme
 #endif
 
@@ -113,7 +112,6 @@ class BrowserWidget : public views::Widget,
   std::unique_ptr<views::FrameView> CreateFrameView() override;
 #if BUILDFLAG(IS_MAC)
   const ui::ColorProvider* GetColorProvider() const override;
-  const ui::ColorProvider* GetColorProviderForViews() const override;
 #endif
   bool GetAccelerator(int command_id,
                       ui::Accelerator* accelerator) const override;
@@ -153,21 +151,16 @@ class BrowserWidget : public views::Widget,
   const ui::ThemeProvider* GetBaseThemeProvider() const;
 
 #if BUILDFLAG(IS_MAC)
-  class ThemeFrameFade;
-  enum class FrameThemeUpdate { kSnap, kPreview, kCommitted };
-  const magican::theme::ThemePickerSession* GetThemePickerSession() const;
+  class ThemeFrameCrossFade;
   const magican::theme::FramePalette* GetThemePreviewPalette() const;
   ui::ColorProviderKey GetColorProviderKeyForPalette(
       const magican::theme::FramePalette* palette) const;
-  bool UpdateFrameTheme(FrameThemeUpdate update);
+  void UpdateFrameTheme(bool allow_fade);
   void OnPickerPreviewChanged();
-  void RepaintThemeFrame();
-  void OnThemeFrameFadeEnded();
-  void PublishPreviewPalette(const magican::theme::FramePalette* palette);
 
-  raw_ptr<const magican::theme::FramePalette> published_preview_palette_ =
-      nullptr;
-  std::unique_ptr<ThemeFrameFade> theme_frame_fade_;
+  raw_ptr<const magican::theme::FramePalette> frame_preview_palette_ = nullptr;
+  raw_ptr<const ui::ColorProviderKey> snapshot_color_key_ = nullptr;
+  std::unique_ptr<ThemeFrameCrossFade> theme_frame_fade_;
   base::CallbackListSubscription picker_preview_subscription_;
 #endif
 

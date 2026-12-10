@@ -2759,10 +2759,6 @@ const ui::ColorProvider* Widget::GetColorProvider() const {
       GetColorProviderKey());
 }
 
-const ui::ColorProvider* Widget::GetColorProviderForViews() const {
-  return GetColorProvider();
-}
-
 ui::RendererColorMap Widget::GetRendererColorMap(
     ui::ColorProviderKey::ColorMode color_mode,
     ui::ColorProviderKey::ForcedColors forced_colors) const {
