@@ -52,6 +52,9 @@ class ThemePickerSession {
 
   // Documents resolve their current window on notification, so a tab moved to
   // another window cannot keep receiving previews from its old owner.
+  static base::CallbackListSubscription ObservePagePreview(
+      base::RepeatingClosure notify);
+
   static base::CallbackListSubscription Observe(base::RepeatingClosure notify);
 
  private:

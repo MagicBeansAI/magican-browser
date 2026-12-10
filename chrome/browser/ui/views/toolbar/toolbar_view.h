@@ -131,6 +131,9 @@ class ToolbarView : public views::AccessiblePaneView,
   void Init();
 #if BUILDFLAG(IS_MAC)
   void ToggleMagicanThemePicker();
+  magican::theme::ThemePickerButton* theme_picker_button_for_testing() {
+    return theme_picker_button_;
+  }
 #endif
 
   // Forces the toolbar (and transitively the location bar) to update its

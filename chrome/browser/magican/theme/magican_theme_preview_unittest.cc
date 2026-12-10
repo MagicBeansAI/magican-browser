@@ -33,6 +33,19 @@ TEST(ThemePickerSessionTest, InvalidIdsAndWindowIsolation) {
   EXPECT_FALSE(first_picker.palette());
 }
 
+TEST(ThemePickerSessionTest, NotifiesPagesBeforeRepaintingNativeChrome) {
+  ui::UnownedUserDataHost window;
+  ThemePickerSession picker(window, nullptr, {}, {});
+  std::vector<std::string> seen;
+  auto frame = ThemePickerSession::Observe(base::BindRepeating(
+      [](std::vector<std::string>* seen) { seen->push_back("frame"); }, &seen));
+  auto page = ThemePickerSession::ObservePagePreview(base::BindRepeating(
+      [](std::vector<std::string>* seen) { seen->push_back("page"); }, &seen));
+  picker.Preview("retro-16bit");
+  picker.Clear();
+  EXPECT_EQ((std::vector<std::string>{"page", "frame", "page", "frame"}), seen);
+}
+
 TEST(ThemePickerSessionTest, TeardownClearsBeforeUnregisteringTheWindow) {
   ui::UnownedUserDataHost window;
   std::vector<std::string> seen;

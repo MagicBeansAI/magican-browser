@@ -31,10 +31,13 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/accessibility/ax_enums.mojom.h"
+#include "ui/base/accelerators/accelerator.h"
+#include "ui/base/accelerators/accelerator_manager.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/color/color_provider.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/animation/tween.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
@@ -42,10 +45,12 @@
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/background.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/controls/button/menu_button_controller.h"
 #include "ui/views/controls/webview/web_contents_set_background_color.h"
 #include "ui/views/controls/webview/webview.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
@@ -73,7 +78,8 @@ std::string_view MotionLevel(Profile& profile) {
 
 }  // namespace
 
-class ThemePickerBubble final : private content::WebContentsObserver {
+class ThemePickerBubble final : private content::WebContentsObserver,
+                                private ui::AcceleratorTarget {
  public:
   ThemePickerBubble(BrowserWindowInterface& browser,
                     ToolbarButton& anchor,
@@ -102,6 +108,7 @@ class ThemePickerBubble final : private content::WebContentsObserver {
     const SkColor paper = CommittedPalette(*profile).frame;
     // Cover the native view before its first compositor frame and seed the
     // page's base color while the packaged stylesheet is still loading.
+    web_view_->SetBackground(views::CreateSolidBackground(paper));
     views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
         contents, paper);
     if (auto* render_view = contents->GetRenderWidgetHostView()) {
@@ -119,6 +126,7 @@ class ThemePickerBubble final : private content::WebContentsObserver {
     delegate_->SetShowCloseButton(false);
     delegate_->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
     delegate_->SetBackgroundColor(paper);
+    delegate_->SetCanActivate(true);
     delegate_->set_margins(gfx::Insets());
     delegate_->set_close_on_deactivate(true);
     delegate_->SetContentsView(std::move(view));
@@ -126,6 +134,19 @@ class ThemePickerBubble final : private content::WebContentsObserver {
     widget_ = views::BubbleDialogDelegate::CreateBubble(
         delegate_.get(), base::BindOnce(&ThemePickerBubble::OnClosed,
                                         weak_factory_.GetWeakPtr()));
+    // On macOS the anchor can still own the key window after a mouse open.
+    // Either window can close this session directly without a renderer ack.
+    const ui::Accelerator escape(ui::VKEY_ESCAPE, ui::EF_NONE);
+    auto* anchor_focus = anchor_->GetFocusManager();
+    if (anchor_focus) {
+      anchor_focus->RegisterAccelerator(
+          escape, ui::AcceleratorManager::kNormalPriority, this);
+    }
+    if (auto* bubble_focus = widget_->GetFocusManager();
+        bubble_focus && bubble_focus != anchor_focus) {
+      bubble_focus->RegisterAccelerator(
+          escape, ui::AcceleratorManager::kNormalPriority, this);
+    }
     session_ = std::make_unique<ThemePickerSession>(
         browser.GetUnownedUserDataHost(), contents,
         base::BindRepeating(&ThemePickerBubble::BeginClosing,
@@ -150,6 +171,7 @@ class ThemePickerBubble final : private content::WebContentsObserver {
   }
 
   ~ThemePickerBubble() override {
+    UnregisterEscape();
     session_.reset();
     Observe(nullptr);
   }
@@ -175,6 +197,21 @@ class ThemePickerBubble final : private content::WebContentsObserver {
   }
 
  private:
+  bool CanHandleAccelerators() const override { return IsOpen() && !closing_; }
+
+  bool AcceleratorPressed(const ui::Accelerator& accelerator) override {
+    return HandleEscape();
+  }
+
+  void UnregisterEscape() {
+    if (auto* focus = anchor_->GetFocusManager()) {
+      focus->UnregisterAccelerators(this);
+    }
+    if (widget_ && widget_->GetFocusManager()) {
+      widget_->GetFocusManager()->UnregisterAccelerators(this);
+    }
+  }
+
   bool HandleEscape() {
     BeginClosing();
     return true;
@@ -213,6 +250,7 @@ class ThemePickerBubble final : private content::WebContentsObserver {
   }
 
   void OnClosed(views::Widget::ClosedReason) {
+    UnregisterEscape();
     session_.reset();
     Observe(nullptr);
     widget_.reset();
