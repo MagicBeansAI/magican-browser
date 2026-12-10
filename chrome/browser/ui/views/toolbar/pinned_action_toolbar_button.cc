@@ -36,6 +36,7 @@
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/contextual_tasks/public/features.h"
+#include "components/user_education/common/user_education_class_properties.h"
 #include "components/vector_icons/vector_icons.h"
 #include "ui/actions/action_id.h"
 #include "ui/actions/actions.h"
@@ -43,6 +44,7 @@
 #include "ui/base/models/menu_separator_types.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/color/color_id.h"
+#include "ui/color/color_provider.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/views/accessibility/view_accessibility.h"
@@ -90,6 +92,10 @@ PinnedActionToolbarButton::PinnedActionToolbarButton(
     SetProperty(views::kElementIdentifierKey, element_id);
   }
   ConfigureInkDrop(this);
+  if (action_id_ == kActionSidePanelShowMagican) {
+    CreateToolbarInkdropCallbacks(this, kColorToolbarInkDropHover,
+                                  kColorMagicanThreadInkDrop);
+  }
   SetHorizontalAlignment(gfx::ALIGN_CENTER);
   // Pinned action toolbar buttons have right margin and no left margin.
   SetProperty(
@@ -266,6 +272,19 @@ int PinnedActionToolbarButton::GetIconSize() const {
     return ToolbarButton::GetIconSize() - 2;
   }
   return ToolbarButton::GetIconSize();
+}
+
+SkColor PinnedActionToolbarButton::GetForegroundColor(ButtonState state) const {
+  if (action_id_ == kActionSidePanelShowMagican &&
+      state != ButtonState::STATE_DISABLED &&
+      !GetProperty(user_education::kHasInProductHelpPromoKey)) {
+    const SkColor thread_color =
+        GetColorProvider()->GetColor(kColorMagicanThreadIcon);
+    if (thread_color != SK_ColorTRANSPARENT) {
+      return thread_color;
+    }
+  }
+  return ToolbarButton::GetForegroundColor(state);
 }
 
 void PinnedActionToolbarButton::UpdateIcon() {

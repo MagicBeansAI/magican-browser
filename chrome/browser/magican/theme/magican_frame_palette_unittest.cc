@@ -16,6 +16,7 @@
 #include "chrome/browser/magican/theme/magican_driver_colors.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/gfx/color_utils.h"
 
 namespace magican::theme {
 namespace {
@@ -136,6 +137,24 @@ TEST(MagicanFramePalette, BakedTableHasTwentyFourDistinctRows) {
   }
   EXPECT_EQ(ids.size(), 24u);
   EXPECT_EQ(colors.size(), 24u);
+}
+
+TEST(MagicanFramePalette, ToolbarMarksContrastInEveryAppearance) {
+  for (const FramePalette& row : AllFramePalettes()) {
+    SCOPED_TRACE(row.id);
+    const FrameToolbarColors colors = GetFrameToolbarColors(row);
+    const SkColor active_surface =
+        color_utils::GetResultingPaintColor(colors.thread_ink_drop, row.surface);
+    EXPECT_GE(color_utils::GetContrastRatio(colors.thread_icon, row.surface),
+              color_utils::kMinimumVisibleContrastRatio);
+    EXPECT_GE(color_utils::GetContrastRatio(active_surface, row.surface), 1.25f);
+    EXPECT_GE(color_utils::GetContrastRatio(colors.thread_icon, active_surface),
+              color_utils::kMinimumVisibleContrastRatio);
+    EXPECT_GE(color_utils::GetContrastRatio(colors.divider, row.surface),
+              color_utils::kMinimumVisibleContrastRatio);
+    EXPECT_GT(SkColorGetR(colors.thread_icon), SkColorGetG(colors.thread_icon));
+    EXPECT_GT(SkColorGetR(colors.thread_icon), SkColorGetB(colors.thread_icon));
+  }
 }
 
 TEST(MagicanFramePalette, NoFrameColourIsADriverHue) {

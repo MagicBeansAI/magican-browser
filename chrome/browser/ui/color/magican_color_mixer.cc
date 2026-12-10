@@ -33,6 +33,11 @@ void AddDriver(ui::ColorMixer& mixer,
 void AddMagicanColorMixer(ui::ColorProvider* provider,
                           const ui::ColorProviderKey& key) {
   ui::ColorMixer& mixer = provider->AddMixer();
+  // The Magican frame supplier overrides these. Other themes keep their
+  // toolbar's current icon states and ink drop.
+  mixer[kColorMagicanThreadIcon] = {SK_ColorTRANSPARENT};
+  mixer[kColorMagicanThreadInkDrop] = {kColorToolbarInkDropRipple};
+
   const bool dark = key.color_mode == ui::ColorProviderKey::ColorMode::kDark;
   AddDriver(mixer, dark, magican::theme::kDriverYou, kColorMagicanDriverYou,
             kColorMagicanDriverYouBackground,

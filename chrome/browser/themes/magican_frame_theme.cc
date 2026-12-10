@@ -7,8 +7,12 @@
 #include "base/containers/flat_map.h"
 #include "base/memory/scoped_refptr.h"
 #include "chrome/browser/themes/theme_properties.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/color/color_mixer.h"
+#include "ui/color/color_provider.h"
 #include "ui/color/color_provider_key.h"
+#include "ui/color/color_recipe.h"
 
 namespace {
 
@@ -21,7 +25,8 @@ using ThemeType =
 class MagicanFrameSupplier : public CustomThemeSupplier {
  public:
   explicit MagicanFrameSupplier(const magican::theme::FramePalette& palette)
-      : CustomThemeSupplier(ThemeType::kNativeX11) {
+      : CustomThemeSupplier(ThemeType::kNativeX11),
+        toolbar_colors_(magican::theme::GetFrameToolbarColors(palette)) {
     SetColor(ThemeProperties::COLOR_FRAME_ACTIVE, palette.frame);
     SetColor(ThemeProperties::COLOR_FRAME_INACTIVE, palette.frame);
     SetColor(ThemeProperties::COLOR_TOOLBAR, palette.surface);
@@ -30,10 +35,23 @@ class MagicanFrameSupplier : public CustomThemeSupplier {
     SetColor(ThemeProperties::COLOR_OMNIBOX_TEXT, palette.text);
     SetColor(ThemeProperties::COLOR_TAB_FOREGROUND_ACTIVE_FRAME_ACTIVE,
              palette.text);
-    // Icons take the frame's text colour. The theme accent is a paper colour
-    // and could sit on a driver hue, so it stays out of the frame.
+    // Generic icons take the frame's text colour. The Thread star uses its
+    // own brand token.
     SetColor(ThemeProperties::COLOR_TOOLBAR_BUTTON_ICON, palette.text);
     SetFrameAndToolbarRelatedColors();
+  }
+
+  void AddColorMixers(ui::ColorProvider* provider,
+                      const ui::ColorProviderKey& key) const override {
+    CustomThemeSupplier::AddColorMixers(provider, key);
+    if (key.contrast_mode == ui::ColorProviderKey::ContrastMode::kHigh) {
+      return;
+    }
+
+    ui::ColorMixer& mixer = provider->AddMixer();
+    mixer[kColorMagicanThreadIcon] = {toolbar_colors_.thread_icon};
+    mixer[kColorMagicanThreadInkDrop] = {toolbar_colors_.thread_ink_drop};
+    mixer[kColorToolbarExtensionSeparatorEnabled] = {toolbar_colors_.divider};
   }
 
   bool GetColor(int id, SkColor* color) const override {
@@ -51,6 +69,7 @@ class MagicanFrameSupplier : public CustomThemeSupplier {
   void SetColor(int id, SkColor color) override { colors_[id] = color; }
 
  private:
+  const magican::theme::FrameToolbarColors toolbar_colors_;
   base::flat_map<int, SkColor> colors_;
 };
 

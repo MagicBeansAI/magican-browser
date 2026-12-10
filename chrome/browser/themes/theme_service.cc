@@ -484,7 +484,8 @@ CustomThemeSupplier* ThemeService::GetPaintThemeSupplier() const {
 bool ThemeService::UseMagicanFrameTheme(bool is_incognito,
                                         bool is_isolated) const {
 #if BUILDFLAG(IS_MAC)
-  return !is_incognito && !is_isolated && !UsingPolicyTheme() &&
+  return profile_ && profile_->IsRegularProfile() && !is_incognito &&
+         !is_isolated && !UsingPolicyTheme() &&
          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
          magican_frame_supplier_ &&
          magican_frame_theme_id_ ==

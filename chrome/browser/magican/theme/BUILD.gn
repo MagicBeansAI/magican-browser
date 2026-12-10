@@ -32,6 +32,7 @@ source_set("palette") {
     "//components/prefs",
     "//skia",
   ]
+  deps = [ "//ui/gfx:color_utils" ]
 }
 
 if (is_mac) {
@@ -76,5 +77,6 @@ source_set("unit_tests") {
     "//base",
     "//skia",
     "//testing/gtest",
+    "//ui/gfx:color_utils",
   ]
 }
