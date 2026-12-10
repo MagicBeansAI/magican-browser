@@ -26,6 +26,8 @@
 #include "chrome/grit/generated_resources.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/accessibility/ax_enums.mojom.h"
@@ -41,6 +43,8 @@
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+#include "ui/views/controls/button/menu_button_controller.h"
+#include "ui/views/controls/webview/web_contents_set_background_color.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
@@ -51,6 +55,13 @@ namespace {
 constexpr int kPickerWidth = 560;
 constexpr int kPickerHeight = 460;
 constexpr int kWindowMargin = 32;
+constexpr char kThemePickerFrameName[] = "magican-theme-picker";
+
+const FramePalette& CommittedPalette(Profile& profile) {
+  const auto* palette =
+      FindFramePalette(profile.GetPrefs()->GetString(kThemeIdPref));
+  return palette ? *palette : *FindFramePalette(kDefaultThemeId);
+}
 
 std::string_view MotionLevel(Profile& profile) {
   if (!gfx::Animation::ShouldRenderRichAnimation() ||
@@ -64,11 +75,14 @@ std::string_view MotionLevel(Profile& profile) {
 
 class ThemePickerBubble final : private content::WebContentsObserver {
  public:
-  ThemePickerBubble(BrowserWindowInterface& browser, ToolbarButton& anchor)
-      : anchor_(anchor) {
+  ThemePickerBubble(BrowserWindowInterface& browser,
+                    ToolbarButton& anchor,
+                    views::MenuButtonController& controller)
+      : anchor_(anchor), pressed_lock_(controller.TakeLock()) {
     const GURL url =
         GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/theme-picker");
-    auto view = std::make_unique<views::WebView>(browser.GetProfile());
+    Profile* profile = browser.GetProfile();
+    auto view = std::make_unique<views::WebView>(profile);
     web_view_ = view.get();
     web_view_->SetPreferredSize(Fit(kPickerHeight));
     web_view_->SetAcceleratorHandling(
@@ -78,9 +92,25 @@ class ThemePickerBubble final : private content::WebContentsObserver {
           return bubble && bubble->HandleEscape();
         },
         weak_factory_.GetWeakPtr()));
-    content::WebContents* contents = web_view_->GetWebContents(url);
+    content::WebContents::CreateParams create(profile);
+    create.site_instance = content::SiteInstance::CreateForURL(profile, url);
+    // The initial document uses this name only to keep its boot paint bare.
+    // Picker admission is based on the owning WebContents.
+    create.main_frame_name = kThemePickerFrameName;
+    auto owned_contents = content::WebContents::Create(create);
+    auto* contents = owned_contents.get();
+    const SkColor paper = CommittedPalette(*profile).frame;
+    // Cover the native view before its first compositor frame and seed the
+    // page's base color while the packaged stylesheet is still loading.
+    views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
+        contents, paper);
+    if (auto* render_view = contents->GetRenderWidgetHostView()) {
+      render_view->SetBackgroundColor(paper);
+    }
+    contents->SetPageBaseBackgroundColor(paper);
     AssociateThemeWindow(*contents, browser, /*is_picker=*/true);
     Observe(contents);
+    web_view_->SetOwnedWebContents(std::move(owned_contents));
 
     delegate_ = std::make_unique<views::BubbleDialogDelegate>(
         &anchor, views::BubbleBorder::TOP_RIGHT);
@@ -88,9 +118,11 @@ class ThemePickerBubble final : private content::WebContentsObserver {
     delegate_->SetShowTitle(false);
     delegate_->SetShowCloseButton(false);
     delegate_->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+    delegate_->SetBackgroundColor(paper);
     delegate_->set_margins(gfx::Insets());
     delegate_->set_close_on_deactivate(true);
     delegate_->SetContentsView(std::move(view));
+    delegate_->SetInitiallyFocusedView(web_view_);
     widget_ = views::BubbleDialogDelegate::CreateBubble(
         delegate_.get(), base::BindOnce(&ThemePickerBubble::OnClosed,
                                         weak_factory_.GetWeakPtr()));
@@ -104,7 +136,16 @@ class ThemePickerBubble final : private content::WebContentsObserver {
                               views::WebView::HttpsUpgradePolicy::kNoUpgrade);
     widget_->Show();
     if (IsOpen()) {
-      web_view_->RequestFocus();
+      widget_->Activate();
+    }
+    if (IsOpen()) {
+      // Initial Views focus may already have been assigned before the Mac
+      // bubble became key. In that case RequestFocus would be a no-op.
+      if (web_view_->HasFocus()) {
+        web_view_->web_contents()->Focus();
+      } else {
+        web_view_->RequestFocus();
+      }
     }
   }
 
@@ -177,6 +218,7 @@ class ThemePickerBubble final : private content::WebContentsObserver {
     widget_.reset();
     web_view_ = nullptr;
     delegate_.reset();
+    pressed_lock_.reset();
   }
 
   gfx::Size Fit(int requested_height) const {
@@ -199,6 +241,7 @@ class ThemePickerBubble final : private content::WebContentsObserver {
   }
 
   const raw_ref<ToolbarButton> anchor_;
+  std::unique_ptr<views::MenuButtonController::PressedLock> pressed_lock_;
   raw_ptr<views::WebView> web_view_ = nullptr;
   std::unique_ptr<views::BubbleDialogDelegate> delegate_;
   std::unique_ptr<views::Widget> widget_;
@@ -210,11 +253,15 @@ class ThemePickerBubble final : private content::WebContentsObserver {
 };
 
 ThemePickerButton::ThemePickerButton(BrowserWindowInterface& browser)
-    : ToolbarButton(base::BindRepeating(&ThemePickerButton::TogglePicker,
-                                        base::Unretained(this))),
+    : ToolbarButton(PressedCallback()),
       browser_(browser),
       previous_(CommittedSwatches()),
       committed_(previous_) {
+  SetButtonController(std::make_unique<views::MenuButtonController>(
+      this,
+      base::BindRepeating(&ThemePickerButton::TogglePicker,
+                          base::Unretained(this)),
+      std::make_unique<views::Button::DefaultButtonControllerDelegate>(this)));
   const auto title = l10n_util::GetStringUTF16(IDS_MAGICAN_THEME_PICKER);
   SetTooltipText(title);
   GetViewAccessibility().SetName(title);
@@ -230,7 +277,9 @@ void ThemePickerButton::TogglePicker() {
   if (bubble_ && bubble_->IsOpen()) {
     bubble_->BeginClosing();
   } else if (GetWidget() && IsDrawn()) {
-    bubble_ = std::make_unique<ThemePickerBubble>(*browser_, *this);
+    bubble_ = std::make_unique<ThemePickerBubble>(
+        *browser_, *this,
+        *static_cast<views::MenuButtonController*>(button_controller()));
   }
 }
 
@@ -242,12 +291,8 @@ gfx::Size ThemePickerButton::CalculatePreferredSize(
 }
 
 std::array<SkColor, 3> ThemePickerButton::CommittedSwatches() const {
-  const auto* palette = FindFramePalette(
-      browser_->GetProfile()->GetPrefs()->GetString(kThemeIdPref));
-  if (!palette) {
-    palette = FindFramePalette(kDefaultThemeId);
-  }
-  return {palette->frame, palette->surface, palette->text};
+  const auto& palette = CommittedPalette(*browser_->GetProfile());
+  return {palette.frame, palette.surface, palette.text};
 }
 
 void ThemePickerButton::OnThemeChanged() {
