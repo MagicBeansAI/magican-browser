@@ -10,6 +10,7 @@
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/metrics/user_metrics.h"
+#include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "chrome/browser/app_mode/app_mode_utils.h"
 #include "chrome/browser/profiles/profile.h"
@@ -785,6 +786,7 @@ void BrowserWidget::OnPickerPreviewChanged() {
   if (IsClosed() || frame_preview_palette_ == GetThemePreviewPalette()) {
     return;
   }
+  TRACE_EVENT("ui", "ThemePreview.UpdateNativeFrame");
   UpdateFrameTheme(/*allow_fade=*/true);
   ResetLastColorProviderKey();
   ThemeChanged();

@@ -5,6 +5,7 @@
 assert(is_win || is_mac || is_linux || is_chromeos)
 
 import("//build/config/ui.gni")
+import("//chrome/common/magican_browser_ui.gni")
 import("//ui/webui/webui_features.gni")
 
 source_set("toolbar") {
@@ -576,6 +577,9 @@ if (!is_android) {
 
     if (is_mac) {
       sources += [ "magican_theme_picker_browsertest.cc" ]
+      if (magican_browser_ui_assets_dir != "") {
+        defines += [ "MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS" ]
+      }
       deps += [
         "//chrome/browser/magican/theme:palette",
         "//chrome/browser/magican/theme:preview",
@@ -645,6 +649,9 @@ if (!is_android && !is_chromeos_device) {
       if (is_win || is_mac || is_linux) {
         sources += [ "webui_media_toolbar_button_interactive_uitest.cc" ]
       }
+      if (is_mac) {
+        sources += [ "magican_theme_picker_interactive_uitest.cc" ]
+      }
     }
 
     if (is_chromeos) {
@@ -711,6 +718,17 @@ if (!is_android && !is_chromeos_device) {
       "//ui/events:test_support",
       "//ui/views",
     ]
+    if (is_mac && toolkit_views) {
+      deps += [
+        "//chrome/browser/magican/theme:palette",
+        "//chrome/browser/magican/theme:preview",
+        "//chrome/common:magican_features",
+        "//chrome/common:magican_ui_origin",
+        "//content/public/browser",
+        "//ui/base:test_support",
+        "//ui/color",
+      ]
+    }
     if (is_chromeos) {
       deps += [
         "//chromeos/constants",

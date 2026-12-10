@@ -20,6 +20,7 @@
 #include "base/strings/escape.h"
 #include "base/strings/string_util.h"
 #include "base/time/time.h"
+#include "base/trace_event/trace_event.h"
 #include "base/values.h"
 #include "chrome/browser/magican/helpers/helper_appearance.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
@@ -247,8 +248,9 @@ class ThemeDocument final
       pref_changes_.Add(kAppearancePref,
                         base::BindRepeating(&ThemeDocument::NotifyPreference,
                                             base::Unretained(this)));
-      preview_changes_ = ThemePickerSession::Observe(base::BindRepeating(
-          &ThemeDocument::NotifyPreview, base::Unretained(this)));
+      preview_changes_ = ThemePickerSession::ObservePagePreview(
+          base::BindRepeating(&ThemeDocument::NotifyPreview,
+                              base::Unretained(this)));
       if (auto* tab = tabs::TabInterface::MaybeGetFromContents(
               content::WebContents::FromRenderFrameHost(
                   &render_frame_host()))) {
@@ -311,6 +313,8 @@ class ThemeDocument final
     const std::string_view id = palette ? palette->id : std::string_view();
     if (id != last_preview_) {
       last_preview_ = id;
+      TRACE_EVENT_INSTANT("ui", "ThemePreview.SendToDocument", "theme",
+                          id);
       observer_->OnPreviewChanged(last_preview_);
     }
   }

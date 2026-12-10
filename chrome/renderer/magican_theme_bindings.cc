@@ -16,6 +16,7 @@
 #include "base/json/string_escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/trace_event/trace_event.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/renderer/render_frame.h"
@@ -242,6 +243,8 @@ void ThemeBindings::OnPreferenceChanged() {
 
 void ThemeBindings::OnPreviewChanged(const std::string& theme_id) {
   if (installed_ && !context_.IsEmpty()) {
+    TRACE_EVENT_INSTANT("ui", "ThemePreview.RendererDispatch", "theme",
+                        theme_id);
     render_frame()->ExecuteJavaScript(base::UTF8ToUTF16(base::StrCat(
         {"window.dispatchEvent(new CustomEvent('magicanthemepreviewchange', "
          "{detail: ",

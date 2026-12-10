@@ -5,10 +5,12 @@
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 
 #include <memory>
+#include <string_view>
 #include <utility>
 
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/trace_event/trace_event.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -68,6 +70,11 @@ class PickerNavigationThrottle : public content::NavigationThrottle {
 };
 
 base::RepeatingClosureList& Observers() {
+  static base::NoDestructor<base::RepeatingClosureList> observers;
+  return *observers;
+}
+
+base::RepeatingClosureList& PageObservers() {
   static base::NoDestructor<base::RepeatingClosureList> observers;
   return *observers;
 }
@@ -133,7 +140,16 @@ base::CallbackListSubscription ThemePickerSession::Observe(
   return Observers().Add(std::move(notify));
 }
 
+base::CallbackListSubscription ThemePickerSession::ObservePagePreview(
+    base::RepeatingClosure notify) {
+  return PageObservers().Add(std::move(notify));
+}
+
 void ThemePickerSession::Notify() {
+  TRACE_EVENT_INSTANT("ui", "ThemePreview.Publish", "theme",
+                      palette_ ? palette_->id : std::string_view());
+  // Queue document updates before the native frame captures its old palette.
+  PageObservers().Notify();
   Observers().Notify();
 }
 
