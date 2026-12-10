@@ -2154,13 +2154,16 @@ void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
 void BrowserView::UpdateLeftLoomTabCollapse() {
   if (auto* controller = tabs::VerticalTabStripStateController::From(browser_)) {
     using Loom = magican::LeftLoomCoordinator;
+    const bool vertical_tabs = controller->ShouldDisplayVerticalTabs();
+    left_loom_coordinator_->SetTabsEnabled(vertical_tabs,
+                                           controller->GetPreferredCollapsed());
     const int side_panel_width =
         side_panel_->GetVisible() ? side_panel_->GetPreferredSize().width() : 0;
     const bool fold_for_space =
         left_loom_coordinator_->loom_available() &&
-        left_loom_coordinator_->dock() == Loom::Dock::kTabs &&
-        controller->ShouldDisplayVerticalTabs() && !controller->IsResizing() &&
-        !TabDragController::IsActive() && width() > 0 &&
+        left_loom_coordinator_->dock() == Loom::Dock::kTabs && vertical_tabs &&
+        !controller->IsResizing() && !TabDragController::IsActive() &&
+        width() > 0 &&
         width() < side_panel_width + Loom::kPreferredPageWidth +
                       Loom::kFoldedWidth +
                       tabs::kVerticalTabStripUncollapsedMinWidth;

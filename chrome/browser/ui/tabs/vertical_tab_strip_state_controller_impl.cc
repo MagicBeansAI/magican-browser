@@ -230,9 +230,14 @@ void VerticalTabStripStateControllerImpl::SetCollapseRequestCallback(
 
 void VerticalTabStripStateControllerImpl::SetCompanionRailCollapsed(
     bool collapsed) {
-  if (companion_rail_collapsed_ == collapsed) {
+  if (companion_rail_collapsed_ == collapsed &&
+      (!collapsed ||
+       GetCollapseState() != VerticalTabStripCollapseState::kExpanded)) {
     return;
   }
+  // An unchanged companion request can still need applying after the native
+  // view initializes or restores an expanded state. A collapse in flight
+  // already owns the transition.
   companion_rail_collapsed_ = collapsed;
   if (!handling_collapse_request_) {
     ApplyCollapseRequest(collapsed || GetPreferredCollapsed());

@@ -617,7 +617,9 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
                           layout.vertical_tab_strip_width -
                           layout.side_panel_width - layout.side_panel_padding;
     layout.left_loom_width = views().left_loom_coordinator->ReservedWidth(
-        available, layout.min_content_width);
+        available, layout.min_content_width,
+        layout.vertical_tab_strip_width >
+            tabs::kVerticalTabStripCollapsedWidth);
   }
 
   return layout;
