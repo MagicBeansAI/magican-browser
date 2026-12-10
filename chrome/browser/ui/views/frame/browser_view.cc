@@ -2100,14 +2100,20 @@ std::optional<base::TimeDelta> BrowserView::LeftRailAnimationDuration(
   return base::Milliseconds(peek ? 180 : 350);
 }
 
-bool BrowserView::FocusLeftLoom() {
-  if (!left_loom_rail_ || !left_loom_coordinator_->loom_available() ||
-      !left_loom_rail_->GetVisible() || IsFullscreen()) {
-    return false;
+BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
+  if (!left_loom_coordinator_ || !left_loom_coordinator_->loom_available()) {
+    return LeftLoomFocusResult::kHostUnavailable;
+  }
+  if (!left_loom_rail_) {
+    return LeftLoomFocusResult::kCannotShowNow;
+  }
+  if (IsFullscreen() || !left_loom_rail_->GetVisible()) {
+    GetViewAccessibility().AnnounceText(u"Loom is hidden in this window.");
+    return LeftLoomFocusResult::kCannotShowNow;
   }
   if (IsMagicanPanelOnLeft() && left_loom_move_panel_->GetVisible()) {
     left_loom_move_panel_->RequestFocus();
-    return true;
+    return LeftLoomFocusResult::kShown;
   }
   const auto* controller =
       tabs::VerticalTabStripStateController::From(browser_);
@@ -2120,13 +2126,12 @@ bool BrowserView::FocusLeftLoom() {
                 GetLayoutConstant(LayoutConstant::kSidePanelInset)
           : 0;
   using Loom = magican::LeftLoomCoordinator;
-  if (width() - tabs_width - panel_width <
+  if (width() - tabs_width - panel_width >=
       Loom::kPreferredPageWidth + Loom::kMinOpenWidth) {
-    return false;
+    OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
   }
-  OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
   left_loom_rail_->RequestFocus();
-  return true;
+  return LeftLoomFocusResult::kShown;
 }
 
 void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
@@ -5918,14 +5923,14 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
       return true;
     }
     using Loom = magican::LeftLoomCoordinator;
-    if (left_loom_rail_->GetVisible() &&
+    if (!IsFullscreen() && left_loom_rail_->GetVisible() &&
         left_loom_coordinator_->dock() == Loom::Dock::kLoom &&
         left_loom_rail_->width() >= Loom::kMinOpenWidth) {
       OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kFold);
       if (auto* page = GetActiveContentsWebView()) {
         page->RequestFocus();
       }
-    } else if (!FocusLeftLoom()) {
+    } else if (FocusLeftLoom() == LeftLoomFocusResult::kHostUnavailable) {
       magican::DoorsHost::Show(browser_);
     }
     return true;

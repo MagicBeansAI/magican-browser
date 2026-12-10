@@ -288,7 +288,8 @@ void DoorsHost::OnClose(views::Widget::ClosedReason reason) {
   widget_.reset();
   RestoreFocus();
   if (focus_loom_on_close_ && browser_view_ &&
-      !browser_view_->FocusLeftLoom()) {
+      browser_view_->FocusLeftLoom() ==
+          BrowserView::LeftLoomFocusResult::kHostUnavailable) {
     if (auto* coordinator = MagicanSidePanelCoordinator::From(browser_)) {
       coordinator->FocusLoom();
     }

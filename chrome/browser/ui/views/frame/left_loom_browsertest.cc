@@ -230,6 +230,42 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       NarrowWindowFocusesFoldedLoomWithoutFallback) {
+  auto* view = browser_view();
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 960, 850));
+  ASSERT_NO_FATAL_FAILURE(ShowRightThread());
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  ASSERT_LT(view->width() - view->side_panel()->GetPreferredSize().width(),
+            LeftLoomCoordinator::kPreferredPageWidth +
+                LeftLoomCoordinator::kMinOpenWidth);
+  auto* panel = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(panel);
+  const GURL panel_url = panel->CommittedPanelUrlForTesting();
+  const auto bounds = PageAndThreadBounds();
+
+  DoorsHost::Show(browser());
+  auto* doors = DoorsHost::GetForTesting(browser());
+  ASSERT_TRUE(doors);
+  auto* contents = doors->web_contents_for_testing();
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  ASSERT_TRUE(content::ExecJs(contents, "location.assign('#focus-loom');"));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !DoorsHost::GetForTesting(browser()); }));
+
+  auto* focus_manager = view->GetFocusManager();
+  EXPECT_TRUE(loom()->Contains(focus_manager->GetFocusedView()));
+  view->SetFocusToLocationBar(/*is_user_initiated=*/true);
+  EXPECT_TRUE(focus_manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
+  EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
+  EXPECT_TRUE(loom()->Contains(focus_manager->GetFocusedView()));
+  RunScheduledLayouts();
+  EXPECT_EQ(loom()->width(), LeftLoomCoordinator::kFoldedWidth);
+  EXPECT_EQ(panel->CommittedPanelUrlForTesting(), panel_url);
+  EXPECT_EQ(PageAndThreadBounds(), bounds);
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
                        ShortcutTogglesDoorsWithoutLeftLoom) {
   auto* view = browser_view();
   ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());

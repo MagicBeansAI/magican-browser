@@ -281,8 +281,9 @@ class BrowserView : public BrowserWindow,
   // Returns either the Horizontal or Vertical TabStrip.
   TabStripRegionView* tab_strip_view() const;
 
-  // Returns true when Doors can hand off to the leading Loom.
-  bool FocusLeftLoom();
+  enum class LeftLoomFocusResult { kShown, kHostUnavailable, kCannotShowNow };
+  // Callers may use the legacy surface only while the left host is unavailable.
+  LeftLoomFocusResult FocusLeftLoom();
   bool HasLeftLoomShortcut() const { return left_loom_coordinator_ != nullptr; }
   void OnVerticalTabsPeekOpened();
   std::optional<base::TimeDelta> LeftRailAnimationDuration(bool peek) const;
