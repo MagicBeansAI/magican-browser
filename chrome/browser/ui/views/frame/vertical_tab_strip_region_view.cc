@@ -1104,6 +1104,7 @@ void VerticalTabStripRegionView::AnimateExpandOnHover(bool expand) {
   ResetExpandOnHoverTimers();
 
   if (expand) {
+    browser_view()->OnVerticalTabsPeekOpened();
     expand_on_hover_start_time_ = base::TimeTicks::Now();
     base::RecordAction(
         base::UserMetricsAction("VerticalTabs_ExpandOnHover_Show"));

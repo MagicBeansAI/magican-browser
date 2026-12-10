@@ -9,8 +9,10 @@
 #include <string>
 
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "ui/base/accelerators/accelerator.h"
 #include "ui/views/view_tracker.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
@@ -22,6 +24,7 @@ class BrowserWindowInterface;
 
 namespace content {
 class NavigationHandle;
+class WeakDocumentPtr;
 class WebContents;
 }  // namespace content
 
@@ -38,10 +41,12 @@ namespace magican {
 // request the page sends only after a trusted Work or Power response.
 class DoorsHost : public views::WidgetDelegate,
                   public views::WidgetObserver,
-                  public content::WebContentsObserver {
+                  public content::WebContentsObserver,
+                  public ui::AcceleratorTarget {
  public:
   static void Show(BrowserWindowInterface* browser);
-  static void Toggle(BrowserWindowInterface* browser);
+  static bool CloseIfOpen(BrowserWindowInterface* browser);
+  static ui::Accelerator LoomShortcut();
 
   static DoorsHost* GetForTesting(BrowserWindowInterface* browser);
   const GURL& document_url_for_testing() const { return document_url_; }
@@ -58,11 +63,13 @@ class DoorsHost : public views::WidgetDelegate,
   void Open();
   void LoadDocument();
   void HandleRequest(const GURL& url);
+  void DispatchRequest(content::WeakDocumentPtr document, GURL url);
   // Posted so a document action does not run inside DidFinishNavigation.
   void CloseFromDocument();
   void FocusLoomFromDocument();
   void OpenRouteFromDocument(std::string route);
   void RestoreFocus();
+  bool CloseForShortcut();
   void OnClose(views::Widget::ClosedReason reason);
 
   // views::WidgetDelegate:
@@ -72,6 +79,10 @@ class DoorsHost : public views::WidgetDelegate,
 
   // views::WidgetObserver:
   void OnWidgetDestroying(views::Widget* widget) override;
+
+  // ui::AcceleratorTarget:
+  bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
+  bool CanHandleAccelerators() const override;
 
   // content::WebContentsObserver:
   void DidFinishNavigation(
@@ -88,6 +99,8 @@ class DoorsHost : public views::WidgetDelegate,
   GURL document_url_;
   std::string last_fragment_;
   bool closing_ = false;
+  bool focus_loom_on_close_ = false;
+  base::WeakPtrFactory<DoorsHost> weak_factory_{this};
 };
 
 }  // namespace magican

@@ -283,9 +283,11 @@ class BrowserView : public BrowserWindow,
 
   // Returns true when Doors can hand off to the leading Loom.
   bool FocusLeftLoom();
+  bool HasLeftLoomShortcut() const { return left_loom_coordinator_ != nullptr; }
+  void OnVerticalTabsPeekOpened();
   std::optional<base::TimeDelta> LeftRailAnimationDuration(bool peek) const;
   views::WebView* left_loom_rail_for_testing() { return left_loom_rail_; }
-  void SetLeftLoomPeekForTesting(bool peeking);
+  void OpenLeftLoomPeekForTesting();
 
   // Test only function. When the VerticalTabs feature is enabled,
   // `vertical_tab_strip_container_` will have a value for normal tabbed
@@ -927,6 +929,7 @@ class BrowserView : public BrowserWindow,
   // Returns the BrowserViewLayout.
   BrowserViewLayout* GetBrowserViewLayout() const;
   void OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent event);
+  bool DismissLeftRailPeekForEscape();
   void ApplyLeftLoomDefault(const GURL& active_url);
   bool RestoreLeftLoomDock();
   void RememberLeftLoomDock();
