@@ -131,6 +131,7 @@ class ThemePickerBrowserTest : public InProcessBrowserTest {
     ASSERT_TRUE(contents);
     ASSERT_TRUE(content::WaitForLoadStop(contents));
     ASSERT_TRUE(IsThemePickerUrl(contents->GetLastCommittedURL()));
+    EXPECT_EQ("magican-theme-picker", content::EvalJs(contents, "window.name"));
     ASSERT_NO_FATAL_FAILURE(WaitForThemeBridge(contents));
     ASSERT_EQ(true, content::EvalJs(contents, "window.magican.theme.isPicker"));
   }
