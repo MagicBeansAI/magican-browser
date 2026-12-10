@@ -313,7 +313,7 @@ class ThemeDocument final
     const std::string_view id = palette ? palette->id : std::string_view();
     if (id != last_preview_) {
       last_preview_ = id;
-      TRACE_EVENT_INSTANT("magican", "ThemePreview.SendToDocument", "theme",
+      TRACE_EVENT_INSTANT("ui", "ThemePreview.SendToDocument", "theme",
                           id);
       observer_->OnPreviewChanged(last_preview_);
     }

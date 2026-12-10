@@ -243,7 +243,7 @@ void ThemeBindings::OnPreferenceChanged() {
 
 void ThemeBindings::OnPreviewChanged(const std::string& theme_id) {
   if (installed_ && !context_.IsEmpty()) {
-    TRACE_EVENT_INSTANT("magican", "ThemePreview.RendererDispatch", "theme",
+    TRACE_EVENT_INSTANT("ui", "ThemePreview.RendererDispatch", "theme",
                         theme_id);
     render_frame()->ExecuteJavaScript(base::UTF8ToUTF16(base::StrCat(
         {"window.dispatchEvent(new CustomEvent('magicanthemepreviewchange', "

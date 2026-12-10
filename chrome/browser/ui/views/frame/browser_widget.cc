@@ -786,7 +786,7 @@ void BrowserWidget::OnPickerPreviewChanged() {
   if (IsClosed() || frame_preview_palette_ == GetThemePreviewPalette()) {
     return;
   }
-  TRACE_EVENT("magican", "ThemePreview.UpdateNativeFrame");
+  TRACE_EVENT("ui", "ThemePreview.UpdateNativeFrame");
   UpdateFrameTheme(/*allow_fade=*/true);
   ResetLastColorProviderKey();
   ThemeChanged();

@@ -146,7 +146,7 @@ base::CallbackListSubscription ThemePickerSession::ObservePagePreview(
 }
 
 void ThemePickerSession::Notify() {
-  TRACE_EVENT_INSTANT("magican", "ThemePreview.Publish", "theme",
+  TRACE_EVENT_INSTANT("ui", "ThemePreview.Publish", "theme",
                       palette_ ? palette_->id : std::string_view());
   // Queue document updates before the native frame captures its old palette.
   PageObservers().Notify();
