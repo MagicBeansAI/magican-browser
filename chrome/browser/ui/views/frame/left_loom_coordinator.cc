@@ -71,4 +71,12 @@ int LeftLoomCoordinator::ReservedWidth(int width_after_tabs_and_side_panel,
   return kFoldedWidth;
 }
 
+int LeftLoomCoordinator::PaintedWidth(int reserved_width,
+                                      int available_width) const {
+  if (loom_peeking_ && reserved_width == kFoldedWidth) {
+    return std::clamp(available_width, reserved_width, preferred_width_);
+  }
+  return reserved_width;
+}
+
 }  // namespace magican

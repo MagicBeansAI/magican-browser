@@ -50,6 +50,15 @@ gfx::Rect DoorsBounds(BrowserView* browser_view) {
 
 }  // namespace
 
+void DoorsHost::Toggle(BrowserWindowInterface* browser) {
+  const auto it = Hosts().find(browser);
+  if (it != Hosts().end() && !it->second->closing_ && it->second->widget_) {
+    it->second->widget_->Close();
+    return;
+  }
+  Show(browser);
+}
+
 void DoorsHost::Show(BrowserWindowInterface* browser) {
   if (!browser) {
     return;
@@ -201,6 +210,10 @@ void DoorsHost::FocusLoomFromDocument() {
   // The one path that changes the side panel. The page sends it only after
   // a trusted Work or Power response. Simple, and a document that has not
   // reached that response, never assign this fragment.
+  if (browser_view_->FocusLeftLoom()) {
+    CloseFromDocument();
+    return;
+  }
   if (MagicanSidePanelCoordinator* coordinator =
           MagicanSidePanelCoordinator::From(browser_)) {
     coordinator->FocusLoom();

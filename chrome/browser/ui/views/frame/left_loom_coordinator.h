@@ -24,6 +24,8 @@ class LeftLoomCoordinator {
   void RequestTabsCollapse(bool collapse);
   void RequestLoomExpansion(bool expanded);
   void SetPreferredWidth(int width);
+  void SetLoomPeeking(bool peeking) { loom_peeking_ = peeking; }
+  bool IsLoomPeeking() const { return loom_peeking_; }
 
   bool loom_available() const { return loom_available_; }
   Dock dock() const { return dock_; }
@@ -36,11 +38,13 @@ class LeftLoomCoordinator {
   // preferred page budget controls whether the selected open rail fits.
   int ReservedWidth(int width_after_tabs_and_side_panel,
                     int minimum_page_width) const;
+  int PaintedWidth(int reserved_width, int available_width) const;
 
  private:
   Dock dock_ = Dock::kNone;
   bool loom_available_ = false;
   bool tabs_enabled_ = false;
+  bool loom_peeking_ = false;
   int preferred_width_ = kDefaultWidth;
 };
 

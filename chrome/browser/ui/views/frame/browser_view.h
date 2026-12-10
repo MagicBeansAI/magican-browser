@@ -60,6 +60,7 @@
 #include "ui/base/pointer/touch_ui_controller.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/views/controls/button/button.h"
+#include "ui/views/controls/resize_area_delegate.h"
 #include "ui/views/controls/webview/unhandled_keyboard_event_handler.h"
 #include "ui/views/interaction/view_subregion_anchor.h"
 #include "ui/views/widget/widget_delegate.h"
@@ -128,6 +129,7 @@ enum class Channel;
 namespace views {
 class LabelButton;
 class NativeViewHost;
+class ResizeArea;
 class WebView;
 }  // namespace views
 
@@ -148,7 +150,8 @@ class BrowserView : public BrowserWindow,
                     public ImmersiveModeController::Observer,
                     public GlobalErrorObserver,
                     public views::FocusChangeListener,
-                    public BookmarkBarController::Delegate {
+                    public BookmarkBarController::Delegate,
+                    private views::ResizeAreaDelegate {
   METADATA_HEADER(BrowserView, views::ClientView)
 
  public:
@@ -278,12 +281,15 @@ class BrowserView : public BrowserWindow,
   // Returns either the Horizontal or Vertical TabStrip.
   TabStripRegionView* tab_strip_view() const;
 
+  // Returns true when Doors can hand off to the leading Loom.
+  bool FocusLeftLoom();
+  views::WebView* left_loom_rail_for_testing() { return left_loom_rail_; }
+
   // Test only function. When the VerticalTabs feature is enabled,
   // `vertical_tab_strip_container_` will have a value for normal tabbed
   // browsers even if it is not the active TabStrip. Prefer to use
   // VerticalTabsBrowserTestMixin or VerticalTabsInteractiveTestMixin to be
   // automatically placed into VerticalTabs mode.
-  views::WebView* left_loom_rail_for_testing() { return left_loom_rail_; }
   VerticalTabStripRegionView* vertical_tab_strip_region_view_for_testing()
       const {
     return vertical_tab_strip_region_view_.get();
@@ -922,6 +928,7 @@ class BrowserView : public BrowserWindow,
   void ApplyLeftLoomDefault(const GURL& active_url);
   void OnLeftLoomTabCollapseRequested(bool collapse);
   void UpdateLeftLoomTabCollapse();
+  void OnResize(int resize_amount, bool done_resizing) override;
 
   // Prepare to show the Bookmark Bar for the specified WebContents.
   // Returns true if the Bookmark Bar can be shown (i.e. it's supported for this
@@ -1235,8 +1242,12 @@ class BrowserView : public BrowserWindow,
 
   // The view responsible for housing the contents of the vertical tab strip.
   raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
+  class LeftLoomInput;
   std::unique_ptr<magican::LeftLoomCoordinator> left_loom_coordinator_;
+  std::unique_ptr<LeftLoomInput> left_loom_input_;
   raw_ptr<views::WebView> left_loom_rail_ = nullptr;
+  raw_ptr<views::ResizeArea> left_loom_resize_ = nullptr;
+  std::optional<int> left_loom_resize_start_;
   bool left_loom_dock_chosen_ = false;
   raw_ptr<VerticalTabStripBackgroundBlurBackdrop>
       vertical_tab_strip_background_blur_backdrop_ = nullptr;

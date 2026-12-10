@@ -529,6 +529,7 @@ source_set("vertical_tab_strip_region_view") {
   public = [ "vertical_tab_strip_region_view.h" ]
   sources = [ "vertical_tab_strip_region_view.cc" ]
   public_deps = [
+    ":rail_hover_dwell",
     ":base_tab_strip_region_view",
     "//base",
     "//chrome/browser/ui/animation",
@@ -750,6 +751,11 @@ source_set("browser_view_header") {
   ]
 }
 
+source_set("rail_hover_dwell") {
+  public = [ "rail_hover_dwell.h" ]
+  public_deps = [ "//base" ]
+}
+
 source_set("left_loom_coordinator") {
   public = [ "left_loom_coordinator.h" ]
   sources = [ "left_loom_coordinator.cc" ]
@@ -794,6 +800,7 @@ source_set("browser_view") {
     ":multi_contents_view_delegate",
     ":multi_contents_view_drop_target_controller",
     ":multi_contents_view_mini_toolbar",
+    ":rail_hover_dwell",
     ":safe_invoke",
     ":scrim_view",
     ":shadow_overlay_view",
@@ -932,6 +939,7 @@ source_set("browser_view") {
     "//chrome/browser/ui/views/tabs:new_tab_button",
     "//chrome/browser/ui/views/tabs:tab",
     "//chrome/browser/ui/views/tabs:tab_strip",
+    "//chrome/browser/ui/views/tabs/dragging",
     "//chrome/browser/ui/views/tabs/organizer",
     "//chrome/browser/ui/views/tabs/shared",
     "//chrome/browser/ui/views/tabs/tab",
@@ -2208,6 +2216,7 @@ source_set("unit_tests") {
     ":left_loom_coordinator",
     ":multi_contents_drop_target_view",
     ":multi_contents_view_drop_target_controller",
+    ":rail_hover_dwell",
     ":safe_invoke",
     ":web_contents_close_handler",
     ":web_contents_close_handler_delegate",

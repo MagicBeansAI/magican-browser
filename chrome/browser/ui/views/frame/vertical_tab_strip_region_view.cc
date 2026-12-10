@@ -99,23 +99,6 @@ constexpr ShadowFrameView::ShadowAlpha kExpandOnHoverShadowAlpha(
      .dark_key = 0.6,
      .dark_ambient = 0.0});
 
-// This is the minimum time before EOH can be triggered.
-constexpr base::TimeDelta kVerticalTabsExpandOnHoverVelocityHeuristicDelay =
-    base::Milliseconds(50);
-// This in the minimum number of samples needed to calculate the heuristic.
-constexpr int kVerticalTabsExpandOnHoverVelocityHeuristicMinSamples = 3;
-// The interval with which to sample the mouse position to supplement mouse move
-// events.
-constexpr base::TimeDelta kVerticalTabsExpandOnHoverVelocityHeuristicInterval =
-    base::Milliseconds(10);
-// Threshold for the ratio of dp/ms of horizontal movement before EOH is
-// triggered.
-constexpr double kVerticalTabsExpandOnHoverVelocityHeuristicThreshold = 0.25;
-// When distance from edge is set, only evaluate that parameter until this delay
-// is reached.
-constexpr base::TimeDelta kVerticalTabsExpandOnHoverVelocityHeuristicEdgeDelay =
-    base::Milliseconds(200);
-
 }  // namespace
 
 DEFINE_CLASS_CUSTOM_ELEMENT_EVENT_TYPE(VerticalTabStripRegionView,
@@ -1079,52 +1062,22 @@ void VerticalTabStripRegionView::CalculateMouseVelocityForExpandOnHover() {
   gfx::Point current_point = display::Screen::Get()->GetCursorScreenPoint();
   ConvertPointFromScreen(this, &current_point);
 
-  // If this is the first mouse event within the region, initialize values.
-  if (!time_at_expand_on_hover_timer_start_.has_value()) {
-    point_at_expand_on_hover_timer_start_ = current_point;
-    time_at_expand_on_hover_timer_start_ = base::TimeTicks::Now();
-    expand_on_hover_heuristic_samples_ = 1;
+  const bool started = expand_on_hover_dwell_.started();
+  const bool near_inside_edge =
+      std::abs(current_point.x() - GetContentsBounds().right()) <=
+      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+  const bool ready = expand_on_hover_dwell_.Sample(
+      current_point.x(), near_inside_edge, base::TimeTicks::Now());
+  if (!started) {
     expand_on_hover_heuristic_timer_.Start(
-        FROM_HERE, kVerticalTabsExpandOnHoverVelocityHeuristicInterval,
+        FROM_HERE, magican::RailHoverDwell::kSampleInterval,
         base::BindRepeating(
             &VerticalTabStripRegionView::OnMouseVelocityHeuristicInterval,
             base::Unretained(this)));
-    return;
+  } else {
+    expand_on_hover_heuristic_timer_.Reset();
   }
-
-  // Reset the timer so it will trigger if a mouse event isn't received in the
-  // specified interval.
-  expand_on_hover_heuristic_timer_.Reset();
-
-  // Increment the number of samples received.
-  expand_on_hover_heuristic_samples_ += 1;
-
-  const int dx = std::abs(current_point.x() -
-                          (*point_at_expand_on_hover_timer_start_).x());
-  const base::TimeDelta dt =
-      base::TimeTicks::Now() - *time_at_expand_on_hover_timer_start_;
-
-  // Wait a minimum amount of time before potentially expanding. This also
-  // avoids divide by zero errors because this param is at least 0.
-  if (dt <= kVerticalTabsExpandOnHoverVelocityHeuristicDelay) {
-    return;
-  }
-
-  // If the mouse is close to the inside edge, wait longer till the mouse is
-  // more fully inside the tab strip.
-  const int distance_from_inside_edge =
-      std::abs(current_point.x() - GetContentsBounds().right());
-  if (dt <= kVerticalTabsExpandOnHoverVelocityHeuristicEdgeDelay &&
-      distance_from_inside_edge <=
-          GetLayoutConstant(
-              LayoutConstant::kVerticalTabStripHorizontalPadding)) {
-    return;
-  }
-
-  if (expand_on_hover_heuristic_samples_ >=
-          kVerticalTabsExpandOnHoverVelocityHeuristicMinSamples &&
-      static_cast<double>(dx) / dt.InMilliseconds() <
-          kVerticalTabsExpandOnHoverVelocityHeuristicThreshold) {
+  if (ready) {
     AnimateExpandOnHover(/*expand=*/true);
   }
 }
@@ -1133,9 +1086,7 @@ void VerticalTabStripRegionView::ResetExpandOnHoverTimers() {
   hover_card_animation_lock_.reset();
 
   expand_on_hover_heuristic_timer_.Stop();
-  time_at_expand_on_hover_timer_start_ = std::nullopt;
-  point_at_expand_on_hover_timer_start_ = std::nullopt;
-  expand_on_hover_heuristic_samples_ = 0;
+  expand_on_hover_dwell_.Reset();
 }
 
 void VerticalTabStripRegionView::AnimateExpandOnHover(bool expand) {

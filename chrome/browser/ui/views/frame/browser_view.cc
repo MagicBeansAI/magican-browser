@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <set>
@@ -135,6 +136,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
 #include "chrome/browser/ui/tabs/tab_utils.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_metrics.h"
+#include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/toolbar/app_menu_model.h"
 #include "chrome/browser/ui/toolbar/chrome_labs/chrome_labs_utils.h"
@@ -174,6 +176,7 @@
 #include "chrome/browser/ui/views/frame/main_background_region_view.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
+#include "chrome/browser/ui/views/frame/rail_hover_dwell.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view_delegate.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view_drop_target_controller.h"
@@ -198,6 +201,7 @@
 #include "chrome/browser/ui/views/intent_picker_bubble_view.h"
 #include "chrome/browser/ui/views/interaction/browser_elements_views.h"
 #include "chrome/browser/ui/views/interaction/browser_elements_views_impl.h"
+#include "chrome/browser/ui/views/location_bar/doors_host.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 #include "chrome/browser/ui/views/new_tab_footer/footer_web_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_closer.h"
@@ -219,6 +223,7 @@
 #include "chrome/browser/ui/views/status_bubble_views.h"
 #include "chrome/browser/ui/views/tab_contents/chrome_web_contents_view_focus_helper.h"
 #include "chrome/browser/ui/views/tab_search_bubble_host.h"
+#include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
 #include "chrome/browser/ui/views/tabs/browser_tab_strip_controller.h"
 #include "chrome/browser/ui/views/tabs/new_tab_button.h"
 #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_view.h"
@@ -343,6 +348,8 @@
 #include "ui/content_accelerators/accelerator_util.h"
 #include "ui/display/screen.h"
 #include "ui/display/types/display_constants.h"
+#include "ui/events/event.h"
+#include "ui/events/event_constants.h"
 #include "ui/events/event_utils.h"
 #include "ui/gfx/animation/animation_runner.h"
 #include "ui/gfx/canvas.h"
@@ -359,10 +366,14 @@
 #include "ui/views/animation/compositor_animation_runner.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/controls/button/menu_button.h"
+#include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/controls/textfield/textfield.h"
+#include "ui/views/controls/resize_area.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/interaction/element_tracker_views.h"
+#include "ui/views/event_monitor.h"
 #include "ui/views/interaction/view_subregion_anchor.h"
+#include "ui/views/view_tracker.h"
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
@@ -664,6 +675,134 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
 }
 
 }  // namespace
+
+// Keeps transient rail gestures outside the page and dock state.
+class BrowserView::LeftLoomInput : public ui::EventObserver {
+ public:
+  explicit LeftLoomInput(BrowserView& view)
+      : view_(view),
+        monitor_(views::EventMonitor::CreateWindowMonitor(
+            this, view.GetNativeWindow(),
+            {ui::EventType::kMouseMoved, ui::EventType::kMouseEntered,
+             ui::EventType::kMouseExited, ui::EventType::kMousePressed,
+             ui::EventType::kMouseDragged, ui::EventType::kKeyPressed})) {}
+
+  void Dismiss(bool restore_focus) {
+    tick_.Stop();
+    dwell_.Reset();
+    if (view_->left_loom_coordinator_->IsLoomPeeking()) {
+      view_->left_loom_coordinator_->SetLoomPeeking(false);
+      view_->InvalidateLayout();
+      const auto* focused = view_->GetFocusManager()->GetFocusedView();
+      if (restore_focus && view_->left_loom_rail_->Contains(focused)) {
+        if (auto* previous = focus_before_peek_.view()) {
+          previous->RequestFocus();
+        } else if (auto* page = view_->GetActiveContentsWebView()) {
+          page->RequestFocus();
+        }
+      }
+      focus_before_peek_.SetView(nullptr);
+      suppress_loom_ = true;
+    }
+    auto* tabs = view_->vertical_tab_strip_region_view_.get();
+    // Keep the tabs folded until the pointer leaves their trigger. A dismissal
+    // while still hovering the region must not immediately reopen it.
+    if (!tabs || !tabs->IsExpandedOnHover()) {
+      tabs_lock_.reset();
+    } else if (!tabs_lock_) {
+      tabs_lock_ = tabs->GetExpandOnHoverLock(
+          ExpandOnHoverLockType::kForceCollapse);
+    }
+  }
+
+  void OnEvent(const ui::Event& event) override {
+    const auto point = display::Screen::Get()->GetCursorScreenPoint();
+    if (event.IsKeyEvent()) {
+      if (event.AsKeyEvent()->key_code() == ui::VKEY_ESCAPE) {
+        Dismiss(/*restore_focus=*/true);
+      }
+      return;
+    }
+
+    auto* loom = view_->left_loom_rail_.get();
+    auto* tabs = view_->vertical_tab_strip_region_view_.get();
+    const bool inside_loom =
+        loom->GetVisible() && loom->GetBoundsInScreen().Contains(point);
+    const bool inside_tabs =
+        tabs && tabs->GetVisible() && tabs->GetBoundsInScreen().Contains(point);
+    if (!inside_loom) {
+      suppress_loom_ = false;
+    }
+    if (event.type() == ui::EventType::kMouseDragged ||
+        (event.type() == ui::EventType::kMousePressed && !inside_loom &&
+         !inside_tabs)) {
+      Dismiss(/*restore_focus=*/false);
+      return;
+    }
+    if (view_->left_loom_coordinator_->IsLoomPeeking() && !inside_loom) {
+      Dismiss(/*restore_focus=*/false);
+      return;
+    }
+    if (!inside_tabs && !view_->left_loom_coordinator_->IsLoomPeeking()) {
+      tabs_lock_.reset();
+    }
+    if (inside_loom && !suppress_loom_ && !tick_.IsRunning() &&
+        loom->width() == magican::LeftLoomCoordinator::kFoldedWidth) {
+      tick_.Start(FROM_HERE, magican::RailHoverDwell::kSampleInterval, this,
+                  &LeftLoomInput::Sample);
+    }
+  }
+
+ private:
+  void Sample() {
+    auto* loom = view_->left_loom_rail_.get();
+    auto* widget = view_->GetWidget();
+    auto* controller =
+        tabs::VerticalTabStripStateController::From(view_->browser());
+    const gfx::Point point = display::Screen::Get()->GetCursorScreenPoint();
+    const gfx::Rect bounds = loom->GetBoundsInScreen();
+    if (!widget || !widget->IsActive() || widget->HasCapture() ||
+        views::MenuController::GetActiveInstance() ||
+        TabDragController::IsActive() ||
+        (controller && controller->IsResizing()) ||
+        !view_->GetProfile()->GetPrefs()->GetBoolean(
+            prefs::kVerticalTabsExpandOnHoverEnabled) ||
+        !loom->GetVisible() ||
+        loom->width() != magican::LeftLoomCoordinator::kFoldedWidth ||
+        !bounds.Contains(point)) {
+      tick_.Stop();
+      dwell_.Reset();
+      return;
+    }
+
+    const int inside_edge = base::i18n::IsRTL() ? bounds.x() : bounds.right();
+    const bool near_edge =
+        std::abs(point.x() - inside_edge) <=
+        GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+    if (!dwell_.Sample(point.x(), near_edge, base::TimeTicks::Now())) {
+      return;
+    }
+
+    tick_.Stop();
+    dwell_.Reset();
+    if (auto* tabs = view_->vertical_tab_strip_region_view_.get();
+        tabs && tabs->GetVisible()) {
+      tabs_lock_ =
+          tabs->GetExpandOnHoverLock(ExpandOnHoverLockType::kForceCollapse);
+    }
+    focus_before_peek_.SetView(view_->GetFocusManager()->GetFocusedView());
+    view_->left_loom_coordinator_->SetLoomPeeking(true);
+    view_->InvalidateLayout();
+  }
+
+  const raw_ref<BrowserView> view_;
+  std::unique_ptr<views::EventMonitor> monitor_;
+  base::RepeatingTimer tick_;
+  magican::RailHoverDwell dwell_;
+  std::unique_ptr<ExpandOnHoverLock> tabs_lock_;
+  views::ViewTracker focus_before_peek_;
+  bool suppress_loom_ = false;
+};
 
 // Implements the exclusive access context and bubble context.
 class BrowserView::ExclusiveAccessContextImpl
@@ -997,6 +1136,11 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
         *browser_, base::BindRepeating(&BrowserView::OnLeftLoomDocumentEvent,
                                        weak_ptr_factory_.GetWeakPtr())));
     left_loom_rail_->SetVisible(false);
+    left_loom_resize_ = AddChildView(std::make_unique<views::ResizeArea>(
+        static_cast<views::ResizeAreaDelegate*>(this)));
+    left_loom_resize_->SetVisible(false);
+    left_loom_resize_->GetViewAccessibility().SetName(u"Resize Loom");
+    left_loom_resize_->GetViewAccessibility().SetRole(ax::mojom::Role::kSlider);
   }
 #endif
 
@@ -1146,6 +1290,7 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
 }
 
 BrowserView::~BrowserView() {
+  left_loom_input_.reset();
   // Remove the layout manager to avoid dangling. This needs to be earlier than
   // other cleanups that destroy views referenced in the layout manager.
   SetLayoutManager(nullptr);
@@ -1190,6 +1335,7 @@ BrowserView::~BrowserView() {
   side_panel_content_transition_scrim_view_ = nullptr;
   vertical_tab_strip_region_view_ = nullptr;
   left_loom_rail_ = nullptr;
+  left_loom_resize_ = nullptr;
   vertical_tab_strip_background_blur_backdrop_ = nullptr;
   vertical_tab_strip_top_corner_ = nullptr;
   vertical_tab_strip_bottom_corner_ = nullptr;
@@ -1643,6 +1789,9 @@ void BrowserView::OnVerticalTabStripModeChanged(
         std::move(selection_state));
   }
 
+  if (left_loom_input_) {
+    left_loom_input_->Dismiss(/*restore_focus=*/false);
+  }
   if (controller->ShouldDisplayVerticalTabs()) {
     horizontal_tab_strip_region_view_->ResetTabStrip();
     vertical_tab_strip_region_view_->InitializeTabStrip();
@@ -1678,14 +1827,21 @@ void BrowserView::OnLeftLoomDocumentEvent(
       break;
     }
     case Event::kUnavailable:
+      if (left_loom_input_) {
+        left_loom_input_->Dismiss(/*restore_focus=*/false);
+      }
       left_loom_coordinator_->SetLoomAvailable(
           false, controller && controller->GetPreferredCollapsed());
       left_loom_dock_chosen_ = false;
       break;
     case Event::kExpand:
     case Event::kFold:
-      if (!left_loom_coordinator_->loom_available()) {
+      if (!left_loom_coordinator_->loom_available() ||
+          TabDragController::IsActive()) {
         return;
+      }
+      if (left_loom_input_) {
+        left_loom_input_->Dismiss(/*restore_focus=*/false);
       }
       left_loom_dock_chosen_ = true;
       left_loom_coordinator_->RequestLoomExpansion(event == Event::kExpand);
@@ -1720,7 +1876,34 @@ void BrowserView::ApplyLeftLoomDefault(const GURL& active_url) {
   }
 }
 
+bool BrowserView::FocusLeftLoom() {
+  if (!left_loom_rail_ || !left_loom_coordinator_->loom_available() ||
+      !left_loom_rail_->GetVisible() || IsFullscreen()) {
+    return false;
+  }
+  const auto* controller = tabs::VerticalTabStripStateController::From(browser_);
+  const int tabs_width =
+      controller && controller->ShouldDisplayVerticalTabs()
+          ? tabs::kVerticalTabStripCollapsedWidth
+          : 0;
+  const int panel_width =
+      side_panel_->GetVisible() ? side_panel_->GetPreferredSize().width() +
+                                     GetLayoutConstant(LayoutConstant::kSidePanelInset)
+                               : 0;
+  using Loom = magican::LeftLoomCoordinator;
+  if (width() - tabs_width - panel_width <
+      Loom::kPreferredPageWidth + Loom::kMinOpenWidth) {
+    return false;
+  }
+  OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
+  left_loom_rail_->RequestFocus();
+  return true;
+}
+
 void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
+  if (left_loom_input_ && left_loom_coordinator_->IsLoomPeeking()) {
+    left_loom_input_->Dismiss(/*restore_focus=*/false);
+  }
   left_loom_dock_chosen_ = left_loom_coordinator_->loom_available();
   left_loom_coordinator_->RequestTabsCollapse(collapse);
   UpdateLeftLoomTabCollapse();
@@ -1729,8 +1912,53 @@ void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
 
 void BrowserView::UpdateLeftLoomTabCollapse() {
   if (auto* controller = tabs::VerticalTabStripStateController::From(browser_)) {
+    using Loom = magican::LeftLoomCoordinator;
+    const int side_panel_width =
+        side_panel_->GetVisible() ? side_panel_->GetPreferredSize().width() : 0;
+    const bool fold_for_space =
+        left_loom_coordinator_->loom_available() &&
+        left_loom_coordinator_->dock() == Loom::Dock::kTabs &&
+        controller->ShouldDisplayVerticalTabs() && !controller->IsResizing() &&
+        !TabDragController::IsActive() && width() > 0 &&
+        width() < side_panel_width + Loom::kPreferredPageWidth +
+                      Loom::kFoldedWidth +
+                      tabs::kVerticalTabStripUncollapsedMinWidth;
     controller->SetCompanionRailCollapsed(
-        left_loom_coordinator_->ShouldFoldTabs());
+        !IsFullscreen() &&
+        (left_loom_coordinator_->ShouldFoldTabs() || fold_for_space));
+  }
+}
+
+void BrowserView::OnResize(int resize_amount, bool done_resizing) {
+  using Loom = magican::LeftLoomCoordinator;
+  if (!left_loom_rail_ || !left_loom_coordinator_->loom_available()) {
+    left_loom_resize_start_.reset();
+    return;
+  }
+  if (!left_loom_resize_start_) {
+    left_loom_resize_start_ = left_loom_rail_->width();
+  }
+  const int width = *left_loom_resize_start_ + resize_amount;
+  constexpr int kSnapWidth = (Loom::kFoldedWidth + Loom::kMinOpenWidth) / 2;
+  if (width >= kSnapWidth) {
+    left_loom_coordinator_->SetPreferredWidth(width);
+    if (left_loom_coordinator_->dock() != Loom::Dock::kLoom) {
+      OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
+    }
+    InvalidateLayout();
+  }
+  if (!done_resizing) {
+    return;
+  }
+  left_loom_resize_start_.reset();
+  PrefService* prefs = GetProfile()->GetPrefs();
+  if (width < kSnapWidth) {
+    left_loom_coordinator_->SetPreferredWidth(
+        prefs->GetInteger(prefs::kMagicanLeftLoomWidth));
+    OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kFold);
+  } else {
+    prefs->SetInteger(prefs::kMagicanLeftLoomWidth,
+                      left_loom_coordinator_->preferred_width());
   }
 }
 
@@ -4297,6 +4525,8 @@ void BrowserView::OnWidgetDestroying(views::Widget* widget) {
         base::NotFatalUntil::M162);
   widget_observation_.Reset();
 
+  left_loom_input_.reset();
+
   // Permanently suppress layout during teardown to avoid running layout on
   // destroying child views or widgets.
   suppress_layout_for_teardown_ = true;
@@ -4320,6 +4550,9 @@ void BrowserView::OnWidgetDestroying(views::Widget* widget) {
 
 void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                             bool active) {
+  if (!active && left_loom_input_) {
+    left_loom_input_->Dismiss(/*restore_focus=*/false);
+  }
   if (browser_->GetWindow()) {
     if (active) {
       if (restore_focus_on_activation_.has_value() &&
@@ -4341,6 +4574,10 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
 
 void BrowserView::OnWidgetBoundsChanged(views::Widget* widget,
                                         const gfx::Rect& new_bounds) {
+  if (left_loom_input_ && left_loom_coordinator_->IsLoomPeeking() &&
+      new_bounds.size() != last_widget_bounds_.size()) {
+    left_loom_input_->Dismiss(/*restore_focus=*/false);
+  }
   TryNotifyWindowBoundsChanged(new_bounds);
 }
 
@@ -5031,6 +5268,13 @@ void BrowserView::Layout(PassKey) {
     did_first_layout_while_top_controls_are_sliding_ = false;
   }
 
+  if (left_loom_coordinator_) {
+    if (IsFullscreen() && left_loom_input_ &&
+        left_loom_coordinator_->IsLoomPeeking()) {
+      left_loom_input_->Dismiss(/*restore_focus=*/false);
+    }
+    UpdateLeftLoomTabCollapse();
+  }
   LayoutSuperclass<views::View>(this);
 
   // TODO(jamescook): Why was this in the middle of layout code?
@@ -5259,6 +5503,7 @@ void BrowserView::AddedToWidget() {
   layout_views.horizontal_tab_strip_region_view =
       horizontal_tab_strip_region_view_;
   layout_views.left_loom_rail = left_loom_rail_;
+  layout_views.left_loom_resize = left_loom_resize_;
   layout_views.left_loom_coordinator = left_loom_coordinator_.get();
   layout_views.vertical_tab_strip_region_view = vertical_tab_strip_region_view_;
   layout_views.vertical_tab_strip_background_blur_backdrop =
@@ -5331,6 +5576,7 @@ void BrowserView::AddedToWidget() {
 
   initialized_ = true;
   if (left_loom_rail_) {
+    left_loom_input_ = std::make_unique<LeftLoomInput>(*this);
     magican::LoadLeftLoomDocument(*left_loom_rail_);
   }
 }
@@ -5413,6 +5659,26 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
     return true;
   }
 #endif
+
+  if (left_loom_coordinator_ && accelerator.key_code() == ui::VKEY_L &&
+      (accelerator.modifiers() & ~ui::EF_IS_REPEAT) ==
+          (ui::EF_PLATFORM_ACCELERATOR | ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN)) {
+    if (accelerator.IsRepeat()) {
+      return true;
+    }
+    using Loom = magican::LeftLoomCoordinator;
+    if (left_loom_rail_->GetVisible() &&
+        left_loom_coordinator_->dock() == Loom::Dock::kLoom &&
+        left_loom_rail_->width() >= Loom::kMinOpenWidth) {
+      OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kFold);
+      if (auto* page = GetActiveContentsWebView()) {
+        page->RequestFocus();
+      }
+    } else if (!FocusLeftLoom()) {
+      magican::DoorsHost::Toggle(browser_);
+    }
+    return true;
+  }
 
   int command_id;
   // Though AcceleratorManager should not send unknown |accelerator| to us, it's
@@ -5804,6 +6070,13 @@ void BrowserView::RequestFullscreen(bool fullscreen, int64_t display_id) {
 void BrowserView::LoadAccelerators() {
   views::FocusManager* focus_manager = GetFocusManager();
   CHECK(focus_manager, base::NotFatalUntil::M162);
+
+  if (left_loom_coordinator_) {
+    focus_manager->RegisterAccelerator(
+        ui::Accelerator(ui::VKEY_L, ui::EF_PLATFORM_ACCELERATOR |
+                                      ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN),
+        ui::AcceleratorManager::kNormalPriority, this);
+  }
 
   // Let's fill our own accelerator table.
   const bool is_app_mode = IsRunningInForcedAppMode();

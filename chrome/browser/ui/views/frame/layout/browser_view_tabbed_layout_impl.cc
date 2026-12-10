@@ -568,6 +568,22 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
         std::max(layout.min_content_width, toolbar_minimum_width);
   }
 
+  if (views().left_loom_coordinator &&
+      views().left_loom_coordinator->loom_available() &&
+      layout.vertical_tab_strip_collapsed_state ==
+          VerticalTabStripCollapsedState::kExpanded &&
+      !is_fullscreen(layout_data_->window_state)) {
+    using Loom = magican::LeftLoomCoordinator;
+    const int remaining_for_tabs =
+        params.visual_client_area.width() - preferred_side_panel_width -
+        layout.side_panel_padding - Loom::kPreferredPageWidth -
+        Loom::kFoldedWidth;
+    preferred_vertical_tab_strip_width =
+        std::max(min_vertical_tab_strip_width,
+                 std::min(preferred_vertical_tab_strip_width,
+                          remaining_for_tabs));
+  }
+
   // Start with the minimum values for each element.
   layout.vertical_tab_strip_width = min_vertical_tab_strip_width;
   layout.side_panel_width = min_side_panel_width;
@@ -1211,10 +1227,24 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
   // side panel on their native geometry.
   if (IsParentedTo(views().left_loom_rail, views().browser_view)) {
     const int loom_width = horizontal_layout.left_loom_width;
+    const int painted_width =
+        views().left_loom_coordinator
+            ? views().left_loom_coordinator->PaintedWidth(
+                  loom_width, params.visual_client_area.width())
+            : loom_width;
     const gfx::Rect bounds(params.visual_client_area.x(),
-                           params.visual_client_area.y(), loom_width,
+                           params.visual_client_area.y(), painted_width,
                            params.visual_client_area.height());
     layout.AddChild(views().left_loom_rail, bounds, loom_width > 0);
+    if (IsParentedTo(views().left_loom_resize, views().browser_view)) {
+      constexpr int kResizeHandleWidth = 6;
+      const bool show_handle = loom_width > 0 && painted_width == loom_width;
+      layout.AddChild(
+          views().left_loom_resize,
+          gfx::Rect(bounds.right() - kResizeHandleWidth, bounds.y(),
+                    kResizeHandleWidth, bounds.height()),
+          show_handle);
+    }
     params.InsetHorizontal(loom_width, /*leading=*/true);
     InsetHorizontal(unclipped_contents_region, loom_width, /*leading=*/true);
   }

@@ -41,6 +41,7 @@ class DoorsHost : public views::WidgetDelegate,
                   public content::WebContentsObserver {
  public:
   static void Show(BrowserWindowInterface* browser);
+  static void Toggle(BrowserWindowInterface* browser);
 
   static DoorsHost* GetForTesting(BrowserWindowInterface* browser);
   const GURL& document_url_for_testing() const { return document_url_; }

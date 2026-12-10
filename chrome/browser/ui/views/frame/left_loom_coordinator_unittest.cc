@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 
+#include "chrome/browser/ui/views/frame/rail_hover_dwell.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican {
@@ -74,6 +75,40 @@ TEST(LeftLoomCoordinatorTest, RailWidthPreservesPageBudgetAndDockChoice) {
 
   coordinator.SetPreferredWidth(100);
   EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 220);
+}
+
+TEST(LeftLoomCoordinatorTest, PeekPreservesReservedWidth) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  EXPECT_EQ(coordinator.dock(), Dock::kTabs);
+  const int reserved = coordinator.ReservedWidth(840, 200);
+  EXPECT_EQ(reserved, 58);
+
+  coordinator.SetLoomPeeking(true);
+  EXPECT_EQ(coordinator.dock(), Dock::kTabs);
+  EXPECT_EQ(coordinator.ReservedWidth(840, 200), reserved);
+  EXPECT_EQ(coordinator.PaintedWidth(reserved, 840), 262);
+  EXPECT_EQ(coordinator.PaintedWidth(reserved, 200), 200);
+  EXPECT_EQ(coordinator.PaintedWidth(0, 0), 0);
+
+  coordinator.SetLoomPeeking(false);
+  EXPECT_EQ(coordinator.PaintedWidth(reserved, 840), reserved);
+}
+
+TEST(RailHoverDwellTest, NativeDwellAndInsideEdgeDelay) {
+  RailHoverDwell dwell;
+  const base::TimeTicks start = base::TimeTicks() + base::Seconds(1);
+  EXPECT_FALSE(dwell.Sample(30, false, start));
+  EXPECT_FALSE(dwell.Sample(30, false, start + base::Milliseconds(40)));
+  EXPECT_FALSE(dwell.Sample(50, false, start + base::Milliseconds(51)));
+  EXPECT_FALSE(dwell.Sample(32, true, start + base::Milliseconds(200)));
+  EXPECT_TRUE(dwell.Sample(32, true, start + base::Milliseconds(201)));
+
+  dwell.Reset();
+  EXPECT_FALSE(dwell.Sample(32, false, start));
+  EXPECT_FALSE(dwell.Sample(32, false, start + base::Milliseconds(60)));
+  EXPECT_TRUE(dwell.Sample(32, false, start + base::Milliseconds(70)));
 }
 
 }  // namespace
