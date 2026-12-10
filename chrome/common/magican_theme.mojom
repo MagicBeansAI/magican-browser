@@ -15,7 +15,7 @@ interface MagicanThemeObserver {
 };
 
 interface MagicanTheme {
-  Probe() => (bool admitted);
+  Probe() => (bool admitted, bool is_picker);
   SetTheme(string theme_id);
   // `motion` is "full", "calm", or "still". Token keys are the theme-sync
   // names. The browser and the helper both bound the map.
@@ -26,6 +26,7 @@ interface MagicanTheme {
   // Only the browser-owned picker may change a window preview.
   PreviewTheme(string theme_id);
   ClearPreview();
+  ApplyPickerTheme(string theme_id, string auto_family) => (bool saved);
   ClosePicker();
   ReportPickerHeight(int32 height);
 };

@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/command_line.h"
@@ -15,6 +16,8 @@
 #include "base/functional/bind.h"
 #include "base/memory/self_deleting.h"
 #include "base/scoped_observation.h"
+#include "base/strings/escape.h"
+#include "base/strings/string_util.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/helpers/helper_appearance.h"
@@ -51,13 +54,14 @@ GURL ResolvedUiOrigin() {
 }
 
 ThemePickerSession* OwnedPicker(content::RenderFrameHost& frame) {
-  const GURL& url = frame.GetLastCommittedURL();
-  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanThemePicker) ||
-      !IsThemePickerUrl(url)) {
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanThemePicker)) {
     return nullptr;
   }
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
-  auto* session = contents ? PickerSessionForContents(*contents) : nullptr;
+  if (!contents || contents->GetPrimaryMainFrame() != &frame) {
+    return nullptr;
+  }
+  auto* session = PickerSessionForContents(*contents);
   return session && session->Owns(*contents) ? session : nullptr;
 }
 
@@ -82,12 +86,23 @@ bool IsAdmittedThemeDocument(content::RenderFrameHost& frame) {
   const GURL& url = frame.GetLastCommittedURL();
   if (!url.is_valid() ||
       (!url.SchemeIsHTTPOrHTTPS() && !chrome::IsPackagedMagicanUiUrl(url)) ||
-      url.has_username() ||
-      url.has_password()) {
+      url.has_username() || url.has_password()) {
     return false;
   }
   return url::Origin::Create(ResolvedUiOrigin()).IsSameOriginWith(url) ||
-         OwnedPicker(frame);
+         (IsThemePickerUrl(url) && OwnedPicker(frame));
+}
+
+bool IsAdmittedLegacyThemeWriter(content::RenderFrameHost& frame) {
+  if (!IsAdmittedThemeDocument(frame)) {
+    return false;
+  }
+  // The gallery can be served with a trailing slash, query, fragment or an
+  // escaped path. Keep it out of the legacy write APIs even in a regular tab.
+  const std::string path = base::UnescapeURLComponent(
+      frame.GetLastCommittedURL().path(), base::UnescapeRule::NORMAL);
+  return base::TrimString(std::string_view(path), "/", base::TRIM_TRAILING) !=
+         "/theme-picker";
 }
 
 class ThemeCallLimiter {
@@ -124,11 +139,14 @@ class ThemeDocument final
   ~ThemeDocument() override = default;
 
   void Probe(ProbeCallback reply) override {
-    std::move(reply).Run(IsAdmittedThemeDocument(render_frame_host()));
+    auto& frame = render_frame_host();
+    const bool admitted = IsAdmittedThemeDocument(frame);
+    std::move(reply).Run(admitted, admitted && OwnedPicker(frame));
   }
 
   void SetTheme(const std::string& theme_id) override {
-    if (!IsAdmittedThemeDocument(render_frame_host()) || !limiter_.Allow()) {
+    if (!IsAdmittedLegacyThemeWriter(render_frame_host()) ||
+        !limiter_.Allow()) {
       return;
     }
     Profile* profile =
@@ -143,11 +161,11 @@ class ThemeDocument final
 
   // The admitted page's computed tokens and saved motion level. This does
   // not change the frame theme. The helper stores the snapshot for the Orb.
-  void PublishAppearance(
-      const std::string& name,
-      const base::flat_map<std::string, std::string>& tokens,
-      const std::string& motion) override {
-    if (!IsAdmittedThemeDocument(render_frame_host()) || !limiter_.Allow()) {
+  void PublishAppearance(const std::string& name,
+                         const base::flat_map<std::string, std::string>& tokens,
+                         const std::string& motion) override {
+    if (!IsAdmittedLegacyThemeWriter(render_frame_host()) ||
+        !limiter_.Allow()) {
       return;
     }
     if (!HasPreview() &&
@@ -163,16 +181,16 @@ class ThemeDocument final
     if (IsAdmittedThemeDocument(render_frame_host()) && limiter_.Allow()) {
       auto* profile =
           Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
-      preference = ReadAppearance(*profile);
+      preference = ReadAppearance(
+          *profile,
+          /*include_frame=*/OwnedPicker(render_frame_host()) != nullptr);
     }
     std::move(reply).Run(preference.theme, preference.auto_family);
   }
 
   void SetPreference(const std::string& theme_id,
                      const std::string& auto_family) override {
-    if (!IsAdmittedThemeDocument(render_frame_host()) ||
-        (IsThemePickerUrl(render_frame_host().GetLastCommittedURL()) &&
-         !OwnedPicker(render_frame_host())) ||
+    if (!IsAdmittedLegacyThemeWriter(render_frame_host()) ||
         !limiter_.Allow()) {
       return;
     }
@@ -195,6 +213,24 @@ class ThemeDocument final
     if (auto* session = AdmittedPicker()) {
       session->Clear();
     }
+  }
+
+  void ApplyPickerTheme(const std::string& theme_id,
+                        const std::string& auto_family,
+                        ApplyPickerThemeCallback reply) override {
+    if (!AdmittedPicker() || !limiter_.Allow()) {
+      std::move(reply).Run(false);
+      return;
+    }
+    auto* profile =
+        Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
+    const bool saved = SaveAppearance(*profile, theme_id, auto_family);
+    if (saved) {
+      if (auto* session = AdmittedPicker()) {
+        session->Clear();
+      }
+    }
+    std::move(reply).Run(saved);
   }
 
   void ClosePicker() override {

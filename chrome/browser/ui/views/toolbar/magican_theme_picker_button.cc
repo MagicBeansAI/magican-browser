@@ -145,10 +145,13 @@ class ThemePickerBubble final : private content::WebContentsObserver {
     if (!handle->IsInPrimaryMainFrame()) {
       return;
     }
-    if (loading_ || !IsThemePickerUrl(handle->GetURL())) {
+    // The packaged app records its history state during hydration. Keep the
+    // current document alive when that update preserves the exact picker URL.
+    if (!IsThemePickerUrl(handle->GetURL()) ||
+        (started_initial_load_ && !handle->IsSameDocument())) {
       BeginClosing();
     }
-    loading_ = true;
+    started_initial_load_ = true;
   }
 
   void DidFinishNavigation(content::NavigationHandle* handle) override {
@@ -209,7 +212,7 @@ class ThemePickerBubble final : private content::WebContentsObserver {
   std::unique_ptr<views::Widget> widget_;
   std::unique_ptr<ThemePickerSession> session_;
   int requested_height_ = kPickerHeight;
-  bool loading_ = false;
+  bool started_initial_load_ = false;
   bool closing_ = false;
   base::WeakPtrFactory<ThemePickerBubble> weak_factory_{this};
 };

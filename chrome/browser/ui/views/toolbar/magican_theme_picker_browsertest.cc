@@ -28,6 +28,7 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/no_renderer_crashes_assertion.h"
+#include "content/public/test/test_navigation_observer.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/color/color_provider_key.h"
 #include "ui/events/keycodes/keyboard_codes.h"
@@ -49,10 +50,6 @@ class PickerTestDocument : public content::URLDataSource {
   void StartDataRequest(const GURL& url,
                         const content::WebContents::Getter& getter,
                         GotDataCallback reply) override {
-    if (!IsThemePickerUrl(url)) {
-      std::move(reply).Run(nullptr);
-      return;
-    }
     std::move(reply).Run(base::MakeRefCounted<base::RefCountedString>(
         "<!doctype html><meta charset=utf-8><title>Theme test</title>"));
   }
@@ -84,7 +81,7 @@ class ThemePickerBrowserTest : public InProcessBrowserTest {
     return ThemePickerSession::Get(browser()->GetUnownedUserDataHost());
   }
 
-  void OpenAndPreview() {
+  void OpenPicker() {
     ASSERT_FALSE(session());
     browser_view()->ToggleMagicanThemePicker();
     ASSERT_TRUE(session());
@@ -92,19 +89,29 @@ class ThemePickerBrowserTest : public InProcessBrowserTest {
     ASSERT_TRUE(contents);
     ASSERT_TRUE(content::WaitForLoadStop(contents));
     ASSERT_TRUE(IsThemePickerUrl(contents->GetLastCommittedURL()));
-    ASSERT_EQ(true, content::EvalJs(contents, R"(
-      new Promise(resolve => {
-        if (window.magican?.theme?.previewTheme) resolve(true);
-        else window.addEventListener('magicanthemeready', () => resolve(true),
-                                     {once: true});
-      });
-    )"));
+    ASSERT_NO_FATAL_FAILURE(WaitForThemeBridge(contents));
+    ASSERT_EQ(true, content::EvalJs(contents, "window.magican.theme.isPicker"));
+  }
+
+  void OpenAndPreview() {
+    ASSERT_NO_FATAL_FAILURE(OpenPicker());
+    auto* contents = session()->picker_for_testing();
     ASSERT_TRUE(content::ExecJs(
         contents, "window.magican.theme.previewTheme('sorbet-dark');"));
     ASSERT_TRUE(base::test::RunUntil([&] {
       return session() && session()->palette() &&
              session()->palette()->id == "sorbet-dark";
     }));
+  }
+
+  void WaitForThemeBridge(content::WebContents* contents) {
+    ASSERT_EQ(true, content::EvalJs(contents, R"(
+      new Promise(resolve => {
+        if (window.magican?.theme) resolve(true);
+        else window.addEventListener('magicanthemeready', () => resolve(true),
+                                     {once: true});
+      });
+    )"));
   }
 
  private:
@@ -120,13 +127,77 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, CommitClearsPreview) {
   EXPECT_EQ(committed.color_mode, preview.color_mode);
   auto* prefs = browser()->GetProfile()->GetPrefs();
   EXPECT_EQ(kDefaultThemeId, prefs->GetString(kThemeIdPref));
-  ASSERT_TRUE(content::ExecJs(
-      session()->picker_for_testing(),
-      "window.magican.theme.setPreference('sorbet-dark', '');"));
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return session() && !session()->palette() &&
-           prefs->GetString(kThemeIdPref) == "sorbet-dark";
-  }));
+  EXPECT_EQ(kDefaultThemeId,
+            content::EvalJs(session()->picker_for_testing(), R"(
+              window.magican.theme.getPreference().then(value => value.theme);
+            )"));
+  ASSERT_EQ(true,
+            content::EvalJs(
+                session()->picker_for_testing(),
+                "window.magican.theme.applyPickerTheme('sorbet-dark', '');"));
+  ASSERT_TRUE(session());
+  EXPECT_FALSE(session()->palette());
+  EXPECT_EQ("sorbet-dark", prefs->GetString(kThemeIdPref));
+}
+
+IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, InvalidApplyReturnsFalse) {
+  ASSERT_NO_FATAL_FAILURE(OpenAndPreview());
+  auto* contents = session()->picker_for_testing();
+  EXPECT_EQ(false, content::EvalJs(contents, R"(
+    window.magican.theme.applyPickerTheme('unknown-theme', '');
+  )"));
+  EXPECT_EQ(kDefaultThemeId,
+            browser()->GetProfile()->GetPrefs()->GetString(kThemeIdPref));
+  ASSERT_TRUE(session());
+  ASSERT_TRUE(session()->palette());
+  EXPECT_EQ("sorbet-dark", session()->palette()->id);
+  ASSERT_TRUE(
+      content::ExecJs(contents, "window.magican.theme.clearPreview();"));
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return session() && !session()->palette(); }));
+}
+
+IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest,
+                       GalleryTabsCannotApplyPickerThemes) {
+  auto* contents = browser_view()->GetActiveWebContents();
+  ASSERT_TRUE(contents);
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  for (const char* path :
+       {"/theme-picker", "/theme-picker/", "/theme-picker?from=tab",
+        "/theme-picker#gallery", "/%74heme-picker"}) {
+    SCOPED_TRACE(path);
+    ASSERT_TRUE(content::NavigateToURL(contents, origin.Resolve(path)));
+    ASSERT_NO_FATAL_FAILURE(WaitForThemeBridge(contents));
+    EXPECT_EQ(true, content::EvalJs(contents, R"(
+      (() => {
+        const theme = window.magican.theme;
+        return theme.isPicker === false &&
+          ['applyPickerTheme', 'previewTheme', 'clearPreview', 'closePicker',
+           'reportPickerHeight'].every(method => !(method in theme));
+      })();
+    )"));
+    // Existing Settings methods must not allow the read-only route to write.
+    EXPECT_EQ("", content::EvalJs(contents, R"(
+      (async () => {
+        const theme = window.magican.theme;
+        theme.setTheme('sorbet-dark');
+        theme.setPreference('sorbet-dark', '');
+        return (await theme.getPreference()).theme;
+      })();
+    )"));
+    EXPECT_EQ(kDefaultThemeId,
+              browser()->GetProfile()->GetPrefs()->GetString(kThemeIdPref));
+  }
+
+  ASSERT_TRUE(content::NavigateToURL(contents, origin.Resolve("/settings")));
+  ASSERT_NO_FATAL_FAILURE(WaitForThemeBridge(contents));
+  EXPECT_EQ("sorbet-dark", content::EvalJs(contents, R"(
+    (async () => {
+      const theme = window.magican.theme;
+      theme.setPreference('sorbet-dark', '');
+      return (await theme.getPreference()).theme;
+    })();
+  )"));
 }
 
 IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest,
@@ -155,6 +226,24 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] { return !session(); }));
   EXPECT_EQ(kDefaultThemeId,
             browser()->GetProfile()->GetPrefs()->GetString(kThemeIdPref));
+}
+
+IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, HydrationKeepsPickerOpen) {
+  ASSERT_NO_FATAL_FAILURE(OpenPicker());
+  auto* contents = session()->picker_for_testing();
+  content::TestNavigationObserver navigation(contents);
+  navigation.set_wait_event(
+      content::TestNavigationObserver::WaitEvent::kNavigationFinished);
+  ASSERT_TRUE(content::ExecJs(contents, "history.replaceState({}, '');"));
+  navigation.Wait();
+  ASSERT_TRUE(session());
+  EXPECT_TRUE(navigation.last_navigation_succeeded());
+  ASSERT_TRUE(content::ExecJs(
+      contents, "window.magican.theme.previewTheme('sorbet-dark');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return session() && session()->palette() &&
+           session()->palette()->id == "sorbet-dark";
+  }));
 }
 
 IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, NavigationClearsPreview) {

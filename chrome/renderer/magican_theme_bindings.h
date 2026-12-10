@@ -21,8 +21,8 @@ class Arguments;
 
 namespace magican {
 
-// Installs window.magican.theme.setTheme after the browser admits the
-// document. Does not replace an existing window.magican object.
+// Installs window.magican.theme after the browser admits the document.
+// The browser also determines whether to expose the picker controls.
 class ThemeBindings final : public content::RenderFrameObserver,
                             public chrome::mojom::MagicanThemeObserver {
  public:
@@ -41,7 +41,7 @@ class ThemeBindings final : public content::RenderFrameObserver,
   void OnPreviewChanged(const std::string& theme_id) override;
 
   void Probe();
-  void Install(bool admitted);
+  void Install(bool admitted, bool is_picker);
   void SetTheme(gin::Arguments* arguments);
   void PublishAppearance(gin::Arguments* arguments);
   void GetPreference(gin::Arguments* arguments);
@@ -50,6 +50,8 @@ class ThemeBindings final : public content::RenderFrameObserver,
                            const std::string& auto_family);
   void SetPreference(gin::Arguments* arguments);
   void PickerCommand(gin::Arguments* arguments);
+  void ApplyPickerTheme(gin::Arguments* arguments);
+  void ReplyWithPickerSave(v8::Global<v8::Function> callback, bool saved);
 
   bool installed_ = false;
   mojo::Remote<chrome::mojom::MagicanTheme> remote_;
