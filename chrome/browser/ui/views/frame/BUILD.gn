@@ -5,6 +5,7 @@
 import("//build/config/features.gni")
 import("//build/config/ozone.gni")
 import("//build/config/ui.gni")
+import("//chrome/common/magican_browser_ui.gni")
 import("//extensions/buildflags/buildflags.gni")
 
 assert(!is_android)
@@ -770,6 +771,7 @@ source_set("left_loom_web_view") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/navigator",
+    "//chrome/common",
     "//chrome/common:magican_ui_origin",
     "//content/public/browser",
     "//ui/base",
@@ -2290,6 +2292,9 @@ source_set("browser_tests") {
 
   if (is_mac || is_linux) {
     sources += [ "left_loom_browsertest.cc" ]
+    if (magican_browser_ui_assets_dir != "") {
+      defines += [ "MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS" ]
+    }
   }
 
   deps = [
@@ -2331,6 +2336,13 @@ source_set("browser_tests") {
     "//ui/base:data_exchange",
     "//ui/base:ozone_buildflags",
   ]
+
+  if (is_mac || is_linux) {
+    deps += [
+      "//chrome/browser/ui:browser_element_identifiers",
+      "//ui/views:test_support",
+    ]
+  }
 
   if (use_ozone) {
     deps += [ "//ui/ozone" ]

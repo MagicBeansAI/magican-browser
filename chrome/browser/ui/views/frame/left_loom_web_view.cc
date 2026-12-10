@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -16,16 +17,19 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/page_navigator.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/views/view_utils.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC)
@@ -74,6 +78,9 @@ class LeftLoomWebView : public views::WebView {
     if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted()) {
       return;
     }
+    if (!handle->IsSameDocument()) {
+      document_docked_.reset();
+    }
     if (handle->IsErrorPage() || !IsLoomDocument(handle->GetURL()) ||
         !handle->IsSameDocument()) {
       on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
@@ -101,6 +108,8 @@ class LeftLoomWebView : public views::WebView {
       on_event_.Run(LeftLoomDocumentEvent::kExpand);
     } else if (fragment == "fold") {
       on_event_.Run(LeftLoomDocumentEvent::kFold);
+    } else if (fragment == "toggle") {
+      on_event_.Run(LeftLoomDocumentEvent::kToggle);
     } else if (fragment == "unavailable") {
       on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
     }
@@ -108,7 +117,28 @@ class LeftLoomWebView : public views::WebView {
 
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override {
+    document_docked_.reset();
     on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
+  }
+
+  void SetDocumentDocked(bool docked) {
+    if (document_docked_ == docked || !web_contents()) {
+      return;
+    }
+    auto* frame = web_contents()->GetPrimaryMainFrame();
+    if (!frame || !frame->IsRenderFrameLive() ||
+        !IsLoomDocument(frame->GetLastCommittedURL())) {
+      return;
+    }
+    document_docked_ = docked;
+    // This presentation hint carries no authority. The native dock owns the
+    // meaning of a toggle even if the document has not painted this state yet.
+    frame->ExecuteJavaScriptInIsolatedWorld(
+        docked ? u"document.documentElement?.setAttribute("
+                 u"'data-magican-loom-docked', '')"
+               : u"document.documentElement?.removeAttribute("
+                 u"'data-magican-loom-docked')",
+        {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
   }
 
   content::WebContents* OpenURLFromTab(
@@ -165,6 +195,7 @@ class LeftLoomWebView : public views::WebView {
 
   const raw_ref<BrowserWindowInterface> browser_;
   base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event_;
+  std::optional<bool> document_docked_;
   base::WeakPtrFactory<LeftLoomWebView> weak_factory_{this};
 };
 
@@ -213,6 +244,12 @@ void LoadLeftLoomDocument(views::WebView& view) {
   // Set the tag before the first navigation so both throttle paths see it.
   LeftLoomTag::CreateForWebContents(view.GetWebContents(url));
   view.LoadInitialURL(url, views::WebView::HttpsUpgradePolicy::kNoUpgrade);
+}
+
+void SetLeftLoomDocumentDocked(views::WebView& view, bool docked) {
+  if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
+    loom->SetDocumentDocked(docked);
+  }
 }
 
 void MaybeAddLeftLoomNavigationThrottle(

@@ -2,12 +2,18 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 
+#include "base/memory/ref_counted.h"
+#include "base/memory/ref_counted_memory.h"
+#include "base/run_loop.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
@@ -27,6 +33,7 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -43,12 +50,31 @@
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
+#include "ui/views/interaction/element_tracker_views.h"
+#include "ui/views/test/button_test_api.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
 namespace magican {
 namespace {
+
+class DockContractDocument : public content::URLDataSource {
+ public:
+  std::string GetSource() override {
+    return std::string(chrome::kPackagedMagicanUiOrigin) + "/";
+  }
+
+  void StartDataRequest(const GURL&,
+                        const content::WebContents::Getter&,
+                        GotDataCallback reply) override {
+    std::move(reply).Run(base::MakeRefCounted<base::RefCountedString>(
+        "<!doctype html><meta charset=utf-8><title>Loom contract</title>"));
+  }
+
+  std::string GetMimeType(const GURL&) override { return "text/html"; }
+  bool ShouldServeMimeTypeAsContentTypeHeader() override { return true; }
+};
 
 class LeftLoomBrowserTest : public InProcessBrowserTest {
  public:
@@ -79,6 +105,24 @@ class LeftLoomBrowserTest : public InProcessBrowserTest {
     ASSERT_TRUE(content::ExecJs(contents, "location.replace('#fold/still');"));
     ASSERT_TRUE(base::test::RunUntil(
         [&] { return loom()->width() == LeftLoomCoordinator::kFoldedWidth; }));
+  }
+
+  void CheckDockToggleFromPeek(bool packaged);
+
+  void WaitForShippedChevronWidth(bool expanded) {
+    ASSERT_EQ(true, content::EvalJs(loom()->web_contents(), content::JsReplace(
+        R"JS(
+          (async () => {
+            const deadline = performance.now() + 5000;
+            while (document.getElementById('loom-dock-toggle')
+                ?.getAttribute('aria-expanded') !== $1) {
+              if (performance.now() > deadline) return false;
+              await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            return true;
+          })()
+        )JS",
+        expanded ? "true" : "false")));
   }
 
   void ShowRightThread() {
@@ -160,6 +204,147 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     widget->CloseNow();
   }
 }
+
+void LeftLoomBrowserTest::CheckDockToggleFromPeek(bool packaged) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  auto* view = browser_view();
+  auto* widget = view->GetWidget();
+  widget->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  auto* controller = tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(controller);
+  controller->SetVerticalTabsEnabled(true);
+  ASSERT_TRUE(loom());
+  auto* contents = loom()->web_contents();
+  ASSERT_TRUE(contents);
+  if (packaged) {
+    ASSERT_TRUE(content::WaitForLoadStop(contents));
+    ASSERT_TRUE(content::ExecJs(contents, R"JS(
+      (async () => {
+        const until = async (condition) => {
+          const deadline = performance.now() + 5000;
+          while (!condition()) {
+            if (performance.now() > deadline) throw Error('Loom did not render');
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+        };
+        // Wait for the shipped route to mount. Its real refresh and readiness
+        // logic run against these scoped engine replies.
+        await until(() => document.querySelector('.loom-unavailable'));
+        window.fetch = async (input) => {
+          const target = input instanceof Request ? input.url : input;
+          const path = new URL(target, location.href).pathname;
+          if (path === '/api/magician/v2/auth/session') {
+            return Response.json({principal:'loom-test', workspace:'test-space'});
+          }
+          if (path === '/api/magician/v2/ui/preferences') {
+            return Response.json({display_mode:'work'});
+          }
+          return new Response(null, {status:503});
+        };
+        const key = 'magician:auth:scoped-bearer';
+        localStorage.setItem(key, 'loom-browser-test');
+        window.dispatchEvent(new StorageEvent('storage', {key}));
+        await until(() => document.getElementById('loom-dock-toggle'));
+      })()
+    )JS"));
+  } else {
+    content::URLDataSource::Add(browser()->GetProfile(),
+                                std::make_unique<DockContractDocument>());
+    ASSERT_TRUE(content::NavigateToURL(
+        contents, GURL("chrome-untrusted://magican-app/loom?left-loom=1")));
+    ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+    // This case only tests Chromium's documented fragment contract.
+    ASSERT_TRUE(content::ExecJs(contents, R"JS(
+      const chevron = document.createElement('button');
+      chevron.id = 'loom-contract-toggle';
+      chevron.textContent = 'Toggle Loom';
+      chevron.style.cssText = 'position:fixed;inset:0 auto auto 8px;z-index:999';
+      chevron.onclick = () => location.replace('#toggle/still');
+      document.body.append(chevron);
+    )JS"));
+  }
+  const std::string_view toggle_id =
+      packaged ? "loom-dock-toggle" : "loom-contract-toggle";
+  auto* tabs_view = view->vertical_tab_strip_region_view_for_testing();
+  ASSERT_TRUE(tabs_view);
+  controller->RequestCollapse(false);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !controller->IsCollapsed() &&
+           tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth &&
+           loom()->width() == LeftLoomCoordinator::kFoldedWidth;
+  }));
+  ASSERT_FALSE(controller->GetPreferredCollapsed());
+  ASSERT_FALSE(tabs_view->IsExpandedOnHover());
+  auto* init = BrowserInitState::From(browser());
+  ASSERT_TRUE(init);
+  ASSERT_EQ("tabs", init->left_loom_dock());
+  if (packaged) {
+    ASSERT_NO_FATAL_FAILURE(WaitForShippedChevronWidth(/*expanded=*/false));
+  }
+
+  const int pinned_tabs_width = tabs_view->width();
+  const auto chevron_position =
+      content::GetCenterCoordinatesOfElementWithId(contents, toggle_id);
+  view->OpenLeftLoomPeekForTesting();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return loom()->width() == LeftLoomCoordinator::kDefaultWidth;
+  }));
+  ASSERT_EQ(pinned_tabs_width, tabs_view->width());
+  if (packaged) {
+    ASSERT_NO_FATAL_FAILURE(WaitForShippedChevronWidth(/*expanded=*/true));
+    EXPECT_EQ("Open Loom", content::EvalJs(contents, R"JS(
+      document.querySelector('#loom-dock-toggle').getAttribute('aria-label')
+    )JS"));
+  }
+  EXPECT_EQ(false, content::EvalJs(contents, R"JS(
+    document.documentElement.hasAttribute('data-magican-loom-docked')
+  )JS"));
+  EXPECT_EQ(chevron_position, content::GetCenterCoordinatesOfElementWithId(
+                                  contents, toggle_id));
+
+  content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(contents);
+  content::SimulateMouseClickOrTapElementWithId(contents, toggle_id);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return init->left_loom_dock() == "loom" && controller->IsCollapsed() &&
+           tabs_view->width() == tabs::kVerticalTabStripCollapsedWidth &&
+           loom()->width() == LeftLoomCoordinator::kDefaultWidth;
+  }));
+  view->MoveLeftRailPointerForTesting(
+      view->GetContentsView()->GetBoundsInScreen().CenterPoint());
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ("loom", init->left_loom_dock());
+  EXPECT_EQ(LeftLoomCoordinator::kDefaultWidth, loom()->width());
+  EXPECT_EQ(tabs::kVerticalTabStripCollapsedWidth, tabs_view->width());
+  EXPECT_FALSE(controller->GetPreferredCollapsed());
+  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
+    document.documentElement.hasAttribute('data-magican-loom-docked')
+  )JS"));
+
+  auto* expand_tabs = views::ElementTrackerViews::GetInstance()
+                          ->GetUniqueViewAs<views::LabelButton>(
+                              kVerticalTabStripCollapseButtonElementId,
+                              views::ElementTrackerViews::GetContextForWidget(
+                                  widget));
+  ASSERT_TRUE(expand_tabs);
+  views::test::ButtonTestApi(expand_tabs).NotifyDefaultMouseClick();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return init->left_loom_dock() == "tabs" && !controller->IsCollapsed() &&
+           tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth &&
+           loom()->width() == LeftLoomCoordinator::kFoldedWidth;
+  }));
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, DockToggleFragmentPinsAPeekingLoom) {
+  CheckDockToggleFromPeek(/*packaged=*/false);
+}
+
+#if defined(MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS)
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       ShippedChevronPinsLoomEvenWhenItIsAlreadyPeeking) {
+  CheckDockToggleFromPeek(/*packaged=*/true);
+}
+#endif
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
                        LoomChevronFoldsTabsBeforeTheyCanPeekAgain) {

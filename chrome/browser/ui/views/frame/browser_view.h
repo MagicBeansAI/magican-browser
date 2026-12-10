@@ -297,6 +297,7 @@ class BrowserView : public BrowserWindow,
   std::optional<base::TimeDelta> LeftRailAnimationDuration(bool peek) const;
   views::WebView* left_loom_rail_for_testing() { return left_loom_rail_; }
   void OpenLeftLoomPeekForTesting();
+  void MoveLeftRailPointerForTesting(const gfx::Point& point_in_screen);
 
   // Test only function. When the VerticalTabs feature is enabled,
   // `vertical_tab_strip_container_` will have a value for normal tabbed
