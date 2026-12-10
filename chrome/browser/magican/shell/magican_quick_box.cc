@@ -20,6 +20,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/permissions/permission_request_manager.h"
@@ -219,6 +220,7 @@ bool MagicanQuickBox::Show() {
   if (hud_session_ && file_chooser_open_) {
     hud_session_->SetFilePickerOpen(HudScope::Desktop(), true);
   }
+  const bool reopening = !IsShowing() && web_contents_ && !reload_on_show_;
   EnsureWebContents();
   if (reload_on_show_) {
     LoadHud();
@@ -228,6 +230,15 @@ bool MagicanQuickBox::Show() {
   widget_->Show();
   widget_->Activate();
   web_contents_->Focus();
+  // The initial HUD mount handles a cold show. Tell a retained HUD about a
+  // real reopen, so transient activation (for example a file picker closing)
+  // does not restart conversation selection.
+  content::RenderFrameHost* frame = web_contents_->GetPrimaryMainFrame();
+  if (reopening && IsHudFrame(frame) && frame->IsRenderFrameLive()) {
+    frame->ExecuteJavaScriptInIsolatedWorld(
+        u"window.dispatchEvent(new Event('magican-quickbox-shown'))", {},
+        ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  }
   return true;
 }
 

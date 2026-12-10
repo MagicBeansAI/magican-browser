@@ -113,6 +113,8 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, SimpleDocumentLeavesThePanel) {
   content::WebContents* doors = host->web_contents_for_testing();
   ASSERT_TRUE(doors);
   ASSERT_TRUE(content::WaitForLoadStop(doors));
+  EXPECT_EQ(magican::DoorsHost::kFrameName,
+            content::EvalJs(doors, "window.name"));
   EXPECT_TRUE(chrome::IsPackagedMagicanUiUrl(doors->GetLastCommittedURL()));
   EXPECT_EQ(doors->GetLastCommittedURL().path(), "/doors");
   EXPECT_EQ(doors->GetLastCommittedURL().ref().find("focus-loom"),

@@ -40,6 +40,9 @@ class DoorsHost : public views::WidgetDelegate,
                   public views::WidgetObserver,
                   public content::WebContentsObserver {
  public:
+  // Identifies the popup to the Doors document, which also runs in tabs.
+  static constexpr char kFrameName[] = "magican-doors";
+
   static void Show(BrowserWindowInterface* browser);
 
   static DoorsHost* GetForTesting(BrowserWindowInterface* browser);
