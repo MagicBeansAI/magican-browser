@@ -3749,7 +3749,10 @@ test("unit_tests") {
   # Magican's context menus and contextual assist (P1-menus), built wherever
   # //chrome/browser/renderer_context_menu uses them.
   if (!is_android) {
-    deps += [ "//chrome/browser/magican/menus:unit_tests" ]
+    deps += [
+      "//chrome/browser/magican/ai_overrides:unit_tests",
+      "//chrome/browser/magican/menus:unit_tests",
+    ]
   }
 
   # Magican's page signals (P1-signals), built wherever

@@ -217,6 +217,24 @@ TEST_F(AssistBridgeTest, CapturesAPinnedPageWithoutASelection) {
   EXPECT_EQ("cG5n", *screenshot->FindString("imageB64"));
 }
 
+TEST(AssistBridgePresentation, RefusesALateRequestForANewerPresentation) {
+  const std::string current = "11111111-1111-4111-8111-111111111111";
+  const std::string previous = "22222222-2222-4222-8222-222222222222";
+  const auto same = PresentationToDispatch(current, current);
+  ASSERT_TRUE(same);
+  EXPECT_EQ(current, *same);
+  EXPECT_FALSE(PresentationToDispatch(current, previous));
+  EXPECT_FALSE(PresentationToDispatch(current, " " + previous + " "));
+  const auto chip = PresentationToDispatch(current, "");
+  ASSERT_TRUE(chip);
+  EXPECT_EQ(current, *chip);
+  const auto padded = PresentationToDispatch("  " + current + " ", current);
+  ASSERT_TRUE(padded);
+  EXPECT_EQ(current, *padded);
+  EXPECT_FALSE(PresentationToDispatch("", current));
+  EXPECT_FALSE(PresentationToDispatch("   ", previous));
+}
+
 TEST_F(AssistBridgeTest, RefusesToCaptureOrWriteForAReplacedDocument) {
   live_document_ = "different-document";
   ASSERT_NO_FATAL_FAILURE(

@@ -289,13 +289,20 @@ void RenderViewContextMenuBase::UpdateMenuItem(int command_id,
                                                bool enabled,
                                                bool hidden,
                                                const std::u16string& label) {
-  std::optional<size_t> index = menu_model_.GetIndexOfCommandId(command_id);
-  if (!index.has_value())
+  // Submenu children are not in the top-level model. Cocoa already copied
+  // their enabled bit, and it updates a child only when this call still
+  // forwards the command id. A miss in the whole tree is not a command.
+  ui::MenuModel* model = &menu_model_;
+  size_t index = 0;
+  if (!ui::MenuModel::GetModelAndIndexForCommandId(command_id, &model,
+                                                   &index)) {
     return;
-
-  menu_model_.SetLabel(index.value(), label);
-  menu_model_.SetEnabledAt(index.value(), enabled);
-  menu_model_.SetVisibleAt(index.value(), !hidden);
+  }
+  if (model == static_cast<ui::MenuModel*>(&menu_model_)) {
+    menu_model_.SetLabel(index, label);
+    menu_model_.SetEnabledAt(index, enabled);
+    menu_model_.SetVisibleAt(index, !hidden);
+  }
   if (toolkit_delegate_) {
 #if BUILDFLAG(IS_MAC)
     toolkit_delegate_->UpdateMenuItem(command_id, enabled, hidden, label);

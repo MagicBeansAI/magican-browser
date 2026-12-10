@@ -53,8 +53,27 @@ void PostMenuOpen(base::DictValue payload, content::RenderFrameHost& frame) {
 #endif
 }
 
+bool Admitted(const MenuClick& click,
+              content::RenderFrameHost* frame,
+              content::GlobalRenderFrameHostId frame_id,
+              int64_t navigation_id,
+              const std::optional<base::DictValue>& context) {
+  const bool same_document = frame && frame->GetGlobalId() == frame_id;
+  const bool same_navigation =
+      frame && frame->GetNavigationId() == navigation_id;
+  const bool url_still_matches =
+      frame && (click.frame_url.is_empty() ||
+                click.frame_url == frame->GetLastCommittedURL());
+  const std::optional<bool> secure =
+      context ? context->FindBool("secure") : std::nullopt;
+  return SelectionProbeAdmits(MayReadMenuSource(frame), same_document,
+                              same_navigation, url_still_matches, secure);
+}
+
 void OnAskContext(MenuClick click,
+                  content::GlobalRenderFrameHostId frame_id,
                   int64_t navigation_id,
+                  std::string action_id,
                   std::optional<base::DictValue> context) {
   auto* frame = click.document.AsRenderFrameHostIfValid();
   // Fail closed: the menu's saved selection may come from a password field
@@ -62,10 +81,8 @@ void OnAskContext(MenuClick click,
   // (contextual_assist_context.js:50-56, :128-147). Without its affirmative
   // "not secure" answer (no answer in time, a frame it cannot run in, a
   // script error), nothing is sent.
-  if (!MayReadMenuSource(frame) || frame->GetNavigationId() != navigation_id ||
-      (!click.frame_url.is_empty() &&
-       click.frame_url != frame->GetLastCommittedURL()) ||
-      !context || context->FindBool("secure") != false) {
+  if (!frame || !context ||
+      !Admitted(click, frame, frame_id, navigation_id, context)) {
     LOG(WARNING) << "magican menus: could not confirm the field is not "
                     "secure, so Ask sent nothing";
     return;
@@ -76,30 +93,70 @@ void OnAskContext(MenuClick click,
     // without posting (contextual_assist_menu.js:122-124, :129).
     return;
   }
+  if (!action_id.empty()) {
+    payload->Set("actionId", action_id);
+    payload->Set("display", "menu");
+  }
   PostMenuOpen(std::move(*payload), *frame);
 }
 
-}  // namespace
-
-void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame) {
+void RunSelectionAssist(MenuClick click,
+                        content::GlobalRenderFrameHostId frame,
+                        std::string action_id) {
   auto* host = click.document.AsRenderFrameHostIfValid();
-  // Only the automation profile's pages are read, as only its pages had the
-  // extension's content script.
   if (!MayReadMenuSource(host) || host->GetGlobalId() != frame ||
-      !IsAutomationProfile(host->GetBrowserContext()) ||
       (!click.frame_url.is_empty() &&
        click.frame_url != host->GetLastCommittedURL())) {
     return;
   }
+  const content::GlobalRenderFrameHostId frame_id = host->GetGlobalId();
+  const int64_t navigation_id = host->GetNavigationId();
   RunAssistScriptInFrame(
       host, AssistScript::kContext, kAskContextTimeout,
-      base::BindOnce(&OnAskContext, std::move(click), host->GetNavigationId()));
+      base::BindOnce(&OnAskContext, std::move(click), frame_id, navigation_id,
+                     std::move(action_id)));
+}
+
+void OnSaveContext(MenuClick click,
+                   content::GlobalRenderFrameHostId frame_id,
+                   int64_t navigation_id,
+                   std::optional<base::DictValue> context) {
+  auto* frame = click.document.AsRenderFrameHostIfValid();
+  if (!frame || !Admitted(click, frame, frame_id, navigation_id, context)) {
+    LOG(WARNING) << "magican menus: could not confirm the field is not "
+                    "secure, so the selection was not saved";
+    return;
+  }
+  std::optional<base::DictValue> payload = BuildNotesPayload(
+      click, base::Uuid::GenerateRandomV4().AsLowercaseString());
+  if (!payload) {
+    return;
+  }
+  AutomationLink* link = GetAutomationLink();
+  if (!link || !link->SendControlEvent(kSaveSelectionToNotesEvent, *payload)) {
+    LOG(WARNING) << "magican menus: no Magician control connection took the "
+                    "event, so the selection was not saved to Notes";
+  }
+}
+
+}  // namespace
+
+bool SelectionProbeAdmits(bool may_read,
+                          bool same_document,
+                          bool same_navigation,
+                          bool url_still_matches,
+                          std::optional<bool> secure) {
+  return may_read && same_document && same_navigation && url_still_matches &&
+         secure.has_value() && !secure.value();
+}
+
+void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame) {
+  RunSelectionAssist(std::move(click), frame, std::string());
 }
 
 void RunAskAboutPage(MenuClick click) {
   auto* frame = click.document.AsRenderFrameHostIfValid();
   if (!MayReadMenuSource(frame) ||
-      !IsAutomationProfile(frame->GetBrowserContext()) ||
       click.frame_url != frame->GetLastCommittedURL()) {
     return;
   }
@@ -110,24 +167,43 @@ void RunAskAboutPage(MenuClick click) {
   PostMenuOpen(std::move(*payload), *frame);
 }
 
+void RunMenuWritingAction(MenuClick click,
+                          content::GlobalRenderFrameHostId frame,
+                          std::string action_id,
+                          bool page) {
+  if (action_id.empty()) {
+    return;
+  }
+  if (page) {
+    auto* host = click.document.AsRenderFrameHostIfValid();
+    if (!MayReadMenuSource(host) ||
+        click.frame_url != host->GetLastCommittedURL()) {
+      return;
+    }
+    std::optional<base::DictValue> payload = BuildAskPagePayload(click);
+    if (!payload) {
+      return;
+    }
+    payload->Set("actionId", action_id);
+    payload->Set("display", "menu");
+    PostMenuOpen(std::move(*payload), *host);
+    return;
+  }
+  RunSelectionAssist(std::move(click), frame, std::move(action_id));
+}
+
 void RunSaveSelectionToNotes(MenuClick click) {
-  if (!MayReadMenuSource(click.document.AsRenderFrameHostIfValid())) {
+  auto* host = click.document.AsRenderFrameHostIfValid();
+  if (!MayReadMenuSource(host) ||
+      (!click.frame_url.is_empty() &&
+       click.frame_url != host->GetLastCommittedURL())) {
     return;
   }
-  // One id per click, so Magician files a resent capture once
-  // (notes_capture_menu.js:59-69).
-  std::optional<base::DictValue> payload = BuildNotesPayload(
-      click, base::Uuid::GenerateRandomV4().AsLowercaseString());
-  if (!payload) {
-    // The selection vanished between the right-click and the dispatch
-    // (notes_capture_menu.js:73-77).
-    return;
-  }
-  AutomationLink* link = GetAutomationLink();
-  if (!link || !link->SendControlEvent(kSaveSelectionToNotesEvent, *payload)) {
-    LOG(WARNING) << "magican menus: no Magician control connection took the "
-                    "event, so the selection was not saved to Notes";
-  }
+  const content::GlobalRenderFrameHostId frame_id = host->GetGlobalId();
+  const int64_t navigation_id = host->GetNavigationId();
+  RunAssistScriptInFrame(
+      host, AssistScript::kContext, kAskContextTimeout,
+      base::BindOnce(&OnSaveContext, std::move(click), frame_id, navigation_id));
 }
 
 }  // namespace magican::menus

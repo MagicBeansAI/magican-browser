@@ -44,6 +44,11 @@ inline base::FilePath HostGatewayTokenPath(
 // surrounding whitespace, so nothing can split the header.
 std::optional<std::string> ParseHostToken(std::string_view file_contents);
 
+// True when the gateway token file parses as a header value. The bytes are
+// wiped before return. Blocking: call off the UI thread. False off macOS
+// and Linux.
+bool HostGatewayTokenParses();
+
 // Reads the token on a blocking-capable task, then posts `payload` as JSON.
 // On macOS and Linux the file is HostGatewayTokenPath of the gateway root.
 // A missing root or token logs and drops. The post stays on :3017.

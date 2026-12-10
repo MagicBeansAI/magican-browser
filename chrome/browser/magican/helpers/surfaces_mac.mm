@@ -169,7 +169,7 @@ NSRect FrameFor(const SurfaceSpec& surface,
     case Kind::kPicker:
       return frame;
     case Kind::kAssist: {
-      const NSSize size = expanded ? NSMakeSize(456, 520) : NSMakeSize(38, 38);
+      const NSSize size = expanded ? NSMakeSize(360, 520) : NSMakeSize(28, 28);
       const CGFloat offset = (expanded ? 18 : 8) / screen.backingScaleFactor;
       return FitAt(
           work, NSMakePoint(cursor.x + offset, cursor.y - size.height - offset),
@@ -1524,7 +1524,7 @@ void NoteAssistMenuOpen(bool open);
   _anchor = center;
   _expanded = YES;
   magican::helpers::NoteAssistMenuOpen(true);
-  const NSSize size = NSMakeSize(456, 520);
+  const NSSize size = NSMakeSize(360, 520);
   const NSPoint origin =
       NSMakePoint(center.x - size.width / 2, center.y - size.height / 2);
   [_panel resizeAssistToFrame:FitAt(screen.visibleFrame, origin, size)];
@@ -2214,12 +2214,25 @@ void NoteAssistMenuOpen(bool open);
   NSString* personality =
       base::apple::ObjCCast<NSString>(request[@"personality"]);
   NSString* prompt = base::apple::ObjCCast<NSString>(request[@"userPrompt"]);
+  NSString* requested_presentation =
+      base::apple::ObjCCast<NSString>(request[@"presentationId"]);
+  std::string requested_id;
+  if (requested_presentation) {
+    requested_id = base::SysNSStringToUTF8(requested_presentation);
+  }
+  // Compare the id the page captured before its await. Do not stamp a newer
+  // surface presentation onto a late request.
+  const auto presentation = magican::helpers::PresentationToDispatch(
+      base::SysNSStringToUTF8(_assistPresentation), requested_id);
+  if (!presentation) {
+    reply(nil, @"This Assist presentation ended.");
+    return;
+  }
   const auto id = base::Uuid::GenerateRandomV4().AsLowercaseString();
   auto event = magican::helpers::MakeAssistGenerateEvent(
       "invoke_contextual_assist_action", base::SysNSStringToUTF8(_lease),
-      base::SysNSStringToUTF8(_assistPresentation), id,
-      base::SysNSStringToUTF8(action), base::SysNSStringToUTF8(personality),
-      base::SysNSStringToUTF8(prompt));
+      *presentation, id, base::SysNSStringToUTF8(action),
+      base::SysNSStringToUTF8(personality), base::SysNSStringToUTF8(prompt));
   if (!event) {
     reply(nil, @"Invalid Assist action.");
     return;
@@ -2587,6 +2600,9 @@ void NoteAssistMenuOpen(bool open);
   if (const auto* text = body.FindString("contextText");
       text && !text->empty()) {
     page.Set("context_text", *text);
+  }
+  if (const auto* action_id = body.FindString("actionId")) {
+    page.Set("action_id", *action_id);
   }
   [self acceptBrowserEvent:@"contextual-assist-target"
                    payload:JSONValue(base::Value(std::move(page)))];
@@ -3540,7 +3556,7 @@ Message HandleSurfaceRequest(
         return refusal("disabled");
       }
       for (const auto* key : {"state", "app", "windowTitle", "url", "frameUrl",
-                              "contextText", "source"}) {
+                              "contextText", "source", "actionId", "display"}) {
         const auto* value = body->Find(key);
         if (value && !value->is_none() && !value->is_string()) {
           return Failure(request, "invalid_assist_payload");
@@ -3621,7 +3637,8 @@ Message HandleSurfaceRequest(
            {std::pair{"app", "app"}, std::pair{"windowTitle", "window_title"},
             std::pair{"url", "url"}, std::pair{"frameUrl", "frame_url"},
             std::pair{"contextText", "context_text"},
-            std::pair{"source", "source"}, std::pair{"tabId", "browser_tab_id"},
+            std::pair{"source", "source"}, std::pair{"actionId", "action_id"},
+            std::pair{"tabId", "browser_tab_id"},
             std::pair{"windowId", "browser_window_id"},
             std::pair{"windowRect", "window_rect"}}) {
         if (const auto* value = open_body->Find(from)) {
@@ -3694,6 +3711,9 @@ Message HandleSurfaceRequest(
     }
     if (assist) {
       const auto* presentation = params.FindString("assist_presentation");
+      if (presentation && !presentation->empty()) {
+        event.Set("presentation_id", *presentation);
+      }
       [surface placeAssist:*open_body
               presentation:presentation ? base::SysUTF8ToNSString(*presentation)
                                         : nil];

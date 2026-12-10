@@ -2975,8 +2975,8 @@ void RenderViewContextMenu::AppendReadAnythingItem() {
 }
 
 void RenderViewContextMenu::AppendMagicanItems() {
-  // Only where extension items could appear, and only with
-  // --magican-native-automation outside incognito.
+  // Regular windows only. Off-the-record and guest stay hidden. The
+  // native-automation kill switch still removes the items.
   if (!content_type_->SupportsGroup(
           ContextMenuContentType::ITEM_GROUP_ALL_EXTENSION) ||
       !magican::menus::MagicanMenuObserver::ShouldShow(browser_context_)) {
@@ -2984,7 +2984,7 @@ void RenderViewContextMenu::AppendMagicanItems() {
   }
   if (!magican_menu_observer_) {
     magican_menu_observer_ =
-        std::make_unique<magican::menus::MagicanMenuObserver>(this);
+        std::make_unique<magican::menus::MagicanMenuObserver>(this, this);
   }
   observers_.AddObserver(magican_menu_observer_.get());
   magican_menu_observer_->InitMenu(params_);

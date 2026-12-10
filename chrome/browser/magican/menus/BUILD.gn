@@ -27,6 +27,8 @@ source_set("menus") {
     "magican_menu_observer.h",
     "menu_actions.cc",
     "menu_actions.h",
+    "menu_reachability.cc",
+    "menu_reachability.h",
     "menus_bridge.cc",
     "menus_bridge.h",
     "thread_ask_handler.cc",
@@ -49,6 +51,7 @@ source_set("menus") {
   deps = [
     "//chrome/app:command_ids",
     "//chrome/app:generated_resources",
+    "//chrome/app/vector_icons",
     "//chrome/browser:browser_process",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
@@ -65,7 +68,9 @@ source_set("menus") {
     "//skia",
     "//third_party/blink/public:blink_headers",
     "//ui/base",
+    "//ui/color",
     "//ui/gfx",
+    "//ui/menus",
     "//ui/gfx/codec",
   ]
 
@@ -86,8 +91,15 @@ source_set("menus") {
   }
 
   # The token read follows the gateway root. That target is macOS and Linux.
+  # The session store and the Everyday Magic helper are the same platforms.
   if (is_mac || is_linux) {
-    deps += [ "//chrome/browser/magican/host:token_files" ]
+    deps += [
+      "//chrome/browser/magican/credential:credential",
+      "//chrome/browser/magican/everyday_magic:enabled",
+      "//chrome/browser/magican/host:token_files",
+      "//chrome/browser/magican/settings:core",
+      "//chrome/common:magican_features",
+    ]
   }
 }
 
@@ -97,12 +109,27 @@ source_set("unit_tests") {
   deps = [
     ":menus",
     "//base",
+    "//base/test:test_support",
+    "//chrome/app:command_ids",
+    "//chrome/common:magican_features",
+    "//ui/menus",
+    "//chrome/test:test_support",
     "//content/public/browser",
+    "//content/test:test_support",
     "//extensions/buildflags",
     "//testing/gtest",
     "//third_party/blink/public:blink_headers",
     "//url",
   ]
+
+  if (is_mac || is_linux) {
+    sources += [ "menus_everyday_magic_unittest.cc" ]
+    deps += [
+      "//chrome/browser/magican/everyday_magic:enabled",
+      "//chrome/common:constants",
+      "//components/prefs",
+    ]
+  }
 
   if (is_mac) {
     sources += [ "contextual_assist_focus_mac_unittest.mm" ]

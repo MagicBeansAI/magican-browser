@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/values.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -61,6 +62,31 @@ bool ShowsAskPageItem(const content::ContextMenuParams& params);
 // "Save selection to Magican Notes": context selection
 // (notes_capture_menu.js:37).
 bool ShowsNotesItem(const content::ContextMenuParams& params);
+
+// One row of the Magican submenu. The separator is only present when an
+// action row precedes Everyday Magic.
+enum class ContextMenuRow {
+  kSummarize,
+  kRewrite,
+  kShorten,
+  kClarify,
+  kSaveToNotes,
+  kAskPage,
+  kSummarizePage,
+  kSeparator,
+  kEverydayMagic,
+};
+
+// Top-level Ask, plus the submenu rows for this click. `show_everyday_magic`
+// adds the check last, after a separator when the submenu already has an
+// action. An empty layout is a menu with nothing to show.
+struct ContextMenuLayout {
+  bool top_level_ask = false;
+  std::vector<ContextMenuRow> submenu;
+};
+
+ContextMenuLayout LayoutContextMenu(const content::ContextMenuParams& params,
+                                    bool show_everyday_magic);
 
 // The body of POST /host/contextual-assist/open for the "Magican" item
 // (contextual_assist_menu.js:120-147). `page_context` is the clicked frame's

@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -9,14 +10,22 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/host/token_files.h"
 #endif
+#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/magican/menus/assist_payloads.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/host_gateway_client.h"
+#include "chrome/browser/magican/menus/magican_menu_observer.h"
+#include "chrome/browser/magican/menus/menu_actions.h"
+#include "ui/menus/simple_menu_model.h"
+#include "chrome/common/magican_features.h"
+#include "chrome/test/base/testing_profile.h"
+#include "content/public/test/browser_task_environment.h"
 #include "content/public/browser/context_menu_params.h"
 #include "extensions/buildflags/buildflags.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -301,6 +310,171 @@ TEST(MagicanMenusTest, SettingsRootTokenIsNotTheHomeNotesFile) {
                       .AppendASCII(kHostTokenFileName));
 }
 #endif
+
+void ExpectLayout(const ContextMenuLayout& layout,
+                 bool ask,
+                 const std::vector<ContextMenuRow>& rows) {
+  EXPECT_EQ(layout.top_level_ask, ask);
+  EXPECT_EQ(layout.submenu, rows);
+}
+
+TEST(MagicanMenusTest, HybridSelectionInAField) {
+  content::ContextMenuParams params = PageParams("https://example.com/");
+  params.selection_text = u"hi";
+  params.is_editable = true;
+  ExpectLayout(LayoutContextMenu(params, true), true,
+               {ContextMenuRow::kRewrite, ContextMenuRow::kShorten,
+                ContextMenuRow::kClarify, ContextMenuRow::kSaveToNotes,
+                ContextMenuRow::kSeparator, ContextMenuRow::kEverydayMagic});
+  ExpectLayout(LayoutContextMenu(params, false), true,
+               {ContextMenuRow::kRewrite, ContextMenuRow::kShorten,
+                ContextMenuRow::kClarify, ContextMenuRow::kSaveToNotes});
+}
+
+TEST(MagicanMenusTest, HybridSelectionOnly) {
+  content::ContextMenuParams params = PageParams("https://example.com/");
+  params.selection_text = u"hi";
+  ExpectLayout(LayoutContextMenu(params, true), true,
+               {ContextMenuRow::kSummarize, ContextMenuRow::kSaveToNotes,
+                ContextMenuRow::kSeparator, ContextMenuRow::kEverydayMagic});
+}
+
+TEST(MagicanMenusTest, HybridEmptyFieldIsAskPlusEverydayMagic) {
+  content::ContextMenuParams params = PageParams("https://example.com/");
+  params.is_editable = true;
+  ExpectLayout(LayoutContextMenu(params, true), true,
+               {ContextMenuRow::kEverydayMagic});
+  ExpectLayout(LayoutContextMenu(params, false), true, {});
+}
+
+TEST(MagicanMenusTest, HybridPageHasNoTopLevelAsk) {
+  content::ContextMenuParams params = PageParams("https://example.com/");
+  ExpectLayout(LayoutContextMenu(params, true), false,
+               {ContextMenuRow::kAskPage, ContextMenuRow::kSummarizePage,
+                ContextMenuRow::kSeparator, ContextMenuRow::kEverydayMagic});
+  ExpectLayout(LayoutContextMenu(params, false), false,
+               {ContextMenuRow::kAskPage, ContextMenuRow::kSummarizePage});
+}
+
+TEST(MagicanMenusTest, HybridLinkOrImageIsEverydayMagicOrHidden) {
+  content::ContextMenuParams link = PageParams("https://example.com/");
+  link.link_url = GURL("https://example.com/b");
+  ExpectLayout(LayoutContextMenu(link, false), false, {});
+  ExpectLayout(LayoutContextMenu(link, true), false,
+               {ContextMenuRow::kEverydayMagic});
+
+  content::ContextMenuParams image = PageParams("https://example.com/");
+  image.media_type = blink::mojom::ContextMenuDataMediaType::kImage;
+  ExpectLayout(LayoutContextMenu(image, true), false,
+               {ContextMenuRow::kEverydayMagic});
+}
+
+TEST(MagicanMenusTest, SelectionProbeRejectsASecureOrFailedAnswer) {
+  EXPECT_TRUE(SelectionProbeAdmits(true, true, true, true, false));
+  EXPECT_FALSE(SelectionProbeAdmits(true, true, true, true, true));
+  EXPECT_FALSE(SelectionProbeAdmits(true, true, true, true, std::nullopt));
+  EXPECT_FALSE(SelectionProbeAdmits(false, true, true, true, false));
+  EXPECT_FALSE(SelectionProbeAdmits(true, false, true, true, false));
+  EXPECT_FALSE(SelectionProbeAdmits(true, true, false, true, false));
+  EXPECT_FALSE(SelectionProbeAdmits(true, true, true, false, false));
+}
+
+class RecordsCommands : public ui::SimpleMenuModel::Delegate {
+ public:
+  void ExecuteCommand(int /*command_id*/, int /*event_flags*/) override {}
+};
+
+TEST(MagicanMenusTest, PageMenuRefreshUpdatesTheChildActions) {
+  RecordsCommands delegate;
+  ui::SimpleMenuModel model(&delegate);
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE, u"Ask page");
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE, u"Summarize page");
+  model.AddSeparator(ui::NORMAL_SEPARATOR);
+  model.AddCheckItem(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC,
+                     u"Everyday Magic");
+
+  const std::vector<int> disabled =
+      MarkEngineActionsEnabled(model, /*top_level_ask=*/false, false);
+  EXPECT_EQ(disabled, std::vector<int>({IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE,
+                                        IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE}));
+  EXPECT_FALSE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE).value()));
+  EXPECT_FALSE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE)
+          .value()));
+  EXPECT_TRUE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC)
+          .value()));
+  EXPECT_FALSE(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_ASK).has_value());
+
+  const std::vector<int> enabled =
+      MarkEngineActionsEnabled(model, /*top_level_ask=*/false, true);
+  EXPECT_EQ(enabled, disabled);
+  EXPECT_TRUE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE).value()));
+  EXPECT_TRUE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC)
+          .value()));
+}
+
+TEST(MagicanMenusTest, EditableSubmenuRefreshIncludesTopLevelAsk) {
+  RecordsCommands delegate;
+  ui::SimpleMenuModel model(&delegate);
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_REWRITE, u"Rewrite");
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN, u"Shorten");
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY, u"Clarify");
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES, u"Save");
+  model.AddSeparator(ui::NORMAL_SEPARATOR);
+  model.AddCheckItem(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC,
+                     u"Everyday Magic");
+
+  const std::vector<int> disabled =
+      MarkEngineActionsEnabled(model, /*top_level_ask=*/true, false);
+  EXPECT_EQ(disabled,
+            std::vector<int>({IDC_CONTENT_CONTEXT_MAGICAN_ASK,
+                              IDC_CONTENT_CONTEXT_MAGICAN_REWRITE,
+                              IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN,
+                              IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY,
+                              IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES}));
+  EXPECT_FALSE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES)
+          .value()));
+  EXPECT_TRUE(model.IsEnabledAt(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC)
+          .value()));
+  EXPECT_FALSE(
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_ASK).has_value());
+}
+
+class MagicanMenuVisibilityTest : public testing::Test {
+ protected:
+  content::BrowserTaskEnvironment task_environment_;
+  TestingProfile profile_;
+  base::test::ScopedFeatureList features_;
+};
+
+TEST_F(MagicanMenuVisibilityTest, RegularProfileShowsWhenAutomationIsOn) {
+  features_.InitAndEnableFeature(chrome::features::kMagicanNativeAutomation);
+  EXPECT_TRUE(MagicanMenuObserver::ShouldShow(&profile_));
+}
+
+TEST_F(MagicanMenuVisibilityTest, KillSwitchHidesTheMenu) {
+  features_.InitAndDisableFeature(chrome::features::kMagicanNativeAutomation);
+  EXPECT_FALSE(MagicanMenuObserver::ShouldShow(&profile_));
+}
+
+TEST_F(MagicanMenuVisibilityTest, OffTheRecordGuestAndNullStayHidden) {
+  features_.InitAndEnableFeature(chrome::features::kMagicanNativeAutomation);
+  Profile* otr = profile_.GetPrimaryOTRProfile(/*create_if_needed=*/true);
+  EXPECT_FALSE(MagicanMenuObserver::ShouldShow(otr));
+
+  TestingProfile::Builder builder;
+  builder.SetGuestSession();
+  std::unique_ptr<TestingProfile> guest = builder.Build();
+  EXPECT_FALSE(MagicanMenuObserver::ShouldShow(guest.get()));
+  EXPECT_FALSE(MagicanMenuObserver::ShouldShow(nullptr));
+}
 
 TEST(MagicanMenusTest, HostTokenParsing) {
   const std::string token(64, 'a');

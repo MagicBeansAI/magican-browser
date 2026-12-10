@@ -875,14 +875,35 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_AUTOMATION_KEEP_TRYING" desc="Button that asks Magican to try again when its automation gets stuck.">
           Keep trying
         </message>
-        <message name="IDS_CONTENT_CONTEXT_MAGICAN_ASK" desc="Magican: the context menu item, shown for selected text or a text field, that opens the Magican assistant on it. Magican is a product name and is not translated.">
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_ASK" desc="Magican: the top-level context menu item, shown for selected text or a text field, that opens the Magican assistant on it. Magican is a product name and is not translated.">
+          Ask Magican
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_ASK_PAGE" desc="Magican: the submenu item that opens the Magican assistant on the current page. Magican is a product name and is not translated.">
+          Ask about this page
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES" desc="Magican: the context menu item that saves the selected text to Notes. Magican is a product name and is not translated.">
+          Save to Notes
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN" desc="Magican: the submenu that holds the per-context Magican actions. Magican is a product name and is not translated.">
           Magican
         </message>
-        <message name="IDS_CONTENT_CONTEXT_MAGICAN_ASK_PAGE" desc="Magican: the context menu item that opens the Magican assistant on the current page. Magican is a product name and is not translated.">
-          Ask Magican about this page
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_SUMMARIZE" desc="Magican: the context menu item that summarizes the selected text.">
+          Summarize
         </message>
-        <message name="IDS_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES" desc="Magican: the context menu item that saves the selected text to Magican Notes. Magican Notes is a product name and is not translated.">
-          Save selection to Magican Notes
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_REWRITE" desc="Magican: the context menu item that rewrites the selected text in a field.">
+          Rewrite
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_SHORTEN" desc="Magican: the context menu item that shortens the selected text in a field.">
+          Shorten
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_CLARIFY" desc="Magican: the context menu item that clarifies the selected text in a field.">
+          Clarify
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE" desc="Magican: the context menu item that summarizes the current page.">
+          Summarize page
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC" desc="Magican: the context menu check that turns Everyday Magic on or off. Everyday Magic is a product name and is not translated.">
+          Everyday Magic
         </message>
         <message name="IDS_MAGICAN_WHATSAPP_CALL_INCOMING" desc="Magican: the infobar shown on every tab while a WhatsApp Web call is ringing. CALLER is the caller's name or number, or the text of IDS_MAGICAN_WHATSAPP_CALL_SOMEONE.">
           <ph name="CALLER">$1<ex>Ada</ex></ph> is calling on WhatsApp

@@ -39,4 +39,21 @@ std::optional<Message> MakeAssistGenerateEvent(std::string_view command,
           .Set("prompt", prompt)};
 }
 
+std::optional<std::string> PresentationToDispatch(std::string_view current,
+                                                 std::string_view requested) {
+  // The two-argument trim returns a view into its argument. That view does
+  // not copy-initialize a string, so the copy happens only on the way out.
+  const std::string_view current_id =
+      base::TrimWhitespaceASCII(current, base::TRIM_ALL);
+  const std::string_view requested_id =
+      base::TrimWhitespaceASCII(requested, base::TRIM_ALL);
+  if (current_id.empty()) {
+    return std::nullopt;
+  }
+  if (!requested_id.empty() && requested_id != current_id) {
+    return std::nullopt;
+  }
+  return std::string(current_id);
+}
+
 }  // namespace magican::helpers
