@@ -72,6 +72,7 @@ source_set("welcome") {
     "//chrome/browser/magican/helpers:drop_speech",
     "//chrome/browser/magican/helpers:supervisor",
     "//chrome/browser/magican/import:constants",
+    "//chrome/browser/magican/runtime:runtime",
     "//chrome/browser/magican/theme",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",

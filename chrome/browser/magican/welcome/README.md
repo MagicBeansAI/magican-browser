@@ -36,6 +36,10 @@ The generated page exposes `window.magicanWelcome.setup` with the same
 `getSnapshot`, `plan`, `command`, `continueStep`, and `watch` interface as
 the unified-ui `SetupClient`. The native boundary admits the active main frame
 of the dedicated packaged window and checks the operation and typed payload.
+The credits account action opens only the Google authorization URL returned by
+the local setup engine. Welcome shows the approval code, keeps the authorization
+URL out of the renderer, and requests one owner-verified restart after the engine
+saves the credential. Setup can then resume from its persisted snapshot.
 The `speech` port attaches one visible composer to the same document. The
 mic button consumes a user activation and a held Left Option must come from
 an AppKit event in the key Welcome window. Both use the signed local speech

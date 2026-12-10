@@ -43,6 +43,7 @@ const setup = Object.freeze({
     let timer;
     let cursor = after;
     let scope;
+    let creditState;
     const schedule = () => { timer = setTimeout(poll, 2000); };
     async function poll() {
       try {
@@ -57,7 +58,10 @@ const setup = Object.freeze({
           onReset();
           return;
         }
-        if (snapshot.event_sequence > cursor || snapshot.assistant_scope_id !== scope) {
+        const nextCreditState = `${snapshot.credit_status}:${snapshot.credit_approval?.approval_code ?? ''}:${snapshot.credit_restart_required}:${snapshot.credit_restart_failed}`;
+        if (snapshot.event_sequence > cursor || snapshot.assistant_scope_id !== scope ||
+            creditState !== nextCreditState) {
+          creditState = nextCreditState;
           cursor = snapshot.event_sequence;
           scope = snapshot.assistant_scope_id;
           onSnapshot(snapshot);

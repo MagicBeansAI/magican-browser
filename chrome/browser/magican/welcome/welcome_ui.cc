@@ -23,12 +23,15 @@
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
+#include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_resources.h"
 #include "chrome/browser/magican/welcome/welcome_speech_mac.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
@@ -37,6 +40,8 @@
 #include "content/public/browser/web_ui_message_handler.h"
 #include "content/public/common/url_constants.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 
 namespace magican::welcome {
@@ -481,18 +486,22 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Wait for the current setup request.");
       return;
     }
+    const auto* step = values[2].GetDict().FindString("step_id");
+    const bool open_credit_approval =
+        operation == "continueStep" && step && *step == "account";
     pending = true;
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
         base::BindOnce(&FetchSetup, operation, values[2].GetDict().Clone()),
         base::BindOnce(&WelcomeMessageHandler::FinishSetup,
                        weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
-                       values[0].Clone(), write));
+                       values[0].Clone(), write, open_credit_approval));
   }
 
   void FinishSetup(content::WeakDocumentPtr document,
                    base::Value callback_id,
                    bool write,
+                   bool open_credit_approval,
                    base::DictValue result) {
     (write ? setup_write_pending_ : setup_read_pending_) = false;
     auto* frame = document.AsRenderFrameHostIfValid();
@@ -505,8 +514,50 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     const GURL& url = frame->GetLastCommittedURL();
     if (url == GURL(kWelcomeUrl) || url == GURL(kWelcomeImportResumeUrl)) {
+      if (open_credit_approval && result.FindBool("ok").value_or(false)) {
+        const auto* value = result.FindDict("value");
+        const auto* approval = value ? value->FindDict("credit_approval") : nullptr;
+        const auto* link = approval ? approval->FindString("authorization_url") : nullptr;
+        GURL sign_in(link ? *link : std::string());
+        if (sign_in.SchemeIs("https") && sign_in.host() == "accounts.google.com" &&
+            !sign_in.has_username() && !sign_in.has_password() &&
+            !sign_in.has_port() && !sign_in.has_ref() &&
+            sign_in.path() == "/o/oauth2/v2/auth") {
+          NavigateParams params(Profile::FromBrowserContext(contents->GetBrowserContext()),
+                                std::move(sign_in), ui::PAGE_TRANSITION_LINK);
+          params.disposition = WindowOpenDisposition::kNewForegroundTab;
+          params.window_action = NavigateParams::WindowAction::kShowWindow;
+          params.user_gesture = true;
+          Navigate(&params);
+        }
+      }
+      if (auto* value = result.FindDict("value");
+          value && value->FindBool("credit_restart_required").value_or(false)) {
+        if (!credit_restart_requested_ ||
+            (open_credit_approval && credit_restart_failed_)) {
+          credit_restart_requested_ = true;
+          credit_restart_failed_ = false;
+          using Service = runtime::RuntimeLifecycleService;
+          Service::GetInstance().RunBackendService(
+              Service::BackendServiceAction::kRestart,
+              base::BindOnce(&WelcomeMessageHandler::OnCreditRestart,
+                             weak_factory_.GetWeakPtr()));
+        }
+        if (credit_restart_failed_) {
+          value->Set("credit_restart_failed", true);
+        }
+      }
+      if (auto* value = result.FindDict("value")) {
+        if (auto* approval = value->FindDict("credit_approval")) {
+          approval->Remove("authorization_url");
+        }
+      }
       ResolveJavascriptCallback(callback_id, std::move(result));
     }
+  }
+
+  void OnCreditRestart(runtime::RuntimeLifecycleService::Reply result) {
+    credit_restart_failed_ = !result.result.has_value();
   }
 
   void HandleSpeech(const base::Value& callback_id,
@@ -581,6 +632,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   }
 
   bool setup_read_pending_ = false;
+  bool credit_restart_requested_ = false;
+  bool credit_restart_failed_ = false;
   bool setup_write_pending_ = false;
   std::unique_ptr<WelcomeSpeech> speech_;
   std::unique_ptr<theme::ProfileAppearanceObservation> appearance_observation_;
