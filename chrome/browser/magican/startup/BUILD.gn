@@ -26,6 +26,7 @@ source_set("startup") {
     "//base",
     "//chrome/browser/magican/credential:credential",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/common:magican_ui_origin",
     "//chrome/common:mojo_bindings",
     "//content/public/browser",

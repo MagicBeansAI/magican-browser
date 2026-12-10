@@ -106,6 +106,7 @@ struct StartupDocument {
   std::string origin;
   std::string path;
   std::string query;
+  bool native_left_loom = false;
 };
 
 // Envelope E2 binds. `projection_json` is the exact byte string whose

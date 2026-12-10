@@ -289,7 +289,7 @@ class BrowserView : public BrowserWindow,
   };
   LeftLoomFocusResult FocusLeftLoom();
   static bool ShouldUseLoomFallback(LeftLoomFocusResult result);
-  bool IsLeftLoomRailReserved() const;
+  bool IsLeftLoomRailReserved() const override;
   bool HasLeftLoomShortcut() const { return left_loom_coordinator_ != nullptr; }
   void OnVerticalTabsPeekOpened();
   std::optional<base::TimeDelta> LeftRailAnimationDuration(bool peek) const;

@@ -578,6 +578,7 @@ std::string StartupSession::ContextJson(const StartupDocument& document,
                .Set("generation", profile->generation)
                .Set("state", RecoveryStateWire(profile->recovery)));
   root.Set("mode", DisplayModeWire(profile->mode));
+  root.Set("nativeLeftLoom", document.native_left_loom);
   if (profile->acquisition == AcquisitionState::kSignIn) {
     root.Set("acquisition", "sign-in");
   } else if (profile->acquisition == AcquisitionState::kRetry) {
