@@ -36,6 +36,7 @@ ApiOrigin HttpsExample() {
 TEST(MagicanCredentialPolicy, StoredSecretLimitIsTheAllowlist) {
   EXPECT_EQ(StoredSecretLimit(kEngineSessionService), kMaxStoredSecretBytes);
   EXPECT_EQ(StoredSecretLimit(kSetupAdminService), kMaxStoredSecretBytes);
+  EXPECT_EQ(StoredSecretLimit(kFeedFirstSessionService), kMaxStoredSecretBytes);
   EXPECT_EQ(StoredSecretLimit(kEdgeService), kMaxStoredSecretBytes);
   EXPECT_EQ(StoredSecretLimit(kEdgeGatewayService),
             kMaxEdgeGatewayEncodedBytes);
