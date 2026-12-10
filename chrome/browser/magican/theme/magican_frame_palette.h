@@ -41,6 +41,15 @@ struct FramePalette {
   SkColor text;
 };
 
+// Toolbar marks are derived from the baked frame in each appearance.
+struct FrameToolbarColors {
+  SkColor thread_icon;
+  SkColor thread_ink_drop;
+  SkColor divider;
+};
+
+FrameToolbarColors GetFrameToolbarColors(const FramePalette& palette);
+
 // Null when `id` is not one of the 24 baked ids. Retired aliases are not
 // accepted here; the page maps those before it publishes.
 const FramePalette* FindFramePalette(std::string_view id);

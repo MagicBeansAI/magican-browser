@@ -8,6 +8,7 @@
 
 #include "base/containers/span.h"
 #include "components/pref_registry/pref_registry_syncable.h"
+#include "ui/gfx/color_utils.h"
 
 namespace magican::theme {
 namespace {
@@ -72,6 +73,23 @@ const FramePalette kPalettes[] = {
 // END GENERATED
 
 }  // namespace
+
+FrameToolbarColors GetFrameToolbarColors(const FramePalette& palette) {
+  // The v0.2 brand coral and coral ink. Keep the brand hue, blending toward
+  // frame text if needed to leave contrast for the active ink drop.
+  constexpr SkColor kCoral = SkColorSetRGB(0xff, 0x6b, 0x6b);
+  constexpr SkColor kCoralInk = SkColorSetRGB(0xe8, 0x50, 0x5b);
+  const SkColor seed = palette.mode == FrameMode::kDark ? kCoral : kCoralInk;
+  const SkColor thread_icon =
+      color_utils::BlendForMinContrast(seed, palette.surface, palette.text)
+          .color;
+  const SkColor divider =
+      color_utils::BlendForMinContrast(palette.surface, palette.surface,
+                                       palette.text,
+                                       color_utils::kMinimumVisibleContrastRatio)
+          .color;
+  return {thread_icon, SkColorSetA(thread_icon, 0x33), divider};
+}
 
 const FramePalette* FindFramePalette(std::string_view id) {
   for (const FramePalette& row : kPalettes) {
