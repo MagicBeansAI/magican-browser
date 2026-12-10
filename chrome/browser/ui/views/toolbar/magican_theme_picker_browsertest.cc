@@ -131,7 +131,7 @@ class ThemePickerBrowserTest : public InProcessBrowserTest {
     ASSERT_TRUE(contents);
     ASSERT_TRUE(content::WaitForLoadStop(contents));
     ASSERT_TRUE(IsThemePickerUrl(contents->GetLastCommittedURL()));
-    EXPECT_EQ("magican-theme-picker", content::EvalJs(contents, "window.name"));
+    EXPECT_EQ("", content::EvalJs(contents, "window.name"));
     ASSERT_NO_FATAL_FAILURE(WaitForThemeBridge(contents));
     ASSERT_EQ(true, content::EvalJs(contents, "window.magican.theme.isPicker"));
   }
@@ -173,6 +173,39 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, FirstPaintUsesCommittedPaper) {
   ASSERT_TRUE(render_view);
   EXPECT_EQ(palette->frame, render_view->GetBackgroundColor());
 }
+
+#if defined(MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS)
+class BundledThemePickerBrowserTest : public ThemePickerBrowserTest {
+ protected:
+  // Keep the production data source for this test.
+  void SetUpOnMainThread() override {}
+};
+
+IN_PROC_BROWSER_TEST_F(BundledThemePickerBrowserTest,
+                       UnnamedPickerAloneReceivesNativeBootMarkup) {
+  browser_view()->ToggleMagicanThemePicker();
+  ASSERT_TRUE(session());
+  auto* picker = session()->picker_for_testing();
+  ASSERT_TRUE(content::WaitForLoadStop(picker));
+  ASSERT_TRUE(IsThemePickerUrl(picker->GetLastCommittedURL()));
+  EXPECT_EQ("", content::EvalJs(picker, "window.name"));
+
+  // Read the delivered HTML even if hydration already cleared the marker in
+  // the live DOM. A different WebContents serving the same URL must omit it.
+  constexpr char kReadBootMarkup[] = R"JS(
+    (async () => {
+      const html = await (await fetch(location.href)).text();
+      return new DOMParser().parseFromString(html, 'text/html')
+        .documentElement.hasAttribute('data-theme-picker-boot');
+    })()
+  )JS";
+  EXPECT_EQ(true, content::EvalJs(picker, kReadBootMarkup));
+  const GURL picker_url = picker->GetLastCommittedURL();
+  auto* tab = browser_view()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(tab, picker_url));
+  EXPECT_EQ(false, content::EvalJs(tab, kReadBootMarkup));
+}
+#endif
 
 IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, CommitClearsPreview) {
   auto* widget = browser_view()->GetWidget();

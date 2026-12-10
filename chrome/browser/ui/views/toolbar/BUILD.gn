@@ -5,6 +5,7 @@
 assert(is_win || is_mac || is_linux || is_chromeos)
 
 import("//build/config/ui.gni")
+import("//chrome/common/magican_browser_ui.gni")
 import("//ui/webui/webui_features.gni")
 
 source_set("toolbar") {
@@ -576,6 +577,9 @@ if (!is_android) {
 
     if (is_mac) {
       sources += [ "magican_theme_picker_browsertest.cc" ]
+      if (magican_browser_ui_assets_dir != "") {
+        defines += [ "MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS" ]
+      }
       deps += [
         "//chrome/browser/magican/theme:palette",
         "//chrome/browser/magican/theme:preview",

@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/containers/span.h"
@@ -16,8 +17,10 @@
 #include "base/memory/ref_counted_memory.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_view_util.h"
 #include "base/supports_user_data.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/browser_ui/everyday_magic_frames.h"
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
@@ -34,6 +37,10 @@
 #include "services/network/public/mojom/content_security_policy.mojom.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
+#endif
 
 namespace magican::browser_ui {
 
@@ -226,7 +233,26 @@ class BrowserAppSource final : public content::URLDataSource {
     }
     const auto& assets = GetAssets();
     const std::string_view path = assets.Path(url);
-    std::move(reply).Run(path.empty() ? nullptr : assets.Read(path));
+    auto data = path.empty() ? nullptr : assets.Read(path);
+#if BUILDFLAG(IS_MAC)
+    if (data && theme::IsThemePickerUrl(url)) {
+      auto* contents = wc_getter.Run();
+      auto* session = contents ? theme::PickerSessionForContents(*contents)
+                               : nullptr;
+      if (session && session->Owns(*contents)) {
+        // Annotate this browser-owned document before its first paint. Only
+        // the outer HTML tag changes, leaving the bundled script CSP intact.
+        std::string html(base::as_string_view(base::span(*data)));
+        constexpr std::string_view kHtmlOpen = "<html";
+        if (const auto start = html.find(kHtmlOpen);
+            start != std::string::npos) {
+          html.insert(start + kHtmlOpen.size(), " data-theme-picker-boot");
+          data = base::MakeRefCounted<base::RefCountedString>(std::move(html));
+        }
+      }
+    }
+#endif
+    std::move(reply).Run(std::move(data));
   }
 
   std::optional<HtmlDocument> GetHtmlDocument(const GURL& url) override {

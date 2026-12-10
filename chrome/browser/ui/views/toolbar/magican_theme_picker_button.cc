@@ -60,7 +60,6 @@ namespace {
 constexpr int kPickerWidth = 560;
 constexpr int kPickerHeight = 460;
 constexpr int kWindowMargin = 32;
-constexpr char kThemePickerFrameName[] = "magican-theme-picker";
 
 const FramePalette& CommittedPalette(Profile& profile) {
   const auto* palette =
@@ -100,9 +99,6 @@ class ThemePickerBubble final : private content::WebContentsObserver,
         weak_factory_.GetWeakPtr()));
     content::WebContents::CreateParams create(profile);
     create.site_instance = content::SiteInstance::CreateForURL(profile, url);
-    // The initial document uses this name only to keep its boot paint bare.
-    // Picker admission is based on the owning WebContents.
-    create.main_frame_name = kThemePickerFrameName;
     auto owned_contents = content::WebContents::Create(create);
     auto* contents = owned_contents.get();
     const SkColor paper = CommittedPalette(*profile).frame;
