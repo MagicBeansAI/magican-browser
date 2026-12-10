@@ -182,7 +182,7 @@ class LeftLoomNavigationThrottle : public content::NavigationThrottle {
 
  private:
   ThrottleCheckResult Check() {
-    const content::NavigationHandle& handle = *navigation_handle();
+    content::NavigationHandle& handle = *navigation_handle();
     if (handle.IsInPrimaryMainFrame() && IsLoomDocument(handle.GetURL())) {
       return PROCEED;
     }
