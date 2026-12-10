@@ -67,6 +67,7 @@
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/android_observation/android_observation_ui.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/host/android_observation_route.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/runtime/update_scheduler.h"
@@ -1264,9 +1265,13 @@ void MagicanShellController::RefreshTraySurfaceActions() {
     changed |=
         tray_menu_.SetLabel(tray_action_ids_.at(action), std::move(label));
   };
-  changed |= tray_menu_.SetLabel(
-      tray_orb_status_id_,
-      orb ? base::UTF8ToUTF16(orb->status) : u"Orb unavailable");
+  const auto* supervisor = helpers::Supervisor::Get();
+  const std::string_view orb_status =
+      orb ? std::string_view(orb->status)
+          : (supervisor ? supervisor->OrbUnavailableReason()
+                        : "Magican Desktop Helper is unavailable");
+  changed |=
+      tray_menu_.SetLabel(tray_orb_status_id_, base::UTF8ToUTF16(orb_status));
   set_enabled(TrayAction::kOrbToggle, orb.has_value());
   set_enabled(TrayAction::kOrbTalk, orb && orb->can_talk);
   set_enabled(TrayAction::kOrbPause, orb && orb->can_pause);

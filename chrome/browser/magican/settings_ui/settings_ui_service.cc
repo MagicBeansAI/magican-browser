@@ -18,6 +18,7 @@
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/functional/function_ref.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
@@ -25,6 +26,7 @@
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/types/expected.h"
 #include "chrome/browser/magican/apps_owner/android_authority_control.h"
 #include "chrome/browser/magican/apps_owner/android_bootstrap_state.h"
@@ -760,7 +762,9 @@ bool CanFetch(SettingsSurface surface,
 
 base::DictValue ReadEngineState(const std::optional<GURL>& origin,
                                 const GURL& browser_edge_origin,
-                                bool already_connected) {
+                                bool already_connected,
+                                const base::FilePath& profile_path,
+                                const startup::CustodyTicket& custody_ticket) {
   base::DictValue state;
   state.Set("deviceLabel", "Mac");
   state.Set("origin", base::Value());
@@ -774,7 +778,11 @@ base::DictValue ReadEngineState(const std::optional<GURL>& origin,
   const bool remote = !IsLoopback(*origin);
   state.Set("origin", url::Origin::Create(*origin).Serialize());
   state.Set("isRemote", remote);
-  auto transport = credential::CreateUrlSessionTransport();
+  const bool packaged_session = IsPackagedCuaDriverEngine(*origin);
+  auto transport = packaged_session
+                       ? credential::CreateDirectLoopbackUrlSessionTransport(
+                             base::Seconds(3))
+                       : credential::CreateUrlSessionTransport();
   if (remote && *origin == browser_edge_origin) {
     auto outer = std::make_unique<RemoteSettingsTransport>(*origin);
     if (outer->Ready()) {
@@ -784,7 +792,16 @@ base::DictValue ReadEngineState(const std::optional<GURL>& origin,
   }
   state.Set("connected",
             already_connected || EngineConnected(*origin, *transport));
-  state.Set("signedIn", credential::ReadEngineSessionTag(*origin).has_value());
+  if (packaged_session) {
+    state.Set("usesPackagedSession", true);
+    state.Set("signedIn", ReadPackagedCuaDriverSession(
+                              startup::MakeCustodyOwner(profile_path),
+                              custody_ticket, *origin)
+                              .has_value());
+  } else {
+    state.Set("signedIn",
+              credential::ReadEngineSessionTag(*origin).has_value());
+  }
   return state;
 }
 
@@ -1021,14 +1038,65 @@ base::DictValue RunAndroidAuthority(apps_owner::AndroidAuthorityControl action,
       });
 }
 
-base::DictValue RunCuaDriverSetup(Command command,
-                                const base::DictValue& args,
-                                const std::optional<GURL>& selected,
-                                const GURL& browser_edge_origin) {
+base::DictValue PerformCuaDriverSetup(
+    Command command,
+    base::FunctionRef<bool()> session_current) {
+  if (command == Command::kCuaDriverInstall) {
+    const auto installed = InstallPinnedCuaDriver(session_current);
+    return installed ? base::DictValue().Set("ok", true)
+                     : SettingsUiError(installed.error());
+  }
+  const auto permissions = CheckCuaDriverPermissions(
+      command == Command::kCuaDriverGrant, session_current);
+  if (!permissions) {
+    return SettingsUiError(permissions.error());
+  }
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("accessibility", permissions->accessibility)
+      .Set("screen_recording", permissions->screen_recording);
+}
+
+base::DictValue RunCuaDriverSetup(
+    Command command,
+    const base::DictValue& args,
+    const std::optional<GURL>& selected,
+    const GURL& browser_edge_origin,
+    const base::FilePath& profile_path,
+    const startup::CustodyTicket& custody_ticket) {
   if (!selected ||
       !url::Origin::Create(*selected).IsSameOriginWith(
           GURL(*args.FindString("origin")))) {
     return SettingsUiError("The selected Magican server changed.");
+  }
+  if (IsPackagedCuaDriverEngine(*selected)) {
+    const auto owner = startup::MakeCustodyOwner(profile_path);
+    const auto session =
+        ReadPackagedCuaDriverSession(owner, custody_ticket, *selected);
+    if (!session) {
+      return SettingsUiError(
+          "Sign in to the selected server in Magican Browser.");
+    }
+    const auto same_session = [&] {
+      const auto current =
+          ReadPackagedCuaDriverSession(owner, custody_ticket, *selected);
+      return current && session->Matches(*current);
+    };
+    auto transport =
+        credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
+    const auto scope =
+        startup::VerifyCustodySession(session->custody, *transport);
+    if (!scope || !same_session()) {
+      return SettingsUiError(
+          "The selected server did not confirm your session.");
+    }
+    const auto session_current = [&] {
+      return same_session() &&
+             startup::VerifyCustodySession(session->custody, *transport) ==
+                 scope &&
+             same_session();
+    };
+    return PerformCuaDriverSetup(command, session_current);
   }
   const auto tag = credential::ReadEngineSessionTag(*selected);
   auto session_current = [&] {
@@ -1060,20 +1128,7 @@ base::DictValue RunCuaDriverSetup(Command command,
     return SettingsUiError("The selected server did not confirm your session.");
   }
 
-  if (command == Command::kCuaDriverInstall) {
-    const auto installed = InstallPinnedCuaDriver(session_current);
-    return installed ? base::DictValue().Set("ok", true)
-                     : SettingsUiError(installed.error());
-  }
-  const auto permissions = CheckCuaDriverPermissions(
-      command == Command::kCuaDriverGrant, session_current);
-  if (!permissions) {
-    return SettingsUiError(permissions.error());
-  }
-  return base::DictValue()
-      .Set("ok", true)
-      .Set("accessibility", permissions->accessibility)
-      .Set("screen_recording", permissions->screen_recording);
+  return PerformCuaDriverSetup(command, session_current);
 }
 
 base::DictValue RunBlocking(Command command,
@@ -1081,7 +1136,8 @@ base::DictValue RunBlocking(Command command,
                             GURL browser_edge_origin,
                             GURL caller_origin,
                             SettingsSurface surface,
-                            base::FilePath profile_path) {
+                            base::FilePath profile_path,
+                            startup::CustodyTicket custody_ticket) {
   if (command == Command::kAndroidBootstrapStatus) {
     return apps_owner::ReadAndroidBootstrapOffer();
   }
@@ -1112,7 +1168,8 @@ base::DictValue RunBlocking(Command command,
   }
   const auto selected = edge::ReadSelectedSettingsEngine();
   if (IsCuaDriverSetup(command)) {
-    return RunCuaDriverSetup(command, args, selected, browser_edge_origin);
+    return RunCuaDriverSetup(command, args, selected, browser_edge_origin,
+                             profile_path, custody_ticket);
   }
   if (IsSetupTokenChange(command)) {
     const auto selected_origin =
@@ -1205,7 +1262,8 @@ base::DictValue RunBlocking(Command command,
     args.Set("op", "status");
   } else {
     if (command == Command::kGetSelectedEngineState) {
-      return ReadEngineState(selected, browser_edge_origin, connected_caller);
+      return ReadEngineState(selected, browser_edge_origin, connected_caller,
+                             profile_path, custody_ticket);
     }
     if (command == Command::kOpenSharedSettings) {
       if (!selected ||
@@ -1920,6 +1978,16 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     return;
   }
 
+  const auto& profile_path =
+      Profile::FromBrowserContext(frame.GetBrowserContext())->GetPath();
+  startup::CustodyTicket custody_ticket;
+  if (IsCuaDriverSetup(*command) ||
+      *command == Command::kGetSelectedEngineState) {
+    custody_ticket =
+        startup::ObserveCustody(startup::MakeCustodyOwner(profile_path));
+    custody_ticket.document =
+        PackagedLoginDocument::GetOrCreateForCurrentDocument(&frame)->live;
+  }
   auto replies = base::SplitOnceCallback(std::move(reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE,
@@ -1927,8 +1995,7 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
            base::TaskPriority::USER_VISIBLE},
           base::BindOnce(&RunBlocking, *command, std::move(args),
                          browser_edge_origin, caller_origin, *surface,
-                         Profile::FromBrowserContext(frame.GetBrowserContext())
-                             ->GetPath()),
+                         profile_path, std::move(custody_ticket)),
           base::BindOnce(&Finish, authorization, std::move(replies.first)))) {
     Finish(authorization, std::move(replies.second),
            SettingsUiError(kUnavailable));

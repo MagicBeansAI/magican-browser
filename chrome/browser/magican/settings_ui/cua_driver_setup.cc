@@ -28,6 +28,7 @@
 #include "chrome/browser/magican/apps_owner/desktop_cua_fence.h"
 #include "chrome/browser/magican/apps_owner/owner_store.h"
 #include "chrome/browser/magican/runtime/tool_runner.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "crypto/hash.h"
 
 namespace magican::settings_ui {
@@ -177,6 +178,45 @@ std::optional<base::DictValue> ReadDriverPermissions(
 
 }  // namespace
 
+bool IsPackagedCuaDriverEngine(const GURL& engine) {
+  return engine == GURL(chrome::kMagicianEngineOrigin);
+}
+
+bool PackagedCuaDriverSession::Matches(
+    const PackagedCuaDriverSession& current) const {
+  return current.route_revision == route_revision &&
+         current.custody.record() == custody.record() &&
+         current.custody.bearer() == custody.bearer();
+}
+
+std::optional<PackagedCuaDriverSession> ReadPackagedCuaDriverSession(
+    const startup::CustodyOwner& owner,
+    const startup::CustodyTicket& ticket,
+    const GURL& selected_engine,
+    base::FunctionRef<std::optional<edge::SelectedEngineRoute>()> read_route,
+    base::FunctionRef<
+        base::expected<startup::CustodySession, startup::CustodyResult>(
+            const startup::CustodyOwner&,
+            const GURL&)> read_custody) {
+  if (!ticket.current() || !IsPackagedCuaDriverEngine(selected_engine)) {
+    return std::nullopt;
+  }
+  const auto route = read_route();
+  if (!route || route->url != selected_engine) {
+    return std::nullopt;
+  }
+  auto custody = read_custody(owner, selected_engine);
+  if (!custody.has_value()) {
+    return std::nullopt;
+  }
+  const auto current = read_route();
+  if (!current || current->revision != route->revision ||
+      current->url != selected_engine || !ticket.current()) {
+    return std::nullopt;
+  }
+  return PackagedCuaDriverSession{route->revision, std::move(*custody)};
+}
+
 base::expected<void, std::string> InstallPinnedCuaDriver(
     base::FunctionRef<bool()> session_current) {
   const base::FilePath applications("/Applications");
@@ -243,12 +283,11 @@ base::expected<void, std::string> InstallPinnedCuaDriver(
       !IsPinnedDriver(staged, tools)) {
     return base::unexpected("Could not stage the verified CuaDriver bundle.");
   }
-  if (!session_current()) {
-    return base::unexpected(kChangedSession);
-  }
-
   if (base::NamedProcessIterator("cua-driver", nullptr).NextProcessEntry()) {
     return base::unexpected("Quit the running CuaDriver before replacing it.");
+  }
+  if (!session_current()) {
+    return base::unexpected(kChangedSession);
   }
 
   // Stage on the destination volume so a previous version is always kept
@@ -257,17 +296,22 @@ base::expected<void, std::string> InstallPinnedCuaDriver(
                  replacing ? RENAME_SWAP : RENAME_EXCL) != 0) {
     return base::unexpected("Could not install CuaDriver in Applications.");
   }
-  if (!RegisterDriver(installed, tools)) {
+  const bool registered = RegisterDriver(installed, tools);
+  if (!registered || !session_current()) {
     if (renamex_np(installed.value().c_str(), staged.value().c_str(),
                    replacing ? RENAME_SWAP : RENAME_EXCL) != 0) {
       // Retain both copies for recovery if the atomic rollback fails.
       std::ignore = staging.Take();
-      return base::unexpected("Could not register or roll back CuaDriver. The staged copy was kept.");
+      return base::unexpected(
+          "Could not roll back CuaDriver. The staged copy was kept.");
     }
     if (replacing) {
       RegisterDriver(installed, tools);
     }
-    return base::unexpected("Could not register CuaDriver with macOS. The install was rolled back.");
+    return base::unexpected(registered
+                                ? kChangedSession
+                                : "Could not register CuaDriver with macOS. "
+                                  "The install was rolled back.");
   }
   return base::ok();
 }

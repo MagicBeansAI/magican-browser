@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/helpers/supervisor.h"
 
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
 #include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -287,6 +288,7 @@ struct PreferenceActivation {
   bool unreadable = false;
   bool settings_allow = false;
   bool production = false;
+  std::optional<bool> orb_enabled;
 };
 
 bool HostGatewaySettingAllows(std::string_view document) {
@@ -350,6 +352,9 @@ PreferenceActivation ReadPreferenceActivation() {
   }
   gate.settings_allow = true;
   gate.production = OwnerMarkersNameBrowser();
+  if (auto voice = settings::ReadVoiceSettings(*document)) {
+    gate.orb_enabled = voice->orb_enabled;
+  }
   return gate;
 }
 
@@ -397,14 +402,11 @@ bool Supervise(Channel& channel,
   const bool publish_duties = desktop_duties || production;
   const bool notch_window = notch_only || production_orb;
   if (notch_window) {
-    const auto document = settings::ReadConfigFile(
-        settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
-    const auto voice =
-        document ? settings::ReadVoiceSettings(*document) : std::nullopt;
     checkpoint_surface.Set("label", "magician-notch-orb");
     checkpoint_surface.Set("lease",
                            base::Uuid::GenerateRandomV4().AsLowercaseString());
-    checkpoint_surface.Set("attention_only", !voice || !voice->orb_enabled);
+    checkpoint_surface.Set("attention_only",
+                           !activation.orb_enabled.value_or(false));
   }
   int id = 2;
   const auto* label = checkpoint_surface.FindString("label");
@@ -606,7 +608,9 @@ bool Supervise(Channel& channel,
   VoiceCheckpoint voice(std::move(voice_duty), std::move(wake_phrase),
                         std::move(gestures), orb_lease,
                         std::move(wake_recovery), share_foreground,
-                        std::move(power_policy), std::move(ui));
+                        std::move(power_policy), ui);
+  base::ScopedClosureRunner disconnect_voice_shortcut(
+      base::BindOnce(&VoiceUiBridge::SetVoiceShortcutReady, ui, false));
   const auto request_voice = base::BindRepeating(
       [](Channel* channel, VoiceCheckpoint* voice, CaptureUpload* capture,
          int* id, std::string method,
@@ -719,6 +723,9 @@ bool Supervise(Channel& channel,
       config = settings::ReadVoiceSettings(*document).value_or(config);
     }
     connected = voice.Start(request_voice, config);
+    // At this point foreground dictation has not joined, so active() here
+    // reports the accepted voice duty. A live event tap alone cannot do so.
+    ui->SetVoiceShortcutReady(connected && voice.active());
   }
   if (!speech_wake || speech_wake->read_fd() < 0) {
     return false;
@@ -1144,6 +1151,8 @@ bool Supervise(Channel& channel,
       // next complete document and keeps the last duty until then.
       if (!now.unreadable &&
           (now.production != production ||
+           (notch_window && now.orb_enabled &&
+            now.orb_enabled != activation.orb_enabled) ||
            (!production &&
             notch_only != (now.settings_allow && OwnsProductionNotch())) ||
            (production &&
@@ -1316,6 +1325,8 @@ class ScreenShortcutObserver final
  public:
   ~ScreenShortcutObserver() override { Update({}); }
 
+  bool has_failed_binding() const { return has_failed_binding_; }
+
   void Update(const settings::ScreenShortcuts& shortcuts) {
     auto* listener = ui::GlobalAcceleratorListener::GetInstance();
     if (!listener || shortcuts == shortcuts_) {
@@ -1323,6 +1334,7 @@ class ScreenShortcutObserver final
     }
     listener->UnregisterAccelerators(this);
     accelerators_ = {};
+    has_failed_binding_ = false;
     if (listener->IsShortcutHandlingSuspended()) {
       shortcuts_ = {};
       return;
@@ -1336,6 +1348,8 @@ class ScreenShortcutObserver final
       if (!accelerator.IsEmpty() &&
           listener->RegisterAccelerator(accelerator, this)) {
         accelerators_[i] = accelerator;
+      } else {
+        has_failed_binding_ = true;
       }
     }
   }
@@ -1354,6 +1368,7 @@ class ScreenShortcutObserver final
  private:
   settings::ScreenShortcuts shortcuts_;
   std::array<ui::Accelerator, 4> accelerators_;
+  bool has_failed_binding_ = false;
 };
 
 class SupervisorMac final : public Supervisor {
@@ -1443,20 +1458,72 @@ class SupervisorMac final : public Supervisor {
       label = "Wake";
       description = "Listen for the saved wake phrase.";
     }
+    const bool tap_active = gesture_tap_ && gesture_tap_->IsActive();
+    const bool active = signed_helper_identity_ && control_.is_valid() &&
+                        ui_->VoiceShortcutActive(tap_active);
     auto item = base::DictValue()
                     .Set("id", "desktop-voice-hold")
                     .Set("label", label)
                     .Set("description", description)
                     .Set("source", "macOS event tap")
-                    .Set("active", gesture_tap_ && gesture_tap_->IsActive());
+                    .Set("active", active);
     if (gesture_enabled_) {
       item.Set("binding",
                right_option_ ? "Hold Right Option" : "Hold Left Option");
-      if (!gesture_tap_ || !gesture_tap_->IsActive()) {
-        item.Set("note", "Check Accessibility or finish shortcut recording.");
+    }
+    if (!signed_helper_identity_) {
+      item.Set("note",
+               "Use the signed Magican app for global voice shortcuts.");
+    } else if (recording_) {
+      item.Set("note", "Finish editing the shortcut to resume it.");
+    } else if (gesture_enabled_ && !AXIsProcessTrusted()) {
+      item.Set("permission_needed", "accessibility");
+      item.Set("note", "Grant Magican Accessibility in System Settings.");
+    } else if (gesture_enabled_ &&
+               (!gesture_tap_ || !gesture_tap_->IsActive())) {
+      if (CGPreflightListenEventAccess()) {
+        item.Set("note", "The macOS event tap is unavailable.");
+      } else {
+        item.Set("permission_needed", "input_monitoring");
+        item.Set("note", "Grant Magican Input Monitoring in System Settings.");
       }
+    } else if (from_preferences_ && !production_) {
+      item.Set("note", "The browser must own the local host gateway.");
+    } else if (tap_active && !active) {
+      item.Set("note",
+               "Waiting for the Magican Desktop Helper to accept voice.");
+    }
+    if (!GetOrbTrayStatus()) {
+      item.Set("orb_unavailable_reason", OrbUnavailableReason());
+    }
+    if (!signed_helper_identity_) {
+      item.Set("screen_shortcuts_note",
+               "Use the signed Magican app for Screen shortcuts.");
+    } else if (recording_) {
+      item.Set("screen_shortcuts_note",
+               "Click outside the shortcut field to resume Screen shortcuts.");
+    } else if (!DesktopScreenActionAvailable(ScreenAction::kAsk)) {
+      item.Set("screen_shortcuts_note",
+               "Screen shortcuts need the browser's local capture helper.");
+    } else if (screen_shortcuts_.has_failed_binding()) {
+      item.Set("screen_shortcuts_note",
+               "A Screen shortcut is invalid or already in use. Choose a "
+               "different chord.");
     }
     return item;
+  }
+
+  const char* OrbUnavailableReason() const override {
+    if (!signed_helper_identity_) {
+      return "Orb and notch need the signed Magican app";
+    }
+    if (helper_missing_) {
+      return "Orb and notch need the bundled Magican Desktop Helper";
+    }
+    if (from_preferences_ && !host::HostGatewayServing()) {
+      return "Orb and notch need the browser's local host gateway";
+    }
+    return "Waiting for the Magican Desktop Helper";
   }
 
   void SetShortcutRecording(bool recording,
@@ -1586,6 +1653,7 @@ class SupervisorMac final : public Supervisor {
     // Checkpoint launches keep their switch duty. Preference launches take
     // the saved duty only while production is on, and drop screen chords
     // while it is off so a running Tauri keeps those keys.
+    helper_missing_ = !saved.helper_present;
     const bool allow_shortcuts =
         !saved.malformed && (!from_preferences_ || saved.production);
     ApplySavedScreenShortcuts(saved.screen_shortcuts, allow_shortcuts);
@@ -1606,6 +1674,11 @@ class SupervisorMac final : public Supervisor {
       // This read matches the applied duty, including a revert that arrived
       // before Retry committed an older pending arming.
       pending_.reset();
+      // A grant can arrive while the saved gesture itself stays unchanged.
+      if (gesture_enabled_ && !gesture_tap_ && !recording_ &&
+          AXIsProcessTrusted()) {
+        StartPreferenceGestureTap();
+      }
       return;
     }
     production_ = saved.production;
@@ -1640,32 +1713,38 @@ class SupervisorMac final : public Supervisor {
         arming.gesture && (voice_duty_ == "ptt" || voice_duty_ == "note" ||
                            voice_duty_ == "wake");
     right_option_ = gesture_enabled_ && arming.right_option;
-    gesture_tap_.reset();
     if (gesture_enabled_) {
-      // One tap, created with assist off. The owner file can turn it on.
-      // A false read does not create another tap.
-      gesture_tap_ = VoiceGestureTap::Create(
-          right_option_, /*assist_enabled=*/false,
-          base::BindRepeating(&GestureQueue::Push, gestures_),
-          base::BindRepeating(&OpenLocalAssist));
-      // Right Option stays voice-only, so it does not read the owner file.
-      // A replacement tap keeps an ownership the browser already confirmed.
-      if (gesture_tap_ && !right_option_) {
-        if (assist_owned_) {
-          gesture_tap_->EnableAssist();
-        } else {
-          base::ThreadPool::PostTaskAndReplyWithResult(
-              FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-              base::BindOnce([]() -> bool {
-                return magican::host::BrowserOwnsHostGateway(
-                    magican::host::ResolveGatewayRuntimeRoot());
-              }),
-              base::BindOnce(&SupervisorMac::OnHostGatewayOwner,
-                             weak_factory_.GetWeakPtr()));
-        }
-      }
-      ApplyShortcutSuspension();
+      StartPreferenceGestureTap();
+    } else {
+      gesture_tap_.reset();
     }
+  }
+
+  void StartPreferenceGestureTap() {
+    // Replace an inactive tap before trying again. Assist stays off until
+    // this process verifies its existing gateway ownership.
+    gesture_tap_.reset();
+    gesture_tap_ = VoiceGestureTap::Create(
+        right_option_, /*assist_enabled=*/false,
+        base::BindRepeating(&GestureQueue::Push, gestures_),
+        base::BindRepeating(&OpenLocalAssist));
+    // Right Option stays voice-only, so it does not read the owner file.
+    // A replacement tap keeps an ownership the browser already confirmed.
+    if (gesture_tap_ && !right_option_) {
+      if (assist_owned_) {
+        gesture_tap_->EnableAssist();
+      } else {
+        base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+            base::BindOnce([]() -> bool {
+              return magican::host::BrowserOwnsHostGateway(
+                  magican::host::ResolveGatewayRuntimeRoot());
+            }),
+            base::BindOnce(&SupervisorMac::OnHostGatewayOwner,
+                           weak_factory_.GetWeakPtr()));
+      }
+    }
+    ApplyShortcutSuspension();
   }
 
   void ApplyShortcutSuspension() {
@@ -1795,6 +1874,8 @@ class SupervisorMac final : public Supervisor {
   bool right_option_;
   const bool desktop_duties_;
   const bool from_preferences_;
+  const bool signed_helper_identity_ = HasSignedHelperPeerIdentity();
+  bool helper_missing_ = false;
   // Last preference read. The worker re-reads the files for the queue.
   bool production_ = false;
   scoped_refptr<VoicePowerPolicy> power_policy_;
