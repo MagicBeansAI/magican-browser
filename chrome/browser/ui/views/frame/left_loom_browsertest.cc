@@ -5,9 +5,11 @@
 #include <string_view>
 #include <utility>
 
+#include "base/run_loop.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
@@ -43,6 +45,8 @@
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
+#include "ui/views/interaction/element_tracker_views.h"
+#include "ui/views/test/button_test_api.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
@@ -159,6 +163,90 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     EXPECT_FALSE(controller->GetPreferredCollapsed());
     widget->CloseNow();
   }
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       ChevronPinsLoomEvenWhenItIsAlreadyPeeking) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  auto* view = browser_view();
+  auto* widget = view->GetWidget();
+  widget->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  auto* controller = tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(controller);
+  controller->SetVerticalTabsEnabled(true);
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  auto* tabs_view = view->vertical_tab_strip_region_view_for_testing();
+  ASSERT_TRUE(tabs_view);
+  controller->RequestCollapse(false);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !controller->IsCollapsed() &&
+           tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth &&
+           loom()->width() == LeftLoomCoordinator::kFoldedWidth;
+  }));
+  ASSERT_FALSE(controller->GetPreferredCollapsed());
+  ASSERT_FALSE(tabs_view->IsExpandedOnHover());
+  auto* init = BrowserInitState::From(browser());
+  ASSERT_TRUE(init);
+  ASSERT_EQ("tabs", init->left_loom_dock());
+
+  auto* contents = loom()->web_contents();
+  // Stock browser-test builds do not bundle the UI. Use the same explicit
+  // toggle command for a clickable button in that case.
+  ASSERT_TRUE(content::ExecJs(contents, R"JS(
+    if (!document.getElementById('loom-dock-toggle')) {
+      const chevron = document.createElement('button');
+      chevron.id = 'loom-dock-toggle';
+      chevron.textContent = 'Open Loom';
+      chevron.style.cssText = 'position:fixed;inset:0 auto auto 8px;z-index:999';
+      chevron.onclick = () => location.replace('#toggle/still');
+      document.body.append(chevron);
+    }
+  )JS"));
+  const int pinned_tabs_width = tabs_view->width();
+  const auto chevron_position =
+      content::GetCenterCoordinatesOfElementWithId(contents, "loom-dock-toggle");
+  view->OpenLeftLoomPeekForTesting();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return loom()->width() == LeftLoomCoordinator::kDefaultWidth;
+  }));
+  ASSERT_EQ(pinned_tabs_width, tabs_view->width());
+  EXPECT_EQ(false, content::EvalJs(contents, R"JS(
+    document.documentElement.hasAttribute('data-magican-loom-docked')
+  )JS"));
+  EXPECT_EQ(chevron_position, content::GetCenterCoordinatesOfElementWithId(
+                                  contents, "loom-dock-toggle"));
+
+  content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(contents);
+  content::SimulateMouseClickOrTapElementWithId(contents, "loom-dock-toggle");
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return init->left_loom_dock() == "loom" && controller->IsCollapsed() &&
+           tabs_view->width() == tabs::kVerticalTabStripCollapsedWidth &&
+           loom()->width() == LeftLoomCoordinator::kDefaultWidth;
+  }));
+  view->MoveLeftRailPointerForTesting(
+      view->GetContentsView()->GetBoundsInScreen().CenterPoint());
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ("loom", init->left_loom_dock());
+  EXPECT_EQ(LeftLoomCoordinator::kDefaultWidth, loom()->width());
+  EXPECT_EQ(tabs::kVerticalTabStripCollapsedWidth, tabs_view->width());
+  EXPECT_FALSE(controller->GetPreferredCollapsed());
+  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
+    document.documentElement.hasAttribute('data-magican-loom-docked')
+  )JS"));
+
+  auto* expand_tabs = views::ElementTrackerViews::GetInstance()
+                          ->GetUniqueViewAs<views::LabelButton>(
+                              kVerticalTabStripCollapseButtonElementId,
+                              views::ElementTrackerViews::GetContextForWidget(
+                                  widget));
+  ASSERT_TRUE(expand_tabs);
+  views::test::ButtonTestApi(expand_tabs).NotifyDefaultMouseClick();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return init->left_loom_dock() == "tabs" && !controller->IsCollapsed() &&
+           tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth &&
+           loom()->width() == LeftLoomCoordinator::kFoldedWidth;
+  }));
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,

@@ -783,10 +783,14 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
   }
 
   void OnEvent(const ui::Event& event) override {
+    OnPointerEvent(event.type(),
+                   display::Screen::Get()->GetCursorScreenPoint());
+  }
+
+  void OnPointerEvent(ui::EventType type, const gfx::Point& point) {
     if (!view_->left_loom_coordinator_->loom_available()) {
       return;
     }
-    const auto point = display::Screen::Get()->GetCursorScreenPoint();
     auto* loom = view_->left_loom_rail_.get();
     auto* tabs = view_->vertical_tab_strip_region_view_.get();
     const bool inside_loom =
@@ -796,9 +800,8 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
     if (!inside_loom) {
       suppress_loom_ = false;
     }
-    if (event.type() == ui::EventType::kMouseDragged ||
-        (event.type() == ui::EventType::kMousePressed && !inside_loom &&
-         !inside_tabs)) {
+    if (type == ui::EventType::kMouseDragged ||
+        (type == ui::EventType::kMousePressed && !inside_loom && !inside_tabs)) {
       Dismiss(/*restore_focus=*/false);
       return;
     }
@@ -1974,6 +1977,7 @@ void BrowserView::OnLeftLoomDocumentEvent(
       left_loom_dock_chosen_ = false;
       break;
     case Event::kExpand:
+    case Event::kToggle:
     case Event::kFold: {
       if (!left_loom_coordinator_->loom_available() ||
           TabDragController::IsActive() ||
@@ -1981,12 +1985,15 @@ void BrowserView::OnLeftLoomDocumentEvent(
         return;
       }
       const auto previous = left_loom_coordinator_->dock();
+      const bool panel_on_left = IsMagicanPanelOnLeft();
+      const bool expand = event == Event::kExpand ||
+                          (event == Event::kToggle &&
+                           (previous != Loom::Dock::kLoom || panel_on_left));
       const int dock_width = left_loom_coordinator_->IsLoomPeeking()
                                  ? Loom::kFoldedWidth
                                  : left_loom_rail_->width();
-      const bool loom_blocked_by_panel =
-          event == Event::kExpand && IsMagicanPanelOnLeft();
-      if (event == Event::kExpand && !loom_blocked_by_panel &&
+      const bool loom_blocked_by_panel = expand && panel_on_left;
+      if (expand && !loom_blocked_by_panel &&
           previous != Loom::Dock::kLoom && vertical_tab_strip_region_view_ &&
           vertical_tab_strip_region_view_->GetVisible()) {
         // The dock switch uses the strip's own suppression. Settle its peek
@@ -2001,7 +2008,7 @@ void BrowserView::OnLeftLoomDocumentEvent(
         left_loom_move_panel_->RequestFocus();
         return;
       }
-      left_loom_coordinator_->RequestLoomExpansion(event == Event::kExpand);
+      left_loom_coordinator_->RequestLoomExpansion(expand);
       RememberLeftLoomDock();
       if (left_loom_input_ && !left_loom_resize_start_ &&
           left_loom_coordinator_->dock() != previous) {
@@ -2085,6 +2092,11 @@ bool BrowserView::DismissLeftRailPeekForEscape() {
 
 void BrowserView::OpenLeftLoomPeekForTesting() {
   left_loom_input_->OpenLoomPeek();
+}
+
+void BrowserView::MoveLeftRailPointerForTesting(
+    const gfx::Point& point_in_screen) {
+  left_loom_input_->OnPointerEvent(ui::EventType::kMouseMoved, point_in_screen);
 }
 
 void BrowserView::OnLeftRailMouseMoved(const ui::MouseEvent& event) {
@@ -2185,8 +2197,14 @@ void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
 }
 
 void BrowserView::UpdateLeftLoomTabCollapse() {
+  using Loom = magican::LeftLoomCoordinator;
+  if (left_loom_rail_) {
+    const bool docked = left_loom_coordinator_->dock() == Loom::Dock::kLoom &&
+                        !left_loom_coordinator_->IsThreadOnLeft();
+    magican::SetLeftLoomDocumentDocked(
+        *left_loom_rail_, docked);
+  }
   if (auto* controller = tabs::VerticalTabStripStateController::From(browser_)) {
-    using Loom = magican::LeftLoomCoordinator;
     const bool vertical_tabs = controller->ShouldDisplayVerticalTabs();
     left_loom_coordinator_->SetTabsEnabled(vertical_tabs,
                                            controller->GetPreferredCollapsed());

@@ -23,6 +23,7 @@ enum class LeftLoomDocumentEvent {
   kReady,
   kExpand,
   kFold,
+  kToggle,
   kFullMotion,
   kCalmMotion,
   kStillMotion,
@@ -35,6 +36,7 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
     base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event);
 
 void LoadLeftLoomDocument(views::WebView& view);
+void SetLeftLoomDocumentDocked(views::WebView& view, bool docked);
 
 void MaybeAddLeftLoomNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
