@@ -1984,18 +1984,22 @@ void BrowserView::OnLeftLoomDocumentEvent(
       const int dock_width = left_loom_coordinator_->IsLoomPeeking()
                                  ? Loom::kFoldedWidth
                                  : left_loom_rail_->width();
+      const bool loom_blocked_by_panel =
+          event == Event::kExpand && IsMagicanPanelOnLeft();
+      if (event == Event::kExpand && !loom_blocked_by_panel &&
+          previous != Loom::Dock::kLoom && vertical_tab_strip_region_view_ &&
+          vertical_tab_strip_region_view_->GetVisible()) {
+        // The dock switch uses the strip's own suppression. Settle its peek
+        // before Dismiss can take the lock used for Escape and click-away.
+        vertical_tab_strip_region_view_->DismissHoverForCompanionRail();
+      }
       if (left_loom_input_) {
         left_loom_input_->Dismiss(/*restore_focus=*/false,
                                   /*for_dock_change=*/true);
       }
-      if (event == Event::kExpand && IsMagicanPanelOnLeft()) {
+      if (loom_blocked_by_panel) {
         left_loom_move_panel_->RequestFocus();
         return;
-      }
-      if (event == Event::kExpand && previous != Loom::Dock::kLoom &&
-          vertical_tab_strip_region_view_ &&
-          vertical_tab_strip_region_view_->GetVisible()) {
-        vertical_tab_strip_region_view_->DismissHoverForCompanionRail();
       }
       left_loom_coordinator_->RequestLoomExpansion(event == Event::kExpand);
       RememberLeftLoomDock();
@@ -2081,6 +2085,12 @@ bool BrowserView::DismissLeftRailPeekForEscape() {
 
 void BrowserView::OpenLeftLoomPeekForTesting() {
   left_loom_input_->OpenLoomPeek();
+}
+
+void BrowserView::OnLeftRailMouseMoved(const ui::MouseEvent& event) {
+  if (vertical_tab_strip_region_view_) {
+    vertical_tab_strip_region_view_->OnRootMouseMoved(event);
+  }
 }
 
 void BrowserView::OnVerticalTabsPeekOpened() {

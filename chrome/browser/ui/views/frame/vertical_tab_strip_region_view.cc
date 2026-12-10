@@ -575,6 +575,9 @@ bool VerticalTabStripRegionView::OnKeyPressed(const ui::KeyEvent& event) {
 }
 
 void VerticalTabStripRegionView::OnMouseEntered(const ui::MouseEvent& event) {
+  if (!(event.flags() & ui::EF_IS_SYNTHESIZED)) {
+    suppress_hover_after_rail_switch_ = false;
+  }
   if (mouse_exit_timer_.IsRunning()) {
     mouse_exit_timer_.Stop();
     return;
@@ -583,9 +586,6 @@ void VerticalTabStripRegionView::OnMouseEntered(const ui::MouseEvent& event) {
 }
 
 void VerticalTabStripRegionView::OnMouseMoved(const ui::MouseEvent& event) {
-  if (!(event.flags() & ui::EF_IS_SYNTHESIZED)) {
-    suppress_hover_after_rail_switch_ = false;
-  }
   if (mouse_exit_timer_.IsRunning()) {
     mouse_exit_timer_.Stop();
   }
@@ -815,6 +815,25 @@ void VerticalTabStripRegionView::DismissHoverForCompanionRail() {
       TabStripAnimations::kCollapseOnHover) {
     animations->Reset(TabStripAnimations::kVerticalTabStrip,
                       TabStripAnimations::kCollapseOnHover);
+  }
+}
+
+void VerticalTabStripRegionView::OnRootMouseMoved(const ui::MouseEvent& event) {
+  if (!suppress_hover_after_rail_switch_ ||
+      (event.flags() & ui::EF_IS_SYNTHESIZED)) {
+    return;
+  }
+  // RootView sends moves directly to the deepest view, which may be a tab or
+  // another child. A layout-generated enter can precede the first real move.
+  auto* widget = GetWidget();
+  if (!widget) {
+    return;
+  }
+  const auto* target =
+      widget->GetRootView()->GetEventHandlerForPoint(event.location());
+  if (target && Contains(target)) {
+    suppress_hover_after_rail_switch_ = false;
+    UpdateExpandOnHoverState(/*hovered=*/true);
   }
 }
 

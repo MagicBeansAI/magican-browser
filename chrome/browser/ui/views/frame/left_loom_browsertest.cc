@@ -33,12 +33,17 @@
 #include "content/public/test/test_navigation_observer.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "ui/events/base_event_utils.h"
+#include "ui/events/event.h"
+#include "ui/events/event_constants.h"
 #include "ui/gfx/animation/animation_test_api.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
+#include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
@@ -177,6 +182,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     return !controller->IsCollapsed() &&
            tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth;
   }));
+  view->SetFocusToLocationBar(/*is_user_initiated=*/true);
   // This request cannot peek while Tabs is pinned open, but would otherwise
   // start a peek as soon as the chevron forces the strip to fold.
   auto hover_lock =
@@ -186,17 +192,42 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
                               "location.replace('#expand/full');"));
   ASSERT_TRUE(base::test::RunUntil([&] {
     return loom()->width() == LeftLoomCoordinator::kDefaultWidth &&
-           controller->IsCollapsed();
+           controller->IsCollapsed() &&
+           tabs_view->width() == tabs::kVerticalTabStripCollapsedWidth;
   }));
   EXPECT_FALSE(controller->GetPreferredCollapsed());
   EXPECT_FALSE(tabs_view->IsExpandedOnHover());
-  EXPECT_EQ(tabs::kVerticalTabStripCollapsedWidth, tabs_view->width());
 
-  view->SetFocusToLocationBar(/*is_user_initiated=*/true);
-  auto* tab_focus = tabs_view->GetDefaultFocusableChild();
-  ASSERT_TRUE(tab_focus);
+  auto* tab = tabs_view->GetDefaultFocusableChild();
+  ASSERT_TRUE(tab);
+  auto* root = view->GetWidget()->GetRootView();
+  gfx::Point tab_point = tab->GetLocalBounds().CenterPoint();
+  views::View::ConvertPointToTarget(tab, root, &tab_point);
+  auto* target = root->GetEventHandlerForPoint(tab_point);
+  ASSERT_TRUE(target);
+  ASSERT_NE(target, tabs_view);
+  ASSERT_TRUE(tab->Contains(target));
+  gfx::Point loom_point = loom()->GetLocalBounds().CenterPoint();
+  views::View::ConvertPointToTarget(loom(), root, &loom_point);
+  auto move_pointer = [root](const gfx::Point& point, int flags) {
+    ui::MouseEvent event(ui::EventType::kMouseMoved, point, point,
+                         ui::EventTimeForNow(), flags, 0);
+    root->OnMouseMoved(event);
+  };
   const auto page_bounds = view->GetContentsView()->GetBoundsInScreen();
-  tab_focus->RequestFocus();
+  move_pointer(loom_point, ui::EF_NONE);
+  EXPECT_FALSE(tabs_view->IsExpandedOnHover());
+  move_pointer(tab_point, ui::EF_IS_SYNTHESIZED);
+  EXPECT_FALSE(tabs_view->IsExpandedOnHover());
+
+  hover_lock.reset();
+  // Move within the tab that received the synthetic enter. RootView now sends
+  // the move only to that child, with no second enter at the region boundary.
+  move_pointer(tab_point, ui::EF_NONE);
+  // Probe the freshly enabled peek without depending on the OS cursor or
+  // dwell timer. The stale lock from before the handoff is already gone.
+  auto fresh_lock =
+      tabs_view->GetExpandOnHoverLock(ExpandOnHoverLockType::kKeepExpanded);
   ASSERT_TRUE(base::test::RunUntil([&] {
     return tabs_view->IsExpandedOnHover() &&
            tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth;

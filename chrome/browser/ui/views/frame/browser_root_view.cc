@@ -399,6 +399,11 @@ bool BrowserRootView::OnMouseWheel(const ui::MouseWheelEvent& event) {
   return RootView::OnMouseWheel(event);
 }
 
+void BrowserRootView::OnMouseMoved(const ui::MouseEvent& event) {
+  browser_view_->OnLeftRailMouseMoved(event);
+  RootView::OnMouseMoved(event);
+}
+
 void BrowserRootView::OnMouseExited(const ui::MouseEvent& event) {
   // Reset the remainders so tab switches occur halfway through a smooth scroll.
   scroll_remainder_x_ = 0;

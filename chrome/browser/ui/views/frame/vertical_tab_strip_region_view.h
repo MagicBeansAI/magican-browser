@@ -134,6 +134,7 @@ class VerticalTabStripRegionView final
 
   bool IsExpandedOnHover() const { return is_expanded_on_hover_; }
   void DismissHoverForCompanionRail();
+  void OnRootMouseMoved(const ui::MouseEvent& event);
   void SetOrganizerPanelShowPercent(double percent);
   void UpdatePanelClipAndOpacity();
 
