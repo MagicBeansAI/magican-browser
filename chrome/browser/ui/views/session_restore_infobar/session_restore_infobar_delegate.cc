@@ -10,6 +10,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/ptr_util.h"
 #include "base/metrics/histogram_functions.h"
+#include "build/branding_buildflags.h"
 #include "chrome/browser/infobars/confirm_infobar_creator.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/views/session_restore_infobar/session_restore_infobar_manager.h"
@@ -98,10 +99,14 @@ SessionRestoreInfoBarDelegate::GetIdentifier() const {
 }
 
 const gfx::VectorIcon& SessionRestoreInfoBarDelegate::GetVectorIcon() const {
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
   return dark_mode() ? features::IsRoundedIconsEnabled()
                            ? omnibox::kChromeProductIcon
                            : omnibox::kProductChromeRefreshOldIcon
                      : vector_icons::kProductRefreshIcon;
+#else
+  return vector_icons::kProductRefreshIcon;
+#endif
 }
 
 bool SessionRestoreInfoBarDelegate::ShouldExpire(

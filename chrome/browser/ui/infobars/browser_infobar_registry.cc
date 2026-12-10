@@ -240,9 +240,13 @@ void RegisterInfoBars() {
                     infobars::InfoBarDelegate::PIN_INFOBAR_DELEGATE)
                     .SetMessageText(
                         default_browser::PinInfoBarController::GetMessageText())
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
                     .SetIcon(features::IsRoundedIconsEnabled()
                                  ? omnibox::kChromeProductIcon
                                  : vector_icons::kProductRefreshIcon)
+#else
+                    .SetIcon(vector_icons::kProductRefreshIcon)
+#endif
                     .SetScope(infobars::InfoBarScope::kGlobal)
                     // Only offer to pin in normal, non-incognito,
                     // non-guest browsers.
@@ -389,9 +393,11 @@ void RegisterInfoBars() {
             .SetMessageText(
                 l10n_util::GetStringUTF16(IDS_DEFAULT_BROWSER_INFOBAR_TEXT))
             .SetIcon(vector_icons::kProductRefreshIcon)
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
             .SetDarkModeIcon(features::IsRoundedIconsEnabled()
                                  ? omnibox::kChromeProductIcon
                                  : omnibox::kProductChromeRefreshOldIcon)
+#endif
             .SetScope(InfoBarScope::kGlobal)
             .SetExpireOnNavigation(false)
             .SetShouldHideInFullscreen(true)
@@ -428,9 +434,11 @@ void RegisterInfoBars() {
             .SetShouldShowLinkBeforeButton(true)
             .SetLinkSpacingWhenPositionedBeforeButton(4)
             .SetIcon(vector_icons::kProductRefreshIcon)
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
             .SetDarkModeIcon(features::IsRoundedIconsEnabled()
                                  ? omnibox::kChromeProductIcon
                                  : omnibox::kProductChromeRefreshOldIcon)
+#endif
             .SetScope(InfoBarScope::kGlobal)
             .SetExpireOnNavigation(false)
             .SetBrowserFilter(
@@ -457,9 +465,11 @@ void RegisterInfoBars() {
             .SetMessageText(l10n_util::GetStringUTF16(
                 IDS_STARTUP_LAUNCH_INFOBAR_OPT_IN_TITLE))
             .SetIcon(vector_icons::kProductRefreshIcon)
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
             .SetDarkModeIcon(features::IsRoundedIconsEnabled()
                                  ? omnibox::kChromeProductIcon
                                  : omnibox::kProductChromeRefreshOldIcon)
+#endif
             .SetScope(InfoBarScope::kGlobal)
             .SetExpireOnNavigation(false)
             .SetShouldHideInFullscreen(true)

@@ -96,7 +96,6 @@ class PinnedActionToolbarButton : public ToolbarButton {
   }
 
  private:
-  SkColor GetForegroundColor(ButtonState state) const override;
   void OnAnchorCountChanged(size_t anchor_count);
   void UpdateFlexPriority();
 

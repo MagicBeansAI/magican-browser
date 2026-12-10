@@ -35,8 +35,7 @@ class MagicanFrameSupplier : public CustomThemeSupplier {
     SetColor(ThemeProperties::COLOR_OMNIBOX_TEXT, palette.text);
     SetColor(ThemeProperties::COLOR_TAB_FOREGROUND_ACTIVE_FRAME_ACTIVE,
              palette.text);
-    // Generic icons take the frame's text colour. The Thread star uses its
-    // own brand token.
+    // Generic icons take the frame's text colour.
     SetColor(ThemeProperties::COLOR_TOOLBAR_BUTTON_ICON, palette.text);
     SetFrameAndToolbarRelatedColors();
   }
@@ -49,7 +48,6 @@ class MagicanFrameSupplier : public CustomThemeSupplier {
     }
 
     ui::ColorMixer& mixer = provider->AddMixer();
-    mixer[kColorMagicanThreadIcon] = {toolbar_colors_.thread_icon};
     mixer[kColorMagicanThreadInkDrop] = {toolbar_colors_.thread_ink_drop};
     mixer[kColorToolbarExtensionSeparatorEnabled] = {toolbar_colors_.divider};
   }

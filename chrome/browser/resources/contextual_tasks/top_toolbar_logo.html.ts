@@ -14,12 +14,9 @@ export function getHtml() {
       aria-hidden="true">
 </if>
 <if expr="not _google_chrome">
-  <img class="top-toolbar-logo chrome-logo-light"
-      src="chrome://resources/cr_components/searchbox/icons/chrome_product_cr23.svg"
-      alt=""
-      aria-hidden="true">
-  <img class="top-toolbar-logo chrome-logo-dark"
-      src="chrome://resources/images/chrome_logo_dark.svg"
+  <img class="top-toolbar-logo"
+      srcset="chrome://theme/current-channel-logo@1x 1x,
+              chrome://theme/current-channel-logo@2x 2x"
       alt=""
       aria-hidden="true">
 </if>

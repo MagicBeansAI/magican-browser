@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "base/types/pass_key.h"
+#include "build/branding_buildflags.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/startup/startup_launch_manager.h"
@@ -48,10 +49,14 @@ StartupLaunchInfoBarDelegate::GetIdentifier() const {
 }
 
 const gfx::VectorIcon& StartupLaunchInfoBarDelegate::GetVectorIcon() const {
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
   return dark_mode() ? features::IsRoundedIconsEnabled()
                            ? omnibox::kChromeProductIcon
                            : omnibox::kProductChromeRefreshOldIcon
                      : vector_icons::kProductRefreshIcon;
+#else
+  return vector_icons::kProductRefreshIcon;
+#endif
 }
 
 bool StartupLaunchInfoBarDelegate::ShouldExpire(

@@ -23,6 +23,7 @@ source_set("infobar") {
     "//ui/base/unowned_user_data",
   ]
   deps = [
+    "//build:branding_buildflags",
     "//chrome/app:branded_strings",
     "//chrome/app:generated_resources",
     "//chrome/browser:browser_process",

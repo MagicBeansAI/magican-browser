@@ -80,7 +80,7 @@ FrameToolbarColors GetFrameToolbarColors(const FramePalette& palette) {
   constexpr SkColor kCoral = SkColorSetRGB(0xff, 0x6b, 0x6b);
   constexpr SkColor kCoralInk = SkColorSetRGB(0xe8, 0x50, 0x5b);
   const SkColor seed = palette.mode == FrameMode::kDark ? kCoral : kCoralInk;
-  const SkColor thread_icon =
+  const SkColor thread_tint =
       color_utils::BlendForMinContrast(seed, palette.surface, palette.text)
           .color;
   const SkColor divider =
@@ -88,7 +88,7 @@ FrameToolbarColors GetFrameToolbarColors(const FramePalette& palette) {
                                        palette.text,
                                        color_utils::kMinimumVisibleContrastRatio)
           .color;
-  return {thread_icon, SkColorSetA(thread_icon, 0x33), divider};
+  return {SkColorSetA(thread_tint, 0x33), divider};
 }
 
 const FramePalette* FindFramePalette(std::string_view id) {

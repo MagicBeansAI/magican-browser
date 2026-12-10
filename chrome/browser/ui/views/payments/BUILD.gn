@@ -82,6 +82,7 @@ source_set("impl") {
 
   deps = [
     ":payments",
+    "//build:branding_buildflags",
     "//chrome/browser:primitives",
     "//chrome/browser/devtools",
     "//chrome/browser/payments",

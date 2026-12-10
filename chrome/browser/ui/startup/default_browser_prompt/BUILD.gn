@@ -63,6 +63,7 @@ source_set("impl") {
 
   deps = [
     ":default_browser_prompt",
+    "//build:branding_buildflags",
     "//chrome/app:branded_strings",
     "//chrome/app:generated_resources",
     "//chrome/app/theme:chrome_unscaled_resources_grit",

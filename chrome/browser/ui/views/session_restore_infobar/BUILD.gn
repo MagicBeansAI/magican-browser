@@ -20,6 +20,7 @@ source_set("session_restore_infobar") {
   public_deps = [ "//base" ]
 
   deps = [
+    "//build:branding_buildflags",
     "//chrome/app:branded_strings_grit",
     "//chrome/app:generated_resources_grit",
     "//chrome/browser/content_settings:content_settings_factory",
