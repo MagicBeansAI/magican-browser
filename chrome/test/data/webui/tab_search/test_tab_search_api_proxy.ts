@@ -20,6 +20,7 @@ export class TestTabSearchApiProxy extends TestBrowserProxy implements
       'closeWebUiTab',
       'getProfileData',
       'getIsSplit',
+      'openTabOverview',
       'openRecentlyClosedEntry',
       'replaceActiveSplitTab',
       'switchToTab',
@@ -54,6 +55,10 @@ export class TestTabSearchApiProxy extends TestBrowserProxy implements
   getIsSplit() {
     this.methodCalled('getIsSplit');
     return Promise.resolve({isSplit: this.isSplit_});
+  }
+
+  openTabOverview() {
+    this.methodCalled('openTabOverview');
   }
 
   openRecentlyClosedEntry(id: number, withSearch: boolean, isTab: boolean) {

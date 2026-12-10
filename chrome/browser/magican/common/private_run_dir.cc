@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pwd.h>
+#include <stdint.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -153,10 +154,13 @@ base::FilePath LocalHome(base::Environment& env) {
 
 base::expected<std::optional<std::string>, RunDirError> BootstrapOverride(
     const base::FilePath& home) {
-  const base::FilePath path = home.Append(
-      BUILDFLAG(IS_MAC)
-          ? "Library/Application Support/dev.magician.desktop/config"
-          : ".config/magician/config");
+#if BUILDFLAG(IS_MAC)
+  constexpr char kBootstrapConfigDir[] =
+      "Library/Application Support/dev.magician.desktop/config";
+#else
+  constexpr char kBootstrapConfigDir[] = ".config/magician/config";
+#endif
+  const base::FilePath path = home.Append(kBootstrapConfigDir);
   auto dir = Walk(path, RunDirMode::kExisting);
   if (!dir.has_value()) {
     if (dir.error() == RunDirError::kMissing) {

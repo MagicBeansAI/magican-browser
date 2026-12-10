@@ -99,21 +99,8 @@ suite('TabSearchAppTest', () => {
 
   test('overview row opens the overview', async () => {
     await setupTest(createProfileData());
-    const originalSend = chrome.send;
-    let opened = false;
-    chrome.send = (message, args) => {
-      if (message === 'openTabOverview') {
-        opened = true;
-      } else {
-        originalSend(message, args);
-      }
-    };
-    try {
-      tabSearchPage.$.purposeOverview.click();
-      assertTrue(opened);
-    } finally {
-      chrome.send = originalSend;
-    }
+    tabSearchPage.$.purposeOverview.click();
+    await testProxy.whenCalled('openTabOverview');
   });
 
   test('overview row precedes the first tab in keyboard navigation', async () => {
