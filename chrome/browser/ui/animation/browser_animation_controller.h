@@ -126,12 +126,14 @@ class BrowserAnimationController {
   //
   // If you do not wish to use the default group or motion histogram components,
   // you can override them. See documentation in `BrowserAnimationProvider` and
-  // the README file for more info.
+  // the README file for more info. A playback duration override preserves
+  // each keyframe's relative time within the motion.
   void Start(
       BrowserAnimationGroup group,
       BrowserAnimationMotion motion,
       std::optional<std::string_view> group_histogram_override = std::nullopt,
-      std::optional<std::string_view> motion_histogram_override = std::nullopt);
+      std::optional<std::string_view> motion_histogram_override = std::nullopt,
+      std::optional<base::TimeDelta> playback_duration = std::nullopt);
 
   // Resets the current state of `group` to the end of `motion`, regardless of
   // what is currently happening. If `motion` is not specified then the current

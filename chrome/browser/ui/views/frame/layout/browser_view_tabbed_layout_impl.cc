@@ -36,6 +36,7 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_impl.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_params.h"
+#include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
 #include "chrome/browser/ui/views/frame/shadow_frame_view.h"
 #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
@@ -127,6 +128,7 @@ struct BrowserViewTabbedLayoutImpl::HorizontalLayout {
   VerticalTabStripCollapsedState vertical_tab_strip_collapsed_state =
       VerticalTabStripCollapsedState::kExpanded;
   int vertical_tab_strip_width = 0;
+  int left_loom_width = 0;
   int side_panel_width = 0;
   int min_content_width = 0;
 
@@ -566,6 +568,21 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
         std::max(layout.min_content_width, toolbar_minimum_width);
   }
 
+  if (views().left_loom_coordinator &&
+      views().left_loom_coordinator->loom_available() &&
+      layout.vertical_tab_strip_collapsed_state ==
+          VerticalTabStripCollapsedState::kExpanded &&
+      !is_fullscreen(layout_data_->window_state)) {
+    using Loom = magican::LeftLoomCoordinator;
+    const int remaining_for_tabs =
+        params.visual_client_area.width() - preferred_side_panel_width -
+        layout.side_panel_padding - Loom::kPreferredPageWidth -
+        Loom::kFoldedWidth;
+    preferred_vertical_tab_strip_width = std::max(
+        min_vertical_tab_strip_width,
+        std::min(preferred_vertical_tab_strip_width, remaining_for_tabs));
+  }
+
   // Start with the minimum values for each element.
   layout.vertical_tab_strip_width = min_vertical_tab_strip_width;
   layout.side_panel_width = min_side_panel_width;
@@ -591,6 +608,16 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
     const int toolbar_height_flex_amount =
         std::min(remaining, preferred_side_panel_width - min_side_panel_width);
     layout.side_panel_width += toolbar_height_flex_amount;
+  }
+
+  if (views().left_loom_coordinator &&
+      IsParentedTo(views().left_loom_rail, views().browser_view) &&
+      !is_fullscreen(layout_data_->window_state)) {
+    const int available = params.visual_client_area.width() -
+                          layout.vertical_tab_strip_width -
+                          layout.side_panel_width - layout.side_panel_padding;
+    layout.left_loom_width = views().left_loom_coordinator->ReservedWidth(
+        available, layout.min_content_width);
   }
 
   return layout;
@@ -1193,6 +1220,43 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     top_container_layout.bounds =
         GetTopContainerBoundsInParent(top_container_local_bounds, params);
     params.SetTop(top_container_layout.bounds.bottom());
+  }
+
+  // Loom shares the page row. Keep the caption, toolbar and independent
+  // side panel on their native geometry.
+  if (IsParentedTo(views().left_loom_rail, views().browser_view)) {
+    const int loom_width = horizontal_layout.left_loom_width;
+    const int painted_width =
+        views().left_loom_coordinator
+            ? views().left_loom_coordinator->PaintedWidth(
+                  loom_width, params.visual_client_area.width())
+            : loom_width;
+    const bool thread_on_left = views().left_loom_coordinator &&
+                                views().left_loom_coordinator->IsThreadOnLeft();
+    const int footer = thread_on_left && loom_width > 0
+                           ? std::min(36, params.visual_client_area.height())
+                           : 0;
+    const gfx::Rect bounds(params.visual_client_area.x(),
+                           params.visual_client_area.y(), painted_width,
+                           params.visual_client_area.height() - footer);
+    layout.AddChild(views().left_loom_rail, bounds, loom_width > 0);
+    if (IsParentedTo(views().left_loom_resize, views().browser_view)) {
+      constexpr int kResizeHandleWidth = 6;
+      const bool show_handle =
+          loom_width > 0 && painted_width == loom_width && !thread_on_left;
+      layout.AddChild(views().left_loom_resize,
+                      gfx::Rect(bounds.right() - kResizeHandleWidth, bounds.y(),
+                                kResizeHandleWidth, bounds.height()),
+                      show_handle);
+    }
+    if (IsParentedTo(views().left_loom_move_panel, views().browser_view)) {
+      layout.AddChild(
+          views().left_loom_move_panel,
+          gfx::Rect(bounds.x(), bounds.bottom(), loom_width, footer),
+          footer > 0);
+    }
+    params.InsetHorizontal(loom_width, /*leading=*/true);
+    InsetHorizontal(unclipped_contents_region, loom_width, /*leading=*/true);
   }
 
   // Lay out infobar container.

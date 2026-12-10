@@ -529,6 +529,7 @@ source_set("vertical_tab_strip_region_view") {
   public = [ "vertical_tab_strip_region_view.h" ]
   sources = [ "vertical_tab_strip_region_view.cc" ]
   public_deps = [
+    ":rail_hover_dwell",
     ":base_tab_strip_region_view",
     "//base",
     "//chrome/browser/ui/animation",
@@ -750,6 +751,33 @@ source_set("browser_view_header") {
   ]
 }
 
+source_set("rail_hover_dwell") {
+  public = [ "rail_hover_dwell.h" ]
+  public_deps = [ "//base" ]
+}
+
+source_set("left_loom_coordinator") {
+  public = [ "left_loom_coordinator.h" ]
+  sources = [ "left_loom_coordinator.cc" ]
+}
+
+source_set("left_loom_web_view") {
+  public = [ "left_loom_web_view.h" ]
+  sources = [ "left_loom_web_view.cc" ]
+  public_deps = [ "//ui/views/controls/webview" ]
+  deps = [
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/navigator",
+    "//chrome/common:magican_ui_origin",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/base/metadata",
+    "//url",
+  ]
+}
+
 source_set("browser_view") {
   sources = [ "browser_view.cc" ]
   public_deps = [ ":browser_view_header" ]
@@ -765,11 +793,14 @@ source_set("browser_view") {
     ":contents_web_view",
     ":custom_floating_corner",
     ":horizontal_tab_strip_region_view",
+    ":left_loom_coordinator",
+    ":left_loom_web_view",
     ":main_background_region_view",
     ":multi_contents_view",
     ":multi_contents_view_delegate",
     ":multi_contents_view_drop_target_controller",
     ":multi_contents_view_mini_toolbar",
+    ":rail_hover_dwell",
     ":safe_invoke",
     ":scrim_view",
     ":shadow_overlay_view",
@@ -908,6 +939,7 @@ source_set("browser_view") {
     "//chrome/browser/ui/views/tabs:new_tab_button",
     "//chrome/browser/ui/views/tabs:tab",
     "//chrome/browser/ui/views/tabs:tab_strip",
+    "//chrome/browser/ui/views/tabs/dragging",
     "//chrome/browser/ui/views/tabs/organizer",
     "//chrome/browser/ui/views/tabs/shared",
     "//chrome/browser/ui/views/tabs/tab",
@@ -929,6 +961,8 @@ source_set("browser_view") {
     "//chrome/common",
     "//chrome/common:channel_info",
     "//chrome/common:constants",
+    "//chrome/common:magican_features",
+    "//chrome/common:magican_ui_origin",
     "//chrome/common:non_code_constants",
     "//components/autofill/core/common:features",
     "//components/collaboration/public",
@@ -2170,6 +2204,7 @@ source_set("unit_tests") {
   sources = [
     "frame_separator_unittest.cc",
     "layout/browser_view_layout_params_unittest.cc",
+    "left_loom_coordinator_unittest.cc",
     "multi_contents_drop_target_view_unittest.cc",
     "multi_contents_view_drop_target_controller_unittest.cc",
     "safe_invoke/safe_invoke_unittest.cc",
@@ -2178,8 +2213,10 @@ source_set("unit_tests") {
   deps = [
     ":browser_view_layout_params",
     ":frame_separator",
+    ":left_loom_coordinator",
     ":multi_contents_drop_target_view",
     ":multi_contents_view_drop_target_controller",
+    ":rail_hover_dwell",
     ":safe_invoke",
     ":web_contents_close_handler",
     ":web_contents_close_handler_delegate",
@@ -2196,6 +2233,7 @@ source_set("unit_tests") {
     "//components/prefs",
     "//components/prefs:test_support",
     "//components/tab_groups",
+    "//testing/gtest",
     "//ui/gfx:test_support",
     "//ui/views",
     "//ui/views:test_support",
@@ -2245,6 +2283,10 @@ source_set("browser_tests") {
     "vertical_tab_strip_region_view_browsertest.cc",
     "widget_accessibility_browsertest.cc",
   ]
+
+  if (is_mac || is_linux) {
+    sources += [ "left_loom_browsertest.cc" ]
+  }
 
   deps = [
     ":browser_frame_view",
@@ -2385,6 +2427,25 @@ source_set("browser_tests") {
   }
   if (is_chromeos) {
     deps += [ "//chrome/browser/ui/ash/login" ]
+  }
+
+  if (is_mac || is_linux) {
+    deps += [
+      ":left_loom_coordinator",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/side_panel",
+      "//chrome/browser/ui/tabs",
+      "//chrome/browser/ui/views/location_bar",
+      "//chrome/browser/ui/views/side_panel",
+      "//chrome/common:constants",
+      "//chrome/common:magican_features",
+      "//chrome/common:magican_ui_origin",
+      "//components/prefs",
+      "//net:test_support",
+      "//ui/base",
+      "//ui/gfx",
+    ]
   }
 }
 
@@ -3019,6 +3080,7 @@ source_set("browser_view_tabbed_layout_impl") {
     ":custom_corners_background",
     ":custom_floating_corner",
     ":frame",
+    ":left_loom_coordinator",
     ":multi_contents_view",
     ":shadow",
     ":vertical_tab_strip_background_blur_backdrop",

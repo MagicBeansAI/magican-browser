@@ -42,6 +42,9 @@ BASE_DECLARE_FEATURE(kMagicanRetireDesktop);
 // configuration is a separate gate for app updates.
 BASE_DECLARE_FEATURE(kMagicanSelfUpdate);
 
+// Uses the window-owned leading Loom rail when the host is available.
+BASE_DECLARE_FEATURE(kMagicanLeftLoom);
+
 }  // namespace chrome::features
 
 #endif  // CHROME_COMMON_MAGICAN_FEATURES_H_

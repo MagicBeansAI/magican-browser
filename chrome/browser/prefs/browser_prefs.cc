@@ -2551,6 +2551,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   side_panel_prefs::RegisterProfilePrefs(registry);
 
   tabs::RegisterProfilePrefs(registry);
+  registry->RegisterIntegerPref(prefs::kMagicanLeftLoomWidth, 262);
 
   CertificateManagerPageHandler::RegisterProfilePrefs(registry);
 

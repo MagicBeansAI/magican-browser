@@ -1710,6 +1710,7 @@ source_set("core") {
 
       # P7-linux L13: the tray item, quick box and attention window.
       "//chrome/browser/magican/shell",
+      "//chrome/browser/ui/views/frame:left_loom_web_view",
 
       # P7-linux L14: the setup checklist's adapter registration.
       "//chrome/browser/magican/setup",
@@ -1909,6 +1910,7 @@ source_set("core") {
       "//chrome/browser/mac:impl",
       "//chrome/browser/magican/helpers:supervisor",
       "//chrome/browser/magican/shell",
+      "//chrome/browser/ui/views/frame:left_loom_web_view",
       "//chrome/browser/renderer_host:delegate",
       "//chrome/browser/renderer_host:delegate_impl",
       "//chrome/browser/renderer_host:history_swiper",

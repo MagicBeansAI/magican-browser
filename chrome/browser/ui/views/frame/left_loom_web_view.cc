@@ -1,0 +1,216 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/ui/views/frame/left_loom_web_view.h"
+
+#include <string_view>
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/memory/raw_ref.h"
+#include "base/memory/weak_ptr.h"
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/navigation_throttle.h"
+#include "content/public/browser/navigation_throttle_registry.h"
+#include "content/public/browser/page_navigator.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
+#include "url/gurl.h"
+
+namespace magican {
+namespace {
+
+constexpr char kLoomUrl[] = "chrome-untrusted://magican-app/loom?left-loom=1";
+
+bool IsLoomDocument(const GURL& url) {
+  return chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/loom" &&
+         url.query() == "left-loom=1";
+}
+
+bool CanOpenInBrowser(const GURL& url) {
+  return url.is_valid() && !url.has_username() && !url.has_password() &&
+         (chrome::IsPackagedMagicanUiUrl(url) || url.SchemeIsHTTPOrHTTPS());
+}
+
+class LeftLoomTag : public content::WebContentsUserData<LeftLoomTag> {
+ private:
+  friend class content::WebContentsUserData<LeftLoomTag>;
+
+  explicit LeftLoomTag(content::WebContents* contents)
+      : content::WebContentsUserData<LeftLoomTag>(*contents) {}
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+WEB_CONTENTS_USER_DATA_KEY_IMPL(LeftLoomTag);
+
+class LeftLoomWebView : public views::WebView {
+  METADATA_HEADER(LeftLoomWebView, views::WebView)
+
+ public:
+  LeftLoomWebView(
+      BrowserWindowInterface& browser,
+      base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event)
+      : views::WebView(browser.GetProfile()),
+        browser_(browser),
+        on_event_(std::move(on_event)) {
+    SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
+  }
+
+  void DidFinishNavigation(content::NavigationHandle* handle) override {
+    if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted()) {
+      return;
+    }
+    if (handle->IsErrorPage() || !IsLoomDocument(handle->GetURL()) ||
+        !handle->IsSameDocument()) {
+      on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
+      return;
+    }
+    std::string_view fragment = handle->GetURL().ref();
+    if (fragment.ends_with("-again")) {
+      fragment.remove_suffix(6);
+    }
+    const auto separator = fragment.find('/');
+    if (separator != std::string_view::npos) {
+      const auto motion = fragment.substr(separator + 1);
+      fragment = fragment.substr(0, separator);
+      if (motion == "full") {
+        on_event_.Run(LeftLoomDocumentEvent::kFullMotion);
+      } else if (motion == "calm") {
+        on_event_.Run(LeftLoomDocumentEvent::kCalmMotion);
+      } else if (motion == "still") {
+        on_event_.Run(LeftLoomDocumentEvent::kStillMotion);
+      }
+    }
+    if (fragment == "ready") {
+      on_event_.Run(LeftLoomDocumentEvent::kReady);
+    } else if (fragment == "expand") {
+      on_event_.Run(LeftLoomDocumentEvent::kExpand);
+    } else if (fragment == "fold") {
+      on_event_.Run(LeftLoomDocumentEvent::kFold);
+    } else if (fragment == "unavailable") {
+      on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
+    }
+  }
+
+  void PrimaryMainFrameRenderProcessGone(
+      base::TerminationStatus status) override {
+    on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
+  }
+
+  content::WebContents* OpenURLFromTab(
+      content::WebContents* source,
+      const content::OpenURLParams& params,
+      base::OnceCallback<void(content::NavigationHandle&)>
+          navigation_handle_callback) override {
+    MaybeOpenInBrowser(source, params.url, params.user_gesture);
+    return nullptr;
+  }
+
+  content::WebContents* AddNewContents(
+      content::WebContents* source,
+      std::unique_ptr<content::WebContents> new_contents,
+      const GURL& target_url,
+      WindowOpenDisposition disposition,
+      const blink::mojom::WindowFeatures& window_features,
+      bool user_gesture,
+      bool* was_blocked) override {
+    const bool opened = MaybeOpenInBrowser(source, target_url, user_gesture);
+    if (was_blocked) {
+      *was_blocked = !opened;
+    }
+    // Open a new tab ourselves so the rail never shares scripting authority
+    // with the opened page.
+    return nullptr;
+  }
+
+ private:
+  bool MaybeOpenInBrowser(content::WebContents* source,
+                          const GURL& url,
+                          bool user_gesture) {
+    if (!user_gesture || !source || source != web_contents() ||
+        !IsLoomDocument(source->GetLastCommittedURL()) ||
+        !CanOpenInBrowser(url)) {
+      return false;
+    }
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenInBrowser,
+                                  weak_factory_.GetWeakPtr(), url));
+    return true;
+  }
+
+  void OpenInBrowser(const GURL& url) {
+    if (!web_contents() ||
+        !IsLoomDocument(web_contents()->GetLastCommittedURL())) {
+      return;
+    }
+    NavigateParams params(&*browser_, url, ui::PAGE_TRANSITION_LINK);
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    params.user_gesture = true;
+    ::Navigate(&params);
+  }
+
+  const raw_ref<BrowserWindowInterface> browser_;
+  base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event_;
+  base::WeakPtrFactory<LeftLoomWebView> weak_factory_{this};
+};
+
+BEGIN_METADATA(LeftLoomWebView)
+END_METADATA
+
+class LeftLoomNavigationThrottle : public content::NavigationThrottle {
+ public:
+  explicit LeftLoomNavigationThrottle(
+      content::NavigationThrottleRegistry& registry)
+      : content::NavigationThrottle(registry) {}
+
+  ThrottleCheckResult WillStartRequest() override { return Check(); }
+  ThrottleCheckResult WillRedirectRequest() override { return Check(); }
+  ThrottleCheckResult WillCommitWithoutUrlLoader() override { return Check(); }
+
+  const char* GetNameForLogging() override {
+    return "LeftLoomNavigationThrottle";
+  }
+
+ private:
+  ThrottleCheckResult Check() {
+    const content::NavigationHandle& handle = *navigation_handle();
+    if (handle.IsInPrimaryMainFrame() && IsLoomDocument(handle.GetURL())) {
+      return PROCEED;
+    }
+    return CANCEL_AND_IGNORE;
+  }
+};
+
+}  // namespace
+
+std::unique_ptr<views::WebView> CreateLeftLoomWebView(
+    BrowserWindowInterface& browser,
+    base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event) {
+  return std::make_unique<LeftLoomWebView>(browser, std::move(on_event));
+}
+
+void LoadLeftLoomDocument(views::WebView& view) {
+  const GURL url(kLoomUrl);
+  // Set the tag before the first navigation so both throttle paths see it.
+  LeftLoomTag::CreateForWebContents(view.GetWebContents(url));
+  view.LoadInitialURL(url, views::WebView::HttpsUpgradePolicy::kNoUpgrade);
+}
+
+void MaybeAddLeftLoomNavigationThrottle(
+    content::NavigationThrottleRegistry& registry) {
+  if (LeftLoomTag::FromWebContents(
+          registry.GetNavigationHandle().GetWebContents())) {
+    registry.AddThrottle(std::make_unique<LeftLoomNavigationThrottle>(registry));
+  }
+}
+
+}  // namespace magican

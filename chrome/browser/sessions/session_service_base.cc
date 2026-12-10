@@ -804,13 +804,21 @@ void SessionServiceBase::BuildCommandsForBrowser(
     }
   }
 
+  if (const auto* init = BrowserInitState::From(browser);
+      init && !init->left_loom_dock().empty()) {
+    command_storage_manager()->AppendRebuildCommand(
+        sessions::CreateAddWindowExtraDataCommand(
+            browser->GetSessionID(), BrowserInitState::kLeftLoomDockKey,
+            init->left_loom_dock()));
+  }
+
   if (const auto* const controller =
           tabs::VerticalTabStripStateController::From(browser)) {
     command_storage_manager()->AppendRebuildCommand(
         sessions::CreateAddWindowExtraDataCommand(
             browser->GetSessionID(),
             tabs::VerticalTabStripStateController::kCollapsedKey,
-            base::ToString(controller->IsCollapsed())));
+            base::ToString(controller->GetPreferredCollapsed())));
     command_storage_manager()->AppendRebuildCommand(
         sessions::CreateAddWindowExtraDataCommand(
             browser->GetSessionID(),

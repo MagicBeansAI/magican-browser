@@ -40,6 +40,7 @@ BrowserWindowCreateParams BrowserWindowCreateParams::Clone() const {
   clone.can_fullscreen = can_fullscreen;
   clone.pip_options = pip_options;
   clone.vertical_tab_strip_collapsed = vertical_tab_strip_collapsed;
+  clone.left_loom_dock = left_loom_dock;
   clone.vertical_tab_strip_uncollapsed_width =
       vertical_tab_strip_uncollapsed_width;
   clone.focused_tab_group_id = focused_tab_group_id;

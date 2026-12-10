@@ -1,0 +1,158 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
+
+#include "chrome/browser/ui/views/frame/rail_hover_dwell.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican {
+namespace {
+
+using Dock = LeftLoomCoordinator::Dock;
+
+TEST(LeftLoomCoordinatorTest, OpeningEitherDockFoldsTheOther) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  EXPECT_EQ(coordinator.dock(), Dock::kTabs);
+
+  coordinator.RequestLoomExpansion(true);
+  EXPECT_EQ(coordinator.dock(), Dock::kLoom);
+  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+
+  coordinator.RequestTabsCollapse(false);
+  EXPECT_EQ(coordinator.dock(), Dock::kTabs);
+  EXPECT_FALSE(coordinator.ShouldFoldTabs());
+
+  coordinator.RequestTabsCollapse(true);
+  EXPECT_EQ(coordinator.dock(), Dock::kNone);
+  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+
+  coordinator.RequestLoomExpansion(true);
+  coordinator.RequestLoomExpansion(false);
+  EXPECT_EQ(coordinator.dock(), Dock::kNone);
+  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+}
+
+TEST(LeftLoomCoordinatorTest, OrientationAndAvailability) {
+  LeftLoomCoordinator first;
+  LeftLoomCoordinator second;
+  first.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/true);
+  first.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/true);
+  first.RequestLoomExpansion(true);
+
+  first.SetTabsEnabled(false, /*tabs_prefer_collapsed=*/true);
+  EXPECT_EQ(first.dock(), Dock::kLoom);
+  EXPECT_FALSE(first.ShouldFoldTabs());
+  EXPECT_EQ(second.dock(), Dock::kNone);
+  EXPECT_EQ(second.ReservedWidth(1000, 200), 0);
+
+  first.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/true);
+  EXPECT_EQ(first.dock(), Dock::kLoom);
+  EXPECT_TRUE(first.ShouldFoldTabs());
+
+  first.SetLoomAvailable(false, /*tabs_prefer_collapsed=*/false);
+  EXPECT_EQ(first.dock(), Dock::kTabs);
+  EXPECT_FALSE(first.ShouldFoldTabs());
+  EXPECT_EQ(first.ReservedWidth(1000, 200), 0);
+}
+
+TEST(LeftLoomCoordinatorTest, RailWidthPreservesPageBudgetAndDockChoice) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.RequestLoomExpansion(true);
+
+  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 262);
+  coordinator.SetPreferredWidth(540);
+  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 360);
+  EXPECT_EQ(coordinator.ReservedWidth(880, 200), 240);
+  EXPECT_EQ(coordinator.ReservedWidth(859, 200), 58);
+  EXPECT_EQ(coordinator.ReservedWidth(257, 200), 0);
+  EXPECT_EQ(coordinator.dock(), Dock::kLoom);
+  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 360);
+
+  coordinator.SetPreferredWidth(100);
+  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 220);
+}
+
+TEST(LeftLoomCoordinatorTest, PeekPreservesReservedWidth) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  EXPECT_EQ(coordinator.dock(), Dock::kTabs);
+  const int reserved = coordinator.ReservedWidth(840, 200);
+  EXPECT_EQ(reserved, 58);
+
+  coordinator.SetLoomPeeking(true);
+  coordinator.SetPeekProgress(1.0);
+  EXPECT_EQ(coordinator.dock(), Dock::kTabs);
+  EXPECT_EQ(coordinator.ReservedWidth(840, 200), reserved);
+  EXPECT_EQ(coordinator.PaintedWidth(reserved, 840), 262);
+  EXPECT_EQ(coordinator.PaintedWidth(reserved, 200), 200);
+  EXPECT_EQ(coordinator.PaintedWidth(0, 0), 0);
+
+  coordinator.SetLoomPeeking(false);
+  coordinator.SetPeekProgress(0.0);
+  EXPECT_EQ(coordinator.PaintedWidth(reserved, 840), reserved);
+}
+
+TEST(LeftLoomCoordinatorTest, RestoresExplicitSelectionOnlyWhenAvailable) {
+  LeftLoomCoordinator coordinator;
+  EXPECT_FALSE(coordinator.RestoreDock("loom"));
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  EXPECT_FALSE(coordinator.RestoreDock("garbage"));
+  EXPECT_EQ(coordinator.dock(), Dock::kTabs);
+  EXPECT_TRUE(coordinator.RestoreDock("loom"));
+  EXPECT_STREQ(coordinator.DockForSession(), "loom");
+  coordinator.SetTabsEnabled(false, /*tabs_prefer_collapsed=*/false);
+  EXPECT_TRUE(coordinator.RestoreDock("tabs"));
+  EXPECT_EQ(coordinator.dock(), Dock::kNone);
+}
+
+TEST(LeftLoomCoordinatorTest, LeftThreadRequiresAnExplicitMoveBeforeOpening) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.RequestLoomExpansion(true);
+  coordinator.SetThreadOnLeft(true);
+  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 58);
+  EXPECT_FALSE(coordinator.ShouldFoldTabs());
+  coordinator.SetPeekProgress(1.0);
+  EXPECT_EQ(coordinator.PaintedWidth(58, 1024), 58);
+
+  coordinator.SetThreadOnLeft(false);
+  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 262);
+  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+}
+
+TEST(LeftLoomCoordinatorTest, DockProgressInterpolatesAndClamps) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.RequestLoomExpansion(true);
+  coordinator.SetDockProgress(58, 0.5);
+  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 160);
+  EXPECT_EQ(coordinator.ReservedWidth(858, 200), 58);
+  coordinator.SetDockProgress(58, 1.0);
+  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 262);
+}
+
+TEST(RailHoverDwellTest, NativeDwellAndInsideEdgeDelay) {
+  RailHoverDwell dwell;
+  const base::TimeTicks start = base::TimeTicks() + base::Seconds(1);
+  EXPECT_FALSE(dwell.Sample(30, false, start));
+  EXPECT_FALSE(dwell.Sample(30, false, start + base::Milliseconds(40)));
+  EXPECT_FALSE(dwell.Sample(50, false, start + base::Milliseconds(51)));
+  EXPECT_FALSE(dwell.Sample(32, true, start + base::Milliseconds(200)));
+  EXPECT_TRUE(dwell.Sample(32, true, start + base::Milliseconds(201)));
+
+  dwell.Reset();
+  EXPECT_FALSE(dwell.Sample(32, false, start));
+  EXPECT_FALSE(dwell.Sample(32, false, start + base::Milliseconds(60)));
+  EXPECT_TRUE(dwell.Sample(32, false, start + base::Milliseconds(70)));
+}
+
+}  // namespace
+}  // namespace magican

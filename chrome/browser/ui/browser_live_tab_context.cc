@@ -219,12 +219,16 @@ std::map<std::string, std::string> BrowserLiveTabContext::GetExtraDataForTab(
 std::map<std::string, std::string>
 BrowserLiveTabContext::GetExtraDataForWindow() const {
   std::map<std::string, std::string> data;
+  if (const auto* init = BrowserInitState::From(&browser_.get());
+      init && !init->left_loom_dock().empty()) {
+    data.emplace(BrowserInitState::kLeftLoomDockKey, init->left_loom_dock());
+  }
 
   auto* controller =
       tabs::VerticalTabStripStateController::From(&browser_.get());
   if (controller) {
     data[tabs::VerticalTabStripStateController::kCollapsedKey] =
-        base::ToString(controller->IsCollapsed());
+        base::ToString(controller->GetPreferredCollapsed());
     data[tabs::VerticalTabStripStateController::kUncollapsedWidthKey] =
         base::NumberToString(controller->GetUncollapsedWidth());
   }
@@ -553,6 +557,11 @@ sessions::LiveTabContext* BrowserLiveTabContext::Create(
   create_params->initial_show_state = show_state;
   create_params->initial_workspace = workspace;
   create_params->user_title = user_title;
+
+  if (auto dock = extra_data.find(BrowserInitState::kLeftLoomDockKey);
+      dock != extra_data.end()) {
+    create_params->left_loom_dock = dock->second;
+  }
 
   if (extra_data.contains(
           tabs::VerticalTabStripStateController::kCollapsedKey)) {

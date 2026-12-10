@@ -174,6 +174,8 @@ struct BrowserWindowCreateParams {
   std::optional<bool> vertical_tab_strip_collapsed;
   // Specifies the width for the uncollapsed Vertical Tab Strip.
   std::optional<int> vertical_tab_strip_uncollapsed_width;
+  // Last explicit Left Loom dock choice for this restored window.
+  std::string left_loom_dock;
 
   // Specifies the focused tab group ID, if the window should be created in a
   // focused state.

@@ -42,6 +42,14 @@ BrowserInitState::BrowserInitState(BrowserWindowCreateParams params,
           browser_window_create_params_.vertical_tab_strip_uncollapsed_width),
       initial_focused_tab_group_id_(
           browser_window_create_params_.focused_tab_group_id),
-      scoped_unowned_user_data_(host, *this) {}
+      scoped_unowned_user_data_(host, *this) {
+  SetLeftLoomDock(browser_window_create_params_.left_loom_dock);
+}
 
 BrowserInitState::~BrowserInitState() = default;
+
+void BrowserInitState::SetLeftLoomDock(std::string dock) {
+  if (dock == "none" || dock == "loom" || dock == "tabs") {
+    left_loom_dock_ = std::move(dock);
+  }
+}

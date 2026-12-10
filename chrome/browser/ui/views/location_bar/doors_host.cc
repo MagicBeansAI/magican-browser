@@ -20,7 +20,10 @@
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/base/accelerators/accelerator_manager.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
@@ -49,6 +52,20 @@ gfx::Rect DoorsBounds(BrowserView* browser_view) {
 }
 
 }  // namespace
+
+ui::Accelerator DoorsHost::LoomShortcut() {
+  return ui::Accelerator(ui::VKEY_L, ui::EF_PLATFORM_ACCELERATOR |
+                                         ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN);
+}
+
+bool DoorsHost::CloseIfOpen(BrowserWindowInterface* browser) {
+  const auto it = Hosts().find(browser);
+  if (it == Hosts().end() || it->second->closing_ || !it->second->widget_) {
+    return false;
+  }
+  it->second->widget_->Close();
+  return true;
+}
 
 void DoorsHost::Show(BrowserWindowInterface* browser) {
   if (!browser) {
@@ -127,6 +144,21 @@ void DoorsHost::Open() {
   params.name = "Doors";
   params.bounds = DoorsBounds(browser_view_);
   widget_->Init(std::move(params));
+  if (browser_view_->HasLeftLoomShortcut()) {
+    auto* focus_manager = widget_->GetFocusManager();
+    focus_manager->RegisterAccelerator(
+        LoomShortcut(), ui::AcceleratorManager::kNormalPriority, this);
+    focus_manager->RegisterAccelerator(
+        ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE),
+        ui::AcceleratorManager::kNormalPriority, this);
+    web_view_->SetAcceleratorHandling(
+        views::WebContentsAcceleratorHandling::kEnabled);
+    web_view_->SetOnEscCallback(base::BindRepeating(
+        [](base::WeakPtr<DoorsHost> host) {
+          return host && host->CloseForShortcut();
+        },
+        weak_factory_.GetWeakPtr()));
+  }
   widget_->MakeCloseSynchronous(
       base::BindOnce(&DoorsHost::OnClose, base::Unretained(this)));
   LoadDocument();
@@ -156,6 +188,7 @@ void DoorsHost::LoadDocument() {
 void DoorsHost::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
   if (!navigation_handle->HasCommitted() ||
+      !navigation_handle->IsSameDocument() ||
       !navigation_handle->IsInPrimaryMainFrame() || closing_) {
     return;
   }
@@ -167,6 +200,20 @@ void DoorsHost::DidFinishNavigation(
     return;
   }
   last_fragment_ = std::string(url.ref());
+  if (auto* frame = navigation_handle->GetRenderFrameHost()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&DoorsHost::DispatchRequest, weak_factory_.GetWeakPtr(),
+                       frame->GetWeakDocumentPtr(), url));
+  }
+}
+
+void DoorsHost::DispatchRequest(content::WeakDocumentPtr document, GURL url) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  if (closing_ || !frame || !frame->IsInPrimaryMainFrame() ||
+      frame->GetLastCommittedURL() != url) {
+    return;
+  }
   HandleRequest(url);
 }
 
@@ -177,34 +224,24 @@ void DoorsHost::HandleRequest(const GURL& url) {
     case DoorsRequestKind::kIgnore:
       return;
     case DoorsRequestKind::kFocusLoom:
-      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, base::BindOnce(&DoorsHost::FocusLoomFromDocument,
-                                    base::Unretained(this)));
+      FocusLoomFromDocument();
       return;
     case DoorsRequestKind::kOpenRoute:
-      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, base::BindOnce(&DoorsHost::OpenRouteFromDocument,
-                                    base::Unretained(this), request.route));
+      OpenRouteFromDocument(request.route);
       return;
     case DoorsRequestKind::kClose:
-      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, base::BindOnce(&DoorsHost::CloseFromDocument,
-                                    base::Unretained(this)));
+      CloseFromDocument();
       return;
   }
 }
 
 void DoorsHost::FocusLoomFromDocument() {
-  if (closing_ || !browser_) {
+  if (closing_ || !browser_view_) {
     return;
   }
-  // The one path that changes the side panel. The page sends it only after
-  // a trusted Work or Power response. Simple, and a document that has not
-  // reached that response, never assign this fragment.
-  if (MagicanSidePanelCoordinator* coordinator =
-          MagicanSidePanelCoordinator::From(browser_)) {
-    coordinator->FocusLoom();
-  }
+  // The admitted Doors document only requests this in Work or Power. Let
+  // the popup relinquish focus before focusing the selected Loom host.
+  focus_loom_on_close_ = true;
   CloseFromDocument();
 }
 
@@ -230,12 +267,13 @@ void DoorsHost::CloseFromDocument() {
 }
 
 void DoorsHost::RestoreFocus() {
+  if (!browser_view_ || !browser_view_->GetWidget() ||
+      browser_view_->GetWidget()->IsClosed()) {
+    return;
+  }
+  browser_view_->GetWidget()->Activate();
   if (views::View* view = focus_.view()) {
     view->RequestFocus();
-  }
-  if (browser_view_ && browser_view_->GetWidget() &&
-      !browser_view_->GetWidget()->IsClosed()) {
-    browser_view_->GetWidget()->Activate();
   }
 }
 
@@ -244,10 +282,18 @@ void DoorsHost::OnClose(views::Widget::ClosedReason reason) {
     return;
   }
   closing_ = true;
-  RestoreFocus();
+  weak_factory_.InvalidateWeakPtrs();
   BrowserWindowInterface* browser = browser_;
   DoorsHost* self = this;
   widget_.reset();
+  RestoreFocus();
+  if (focus_loom_on_close_ && browser_view_ &&
+      browser_view_->FocusLeftLoom() ==
+          BrowserView::LeftLoomFocusResult::kHostUnavailable) {
+    if (auto* coordinator = MagicanSidePanelCoordinator::From(browser_)) {
+      coordinator->FocusLoom();
+    }
+  }
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(
                      [](BrowserWindowInterface* browser, DoorsHost* self) {
@@ -269,6 +315,21 @@ void DoorsHost::OnWidgetDestroying(views::Widget* widget) {
   if (widget_ && !closing_) {
     widget_->Close();
   }
+}
+
+bool DoorsHost::AcceleratorPressed(const ui::Accelerator& accelerator) {
+  return accelerator.IsRepeat() || CloseForShortcut();
+}
+
+bool DoorsHost::CloseForShortcut() {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&DoorsHost::CloseFromDocument,
+                                weak_factory_.GetWeakPtr()));
+  return true;
+}
+
+bool DoorsHost::CanHandleAccelerators() const {
+  return widget_ && !closing_;
 }
 
 void DoorsHost::WidgetIsZombie(views::Widget* widget) {

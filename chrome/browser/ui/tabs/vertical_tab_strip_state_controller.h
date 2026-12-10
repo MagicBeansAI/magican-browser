@@ -71,6 +71,14 @@ class VerticalTabStripStateController {
   // state through SetCollapsed.
   virtual void RequestCollapse(bool collapse) = 0;
 
+  // A companion dock can affect the effective strip without changing its
+  // saved collapse state. Its observer sees only explicit native requests.
+  using CollapseRequestCallback = base::RepeatingCallback<void(bool)>;
+  virtual void SetCollapseRequestCallback(
+      CollapseRequestCallback callback) = 0;
+  virtual void SetCompanionRailCollapsed(bool collapsed) = 0;
+  virtual bool GetPreferredCollapsed() const = 0;
+
   virtual int GetUncollapsedWidth() const = 0;
   virtual void SetUncollapsedWidth(int width) = 0;
 

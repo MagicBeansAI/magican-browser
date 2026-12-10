@@ -57,6 +57,9 @@ class VerticalTabStripStateControllerImpl
   // The Delegate is then responsible for updating this class's collapse
   // state through SetCollapsed.
   void RequestCollapse(bool collapse) override;
+  void SetCollapseRequestCallback(CollapseRequestCallback callback) override;
+  void SetCompanionRailCollapsed(bool collapsed) override;
+  bool GetPreferredCollapsed() const override;
 
   int GetUncollapsedWidth() const override;
   void SetUncollapsedWidth(int width) override;
@@ -73,6 +76,7 @@ class VerticalTabStripStateControllerImpl
   class ScopedEnableStateLockImpl;
 
   void NotifyCollapseChanged();
+  void ApplyCollapseRequest(bool collapse);
 
   void OnModeChanged();
   void OnExpandOnHoverEnabledChanged();
@@ -116,10 +120,13 @@ class VerticalTabStripStateControllerImpl
   const raw_ref<BrowserWindowInterface> browser_window_;
   raw_ptr<Delegate> delegate_;
 
-  // The state of the vertical tabstrip that is persisted to session restore.
-  // The collapsed state is true if and only if the tabstrip is fully collapsed.
-  // The uncollapsed width is only updated at the end of a resize operation.
+  // Effective presentation state. Width is committed after a resize.
   VerticalTabStripState state_;
+  // Persist the explicit choice separately from the companion's animation.
+  std::optional<bool> preferred_collapsed_;
+  CollapseRequestCallback collapse_request_callback_;
+  bool companion_rail_collapsed_ = false;
+  bool handling_collapse_request_ = false;
 
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       browser_collection_observation_{this};

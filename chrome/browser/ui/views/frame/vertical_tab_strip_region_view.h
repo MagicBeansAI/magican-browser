@@ -19,6 +19,7 @@
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/frame/base_tab_strip_region_view.h"
+#include "chrome/browser/ui/views/frame/rail_hover_dwell.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
 #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_host.h"
@@ -131,6 +132,7 @@ class VerticalTabStripRegionView final
   bool IsCollapsing() override;
   void RequestCollapse(bool collapse) override;
 
+  bool IsExpandedOnHover() const { return is_expanded_on_hover_; }
   void SetOrganizerPanelShowPercent(double percent);
   void UpdatePanelClipAndOpacity();
 
@@ -263,9 +265,7 @@ class VerticalTabStripRegionView final
   bool suppress_expand_on_hover_ = false;
   std::optional<base::TimeTicks> expand_on_hover_start_time_;
   base::RetainingOneShotTimer expand_on_hover_heuristic_timer_;
-  std::optional<gfx::Point> point_at_expand_on_hover_timer_start_;
-  std::optional<base::TimeTicks> time_at_expand_on_hover_timer_start_;
-  int expand_on_hover_heuristic_samples_ = 0;
+  magican::RailHoverDwell expand_on_hover_dwell_;
 
   // Given that both lock counters are non-zero, force_collapse_lock_count_ will
   // always take precedence.
