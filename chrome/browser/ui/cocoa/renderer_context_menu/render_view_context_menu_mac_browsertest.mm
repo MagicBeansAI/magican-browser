@@ -19,6 +19,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
 
 namespace {
 
@@ -102,6 +103,25 @@ IN_PROC_BROWSER_TEST_F(RenderViewContextMenuMacBrowserTest,
   menu->ExecuteCommand(IDC_CONTENT_CONTEXT_LOOK_UP, 0);
   histogram_tester.ExpectBucketCount("RenderViewContextMenu.Used", /*98*/ 98,
                                      1);
+}
+
+IN_PROC_BROWSER_TEST_F(RenderViewContextMenuMacBrowserTest,
+                       MagicanSelectionActionsPrecedeDictionaryLookup) {
+  content::ContextMenuParams params;
+  params.page_url = params.frame_url = GURL("https://example.com/");
+  params.selection_text = u"lookupword";
+  auto* contents = browser()->tab_strip_model()->GetActiveWebContents();
+  RenderViewContextMenuMac menu(*contents->GetPrimaryMainFrame(), params,
+                               /*is_paste_enabled=*/false,
+                               /*is_paste_and_match_style_enabled=*/false);
+  menu.Init();
+
+  const ui::MenuModel& model = menu.menu_model();
+  ASSERT_GE(model.GetItemCount(), 4u);
+  EXPECT_EQ(IDC_CONTENT_CONTEXT_MAGICAN_ASK, model.GetCommandIdAt(0));
+  EXPECT_EQ(IDC_CONTENT_CONTEXT_MAGICAN, model.GetCommandIdAt(1));
+  EXPECT_EQ(ui::MenuModel::TYPE_SEPARATOR, model.GetTypeAt(2));
+  EXPECT_EQ(IDC_CONTENT_CONTEXT_LOOK_UP, model.GetCommandIdAt(3));
 }
 
 // Verifies that the "Remove from dictionary" option is not shown when a word
