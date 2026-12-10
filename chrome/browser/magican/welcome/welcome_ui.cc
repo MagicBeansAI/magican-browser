@@ -8,6 +8,7 @@
 #include <cmath>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -169,6 +170,35 @@ bool IsPlan(const base::Value* value) {
   return true;
 }
 
+// A first Google click sends one credits plan. The account key is "acct-" plus
+// the plan key, so the plan key has to leave room inside the 128-character limit.
+bool IsCreditsAccountIntent(const base::DictValue& args) {
+  const auto intent = args.FindBool("account_intent");
+  const auto* key = args.FindString("idempotency_key");
+  const auto* choices = args.FindDict("choices");
+  const auto* source = choices ? choices->FindString("source") : nullptr;
+  return args.size() == 6 && intent.value_or(false) && IsSetupWrite(args) &&
+         IsPlan(args.Find("choices")) && source && *source == "credits" &&
+         key && key->size() <= 123;
+}
+
+bool PlanAdmitsAccount(const base::DictValue& result,
+                       std::string_view engine_id) {
+  if (!result.FindBool("ok").value_or(false)) {
+    return false;
+  }
+  const auto* value = result.FindDict("value");
+  const auto* replied_engine = value ? value->FindString("engine_id") : nullptr;
+  if (!value || !replied_engine || *replied_engine != engine_id ||
+      !IsSetupIdentifier(value->Find("setup_id")) ||
+      !IsSequence(value->Find("revision"))) {
+    return false;
+  }
+  const auto* choices = value->FindDict("choices");
+  const auto* source = choices ? choices->FindString("source") : nullptr;
+  return source && *source == "credits";
+}
+
 bool IsSpeechId(const std::string* id) {
   return id && id->size() == 36 && base::Uuid::ParseLowercase(*id).is_valid();
 }
@@ -212,6 +242,9 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   }
   if (operation == "requestPermission") {
     return args.size() == 1 && IsOneOf(args.Find("permission"), {"microphone"});
+  }
+  if (operation == "plan" && args.contains("account_intent")) {
+    return IsCreditsAccountIntent(args);
   }
   if (operation == "continueStep" && args.contains("decision_provider")) {
     return args.size() == 6 && IsSetupWrite(args) &&
@@ -343,6 +376,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   }
 
  private:
+  // The plan key that owns the click consumed for this credits sign-in.
+  struct AccountIntent {
+    std::string engine_id;
+    std::string plan_key;
+  };
+
   void OnJavascriptDisallowed() override {
     weak_factory_.InvalidateWeakPtrs();
     setup_read_pending_ = false;
@@ -467,6 +506,22 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
               .Set("value", theme::ProfileAppearanceValue(*profile)));
       return;
     }
+    base::DictValue request_args = values[2].GetDict().Clone();
+    std::optional<AccountIntent> account_intent;
+    if (operation == "plan" &&
+        request_args.FindBool("account_intent").value_or(false)) {
+      // The plan can outlive the five-second activation. Take the gesture now
+      // and carry this one account check after the plan, without a second click.
+      AccountIntent intent{*request_args.FindString("engine_id"),
+                           *request_args.FindString("idempotency_key")};
+      request_args.Remove("account_intent");
+      if (!frame->ConsumeTransientUserActivation()) {
+        ReplyError(values[0], "interaction_required",
+                   "Select that action in Welcome to continue.");
+        return;
+      }
+      account_intent = std::move(intent);
+    }
     if ((operation == "requestPermission" || operation == "continueStep" ||
          operation == "command") &&
         !frame->ConsumeTransientUserActivation()) {
@@ -486,7 +541,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Wait for the current setup request.");
       return;
     }
-    const auto* step = values[2].GetDict().FindString("step_id");
+    const auto* step = request_args.FindString("step_id");
     const bool open_credit_approval =
         operation == "continueStep" && step && *step == "account";
     pending = true;
@@ -494,28 +549,58 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         FROM_HERE,
         {base::MayBlock(), base::WithBaseSyncPrimitives(),
          base::TaskPriority::USER_VISIBLE},
-        base::BindOnce(&FetchSetup, operation, values[2].GetDict().Clone()),
+        base::BindOnce(&FetchSetup, operation, std::move(request_args)),
         base::BindOnce(&WelcomeMessageHandler::FinishSetup,
                        weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
-                       values[0].Clone(), write, open_credit_approval));
+                       values[0].Clone(), write, open_credit_approval,
+                       std::move(account_intent)));
   }
 
   void FinishSetup(content::WeakDocumentPtr document,
                    base::Value callback_id,
                    bool write,
                    bool open_credit_approval,
+                   std::optional<AccountIntent> account_intent,
                    base::DictValue result) {
-    (write ? setup_write_pending_ : setup_read_pending_) = false;
     auto* frame = document.AsRenderFrameHostIfValid();
     auto* contents = web_ui()->GetWebContents();
-    if (!IsJavascriptAllowed() || !frame || !contents ||
-        frame != contents->GetPrimaryMainFrame() || !frame->IsActive() ||
-        !IsPackagedWelcomeWindow(*contents) ||
-        !IsRegularProfile(contents->GetBrowserContext())) {
+    const bool welcome_document =
+        IsJavascriptAllowed() && frame && contents &&
+        frame == contents->GetPrimaryMainFrame() && frame->IsActive() &&
+        IsPackagedWelcomeWindow(*contents) &&
+        IsRegularProfile(contents->GetBrowserContext());
+    const bool welcome_url =
+        welcome_document &&
+        (frame->GetLastCommittedURL() == GURL(kWelcomeUrl) ||
+         frame->GetLastCommittedURL() == GURL(kWelcomeImportResumeUrl));
+    if (welcome_url && account_intent &&
+        PlanAdmitsAccount(result, account_intent->engine_id)) {
+      const auto& value = *result.FindDict("value");
+      base::DictValue account;
+      account.Set("engine_id", account_intent->engine_id);
+      account.Set("setup_id", *value.FindString("setup_id"));
+      account.Set("expected_revision", value.Find("revision")->Clone());
+      account.Set("idempotency_key", "acct-" + account_intent->plan_key);
+      account.Set("step_id", "account");
+      // Stay pending so a second click cannot start another write. Google
+      // opens only from the account result, after the same document checks.
+      base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&FetchSetup, std::string("continueStep"),
+                         std::move(account)),
+          base::BindOnce(&WelcomeMessageHandler::FinishSetup,
+                         weak_factory_.GetWeakPtr(), std::move(document),
+                         std::move(callback_id), write, true,
+                         std::optional<AccountIntent>()));
       return;
     }
-    const GURL& url = frame->GetLastCommittedURL();
-    if (url == GURL(kWelcomeUrl) || url == GURL(kWelcomeImportResumeUrl)) {
+    (write ? setup_write_pending_ : setup_read_pending_) = false;
+    if (!welcome_document) {
+      return;
+    }
+    if (welcome_url) {
       if (open_credit_approval && result.FindBool("ok").value_or(false)) {
         const auto* value = result.FindDict("value");
         const auto* approval = value ? value->FindDict("credit_approval") : nullptr;

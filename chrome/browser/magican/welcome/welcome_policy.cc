@@ -4,7 +4,11 @@
 
 #include "chrome/browser/magican/welcome/welcome_policy.h"
 
+#include <optional>
+
 #include "base/command_line.h"
+#include "chrome/browser/magican/import/import_constants.h"
+#include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/common/chrome_switches.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
@@ -103,6 +107,38 @@ void FirstRunWelcomePolicy::MarkShown(PrefService& prefs,
     prefs.SetInteger(kWelcomeDisplayState, Stored(DisplayState::kShown));
     prefs.CommitPendingWrite();
   }
+}
+
+std::optional<WelcomeBrowserLink> AdmittedWelcomeBrowserLink(
+    const GURL& target,
+    const GURL& harness_settings) {
+  if (!target.is_valid()) {
+    return std::nullopt;
+  }
+  if (target == GURL("chrome://newtab/")) {
+    return WelcomeBrowserLink{GURL("chrome://newtab/"), true};
+  }
+  // An invalid settings URL compares equal to every invalid GURL. Require a
+  // real destination before either harness form is admitted.
+  if (harness_settings.is_valid() &&
+      (target == GURL("magican://settings#harness-auth") ||
+       target == harness_settings)) {
+    return WelcomeBrowserLink{harness_settings, false};
+  }
+  const GURL import_from_welcome = browser_import::ImportFromWelcomeUrl();
+  if (target == GURL("magican://import/#from-welcome") ||
+      target == import_from_welcome ||
+      target == GURL(browser_import::kImportUrl) ||
+      target == GURL("magican://import") ||
+      target == GURL("magican://import/")) {
+    return WelcomeBrowserLink{import_from_welcome, false};
+  }
+  // Exact checklist page. A different path, query, or ref is rejected, as are
+  // the Run and Connect setup hosts.
+  if (target == GURL(magican::setup::kSetupUrl)) {
+    return WelcomeBrowserLink{GURL(magican::setup::kSetupUrl), false};
+  }
+  return std::nullopt;
 }
 
 bool IsIsolatedWelcomePreviewUrl(const GURL& preview, const GURL& live_ui) {
