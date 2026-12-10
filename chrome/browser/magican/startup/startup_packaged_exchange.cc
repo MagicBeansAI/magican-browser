@@ -355,6 +355,15 @@ class PackagedAcquisition {
     auto& startup = GetStartupSession();
     if (startup.MatchesProfile(profile_key_, owner_.stable_id)) {
       MarkState(state);
+      // A key rotation bumps the attempt without touching acquisition, so a
+      // stale attempt would leave Connecting with no retry. Only this
+      // acquisition can be connecting for the profile (Active holds the path
+      // and a new start needs Idle), so settle it as Retire does.
+      if (ticket_.current() &&
+          startup.exchange_attempt_id(profile_key_) != attempt_ &&
+          startup.acquisition_state(profile_key_) == State::kConnecting) {
+        startup.SetAcquisitionState(profile_key_, State::kRetry);
+      }
       startup.FinishExchangeAttempt(profile_key_, attempt_);
       startup.NotifyNativeAcquisitionSettled(profile_key_);
     }
