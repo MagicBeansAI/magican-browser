@@ -115,8 +115,12 @@ std::optional<WelcomeBrowserLink> AdmittedWelcomeBrowserLink(
   if (!target.is_valid()) {
     return std::nullopt;
   }
-  if (target == GURL("chrome://newtab/")) {
-    return WelcomeBrowserLink{GURL("chrome://newtab/"), true};
+  // Exact new-tab URLs close Welcome. The plain page is Browse for now.
+  // Finish is that page with only the import-browser ref. Any other path,
+  // query, or ref falls through and is rejected.
+  if (target == GURL("chrome://newtab/") ||
+      target == GURL("chrome://newtab/#import-browser")) {
+    return WelcomeBrowserLink{target, true};
   }
   // An invalid settings URL compares equal to every invalid GURL. Require a
   // real destination before either harness form is admitted.

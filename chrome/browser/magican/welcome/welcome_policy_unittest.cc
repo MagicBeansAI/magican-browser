@@ -116,6 +116,15 @@ TEST(WelcomePolicyTest, PackagedWelcomeAdmitsTheChecklistWithoutClosing) {
   ASSERT_TRUE(browse.has_value());
   EXPECT_EQ(browse->destination, GURL("chrome://newtab/"));
   EXPECT_TRUE(browse->closes_welcome);
+  EXPECT_FALSE(browse->destination.has_ref());
+
+  const std::optional<WelcomeBrowserLink> finish =
+      AdmittedWelcomeBrowserLink(GURL("chrome://newtab/#import-browser"),
+                                 harness);
+  ASSERT_TRUE(finish.has_value());
+  EXPECT_EQ(finish->destination, GURL("chrome://newtab/#import-browser"));
+  EXPECT_EQ(finish->destination.ref(), "import-browser");
+  EXPECT_TRUE(finish->closes_welcome);
 
   const std::optional<WelcomeBrowserLink> harness_alias =
       AdmittedWelcomeBrowserLink(GURL("magican://settings#harness-auth"),
@@ -151,6 +160,13 @@ TEST(WelcomePolicyTest, PackagedWelcomeAdmitsTheChecklistWithoutClosing) {
         GURL(magican::setup::kSetupAlias), GURL("chrome://settings/"),
         GURL("https://example.test/"), GURL("javascript:alert(1)"),
         GURL("chrome://newtab/other"),
+        GURL("chrome://newtab/#"),
+        GURL("chrome://newtab/#import-browser#extra"),
+        GURL("chrome://newtab/#other"),
+        GURL("chrome://newtab/#import-browser-extra"),
+        GURL("chrome://newtab/#Import-browser"),
+        GURL("chrome://newtab/?q=1"),
+        GURL("chrome://newtab/?q=1#import-browser"),
         browser_import::SafariImportFromWelcomeUrl(),
         GURL("magican://import/#other"),
         GURL("http://127.0.0.1:3002/settings"),
