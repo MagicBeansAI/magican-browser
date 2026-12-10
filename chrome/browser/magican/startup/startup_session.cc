@@ -957,7 +957,10 @@ void StartupSession::MaybeDeliverRetire(uintptr_t profile_key) {
 
 void StartupSession::SyncKey(uintptr_t profile_key, Profile* profile) {
   const KeyStatus key = cipher_->status();
-  if (!profile->saw_key) {
+  // The packaged acquisition installs the process key after it has taken its
+  // attempt. Missing to present is the first sighting, not a rotation: nothing
+  // was sealed without a key, so the attempt and generations stay valid.
+  if (!profile->saw_key || !KeyQualifies(profile->key.kind)) {
     profile->key = key;
     profile->saw_key = true;
     return;

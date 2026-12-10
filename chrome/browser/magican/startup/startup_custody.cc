@@ -31,8 +31,8 @@
 namespace magican::startup {
 namespace {
 
-constexpr char kService[] =
-    "ai.magicbeans.magican.browser.feed-first-session.v1";
+// The credential layer stores only allow-listed services.
+constexpr const char* kService = credential::kFeedFirstSessionService;
 constexpr char kDirectory[] = "feed-first-session";
 constexpr char kHeadFile[] = "activation.json";
 constexpr size_t kHeadLimit = 1024;
@@ -50,8 +50,11 @@ struct Coordinator {
   scoped_refptr<CustodyRevision> revision =
       base::MakeRefCounted<CustodyRevision>();
   scoped_refptr<base::SequencedTaskRunner> worker =
+      // Custody work signs in and out over the loopback transport, which
+      // waits on a WaitableEvent for each response.
       base::ThreadPool::CreateSequencedTaskRunner(
-          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE,
            base::TaskShutdownBehavior::BLOCK_SHUTDOWN});
 };
 

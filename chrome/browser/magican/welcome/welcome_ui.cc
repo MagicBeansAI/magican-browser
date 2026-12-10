@@ -491,7 +491,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         operation == "continueStep" && step && *step == "account";
     pending = true;
     base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
         base::BindOnce(&FetchSetup, operation, values[2].GetDict().Clone()),
         base::BindOnce(&WelcomeMessageHandler::FinishSetup,
                        weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),

@@ -277,7 +277,9 @@ class PackagedAcquisition {
       return;
     }
     worker_running_ = base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
         base::BindOnce(&ExchangeOnce, owner_, ticket_, route_revision_, record_,
                        body_, stop_),
         base::BindOnce(&PackagedAcquisition::OnReply, weak_.GetWeakPtr()));
@@ -353,6 +355,19 @@ class PackagedAcquisition {
     auto& startup = GetStartupSession();
     if (startup.MatchesProfile(profile_key_, owner_.stable_id)) {
       MarkState(state);
+      // MarkState skips a stale attempt (a key rotation bumps it without
+      // touching acquisition) and a closed Feed document. Either would leave
+      // Connecting with no retry. Only this acquisition can be connecting for
+      // the profile (Active holds the path and a new start needs Idle), so
+      // settle it as Retire does, unless a custody change has moved the
+      // revision: that sign-in owns the state now.
+      const bool custody_unchanged =
+          ticket_.revision &&
+          ticket_.revision->data.load() == ticket_.observed;
+      if (custody_unchanged &&
+          startup.acquisition_state(profile_key_) == State::kConnecting) {
+        startup.SetAcquisitionState(profile_key_, State::kRetry);
+      }
       startup.FinishExchangeAttempt(profile_key_, attempt_);
       startup.NotifyNativeAcquisitionSettled(profile_key_);
     }
@@ -469,7 +484,8 @@ void RetirePackagedCredential(const CustodyOwner& owner,
                 }
                 if (retired && result.previous) {
                   base::ThreadPool::PostTask(
-                      FROM_HERE, {base::MayBlock()},
+                      FROM_HERE,
+                      {base::MayBlock(), base::WithBaseSyncPrimitives()},
                       base::BindOnce(&DeliverRetirement,
                                      std::move(*result.previous),
                                      std::move(retire_body), logout));
