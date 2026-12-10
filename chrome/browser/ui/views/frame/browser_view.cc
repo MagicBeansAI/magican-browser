@@ -173,6 +173,7 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
 #include "chrome/browser/ui/views/frame/main_background_region_view.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
+#include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view_delegate.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view_drop_target_controller.h"
@@ -254,6 +255,7 @@
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/grit/branded_strings.h"
@@ -986,10 +988,14 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
-      GetProfile()->IsRegularProfile() &&
+      GetProfile()->IsRegularProfile() && !GetProfile()->IsOffTheRecord() &&
       base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom)) {
     left_loom_coordinator_ = std::make_unique<magican::LeftLoomCoordinator>();
-    left_loom_rail_ = AddChildView(std::make_unique<views::View>());
+    left_loom_coordinator_->SetPreferredWidth(
+        GetProfile()->GetPrefs()->GetInteger(prefs::kMagicanLeftLoomWidth));
+    left_loom_rail_ = AddChildView(magican::CreateLeftLoomWebView(
+        *browser_, base::BindRepeating(&BrowserView::OnLeftLoomDocumentEvent,
+                                       weak_ptr_factory_.GetWeakPtr())));
     left_loom_rail_->SetVisible(false);
   }
 #endif
@@ -1658,7 +1664,64 @@ void BrowserView::OnVerticalTabStripModeChanged(
   InvalidateLayout();
 }
 
+void BrowserView::OnLeftLoomDocumentEvent(
+    magican::LeftLoomDocumentEvent event) {
+  using Event = magican::LeftLoomDocumentEvent;
+  auto* controller = tabs::VerticalTabStripStateController::From(browser_);
+  switch (event) {
+    case Event::kReady: {
+      left_loom_coordinator_->SetLoomAvailable(
+          true, controller && controller->GetPreferredCollapsed());
+      if (auto* active = browser_->GetTabStripModel()->GetActiveWebContents()) {
+        ApplyLeftLoomDefault(active->GetLastCommittedURL());
+      }
+      break;
+    }
+    case Event::kUnavailable:
+      left_loom_coordinator_->SetLoomAvailable(
+          false, controller && controller->GetPreferredCollapsed());
+      left_loom_dock_chosen_ = false;
+      break;
+    case Event::kExpand:
+    case Event::kFold:
+      if (!left_loom_coordinator_->loom_available()) {
+        return;
+      }
+      left_loom_dock_chosen_ = true;
+      left_loom_coordinator_->RequestLoomExpansion(event == Event::kExpand);
+      break;
+  }
+  UpdateLeftLoomTabCollapse();
+  InvalidateLayout();
+}
+
+void BrowserView::ApplyLeftLoomDefault(const GURL& active_url) {
+  if (!left_loom_coordinator_ || !left_loom_coordinator_->loom_available() ||
+      left_loom_dock_chosen_) {
+    return;
+  }
+  const bool home =
+      (active_url.SchemeIs("chrome") &&
+       (active_url.host() == "newtab" || active_url.host() == "new-tab-page")) ||
+      (chrome::IsPackagedMagicanUiUrl(active_url) &&
+       (active_url.path() == "/home" || active_url.path() == "/feed"));
+  const auto previous = left_loom_coordinator_->dock();
+  left_loom_coordinator_->RequestLoomExpansion(home);
+  if (!home) {
+    if (auto* controller =
+            tabs::VerticalTabStripStateController::From(browser_)) {
+      left_loom_coordinator_->RequestTabsCollapse(
+          controller->GetPreferredCollapsed());
+    }
+  }
+  if (left_loom_coordinator_->dock() != previous) {
+    UpdateLeftLoomTabCollapse();
+    InvalidateLayout();
+  }
+}
+
 void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
+  left_loom_dock_chosen_ = left_loom_coordinator_->loom_available();
   left_loom_coordinator_->RequestTabsCollapse(collapse);
   UpdateLeftLoomTabCollapse();
   InvalidateLayout();
@@ -2046,6 +2109,7 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
   }
 
   WebContentsObserver::Observe(new_contents);
+  ApplyLeftLoomDefault(new_contents->GetLastCommittedURL());
 
   // If |contents_web_view| already has the correct WebContents, we can save
   // some work.  This also prevents extra events from being reported by the
@@ -3063,6 +3127,8 @@ void BrowserView::DidFinishNavigation(
       !navigation_handle->HasCommitted()) {
     return;
   }
+
+  ApplyLeftLoomDefault(navigation_handle->GetURL());
 
   if (AppUsesUnframedMode() && !window_management_subscription_) {
     SetWindowManagementPermissionSubscriptionForUnframedMode(
@@ -4576,6 +4642,9 @@ void BrowserView::GetAccessiblePanes(std::vector<views::View*>* panes) {
   if (bookmark_bar_view_.get()) {
     panes->push_back(bookmark_bar_view_.get());
   }
+  if (left_loom_rail_) {
+    panes->push_back(left_loom_rail_);
+  }
   if (infobar_container_) {
     panes->push_back(infobar_container_);
   }
@@ -5261,6 +5330,9 @@ void BrowserView::AddedToWidget() {
       kFallbackPopupAnchorElementId, *this);
 
   initialized_ = true;
+  if (left_loom_rail_) {
+    magican::LoadLeftLoomDocument(*left_loom_rail_);
+  }
 }
 
 void BrowserView::RemovedFromWidget() {

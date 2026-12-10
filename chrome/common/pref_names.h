@@ -1217,6 +1217,9 @@ inline constexpr char kOrganizerPanelSectionsShowAll[] =
 inline constexpr char kProjectsPanelEntrypointEnabled[] =
     "projects_panel.entrypoint_enabled";
 
+// Preferred expanded width of the Magican Loom rail, in DIPs.
+inline constexpr char kMagicanLeftLoomWidth[] = "magican.left_loom_width";
+
 // Boolean determining the side the side panel will be appear on (left / right).
 // True when the side panel is aligned to the right.
 inline constexpr char kSidePanelHorizontalAlignment[] =

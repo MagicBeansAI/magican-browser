@@ -77,10 +77,6 @@ class AccessibilityFocusHighlight;
 class BookmarkBarController;
 class BookmarkBarView;
 class BrowserWindowInterface;
-namespace magican {
-class LeftLoomCoordinator;
-}
-
 class BrowserViewLayout;
 class ContentsContainerView;
 class ContentsWebView;
@@ -111,6 +107,11 @@ class WebAppFrameToolbarView;
 namespace gfx {
 class AnimationRunner;
 }  // namespace gfx
+
+namespace magican {
+class LeftLoomCoordinator;
+enum class LeftLoomDocumentEvent;
+}
 
 namespace tabs {
 class VerticalTabStripStateController;
@@ -282,6 +283,7 @@ class BrowserView : public BrowserWindow,
   // browsers even if it is not the active TabStrip. Prefer to use
   // VerticalTabsBrowserTestMixin or VerticalTabsInteractiveTestMixin to be
   // automatically placed into VerticalTabs mode.
+  views::WebView* left_loom_rail_for_testing() { return left_loom_rail_; }
   VerticalTabStripRegionView* vertical_tab_strip_region_view_for_testing()
       const {
     return vertical_tab_strip_region_view_.get();
@@ -916,6 +918,8 @@ class BrowserView : public BrowserWindow,
 
   // Returns the BrowserViewLayout.
   BrowserViewLayout* GetBrowserViewLayout() const;
+  void OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent event);
+  void ApplyLeftLoomDefault(const GURL& active_url);
   void OnLeftLoomTabCollapseRequested(bool collapse);
   void UpdateLeftLoomTabCollapse();
 
@@ -1232,7 +1236,8 @@ class BrowserView : public BrowserWindow,
   // The view responsible for housing the contents of the vertical tab strip.
   raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
   std::unique_ptr<magican::LeftLoomCoordinator> left_loom_coordinator_;
-  raw_ptr<views::View> left_loom_rail_ = nullptr;
+  raw_ptr<views::WebView> left_loom_rail_ = nullptr;
+  bool left_loom_dock_chosen_ = false;
   raw_ptr<VerticalTabStripBackgroundBlurBackdrop>
       vertical_tab_strip_background_blur_backdrop_ = nullptr;
 

@@ -755,6 +755,23 @@ source_set("left_loom_coordinator") {
   sources = [ "left_loom_coordinator.cc" ]
 }
 
+source_set("left_loom_web_view") {
+  public = [ "left_loom_web_view.h" ]
+  sources = [ "left_loom_web_view.cc" ]
+  public_deps = [ "//ui/views/controls/webview" ]
+  deps = [
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/navigator",
+    "//chrome/common:magican_ui_origin",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/base/metadata",
+    "//url",
+  ]
+}
+
 source_set("browser_view") {
   sources = [ "browser_view.cc" ]
   public_deps = [ ":browser_view_header" ]
@@ -771,6 +788,7 @@ source_set("browser_view") {
     ":custom_floating_corner",
     ":horizontal_tab_strip_region_view",
     ":left_loom_coordinator",
+    ":left_loom_web_view",
     ":main_background_region_view",
     ":multi_contents_view",
     ":multi_contents_view_delegate",
@@ -936,6 +954,7 @@ source_set("browser_view") {
     "//chrome/common:channel_info",
     "//chrome/common:constants",
     "//chrome/common:magican_features",
+    "//chrome/common:magican_ui_origin",
     "//chrome/common:non_code_constants",
     "//components/autofill/core/common:features",
     "//components/collaboration/public",
@@ -2256,6 +2275,10 @@ source_set("browser_tests") {
     "widget_accessibility_browsertest.cc",
   ]
 
+  if (is_mac || is_linux) {
+    sources += [ "left_loom_browsertest.cc" ]
+  }
+
   deps = [
     ":browser_frame_view",
     ":browser_view_header",
@@ -2395,6 +2418,13 @@ source_set("browser_tests") {
   }
   if (is_chromeos) {
     deps += [ "//chrome/browser/ui/ash/login" ]
+  }
+
+  if (is_mac || is_linux) {
+    deps += [
+      "//chrome/common:magican_features",
+      "//chrome/common:magican_ui_origin",
+    ]
   }
 }
 
