@@ -47,6 +47,11 @@
 #include "components/variations/android/variations_seed_bridge.h"
 #endif
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/omnibox/omnibox_next_features.h"
+#include "components/feature_engagement/public/feature_constants.h"
+#endif
+
 #if BUILDFLAG(IS_WIN)
 #include "chrome/installer/util/google_update_settings.h"
 #include "components/language/core/browser/pref_names.h"
@@ -242,6 +247,17 @@ void ChromeFeatureListCreator::SetUpFieldTrials() {
 
   metrics_services_manager_->InstantiateFieldTrialList();
   auto feature_list = std::make_unique<base::FeatureList>();
+#if BUILDFLAG(IS_MAC)
+  // Magican's quick box owns the macOS search slot. Register first so later
+  // command-line and field-trial overrides cannot enable Chromium's item.
+  feature_list->RegisterExtraFeatureOverrides({
+      {omnibox::kOmniboxEverywhere, base::FeatureList::OVERRIDE_DISABLE_FEATURE},
+      {omnibox::kOmniboxEverywhereFre,
+       base::FeatureList::OVERRIDE_DISABLE_FEATURE},
+      {feature_engagement::kIPHOmniboxEverywhereLensPromoFeature,
+       base::FeatureList::OVERRIDE_DISABLE_FEATURE},
+  });
+#endif
 #if BUILDFLAG(IS_CHROMEOS)
   // On ChromeOS, the platform needs to be able to access the
   // FeatureList::Accessor. On other platforms, this API should not be used.

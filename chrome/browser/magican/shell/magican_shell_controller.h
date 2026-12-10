@@ -214,6 +214,9 @@ class MagicanShellController : public ProfileManagerObserver,
   void SetPendingApprovalCountIfCurrent(uint64_t generation, uint32_t count);
   void ShowQuickBox();
   void ToggleQuickBox();
+#if BUILDFLAG(IS_MAC)
+  void OpenStatusMenuIfCurrent(uint64_t generation);
+#endif
   void OpenApp();
   // Opens This Mac in a tab (see ViewLogsUrl()).
   void ViewLogs();

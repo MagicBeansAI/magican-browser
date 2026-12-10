@@ -149,7 +149,7 @@ static const char kStatusItemControllerKey = 0;
         isRightButton || (event.type == NSEventTypeLeftMouseDown &&
                           event.modifierFlags & NSEventModifierFlagControl);
     if (secondary_click) {
-      _statusIcon->CreateAndOpenMenu();
+      _statusIcon->OpenContextMenu();
     } else if (event.type == NSEventTypeLeftMouseDown) {
       _statusIcon->DispatchClickEvent();
     }
@@ -278,14 +278,21 @@ bool StatusIconMac::HasStatusIconMenu() {
   return open_menu_with_secondary_click_ ? menu_model_ : menu_ != nil;
 }
 
-void StatusIconMac::CreateAndOpenMenu() {
+void StatusIconMac::OpenContextMenu() {
+  if (!menu_model_ || !open_menu_with_secondary_click_) {
+    return;
+  }
   CreateMenu(menu_model_);
-  [item().button performClick:nil];
-  item().menu = nil;
+  NSStatusItem* status_item = item();
+  [status_item.button performClick:nil];
+  status_item.menu = nil;
 }
 
 void StatusIconMac::UpdatePlatformContextMenu(StatusIconMenuModel* model) {
   if (!model) {
+    observation_.Reset();
+    menu_model_ = nullptr;
+    item_.menu = nil;
     menu_ = nil;
   } else if (open_menu_with_secondary_click_) {
     menu_model_ = model;

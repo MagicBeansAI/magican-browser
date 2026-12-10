@@ -20,6 +20,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/permissions/permission_request_manager.h"
 #include "content/public/browser/file_select_listener.h"
@@ -55,6 +56,10 @@ constexpr int kMaxScreenPercent = 90;
 // A click on the menu-bar item can take key status from the box just before
 // the click itself arrives. Within this window that click means "close".
 constexpr base::TimeDelta kReopenGuard = base::Milliseconds(300);
+
+bool IsQuickBoxBrowserDestination(const GURL& url) {
+  return chrome::IsPackagedMagicanUiUrl(url) || url.SchemeIsHTTPOrHTTPS();
+}
 
 // Tells the box when a file chooser opened from the page closes, so the
 // chooser taking key status does not hide the box.
@@ -163,7 +168,7 @@ bool MagicanQuickBox::AllowNavigation(content::NavigationHandle& handle,
   // on the next show.
   if (handle.IsInPrimaryMainFrame()) {
     reload_on_show_ = true;
-    if (url.SchemeIsHTTPOrHTTPS()) {
+    if (IsQuickBoxBrowserDestination(url)) {
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE, base::BindOnce(&MagicanQuickBox::OpenInBrowser,
                                     weak_factory_.GetWeakPtr(), url));
@@ -184,24 +189,31 @@ MagicanQuickBox::~MagicanQuickBox() {
   web_contents_.reset();
 }
 
-void MagicanQuickBox::Toggle() {
+bool MagicanQuickBox::Toggle(base::OnceClosure on_load_failure) {
   if (IsShowing()) {
     Hide();
-    return;
+    return true;
   }
   if (!last_auto_hide_.is_null() &&
       base::TimeTicks::Now() - last_auto_hide_ < kReopenGuard) {
-    return;
+    return true;
   }
-  Show();
+  if (!web_contents_ || reload_on_show_ || web_contents_->IsLoading()) {
+    on_load_failure_ = std::move(on_load_failure);
+  }
+  if (Show()) {
+    return true;
+  }
+  on_load_failure_.Reset();
+  return false;
 }
 
-void MagicanQuickBox::Show() {
+bool MagicanQuickBox::Show() {
   // The signed overlay is lane H. The session still records the show, and
   // the stub declines that window. This panel is the browser presentation.
   if (hud_session_ &&
       hud_session_->Show(HudScope::Desktop()) != HudResult::kOk) {
-    return;
+    return false;
   }
   // Show() clears the picker bit. A chooser already open still holds.
   if (hud_session_ && file_chooser_open_) {
@@ -216,9 +228,11 @@ void MagicanQuickBox::Show() {
   widget_->Show();
   widget_->Activate();
   web_contents_->Focus();
+  return true;
 }
 
 void MagicanQuickBox::Hide() {
+  on_load_failure_.Reset();
   if (hud_session_) {
     hud_session_->Hide();
   }
@@ -275,7 +289,7 @@ content::WebContents* MagicanQuickBox::OpenURLFromTab(
   }
   // Links the page opens elsewhere (new tab, new window, modifier clicks)
   // land in a regular browser tab.
-  if (params.url.SchemeIsHTTPOrHTTPS()) {
+  if (IsQuickBoxBrowserDestination(params.url)) {
     OpenInBrowser(params.url);
   }
   return nullptr;
@@ -407,6 +421,10 @@ void MagicanQuickBox::DidFinishNavigation(
       (!navigation_handle->HasCommitted() &&
        !navigation_handle->IsRendererInitiated())) {
     reload_on_show_ = true;
+    if (!navigation_handle->IsRendererInitiated() &&
+        IsHudPath(navigation_handle->GetURL())) {
+      OnHudLoadFailure();
+    }
     return;
   }
   if (!navigation_handle->HasCommitted()) {
@@ -420,10 +438,11 @@ void MagicanQuickBox::DidFinishNavigation(
     hud_origin_ = url::Origin::Create(url);
   }
   if (IsHudUrl(url)) {
+    on_load_failure_.Reset();
     return;
   }
   // about:blank (the box going quiet) and other internal pages stay put.
-  if (!url.SchemeIsHTTPOrHTTPS()) {
+  if (!IsQuickBoxBrowserDestination(url)) {
     return;
   }
   // Expand to /chat, a thread pick, /vibe, /login, or a plain link: the page
@@ -435,8 +454,18 @@ void MagicanQuickBox::DidFinishNavigation(
 
 void MagicanQuickBox::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
+  OnHudLoadFailure();
+}
+
+void MagicanQuickBox::OnHudLoadFailure() {
+  auto fallback = std::move(on_load_failure_);
   Hide();
   reload_on_show_ = true;
+  if (fallback) {
+    // Avoid presenting a Cocoa menu from inside a WebContents callback.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, std::move(fallback));
+  }
 }
 
 void MagicanQuickBox::OnWidgetActivationChanged(views::Widget* widget,
@@ -459,6 +488,7 @@ void MagicanQuickBox::OnWidgetDestroying(views::Widget* widget) {
   if (widget != widget_.get()) {
     return;
   }
+  on_load_failure_.Reset();
   if (hud_session_) {
     hud_session_->Hide();
   }
@@ -593,7 +623,7 @@ bool MagicanQuickBox::IsHudFrame(
 
 // static
 bool MagicanQuickBox::IsHudPath(const GURL& url) {
-  return url.SchemeIsHTTPOrHTTPS() &&
+  return IsQuickBoxBrowserDestination(url) &&
          (url.path() == "/hud" || url.path() == "/hud/");
 }
 
