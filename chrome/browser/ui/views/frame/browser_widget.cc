@@ -225,7 +225,7 @@ class BrowserWidget::ThemeFrameFade final : private gfx::AnimationDelegate {
 
   void AnimationEnded(const gfx::Animation*) override {
     ClearTransition();
-    widget_->RepaintThemeFrame();
+    widget_->OnThemeFrameFadeEnded();
   }
 
   const raw_ref<BrowserWidget> widget_;
@@ -420,6 +420,16 @@ bool BrowserWidget::HandleKeyboardEvent(
 
 void BrowserWidget::UserChangedTheme(BrowserThemeChangeType theme_change_type) {
 #if BUILDFLAG(IS_MAC)
+  if (theme_frame_fade_ &&
+      theme_change_type == BrowserThemeChangeType::kBrowserTheme) {
+    const auto* picker = GetThemePickerSession();
+    if (picker && picker->is_applying()) {
+      // The regular profile theme notification already publishes the commit.
+      // Retire the shared preview before it runs. Clearing the session then
+      // settles the native colors without sending a second notification.
+      published_preview_palette_ = nullptr;
+    }
+  }
   UpdateFrameTheme(theme_change_type == BrowserThemeChangeType::kBrowserTheme
                        ? FrameThemeUpdate::kCommitted
                        : FrameThemeUpdate::kSnap);
@@ -644,25 +654,45 @@ void BrowserWidget::OnNativeThemeUpdated(ui::NativeTheme* observed_theme) {
 
 #if BUILDFLAG(IS_MAC)
 const ui::ColorProvider* BrowserWidget::GetColorProvider() const {
-  if (!theme_frame_fade_) {
+  if (!published_preview_palette_) {
     return Widget::GetColorProvider();
+  }
+  return ui::ColorProviderManager::Get().GetColorProviderFor(
+      GetColorProviderKeyForPalette(published_preview_palette_));
+}
+
+const ui::ColorProvider* BrowserWidget::GetColorProviderForViews() const {
+  if (!theme_frame_fade_) {
+    return Widget::GetColorProviderForViews();
   }
   if (const auto* animated = theme_frame_fade_->animated_colors()) {
     return animated;
   }
   return ui::ColorProviderManager::Get().GetColorProviderFor(
-      GetPaintColorProviderKey());
+      GetColorProviderKeyForPalette(GetThemePreviewPalette()));
 }
 
-ui::ColorProviderKey BrowserWidget::GetPaintColorProviderKey() const {
-  auto key = GetColorProviderKey();
-  const auto* picker = magican::theme::ThemePickerSession::Get(
+const magican::theme::ThemePickerSession* BrowserWidget::GetThemePickerSession()
+    const {
+  return magican::theme::ThemePickerSession::Get(
       browser_view_->browser()->GetUnownedUserDataHost());
-  if (picker && picker->palette()) {
-    // Keep the committed key for renderer colors and other widget consumers.
+}
+
+const magican::theme::FramePalette* BrowserWidget::GetThemePreviewPalette()
+    const {
+  const auto* picker = GetThemePickerSession();
+  return picker ? picker->palette() : nullptr;
+}
+
+ui::ColorProviderKey BrowserWidget::GetColorProviderKeyForPalette(
+    const magican::theme::FramePalette* palette) const {
+  auto key = GetColorProviderKey();
+  if (palette) {
+    // Blink's renderer map still uses the committed key. Only clients of the
+    // published window provider, such as Chromium WebUI, see this palette.
     auto* service = ThemeServiceFactory::GetForProfile(
         browser_view_->browser()->GetProfile());
-    key.custom_theme = service->GetMagicanPreviewSupplier(*picker->palette());
+    key.custom_theme = service->GetMagicanPreviewSupplier(*palette);
   }
   return key;
 }
@@ -671,7 +701,7 @@ bool BrowserWidget::UpdateFrameTheme(FrameThemeUpdate update) {
   if (!theme_frame_fade_ || IsClosed()) {
     return false;
   }
-  auto key = GetPaintColorProviderKey();
+  auto key = GetColorProviderKeyForPalette(GetThemePreviewPalette());
   const auto* prefs = browser_view_->browser()->GetProfile()->GetPrefs();
   const bool palette_changed = theme_frame_fade_->UpdateCommittedPalette(
       magican::theme::FindFramePalette(
@@ -694,17 +724,55 @@ bool BrowserWidget::UpdateFrameTheme(FrameThemeUpdate update) {
 }
 
 void BrowserWidget::OnPickerPreviewChanged() {
-  if (UpdateFrameTheme(FrameThemeUpdate::kPreview)) {
-    RepaintThemeFrame();
+  if (IsClosed()) {
+    return;
+  }
+  if (!UpdateFrameTheme(FrameThemeUpdate::kPreview)) {
+    if (!GetThemePreviewPalette()) {
+      PublishPreviewPalette(nullptr);
+    }
+    return;
+  }
+  if (!theme_frame_fade_->animated_colors()) {
+    OnThemeFrameFadeEnded();
+    return;
+  }
+  RepaintThemeFrame();
+  if (!GetThemePreviewPalette()) {
+    PublishPreviewPalette(nullptr);
   }
 }
 
 void BrowserWidget::RepaintThemeFrame() {
-  if (!IsClosed()) {
-    // There is no new web color key at each tick. Invalidate the native Views
-    // colors explicitly so the widget's theme coalescer paints the next step.
-    ResetLastColorProviderKey();
-    ScheduleThemeChanged();
+  if (IsClosed()) {
+    return;
+  }
+  // The frame and toolbar read the animated provider in their paint paths.
+  // Leave widget theme dispatch and web color providers alone on ticks.
+  if (auto* frame = GetFrameView()) {
+    frame->SchedulePaint();
+  }
+  if (auto* top_container = browser_view_->top_container()) {
+    top_container->SchedulePaint();
+  }
+}
+
+void BrowserWidget::OnThemeFrameFadeEnded() {
+  if (IsClosed()) {
+    return;
+  }
+  if (root_view_) {
+    root_view_->ThemeChanged();
+  }
+  RepaintThemeFrame();
+  PublishPreviewPalette(GetThemePreviewPalette());
+}
+
+void BrowserWidget::PublishPreviewPalette(
+    const magican::theme::FramePalette* palette) {
+  if (!IsClosed() && published_preview_palette_ != palette) {
+    published_preview_palette_ = palette;
+    NotifyColorProviderChanged();
   }
 }
 #endif

@@ -2,15 +2,14 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include <algorithm>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "base/memory/raw_ref.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/ref_counted_memory.h"
-#include "base/scoped_observation.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
@@ -35,12 +34,12 @@
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/color/color_provider.h"
 #include "ui/color/color_provider_key.h"
+#include "ui/color/color_provider_source_observer.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/widget/widget.h"
-#include "ui/views/widget/widget_observer.h"
 #include "url/gurl.h"
 
 namespace magican::theme {
@@ -66,30 +65,23 @@ class PickerTestDocument : public content::URLDataSource {
   bool ShouldServeMimeTypeAsContentTypeHeader() override { return true; }
 };
 
-class FrameColorSamples final : public views::WidgetObserver {
+class PublishedFrameColors final : public ui::ColorProviderSourceObserver {
  public:
-  explicit FrameColorSamples(views::Widget& widget) {
-    observation_.Observe(&widget);
-  }
-  ~FrameColorSamples() override = default;
+  PublishedFrameColors(views::Widget& widget, content::WebContents& contents)
+      : ui::ColorProviderSourceObserver(&widget), contents_(contents) {}
+  ~PublishedFrameColors() override = default;
 
-  bool SawIntermediateColor(SkColor start, SkColor end) const {
-    return std::ranges::any_of(colors_, [start, end](SkColor sample) {
-      return sample != start && sample != end;
-    });
-  }
-
-  void Reset() { colors_.clear(); }
+  const std::vector<SkColor>& samples() const { return samples_; }
+  void Reset() { samples_.clear(); }
 
  private:
-  void OnWidgetThemeChanged(views::Widget* widget) override {
-    colors_.push_back(
-        widget->GetColorProvider()->GetColor(ui::kColorFrameActive));
+  void OnColorProviderChanged() override {
+    samples_.push_back(
+        contents_->GetColorProvider().GetColor(ui::kColorFrameActive));
   }
 
-  std::vector<SkColor> colors_;
-  base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{
-      this};
+  const raw_ref<content::WebContents> contents_;
+  std::vector<SkColor> samples_;
 };
 
 class ThemePickerBrowserTest : public InProcessBrowserTest {
@@ -179,7 +171,7 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, CommitClearsPreview) {
 }
 
 IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest,
-                       FrameFadesOnPreviewClearAndApply) {
+                       PublishesOnlySettledFrameColors) {
   auto render_mode = gfx::AnimationTestApi::SetRichAnimationRenderMode(
       gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
   auto reduced_motion =
@@ -187,37 +179,100 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest,
   gfx::ScopedAnimationDurationScaleMode duration(
       gfx::ScopedAnimationDurationScaleMode::SLOW_DURATION);
   ASSERT_NO_FATAL_FAILURE(OpenPicker());
-  auto* contents = session()->picker_for_testing();
+  auto* picker = session()->picker_for_testing();
+  auto* tab = browser_view()->GetActiveWebContents();
+  ASSERT_TRUE(tab);
   auto* widget = browser_view()->GetWidget();
-  auto frame_color = [widget] {
-    return widget->GetColorProvider()->GetColor(ui::kColorFrameActive);
+  auto native_frame_color = [widget] {
+    return widget->GetColorProviderForViews()->GetColor(ui::kColorFrameActive);
+  };
+  auto tab_frame_color = [tab] {
+    return tab->GetColorProvider().GetColor(ui::kColorFrameActive);
+  };
+  auto native_fade_finished = [widget] {
+    return widget->GetColorProviderForViews() == widget->GetColorProvider();
   };
   const auto original_key = widget->GetColorProviderKeyForTesting();
-  const SkColor original = frame_color();
+  const SkColor original = native_frame_color();
   const SkColor dark = FindFramePalette("sorbet-dark")->frame;
+  const SkColor sky = FindFramePalette("sky")->frame;
   ASSERT_NE(original, dark);
-  FrameColorSamples samples(*widget);
+  ASSERT_NE(sky, dark);
+  ASSERT_EQ(original, tab_frame_color());
+  PublishedFrameColors published(*widget, *tab);
 
   ASSERT_TRUE(content::ExecJs(
-      contents, "window.magican.theme.previewTheme('sorbet-dark');"));
-  ASSERT_TRUE(base::test::RunUntil([&] { return frame_color() == dark; }));
-  EXPECT_TRUE(samples.SawIntermediateColor(original, dark));
+      picker, "window.magican.theme.previewTheme('sorbet-dark');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    const SkColor color = native_frame_color();
+    return color != original && color != dark;
+  }));
+  EXPECT_TRUE(published.samples().empty());
+  EXPECT_EQ(original, tab_frame_color());
+  ASSERT_TRUE(
+      base::test::RunUntil([&] { return !published.samples().empty(); }));
+  EXPECT_EQ((std::vector<SkColor>{dark}), published.samples());
+  EXPECT_EQ(dark, tab_frame_color());
   EXPECT_EQ(original_key, widget->GetColorProviderKeyForTesting());
 
-  samples.Reset();
+  published.Reset();
   browser()->GetProfile()->GetPrefs()->SetString(kThemeMotionPref, "calm");
-  ASSERT_TRUE(
-      content::ExecJs(contents, "window.magican.theme.clearPreview();"));
-  ASSERT_TRUE(base::test::RunUntil([&] { return frame_color() == original; }));
-  EXPECT_TRUE(samples.SawIntermediateColor(dark, original));
+  ASSERT_TRUE(content::ExecJs(picker, "window.magican.theme.clearPreview();"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    const SkColor color = native_frame_color();
+    return color != original && color != dark;
+  }));
+  EXPECT_EQ((std::vector<SkColor>{original}), published.samples());
+  EXPECT_EQ(original, tab_frame_color());
+  ASSERT_TRUE(base::test::RunUntil(native_fade_finished));
+  EXPECT_EQ((std::vector<SkColor>{original}), published.samples());
 
-  samples.Reset();
-  ASSERT_EQ(true,
-            content::EvalJs(
-                contents,
-                "window.magican.theme.applyPickerTheme('sorbet-dark', '');"));
-  ASSERT_TRUE(base::test::RunUntil([&] { return frame_color() == dark; }));
-  EXPECT_TRUE(samples.SawIntermediateColor(original, dark));
+  published.Reset();
+  // Cancel an unpublished preview and round-trip over the same Mojo pipe.
+  ASSERT_EQ(true, content::EvalJs(picker, R"(
+    (async () => {
+      const theme = window.magican.theme;
+      theme.previewTheme('sky');
+      theme.clearPreview();
+      await theme.getPreference();
+      return true;
+    })();
+  )"));
+  ASSERT_TRUE(base::test::RunUntil(native_fade_finished));
+  EXPECT_EQ(original, tab_frame_color());
+  EXPECT_TRUE(published.samples().empty());
+
+  ASSERT_TRUE(
+      content::ExecJs(picker, "window.magican.theme.previewTheme('sky');"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return tab_frame_color() == sky; }));
+  EXPECT_EQ((std::vector<SkColor>{sky}), published.samples());
+  published.Reset();
+  ASSERT_EQ(
+      true,
+      content::EvalJs(
+          picker, "window.magican.theme.applyPickerTheme('sorbet-dark', '');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    const SkColor color = native_frame_color();
+    return color != sky && color != dark;
+  }));
+  EXPECT_EQ((std::vector<SkColor>{dark}), published.samples());
+  EXPECT_EQ(dark, tab_frame_color());
+  ASSERT_TRUE(base::test::RunUntil(native_fade_finished));
+  EXPECT_EQ((std::vector<SkColor>{dark}), published.samples());
+
+  published.Reset();
+  ASSERT_TRUE(
+      content::ExecJs(picker, "window.magican.theme.previewTheme('sky');"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return tab_frame_color() == sky; }));
+  EXPECT_EQ((std::vector<SkColor>{sky}), published.samples());
+  published.Reset();
+  // Closing destroys the source document. Invoke close through the session so
+  // the test does not wait for a JS result from a WebContents being torn down.
+  session()->ClosePicker();
+  ASSERT_TRUE(base::test::RunUntil([&] { return !session(); }));
+  EXPECT_EQ(dark, tab_frame_color());
+  ASSERT_TRUE(base::test::RunUntil(native_fade_finished));
+  EXPECT_EQ((std::vector<SkColor>{dark}), published.samples());
 }
 
 IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, InvalidApplyReturnsFalse) {

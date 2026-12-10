@@ -15,6 +15,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/self_deleting.h"
+#include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_util.h"
@@ -194,13 +195,7 @@ class ThemeDocument final
         !limiter_.Allow()) {
       return;
     }
-    auto* profile =
-        Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
-    if (SaveAppearance(*profile, theme_id, auto_family)) {
-      if (auto* session = CurrentSession()) {
-        session->Clear();
-      }
-    }
+    CommitAppearance(theme_id, auto_family);
   }
 
   void PreviewTheme(const std::string& theme_id) override {
@@ -222,15 +217,7 @@ class ThemeDocument final
       std::move(reply).Run(false);
       return;
     }
-    auto* profile =
-        Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
-    const bool saved = SaveAppearance(*profile, theme_id, auto_family);
-    if (saved) {
-      if (auto* session = AdmittedPicker()) {
-        session->Clear();
-      }
-    }
-    std::move(reply).Run(saved);
+    std::move(reply).Run(CommitAppearance(theme_id, auto_family));
   }
 
   void ClosePicker() override {
@@ -272,6 +259,27 @@ class ThemeDocument final
       }
     }
     NotifyPreview();
+  }
+
+  bool CommitAppearance(const std::string& theme_id,
+                        const std::string& auto_family) {
+    base::WeakPtr<ThemePickerSession> applying_session;
+    if (auto* session = CurrentSession()) {
+      applying_session = session->GetWeakPtr();
+      session->set_is_applying(true);
+    }
+    auto* profile =
+        Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
+    const bool saved = SaveAppearance(*profile, theme_id, auto_family);
+    // The synchronous profile notification can close the picker. Only clear
+    // the exact session that was present when the commit started.
+    if (applying_session) {
+      applying_session->set_is_applying(false);
+      if (saved) {
+        applying_session->Clear();
+      }
+    }
+    return saved;
   }
 
   ThemePickerSession* CurrentSession() {

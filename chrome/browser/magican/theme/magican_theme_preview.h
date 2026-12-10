@@ -10,6 +10,7 @@
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 
 class BrowserWindowInterface;
@@ -38,6 +39,11 @@ class ThemePickerSession {
 
   bool Owns(const content::WebContents& contents) const;
   const FramePalette* palette() const { return palette_; }
+  bool is_applying() const { return is_applying_; }
+  void set_is_applying(bool applying) { is_applying_ = applying; }
+  base::WeakPtr<ThemePickerSession> GetWeakPtr() {
+    return weak_factory_.GetWeakPtr();
+  }
   content::WebContents* picker_for_testing() const { return picker_; }
   void Preview(std::string_view theme_id);
   void Clear();
@@ -56,6 +62,8 @@ class ThemePickerSession {
   base::RepeatingClosure close_;
   const base::RepeatingCallback<void(int)> resize_;
   raw_ptr<const FramePalette> palette_ = nullptr;
+  bool is_applying_ = false;
+  base::WeakPtrFactory<ThemePickerSession> weak_factory_{this};
 };
 
 // Tab documents resolve their owner through TabInterface. Browser-owned

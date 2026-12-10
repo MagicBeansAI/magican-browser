@@ -1597,7 +1597,7 @@ const LayoutProvider* View::GetLayoutProvider() const {
 
 const ui::ColorProvider* View::GetColorProvider() const {
   const auto* widget = GetWidget();
-  return widget ? widget->GetColorProvider() : nullptr;
+  return widget ? widget->GetColorProviderForViews() : nullptr;
 }
 
 const ui::NativeTheme* View::GetNativeTheme() const {
