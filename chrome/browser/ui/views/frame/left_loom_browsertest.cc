@@ -2,11 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <string_view>
 #include <utility>
 
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
@@ -100,6 +102,58 @@ class LeftLoomBrowserTest : public InProcessBrowserTest {
  private:
   base::test::ScopedFeatureList feature_list_;
 };
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       StartupAndRestoreKeepOnlyTheSelectedRailOpen) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  auto* profile = browser()->GetProfile();
+  auto* prefs = profile->GetPrefs();
+  prefs->SetBoolean(prefs::kVerticalTabsEnabled, true);
+  const GURL home = GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/home");
+
+  for (const char* dock : {"", "loom", "tabs"}) {
+    SCOPED_TRACE(dock);
+    prefs->SetBoolean(prefs::kVerticalTabsCollapsedState, false);
+    auto* window = CreateBrowser(profile);
+    auto* view = BrowserView::GetBrowserViewForBrowser(window);
+    ASSERT_TRUE(view);
+    auto* widget = view->GetWidget();
+    widget->SetBounds(gfx::Rect(10, 10, 1440, 850));
+
+    auto* controller = tabs::VerticalTabStripStateController::From(window);
+    ASSERT_TRUE(controller);
+    ASSERT_TRUE(controller->ShouldDisplayVerticalTabs());
+    ASSERT_FALSE(controller->GetPreferredCollapsed());
+    auto* tabs_view = view->vertical_tab_strip_region_view_for_testing();
+    auto* rail = view->left_loom_rail_for_testing();
+    ASSERT_TRUE(tabs_view);
+    ASSERT_TRUE(rail);
+    ASSERT_TRUE(content::NavigateToURL(view->GetActiveWebContents(), home));
+
+    auto* init = BrowserInitState::From(window);
+    ASSERT_TRUE(init);
+    init->SetLeftLoomDock(dock);
+    ASSERT_TRUE(content::WaitForLoadStop(rail->web_contents()));
+    ASSERT_TRUE(content::ExecJs(rail->web_contents(),
+                                "location.replace('#ready/still-again');"));
+    const bool tabs_should_fold = std::string_view(dock) != "tabs";
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return rail->GetVisible() &&
+             (tabs_should_fold
+                  ? rail->width() >= LeftLoomCoordinator::kMinOpenWidth &&
+                        controller->IsCollapsed() &&
+                        tabs_view->width() ==
+                            tabs::kVerticalTabStripCollapsedWidth
+                  : rail->width() == LeftLoomCoordinator::kFoldedWidth &&
+                        !controller->IsCollapsed() &&
+                        tabs_view->width() >
+                            tabs::kVerticalTabStripCollapsedWidth);
+    }));
+    EXPECT_FALSE(controller->GetPreferredCollapsed());
+    widget->CloseNow();
+  }
+}
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, DedicatedViewConfinesItsDocument) {
   ASSERT_TRUE(loom());

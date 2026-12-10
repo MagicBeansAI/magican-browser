@@ -77,6 +77,25 @@ TEST(LeftLoomCoordinatorTest, RailWidthPreservesPageBudgetAndDockChoice) {
   EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 220);
 }
 
+TEST(LeftLoomCoordinatorTest, RestoredLoomWaitsForTheTabsReservation) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  ASSERT_TRUE(coordinator.RestoreDock("loom"));
+  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+  EXPECT_EQ(LeftLoomCoordinator::kFoldedWidth,
+            coordinator.ReservedWidth(1024, 200,
+                                      /*tabs_reserve_open_width=*/true));
+  EXPECT_EQ(LeftLoomCoordinator::kDefaultWidth,
+            coordinator.ReservedWidth(1024, 200,
+                                      /*tabs_reserve_open_width=*/false));
+  ASSERT_TRUE(coordinator.RestoreDock("tabs"));
+  EXPECT_FALSE(coordinator.ShouldFoldTabs());
+  EXPECT_EQ(LeftLoomCoordinator::kFoldedWidth,
+            coordinator.ReservedWidth(1024, 200,
+                                      /*tabs_reserve_open_width=*/true));
+}
+
 TEST(LeftLoomCoordinatorTest, PeekPreservesReservedWidth) {
   LeftLoomCoordinator coordinator;
   coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);

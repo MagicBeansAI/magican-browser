@@ -55,7 +55,8 @@ class LeftLoomCoordinator {
   // The hard page minimum controls whether even the folded rail fits. The
   // preferred page budget controls whether the selected open rail fits.
   int ReservedWidth(int width_after_tabs_and_side_panel,
-                    int minimum_page_width) const;
+                    int minimum_page_width,
+                    bool tabs_reserve_open_width = false) const;
   int PaintedWidth(int reserved_width, int available_width) const;
 
  private:
