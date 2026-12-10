@@ -18,6 +18,7 @@
 #include "chrome/browser/magican/startup/startup_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
@@ -205,13 +206,21 @@ class FeedFirstDocument final
   }
 
   void Read(ReadCallback reply) override {
-    const StartupDocument document = Current();
+    StartupDocument document = Current();
     if (!IsFeedFirstDocument(document, AllowDevOrigin())) {
       std::move(reply).Run(std::string());
       return;
     }
-    std::move(reply).Run(
-        GetStartupSession().ContextJson(document, AllowDevOrigin(), base::Time::Now()));
+    if (document.origin == chrome::kPackagedMagicanUiOrigin) {
+      if (auto* contents =
+              content::WebContents::FromRenderFrameHost(&render_frame_host())) {
+        const auto* window =
+            BrowserWindow::FindBrowserWindowWithWebContents(contents);
+        document.native_left_loom = window && window->IsLeftLoomRailReserved();
+      }
+    }
+    std::move(reply).Run(GetStartupSession().ContextJson(
+        document, AllowDevOrigin(), base::Time::Now()));
   }
 
   void AllowsSaved(const std::string& authority,

@@ -529,6 +529,20 @@ TEST_F(FeedFirstSessionTest, EmptyInstallationAndForgottenProfileDoNotGrant) {
   EXPECT_EQ(SavedTitle(Context()), "");
 }
 
+TEST_F(FeedFirstSessionTest, LeftLoomReservationComesFromTheReadingDocument) {
+  auto with_loom = Doc();
+  with_loom.native_left_loom = true;
+  const auto hosted =
+      base::JSONReader::ReadDict(Context(with_loom), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(hosted);
+  EXPECT_TRUE(hosted->FindBool("nativeLeftLoom").value_or(false));
+
+  const auto fallback =
+      base::JSONReader::ReadDict(Context(Doc()), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(fallback);
+  EXPECT_FALSE(fallback->FindBool("nativeLeftLoom").value_or(true));
+}
+
 TEST_F(FeedFirstSessionTest, SettingsCanSignOutAndOrdinaryPathsDoNotRead) {
   EXPECT_TRUE(Accept(Envelope()));
   EXPECT_TRUE(session_->ContextJson(Doc("/settings"), true, Now()).empty());

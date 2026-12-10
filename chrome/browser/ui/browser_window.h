@@ -335,6 +335,10 @@ class BrowserWindow : public ui::BaseWindow {
   // Returns whether the location bar is visible.
   virtual bool IsLocationBarVisible() const = 0;
 
+  // A folded rail still reserves space. Windows without a Left Loom return
+  // false.
+  virtual bool IsLeftLoomRailReserved() const { return false; }
+
   // Shows the Update Recommended dialog box.
   virtual void ShowUpdateChromeDialog() = 0;
 
