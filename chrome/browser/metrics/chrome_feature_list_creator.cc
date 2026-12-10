@@ -281,8 +281,12 @@ void ChromeFeatureListCreator::SetUpFieldTrials() {
           *base::CommandLine::ForCurrentProcess());
   const std::vector<base::FeatureList::FeatureOverrideInfo> magican_overrides =
       magican::ChromiumAiFeatureOverrides();
-  feature_overrides.insert(feature_overrides.end(), magican_overrides.begin(),
-                           magican_overrides.end());
+  // The pair's first member is const, so append by constructing each entry.
+  feature_overrides.reserve(feature_overrides.size() +
+                            magican_overrides.size());
+  for (const auto& added : magican_overrides) {
+    feature_overrides.emplace_back(added.first, added.second);
+  }
   variations_service->SetUpFieldTrials(variation_ids,
                                        std::move(feature_overrides),
                                        std::move(feature_list),
