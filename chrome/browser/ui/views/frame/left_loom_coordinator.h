@@ -22,6 +22,9 @@ class LeftLoomCoordinator {
   static constexpr int kMaxOpenWidth = 360;
   static constexpr int kPreferredPageWidth = 640;
 
+  LeftLoomCoordinator();
+  ~LeftLoomCoordinator();
+
   void SetTabsEnabled(bool enabled, bool tabs_prefer_collapsed);
   void SetLoomAvailable(bool available, bool tabs_prefer_collapsed);
   void RequestTabsCollapse(bool collapse);

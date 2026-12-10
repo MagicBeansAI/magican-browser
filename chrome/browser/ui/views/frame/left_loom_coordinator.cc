@@ -9,6 +9,9 @@
 
 namespace magican {
 
+LeftLoomCoordinator::LeftLoomCoordinator() = default;
+LeftLoomCoordinator::~LeftLoomCoordinator() = default;
+
 void LeftLoomCoordinator::SetTabsEnabled(bool enabled,
                                         bool tabs_prefer_collapsed) {
   if (tabs_enabled_ == enabled) {
