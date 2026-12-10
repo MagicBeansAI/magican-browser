@@ -355,12 +355,16 @@ class PackagedAcquisition {
     auto& startup = GetStartupSession();
     if (startup.MatchesProfile(profile_key_, owner_.stable_id)) {
       MarkState(state);
-      // A key rotation bumps the attempt without touching acquisition, so a
-      // stale attempt would leave Connecting with no retry. Only this
-      // acquisition can be connecting for the profile (Active holds the path
-      // and a new start needs Idle), so settle it as Retire does.
-      if (ticket_.current() &&
-          startup.exchange_attempt_id(profile_key_) != attempt_ &&
+      // MarkState skips a stale attempt (a key rotation bumps it without
+      // touching acquisition) and a closed Feed document. Either would leave
+      // Connecting with no retry. Only this acquisition can be connecting for
+      // the profile (Active holds the path and a new start needs Idle), so
+      // settle it as Retire does, unless a custody change has moved the
+      // revision: that sign-in owns the state now.
+      const bool custody_unchanged =
+          ticket_.revision &&
+          ticket_.revision->data.load() == ticket_.observed;
+      if (custody_unchanged &&
           startup.acquisition_state(profile_key_) == State::kConnecting) {
         startup.SetAcquisitionState(profile_key_, State::kRetry);
       }
