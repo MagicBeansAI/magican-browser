@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/credential/credential_mac.h"
 
+#include "chrome/browser/magican/credential/credential_mac_test_support.h"
+
 #import <AVFoundation/AVFoundation.h>
 #import <CFNetwork/CFNetwork.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -21,6 +23,8 @@
 #include <vector>
 
 #include "base/apple/foundation_util.h"
+#include "base/apple/scoped_cftyperef.h"
+#include "base/check_is_test.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
 #include "base/memory/stack_allocated.h"
@@ -522,6 +526,24 @@ bool IsMacKeychainService(std::string_view service) {
   return IsNamedKeychainService(service) || service == kSyncKeyKeychainService;
 }
 
+// Test queries target one file Keychain without changing Security.framework's
+// default Keychain. Copy the reference under the lock before dispatching.
+struct TestKeychainOverride {
+  base::Lock lock;
+  base::apple::ScopedCFTypeRef<SecKeychainRef> keychain GUARDED_BY(lock);
+};
+
+TestKeychainOverride& TestKeychain() {
+  static base::NoDestructor<TestKeychainOverride> test_keychain;
+  return *test_keychain;
+}
+
+base::apple::ScopedCFTypeRef<SecKeychainRef> GetTestKeychain() {
+  auto& test_keychain = TestKeychain();
+  base::AutoLock lock(test_keychain.lock);
+  return test_keychain.keychain;
+}
+
 os::OsResult<std::optional<std::string>> ReadKeychainItem(
     std::string_view service,
     std::string_view account,
@@ -537,6 +559,9 @@ os::OsResult<std::optional<std::string>> ReadKeychainItem(
       (id)kSecReturnData : @YES,
       (id)kSecMatchLimit : (id)kSecMatchLimitOne,
     } mutableCopy];
+    if (const auto keychain = GetTestKeychain()) {
+      query[(id)kSecMatchSearchList] = @[(__bridge id)keychain.get()];
+    }
     query[(id)kSecUseAuthenticationContext] =
         AuthenticationContext(allow_ui);
 #pragma clang diagnostic push
@@ -664,19 +689,23 @@ os::OsResult<void> MacCredentialMutation::Store(std::string_view service,
   @autoreleasepool {
     LAContext* context = AuthenticationContext(allow_ui_);
     NSData* data = [NSData dataWithBytes:secret.data() length:secret.size()];
-    NSDictionary* query = @{
+    NSMutableDictionary* query = [@{
       (id)kSecClass : (id)kSecClassGenericPassword,
       (id)kSecAttrService : base::SysUTF8ToNSString(service),
       (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
       (id)kSecUseAuthenticationContext : context,
-    };
-    NSDictionary* add = @{
+    } mutableCopy];
+    NSMutableDictionary* add = [@{
       (id)kSecClass : (id)kSecClassGenericPassword,
       (id)kSecAttrService : base::SysUTF8ToNSString(service),
       (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
       (id)kSecValueData : data,
       (id)kSecUseAuthenticationContext : context,
-    };
+    } mutableCopy];
+    if (const auto keychain = GetTestKeychain()) {
+      query[(id)kSecMatchSearchList] = @[(__bridge id)keychain.get()];
+      add[(id)kSecUseKeychain] = (__bridge id)keychain.get();
+    }
     OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add, nullptr);
     if (status == errSecDuplicateItem && replace_existing_) {
       NSDictionary* update = @{
@@ -700,12 +729,15 @@ os::OsResult<void> MacCredentialMutation::Delete(std::string_view service,
   ScopedEngineSessionWrite session_write(service);
   @autoreleasepool {
     LAContext* context = AuthenticationContext(allow_ui_);
-    NSDictionary* query = @{
+    NSMutableDictionary* query = [@{
       (id)kSecClass : (id)kSecClassGenericPassword,
       (id)kSecAttrService : base::SysUTF8ToNSString(service),
       (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
       (id)kSecUseAuthenticationContext : context,
-    };
+    } mutableCopy];
+    if (const auto keychain = GetTestKeychain()) {
+      query[(id)kSecMatchSearchList] = @[(__bridge id)keychain.get()];
+    }
     const OSStatus deleted = SecItemDelete((__bridge CFDictionaryRef)query);
     if (deleted != errSecSuccess &&
         !(missing_ok_ && deleted == errSecItemNotFound)) {
@@ -716,6 +748,13 @@ os::OsResult<void> MacCredentialMutation::Delete(std::string_view service,
 }
 
 }  // namespace
+
+void SetKeychainForTesting(SecKeychainRef keychain) {
+  CHECK_IS_TEST();
+  auto& test_keychain = TestKeychain();
+  base::AutoLock lock(test_keychain.lock);
+  test_keychain.keychain.reset(keychain, base::scoped_policy::RETAIN);
+}
 
 uint64_t EngineSessionGeneration() {
   const auto generation =
