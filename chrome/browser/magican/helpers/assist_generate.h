@@ -52,7 +52,7 @@ void RunBrowserAssistGenerate(base::DictValue probe,
                               std::string personality,
                               std::string prompt,
                               AssistValidity still_current,
-                              AssistReply reply);
+                              AssistGenerateReply reply);
 
 // Browser action pipeline. Its engine and capture boundaries are replaceable
 // for the helper bridge fixture.
@@ -62,7 +62,7 @@ void RunAssistGenerate(AssistGenerateServices services,
                        std::string personality,
                        std::string prompt,
                        AssistValidity still_current,
-                       AssistReply reply);
+                       AssistGenerateReply reply);
 
 }  // namespace magican::helpers
 

@@ -15,13 +15,21 @@
 namespace magican::helpers {
 
 using AssistReply = base::OnceCallback<void(std::optional<base::DictValue>)>;
+// The drop acknowledgement stays in the browser and never enters the helper
+// presentation payload.
+struct AssistOutcome {
+  base::DictValue result;
+  base::OnceClosure acknowledge_delivery;
+};
+using AssistGenerateReply =
+    base::OnceCallback<void(std::optional<AssistOutcome>)>;
 using AssistValidity = base::RepeatingCallback<bool()>;
 using AssistRun = base::OnceCallback<void(base::DictValue,
                                           std::string,
                                           std::string,
                                           std::string,
                                           AssistValidity,
-                                          AssistReply)>;
+                                          AssistGenerateReply)>;
 
 inline constexpr char kAssistGenerate[] = "desktop.assist.generate";
 inline constexpr char kAssistComplete[] = "desktop.assist.complete";

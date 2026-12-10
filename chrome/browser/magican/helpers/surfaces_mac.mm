@@ -528,7 +528,7 @@ void NoteAssistMenuOpen(bool open);
               reason:(NSString*)reason
          returnFocus:(BOOL)returnFocus;
 - (void)abortInsert;
-- (void)finishAssist:(const base::DictValue&)payload;
+- (BOOL)finishAssist:(const base::DictValue&)payload;
 - (void)dismissAssistPresentation;
 - (void)finishCapture:(const base::DictValue&)payload;
 - (void)startCapture:(NSDictionary*)args reply:(void (^)(id, NSString*))reply;
@@ -2421,14 +2421,14 @@ void NoteAssistMenuOpen(bool open);
       });
 }
 
-- (void)finishAssist:(const base::DictValue&)payload {
+- (BOOL)finishAssist:(const base::DictValue&)payload {
   const auto* presentation = payload.FindString("presentation");
   const auto* request_id = payload.FindString("id");
   if (!_assistReply || !presentation || !request_id ||
       ![_assistPresentation
           isEqualToString:base::SysUTF8ToNSString(*presentation)] ||
       ![_assistRequest isEqualToString:base::SysUTF8ToNSString(*request_id)]) {
-    return;
+    return NO;
   }
   auto reply = _assistReply;
   _assistReply = nil;
@@ -2436,6 +2436,7 @@ void NoteAssistMenuOpen(bool open);
   const auto* result = payload.FindDict("result");
   id value = result ? JSONValue(*result) : nil;
   reply(value, value ? nil : @"Assist could not generate from this page.");
+  return value != nil;
 }
 
 - (BOOL)forwardShellCommand:(NSString*)command
@@ -3610,11 +3611,14 @@ Message HandleSurfaceRequest(
   if (request.name == kAssistComplete) {
     MagicanDesktopSurface* surface = Surfaces()[@"contextual-assist"];
     const auto* lease = params.FindString("lease");
-    if (lease &&
-        [surface.lease isEqualToString:base::SysUTF8ToNSString(*lease)]) {
-      [surface finishAssist:params];
-    }
-    return {Message::Kind::kResult, request.id, {}, {}};
+    const bool accepted =
+        lease &&
+        [surface.lease isEqualToString:base::SysUTF8ToNSString(*lease)] &&
+        [surface finishAssist:params];
+    return {Message::Kind::kResult,
+            request.id,
+            {},
+            base::DictValue().Set("accepted", accepted)};
   }
   if (request.name == "desktop.shell.complete") {
     const auto* label = params.FindString("label");

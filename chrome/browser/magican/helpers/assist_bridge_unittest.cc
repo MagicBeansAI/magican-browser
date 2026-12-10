@@ -25,6 +25,7 @@ constexpr char kOrigin[] = "https://article.test";
 constexpr char kPageUrl[] = "https://article.test/essay";
 constexpr char kFrameUrl[] = "https://chapter.test/excerpt";
 constexpr char kBrowser[] = "browser-instance";
+constexpr char kDeliveryReceipt[] = "131e90d1-25bb-4adb-8dcf-dd0fb3bc80fb";
 
 base::DictValue CatalogState(std::string_view state,
                              std::string_view action,
@@ -49,7 +50,8 @@ class AssistBridgeTest : public testing::Test {
   void Generate(std::string_view state,
                 std::string_view action,
                 std::string_view text,
-                std::string_view frame_url) {
+                std::string_view frame_url,
+                std::optional<bool> helper_accepts = std::nullopt) {
     const std::string presentation = queue_->BeginAssistPresentation();
     // Same fields returned by TakeContextualAssistMenuProbe for a native
     // Ask menu. The helper command carries none of these fields.
@@ -98,6 +100,15 @@ class AssistBridgeTest : public testing::Test {
       result_ = result->Clone();
     }
 
+    EXPECT_EQ(0, delivery_count_);
+    if (helper_accepts.has_value()) {
+      ASSERT_TRUE(completed->reply);
+      std::move(completed->reply)
+          .Run({200, base::DictValue().Set("accepted", *helper_accepts)});
+      tasks_.RunUntilIdle();
+    } else {
+      EXPECT_FALSE(completed->reply);
+    }
     queue_->BeginAssistPresentation();
     EXPECT_FALSE(queue_->TakeAssistRequest(*incoming));
   }
@@ -116,6 +127,8 @@ class AssistBridgeTest : public testing::Test {
   std::optional<base::DictValue> result_;
   int checks_ = 0;
   int captures_ = 0;
+  int delivery_count_ = 0;
+  bool issue_receipt_ = false;
 
  private:
   AssistFetch Connect() {
@@ -136,11 +149,23 @@ class AssistBridgeTest : public testing::Test {
               .Append(CatalogState("page-context", "summarize_page",
                                    "summarize_page", true)));
     }
+    if (path == "/api/magician/v2/contextual-writing/deliveries") {
+      ++delivery_count_;
+      EXPECT_EQ(body, std::optional(
+                          base::DictValue().Set("receipt", kDeliveryReceipt)));
+      return base::DictValue().Set("delivered", true);
+    }
     EXPECT_EQ("/api/magician/v2/contextual-writing/actions", path);
     EXPECT_TRUE(body);
     EXPECT_FALSE(posted_);
     posted_ = std::move(body);
-    return base::DictValue().Set("status", "ok").Set("draftText", "A draft.");
+    auto result = base::DictValue()
+                      .Set("status", "draft_ready")
+                      .Set("draftText", "A draft.");
+    if (issue_receipt_) {
+      result.Set("feedDeliveryReceipt", kDeliveryReceipt);
+    }
+    return result;
   }
 
   static void ExpectPinned(const ContextualAssistCaptureTarget& target) {
@@ -215,6 +240,27 @@ TEST_F(AssistBridgeTest, CapturesAPinnedPageWithoutASelection) {
   EXPECT_EQ(kTabId, screenshot->FindInt("browserTabId"));
   ASSERT_TRUE(screenshot->FindString("imageB64"));
   EXPECT_EQ("cG5n", *screenshot->FindString("imageB64"));
+}
+
+TEST_F(AssistBridgeTest, DeliversOnlyAfterTheHelperAcceptsTheResult) {
+  issue_receipt_ = true;
+  ASSERT_NO_FATAL_FAILURE(Generate("selection", "rewrite",
+                                   "The selected paragraph.", kFrameUrl,
+                                   /*helper_accepts=*/true));
+  ASSERT_NO_FATAL_FAILURE(ExpectDraft());
+  EXPECT_FALSE(result_->Find("feedDeliveryReceipt"));
+  EXPECT_EQ(true, posted_->FindBool("prepareFeedDelivery"));
+  EXPECT_EQ(1, delivery_count_);
+}
+
+TEST_F(AssistBridgeTest, DoesNotDeliverAResultRefusedByTheHelper) {
+  issue_receipt_ = true;
+  ASSERT_NO_FATAL_FAILURE(Generate("selection", "rewrite",
+                                   "The selected paragraph.", kFrameUrl,
+                                   /*helper_accepts=*/false));
+  ASSERT_NO_FATAL_FAILURE(ExpectDraft());
+  EXPECT_FALSE(result_->Find("feedDeliveryReceipt"));
+  EXPECT_EQ(0, delivery_count_);
 }
 
 TEST(AssistBridgePresentation, RefusesALateRequestForANewerPresentation) {

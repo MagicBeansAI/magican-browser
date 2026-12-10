@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/helpers/assist_generate.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <string_view>
 #include <utility>
 
@@ -21,6 +22,7 @@
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/helpers/wire.h"
+#include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -35,6 +37,7 @@ namespace {
 
 constexpr char kCatalog[] = "/api/magician/v2/contextual-writing/catalog";
 constexpr char kActions[] = "/api/magician/v2/contextual-writing/actions";
+constexpr char kDeliveries[] = "/api/magician/v2/contextual-writing/deliveries";
 constexpr char kSkills[] = "/api/magician/v2/skills";
 constexpr char kCaptureSelection[] = "/api/magician/v2/notes/capture-selection";
 constexpr size_t kMaxAssistMetadataBytes = 4096;
@@ -44,6 +47,7 @@ constexpr size_t kMaxPersonalities = 128;
 struct Engine {
   GURL url;
   credential::EngineSessionTag tag;
+  uint64_t host_generation;
 };
 
 std::optional<GURL> SelectedEngine() {
@@ -107,6 +111,12 @@ std::optional<base::DictValue> Fetch(const Engine& engine,
                                     const AssistValidity& current,
                                     std::string_view path,
                                     std::optional<base::DictValue> body) {
+  if (path == kDeliveries &&
+      (engine.host_generation == 0 ||
+       host::HostGatewayServingGeneration() != engine.host_generation ||
+       !host::BrowserOwnsHostGateway(host::ResolveGatewayRuntimeRoot()))) {
+    return std::nullopt;
+  }
   if (SelectedEngine() != engine.url) {
     return std::nullopt;
   }
@@ -199,7 +209,9 @@ AssistFetch ConnectToEngineWithFence(AssistValidity current) {
   if (!tag) {
     return {};
   }
-  return base::BindRepeating(&Fetch, Engine{*origin, *tag}, std::move(current));
+  return base::BindRepeating(
+      &Fetch, Engine{*origin, *tag, host::HostGatewayServingGeneration()},
+      std::move(current));
 }
 
 AssistFetch ConnectToEngine() {
@@ -260,12 +272,12 @@ std::optional<ContextualAssistCaptureTarget> CaptureTarget(
                                        std::move(origin), std::move(browser)};
 }
 
-std::optional<base::DictValue> Execute(PreparedAction selected,
-                                       base::DictValue probe,
-                                       std::string personality,
-                                       std::string prompt,
-                                       std::optional<base::DictValue> capture,
-                                       AssistValidity still_current) {
+std::optional<AssistOutcome> Execute(PreparedAction selected,
+                                     base::DictValue probe,
+                                     std::string personality,
+                                     std::string prompt,
+                                     std::optional<base::DictValue> capture,
+                                     AssistValidity still_current) {
   if (!still_current.Run()) {
     return std::nullopt;
   }
@@ -281,6 +293,7 @@ std::optional<base::DictValue> Execute(PreparedAction selected,
   const auto source = "site:" + root;
   auto request =
       base::DictValue()
+          .Set("prepareFeedDelivery", true)
           .Set("action", selected.action.Clone())
           .Set("context",
                base::DictValue()
@@ -338,7 +351,24 @@ std::optional<base::DictValue> Execute(PreparedAction selected,
   result->Set("message",
               draft_ready ? "Draft ready." : "Writing request accepted.");
   result->Set("action", std::move(selected.action));
-  return result;
+  base::OnceClosure acknowledge_delivery;
+  if (auto receipt = result->Extract("feedDeliveryReceipt")) {
+    if (const auto* token = receipt->GetIfString();
+        draft_ready && *result->FindString("status") == "draft_ready" &&
+        token && base::Uuid::ParseLowercase(*token).is_valid()) {
+      acknowledge_delivery = base::BindOnce(
+          [](AssistFetch fetch, std::string token) {
+            auto body = base::DictValue().Set("receipt", token);
+            // If a reply is lost, the exact same scoped receipt is safe to
+            // retry. The pinned fetch also refuses a new engine or credential.
+            if (!fetch.Run(kDeliveries, body.Clone())) {
+              fetch.Run(kDeliveries, std::move(body));
+            }
+          },
+          std::move(selected.fetch), *token);
+    }
+  }
+  return AssistOutcome{std::move(*result), std::move(acknowledge_delivery)};
 }
 
 void SubmitForGeneration(PreparedAction action,
@@ -346,7 +376,7 @@ void SubmitForGeneration(PreparedAction action,
                          std::string personality,
                          std::string prompt,
                          AssistValidity still_current,
-                         AssistReply reply,
+                         AssistGenerateReply reply,
                          std::optional<base::DictValue> pixels) {
   if (!still_current.Run()) {
     std::move(reply).Run(std::nullopt);
@@ -359,8 +389,8 @@ void SubmitForGeneration(PreparedAction action,
                      std::move(personality), std::move(prompt),
                      std::move(pixels), std::move(worker_check)),
       base::BindOnce(
-          [](AssistValidity current, AssistReply reply,
-             std::optional<base::DictValue> result) {
+          [](AssistValidity current, AssistGenerateReply reply,
+             std::optional<AssistOutcome> result) {
             std::move(reply).Run(current.Run() ? std::move(result)
                                                : std::nullopt);
           },
@@ -475,7 +505,7 @@ void RunBrowserAssistGenerate(base::DictValue probe,
                               std::string personality,
                               std::string prompt,
                               AssistValidity still_current,
-                              AssistReply reply) {
+                              AssistGenerateReply reply) {
   auto* profile = ProfileManager::GetLastUsedProfileIfLoaded();
   if (!profile) {
     std::move(reply).Run(std::nullopt);
@@ -518,7 +548,7 @@ void RunAssistGenerate(AssistGenerateServices services,
                        std::string personality,
                        std::string prompt,
                        AssistValidity still_current,
-                       AssistReply reply) {
+                       AssistGenerateReply reply) {
   auto target = CaptureTarget(probe);
   const auto* state = probe.FindString("state");
   if (!target || !state || !still_current.Run()) {
@@ -534,7 +564,7 @@ void RunAssistGenerate(AssistGenerateServices services,
           [](AssistGenerateServices services,
              ContextualAssistCaptureTarget target, base::DictValue probe,
              std::string personality, std::string prompt,
-             AssistValidity current, AssistReply reply,
+             AssistValidity current, AssistGenerateReply reply,
              std::optional<PreparedAction> prepared) {
             if (!prepared || !current.Run() ||
                 !std::move(services.is_current).Run(target)) {
