@@ -658,6 +658,10 @@ source_set("purpose_chips") {
     "//ui/views/controls/webview",
     "//url",
   ]
+
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/theme:preview" ]
+  }
 }
 
 source_set("browser_tests") {

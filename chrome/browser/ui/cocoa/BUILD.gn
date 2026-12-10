@@ -215,6 +215,8 @@ source_set("cocoa") {
     # tab_group_menu_bridge.mm includes chrome/browser/ui/chrome_pages.h.
     deps += [ "//chrome/browser/ui:chrome_pages" ]
   }
+
+  deps += [ "//chrome/common:magican_features" ]
 }
 
 source_set("unit_tests") {

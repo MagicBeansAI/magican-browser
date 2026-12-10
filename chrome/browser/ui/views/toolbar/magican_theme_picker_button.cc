@@ -1,0 +1,364 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/ui/views/toolbar/magican_theme_picker_button.h"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <string_view>
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
+#include "cc/paint/paint_flags.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "chrome/grit/generated_resources.h"
+#include "components/prefs/pref_service.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "ui/accessibility/ax_enums.mojom.h"
+#include "ui/base/l10n/l10n_util.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/mojom/dialog_button.mojom.h"
+#include "ui/color/color_provider.h"
+#include "ui/gfx/animation/tween.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/color_utils.h"
+#include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/point_f.h"
+#include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
+#include "ui/views/controls/webview/webview.h"
+#include "ui/views/widget/widget.h"
+#include "url/gurl.h"
+
+namespace magican::theme {
+namespace {
+
+constexpr int kPickerWidth = 560;
+constexpr int kPickerHeight = 460;
+constexpr int kWindowMargin = 32;
+
+std::string_view MotionLevel(Profile& profile) {
+  if (!gfx::Animation::ShouldRenderRichAnimation() ||
+      gfx::Animation::PrefersReducedMotion()) {
+    return "still";
+  }
+  return profile.GetPrefs()->GetString(kThemeMotionPref);
+}
+
+}  // namespace
+
+class ThemePickerBubble final : private content::WebContentsObserver {
+ public:
+  ThemePickerBubble(BrowserWindowInterface& browser, ToolbarButton& anchor)
+      : anchor_(anchor) {
+    const GURL url =
+        GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/theme-picker");
+    auto view = std::make_unique<views::WebView>(browser.GetProfile());
+    web_view_ = view.get();
+    web_view_->SetPreferredSize(Fit(kPickerHeight));
+    web_view_->SetAcceleratorHandling(
+        views::WebContentsAcceleratorHandling::kEnabled);
+    web_view_->SetOnEscCallback(base::BindRepeating(
+        [](base::WeakPtr<ThemePickerBubble> bubble) {
+          return bubble && bubble->HandleEscape();
+        },
+        weak_factory_.GetWeakPtr()));
+    content::WebContents* contents = web_view_->GetWebContents(url);
+    AssociateThemeWindow(*contents, browser, /*is_picker=*/true);
+    Observe(contents);
+
+    delegate_ = std::make_unique<views::BubbleDialogDelegate>(
+        &anchor, views::BubbleBorder::TOP_RIGHT);
+    delegate_->SetTitle(l10n_util::GetStringUTF16(IDS_MAGICAN_THEME_PICKER));
+    delegate_->SetShowTitle(false);
+    delegate_->SetShowCloseButton(false);
+    delegate_->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+    delegate_->set_margins(gfx::Insets());
+    delegate_->set_close_on_deactivate(true);
+    delegate_->SetContentsView(std::move(view));
+    widget_ = views::BubbleDialogDelegate::CreateBubble(
+        delegate_.get(), base::BindOnce(&ThemePickerBubble::OnClosed,
+                                        weak_factory_.GetWeakPtr()));
+    session_ = std::make_unique<ThemePickerSession>(
+        browser.GetUnownedUserDataHost(), contents,
+        base::BindRepeating(&ThemePickerBubble::RepaintFrame,
+                            weak_factory_.GetWeakPtr()),
+        base::BindRepeating(&ThemePickerBubble::BeginClosing,
+                            weak_factory_.GetWeakPtr()),
+        base::BindRepeating(&ThemePickerBubble::Resize,
+                            weak_factory_.GetWeakPtr()));
+    web_view_->LoadInitialURL(url,
+                              views::WebView::HttpsUpgradePolicy::kNoUpgrade);
+    widget_->Show();
+    if (IsOpen()) {
+      web_view_->RequestFocus();
+    }
+  }
+
+  ~ThemePickerBubble() override {
+    session_.reset();
+    Observe(nullptr);
+  }
+
+  bool IsOpen() const { return widget_ && !widget_->IsClosed(); }
+
+  void UpdateSize() {
+    if (IsOpen()) {
+      Resize(requested_height_);
+    }
+  }
+
+  void BeginClosing() {
+    // Revoke before posting close. A navigation or renderer disconnect can
+    // arrive during native widget teardown.
+    session_.reset();
+    if (!closing_) {
+      closing_ = true;
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&ThemePickerBubble::CloseWidget,
+                                    weak_factory_.GetWeakPtr()));
+    }
+  }
+
+ private:
+  bool HandleEscape() {
+    BeginClosing();
+    return true;
+  }
+
+  void DidStartNavigation(content::NavigationHandle* handle) override {
+    if (!handle->IsInPrimaryMainFrame()) {
+      return;
+    }
+    if (loading_ || !IsThemePickerUrl(handle->GetURL())) {
+      BeginClosing();
+    }
+    loading_ = true;
+  }
+
+  void DidFinishNavigation(content::NavigationHandle* handle) override {
+    if (handle->IsInPrimaryMainFrame() &&
+        (!handle->HasCommitted() || handle->IsErrorPage())) {
+      BeginClosing();
+    }
+  }
+
+  void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override {
+    BeginClosing();
+  }
+
+  void WebContentsDestroyed() override { BeginClosing(); }
+
+  void CloseWidget() {
+    if (IsOpen()) {
+      widget_->Close();
+    }
+  }
+
+  void OnClosed(views::Widget::ClosedReason) {
+    session_.reset();
+    Observe(nullptr);
+    widget_.reset();
+    web_view_ = nullptr;
+    delegate_.reset();
+  }
+
+  gfx::Size Fit(int requested_height) const {
+    const auto* parent = anchor_->GetWidget();
+    const auto work_area = parent->GetWorkAreaBoundsInScreen();
+    const int width =
+        std::min(work_area.width(), parent->GetWindowBoundsInScreen().width());
+    return {std::clamp(width - kWindowMargin, 1, kPickerWidth),
+            std::clamp(requested_height, 1,
+                       std::max(1, work_area.height() - kWindowMargin))};
+  }
+
+  void Resize(int height) {
+    requested_height_ = height;
+    const auto size = Fit(height);
+    if (web_view_->GetPreferredSize() != size) {
+      web_view_->SetPreferredSize(size);
+      delegate_->SizeToContents();
+    }
+  }
+
+  void RepaintFrame() {
+    if (auto* parent = anchor_->GetWidget(); parent && !parent->IsClosed()) {
+      parent->ScheduleThemeChanged();
+    }
+  }
+
+  const raw_ref<ToolbarButton> anchor_;
+  raw_ptr<views::WebView> web_view_ = nullptr;
+  std::unique_ptr<views::BubbleDialogDelegate> delegate_;
+  std::unique_ptr<views::Widget> widget_;
+  std::unique_ptr<ThemePickerSession> session_;
+  int requested_height_ = kPickerHeight;
+  bool loading_ = false;
+  bool closing_ = false;
+  base::WeakPtrFactory<ThemePickerBubble> weak_factory_{this};
+};
+
+ThemePickerButton::ThemePickerButton(BrowserWindowInterface& browser)
+    : ToolbarButton(base::BindRepeating(&ThemePickerButton::TogglePicker,
+                                        base::Unretained(this))),
+      browser_(browser),
+      previous_(CommittedSwatches()),
+      committed_(previous_) {
+  const auto title = l10n_util::GetStringUTF16(IDS_MAGICAN_THEME_PICKER);
+  SetTooltipText(title);
+  GetViewAccessibility().SetName(title);
+  GetViewAccessibility().SetHasPopup(ax::mojom::HasPopup::kDialog);
+  breathe_.SetTweenType(gfx::Tween::LINEAR);
+  swap_.SetTweenType(gfx::Tween::LINEAR);
+  swap_.Reset(1);
+}
+
+ThemePickerButton::~ThemePickerButton() = default;
+
+void ThemePickerButton::TogglePicker() {
+  if (bubble_ && bubble_->IsOpen()) {
+    bubble_->BeginClosing();
+  } else if (GetWidget() && IsDrawn()) {
+    bubble_ = std::make_unique<ThemePickerBubble>(*browser_, *this);
+  }
+}
+
+gfx::Size ThemePickerButton::CalculatePreferredSize(
+    const views::SizeBounds& available_size) const {
+  auto size = ToolbarButton::CalculatePreferredSize(available_size);
+  size.SetToMax(gfx::Size(36, 32));
+  return size;
+}
+
+std::array<SkColor, 3> ThemePickerButton::CommittedSwatches() const {
+  const auto* palette = FindFramePalette(
+      browser_->GetProfile()->GetPrefs()->GetString(kThemeIdPref));
+  if (!palette) {
+    palette = FindFramePalette(kDefaultThemeId);
+  }
+  return {palette->frame, palette->surface, palette->text};
+}
+
+void ThemePickerButton::OnThemeChanged() {
+  ToolbarButton::OnThemeChanged();
+  const auto colors = CommittedSwatches();
+  if (colors == committed_) {
+    return;
+  }
+  previous_ = committed_;
+  committed_ = colors;
+  const auto motion = MotionLevel(*browser_->GetProfile());
+  swap_.Reset(motion == "still" ? 1 : 0);
+  if (motion != "still") {
+    swap_.SetSlideDuration(motion == "calm" ? base::Milliseconds(100)
+                                            : base::Milliseconds(180));
+    swap_.Show();
+  }
+  SchedulePaint();
+}
+
+void ThemePickerButton::OnPaint(gfx::Canvas* canvas) {
+  ToolbarButton::OnPaint(canvas);
+  const gfx::Point center = GetLocalBounds().CenterPoint();
+  const float pulse = static_cast<float>(
+      std::sin(std::numbers::pi * breathe_.GetCurrentValue()));
+  const float radius = 4.0f + pulse * 0.75f;
+  cc::PaintFlags flags;
+  flags.setAntiAlias(true);
+  const auto ink = GetColorProvider()->GetColor(kColorToolbarButtonIcon);
+  const float progress = static_cast<float>(swap_.GetCurrentValue());
+  for (size_t i = 0; i < committed_.size(); ++i) {
+    const gfx::PointF point(center.x() + (static_cast<float>(i) - 1) * 9.0f,
+                            center.y());
+    flags.setColor(ink);
+    canvas->DrawCircle(point, radius + 0.6f, flags);
+    flags.setColor(
+        color_utils::AlphaBlend(committed_[i], previous_[i], progress));
+    canvas->DrawCircle(point, radius, flags);
+  }
+  if (swap_.is_animating() && MotionLevel(*browser_->GetProfile()) == "full") {
+    flags.setColor(ink);
+    canvas->DrawCircle(gfx::PointF(center.x() + 12.0f + progress * 3.0f,
+                                   center.y() - 6.0f - progress * 3.0f),
+                       1.5f * (1.0f - progress), flags);
+  }
+}
+
+void ThemePickerButton::AddedToWidget() {
+  ToolbarButton::AddedToWidget();
+  observation_.Observe(GetWidget());
+  if (GetWidget()->IsVisible()) {
+    MaybeBreathe();
+  }
+}
+
+void ThemePickerButton::RemovedFromWidget() {
+  bubble_.reset();
+  observation_.Reset();
+  ToolbarButton::RemovedFromWidget();
+}
+
+void ThemePickerButton::OnWidgetVisibilityChanged(views::Widget*,
+                                                  bool visible) {
+  if (visible) {
+    MaybeBreathe();
+  } else if (bubble_) {
+    bubble_->BeginClosing();
+  }
+}
+
+void ThemePickerButton::OnWidgetBoundsChanged(views::Widget*,
+                                              const gfx::Rect&) {
+  if (bubble_) {
+    bubble_->UpdateSize();
+  }
+}
+
+void ThemePickerButton::OnWidgetDestroying(views::Widget*) {
+  bubble_.reset();
+  observation_.Reset();
+}
+
+void ThemePickerButton::MaybeBreathe() {
+  auto* profile = browser_->GetProfile();
+  auto* prefs = profile->GetPrefs();
+  if (!IsDrawn() || prefs->GetBoolean(kThemePickerSeenPref)) {
+    return;
+  }
+  prefs->SetBoolean(kThemePickerSeenPref, true);
+  const auto level = MotionLevel(*profile);
+  if (level != "still") {
+    breathe_.SetSlideDuration(level == "calm" ? base::Milliseconds(300)
+                                              : motion::kDurLaunch);
+    breathe_.Show();
+  }
+}
+
+void ThemePickerButton::AnimationProgressed(const gfx::Animation*) {
+  SchedulePaint();
+}
+
+void ThemePickerButton::AnimationEnded(const gfx::Animation*) {
+  SchedulePaint();
+}
+
+BEGIN_METADATA(ThemePickerButton)
+END_METADATA
+
+}  // namespace magican::theme

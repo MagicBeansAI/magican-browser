@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 
 #include <array>
+#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -18,6 +19,7 @@
 #include "base/values.h"
 #include "chrome/browser/magican/helpers/helper_appearance.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
@@ -27,6 +29,7 @@
 #include "chrome/common/magican_ui_origin.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -45,6 +48,17 @@ constexpr size_t kThemeCallsPerSecond = 8;
 
 GURL ResolvedUiOrigin() {
   return chrome::GetMagicanUiOrigin();
+}
+
+ThemePickerSession* OwnedPicker(content::RenderFrameHost& frame) {
+  const GURL& url = frame.GetLastCommittedURL();
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanThemePicker) ||
+      !IsThemePickerUrl(url)) {
+    return nullptr;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* session = contents ? PickerSessionForContents(*contents) : nullptr;
+  return session && session->Owns(*contents) ? session : nullptr;
 }
 
 // Primary main frame of the validated UI origin, on a regular profile.
@@ -72,7 +86,8 @@ bool IsAdmittedThemeDocument(content::RenderFrameHost& frame) {
       url.has_password()) {
     return false;
   }
-  return url::Origin::Create(ResolvedUiOrigin()).IsSameOriginWith(url);
+  return url::Origin::Create(ResolvedUiOrigin()).IsSameOriginWith(url) ||
+         OwnedPicker(frame);
 }
 
 class ThemeCallLimiter {
@@ -120,7 +135,7 @@ class ThemeDocument final
         Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
     ThemeService* service =
         profile ? ThemeServiceFactory::GetForProfile(profile) : nullptr;
-    if (!service || ReadAppearance(*profile).committed) {
+    if (!service || ReadAppearance(*profile).committed || HasPreview()) {
       return;
     }
     service->SetMagicanTheme(theme_id);
@@ -135,7 +150,12 @@ class ThemeDocument final
     if (!IsAdmittedThemeDocument(render_frame_host()) || !limiter_.Allow()) {
       return;
     }
-    ::magican::helpers::QueueHelperAppearance(name, tokens, motion);
+    if (!HasPreview() &&
+        ::magican::helpers::QueueHelperAppearance(name, tokens, motion)) {
+      auto* profile =
+          Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
+      profile->GetPrefs()->SetString(kThemeMotionPref, motion);
+    }
   }
 
   void GetPreference(GetPreferenceCallback reply) override {
@@ -150,12 +170,43 @@ class ThemeDocument final
 
   void SetPreference(const std::string& theme_id,
                      const std::string& auto_family) override {
-    if (!IsAdmittedThemeDocument(render_frame_host()) || !limiter_.Allow()) {
+    if (!IsAdmittedThemeDocument(render_frame_host()) ||
+        (IsThemePickerUrl(render_frame_host().GetLastCommittedURL()) &&
+         !OwnedPicker(render_frame_host())) ||
+        !limiter_.Allow()) {
       return;
     }
     auto* profile =
         Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
-    SaveAppearance(*profile, theme_id, auto_family);
+    if (SaveAppearance(*profile, theme_id, auto_family)) {
+      if (auto* session = CurrentSession()) {
+        session->Clear();
+      }
+    }
+  }
+
+  void PreviewTheme(const std::string& theme_id) override {
+    if (auto* session = AdmittedPicker()) {
+      session->Preview(theme_id);
+    }
+  }
+
+  void ClearPreview() override {
+    if (auto* session = AdmittedPicker()) {
+      session->Clear();
+    }
+  }
+
+  void ClosePicker() override {
+    if (auto* session = AdmittedPicker()) {
+      session->ClosePicker();
+    }
+  }
+
+  void ReportPickerHeight(int32_t height) override {
+    if (auto* session = AdmittedPicker()) {
+      session->ReportHeight(height);
+    }
   }
 
   void ObservePreference(
@@ -173,7 +224,61 @@ class ThemeDocument final
       pref_changes_.Add(kAppearancePref,
                         base::BindRepeating(&ThemeDocument::NotifyPreference,
                                             base::Unretained(this)));
+      preview_changes_ = ThemePickerSession::Observe(base::BindRepeating(
+          &ThemeDocument::NotifyPreview, base::Unretained(this)));
+      if (auto* tab = tabs::TabInterface::MaybeGetFromContents(
+              content::WebContents::FromRenderFrameHost(
+                  &render_frame_host()))) {
+        tab_detach_ = tab->RegisterWillDetach(base::BindRepeating(
+            &ThemeDocument::TabWillDetach, base::Unretained(this)));
+        tab_insert_ = tab->RegisterDidInsert(base::BindRepeating(
+            &ThemeDocument::TabDidInsert, base::Unretained(this)));
+      }
     }
+    NotifyPreview();
+  }
+
+  ThemePickerSession* CurrentSession() {
+    if (tab_detached_) {
+      return nullptr;
+    }
+    auto* contents =
+        content::WebContents::FromRenderFrameHost(&render_frame_host());
+    return contents ? PickerSessionForContents(*contents) : nullptr;
+  }
+
+  ThemePickerSession* AdmittedPicker() {
+    return IsAdmittedThemeDocument(render_frame_host())
+               ? OwnedPicker(render_frame_host())
+               : nullptr;
+  }
+
+  bool HasPreview() {
+    const auto* session = CurrentSession();
+    return session && session->palette();
+  }
+
+  void NotifyPreview() {
+    if (!observer_ || !IsAdmittedThemeDocument(render_frame_host())) {
+      return;
+    }
+    auto* session = CurrentSession();
+    const auto* palette = session ? session->palette() : nullptr;
+    const std::string_view id = palette ? palette->id : std::string_view();
+    if (id != last_preview_) {
+      last_preview_ = id;
+      observer_->OnPreviewChanged(last_preview_);
+    }
+  }
+
+  void TabWillDetach(tabs::TabInterface*, tabs::TabInterface::DetachReason) {
+    tab_detached_ = true;
+    NotifyPreview();
+  }
+
+  void TabDidInsert(tabs::TabInterface*) {
+    tab_detached_ = false;
+    NotifyPreview();
   }
 
   void NotifyPreference() {
@@ -185,6 +290,11 @@ class ThemeDocument final
   ThemeCallLimiter limiter_;
   mojo::Remote<chrome::mojom::MagicanThemeObserver> observer_;
   PrefChangeRegistrar pref_changes_;
+  base::CallbackListSubscription preview_changes_;
+  base::CallbackListSubscription tab_detach_;
+  base::CallbackListSubscription tab_insert_;
+  std::string last_preview_;
+  bool tab_detached_ = false;
 };
 
 }  // namespace

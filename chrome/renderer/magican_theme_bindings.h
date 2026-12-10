@@ -38,6 +38,7 @@ class ThemeBindings final : public content::RenderFrameObserver,
   void OnDestruct() override;
 
   void OnPreferenceChanged() override;
+  void OnPreviewChanged(const std::string& theme_id) override;
 
   void Probe();
   void Install(bool admitted);
@@ -48,6 +49,7 @@ class ThemeBindings final : public content::RenderFrameObserver,
                            const std::string& theme_id,
                            const std::string& auto_family);
   void SetPreference(gin::Arguments* arguments);
+  void PickerCommand(gin::Arguments* arguments);
 
   bool installed_ = false;
   mojo::Remote<chrome::mojom::MagicanTheme> remote_;

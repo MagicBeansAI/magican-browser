@@ -44,6 +44,7 @@ BASE_DECLARE_FEATURE(kMagicanSelfUpdate);
 
 // Uses the window-owned leading Loom rail when the host is available.
 BASE_DECLARE_FEATURE(kMagicanLeftLoom);
+BASE_DECLARE_FEATURE(kMagicanThemePicker);
 
 }  // namespace chrome::features
 

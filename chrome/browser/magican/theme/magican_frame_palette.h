@@ -21,6 +21,8 @@ namespace magican::theme {
 // Profile pref. The default is the shared store's default theme.
 inline constexpr char kThemeIdPref[] = "magican.theme_id";
 inline constexpr char kAppearancePref[] = "magican.appearance";
+inline constexpr char kThemePickerSeenPref[] = "magican.theme_picker_seen";
+inline constexpr char kThemeMotionPref[] = "magican.theme_motion";
 inline constexpr char kDefaultThemeId[] = "sorbet";
 
 // Longer ids are not in the baked table. Callers reject them before lookup.

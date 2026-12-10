@@ -13,6 +13,9 @@
 #include "base/containers/flat_map.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/json/string_escape.h"
+#include "base/strings/strcat.h"
+#include "base/strings/utf_string_conversions.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/renderer/render_frame.h"
@@ -37,7 +40,7 @@ constexpr size_t kMaxThemeIdLength = 64;
 // Adds theme.setTheme on the existing window.magican object when that
 // object is absent or is a plain object without its own theme property.
 constexpr char kInstallTheme[] = R"js(
-  (setTheme, getPreference, setPreference, publishAppearance) => {
+  (setTheme, getPreference, setPreference, publishAppearance, picker) => {
     const existing = window.magican;
     let root = existing;
     if (existing == null) {
@@ -57,6 +60,16 @@ constexpr char kInstallTheme[] = R"js(
       setPreference(id, autoFamily) {
         if (typeof id === 'string' && typeof autoFamily === 'string') {
           setPreference(id, autoFamily);
+        }
+      },
+      previewTheme(id) {
+        if (typeof id === 'string') picker('preview', id);
+      },
+      clearPreview() { picker('clear'); },
+      closePicker() { picker('close'); },
+      reportPickerHeight(height) {
+        if (Number.isFinite(height) && height > 0 && height <= 32768) {
+          picker('height', Math.ceil(height));
         }
       },
       setTheme(id) {
@@ -158,6 +171,7 @@ void ThemeBindings::Install(bool admitted) {
   v8::Local<v8::Function> get_preference;
   v8::Local<v8::Function> set_preference;
   v8::Local<v8::Function> publish_appearance;
+  v8::Local<v8::Function> picker;
   if (!gin::CreateFunctionTemplate(
            isolate, base::BindRepeating(&ThemeBindings::SetTheme,
                                         weak_factory_.GetWeakPtr()))
@@ -177,7 +191,12 @@ void ThemeBindings::Install(bool admitted) {
            isolate, base::BindRepeating(&ThemeBindings::PublishAppearance,
                                         weak_factory_.GetWeakPtr()))
            ->GetFunction(context)
-           .ToLocal(&publish_appearance)) {
+           .ToLocal(&publish_appearance) ||
+      !gin::CreateFunctionTemplate(
+           isolate, base::BindRepeating(&ThemeBindings::PickerCommand,
+                                        weak_factory_.GetWeakPtr()))
+           ->GetFunction(context)
+           .ToLocal(&picker)) {
     return;
   }
   v8::Local<v8::Script> script;
@@ -187,8 +206,8 @@ void ThemeBindings::Install(bool admitted) {
       !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
     return;
   }
-  std::array<v8::Local<v8::Value>, 4> args = {
-      set_theme, get_preference, set_preference, publish_appearance};
+  std::array<v8::Local<v8::Value>, 5> args = {
+      set_theme, get_preference, set_preference, publish_appearance, picker};
   v8::Local<v8::Value> installed;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())
@@ -206,6 +225,37 @@ void ThemeBindings::OnPreferenceChanged() {
   if (installed_ && !context_.IsEmpty()) {
     render_frame()->ExecuteJavaScript(
         u"window.dispatchEvent(new Event('magicanthemechange'));");
+  }
+}
+
+void ThemeBindings::OnPreviewChanged(const std::string& theme_id) {
+  if (installed_ && !context_.IsEmpty()) {
+    render_frame()->ExecuteJavaScript(base::UTF8ToUTF16(base::StrCat(
+        {"window.dispatchEvent(new CustomEvent('magicanthemepreviewchange', "
+         "{detail: ",
+         base::GetQuotedJSONString(theme_id), "}));"})));
+  }
+}
+
+void ThemeBindings::PickerCommand(gin::Arguments* arguments) {
+  std::string command;
+  if (!remote_.is_connected() || !arguments->GetNext(&command)) {
+    return;
+  }
+  if (command == "preview") {
+    std::string id;
+    if (arguments->GetNext(&id) && id.size() <= kMaxThemeIdLength) {
+      remote_->PreviewTheme(id);
+    }
+  } else if (command == "clear") {
+    remote_->ClearPreview();
+  } else if (command == "close") {
+    remote_->ClosePicker();
+  } else if (command == "height") {
+    int height = 0;
+    if (arguments->GetNext(&height)) {
+      remote_->ReportPickerHeight(height);
+    }
   }
 }
 

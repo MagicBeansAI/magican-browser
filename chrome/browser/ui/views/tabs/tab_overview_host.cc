@@ -35,6 +35,10 @@
 #include "components/sessions/core/session_id.h"
 #endif
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
+#endif
+
 namespace magican {
 namespace {
 
@@ -200,6 +204,9 @@ void TabOverviewHost::Publish() {
     return;
   }
   if (!web_contents()) {
+#if BUILDFLAG(IS_MAC)
+    magican::theme::AssociateThemeWindow(*contents, *browser_);
+#endif
     Observe(contents);
   }
   content::NavigationController::LoadURLParams params(document_url_);

@@ -224,6 +224,10 @@ source_set("impl") {
       deps += [ "//chrome/browser/ui:fullscreen_util_mac" ]
     }
   }
+
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/theme:preview" ]
+  }
 }
 
 source_set("icon_label_bubble") {

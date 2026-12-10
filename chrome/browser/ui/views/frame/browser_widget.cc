@@ -62,6 +62,11 @@
 #include "media/capture/capture_switches.h"
 #include "ui/wm/core/window_properties.h"
 #endif
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
+#endif
+
 namespace {
 
 // Helper to track whether a ThemeChange event has been received by the widget.
@@ -495,6 +500,16 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
   key = theme_service->GetColorProviderKey(key, profile,
                                            paints_magican_frame);
   key.custom_theme = custom_theme;
+#if BUILDFLAG(IS_MAC)
+  const auto* picker = magican::theme::ThemePickerSession::Get(
+      browser_view_->browser()->GetUnownedUserDataHost());
+  if (picker && picker->palette()) {
+    // Apply baked frame colors locally. The committed browser color mode
+    // stays in the key, so the preview does not change web color preferences.
+    key.custom_theme =
+        theme_service->GetMagicanPreviewSupplier(*picker->palette());
+  }
+#endif
 
   // Re-apply Widget overrides because GetColorProviderKey might have
   // overwritten them.

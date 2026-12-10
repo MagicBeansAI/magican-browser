@@ -6,6 +6,7 @@
 
 #include "base/containers/flat_map.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/no_destructor.h"
 #include "chrome/browser/themes/theme_properties.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -78,6 +79,17 @@ namespace magican::theme {
 scoped_refptr<CustomThemeSupplier> CreateFrameSupplier(
     const FramePalette& palette) {
   return base::MakeRefCounted<MagicanFrameSupplier>(palette);
+}
+
+CustomThemeSupplier* PreviewFrameSupplier(const FramePalette& palette) {
+  static base::NoDestructor<
+      base::flat_map<std::string_view, scoped_refptr<CustomThemeSupplier>>>
+      suppliers;
+  auto [it, inserted] = suppliers->try_emplace(palette.id);
+  if (inserted) {
+    it->second = CreateFrameSupplier(palette);
+  }
+  return it->second.get();
 }
 
 }  // namespace magican::theme

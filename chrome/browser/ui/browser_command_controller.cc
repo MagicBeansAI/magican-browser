@@ -217,6 +217,10 @@ using WebExposedIsolationLevel = content::WebExposedIsolationLevel;
 
 DEFINE_USER_DATA(chrome::BrowserCommandController);
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/common/magican_features.h"
+#endif
+
 namespace chrome {
 
 namespace {
@@ -1359,6 +1363,13 @@ void BrowserCommandController::HandleCommandWithDisposition(
     case IDC_MAGICAN_SETTINGS:
       ShowMagicanSettings(webui::GetBrowserForOpeningWebUi(browser_));
       break;
+#if BUILDFLAG(IS_MAC)
+    case IDC_MAGICAN_THEME_PICKER:
+      if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
+        view->ToggleMagicanThemePicker();
+      }
+      break;
+#endif
     case IDC_EDIT_SEARCH_ENGINES:
       ShowSearchEngineSettings(webui::GetBrowserForOpeningWebUi(browser_));
       break;
@@ -2224,6 +2235,16 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
     isolated_action->SetEnabled(
         enterprise_isolated_mode::IsolatedModeReplacesIncognito(profile()));
   }
+
+#if BUILDFLAG(IS_MAC)
+  command_updater_->UpdateCommandEnabled(
+      IDC_MAGICAN_THEME_PICKER,
+      IsShowingMainUI() &&
+          browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+          profile()->IsRegularProfile() && !profile()->IsOffTheRecord() &&
+          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+          base::FeatureList::IsEnabled(chrome::features::kMagicanThemePicker));
+#endif
 
   if (!IsShowingMainUI()) {
     command_updater_->UpdateCommandEnabled(IDC_IMPORT_SETTINGS, false);

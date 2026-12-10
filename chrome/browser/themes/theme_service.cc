@@ -828,6 +828,11 @@ void ThemeService::ApplyStoredMagicanTheme() {
   InstallMagicanFrameTheme(stored, /*write_pref=*/false);
 }
 
+CustomThemeSupplier* ThemeService::GetMagicanPreviewSupplier(
+    const magican::theme::FramePalette& palette) const {
+  return magican::theme::PreviewFrameSupplier(palette);
+}
+
 bool ThemeService::SetMagicanTheme(std::string_view theme_id) {
   if (!base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) ||
       !profile_ || profile_->IsIncognitoProfile() ||

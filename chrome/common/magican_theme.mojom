@@ -11,6 +11,7 @@ module chrome.mojom;
 // motion level to the desktop helper. It does not change the frame theme.
 interface MagicanThemeObserver {
   OnPreferenceChanged();
+  OnPreviewChanged(string theme_id);
 };
 
 interface MagicanTheme {
@@ -22,4 +23,9 @@ interface MagicanTheme {
   GetPreference() => (string theme_id, string auto_family);
   SetPreference(string theme_id, string auto_family);
   ObservePreference(pending_remote<MagicanThemeObserver> observer);
+  // Only the browser-owned picker may change a window preview.
+  PreviewTheme(string theme_id);
+  ClearPreview();
+  ClosePicker();
+  ReportPickerHeight(int32 height);
 };

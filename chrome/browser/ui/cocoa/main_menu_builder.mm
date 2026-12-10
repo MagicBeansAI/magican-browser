@@ -20,6 +20,7 @@
 #include "chrome/browser/ui/toolbar/app_menu_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/dom_distiller/core/dom_distiller_features.h"
@@ -301,6 +302,11 @@ NSMenuItem* BuildViewMenu(NSApplication* nsapp,
       Item(IDS_VIEW_MENU_MAC)
           .tag(IDC_VIEW_MENU)
           .submenu({
+              Item(IDS_MAGICAN_THEME_PICKER)
+                  .command_id(IDC_MAGICAN_THEME_PICKER)
+                  .remove_if(is_pwa ||
+                             !base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) ||
+                             !base::FeatureList::IsEnabled(chrome::features::kMagicanThemePicker)),
               Item(IDS_BOOKMARK_BAR_ALWAYS_SHOW_MAC)
                   .command_id(IDC_SHOW_BOOKMARK_BAR)
                   .remove_if(is_pwa),

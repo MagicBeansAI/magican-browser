@@ -4080,6 +4080,14 @@ BookmarkBarView* BrowserView::GetBookmarkBarView() const {
   return bookmark_bar_view_.get();
 }
 
+#if BUILDFLAG(IS_MAC)
+void BrowserView::ToggleMagicanThemePicker() {
+  if (toolbar_) {
+    toolbar_->ToggleMagicanThemePicker();
+  }
+}
+#endif
+
 LocationBarView* BrowserView::GetLocationBarView() const {
   return toolbar_ ? toolbar_->location_bar_view() : nullptr;
 }
