@@ -19,8 +19,8 @@ namespace {
 TEST(ThemePickerSessionTest, InvalidIdsAndWindowIsolation) {
   ui::UnownedUserDataHost first;
   ui::UnownedUserDataHost second;
-  ThemePickerSession first_picker(first, nullptr, {}, {}, {});
-  ThemePickerSession second_picker(second, nullptr, {}, {}, {});
+  ThemePickerSession first_picker(first, nullptr, {}, {});
+  ThemePickerSession second_picker(second, nullptr, {}, {});
 
   first_picker.Preview("sorbet");
   ASSERT_TRUE(first_picker.palette());
@@ -36,7 +36,6 @@ TEST(ThemePickerSessionTest, InvalidIdsAndWindowIsolation) {
 TEST(ThemePickerSessionTest, TeardownClearsBeforeUnregisteringTheWindow) {
   ui::UnownedUserDataHost window;
   std::vector<std::string> seen;
-  int repaints = 0;
   auto subscription = ThemePickerSession::Observe(base::BindRepeating(
       [](ui::UnownedUserDataHost* window, std::vector<std::string>* seen) {
         const auto* session = ThemePickerSession::Get(*window);
@@ -47,14 +46,11 @@ TEST(ThemePickerSessionTest, TeardownClearsBeforeUnregisteringTheWindow) {
       &window, &seen));
 
   {
-    ThemePickerSession picker(
-        window, nullptr,
-        base::BindRepeating([](int* count) { ++*count; }, &repaints), {}, {});
+    ThemePickerSession picker(window, nullptr, {}, {});
     picker.Preview("sorbet");
   }
 
   EXPECT_EQ(seen, (std::vector<std::string>{"sorbet", ""}));
-  EXPECT_EQ(2, repaints);
   EXPECT_EQ(nullptr, ThemePickerSession::Get(window));
 }
 
@@ -62,7 +58,7 @@ TEST(ThemePickerSessionTest, ClosePickerCannotLeaveAPreviewBehind) {
   ui::UnownedUserDataHost window;
   std::unique_ptr<ThemePickerSession> picker;
   picker = std::make_unique<ThemePickerSession>(
-      window, nullptr, base::RepeatingClosure(),
+      window, nullptr,
       base::BindRepeating(
           [](std::unique_ptr<ThemePickerSession>* owner) { owner->reset(); },
           &picker),
@@ -78,7 +74,7 @@ TEST(ThemePickerSessionTest, ClosePickerCannotLeaveAPreviewBehind) {
 
 TEST(ThemePickerSessionTest, ClearKeepsThePickerOpenForTheNextPreview) {
   ui::UnownedUserDataHost window;
-  ThemePickerSession picker(window, nullptr, {}, {}, {});
+  ThemePickerSession picker(window, nullptr, {}, {});
   picker.Preview("sorbet");
   picker.Clear();
   EXPECT_FALSE(picker.palette());

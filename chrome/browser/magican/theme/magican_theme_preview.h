@@ -32,7 +32,6 @@ class ThemePickerSession {
 
   ThemePickerSession(ui::UnownedUserDataHost& window,
                      content::WebContents* picker,
-                     base::RepeatingClosure repaint,
                      base::RepeatingClosure close,
                      base::RepeatingCallback<void(int)> resize);
   ~ThemePickerSession();
@@ -54,7 +53,6 @@ class ThemePickerSession {
 
   ui::ScopedUnownedUserData<ThemePickerSession> registration_;
   const raw_ptr<content::WebContents> picker_;
-  const base::RepeatingClosure repaint_;
   base::RepeatingClosure close_;
   const base::RepeatingCallback<void(int)> resize_;
   raw_ptr<const FramePalette> palette_ = nullptr;

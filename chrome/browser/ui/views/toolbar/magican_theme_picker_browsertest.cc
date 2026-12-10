@@ -2,12 +2,15 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/memory/ref_counted.h"
 #include "base/memory/ref_counted_memory.h"
+#include "base/scoped_observation.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
@@ -30,10 +33,14 @@
 #include "content/public/test/no_renderer_crashes_assertion.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "ui/color/color_provider.h"
 #include "ui/color/color_provider_key.h"
 #include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/gfx/animation/animation_test_api.h"
+#include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_observer.h"
 #include "url/gurl.h"
 
 namespace magican::theme {
@@ -57,6 +64,32 @@ class PickerTestDocument : public content::URLDataSource {
   std::string GetMimeType(const GURL& url) override { return "text/html"; }
 
   bool ShouldServeMimeTypeAsContentTypeHeader() override { return true; }
+};
+
+class FrameColorSamples final : public views::WidgetObserver {
+ public:
+  explicit FrameColorSamples(views::Widget& widget) {
+    observation_.Observe(&widget);
+  }
+  ~FrameColorSamples() override = default;
+
+  bool SawIntermediateColor(SkColor start, SkColor end) const {
+    return std::ranges::any_of(colors_, [start, end](SkColor sample) {
+      return sample != start && sample != end;
+    });
+  }
+
+  void Reset() { colors_.clear(); }
+
+ private:
+  void OnWidgetThemeChanged(views::Widget* widget) override {
+    colors_.push_back(
+        widget->GetColorProvider()->GetColor(ui::kColorFrameActive));
+  }
+
+  std::vector<SkColor> colors_;
+  base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{
+      this};
 };
 
 class ThemePickerBrowserTest : public InProcessBrowserTest {
@@ -121,11 +154,16 @@ class ThemePickerBrowserTest : public InProcessBrowserTest {
 IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, CommitClearsPreview) {
   auto* widget = browser_view()->GetWidget();
   const auto committed = widget->GetColorProviderKeyForTesting();
-  ASSERT_NO_FATAL_FAILURE(OpenAndPreview());
-  const auto preview = widget->GetColorProviderKeyForTesting();
-  EXPECT_NE(committed.custom_theme, preview.custom_theme);
-  EXPECT_EQ(committed.color_mode, preview.color_mode);
+  const auto committed_color =
+      widget->GetColorProvider()->GetColor(ui::kColorFrameActive);
   auto* prefs = browser()->GetProfile()->GetPrefs();
+  prefs->SetString(kThemeMotionPref, "still");
+  ASSERT_NO_FATAL_FAILURE(OpenAndPreview());
+  EXPECT_EQ(committed, widget->GetColorProviderKeyForTesting());
+  EXPECT_NE(committed_color,
+            widget->GetColorProvider()->GetColor(ui::kColorFrameActive));
+  EXPECT_EQ(FindFramePalette("sorbet-dark")->frame,
+            widget->GetColorProvider()->GetColor(ui::kColorFrameActive));
   EXPECT_EQ(kDefaultThemeId, prefs->GetString(kThemeIdPref));
   EXPECT_EQ(kDefaultThemeId,
             content::EvalJs(session()->picker_for_testing(), R"(
@@ -138,6 +176,48 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, CommitClearsPreview) {
   ASSERT_TRUE(session());
   EXPECT_FALSE(session()->palette());
   EXPECT_EQ("sorbet-dark", prefs->GetString(kThemeIdPref));
+}
+
+IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest,
+                       FrameFadesOnPreviewClearAndApply) {
+  auto render_mode = gfx::AnimationTestApi::SetRichAnimationRenderMode(
+      gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  auto reduced_motion =
+      gfx::AnimationTestApi::SetPrefersReducedMotionForTesting(false);
+  gfx::ScopedAnimationDurationScaleMode duration(
+      gfx::ScopedAnimationDurationScaleMode::SLOW_DURATION);
+  ASSERT_NO_FATAL_FAILURE(OpenPicker());
+  auto* contents = session()->picker_for_testing();
+  auto* widget = browser_view()->GetWidget();
+  auto frame_color = [widget] {
+    return widget->GetColorProvider()->GetColor(ui::kColorFrameActive);
+  };
+  const auto original_key = widget->GetColorProviderKeyForTesting();
+  const SkColor original = frame_color();
+  const SkColor dark = FindFramePalette("sorbet-dark")->frame;
+  ASSERT_NE(original, dark);
+  FrameColorSamples samples(*widget);
+
+  ASSERT_TRUE(content::ExecJs(
+      contents, "window.magican.theme.previewTheme('sorbet-dark');"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return frame_color() == dark; }));
+  EXPECT_TRUE(samples.SawIntermediateColor(original, dark));
+  EXPECT_EQ(original_key, widget->GetColorProviderKeyForTesting());
+
+  samples.Reset();
+  browser()->GetProfile()->GetPrefs()->SetString(kThemeMotionPref, "calm");
+  ASSERT_TRUE(
+      content::ExecJs(contents, "window.magican.theme.clearPreview();"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return frame_color() == original; }));
+  EXPECT_TRUE(samples.SawIntermediateColor(dark, original));
+
+  samples.Reset();
+  ASSERT_EQ(true,
+            content::EvalJs(
+                contents,
+                "window.magican.theme.applyPickerTheme('sorbet-dark', '');"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return frame_color() == dark; }));
+  EXPECT_TRUE(samples.SawIntermediateColor(original, dark));
 }
 
 IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, InvalidApplyReturnsFalse) {

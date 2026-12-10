@@ -587,6 +587,9 @@ if (!is_android) {
         "//content/public/common",
         "//ui/color",
         "//ui/events:events_base",
+        "//ui/gfx:animation_scale",
+        "//ui/gfx:test_support",
+        "//ui/gfx/animation",
       ]
     }
 

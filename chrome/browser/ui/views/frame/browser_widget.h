@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_FRAME_BROWSER_WIDGET_H_
 #define CHROME_BROWSER_UI_VIEWS_FRAME_BROWSER_WIDGET_H_
 
+#include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "build/build_config.h"
 #include "content/public/browser/keyboard_event_processing_result.h"
@@ -103,6 +104,9 @@ class BrowserWidget : public views::Widget,
   // views::Widget:
   views::internal::RootView* CreateRootView() override;
   std::unique_ptr<views::FrameView> CreateFrameView() override;
+#if BUILDFLAG(IS_MAC)
+  const ui::ColorProvider* GetColorProvider() const override;
+#endif
   bool GetAccelerator(int command_id,
                       ui::Accelerator* accelerator) const override;
   const ui::ThemeProvider* GetThemeProvider() const override;
@@ -139,6 +143,18 @@ class BrowserWidget : public views::Widget,
 
  private:
   const ui::ThemeProvider* GetBaseThemeProvider() const;
+
+#if BUILDFLAG(IS_MAC)
+  class ThemeFrameFade;
+  enum class FrameThemeUpdate { kSnap, kPreview, kCommitted };
+  ui::ColorProviderKey GetPaintColorProviderKey() const;
+  bool UpdateFrameTheme(FrameThemeUpdate update);
+  void OnPickerPreviewChanged();
+  void RepaintThemeFrame();
+
+  std::unique_ptr<ThemeFrameFade> theme_frame_fade_;
+  base::CallbackListSubscription picker_preview_subscription_;
+#endif
 
   void OnTouchUiChanged();
 

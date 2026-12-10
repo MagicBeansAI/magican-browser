@@ -64,7 +64,23 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include <optional>
+
+#include "base/feature_list.h"
+#include "base/memory/raw_ref.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/common/magican_features.h"
+#include "components/prefs/pref_service.h"
+#include "ui/color/color_provider.h"
+#include "ui/color/color_provider_manager.h"
+#include "ui/gfx/animation/animation_delegate.h"
+#include "ui/gfx/animation/linear_animation.h"
+#include "ui/gfx/animation/tween.h"
+#include "ui/gfx/color_palette.h"
+#include "ui/gfx/color_utils.h"
 #endif
 
 namespace {
@@ -102,6 +118,127 @@ bool IsUsingLinuxSystemTheme(Profile* profile) {
 
 }  // namespace
 
+#if BUILDFLAG(IS_MAC)
+// Only the Views widget sees these blended colors. Both endpoints use the
+// normal provider cache, while intermediate colors stay in this window.
+class BrowserWidget::ThemeFrameFade final : private gfx::AnimationDelegate {
+ public:
+  explicit ThemeFrameFade(BrowserWidget& widget)
+      : widget_(widget),
+        colors_(base::BindRepeating(&ThemeFrameFade::GetColor,
+                                    base::Unretained(this))) {}
+  ~ThemeFrameFade() override = default;
+
+  bool SetTarget(ui::ColorProviderKey key, base::TimeDelta duration) {
+    if (target_ == key) {
+      return false;
+    }
+
+    if (!animation_.is_animating()) {
+      start_ = target_;
+      start_colors_.clear();
+    }
+    // On rapid hover changes, retain the last painted values. If another
+    // preview arrives before the first repaint, the same starting colors win.
+    for (const auto& [id, color] : painted_colors_) {
+      start_colors_.insert_or_assign(id, color);
+    }
+    painted_colors_.clear();
+    animation_.Stop();
+    target_ = std::move(key);
+    if (start_ && !duration.is_zero()) {
+      animation_.SetDuration(duration);
+      animation_.Start();
+    } else {
+      ClearTransition();
+    }
+    return true;
+  }
+
+  const ui::ColorProvider* animated_colors() const {
+    return animation_.is_animating() ? &colors_ : nullptr;
+  }
+
+  bool UpdateCommittedPalette(const magican::theme::FramePalette* palette) {
+    return std::exchange(committed_palette_, palette) != palette;
+  }
+
+ private:
+  void ClearTransition() {
+    start_.reset();
+    start_colors_.clear();
+    painted_colors_.clear();
+  }
+
+  SkColor BlendColor(ui::ColorId id) const {
+    auto& manager = ui::ColorProviderManager::Get();
+    const SkColor target = manager.GetColorProviderFor(*target_)->GetColor(id);
+    if (!start_ || !animation_.is_animating()) {
+      return target;
+    }
+    const auto sampled = start_colors_.find(id);
+    const SkColor start =
+        sampled != start_colors_.end()
+            ? sampled->second
+            : manager.GetColorProviderFor(*start_)->GetColor(id);
+    if (start == gfx::kPlaceholderColor) {
+      return target;
+    }
+    if (target == gfx::kPlaceholderColor) {
+      return start;
+    }
+    return gfx::Tween::ColorValueBetween(
+        magican::motion::EaseSettle(animation_.GetCurrentValue()), start,
+        target);
+  }
+
+  SkColor GetColor(ui::ColorId id) const {
+    SkColor color = BlendColor(id);
+    // Keep key chrome text legible where light and dark palettes cross.
+    switch (id) {
+      case kColorToolbarText:
+      case kColorToolbarButtonIcon:
+        color =
+            color_utils::BlendForMinContrast(color, BlendColor(kColorToolbar))
+                .color;
+        break;
+      case kColorOmniboxText:
+        color = color_utils::BlendForMinContrast(
+                    color, BlendColor(kColorLocationBarBackground))
+                    .color;
+        break;
+      case kColorTabForegroundActiveFrameActive:
+        color = color_utils::BlendForMinContrast(
+                    color, BlendColor(kColorTabBackgroundActiveFrameActive))
+                    .color;
+        break;
+      default:
+        break;
+    }
+    painted_colors_.insert_or_assign(id, color);
+    return color;
+  }
+
+  void AnimationProgressed(const gfx::Animation*) override {
+    widget_->RepaintThemeFrame();
+  }
+
+  void AnimationEnded(const gfx::Animation*) override {
+    ClearTransition();
+    widget_->RepaintThemeFrame();
+  }
+
+  const raw_ref<BrowserWidget> widget_;
+  raw_ptr<const magican::theme::FramePalette> committed_palette_ = nullptr;
+  std::optional<ui::ColorProviderKey> target_;
+  std::optional<ui::ColorProviderKey> start_;
+  ui::ColorProvider::ColorMap start_colors_;
+  mutable ui::ColorProvider::ColorMap painted_colors_;
+  const ui::ColorProvider colors_;
+  gfx::LinearAnimation animation_{this};
+};
+#endif
+
 ////////////////////////////////////////////////////////////////////////////////
 // BrowserWidget, public:
 
@@ -117,6 +254,9 @@ BrowserWidget::BrowserWidget(BrowserView* browser_view)
 
 BrowserWidget::~BrowserWidget() {
   set_widget_closed();
+#if BUILDFLAG(IS_MAC)
+  picker_preview_subscription_ = {};
+#endif
 
   // Synchronously destroy owned Widgets, which are typically owned by the
   // BrowserWidget's NativeWidget, to mitigate the risk of dangling pointers to
@@ -233,6 +373,19 @@ void BrowserWidget::InitBrowserWidget() {
     CHECK(non_client_view(), base::NotFatalUntil::M162);
     non_client_view()->set_context_menu_controller(this);
   }
+#if BUILDFLAG(IS_MAC)
+  if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+      browser->GetProfile()->IsRegularProfile() &&
+      !browser->GetProfile()->IsOffTheRecord() &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanThemePicker)) {
+    theme_frame_fade_ = std::make_unique<ThemeFrameFade>(*this);
+    UpdateFrameTheme(FrameThemeUpdate::kSnap);
+    picker_preview_subscription_ =
+        magican::theme::ThemePickerSession::Observe(base::BindRepeating(
+            &BrowserWidget::OnPickerPreviewChanged, base::Unretained(this)));
+  }
+#endif
 }
 
 BrowserFrameView* BrowserWidget::GetFrameView() const {
@@ -266,6 +419,11 @@ bool BrowserWidget::HandleKeyboardEvent(
 }
 
 void BrowserWidget::UserChangedTheme(BrowserThemeChangeType theme_change_type) {
+#if BUILDFLAG(IS_MAC)
+  UpdateFrameTheme(theme_change_type == BrowserThemeChangeType::kBrowserTheme
+                       ? FrameThemeUpdate::kCommitted
+                       : FrameThemeUpdate::kSnap);
+#endif
   if (base::FeatureList::IsEnabled(features::kThemeChangeOptimization)) {
     ResetLastColorProviderKey();
   }
@@ -484,6 +642,73 @@ void BrowserWidget::OnNativeThemeUpdated(ui::NativeTheme* observed_theme) {
   UserChangedTheme(BrowserThemeChangeType::kNativeTheme);
 }
 
+#if BUILDFLAG(IS_MAC)
+const ui::ColorProvider* BrowserWidget::GetColorProvider() const {
+  if (!theme_frame_fade_) {
+    return Widget::GetColorProvider();
+  }
+  if (const auto* animated = theme_frame_fade_->animated_colors()) {
+    return animated;
+  }
+  return ui::ColorProviderManager::Get().GetColorProviderFor(
+      GetPaintColorProviderKey());
+}
+
+ui::ColorProviderKey BrowserWidget::GetPaintColorProviderKey() const {
+  auto key = GetColorProviderKey();
+  const auto* picker = magican::theme::ThemePickerSession::Get(
+      browser_view_->browser()->GetUnownedUserDataHost());
+  if (picker && picker->palette()) {
+    // Keep the committed key for renderer colors and other widget consumers.
+    auto* service = ThemeServiceFactory::GetForProfile(
+        browser_view_->browser()->GetProfile());
+    key.custom_theme = service->GetMagicanPreviewSupplier(*picker->palette());
+  }
+  return key;
+}
+
+bool BrowserWidget::UpdateFrameTheme(FrameThemeUpdate update) {
+  if (!theme_frame_fade_ || IsClosed()) {
+    return false;
+  }
+  auto key = GetPaintColorProviderKey();
+  const auto* prefs = browser_view_->browser()->GetProfile()->GetPrefs();
+  const bool palette_changed = theme_frame_fade_->UpdateCommittedPalette(
+      magican::theme::FindFramePalette(
+          prefs->GetString(magican::theme::kThemeIdPref)));
+  const auto& level = prefs->GetString(magican::theme::kThemeMotionPref);
+  base::TimeDelta duration;
+  const bool animate =
+      update == FrameThemeUpdate::kPreview ||
+      (update == FrameThemeUpdate::kCommitted && palette_changed);
+  if (animate && IsVisible() && level != "still" &&
+      gfx::Animation::ShouldRenderRichAnimation() &&
+      key.contrast_mode == ui::ColorProviderKey::ContrastMode::kNormal &&
+      key.forced_colors == ui::ColorProviderKey::ForcedColors::kNone) {
+    duration = magican::motion::Dur(level == "calm"
+                                        ? magican::motion::kDurPress
+                                        : magican::motion::kDurQuick +
+                                              magican::motion::kStagger / 2);
+  }
+  return theme_frame_fade_->SetTarget(std::move(key), duration);
+}
+
+void BrowserWidget::OnPickerPreviewChanged() {
+  if (UpdateFrameTheme(FrameThemeUpdate::kPreview)) {
+    RepaintThemeFrame();
+  }
+}
+
+void BrowserWidget::RepaintThemeFrame() {
+  if (!IsClosed()) {
+    // There is no new web color key at each tick. Invalidate the native Views
+    // colors explicitly so the widget's theme coalescer paints the next step.
+    ResetLastColorProviderKey();
+    ScheduleThemeChanged();
+  }
+}
+#endif
+
 ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
   auto key = Widget::GetColorProviderKey();
 
@@ -495,21 +720,9 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
   // Web apps, overlay apps and tab-group focus keep the user's.
   auto* const custom_theme = GetCustomTheme();
   const bool paints_magican_frame =
-      custom_theme &&
-      custom_theme == theme_service->GetPaintThemeSupplier();
-  key = theme_service->GetColorProviderKey(key, profile,
-                                           paints_magican_frame);
+      custom_theme && custom_theme == theme_service->GetPaintThemeSupplier();
+  key = theme_service->GetColorProviderKey(key, profile, paints_magican_frame);
   key.custom_theme = custom_theme;
-#if BUILDFLAG(IS_MAC)
-  const auto* picker = magican::theme::ThemePickerSession::Get(
-      browser_view_->browser()->GetUnownedUserDataHost());
-  if (picker && picker->palette()) {
-    // Apply baked frame colors locally. The committed browser color mode
-    // stays in the key, so the preview does not change web color preferences.
-    key.custom_theme =
-        theme_service->GetMagicanPreviewSupplier(*picker->palette());
-  }
-#endif
 
   // Re-apply Widget overrides because GetColorProviderKey might have
   // overwritten them.

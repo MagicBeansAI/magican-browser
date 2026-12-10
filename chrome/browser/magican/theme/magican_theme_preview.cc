@@ -79,12 +79,10 @@ DEFINE_USER_DATA(ThemePickerSession);
 ThemePickerSession::ThemePickerSession(
     ui::UnownedUserDataHost& window,
     content::WebContents* picker,
-    base::RepeatingClosure repaint,
     base::RepeatingClosure close,
     base::RepeatingCallback<void(int)> resize)
     : registration_(window, *this),
       picker_(picker),
-      repaint_(std::move(repaint)),
       close_(std::move(close)),
       resize_(std::move(resize)) {}
 
@@ -136,9 +134,6 @@ base::CallbackListSubscription ThemePickerSession::Observe(
 }
 
 void ThemePickerSession::Notify() {
-  if (repaint_) {
-    repaint_.Run();
-  }
   Observers().Notify();
 }
 

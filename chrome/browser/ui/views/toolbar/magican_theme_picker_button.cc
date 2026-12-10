@@ -96,8 +96,6 @@ class ThemePickerBubble final : private content::WebContentsObserver {
                                         weak_factory_.GetWeakPtr()));
     session_ = std::make_unique<ThemePickerSession>(
         browser.GetUnownedUserDataHost(), contents,
-        base::BindRepeating(&ThemePickerBubble::RepaintFrame,
-                            weak_factory_.GetWeakPtr()),
         base::BindRepeating(&ThemePickerBubble::BeginClosing,
                             weak_factory_.GetWeakPtr()),
         base::BindRepeating(&ThemePickerBubble::Resize,
@@ -197,12 +195,6 @@ class ThemePickerBubble final : private content::WebContentsObserver {
     if (web_view_->GetPreferredSize() != size) {
       web_view_->SetPreferredSize(size);
       delegate_->SizeToContents();
-    }
-  }
-
-  void RepaintFrame() {
-    if (auto* parent = anchor_->GetWidget(); parent && !parent->IsClosed()) {
-      parent->ScheduleThemeChanged();
     }
   }
 
