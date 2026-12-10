@@ -1,0 +1,138 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/settings_ui/shared_settings_page.h"
+
+#include <string>
+
+#include "base/command_line.h"
+#include "base/test/scoped_command_line.h"
+#include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
+
+namespace magican::settings_ui {
+namespace {
+
+constexpr char kPackagedSettings[] =
+    "chrome-untrusted://magican-app/settings?embed=1&host=browser&device=Mac";
+constexpr char kEngineSettings[] =
+    "http://127.0.0.1:3002/settings?embed=1&host=browser&device=Mac";
+
+base::CommandLine* ClearUiOriginSwitches(
+    base::test::ScopedCommandLine& command_line) {
+  base::CommandLine* process = command_line.GetProcessCommandLine();
+  process->RemoveSwitch(switches::kMagicanUiOrigin);
+  process->RemoveSwitch(switches::kMagicanUiDevUrl);
+  return process;
+}
+
+void ExpectSharedSettingsPage(const GURL& page, const GURL& expected) {
+  EXPECT_EQ(page, expected);
+  EXPECT_EQ(page.path(), "/settings");
+  EXPECT_EQ(page.query(), "embed=1&host=browser&device=Mac");
+  EXPECT_FALSE(page.has_ref());
+  EXPECT_TRUE(page.username().empty());
+  EXPECT_TRUE(page.password().empty());
+}
+
+TEST(SharedSettingsPageUrlTest, LoopbackEngineOpensThePackagedSettingsPage) {
+  base::test::ScopedCommandLine command_line;
+  ClearUiOriginSwitches(command_line);
+  const GURL page = SharedSettingsPageUrl(GURL(chrome::kMagicianEngineOrigin));
+  ExpectSharedSettingsPage(page, GURL(kPackagedSettings));
+  EXPECT_NE(page.spec(), kEngineSettings);
+  EXPECT_FALSE(page.has_port());
+  EXPECT_TRUE(chrome::IsPackagedMagicanUiUrl(page));
+}
+
+TEST(SharedSettingsPageUrlTest, OtherLoopbackHostsDoNotOpenTheEnginePort) {
+  base::test::ScopedCommandLine command_line;
+  ClearUiOriginSwitches(command_line);
+  ExpectSharedSettingsPage(
+      SharedSettingsPageUrl(GURL("http://127.0.0.1:5173/")),
+      GURL(kPackagedSettings));
+  ExpectSharedSettingsPage(
+      SharedSettingsPageUrl(GURL("http://localhost:3002/")),
+      GURL(kPackagedSettings));
+  ExpectSharedSettingsPage(SharedSettingsPageUrl(GURL("http://[::1]:3002/api")),
+                           GURL(kPackagedSettings));
+}
+
+TEST(SharedSettingsPageUrlTest, RemoteHostedOriginKeepsItsOwnSettingsPage) {
+  base::test::ScopedCommandLine command_line;
+  auto* process = ClearUiOriginSwitches(command_line);
+  process->AppendSwitchASCII(switches::kMagicanUiOrigin,
+                             "http://127.0.0.1:5173/");
+  const GURL page = SharedSettingsPageUrl(
+      GURL("https://edge.example:8443/ignored?token=secret#frag"));
+  const GURL expected(
+      "https://edge.example:8443/settings?embed=1&host=browser&device=Mac");
+  ExpectSharedSettingsPage(page, expected);
+  EXPECT_EQ(page.host(), "edge.example");
+  EXPECT_EQ(page.query().find("token"), std::string::npos);
+}
+
+TEST(SharedSettingsPageUrlTest, LanEngineIsNotTreatedAsLoopback) {
+  base::test::ScopedCommandLine command_line;
+  ClearUiOriginSwitches(command_line);
+  ExpectSharedSettingsPage(
+      SharedSettingsPageUrl(GURL("http://10.1.2.3:3002/")),
+      GURL("http://10.1.2.3:3002/settings?embed=1&host=browser&device=Mac"));
+}
+
+TEST(SharedSettingsPageUrlTest, InvalidPreviewFallsBackToThePackagedPage) {
+  base::test::ScopedCommandLine command_line;
+  auto* process = ClearUiOriginSwitches(command_line);
+  process->AppendSwitchASCII(switches::kMagicanUiOrigin,
+                             "https://evil.example/");
+  ExpectSharedSettingsPage(
+      SharedSettingsPageUrl(GURL(chrome::kMagicianEngineOrigin)),
+      GURL(kPackagedSettings));
+}
+
+TEST(SharedSettingsPageUrlTest, PreviewSwitchWinsForTheLoopbackEngine) {
+  base::test::ScopedCommandLine command_line;
+  auto* process = ClearUiOriginSwitches(command_line);
+  process->AppendSwitchASCII(switches::kMagicanUiOrigin,
+                             "http://127.0.0.1:5173/");
+#if defined(OFFICIAL_BUILD)
+  ExpectSharedSettingsPage(
+      SharedSettingsPageUrl(GURL(chrome::kMagicianEngineOrigin)),
+      GURL(kPackagedSettings));
+#else
+  ExpectSharedSettingsPage(
+      SharedSettingsPageUrl(GURL("http://127.0.0.1:3002/")),
+      GURL("http://127.0.0.1:5173/settings?embed=1&host=browser&device=Mac"));
+  ExpectSharedSettingsPage(
+      SharedSettingsPageUrl(GURL("https://edge.example/")),
+      GURL("https://edge.example/settings?embed=1&host=browser&device=Mac"));
+#endif
+}
+
+TEST(SharedSettingsPageUrlTest, DevUrlWinsOverTheOriginSwitch) {
+  base::test::ScopedCommandLine command_line;
+  auto* process = ClearUiOriginSwitches(command_line);
+  process->AppendSwitchASCII(switches::kMagicanUiOrigin,
+                             "http://127.0.0.1:5173/");
+  process->AppendSwitchASCII(switches::kMagicanUiDevUrl,
+                             "http://localhost:4173/");
+#if defined(OFFICIAL_BUILD)
+  ExpectSharedSettingsPage(
+      SharedSettingsPageUrl(GURL(chrome::kMagicianEngineOrigin)),
+      GURL(kPackagedSettings));
+#else
+  ExpectSharedSettingsPage(
+      SharedSettingsPageUrl(GURL(chrome::kMagicianEngineOrigin)),
+      GURL("http://localhost:4173/settings?embed=1&host=browser&device=Mac"));
+#endif
+}
+
+TEST(SharedSettingsPageUrlTest, MissingEngineDoesNotBecomeThePackagedPage) {
+  EXPECT_FALSE(SharedSettingsPageUrl(GURL()).is_valid());
+}
+
+}  // namespace
+}  // namespace magican::settings_ui

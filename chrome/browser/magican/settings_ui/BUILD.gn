@@ -57,6 +57,7 @@ source_set("settings_ui") {
     "settings_ui.h",
     "settings_ui_service.cc",
     "settings_ui_service.h",
+    "shared_settings_page.h",
   ]
   public_deps = [
     "//chrome/common:mojo_bindings",
@@ -118,11 +119,13 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "cua_driver_setup_unittest.cc",
+    "shared_settings_page_unittest.cc",
     "sync_settings_state_unittest.cc",
   ]
   deps = [
     ":settings_ui",
     "//base",
+    "//base/test:test_support",
     "//chrome/browser/magican/credential:core",
     "//chrome/browser/magican/edge:selected_engine",
     "//chrome/browser/magican/startup",

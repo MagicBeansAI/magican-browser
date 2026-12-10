@@ -61,6 +61,7 @@
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/settings_ui/cua_driver_setup.h"
 #include "chrome/browser/magican/settings_ui/settings_local_state.h"
+#include "chrome/browser/magican/settings_ui/shared_settings_page.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_packaged_exchange.h"
@@ -321,8 +322,7 @@ bool IsUiOriginOverride(const GURL& caller_origin) {
 }
 
 bool IsLoopback(const GURL& url) {
-  return url.host() == "127.0.0.1" || url.host() == "localhost" ||
-         url.host() == "[::1]";
+  return HasLoopbackHost(url);
 }
 
 base::DictValue DecodeServiceReply(std::string_view json) {
@@ -1272,11 +1272,11 @@ base::DictValue RunBlocking(Command command,
                *selected, *HealthTransport(*selected, browser_edge_origin)))) {
         return SettingsUiError(kEngineUnavailable);
       }
-      const auto override =
-          IsLoopback(*selected) ? UiOriginOverride() : std::nullopt;
+      // The stored value is the page to open, not the engine origin. A
+      // loopback engine does not serve /settings.
       return base::DictValue()
           .Set("ok", true)
-          .Set("origin", override.value_or(*selected).spec());
+          .Set("origin", SharedSettingsPageUrl(*selected).spec());
     }
     if (!selected) {
       return SettingsUiError(kEngineUnavailable);
@@ -1577,7 +1577,6 @@ base::DictValue OpenSettings(
 }
 
 void OpenSettingsIfCurrent(content::WeakDocumentPtr document,
-                           bool shared,
                            std::string section,
                            SettingsReply reply,
                            base::DictValue result) {
@@ -1588,17 +1587,15 @@ void OpenSettingsIfCurrent(content::WeakDocumentPtr document,
     std::move(reply).Run(SettingsUiError(kUnavailable));
     return;
   }
+  // kOpenSharedSettings stores the packaged or hosted /settings page.
+  // kOpenThisMacSettings stores chrome://magican-settings/. The section
+  // is this page's ref.
   const auto* origin = result.FindString("origin");
   if (!origin) {
     std::move(reply).Run(std::move(result));
     return;
   }
-  std::move(reply).Run(OpenSettings(
-      *frame,
-      shared
-          ? GURL(*origin).Resolve("/settings?embed=1&host=browser&device=Mac")
-          : GURL(*origin),
-      section));
+  std::move(reply).Run(OpenSettings(*frame, GURL(*origin), section));
 }
 
 GURL EnrolledEdgeOrigin(const edge::EdgeService::Status& status) {
@@ -1876,7 +1873,6 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     const auto* section = args.FindString("section");
     reply =
         base::BindOnce(&OpenSettingsIfCurrent, frame.GetWeakDocumentPtr(),
-                       *command == Command::kOpenSharedSettings,
                        section ? *section : std::string(), std::move(reply));
   }
   const bool local_approval =
