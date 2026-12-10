@@ -44,10 +44,14 @@ bool TagsEqual(const std::array<uint8_t, 32>& left,
 base::ListValue CardList(const std::vector<Card>& cards) {
   base::ListValue list;
   for (const Card& card : cards) {
-    list.Append(base::DictValue()
-                    .Set("id", card.id)
-                    .Set("title", card.title)
-                    .Set("status", card.status));
+    base::DictValue row;
+    row.Set("id", card.id);
+    row.Set("title", card.title);
+    row.Set("status", card.status);
+    if (!card.author.empty()) {
+      row.Set("author", card.author);
+    }
+    list.Append(std::move(row));
   }
   return list;
 }
@@ -73,13 +77,17 @@ base::DictValue ProjectionDict(const Projection& projection) {
     }
     crew.Append(std::move(row));
   }
-  return base::DictValue()
-      .Set("schema", kProjectionSchema)
-      .Set("revision", projection.revision)
-      .Set("feed", CardList(projection.feed))
-      .Set("drops", CardList(projection.drops))
-      .Set("conversations", std::move(conversations))
-      .Set("crew", std::move(crew));
+  base::DictValue result;
+  result.Set("schema", kProjectionSchema);
+  result.Set("revision", projection.revision);
+  result.Set("feed", CardList(projection.feed));
+  result.Set("drops", CardList(projection.drops));
+  result.Set("conversations", std::move(conversations));
+  result.Set("crew", std::move(crew));
+  if (projection.saved_at) {
+    result.Set("savedAt", *projection.saved_at);
+  }
+  return result;
 }
 
 }  // namespace
