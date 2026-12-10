@@ -62,8 +62,11 @@ NSMenuItem* BuildAppMenu(NSApplication* nsapp,
                   .target(app_delegate)
                   .action(@selector(showPreferences:))
                   .remove_if(is_pwa),
+              // A popup window can disable its Settings command. Let the app
+              // controller open Magican Settings in a normal tabbed browser.
               Item(IDS_MAGICAN_SETTINGS)
                   .command_id(IDC_MAGICAN_SETTINGS)
+                  .target(app_delegate)
                   .remove_if(is_pwa),
               Item(IDS_PREFERENCES)
                   .command_id(IDC_WEB_APP_SETTINGS)

@@ -825,10 +825,11 @@ IN_PROC_BROWSER_TEST_F(AppControllerFirstRunBrowserTest,
   NSMenuItem* item = [app_menu itemWithTag:IDC_MAGICAN_SETTINGS];
   ASSERT_TRUE(item);
   ASSERT_EQ(@selector(commandDispatch:), item.action);
+  ASSERT_EQ(app_controller, item.target);
   EXPECT_TRUE([app_controller validateUserInterfaceItem:item]);
 
   ui_test_utils::BrowserCreatedObserver created;
-  [app_controller commandDispatch:item];
+  ASSERT_TRUE([NSApp sendAction:item.action to:item.target from:item]);
   BrowserWindowInterface* opened = created.Wait();
   EXPECT_EQ(opened->GetType(), BrowserWindowInterface::Type::TYPE_NORMAL);
 
@@ -1699,10 +1700,11 @@ IN_PROC_BROWSER_TEST_F(AppControllerMainMenuBrowserTest,
   NSMenu* app_menu = [[NSApp.mainMenu itemWithTag:IDC_CHROME_MENU] submenu];
   NSMenuItem* item = [app_menu itemWithTag:IDC_MAGICAN_SETTINGS];
   ASSERT_TRUE(item);
+  ASSERT_EQ(app_controller, item.target);
   EXPECT_TRUE([app_controller validateUserInterfaceItem:item]);
 
   ui_test_utils::BrowserCreatedObserver created;
-  [app_controller commandDispatch:item];
+  ASSERT_TRUE([NSApp sendAction:item.action to:item.target from:item]);
   BrowserWindowInterface* opened = created.Wait();
   EXPECT_EQ(opened->GetType(), BrowserWindowInterface::Type::TYPE_NORMAL);
   EXPECT_NE(opened, popup);
