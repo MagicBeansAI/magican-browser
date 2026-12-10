@@ -277,7 +277,12 @@ void DoorsHost::RestoreFocus() {
   }
   browser_view_->GetWidget()->Activate();
   if (views::View* view = focus_.view()) {
-    view->RequestFocus();
+    if (view->IsDrawn()) {
+      view->RequestFocus();
+    } else {
+      // The rail can reserve space while the popup is open, hiding its button.
+      browser_view_->SetFocusToLocationBar(/*is_user_initiated=*/false);
+    }
   }
 }
 
@@ -292,8 +297,7 @@ void DoorsHost::OnClose(views::Widget::ClosedReason reason) {
   widget_.reset();
   RestoreFocus();
   if (focus_loom_on_close_ && browser_view_ &&
-      browser_view_->FocusLeftLoom() ==
-          BrowserView::LeftLoomFocusResult::kHostUnavailable) {
+      BrowserView::ShouldUseLoomFallback(browser_view_->FocusLeftLoom())) {
     if (auto* coordinator = MagicanSidePanelCoordinator::From(browser_)) {
       coordinator->FocusLoom();
     }
