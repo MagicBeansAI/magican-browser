@@ -30,6 +30,8 @@ export interface TabSearchApiProxy {
 
   getIsSplit(): Promise<{isSplit: boolean}>;
 
+  openTabOverview(): void;
+
   openRecentlyClosedEntry(id: number, withSearch: boolean, isTab: boolean):
       void;
 
@@ -75,6 +77,10 @@ export class TabSearchApiProxyImpl implements TabSearchApiProxy {
 
   getIsSplit() {
     return this.handler.getIsSplit();
+  }
+
+  openTabOverview() {
+    chrome.send('openTabOverview');
   }
 
   openRecentlyClosedEntry(id: number, withSearch: boolean, isTab: boolean) {
