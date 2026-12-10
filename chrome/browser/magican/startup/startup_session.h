@@ -330,6 +330,10 @@ class StartupSession {
               std::optional<Scope> scope,
               bool schedule_authority_post);
   void MaybeDeliverRetire(uintptr_t profile_key);
+  // The attempt that still owns kConnecting is about to move. Settle that
+  // state before attempt_id changes. This does not notify: SetAcquisitionState
+  // would publish while the old attempt still looks current.
+  void ReleaseOwnedConnecting(Profile* profile);
   void SyncKey(uintptr_t profile_key, Profile* profile);
   StartupQueueRow* FindQueueRow(Profile* profile, std::string_view id);
   std::string OpaqueToken(std::string_view prefix) const;

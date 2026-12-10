@@ -47,12 +47,18 @@ TEST(MagicanCredentialPolicy, StoredSecretLimitIsTheAllowlist) {
   EXPECT_EQ(StoredSecretLimit(""), std::nullopt);
 }
 
-TEST(MagicanCredentialPolicy, NamesTheFiveKeychainServices) {
+TEST(MagicanCredentialPolicy, NamesTheKeychainServices) {
   EXPECT_TRUE(IsNamedKeychainService(kEngineSessionService));
   EXPECT_TRUE(IsNamedKeychainService(kSetupAdminService));
+  EXPECT_TRUE(IsNamedKeychainService(kFeedFirstSessionService));
+  EXPECT_TRUE(IsNamedKeychainService(kFeedFirstCipherService));
   EXPECT_TRUE(IsNamedKeychainService(kEdgeService));
   EXPECT_TRUE(IsNamedKeychainService(kMacosIdentityService));
   EXPECT_TRUE(IsNamedKeychainService(kAndroidOwnerService));
+  EXPECT_EQ(std::string(kFeedFirstSessionService),
+            "ai.magicbeans.magican.browser.feed-first-session.v1");
+  EXPECT_EQ(std::string(kFeedFirstCipherService),
+            "ai.magicbeans.magican.feed-first-cipher.v1");
   EXPECT_EQ(std::string(kEngineSessionService),
             "ai.magicbeans.magican.desktop.engine-session.v1");
   EXPECT_EQ(std::string(kSetupAdminService),

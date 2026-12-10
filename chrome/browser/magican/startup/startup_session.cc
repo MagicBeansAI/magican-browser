@@ -370,6 +370,7 @@ bool StartupSession::TryStartExchange(uintptr_t profile_key) {
   }
   profile->exchange_in_flight = true;
   profile->exchange_attempts++;
+  ReleaseOwnedConnecting(profile);
   profile->attempt_id++;
   return true;
 }
@@ -672,6 +673,7 @@ bool StartupSession::TryStartNativeAcquisition(uintptr_t profile_key) {
       profile->acquisition != AcquisitionState::kIdle) {
     return false;
   }
+  // This attempt becomes the owner of kConnecting. Do not settle it here.
   ++profile->attempt_id;
   profile->exchange_in_flight = true;
   SetAcquisitionState(profile_key, AcquisitionState::kConnecting);
@@ -921,12 +923,9 @@ bool StartupSession::Retire(uintptr_t profile_key,
                             Profile* profile,
                             std::optional<Scope> scope,
                             bool schedule_authority_post) {
+  ReleaseOwnedConnecting(profile);
   profile->attempt_id++;
   profile->exchange_in_flight = false;
-  if (profile->requires_native_custody &&
-      profile->acquisition == AcquisitionState::kConnecting) {
-    profile->acquisition = AcquisitionState::kRetry;
-  }
   profile->grant.reset();
   profile->bearer_tag.reset();
   profile->ciphertext.clear();
@@ -955,6 +954,13 @@ void StartupSession::MaybeDeliverRetire(uintptr_t profile_key) {
   DeliverPendingRetire(profile_key);
 }
 
+void StartupSession::ReleaseOwnedConnecting(Profile* profile) {
+  if (profile->requires_native_custody &&
+      profile->acquisition == AcquisitionState::kConnecting) {
+    profile->acquisition = AcquisitionState::kRetry;
+  }
+}
+
 void StartupSession::SyncKey(uintptr_t profile_key, Profile* profile) {
   const KeyStatus key = cipher_->status();
   // The packaged acquisition installs the process key after it has taken its
@@ -969,6 +975,7 @@ void StartupSession::SyncKey(uintptr_t profile_key, Profile* profile) {
     return;
   }
   profile->key = key;
+  ReleaseOwnedConnecting(profile);
   profile->attempt_id++;
   profile->exchange_in_flight = false;
   profile->grant.reset();
@@ -1175,6 +1182,7 @@ StartupSession::ExchangeTicket StartupSession::BeginRevalidate(
       profile->profile_nonce.empty()) {
     return ticket;
   }
+  ReleaseOwnedConnecting(profile);
   profile->attempt_id++;
   profile->exchange_in_flight = true;
   profile->last_revalidate_navigation = navigation_id;
