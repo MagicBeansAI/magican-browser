@@ -750,6 +750,11 @@ source_set("browser_view_header") {
   ]
 }
 
+source_set("left_loom_coordinator") {
+  public = [ "left_loom_coordinator.h" ]
+  sources = [ "left_loom_coordinator.cc" ]
+}
+
 source_set("browser_view") {
   sources = [ "browser_view.cc" ]
   public_deps = [ ":browser_view_header" ]
@@ -765,6 +770,7 @@ source_set("browser_view") {
     ":contents_web_view",
     ":custom_floating_corner",
     ":horizontal_tab_strip_region_view",
+    ":left_loom_coordinator",
     ":main_background_region_view",
     ":multi_contents_view",
     ":multi_contents_view_delegate",
@@ -929,6 +935,7 @@ source_set("browser_view") {
     "//chrome/common",
     "//chrome/common:channel_info",
     "//chrome/common:constants",
+    "//chrome/common:magican_features",
     "//chrome/common:non_code_constants",
     "//components/autofill/core/common:features",
     "//components/collaboration/public",
@@ -2170,6 +2177,7 @@ source_set("unit_tests") {
   sources = [
     "frame_separator_unittest.cc",
     "layout/browser_view_layout_params_unittest.cc",
+    "left_loom_coordinator_unittest.cc",
     "multi_contents_drop_target_view_unittest.cc",
     "multi_contents_view_drop_target_controller_unittest.cc",
     "safe_invoke/safe_invoke_unittest.cc",
@@ -2178,6 +2186,7 @@ source_set("unit_tests") {
   deps = [
     ":browser_view_layout_params",
     ":frame_separator",
+    ":left_loom_coordinator",
     ":multi_contents_drop_target_view",
     ":multi_contents_view_drop_target_controller",
     ":safe_invoke",
@@ -2196,6 +2205,7 @@ source_set("unit_tests") {
     "//components/prefs",
     "//components/prefs:test_support",
     "//components/tab_groups",
+    "//testing/gtest",
     "//ui/gfx:test_support",
     "//ui/views",
     "//ui/views:test_support",
@@ -3019,6 +3029,7 @@ source_set("browser_view_tabbed_layout_impl") {
     ":custom_corners_background",
     ":custom_floating_corner",
     ":frame",
+    ":left_loom_coordinator",
     ":multi_contents_view",
     ":shadow",
     ":vertical_tab_strip_background_blur_backdrop",

@@ -36,6 +36,7 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_impl.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_params.h"
+#include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
 #include "chrome/browser/ui/views/frame/shadow_frame_view.h"
 #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
@@ -127,6 +128,7 @@ struct BrowserViewTabbedLayoutImpl::HorizontalLayout {
   VerticalTabStripCollapsedState vertical_tab_strip_collapsed_state =
       VerticalTabStripCollapsedState::kExpanded;
   int vertical_tab_strip_width = 0;
+  int left_loom_width = 0;
   int side_panel_width = 0;
   int min_content_width = 0;
 
@@ -591,6 +593,16 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
     const int toolbar_height_flex_amount =
         std::min(remaining, preferred_side_panel_width - min_side_panel_width);
     layout.side_panel_width += toolbar_height_flex_amount;
+  }
+
+  if (views().left_loom_coordinator &&
+      IsParentedTo(views().left_loom_rail, views().browser_view) &&
+      !is_fullscreen(layout_data_->window_state)) {
+    const int available = params.visual_client_area.width() -
+                          layout.vertical_tab_strip_width -
+                          layout.side_panel_width - layout.side_panel_padding;
+    layout.left_loom_width = views().left_loom_coordinator->ReservedWidth(
+        available, layout.min_content_width);
   }
 
   return layout;
@@ -1193,6 +1205,18 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     top_container_layout.bounds =
         GetTopContainerBoundsInParent(top_container_local_bounds, params);
     params.SetTop(top_container_layout.bounds.bottom());
+  }
+
+  // Loom shares the page row. Keep the caption, toolbar and independent
+  // side panel on their native geometry.
+  if (IsParentedTo(views().left_loom_rail, views().browser_view)) {
+    const int loom_width = horizontal_layout.left_loom_width;
+    const gfx::Rect bounds(params.visual_client_area.x(),
+                           params.visual_client_area.y(), loom_width,
+                           params.visual_client_area.height());
+    layout.AddChild(views().left_loom_rail, bounds, loom_width > 0);
+    params.InsetHorizontal(loom_width, /*leading=*/true);
+    InsetHorizontal(unclipped_contents_region, loom_width, /*leading=*/true);
   }
 
   // Lay out infobar container.

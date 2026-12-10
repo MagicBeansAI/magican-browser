@@ -172,6 +172,7 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
 #include "chrome/browser/ui/views/frame/main_background_region_view.h"
+#include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view_delegate.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view_drop_target_controller.h"
@@ -252,6 +253,7 @@
 #include "chrome/browser/user_education/user_education_service_factory.h"
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/grit/branded_strings.h"
@@ -982,6 +984,16 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
 
   side_panel_ = AddChildView(std::make_unique<SidePanel>(this));
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+      GetProfile()->IsRegularProfile() &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom)) {
+    left_loom_coordinator_ = std::make_unique<magican::LeftLoomCoordinator>();
+    left_loom_rail_ = AddChildView(std::make_unique<views::View>());
+    left_loom_rail_->SetVisible(false);
+  }
+#endif
+
   // Tabstrip comes basically last because it should be before toolbar in the
   // focus order but also needs to paint on top of everything.
   horizontal_tab_strip_region_view_ =
@@ -1083,6 +1095,14 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
   }
 
   if (vertical_tab_strip_state_controller) {
+    if (left_loom_coordinator_) {
+      left_loom_coordinator_->SetTabsEnabled(
+          vertical_tab_strip_state_controller->ShouldDisplayVerticalTabs(),
+          vertical_tab_strip_state_controller->GetPreferredCollapsed());
+      vertical_tab_strip_state_controller->SetCollapseRequestCallback(
+          base::BindRepeating(&BrowserView::OnLeftLoomTabCollapseRequested,
+                              weak_ptr_factory_.GetWeakPtr()));
+    }
     vertical_tab_subscription_ =
         vertical_tab_strip_state_controller->RegisterOnModeChanged(
             base::BindRepeating(&BrowserView::OnVerticalTabStripModeChanged,
@@ -1163,6 +1183,7 @@ BrowserView::~BrowserView() {
   window_scrim_view_ = nullptr;
   side_panel_content_transition_scrim_view_ = nullptr;
   vertical_tab_strip_region_view_ = nullptr;
+  left_loom_rail_ = nullptr;
   vertical_tab_strip_background_blur_backdrop_ = nullptr;
   vertical_tab_strip_top_corner_ = nullptr;
   vertical_tab_strip_bottom_corner_ = nullptr;
@@ -1624,10 +1645,30 @@ void BrowserView::OnVerticalTabStripModeChanged(
     horizontal_tab_strip_region_view_->InitializeTabStrip();
   }
 
+  if (left_loom_coordinator_) {
+    left_loom_coordinator_->SetTabsEnabled(
+        controller->ShouldDisplayVerticalTabs(),
+        controller->GetPreferredCollapsed());
+    UpdateLeftLoomTabCollapse();
+  }
+
   GetFrameView()->OnTabStripStateChanged();
 
   UpdateTabSearchBubbleHost();
   InvalidateLayout();
+}
+
+void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
+  left_loom_coordinator_->RequestTabsCollapse(collapse);
+  UpdateLeftLoomTabCollapse();
+  InvalidateLayout();
+}
+
+void BrowserView::UpdateLeftLoomTabCollapse() {
+  if (auto* controller = tabs::VerticalTabStripStateController::From(browser_)) {
+    controller->SetCompanionRailCollapsed(
+        left_loom_coordinator_->ShouldFoldTabs());
+  }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -5148,6 +5189,8 @@ void BrowserView::AddedToWidget() {
   layout_views.web_app_window_title = web_app_window_title_;
   layout_views.horizontal_tab_strip_region_view =
       horizontal_tab_strip_region_view_;
+  layout_views.left_loom_rail = left_loom_rail_;
+  layout_views.left_loom_coordinator = left_loom_coordinator_.get();
   layout_views.vertical_tab_strip_region_view = vertical_tab_strip_region_view_;
   layout_views.vertical_tab_strip_background_blur_backdrop =
       vertical_tab_strip_background_blur_backdrop_;

@@ -77,6 +77,10 @@ class AccessibilityFocusHighlight;
 class BookmarkBarController;
 class BookmarkBarView;
 class BrowserWindowInterface;
+namespace magican {
+class LeftLoomCoordinator;
+}
+
 class BrowserViewLayout;
 class ContentsContainerView;
 class ContentsWebView;
@@ -912,6 +916,8 @@ class BrowserView : public BrowserWindow,
 
   // Returns the BrowserViewLayout.
   BrowserViewLayout* GetBrowserViewLayout() const;
+  void OnLeftLoomTabCollapseRequested(bool collapse);
+  void UpdateLeftLoomTabCollapse();
 
   // Prepare to show the Bookmark Bar for the specified WebContents.
   // Returns true if the Bookmark Bar can be shown (i.e. it's supported for this
@@ -1225,6 +1231,8 @@ class BrowserView : public BrowserWindow,
 
   // The view responsible for housing the contents of the vertical tab strip.
   raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
+  std::unique_ptr<magican::LeftLoomCoordinator> left_loom_coordinator_;
+  raw_ptr<views::View> left_loom_rail_ = nullptr;
   raw_ptr<VerticalTabStripBackgroundBlurBackdrop>
       vertical_tab_strip_background_blur_backdrop_ = nullptr;
 

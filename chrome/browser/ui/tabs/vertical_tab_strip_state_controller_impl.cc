@@ -6,6 +6,7 @@
 
 #include <optional>
 
+#include "base/auto_reset.h"
 #include "base/i18n/rtl.h"
 #include "base/metrics/user_metrics.h"
 #include "base/metrics/user_metrics_action.h"
@@ -196,10 +197,15 @@ void VerticalTabStripStateControllerImpl::RequestCollapse(bool collapse) {
     return;
   }
 
-  delegate_->RequestCollapse(collapse);
-
-  if (delegate_->IsCollapsing()) {
-    NotifyCollapseChanged();
+  if (collapse_request_callback_) {
+    preferred_collapsed_ = collapse;
+    base::AutoReset<bool> handling(&handling_collapse_request_, true);
+    collapse_request_callback_.Run(collapse);
+  }
+  ApplyCollapseRequest(collapse || companion_rail_collapsed_);
+  if (preferred_collapsed_.has_value()) {
+    UpdateSessionService();
+    UpdatePrefService();
   }
 
   // Wait a short duration before attempting to show the expand on hover IPH
@@ -210,6 +216,43 @@ void VerticalTabStripStateControllerImpl::RequestCollapse(bool collapse) {
         base::BindOnce(
             &VerticalTabStripStateControllerImpl::MaybeShowExpandOnHoverIPH,
             base::Unretained(this)));
+  }
+}
+
+void VerticalTabStripStateControllerImpl::SetCollapseRequestCallback(
+    CollapseRequestCallback callback) {
+  collapse_request_callback_ = std::move(callback);
+  if (collapse_request_callback_ && !preferred_collapsed_.has_value()) {
+    preferred_collapsed_ =
+        state_.collapsed || (delegate_ && delegate_->IsCollapsing());
+  }
+}
+
+void VerticalTabStripStateControllerImpl::SetCompanionRailCollapsed(
+    bool collapsed) {
+  if (companion_rail_collapsed_ == collapsed) {
+    return;
+  }
+  companion_rail_collapsed_ = collapsed;
+  if (!handling_collapse_request_) {
+    ApplyCollapseRequest(collapsed || GetPreferredCollapsed());
+  }
+}
+
+bool VerticalTabStripStateControllerImpl::GetPreferredCollapsed() const {
+  return preferred_collapsed_.value_or(state_.collapsed);
+}
+
+void VerticalTabStripStateControllerImpl::ApplyCollapseRequest(bool collapse) {
+  if (!delegate_) {
+    return;
+  }
+  delegate_->RequestCollapse(collapse);
+  if (preferred_collapsed_.has_value() && !ShouldDisplayVerticalTabs()) {
+    // The region remembers its target but has no view to animate.
+    SetCollapsed(collapse);
+  } else if (delegate_->IsCollapsing()) {
+    NotifyCollapseChanged();
   }
 }
 
@@ -325,8 +368,8 @@ void VerticalTabStripStateControllerImpl::OnLockDestroyed() {
 
 void VerticalTabStripStateControllerImpl::UpdateSessionService() {
   if (session_service_ && !browser_collection_observation_.IsObserving()) {
-    session_service_->AddWindowExtraData(session_id_, kCollapsedKey,
-                                         base::ToString(state_.collapsed));
+    session_service_->AddWindowExtraData(
+        session_id_, kCollapsedKey, base::ToString(GetPreferredCollapsed()));
     session_service_->AddWindowExtraData(
         session_id_, kUncollapsedWidthKey,
         base::NumberToString(state_.uncollapsed_width));
@@ -336,7 +379,7 @@ void VerticalTabStripStateControllerImpl::UpdateSessionService() {
 void VerticalTabStripStateControllerImpl::UpdatePrefService() {
   if (pref_service_) {
     pref_service_->SetBoolean(prefs::kVerticalTabsCollapsedState,
-                              state_.collapsed);
+                              GetPreferredCollapsed());
     pref_service_->SetInteger(prefs::kVerticalTabsUncollapsedWidth,
                               state_.uncollapsed_width);
   }
