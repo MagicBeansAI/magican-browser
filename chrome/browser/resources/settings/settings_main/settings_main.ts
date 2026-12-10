@@ -7,6 +7,7 @@
  * 'settings-main' displays the selected settings page.
  */
 import 'chrome://resources/cr_components/managed_footnote/managed_footnote.js';
+import 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
 import 'chrome://resources/cr_elements/cr_view_manager/cr_view_manager.js';
 import 'chrome://resources/cr_elements/icons.html.js';
 import '../about_page/about_page.js';
@@ -81,6 +82,7 @@ export class SettingsMainElement extends SettingsMainElementBase {
 
   static override get properties() {
     return {
+      atSettingsRoot_: {type: Boolean},
       pageVisibility_: {type: Object},
       lastRoute_: {type: Object},
       routes_: {type: Object},
@@ -99,6 +101,9 @@ export class SettingsMainElement extends SettingsMainElementBase {
     };
   }
 
+  protected accessor atSettingsRoot_: boolean = false;
+  protected readonly magicanSettingsUrl_ =
+      loadTimeData.getString('magicanSettingsUrl');
   protected accessor pageVisibility_: PageVisibility = pageVisibility || {};
   protected accessor lastRoute_: Route|null = null;
   protected accessor routes_: SettingsRoutes = routes;
@@ -156,6 +161,7 @@ export class SettingsMainElement extends SettingsMainElementBase {
 
   override async currentRouteChanged(route: Route) {
     this.pendingViewSwitching_ = new PromiseResolver();
+    this.atSettingsRoot_ = route === routes.BASIC;
 
     if (routes.ADVANCED && routes.ADVANCED.contains(route)) {
       // Load the lazy module immediately, don't wait for requestIdleCallback()

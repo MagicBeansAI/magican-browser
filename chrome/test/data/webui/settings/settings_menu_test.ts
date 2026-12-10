@@ -36,6 +36,18 @@ suite('SettingsMenu', function() {
     resetPageVisibilityForTesting();
   });
 
+  test('magicanSettingsIsADirectLinkWhenAvailable', async function() {
+    await settingsMenu.updateComplete;
+    const link = settingsMenu.shadowRoot.querySelector<HTMLAnchorElement>(
+        '#magicanSettingsLink');
+    const url = loadTimeData.getString('magicanSettingsUrl');
+    assertEquals(url, link?.getAttribute('href') ?? '');
+    if (link) {
+      assertTrue(isVisible(link));
+      assertFalse(settingsMenu.$.menu.getItemsForTest().includes(link));
+    }
+  });
+
   // Test that navigating via the paper menu always clears the current
   // search URL parameter.
   test('clearsUrlSearchParam', async () => {

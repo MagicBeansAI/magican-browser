@@ -43,7 +43,16 @@
   outline: none;
 }
 
-:host-context([settings-refresh-2026]) .cr-nav-menu-item cr-icon {
+.magican-menu-icon {
+  flex-shrink: 0;
+  height: var(--cr-icon-size);
+  margin-inline-end: 16px;
+  pointer-events: none;
+  width: var(--cr-icon-size);
+}
+
+:host-context([settings-refresh-2026]) .cr-nav-menu-item
+    :is(cr-icon, .magican-menu-icon) {
   height: var(--cr-nav-menu-item-content-height);
   width: var(--cr-nav-menu-item-content-height);
   margin-inline-end: 16px;

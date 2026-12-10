@@ -11,6 +11,16 @@ ${this.showResetProfileBanner_ ? html`
   </settings-reset-profile-banner>
 ` : ''}
 
+${this.magicanSettingsUrl_ && this.atSettingsRoot_ && !this.inSearchMode_ ? html`
+  <div class="cr-centered-card-container">
+    <a id="magicanSettingsRow" class="cr-row first"
+        href="${this.magicanSettingsUrl_}">
+      <span>$i18n{magicanSettingsLink}</span>
+      <cr-icon icon="cr:chevron-right" aria-hidden="true"></cr-icon>
+    </a>
+  </div>
+` : ''}
+
 <cr-view-manager id="switcher" ?show-all="${this.shouldShowAll_()}">
   ${this.showPage_(this.pageVisibility_?.people) ? html`
     <div slot="view" id="people">

@@ -1,5 +1,5 @@
     <div role="navigation">
-      <cr-menu-selector id="menu" selectable="a:not(#extensionsLink)"
+      <cr-menu-selector id="menu" selectable="a:not(.direct-link)"
           attr-for-selected="href" @iron-activate="${this.onIronActivate_}"
           @click="${this.onLinkClick_}" selected-attribute="selected">
         <a role="menuitem"
@@ -23,6 +23,17 @@
           <span class="menu-label">$i18n{autofillPageTitle}</span>
           <cr-ripple></cr-ripple>
         </a>
+        ${this.magicanSettingsUrl_ ? html`
+          <a role="menuitem" id="magicanSettingsLink"
+              class="cr-nav-menu-item direct-link"
+              href="${this.magicanSettingsUrl_}">
+            <img class="magican-menu-icon" alt=""
+                srcset="chrome://theme/current-channel-logo@1x 1x,
+                        chrome://theme/current-channel-logo@2x 2x">
+            <span class="menu-label">$i18n{magicanSettingsLink}</span>
+            <cr-ripple></cr-ripple>
+          </a>
+        ` : ''}
         <a role="menuitem" id="privacy" href="/privacy"
             ?hidden="${this.shouldHideMenuItem_(this.pageVisibility_?.privacy)}"
             class="cr-nav-menu-item">
@@ -111,7 +122,7 @@
         </a>
         <div ?hidden="${this.hideBottomMenuSeparator_()}"
             class="menu-separator"></div>
-        <a role="menuitem" id="extensionsLink" class="cr-nav-menu-item"
+        <a role="menuitem" id="extensionsLink" class="cr-nav-menu-item direct-link"
             href="chrome://extensions" target="_blank"
             ?hidden="${this.shouldHideMenuItem_(this.pageVisibility_?.extensions)}"
             @click="${this.onExtensionsLinkClick_}"

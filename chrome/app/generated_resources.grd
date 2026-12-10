@@ -638,6 +638,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_SETTINGS" desc="Menu item that opens Magican settings. Magican is the product name and is not translated.">
           Magican Settings…
         </message>
+        <message name="IDS_MAGICAN_BROWSER_SETTINGS_LINK" desc="Link in browser settings that opens the browser-owned Magican settings page. Magican is the product name and is not translated.">
+          Magican Settings
+        </message>
         <message name="IDS_MAGICAN_NO_AI_TAB_AX_LABEL" desc="Accessible tab title when Magican AI cannot access the tab.">
           <ph name="TITLE">$1<ex>example.com</ex></ph> (No AI)
         </message>
