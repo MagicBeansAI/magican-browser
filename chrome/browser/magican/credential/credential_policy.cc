@@ -245,7 +245,8 @@ bool IsNamedKeychainService(std::string_view service) {
   return service == kEngineSessionService || service == kSetupAdminService ||
          service == kEdgeService || service == kEdgeGatewayService ||
          service == kMacosIdentityService || service == kAndroidOwnerService ||
-         service == kFeedFirstSessionService;
+         service == kFeedFirstSessionService ||
+         service == kFeedFirstCipherService;
 }
 
 std::optional<size_t> StoredSecretLimit(std::string_view service) {

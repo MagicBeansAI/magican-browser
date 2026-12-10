@@ -29,7 +29,8 @@
 namespace magican::startup {
 namespace {
 
-constexpr char kCipherService[] = "ai.magicbeans.magican.feed-first-cipher.v1";
+// The credential layer stores only allow-listed services.
+constexpr const char* kCipherService = credential::kFeedFirstCipherService;
 constexpr char kCipherAccount[] = "browser-grant-v1";
 constexpr char kGrantPath[] = "/api/magician/v2/startup/snapshot";
 constexpr char kDocumentPath[] = "/api/magician/v2/startup/document";

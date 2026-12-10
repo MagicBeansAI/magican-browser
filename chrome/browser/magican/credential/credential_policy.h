@@ -48,6 +48,9 @@ inline constexpr char kAndroidOwnerService[] =
 // The packaged Feed's per-profile engine session (startup_custody.cc).
 inline constexpr char kFeedFirstSessionService[] =
     "ai.magicbeans.magican.browser.feed-first-session.v1";
+// The packaged Feed's grant-sealing key (startup_exchange.cc).
+inline constexpr char kFeedFirstCipherService[] =
+    "ai.magicbeans.magican.feed-first-cipher.v1";
 
 // Setup-admin header from onboarding.rs:25. The caller cannot set it.
 inline constexpr char kSetupTokenHeader[] = "x-magician-setup-token";
