@@ -1407,8 +1407,10 @@ PreparedLogin PreparePackagedLogin(base::DictValue args,
       base::BindOnce(&SignInLocally, route->url));
   PreparedLogin login{DecodeServiceReply(wire)};
   std::ranges::fill(wire, '\0');
-  if (!login.response.FindBool("ok").value_or(false) ||
-      login.response.FindInt("status") != 200) {
+  // The engine answers a new session with 201 Created; older engines use 200.
+  const int status = login.response.FindInt("status").value_or(0);
+  if (!login.response.FindBool("ok").value_or(false) || status < 200 ||
+      status > 299) {
     return login;
   }
   auto* login_body = login.response.FindString("body");
