@@ -119,6 +119,7 @@ class VerticalTabStripStateController;
 }  // namespace tabs
 
 namespace ui {
+class MouseEvent;
 class NativeTheme;
 }  // namespace ui
 
@@ -291,6 +292,7 @@ class BrowserView : public BrowserWindow,
   static bool ShouldUseLoomFallback(LeftLoomFocusResult result);
   bool IsLeftLoomRailReserved() const override;
   bool HasLeftLoomShortcut() const { return left_loom_coordinator_ != nullptr; }
+  void OnLeftRailMouseMoved(const ui::MouseEvent& event);
   void OnVerticalTabsPeekOpened();
   std::optional<base::TimeDelta> LeftRailAnimationDuration(bool peek) const;
   views::WebView* left_loom_rail_for_testing() { return left_loom_rail_; }

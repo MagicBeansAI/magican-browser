@@ -85,6 +85,7 @@ class BrowserRootView : public views::internal::RootView {
   void OnDragExited() override;
   DropCallback GetDropCallback(const ui::DropTargetEvent& event) override;
   bool OnMouseWheel(const ui::MouseWheelEvent& event) override;
+  void OnMouseMoved(const ui::MouseEvent& event) override;
   void OnMouseExited(const ui::MouseEvent& event) override;
   gfx::Size CalculatePreferredSize(
       const views::SizeBounds& available_size) const override;
