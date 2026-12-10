@@ -274,7 +274,9 @@ void ClusterLooseTabs(TabStripModel& strip, base::OnceClosure on_settled) {
     return;
   }
   base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
       base::BindOnce(&FetchClusters, std::move(entries)),
       base::BindOnce(&ApplyClusters, session, std::move(candidates),
                      std::move(on_settled)));

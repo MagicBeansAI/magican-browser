@@ -423,9 +423,11 @@ void EmProfileService::RefreshSettings() {
   // The contract counts an in-flight read as off. Drop anything still queued
   // before the bearer read returns.
   HoldForPendingRead();
+  // The Linux credential store waits on the Secret Service bus.
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
-      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE,
        base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
       base::BindOnce(&EmProfileService::ReadLoopbackBearer),
       base::BindOnce(&EmProfileService::OnBearer, weak_factory_.GetWeakPtr(),

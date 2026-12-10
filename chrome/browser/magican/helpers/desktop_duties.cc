@@ -1093,7 +1093,9 @@ void DispatchDesktopAssistCatalog(const base::DictValue& payload) {
     return;
   }
   base::ThreadPool::PostTask(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
       base::BindOnce(
           [](std::string id, std::string label, std::string lease) {
             std::optional<base::ListValue> fresh;
