@@ -325,9 +325,14 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     if (!profile_ || !IsPackaged()) {
       return;
     }
+    // SwitchToTab matches an existing new tab after clearing the ref, so the
+    // finish hash would not load. That URL opens its own foreground tab.
+    // Browse for now still switches to the plain new tab.
+    const bool finish_import =
+        destination == GURL("chrome://newtab/#import-browser");
     NavigateParams params(profile_.get(), std::move(destination),
                           ui::PAGE_TRANSITION_LINK);
-    params.disposition = closes_welcome
+    params.disposition = closes_welcome && !finish_import
                              ? WindowOpenDisposition::kSwitchToTab
                              : WindowOpenDisposition::kNewForegroundTab;
     params.window_action = NavigateParams::WindowAction::kShowWindow;

@@ -45,7 +45,8 @@ class FirstRunWelcomePolicy {
 };
 
 // A packaged Welcome user gesture may open one of these browser destinations.
-// New Tab closes Welcome. The checklist, harness settings, and import stay
+// New Tab closes Welcome, including the finish URL whose only extra is the
+// import-browser ref. The checklist, harness settings, and import stay
 // beside it. Every other URL is rejected.
 struct WelcomeBrowserLink {
   GURL destination;
