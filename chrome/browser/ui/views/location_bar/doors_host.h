@@ -44,6 +44,9 @@ class DoorsHost : public views::WidgetDelegate,
                   public content::WebContentsObserver,
                   public ui::AcceleratorTarget {
  public:
+  // Identifies the popup to the Doors document, which also runs in tabs.
+  static constexpr char kFrameName[] = "magican-doors";
+
   static void Show(BrowserWindowInterface* browser);
   static bool CloseIfOpen(BrowserWindowInterface* browser);
   static ui::Accelerator LoomShortcut();

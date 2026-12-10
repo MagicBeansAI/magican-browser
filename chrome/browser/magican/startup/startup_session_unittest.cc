@@ -423,6 +423,61 @@ TEST_F(FeedFirstSessionTest, RetryChecksGenerationAndDocument) {
   EXPECT_FALSE(session_->Retry(Doc(), true, session_->generation_for_testing(kProfile)));
 }
 
+TEST_F(FeedFirstSessionTest, KeyRotationSettlesConnectingBeforeTheAttemptMoves) {
+  using State = StartupSession::AcquisitionState;
+  session_->RequireNativeCustody(kProfile);
+  ASSERT_TRUE(session_->TryStartNativeAcquisition(kProfile));
+  const auto attempt = session_->exchange_attempt_id(kProfile);
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kConnecting);
+  cipher_.key = {KeyKind::kKeychain, "key-2"};
+  SyncKey();
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kRetry);
+  EXPECT_GT(session_->exchange_attempt_id(kProfile), attempt);
+  session_->FinishExchangeAttempt(kProfile, attempt);
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kRetry);
+  session_->SetAcquisitionState(kProfile, State::kIdle);
+  EXPECT_TRUE(session_->TryStartNativeAcquisition(kProfile));
+  const auto restarted = session_->exchange_attempt_id(kProfile);
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kConnecting);
+  session_->FinishExchangeAttempt(kProfile, attempt);
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kConnecting);
+  EXPECT_EQ(session_->exchange_attempt_id(kProfile), restarted);
+}
+
+TEST_F(FeedFirstSessionTest, KeyRotationLeavesIdleAndSignInUntouched) {
+  using State = StartupSession::AcquisitionState;
+  session_->RequireNativeCustody(kProfile);
+  const auto idle_attempt = session_->exchange_attempt_id(kProfile);
+  cipher_.key = {KeyKind::kKeychain, "key-2"};
+  SyncKey();
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kIdle);
+  EXPECT_GT(session_->exchange_attempt_id(kProfile), idle_attempt);
+  session_->SetAcquisitionState(kProfile, State::kSignIn);
+  const auto sign_in_attempt = session_->exchange_attempt_id(kProfile);
+  cipher_.key = {KeyKind::kKeychain, "key-3"};
+  SyncKey();
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kSignIn);
+  EXPECT_GT(session_->exchange_attempt_id(kProfile), sign_in_attempt);
+}
+
+TEST_F(FeedFirstSessionTest, FirstQualifyingKeyDoesNotRetireALiveAttempt) {
+  using State = StartupSession::AcquisitionState;
+  cipher_.key = {KeyKind::kMissing, ""};
+  session_->Touch(kOtherProfile, "profile-b");
+  session_->RequireNativeCustody(kOtherProfile);
+  ASSERT_TRUE(session_->TryStartNativeAcquisition(kOtherProfile));
+  const auto attempt = session_->exchange_attempt_id(kOtherProfile);
+  EXPECT_EQ(session_->acquisition_state(kOtherProfile), State::kConnecting);
+  cipher_.key = {KeyKind::kKeychain, "key-1"};
+  (void)session_->authority_for_testing(kOtherProfile);
+  EXPECT_EQ(session_->exchange_attempt_id(kOtherProfile), attempt);
+  EXPECT_EQ(session_->acquisition_state(kOtherProfile), State::kConnecting);
+  cipher_.key = {KeyKind::kKeychain, "key-2"};
+  (void)session_->authority_for_testing(kOtherProfile);
+  EXPECT_EQ(session_->acquisition_state(kOtherProfile), State::kRetry);
+  EXPECT_GT(session_->exchange_attempt_id(kOtherProfile), attempt);
+}
+
 TEST_F(FeedFirstSessionTest, PackagedAcquisitionWaitsForPriorAttemptToSettle) {
   using State = StartupSession::AcquisitionState;
   EXPECT_TRUE(session_->TryStartNativeAcquisition(kProfile));

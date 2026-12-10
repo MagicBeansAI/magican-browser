@@ -191,6 +191,7 @@ source_set("shell") {
     "//chrome/browser/profiles/keep_alive",
     "//chrome/browser/subresource_filter",
     "//chrome/browser/ui/navigator",
+    "//chrome/common",
     "//chrome/common:magican_ui_origin",
     "//components/blocked_content",
     "//components/content_settings/browser",

@@ -21,6 +21,7 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/site_instance.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/accelerators/accelerator_manager.h"
@@ -173,16 +174,19 @@ void DoorsHost::LoadDocument() {
   }
   document_url_ = DoorsDocumentUrl();
   last_fragment_.clear();
-  content::WebContents* contents = web_view_->GetWebContents(document_url_);
-  if (!contents) {
-    return;
-  }
   if (!web_contents()) {
-    Observe(contents);
+    Profile* profile = browser_->GetProfile();
+    content::WebContents::CreateParams create(profile);
+    create.site_instance =
+        content::SiteInstance::CreateForURL(profile, document_url_);
+    create.main_frame_name = kFrameName;
+    auto contents = content::WebContents::Create(create);
+    Observe(contents.get());
+    web_view_->SetOwnedWebContents(std::move(contents));
   }
   content::NavigationController::LoadURLParams params(document_url_);
   params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-  contents->GetController().LoadURLWithParams(params);
+  web_contents()->GetController().LoadURLWithParams(params);
 }
 
 void DoorsHost::DidFinishNavigation(
