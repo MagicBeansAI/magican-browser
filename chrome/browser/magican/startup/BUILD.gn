@@ -64,3 +64,32 @@ source_set("unit_tests") {
     deps += [ "//chrome/browser/magican/apps_owner" ]
   }
 }
+
+if (is_mac) {
+  source_set("browser_tests") {
+    testonly = true
+    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+    sources = [ "startup_packaged_signin_browsertest.mm" ]
+    deps = [
+      ":startup",
+      "//base",
+      "//base/test:test_support",
+      "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/settings:core",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/common:magican_ui_origin",
+      "//chrome/test:test_support",
+      "//content/public/browser",
+      "//content/public/common",
+      "//content/test:test_support",
+      "//net",
+      "//net:test_support",
+      "//testing/gtest",
+      "//ui/base",
+      "//url",
+    ]
+    frameworks = [ "Security.framework" ]
+  }
+}
