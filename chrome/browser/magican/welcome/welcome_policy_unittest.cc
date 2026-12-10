@@ -4,7 +4,11 @@
 
 #include "chrome/browser/magican/welcome/welcome_policy.h"
 
+#include <optional>
+
 #include "base/command_line.h"
+#include "chrome/browser/magican/import/import_constants.h"
+#include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/common/chrome_switches.h"
 #include "components/prefs/testing_pref_service.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -96,6 +100,70 @@ TEST(WelcomePolicyTest, FirstRunArmsOneNewDesktopTab) {
   EXPECT_FALSE(ConsumeNewDesktopLite(profile));
   policy.Prepare(profile, ordinary, /*is_first_run=*/true);
   EXPECT_FALSE(ConsumeNewDesktopLite(profile));
+}
+
+TEST(WelcomePolicyTest, PackagedWelcomeAdmitsTheChecklistWithoutClosing) {
+  const GURL harness("http://127.0.0.1:3002/settings#harness-auth");
+
+  const std::optional<WelcomeBrowserLink> checklist =
+      AdmittedWelcomeBrowserLink(GURL(magican::setup::kSetupUrl), harness);
+  ASSERT_TRUE(checklist.has_value());
+  EXPECT_EQ(checklist->destination, GURL(magican::setup::kSetupUrl));
+  EXPECT_FALSE(checklist->closes_welcome);
+
+  const std::optional<WelcomeBrowserLink> browse =
+      AdmittedWelcomeBrowserLink(GURL("chrome://newtab/"), harness);
+  ASSERT_TRUE(browse.has_value());
+  EXPECT_EQ(browse->destination, GURL("chrome://newtab/"));
+  EXPECT_TRUE(browse->closes_welcome);
+
+  const std::optional<WelcomeBrowserLink> harness_alias =
+      AdmittedWelcomeBrowserLink(GURL("magican://settings#harness-auth"),
+                                 harness);
+  ASSERT_TRUE(harness_alias.has_value());
+  EXPECT_EQ(harness_alias->destination, harness);
+  EXPECT_FALSE(harness_alias->closes_welcome);
+
+  const std::optional<WelcomeBrowserLink> harness_page =
+      AdmittedWelcomeBrowserLink(harness, harness);
+  ASSERT_TRUE(harness_page.has_value());
+  EXPECT_EQ(harness_page->destination, harness);
+  EXPECT_FALSE(harness_page->closes_welcome);
+
+  const GURL import = browser_import::ImportFromWelcomeUrl();
+  for (const GURL& alias : {GURL("magican://import/#from-welcome"),
+                            GURL(browser_import::kImportUrl),
+                            GURL("magican://import"), GURL("magican://import/"),
+                            import}) {
+    const std::optional<WelcomeBrowserLink> admitted =
+        AdmittedWelcomeBrowserLink(alias, harness);
+    ASSERT_TRUE(admitted.has_value()) << alias;
+    EXPECT_EQ(admitted->destination, import) << alias;
+    EXPECT_FALSE(admitted->closes_welcome) << alias;
+  }
+
+  for (const GURL& rejected :
+       {GURL("chrome://magican-setup/other"),
+        GURL("chrome://magican-setup/?q=1"),
+        GURL("chrome://magican-setup/#runtime"),
+        GURL(magican::setup::kRunSetupUrl),
+        GURL(magican::setup::kConnectSetupUrl),
+        GURL(magican::setup::kSetupAlias), GURL("chrome://settings/"),
+        GURL("https://example.test/"), GURL("javascript:alert(1)"),
+        GURL("chrome://newtab/other"),
+        browser_import::SafariImportFromWelcomeUrl(),
+        GURL("magican://import/#other"),
+        GURL("http://127.0.0.1:3002/settings"),
+        GURL("magican://settings#other"),
+        GURL("chrome://magican-setup.evil/")}) {
+    EXPECT_FALSE(AdmittedWelcomeBrowserLink(rejected, harness).has_value())
+        << rejected;
+  }
+  EXPECT_FALSE(AdmittedWelcomeBrowserLink(GURL(), harness).has_value());
+  EXPECT_FALSE(
+      AdmittedWelcomeBrowserLink(GURL("magican://settings#harness-auth"),
+                                 GURL())
+          .has_value());
 }
 
 TEST(WelcomePolicyTest, PreviewExcludesCurrentLiveOrigin) {

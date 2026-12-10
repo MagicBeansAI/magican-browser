@@ -5,7 +5,10 @@
 #ifndef CHROME_BROWSER_MAGICAN_WELCOME_WELCOME_POLICY_H_
 #define CHROME_BROWSER_MAGICAN_WELCOME_WELCOME_POLICY_H_
 
-class GURL;
+#include <optional>
+
+#include "url/gurl.h"
+
 class PrefRegistrySimple;
 class PrefService;
 
@@ -40,6 +43,18 @@ class FirstRunWelcomePolicy {
  private:
   bool forced_display_shown_ = false;
 };
+
+// A packaged Welcome user gesture may open one of these browser destinations.
+// New Tab closes Welcome. The checklist, harness settings, and import stay
+// beside it. Every other URL is rejected.
+struct WelcomeBrowserLink {
+  GURL destination;
+  bool closes_welcome = false;
+};
+
+std::optional<WelcomeBrowserLink> AdmittedWelcomeBrowserLink(
+    const GURL& target,
+    const GURL& harness_settings);
 
 bool IsIsolatedWelcomePreviewUrl(const GURL& preview, const GURL& live_ui);
 

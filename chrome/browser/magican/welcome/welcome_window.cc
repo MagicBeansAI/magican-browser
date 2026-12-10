@@ -17,7 +17,6 @@
 #include "base/supports_user_data.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/magican/common/headless_gate.h"
-#include "chrome/browser/magican/import/import_constants.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_policy.h"
 #include "chrome/browser/magican/welcome/welcome_ui.h"
@@ -56,9 +55,6 @@ namespace {
 
 constexpr char kWindowKey[] = "magican.welcome.window";
 constexpr char kContentsKey[] = "magican.welcome.contents";
-constexpr char kNewTabUrl[] = "chrome://newtab/";
-constexpr char kImportFromWelcomeAlias[] = "magican://import/#from-welcome";
-constexpr char kHarnessSettingsAlias[] = "magican://settings#harness-auth";
 bool preview_auto_opened = false;
 FirstRunWelcomePolicy first_run_policy;
 
@@ -312,40 +308,32 @@ class WelcomeWindow : public base::SupportsUserData::Data,
         current != GURL(kWelcomeImportResumeUrl)) {
       return;
     }
-    const bool browse = target == GURL(kNewTabUrl);
-    const GURL settings = HarnessSettingsUrl();
-    GURL destination;
-    if (browse) {
-      destination = GURL(kNewTabUrl);
-    } else if (target == GURL(kHarnessSettingsAlias) || target == settings) {
-      destination = settings;
-    } else if (target == GURL(kImportFromWelcomeAlias) ||
-               target == browser_import::ImportFromWelcomeUrl() ||
-               target == GURL(browser_import::kImportUrl) ||
-               target == GURL("magican://import") ||
-               target == GURL("magican://import/")) {
-      destination = browser_import::ImportFromWelcomeUrl();
-    } else {
+    std::optional<WelcomeBrowserLink> admitted =
+        AdmittedWelcomeBrowserLink(target, HarnessSettingsUrl());
+    if (!admitted) {
       return;
     }
+    GURL destination = std::move(admitted->destination);
+    const bool closes_welcome = admitted->closes_welcome;
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&WelcomeWindow::OpenBrowserLink,
                                   weak_factory_.GetWeakPtr(),
-                                  std::move(destination), browse));
+                                  std::move(destination), closes_welcome));
   }
 
-  void OpenBrowserLink(GURL destination, bool browse) {
+  void OpenBrowserLink(GURL destination, bool closes_welcome) {
     if (!profile_ || !IsPackaged()) {
       return;
     }
     NavigateParams params(profile_.get(), std::move(destination),
                           ui::PAGE_TRANSITION_LINK);
-    params.disposition = browse ? WindowOpenDisposition::kSwitchToTab
-                                : WindowOpenDisposition::kNewForegroundTab;
+    params.disposition = closes_welcome
+                             ? WindowOpenDisposition::kSwitchToTab
+                             : WindowOpenDisposition::kNewForegroundTab;
     params.window_action = NavigateParams::WindowAction::kShowWindow;
     params.user_gesture = true;
     Navigate(&params);
-    if (browse) {
+    if (closes_welcome) {
       Close();
     }
   }
