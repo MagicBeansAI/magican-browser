@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "base/metrics/histogram_functions.h"
+#include "build/branding_buildflags.h"
 #include "chrome/browser/infobars/confirm_infobar_creator.h"
 #include "chrome/browser/ui/pdf/infobar/pdf_infobar_controller.h"
 #include "chrome/common/buildflags.h"
@@ -46,10 +47,14 @@ infobars::InfoBarDelegate::InfoBarIdentifier PdfInfoBarDelegate::GetIdentifier()
 }
 
 const gfx::VectorIcon& PdfInfoBarDelegate::GetVectorIcon() const {
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
   return dark_mode() ? features::IsRoundedIconsEnabled()
                            ? omnibox::kChromeProductIcon
                            : omnibox::kProductChromeRefreshOldIcon
                      : vector_icons::kProductRefreshIcon;
+#else
+  return vector_icons::kProductRefreshIcon;
+#endif
 }
 
 std::u16string PdfInfoBarDelegate::GetMessageText() const {

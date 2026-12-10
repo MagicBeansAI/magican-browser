@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "base/types/pass_key.h"
+#include "build/branding_buildflags.h"
 #include "chrome/browser/infobars/confirm_infobar_creator.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt_prefs.h"
@@ -44,10 +45,14 @@ DefaultBrowserInfoBarDelegate::GetIdentifier() const {
 }
 
 const gfx::VectorIcon& DefaultBrowserInfoBarDelegate::GetVectorIcon() const {
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
   return dark_mode() ? features::IsRoundedIconsEnabled()
                            ? omnibox::kChromeProductIcon
                            : omnibox::kProductChromeRefreshOldIcon
                      : vector_icons::kProductRefreshIcon;
+#else
+  return vector_icons::kProductRefreshIcon;
+#endif
 }
 
 bool DefaultBrowserInfoBarDelegate::ShouldExpire(

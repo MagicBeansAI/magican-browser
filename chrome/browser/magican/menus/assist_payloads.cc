@@ -174,13 +174,14 @@ bool ShowsNotesItem(const content::ContextMenuParams& params) {
 ContextMenuLayout LayoutContextMenu(const content::ContextMenuParams& params,
                                     bool show_everyday_magic) {
   ContextMenuLayout layout;
-  layout.top_level_ask = ShowsAskItem(params);
+  const bool ask_about_page = ShowsAskPageItem(params);
+  layout.top_level_ask = ShowsAskItem(params) || ask_about_page;
   if (!params.selection_text.empty() && params.is_editable) {
     layout.submenu = {ContextMenuRow::kRewrite, ContextMenuRow::kShorten,
                       ContextMenuRow::kClarify, ContextMenuRow::kSaveToNotes};
   } else if (!params.selection_text.empty()) {
     layout.submenu = {ContextMenuRow::kSummarize, ContextMenuRow::kSaveToNotes};
-  } else if (ShowsAskPageItem(params)) {
+  } else if (ask_about_page) {
     layout.submenu = {ContextMenuRow::kAskPage, ContextMenuRow::kSummarizePage};
   }
   if (show_everyday_magic) {

@@ -59,6 +59,7 @@
 #include "chrome/browser/user_education/user_education_service.h"
 #include "chrome/browser/user_education/user_education_service_factory.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
@@ -3387,7 +3388,8 @@ class RenderViewContextMenuOrderTest : public RenderViewContextMenuPrefsTest {
         /*disabled_features=*/{
             lens::features::kLensStandalone, features::kMenuSimplification,
             features::kReadAnythingImprovedUi, features::kGlic,
-            sharing_hub::kDesktopScreenshots});
+            sharing_hub::kDesktopScreenshots,
+            chrome::features::kMagicanNativeAutomation});
   }
 
   void SetUp() override {
@@ -3460,6 +3462,33 @@ TEST_F(RenderViewContextMenuOrderTest, PageMenu_Order) {
           kSeparatorId, IDC_CONTENT_CONTEXT_GENERATE_QR_CODE, kSeparatorId,
           IDC_CONTENT_CONTEXT_TRANSLATE, kSeparatorId, IDC_VIEW_SOURCE,
           IDC_CONTENT_CONTEXT_INSPECTELEMENT));
+}
+
+TEST_F(RenderViewContextMenuOrderTest, MagicanActionsLeadPageAndSelectionMenus) {
+  base::test::ScopedFeatureList magican_features;
+  magican_features.InitAndEnableFeature(
+      chrome::features::kMagicanNativeAutomation);
+
+  for (int context : {MenuItem::PAGE, MenuItem::SELECTION}) {
+    SCOPED_TRACE(context);
+    content::ContextMenuParams params = CreateParams(context);
+    params.page_url = params.frame_url = GURL("https://www.example.com/");
+    params.frame_origin = url::Origin::Create(params.frame_url);
+    if (context == MenuItem::SELECTION) {
+      params.selection_text = u"highlighted text";
+    }
+    auto menu = CreateAndInitMenu(params);
+    const ui::MenuModel& model = menu->menu_model();
+    ASSERT_GE(model.GetItemCount(), 3u);
+    EXPECT_EQ(IDC_CONTENT_CONTEXT_MAGICAN_ASK, model.GetCommandIdAt(0));
+    EXPECT_EQ(IDC_CONTENT_CONTEXT_MAGICAN, model.GetCommandIdAt(1));
+    EXPECT_TRUE(model.GetIconAt(0).IsImage());
+    EXPECT_TRUE(model.GetIconAt(1).IsImage());
+    EXPECT_EQ(ui::MenuModel::TYPE_SEPARATOR, model.GetTypeAt(2));
+    if (context == MenuItem::SELECTION) {
+      EXPECT_TRUE(menu->IsItemPresent(IDC_CONTENT_CONTEXT_SEARCHWEBFOR));
+    }
+  }
 }
 
 TEST_F(RenderViewContextMenuOrderTest, SubframeMenu_Order) {

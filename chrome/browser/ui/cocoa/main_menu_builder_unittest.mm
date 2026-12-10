@@ -6,6 +6,7 @@
 
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/app/chrome_command_ids.h"
+#import "chrome/browser/app_controller_mac.h"
 #include "chrome/grit/generated_resources.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "testing/gtest_mac.h"
@@ -126,7 +127,7 @@ TEST(MainMenuBuilderTest, MagicanSettingsFollowsSettings) {
   // Command-Shift-Comma. Shift is folded into the "<" key equivalent.
   EXPECT_NSEQ(@"<", magican.keyEquivalent);
   EXPECT_EQ(NSEventModifierFlagCommand, magican.keyEquivalentModifierMask);
-  EXPECT_EQ(@selector(commandDispatch:), magican.action);
+  EXPECT_EQ(@selector(showMagicanSettings:), magican.action);
   EXPECT_NSEQ(@",", settings.keyEquivalent);
   EXPECT_EQ(NSEventModifierFlagCommand, settings.keyEquivalentModifierMask);
 

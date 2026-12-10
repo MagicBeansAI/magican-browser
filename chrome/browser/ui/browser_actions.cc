@@ -50,6 +50,7 @@
 #include "chrome/browser/ui/accelerator_table.h"
 #include "chrome/browser/ui/autofill/payments/payments_churned_users_bubble_controller.h"
 #include "chrome/browser/ui/bookmarks/bookmark_stats.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/page_action/page_action_icon_type.h"
 #include "chrome/browser/ui/page_info/about_this_site_icon.h"
@@ -199,6 +200,7 @@
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/grit/branded_strings.h"
+#include "chrome/grit/chrome_unscaled_resources.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/grit/theme_resources.h"
 #include "components/autofill/core/common/autofill_features.h"
@@ -257,6 +259,8 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/color/color_provider.h"
+#include "ui/gfx/color_utils.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/image/image_skia_operations.h"
 #include "ui/gfx/text_utils.h"
@@ -354,11 +358,30 @@ StatefulChromeMenuAction(actions::ActionItem::InvokeActionCallback callback,
                        actions::ActionPinnableState::kPinnable));
 }
 
+ui::ImageModel ThreadStarImage() {
+  constexpr int kSize = 20;
+  const gfx::Size size(kSize, kSize);
+  return ui::ImageModel::FromImageGenerator(
+      base::BindRepeating(
+          [](gfx::Size size, const ui::ColorProvider* colors) {
+            const bool dark =
+                colors && color_utils::IsDark(colors->GetColor(kColorToolbar));
+            const int resource_id = dark ? IDR_MAGICAN_THREAD_STAR_DARK
+                                         : IDR_MAGICAN_THREAD_STAR_LIGHT;
+            return gfx::ImageSkiaOperations::CreateResizedImage(
+                *ui::ResourceBundle::GetSharedInstance().GetImageSkiaNamed(
+                    resource_id),
+                skia::ImageOperations::RESIZE_BEST, size);
+          },
+          size),
+      size);
+}
+
 actions::ActionItem::ActionItemBuilder SidePanelAction(
     SidePanelEntryId id,
     int title_id,
     int tooltip_id,
-    const gfx::VectorIcon& icon,
+    ui::ImageModel image,
     actions::ActionId action_id,
     BrowserWindowInterface* bwi,
     bool is_pinnable) {
@@ -372,8 +395,21 @@ actions::ActionItem::ActionItemBuilder SidePanelAction(
       .SetActionId(action_id)
       .SetText(l10n_util::GetStringUTF16(title_id))
       .SetTooltipText(l10n_util::GetStringUTF16(tooltip_id))
-      .SetImage(ui::ImageModel::FromVectorIcon(icon, ui::kColorIcon))
+      .SetImage(std::move(image))
       .SetProperty(actions::kActionItemPinnableKey, pinnable_state);
+}
+
+actions::ActionItem::ActionItemBuilder SidePanelAction(
+    SidePanelEntryId id,
+    int title_id,
+    int tooltip_id,
+    const gfx::VectorIcon& icon,
+    actions::ActionId action_id,
+    BrowserWindowInterface* bwi,
+    bool is_pinnable) {
+  return SidePanelAction(id, title_id, tooltip_id,
+                         ui::ImageModel::FromVectorIcon(icon, ui::kColorIcon),
+                         action_id, bwi, is_pinnable);
 }
 
 const gfx::VectorIcon& GetLensOverlayHomeworkIcon(Profile* profile) {
@@ -850,11 +886,10 @@ void BrowserActions::InitializeSidePanelActions() {
       base::FeatureList::IsEnabled(
           chrome::features::kMagicanNativeAutomation)) {
     // The Thread toggle (design: Study 4 scene 03). Pinned by default under
-    // kMagicanPhase3 (toolbar_pref_names.cc); the Magican star, never the
-    // "AI" sparkle.
+    // kMagicanPhase3 (toolbar_pref_names.cc). Use the app's full-color mark.
     root_action_item_->AddChild(
         SidePanelAction(SidePanelEntryId::kMagican, IDS_MAGICAN_THREAD_TITLE,
-                        IDS_MAGICAN_THREAD_TOOLTIP, kMagicanStarIcon,
+                        IDS_MAGICAN_THREAD_TOOLTIP, ThreadStarImage(),
                         kActionSidePanelShowMagican, bwi,
                         /*is_pinnable=*/true)
             .Build());

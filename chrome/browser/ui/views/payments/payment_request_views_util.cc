@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "base/strings/utf_string_conversions.h"
+#include "build/branding_buildflags.h"
 #include "chrome/browser/ui/views/chrome_typography.h"
 #include "chrome/browser/ui/views/payments/payment_request_dialog_view_ids.h"
 #include "chrome/browser/ui/views/payments/payment_request_sheet_controller.h"
@@ -35,6 +36,7 @@
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point_f.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/gfx/paint_vector_icon.h"
 #include "ui/native_theme/native_theme.h"
 #include "ui/views/background.h"
@@ -59,9 +61,14 @@ class ChromeLogoImageView : public views::ImageView {
   ChromeLogoImageView() {
     SetCanProcessEventsWithinSubtree(false);
     SetTooltipText(l10n_util::GetStringUTF16(IDS_PRODUCT_NAME));
+#if !BUILDFLAG(GOOGLE_CHROME_BRANDING)
+    SetImageSize(gfx::Size(22, 22));
+    SetImage(ui::ImageModel::FromResourceId(IDR_PRODUCT_LOGO_32));
+#endif
   }
   ~ChromeLogoImageView() override = default;
 
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
   // views::ImageView:
   void OnThemeChanged() override {
     ImageView::OnThemeChanged();
@@ -71,6 +78,7 @@ class ChromeLogoImageView : public views::ImageView {
             ? IDR_PRODUCT_LOGO_NAME_22_WHITE
             : IDR_PRODUCT_LOGO_NAME_22));
   }
+#endif
 };
 
 BEGIN_METADATA(ChromeLogoImageView)

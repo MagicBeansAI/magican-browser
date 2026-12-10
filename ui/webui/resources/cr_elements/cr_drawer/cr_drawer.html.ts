@@ -14,8 +14,10 @@ export function getHtml(this: CrDrawerElement) {
     <div class="drawer-header">
       <slot name="header-icon">
         <picture>
+<if expr="_google_chrome">
           <source media="(prefers-color-scheme: dark)"
               srcset="//resources/images/chrome_logo_dark.svg">
+</if>
           <img id="product-logo"
               srcset="chrome://theme/current-channel-logo@1x 1x,
                       chrome://theme/current-channel-logo@2x 2x"

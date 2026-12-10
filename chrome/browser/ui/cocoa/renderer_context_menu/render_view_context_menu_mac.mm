@@ -196,14 +196,23 @@ void RenderViewContextMenuMac::InitToolkitMenu() {
     // In case the user has selected a word that triggers spelling suggestions,
     // show the dictionary lookup under the group that contains the command to
     // “Add to Dictionary” or “Remove from Dictionary”.
-    const std::optional<size_t> index_opt =
+    std::optional<size_t> preceding_section =
         menu_model_.GetIndexOfCommandId(IDC_SPELLCHECK_ADD_TO_DICTIONARY);
-    size_t index = index_opt.value_or(0);
-    if (index_opt.has_value()) {
-      while (menu_model_.GetTypeAt(index) != ui::MenuModel::TYPE_SEPARATOR) {
-        index++;
+    if (!preceding_section) {
+      // Keep the dictionary lookup below the leading Magican section.
+      preceding_section =
+          menu_model_.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_ASK);
+    }
+    size_t index = preceding_section.value_or(0);
+    if (preceding_section) {
+      while (index < menu_model_.GetItemCount() &&
+             menu_model_.GetTypeAt(index) != ui::MenuModel::TYPE_SEPARATOR) {
+        ++index;
       }
-      ++index;  // Place it below the separator.
+      if (index == menu_model_.GetItemCount()) {
+        menu_model_.InsertSeparatorAt(index, ui::NORMAL_SEPARATOR);
+      }
+      ++index;
     }
 
     if (!user_added_word_.empty() && params_.misspelled_word.empty()) {

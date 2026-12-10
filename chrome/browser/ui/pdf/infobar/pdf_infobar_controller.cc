@@ -14,6 +14,7 @@
 #include "base/path_service.h"
 #include "base/strings/cstring_view.h"
 #include "base/task/thread_pool.h"
+#include "build/branding_buildflags.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/infobars/browser_infobar_manager.h"
 #include "chrome/browser/infobars/infobar_features.h"
@@ -173,9 +174,11 @@ void PdfInfoBarController::RegisterInfoBarSpec() {
           infobars::InfoBarDelegate::PDF_INFOBAR_DELEGATE)
           .SetMessageText(l10n_util::GetStringUTF16(IDS_PDF_INFOBAR_TEXT))
           .SetIcon(vector_icons::kProductRefreshIcon)
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
           .SetDarkModeIcon(features::IsRoundedIconsEnabled()
                                ? omnibox::kChromeProductIcon
                                : omnibox::kProductChromeRefreshOldIcon)
+#endif
           .SetScope(infobars::InfoBarScope::kTab)
           .AddOkButton(l10n_util::GetStringUTF16(
                            IDS_DEFAULT_BROWSER_INFOBAR_OK_BUTTON_LABEL),

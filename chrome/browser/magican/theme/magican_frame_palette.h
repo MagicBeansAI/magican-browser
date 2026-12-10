@@ -43,7 +43,6 @@ struct FramePalette {
 
 // Toolbar marks are derived from the baked frame in each appearance.
 struct FrameToolbarColors {
-  SkColor thread_icon;
   SkColor thread_ink_drop;
   SkColor divider;
 };

@@ -10,24 +10,27 @@
 #include "base/feature_list.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
-#include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/magican/menus/assist_payloads.h"
 #include "chrome/browser/magican/menus/menu_actions.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/grit/chrome_unscaled_resources.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/renderer_context_menu/render_view_context_menu_proxy.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "skia/ext/image_operations.h"
 #include "ui/base/base_window.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
-#include "ui/color/color_id.h"
+#include "ui/base/resource/resource_bundle.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
+#include "ui/gfx/image/image_skia_operations.h"
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
@@ -43,8 +46,12 @@ namespace {
 constexpr int kStarDip = 16;
 
 ui::ImageModel StarIcon() {
-  return ui::ImageModel::FromVectorIcon(kMagicanStarIcon, ui::kColorMenuIcon,
-                                        kStarDip);
+  // Cocoa's legacy context-menu scheme only shows raster icons.
+  return ui::ImageModel::FromImageSkia(
+      gfx::ImageSkiaOperations::CreateResizedImage(
+          *ui::ResourceBundle::GetSharedInstance().GetImageSkiaNamed(
+              IDR_MAGICAN_THREAD_STAR_LIGHT),
+          skia::ImageOperations::RESIZE_BEST, gfx::Size(kStarDip, kStarDip)));
 }
 
 bool UsableProfile(content::BrowserContext* context) {
@@ -242,12 +249,12 @@ void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
       ask_document_ = frame->GetWeakDocumentPtr();
     }
   }
-  proxy_->AddSeparator();
+  const ui::ImageModel star = StarIcon();
   if (layout.top_level_ask) {
     top_level_ask_ = true;
     proxy_->AddMenuItemWithIcon(
         IDC_CONTENT_CONTEXT_MAGICAN_ASK,
-        l10n_util::GetStringUTF16(IDS_CONTENT_CONTEXT_MAGICAN_ASK), StarIcon());
+        l10n_util::GetStringUTF16(IDS_CONTENT_CONTEXT_MAGICAN_ASK), star);
   }
   if (!layout.submenu.empty()) {
     for (const ContextMenuRow row : layout.submenu) {
@@ -265,8 +272,9 @@ void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
     }
     proxy_->AddSubMenuWithStringIdAndIcon(IDC_CONTENT_CONTEXT_MAGICAN,
                                           IDS_CONTENT_CONTEXT_MAGICAN,
-                                          &submenu_model_, StarIcon());
+                                          &submenu_model_, star);
   }
+  proxy_->AddSeparator();
 }
 
 bool MagicanMenuObserver::IsCommandIdSupported(int command_id) {
@@ -339,6 +347,10 @@ void MagicanMenuObserver::ExecuteCommand(int command_id) {
   if (command_id == IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC) {
     ToggleEverydayMagicFromMenu(proxy_->GetBrowserContext());
     return;
+  }
+  if (command_id == IDC_CONTENT_CONTEXT_MAGICAN_ASK &&
+      ShowsAskPageItem(*params_)) {
+    command_id = IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE;
   }
   MenuClick click;
   click.selection_text = params_->selection_text;

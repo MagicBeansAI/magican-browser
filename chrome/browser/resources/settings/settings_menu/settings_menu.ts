@@ -89,6 +89,8 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
   }
 
   accessor collapsed: boolean = false;
+  protected readonly magicanSettingsUrl_ =
+      loadTimeData.getString('magicanSettingsUrl');
   protected accessor pageVisibility_: PageVisibility|undefined = pageVisibility;
   private accessor showAiPage_: boolean = loadTimeData.getBoolean('showAiPage');
 
@@ -106,7 +108,7 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
 
   override currentRouteChanged(newRoute: Route) {
     // Focus the initially selected path.
-    const anchors = this.shadowRoot.querySelectorAll('a');
+    const anchors = this.shadowRoot.querySelectorAll('a:not(.direct-link)');
     for (let i = 0; i < anchors.length; ++i) {
       // Purposefully grabbing the 'href' attribute and not the property.
       const pathname = anchors[i].getAttribute('href')!;
@@ -133,7 +135,7 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
    * accessibility purposes, taps are handled separately.
    */
   protected onLinkClick_(event: Event) {
-    if ((event.target as HTMLElement).matches('a:not(#extensionsLink)')) {
+    if ((event.target as HTMLElement).matches('a:not(.direct-link)')) {
       event.preventDefault();
     }
   }

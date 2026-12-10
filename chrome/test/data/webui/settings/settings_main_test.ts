@@ -30,6 +30,19 @@ suite('MainPageTests', function() {
     settingsMain.remove();
   });
 
+  test('magicanSettingsLinkOnSettingsHome', async function() {
+    await settingsMain.updateComplete;
+    const row = settingsMain.shadowRoot.querySelector('#magicanSettingsRow');
+    assertEquals(
+        loadTimeData.getString('magicanSettingsUrl'),
+        row?.getAttribute('href') ?? '');
+
+    Router.getInstance().navigateTo(routes.APPEARANCE);
+    await settingsMain.updateComplete;
+    assertEquals(
+        null, settingsMain.shadowRoot.querySelector('#magicanSettingsRow'));
+  });
+
   test('searchContents() triggers SearchManager', async function() {
     flush();
 

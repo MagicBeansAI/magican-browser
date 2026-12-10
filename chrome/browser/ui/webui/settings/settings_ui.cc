@@ -103,6 +103,7 @@
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
+#include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/grit/settings_resources.h"
 #include "chrome/grit/settings_resources_map.h"
@@ -154,6 +155,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
+#include "content/public/browser/webui_config_map.h"
 #include "content/public/common/content_features.h"
 #include "crypto/crypto_buildflags.h"
 #include "device/vr/buildflags/buildflags.h"
@@ -165,6 +167,7 @@
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/webui/tracked_element/tracked_element_handler_document_singleton.h"
 #include "ui/webui/webui_util.h"
+#include "url/gurl.h"
 
 #if !BUILDFLAG(OPTIMIZE_WEBUI)
 #include "chrome/grit/settings_shared_resources.h"
@@ -269,6 +272,15 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   html_source->OverrideContentSecurityPolicy(
       network::mojom::CSPDirectiveName::WorkerSrc,
       "worker-src blob: chrome://resources 'self';");
+  const bool has_magican_settings =
+      content::WebUIConfigMap::GetInstance().GetConfig(
+          profile, GURL(chrome::kChromeUIMagicanSettingsURL));
+  html_source->AddString("magicanSettingsUrl",
+                         has_magican_settings
+                             ? chrome::kChromeUIMagicanSettingsURL
+                             : "");
+  html_source->AddLocalizedString("magicanSettingsLink",
+                                  IDS_MAGICAN_BROWSER_SETTINGS_LINK);
 
   AddSettingsPageUIHandler(std::make_unique<AppearanceHandler>(web_ui));
 

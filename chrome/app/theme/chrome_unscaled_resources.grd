@@ -157,6 +157,10 @@
         <include name="IDR_LINUX_ILLUSTRATION" file="crostini/linux_illustration_2x.png" type="BINDATA" />
         <include name="IDR_LINUX_SUCCESS_ILLUSTRATION" file="crostini/linux_success_illustration.svg" type="BINDATA" />
       </if>
+      <if expr="not is_android">
+        <include name="IDR_MAGICAN_THREAD_STAR_LIGHT" file="magican/thread_star_light.png" type="BINDATA" />
+        <include name="IDR_MAGICAN_THREAD_STAR_DARK" file="magican/thread_star_dark.png" type="BINDATA" />
+      </if>
     </includes>
   </release>
 </grit>

@@ -11,6 +11,7 @@
 #include "base/containers/span.h"
 #include "base/metrics/histogram_functions.h"
 #include "build/build_config.h"
+#include "build/branding_buildflags.h"
 #include "chrome/browser/infobars/confirm_infobar_creator.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/grit/branded_strings.h"
@@ -54,10 +55,14 @@ infobars::InfoBarDelegate::InfoBarIdentifier PinInfoBarDelegate::GetIdentifier()
 }
 
 const gfx::VectorIcon& PinInfoBarDelegate::GetVectorIcon() const {
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
   return dark_mode() ? features::IsRoundedIconsEnabled()
                            ? omnibox::kChromeProductIcon
                            : omnibox::kProductChromeRefreshOldIcon
                      : vector_icons::kProductRefreshIcon;
+#else
+  return vector_icons::kProductRefreshIcon;
+#endif
 }
 
 std::u16string PinInfoBarDelegate::GetMessageText() const {

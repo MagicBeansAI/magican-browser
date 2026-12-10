@@ -1695,6 +1695,8 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
     enable = YES;
   } else if (action == @selector(showPreferences:)) {
     enable = canOpenNewBrowser;
+  } else if (action == @selector(showMagicanSettings:)) {
+    enable = canOpenNewBrowser && ![self keyWindowIsModal];
   } else if (action == @selector(orderFrontStandardAboutPanel:)) {
     enable = canOpenNewBrowser;
   } else if (action == @selector(toggleConfirmToQuit:)) {
@@ -2200,6 +2202,12 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
     chrome::ShowSettings(browser);
   } else {
     chrome::OpenOptionsWindow(profile);
+  }
+}
+
+- (IBAction)showMagicanSettings:(id)sender {
+  if ([self canOpenNewBrowser] && ![self keyWindowIsModal]) {
+    [self commandDispatch:sender];
   }
 }
 

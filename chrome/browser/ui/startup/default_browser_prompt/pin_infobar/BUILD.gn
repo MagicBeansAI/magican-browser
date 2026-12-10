@@ -34,6 +34,7 @@ source_set("impl") {
   ]
   deps = [
     ":pin_infobar",
+    "//build:branding_buildflags",
     "//chrome/app:branded_strings",
     "//chrome/browser:browser_process",
     "//chrome/browser/infobars",

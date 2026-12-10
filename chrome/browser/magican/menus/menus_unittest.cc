@@ -347,12 +347,12 @@ TEST(MagicanMenusTest, HybridEmptyFieldIsAskPlusEverydayMagic) {
   ExpectLayout(LayoutContextMenu(params, false), true, {});
 }
 
-TEST(MagicanMenusTest, HybridPageHasNoTopLevelAsk) {
+TEST(MagicanMenusTest, HybridPageHasTopLevelAsk) {
   content::ContextMenuParams params = PageParams("https://example.com/");
-  ExpectLayout(LayoutContextMenu(params, true), false,
+  ExpectLayout(LayoutContextMenu(params, true), true,
                {ContextMenuRow::kAskPage, ContextMenuRow::kSummarizePage,
                 ContextMenuRow::kSeparator, ContextMenuRow::kEverydayMagic});
-  ExpectLayout(LayoutContextMenu(params, false), false,
+  ExpectLayout(LayoutContextMenu(params, false), true,
                {ContextMenuRow::kAskPage, ContextMenuRow::kSummarizePage});
 }
 

@@ -1317,6 +1317,8 @@ bool RenderViewContextMenu::IsInProgressiveWebApp() const {
 }
 
 void RenderViewContextMenu::InitMenu() {
+  AppendMagicanItems();
+
   RenderViewContextMenuBase::InitMenu();
 
   MaybeAppendGlicSmartSuggestionItem();
@@ -1538,10 +1540,6 @@ void RenderViewContextMenu::InitMenu() {
 
   extension_items_.set_smart_text_selection_enabled(
       supports_smart_text_selection);
-
-  // Magican's native port of its extension's items, where extension items
-  // go.
-  AppendMagicanItems();
 
   if (content_type_->SupportsGroup(
           ContextMenuContentType::ITEM_GROUP_ALL_EXTENSION)) {

@@ -80,6 +80,7 @@
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
+#include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/account_id/account_id.h"
@@ -801,10 +802,7 @@ IN_PROC_BROWSER_TEST_F(AppControllerFirstRunBrowserTest,
   EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), 1u);
 }
 
-// The menu aims a tab at magican://settings. An unbundled build has no
-// packaged document, so the load can finish with ERR_FAILED. The pending
-// entry, or the committed entry once that load has settled, still carries
-// the virtual URL. This does not require the document to load.
+// The new window can be reported before its Settings tab has committed.
 content::NavigationEntry* MagicanSettingsNavigationTarget(
     content::WebContents* tab) {
   content::NavigationController& controller = tab->GetController();
@@ -824,11 +822,14 @@ IN_PROC_BROWSER_TEST_F(AppControllerFirstRunBrowserTest,
   NSMenu* app_menu = [[NSApp.mainMenu itemWithTag:IDC_CHROME_MENU] submenu];
   NSMenuItem* item = [app_menu itemWithTag:IDC_MAGICAN_SETTINGS];
   ASSERT_TRUE(item);
-  ASSERT_EQ(@selector(commandDispatch:), item.action);
+  ASSERT_EQ(@selector(showMagicanSettings:), item.action);
+  ASSERT_EQ(app_controller, item.target);
+  [app_menu update];
+  EXPECT_TRUE(item.enabled);
   EXPECT_TRUE([app_controller validateUserInterfaceItem:item]);
 
   ui_test_utils::BrowserCreatedObserver created;
-  [app_controller commandDispatch:item];
+  ASSERT_TRUE([NSApp sendAction:item.action to:item.target from:item]);
   BrowserWindowInterface* opened = created.Wait();
   EXPECT_EQ(opened->GetType(), BrowserWindowInterface::Type::TYPE_NORMAL);
 
@@ -837,7 +838,7 @@ IN_PROC_BROWSER_TEST_F(AppControllerFirstRunBrowserTest,
   ASSERT_TRUE(tab);
   content::NavigationEntry* entry = MagicanSettingsNavigationTarget(tab);
   ASSERT_TRUE(entry);
-  EXPECT_EQ(GURL("magican://settings"), entry->GetVirtualURL());
+  EXPECT_EQ(GURL(chrome::kChromeUIMagicanSettingsURL), entry->GetVirtualURL());
   if (ProfilePicker::IsOpen()) {
     ProfilePicker::Hide();
   }
@@ -1699,10 +1700,13 @@ IN_PROC_BROWSER_TEST_F(AppControllerMainMenuBrowserTest,
   NSMenu* app_menu = [[NSApp.mainMenu itemWithTag:IDC_CHROME_MENU] submenu];
   NSMenuItem* item = [app_menu itemWithTag:IDC_MAGICAN_SETTINGS];
   ASSERT_TRUE(item);
+  ASSERT_EQ(app_controller, item.target);
+  [app_menu update];
+  EXPECT_TRUE(item.enabled);
   EXPECT_TRUE([app_controller validateUserInterfaceItem:item]);
 
   ui_test_utils::BrowserCreatedObserver created;
-  [app_controller commandDispatch:item];
+  ASSERT_TRUE([NSApp sendAction:item.action to:item.target from:item]);
   BrowserWindowInterface* opened = created.Wait();
   EXPECT_EQ(opened->GetType(), BrowserWindowInterface::Type::TYPE_NORMAL);
   EXPECT_NE(opened, popup);
@@ -1713,7 +1717,7 @@ IN_PROC_BROWSER_TEST_F(AppControllerMainMenuBrowserTest,
   ASSERT_TRUE(tab);
   content::NavigationEntry* entry = MagicanSettingsNavigationTarget(tab);
   ASSERT_TRUE(entry);
-  EXPECT_EQ(GURL("magican://settings"), entry->GetVirtualURL());
+  EXPECT_EQ(GURL(chrome::kChromeUIMagicanSettingsURL), entry->GetVirtualURL());
 }
 
 }  // namespace

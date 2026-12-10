@@ -51,7 +51,7 @@ source_set("menus") {
   deps = [
     "//chrome/app:command_ids",
     "//chrome/app:generated_resources",
-    "//chrome/app/vector_icons",
+    "//chrome/app/theme:chrome_unscaled_resources_grit",
     "//chrome/browser:browser_process",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
@@ -68,7 +68,6 @@ source_set("menus") {
     "//skia",
     "//third_party/blink/public:blink_headers",
     "//ui/base",
-    "//ui/color",
     "//ui/gfx",
     "//ui/menus",
     "//ui/gfx/codec",

@@ -18,6 +18,29 @@
   margin-bottom: 10px;
 }
 
+#magicanSettingsRow {
+  background: var(--cr-card-background-color);
+  border-radius: var(--cr-card-border-radius);
+  box-shadow: var(--cr-card-shadow);
+  color: var(--cr-primary-text-color);
+  justify-content: space-between;
+  margin-block: 16px;
+  text-decoration: none;
+}
+
+#magicanSettingsRow:hover {
+  background: var(--cr-hover-background-color);
+}
+
+#magicanSettingsRow:focus-visible {
+  outline: 2px solid var(--cr-focus-outline-color);
+  outline-offset: 2px;
+}
+
+:host-context([dir='rtl']) #magicanSettingsRow cr-icon {
+  transform: scaleX(-1);
+}
+
 managed-footnote {
   border-top: none;
   /* margin-bottom is needed to compensate for the next element's 21px
