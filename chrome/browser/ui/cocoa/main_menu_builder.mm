@@ -433,7 +433,7 @@ NSMenuItem* BuildBookmarksMenu(NSApplication* nsapp,
   }
 
   const int bookmarks_manager_string_id =
-      features::IsMenuSimplificationEnabled() ? IDS_BOOKMARK_MANAGER_V2_MAC
+      ::features::IsMenuSimplificationEnabled() ? IDS_BOOKMARK_MANAGER_V2_MAC
                                               : IDS_BOOKMARK_MANAGER_MAC;
   // clang-format off
   NSMenuItem* item =

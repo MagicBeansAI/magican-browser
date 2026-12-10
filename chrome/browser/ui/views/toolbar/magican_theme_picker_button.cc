@@ -268,8 +268,8 @@ void ThemePickerButton::OnThemeChanged() {
   SchedulePaint();
 }
 
-void ThemePickerButton::OnPaint(gfx::Canvas* canvas) {
-  ToolbarButton::OnPaint(canvas);
+void ThemePickerButton::PaintButtonContents(gfx::Canvas* canvas) {
+  ToolbarButton::PaintButtonContents(canvas);
   const gfx::Point center = GetLocalBounds().CenterPoint();
   const float pulse = static_cast<float>(
       std::sin(std::numbers::pi * breathe_.GetCurrentValue()));
@@ -345,11 +345,19 @@ void ThemePickerButton::MaybeBreathe() {
   }
 }
 
-void ThemePickerButton::AnimationProgressed(const gfx::Animation*) {
+void ThemePickerButton::AnimationProgressed(const gfx::Animation* animation) {
+  if (animation != &breathe_ && animation != &swap_) {
+    ToolbarButton::AnimationProgressed(animation);
+    return;
+  }
   SchedulePaint();
 }
 
-void ThemePickerButton::AnimationEnded(const gfx::Animation*) {
+void ThemePickerButton::AnimationEnded(const gfx::Animation* animation) {
+  if (animation != &breathe_ && animation != &swap_) {
+    ToolbarButton::AnimationEnded(animation);
+    return;
+  }
   SchedulePaint();
 }
 

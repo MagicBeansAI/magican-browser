@@ -22,8 +22,9 @@ namespace magican::theme {
 
 class ThemePickerBubble;
 
+// views::Button is already a gfx::AnimationDelegate; the breathe and swap
+// animations report through its overrides below.
 class ThemePickerButton final : public ToolbarButton,
-                                public gfx::AnimationDelegate,
                                 public views::WidgetObserver {
   METADATA_HEADER(ThemePickerButton, ToolbarButton)
 
@@ -36,7 +37,7 @@ class ThemePickerButton final : public ToolbarButton,
  private:
   gfx::Size CalculatePreferredSize(
       const views::SizeBounds& available_size) const override;
-  void OnPaint(gfx::Canvas* canvas) override;
+  void PaintButtonContents(gfx::Canvas* canvas) override;
   void OnThemeChanged() override;
   void AddedToWidget() override;
   void RemovedFromWidget() override;

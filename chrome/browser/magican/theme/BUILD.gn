@@ -35,6 +35,17 @@ source_set("palette") {
   deps = [ "//ui/gfx:color_utils" ]
 }
 
+source_set("picker_feature") {
+  sources = [
+    "theme_picker_feature.cc",
+    "theme_picker_feature.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/common:magican_features",
+  ]
+}
+
 if (is_mac) {
   source_set("preview") {
     sources = [

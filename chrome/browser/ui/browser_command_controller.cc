@@ -42,6 +42,7 @@
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/theme/theme_picker_feature.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -218,7 +219,6 @@ using WebExposedIsolationLevel = content::WebExposedIsolationLevel;
 DEFINE_USER_DATA(chrome::BrowserCommandController);
 
 #if BUILDFLAG(IS_MAC)
-#include "chrome/common/magican_features.h"
 #endif
 
 namespace chrome {
@@ -2242,8 +2242,7 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
       IsShowingMainUI() &&
           browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
           profile()->IsRegularProfile() && !profile()->IsOffTheRecord() &&
-          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
-          base::FeatureList::IsEnabled(chrome::features::kMagicanThemePicker));
+          magican::theme::IsThemePickerFeatureEnabled());
 #endif
 
   if (!IsShowingMainUI()) {
