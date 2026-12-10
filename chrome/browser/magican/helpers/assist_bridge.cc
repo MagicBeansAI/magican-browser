@@ -39,4 +39,19 @@ std::optional<Message> MakeAssistGenerateEvent(std::string_view command,
           .Set("prompt", prompt)};
 }
 
+std::optional<std::string> PresentationToDispatch(std::string_view current,
+                                                 std::string_view requested) {
+  const std::string current_id =
+      base::TrimWhitespaceASCII(current, base::TRIM_ALL);
+  const std::string requested_id =
+      base::TrimWhitespaceASCII(requested, base::TRIM_ALL);
+  if (current_id.empty()) {
+    return std::nullopt;
+  }
+  if (!requested_id.empty() && requested_id != current_id) {
+    return std::nullopt;
+  }
+  return current_id;
+}
+
 }  // namespace magican::helpers

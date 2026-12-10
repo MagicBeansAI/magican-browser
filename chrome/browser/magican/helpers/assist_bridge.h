@@ -37,6 +37,12 @@ std::optional<Message> MakeAssistGenerateEvent(std::string_view command,
                                                std::string_view personality,
                                                std::string_view prompt);
 
+// `requested` is the presentation the page captured before it awaited the
+// bridge. An empty request keeps `current`. A different id must not dispatch
+// on the surface's newer presentation.
+std::optional<std::string> PresentationToDispatch(std::string_view current,
+                                                 std::string_view requested);
+
 }  // namespace magican::helpers
 
 #endif  // CHROME_BROWSER_MAGICAN_HELPERS_ASSIST_BRIDGE_H_

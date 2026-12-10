@@ -2214,12 +2214,25 @@ void NoteAssistMenuOpen(bool open);
   NSString* personality =
       base::apple::ObjCCast<NSString>(request[@"personality"]);
   NSString* prompt = base::apple::ObjCCast<NSString>(request[@"userPrompt"]);
+  NSString* requested_presentation =
+      base::apple::ObjCCast<NSString>(request[@"presentationId"]);
+  std::string requested_id;
+  if (requested_presentation) {
+    requested_id = base::SysNSStringToUTF8(requested_presentation);
+  }
+  // Compare the id the page captured before its await. Do not stamp a newer
+  // surface presentation onto a late request.
+  const auto presentation = magican::helpers::PresentationToDispatch(
+      base::SysNSStringToUTF8(_assistPresentation), requested_id);
+  if (!presentation) {
+    reply(nil, @"This Assist presentation ended.");
+    return;
+  }
   const auto id = base::Uuid::GenerateRandomV4().AsLowercaseString();
   auto event = magican::helpers::MakeAssistGenerateEvent(
       "invoke_contextual_assist_action", base::SysNSStringToUTF8(_lease),
-      base::SysNSStringToUTF8(_assistPresentation), id,
-      base::SysNSStringToUTF8(action), base::SysNSStringToUTF8(personality),
-      base::SysNSStringToUTF8(prompt));
+      *presentation, id, base::SysNSStringToUTF8(action),
+      base::SysNSStringToUTF8(personality), base::SysNSStringToUTF8(prompt));
   if (!event) {
     reply(nil, @"Invalid Assist action.");
     return;
