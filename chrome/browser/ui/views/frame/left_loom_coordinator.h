@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_FRAME_LEFT_LOOM_COORDINATOR_H_
 #define CHROME_BROWSER_UI_VIEWS_FRAME_LEFT_LOOM_COORDINATOR_H_
 
+#include <string_view>
+
 namespace magican {
 
 // Owns the dock choice for one browser window. The tab strip controller owns
@@ -12,6 +14,7 @@ namespace magican {
 class LeftLoomCoordinator {
  public:
   enum class Dock { kNone, kLoom, kTabs };
+  enum class Motion { kFull, kCalm, kStill };
 
   static constexpr int kFoldedWidth = 58;
   static constexpr int kDefaultWidth = 262;
@@ -24,14 +27,26 @@ class LeftLoomCoordinator {
   void RequestTabsCollapse(bool collapse);
   void RequestLoomExpansion(bool expanded);
   void SetPreferredWidth(int width);
+  bool RestoreDock(std::string_view choice);
+  const char* DockForSession() const;
   void SetLoomPeeking(bool peeking) { loom_peeking_ = peeking; }
+  void SetPeekProgress(double progress) { peek_progress_ = progress; }
+  void SetDockProgress(int start_width, double progress) {
+    dock_start_width_ = start_width;
+    dock_progress_ = progress;
+  }
+  void SetMotion(Motion motion) { motion_ = motion; }
+  Motion motion() const { return motion_; }
   bool IsLoomPeeking() const { return loom_peeking_; }
+  void SetThreadOnLeft(bool on_left) { thread_on_left_ = on_left; }
+  bool IsThreadOnLeft() const { return thread_on_left_; }
 
   bool loom_available() const { return loom_available_; }
   Dock dock() const { return dock_; }
   int preferred_width() const { return preferred_width_; }
   bool ShouldFoldTabs() const {
-    return loom_available_ && tabs_enabled_ && dock_ != Dock::kTabs;
+    return loom_available_ && tabs_enabled_ && dock_ != Dock::kTabs &&
+           !(thread_on_left_ && dock_ == Dock::kLoom);
   }
 
   // The hard page minimum controls whether even the folded rail fits. The
@@ -45,7 +60,12 @@ class LeftLoomCoordinator {
   bool loom_available_ = false;
   bool tabs_enabled_ = false;
   bool loom_peeking_ = false;
+  bool thread_on_left_ = false;
   int preferred_width_ = kDefaultWidth;
+  int dock_start_width_ = kFoldedWidth;
+  double dock_progress_ = 1.0;
+  double peek_progress_ = 0.0;
+  Motion motion_ = Motion::kFull;
 };
 
 }  // namespace magican

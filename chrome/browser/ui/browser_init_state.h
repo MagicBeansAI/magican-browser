@@ -92,6 +92,10 @@ class BrowserInitState {
     return initial_focused_tab_group_id_;
   }
 
+  static constexpr char kLeftLoomDockKey[] = "magican.left_loom_dock";
+  const std::string& left_loom_dock() const { return left_loom_dock_; }
+  void SetLeftLoomDock(std::string dock);
+
   bool omit_from_session_restore() const { return omit_from_session_restore_; }
   bool should_trigger_session_restore() const {
     return should_trigger_session_restore_;
@@ -127,6 +131,7 @@ class BrowserInitState {
   const std::optional<int> initial_vertical_tab_strip_uncollapsed_width_;
   const std::optional<tab_groups::TabGroupId> initial_focused_tab_group_id_;
 
+  std::string left_loom_dock_;
   ui::ScopedUnownedUserData<BrowserInitState> scoped_unowned_user_data_;
 };
 

@@ -18,7 +18,15 @@ class NavigationThrottleRegistry;
 
 namespace magican {
 
-enum class LeftLoomDocumentEvent { kUnavailable, kReady, kExpand, kFold };
+enum class LeftLoomDocumentEvent {
+  kUnavailable,
+  kReady,
+  kExpand,
+  kFold,
+  kFullMotion,
+  kCalmMotion,
+  kStillMotion,
+};
 
 // Creates one packaged Loom document for its window. The callback is scoped
 // to this WebContents and changes only browser chrome presentation.

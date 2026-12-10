@@ -32,8 +32,9 @@ class RailHoverDwell {
         (near_inside_edge && elapsed <= base::Milliseconds(200))) {
       return false;
     }
-    return samples_ >= 3 &&
-           static_cast<double>(std::abs(x - start_x_)) / elapsed.InMilliseconds() < 0.25;
+    return samples_ >= 3 && static_cast<double>(std::abs(x - start_x_)) /
+                                    elapsed.InMilliseconds() <
+                                0.25;
   }
 
  private:

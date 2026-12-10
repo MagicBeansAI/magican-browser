@@ -1366,6 +1366,11 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
     params.creation_source =
         BrowserWindowCreateParams::CreationSource::kSessionRestore;
 
+    if (auto dock = extra_data.find(BrowserInitState::kLeftLoomDockKey);
+        dock != extra_data.end()) {
+      params.left_loom_dock = dock->second;
+    }
+
     if (extra_data.contains(
             tabs::VerticalTabStripStateController::kCollapsedKey)) {
       params.vertical_tab_strip_collapsed =

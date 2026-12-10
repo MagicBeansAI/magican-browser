@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/common/magican_features.h"
@@ -50,6 +51,29 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, DedicatedViewConfinesItsDocument) {
     EXPECT_FALSE(observer.last_navigation_succeeded());
     EXPECT_EQ(contents->GetLastCommittedURL(), before);
   }
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, LoomPeekKeepsPageBounds) {
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser());
+  ASSERT_TRUE(view);
+  auto* loom = view->left_loom_rail_for_testing();
+  ASSERT_TRUE(loom);
+  auto* contents = loom->web_contents();
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  ASSERT_TRUE(content::ExecJs(contents, "location.replace('#ready/still');"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return loom->GetVisible(); }));
+  ASSERT_TRUE(content::ExecJs(contents, "location.replace('#fold/still');"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return loom->width() == 58; }));
+  const auto before = view->GetContentsView()->bounds();
+
+  view->SetLeftLoomPeekForTesting(true);
+  ASSERT_TRUE(base::test::RunUntil([&] { return loom->width() > 58; }));
+  EXPECT_EQ(before, view->GetContentsView()->bounds());
+
+  view->SetLeftLoomPeekForTesting(false);
+  ASSERT_TRUE(base::test::RunUntil([&] { return loom->width() == 58; }));
+  EXPECT_EQ(before, view->GetContentsView()->bounds());
 }
 
 }  // namespace

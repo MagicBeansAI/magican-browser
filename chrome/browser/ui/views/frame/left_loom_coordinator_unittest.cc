@@ -86,6 +86,7 @@ TEST(LeftLoomCoordinatorTest, PeekPreservesReservedWidth) {
   EXPECT_EQ(reserved, 58);
 
   coordinator.SetLoomPeeking(true);
+  coordinator.SetPeekProgress(1.0);
   EXPECT_EQ(coordinator.dock(), Dock::kTabs);
   EXPECT_EQ(coordinator.ReservedWidth(840, 200), reserved);
   EXPECT_EQ(coordinator.PaintedWidth(reserved, 840), 262);
@@ -93,7 +94,49 @@ TEST(LeftLoomCoordinatorTest, PeekPreservesReservedWidth) {
   EXPECT_EQ(coordinator.PaintedWidth(0, 0), 0);
 
   coordinator.SetLoomPeeking(false);
+  coordinator.SetPeekProgress(0.0);
   EXPECT_EQ(coordinator.PaintedWidth(reserved, 840), reserved);
+}
+
+TEST(LeftLoomCoordinatorTest, RestoresExplicitSelectionOnlyWhenAvailable) {
+  LeftLoomCoordinator coordinator;
+  EXPECT_FALSE(coordinator.RestoreDock("loom"));
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  EXPECT_FALSE(coordinator.RestoreDock("garbage"));
+  EXPECT_EQ(coordinator.dock(), Dock::kTabs);
+  EXPECT_TRUE(coordinator.RestoreDock("loom"));
+  EXPECT_STREQ(coordinator.DockForSession(), "loom");
+  coordinator.SetTabsEnabled(false, /*tabs_prefer_collapsed=*/false);
+  EXPECT_TRUE(coordinator.RestoreDock("tabs"));
+  EXPECT_EQ(coordinator.dock(), Dock::kNone);
+}
+
+TEST(LeftLoomCoordinatorTest, LeftThreadRequiresAnExplicitMoveBeforeOpening) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.RequestLoomExpansion(true);
+  coordinator.SetThreadOnLeft(true);
+  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 58);
+  EXPECT_FALSE(coordinator.ShouldFoldTabs());
+  coordinator.SetPeekProgress(1.0);
+  EXPECT_EQ(coordinator.PaintedWidth(58, 1024), 58);
+
+  coordinator.SetThreadOnLeft(false);
+  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 262);
+  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+}
+
+TEST(LeftLoomCoordinatorTest, DockProgressInterpolatesAndClamps) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.RequestLoomExpansion(true);
+  coordinator.SetDockProgress(58, 0.5);
+  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 160);
+  EXPECT_EQ(coordinator.ReservedWidth(858, 200), 58);
+  coordinator.SetDockProgress(58, 1.0);
+  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 262);
 }
 
 TEST(RailHoverDwellTest, NativeDwellAndInsideEdgeDelay) {

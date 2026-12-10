@@ -816,8 +816,18 @@ void VerticalTabStripRegionView::RequestCollapse(bool collapse) {
   }
   const auto motion =
       collapse ? TabStripAnimations::kCollapse : TabStripAnimations::kExpand;
-  BrowserAnimationController::From(browser_view()->browser())
-      ->Start(TabStripAnimations::kVerticalTabStrip, motion);
+  auto* animations =
+      BrowserAnimationController::From(browser_view()->browser());
+  const auto duration =
+      browser_view()->LeftRailAnimationDuration(/*peek=*/false);
+  if (duration && duration->is_zero()) {
+    animations->Reset(TabStripAnimations::kVerticalTabStrip, motion);
+    update_state_controller_collapsed_callback_.Run(collapse);
+  } else {
+    animations->Start(TabStripAnimations::kVerticalTabStrip, motion,
+                      /*group_histogram_override=*/std::nullopt,
+                      /*motion_histogram_override=*/std::nullopt, duration);
+  }
 }
 
 void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
@@ -1108,10 +1118,19 @@ void VerticalTabStripRegionView::AnimateExpandOnHover(bool expand) {
         base::UserMetricsAction("VerticalTabs_ExpandOnHover_Hide"));
   }
 
-  BrowserAnimationController::From(browser_view()->browser())
-      ->Start(TabStripAnimations::kVerticalTabStrip,
-              expand ? TabStripAnimations::kExpandOnHover
-                     : TabStripAnimations::kCollapseOnHover);
+  auto* animations =
+      BrowserAnimationController::From(browser_view()->browser());
+  const auto motion = expand ? TabStripAnimations::kExpandOnHover
+                             : TabStripAnimations::kCollapseOnHover;
+  const auto duration =
+      browser_view()->LeftRailAnimationDuration(/*peek=*/true);
+  if (duration && duration->is_zero()) {
+    animations->Reset(TabStripAnimations::kVerticalTabStrip, motion);
+  } else {
+    animations->Start(TabStripAnimations::kVerticalTabStrip, motion,
+                      /*group_histogram_override=*/std::nullopt,
+                      /*motion_histogram_override=*/std::nullopt, duration);
+  }
 }
 
 void VerticalTabStripRegionView::RegisterExpandOnHoverLock(

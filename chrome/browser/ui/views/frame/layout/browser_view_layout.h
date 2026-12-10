@@ -74,6 +74,7 @@ struct BrowserViewLayoutViews {
   raw_ptr<TabStripRegionView> horizontal_tab_strip_region_view = nullptr;
   raw_ptr<views::View> left_loom_rail = nullptr;
   raw_ptr<views::View> left_loom_resize = nullptr;
+  raw_ptr<views::View> left_loom_move_panel = nullptr;
   raw_ptr<const magican::LeftLoomCoordinator> left_loom_coordinator = nullptr;
   raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view = nullptr;
   raw_ptr<VerticalTabStripBackgroundBlurBackdrop>

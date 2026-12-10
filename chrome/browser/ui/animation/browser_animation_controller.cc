@@ -471,6 +471,7 @@ struct BrowserAnimationController::MotionInfo {
 
   internal::BrowserAnimationMotionSpecification motion;
   base::TimeDelta duration;
+  std::optional<base::TimeDelta> playback_duration;
   BrowserAnimationProvider::HistogramPrefix histogram_prefix;
 };
 
@@ -494,7 +495,7 @@ class BrowserAnimationController::GroupData : public gfx::AnimationDelegate {
     if (gfx::Animation::ShouldRenderRichAnimation()) {
       MaybeCreateAnimator();
       MaybeStartLogger();
-      animator_->Start(current_motion_info_.duration);
+      animator_->Start(GetMotionDuration());
       Notify(BrowserAnimationUpdate::kStarted);
     } else {
       Notify(BrowserAnimationUpdate::kStarted);
@@ -540,7 +541,8 @@ class BrowserAnimationController::GroupData : public gfx::AnimationDelegate {
     if (!current_motion_) {
       return base::Seconds(0);
     }
-    return current_motion_info_.duration;
+    return current_motion_info_.playback_duration.value_or(
+        current_motion_info_.duration);
   }
 
   // Subscribes to updates for this group.
@@ -589,11 +591,11 @@ class BrowserAnimationController::GroupData : public gfx::AnimationDelegate {
   // log prefix/name, and there is a widget to get the compositor from.
   void MaybeStartLogger() {
     CHECK(current_motion_);
+    const auto playback = GetMotionDuration();
     if (current_motion_info_.histogram_prefix.is_specified() &&
-        current_motion_info_.duration.is_positive() &&
-        controller_->browser_view_) {
+        playback.is_positive() && controller_->browser_view_) {
       if (auto* const widget = controller_->browser_view_->GetWidget()) {
-        logger_.emplace(widget, current_motion_info_.duration,
+        logger_.emplace(widget, playback,
                         current_motion_info_.histogram_prefix.GetFullPrefix());
       }
     }
@@ -757,9 +759,12 @@ void BrowserAnimationController::Start(
     BrowserAnimationGroup group,
     BrowserAnimationMotion motion,
     std::optional<std::string_view> group_histogram_override,
-    std::optional<std::string_view> motion_histogram_override) {
+    std::optional<std::string_view> motion_histogram_override,
+    std::optional<base::TimeDelta> playback_duration) {
   auto motion_info = GetMotionInfo(group, motion);
   CHECK(motion_info.has_value());
+  CHECK(!playback_duration || playback_duration->is_positive());
+  motion_info->playback_duration = playback_duration;
   if (group_histogram_override) {
     motion_info->histogram_prefix.group_name = *group_histogram_override;
   }

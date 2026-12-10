@@ -78,6 +78,18 @@ class LeftLoomWebView : public views::WebView {
     if (fragment.ends_with("-again")) {
       fragment.remove_suffix(6);
     }
+    const auto separator = fragment.find('/');
+    if (separator != std::string_view::npos) {
+      const auto motion = fragment.substr(separator + 1);
+      fragment = fragment.substr(0, separator);
+      if (motion == "full") {
+        on_event_.Run(LeftLoomDocumentEvent::kFullMotion);
+      } else if (motion == "calm") {
+        on_event_.Run(LeftLoomDocumentEvent::kCalmMotion);
+      } else if (motion == "still") {
+        on_event_.Run(LeftLoomDocumentEvent::kStillMotion);
+      }
+    }
     if (fragment == "ready") {
       on_event_.Run(LeftLoomDocumentEvent::kReady);
     } else if (fragment == "expand") {
@@ -136,6 +148,10 @@ class LeftLoomWebView : public views::WebView {
   }
 
   void OpenInBrowser(const GURL& url) {
+    if (!web_contents() ||
+        !IsLoomDocument(web_contents()->GetLastCommittedURL())) {
+      return;
+    }
     NavigateParams params(&*browser_, url, ui::PAGE_TRANSITION_LINK);
     params.disposition = WindowOpenDisposition::kNewForegroundTab;
     params.user_gesture = true;

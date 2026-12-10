@@ -578,10 +578,9 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
         params.visual_client_area.width() - preferred_side_panel_width -
         layout.side_panel_padding - Loom::kPreferredPageWidth -
         Loom::kFoldedWidth;
-    preferred_vertical_tab_strip_width =
-        std::max(min_vertical_tab_strip_width,
-                 std::min(preferred_vertical_tab_strip_width,
-                          remaining_for_tabs));
+    preferred_vertical_tab_strip_width = std::max(
+        min_vertical_tab_strip_width,
+        std::min(preferred_vertical_tab_strip_width, remaining_for_tabs));
   }
 
   // Start with the minimum values for each element.
@@ -1232,18 +1231,29 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
             ? views().left_loom_coordinator->PaintedWidth(
                   loom_width, params.visual_client_area.width())
             : loom_width;
+    const bool thread_on_left = views().left_loom_coordinator &&
+                                views().left_loom_coordinator->IsThreadOnLeft();
+    const int footer = thread_on_left && loom_width > 0
+                           ? std::min(36, params.visual_client_area.height())
+                           : 0;
     const gfx::Rect bounds(params.visual_client_area.x(),
                            params.visual_client_area.y(), painted_width,
-                           params.visual_client_area.height());
+                           params.visual_client_area.height() - footer);
     layout.AddChild(views().left_loom_rail, bounds, loom_width > 0);
     if (IsParentedTo(views().left_loom_resize, views().browser_view)) {
       constexpr int kResizeHandleWidth = 6;
-      const bool show_handle = loom_width > 0 && painted_width == loom_width;
+      const bool show_handle =
+          loom_width > 0 && painted_width == loom_width && !thread_on_left;
+      layout.AddChild(views().left_loom_resize,
+                      gfx::Rect(bounds.right() - kResizeHandleWidth, bounds.y(),
+                                kResizeHandleWidth, bounds.height()),
+                      show_handle);
+    }
+    if (IsParentedTo(views().left_loom_move_panel, views().browser_view)) {
       layout.AddChild(
-          views().left_loom_resize,
-          gfx::Rect(bounds.right() - kResizeHandleWidth, bounds.y(),
-                    kResizeHandleWidth, bounds.height()),
-          show_handle);
+          views().left_loom_move_panel,
+          gfx::Rect(bounds.x(), bounds.bottom(), loom_width, footer),
+          footer > 0);
     }
     params.InsetHorizontal(loom_width, /*leading=*/true);
     InsetHorizontal(unclipped_contents_region, loom_width, /*leading=*/true);

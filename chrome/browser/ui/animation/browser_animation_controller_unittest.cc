@@ -444,6 +444,26 @@ TEST_F(BrowserAnimationControllerTest, GetRemainingTime) {
             controller()->GetMotionDuration(kTestAnimationGroup));
 }
 
+TEST_F(BrowserAnimationControllerTest, PlaybackDurationRetimesKeyframes) {
+  controller()->Start(kTestAnimationGroup, kTestAnimationMotion1,
+                      /*group_histogram_override=*/std::nullopt,
+                      /*motion_histogram_override=*/std::nullopt,
+                      /*playback_duration=*/base::Milliseconds(600));
+  EXPECT_EQ(base::Milliseconds(600),
+            controller()->GetMotionDuration(kTestAnimationGroup));
+
+  FastForwardMs(300);
+  EXPECT_BETWEEN(controller()->GetCurrentValue(kTestAnimationGroup,
+                                               kTestAnimationSequence1),
+                 0.4, 0.6);
+  EXPECT_BETWEEN(controller()->GetCurrentValue(kTestAnimationGroup,
+                                               kTestAnimationSequence2),
+                 0.7, 1.0);
+
+  FastForwardMs(400);
+  EXPECT_FALSE(controller()->IsAnimating(kTestAnimationGroup));
+}
+
 TEST_F(BrowserAnimationControllerTest, StartDifferentMotionSameGroup) {
   // Start the other animation immediately.
   controller()->Start(kTestAnimationGroup, kTestAnimationMotion1);
