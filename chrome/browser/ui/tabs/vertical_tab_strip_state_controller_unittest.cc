@@ -168,6 +168,36 @@ TEST_F(VerticalTabStripStateControllerTest, Collapsed) {
   EXPECT_EQ(1, changed_call_count);
 }
 
+TEST_F(VerticalTabStripStateControllerTest,
+       TemporaryCollapsePreservesRecordedNativeChoice) {
+  auto* tabs = controller();
+  tabs->SetVerticalTabsEnabled(true);
+  tabs->SetCollapseRequestCallback(base::BindRepeating(
+      [](VerticalTabStripStateController* controller, bool collapse) {
+        if (!collapse) {
+          controller->SetCompanionRailCollapsed(false);
+        }
+      },
+      tabs));
+
+  tabs->SetCompanionRailCollapsed(true);
+  EXPECT_TRUE(tabs->IsCollapsed());
+  EXPECT_FALSE(tabs->GetPreferredCollapsed());
+  EXPECT_FALSE(pref_service()->GetBoolean(prefs::kVerticalTabsCollapsedState));
+
+  // The callback can release the temporary collapse as part of the same
+  // native expand request.
+  tabs->RequestCollapse(false);
+  EXPECT_FALSE(tabs->IsCollapsed());
+
+  tabs->RequestCollapse(true);
+  tabs->SetCompanionRailCollapsed(true);
+  tabs->SetCompanionRailCollapsed(false);
+  EXPECT_TRUE(tabs->IsCollapsed());
+  EXPECT_TRUE(tabs->GetPreferredCollapsed());
+  EXPECT_TRUE(pref_service()->GetBoolean(prefs::kVerticalTabsCollapsedState));
+}
+
 TEST_F(VerticalTabStripStateControllerTest, UncollapsedWidth) {
   int call_count = 0;
   auto subscription =

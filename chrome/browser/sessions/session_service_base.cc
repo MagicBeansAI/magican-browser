@@ -810,7 +810,7 @@ void SessionServiceBase::BuildCommandsForBrowser(
         sessions::CreateAddWindowExtraDataCommand(
             browser->GetSessionID(),
             tabs::VerticalTabStripStateController::kCollapsedKey,
-            base::ToString(controller->IsCollapsed())));
+            base::ToString(controller->GetPreferredCollapsed())));
     command_storage_manager()->AppendRebuildCommand(
         sessions::CreateAddWindowExtraDataCommand(
             browser->GetSessionID(),

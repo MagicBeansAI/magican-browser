@@ -224,7 +224,7 @@ BrowserLiveTabContext::GetExtraDataForWindow() const {
       tabs::VerticalTabStripStateController::From(&browser_.get());
   if (controller) {
     data[tabs::VerticalTabStripStateController::kCollapsedKey] =
-        base::ToString(controller->IsCollapsed());
+        base::ToString(controller->GetPreferredCollapsed());
     data[tabs::VerticalTabStripStateController::kUncollapsedWidthKey] =
         base::NumberToString(controller->GetUncollapsedWidth());
   }
