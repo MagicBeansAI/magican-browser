@@ -178,6 +178,11 @@
 #include "ui/views/widget/tooltip_manager.h"
 #include "ui/views/widget/widget.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/views/toolbar/magican_theme_picker_button.h"
+#include "chrome/common/magican_features.h"
+#endif
+
 #if defined(USE_AURA)
 #include <array>
 
@@ -517,6 +522,17 @@ void ToolbarView::Init() {
   if (toolbar_divider) {
     toolbar_divider_ = AddChildView(std::move(toolbar_divider));
   }
+
+#if BUILDFLAG(IS_MAC)
+  if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+      browser_->GetProfile()->IsRegularProfile() &&
+      !browser_->GetProfile()->IsOffTheRecord() &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanThemePicker)) {
+    theme_picker_button_ = AddChildView(
+        std::make_unique<magican::theme::ThemePickerButton>(*browser_));
+  }
+#endif
 
   if (!features::IsWebUIPinnedToolbarActionsEnabled()) {
     pinned_toolbar_actions_container_ = AddChildView(
@@ -1202,6 +1218,14 @@ void ToolbarView::AnimationProgressed(const gfx::Animation* animation) {
   BrowserWindow::FromBrowser(browser())->ToolbarSizeChanged(
       /*is_animating=*/true);
 }
+
+#if BUILDFLAG(IS_MAC)
+void ToolbarView::ToggleMagicanThemePicker() {
+  if (theme_picker_button_) {
+    theme_picker_button_->TogglePicker();
+  }
+}
+#endif
 
 void ToolbarView::Update(WebContents* tab) {
   if (location_bar_) {

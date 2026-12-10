@@ -19,11 +19,10 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
 #include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
-#include "components/performance_manager/public/graph/page_node.h"
-#include "components/performance_manager/public/performance_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
@@ -36,6 +35,8 @@
 #include "chrome/browser/ui/views/side_panel/magican/magican_panel_document_path.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "components/performance_manager/public/graph/page_node.h"
+#include "components/performance_manager/public/performance_manager.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/message_port_provider.h"
@@ -71,6 +72,10 @@
 #include "chrome/common/magican_thread_binding.mojom.h"
 #include "content/public/browser/document_service.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#endif
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
 
 namespace {
@@ -759,6 +764,9 @@ MagicanSidePanelCoordinator::CreateMagicanWebView(
   auto web_view = std::make_unique<MagicanSidePanelWebView>(
       browser_->GetProfile(), weak_factory_.GetWeakPtr());
   content::WebContents* contents = web_view->GetWebContents(initial_url);
+#if BUILDFLAG(IS_MAC)
+  magican::theme::AssociateThemeWindow(*contents, *browser_);
+#endif
   MagicanSidePanelTag::CreateForWebContents(contents,
                                             weak_factory_.GetWeakPtr());
   Observe(contents);

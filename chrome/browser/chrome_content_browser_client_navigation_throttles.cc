@@ -212,6 +212,10 @@
 #include "chrome/browser/ui/search/new_tab_page_navigation_throttle.h"
 #endif
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
+#endif
+
 namespace {
 
 // Wrapper for SSLErrorHandler::HandleSSLError() that supplies //chrome-level
@@ -670,6 +674,9 @@ void CreateAndAddChromeThrottlesForNavigation(
   // Magican: the menu-bar quick box only ever commits /hud, and the
   // attention window only /attention and /approvals.
   magican::MaybeAddLeftLoomNavigationThrottle(registry);
+#if BUILDFLAG(IS_MAC)
+  magican::theme::MaybeAddThemePickerNavigationThrottle(registry);
+#endif
   magican::shell::MaybeAddQuickBoxNavigationThrottle(registry);
   magican::shell::MaybeAddAttentionNavigationThrottle(registry);
 #endif
@@ -709,6 +716,9 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican::MaybeAddLeftLoomNavigationThrottle(registry);
+#if BUILDFLAG(IS_MAC)
+  magican::theme::MaybeAddThemePickerNavigationThrottle(registry);
+#endif
   magican::shell::MaybeAddQuickBoxNavigationThrottle(registry);
   magican::shell::MaybeAddAttentionNavigationThrottle(registry);
 #endif

@@ -13,6 +13,9 @@
 #include "base/containers/flat_map.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/json/string_escape.h"
+#include "base/strings/strcat.h"
+#include "base/strings/utf_string_conversions.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/renderer/render_frame.h"
@@ -37,7 +40,7 @@ constexpr size_t kMaxThemeIdLength = 64;
 // Adds theme.setTheme on the existing window.magican object when that
 // object is absent or is a plain object without its own theme property.
 constexpr char kInstallTheme[] = R"js(
-  (setTheme, getPreference, setPreference, publishAppearance) => {
+  (setTheme, getPreference, setPreference, publishAppearance, picker, isPicker) => {
     const existing = window.magican;
     let root = existing;
     if (existing == null) {
@@ -49,7 +52,8 @@ constexpr char kInstallTheme[] = R"js(
     if (Object.prototype.hasOwnProperty.call(root, 'theme')) {
       return false;
     }
-    const theme = Object.freeze({
+    const theme = {
+      isPicker,
       getPreference() {
         return new Promise(resolve => getPreference(
             (theme, autoFamily) => resolve({theme, autoFamily})));
@@ -70,8 +74,28 @@ constexpr char kInstallTheme[] = R"js(
           publishAppearance(name, tokens, motion);
         }
       },
-    });
-    Object.defineProperty(root, 'theme', {value: theme});
+    };
+    if (isPicker) {
+      Object.assign(theme, {
+        previewTheme(id) {
+          if (typeof id === 'string') picker('preview', id);
+        },
+        clearPreview() { picker('clear'); },
+        applyPickerTheme(id, autoFamily) {
+          if (typeof id !== 'string' || typeof autoFamily !== 'string') {
+            return Promise.resolve(false);
+          }
+          return new Promise(resolve => picker('apply', resolve, id, autoFamily));
+        },
+        closePicker() { picker('close'); },
+        reportPickerHeight(height) {
+          if (Number.isFinite(height) && height > 0 && height <= 32768) {
+            picker('height', Math.ceil(height));
+          }
+        },
+      });
+    }
+    Object.defineProperty(root, 'theme', {value: Object.freeze(theme)});
     return true;
   }
 )js";
@@ -121,7 +145,7 @@ void ThemeBindings::Probe() {
   }
   remote_->Probe(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
       base::BindOnce(&ThemeBindings::Install, weak_factory_.GetWeakPtr()),
-      false));
+      false, false));
 }
 
 void ThemeBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
@@ -140,7 +164,7 @@ void ThemeBindings::OnDestruct() {
   delete this;
 }
 
-void ThemeBindings::Install(bool admitted) {
+void ThemeBindings::Install(bool admitted, bool is_picker) {
   if (!admitted || installed_ || context_.IsEmpty()) {
     return;
   }
@@ -158,6 +182,7 @@ void ThemeBindings::Install(bool admitted) {
   v8::Local<v8::Function> get_preference;
   v8::Local<v8::Function> set_preference;
   v8::Local<v8::Function> publish_appearance;
+  v8::Local<v8::Function> picker;
   if (!gin::CreateFunctionTemplate(
            isolate, base::BindRepeating(&ThemeBindings::SetTheme,
                                         weak_factory_.GetWeakPtr()))
@@ -177,7 +202,12 @@ void ThemeBindings::Install(bool admitted) {
            isolate, base::BindRepeating(&ThemeBindings::PublishAppearance,
                                         weak_factory_.GetWeakPtr()))
            ->GetFunction(context)
-           .ToLocal(&publish_appearance)) {
+           .ToLocal(&publish_appearance) ||
+      !gin::CreateFunctionTemplate(
+           isolate, base::BindRepeating(&ThemeBindings::PickerCommand,
+                                        weak_factory_.GetWeakPtr()))
+           ->GetFunction(context)
+           .ToLocal(&picker)) {
     return;
   }
   v8::Local<v8::Script> script;
@@ -187,8 +217,9 @@ void ThemeBindings::Install(bool admitted) {
       !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
     return;
   }
-  std::array<v8::Local<v8::Value>, 4> args = {
-      set_theme, get_preference, set_preference, publish_appearance};
+  std::array<v8::Local<v8::Value>, 6> args = {
+      set_theme,          get_preference, set_preference,
+      publish_appearance, picker,         v8::Boolean::New(isolate, is_picker)};
   v8::Local<v8::Value> installed;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())
@@ -207,6 +238,84 @@ void ThemeBindings::OnPreferenceChanged() {
     render_frame()->ExecuteJavaScript(
         u"window.dispatchEvent(new Event('magicanthemechange'));");
   }
+}
+
+void ThemeBindings::OnPreviewChanged(const std::string& theme_id) {
+  if (installed_ && !context_.IsEmpty()) {
+    render_frame()->ExecuteJavaScript(base::UTF8ToUTF16(base::StrCat(
+        {"window.dispatchEvent(new CustomEvent('magicanthemepreviewchange', "
+         "{detail: ",
+         base::GetQuotedJSONString(theme_id), "}));"})));
+  }
+}
+
+void ThemeBindings::PickerCommand(gin::Arguments* arguments) {
+  std::string command;
+  if (!arguments->GetNext(&command)) {
+    return;
+  }
+  if (command == "apply") {
+    ApplyPickerTheme(arguments);
+    return;
+  }
+  if (!remote_.is_connected()) {
+    return;
+  }
+  if (command == "preview") {
+    std::string id;
+    if (arguments->GetNext(&id) && id.size() <= kMaxThemeIdLength) {
+      remote_->PreviewTheme(id);
+    }
+  } else if (command == "clear") {
+    remote_->ClearPreview();
+  } else if (command == "close") {
+    remote_->ClosePicker();
+  } else if (command == "height") {
+    int height = 0;
+    if (arguments->GetNext(&height)) {
+      remote_->ReportPickerHeight(height);
+    }
+  }
+}
+
+void ThemeBindings::ApplyPickerTheme(gin::Arguments* arguments) {
+  v8::Local<v8::Function> callback;
+  if (!arguments->GetNext(&callback)) {
+    return;
+  }
+  v8::Global<v8::Function> persistent(v8::Isolate::GetCurrent(), callback);
+  std::string id;
+  std::string family;
+  if (!arguments->GetNext(&id) || !arguments->GetNext(&family) ||
+      id.size() > kMaxThemeIdLength || family.size() > kMaxThemeIdLength ||
+      !remote_.is_connected()) {
+    ReplyWithPickerSave(std::move(persistent), false);
+    return;
+  }
+  remote_->ApplyPickerTheme(
+      id, family,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ThemeBindings::ReplyWithPickerSave,
+                         weak_factory_.GetWeakPtr(), std::move(persistent)),
+          false));
+}
+
+void ThemeBindings::ReplyWithPickerSave(v8::Global<v8::Function> callback,
+                                        bool saved) {
+  if (context_.IsEmpty()) {
+    return;
+  }
+  v8::Isolate* isolate =
+      render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
+  v8::HandleScope handles(isolate);
+  const auto context = context_.Get(isolate);
+  v8::MicrotasksScope microtasks_scope(context,
+                                       v8::MicrotasksScope::kRunMicrotasks);
+  v8::Context::Scope entered(context);
+  v8::TryCatch try_catch(isolate);
+  v8::Local<v8::Value> result = v8::Boolean::New(isolate, saved);
+  std::ignore =
+      callback.Get(isolate)->Call(context, v8::Undefined(isolate), 1, &result);
 }
 
 void ThemeBindings::SetTheme(gin::Arguments* arguments) {

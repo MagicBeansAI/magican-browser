@@ -776,6 +776,10 @@ source_set("left_loom_web_view") {
     "//ui/base/metadata",
     "//url",
   ]
+
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/theme:preview" ]
+  }
 }
 
 source_set("browser_view") {
@@ -3395,5 +3399,17 @@ source_set("browser_widget_impl") {
   }
   if (is_win) {
     deps += [ "//media" ]
+  }
+
+  if (is_mac) {
+    deps += [
+      "//chrome/browser/magican/theme:motion",
+      "//chrome/browser/magican/theme:palette",
+      "//chrome/browser/magican/theme:preview",
+      "//chrome/common:magican_features",
+      "//components/prefs",
+      "//ui/compositor",
+      "//ui/gfx",
+    ]
   }
 }

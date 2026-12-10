@@ -62,6 +62,37 @@
 #include "media/capture/capture_switches.h"
 #include "ui/wm/core/window_properties.h"
 #endif
+
+#if BUILDFLAG(IS_MAC)
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+
+#include "base/auto_reset.h"
+#include "base/feature_list.h"
+#include "base/memory/weak_ptr.h"
+#include "base/task/bind_post_task.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
+#include "chrome/common/magican_features.h"
+#include "components/prefs/pref_service.h"
+#include "ui/color/color_provider_manager.h"
+#include "ui/compositor/canvas_painter.h"
+#include "ui/compositor/layer.h"
+#include "ui/compositor/layer_animator.h"
+#include "ui/compositor/layer_delegate.h"
+#include "ui/compositor/paint_recorder.h"
+#include "ui/compositor/transform_recorder.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/geometry/transform.h"
+#include "ui/gfx/image/image_skia.h"
+#include "ui/views/animation/animation_builder.h"
+#include "ui/views/animation/animation_sequence_block.h"
+#include "ui/views/paint_info.h"
+#include "ui/views/widget/widget_observer.h"
+#endif
+
 namespace {
 
 // Helper to track whether a ThemeChange event has been received by the widget.
@@ -97,6 +128,162 @@ bool IsUsingLinuxSystemTheme(Profile* profile) {
 
 }  // namespace
 
+#if BUILDFLAG(IS_MAC)
+namespace {
+
+constexpr char kThemeFrameSnapshotLayer[] = "MagicanThemeFrameSnapshot";
+
+void PaintSnapshotView(const ui::PaintContext& context,
+                       const views::View& root,
+                       views::View& view) {
+  const auto* origin_view = view.layer() ? &view : view.parent();
+  gfx::Point origin;
+  views::View::ConvertPointToTarget(origin_view, &root, &origin);
+  ui::TransformRecorder recorder(context);
+  gfx::Transform transform;
+  transform.Translate(origin.x(), origin.y());
+  recorder.Transform(transform);
+  view.Paint(
+      views::PaintInfo::CreateRootPaintInfo(context, origin_view->size()));
+}
+
+// View::Paint skips layer-backed children. Paint those native Views explicitly,
+// without reading the compositor output or a WebContents surface.
+void PaintSnapshotLayers(const ui::PaintContext& context,
+                         const views::View& root,
+                         views::View& view) {
+  for (views::View* child : view.children()) {
+    if (!child->GetVisible()) {
+      continue;
+    }
+    if (child->layer()) {
+      PaintSnapshotView(context, root, *child);
+    }
+    PaintSnapshotLayers(context, root, *child);
+  }
+}
+
+}  // namespace
+
+class BrowserWidget::ThemeFrameCrossFade final : private ui::LayerDelegate,
+                                                 private views::WidgetObserver {
+ public:
+  explicit ThemeFrameCrossFade(BrowserWidget& widget) {
+    observation_.Observe(&widget);
+  }
+  ~ThemeFrameCrossFade() override { Clear(); }
+
+  const std::optional<ui::ColorProviderKey>& previous_key() const {
+    return previous_key_;
+  }
+
+  void SetThemeKey(ui::ColorProviderKey key) { previous_key_ = std::move(key); }
+
+  bool UpdateCommittedPalette(const magican::theme::FramePalette* palette) {
+    return std::exchange(committed_palette_, palette) != palette;
+  }
+
+  void CaptureAndFade(ui::Layer& parent,
+                      const views::View& root,
+                      views::View& frame,
+                      views::View& top,
+                      const gfx::Rect& bounds,
+                      base::TimeDelta duration) {
+    if (bounds.IsEmpty()) {
+      Clear();
+      return;
+    }
+    const bool blend_previous = layer_ && layer_->bounds() == bounds;
+    if (blend_previous) {
+      weak_factory_.InvalidateWeakPtrs();
+      layer_->GetAnimator()->AbortAllAnimations();
+    }
+    SkBitmap bitmap;
+    const float scale = parent.device_scale_factor();
+    {
+      ui::CanvasPainter painter(&bitmap, bounds.size(), scale,
+                                SK_ColorTRANSPARENT, /*is_pixel_canvas=*/false);
+      const ui::PaintContext context(
+          painter.context(), ui::PaintContext::CLONE_WITHOUT_INVALIDATION);
+      PaintSnapshotView(context, root, frame);
+      PaintSnapshotLayers(context, root, frame);
+      PaintSnapshotView(context, root, top);
+      PaintSnapshotLayers(context, root, top);
+      if (blend_previous) {
+        // A fast second hover begins with the old snapshot composited over
+        // the currently applied native artwork, as on the screen.
+        ui::PaintRecorder recorder(context, bounds.size());
+        recorder.canvas()->DrawImageInt(
+            image_, 0, 0, static_cast<uint8_t>(layer_->opacity() * 255.0f));
+      }
+    }
+    Clear();
+    if (bitmap.drawsNothing()) {
+      return;
+    }
+    bitmap.setImmutable();
+    image_ = gfx::ImageSkia::CreateFromBitmap(bitmap, scale);
+    layer_ = ui::Layer::Create(ui::LAYER_TEXTURED);
+    layer_->set_delegate(this);
+    layer_->SetName(kThemeFrameSnapshotLayer);
+    layer_->SetFillsBoundsOpaquely(false);
+    layer_->SetAcceptEvents(false);
+    layer_->SetBounds(bounds);
+    parent.Add(layer_.get());
+    parent.StackAtTop(layer_.get());
+    layer_->SchedulePaint(gfx::Rect(bounds.size()));
+
+    // Remove the layer after animator callbacks unwind. Replacing a snapshot
+    // cancels its queued callbacks before creating the next one.
+    views::AnimationBuilder()
+        .OnEnded(base::BindPostTaskToCurrentDefault(base::BindOnce(
+            &ThemeFrameCrossFade::Clear, weak_factory_.GetWeakPtr())))
+        .OnAborted(base::BindPostTaskToCurrentDefault(base::BindOnce(
+            &ThemeFrameCrossFade::Clear, weak_factory_.GetWeakPtr())))
+        .Once()
+        .SetDuration(duration)
+        .SetOpacity(layer_.get(), 0.0f);
+  }
+
+  void Clear() {
+    weak_factory_.InvalidateWeakPtrs();
+    layer_.reset();
+    image_ = {};
+  }
+
+ private:
+  void OnPaintLayer(const ui::PaintContext& context) override {
+    ui::PaintRecorder recorder(context, layer_->size());
+    recorder.canvas()->DrawImageInt(image_, 0, 0);
+  }
+
+  void OnDeviceScaleFactorChanged(float, float) override {}
+
+  void OnWidgetBoundsChanged(views::Widget*, const gfx::Rect&) override {
+    Clear();
+  }
+
+  void OnWidgetVisibilityChanged(views::Widget*, bool visible) override {
+    if (!visible) {
+      Clear();
+    }
+  }
+
+  void OnWidgetDestroying(views::Widget*) override {
+    observation_.Reset();
+    Clear();
+  }
+
+  std::optional<ui::ColorProviderKey> previous_key_;
+  raw_ptr<const magican::theme::FramePalette> committed_palette_ = nullptr;
+  gfx::ImageSkia image_;
+  std::unique_ptr<ui::Layer> layer_;
+  base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{
+      this};
+  base::WeakPtrFactory<ThemeFrameCrossFade> weak_factory_{this};
+};
+#endif
+
 ////////////////////////////////////////////////////////////////////////////////
 // BrowserWidget, public:
 
@@ -112,6 +299,9 @@ BrowserWidget::BrowserWidget(BrowserView* browser_view)
 
 BrowserWidget::~BrowserWidget() {
   set_widget_closed();
+#if BUILDFLAG(IS_MAC)
+  picker_preview_subscription_ = {};
+#endif
 
   // Synchronously destroy owned Widgets, which are typically owned by the
   // BrowserWidget's NativeWidget, to mitigate the risk of dangling pointers to
@@ -228,6 +418,19 @@ void BrowserWidget::InitBrowserWidget() {
     CHECK(non_client_view(), base::NotFatalUntil::M162);
     non_client_view()->set_context_menu_controller(this);
   }
+#if BUILDFLAG(IS_MAC)
+  if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+      browser->GetProfile()->IsRegularProfile() &&
+      !browser->GetProfile()->IsOffTheRecord() &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanThemePicker)) {
+    theme_frame_fade_ = std::make_unique<ThemeFrameCrossFade>(*this);
+    UpdateFrameTheme(/*allow_fade=*/false);
+    picker_preview_subscription_ =
+        magican::theme::ThemePickerSession::Observe(base::BindRepeating(
+            &BrowserWidget::OnPickerPreviewChanged, base::Unretained(this)));
+  }
+#endif
 }
 
 BrowserFrameView* BrowserWidget::GetFrameView() const {
@@ -261,6 +464,9 @@ bool BrowserWidget::HandleKeyboardEvent(
 }
 
 void BrowserWidget::UserChangedTheme(BrowserThemeChangeType theme_change_type) {
+#if BUILDFLAG(IS_MAC)
+  UpdateFrameTheme(theme_change_type == BrowserThemeChangeType::kBrowserTheme);
+#endif
   if (base::FeatureList::IsEnabled(features::kThemeChangeOptimization)) {
     ResetLastColorProviderKey();
   }
@@ -479,6 +685,112 @@ void BrowserWidget::OnNativeThemeUpdated(ui::NativeTheme* observed_theme) {
   UserChangedTheme(BrowserThemeChangeType::kNativeTheme);
 }
 
+#if BUILDFLAG(IS_MAC)
+const ui::ColorProvider* BrowserWidget::GetColorProvider() const {
+  if (snapshot_color_key_) {
+    return ui::ColorProviderManager::Get().GetColorProviderFor(
+        *snapshot_color_key_);
+  }
+  if (!frame_preview_palette_) {
+    return Widget::GetColorProvider();
+  }
+  return ui::ColorProviderManager::Get().GetColorProviderFor(
+      GetColorProviderKeyForPalette(frame_preview_palette_));
+}
+
+const magican::theme::FramePalette* BrowserWidget::GetThemePreviewPalette()
+    const {
+  const auto* picker = magican::theme::ThemePickerSession::Get(
+      browser_view_->browser()->GetUnownedUserDataHost());
+  // SaveAppearance's regular theme notification already applies the commit.
+  // Treat it as the end of this window's preview before notifying the tabs.
+  return picker && !picker->is_applying() ? picker->palette() : nullptr;
+}
+
+ui::ColorProviderKey BrowserWidget::GetColorProviderKeyForPalette(
+    const magican::theme::FramePalette* palette) const {
+  auto key = GetColorProviderKey();
+  if (palette) {
+    // The steady UI provider can preview the palette. Blink's renderer map
+    // continues to use the committed color key.
+    auto* service = ThemeServiceFactory::GetForProfile(
+        browser_view_->browser()->GetProfile());
+    key.custom_theme = service->GetMagicanPreviewSupplier(*palette);
+  }
+  return key;
+}
+
+void BrowserWidget::UpdateFrameTheme(bool allow_fade) {
+  if (!theme_frame_fade_ || IsClosed()) {
+    return;
+  }
+  const auto* preview = GetThemePreviewPalette();
+  auto key = GetColorProviderKeyForPalette(preview);
+  const auto* prefs = browser_view_->browser()->GetProfile()->GetPrefs();
+  const bool committed_changed = theme_frame_fade_->UpdateCommittedPalette(
+      magican::theme::FindFramePalette(
+          prefs->GetString(magican::theme::kThemeIdPref)));
+  const auto& level = prefs->GetString(magican::theme::kThemeMotionPref);
+  const auto& old_key = theme_frame_fade_->previous_key();
+  auto* frame = GetFrameView();
+  auto* top = browser_view_->top_container();
+  auto* contents = browser_view_->contents_container();
+  auto* parent = GetLayer();
+  const bool should_fade =
+      allow_fade && (preview != frame_preview_palette_ || committed_changed) &&
+      old_key && *old_key != key && IsVisible() && frame && top &&
+      frame->GetWidget() == this && top->GetWidget() == this &&
+      top->IsDrawn() && contents && parent && parent->GetCompositor() &&
+      root_view_ && level != "still" &&
+      gfx::Animation::ShouldRenderRichAnimation() &&
+      key.contrast_mode == ui::ColorProviderKey::ContrastMode::kNormal &&
+      key.forced_colors == ui::ColorProviderKey::ForcedColors::kNone;
+  if (should_fade) {
+    const auto duration = magican::motion::Dur(
+        level == "calm"
+            ? magican::motion::kDurPress
+            : magican::motion::kDurQuick + magican::motion::kStagger / 2);
+    if (duration.is_positive()) {
+      const auto top_bounds = top->ConvertRectToWidget(top->GetLocalBounds());
+      const auto contents_bounds =
+          contents->ConvertRectToWidget(contents->GetLocalBounds());
+      // Capture only native chrome above the page, even when the top controls
+      // overlap the client area. The page itself handles its own transition.
+      auto bounds = root_view_->GetLocalBounds();
+      bounds.set_height(
+          std::max(0, std::min({bounds.height(), top_bounds.bottom(),
+                                contents_bounds.y()})));
+      base::AutoReset color_key(&snapshot_color_key_, &*old_key);
+      theme_frame_fade_->CaptureAndFade(*parent, *root_view_, *frame, *top,
+                                        bounds, duration);
+    } else {
+      theme_frame_fade_->Clear();
+    }
+  } else {
+    theme_frame_fade_->Clear();
+  }
+  frame_preview_palette_ = preview;
+  theme_frame_fade_->SetThemeKey(std::move(key));
+  // Capture used Views' paint caches for the old theme. Invalidate the
+  // visible chrome once so its next paint uses the newly applied palette.
+  if (frame) {
+    frame->SchedulePaint();
+  }
+  if (top) {
+    top->SchedulePaint();
+  }
+}
+
+void BrowserWidget::OnPickerPreviewChanged() {
+  if (IsClosed() || frame_preview_palette_ == GetThemePreviewPalette()) {
+    return;
+  }
+  UpdateFrameTheme(/*allow_fade=*/true);
+  ResetLastColorProviderKey();
+  ThemeChanged();
+}
+#endif
+
 ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
   auto key = Widget::GetColorProviderKey();
 
@@ -490,10 +802,8 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
   // Web apps, overlay apps and tab-group focus keep the user's.
   auto* const custom_theme = GetCustomTheme();
   const bool paints_magican_frame =
-      custom_theme &&
-      custom_theme == theme_service->GetPaintThemeSupplier();
-  key = theme_service->GetColorProviderKey(key, profile,
-                                           paints_magican_frame);
+      custom_theme && custom_theme == theme_service->GetPaintThemeSupplier();
+  key = theme_service->GetColorProviderKey(key, profile, paints_magican_frame);
   key.custom_theme = custom_theme;
 
   // Re-apply Widget overrides because GetColorProviderKey might have

@@ -635,6 +635,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_NO_AI_LABEL" desc="Tooltip for the tab and address bar indicator when Magican AI cannot access a tab.">
           No AI
         </message>
+        <message name="IDS_MAGICAN_THEME_PICKER" desc="Name of the browser theme picker in the toolbar and View menu.">
+          Theme
+        </message>
         <message name="IDS_MAGICAN_SETTINGS" desc="Menu item that opens Magican settings. Magican is the product name and is not translated.">
           Magican Settings…
         </message>

@@ -577,6 +577,7 @@
 // Opens magican://settings. Distinct from IDC_OPTIONS, which stays on
 // Chrome settings.
 #define IDC_MAGICAN_SETTINGS 54037
+#define IDC_MAGICAN_THEME_PICKER 54038
 
 
 // NOTE: The last valid command value is 57343 (0xDFFF)

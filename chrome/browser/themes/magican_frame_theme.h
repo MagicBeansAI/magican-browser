@@ -17,6 +17,10 @@ namespace magican::theme {
 scoped_refptr<CustomThemeSupplier> CreateFrameSupplier(
     const FramePalette& palette);
 
+// Provider keys cache suppliers by address. This preview supplier stays
+// stable for the lifetime of the process.
+CustomThemeSupplier* PreviewFrameSupplier(const FramePalette& palette);
+
 }  // namespace magican::theme
 
 #endif  // CHROME_BROWSER_THEMES_MAGICAN_FRAME_THEME_H_

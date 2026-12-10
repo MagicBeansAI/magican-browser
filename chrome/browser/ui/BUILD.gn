@@ -822,6 +822,10 @@ if (!is_android) {
         "//chrome/browser/ui/startup/default_browser_prompt",
       ]
     }
+
+    if (is_mac) {
+      deps += [ "//chrome/common:magican_features" ]
+    }
   }
 
   source_set("browser_commands") {

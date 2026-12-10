@@ -5,7 +5,9 @@
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 
 #include <array>
+#include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/command_line.h"
@@ -13,11 +15,15 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/self_deleting.h"
+#include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/strings/escape.h"
+#include "base/strings/string_util.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/helpers/helper_appearance.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
@@ -27,6 +33,7 @@
 #include "chrome/common/magican_ui_origin.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -45,6 +52,18 @@ constexpr size_t kThemeCallsPerSecond = 8;
 
 GURL ResolvedUiOrigin() {
   return chrome::GetMagicanUiOrigin();
+}
+
+ThemePickerSession* OwnedPicker(content::RenderFrameHost& frame) {
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanThemePicker)) {
+    return nullptr;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  if (!contents || contents->GetPrimaryMainFrame() != &frame) {
+    return nullptr;
+  }
+  auto* session = PickerSessionForContents(*contents);
+  return session && session->Owns(*contents) ? session : nullptr;
 }
 
 // Primary main frame of the validated UI origin, on a regular profile.
@@ -68,11 +87,23 @@ bool IsAdmittedThemeDocument(content::RenderFrameHost& frame) {
   const GURL& url = frame.GetLastCommittedURL();
   if (!url.is_valid() ||
       (!url.SchemeIsHTTPOrHTTPS() && !chrome::IsPackagedMagicanUiUrl(url)) ||
-      url.has_username() ||
-      url.has_password()) {
+      url.has_username() || url.has_password()) {
     return false;
   }
-  return url::Origin::Create(ResolvedUiOrigin()).IsSameOriginWith(url);
+  return url::Origin::Create(ResolvedUiOrigin()).IsSameOriginWith(url) ||
+         (IsThemePickerUrl(url) && OwnedPicker(frame));
+}
+
+bool IsAdmittedLegacyThemeWriter(content::RenderFrameHost& frame) {
+  if (!IsAdmittedThemeDocument(frame)) {
+    return false;
+  }
+  // The gallery can be served with a trailing slash, query, fragment or an
+  // escaped path. Keep it out of the legacy write APIs even in a regular tab.
+  const std::string path = base::UnescapeURLComponent(
+      frame.GetLastCommittedURL().path(), base::UnescapeRule::NORMAL);
+  return base::TrimString(std::string_view(path), "/", base::TRIM_TRAILING) !=
+         "/theme-picker";
 }
 
 class ThemeCallLimiter {
@@ -109,18 +140,21 @@ class ThemeDocument final
   ~ThemeDocument() override = default;
 
   void Probe(ProbeCallback reply) override {
-    std::move(reply).Run(IsAdmittedThemeDocument(render_frame_host()));
+    auto& frame = render_frame_host();
+    const bool admitted = IsAdmittedThemeDocument(frame);
+    std::move(reply).Run(admitted, admitted && OwnedPicker(frame));
   }
 
   void SetTheme(const std::string& theme_id) override {
-    if (!IsAdmittedThemeDocument(render_frame_host()) || !limiter_.Allow()) {
+    if (!IsAdmittedLegacyThemeWriter(render_frame_host()) ||
+        !limiter_.Allow()) {
       return;
     }
     Profile* profile =
         Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
     ThemeService* service =
         profile ? ThemeServiceFactory::GetForProfile(profile) : nullptr;
-    if (!service || ReadAppearance(*profile).committed) {
+    if (!service || ReadAppearance(*profile).committed || HasPreview()) {
       return;
     }
     service->SetMagicanTheme(theme_id);
@@ -128,14 +162,19 @@ class ThemeDocument final
 
   // The admitted page's computed tokens and saved motion level. This does
   // not change the frame theme. The helper stores the snapshot for the Orb.
-  void PublishAppearance(
-      const std::string& name,
-      const base::flat_map<std::string, std::string>& tokens,
-      const std::string& motion) override {
-    if (!IsAdmittedThemeDocument(render_frame_host()) || !limiter_.Allow()) {
+  void PublishAppearance(const std::string& name,
+                         const base::flat_map<std::string, std::string>& tokens,
+                         const std::string& motion) override {
+    if (!IsAdmittedLegacyThemeWriter(render_frame_host()) ||
+        !limiter_.Allow()) {
       return;
     }
-    ::magican::helpers::QueueHelperAppearance(name, tokens, motion);
+    if (!HasPreview() &&
+        ::magican::helpers::QueueHelperAppearance(name, tokens, motion)) {
+      auto* profile =
+          Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
+      profile->GetPrefs()->SetString(kThemeMotionPref, motion);
+    }
   }
 
   void GetPreference(GetPreferenceCallback reply) override {
@@ -143,19 +182,54 @@ class ThemeDocument final
     if (IsAdmittedThemeDocument(render_frame_host()) && limiter_.Allow()) {
       auto* profile =
           Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
-      preference = ReadAppearance(*profile);
+      preference = ReadAppearance(
+          *profile,
+          /*include_frame=*/OwnedPicker(render_frame_host()) != nullptr);
     }
     std::move(reply).Run(preference.theme, preference.auto_family);
   }
 
   void SetPreference(const std::string& theme_id,
                      const std::string& auto_family) override {
-    if (!IsAdmittedThemeDocument(render_frame_host()) || !limiter_.Allow()) {
+    if (!IsAdmittedLegacyThemeWriter(render_frame_host()) ||
+        !limiter_.Allow()) {
       return;
     }
-    auto* profile =
-        Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
-    SaveAppearance(*profile, theme_id, auto_family);
+    CommitAppearance(theme_id, auto_family);
+  }
+
+  void PreviewTheme(const std::string& theme_id) override {
+    if (auto* session = AdmittedPicker()) {
+      session->Preview(theme_id);
+    }
+  }
+
+  void ClearPreview() override {
+    if (auto* session = AdmittedPicker()) {
+      session->Clear();
+    }
+  }
+
+  void ApplyPickerTheme(const std::string& theme_id,
+                        const std::string& auto_family,
+                        ApplyPickerThemeCallback reply) override {
+    if (!AdmittedPicker() || !limiter_.Allow()) {
+      std::move(reply).Run(false);
+      return;
+    }
+    std::move(reply).Run(CommitAppearance(theme_id, auto_family));
+  }
+
+  void ClosePicker() override {
+    if (auto* session = AdmittedPicker()) {
+      session->ClosePicker();
+    }
+  }
+
+  void ReportPickerHeight(int32_t height) override {
+    if (auto* session = AdmittedPicker()) {
+      session->ReportHeight(height);
+    }
   }
 
   void ObservePreference(
@@ -173,7 +247,82 @@ class ThemeDocument final
       pref_changes_.Add(kAppearancePref,
                         base::BindRepeating(&ThemeDocument::NotifyPreference,
                                             base::Unretained(this)));
+      preview_changes_ = ThemePickerSession::Observe(base::BindRepeating(
+          &ThemeDocument::NotifyPreview, base::Unretained(this)));
+      if (auto* tab = tabs::TabInterface::MaybeGetFromContents(
+              content::WebContents::FromRenderFrameHost(
+                  &render_frame_host()))) {
+        tab_detach_ = tab->RegisterWillDetach(base::BindRepeating(
+            &ThemeDocument::TabWillDetach, base::Unretained(this)));
+        tab_insert_ = tab->RegisterDidInsert(base::BindRepeating(
+            &ThemeDocument::TabDidInsert, base::Unretained(this)));
+      }
     }
+    NotifyPreview();
+  }
+
+  bool CommitAppearance(const std::string& theme_id,
+                        const std::string& auto_family) {
+    base::WeakPtr<ThemePickerSession> applying_session;
+    if (auto* session = CurrentSession()) {
+      applying_session = session->GetWeakPtr();
+      session->set_is_applying(true);
+    }
+    auto* profile =
+        Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
+    const bool saved = SaveAppearance(*profile, theme_id, auto_family);
+    // The synchronous profile notification can close the picker. Only clear
+    // the exact session that was present when the commit started.
+    if (applying_session) {
+      applying_session->set_is_applying(false);
+      if (saved) {
+        applying_session->Clear();
+      }
+    }
+    return saved;
+  }
+
+  ThemePickerSession* CurrentSession() {
+    if (tab_detached_) {
+      return nullptr;
+    }
+    auto* contents =
+        content::WebContents::FromRenderFrameHost(&render_frame_host());
+    return contents ? PickerSessionForContents(*contents) : nullptr;
+  }
+
+  ThemePickerSession* AdmittedPicker() {
+    return IsAdmittedThemeDocument(render_frame_host())
+               ? OwnedPicker(render_frame_host())
+               : nullptr;
+  }
+
+  bool HasPreview() {
+    const auto* session = CurrentSession();
+    return session && session->palette();
+  }
+
+  void NotifyPreview() {
+    if (!observer_ || !IsAdmittedThemeDocument(render_frame_host())) {
+      return;
+    }
+    auto* session = CurrentSession();
+    const auto* palette = session ? session->palette() : nullptr;
+    const std::string_view id = palette ? palette->id : std::string_view();
+    if (id != last_preview_) {
+      last_preview_ = id;
+      observer_->OnPreviewChanged(last_preview_);
+    }
+  }
+
+  void TabWillDetach(tabs::TabInterface*, tabs::TabInterface::DetachReason) {
+    tab_detached_ = true;
+    NotifyPreview();
+  }
+
+  void TabDidInsert(tabs::TabInterface*) {
+    tab_detached_ = false;
+    NotifyPreview();
   }
 
   void NotifyPreference() {
@@ -185,6 +334,11 @@ class ThemeDocument final
   ThemeCallLimiter limiter_;
   mojo::Remote<chrome::mojom::MagicanThemeObserver> observer_;
   PrefChangeRegistrar pref_changes_;
+  base::CallbackListSubscription preview_changes_;
+  base::CallbackListSubscription tab_detach_;
+  base::CallbackListSubscription tab_insert_;
+  std::string last_preview_;
+  bool tab_detached_ = false;
 };
 
 }  // namespace

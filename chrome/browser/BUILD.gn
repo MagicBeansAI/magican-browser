@@ -1731,6 +1731,7 @@ source_set("core") {
       "//chrome/browser/magican/runtime",
       "//chrome/browser/magican/settings_ui",
       "//chrome/browser/magican/theme",
+      "//chrome/browser/magican/theme:preview",
       "//chrome/common:magican_features",
     ]
   }

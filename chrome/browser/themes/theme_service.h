@@ -34,6 +34,10 @@
 
 class BrowserThemePack;
 class NtpCustomBackgroundService;
+namespace magican::theme {
+struct FramePalette;
+}
+
 class Profile;
 class ThemeServiceObserver;
 class ThemeSyncableService;
@@ -205,6 +209,8 @@ class ThemeService : public KeyedService,
   // incognito, isolated profiles, and policy themes leave the stored id
   // unchanged. Requires chrome::features::kMagicanPhase3.
   bool SetMagicanTheme(std::string_view theme_id);
+  CustomThemeSupplier* GetMagicanPreviewSupplier(
+      const magican::theme::FramePalette& palette) const;
 #endif
 
   // Gets the browser color scheme preference.

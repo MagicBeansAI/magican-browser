@@ -10,6 +10,7 @@
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
@@ -31,6 +32,10 @@
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/fill_layout.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
+#endif
 
 namespace magican {
 namespace {
@@ -181,6 +186,9 @@ void DoorsHost::LoadDocument() {
         content::SiteInstance::CreateForURL(profile, document_url_);
     create.main_frame_name = kFrameName;
     auto contents = content::WebContents::Create(create);
+#if BUILDFLAG(IS_MAC)
+    magican::theme::AssociateThemeWindow(*contents, *browser_);
+#endif
     Observe(contents.get());
     web_view_->SetOwnedWebContents(std::move(contents));
   }

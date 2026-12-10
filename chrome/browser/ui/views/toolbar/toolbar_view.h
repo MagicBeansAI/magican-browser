@@ -13,6 +13,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "build/build_config.h"
 #include "chrome/browser/command_observer.h"
 #include "chrome/browser/glic/browser_ui/glic_split_button_delegate.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
@@ -66,6 +67,10 @@ class ToolbarController;
 class ToolbarDivider;
 class OverflowButton;
 class PerformanceInterventionButton;
+
+namespace magican::theme {
+class ThemePickerButton;
+}
 
 namespace magican::wheel {
 class WheelStripPresenter;
@@ -124,6 +129,9 @@ class ToolbarView : public views::AccessiblePaneView,
 
   // Create the contents of the Browser Toolbar.
   void Init();
+#if BUILDFLAG(IS_MAC)
+  void ToggleMagicanThemePicker();
+#endif
 
   // Forces the toolbar (and transitively the location bar) to update its
   // current state.  If |tab| is non-NULL, we're switching (back?) to this tab
@@ -514,6 +522,9 @@ class ToolbarView : public views::AccessiblePaneView,
 
   // status.wheel. Not a layout child: LayoutCommon would put it in the
   // button row.
+#if BUILDFLAG(IS_MAC)
+  raw_ptr<magican::theme::ThemePickerButton> theme_picker_button_ = nullptr;
+#endif
   std::unique_ptr<magican::wheel::WheelStripPresenter> wheel_strip_;
 
   bool was_mouse_down_ = false;

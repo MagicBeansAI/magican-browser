@@ -36,6 +36,24 @@ source_set("palette") {
 }
 
 if (is_mac) {
+  source_set("preview") {
+    sources = [
+      "magican_theme_preview.cc",
+      "magican_theme_preview.h",
+    ]
+    public_deps = [
+      "//base",
+      "//ui/base/unowned_user_data",
+    ]
+    deps = [
+      ":palette",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/common:magican_ui_origin",
+      "//components/tabs:public",
+      "//content/public/browser",
+    ]
+  }
+
   source_set("theme") {
     sources = [
       "magican_theme_document.cc",
@@ -49,6 +67,7 @@ if (is_mac) {
     ]
     deps = [
       ":palette",
+      ":preview",
       "//chrome/browser/magican/helpers:supervisor",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/themes",
@@ -56,6 +75,7 @@ if (is_mac) {
       "//chrome/common:magican_features",
       "//chrome/common:magican_ui_origin",
       "//components/prefs",
+      "//components/tabs:public",
       "//content/public/browser",
       "//ui/native_theme",
       "//url",
@@ -79,4 +99,8 @@ source_set("unit_tests") {
     "//testing/gtest",
     "//ui/gfx:color_utils",
   ]
+  if (is_mac) {
+    sources += [ "magican_theme_preview_unittest.cc" ]
+    deps += [ ":preview" ]
+  }
 }

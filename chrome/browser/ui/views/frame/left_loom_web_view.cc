@@ -11,6 +11,7 @@
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
@@ -26,6 +27,10 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
+#endif
 
 namespace magican {
 namespace {
@@ -195,7 +200,12 @@ class LeftLoomNavigationThrottle : public content::NavigationThrottle {
 std::unique_ptr<views::WebView> CreateLeftLoomWebView(
     BrowserWindowInterface& browser,
     base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event) {
-  return std::make_unique<LeftLoomWebView>(browser, std::move(on_event));
+  auto view = std::make_unique<LeftLoomWebView>(browser, std::move(on_event));
+#if BUILDFLAG(IS_MAC)
+  magican::theme::AssociateThemeWindow(*view->GetWebContents(GURL(kLoomUrl)),
+                                       browser);
+#endif
+  return view;
 }
 
 void LoadLeftLoomDocument(views::WebView& view) {

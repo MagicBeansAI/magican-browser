@@ -122,6 +122,8 @@ base::span<const FramePalette> AllFramePalettes() {
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterStringPref(kThemeIdPref, kDefaultThemeId);
   registry->RegisterDictionaryPref(kAppearancePref);
+  registry->RegisterBooleanPref(kThemePickerSeenPref, false);
+  registry->RegisterStringPref(kThemeMotionPref, "full");
 }
 
 }  // namespace magican::theme

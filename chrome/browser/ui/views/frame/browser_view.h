@@ -312,6 +312,9 @@ class BrowserView : public BrowserWindow,
   // Accessor for the Toolbar.
   const ToolbarView* toolbar() const { return toolbar_; }
   ToolbarView* toolbar() { return toolbar_; }
+#if BUILDFLAG(IS_MAC)
+  void ToggleMagicanThemePicker();
+#endif
 
   // Bookmark bar may be null, for example for pop-ups.
   BookmarkBarView* bookmark_bar() { return bookmark_bar_view_; }
