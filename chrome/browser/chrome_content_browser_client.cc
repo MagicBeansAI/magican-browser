@@ -1106,6 +1106,11 @@ bool HandleMagicanNewTabURLRewrite(GURL* url,
     return false;
   }
 
+#if BUILDFLAG(IS_MAC)
+  // Finish names this fragment. Keep it on Feed or Home even when the
+  // automatic New Tab offer is no longer eligible.
+  const bool explicit_finish_import = url->ref() == "import-browser";
+#endif
   *url = GURL(base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)
                   ? "magican://feed"
                   : "magican://home");
@@ -1117,9 +1122,10 @@ bool HandleMagicanNewTabURLRewrite(GURL* url,
     *url = url->ReplaceComponents(marker);
   }
   const PrefService& prefs = *profile->GetPrefs();
-  if (profile->IsRegularProfile() &&
-      !prefs.GetBoolean(importer::kBrowserImportCompletedPref) &&
-      prefs.GetDict(importer::kChromiumImportLedgerPref).empty()) {
+  if (explicit_finish_import ||
+      (profile->IsRegularProfile() &&
+       !prefs.GetBoolean(importer::kBrowserImportCompletedPref) &&
+       prefs.GetDict(importer::kChromiumImportLedgerPref).empty())) {
     GURL::Replacements replacements;
     replacements.SetRefStr("import-browser");
     *url = url->ReplaceComponents(replacements);

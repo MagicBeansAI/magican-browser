@@ -398,6 +398,75 @@ IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest, CommitsNtpDisplayAlias) {
             entry->GetVirtualURL());
 }
 
+#if BUILDFLAG(IS_MAC)
+// Finish opens chrome://newtab/#import-browser after earlier import work has
+// turned the automatic offer off. The committed Feed or Home URL keeps that
+// fragment. A plain New Tab in the same profile stays clean.
+IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest,
+                       CommitsExplicitFinishFragmentWhenAutomaticOfferIsOff) {
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
+      importer::kBrowserImportCompletedPref, true);
+  embedded_test_server()->RegisterRequestHandler(base::BindRepeating(
+      [](const net::test_server::HttpRequest& request)
+          -> std::unique_ptr<net::test_server::HttpResponse> {
+        auto response =
+            std::make_unique<net::test_server::BasicHttpResponse>();
+        response->set_content_type("text/html");
+        response->set_content("<!doctype html><title>Magican NTP</title>");
+        return response;
+      }));
+  ASSERT_TRUE(embedded_test_server()->Start());
+  base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(
+      switches::kMagicanUiOrigin,
+      url::Origin::Create(embedded_test_server()->base_url()).Serialize());
+
+  content::WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  ASSERT_TRUE(content::WaitForLoadStop(web_contents));
+
+  const GURL page =
+      embedded_test_server()->GetURL(GetParam() ? "/feed" : "/home");
+  GURL::Replacements finish_ref;
+  finish_ref.SetRefStr("import-browser");
+  const GURL finish_page = page.ReplaceComponents(finish_ref);
+  const GURL finish_alias(base::StrCat(
+      {GetParam() ? "magican://feed" : "magican://home", "#import-browser"}));
+
+  content::TestNavigationObserver finish_observer(web_contents);
+  browser()->OpenURL(
+      content::OpenURLParams::CreateBrowserInitiated(
+          GURL(base::StrCat({chrome::kChromeUINewTabURL, "#import-browser"})),
+          WindowOpenDisposition::kCurrentTab, ui::PAGE_TRANSITION_TYPED),
+      /*navigation_handle_callback=*/{});
+  finish_observer.Wait();
+  ASSERT_TRUE(finish_observer.last_navigation_succeeded());
+  EXPECT_EQ(finish_page, finish_observer.last_navigation_url());
+  EXPECT_EQ("import-browser", finish_observer.last_navigation_url().ref());
+  content::NavigationEntry* entry =
+      web_contents->GetController().GetLastCommittedEntry();
+  ASSERT_TRUE(entry != nullptr);
+  EXPECT_EQ(finish_page, entry->GetURL());
+  EXPECT_EQ(finish_alias, entry->GetVirtualURL());
+
+  content::TestNavigationObserver plain_observer(web_contents);
+  browser()->OpenURL(
+      content::OpenURLParams::CreateBrowserInitiated(
+          GURL(chrome::kChromeUINewTabURL), WindowOpenDisposition::kCurrentTab,
+          ui::PAGE_TRANSITION_TYPED),
+      /*navigation_handle_callback=*/{});
+  plain_observer.Wait();
+  ASSERT_TRUE(plain_observer.last_navigation_succeeded());
+  EXPECT_EQ(page, plain_observer.last_navigation_url());
+  EXPECT_FALSE(plain_observer.last_navigation_url().has_ref());
+  entry = web_contents->GetController().GetLastCommittedEntry();
+  ASSERT_TRUE(entry != nullptr);
+  EXPECT_EQ(page, entry->GetURL());
+  EXPECT_FALSE(entry->GetURL().has_ref());
+  EXPECT_EQ(GURL(GetParam() ? "magican://feed" : "magican://home"),
+            entry->GetVirtualURL());
+}
+#endif
+
 INSTANTIATE_TEST_SUITE_P(Magican,
                          MagicanPhase3NewTabBrowserTest,
                          testing::Bool());
