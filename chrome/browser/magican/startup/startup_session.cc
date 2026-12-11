@@ -51,6 +51,9 @@ base::ListValue CardList(const std::vector<Card>& cards) {
     if (!card.author.empty()) {
       row.Set("author", card.author);
     }
+    if (!card.preview.empty()) {
+      row.Set("preview", card.preview);
+    }
     list.Append(std::move(row));
   }
   return list;
@@ -86,6 +89,9 @@ base::DictValue ProjectionDict(const Projection& projection) {
   result.Set("crew", std::move(crew));
   if (projection.saved_at) {
     result.Set("savedAt", *projection.saved_at);
+  }
+  if (!projection.owner_name.empty()) {
+    result.Set("ownerName", projection.owner_name);
   }
   return result;
 }
