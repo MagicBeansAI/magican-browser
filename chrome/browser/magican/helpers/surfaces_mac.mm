@@ -2342,10 +2342,10 @@ void NoteAssistMenuOpen(bool open);
       }
       break;
     case Kind::kComposer: {
-      if (!_browserPresented || !_wantsVisible) {
-        break;
-      }
       if ([command isEqualToString:@"composer_dismiss"] && args.count == 0) {
+        if (!_browserPresented || !_wantsVisible) {
+          break;
+        }
         _browserPresented = NO;
         [self hide];
         return NSNull.null;
@@ -2367,7 +2367,7 @@ void NoteAssistMenuOpen(bool open);
       if (!NSEqualRects(frame, _panel.frame)) {
         [_panel setFrame:frame display:YES];
       }
-      if (needs_first_paint) {
+      if (needs_first_paint && _wantsVisible) {
         [self show];
       }
       return NSNull.null;
