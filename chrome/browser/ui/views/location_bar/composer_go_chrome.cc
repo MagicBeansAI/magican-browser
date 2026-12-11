@@ -687,7 +687,9 @@ void ChromeAdapter::SetAnchors(
     next.emplace(rect->id, std::move(anchor));
   }
   anchors_.swap(next);
-  SetDockProjection(ExposesAnchors());
+  // The document still owns the dock projection while Go controls are
+  // tucked. Individual bubbles can use only currently visible anchors.
+  SetDockProjection(host_->IsDrawn() && IsCommittedTarget());
   if (ExposesAnchors()) {
     if (!owner_key_ || IsActiveHost()) {
       RememberOwner();

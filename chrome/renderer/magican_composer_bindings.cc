@@ -74,9 +74,15 @@ constexpr char kInstall[] = R"js(
       },
       suggest(text) {
         if (typeof text !== 'string') return Promise.resolve([]);
-        return new Promise(resolve => invoke('suggest', text, resolve));
+        return new Promise(resolve => invoke('suggest', text, resolve))
+            .then(result => result.matches);
       },
       editGo(text, start, end, composing, keyword) {
+        return new Promise(resolve =>
+          invoke('editGo', text, start, end, composing, keyword, resolve))
+            .then(result => result.matches);
+      },
+      editGoWithClassification(text, start, end, composing, keyword) {
         return new Promise(resolve =>
           invoke('editGo', text, start, end, composing, keyword, resolve));
       },
@@ -85,6 +91,9 @@ constexpr char kInstall[] = R"js(
       },
       endGoEdit() { invoke('endGoEdit'); },
       submitGo(text, keyword) { invoke('submitGo', text, keyword); },
+      searchWeb(text) {
+        return new Promise(resolve => invoke('searchWeb', text, resolve));
+      },
       setGoKeyword(keyword) { invoke('setGoKeyword', keyword); },
       dragGoSite(presentation) { invoke('dragGoSite', presentation); },
       reportExpanded(expanded) {
@@ -95,6 +104,11 @@ constexpr char kInstall[] = R"js(
       reportHeight(height) {
         if (Number.isFinite(height) && height >= 0 && height < 32768) {
           invoke('reportHeight', Math.ceil(height));
+        }
+      },
+      reportDockWidth(width) {
+        if (Number.isFinite(width) && width > 0 && width < 32768) {
+          invoke('reportDockWidth', Math.ceil(width));
         }
       },
     }) });
@@ -141,6 +155,7 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   value.Set("canGoForward", state->can_go_forward);
   value.Set("loading", state->loading);
   value.Set("dockAtTop", state->dock_at_top);
+  value.Set("tabRevision", state->tab_revision);
   if (state->context_token) {
     value.Set("contextToken", *state->context_token);
   }
@@ -274,7 +289,7 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                     base::BindOnce(&ComposerBindings::ResolveSuggestions,
                                    weak_factory_.GetWeakPtr(),
                                    v8::Global<v8::Function>(isolate, callback)),
-                    std::vector<mojom::ComposerSuggestionPtr>()));
+                    mojom::ComposerGoSuggestionsPtr()));
     }
   } else if (method == "editGo") {
     std::string text;
@@ -292,7 +307,7 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
               base::BindOnce(&ComposerBindings::ResolveSuggestions,
                              weak_factory_.GetWeakPtr(),
                              v8::Global<v8::Function>(isolate, callback)),
-              std::vector<mojom::ComposerSuggestionPtr>()));
+              mojom::ComposerGoSuggestionsPtr()));
     }
   } else if (method == "acceptGoMatch") {
     std::string token;
@@ -311,6 +326,17 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     std::string keyword;
     if (args->GetNext(&text) && args->GetNext(&keyword)) {
       host_->SubmitGo(text, keyword);
+    }
+  } else if (method == "searchWeb") {
+    std::string text;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&text) && args->GetNext(&callback)) {
+      host_->SearchWeb(
+          text, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                    base::BindOnce(&ComposerBindings::ResolveAccept,
+                                   weak_factory_.GetWeakPtr(),
+                                   v8::Global<v8::Function>(isolate, callback)),
+                    false));
     }
   } else if (method == "setGoKeyword") {
     std::string keyword;
@@ -333,6 +359,11 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     uint32_t pixels;
     if (args->GetNext(&pixels)) {
       host_->ReportHeight(pixels);
+    }
+  } else if (method == "reportDockWidth") {
+    uint32_t pixels;
+    if (args->GetNext(&pixels)) {
+      host_->ReportDockWidth(pixels);
     }
   } else if (method == "reportExpanded") {
     bool expanded;
@@ -449,20 +480,26 @@ void ComposerBindings::ResolveState(v8::Global<v8::Function> reply,
 
 void ComposerBindings::ResolveSuggestions(
     v8::Global<v8::Function> reply,
-    std::vector<mojom::ComposerSuggestionPtr> matches) {
-  base::ListValue result;
-  for (const auto& match : matches) {
-    base::DictValue value;
-    value.Set("kind", match->kind);
-    value.Set("title", match->title);
-    value.Set("url", match->url);
-    value.Set("hint", match->hint);
-    value.Set("fillIntoEdit", match->fill_into_edit);
-    value.Set("inlineAutocompletion", match->inline_autocompletion);
-    value.Set("editToken", match->edit_token);
-    value.Set("keywordHint", match->keyword_hint);
-    result.Append(std::move(value));
+    mojom::ComposerGoSuggestionsPtr suggestions) {
+  base::ListValue matches;
+  if (suggestions) {
+    for (const auto& match : suggestions->matches) {
+      base::DictValue value;
+      value.Set("kind", match->kind);
+      value.Set("title", match->title);
+      value.Set("url", match->url);
+      value.Set("hint", match->hint);
+      value.Set("fillIntoEdit", match->fill_into_edit);
+      value.Set("inlineAutocompletion", match->inline_autocompletion);
+      value.Set("editToken", match->edit_token);
+      value.Set("keywordHint", match->keyword_hint);
+      value.Set("isSearch", match->is_search);
+      matches.Append(std::move(value));
+    }
   }
+  base::DictValue result;
+  result.Set("matches", std::move(matches));
+  result.Set("isAddress", suggestions && suggestions->is_address);
   Call(reply, {}, base::Value(std::move(result)));
 }
 

@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/views/frame/composer_bar_view.h"
 
 #include <algorithm>
+#include <memory>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -14,15 +15,20 @@
 #include "chrome/browser/ui/views/location_bar/composer_go_chrome.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/web_contents.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "third_party/skia/include/core/SkPath.h"
+#include "third_party/skia/include/core/SkRect.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/gfx/geometry/size.h"
+#include "ui/views/view_targeter.h"
 #include "url/gurl.h"
 
 namespace magican {
 namespace {
 
-constexpr int kCollapsedHeight = 56;
 constexpr uint32_t kMaxHeight = 620;
+constexpr uint32_t kMaxWidth = 900;
 
 }  // namespace
 
@@ -33,9 +39,14 @@ ComposerBarView::ComposerBarView(BrowserWindowInterface& browser,
   SetVisible(false);
   SetPreferredSize(gfx::Size(0, kCollapsedHeight));
   SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
+  SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
+  auto* contents = GetWebContents(GURL(composer::kComposerUrl));
+  contents->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
   composer::RegisterComposerContents(
-      *GetWebContents(GURL(composer::kComposerUrl)), browser, ready_,
+      *contents, browser, ready_,
       base::BindRepeating(&ComposerBarView::ResizeForContent,
+                          weak_factory_.GetWeakPtr()),
+      base::BindRepeating(&ComposerBarView::SetContentWidth,
                           weak_factory_.GetWeakPtr()),
       std::move(show_page_info));
   composer::SetGoChrome(*web_contents(), composer::CreateGoChrome(*this));
@@ -86,6 +97,21 @@ void ComposerBarView::ResizeForContent(uint32_t height) {
   SetPreferredSize(gfx::Size(
       0,
       std::clamp(height, static_cast<uint32_t>(kCollapsedHeight), kMaxHeight)));
+}
+
+void ComposerBarView::SetContentWidth(uint32_t width) {
+  content_width_ = std::min(width, kMaxWidth);
+}
+
+bool ComposerBarView::GetHitTestMask(SkPath* mask) const {
+  // Keep the viewport wide enough for CSS width transitions. Only the
+  // centered capsule intercepts hits in the overlay above the page.
+  const int reported_width =
+      content_width_ ? content_width_ : static_cast<int>(kMaxWidth);
+  const int capsule_width = std::min(width(), reported_width);
+  *mask = SkPath::Rect(SkRect::MakeXYWH((width() - capsule_width) / 2, 0,
+                                        capsule_width, height()));
+  return true;
 }
 
 BEGIN_METADATA(ComposerBarView)

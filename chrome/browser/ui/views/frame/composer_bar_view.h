@@ -12,15 +12,19 @@
 #include "chrome/common/magican/composer.mojom-forward.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/views/controls/webview/webview.h"
+#include "ui/views/masked_targeter_delegate.h"
 
 class BrowserWindowInterface;
 
 namespace magican {
 
-class ComposerBarView : public views::WebView {
+class ComposerBarView : public views::WebView,
+                        public views::MaskedTargeterDelegate {
   METADATA_HEADER(ComposerBarView, views::WebView)
 
  public:
+  static constexpr int kCollapsedHeight = 56;
+
   ComposerBarView(BrowserWindowInterface& browser,
                   base::RepeatingCallback<void(bool)> ready,
                   base::RepeatingClosure show_page_info);
@@ -30,13 +34,16 @@ class ComposerBarView : public views::WebView {
   bool SendFocus(mojom::ComposerFocusReason reason);
 
  private:
+  bool GetHitTestMask(SkPath* mask) const override;
   bool HandleContextMenu(content::RenderFrameHost& frame,
                          const content::ContextMenuParams& params) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
   void ResizeForContent(uint32_t height);
+  void SetContentWidth(uint32_t width);
 
+  int content_width_ = 0;
   base::RepeatingCallback<void(bool)> ready_;
   base::WeakPtrFactory<ComposerBarView> weak_factory_{this};
 };
