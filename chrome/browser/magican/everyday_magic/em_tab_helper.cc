@@ -240,6 +240,7 @@ void EmTabHelper::WillDiscardContents(tabs::TabInterface* tab,
 void EmTabHelper::OnNoAiTabChanged(
     base::WeakPtr<content::WebContents> contents) {
   if (contents && contents.get() == web_contents()) {
+    RetireSelection();
     Recheck();
   }
 }
@@ -297,6 +298,7 @@ void EmTabHelper::BindWindow() {
 }
 
 void EmTabHelper::RetireForeground() {
+  RetireSelection();
   selection_timer_.Stop();
   ++selection_epoch_;
   Wipe(&pending_selection_);
@@ -521,6 +523,7 @@ void EmTabHelper::StartSelectCredit() {
   selecting_with_mouse_ = false;
   select_credit_until_ = base::TimeTicks::Now() + kActionCredit;
   if (!pending_selection_.empty()) {
+    AnnounceSelection();
     ScheduleSelection();
   }
 }
@@ -544,6 +547,39 @@ void EmTabHelper::CloseSelectCredit() {
   select_credit_until_ = base::TimeTicks();
   select_credit_frame_ = content::GlobalRenderFrameHostId();
   select_credit_document_ = content::WeakDocumentPtr();
+}
+
+bool EmTabHelper::CanShowSelectionControls(content::RenderFrameHost* frame) const {
+  auto* contents = web_contents();
+  return service_ && contents && InActivePane() && frame &&
+         frame == contents->GetPrimaryMainFrame() && frame->IsRenderFrameLive() &&
+         !frame->IsErrorDocument() &&
+         contents->GetVisibility() == content::Visibility::VISIBLE &&
+         frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+         !NoAiTab(contents) && !HasNoAiSiteRule(contents) &&
+         SelectionAllowed(frame);
+}
+
+void EmTabHelper::AnnounceSelection() {
+  auto* frame = select_credit_document_.AsRenderFrameHostIfValid();
+  if (!CanShowSelectionControls(frame) || !SelectCreditLive(frame) ||
+      pending_selection_.empty() || !presented_selection_id_.empty()) {
+    return;
+  }
+  presented_selection_document_ = select_credit_document_;
+  presented_selection_id_ = NewOpaqueId("m");
+  service_->NotifyLocalSelection(presented_selection_document_,
+                                 presented_selection_id_,
+                                 SelectionStage::kSelected);
+}
+
+void EmTabHelper::RetireSelection() {
+  if (!presented_selection_id_.empty() && service_) {
+    service_->NotifyLocalSelection(presented_selection_document_,
+                                   std::exchange(presented_selection_id_, {}),
+                                   SelectionStage::kRetired);
+  }
+  presented_selection_document_ = content::WeakDocumentPtr();
 }
 
 void EmTabHelper::OpenScrollCredit(content::RenderFrameHost* frame) {
@@ -604,6 +640,7 @@ void EmTabHelper::RetireFinishSample() {
 }
 
 void EmTabHelper::Revoke(const char* reason) {
+  RetireSelection();
   if (has_identity_ && service_) {
     service_->DropTab(tab_id_, generation_, reason);
   }
@@ -718,6 +755,7 @@ void EmTabHelper::DidFinishNavigation(
       !navigation_handle->IsInPrimaryMainFrame()) {
     return;
   }
+  RetireSelection();
   if (navigation_handle->IsSameDocument()) {
     // The cross-document commit still describes this document, and only
     // while that document is the primary frame.
@@ -776,6 +814,7 @@ void EmTabHelper::OnVisibilityChanged(content::Visibility visibility) {
   // OCCLUDED and HIDDEN both fail the visible check. The finish sample and
   // both credits die with the occlusion. Dwell stays until definite off.
   if (visibility != content::Visibility::VISIBLE) {
+    RetireSelection();
     dwell_clock_.Break();
     RetireFinishSample();
   }
@@ -785,8 +824,7 @@ void EmTabHelper::OnVisibilityChanged(content::Visibility visibility) {
 void EmTabHelper::OnInputEvent(const content::RenderWidgetHost& host,
                                const blink::WebInputEvent& event,
                                input::InputEventSource source) {
-  if (&host != watched_ || !service_ || !service_->CaptureEnabled() ||
-      !InActivePane()) {
+  if (&host != watched_ || !service_ || !InActivePane()) {
     return;
   }
   // kBrowser is the process that dispatched the event, not proof a person
@@ -798,13 +836,12 @@ void EmTabHelper::OnInputEvent(const content::RenderWidgetHost& host,
   content::RenderFrameHost* frame =
       contents ? contents->GetPrimaryMainFrame() : nullptr;
   if (!frame || !frame->IsRenderFrameLive() || !frame->IsInPrimaryMainFrame() ||
-      frame->GetRenderWidgetHost() != &host || !NetworkEvidenceCurrent()) {
+      frame->GetRenderWidgetHost() != &host) {
     return;
   }
-  if (ExcludePage(FactsFor(contents, profile_, /*network_public=*/true),
-                  service_->CurrentDenylist()) != Exclusion::kNone) {
-    return;
-  }
+  const bool capture = service_->CaptureEnabled() && NetworkEvidenceCurrent() &&
+      ExcludePage(FactsFor(contents, profile_, /*network_public=*/true),
+                  service_->CurrentDenylist()) == Exclusion::kNone;
   const blink::WebInputEvent::Type type = event.GetType();
   const bool sole = PrimaryIsSoleFrame(contents);
   const content::RenderFrameHost* focused = contents->GetFocusedFrame();
@@ -816,16 +853,17 @@ void EmTabHelper::OnInputEvent(const content::RenderWidgetHost& host,
       return;
     }
     const auto& key = static_cast<const blink::WebKeyboardEvent&>(event);
+    RetireSelection();
     last_input_ = base::TimeTicks::Now();
     input_frame_ = frame->GetGlobalId();
-    if (IsSelectKey(key) && SelectionAllowed(frame)) {
+    if (IsSelectKey(key) && CanShowSelectionControls(frame)) {
       CloseScrollCredit();
       CloseSelectCredit();
       BindSelectCredit(frame);
       StartSelectCredit();
       return;
     }
-    if (IsScrollKey(key) && SelectionAllowed(frame)) {
+    if (capture && IsScrollKey(key) && SelectionAllowed(frame)) {
       CloseSelectCredit();
       OpenScrollCredit(frame);
       return;
@@ -859,15 +897,19 @@ void EmTabHelper::OnInputEvent(const content::RenderWidgetHost& host,
       }
       return;
     }
+    RetireSelection();
     last_input_ = base::TimeTicks::Now();
     input_frame_ = frame->GetGlobalId();
     CloseScrollCredit();
     CloseSelectCredit();
     if (mouse.button == blink::WebMouseEvent::Button::kLeft &&
-        SelectionAllowed(frame)) {
+        CanShowSelectionControls(frame)) {
       BindSelectCredit(frame);
       selecting_with_mouse_ = true;
     }
+    return;
+  }
+  if (!capture) {
     return;
   }
   if (type == blink::WebInputEvent::Type::kMouseWheel ||
@@ -1001,46 +1043,43 @@ bool EmTabHelper::SelectCreditLive(content::RenderFrameHost* frame) const {
 void EmTabHelper::OnTextSelectionChanged(
     content::RenderFrameHost* render_frame_host,
     std::u16string_view selected_text) {
-  std::string utf8 = base::UTF16ToUTF8(selected_text);
   if (!render_frame_host || !render_frame_host->IsInPrimaryMainFrame()) {
-    Wipe(&utf8);
     return;
   }
+  RetireSelection();
   // The private check for this credit is already in flight.
   if (select_change_credited_) {
-    Wipe(&utf8);
+    // A later selection invalidates the async check's snapshot too.
+    CloseSelectCredit();
     return;
   }
   // A DOM selection in the credit window is not the admitted action. Blink
   // sets this bit only for the user-input operation in this frame.
   if (!render_frame_host->LastTextSelectionWasUserInput()) {
-    Wipe(&utf8);
     return;
   }
   // Clearing the selection does not extend or cancel the credit. The action
   // that opened it is what the later text has to match.
-  if (utf8.empty()) {
+  if (selected_text.empty()) {
     selection_timer_.Stop();
     ++selection_epoch_;
     Wipe(&pending_selection_);
-    Wipe(&utf8);
     pending_selection_frame_ = content::GlobalRenderFrameHostId();
     return;
   }
   const bool attributable =
       selecting_with_mouse_ ? SelectCreditMatches(render_frame_host)
                             : SelectCreditLive(render_frame_host);
-  if (!AcceptingReports() || !attributable ||
-      !SelectionAllowed(render_frame_host)) {
+  if (!attributable || !CanShowSelectionControls(render_frame_host)) {
     VLOG(1) << "EM selection dropped: selection_not_admitted";
-    Wipe(&utf8);
     CloseSelectCredit();
     return;
   }
   Wipe(&pending_selection_);
-  pending_selection_ = std::move(utf8);
+  pending_selection_ = base::UTF16ToUTF8(selected_text);
   pending_selection_frame_ = render_frame_host->GetGlobalId();
   if (!selecting_with_mouse_) {
+    AnnounceSelection();
     ScheduleSelection();
   }
 }
@@ -1105,7 +1144,8 @@ void EmTabHelper::OnSelectionPrivate(uint64_t epoch, bool is_private) {
   }
   MomentDraft draft;
   draft.kind = MomentKind::kSelect;
-  draft.moment_id = NewOpaqueId("m");
+  draft.moment_id = presented_selection_id_.empty() ? NewOpaqueId("m")
+                                                    : presented_selection_id_;
   draft.tab_id = tab_id_;
   draft.generation = generation_;
   draft.url = std::move(*url);

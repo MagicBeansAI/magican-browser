@@ -180,6 +180,7 @@
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/ui/views/frame/composer_bar_view.h"
+#include "chrome/browser/ui/views/frame/magican_selection_controls.h"
 #include "chrome/common/magican/composer.mojom.h"
 #endif
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
@@ -1242,6 +1243,11 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
   side_panel_ = AddChildView(std::make_unique<SidePanel>(this));
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (GetIsNormalType() && GetProfile()->IsRegularProfile() &&
+      !GetProfile()->IsOffTheRecord()) {
+    selection_controls_ =
+        std::make_unique<magican::em::MagicanSelectionControls>(*this);
+  }
   if (GetIsNormalType() && GetProfile()->IsRegularProfile() &&
       !GetProfile()->IsOffTheRecord() &&
       base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar)) {

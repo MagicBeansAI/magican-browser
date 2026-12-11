@@ -273,6 +273,20 @@ base::CallbackListSubscription EmProfileService::AddSelectionListener(
   return selection_listeners_.Add(std::move(listener));
 }
 
+void EmProfileService::NotifyLocalSelection(content::WeakDocumentPtr document,
+                                            std::string_view moment_id,
+                                            SelectionStage stage) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  DCHECK(stage == SelectionStage::kSelected ||
+         stage == SelectionStage::kRetired);
+  if (!moment_id.empty()) {
+    SelectionResult result;
+    result.moment_id = moment_id;
+    result.stage = stage;
+    selection_listeners_.Notify(std::move(document), result);
+  }
+}
+
 bool EmProfileService::Enqueue(std::string tab_id,
                                int generation,
                                std::string document_key,

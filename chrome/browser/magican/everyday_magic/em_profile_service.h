@@ -99,6 +99,9 @@ class EmProfileService : public base::SupportsUserData::Data,
                                    const SelectionResult&)>;
   base::CallbackListSubscription AddSelectionListener(
       SelectionListener listener);
+  void NotifyLocalSelection(content::WeakDocumentPtr document,
+                            std::string_view moment_id,
+                            SelectionStage stage);
 
   // Drops `body` when capture is off or the queue already holds 8. The body
   // is memory only. A refusal is not retried with a new moment id.

@@ -85,6 +85,8 @@ class EmTabHelper : public content::WebContentsObserver,
   void StartSelectCredit();
   void ScheduleSelection();
   void CloseSelectCredit();
+  void AnnounceSelection();
+  void RetireSelection();
   void OpenScrollCredit(content::RenderFrameHost* frame);
   void CloseScrollCredit();
   void ClearNetworkEvidence();
@@ -101,6 +103,7 @@ class EmTabHelper : public content::WebContentsObserver,
                            std::string_view document_key);
   bool SelectCreditMatches(content::RenderFrameHost* frame) const;
   bool SelectCreditLive(content::RenderFrameHost* frame) const;
+  bool CanShowSelectionControls(content::RenderFrameHost* frame) const;
   void MaybeSendSelection(uint64_t epoch);
   void OnSelectionPrivate(uint64_t epoch, bool is_private);
   std::optional<std::string> CurrentSanitized() const;
@@ -187,6 +190,8 @@ class EmTabHelper : public content::WebContentsObserver,
   content::WeakDocumentPtr committed_document_;
   content::WeakDocumentPtr select_credit_document_;
   content::WeakDocumentPtr scroll_credit_document_;
+  content::WeakDocumentPtr presented_selection_document_;
+  std::string presented_selection_id_;
   uint64_t selection_epoch_ = 0;
 
   mojo::AssociatedRemote<mojom::EmPageAgent> agent_;

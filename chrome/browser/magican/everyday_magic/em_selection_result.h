@@ -13,6 +13,9 @@ namespace magican::em {
 
 enum class SelectionPlacement { kChip, kEar };
 enum class SelectionStage {
+  // Browser-local notices. The engine cannot generate these stages.
+  kSelected,
+  kRetired,
   kJudging,
   kRanked,
   kWaitingForConsent,

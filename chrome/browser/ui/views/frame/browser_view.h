@@ -113,6 +113,9 @@ namespace magican {
 class ComposerBarView;
 class LeftLoomCoordinator;
 enum class LeftLoomDocumentEvent;
+namespace em {
+class MagicanSelectionControls;
+}
 }
 
 namespace tabs {
@@ -1277,6 +1280,7 @@ class BrowserView : public BrowserWindow,
   raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
+  std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   bool composer_ready_ = false;
 #endif
   class LeftLoomInput;
