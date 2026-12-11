@@ -25,7 +25,9 @@ if (!is_debug && magican_settings_assets_dir == "") {
 if (magican_settings_assets_dir != "") {
   action("this_mac_bundle") {
     script = "generate_this_mac_bundle.py"
+    sync_page = "//chrome/browser/resources/magican_settings/settings.html"
     inputs = [
+      sync_page,
       "$magican_settings_assets_dir/index.html",
       "$magican_settings_assets_dir/this-mac.js",
       "$magican_settings_assets_dir/this-mac.css",
@@ -36,6 +38,8 @@ if (magican_settings_assets_dir != "") {
       rebase_path(magican_settings_assets_dir, root_build_dir),
       "--output",
       rebase_path(outputs[0], root_build_dir),
+      "--sync-page",
+      rebase_path(sync_page, root_build_dir),
     ]
   }
 }

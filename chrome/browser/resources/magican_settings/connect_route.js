@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import {sendWithPromise} from 'chrome://resources/js/cr.js';
+import {connectRoute} from './host_bridge.js';
 
 const byId = id => document.getElementById(id);
 const backend = byId('backend');
@@ -51,7 +51,7 @@ async function request(command, args = {}, selectSavedRoute = false) {
   progress.textContent = command === 'switch' ? 'Verifying and switching…' :
                                                 'Checking the route…';
   try {
-    const response = await sendWithPromise('magicanConnectRoute', command, args);
+    const response = await connectRoute(command, args);
     if (!response?.ok) {
       error.textContent = response?.error ?? 'The route settings are unavailable.';
       progress.textContent = '';

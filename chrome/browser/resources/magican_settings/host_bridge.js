@@ -4,6 +4,14 @@
 
 import {addWebUiListener, removeWebUiListener, sendWithPromise} from 'chrome://resources/js/cr.js';
 
+export function noAiSites(...args) {
+  return sendWithPromise('magicanNoAiSites', ...args);
+}
+
+export function connectRoute(command, args) {
+  return sendWithPromise('magicanConnectRoute', command, args);
+}
+
 function invoke(command, args = {}) {
   return sendWithPromise('magicanInvoke', command, args);
 }

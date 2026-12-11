@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import {sendWithPromise} from 'chrome://resources/js/cr.js';
+import {noAiSites} from './host_bridge.js';
 
 const form = document.querySelector('#add-site');
 const input = document.querySelector('#site');
@@ -13,7 +13,7 @@ const error = document.querySelector('#error');
 async function update(...args) {
   error.textContent = '';
   try {
-    const response = await sendWithPromise('magicanNoAiSites', ...args);
+    const response = await noAiSites(...args);
     if (!response.ok) {
       error.textContent = response.error;
       return false;
