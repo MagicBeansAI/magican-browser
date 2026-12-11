@@ -38,7 +38,9 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
 
 void LoadLeftLoomDocument(views::WebView& view);
 void SetLeftLoomDocumentDocked(views::WebView& view, bool docked);
-void SetLeftLoomToolbarHeight(views::View& view, int height);
+void SetLeftLoomHeaderGeometry(views::View& view,
+                               int toolbar_height,
+                               int caption_overlap);
 bool IsLeftLoomSkeletonVisibleForTesting(views::WebView& view);
 
 void MaybeAddLeftLoomNavigationThrottle(

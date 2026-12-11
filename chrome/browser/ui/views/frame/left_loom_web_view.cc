@@ -49,6 +49,7 @@
 #include "ui/base/window_open_disposition.h"
 #include "ui/color/color_provider.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/paint_vector_icon.h"
 #include "ui/views/controls/native/native_view_host.h"
@@ -133,20 +134,23 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
         {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
   }
 
-  void SetToolbarHeight(int height) {
-    toolbar_height_ = height;
+  void SetHeaderGeometry(int toolbar_height, int caption_overlap) {
+    header_geometry_ = gfx::Size(caption_overlap, toolbar_height);
     auto* frame =
         web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
-    if (published_toolbar_height_ == height || !frame ||
+    if (published_header_geometry_ == header_geometry_ || !frame ||
         !frame->IsRenderFrameLive() ||
         !IsLoomDocument(frame->GetLastCommittedURL())) {
       return;
     }
-    published_toolbar_height_ = height;
+    published_header_geometry_ = header_geometry_;
     frame->ExecuteJavaScriptInIsolatedWorld(
         u"document.documentElement?.style.setProperty("
         u"'--magican-loom-toolbar-height','" +
-            base::NumberToString16(height) + u"px')",
+            base::NumberToString16(toolbar_height) +
+            u"px');document.documentElement?.style.setProperty("
+            u"'--magican-loom-caption-overlap','" +
+            base::NumberToString16(caption_overlap) + u"px')",
         {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
   }
 
@@ -322,8 +326,8 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
   const raw_ref<BrowserWindowInterface> browser_;
   base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event_;
   std::optional<bool> document_docked_;
-  int toolbar_height_ = 0;
-  std::optional<int> published_toolbar_height_;
+  gfx::Size header_geometry_;
+  std::optional<gfx::Size> published_header_geometry_;
   uint64_t publish_generation_ = 0;
   base::TimeTicks load_started_;
   base::OneShotTimer loading_skeleton_timer_;
@@ -427,7 +431,7 @@ void LeftLoomWebView::RevealDocument() {
                                   base::TimeTicks::Now() - load_started_);
   }
   StopLoading();
-  SetToolbarHeight(toolbar_height_);
+  SetHeaderGeometry(header_geometry_.height(), header_geometry_.width());
   SetDocumentVisible(true);
 }
 
@@ -437,7 +441,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   }
   if (handle->IsErrorPage() || !IsLoomDocument(handle->GetURL())) {
     document_docked_.reset();
-    published_toolbar_height_.reset();
+    published_header_geometry_.reset();
     StopLoading();
     SetDocumentVisible(false);
     on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
@@ -446,7 +450,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   PublishActiveAppSoon();
   if (!handle->IsSameDocument()) {
     document_docked_.reset();
-    published_toolbar_height_.reset();
+    published_header_geometry_.reset();
     BeginLoading();
     return;
   }
@@ -504,7 +508,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
 void LeftLoomWebView::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
   document_docked_.reset();
-  published_toolbar_height_.reset();
+  published_header_geometry_.reset();
   StopLoading();
   SetDocumentVisible(false);
   on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
@@ -649,9 +653,11 @@ void SetLeftLoomDocumentDocked(views::WebView& view, bool docked) {
   }
 }
 
-void SetLeftLoomToolbarHeight(views::View& view, int height) {
+void SetLeftLoomHeaderGeometry(views::View& view,
+                               int toolbar_height,
+                               int caption_overlap) {
   if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
-    loom->SetToolbarHeight(height);
+    loom->SetHeaderGeometry(toolbar_height, caption_overlap);
   }
 }
 
