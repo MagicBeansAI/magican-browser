@@ -7,6 +7,7 @@
 #include <array>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -53,6 +54,7 @@ constexpr char kInstall[] = R"js(
       reload() { invoke('reload'); },
       stop() { invoke('stop'); },
       focusPage() { invoke('focusPage'); },
+      focusDock() { invoke('focusDock'); },
       showPageInfo() { invoke('showPageInfo'); },
       activateSuggestion(url) {
         if (typeof url === 'string') invoke('activateSuggestion', url);
@@ -111,6 +113,10 @@ constexpr char kInstall[] = R"js(
           invoke('reportDockWidth', Math.ceil(width));
         }
       },
+      reportDockRegions(regions) {
+        if (!Array.isArray(regions) || !regions.length || regions.length > 2) return;
+        invoke('reportDockRegions', regions.flatMap(r => [r.x, r.y, r.width, r.height]));
+      },
     }) });
     window.dispatchEvent(new Event('magican-composer-ready'));
     return true;
@@ -140,6 +146,8 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
       return "summon";
     case mojom::ComposerFocusReason::kDismiss:
       return "dismiss";
+    case mojom::ComposerFocusReason::kBlur:
+      return "blur";
   }
 }
 
@@ -155,6 +163,7 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   value.Set("canGoForward", state->can_go_forward);
   value.Set("loading", state->loading);
   value.Set("dockAtTop", state->dock_at_top);
+  value.Set("dockRoom", static_cast<int>(state->dock_room));
   value.Set("tabRevision", state->tab_revision);
   if (state->context_token) {
     value.Set("contextToken", *state->context_token);
@@ -365,6 +374,19 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&pixels)) {
       host_->ReportDockWidth(pixels);
     }
+  } else if (method == "reportDockRegions") {
+    std::vector<uint32_t> values;
+    constexpr size_t kFields = 4;
+    if (!args->GetNext(&values) || values.empty() ||
+        values.size() > 2 * kFields || values.size() % kFields != 0) {
+      return;
+    }
+    std::vector<mojom::ComposerDockRegionPtr> regions;
+    for (size_t i = 0; i < values.size(); i += kFields) {
+      regions.push_back(mojom::ComposerDockRegion::New(
+          values[i], values[i + 1], values[i + 2], values[i + 3]));
+    }
+    host_->ReportDockRegions(std::move(regions));
   } else if (method == "reportExpanded") {
     bool expanded;
     if (args->GetNext(&expanded)) {
@@ -380,6 +402,8 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     host_->Stop();
   } else if (method == "focusPage") {
     host_->FocusPage();
+  } else if (method == "focusDock") {
+    host_->FocusDock();
   } else if (method == "showPageInfo") {
     host_->ShowPageInfo();
   } else if (method == "activateSuggestion") {

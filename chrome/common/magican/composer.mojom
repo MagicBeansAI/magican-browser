@@ -30,6 +30,7 @@ enum ComposerFocusReason {
   kCommand,
   kSummon,
   kDismiss,
+  kBlur,
 };
 
 enum ComposerGoControlKind {
@@ -72,6 +73,13 @@ struct ComposerGoAnchor {
   uint32 height;
 };
 
+struct ComposerDockRegion {
+  uint32 x;
+  uint32 y;
+  uint32 width;
+  uint32 height;
+};
+
 struct ComposerTabState {
   string url;
   string title;
@@ -80,6 +88,8 @@ struct ComposerTabState {
   bool can_go_forward;
   bool loading;
   bool dock_at_top;
+  // Room beyond the collapsed row. Zero when there is no browser dock.
+  uint32 dock_room;
   // Display revision for the active tab and document, independent of AI grants.
   string tab_revision;
   // Authority for explicitly attached AI context. The display URL stays
@@ -142,11 +152,14 @@ interface ComposerHost {
   SetMode(ComposerMode mode, ComposerMotion motion);
   ReportGoAnchors(string presentation_id, array<ComposerGoAnchor> anchors);
   ActivateGoControl(string presentation_id, uint32 id, ComposerGoTrigger trigger);
+  // Only the registered dock can take focus, after a trusted user action.
+  FocusDock();
   FocusPage();
   ShowPageInfo();
   // The browser clamps the requested height to the available dock area.
   ReportHeight(uint32 css_pixels);
   ReportDockWidth(uint32 css_pixels);
+  ReportDockRegions(array<ComposerDockRegion> regions);
   // Only the floating panel uses the expanded width.
   ReportPanelExpanded(bool expanded);
 };
