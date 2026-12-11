@@ -99,6 +99,8 @@ const SurfaceSpec kSurfaces[] = {
 };
 
 constexpr NSInteger kDrawBlackboardSeconds = 15;
+// Leave space for the 368 DIP paper card's shadow inside the host window.
+constexpr CGFloat kAssistWindowWidth = 392;
 constexpr CGFloat kOrbWidth = 40;
 constexpr CGFloat kOrbHeight = 106;
 constexpr CGFloat kComposerEarHeight = 56;
@@ -199,7 +201,8 @@ NSRect FrameFor(const SurfaceSpec& surface,
     case Kind::kPicker:
       return frame;
     case Kind::kAssist: {
-      const NSSize size = expanded ? NSMakeSize(360, 520) : NSMakeSize(28, 28);
+      const NSSize size =
+          expanded ? NSMakeSize(kAssistWindowWidth, 520) : NSMakeSize(28, 28);
       const CGFloat offset = (expanded ? 18 : 8) / screen.backingScaleFactor;
       return FitAt(
           work, NSMakePoint(cursor.x + offset, cursor.y - size.height - offset),
@@ -1754,7 +1757,7 @@ void NoteAssistMenuOpen(bool open);
   _anchor = center;
   _expanded = YES;
   magican::helpers::NoteAssistMenuOpen(true);
-  const NSSize size = NSMakeSize(360, 520);
+  const NSSize size = NSMakeSize(kAssistWindowWidth, 520);
   const NSPoint origin =
       NSMakePoint(center.x - size.width / 2, center.y - size.height / 2);
   [_panel resizeAssistToFrame:FitAt(screen.visibleFrame, origin, size)];

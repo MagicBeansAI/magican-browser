@@ -19,10 +19,12 @@ namespace magican::menus {
 // refuses a secure field, then opens the desktop's assist (:120-161). Unlike
 // the extension, it also sends nothing when the frame's answer is missing,
 // so an unverified selection never leaves the browser.
-void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame);
+void RunAskFromMenu(MenuClick click,
+                    content::GlobalRenderFrameHostId frame,
+                    bool open_menu = false);
 
 // "Ask Magican about this page" (contextual_assist_menu.js:163-193).
-void RunAskAboutPage(MenuClick click);
+void RunAskAboutPage(MenuClick click, bool open_menu = false);
 
 // A writing item. `action_id` is the catalog id. The payload carries
 // actionId and display "menu". A page action does not read the field and

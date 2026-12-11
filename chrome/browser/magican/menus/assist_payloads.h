@@ -63,16 +63,17 @@ bool ShowsAskPageItem(const content::ContextMenuParams& params);
 // (notes_capture_menu.js:37).
 bool ShowsNotesItem(const content::ContextMenuParams& params);
 
-// One row of the Magican submenu. The separator is only present when an
-// action row precedes Everyday Magic.
+// One row of the Magican submenu.
 enum class ContextMenuRow {
   kSummarize,
+  kReply,
   kRewrite,
   kShorten,
   kClarify,
   kSaveToNotes,
   kAskPage,
   kSummarizePage,
+  kMore,
   kSeparator,
   kEverydayMagic,
 };

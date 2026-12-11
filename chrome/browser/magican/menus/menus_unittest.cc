@@ -324,19 +324,27 @@ TEST(MagicanMenusTest, HybridSelectionInAField) {
   params.is_editable = true;
   ExpectLayout(LayoutContextMenu(params, true), true,
                {ContextMenuRow::kRewrite, ContextMenuRow::kShorten,
-                ContextMenuRow::kClarify, ContextMenuRow::kSaveToNotes,
-                ContextMenuRow::kSeparator, ContextMenuRow::kEverydayMagic});
+                ContextMenuRow::kClarify, ContextMenuRow::kSeparator,
+                ContextMenuRow::kMore, ContextMenuRow::kSeparator,
+                ContextMenuRow::kEverydayMagic});
   ExpectLayout(LayoutContextMenu(params, false), true,
                {ContextMenuRow::kRewrite, ContextMenuRow::kShorten,
-                ContextMenuRow::kClarify, ContextMenuRow::kSaveToNotes});
+                ContextMenuRow::kClarify, ContextMenuRow::kSeparator,
+                ContextMenuRow::kMore});
 }
 
 TEST(MagicanMenusTest, HybridSelectionOnly) {
   content::ContextMenuParams params = PageParams("https://example.com/");
   params.selection_text = u"hi";
   ExpectLayout(LayoutContextMenu(params, true), true,
-               {ContextMenuRow::kSummarize, ContextMenuRow::kSaveToNotes,
-                ContextMenuRow::kSeparator, ContextMenuRow::kEverydayMagic});
+               {ContextMenuRow::kSummarize, ContextMenuRow::kReply,
+                ContextMenuRow::kSaveToNotes, ContextMenuRow::kSeparator,
+                ContextMenuRow::kMore, ContextMenuRow::kSeparator,
+                ContextMenuRow::kEverydayMagic});
+  ExpectLayout(LayoutContextMenu(params, false), true,
+               {ContextMenuRow::kSummarize, ContextMenuRow::kReply,
+                ContextMenuRow::kSaveToNotes, ContextMenuRow::kSeparator,
+                ContextMenuRow::kMore});
 }
 
 TEST(MagicanMenusTest, HybridEmptyFieldIsAskPlusEverydayMagic) {
@@ -350,10 +358,12 @@ TEST(MagicanMenusTest, HybridEmptyFieldIsAskPlusEverydayMagic) {
 TEST(MagicanMenusTest, HybridPageHasTopLevelAsk) {
   content::ContextMenuParams params = PageParams("https://example.com/");
   ExpectLayout(LayoutContextMenu(params, true), true,
-               {ContextMenuRow::kAskPage, ContextMenuRow::kSummarizePage,
+               {ContextMenuRow::kSummarizePage, ContextMenuRow::kAskPage,
+                ContextMenuRow::kSeparator, ContextMenuRow::kMore,
                 ContextMenuRow::kSeparator, ContextMenuRow::kEverydayMagic});
   ExpectLayout(LayoutContextMenu(params, false), true,
-               {ContextMenuRow::kAskPage, ContextMenuRow::kSummarizePage});
+               {ContextMenuRow::kSummarizePage, ContextMenuRow::kAskPage,
+                ContextMenuRow::kSeparator, ContextMenuRow::kMore});
 }
 
 TEST(MagicanMenusTest, HybridLinkOrImageIsEverydayMagicOrHidden) {
@@ -390,13 +400,17 @@ TEST(MagicanMenusTest, PageMenuRefreshUpdatesTheChildActions) {
   model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE, u"Ask page");
   model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE, u"Summarize page");
   model.AddSeparator(ui::NORMAL_SEPARATOR);
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_MORE, u"More");
+  model.AddSeparator(ui::NORMAL_SEPARATOR);
   model.AddCheckItem(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC,
                      u"Everyday Magic");
 
   const std::vector<int> disabled =
       MarkEngineActionsEnabled(model, /*top_level_ask=*/false, false);
-  EXPECT_EQ(disabled, std::vector<int>({IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE,
-                                        IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE}));
+  EXPECT_EQ(disabled,
+            std::vector<int>({IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE,
+                              IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE,
+                              IDC_CONTENT_CONTEXT_MAGICAN_MORE}));
   EXPECT_FALSE(model.IsEnabledAt(
       model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE).value()));
   EXPECT_FALSE(model.IsEnabledAt(
@@ -424,7 +438,8 @@ TEST(MagicanMenusTest, EditableSubmenuRefreshIncludesTopLevelAsk) {
   model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_REWRITE, u"Rewrite");
   model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN, u"Shorten");
   model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY, u"Clarify");
-  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES, u"Save");
+  model.AddSeparator(ui::NORMAL_SEPARATOR);
+  model.AddItem(IDC_CONTENT_CONTEXT_MAGICAN_MORE, u"More");
   model.AddSeparator(ui::NORMAL_SEPARATOR);
   model.AddCheckItem(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC,
                      u"Everyday Magic");
@@ -436,9 +451,9 @@ TEST(MagicanMenusTest, EditableSubmenuRefreshIncludesTopLevelAsk) {
                               IDC_CONTENT_CONTEXT_MAGICAN_REWRITE,
                               IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN,
                               IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY,
-                              IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES}));
+                              IDC_CONTENT_CONTEXT_MAGICAN_MORE}));
   EXPECT_FALSE(model.IsEnabledAt(
-      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES)
+      model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_MORE)
           .value()));
   EXPECT_TRUE(model.IsEnabledAt(
       model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC)
