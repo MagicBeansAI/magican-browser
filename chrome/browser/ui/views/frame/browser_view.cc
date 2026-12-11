@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/frame/browser_view.h"
 
+#include <array>
 #include <stdint.h>
 
 #include <algorithm>
