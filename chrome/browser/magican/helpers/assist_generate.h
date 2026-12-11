@@ -27,6 +27,12 @@ bool AdmitAssistMenuProbe(
 // action submissions already use.
 std::optional<base::ListValue> FetchAssistActionCatalog();
 
+// The panel exposes just the personality identifiers and a note-save receipt.
+// The caller supplies an engine/owner fence pinned to the helper attempt.
+std::optional<base::DictValue> FetchAssistPersonalities(AssistValidity current);
+std::optional<base::DictValue> SaveAssistSelection(
+    base::DictValue selection, AssistValidity current);
+
 // Catalog reads and action submissions use the same engine session.
 using AssistFetch = base::RepeatingCallback<std::optional<base::DictValue>(
     std::string_view,

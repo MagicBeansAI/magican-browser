@@ -555,10 +555,17 @@ void NoteAssistMenuOpen(bool open);
 - (void)finishNotchRead:(NSString*)key result:(NSDictionary*)result;
 - (NSString*)holdAssistReply:(NSMutableDictionary<NSString*, id>*)replies
                        reply:(void (^)(id, NSString*))reply
-                       event:(const char*)event;
+                       event:(const char*)event
+                     payload:(base::DictValue)payload;
 - (void)replyLocalCatalog:(void (^)(id, NSString*))reply;
 - (void)requestAssistCatalog:(void (^)(id, NSString*))reply;
 - (void)requestAssistConfig:(void (^)(id, NSString*))reply;
+- (void)requestAssistData:(base::DictValue)payload
+                    reply:(void (^)(id, NSString*))reply;
+- (void)saveAssistSelection:(NSDictionary*)args
+                      reply:(void (^)(id, NSString*))reply;
+- (void)finishAssistData:(NSString*)request data:(id)data;
+- (void)retireAssistData;
 - (void)finishAssistCatalog:(NSString*)request states:(id)states;
 - (void)finishAssistConfig:(NSString*)request ok:(BOOL)ok config:(id)config;
 - (BOOL)assistMenuOpen;
@@ -616,6 +623,9 @@ void NoteAssistMenuOpen(bool open);
   NSMutableDictionary<NSString*, NSMutableData*>* _notchReadBodies;
   NSMutableDictionary<NSString*, id>* _catalogReplies;
   NSMutableDictionary<NSString*, id>* _configReplies;
+  NSMutableDictionary<NSString*, id>* _assistDataReplies;
+  NSString* _assistCaptureTarget;
+  NSString* _assistCaptureId;
   NSString* _assistPresentation;
   NSString* _assistRequest;
   void (^_assistReply)(id, NSString*);
@@ -764,6 +774,7 @@ void NoteAssistMenuOpen(bool open);
   _notchReadBodies = [[NSMutableDictionary alloc] init];
   _catalogReplies = [[NSMutableDictionary alloc] init];
   _configReplies = [[NSMutableDictionary alloc] init];
+  _assistDataReplies = [[NSMutableDictionary alloc] init];
 #if defined(MAGICAN_HELPER_HAS_VOICE)
   if (spec.kind == Kind::kOrb) {
     _orb.reset(magican_orb_create());
@@ -1237,6 +1248,9 @@ void NoteAssistMenuOpen(bool open);
   _orbDragOriginY.reset();
   [self releaseTutorAudioFocus];
   if (_spec->kind == Kind::kAssist) {
+    [self retireAssistData];
+    _assistCaptureTarget = nil;
+    _assistCaptureId = nil;
     magican::helpers::NoteAssistMenuOpen(false);
     [self abortInsert];
     [self dismissAssistPresentation];
@@ -1417,6 +1431,7 @@ void NoteAssistMenuOpen(bool open);
     didStartProvisionalNavigation:(WKNavigation*)navigation {
   _committed = NO;
   [self releaseTutorAudioFocus];
+  [self retireAssistData];
   [_subscriptions removeAllObjects];
   if (_spec->kind == Kind::kNotify) {
     magican::helpers::ClearNotchPublisher(/*retire_document=*/true);
@@ -1441,6 +1456,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)failNavigation {
   _committed = NO;
   _browserPresented = NO;
+  [self retireAssistData];
   if (_spec->kind == Kind::kNotify) {
     magican::helpers::ClearNotchPublisher(/*retire_document=*/true);
   }
@@ -1544,6 +1560,19 @@ void NoteAssistMenuOpen(bool open);
     }
     [self sendEvent:event payload:enabled];
     return YES;
+  }
+  if (_spec->kind == Kind::kAssist &&
+      [event isEqualToString:@"contextual-assist-target"]) {
+    NSDictionary* target = base::apple::ObjCCast<NSDictionary>(payload);
+    _assistCaptureTarget = nil;
+    _assistCaptureId = nil;
+    if (target) {
+      auto* current = [target mutableCopy];
+      _assistCaptureTarget = base::SysUTF8ToNSString(
+          base::Uuid::GenerateRandomV4().AsLowercaseString());
+      current[@"capture_target_id"] = _assistCaptureTarget;
+      payload = current;
+    }
   }
   // These stores have an initial getter. Retain the newest value across the
   // document's mount so events sent immediately after acquire are still seen.
@@ -2598,18 +2627,23 @@ void NoteAssistMenuOpen(bool open);
 
 - (NSString*)holdAssistReply:(NSMutableDictionary<NSString*, id>*)replies
                        reply:(void (^)(id, NSString*))reply
-                       event:(const char*)event {
+                       event:(const char*)event
+                     payload:(base::DictValue)payload {
   if (!_emitEvent || replies.count >= 8) {
     return nil;
   }
   const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
   NSString* key = base::SysUTF8ToNSString(id);
+  payload.Set("id", id);
+  payload.Set("label", base::SysNSStringToUTF8(_spec->label));
+  payload.Set("lease", base::SysNSStringToUTF8(_lease));
+  magican::helpers::Message message{
+      magican::helpers::Message::Kind::kEvent, 0, event, std::move(payload)};
+  if (!magican::helpers::Encode(message)) {
+    return nil;
+  }
   replies[key] = [reply copy];
-  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0, event,
-                  base::DictValue()
-                      .Set("id", id)
-                      .Set("label", base::SysNSStringToUTF8(_spec->label))
-                      .Set("lease", base::SysNSStringToUTF8(_lease))});
+  _emitEvent.Run(std::move(message));
   return key;
 }
 
@@ -2626,7 +2660,8 @@ void NoteAssistMenuOpen(bool open);
 - (void)requestAssistCatalog:(void (^)(id, NSString*))reply {
   NSString* key = [self holdAssistReply:_catalogReplies
                                   reply:reply
-                                  event:magican::helpers::kAssistCatalogEvent];
+                                  event:magican::helpers::kAssistCatalogEvent
+                                payload:base::DictValue()];
   if (!key) {
     [self replyLocalCatalog:reply];
     return;
@@ -2641,7 +2676,8 @@ void NoteAssistMenuOpen(bool open);
 - (void)requestAssistConfig:(void (^)(id, NSString*))reply {
   NSString* key = [self holdAssistReply:_configReplies
                                   reply:reply
-                                  event:magican::helpers::kAssistConfigEvent];
+                                  event:magican::helpers::kAssistConfigEvent
+                                payload:base::DictValue()];
   if (!key) {
     reply(nil, @"Desktop surface command unavailable");
     return;
@@ -2679,6 +2715,87 @@ void NoteAssistMenuOpen(bool open);
     return;
   }
   reply(nil, @"Desktop surface command unavailable");
+}
+
+- (void)requestAssistData:(base::DictValue)payload
+                    reply:(void (^)(id, NSString*))reply {
+  NSString* key = [self holdAssistReply:_assistDataReplies
+                                  reply:reply
+                                  event:magican::helpers::kAssistDataEvent
+                                payload:std::move(payload)];
+  if (!key) {
+    reply(nil, @"Assist browser connection unavailable.");
+    return;
+  }
+  __weak MagicanDesktopSurface* weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   [weak finishAssistData:key data:nil];
+                 });
+}
+
+- (void)saveAssistSelection:(NSDictionary*)args
+                      reply:(void (^)(id, NSString*))reply {
+  auto* target = base::apple::ObjCCast<NSDictionary>(
+      _latest[@"contextual-assist-target"]);
+  NSString* target_id = base::apple::ObjCCast<NSString>(args[@"targetId"]);
+  NSString* state = base::apple::ObjCCast<NSString>(target[@"state"]);
+  NSString* text = base::apple::ObjCCast<NSString>(target[@"context_text"]);
+  if (![self assistMenuOpen] || !_browserPresented || args.count != 1 ||
+      !target_id || ![target_id isEqualToString:_assistCaptureTarget] ||
+      !text.length ||
+      (![state isEqualToString:@"selection"] &&
+       ![state isEqualToString:@"selection-field"])) {
+    reply(nil, @"Reopen Assist on the selection.");
+    return;
+  }
+  // Reuse the ID if the note lands but its acknowledgement is lost.
+  if (!_assistCaptureId) {
+    _assistCaptureId = base::SysUTF8ToNSString(
+        base::Uuid::GenerateRandomV4().AsLowercaseString());
+  }
+  NSString* capture_id = _assistCaptureId;
+  auto selection = base::DictValue()
+                       .Set("text", base::SysNSStringToUTF8(text))
+                       .Set("capture_id", base::SysNSStringToUTF8(capture_id));
+  for (const auto& [from, to] :
+       {std::pair{"app", "source_app"}, std::pair{"window_title", "source_title"},
+        std::pair{"url", "source_url"}}) {
+    auto* value =
+        base::apple::ObjCCast<NSString>(target[base::SysUTF8ToNSString(from)]);
+    if (value.length) {
+      selection.Set(to, base::SysNSStringToUTF8(value));
+    }
+  }
+  __weak MagicanDesktopSurface* weak = self;
+  [self
+      requestAssistData:base::DictValue()
+                            .Set("operation", "save_selection")
+                            .Set("selection", std::move(selection))
+                  reply:^(id data, NSString* error) {
+                    MagicanDesktopSurface* surface = weak;
+                    if (surface && data &&
+                        [surface->_assistCaptureId isEqualToString:capture_id]) {
+                      surface->_assistCaptureId = nil;
+                    }
+                    reply(data, error);
+                  }];
+}
+
+- (void)finishAssistData:(NSString*)request data:(id)data {
+  id stored = _assistDataReplies[request];
+  if (!stored) {
+    return;
+  }
+  [_assistDataReplies removeObjectForKey:request];
+  void (^reply)(id, NSString*) = stored;
+  reply(data, data ? nil : @"Assist browser connection unavailable.");
+}
+
+- (void)retireAssistData {
+  for (NSString* key in [_assistDataReplies.allKeys copy]) {
+    [self finishAssistData:key data:nil];
+  }
 }
 
 - (BOOL)assistMenuOpen {
@@ -2783,6 +2900,18 @@ void NoteAssistMenuOpen(bool open);
       [command isEqualToString:@"invoke_contextual_assist_action"]) {
     [self generateAssist:args reply:reply];
     return;
+  }
+  if (_spec->kind == Kind::kAssist && args) {
+    if ([command isEqualToString:@"get_assist_personalities"] &&
+        args.count == 0 && _browserPresented) {
+      [self requestAssistData:base::DictValue().Set("operation", "personalities")
+                        reply:reply];
+      return;
+    }
+    if ([command isEqualToString:@"save_assist_selection"]) {
+      [self saveAssistSelection:args reply:reply];
+      return;
+    }
   }
   if (_spec->kind == Kind::kAssist &&
       [command isEqualToString:@"get_contextual_assist_action_catalog"]) {
@@ -3377,7 +3506,9 @@ Message FinishAssistBrowserReply(const Message& request) {
   const auto* label = params.FindString("label");
   const auto* lease = params.FindString("lease");
   const auto* request_id = params.FindString("id");
-  if (!label || !lease || !request_id || !ValidLease(*lease)) {
+  if (!label || *label != "contextual-assist" || !lease || !request_id ||
+      !ValidLease(*lease) ||
+      !base::Uuid::ParseLowercase(*request_id).is_valid()) {
     return Failure(request, "invalid_assist_reply");
   }
   MagicanDesktopSurface* surface =
@@ -3390,6 +3521,9 @@ Message FinishAssistBrowserReply(const Message& request) {
     const auto* states = params.FindList("states");
     id payload = states ? JSONValue(base::Value(states->Clone())) : nil;
     [surface finishAssistCatalog:key states:payload];
+  } else if (request.name == kAssistDataResultEvent) {
+    const auto* data = params.FindDict("data");
+    [surface finishAssistData:key data:(data ? JSONValue(*data) : nil)];
   } else {
     const bool ok = params.FindBool("ok").value_or(false);
     const auto* config = params.FindDict("config");
@@ -3524,7 +3658,8 @@ Message HandleSurfaceRequest(
     return {Message::Kind::kResult, request.id, {}, {}};
   }
   if (request.name == kAssistCatalogResultEvent ||
-      request.name == kAssistConfigResultEvent) {
+      request.name == kAssistConfigResultEvent ||
+      request.name == kAssistDataResultEvent) {
     return FinishAssistBrowserReply(request);
   }
 

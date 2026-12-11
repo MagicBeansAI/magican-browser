@@ -172,6 +172,12 @@ key. Clicking an editable guidance field gives the non-activating panel
 keyboard focus for text entry. Verify that leaving the field or closing the
 panel returns keyboard focus.
 
+The signed Assist document asks the browser for workspace personalities when
+its menu opens. Save to Notes sends a native selection ID. The helper looks up
+the selection and retains the same capture ID if the acknowledgement is lost.
+The browser's engine session authorizes both operations, and only the current
+helper lease can receive the result.
+
 The signed Assist surface sends the selected Generate action over the helper
 channel. The browser's context menu pins the foreground tab and the clicked
 frame before it opens the helper. The host open redeems a one-time browser
