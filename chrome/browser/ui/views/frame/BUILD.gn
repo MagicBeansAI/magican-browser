@@ -799,6 +799,8 @@ source_set("browser_view") {
     sources += [
       "composer_bar_view.cc",
       "composer_bar_view.h",
+      "magican_selection_controls.cc",
+      "magican_selection_controls.h",
     ]
   }
   public_deps = [ ":browser_view_header" ]
@@ -1078,7 +1080,16 @@ source_set("browser_view") {
     ]
   }
   if (is_mac || is_linux) {
-    deps += [ "//chrome/browser/magican/composer" ]
+    deps += [
+      "//cc/paint",
+      "//chrome/browser/magican/browser_ui",
+      "//chrome/browser/magican/common:no_ai_tab",
+      "//chrome/browser/magican/composer",
+      "//chrome/browser/magican/everyday_magic",
+      "//chrome/browser/magican/menus",
+      "//chrome/common:magican_ui_origin",
+      "//components/sessions",
+    ]
   }
 }
 

@@ -235,6 +235,7 @@ CORE_EXPORT PositionInFlatTree SkipWhitespace(const PositionInFlatTree&);
 
 template <typename Strategy>
 Vector<gfx::QuadF> ComputeTextBounds(const EphemeralRangeTemplate<Strategy>&);
+Vector<gfx::Rect> ComputeSelectionTextRects(const EphemeralRange&);
 CORE_EXPORT gfx::Rect ComputeTextRect(const EphemeralRange&);
 gfx::Rect ComputeTextRect(const EphemeralRangeInFlatTree&);
 gfx::RectF ComputeTextRectF(const EphemeralRange&);

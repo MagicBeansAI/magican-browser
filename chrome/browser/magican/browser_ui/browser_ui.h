@@ -12,17 +12,24 @@
 #include "ui/webui/untrusted_web_ui_controller.h"
 
 namespace content {
+class NavigationThrottleRegistry;
 class WebContents;
 }
 
 namespace magican::browser_ui {
 
 inline constexpr char kEverydayMagicEarPath[] = "/everyday-magic/ear";
+inline constexpr char kEverydayMagicSelectionPath[] = "/everyday-magic/selection";
 
 // Marks WebContents owned by the existing Magican side panel. Used only for
 // presentation admission, independent of native Thread binding authority.
 void SetEverydayMagicPanel(content::WebContents& contents, bool is_panel);
 bool IsEverydayMagicEarDocument(const content::WebContents& contents);
+bool IsEverydayMagicLoudnessRef(std::string_view ref);
+void MarkEverydayMagicSelection(content::WebContents& contents);
+bool IsEverydayMagicSelectionDocument(const content::WebContents& contents);
+void MaybeAddEverydayMagicSelectionThrottle(
+    content::NavigationThrottleRegistry& registry);
 
 // Resolve packaged assets and SPA routes. API and generated asset misses
 // fail. Standalone Everyday Magic frame routes bypass the asset index.

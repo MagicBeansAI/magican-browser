@@ -13,6 +13,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/command_observer.h"
 #include "chrome/browser/glic/browser_ui/glic_split_button_delegate.h"
@@ -62,6 +63,7 @@ class ReloadButton;
 class WebUIToolbarWebView;
 class PinnedToolbarActionsContainer;
 class ToolbarButton;
+class EverydayMagicEarButton;
 class AvatarToolbarButtonBrowserTest;
 class ToolbarController;
 class ToolbarDivider;
@@ -531,6 +533,17 @@ class ToolbarView : public views::AccessiblePaneView,
   // button row.
 #if BUILDFLAG(IS_MAC)
   raw_ptr<magican::theme::ThemePickerButton> theme_picker_button_ = nullptr;
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  void RefreshEverydayMagicEar();
+  void PulseEverydayMagicEar(const std::u16string& title,
+                             const std::u16string& message,
+                             bool show_toast);
+  raw_ptr<EverydayMagicEarButton> everyday_magic_ear_ = nullptr;
+  base::CallbackListSubscription everyday_magic_subscription_;
+  size_t everyday_magic_unread_ = 0;
+  std::unique_ptr<views::Widget> everyday_magic_toast_;
+  base::OneShotTimer everyday_magic_pulse_;
 #endif
   std::unique_ptr<magican::wheel::WheelStripPresenter> wheel_strip_;
 

@@ -227,6 +227,7 @@ class CORE_EXPORT WebLocalFrameImpl final
   void SetIsCaretBrowsingOverridden(bool overridden) override;
   bool HasSelection() const override;
   WebRange SelectionRange() const override;
+  std::vector<gfx::Rect> SelectionTextRectsInDIPs() const override;
   WebString SelectionAsText() const override;
   WebString SelectionAsMarkup() const override;
   void TextSelectionChanged(const WebString& selection_text,

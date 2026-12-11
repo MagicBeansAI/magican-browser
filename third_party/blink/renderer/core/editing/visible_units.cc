@@ -1361,6 +1361,29 @@ Vector<gfx::QuadF> ComputeTextBounds(
   return result;
 }
 
+Vector<gfx::Rect> ComputeSelectionTextRects(const EphemeralRange& range) {
+  constexpr size_t kMaxRects = 32;
+  Vector<gfx::Rect> rects;
+  for (const auto& quad : ComputeTextBounds(range)) {
+    if (rects.size() == kMaxRects) {
+      break;
+    }
+    const gfx::Rect rect = gfx::ToEnclosingRect(quad.BoundingBox());
+    if (rect.IsEmpty()) {
+      continue;
+    }
+    // A line can contain adjacent text nodes with different styles.
+    if (!rects.empty() && rects.back().y() == rect.y() &&
+        rects.back().height() == rect.height() &&
+        rect.x() <= rects.back().right() && rect.right() >= rects.back().x()) {
+      rects.back().Union(rect);
+    } else {
+      rects.push_back(rect);
+    }
+  }
+  return rects;
+}
+
 template <typename Strategy>
 static gfx::RectF ComputeTextRectTemplate(
     const EphemeralRangeTemplate<Strategy>& range) {

@@ -50,6 +50,7 @@
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/browser_ui/browser_ui.h"
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 #endif
@@ -666,6 +667,7 @@ void CreateAndAddChromeThrottlesForNavigation(
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  magican::browser_ui::MaybeAddEverydayMagicSelectionThrottle(registry);
   // Magican: a window a tab-less lane page opened into another jar never
   // loads (P5-tabless X1 C-2).
   magican::automation::MaybeAddLanePopupNavigationThrottle(registry);
@@ -713,6 +715,7 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  magican::browser_ui::MaybeAddEverydayMagicSelectionThrottle(registry);
   magican::automation::MaybeAddLanePopupNavigationThrottle(registry);
 #endif
 

@@ -21,6 +21,7 @@
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_node.h"
 #include "third_party/blink/public/web/web_view.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size_f.h"
 
 namespace magican {
@@ -176,12 +177,16 @@ void EmPageAgent::Disarm() {
 
 void EmPageAgent::SelectionIsPrivate(SelectionIsPrivateCallback callback) {
   bool is_private = true;
+  std::vector<gfx::Rect> line_rects;
   if (armed_) {
     if (blink::WebLocalFrame* frame = render_frame()->GetWebFrame()) {
       is_private = !frame->HasSelection() || SelectionInControl(frame);
+      if (!is_private) {
+        line_rects = frame->SelectionTextRectsInDIPs();
+      }
     }
   }
-  std::move(callback).Run(is_private);
+  std::move(callback).Run(is_private, std::move(line_rects));
 }
 
 void EmPageAgent::Poll() {

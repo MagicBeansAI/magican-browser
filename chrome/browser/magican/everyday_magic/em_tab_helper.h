@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
@@ -28,6 +29,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
+#include "ui/gfx/geometry/rect.h"
 
 class BrowserWindowInterface;
 class Profile;
@@ -81,8 +83,12 @@ class EmTabHelper : public content::WebContentsObserver,
   void Unwatch();
   void PublishPage();
   void CancelInputAttribution();
-  void OpenSelectCredit(content::RenderFrameHost* frame);
+  void BindSelectCredit(content::RenderFrameHost* frame);
+  void StartSelectCredit();
+  void ScheduleSelection();
   void CloseSelectCredit();
+  void AnnounceSelection();
+  void RetireSelection();
   void OpenScrollCredit(content::RenderFrameHost* frame);
   void CloseScrollCredit();
   void ClearNetworkEvidence();
@@ -99,8 +105,11 @@ class EmTabHelper : public content::WebContentsObserver,
                            std::string_view document_key);
   bool SelectCreditMatches(content::RenderFrameHost* frame) const;
   bool SelectCreditLive(content::RenderFrameHost* frame) const;
+  bool CanShowSelectionControls(content::RenderFrameHost* frame) const;
   void MaybeSendSelection(uint64_t epoch);
-  void OnSelectionPrivate(uint64_t epoch, bool is_private);
+  void OnSelectionPrivate(uint64_t epoch,
+                          bool is_private,
+                          const std::vector<gfx::Rect>& line_rects);
   std::optional<std::string> CurrentSanitized() const;
   std::string PageTitle() const;
   bool Send(MomentDraft draft, uint64_t flight = 0);
@@ -163,6 +172,7 @@ class EmTabHelper : public content::WebContentsObserver,
   bool have_sample_ = false;
   bool committed_public_network_ = false;
   bool select_credit_open_ = false;
+  bool selecting_with_mouse_ = false;
   bool select_change_credited_ = false;
   bool scroll_credit_open_ = false;
   bool scroll_credit_has_baseline_ = false;
@@ -176,7 +186,6 @@ class EmTabHelper : public content::WebContentsObserver,
   base::TimeTicks last_select_;
   base::TimeTicks select_credit_until_;
   base::TimeTicks scroll_credit_until_;
-  base::TimeTicks pending_selection_at_;
   std::string last_prefix_;
   std::string pending_selection_;
   content::GlobalRenderFrameHostId input_frame_;
@@ -185,6 +194,8 @@ class EmTabHelper : public content::WebContentsObserver,
   content::WeakDocumentPtr committed_document_;
   content::WeakDocumentPtr select_credit_document_;
   content::WeakDocumentPtr scroll_credit_document_;
+  content::WeakDocumentPtr presented_selection_document_;
+  std::string presented_selection_id_;
   uint64_t selection_epoch_ = 0;
 
   mojo::AssociatedRemote<mojom::EmPageAgent> agent_;

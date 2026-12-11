@@ -22,6 +22,8 @@ source_set("core") {
     "em_moment.h",
     "em_page.cc",
     "em_page.h",
+    "em_selection_result.cc",
+    "em_selection_result.h",
     "em_switch.cc",
     "em_switch.h",
     "em_text.cc",
@@ -31,6 +33,7 @@ source_set("core") {
   ]
   public_deps = [
     "//base",
+    "//ui/gfx/geometry",
     "//url",
   ]
   deps = [ "//net" ]
@@ -50,6 +53,7 @@ source_set("everyday_magic") {
     "//mojo/public/cpp/bindings",
   ]
   deps = [
+    ":enabled",
     "//chrome/browser/magican/common",
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/credential:credential",

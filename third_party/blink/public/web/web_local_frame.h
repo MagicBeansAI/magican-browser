@@ -574,6 +574,10 @@ class BLINK_EXPORT WebLocalFrame : public WebFrame {
 
   virtual WebRange SelectionRange() const = 0;
 
+  // A bounded set of selected text fragments in root-widget DIPs, for
+  // browser-owned selection decoration. Carries geometry only.
+  virtual std::vector<gfx::Rect> SelectionTextRectsInDIPs() const = 0;
+
   virtual WebString SelectionAsText() const = 0;
   virtual WebString SelectionAsMarkup() const = 0;
 

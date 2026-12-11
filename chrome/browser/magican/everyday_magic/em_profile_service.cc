@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/magican/common/automation_link.h"
@@ -18,6 +19,7 @@
 #include "chrome/browser/magican/everyday_magic/em_switch.h"
 #include "chrome/browser/magican/everyday_magic/em_text.h"
 #include "chrome/browser/magican/everyday_magic/em_url.h"
+#include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
@@ -38,7 +40,11 @@ constexpr char kSettingsPath[] = "/api/magician/v2/magic/settings";
 constexpr char kStreamPath[] = "/api/magician/v2/magic/stream";
 constexpr char kMomentsPath[] = "/api/magician/v2/magic/browser/moments";
 constexpr char kRevokePath[] = "/api/magician/v2/magic/browser/revoke";
-constexpr size_t kMaxStreamLine = 512;
+constexpr size_t kMaxSettingsFrame = 512;
+constexpr size_t kMaxStreamLine = 16 * 1024;
+constexpr size_t kMaxSelectionUploads = 64;
+constexpr size_t kMaxEarUnread = 99;
+constexpr base::TimeDelta kSelectionResultsLifetime = base::Minutes(5);
 
 constexpr size_t kMaxSettingsBytes = 4096;
 constexpr size_t kMaxMomentResponseBytes = 2048;
@@ -184,6 +190,9 @@ EmProfileService::EmProfileService(Profile* profile)
       profile_key_(reinterpret_cast<uintptr_t>(profile)) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   prefs_.Init(profile_->GetPrefs());
+  prefs_.Add(prefs::kMagicanEverydayMagicEnabled,
+             base::BindRepeating(&EmProfileService::OnPrefsChanged,
+                                 base::Unretained(this)));
   prefs_.Add(prefs::kMagicanEmDeniedHosts,
              base::BindRepeating(&EmProfileService::OnPrefsChanged,
                                  base::Unretained(this)));
@@ -215,7 +224,8 @@ EmProfileService::~EmProfileService() {
 
 bool EmProfileService::CaptureEnabled() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!positive_ || settings_in_flight_ || !stream_live_ || !caller_ready_ ||
+  if (!everyday_magic::IsEnabled(profile_) || !positive_ ||
+      settings_in_flight_ || !stream_live_ || !caller_ready_ ||
       bound_origin_ != caller_.origin) {
     return false;
   }
@@ -258,6 +268,100 @@ base::CallbackListSubscription EmProfileService::AddListener(
   return listeners_.Add(std::move(listener));
 }
 
+base::CallbackListSubscription EmProfileService::AddSelectionListener(
+    SelectionListener listener) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return selection_listeners_.Add(std::move(listener));
+}
+
+void EmProfileService::NotifyLocalSelection(content::WeakDocumentPtr document,
+                                            std::string_view moment_id,
+                                            SelectionStage stage,
+                                            std::vector<gfx::Rect> line_rects) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  DCHECK(stage == SelectionStage::kSelected ||
+         stage == SelectionStage::kQueued ||
+         stage == SelectionStage::kRetired);
+  if (!moment_id.empty()) {
+    SelectionResult result;
+    result.moment_id = moment_id;
+    result.stage = stage;
+    result.line_rects = std::move(line_rects);
+    selection_listeners_.Notify(std::move(document), result);
+  }
+}
+
+void EmProfileService::SetSelectionPresented(std::string_view moment_id,
+                                             bool presented) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto entry = std::ranges::find(selection_uploads_, moment_id,
+                                 &SelectionUpload::moment_id);
+  if (entry == selection_uploads_.end() || entry->presented == presented) {
+    return;
+  }
+  entry->presented = presented;
+  if (!presented) {
+    for (const auto& id : entry->offers) {
+      if (std::ranges::find(entry->opened, id) == entry->opened.end()) {
+        CountEarOffer(*entry, id);
+      }
+    }
+    Notify();
+  }
+}
+
+void EmProfileService::NoteSelectionOfferOpened(std::string_view moment_id,
+                                               std::string_view offer_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto entry = std::ranges::find(selection_uploads_, moment_id,
+                                 &SelectionUpload::moment_id);
+  if (entry != selection_uploads_.end() &&
+      std::ranges::find(entry->offers, offer_id) != entry->offers.end() &&
+      std::ranges::find(entry->opened, offer_id) == entry->opened.end()) {
+    entry->opened.emplace_back(offer_id);
+  }
+}
+
+size_t EmProfileService::EarUnread() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return ear_unread_.size();
+}
+
+void EmProfileService::NoteEarOpened() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!ear_unread_.empty()) {
+    ear_unread_.clear();
+    Notify();
+  }
+}
+
+void EmProfileService::SetSelectionLoudness(Loudness loudness) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (CaptureEnabled() && selection_loudness_ != loudness) {
+    selection_loudness_ = loudness;
+    Notify();
+  }
+}
+
+std::optional<std::string> EmProfileService::SelectionScopeKey() const {
+  if (!stream_live_ || !StreamScopeCurrent()) {
+    return std::nullopt;
+  }
+  return stream_principal_ + ":" + stream_workspace_;
+}
+
+void EmProfileService::CountEarOffer(SelectionUpload& upload,
+                                    const std::string& offer_id) {
+  if (std::ranges::find(upload.routed_to_ear, offer_id) !=
+      upload.routed_to_ear.end()) {
+    return;
+  }
+  upload.routed_to_ear.push_back(offer_id);
+  if (ear_unread_.size() < kMaxEarUnread) {
+    ear_unread_.push_back(offer_id);
+  }
+}
+
 bool EmProfileService::Enqueue(std::string tab_id,
                                int generation,
                                std::string document_key,
@@ -290,9 +394,13 @@ bool EmProfileService::Enqueue(std::string tab_id,
   }
   if (ambient) {
     HoldAmbient(flight, item.tab_id);
+  } else {
+    TrackSelection(item, /*started=*/false);
   }
   if (!queue_.Push(std::move(item))) {
     moment_documents_.erase(id);
+    std::erase_if(selection_uploads_,
+                  [&](const auto& upload) { return upload.moment_id == id; });
     if (ambient) {
       ReleaseAmbient(flight);
     }
@@ -387,6 +495,9 @@ void EmProfileService::DropTab(std::string_view tab_id,
     CancelMoment();
   }
   DiscardTabQueue(tab_id);
+  std::erase_if(selection_uploads_, [&](const SelectionUpload& item) {
+    return item.tab_id == tab_id && item.generation == generation;
+  });
   if (caller_ready_ && IsRevokeReason(reason)) {
     PostRevoke(tab_id, generation, reason, /*all=*/false);
   }
@@ -406,6 +517,11 @@ void EmProfileService::DropQueued(std::string_view tab_id) {
 void EmProfileService::RefreshSettings() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const uint64_t epoch = ++read_epoch_;
+  if (!everyday_magic::IsEnabled(profile_)) {
+    VLOG(1) << "EM capture paused: browser_off";
+    NoteOff();
+    return;
+  }
   const std::optional<startup::Scope> scope =
       startup::GetStartupSession().VerifiedScope(profile_key_);
   if (!scope) {
@@ -587,7 +703,10 @@ void EmProfileService::OnStartup(uintptr_t profile_key, bool auth_lost) {
 
 void EmProfileService::OnPrefsChanged(const std::string& pref) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  (void)pref;
+  if (pref == prefs::kMagicanEverydayMagicEnabled) {
+    RefreshSettings();
+    return;
+  }
   Notify();
 }
 
@@ -737,6 +856,7 @@ void EmProfileService::WipeCaller() {
   Wipe(&caller_.workspace);
   caller_.origin = GURL();
   caller_ready_ = false;
+  selection_loudness_ = Loudness::kGraded;
 }
 
 void EmProfileService::Install(Caller fresh) {
@@ -808,6 +928,8 @@ void EmProfileService::Pump() {
         // body and keeps its reservation.
         ambient_gate_.NoteAttempt(now);
       }
+    } else {
+      TrackSelection(*front, /*started=*/true);
     }
     ambient_wait_.Stop();
     const uint64_t epoch = moment_epoch_;
@@ -962,6 +1084,8 @@ void EmProfileService::StopStream() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   ++stream_epoch_;
   stream_loader_.reset();
+  selection_uploads_.clear();
+  ear_unread_.clear();
   stream_live_ = false;
   stream_connecting_ = false;
   stream_origin_ = GURL();
@@ -1019,7 +1143,11 @@ bool EmProfileService::StreamScopeCurrent() const {
   }
   const std::optional<startup::Scope> scope =
       startup::GetStartupSession().VerifiedScope(profile_key_);
-  return scope && scope->principal == stream_principal_ &&
+  const auto authority =
+      startup::GetStartupSession().SessionAuthority(profile_key_);
+  return everyday_magic::IsEnabled(profile_) && authority &&
+         *authority == stream_authority_ && scope &&
+         scope->principal == stream_principal_ &&
          scope->workspace == stream_workspace_ &&
          IsLoopbackEngine(stream_origin_);
 }
@@ -1030,6 +1158,75 @@ void EmProfileService::ClearStreamParse() {
   Wipe(&stream_data_);
   stream_line_overflow_ = false;
   stream_frame_unsafe_ = false;
+}
+
+void EmProfileService::TrackSelection(const QueuedMoment& item, bool started) {
+  const auto document = moment_documents_.find(item.moment_id);
+  if (document == moment_documents_.end()) {
+    return;
+  }
+  auto existing = std::ranges::find(selection_uploads_, item.moment_id,
+                                    &SelectionUpload::moment_id);
+  if (existing != selection_uploads_.end()) {
+    if (started && !existing->started) {
+      existing->started = true;
+      existing->expires = base::TimeTicks::Now() + kSelectionResultsLifetime;
+    }
+    return;
+  }
+  if (selection_uploads_.size() == kMaxSelectionUploads) {
+    selection_uploads_.pop_front();
+  }
+  selection_uploads_.push_back({
+      .moment_id = item.moment_id,
+      .tab_id = item.tab_id,
+      .generation = item.generation,
+      .document = document->second,
+      .expires = base::TimeTicks::Now() + kSelectionResultsLifetime,
+      .offers = {},
+      .opened = {},
+      .routed_to_ear = {},
+      .started = started,
+  });
+}
+
+void EmProfileService::DeliverSelectionResult(const SelectionResult& result) {
+  const auto now = base::TimeTicks::Now();
+  std::erase_if(selection_uploads_, [&](const SelectionUpload& upload) {
+    return upload.expires <= now ||
+           !upload.document.AsRenderFrameHostIfValid();
+  });
+  auto upload = std::ranges::find(selection_uploads_, result.moment_id,
+                                  &SelectionUpload::moment_id);
+  if (upload == selection_uploads_.end() || !upload->started) {
+    return;
+  }
+  const auto page = pages_.find(upload->tab_id);
+  if (page == pages_.end() || page->second.generation != upload->generation ||
+      !SameDocument(page->second.document, upload->document)) {
+    return;
+  }
+  if (result.offer) {
+    auto& ids = upload->offers;
+    if (ids.size() >= 3 ||
+        std::ranges::find(ids, result.offer->id) != ids.end()) {
+      return;
+    }
+    ids.push_back(result.offer->id);
+  }
+  selection_listeners_.Notify(upload->document, result);
+  if (!result.offer) {
+    return;
+  }
+  upload = std::ranges::find(selection_uploads_, result.moment_id,
+                             &SelectionUpload::moment_id);
+  if (upload != selection_uploads_.end() &&
+      (!upload->presented ||
+       result.offer->placement == SelectionPlacement::kEar ||
+       !result.offer->card)) {
+    CountEarOffer(*upload, result.offer->id);
+    Notify();
+  }
 }
 
 bool EmProfileService::ConsumeStream(std::string_view chunk) {
@@ -1055,14 +1252,13 @@ bool EmProfileService::ConsumeStream(std::string_view chunk) {
       const std::string_view line = TrimView(stream_line_);
       if (base::StartsWith(line, "event:")) {
         stream_event_ = std::string(TrimView(line.substr(6)));
-        // A frame that is not em_state can carry page text. Drop it as soon
-        // as the name is known.
-        if (!stream_event_.empty() && stream_event_ != "em_state") {
+        if (stream_event_ != "em_state" &&
+            !IsSelectionResultEvent(stream_event_)) {
           Wipe(&stream_data_);
         }
       } else if (base::StartsWith(line, "data:")) {
-        const bool keep =
-            stream_event_.empty() || stream_event_ == "em_state";
+        const bool keep = stream_event_.empty() || stream_event_ == "em_state" ||
+                          IsSelectionResultEvent(stream_event_);
         if (keep) {
           const std::string_view payload = TrimView(line.substr(5));
           if (stream_data_.size() + payload.size() + 1 > kMaxStreamLine) {
@@ -1076,7 +1272,7 @@ bool EmProfileService::ConsumeStream(std::string_view chunk) {
         }
       }
     }
-    stream_line_.clear();
+    Wipe(&stream_line_);
     stream_line_overflow_ = false;
   }
   return stream_loader_ != nullptr;
@@ -1099,8 +1295,13 @@ bool EmProfileService::FinishStreamFrame() {
     return false;
   }
   if (event != "em_state") {
+    if (!unsafe && stream_live_ && StreamScopeCurrent()) {
+      if (const auto result = ParseSelectionResult(event, data)) {
+        DeliverSelectionResult(*result);
+      }
+    }
     Wipe(&data);
-    return true;
+    return stream_loader_ != nullptr;
   }
   if (!StreamScopeCurrent()) {
     Wipe(&data);
@@ -1108,7 +1309,7 @@ bool EmProfileService::FinishStreamFrame() {
     Notify();
     return false;
   }
-  if (unsafe) {
+  if (unsafe || data.size() > kMaxSettingsFrame) {
     Wipe(&data);
     NoteOff();
     return false;

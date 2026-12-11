@@ -403,6 +403,14 @@ source_set("impl") {
   }
   deps += [ "//chrome/browser/ui/views/extensions:extensions_toolbar_desktop" ]
 
+  if (is_mac || is_linux) {
+    deps += [
+      "//chrome/browser/magican/everyday_magic",
+      "//ui/gfx/animation",
+      "//ui/gfx/geometry",
+    ]
+  }
+
   if (is_mac) {
     sources += [
       "magican_theme_picker_button.cc",
@@ -414,9 +422,7 @@ source_set("impl") {
       "//chrome/browser/magican/theme:preview",
       "//chrome/common:magican_features",
       "//ui/base/mojom:ui_base_types",
-      "//ui/gfx/animation",
       "//ui/gfx:color_utils",
-      "//ui/gfx/geometry",
     ]
   }
 }

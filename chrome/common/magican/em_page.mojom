@@ -4,6 +4,8 @@
 
 module magican.mojom;
 
+import "ui/gfx/geometry/mojom/geometry.mojom";
+
 // Everyday Magic real-tab observation. The renderer reports selection and
 // reading geometry. It does not see the credential, and it does not decide
 // whether a moment is sent. The browser arms the agent only after the
@@ -32,5 +34,5 @@ interface EmPageAgent {
   // True when the current selection sits in an editable, password, or
   // other control, or when that cannot be ruled out. The browser wipes
   // the selection text in that case and does not send it.
-  SelectionIsPrivate() => (bool is_private);
+  SelectionIsPrivate() => (bool is_private, array<gfx.mojom.Rect> line_rects);
 };

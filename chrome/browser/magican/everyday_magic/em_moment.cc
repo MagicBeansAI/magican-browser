@@ -8,6 +8,7 @@
 
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/notreached.h"
 #include "base/values.h"
 #include "chrome/browser/magican/everyday_magic/em_detectors.h"
 #include "chrome/browser/magican/everyday_magic/em_text.h"
@@ -32,6 +33,31 @@ bool TextOk(std::string_view text, size_t max_scalars, bool allow_empty) {
 }
 
 }  // namespace
+
+std::string_view LoudnessName(Loudness loudness) {
+  switch (loudness) {
+    case Loudness::kQuiet:
+      return "quiet";
+    case Loudness::kGraded:
+      return "graded";
+    case Loudness::kBold:
+      return "bold";
+  }
+  NOTREACHED();
+}
+
+std::optional<Loudness> ParseLoudness(std::string_view name) {
+  if (name == "quiet") {
+    return Loudness::kQuiet;
+  }
+  if (name == "graded") {
+    return Loudness::kGraded;
+  }
+  if (name == "bold") {
+    return Loudness::kBold;
+  }
+  return std::nullopt;
+}
 
 std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
   if (!IsOpaqueId(draft.moment_id) || !IsOpaqueId(draft.tab_id) ||
@@ -62,6 +88,9 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
       }
       body.Set("kind", "select");
       body.Set("selection", draft.selection);
+      if (draft.loudness != Loudness::kGraded) {
+        body.Set("loudness", LoudnessName(draft.loudness));
+      }
       break;
     case MomentKind::kDwell:
       if (!draft.selection.empty() || draft.dwell_ms < 40000 ||
