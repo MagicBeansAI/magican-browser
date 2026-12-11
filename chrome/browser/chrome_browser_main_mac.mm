@@ -199,7 +199,8 @@ void ChromeBrowserMainPartsMac::PostProfileInit(Profile* profile,
         base::BindRepeating([](int count) {
           return magican::shell::SetPendingApprovalCount(
               static_cast<uint32_t>(count));
-        }));
+        }),
+        base::BindRepeating(&magican::shell::OpenLiveWork));
     helper_supervisor_ = magican::helpers::Supervisor::MaybeStart();
   }
 #endif

@@ -826,6 +826,7 @@ void MagicanShellController::Stop() {
   hud_session_.reset();
   hud_window_.reset();
   attention_window_.reset();
+  live_work_window_.reset();
   profile_keep_alive_.reset();
   profile_pref_registrar_.Reset();
   profile_observation_.Reset();
@@ -1497,6 +1498,19 @@ bool MagicanShellController::OpenAppPath(std::string_view path) {
   NOTREACHED();
 }
 
+bool MagicanShellController::OpenLiveWork(std::string_view item_id) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (!profile_) {
+    return false;
+  }
+  if (!live_work_window_) {
+    live_work_window_ = std::make_unique<MagicanAttentionWindow>(
+        profile_, MagicanAttentionWindow::Page::kLiveWork);
+  }
+  live_work_window_->Open(LiveWorkWindowUrl(item_id));
+  return true;
+}
+
 bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
                                                      std::string_view path,
                                                      Profile* launch_profile) {
@@ -1602,6 +1616,11 @@ void MagicanShellController::OpenInTab(const GURL& url) {
 bool OpenAppPath(std::string_view path) {
   MagicanShellController* controller = GetShellController();
   return controller && controller->OpenAppPath(path);
+}
+
+bool OpenLiveWork(std::string_view item_id) {
+  MagicanShellController* controller = GetShellController();
+  return controller && controller->OpenLiveWork(item_id);
 }
 
 bool SetPendingApprovalCount(uint32_t count) {

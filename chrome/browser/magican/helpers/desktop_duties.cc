@@ -48,6 +48,7 @@ struct Registration {
   std::string composer_mode GUARDED_BY(lock) = "go";
   bool composer_voice GUARDED_BY(lock) = false;
   PublishPendingApprovalCount count GUARDED_BY(lock);
+  OpenDesktopPath open_live_work GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   scoped_refptr<base::SingleThreadTaskRunner> ui GUARDED_BY(lock);
   std::optional<base::DictValue> appearance GUARDED_BY(lock);
@@ -682,11 +683,13 @@ bool DesktopScreenActionsAvailable() {
 }
 
 void RegisterDesktopShell(OpenDesktopPath open,
-                          PublishPendingApprovalCount count) {
+                          PublishPendingApprovalCount count,
+                          OpenDesktopPath open_live_work) {
   auto& registration = GetRegistration();
   base::AutoLock lock(registration.lock);
   registration.ui = base::SingleThreadTaskRunner::GetCurrentDefault();
   registration.open = std::move(open);
+  registration.open_live_work = std::move(open_live_work);
   registration.count = std::move(count);
 }
 
@@ -751,8 +754,13 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
     return;
   }
   const auto* path = request.FindString("path");
+  const auto* item = request.FindString("item");
   const auto count = request.FindInt("count");
-  const bool open = *verb == "open" && path && path->size() <= 2048;
+  const bool live_work = *verb == "open_live_work" &&
+                         *label == "magician-notch-orb" &&
+                         request.size() == 5 && item && item->size() <= 1024;
+  const bool open =
+      live_work || (*verb == "open" && path && path->size() <= 2048);
   const bool publish =
       *verb == "count" && *label == "notify-overlay" && count && *count >= 0;
   if (!open && !publish) {
@@ -767,7 +775,7 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
     base::AutoLock lock(registration.lock);
     queue = FindShellLease(registration, *lease, *label == "notify-overlay");
     ui = registration.ui;
-    opener = registration.open;
+    opener = live_work ? registration.open_live_work : registration.open;
     counter = registration.count;
   }
   if (!queue) {
@@ -800,7 +808,7 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
       FROM_HERE,
       base::BindOnce(
           [](scoped_refptr<DesktopDutyQueue> queue, OpenDesktopPath opener,
-             PublishPendingApprovalCount counter, std::string path, int count,
+             PublishPendingApprovalCount counter, std::string target, int count,
              bool open, bool notify, base::TimeTicks expires,
              NotchDeliveryFence authority,
              base::OnceCallback<void(bool)> complete) {
@@ -814,12 +822,13 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
             std::move(complete).Run(
                 current && queue->NotchScopeReady() &&
                 base::TimeTicks::Now() < expires && authority.Run() &&
-                (open ? opener.Run(path) : counter.Run(count)));
+                (open ? opener.Run(target) : counter.Run(count)));
           },
           std::move(queue), std::move(opener), std::move(counter),
-          open ? *path : std::string(), count.value_or(0), open,
-          *label == "notify-overlay", base::TimeTicks::Now() + base::Seconds(2),
-          std::move(authority), std::move(complete)));
+          open ? *(live_work ? item : path) : std::string(), count.value_or(0),
+          open, *label == "notify-overlay",
+          base::TimeTicks::Now() + base::Seconds(2), std::move(authority),
+          std::move(complete)));
 }
 
 void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {

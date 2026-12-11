@@ -88,6 +88,7 @@ class MagicanShellController : public ProfileManagerObserver,
   // the UI origin; anything else is refused (see ResolveAppPath()). Returns
   // false when refused or when the shell has no profile. UI thread only.
   bool OpenAppPath(std::string_view path);
+  bool OpenLiveWork(std::string_view item_id);
 
   // A magican:// `link` to /attention or /approvals (its UI path `path`) from
   // Launch Services. Opens it now when the shell has its profile; during
@@ -284,6 +285,7 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<MagicanQuickBox> quick_box_;
   // Created on the first attention request.
   std::unique_ptr<MagicanAttentionWindow> attention_window_;
+  std::unique_ptr<MagicanAttentionWindow> live_work_window_;
   // An attention deep link delivered during startup before the shell had a
   // profile; the latest wins.
   std::optional<GURL> held_attention_link_;
@@ -366,6 +368,8 @@ class MagicanShellController : public ProfileManagerObserver,
 // caller that posts the request first must itself drop it if the shell
 // stopped or restarted in between (see OpenAppPathIfCurrent).
 bool OpenAppPath(std::string_view path);
+// Signed Orb requests only. Opens the existing notch drawer in its own window.
+bool OpenLiveWork(std::string_view item_id);
 
 // MagicanShellController::SetPendingApprovalCount() on the shell, for X2's
 // helper, which forwards the notify overlay's set_pending_approval_count.
