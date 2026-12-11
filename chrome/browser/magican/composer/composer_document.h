@@ -78,6 +78,7 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(uint32_t, uint32_t)> envelope,
     base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> room,
     base::RepeatingCallback<void(bool)> adjust_position,
+    base::RepeatingCallback<void(bool, bool, bool)> voice,
     base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
         regions,
     base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>

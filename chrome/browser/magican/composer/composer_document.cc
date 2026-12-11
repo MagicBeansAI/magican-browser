@@ -109,6 +109,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<void(uint32_t, uint32_t)> panel_envelope;
   base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> panel_room;
   base::RepeatingCallback<void(bool)> adjust_panel_position;
+  base::RepeatingCallback<void(bool, bool, bool)> panel_voice;
   base::RepeatingCallback<void(mojom::ComposerPanelRoomPtr)> publish_panel_room;
   base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>
       panel_mode;
@@ -344,6 +345,7 @@ class ComposerDocument final
   void ReportPanelEnvelope(uint32_t height, uint32_t above) override;
   void GetPanelRoom(GetPanelRoomCallback reply) override;
   void AdjustPanelPosition(bool reset) override;
+  void ReportPanelVoice(bool dictate, bool active, bool speaking) override;
   void SendPanelRoom(mojom::ComposerPanelRoomPtr room);
 
   void FinishSuggestions();
@@ -1103,6 +1105,15 @@ void ComposerDocument::AdjustPanelPosition(bool reset) {
   }
 }
 
+void ComposerDocument::ReportPanelVoice(bool dictate,
+                                        bool active,
+                                        bool speaking) {
+  if (auto* session = CurrentSession(); session && session->panel_voice) {
+    session->panel_voice.Run(dictate, active && session->panel_visible,
+                             speaking && active && session->panel_visible);
+  }
+}
+
 void ComposerDocument::SendPanelRoom(mojom::ComposerPanelRoomPtr room) {
   if (CurrentSession()) {
     client_->OnPanelRoom(std::move(room));
@@ -1522,6 +1533,7 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(uint32_t, uint32_t)> envelope,
     base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> room,
     base::RepeatingCallback<void(bool)> adjust_position,
+    base::RepeatingCallback<void(bool, bool, bool)> voice,
     base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
         regions,
     base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>
@@ -1539,6 +1551,7 @@ void RegisterPanelComposerContents(
   session->panel_envelope = std::move(envelope);
   session->panel_room = std::move(room);
   session->adjust_panel_position = std::move(adjust_position);
+  session->panel_voice = std::move(voice);
   session->dock_regions = std::move(regions);
   session->panel_mode = std::move(mode);
   session->panel_page_info = std::move(show_page_info);

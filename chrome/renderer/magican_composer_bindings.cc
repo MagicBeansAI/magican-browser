@@ -119,6 +119,9 @@ constexpr char kInstall[] = R"js(
       adjustPanelPosition(reset) {
         if (panel && typeof reset === 'boolean') invoke('adjustPanelPosition', reset);
       },
+      reportPanelVoice(dictate, active, speaking) {
+        if (panel) invoke('reportPanelVoice', dictate, active, speaking);
+      },
       reportDockWidth(width) {
         if (Number.isFinite(width) && width > 0 && width < 32768) {
           invoke('reportDockWidth', Math.ceil(width));
@@ -176,6 +179,8 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
       return "dictate-stop";
     case mojom::ComposerFocusReason::kToggleVoice:
       return "toggle-voice";
+    case mojom::ComposerFocusReason::kTogglePanelMic:
+      return "toggle-panel-mic";
   }
 }
 
@@ -446,6 +451,12 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     bool reset;
     if (args->GetNext(&reset)) {
       host_->AdjustPanelPosition(reset);
+    }
+  } else if (method == "reportPanelVoice") {
+    bool dictate, active, speaking;
+    if (args->GetNext(&dictate) && args->GetNext(&active) &&
+        args->GetNext(&speaking)) {
+      host_->ReportPanelVoice(dictate, active, speaking);
     }
   } else if (method == "reportExpanded") {
     bool expanded;

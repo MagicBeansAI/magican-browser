@@ -90,14 +90,14 @@ TEST(AssistTapTest, NewPressCancelsAPendingOpen) {
   EXPECT_EQ(again.assist, AssistTapRequest::kCancelPending);
 }
 
-TEST(AssistTapTest, SecondShortReleaseWithin450OpensTheHud) {
+TEST(AssistTapTest, SecondShortReleaseWithin450TogglesComposerVoice) {
   AssistTapRecognizer tap(true, false);
   tap.OnOptionDown(T(0));
   EXPECT_EQ(tap.OnOptionUp(T(40)).assist, AssistTapRequest::kScheduleMenu);
   EXPECT_EQ(tap.OnOptionDown(T(80)).assist, AssistTapRequest::kCancelPending);
   const AssistTapResult second = tap.OnOptionUp(T(40 + 450));
   EXPECT_FALSE(second.voice.has_value());
-  EXPECT_EQ(second.assist, AssistTapRequest::kOpenHud);
+  EXPECT_EQ(second.assist, AssistTapRequest::kToggleComposerVoice);
 }
 
 TEST(AssistTapTest, Release500AfterTheFirstShortTapSchedulesAgain) {
@@ -164,12 +164,13 @@ TEST(AssistTapTest, EnableAssistLeavesRightOptionVoiceOnly) {
   EXPECT_EQ(hold.assist, AssistTapRequest::kNone);
 }
 
-TEST(AssistTapTest, HudSuppressionBlocksTheNextSchedule) {
+TEST(AssistTapTest, VoiceSuppressionBlocksTheNextSchedule) {
   AssistTapRecognizer tap(true, false);
   tap.OnOptionDown(T(0));
   tap.OnOptionUp(T(10));
   tap.OnOptionDown(T(20));
-  EXPECT_EQ(tap.OnOptionUp(T(30)).assist, AssistTapRequest::kOpenHud);
+  EXPECT_EQ(tap.OnOptionUp(T(30)).assist,
+            AssistTapRequest::kToggleComposerVoice);
   tap.OnOptionDown(T(40));
   const AssistTapResult blocked = tap.OnOptionUp(T(50));
   EXPECT_EQ(blocked.assist, AssistTapRequest::kNone);
@@ -192,21 +193,24 @@ TEST(AssistTapTest, ReleaseAfter650WithoutAHoldDoesNotSchedule) {
   const AssistTapResult up = tap.OnOptionUp(T(651));
   EXPECT_FALSE(up.voice.has_value());
   EXPECT_EQ(up.assist, AssistTapRequest::kNone);
-  // 720 is 69 ms after that release. Counting it as a tap would open the HUD.
+  // 720 is 69 ms after that release. Counting it as a tap would toggle Composer
+  // voice.
   tap.OnOptionDown(T(700));
   EXPECT_EQ(tap.OnOptionUp(T(720)).assist, AssistTapRequest::kScheduleMenu);
 }
 
-TEST(AssistTapTest, SuppressedTapStillArmsADoubleTapHud) {
+TEST(AssistTapTest, SuppressedTapStillArmsADoubleTapForVoice) {
   AssistTapRecognizer tap(true, false);
   tap.OnOptionDown(T(0));
   tap.OnOptionUp(T(10));
   tap.OnOptionDown(T(20));
-  EXPECT_EQ(tap.OnOptionUp(T(30)).assist, AssistTapRequest::kOpenHud);
+  EXPECT_EQ(tap.OnOptionUp(T(30)).assist,
+            AssistTapRequest::kToggleComposerVoice);
   tap.OnOptionDown(T(40));
   EXPECT_EQ(tap.OnOptionUp(T(50)).assist, AssistTapRequest::kNone);
   tap.OnOptionDown(T(60));
-  EXPECT_EQ(tap.OnOptionUp(T(450)).assist, AssistTapRequest::kOpenHud);
+  EXPECT_EQ(tap.OnOptionUp(T(450)).assist,
+            AssistTapRequest::kToggleComposerVoice);
 }
 
 TEST(AssistTapTest, HoldReleaseDuringSuppressionDoesNotSchedule) {
@@ -214,7 +218,8 @@ TEST(AssistTapTest, HoldReleaseDuringSuppressionDoesNotSchedule) {
   tap.OnOptionDown(T(0));
   tap.OnOptionUp(T(10));
   tap.OnOptionDown(T(20));
-  EXPECT_EQ(tap.OnOptionUp(T(30)).assist, AssistTapRequest::kOpenHud);
+  EXPECT_EQ(tap.OnOptionUp(T(30)).assist,
+            AssistTapRequest::kToggleComposerVoice);
   tap.OnOptionDown(T(40));
   tap.OnVoiceHold(T(460));
   const AssistTapResult up = tap.OnOptionUp(T(500));

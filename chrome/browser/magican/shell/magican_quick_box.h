@@ -88,7 +88,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void Hide();
   bool IsShowing() const;
   bool IsComposerAvailable() const { return composer_enabled_; }
-  void ShowFromEar(const gfx::Point& anchor);
+  void PrepareVoiceEar();
+  void ToggleVoice(std::optional<gfx::Point> anchor);
   bool SendComposerGesture(mojom::ComposerFocusReason reason);
 
   // The shell's HUD session, or null. Not owned. Show, Hide, and the file
@@ -194,7 +195,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void OnComposerRegions(std::vector<mojom::ComposerDockRegionPtr> regions);
   void ResetComposerGeometry();
   void UpdateComposerPointer();
-  void PublishComposerEar(bool open);
+  void PublishComposerVoice(bool dictate, bool active, bool speaking);
   void AnimateComposer(bool opening);
   void ApplyBounds();
   void FinishFileChooser(uint64_t generation);
@@ -202,8 +203,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   bool ComposerIsInteractive() const;
   void ShowComposerPageInfo(content::WebContents& tab);
   bool IsSurfaceFrame(content::RenderFrameHost* frame) const;
-  void FinishComposerFallback(base::OnceClosure on_load_failure);
-  void ClearComposerPresentation();
+  void HideWithDraft(bool preserve_draft);
+  void ClearComposerPresentation(bool preserve_draft = false);
   void OnHudLoadFailure();
   void HideIfInactive();
   void OnComposerMenuClosed();
@@ -243,9 +244,11 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   std::optional<mojom::ComposerFocusReason> pending_composer_gesture_;
   base::RepeatingTimer composer_pointer_timer_;
   base::OneShotTimer composer_dismiss_timer_;
+  base::OneShotTimer composer_deactivation_timer_;
   std::vector<gfx::Rect> composer_regions_;
   bool composer_got_regions_ = false;
-  bool composer_ear_open_ = false;
+  bool composer_dictate_ = false;
+  bool composer_voice_active_ = false;
   int composer_height_ = 0;
   int composer_above_ = 0;
   struct ComposerDrag {
@@ -260,7 +263,6 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   std::optional<ComposerDrag> composer_drag_;
   std::optional<gfx::Point> next_composer_anchor_;
   base::OneShotTimer composer_ready_timeout_;
-  uint64_t show_generation_ = 0;
   base::OnceClosure on_load_failure_;
   bool file_chooser_open_ = false;
   uint64_t file_chooser_generation_ = 0;

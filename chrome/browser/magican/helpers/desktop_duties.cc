@@ -42,9 +42,11 @@ struct Registration {
   scoped_refptr<DesktopDutyQueue> notch_queue GUARDED_BY(lock);
   ScreenCaptureStager stager GUARDED_BY(lock);
   OpenDesktopPath open GUARDED_BY(lock);
-  base::RepeatingCallback<void(OrbComposerAnchor)> open_composer
+  base::RepeatingCallback<void(std::optional<OrbComposerAnchor>)> open_composer
       GUARDED_BY(lock);
-  bool composer_open GUARDED_BY(lock) = false;
+  bool composer_dictate GUARDED_BY(lock) = false;
+  bool composer_voice_active GUARDED_BY(lock) = false;
+  bool composer_speaking GUARDED_BY(lock) = false;
   PublishPendingApprovalCount count GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   scoped_refptr<base::SingleThreadTaskRunner> ui GUARDED_BY(lock);
@@ -555,11 +557,13 @@ std::optional<OrbTrayStatus> GetOrbTrayStatus() {
 }
 
 void RegisterDesktopComposer(
-    base::RepeatingCallback<void(OrbComposerAnchor)> open) {
+    base::RepeatingCallback<void(std::optional<OrbComposerAnchor>)> open) {
   auto& registration = GetRegistration();
   base::AutoLock lock(registration.lock);
   registration.open_composer = std::move(open);
-  registration.composer_open = false;
+  registration.composer_dictate = false;
+  registration.composer_voice_active = false;
+  registration.composer_speaking = false;
 }
 
 base::DictValue OrbComposerPresentation() {
@@ -567,10 +571,12 @@ base::DictValue OrbComposerPresentation() {
   base::AutoLock lock(registration.lock);
   return base::DictValue()
       .Set("enabled", static_cast<bool>(registration.open_composer))
-      .Set("open", registration.composer_open);
+      .Set("dictate", registration.composer_dictate)
+      .Set("active", registration.composer_voice_active)
+      .Set("speaking", registration.composer_speaking);
 }
 
-void DispatchDesktopComposerOpen(const base::DictValue& request) {
+void DispatchDesktopComposerVoice(const base::DictValue& request) {
   const auto* lease = request.FindString("lease");
   const auto x = request.FindInt("anchor_x");
   const auto y = request.FindInt("anchor_y");
@@ -583,7 +589,7 @@ void DispatchDesktopComposerOpen(const base::DictValue& request) {
     return;
   }
   scoped_refptr<base::SingleThreadTaskRunner> ui;
-  base::RepeatingCallback<void(OrbComposerAnchor)> open;
+  base::RepeatingCallback<void(std::optional<OrbComposerAnchor>)> open;
   {
     auto& registration = GetRegistration();
     base::AutoLock lock(registration.lock);
@@ -596,7 +602,8 @@ void DispatchDesktopComposerOpen(const base::DictValue& request) {
   ui->PostTask(FROM_HERE,
                base::BindOnce(
                    [](scoped_refptr<DesktopDutyQueue> queue,
-                      base::RepeatingCallback<void(OrbComposerAnchor)> open,
+                      base::RepeatingCallback<void(
+                          std::optional<OrbComposerAnchor>)> open,
                       OrbComposerAnchor anchor, base::TimeTicks expires) {
                      if (base::TimeTicks::Now() >= expires ||
                          OrbTrayQueue() != queue || !queue->connected()) {
@@ -615,14 +622,34 @@ void DispatchDesktopComposerOpen(const base::DictValue& request) {
                    base::TimeTicks::Now() + base::Seconds(2)));
 }
 
-void SetOrbComposerPresentation(bool open) {
+void ToggleDesktopComposerVoice() {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  base::RepeatingCallback<void(std::optional<OrbComposerAnchor>)> open;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    open = registration.open_composer;
+  }
+  if (open) {
+    open.Run(std::nullopt);
+  }
+}
+
+void SetOrbComposerVoice(bool dictate, bool active, bool speaking) {
   auto& registration = GetRegistration();
   {
     base::AutoLock lock(registration.lock);
     if (!registration.open_composer) {
       return;
     }
-    registration.composer_open = open;
+    if (registration.composer_dictate == dictate &&
+        registration.composer_voice_active == active &&
+        registration.composer_speaking == speaking) {
+      return;
+    }
+    registration.composer_dictate = dictate;
+    registration.composer_voice_active = active;
+    registration.composer_speaking = speaking;
   }
   if (const auto queue = OrbTrayQueue(); queue && queue->connected()) {
     queue->Push({"surface.orb.composer",
@@ -981,8 +1008,7 @@ bool DispatchDesktopHelperRoute(std::string_view method,
 
 namespace {
 
-bool QueueOpenedAssist(bool hud,
-                       bool enabled,
+bool QueueOpenedAssist(bool enabled,
                        const base::ListValue& excluded_apps,
                        base::DictValue body) {
   if (!host::HostGatewayServing()) {
@@ -997,22 +1023,10 @@ bool QueueOpenedAssist(bool hud,
   if (!queue || !queue->connected()) {
     return false;
   }
-  if (hud) {
-    base::DictValue params;
-    params.Set("lease", std::string(queue->HudLease()));
-    params.Set("enabled", enabled);
-    params.Set("label", "overlay");
-    params.Set("hidden", false);
-    return queue->Push(
-        {"desktop.hud_open", std::move(params),
-         base::TimeTicks::Now() + base::Seconds(3),
-         base::BindOnce([](DesktopRouteReply) {})});
-  }
   base::DictValue params;
   // The body stays empty on the hotkey's first push. A probe follow-up
   // carries state, so the helper does not read the frontmost app again.
   // Leaving the presentation alone keeps a right-click probe.
-  // Assist display stays menu. The double tap acquires overlay instead.
   params.Set("body", std::move(body));
   params.Set("lease", std::string(queue->SurfaceLease(true)));
   params.Set("enabled", enabled);
@@ -1099,10 +1113,8 @@ void ProbeAutomationAssist(std::string app,
 
 }  // namespace
 
-bool QueueLocalAssist(bool hud,
-                      bool enabled,
-                      const base::ListValue& excluded_apps) {
-  return QueueOpenedAssist(hud, enabled, excluded_apps, base::DictValue());
+bool QueueLocalAssist(bool enabled, const base::ListValue& excluded_apps) {
+  return QueueOpenedAssist(enabled, excluded_apps, base::DictValue());
 }
 
 void DispatchDesktopAssistProbe(const base::DictValue& payload) {
@@ -1398,11 +1410,11 @@ void PostAssistWatch(bool running, bool paused) {
           running, paused));
 }
 
-void PostLocalAssist(bool hud) {
+void PostLocalAssist() {
   base::ThreadPool::PostTask(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
       base::BindOnce(
-          [](bool hud) {
+          [] {
             const auto config = settings::ReadConfigFile(
                 settings::ConfigPathForHome(base::GetHomeDir(),
                                             settings::CurrentOsName()));
@@ -1415,9 +1427,8 @@ void PostLocalAssist(bool hud) {
             for (const std::string& app : loaded->excluded_apps) {
               excluded.Append(app);
             }
-            QueueLocalAssist(hud, loaded->enabled, excluded);
-          },
-          hud));
+            QueueLocalAssist(loaded->enabled, excluded);
+          }));
 }
 
 }  // namespace magican::helpers

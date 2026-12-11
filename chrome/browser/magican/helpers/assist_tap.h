@@ -21,19 +21,19 @@ inline constexpr base::TimeDelta kAssistVoiceOnlyAfter =
 inline constexpr base::TimeDelta kAssistMenuDelay = base::Milliseconds(475);
 inline constexpr base::TimeDelta kAssistDoubleTapWindow =
     base::Milliseconds(450);
-inline constexpr base::TimeDelta kAssistHudSuppressionSlack =
+inline constexpr base::TimeDelta kAssistVoiceSuppressionSlack =
     base::Milliseconds(50);
-inline constexpr base::TimeDelta kAssistHudSuppression =
-    kAssistMenuDelay + kAssistHudSuppressionSlack;
+inline constexpr base::TimeDelta kAssistVoiceSuppression =
+    kAssistMenuDelay + kAssistVoiceSuppressionSlack;
 
 enum class AssistTapRequest {
   kNone,
   kScheduleMenu,
   kCancelPending,
-  kOpenHud,
+  kToggleComposerVoice,
 };
 
-enum class AssistOpen { kMenu, kHud };
+enum class AssistOpen { kMenu, kComposerVoice };
 
 struct AssistTapResult {
   std::optional<VoiceGesture> voice;

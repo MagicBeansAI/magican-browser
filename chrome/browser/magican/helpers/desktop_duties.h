@@ -40,15 +40,13 @@ bool DispatchDesktopHelperRoute(std::string_view method,
 // Hotkey open. The queued body has no page target and no browserAssistProbe.
 // The helper fills that body from the frontmost app. This does not start a
 // presentation or install a probe. False when the queue is down or the
-// :3017 accept loop is not running. A hud open acquires the overlay and
-// does not send an Assist display.
-bool QueueLocalAssist(bool hud,
-                      bool enabled,
-                      const base::ListValue& excluded_apps);
+// :3017 accept loop is not running.
+bool QueueLocalAssist(bool enabled, const base::ListValue& excluded_apps);
 
 // Reads the assist policy on the blocking pool, then QueueLocalAssist.
 // A missing policy drops the open.
-void PostLocalAssist(bool hud);
+void PostLocalAssist();
+void ToggleDesktopComposerVoice();
 
 // The helper asked the browser to probe the frontmost Magican window.
 // A missing automation profile drops the open. This does not mint a
@@ -114,10 +112,10 @@ struct OrbTrayStatus {
 };
 std::optional<OrbTrayStatus> GetOrbTrayStatus();
 void RegisterDesktopComposer(
-    base::RepeatingCallback<void(OrbComposerAnchor)> open);
+    base::RepeatingCallback<void(std::optional<OrbComposerAnchor>)> open);
 base::DictValue OrbComposerPresentation();
-void DispatchDesktopComposerOpen(const base::DictValue& request);
-void SetOrbComposerPresentation(bool open);
+void DispatchDesktopComposerVoice(const base::DictValue& request);
+void SetOrbComposerVoice(bool dictate, bool active, bool speaking);
 bool TriggerOrbTrayAction(OrbTrayAction action,
                           std::string_view rendered_lease,
                           bool expected);

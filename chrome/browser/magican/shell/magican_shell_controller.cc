@@ -591,12 +591,15 @@ void MagicanShellController::Start(Profile* profile) {
   if (quick_box_->IsComposerAvailable()) {
     helpers::RegisterDesktopComposer(base::BindRepeating(
         [](base::WeakPtr<MagicanShellController> controller,
-           helpers::OrbComposerAnchor anchor) {
+           std::optional<helpers::OrbComposerAnchor> anchor) {
           if (controller && controller->quick_box_) {
-            controller->quick_box_->ShowFromEar(gfx::Point(anchor.x, anchor.y));
+            controller->quick_box_->ToggleVoice(
+                anchor ? std::optional(gfx::Point(anchor->x, anchor->y))
+                       : std::nullopt);
           }
         },
         weak_factory_.GetWeakPtr()));
+    quick_box_->PrepareVoiceEar();
   }
 #endif
   hotkey_ = HotkeyFromCommandLine();

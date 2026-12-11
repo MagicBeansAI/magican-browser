@@ -35,6 +35,7 @@ enum ComposerFocusReason {
   kDictateStart,
   kDictateStop,
   kToggleVoice,
+  kTogglePanelMic,
 };
 
 struct ComposerPanelRoom {
@@ -182,4 +183,6 @@ interface ComposerHost {
   GetPanelRoom() => (ComposerPanelRoom? room);
   // Panel only. Dragging follows native pointer coordinates until release.
   AdjustPanelPosition(bool reset);
+  // Panel only. Projection for the signed helper ear.
+  ReportPanelVoice(bool dictate, bool active, bool speaking);
 };
