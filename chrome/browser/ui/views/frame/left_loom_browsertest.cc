@@ -29,6 +29,7 @@
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/side_panel.h"
+#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
@@ -289,6 +290,64 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     }));
     EXPECT_FALSE(controller->GetPreferredCollapsed());
     widget->CloseNow();
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       LoomAlignsWithVerticalTabsAndInsetsToolbar) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kVerticalTabsEnabled,
+                                                  true);
+  browser_view()->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  auto* tabs = browser_view()->vertical_tab_strip_region_view_for_testing();
+  ASSERT_TRUE(tabs);
+  ASSERT_TRUE(tabs->GetVisible());
+  for (const bool expanded : {false, true}) {
+    if (expanded) {
+      ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                                  "location.replace('#expand/still');"));
+      ASSERT_TRUE(base::test::RunUntil([&] {
+        return loom()->width() >= LeftLoomCoordinator::kMinOpenWidth;
+      }));
+    }
+    RunScheduledLayouts();
+    const gfx::Rect rail = loom()->GetBoundsInScreen();
+    const gfx::Rect strip = tabs->GetBoundsInScreen();
+    const gfx::Rect toolbar = browser_view()->toolbar()->GetBoundsInScreen();
+    EXPECT_EQ(rail.y(), strip.y());
+    EXPECT_EQ(rail.bottom(), strip.bottom());
+    EXPECT_EQ(rail.x(), strip.right());
+    EXPECT_GE(toolbar.x(), rail.right());
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       LoomStartsBelowHorizontalTabsAndInsetsToolbar) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kVerticalTabsEnabled,
+                                                  false);
+  browser_view()->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  ASSERT_TRUE(browser_view()->tab_strip_view()->GetVisible());
+  const gfx::Rect tabs = browser_view()->tab_strip_view()->GetBoundsInScreen();
+  for (const bool expanded : {false, true}) {
+    if (expanded) {
+      ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                                  "location.replace('#expand/still');"));
+      ASSERT_TRUE(base::test::RunUntil([&] {
+        return loom()->width() >= LeftLoomCoordinator::kMinOpenWidth;
+      }));
+    }
+    RunScheduledLayouts();
+    const gfx::Rect rail = loom()->GetBoundsInScreen();
+    const gfx::Rect toolbar = browser_view()->toolbar()->GetBoundsInScreen();
+    EXPECT_EQ(rail.y(), tabs.bottom());
+    EXPECT_EQ(tabs, browser_view()->tab_strip_view()->GetBoundsInScreen());
+    EXPECT_EQ(rail.bottom(), browser_view()->GetBoundsInScreen().bottom());
+    EXPECT_GE(toolbar.x(), rail.right());
   }
 }
 

@@ -3119,6 +3119,7 @@ source_set("browser_view_tabbed_layout_impl") {
     ":custom_floating_corner",
     ":frame",
     ":left_loom_coordinator",
+    ":left_loom_web_view",
     ":multi_contents_view",
     ":shadow",
     ":vertical_tab_strip_background_blur_backdrop",

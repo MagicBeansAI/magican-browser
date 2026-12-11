@@ -38,6 +38,7 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_impl.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_params.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
+#include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
 #include "chrome/browser/ui/views/frame/shadow_frame_view.h"
 #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
@@ -905,18 +906,19 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
   }
 
   // Lay out horizontal tab strip region if present.
+  gfx::Rect horizontal_tab_strip_bounds;
   if (IsParentedTo(views().horizontal_tab_strip_region_view,
                    views().browser_view)) {
-    gfx::Rect tabstrip_bounds;
     if (layout_data_->tab_strip_type == TabStripType::kHorizontal) {
       const int leading_margin = GetHorizontalTabStripLeadingMargin(params);
-      tabstrip_bounds = GetBoundsWithExclusion(
+      horizontal_tab_strip_bounds = GetBoundsWithExclusion(
           params, views().horizontal_tab_strip_region_view, leading_margin);
-      params.SetTop(tabstrip_bounds.bottom() -
+      params.SetTop(horizontal_tab_strip_bounds.bottom() -
                     GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap));
       needs_exclusion = false;
     }
-    layout.AddChild(views().horizontal_tab_strip_region_view, tabstrip_bounds,
+    layout.AddChild(views().horizontal_tab_strip_region_view,
+                    horizontal_tab_strip_bounds,
                     layout_data_->tab_strip_type == TabStripType::kHorizontal);
   }
 
@@ -1075,6 +1077,32 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
                     bottom_corner_visible);
   }
 
+  // Preserve the full-width horizontal tabs and native caption column.
+  // Reserve the Loom before laying out the toolbar and page rows.
+  const int loom_width = horizontal_layout.left_loom_width;
+  const bool loom_beside_toolbar =
+      loom_width > 0 &&
+      IsParentedTo(views().top_container, views().browser_view) &&
+      (!vertical_tab_strip_bounds.IsEmpty() ||
+       !horizontal_tab_strip_bounds.IsEmpty());
+  gfx::Rect loom_column = params.visual_client_area;
+  int loom_inset = loom_width;
+  if (loom_beside_toolbar) {
+    if (!vertical_tab_strip_bounds.IsEmpty()) {
+      // Use the reserved strip width. Hover expansion is an overlay.
+      const int overlap = GetVerticalTabStripContentOverlap();
+      loom_inset += overlap;
+      loom_column.Inset(gfx::Insets::TLBR(0, overlap, 0, 0));
+      loom_column.set_y(vertical_tab_strip_bounds.y());
+      loom_column.set_height(vertical_tab_strip_bounds.height());
+    } else {
+      loom_column.Inset(gfx::Insets::TLBR(
+          horizontal_tab_strip_bounds.bottom() - loom_column.y(), 0, 0, 0));
+    }
+    params.InsetHorizontal(loom_inset, /*leading=*/true);
+    InsetHorizontal(unclipped_contents_region, loom_inset, /*leading=*/true);
+  }
+
   // When the tabstrip isn't at the top or in constrained widths, the top
   // container is laid out before all side panels.
   if (horizontal_layout.force_top_container_to_top &&
@@ -1095,7 +1123,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     // Possibly bump the leading margin of the top container out to cover the
     // caption buttons, leaving all of the child views in the same absolute
     // position.
-    if (collapsed_vertical_tab_strip_adjustment > 0) {
+    if (!loom_beside_toolbar && collapsed_vertical_tab_strip_adjustment > 0) {
       top_container_layout.bounds.Outset(
           gfx::Outsets::TLBR(0, collapsed_vertical_tab_strip_adjustment, 0, 0));
       for (auto& [child, child_layout] : top_container_layout.children) {
@@ -1225,25 +1253,25 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     params.SetTop(top_container_layout.bounds.bottom());
   }
 
-  // Loom shares the page row. Keep the caption, toolbar and independent
-  // side panel on their native geometry.
+  // Keep the resize target and optional footer on the same rail bounds.
   if (IsParentedTo(views().left_loom_rail, views().browser_view)) {
-    const int loom_width = horizontal_layout.left_loom_width;
-    const int painted_width =
-        views().left_loom_coordinator
-            ? views().left_loom_coordinator->PaintedWidth(
-                  loom_width, params.visual_client_area.width())
-            : loom_width;
+    const gfx::Rect area =
+        loom_beside_toolbar ? loom_column : params.visual_client_area;
+    const int available_width = params.visual_client_area.width() +
+                                (loom_beside_toolbar ? loom_width : 0);
+    const int painted_width = views().left_loom_coordinator
+                                  ? views().left_loom_coordinator->PaintedWidth(
+                                        loom_width, available_width)
+                                  : loom_width;
     const bool thread_on_left = views().left_loom_coordinator &&
                                 views().left_loom_coordinator->IsThreadOnLeft();
     const bool loom_ready = views().left_loom_coordinator &&
                             views().left_loom_coordinator->loom_available();
     const int footer = loom_ready && thread_on_left && loom_width > 0
-                           ? std::min(36, params.visual_client_area.height())
+                           ? std::min(36, area.height())
                            : 0;
-    const gfx::Rect bounds(params.visual_client_area.x(),
-                           params.visual_client_area.y(), painted_width,
-                           params.visual_client_area.height() - footer);
+    const gfx::Rect bounds(area.x(), area.y(), painted_width,
+                           area.height() - footer);
     layout.AddChild(views().left_loom_rail, bounds, loom_width > 0);
     if (IsParentedTo(views().left_loom_resize, views().browser_view)) {
       constexpr int kResizeHandleWidth = 6;
@@ -1261,8 +1289,10 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
           gfx::Rect(bounds.x(), bounds.bottom(), loom_width, footer),
           footer > 0);
     }
-    params.InsetHorizontal(loom_width, /*leading=*/true);
-    InsetHorizontal(unclipped_contents_region, loom_width, /*leading=*/true);
+    if (!loom_beside_toolbar) {
+      params.InsetHorizontal(loom_width, /*leading=*/true);
+      InsetHorizontal(unclipped_contents_region, loom_width, /*leading=*/true);
+    }
   }
 
   // Lay out infobar container.
@@ -1674,6 +1704,13 @@ void BrowserViewTabbedLayoutImpl::DoPreLayoutComputations(
 
 void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
     const BrowserLayoutParams& params) {
+  if (views().left_loom_rail && views().left_loom_rail->GetVisible() &&
+      views().toolbar) {
+    const int toolbar_height =
+        delegate().IsToolbarVisible() ? views().toolbar->height() : 0;
+    magican::SetLeftLoomToolbarHeight(*views().left_loom_rail, toolbar_height);
+  }
+
   // If the window goes out of glass mode, these changes won't hurt anything.
   if (in_glass_mode()) {
     gfx::RoundedCornersF content_corners;
