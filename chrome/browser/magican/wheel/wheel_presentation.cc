@@ -261,8 +261,8 @@ void TabTrayButton::VisibilityChanged(views::View* starting_from,
   UpdatePulse();
 }
 
-void TabTrayButton::OnPaint(gfx::Canvas* canvas) {
-  LabelButton::OnPaint(canvas);
+void TabTrayButton::PaintButtonContents(gfx::Canvas* canvas) {
+  // Button::OnPaint is final; it paints the background and border first.
   const auto* colors = GetColorProvider();
   if (!colors) {
     return;

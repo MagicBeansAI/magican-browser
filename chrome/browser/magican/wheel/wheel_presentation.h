@@ -76,7 +76,7 @@ class TabTrayButton : public views::LabelButton {
  private:
   void UpdatePulse();
   void VisibilityChanged(views::View* starting_from, bool is_visible) override;
-  void OnPaint(gfx::Canvas* canvas) override;
+  void PaintButtonContents(gfx::Canvas* canvas) override;
 
   std::vector<TabTrayMark> marks_;
   bool motion_ = false;
