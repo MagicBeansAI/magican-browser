@@ -1309,6 +1309,7 @@ class BrowserView : public BrowserWindow,
   raw_ptr<views::View> left_loom_move_panel_ = nullptr;
   std::optional<int> left_loom_resize_start_;
   bool left_loom_dock_chosen_ = false;
+  bool left_loom_lite_mode_ = false;
   raw_ptr<VerticalTabStripBackgroundBlurBackdrop>
       vertical_tab_strip_background_blur_backdrop_ = nullptr;
 

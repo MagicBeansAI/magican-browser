@@ -670,6 +670,34 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   }
 }
 
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, LiteHomeDoesNotExpandTheLoom) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser());
+  ASSERT_TRUE(view);
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  auto* rail = view->left_loom_rail_for_testing();
+  ASSERT_TRUE(rail);
+  auto* loom = rail->web_contents();
+  ASSERT_TRUE(loom);
+  ASSERT_TRUE(content::NavigateToURL(
+      loom, GURL("chrome-untrusted://magican-app/loom?left-loom=1")));
+  auto* feed = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      feed, GURL("chrome-untrusted://magican-app/home")));
+
+  // Even a Lite host which offers a folded native rail cannot auto-open it.
+  ASSERT_TRUE(content::ExecJs(loom, "location.replace('#ready/still/lite');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return view->IsLeftLoomRailReserved() && rail->holder()->GetVisible();
+  }));
+  EXPECT_EQ(LeftLoomCoordinator::kFoldedWidth, rail->width());
+
+  ASSERT_TRUE(content::ExecJs(loom, "location.replace('#ready/still/work');"));
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return rail->width() >= LeftLoomCoordinator::kMinOpenWidth; }));
+}
+
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, DedicatedViewConfinesItsDocument) {
   ASSERT_TRUE(loom());
   auto* contents = loom()->web_contents();
