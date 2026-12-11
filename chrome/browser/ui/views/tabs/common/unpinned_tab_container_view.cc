@@ -237,7 +237,7 @@ void UnpinnedTabContainerView::UpdateSectionHeaders() {
       return;
     }
     for (const auto& child : node.children()) {
-      visit(self, *child);
+      self(self, *child);
     }
   };
   visit(visit, *collection_node_);
