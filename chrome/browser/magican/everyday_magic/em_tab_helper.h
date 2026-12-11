@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
@@ -28,6 +29,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
+#include "ui/gfx/geometry/rect.h"
 
 class BrowserWindowInterface;
 class Profile;
@@ -105,7 +107,9 @@ class EmTabHelper : public content::WebContentsObserver,
   bool SelectCreditLive(content::RenderFrameHost* frame) const;
   bool CanShowSelectionControls(content::RenderFrameHost* frame) const;
   void MaybeSendSelection(uint64_t epoch);
-  void OnSelectionPrivate(uint64_t epoch, bool is_private);
+  void OnSelectionPrivate(uint64_t epoch,
+                          bool is_private,
+                          const std::vector<gfx::Rect>& line_rects);
   std::optional<std::string> CurrentSanitized() const;
   std::string PageTitle() const;
   bool Send(MomentDraft draft, uint64_t flight = 0);

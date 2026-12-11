@@ -28,6 +28,9 @@
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/grit/browser_resources.h"
 #include "content/public/browser/browser_context.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/navigation_throttle.h"
+#include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
@@ -65,6 +68,29 @@ constexpr char kEverydayMagicHostProbe[] = "/_magican/everyday-magic.txt";
 constexpr char kSidePanelAutomationProbe[] =
     "/_magican/side-panel-automation.txt";
 const char kEverydayMagicPanelKey[] = "magican.everyday_magic_panel";
+const char kEverydayMagicSelectionKey[] = "magican.everyday_magic_selection";
+
+class SelectionNavigationThrottle final : public content::NavigationThrottle {
+ public:
+  explicit SelectionNavigationThrottle(content::NavigationThrottleRegistry& registry)
+      : content::NavigationThrottle(registry) {}
+  ThrottleCheckResult WillStartRequest() override { return Check(); }
+  ThrottleCheckResult WillRedirectRequest() override { return Check(); }
+  ThrottleCheckResult WillCommitWithoutUrlLoader() override { return Check(); }
+  const char* GetNameForLogging() override { return "MagicanSelection"; }
+
+ private:
+  ThrottleCheckResult Check() {
+    const auto* handle = navigation_handle();
+    const GURL& url = handle->GetURL();
+    if (!handle->IsInPrimaryMainFrame() || !chrome::IsPackagedMagicanUiUrl(url) ||
+        url.path() != kEverydayMagicSelectionPath || url.has_query() ||
+        (url.has_ref() && !handle->IsSameDocument())) {
+      return CANCEL;
+    }
+    return PROCEED;
+  }
+};
 
 std::optional<std::string> SidePanelAutomationStatus(
     content::WebContents* contents) {
@@ -112,6 +138,9 @@ std::string EverydayMagicHost(content::WebContents* contents) {
     return {};
   }
   const std::string_view path = document.path();
+  if (IsEverydayMagicSelectionDocument(*contents)) {
+    return "selection";
+  }
   if (contents->GetUserData(kEverydayMagicPanelKey)) {
     if (IsEverydayMagicEarDocument(*contents)) {
       return "ear";
@@ -354,7 +383,36 @@ bool IsEverydayMagicEarDocument(const content::WebContents& contents) {
   const GURL& url = frame->GetLastCommittedURL();
   return chrome::IsPackagedMagicanUiUrl(url) &&
          url.path() == kEverydayMagicEarPath && !url.has_query() &&
-         !url.has_ref();
+         (!url.has_ref() || IsEverydayMagicLoudnessRef(url.ref()));
+}
+
+bool IsEverydayMagicLoudnessRef(std::string_view ref) {
+  return ref == "loudness=quiet" || ref == "loudness=graded" ||
+         ref == "loudness=bold";
+}
+
+void MarkEverydayMagicSelection(content::WebContents& contents) {
+  contents.SetUserData(kEverydayMagicSelectionKey,
+                       std::make_unique<base::SupportsUserData::Data>());
+}
+
+bool IsEverydayMagicSelectionDocument(const content::WebContents& contents) {
+  const auto* frame = contents.GetPrimaryMainFrame();
+  if (!contents.GetUserData(kEverydayMagicSelectionKey) || !frame ||
+      !frame->IsActive() || frame->IsErrorDocument()) {
+    return false;
+  }
+  const auto& url = frame->GetLastCommittedURL();
+  return chrome::IsPackagedMagicanUiUrl(url) &&
+         url.path() == kEverydayMagicSelectionPath && !url.has_query();
+}
+
+void MaybeAddEverydayMagicSelectionThrottle(
+    content::NavigationThrottleRegistry& registry) {
+  if (registry.GetNavigationHandle().GetWebContents()->GetUserData(
+          kEverydayMagicSelectionKey)) {
+    registry.AddThrottle(std::make_unique<SelectionNavigationThrottle>(registry));
+  }
 }
 
 BrowserUI::BrowserUI(content::WebUI* web_ui)

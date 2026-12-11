@@ -43,6 +43,7 @@ constexpr char kRevokePath[] = "/api/magician/v2/magic/browser/revoke";
 constexpr size_t kMaxSettingsFrame = 512;
 constexpr size_t kMaxStreamLine = 16 * 1024;
 constexpr size_t kMaxSelectionUploads = 64;
+constexpr size_t kMaxEarUnread = 99;
 constexpr base::TimeDelta kSelectionResultsLifetime = base::Minutes(5);
 
 constexpr size_t kMaxSettingsBytes = 4096;
@@ -275,15 +276,89 @@ base::CallbackListSubscription EmProfileService::AddSelectionListener(
 
 void EmProfileService::NotifyLocalSelection(content::WeakDocumentPtr document,
                                             std::string_view moment_id,
-                                            SelectionStage stage) {
+                                            SelectionStage stage,
+                                            std::vector<gfx::Rect> line_rects) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   DCHECK(stage == SelectionStage::kSelected ||
+         stage == SelectionStage::kQueued ||
          stage == SelectionStage::kRetired);
   if (!moment_id.empty()) {
     SelectionResult result;
     result.moment_id = moment_id;
     result.stage = stage;
+    result.line_rects = std::move(line_rects);
     selection_listeners_.Notify(std::move(document), result);
+  }
+}
+
+void EmProfileService::SetSelectionPresented(std::string_view moment_id,
+                                             bool presented) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto entry = std::ranges::find(selection_uploads_, moment_id,
+                                 &SelectionUpload::moment_id);
+  if (entry == selection_uploads_.end() || entry->presented == presented) {
+    return;
+  }
+  entry->presented = presented;
+  if (!presented) {
+    for (const auto& id : entry->offers) {
+      if (std::ranges::find(entry->opened, id) == entry->opened.end()) {
+        CountEarOffer(*entry, id);
+      }
+    }
+    Notify();
+  }
+}
+
+void EmProfileService::NoteSelectionOfferOpened(std::string_view moment_id,
+                                               std::string_view offer_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto entry = std::ranges::find(selection_uploads_, moment_id,
+                                 &SelectionUpload::moment_id);
+  if (entry != selection_uploads_.end() &&
+      std::ranges::find(entry->offers, offer_id) != entry->offers.end() &&
+      std::ranges::find(entry->opened, offer_id) == entry->opened.end()) {
+    entry->opened.emplace_back(offer_id);
+  }
+}
+
+size_t EmProfileService::EarUnread() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return ear_unread_.size();
+}
+
+void EmProfileService::NoteEarOpened() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!ear_unread_.empty()) {
+    ear_unread_.clear();
+    Notify();
+  }
+}
+
+void EmProfileService::SetSelectionLoudness(Loudness loudness) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (CaptureEnabled() && selection_loudness_ != loudness) {
+    selection_loudness_ = loudness;
+    Notify();
+  }
+}
+
+std::optional<std::string> EmProfileService::SelectionScopeKey() const {
+  if (!stream_live_ || !StreamScopeCurrent()) {
+    return std::nullopt;
+  }
+  return stream_principal_ + ":" + stream_workspace_;
+}
+
+void EmProfileService::CountEarOffer(SelectionUpload& upload,
+                                    const std::string& offer_id) {
+  if (std::ranges::find(upload.routed_to_ear, offer_id) !=
+      upload.routed_to_ear.end()) {
+    return;
+  }
+  upload.routed_to_ear.push_back(offer_id);
+  if (ear_unread_.size() < kMaxEarUnread) {
+    ear_unread_.push_back(offer_id);
   }
 }
 
@@ -777,6 +852,7 @@ void EmProfileService::WipeCaller() {
   Wipe(&caller_.workspace);
   caller_.origin = GURL();
   caller_ready_ = false;
+  selection_loudness_ = Loudness::kGraded;
 }
 
 void EmProfileService::Install(Caller fresh) {
@@ -1005,6 +1081,7 @@ void EmProfileService::StopStream() {
   ++stream_epoch_;
   stream_loader_.reset();
   selection_uploads_.clear();
+  ear_unread_.clear();
   stream_live_ = false;
   stream_connecting_ = false;
   stream_origin_ = GURL();
@@ -1097,6 +1174,8 @@ void EmProfileService::TrackSelectionUpload(const QueuedMoment& item) {
       .document = document->second,
       .expires = base::TimeTicks::Now() + kSelectionResultsLifetime,
       .offers = {},
+      .opened = {},
+      .routed_to_ear = {},
   });
 }
 
@@ -1125,6 +1204,18 @@ void EmProfileService::DeliverSelectionResult(const SelectionResult& result) {
     ids.push_back(result.offer->id);
   }
   selection_listeners_.Notify(upload->document, result);
+  if (!result.offer) {
+    return;
+  }
+  upload = std::ranges::find(selection_uploads_, result.moment_id,
+                             &SelectionUpload::moment_id);
+  if (upload != selection_uploads_.end() &&
+      (!upload->presented ||
+       result.offer->placement == SelectionPlacement::kEar ||
+       !result.offer->card)) {
+    CountEarOffer(*upload, result.offer->id);
+    Notify();
+  }
 }
 
 bool EmProfileService::ConsumeStream(std::string_view chunk) {

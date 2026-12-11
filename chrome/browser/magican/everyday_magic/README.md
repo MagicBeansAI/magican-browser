@@ -14,12 +14,11 @@ Contract, as published for this slice:
 - `POST /api/magician/v2/magic/browser/moments`
 - `POST /api/magician/v2/magic/browser/revoke`
 
-The in-app route `POST /magic/moments` is not this path. The body does not
-carry `source`, `offer_id`, or `loudness`. The engine sets `source` to
-`browser` itself. This module never PUTs the setting and has no consent
-method. Sensitive selections wait for the owner in the signed-in host. The
-browser never answers `POST /magic/moments/{id}/consent`, and it never
-auto-answers.
+The engine sets `source` to `browser` on the ingress route. Selections may
+carry the existing optional `loudness` field with a choice made in the
+Ear for the current verified session. The setting defaults to Graded.
+Sensitive selections wait for the owner to answer in the signed-in chip or
+Ear. Native capture has no consent write path.
 
 ## Who may run
 
@@ -37,9 +36,10 @@ scope record with no current grant is not verified. Replacing the bearer,
 including a rotation that keeps the same labels, stays off until the new
 settings body succeeds.
 
-The signed-in host reports `em_state` with `enabled: false` through
-`NoteHostOff`. This slice does not open `/magic/stream`. A moment response
-of 409 `em_disabled` takes that off path and reads settings again. A 401, or
+The scoped `/magic/stream` connection disarms capture on an off
+`em_state`. It projects selection results only for the moment IDs the
+browser uploaded in the current scope and document generation. A moment
+response of 409 `em_disabled` takes the off path and reads settings again. A 401, or
 a 403 of `scope_mismatch` or `not_admitted`, closes admission and reads
 settings again. A 403 `denied_origin` drops that moment only.
 
@@ -72,11 +72,11 @@ restores. A same-document navigation keeps the socket flag from the commit.
 Hiding a tab pauses. It does not revoke. Leaving the activated pane or the
 active window drops unsent bodies and does not revoke.
 
-Select, linger, and article-done are authorized only by input the browser
-observed on the primary document's widget, sourced from the browser or from
-Viz, within the last 60 seconds. The human types are mouse down, raw key
-down, touch start, gesture scroll begin, and mouse wheel. Only gesture
-scroll begin and mouse wheel count as the user scroll article-done requires.
+Select, linger, and article-done are authorized only by browser-sourced
+input observed on the primary document's widget within the last 60 seconds.
+The input types are mouse down, matching mouse up, raw key down, touch
+start, gesture scroll begin, and mouse wheel. Gesture scroll begin, mouse
+wheel and scroll keys can open the scroll credit article-done requires.
 A keyboard-only visit does not finish an article. The renderer reports
 geometry and, when asked, whether the selection is private. It does not
 collect page text for a dwell or an article-done, and it does not

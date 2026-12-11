@@ -25,6 +25,10 @@ enum class MomentKind {
   kArticleDone,
 };
 
+enum class Loudness { kQuiet, kGraded, kBold };
+std::string_view LoudnessName(Loudness loudness);
+std::optional<Loudness> ParseLoudness(std::string_view name);
+
 struct MomentDraft {
   MomentKind kind = MomentKind::kSelect;
   std::string moment_id;
@@ -34,6 +38,7 @@ struct MomentDraft {
   std::string title;
   std::string selection;
   int dwell_ms = 0;
+  Loudness loudness = Loudness::kGraded;
 };
 
 // nullopt when a field breaks the contract. The caller wipes `draft`'s

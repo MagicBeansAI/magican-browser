@@ -1682,6 +1682,7 @@ source_set("core") {
   if (is_mac || is_linux) {
     deps += [
       "//chrome/browser/magican/automation",
+      "//chrome/browser/magican/browser_ui",
       "//chrome/browser/magican/composer",
       "//chrome/browser/magican/settings",
       "//chrome/browser/magican/startup",

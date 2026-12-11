@@ -843,6 +843,12 @@ void EmTabHelper::OnInputEvent(const content::RenderWidgetHost& host,
       ExcludePage(FactsFor(contents, profile_, /*network_public=*/true),
                   service_->CurrentDenylist()) == Exclusion::kNone;
   const blink::WebInputEvent::Type type = event.GetType();
+  if (type == blink::WebInputEvent::Type::kMouseWheel ||
+      type == blink::WebInputEvent::Type::kGestureScrollBegin ||
+      type == blink::WebInputEvent::Type::kTouchStart) {
+    RetireSelection();
+    CloseSelectCredit();
+  }
   const bool sole = PrimaryIsSoleFrame(contents);
   const content::RenderFrameHost* focused = contents->GetFocusedFrame();
   const bool focused_primary = focused == frame;
@@ -916,14 +922,12 @@ void EmTabHelper::OnInputEvent(const content::RenderWidgetHost& host,
       type == blink::WebInputEvent::Type::kGestureScrollBegin) {
     last_input_ = base::TimeTicks::Now();
     input_frame_ = frame->GetGlobalId();
-    CloseSelectCredit();
     OpenScrollCredit(frame);
     return;
   }
   if (type == blink::WebInputEvent::Type::kTouchStart) {
     last_input_ = base::TimeTicks::Now();
     input_frame_ = frame->GetGlobalId();
-    CloseSelectCredit();
     CloseScrollCredit();
   }
 }
@@ -1076,7 +1080,8 @@ void EmTabHelper::OnTextSelectionChanged(
     return;
   }
   Wipe(&pending_selection_);
-  pending_selection_ = base::UTF16ToUTF8(selected_text);
+  pending_selection_ =
+      base::UTF16ToUTF8(selected_text.substr(0, kMaxSelectionScalars * 2));
   pending_selection_frame_ = render_frame_host->GetGlobalId();
   if (!selecting_with_mouse_) {
     AnnounceSelection();
@@ -1104,7 +1109,10 @@ void EmTabHelper::MaybeSendSelection(uint64_t epoch) {
                                             weak_factory_.GetWeakPtr(), epoch));
 }
 
-void EmTabHelper::OnSelectionPrivate(uint64_t epoch, bool is_private) {
+void EmTabHelper::OnSelectionPrivate(
+    uint64_t epoch,
+    bool is_private,
+    const std::vector<gfx::Rect>& line_rects) {
   // A newer selection owns pending_selection_. Leave it for that timer.
   if (epoch != selection_epoch_) {
     return;
@@ -1151,8 +1159,16 @@ void EmTabHelper::OnSelectionPrivate(uint64_t epoch, bool is_private) {
   draft.url = std::move(*url);
   draft.title = PageTitle();
   draft.selection = std::move(*selection);
+  draft.loudness = service_->selection_loudness();
   if (!Send(std::move(draft))) {
     VLOG(1) << "EM selection dropped: enqueue_refused";
+  } else if (!presented_selection_id_.empty()) {
+    service_->NotifyLocalSelection(presented_selection_document_,
+                                   presented_selection_id_,
+                                   SelectionStage::kQueued,
+                                   line_rects.size() <= 32
+                                       ? line_rects
+                                       : std::vector<gfx::Rect>());
   }
   CloseSelectCredit();
 }

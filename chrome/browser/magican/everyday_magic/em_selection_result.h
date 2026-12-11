@@ -8,6 +8,9 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
+
+#include "ui/gfx/geometry/rect.h"
 
 namespace magican::em {
 
@@ -15,6 +18,7 @@ enum class SelectionPlacement { kChip, kEar };
 enum class SelectionStage {
   // Browser-local notices. The engine cannot generate these stages.
   kSelected,
+  kQueued,
   kRetired,
   kJudging,
   kRanked,
@@ -29,6 +33,7 @@ struct SelectionOffer {
   std::string line;
   double score = 0;
   bool rare = false;
+  bool card = false;
   SelectionPlacement placement = SelectionPlacement::kChip;
 };
 
@@ -38,6 +43,7 @@ struct SelectionResult {
   int candidate_count = 0;
   int picked_count = 0;
   std::optional<SelectionOffer> offer;
+  std::vector<gfx::Rect> line_rects;
 };
 
 bool IsSelectionResultEvent(std::string_view event);

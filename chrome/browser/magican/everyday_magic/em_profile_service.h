@@ -101,7 +101,16 @@ class EmProfileService : public base::SupportsUserData::Data,
       SelectionListener listener);
   void NotifyLocalSelection(content::WeakDocumentPtr document,
                             std::string_view moment_id,
-                            SelectionStage stage);
+                            SelectionStage stage,
+                            std::vector<gfx::Rect> line_rects = {});
+  void SetSelectionPresented(std::string_view moment_id, bool presented);
+  void NoteSelectionOfferOpened(std::string_view moment_id,
+                                std::string_view offer_id);
+  size_t EarUnread() const;
+  void NoteEarOpened();
+  Loudness selection_loudness() const { return selection_loudness_; }
+  void SetSelectionLoudness(Loudness loudness);
+  std::optional<std::string> SelectionScopeKey() const;
 
   // Drops `body` when capture is off or the queue already holds 8. The body
   // is memory only. A refusal is not retried with a new moment id.
@@ -249,11 +258,17 @@ class EmProfileService : public base::SupportsUserData::Data,
     content::WeakDocumentPtr document;
     base::TimeTicks expires;
     std::vector<std::string> offers;
+    std::vector<std::string> opened;
+    std::vector<std::string> routed_to_ear;
+    bool presented = false;
   };
+  void CountEarOffer(SelectionUpload& upload, const std::string& offer_id);
   std::deque<SelectionUpload> selection_uploads_;
   base::RepeatingCallbackList<void(content::WeakDocumentPtr,
                                    const SelectionResult&)>
       selection_listeners_;
+  std::deque<std::string> ear_unread_;
+  Loudness selection_loudness_ = Loudness::kGraded;
 
   uint64_t read_epoch_ = 0;
   uint64_t settings_epoch_ = 0;

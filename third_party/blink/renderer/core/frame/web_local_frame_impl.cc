@@ -87,6 +87,8 @@
 
 #include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
 
+#include "third_party/blink/renderer/core/editing/visible_units.h"
+
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -1552,6 +1554,30 @@ WebRange WebLocalFrameImpl::SelectionRange() const {
       ->Selection()
       .ComputeVisibleSelectionInDomTree()
       .ToNormalizedEphemeralRange();
+}
+
+std::vector<gfx::Rect> WebLocalFrameImpl::SelectionTextRectsInDIPs() const {
+  auto* frame = GetFrame();
+  auto* widget = FrameWidget();
+  if (!frame || !widget || !frame->View() || !frame->IsMainFrame()) {
+    return {};
+  }
+  const WebRange offsets = SelectionRange();
+  if (offsets.IsNull() || offsets.IsEmpty() || offsets.length() > 4096 ||
+      !frame->Selection().IsAvailable()) {
+    return {};
+  }
+  const auto range =
+      frame->Selection().ComputeVisibleSelectionInDomTree().ToNormalizedEphemeralRange();
+  if (range.IsNull()) {
+    return {};
+  }
+  std::vector<gfx::Rect> result;
+  for (const auto& rect : ComputeSelectionTextRects(range)) {
+    result.push_back(
+        widget->BlinkSpaceToEnclosedDIPs(frame->View()->FrameToViewport(rect)));
+  }
+  return result;
 }
 
 WebString WebLocalFrameImpl::SelectionAsText() const {

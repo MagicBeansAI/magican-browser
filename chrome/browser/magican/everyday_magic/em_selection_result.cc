@@ -47,6 +47,7 @@ std::optional<SelectionOffer> ReadOffer(const base::DictValue& value) {
                0.15 * score("variety") + 0.1 * score("doability") +
                0.15 * score("confidence"),
       .rare = surprise >= 0.9,
+      .card = value.FindString("render") && *value.FindString("render") == "card",
       .placement = *placement == "chip" ? SelectionPlacement::kChip
                                         : SelectionPlacement::kEar,
   };

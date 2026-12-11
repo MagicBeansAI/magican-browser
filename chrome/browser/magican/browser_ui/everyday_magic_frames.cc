@@ -134,7 +134,7 @@ bool IsEverydayMagicEarChildNavigation(const GURL& parent,
   }
   if (chrome::IsPackagedMagicanUiUrl(parent) &&
       parent.path() == kEverydayMagicEarPath && !parent.has_query() &&
-      !parent.has_ref()) {
+      (!parent.has_ref() || IsEverydayMagicLoudnessRef(parent.ref()))) {
     return IsMadeFrameUrl(child) || !VideoId(child).empty();
   }
   if (IsMadeFrameUrl(parent)) {

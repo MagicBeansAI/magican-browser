@@ -181,6 +181,7 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/ui/views/frame/composer_bar_view.h"
 #include "chrome/browser/ui/views/frame/magican_selection_controls.h"
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/magican/composer.mojom.h"
 #endif
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
@@ -3056,6 +3057,12 @@ views::WebView* BrowserView::composer_bar_for_testing() const {
 bool BrowserView::FocusComposerCommand() {
   return composer_bar_ &&
          composer_bar_->SendFocus(magican::mojom::ComposerFocusReason::kCommand);
+}
+
+void BrowserView::OpenEverydayMagicEar() {
+  if (auto* coordinator = MagicanSidePanelCoordinator::From(browser_)) {
+    coordinator->ShowEverydayMagicEar();
+  }
 }
 
 void BrowserView::OnComposerDocumentReady(bool ready) {

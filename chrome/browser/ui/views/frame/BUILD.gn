@@ -1081,10 +1081,13 @@ source_set("browser_view") {
   }
   if (is_mac || is_linux) {
     deps += [
+      "//cc/paint",
+      "//chrome/browser/magican/browser_ui",
       "//chrome/browser/magican/common:no_ai_tab",
       "//chrome/browser/magican/composer",
       "//chrome/browser/magican/everyday_magic",
       "//chrome/browser/magican/menus",
+      "//chrome/common:magican_ui_origin",
       "//components/sessions",
     ]
   }

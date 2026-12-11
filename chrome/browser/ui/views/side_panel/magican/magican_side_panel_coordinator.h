@@ -244,6 +244,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // The Left Loom's "Search conversation history" opens this panel on
   // /search. Posted from that document; never called inside its navigation.
   void ShowConversationSearch();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  void ShowEverydayMagicEar();
+#endif
 
   GURL CommittedPanelUrlForTesting() const;
 
@@ -364,6 +367,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   bool focus_loom_ = false;
   // Set by ShowConversationSearch until the panel document is /search.
   bool focus_search_ = false;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  bool explicit_ear_open_ = false;
+#endif
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};
 };
 

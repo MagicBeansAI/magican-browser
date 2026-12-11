@@ -4,6 +4,11 @@
 
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/everyday_magic/em_profile_service.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
+#endif
+
 #include "chrome/browser/ui/views/frame/browser_view.h"
 
 #include <algorithm>
@@ -554,10 +559,14 @@ bool MagicanSidePanelCoordinator::AllowNavigation(
     const bool returning_from_login =
         primary && primary->GetLastCommittedURL().path() == "/login" &&
         IsAllowedNavigationUrl(GetUiOrigin(), primary->GetLastCommittedURL());
+    const bool loudness_change =
+        from_ear && handle.IsSameDocument() && handle.HasUserGesture() &&
+        magican::browser_ui::IsEverydayMagicLoudnessRef(url.ref());
     return IsSupported(browser_->GetProfile()) &&
            chrome::IsPackagedMagicanUiUrl(GetUiOrigin()) &&
            magican::everyday_magic::IsEnabled(browser_->GetProfile()) &&
-           handle.IsInPrimaryMainFrame() && !url.has_query() && !url.has_ref() &&
+           handle.IsInPrimaryMainFrame() && !url.has_query() &&
+           (!url.has_ref() || loudness_change) &&
            (!handle.IsRendererInitiated() || handle.HasUserGesture() ||
             from_ear || returning_from_login);
   }
@@ -726,6 +735,30 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
       navigation_handle->GetURL().path() ==
           magican::browser_ui::kEverydayMagicEarPath) {
     click_.reset();
+    if (magican::browser_ui::IsEverydayMagicEarDocument(*web_contents())) {
+      if (auto* service = magican::em::EmProfileService::Get(
+              browser_->GetProfile())) {
+        if (explicit_ear_open_) {
+          explicit_ear_open_ = false;
+          service->NoteEarOpened();
+        }
+        const auto& url = navigation_handle->GetURL();
+        if (navigation_handle->IsSameDocument() &&
+            navigation_handle->HasUserGesture() &&
+            magican::browser_ui::IsEverydayMagicLoudnessRef(url.ref())) {
+          if (const auto mode = magican::em::ParseLoudness(url.ref().substr(9))) {
+            service->SetSelectionLoudness(*mode);
+          }
+        }
+        const std::string mode(
+            magican::em::LoudnessName(service->selection_loudness()));
+        web_contents()->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
+            base::UTF8ToUTF16(
+                "document.documentElement.dataset.emSelectionLoudness = '" +
+                mode + "';"),
+            {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+      }
+    }
   }
   if (ThreadBindingEnabled() && navigation_handle->HasCommitted()) {
     UpdateThreadDocument(*navigation_handle);
@@ -772,9 +805,14 @@ std::unique_ptr<views::View>
 MagicanSidePanelCoordinator::CreateMagicanWebView(
     SidePanelEntryScope& scope) {
   DetachObservedWebContents();
-  const GURL initial_url = focus_search_ ? SearchUrl()
-                           : focus_loom_ ? LoomUrl()
-                                         : BuildSidePanelUrl(CurrentTabFragment());
+  GURL initial_url = focus_search_ ? SearchUrl()
+                    : focus_loom_ ? LoomUrl()
+                                  : BuildSidePanelUrl(CurrentTabFragment());
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (explicit_ear_open_) {
+    initial_url = GetUiOrigin().Resolve(magican::browser_ui::kEverydayMagicEarPath);
+  }
+#endif
   focus_search_ = false;
   focus_loom_ = false;
 
@@ -846,6 +884,38 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
   }
   LoadSearch();
 }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+void MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
+  SidePanelUI* panel = SidePanelUI::From(browser_);
+  if (!panel || !IsSupported(browser_->GetProfile()) ||
+      !chrome::IsPackagedMagicanUiUrl(GetUiOrigin()) ||
+      !magican::everyday_magic::IsEnabled(browser_->GetProfile())) {
+    return;
+  }
+  explicit_ear_open_ = true;
+  focus_loom_ = false;
+  focus_search_ = false;
+  auto* existing = web_contents();
+  panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
+  // A newly created view already loads the Ear as its initial document.
+  if (!existing || existing != web_contents()) {
+    return;
+  }
+  if (magican::browser_ui::IsEverydayMagicEarDocument(*existing)) {
+    explicit_ear_open_ = false;
+    if (auto* service =
+            magican::em::EmProfileService::Get(browser_->GetProfile())) {
+      service->NoteEarOpened();
+    }
+    return;
+  }
+  content::NavigationController::LoadURLParams params(
+      GetUiOrigin().Resolve(magican::browser_ui::kEverydayMagicEarPath));
+  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  existing->GetController().LoadURLWithParams(params);
+}
+#endif
 
 GURL MagicanSidePanelCoordinator::SearchUrl() const {
   GURL::Replacements replacements;
@@ -1654,6 +1724,7 @@ void MagicanSidePanelCoordinator::OnEntryShown(SidePanelEntry* entry) {
 
 void MagicanSidePanelCoordinator::OnEntryWillHide(
     SidePanelEntry* entry, SidePanelEntryHideReason reason) {
+  explicit_ear_open_ = false;
   thread_panel_open_ = false;
   ClearThreadBindings();
 }
