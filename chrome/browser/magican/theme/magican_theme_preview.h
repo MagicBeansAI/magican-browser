@@ -74,6 +74,11 @@ class ThemePickerSession {
 void AssociateThemeWindow(content::WebContents& contents,
                           BrowserWindowInterface& window,
                           bool is_picker = false);
+// A dock follows its own window. A floating composer has no browser window
+// and follows the active preview in its regular profile.
+void AssociateComposerTheme(content::WebContents& contents,
+                            BrowserWindowInterface* window);
+bool IsComposerThemeDocument(content::WebContents& contents, const GURL& url);
 bool IsThemePickerUrl(const GURL& url);
 void MaybeAddThemePickerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);

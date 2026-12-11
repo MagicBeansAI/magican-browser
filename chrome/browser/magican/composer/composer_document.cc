@@ -26,6 +26,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/cancelable_task_tracker.h"
 #include "base/unguessable_token.h"
+#include "build/build_config.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
@@ -81,6 +82,10 @@
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 #include "url/url_constants.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
+#endif
 
 namespace magican::composer {
 namespace {
@@ -1526,6 +1531,9 @@ void RegisterComposerContents(
     base::RepeatingCallback<uint32_t()> dock_room,
     base::RepeatingClosure focus_dock,
     base::RepeatingClosure show_page_info) {
+#if BUILDFLAG(IS_MAC)
+  theme::AssociateComposerTheme(contents, &browser);
+#endif
   ComposerSession::CreateForWebContents(&contents, &browser, std::move(ready),
                                         std::move(height),
                                         std::move(show_page_info));
@@ -1552,6 +1560,9 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<bool()> interactive,
     base::RepeatingClosure dismiss,
     base::RepeatingCallback<void(content::WebContents&)> show_page_info) {
+#if BUILDFLAG(IS_MAC)
+  theme::AssociateComposerTheme(contents, nullptr);
+#endif
   ComposerSession::CreateForWebContents(&contents, nullptr, std::move(ready),
                                         std::move(height),
                                         base::RepeatingClosure());

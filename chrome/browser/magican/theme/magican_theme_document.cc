@@ -92,11 +92,18 @@ bool IsAdmittedThemeDocument(content::RenderFrameHost& frame) {
     return false;
   }
   return url::Origin::Create(ResolvedUiOrigin()).IsSameOriginWith(url) ||
-         (IsThemePickerUrl(url) && OwnedPicker(frame));
+         (IsThemePickerUrl(url) && OwnedPicker(frame)) ||
+         IsComposerThemeDocument(*contents, url);
+}
+
+bool IsComposerThemeFrame(content::RenderFrameHost& frame) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  return contents &&
+         IsComposerThemeDocument(*contents, frame.GetLastCommittedURL());
 }
 
 bool IsAdmittedLegacyThemeWriter(content::RenderFrameHost& frame) {
-  if (!IsAdmittedThemeDocument(frame)) {
+  if (!IsAdmittedThemeDocument(frame) || IsComposerThemeFrame(frame)) {
     return false;
   }
   // The gallery can be served with a trailing slash, query, fragment or an
@@ -105,6 +112,21 @@ bool IsAdmittedLegacyThemeWriter(content::RenderFrameHost& frame) {
       frame.GetLastCommittedURL().path(), base::UnescapeRule::NORMAL);
   return base::TrimString(std::string_view(path), "/", base::TRIM_TRAILING) !=
          "/theme-picker";
+}
+
+bool SystemPrefersDark() {
+  return ui::NativeTheme::GetInstanceForNativeUi()->preferred_color_scheme() ==
+         ui::NativeTheme::PreferredColorScheme::kDark;
+}
+
+Appearance ResolveCurrentAppearance(Appearance appearance, bool dark) {
+  if (!appearance.auto_family.empty()) {
+    if (const auto* palette =
+            ResolveFramePalette(appearance.auto_family, dark)) {
+      appearance.theme = palette->id;
+    }
+  }
+  return appearance;
 }
 
 class ThemeCallLimiter {
@@ -183,9 +205,11 @@ class ThemeDocument final
     if (IsAdmittedThemeDocument(render_frame_host()) && limiter_.Allow()) {
       auto* profile =
           Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
-      preference = ReadAppearance(
-          *profile,
-          /*include_frame=*/OwnedPicker(render_frame_host()) != nullptr);
+      preference = ResolveCurrentAppearance(
+          ReadAppearance(*profile,
+                         /*include_frame=*/OwnedPicker(render_frame_host()) ||
+                             IsComposerThemeFrame(render_frame_host())),
+          SystemPrefersDark());
     }
     std::move(reply).Run(preference.theme, preference.auto_family);
   }
@@ -363,17 +387,13 @@ Appearance ReadAppearance(Profile& profile, bool include_frame) {
 }
 
 base::DictValue ProfileAppearanceValue(Profile& profile) {
-  const auto preference = ReadAppearance(profile, /*include_frame=*/true);
-  const bool dark =
-      ui::NativeTheme::GetInstanceForNativeUi()->preferred_color_scheme() ==
-      ui::NativeTheme::PreferredColorScheme::kDark;
-  // A native scheme notification can reach the WebUI before ThemeService
-  // updates the stored Auto variant. Resolve the whole snapshot consistently.
-  const auto* resolved = preference.auto_family.empty()
-                             ? nullptr
-                             : ResolveFramePalette(preference.auto_family, dark);
+  const bool dark = SystemPrefersDark();
+  // Native notifications can arrive before ThemeService writes the Auto
+  // variant.
+  const auto preference = ResolveCurrentAppearance(
+      ReadAppearance(profile, /*include_frame=*/true), dark);
   return base::DictValue()
-      .Set("theme", resolved ? resolved->id : std::string_view(preference.theme))
+      .Set("theme", preference.theme)
       .Set("autoFamily", preference.auto_family)
       .Set("committed", preference.committed)
       .Set("systemDark", dark);
@@ -418,10 +438,7 @@ bool SaveAppearance(Profile& profile,
     if (!light || !dark || (theme_id != light->id && theme_id != dark->id)) {
       return false;
     }
-    const bool system_dark =
-        ui::NativeTheme::GetInstanceForNativeUi()->preferred_color_scheme() ==
-        ui::NativeTheme::PreferredColorScheme::kDark;
-    theme_id = system_dark ? dark->id : light->id;
+    theme_id = SystemPrefersDark() ? dark->id : light->id;
   }
   auto* service = ThemeServiceFactory::GetForProfile(&profile);
   if (!service || !service->SetMagicanTheme(theme_id)) {
