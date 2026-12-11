@@ -349,7 +349,12 @@ class BubbleDialogDelegate::AnchorWidgetObserver : public WidgetObserver,
   void OnWidgetThemeChanged(Widget* widget) override {
     // TODO(dfried): Consider merging BubbleWidget with ThemeCopyingWidget
     // instead of observing the theme here.
-    owner_->GetWidget()->ThemeChanged();
+    // Magican: a client-owned bubble keeps this observer until its delegate is
+    // destroyed, after its own widget is gone. A theme preview arriving in
+    // that gap (the theme picker closing) must not repaint a missing widget.
+    if (Widget* bubble_widget = owner_->GetWidget()) {
+      bubble_widget->ThemeChanged();
+    }
   }
 
 #if !BUILDFLAG(IS_MAC)
