@@ -52,10 +52,20 @@ constexpr char kNoAiSitesMessage[] = "magicanNoAiSites";
 constexpr char kConnectRouteUrl[] = "chrome://magican-settings/connect";
 constexpr char kConnectRouteMessage[] = "magicanConnectRoute";
 
+bool IsBrowserSettingsSubpage(const GURL& url) {
+  return url == GURL(kNoAiSitesUrl) || url == GURL(kConnectRouteUrl);
+}
+
 #if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)
 base::span<const uint8_t> ThisMacResource(std::string_view path) {
-  if (path.empty() || path.starts_with('#')) {
+  // Serve the same shell at the original URLs so both subpages retain their
+  // exact-document message admission.
+  if (path.empty() || path.starts_with('#') || path == "no_ai_sites.html" ||
+      path == "connect") {
     return kThisMacHtml;
+  }
+  if (path == "sync") {
+    return kThisMacSyncHtml;
   }
   if (path == "this-mac.js") {
     return kThisMacJs;
@@ -227,18 +237,34 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
                                          .Clone()));
   }
 
-  content::RenderFrameHost* AdmittedFrame() {
+  content::RenderFrameHost* ActiveFrame() {
     auto* frame = web_ui()->GetRenderFrameHost();
-    if (!frame || !IsActiveRegularPrimaryFrame(*frame) ||
-        !IsLocalSettingsUrl(frame->GetLastCommittedURL()) ||
-        frame->GetWebUI() != web_ui()) {
+    return frame && IsActiveRegularPrimaryFrame(*frame) &&
+                   frame->GetWebUI() == web_ui()
+               ? frame
+               : nullptr;
+  }
+
+  content::RenderFrameHost* AdmittedFrame() {
+    auto* frame = ActiveFrame();
+    if (!frame || !IsLocalSettingsUrl(frame->GetLastCommittedURL())) {
       return nullptr;
     }
     return frame;
   }
 
+  content::RenderFrameHost* AppearanceFrame() {
+    auto* frame = ActiveFrame();
+    return frame && (IsLocalSettingsUrl(frame->GetLastCommittedURL()) ||
+                     IsBrowserSettingsSubpage(frame->GetLastCommittedURL()))
+               ? frame
+               : nullptr;
+  }
+
   void Invoke(const base::ListValue& values) {
-    auto* frame = AdmittedFrame();
+    const bool reads_appearance = values.size() == 3 && values[1].is_string() &&
+                                  values[1].GetString() == "appearanceGet";
+    auto* frame = reads_appearance ? AppearanceFrame() : AdmittedFrame();
     if (!frame || values.empty() || !values[0].is_string() ||
         values[0].GetString().size() > 128) {
       return;
@@ -284,7 +310,8 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
                         const base::Value& callback_id,
                         std::string_view command,
                         const base::DictValue& args) {
-    if (frame.GetLastCommittedURL().path() != "/") {
+    if (command == "appearanceSet" &&
+        frame.GetLastCommittedURL().path() != "/") {
       ResolveJavascriptCallback(
           callback_id, SettingsUiError("Open This Mac to change appearance."));
       return;
@@ -343,8 +370,8 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
   }
 
   void NotifyAppearance() {
-    auto* frame = IsJavascriptAllowed() ? AdmittedFrame() : nullptr;
-    if (frame && frame->GetLastCommittedURL().path() == "/") {
+    auto* frame = IsJavascriptAllowed() ? AppearanceFrame() : nullptr;
+    if (frame) {
       FireWebUIListener(
           "magican-settings-appearance",
           theme::ProfileAppearanceValue(
@@ -384,8 +411,8 @@ SettingsUI::SettingsUI(content::WebUI* web_ui) : WebUIController(web_ui) {
   source->AddResourcePath("no_ai_sites.js", IDR_MAGICAN_NO_AI_SITES_JS);
   source->AddResourcePath("connect", IDR_MAGICAN_CONNECT_ROUTE_HTML);
   source->AddResourcePath("connect_route.js", IDR_MAGICAN_CONNECT_ROUTE_JS);
-  // The styled This Mac bundle replaces only the empty path. /sync stays the
-  // sync page either way.
+  // The request filter serves themed views when the bundle is available.
+  // Stock/test builds retain the legacy resources and settings flows.
   source->AddResourcePath("sync", IDR_MAGICAN_SETTINGS_HTML);
   source->SetDefaultResource(IDR_MAGICAN_SETTINGS_HTML);
 #if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)

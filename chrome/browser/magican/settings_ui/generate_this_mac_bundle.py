@@ -3,7 +3,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-"""Embed the three build-this-mac-settings resources in the Settings WebUI."""
+"""Embed the This Mac bundle and its themed Sync document."""
 
 import argparse
 from pathlib import Path
@@ -13,6 +13,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--assets", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--sync-page", required=True, type=Path)
     args = parser.parse_args()
 
     lines = [
@@ -21,21 +22,22 @@ def main():
         "#include <stdint.h>",
         "namespace magican::settings_ui {",
     ]
-    for symbol, filename in (
-        ("kThisMacHtml", "index.html"),
-        ("kThisMacJs", "this-mac.js"),
-        ("kThisMacCss", "this-mac.css"),
+    sync_html = args.sync_page.read_bytes()
+    if sync_html.count(b"</head>") != 1:
+        raise ValueError("Sync page must have one closing head tag")
+    sync_html = sync_html.replace(
+        b"</head>",
+        b'<link rel="stylesheet" href="/this-mac.css">\n'
+        b'<script type="module" src="/this-mac.js"></script>\n</head>',
+    )
+    for symbol, data in (
+        ("kThisMacHtml", (args.assets / "index.html").read_bytes()),
+        ("kThisMacJs", (args.assets / "this-mac.js").read_bytes()),
+        ("kThisMacCss", (args.assets / "this-mac.css").read_bytes()),
+        ("kThisMacSyncHtml", sync_html),
     ):
-        data = (args.assets / filename).read_bytes()
         if not data:
-            raise ValueError(f"{filename} is empty")
-        if symbol == "kThisMacHtml":
-            link = (b'<p><a href="no_ai_sites.html">No AI sites</a></p>'
-                    b'<p><a href="/connect">Remote device route</a></p>')
-            if b"</body>" in data:
-                data = data.replace(b"</body>", link + b"</body>", 1)
-            else:
-                data += link
+            raise ValueError(f"{symbol} is empty")
         lines.append(f"inline constexpr uint8_t {symbol}[] = {{")
         for offset in range(0, len(data), 16):
             chunk = data[offset:offset + 16]

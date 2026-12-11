@@ -1,17 +1,28 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="sorbet">
+<head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>This Mac · Magican Settings</title>
 <script type="module" src="settings.js"></script>
-<h1>This Mac</h1>
-<p><a href="chrome://settings/">Open browser settings</a></p>
-<p id="server" role="status">Checking Magican connection…</p>
-<button id="shared-settings" type="button" disabled>Magican Settings</button>
-<p><a href="no_ai_sites.html">No AI sites</a></p>
-<p><a href="/connect">Remote device route</a></p>
-<h2>App permissions</h2>
-<ul id="permissions" aria-label="App permissions"></ul>
-<section id="edge" aria-labelledby="edge-title">
+</head>
+<body class="settings-subpage mg-surface mg-paper-aliases" data-surface="paper">
+<header class="settings-subpage-header">
+  <a class="settings-subpage-link" href="/#browser">Back to Browser settings</a>
+  <h1>This Mac</h1>
+</header>
+<section class="settings-subpage-card" aria-label="Browser and permissions">
+  <div class="settings-subpage-actions">
+    <a class="settings-subpage-link" href="chrome://settings/">Open browser settings</a>
+    <a class="settings-subpage-link" href="no_ai_sites.html">No AI sites</a>
+    <a class="settings-subpage-link" href="/connect">Remote device route</a>
+  </div>
+  <p id="server" role="status">Checking Magican connection…</p>
+  <div><button id="shared-settings" type="button" disabled>Magican Settings</button></div>
+  <h2>App permissions</h2>
+  <ul id="permissions" aria-label="App permissions"></ul>
+</section>
+<section id="edge" class="settings-subpage-card" aria-labelledby="edge-title">
   <h2 id="edge-title">Edge</h2>
   <p id="edge-origin" hidden></p>
   <p id="edge-status" role="status">Checking Edge…</p>
@@ -30,7 +41,7 @@
   </div>
   <p id="edge-error" role="alert" hidden></p>
 </section>
-<section id="sync" aria-labelledby="sync-title">
+<section id="sync" class="settings-subpage-card" aria-labelledby="sync-title">
   <h2 id="sync-title">Sync</h2>
   <p><a href="/sync">Open this page at chrome://magican-settings/sync</a></p>
   <p id="sync-status" role="status">Checking sync…</p>
@@ -88,3 +99,5 @@
   <ul id="sync-devices" aria-label="Devices"></ul>
   <p id="sync-error" role="alert" hidden></p>
 </section>
+</body>
+</html>
