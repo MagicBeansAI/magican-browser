@@ -732,13 +732,14 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (navigation_handle->HasCommitted() &&
-      navigation_handle->GetURL().path() ==
-          magican::browser_ui::kEverydayMagicEarPath) {
-    click_.reset();
-    if (magican::browser_ui::IsEverydayMagicEarDocument(*web_contents())) {
-      if (auto* service = magican::em::EmProfileService::Get(
-              browser_->GetProfile())) {
-        if (explicit_ear_open_) {
+      chrome::IsPackagedMagicanUiUrl(navigation_handle->GetURL())) {
+    if (auto* service =
+            magican::em::EmProfileService::Get(browser_->GetProfile())) {
+      if (magican::browser_ui::IsEverydayMagicEarDocument(*web_contents())) {
+        click_.reset();
+        if (explicit_ear_open_ || (!navigation_handle->IsSameDocument() &&
+                                   navigation_handle->IsRendererInitiated() &&
+                                   navigation_handle->HasUserGesture())) {
           explicit_ear_open_ = false;
           service->NoteEarOpened();
         }
@@ -750,13 +751,13 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
             service->SetSelectionLoudness(*mode);
           }
         }
-        if (!ear_status_subscription_) {
-          ear_status_subscription_ = service->AddListener(base::BindRepeating(
-              &MagicanSidePanelCoordinator::PublishEverydayMagicEarStatus,
-              weak_factory_.GetWeakPtr()));
-        }
-        PublishEverydayMagicEarStatus();
       }
+      if (!ear_status_subscription_) {
+        ear_status_subscription_ = service->AddListener(base::BindRepeating(
+            &MagicanSidePanelCoordinator::PublishEverydayMagicEarStatus,
+            weak_factory_.GetWeakPtr()));
+      }
+      PublishEverydayMagicEarStatus();
     }
   }
   if (ThreadBindingEnabled() && navigation_handle->HasCommitted()) {
@@ -887,25 +888,38 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 void MagicanSidePanelCoordinator::PublishEverydayMagicEarStatus() {
   auto* contents = web_contents();
-  if (!contents ||
-      !magican::browser_ui::IsEverydayMagicEarDocument(*contents)) {
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  auto* profile = browser_->GetProfile();
+  if (!frame || !frame->IsActive() || frame->IsErrorDocument() ||
+      !chrome::IsPackagedMagicanUiUrl(frame->GetLastCommittedURL())) {
     return;
   }
-  auto* frame = contents->GetPrimaryMainFrame();
-  auto* service = magican::em::EmProfileService::Get(browser_->GetProfile());
-  if (!frame || !service) {
+  const auto path = frame->GetLastCommittedURL().path();
+  const bool ear = magican::browser_ui::IsEverydayMagicEarDocument(*contents);
+  if (!ear && path != kThreadPath && path != "/loom" &&
+      path != kSidePanelPath && path != "/side-panel/") {
     return;
   }
-  const std::string mode(
-      magican::em::LoudnessName(service->selection_loudness()));
-  const std::string status(service->CaptureStatus());
+  auto* service = magican::em::EmProfileService::Get(profile);
+  const bool enabled = service && magican::everyday_magic::IsEnabled(profile);
+  const std::string count =
+      base::NumberToString(enabled ? service->EarUnread() : 0);
+  std::string attributes = "root.dataset.emEarAvailable = '" +
+                           std::string(enabled ? "true" : "false") +
+                           "'; root.dataset.emEarUnread = '" + count + "';";
+  if (ear && service) {
+    attributes +=
+        "root.dataset.emSelectionLoudness = '" +
+        std::string(magican::em::LoudnessName(service->selection_loudness())) +
+        "'; root.dataset.emCaptureStatus = '" +
+        std::string(service->CaptureStatus()) + "';";
+  }
   frame->ExecuteJavaScriptInIsolatedWorld(
       base::UTF8ToUTF16(
           "(() => { const publish = () => {"
-          "const root = document.documentElement;"
-          "root.dataset.emSelectionLoudness = '" +
-          mode + "'; root.dataset.emCaptureStatus = '" + status +
-          "'; }; if (document.documentElement) publish(); else "
+          "const root = document.documentElement;" +
+          attributes +
+          "}; if (document.documentElement) publish(); else "
           "document.addEventListener('DOMContentLoaded', publish, {once:true});"
           "})();"),
       {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);

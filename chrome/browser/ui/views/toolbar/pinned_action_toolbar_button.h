@@ -13,6 +13,7 @@
 #include "base/auto_reset.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "build/build_config.h"
 #include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions_container_layout.h"
 #include "chrome/browser/ui/views/toolbar/pinned_toolbar_button_status_indicator.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_button.h"
@@ -22,6 +23,10 @@
 
 class BrowserWindowInterface;
 class PinnedToolbarActionsContainer;
+
+namespace views {
+class Label;
+}  // namespace views
 
 // Visual style used to indicate that a pinned toolbar action is engaged.
 enum class ActionItemEngagedIndicatorStyle {
@@ -98,6 +103,11 @@ class PinnedActionToolbarButton : public ToolbarButton {
  private:
   void OnAnchorCountChanged(size_t anchor_count);
   void UpdateFlexPriority();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  void UpdateEarBadge();
+  raw_ptr<views::Label> ear_badge_ = nullptr;
+  base::CallbackListSubscription ear_subscription_;
+#endif
 
   raw_ptr<BrowserWindowInterface> browser_;
   raw_ptr<PinnedToolbarButtonStatusIndicator> status_indicator_;

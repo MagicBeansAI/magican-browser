@@ -13,6 +13,7 @@
 #include "base/metrics/user_metrics.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "build/branding_buildflags.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_actions.h"
@@ -47,10 +48,19 @@
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/background.h"
+#include "ui/views/border.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/controls/button/button_controller.h"
+#include "ui/views/controls/label.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/everyday_magic/em_profile_service.h"
+#include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
+#include "ui/gfx/font_list.h"
+#endif
 
 namespace {
 // Width of the status indicator shown across the button.
@@ -105,6 +115,26 @@ PinnedActionToolbarButton::PinnedActionToolbarButton(
   set_drag_controller(container_.get());
   GetViewAccessibility().SetDescription(
       std::u16string(), ax::mojom::DescriptionFrom::kAttributeExplicitlyEmpty);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (action_id_ == kActionSidePanelShowMagican) {
+    if (auto* service =
+            magican::em::EmProfileService::Get(browser_->GetProfile())) {
+      ear_badge_ = AddChildView(std::make_unique<views::Label>());
+      ear_badge_->SetCanProcessEventsWithinSubtree(false);
+      ear_badge_->GetViewAccessibility().SetIsIgnored(true);
+      ear_badge_->SetEnabledColor(ui::kColorBadgeForeground);
+      ear_badge_->SetBackground(
+          views::CreateRoundedRectBackground(ui::kColorBadgeBackground, 8));
+      ear_badge_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 3)));
+      const auto font = ear_badge_->font_list();
+      ear_badge_->SetFontList(font.Derive(
+          9 - font.GetFontSize(), gfx::Font::NORMAL, gfx::Font::Weight::BOLD));
+      ear_subscription_ = service->AddListener(base::BindRepeating(
+          &PinnedActionToolbarButton::UpdateEarBadge, base::Unretained(this)));
+      UpdateEarBadge();
+    }
+  }
+#endif
 
   // Normally, the notify action is determined by whether a view is draggable
   // (and is set to press for non-draggable and release for draggable views).
@@ -235,7 +265,37 @@ void PinnedActionToolbarButton::Layout(PassKey) {
   // Set the new origin for status_rect
   status_rect.set_origin(gfx::Point(new_x, new_y));
   status_indicator_->SetBoundsRect(status_rect);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (ear_badge_ && ear_badge_->GetVisible()) {
+    const int badge_width =
+        std::max(13, ear_badge_->GetPreferredSize().width());
+    ear_badge_->SetBounds(std::max(0, width() - badge_width - 1), 0,
+                          badge_width, 13);
+  }
+#endif
 }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+void PinnedActionToolbarButton::UpdateEarBadge() {
+  auto* profile = browser_->GetProfile();
+  const auto* service = magican::em::EmProfileService::Get(profile);
+  const size_t count = service && magican::everyday_magic::IsEnabled(profile)
+                           ? service->EarUnread()
+                           : 0;
+  ear_badge_->SetVisible(count != 0);
+  const auto text = count ? base::NumberToString16(count) : std::u16string();
+  ear_badge_->SetText(text);
+  if (count) {
+    GetViewAccessibility().SetDescription(
+        text + (count == 1 ? u" unread Ear idea" : u" unread Ear ideas"));
+  } else {
+    GetViewAccessibility().SetDescription(
+        std::u16string(),
+        ax::mojom::DescriptionFrom::kAttributeExplicitlyEmpty);
+  }
+  InvalidateLayout();
+}
+#endif
 
 bool PinnedActionToolbarButton::OnMousePressed(const ui::MouseEvent& event) {
   skip_execution_ = is_action_showing_bubble_;
