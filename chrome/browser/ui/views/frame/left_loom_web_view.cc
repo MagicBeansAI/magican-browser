@@ -16,6 +16,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/escape.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
@@ -129,6 +130,23 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
                  u"'data-magican-loom-docked', '')"
                : u"document.documentElement?.removeAttribute("
                  u"'data-magican-loom-docked')",
+        {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  }
+
+  void SetToolbarHeight(int height) {
+    toolbar_height_ = height;
+    auto* frame =
+        web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+    if (published_toolbar_height_ == height || !frame ||
+        !frame->IsRenderFrameLive() ||
+        !IsLoomDocument(frame->GetLastCommittedURL())) {
+      return;
+    }
+    published_toolbar_height_ = height;
+    frame->ExecuteJavaScriptInIsolatedWorld(
+        u"document.documentElement?.style.setProperty("
+        u"'--magican-loom-toolbar-height','" +
+            base::NumberToString16(height) + u"px')",
         {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
   }
 
@@ -304,6 +322,8 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
   const raw_ref<BrowserWindowInterface> browser_;
   base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event_;
   std::optional<bool> document_docked_;
+  int toolbar_height_ = 0;
+  std::optional<int> published_toolbar_height_;
   uint64_t publish_generation_ = 0;
   base::TimeTicks load_started_;
   base::OneShotTimer loading_skeleton_timer_;
@@ -407,6 +427,7 @@ void LeftLoomWebView::RevealDocument() {
                                   base::TimeTicks::Now() - load_started_);
   }
   StopLoading();
+  SetToolbarHeight(toolbar_height_);
   SetDocumentVisible(true);
 }
 
@@ -416,6 +437,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   }
   if (handle->IsErrorPage() || !IsLoomDocument(handle->GetURL())) {
     document_docked_.reset();
+    published_toolbar_height_.reset();
     StopLoading();
     SetDocumentVisible(false);
     on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
@@ -424,6 +446,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   PublishActiveAppSoon();
   if (!handle->IsSameDocument()) {
     document_docked_.reset();
+    published_toolbar_height_.reset();
     BeginLoading();
     return;
   }
@@ -481,6 +504,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
 void LeftLoomWebView::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
   document_docked_.reset();
+  published_toolbar_height_.reset();
   StopLoading();
   SetDocumentVisible(false);
   on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
@@ -622,6 +646,12 @@ void LoadLeftLoomDocument(views::WebView& view) {
 void SetLeftLoomDocumentDocked(views::WebView& view, bool docked) {
   if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
     loom->SetDocumentDocked(docked);
+  }
+}
+
+void SetLeftLoomToolbarHeight(views::View& view, int height) {
+  if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
+    loom->SetToolbarHeight(height);
   }
 }
 
