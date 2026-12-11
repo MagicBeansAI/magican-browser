@@ -6,6 +6,13 @@
 
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "url/gurl.h"
+
+void TabStripModelDelegate::AddTabFromContextMenu(
+    int index,
+    std::optional<tab_groups::TabGroupId> group) {
+  AddTabAt(GURL(), index, /*foreground=*/true, group);
+}
 
 TabStripModelDelegate::NewStripContents::NewStripContents() = default;
 TabStripModelDelegate::NewStripContents::~NewStripContents() = default;

@@ -69,6 +69,11 @@ class TabStripModelDelegate {
       std::optional<tab_groups::TabGroupId> group = std::nullopt,
       bool pinned = false) = 0;
 
+  // Opens a foreground new tab from the tab strip context menu.
+  virtual void AddTabFromContextMenu(
+      int index,
+      std::optional<tab_groups::TabGroupId> group);
+
   // Asks for a new TabStripModel to be created and the given web contentses to
   // be added to it. Its size and position are reflected in `window_bounds`.
   // Returns the Browser object representing the newly created window and tab

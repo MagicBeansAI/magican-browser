@@ -122,6 +122,15 @@ void BrowserTabStripModelDelegate::AddTabAt(
   chrome::AddTabAt(browser_, url, index, foreground, group, pinned);
 }
 
+void BrowserTabStripModelDelegate::AddTabFromContextMenu(
+    int index,
+    std::optional<tab_groups::TabGroupId> group) {
+  if (auto* contents = chrome::AddAndReturnTabAt(browser_, GURL(), index,
+                                                 /*foreground=*/true, group)) {
+    chrome::FocusComposerForNewTab(browser_, *contents);
+  }
+}
+
 BrowserWindowInterface* BrowserTabStripModelDelegate::CreateNewStripWithTabs(
     std::vector<NewStripContents> tabs,
     const gfx::Rect& window_bounds,

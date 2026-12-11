@@ -3063,6 +3063,14 @@ bool BrowserView::FocusComposerCommand() {
          composer_bar_->SendFocus(magican::mojom::ComposerFocusReason::kCommand);
 }
 
+void BrowserView::FocusComposerForNewTab(content::WebContents& contents) {
+  if (composer_bar_ && composer_bar_->GetVisible() &&
+      GetActiveWebContents() == &contents &&
+      contents.FocusLocationBarByDefault()) {
+    SetFocusToLocationBar(/*is_user_initiated=*/true);
+  }
+}
+
 void BrowserView::OnComposerDocumentReady(bool ready) {
   composer_ready_ = ready;
   UpdateComposerVisibility();
@@ -3100,9 +3108,18 @@ void BrowserView::ShowComposerPageInfo() {
 
 void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (composer_bar_ &&
-      composer_bar_->SendFocus(magican::mojom::ComposerFocusReason::kAddress)) {
-    return;
+  if (composer_bar_ && composer_bar_->GetVisible()) {
+    if (!is_user_initiated) {
+      // Startup and tab focus restoration can request the omnibox without
+      // a user action. Keep focus in the page while Composer is collapsed.
+      if (auto* contents = GetActiveWebContents()) {
+        contents->Focus();
+      }
+      return;
+    }
+    if (composer_bar_->SendFocus(magican::mojom::ComposerFocusReason::kAddress)) {
+      return;
+    }
   }
 #endif
   // On Windows, changing focus to the location bar causes the browser window to

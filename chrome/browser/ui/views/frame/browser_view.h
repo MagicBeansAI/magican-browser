@@ -300,6 +300,7 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   views::WebView* composer_bar_for_testing() const;
   bool FocusComposerCommand();
+  void FocusComposerForNewTab(content::WebContents& contents);
 #endif
   void OpenLeftLoomPeekForTesting();
   void MoveLeftRailPointerForTesting(const gfx::Point& point_in_screen);

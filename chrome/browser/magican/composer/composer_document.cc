@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/composer/composer_document.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -943,15 +944,40 @@ void ComposerDocument::FinishSuggestions() {
   }
   std::vector<mojom::ComposerSuggestionPtr> matches;
   if (CurrentSession()) {
+    std::vector<std::pair<const AutocompleteMatch*, GURL>> candidates;
     for (const auto& match : autocomplete_->result()) {
-      const GURL url = chrome::PublicMagicanAppUrl(match.destination_url);
-      if (!CanNavigate(url)) {
+      GURL url = chrome::PublicMagicanAppUrl(match.destination_url);
+      if (CanNavigate(url)) {
+        candidates.emplace_back(&match, std::move(url));
+        if (candidates.size() == kMaxSuggestions) {
+          break;
+        }
+      }
+    }
+
+    // The provider's search destination has a different URL from the
+    // navigation it duplicates on screen. Compare the literal input to the
+    // canonical address of an eligible navigation row.
+    const auto& input = autocomplete_->input().text();
+    const auto input_utf8 = base::UTF16ToUTF8(input);
+    const auto address = chrome::PublicMagicanAppUrl(GURL(input_utf8));
+    const bool has_address_match =
+        keyword_.empty() && input_utf8.find("://") != std::string::npos &&
+        CanNavigate(address) &&
+        std::ranges::any_of(candidates, [&](const auto& candidate) {
+          return !AutocompleteMatch::IsSearchType(candidate.first->type) &&
+                 candidate.second == address;
+        });
+    auto* service = TemplateURLServiceFactory::GetForProfile(GetProfile());
+    for (const auto& [candidate, url] : candidates) {
+      const auto& match = *candidate;
+      if (has_address_match && AutocompleteMatch::IsSearchType(match.type) &&
+          match.contents == input) {
         continue;
       }
       auto token = base::UnguessableToken::Create().ToString();
       std::u16string hint;
       std::u16string placeholder;
-      auto* service = TemplateURLServiceFactory::GetForProfile(GetProfile());
       if (keyword_.empty() && service) {
         KeywordState state;
         match.GetKeywordUiState(service, false, &state, &hint, &placeholder);
@@ -967,9 +993,6 @@ void ComposerDocument::FinishSuggestions() {
           base::UTF16ToUTF8(match.fill_into_edit),
           base::UTF16ToUTF8(match.inline_autocompletion), std::move(token),
           base::UTF16ToUTF8(hint)));
-      if (matches.size() == kMaxSuggestions) {
-        break;
-      }
     }
   }
   std::move(suggestion_reply_).Run(std::move(matches));
