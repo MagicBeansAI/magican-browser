@@ -1567,7 +1567,7 @@ void NoteAssistMenuOpen(bool open);
     _assistCaptureTarget = nil;
     _assistCaptureId = nil;
     if (target) {
-      auto* current = [target mutableCopy];
+      NSMutableDictionary* current = [target mutableCopy];
       _assistCaptureTarget = base::SysUTF8ToNSString(
           base::Uuid::GenerateRandomV4().AsLowercaseString());
       current[@"capture_target_id"] = _assistCaptureTarget;
