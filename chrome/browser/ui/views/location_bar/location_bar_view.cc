@@ -264,6 +264,7 @@ class MagicanVerbButton : public views::LabelButton {
       focus_ring->SetColorId(kColorMagicanDriverAgent);
     }
     SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    SetTextSubpixelRenderingEnabled(false);
     SetTooltipText(l10n_util::GetStringUTF16(kMagicanVerbTooltipIds[index]));
     GetViewAccessibility().SetRole(ax::mojom::Role::kToggleButton);
     GetViewAccessibility().SetPosInSet(static_cast<int>(index) + 1);
@@ -620,6 +621,8 @@ void LocationBarView::Init() {
             },
             base::Unretained(this)),
         l10n_util::GetStringUTF16(IDS_MAGICAN_DROP_MIC)));
+    drop_lite_frame_->SetSubpixelRenderingEnabled(false);
+    drop_lite_mic_->SetTextSubpixelRenderingEnabled(false);
     drop_lite_chip_ = AddChildView(std::move(drop));
     drop_lite_chip_->SetVisible(false);
     drop_lite_subscription_ =
@@ -877,10 +880,13 @@ void LocationBarView::SetComposerTopRow(bool identity,
     composer_identity_ = AddChildView(std::make_unique<views::LabelButton>(
         std::move(open_address), std::u16string()));
     composer_identity_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    // Composer leaves the native location-bar layer transparent (see Doors).
+    composer_identity_->SetTextSubpixelRenderingEnabled(false);
   }
   if (glance && !composer_glance_) {
     composer_glance_ = AddChildView(std::make_unique<views::LabelButton>(
         std::move(open_glance), u"Glance"));
+    composer_glance_->SetTextSubpixelRenderingEnabled(false);
   }
   if (composer_identity_) {
     composer_identity_->SetVisible(identity);
