@@ -949,6 +949,15 @@ bool VoiceCheckpoint::PollRecordingTest(const Request& request) {
 }
 
 bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
+  // The visual Orb can be dragged even when Drop or another client owns the
+  // microphone. Flush its accepted settings before the voice-only returns.
+  if (orb_settings_) {
+    const auto patch = *std::exchange(orb_settings_, std::nullopt);
+    if (!settings::SaveOrbSettingsPatch(
+            settings::ConfigPathForHome(base::GetHomeDir(), "macos"), patch)) {
+      LOG(WARNING) << "Magican browser could not store orb settings";
+    }
+  }
   ApplyTutorFocus();
   if (!PollRecordingTest(request)) {
     return false;
@@ -1129,13 +1138,6 @@ void VoiceCheckpoint::OrbAction(std::string_view action) {
 bool VoiceCheckpoint::PollOrb(const Request& request) {
   if (surface_lease_.empty()) {
     return true;
-  }
-  if (orb_settings_) {
-    const auto patch = *std::exchange(orb_settings_, std::nullopt);
-    if (!settings::SaveOrbSettingsPatch(
-            settings::ConfigPathForHome(base::GetHomeDir(), "macos"), patch)) {
-      LOG(WARNING) << "Magican browser could not store orb settings";
-    }
   }
   const auto now = base::TimeTicks::Now();
   if (now >= next_orb_tick_) {

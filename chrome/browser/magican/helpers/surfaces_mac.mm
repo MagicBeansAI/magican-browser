@@ -99,6 +99,11 @@ const SurfaceSpec kSurfaces[] = {
 };
 
 constexpr NSInteger kDrawBlackboardSeconds = 15;
+constexpr CGFloat kOrbWidth = 40;
+constexpr CGFloat kOrbHeight = 106;
+constexpr CGFloat kOrbDrawerWidth = 424;
+constexpr CGFloat kOrbInboxMinHeight = 272;
+constexpr CGFloat kOrbInboxMaxHeight = 560;
 NSString* const kInvokeHandler = @"desktopSurface";
 
 NSNumber* FiniteNumber(id value) {
@@ -180,11 +185,17 @@ NSRect FrameFor(const SurfaceSpec& surface,
                    NSMakePoint(NSMaxX(frame) - 312, NSMinY(frame) + 24),
                    NSMakeSize(300, notify_height));
     case Kind::kOrb:
-      return FitAt(frame, NSMakePoint(NSMaxX(frame) - 40, station_top - 106),
-                   NSMakeSize(40, 106));
-    case Kind::kAttention:
-      return FitAt(frame, NSMakePoint(NSMaxX(frame) - 440, station_top - 546),
-                   NSMakeSize(400, 532));
+      return FitAt(frame,
+                   NSMakePoint(NSMaxX(frame) - kOrbWidth,
+                               station_top - kOrbHeight),
+                   NSMakeSize(kOrbWidth, kOrbHeight));
+    case Kind::kAttention: {
+      const NSSize size = NSMakeSize(480, 640);
+      return FitAt(work,
+                   NSMakePoint(NSMaxX(frame) - kOrbWidth - size.width,
+                               station_top - 14 - size.height),
+                   size);
+    }
   }
 }
 
@@ -504,6 +515,11 @@ void NoteAssistMenuOpen(bool open);
 - (BOOL)applyOrbTrayCommand:(std::string_view)command expected:(bool)expected;
 - (void)presentOrb:(NSString*)mode;
 - (void)setOrbDock:(double)dock;
+- (NSRect)orbDockBase;
+- (NSRect)orbFrameForMode:(NSString*)mode;
+- (BOOL)beginOrbDrag;
+- (void)trackOrbMouseEvent:(NSEvent*)event;
+- (void)updateOrbDragAtY:(CGFloat)pointerY;
 - (BOOL)sendOrbControl:(NSString*)command;
 - (BOOL)forwardShellCommand:(NSString*)command
                        args:(NSDictionary*)args
@@ -537,6 +553,11 @@ void NoteAssistMenuOpen(bool open);
   std::optional<bool> _trayVoiceVisible;
   uint64_t _orbRevision;
   std::optional<double> _orbDock;
+  id _orbMouseMonitor;
+  std::optional<CGFloat> _orbPressY;
+  std::optional<CGFloat> _orbDragOriginY;
+  BOOL _orbDragMoved;
+  NSScreen* _orbSpotlightScreen;
   BOOL _voiceDrawer;
   BOOL _inboxOpen;
   BOOL _runsOpen;
@@ -733,7 +754,7 @@ void NoteAssistMenuOpen(bool open);
   _initialScreenFrame = screen.frame;
   _initialScreenScale = screen.backingScaleFactor;
   _notifyHeight = 1;
-  _inboxHeight = 196;
+  _inboxHeight = kOrbInboxMinHeight;
   _subscriptions = [[NSMutableDictionary alloc] init];
   _latest = [[NSMutableDictionary alloc] init];
   _document = [NSURL URLWithString:[@"magican://desktop-helpers"
@@ -777,6 +798,9 @@ void NoteAssistMenuOpen(bool open);
   if ([_view respondsToSelector:@selector(_setDrawsBackground:)]) {
     [_view _setDrawsBackground:NO];
   }
+  if (spec.kind == Kind::kOrb || spec.kind == Kind::kAttention) {
+    _view.underPageBackgroundColor = NSColor.clearColor;
+  }
   if (spec.kind == Kind::kNotify) {
     WKPreferences* prefs = _view.configuration.preferences;
     if ([prefs respondsToSelector:@selector
@@ -808,6 +832,17 @@ void NoteAssistMenuOpen(bool open);
                                 NSWindowCollectionBehaviorFullScreenAuxiliary |
                                 NSWindowCollectionBehaviorStationary |
                                 NSWindowCollectionBehaviorIgnoresCycle;
+  }
+  if (spec.kind == Kind::kOrb) {
+    __weak MagicanDesktopSurface* weak_surface = self;
+    _orbMouseMonitor = [NSEvent
+        addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown |
+                                             NSEventMaskLeftMouseDragged |
+                                             NSEventMaskLeftMouseUp
+                                     handler:^NSEvent*(NSEvent* event) {
+                                       [weak_surface trackOrbMouseEvent:event];
+                                       return event;
+                                     }];
   }
   [NSNotificationCenter.defaultCenter
       addObserver:self
@@ -859,44 +894,69 @@ void NoteAssistMenuOpen(bool open);
 #endif
 }
 
-- (void)presentOrb:(NSString*)mode {
+- (NSRect)orbDockBase {
+  const NSRect work = _screen.visibleFrame;
+  NSRect base = FrameFor(*_spec, _screen, false, 0, {});
+  const CGFloat travel = std::max(0., NSHeight(work) - NSHeight(base));
+  const CGFloat offset = _orbDock
+                             ? *_orbDock * travel
+                             : std::clamp(NSMinY(base) - NSMinY(work), 0., travel);
+  base.origin.y = NSMinY(work) + offset;
+  return base;
+}
+
+- (NSRect)orbFrameForMode:(NSString*)mode {
   const BOOL expanded = ![mode isEqualToString:@"resting"];
-  NSScreen* screen = _panel.screen ?: _screen;
-  NSRect base = FrameFor(*_spec, screen, false, 0, {});
-  if (_orbDock) {
+  if ([mode isEqualToString:@"spotlight"]) {
+    NSScreen* screen = _orbSpotlightScreen ?: _screen;
     const NSRect work = screen.visibleFrame;
-    base.origin.y = NSMinY(work) +
-                    *_orbDock * std::max(0., NSHeight(work) - NSHeight(base));
+    return Centered(work, std::min<CGFloat>(568, NSWidth(work)),
+                    std::min<CGFloat>(580, NSHeight(work)));
   }
-  NSRect frame = base;
-  if (!expanded && !_voiceDrawer && !_inboxOpen && !_runsOpen &&
-      _notchRuns.count) {
+
+  const NSRect work = _screen.visibleFrame;
+  const NSRect base = [self orbDockBase];
+  const bool drawer = _voiceDrawer || _inboxOpen || _runsOpen;
+  if (expanded || drawer) {
+    const CGFloat width = expanded ? 604 : kOrbDrawerWidth;
+    const CGFloat drawer_height =
+        _inboxOpen ? _inboxHeight : _runsOpen ? 312 : 264;
+    const CGFloat height = expanded ? 364 : drawer_height;
+    return FitAt(work,
+                 NSMakePoint(NSMaxX(base) - width, NSMaxY(base) - height),
+                 NSMakeSize(width, height));
+  }
+  if (_notchRuns.count) {
     const CGFloat height = std::max<CGFloat>(
         NSHeight(base), (_attentionOnly ? 0 : 42) + 40 +
                             28 * std::min<NSUInteger>(_notchRuns.count, 4));
-    frame = FitAt((_panel.screen ?: _screen).visibleFrame,
-                  NSMakePoint(NSMinX(base), NSMaxY(base) - height),
-                  NSMakeSize(NSWidth(base), height));
+    const CGFloat width = _runLabelOpen ? 238 : NSWidth(base);
+    return FitAt(work,
+                 NSMakePoint(NSMaxX(base) - width, NSMaxY(base) - height),
+                 NSMakeSize(width, height));
   }
-  if (expanded || _voiceDrawer || _inboxOpen || _runsOpen) {
-    const CGFloat width = expanded ? 360 : 300;
-    const CGFloat height = expanded ? 340 : _inboxOpen ? _inboxHeight : 270;
-    frame = FitAt((_panel.screen ?: _screen).visibleFrame,
-                  NSMakePoint(NSMaxX(base) - width, NSMaxY(base) - height),
-                  NSMakeSize(width, height));
+  return base;
+}
+
+- (void)presentOrb:(NSString*)mode {
+  const BOOL expanded = ![mode isEqualToString:@"resting"];
+  if (expanded) {
+    _orbPressY.reset();
+    _orbDragOriginY.reset();
   }
-  if (!expanded && !_voiceDrawer && !_inboxOpen && !_runsOpen &&
-      _runLabelOpen && _notchRuns.count) {
-    frame = FitAt((_panel.screen ?: _screen).visibleFrame,
-                  NSMakePoint(NSMaxX(frame) - 238, NSMinY(frame)),
-                  NSMakeSize(238, NSHeight(frame)));
+  const NSRect frame = [self orbFrameForMode:mode];
+  if (!NSEqualRects(frame, _panel.frame)) {
+    [_panel setFrame:frame
+             display:YES
+             animate:!_reducedMotion && !_orbDragOriginY.has_value()];
   }
-  [_panel setFrame:frame display:YES animate:!_reducedMotion];
   [self acceptBrowserEvent:@"orb://presentation"
                    payload:@{
                      @"revision" : @(++_orbRevision),
                      @"mode" : mode,
                      @"duration_ms" : @(_reducedMotion ? 0 : 180),
+                     @"double_click_interval_ms" :
+                         @(NSEvent.doubleClickInterval * 1000),
                      @"docked" : @(!expanded),
                      @"notch" : @NO,
                      @"notch_width_points" : @0,
@@ -908,6 +968,69 @@ void NoteAssistMenuOpen(bool open);
                      @"attention_count" : _notchCount ?: @0,
                      @"runs" : _notchRuns ?: @[]
                    }];
+}
+
+- (BOOL)beginOrbDrag {
+  if (!_orbPressY || _orbDragOriginY || !_panel.visible ||
+      !(NSEvent.pressedMouseButtons & 1) ||
+      ![_latest[@"orb://presentation"][@"mode"] isEqualToString:@"resting"]) {
+    return NO;
+  }
+  // Window size varies with the runs strip and drawers. Store motion from
+  // the fixed resting geometry, where the saved dock fraction is applied.
+  _orbDragOriginY = NSMinY([self orbDockBase]);
+  _orbDragMoved = NO;
+  [self updateOrbDragAtY:NSEvent.mouseLocation.y];
+  return YES;
+}
+
+- (void)updateOrbDragAtY:(CGFloat)pointerY {
+  if (!_orbPressY || !_orbDragOriginY) {
+    return;
+  }
+  const NSRect work = _screen.visibleFrame;
+  const CGFloat travel = NSHeight(work) - NSHeight([self orbDockBase]);
+  const CGFloat delta = pointerY - *_orbPressY;
+  if (travel <= 0 || (!_orbDragMoved && std::abs(delta) <= 0.5)) {
+    return;
+  }
+  _orbDragMoved = YES;
+  _orbDock = std::clamp((*_orbDragOriginY + delta - NSMinY(work)) / travel,
+                        0., 1.);
+  const NSRect frame = [self orbFrameForMode:@"resting"];
+  if (!NSEqualRects(frame, _panel.frame)) {
+    [_panel setFrame:frame display:YES];
+  }
+}
+
+- (void)trackOrbMouseEvent:(NSEvent*)event {
+  if (event.type == NSEventTypeLeftMouseDown) {
+    _orbDragOriginY.reset();
+    _orbPressY.reset();
+    if (event.window == _panel && _browserPresented && _panel.visible) {
+      const NSPoint press = [_panel convertPointToScreen:event.locationInWindow];
+      _orbPressY = press.y;
+    }
+    return;
+  }
+  if (_orbDragOriginY) {
+    // Use screen coordinates. Each drag event can move the window before the
+    // next queued mouse event is delivered.
+    [self updateOrbDragAtY:NSEvent.mouseLocation.y];
+  }
+  if (event.type == NSEventTypeLeftMouseUp) {
+    const bool save = _orbDragOriginY && _orbDragMoved && _orbDock;
+    _orbPressY.reset();
+    _orbDragOriginY.reset();
+    if (save && _emitEvent) {
+      _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                      "voice.orb.control",
+                      base::DictValue()
+                          .Set("lease", base::SysNSStringToUTF8(_lease))
+                          .Set("command", "orb_dock_placement")
+                          .Set("dock_y", *_orbDock)});
+    }
+  }
 }
 
 - (void)updateNotchRuns:(NSArray*)runs {
@@ -1086,6 +1209,8 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)hideWithState:(NSString*)state {
+  _orbPressY.reset();
+  _orbDragOriginY.reset();
   [self releaseTutorAudioFocus];
   if (_spec->kind == Kind::kAssist) {
     magican::helpers::NoteAssistMenuOpen(false);
@@ -1148,6 +1273,10 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)dispose {
   _disposed = YES;
+  if (_orbMouseMonitor) {
+    [NSEvent removeMonitor:_orbMouseMonitor];
+    _orbMouseMonitor = nil;
+  }
   if (_spec->kind == Kind::kNotify) {
     magican::helpers::ClearNotchPublisher();
   }
@@ -1851,26 +1980,8 @@ void NoteAssistMenuOpen(bool open);
   NSString* window_label = base::apple::ObjCCast<NSString>(args[@"label"]);
   if ([window_label isEqualToString:_spec->label]) {
     if (kind == Kind::kOrb &&
-        [command isEqualToString:@"plugin:window|start_dragging"] &&
-        _panel.visible &&
-        (NSApp.currentEvent.type == NSEventTypeLeftMouseDragged ||
-         NSApp.currentEvent.type == NSEventTypeLeftMouseDown) &&
-        NSApp.currentEvent.window == _panel) {
-      [_panel performWindowDragWithEvent:NSApp.currentEvent];
-      const NSRect work = (_panel.screen ?: _screen).visibleFrame;
-      const double travel = NSHeight(work) - NSHeight(_panel.frame);
-      if (travel > 0 && _emitEvent) {
-        const double dock =
-            std::clamp((NSMinY(_panel.frame) - NSMinY(work)) / travel, 0., 1.);
-        [self setOrbDock:dock];
-        _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
-                        "voice.orb.control",
-                        base::DictValue()
-                            .Set("lease", base::SysNSStringToUTF8(_lease))
-                            .Set("command", "orb_dock_placement")
-                            .Set("dock_y", dock)});
-      }
-      return NSNull.null;
+        [command isEqualToString:@"plugin:window|start_dragging"]) {
+      return [self beginOrbDrag] ? NSNull.null : nil;
     }
     if (kind == Kind::kHud) {
       const double scale = _panel.backingScaleFactor;
@@ -2092,7 +2203,8 @@ void NoteAssistMenuOpen(bool open);
         if (!height) {
           return nil;
         }
-        const double next = std::clamp(height.doubleValue, 196.0, 560.0);
+        const double next = std::clamp(height.doubleValue, kOrbInboxMinHeight,
+                                       kOrbInboxMaxHeight);
         const bool changed = std::abs(_inboxHeight - next) > 0.5;
         _inboxHeight = next;
         if (changed && _inboxOpen) {
@@ -2135,10 +2247,10 @@ void NoteAssistMenuOpen(bool open);
       }
       if ([command isEqualToString:@"orb_spotlight"] ||
           [command isEqualToString:@"orb_collapse"]) {
-        _voiceDrawer = _inboxOpen = _runsOpen = NO;
-        [self presentOrb:[command isEqualToString:@"orb_spotlight"]
-                             ? @"spotlight"
-                             : @"resting"];
+        _voiceDrawer = _inboxOpen = _runsOpen = _runLabelOpen = NO;
+        const BOOL spotlight = [command isEqualToString:@"orb_spotlight"];
+        _orbSpotlightScreen = spotlight ? FindScreen(0, false) : nil;
+        [self presentOrb:spotlight ? @"spotlight" : @"resting"];
         return NSNull.null;
       }
       if (args.count == 0 && [@[
