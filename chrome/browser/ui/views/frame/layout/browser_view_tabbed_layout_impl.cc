@@ -232,7 +232,11 @@ struct BrowserViewTabbedLayoutImpl::TransientLayoutData {
 
   bool has_companion_loom() const {
     return tab_strip_type == TabStripType::kVertical &&
-           horizontal_layout.left_loom_width > 0 &&
+           horizontal_layout.left_loom_width > 0;
+  }
+
+  bool has_companion_card() const {
+    return has_companion_loom() &&
            !organizer_panel_animation.blend_with_vertical_tabs;
   }
 
@@ -1042,7 +1046,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     const double top_corner = layout_data_->vertical_tabs_top_corner();
     const bool top_corner_visible =
         layout_data_->tab_strip_type == TabStripType::kVertical &&
-        top_corner > 0.0 && !layout_data_->has_companion_loom();
+        top_corner > 0.0 && !layout_data_->has_companion_card();
 
     // The top corner is drawn when the tabstrip goes all the way to the top.
     if (top_corner_visible) {
@@ -1065,7 +1069,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     const double bottom_corner = layout_data_->vertical_tabs_bottom_corner();
     const bool bottom_corner_visible =
         layout_data_->tab_strip_type == TabStripType::kVertical &&
-        bottom_corner > 0.0 && !layout_data_->has_companion_loom();
+        bottom_corner > 0.0 && !layout_data_->has_companion_card();
     if (bottom_corner_visible) {
       auto preferred =
           views().vertical_tab_strip_bottom_corner->GetPreferredSize();
@@ -1262,14 +1266,20 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
   if (IsParentedTo(views().left_loom_rail, views().browser_view)) {
     gfx::Rect area =
         loom_beside_toolbar ? loom_column : params.visual_client_area;
-    if (const auto toolbar =
-            layout.GetBoundsFor(views().toolbar, views().browser_view);
-        toolbar && !toolbar->IsEmpty()) {
-      if (layout_data_->has_companion_loom()) {
+    const auto* top_container = layout.GetLayoutFor(views().top_container);
+    const auto* toolbar =
+        top_container ? top_container->GetLayoutFor(views().toolbar) : nullptr;
+    if (toolbar && !toolbar->bounds.IsEmpty()) {
+      // Both rectangles are from this layout pass. Widget bounds still hold
+      // the last frame, which may have used a different toolbar position.
+      const int toolbar_bottom =
+          top_container->bounds.y() + toolbar->bounds.bottom();
+      if (layout_data_->has_companion_loom() &&
+          !vertical_tab_strip_bounds.IsEmpty()) {
         // The final toolbar bounds account for side panels and caption
         // exclusions. Use their bottom for both rails.
         const int top =
-            std::clamp(toolbar->bottom(), browser_params.visual_client_area.y(),
+            std::clamp(toolbar_bottom, browser_params.visual_client_area.y(),
                        vertical_tab_strip_bounds.bottom());
         vertical_tab_strip_bounds.set_height(
             vertical_tab_strip_bounds.bottom() - top);
@@ -1280,7 +1290,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
         area.set_height(vertical_tab_strip_bounds.height());
       } else {
         area.Inset(gfx::Insets::TLBR(
-            std::clamp(toolbar->bottom() - area.y(), 0, area.height()), 0, 0,
+            std::clamp(toolbar_bottom - area.y(), 0, area.height()), 0, 0,
             0));
       }
     }
@@ -1798,8 +1808,9 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
     CHECK(vertical_tabs_background)
         << "Expected vertical tab strip to have a CustomCornersBackground.";
 
-    const bool companion = layout_data_->has_companion_loom();
-    const bool opaque_peek = companion && animation.expand_on_hover_width > 0.0;
+    const bool companion = layout_data_->has_companion_card();
+    const bool opaque_peek = layout_data_->has_companion_loom() &&
+                             animation.expand_on_hover_width > 0.0;
     if (in_glass_mode()) {
       if (!is_fullscreen(layout_data_->window_state)) {
         frame_color.opacity = 0.0f;
