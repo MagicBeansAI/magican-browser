@@ -219,7 +219,8 @@ void DesktopDutyQueue::EndScreenAction() {
 
 bool DesktopDutyQueue::Push(DesktopRequest request) {
   base::AutoLock lock(lock_);
-  const bool completion = request.reply.is_null();
+  const bool completion =
+      request.reply.is_null() || request.method == kAssistComplete;
   const auto limit =
       completion ? kDesktopRequestLimit + 1 : kDesktopRequestLimit;
   if (!connected_ || requests_.size() >= limit) {
@@ -230,7 +231,8 @@ bool DesktopDutyQueue::Push(DesktopRequest request) {
     // keep the order they finished, so the earlier result is not hidden
     // behind the later one.
     auto pending = requests_.begin();
-    while (pending != requests_.end() && pending->reply.is_null()) {
+    while (pending != requests_.end() &&
+           (pending->reply.is_null() || pending->method == kAssistComplete)) {
       ++pending;
     }
     requests_.insert(pending, std::move(request));
@@ -747,7 +749,7 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
   auto complete = base::BindOnce([](scoped_refptr<DesktopDutyQueue> queue,
                                     std::string presentation, std::string id,
                                     bool started,
-                                    std::optional<base::DictValue> result) {
+                                    std::optional<AssistOutcome> outcome) {
     if (started) {
       queue->FinishAssistRequest(presentation);
     }
@@ -755,17 +757,31 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
                        .Set("lease", queue->SurfaceLease(true))
                        .Set("presentation", presentation)
                        .Set("id", std::move(id));
-    if (result && queue->IsAssistCurrent(presentation)) {
-      payload.Set("result", std::move(*result));
+    base::OnceClosure acknowledge;
+    if (outcome && queue->IsAssistCurrent(presentation)) {
+      payload.Set("result", std::move(outcome->result));
+      acknowledge = std::move(outcome->acknowledge_delivery);
     }
     Message check{Message::Kind::kRequest, 1, kAssistComplete, payload.Clone()};
     if (!Encode(check)) {
       payload.Remove("result");
+      acknowledge.Reset();
     }
-    queue->Push({kAssistComplete,
-                 std::move(payload),
-                 base::TimeTicks::Now() + base::Seconds(2),
-                 {}});
+    DesktopRouteCallback reply;
+    if (acknowledge) {
+      reply = base::BindOnce(
+          [](base::OnceClosure acknowledge, DesktopRouteReply accepted) {
+            if (accepted.status == 200 &&
+                accepted.body.FindBool("accepted").value_or(false)) {
+              base::ThreadPool::PostTask(
+                  FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+                  std::move(acknowledge));
+            }
+          },
+          std::move(acknowledge));
+    }
+    queue->Push({kAssistComplete, std::move(payload),
+                 base::TimeTicks::Now() + base::Seconds(2), std::move(reply)});
   });
   auto probe = queue->TakeAssistRequest(event);
   if (!probe) {
