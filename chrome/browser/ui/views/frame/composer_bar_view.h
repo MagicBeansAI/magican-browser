@@ -6,11 +6,13 @@
 #define CHROME_BROWSER_UI_VIEWS_FRAME_COMPOSER_BAR_VIEW_H_
 
 #include <cstdint>
+#include <vector>
 
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/common/magican/composer.mojom-forward.h"
 #include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/masked_targeter_delegate.h"
 
@@ -27,6 +29,7 @@ class ComposerBarView : public views::WebView,
 
   ComposerBarView(BrowserWindowInterface& browser,
                   base::RepeatingCallback<void(bool)> ready,
+                  base::RepeatingCallback<uint32_t()> dock_room,
                   base::RepeatingClosure show_page_info);
   ~ComposerBarView() override;
 
@@ -43,10 +46,12 @@ class ComposerBarView : public views::WebView,
       base::TerminationStatus status) override;
   void ResizeForContent(uint32_t height);
   void SetContentWidth(uint32_t width);
+  void SetContentRegions(std::vector<mojom::ComposerDockRegionPtr> regions);
   void FocusEditor();
   void ReportBlurIfUnfocused();
 
   int content_width_ = 0;
+  std::vector<gfx::Rect> content_regions_;
   base::RepeatingCallback<void(bool)> ready_;
   base::WeakPtrFactory<ComposerBarView> weak_factory_{this};
 };

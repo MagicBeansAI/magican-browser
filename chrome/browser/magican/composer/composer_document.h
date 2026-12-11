@@ -63,6 +63,9 @@ void RegisterComposerContents(
     base::RepeatingCallback<void(bool)> ready,
     base::RepeatingCallback<void(uint32_t)> height,
     base::RepeatingCallback<void(uint32_t)> dock_width,
+    base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
+        dock_regions,
+    base::RepeatingCallback<uint32_t()> dock_room,
     base::RepeatingClosure focus_dock,
     base::RepeatingClosure show_page_info);
 // The browser-owned quick box can run with no regular tab target. It still

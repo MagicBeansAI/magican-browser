@@ -20,6 +20,7 @@
 #include "content/public/browser/web_contents.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "third_party/skia/include/core/SkPath.h"
+#include "third_party/skia/include/core/SkPathBuilder.h"
 #include "third_party/skia/include/core/SkRect.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/gfx/geometry/size.h"
@@ -36,6 +37,7 @@ constexpr uint32_t kMaxWidth = 900;
 
 ComposerBarView::ComposerBarView(BrowserWindowInterface& browser,
                                  base::RepeatingCallback<void(bool)> ready,
+                                 base::RepeatingCallback<uint32_t()> dock_room,
                                  base::RepeatingClosure show_page_info)
     : views::WebView(browser.GetProfile()), ready_(std::move(ready)) {
   SetVisible(false);
@@ -50,6 +52,9 @@ ComposerBarView::ComposerBarView(BrowserWindowInterface& browser,
                           weak_factory_.GetWeakPtr()),
       base::BindRepeating(&ComposerBarView::SetContentWidth,
                           weak_factory_.GetWeakPtr()),
+      base::BindRepeating(&ComposerBarView::SetContentRegions,
+                          weak_factory_.GetWeakPtr()),
+      std::move(dock_room),
       base::BindRepeating(&ComposerBarView::FocusEditor,
                           weak_factory_.GetWeakPtr()),
       std::move(show_page_info));
@@ -112,6 +117,10 @@ void ComposerBarView::ReportBlurIfUnfocused() {
 void ComposerBarView::DidFinishNavigation(
     content::NavigationHandle* navigation) {
   if (navigation->IsInPrimaryMainFrame() && navigation->HasCommitted() &&
+      !navigation->IsSameDocument()) {
+    content_regions_.clear();
+  }
+  if (navigation->IsInPrimaryMainFrame() && navigation->HasCommitted() &&
       (navigation->IsErrorPage() ||
        navigation->GetURL().GetWithoutRef() != GURL(composer::kComposerUrl))) {
     ready_.Run(false);
@@ -139,7 +148,33 @@ void ComposerBarView::SetContentWidth(uint32_t width) {
   content_width_ = std::min(width, kMaxWidth);
 }
 
+void ComposerBarView::SetContentRegions(
+    std::vector<mojom::ComposerDockRegionPtr> regions) {
+  std::vector<gfx::Rect> next;
+  for (const auto& region : regions) {
+    constexpr uint32_t kCoordinateLimit = 32768;
+    if (region->x < kCoordinateLimit && region->y < kCoordinateLimit &&
+        region->width > 0 && region->width < kCoordinateLimit &&
+        region->height > 0 && region->height < kCoordinateLimit) {
+      next.emplace_back(region->x, region->y, region->width, region->height);
+    }
+  }
+  content_regions_ = std::move(next);
+}
+
 bool ComposerBarView::GetHitTestMask(SkPath* mask) const {
+  if (!content_regions_.empty()) {
+    SkPathBuilder path;
+    for (auto region : content_regions_) {
+      region.Intersect(GetLocalBounds());
+      if (!region.IsEmpty()) {
+        path.addRect(SkRect::MakeXYWH(region.x(), region.y(), region.width(),
+                                      region.height()));
+      }
+    }
+    *mask = path.detach();
+    return true;
+  }
   // Keep the viewport wide enough for CSS width transitions. Only the
   // centered capsule intercepts hits in the overlay above the page.
   const int reported_width =

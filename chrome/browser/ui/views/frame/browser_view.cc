@@ -1252,6 +1252,12 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
         *browser_,
         base::BindRepeating(&BrowserView::OnComposerDocumentReady,
                             weak_ptr_factory_.GetWeakPtr()),
+        base::BindRepeating(
+            [](base::WeakPtr<BrowserView> view) -> uint32_t {
+              auto* page = view ? view->GetActiveContentsWebView() : nullptr;
+              return page ? std::max(0, page->height()) : 0;
+            },
+            weak_ptr_factory_.GetWeakPtr()),
         base::BindRepeating(&BrowserView::ShowComposerPageInfo,
                             weak_ptr_factory_.GetWeakPtr())));
   }

@@ -95,6 +95,9 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<void(bool)> ready;
   base::RepeatingCallback<void(uint32_t)> height;
   base::RepeatingCallback<void(uint32_t)> dock_width;
+  base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
+      dock_regions;
+  base::RepeatingCallback<uint32_t()> dock_room;
   base::RepeatingClosure focus_dock;
   base::RepeatingClosure show_page_info;
   base::RepeatingCallback<bool()> panel_interactive;
@@ -318,6 +321,8 @@ class ComposerDocument final
   void ShowPageInfo() override;
   void ReportHeight(uint32_t css_pixels) override;
   void ReportDockWidth(uint32_t css_pixels) override;
+  void ReportDockRegions(
+      std::vector<mojom::ComposerDockRegionPtr> regions) override;
   void ReportPanelExpanded(bool expanded) override;
 
   void FinishSuggestions();
@@ -508,6 +513,7 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       SecurityFor(*tab), chrome::CanGoBack(tab),
       tab->GetController().CanGoForward(), tab->IsLoading(),
       GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanComposerAtTop),
+      CurrentSession()->dock_room ? CurrentSession()->dock_room.Run() : 0,
       tab_revision_.ToString(),
       web_contents() == tab &&
               (!CurrentSession()->IsPanel() ||
@@ -867,6 +873,15 @@ void ComposerDocument::ReportHeight(uint32_t css_pixels) {
 void ComposerDocument::ReportDockWidth(uint32_t css_pixels) {
   if (auto* session = CurrentSession(); session && session->dock_width) {
     session->dock_width.Run(css_pixels);
+  }
+}
+
+void ComposerDocument::ReportDockRegions(
+    std::vector<mojom::ComposerDockRegionPtr> regions) {
+  if (auto* session = CurrentSession(); session && session->dock_regions &&
+                                        !regions.empty() &&
+                                        regions.size() <= 2) {
+    session->dock_regions.Run(std::move(regions));
   }
 }
 
@@ -1266,6 +1281,9 @@ void RegisterComposerContents(
     base::RepeatingCallback<void(bool)> ready,
     base::RepeatingCallback<void(uint32_t)> height,
     base::RepeatingCallback<void(uint32_t)> dock_width,
+    base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
+        dock_regions,
+    base::RepeatingCallback<uint32_t()> dock_room,
     base::RepeatingClosure focus_dock,
     base::RepeatingClosure show_page_info) {
   ComposerSession::CreateForWebContents(&contents, &browser, std::move(ready),
@@ -1273,6 +1291,8 @@ void RegisterComposerContents(
                                         std::move(show_page_info));
   auto* session = ComposerSession::FromWebContents(&contents);
   session->dock_width = std::move(dock_width);
+  session->dock_regions = std::move(dock_regions);
+  session->dock_room = std::move(dock_room);
   session->focus_dock = std::move(focus_dock);
 }
 

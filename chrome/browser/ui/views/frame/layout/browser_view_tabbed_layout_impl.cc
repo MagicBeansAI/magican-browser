@@ -1295,7 +1295,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
   if (IsParentedToAndVisible(views().composer, views().browser_view)) {
     const gfx::Rect area = params.visual_client_area;
     const int height =
-        std::min(views().composer->GetPreferredSize().height(), area.height() / 2);
+        std::min(views().composer->GetPreferredSize().height(), area.height());
     const bool at_top = views().composer_at_top;
     layout.AddChild(views().composer,
                     gfx::Rect(area.x(), at_top ? area.y() : area.bottom() - height,
