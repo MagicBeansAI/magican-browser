@@ -81,7 +81,7 @@ TEST(WelcomePolicyTest, ExplicitForceReopensShownProfileOncePerProcess) {
   EXPECT_TRUE(next_process.ShouldShow(profile, forced));
 }
 
-TEST(WelcomePolicyTest, FirstRunArmsOneNewDesktopTab) {
+TEST(WelcomePolicyTest, FirstRunArmsOneFeedHandoffForFinish) {
   TestingPrefServiceSimple profile;
   RegisterWelcomePrefs(*profile.registry());
   FirstRunWelcomePolicy policy;
@@ -96,7 +96,11 @@ TEST(WelcomePolicyTest, FirstRunArmsOneNewDesktopTab) {
   EXPECT_FALSE(ConsumeNewDesktopLite(profile));
 
   policy.Prepare(profile, ordinary, /*is_first_run=*/true);
+  EXPECT_EQ(PendingFirstDaysFeed(profile),
+            GURL("magican://feed?new-desktop=1#import-browser"));
+  EXPECT_TRUE(PendingFirstDaysFeed(profile));
   EXPECT_TRUE(ConsumeNewDesktopLite(profile));
+  EXPECT_FALSE(PendingFirstDaysFeed(profile));
   EXPECT_FALSE(ConsumeNewDesktopLite(profile));
   policy.Prepare(profile, ordinary, /*is_first_run=*/true);
   EXPECT_FALSE(ConsumeNewDesktopLite(profile));

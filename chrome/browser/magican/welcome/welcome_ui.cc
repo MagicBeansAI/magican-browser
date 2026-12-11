@@ -332,6 +332,9 @@ base::DictValue FetchSetup(std::string operation, base::DictValue args) {
       IsSetupIdentifier(payload->Find("engine_id")) &&
       IsSequence(payload->Find("event_sequence")) &&
       IsSequence(payload->Find("revision"))) {
+    // The selected loopback server admitted this browser's stored session
+    // to its administrator-only setup route. Credit approval is independent.
+    payload->Set("browser_session_verified", true);
     return base::DictValue().Set("ok", true).Set("value", std::move(*payload));
   }
   if (status == 401 || status == 403) {

@@ -119,7 +119,6 @@
 #include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/magican/import/import_constants.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
-#include "chrome/browser/magican/welcome/welcome_policy.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/setup/setup_constants.h"
@@ -1086,12 +1085,6 @@ bool HandleMagicanNewTabURLRewrite(GURL* url,
 #endif
   *url = GURL("magican://feed");
 #if BUILDFLAG(IS_MAC)
-  if (profile->IsRegularProfile() &&
-      magican::welcome::ConsumeNewDesktopLite(*profile->GetPrefs())) {
-    GURL::Replacements marker;
-    marker.SetQueryStr("new-desktop=1");
-    *url = url->ReplaceComponents(marker);
-  }
   const PrefService& prefs = *profile->GetPrefs();
   if (explicit_finish_import ||
       (profile->IsRegularProfile() &&

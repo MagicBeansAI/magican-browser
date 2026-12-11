@@ -331,6 +331,12 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     // Browse for now still switches to the plain new tab.
     const bool finish_import =
         destination == GURL("chrome://newtab/#import-browser");
+    PrefService& prefs = *profile_->GetPrefs();
+    const auto first_days =
+        finish_import ? PendingFirstDaysFeed(prefs) : std::nullopt;
+    if (first_days) {
+      destination = *first_days;
+    }
     NavigateParams params(profile_.get(),
                           chrome::PublicMagicanAppUrl(destination),
                           ui::PAGE_TRANSITION_LINK);
@@ -340,6 +346,12 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     params.window_action = NavigateParams::WindowAction::kShowWindow;
     params.user_gesture = true;
     Navigate(&params);
+    if (first_days) {
+      if (!params.navigated_or_inserted_contents) {
+        return;
+      }
+      ConsumeNewDesktopLite(prefs);
+    }
     if (closes_welcome) {
       Close();
     }
