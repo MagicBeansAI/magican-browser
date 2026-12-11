@@ -215,7 +215,11 @@ DEFINE_UI_CLASS_PROPERTY_KEY(ActionItemEngagedIndicatorStyle,
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 class EverydayMagicEarButton : public ToolbarButton {
+  METADATA_HEADER(EverydayMagicEarButton, ToolbarButton)
+
  public:
+  using ToolbarButton::SetText;
+
   explicit EverydayMagicEarButton(PressedCallback callback)
       : ToolbarButton(std::move(callback)) {
     SetVectorIcon(kMagicanStarIcon);
@@ -260,6 +264,9 @@ class EverydayMagicEarButton : public ToolbarButton {
         .SetTransform(text, gfx::Transform());
   }
 };
+
+BEGIN_METADATA(EverydayMagicEarButton)
+END_METADATA
 #endif
 
 namespace {
@@ -2336,9 +2343,9 @@ void ToolbarView::PulseEverydayMagicEar(const std::u16string& title,
     return;
   }
   const auto* prefs = browser_->GetProfile()->GetPrefs();
-  const std::string_view motion = prefs->FindPreference("magican.theme_motion")
-                                      ? prefs->GetString("magican.theme_motion")
-                                      : "full";
+  const std::string motion = prefs->FindPreference("magican.theme_motion")
+                                 ? prefs->GetString("magican.theme_motion")
+                                 : std::string("full");
   if (gfx::Animation::ShouldRenderRichAnimation() &&
       !gfx::Animation::PrefersReducedMotion() && motion != "still") {
     everyday_magic_ear_->SetHighlight(
