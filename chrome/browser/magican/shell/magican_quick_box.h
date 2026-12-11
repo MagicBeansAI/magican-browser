@@ -18,6 +18,7 @@
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "chrome/common/magican/composer.mojom-forward.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/gfx/geometry/rect.h"
@@ -170,6 +171,11 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void OnComposerConnected(bool ready);
   void OnComposerHeight(uint32_t height);
   void OnComposerExpanded(bool expanded);
+  void OnComposerMode(mojom::ComposerMode mode, mojom::ComposerMotion motion);
+  void ResetComposerWidth();
+  void ResizeComposer();
+  void AnimateComposerWidth();
+  int ComposerTargetWidth() const;
   bool ComposerIsInteractive() const;
   void ShowComposerPageInfo(content::WebContents& tab);
   bool IsSurfaceFrame(content::RenderFrameHost* frame) const;
@@ -207,6 +213,13 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   bool composer_pending_ = false;
   bool composer_ready_ = false;
   bool composer_expanded_ = false;
+  bool composer_go_ = true;
+  base::TimeDelta composer_resize_duration_;
+  base::TimeTicks composer_resize_start_;
+  base::RepeatingTimer composer_resize_timer_;
+  int composer_resize_from_ = 0;
+  int composer_resize_to_ = 0;
+  int composer_animated_width_ = 0;
   int composer_height_ = 0;
   gfx::Rect composer_work_area_;
   base::WeakPtr<BrowserWindowInterface> composer_target_;

@@ -59,7 +59,8 @@ class WebUIContentSettingImageControl {
   // notify changes only once (notify accessibility, auto-open bubble, run
   // animation).
   std::vector<toolbar_ui_api::mojom::ContentSettingImageStatePtr>
-  ProcessContentSettingState(content::WebContents* web_contents);
+  ProcessContentSettingState(content::WebContents* web_contents,
+                             bool allow_ui_effects = true);
 
   ContentSettingImageModel* GetModel(
       toolbar_ui_api::mojom::ContentSettingImageType type) const;

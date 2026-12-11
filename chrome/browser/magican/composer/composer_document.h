@@ -6,6 +6,9 @@
 #define CHROME_BROWSER_MAGICAN_COMPOSER_COMPOSER_DOCUMENT_H_
 
 #include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
 
 #include "base/functional/callback.h"
 #include "chrome/common/magican/composer.mojom-forward.h"
@@ -24,6 +27,28 @@ namespace magican::composer {
 inline constexpr char kComposerUrl[] =
     "chrome-untrusted://magican-app/composer";
 
+// Implemented by the native Views hosts. Controls are scoped to one active
+// page and one admitted Composer document.
+class GoChrome {
+ public:
+  using Publish = base::RepeatingCallback<void(mojom::ComposerGoChromePtr)>;
+  virtual ~GoChrome() = default;
+  virtual void SetTarget(BrowserWindowInterface* browser,
+                         content::WebContents* tab,
+                         bool new_document,
+                         Publish publish) = 0;
+  virtual void SetAnchors(
+      const std::string& presentation,
+      const std::vector<mojom::ComposerGoAnchorPtr>& anchors) = 0;
+  virtual void ShowEditMenu(uint32_t x, uint32_t y, bool pointer) = 0;
+  virtual void DragSite(const std::string& presentation) = 0;
+  virtual void Activate(const std::string& presentation,
+                        uint32_t id,
+                        mojom::ComposerGoTrigger trigger) = 0;
+};
+
+void SetGoChrome(content::WebContents& contents,
+                 std::unique_ptr<GoChrome> chrome);
 void RegisterComposerContents(content::WebContents& contents,
                               BrowserWindowInterface& browser,
                               base::RepeatingCallback<void(bool)> ready,
@@ -36,6 +61,8 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(bool)> ready,
     base::RepeatingCallback<void(uint32_t)> height,
     base::RepeatingCallback<void(bool)> expanded,
+    base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>
+        mode,
     base::RepeatingCallback<bool()> interactive,
     base::RepeatingClosure dismiss,
     base::RepeatingCallback<void(content::WebContents&)> show_page_info);

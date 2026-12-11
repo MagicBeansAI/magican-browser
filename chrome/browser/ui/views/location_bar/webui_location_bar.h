@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_WEBUI_LOCATION_BAR_H_
 #define CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_WEBUI_LOCATION_BAR_H_
 
+#include <string>
 #include <variant>
 
 #include "base/memory/raw_ptr.h"
@@ -50,7 +51,8 @@ class WebUILocationBar : public LocationBar,
                          public OmniboxPopupPresenterDelegate {
  public:
   WebUILocationBar(BrowserWindowInterface* browser,
-                   LocationBarView::Delegate* delegate);
+                   LocationBarView::Delegate* delegate,
+                   bool composer = false);
   ~WebUILocationBar() override;
 
   void Init(WebUIToolbarControlDelegate* delegate);
@@ -173,6 +175,10 @@ class WebUILocationBar : public LocationBar,
   bool is_full_webui_omnibox() const override;
 
   void SetSuppressionThresholdForTesting(base::TimeDelta threshold);
+  std::string ComposerContentSettingIcon(
+      toolbar_ui_api::mojom::ContentSettingImageType type);
+  std::string ComposerPermissionIcon(
+      toolbar_ui_api::mojom::LhsChipIdentifier identifier);
 
  private:
   void OnMiddleClickPaste(base::TimeTicks event_timestamp, std::u16string text);
@@ -250,6 +256,7 @@ class WebUILocationBar : public LocationBar,
   std::unique_ptr<OmniboxController> omnibox_controller_;
   std::unique_ptr<WebUIReadOnlyOmnibox> omnibox_view_;
   std::unique_ptr<OmniboxPopupViewWebUI> omnibox_popup_view_;
+  const bool composer_;
   const bool using_full_popup_;
   // The presenter controlling the showing of the AI mode popup. Null until the
   // profile is eligible for it.

@@ -107,14 +107,14 @@ std::u16string WebUIPermissionChip::GetTooltipText() const {
 }
 
 void WebUIPermissionChip::SetChipIcon(const gfx::VectorIcon& icon) {
+  vector_icon_ = &icon;
   icon_name_ = icon.name;
   UpdateState();
 }
 
 void WebUIPermissionChip::SetChipIcon(const gfx::VectorIcon* icon) {
   if (icon) {
-    icon_name_ = icon->name;
-    UpdateState();
+    SetChipIcon(*icon);
   }
 }
 

@@ -56,6 +56,7 @@
 #include "chrome/browser/ui/views/user_education/browser_help_bubble.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_ui.h"
+#include "chrome/browser/ui/webui/util/image_util.h"
 #include "chrome/common/chrome_features.h"
 #include "components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom.h"
 #include "components/favicon/content/content_favicon_driver.h"
@@ -78,9 +79,11 @@
 #include "ui/base/interaction/element_tracker.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/display/screen.h"
+#include "ui/gfx/paint_vector_icon.h"
 #include "ui/views/bubble/bubble_border.h"
 #include "ui/views/button_drag_utils.h"
 #include "ui/views/controls/menu/menu_controller.h"
+#include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/widget/widget.h"
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
@@ -109,7 +112,8 @@ toolbar_ui_api::mojom::SecurityLevel GetMojoSecurityLevel(
 }  // namespace
 
 WebUILocationBar::WebUILocationBar(BrowserWindowInterface* browser,
-                                   LocationBarView::Delegate* delegate)
+                                   LocationBarView::Delegate* delegate,
+                                   bool composer)
     : LocationBar(browser ? chrome::BrowserCommandController::From(browser)
                           : nullptr),
       browser_(browser),
@@ -118,7 +122,9 @@ WebUILocationBar::WebUILocationBar(BrowserWindowInterface* browser,
       page_action_control_(
           browser ? BrowserActions::From(browser)->root_action_item()
                   : nullptr),
-      using_full_popup_(omnibox::internal::IsWebUIOmniboxFullPopupEnabled()) {
+      composer_(composer),
+      using_full_popup_(!composer &&
+                        omnibox::internal::IsWebUIOmniboxFullPopupEnabled()) {
   permission_dashboard_ = std::make_unique<WebUIPermissionDashboard>(this);
   permission_dashboard_controller_ =
       std::make_unique<PermissionDashboardController>(
@@ -173,7 +179,7 @@ void WebUILocationBar::Init(WebUIToolbarControlDelegate* delegate) {
   CHECK(!is_web_app, base::NotFatalUntil::M162);
   CHECK(!is_devtools, base::NotFatalUntil::M162);
 
-  if (omnibox::IsAimPopupFeatureEnabled()) {
+  if (!composer_ && omnibox::IsAimPopupFeatureEnabled()) {
     if (!CreateOmniboxPopupAimPresenterIfEligible()) {
       // Eligibility often arrives after window creation (e.g. first run, or
       // sign-in), so keep listening rather than deciding once.
@@ -298,7 +304,9 @@ void WebUILocationBar::SetFocusWithin(bool focused) {
   focus_within_ = focused;
 
   // Focus state affects whether AI mode button is visible or not.
-  RefreshAiModePageAction();
+  if (!composer_) {
+    RefreshAiModePageAction();
+  }
 
   NotifyFocusChanged();
 }
@@ -370,7 +378,8 @@ bool WebUILocationBar::UpdateContentSettingModels() {
     return permission_dashboard_changed;
   }
   toolbar_delegate_->OnContentSettingChanged(
-      content_setting_image_control_.ProcessContentSettingState(web_contents));
+      content_setting_image_control_.ProcessContentSettingState(
+          web_contents, !composer_ || GetAnchorOrNull()));
 
   return permission_dashboard_changed;
 }
@@ -461,10 +470,17 @@ WebUILocationBar::GetChipAnchor() {
 
 ui::TrackedElement* WebUILocationBar::GetAnchorOrNull() {
   // `browser_` is already dereferenced in Init, so is safe here.
+  if (composer_) {
+    return toolbar_delegate_->GetLocationBarElement(kLocationIconElementId);
+  }
   return BrowserElements::From(browser_)->GetElement(kLocationBarElementId);
 }
 
 ui::ElementContext WebUILocationBar::GetElementContext() const {
+  if (composer_ && toolbar_delegate_) {
+    return views::ElementTrackerViews::GetContextForView(
+        toolbar_delegate_->GetView());
+  }
   return browser_ ? BrowserElements::From(browser_)->GetContext()
                   : ui::ElementContext();
 }
@@ -485,7 +501,9 @@ void WebUILocationBar::OnChanged() {
   UpdateLhsChipsState();
   UpdateLocationBarFlagsState();
   UpdateSelectedKeywordState();
-  RefreshAiModePageAction();
+  if (!composer_) {
+    RefreshAiModePageAction();
+  }
 }
 
 void WebUILocationBar::UpdateWithoutTabRestore() {
@@ -628,7 +646,7 @@ void WebUILocationBar::UpdateLhsChipsState(bool icon_known) {
     return;
   }
   LocationBarModel* model = GetLocationBarModel();
-  bool is_editing_or_empty = IsEditingOrEmpty();
+  const bool is_editing_or_empty = !composer_ && IsEditingOrEmpty();
 
   std::u16string security_chip_text = location_bar::GetSecurityChipText(
       model, GetWebContents(), is_editing_or_empty);
@@ -727,7 +745,9 @@ void WebUILocationBar::UpdatePageActions(content::WebContents* contents) {
     active_contents = browser_->GetTabStripModel()->GetActiveWebContents();
   }
   page_action_control_.UpdateController(active_contents);
-  page_action_control_.SetShouldHidePageActions(ShouldHideRHSIcons());
+  if (!composer_) {
+    page_action_control_.SetShouldHidePageActions(ShouldHideRHSIcons());
+  }
 }
 
 ui::ImageModel WebUILocationBar::UpdateLocationIcon(
@@ -762,6 +782,37 @@ ui::ImageModel WebUILocationBar::UpdateLocationIcon(
       base::BindOnce(&WebUILocationBar::OnIconFetched,
                      weak_ptr_factory_.GetWeakPtr()),
       dark_mode);
+}
+
+std::string WebUILocationBar::ComposerContentSettingIcon(
+    toolbar_ui_api::mojom::ContentSettingImageType type) {
+  auto* model = content_setting_image_control_.GetModel(type);
+  return model ? webui::EncodePNGAndMakeDataURI(
+                     model
+                         ->GetIcon(toolbar_delegate_->GetView()
+                                       ->GetColorProvider()
+                                       ->GetColor(kColorOmniboxText))
+                         .AsImageSkia(),
+                     1.0f)
+               : std::string();
+}
+
+std::string WebUILocationBar::ComposerPermissionIcon(
+    toolbar_ui_api::mojom::LhsChipIdentifier identifier) {
+  auto* chip =
+      identifier == toolbar_ui_api::mojom::LhsChipIdentifier::kPermissionRequest
+          ? permission_dashboard_->request_chip()
+          : permission_dashboard_->indicator_chip();
+  const auto* icon = chip->GetVectorIcon();
+  if (!icon || !toolbar_delegate_->GetView()->GetColorProvider()) {
+    return {};
+  }
+  return webui::EncodePNGAndMakeDataURI(
+      gfx::CreateVectorIcon(
+          *icon, 16,
+          toolbar_delegate_->GetView()->GetColorProvider()->GetColor(
+              kColorOmniboxText)),
+      1.0f);
 }
 
 void WebUILocationBar::OnIconFetched(const gfx::Image& image) {
@@ -873,7 +924,8 @@ void WebUILocationBar::ShowPageInfoBubble() {
   }
 
   ui::TrackedElement* anchor_element =
-      !ShouldChipOverrideLocationIcon()
+      composer_ ? GetAnchorOrNull()
+      : !ShouldChipOverrideLocationIcon()
           ? BrowserElements::From(browser_)->GetElement(kLocationIconElementId)
           : nullptr;
   if (!anchor_element) {

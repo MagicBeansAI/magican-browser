@@ -199,6 +199,7 @@ class LocationBarView
   OmniboxView* GetOmniboxView() override;
   bool CanUseComposer() const;
   void SetComposerActive(bool active);
+  void SetComposerPageControls(bool visible);
   OmniboxPopupView* GetOmniboxPopupView() override;
   OmniboxPopupPresenterDelegate* GetPresenterDelegate() override;
   OmniboxController* GetOmniboxController() override;
@@ -666,6 +667,7 @@ class LocationBarView
   bool is_initialized_ = false;
 
   bool composer_active_ = false;
+  bool composer_page_controls_ = false;
   SkColor background_color_ = gfx::kPlaceholderColor;
 
   // The focus manager associated with this view. The focus manager is expected

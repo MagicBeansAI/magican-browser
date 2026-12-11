@@ -90,6 +90,9 @@
 #include "chrome/browser/ui/views/global_media_controls/media_toolbar_button_view.h"
 #include "chrome/browser/ui/views/intent_picker_bubble_view.h"
 #include "chrome/browser/ui/views/location_bar/webui_location_bar.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/ui/views/location_bar/composer_go_chrome.h"
+#endif
 #include "chrome/browser/ui/views/page_action/page_action_container_view.h"
 #include "chrome/browser/ui/views/page_action/page_action_view.h"
 #include "chrome/browser/ui/views/page_action/page_action_view_interface.h"
@@ -1325,7 +1328,7 @@ void ToolbarView::ShowIntentPickerBubble(
   }
 
   IntentPickerBubbleView::ShowBubble(
-      GetBubbleAnchor(std::nullopt), higlighted_element, bubble_type,
+      GetBubbleAnchor(kActionShowIntentPicker), higlighted_element, bubble_type,
       GetWebContents(), std::move(app_info), show_stay_in_chrome,
       show_remember_selection, initiating_origin, std::move(callback));
 }
@@ -1336,7 +1339,7 @@ void ToolbarView::ShowBookmarkBubble(const GURL& url, bool already_bookmarked) {
     bookmark_star_icon = GetPageActionViewInterface(kActionBookmarkThisTab);
     CHECK(bookmark_star_icon);
   }
-  BookmarkBubbleView::ShowBubble(GetBubbleAnchor(std::nullopt),
+  BookmarkBubbleView::ShowBubble(GetBubbleAnchor(kActionBookmarkThisTab),
                                  GetWebContents(), bookmark_star_icon, browser_,
                                  url, already_bookmarked);
 }
@@ -2047,6 +2050,12 @@ views::AccessiblePaneView* ToolbarView::GetAsAccessiblePaneView() {
 
 views::BubbleAnchor ToolbarView::GetBubbleAnchor(
     std::optional<actions::ActionId> action_id) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (auto* anchor =
+          magican::composer::GetGoActionAnchor(*browser_, action_id)) {
+    return views::BubbleAnchor(anchor);
+  }
+#endif
   // If a pinned toolbar actions button exists for the action_id, return that.
   if (pinned_toolbar_actions_ && action_id.has_value() &&
       pinned_toolbar_actions_->IsActionPinnedOrPoppedOut(action_id.value())) {
@@ -2079,6 +2088,12 @@ views::BubbleAnchor ToolbarView::GetBubbleAnchor(
 
 views::BubbleAnchor ToolbarView::GetPageActionBubbleAnchor(
     actions::ActionId action_id) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (auto* anchor =
+          magican::composer::GetGoActionAnchor(*browser_, action_id)) {
+    return views::BubbleAnchor(anchor);
+  }
+#endif
   page_actions::PageActionViewInterface* view =
       GetPageActionViewInterface(action_id);
   if (view) {

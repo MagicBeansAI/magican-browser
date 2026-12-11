@@ -16,9 +16,9 @@
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/file_select_helper.h"
-#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/shell/hud_session.h"
+#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -26,6 +26,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/page_info/page_info_dialog.h"
+#include "chrome/browser/ui/views/location_bar/composer_go_chrome.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican_features.h"
@@ -34,9 +35,9 @@
 #include "components/permissions/permission_request_manager.h"
 #include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page_navigator.h"
-#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -63,6 +64,9 @@ constexpr int kStageWidth = 1000;
 constexpr int kStageHeight = 760;
 constexpr int kComposerWidth = 680;
 constexpr int kComposerExpandedWidth = 720;
+constexpr int kComposerGoWidth = 800;
+constexpr int kComposerGoExpandedWidth = 840;
+constexpr int kComposerGutter = 16;
 constexpr base::TimeDelta kComposerReadyTimeout = base::Seconds(3);
 
 gfx::Rect CursorWorkArea() {
@@ -539,7 +543,7 @@ void MagicanQuickBox::DidStartNavigation(content::NavigationHandle* handle) {
   }
   composer_ready_ = false;
   composer_height_ = 0;
-  composer_expanded_ = false;
+  ResetComposerWidth();
   if (IsShowing()) {
     composer_pending_ = true;
     composer::SetPanelComposerTarget(*web_contents_, nullptr);
@@ -661,6 +665,9 @@ void MagicanQuickBox::OnWidgetDestroying(views::Widget* widget) {
     hud_session_->Hide();
   }
   file_chooser_open_ = false;
+  if (composer_mode_ && web_contents_) {
+    composer::SetGoChrome(*web_contents_, nullptr);
+  }
   widget_observation_.Reset();
   web_view_ = nullptr;
 }
@@ -697,6 +704,8 @@ void MagicanQuickBox::EnsureWebContents() {
                             weak_factory_.GetWeakPtr()),
         base::BindRepeating(&MagicanQuickBox::OnComposerExpanded,
                             weak_factory_.GetWeakPtr()),
+        base::BindRepeating(&MagicanQuickBox::OnComposerMode,
+                            weak_factory_.GetWeakPtr()),
         base::BindRepeating(
             [](base::WeakPtr<MagicanQuickBox> box) {
               return box && box->ComposerIsInteractive();
@@ -705,6 +714,10 @@ void MagicanQuickBox::EnsureWebContents() {
         base::BindRepeating(&MagicanQuickBox::Hide, weak_factory_.GetWeakPtr()),
         base::BindRepeating(&MagicanQuickBox::ShowComposerPageInfo,
                             weak_factory_.GetWeakPtr()));
+    if (web_view_) {
+      composer::SetGoChrome(*web_contents_,
+                            composer::CreateGoChrome(*web_view_, /*panel=*/true));
+    }
   }
   LoadBoxDocument();
 }
@@ -714,6 +727,9 @@ void MagicanQuickBox::EnsureWidget() {
     return;
   }
   widget_observation_.Reset();
+  if (composer_mode_ && web_contents_) {
+    composer::SetGoChrome(*web_contents_, nullptr);
+  }
   web_view_ = nullptr;
   widget_.reset();
   widget_delegate_.reset();
@@ -747,12 +763,15 @@ void MagicanQuickBox::EnsureWidget() {
   widget_->SetActivationIndependence(true);
 #endif
   widget_observation_.Observe(widget_.get());
+  if (composer_mode_ && web_contents_) {
+    composer::SetGoChrome(*web_contents_, composer::CreateGoChrome(*web_view_, /*panel=*/true));
+  }
 }
 
 void MagicanQuickBox::LoadBoxDocument() {
   reload_on_show_ = false;
   composer_ready_ = false;
-  composer_expanded_ = false;
+  ResetComposerWidth();
   composer_height_ = 0;
   content::NavigationController::LoadURLParams load_params{
       GURL(composer_mode_ ? composer::kComposerUrl : kHudUrl)};
@@ -780,7 +799,7 @@ void MagicanQuickBox::OnComposerConnected(bool ready) {
   const bool was_ready = std::exchange(composer_ready_, ready);
   if (!ready) {
     composer_height_ = 0;
-    composer_expanded_ = false;
+    ResetComposerWidth();
     if (was_ready && IsShowing()) {
       OnHudLoadFailure();
     }
@@ -804,10 +823,94 @@ void MagicanQuickBox::OnComposerExpanded(bool expanded) {
   if (!composer_ready_) {
     return;
   }
-  composer_expanded_ = expanded;
-  if (IsShowing() && composer_height_) {
-    widget_->SetBounds(ComputeBounds());
+  if (composer_expanded_ != expanded) {
+    composer_expanded_ = expanded;
+    ResizeComposer();
   }
+}
+
+void MagicanQuickBox::OnComposerMode(mojom::ComposerMode mode,
+                                     mojom::ComposerMotion motion) {
+  if (!composer_ready_) {
+    return;
+  }
+  switch (motion) {
+    case mojom::ComposerMotion::kFull:
+      composer_resize_duration_ = base::Milliseconds(300);
+      break;
+    case mojom::ComposerMotion::kCalm:
+      composer_resize_duration_ = base::Milliseconds(160);
+      break;
+    case mojom::ComposerMotion::kStill:
+      composer_resize_duration_ = base::TimeDelta();
+      break;
+  }
+  composer_go_ = mode == mojom::ComposerMode::kGo;
+  ResizeComposer();
+}
+
+void MagicanQuickBox::ResetComposerWidth() {
+  composer_resize_timer_.Stop();
+  composer_animated_width_ = 0;
+  composer_expanded_ = false;
+  composer_go_ = true;
+}
+
+int MagicanQuickBox::ComposerTargetWidth() const {
+  const gfx::Rect area =
+      composer_work_area_.IsEmpty() ? CursorWorkArea() : composer_work_area_;
+  const int requested =
+      composer_go_
+          ? (composer_expanded_ ? kComposerGoExpandedWidth : kComposerGoWidth)
+          : (composer_expanded_ ? kComposerExpandedWidth : kComposerWidth);
+  return std::min(requested, std::max(1, area.width() - 2 * kComposerGutter));
+}
+
+void MagicanQuickBox::ResizeComposer() {
+  const int target = ComposerTargetWidth();
+  if (!IsShowing() || !composer_height_ ||
+      composer_resize_duration_.is_zero()) {
+    composer_resize_timer_.Stop();
+    composer_animated_width_ = 0;
+    if (IsShowing() && composer_height_) {
+      widget_->SetBounds(ComputeBounds());
+    }
+    return;
+  }
+  if (composer_resize_timer_.IsRunning() && composer_resize_to_ == target) {
+    return;
+  }
+  composer_resize_from_ = widget_->GetWindowBoundsInScreen().width();
+  if (composer_resize_from_ == target) {
+    composer_resize_timer_.Stop();
+    composer_animated_width_ = 0;
+    return;
+  }
+  composer_resize_to_ = target;
+  composer_resize_start_ = base::TimeTicks::Now();
+  composer_resize_timer_.Start(FROM_HERE, base::Milliseconds(16), this,
+                               &MagicanQuickBox::AnimateComposerWidth);
+}
+
+void MagicanQuickBox::AnimateComposerWidth() {
+  if (!IsShowing()) {
+    composer_resize_timer_.Stop();
+    composer_animated_width_ = 0;
+    return;
+  }
+  const double progress = (base::TimeTicks::Now() - composer_resize_start_) /
+                          composer_resize_duration_;
+  if (progress >= 1) {
+    composer_resize_timer_.Stop();
+    composer_animated_width_ = 0;
+  } else {
+    const double remaining = 1 - progress;
+    const double eased = 1 - remaining * remaining * remaining;
+    composer_animated_width_ =
+        composer_resize_from_ +
+        static_cast<int>((composer_resize_to_ - composer_resize_from_) * eased);
+  }
+  widget_->SetBounds(ComputeBounds());
 }
 
 bool MagicanQuickBox::ComposerIsInteractive() const {
@@ -876,6 +979,16 @@ void MagicanQuickBox::HideIfInactive() {
       return;
     }
   }
+  if (composer_mode_) {
+    const auto owned_widgets =
+        views::Widget::GetAllOwnedWidgets(widget_->GetNativeView());
+    if (std::ranges::any_of(owned_widgets, [&](views::Widget* owned) {
+          return owned != widget_.get() && owned->IsVisible() &&
+                 owned->IsActive();
+        })) {
+      return;
+    }
+  }
   last_auto_hide_ = base::TimeTicks::Now();
   Hide();
 }
@@ -930,9 +1043,8 @@ gfx::Rect MagicanQuickBox::ComputeBounds() const {
                                   : CursorWorkArea();
   const int width =
       composer_mode_
-          ? std::min(
-                composer_expanded_ ? kComposerExpandedWidth : kComposerWidth,
-                work_area.width())
+          ? (composer_animated_width_ > 0 ? composer_animated_width_
+                                          : ComposerTargetWidth())
           : std::min(kStageWidth, work_area.width() * kMaxScreenPercent / 100);
   const int height =
       composer_mode_
