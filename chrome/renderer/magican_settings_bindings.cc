@@ -4,14 +4,14 @@
 
 #include "chrome/renderer/magican_settings_bindings.h"
 
-#include "chrome/common/magican_ui_origin.h"
-#include "chrome/renderer/magican_feed_first_bindings.h"
-
 #include <array>
 #include <string>
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "chrome/common/magican_feed_first_url.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "chrome/renderer/magican_feed_first_bindings.h"
 #include "content/public/renderer/render_frame.h"
 #include "gin/arguments.h"
 #include "gin/converter.h"
@@ -31,13 +31,6 @@ namespace {
 constexpr char kUnavailable[] =
     R"({"ok":false,"error":"Magican Settings is unavailable"})";
 constexpr size_t kMaxArguments = 6 * 1024 * 1024;
-
-bool IsDropLiteCandidate(const GURL& url) {
-  const auto path = url.path();
-  return (url.SchemeIsHTTPOrHTTPS() || chrome::IsPackagedMagicanUiUrl(url)) &&
-         (path == "/home" || path == "/home/" || path == "/feed" ||
-          path == "/feed/");
-}
 
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
@@ -163,6 +156,7 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
     return;
   }
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
+#if BUILDFLAG(IS_MAC)
   const auto path = url.path();
   const bool server_candidate =
       (url.SchemeIsHTTPOrHTTPS() || chrome::IsPackagedMagicanUiUrl(url)) &&
@@ -171,9 +165,15 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   const bool setup_candidate =
       url.SchemeIs("chrome") && path == "/" &&
       (url.host() == "magican-setup" || url.host() == "magican-run");
-  if (!server_candidate && !setup_candidate && !IsDropLiteCandidate(url)) {
+  if (!server_candidate && !setup_candidate &&
+      !chrome::IsMagicanDropBridgeUrl(url)) {
     return;
   }
+#else
+  if (!chrome::IsMagicanDropBridgeUrl(url)) {
+    return;
+  }
+#endif
   // This renderer-side candidate filter is only an optimization. The browser
   // owns the admitted document, path, origin and profile.
   weak_factory_.InvalidateWeakPtrs();
@@ -244,14 +244,21 @@ void SettingsBindings::Install(bool admitted) {
       !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
     return;
   }
-  const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
   v8::Local<v8::Value> feed_first = v8::Null(isolate);
   v8::Local<v8::Value> auth_retirement = v8::Null(isolate);
   if (FeedFirstBindings* feed = FeedFirstBindings::From(render_frame())) {
     feed->CopyHostValues(context, &feed_first, &auth_retirement);
   }
+#if BUILDFLAG(IS_MAC)
+  const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
+  const bool drop_only = chrome::IsMagicanDropBridgeUrl(url);
+#else
+  // The Linux Mojo endpoint only admits Drop. Moving through packaged
+  // routes must never turn that admission into the Settings API.
+  const bool drop_only = true;
+#endif
   std::array<v8::Local<v8::Value>, 4> args = {
-      native, v8::Boolean::New(isolate, IsDropLiteCandidate(url)), feed_first,
+      native, v8::Boolean::New(isolate, drop_only), feed_first,
       auth_retirement};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()

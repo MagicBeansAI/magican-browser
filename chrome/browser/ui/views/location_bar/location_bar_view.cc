@@ -190,8 +190,10 @@
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
+#endif
+#if BUILDFLAG(IS_MAC)
 #include "chrome/browser/web_applications/os_integration/mac/app_shim_registry.h"
 #include "chrome/browser/web_applications/web_app_tab_helper.h"
 #include "chrome/common/chrome_switches.h"
@@ -610,7 +612,7 @@ void LocationBarView::Init() {
     UpdateMagicanVerbChip(/*verb_index=*/0, /*announce=*/false);
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (browser_ && browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
       profile_->IsRegularProfile() && !is_popup_mode_ &&
       !is_full_webui_omnibox_) {
@@ -624,6 +626,7 @@ void LocationBarView::Init() {
     drop_lite_frame_ = drop->AddChildView(std::make_unique<views::Label>());
     drop_lite_frame_->SetMaximumWidthSingleLine(120);
     drop_lite_frame_->SetVisible(false);
+#if BUILDFLAG(IS_MAC)
     drop_lite_mic_ = drop->AddChildView(std::make_unique<views::LabelButton>(
         base::BindRepeating(
             [](LocationBarView* bar) {
@@ -634,8 +637,9 @@ void LocationBarView::Init() {
             },
             base::Unretained(this)),
         l10n_util::GetStringUTF16(IDS_MAGICAN_DROP_MIC)));
-    drop_lite_frame_->SetSubpixelRenderingEnabled(false);
     drop_lite_mic_->SetTextSubpixelRenderingEnabled(false);
+#endif
+    drop_lite_frame_->SetSubpixelRenderingEnabled(false);
     drop_lite_chip_ = AddChildView(std::move(drop));
     drop_lite_chip_->SetVisible(false);
     drop_lite_subscription_ =
@@ -1381,7 +1385,7 @@ void LocationBarView::Layout(PassKey) {
     }
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (drop_lite_chip_) {
     drop_lite_chip_->SetVisible(IsDropLite() && !ShouldShowKeywordBubble());
     if (drop_lite_chip_->GetVisible()) {
@@ -1713,7 +1717,7 @@ void LocationBarView::Update(WebContents* contents) {
     omnibox_view_->Update();
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   RefreshDropLite(/*tab_changed=*/contents != nullptr);
 #endif
 
@@ -2812,7 +2816,7 @@ void LocationBarView::OnChanged() {
 }
 
 bool LocationBarView::IsDropLite() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   return drop_lite_chip_ &&
          magican::drop_lite::DropLiteDocument::ActiveFor(GetWebContents());
 #else
@@ -2821,7 +2825,7 @@ bool LocationBarView::IsDropLite() {
 }
 
 bool LocationBarView::SubmitDropLite(std::string text) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (drop_lite_chip_) {
     if (auto* doc =
             magican::drop_lite::DropLiteDocument::ActiveFor(GetWebContents())) {
@@ -2834,7 +2838,7 @@ bool LocationBarView::SubmitDropLite(std::string text) {
   return false;
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 void LocationBarView::RefreshDropLite(bool tab_changed) {
   if (!drop_lite_chip_) {
     return;
@@ -2844,8 +2848,10 @@ void LocationBarView::RefreshDropLite(bool tab_changed) {
     const auto& caption = doc->frame_caption();
     drop_lite_frame_->SetText(caption);
     drop_lite_frame_->SetVisible(!caption.empty());
+#if BUILDFLAG(IS_MAC)
     drop_lite_mic_->SetText(l10n_util::GetStringUTF16(
         doc->capturing() ? IDS_MAGICAN_DROP_MIC_STOP : IDS_MAGICAN_DROP_MIC));
+#endif
   }
   omnibox_view_->SetDropLite(doc != nullptr, tab_changed);
   InvalidateLayout();

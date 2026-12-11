@@ -6,6 +6,7 @@
 
 #include "build/build_config.h"
 #include "chrome/common/magican_chrome_untrusted_scheme_for_test.h"
+#include "chrome/common/magican_feed_first_url.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -51,23 +52,41 @@ TEST(MagicanThreadAdmissionTest, RefusesUserinfo) {
 }
 
 // RenderFrameCreated constructs ThreadBindings for a Mac or Linux main frame
-// in the same commit as these sources. SettingsBindings and ThemeBindings
-// stay inside the Mac guard. DidFinishLoad retries TryObserve only after
-// DidCreateScriptContext has stored an admitted context. GetBinding returns
-// an empty update when its remote is not connected. Those renderer paths
-// were not executed in this slice.
+// in the same commit as these sources. Linux admits only Drop through
+// SettingsBindings. ThemeBindings stays inside the Mac guard. DidFinishLoad
+// retries TryObserve only after DidCreateScriptContext has stored an admitted
+// context. GetBinding returns an empty update when its remote is not connected.
+// Those renderer paths were not executed in this slice.
+
+TEST(MagicanThreadAdmissionTest, DropBridgeCanFollowPackagedLoginOnLinux) {
+  EXPECT_TRUE(chrome::IsMagicanDropBridgeUrl(
+      GURL("chrome-untrusted://magican-app/home")));
+  EXPECT_TRUE(chrome::IsMagicanDropBridgeUrl(
+      GURL("chrome-untrusted://magican-app/feed/")));
+  EXPECT_FALSE(chrome::IsMagicanDropBridgeUrl(
+      GURL("chrome-untrusted://magican-app.evil/feed")));
+  EXPECT_FALSE(
+      chrome::IsMagicanDropBridgeUrl(GURL("http://127.0.0.1:3002/login")));
+#if BUILDFLAG(IS_LINUX)
+  EXPECT_TRUE(chrome::IsMagicanDropBridgeUrl(
+      GURL("chrome-untrusted://magican-app/login")));
+#else
+  EXPECT_FALSE(chrome::IsMagicanDropBridgeUrl(
+      GURL("chrome-untrusted://magican-app/login")));
+#endif
+}
 
 TEST(MagicanThreadAdmissionTest, InstallFlagsMatchThePlatformGuards) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   EXPECT_TRUE(kInstallThreadBindings);
+  EXPECT_TRUE(kInstallSettingsBindings);
 #else
   EXPECT_FALSE(kInstallThreadBindings);
+  EXPECT_FALSE(kInstallSettingsBindings);
 #endif
 #if BUILDFLAG(IS_MAC)
-  EXPECT_TRUE(kInstallSettingsBindings);
   EXPECT_TRUE(kInstallThemeBindings);
 #else
-  EXPECT_FALSE(kInstallSettingsBindings);
   EXPECT_FALSE(kInstallThemeBindings);
 #endif
 }

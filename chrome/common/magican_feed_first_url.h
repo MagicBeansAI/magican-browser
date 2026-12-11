@@ -44,6 +44,16 @@ inline bool IsMagicanFeedPath(const GURL& url) {
   return path == "/home" || path == "/feed";
 }
 
+inline bool IsMagicanDropBridgeUrl(const GURL& url) {
+#if BUILDFLAG(IS_LINUX)
+  if (IsPackagedMagicanUiUrl(url)) {
+    return true;
+  }
+#endif
+  return (url.SchemeIsHTTPOrHTTPS() || IsPackagedMagicanUiUrl(url)) &&
+         IsMagicanFeedPath(url);
+}
+
 inline int MagicanQueryHexNibble(char c) {
   if (c >= '0' && c <= '9') {
     return c - '0';

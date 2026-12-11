@@ -171,17 +171,17 @@
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/composer/composer_document.h"
+#include "chrome/browser/magican/settings_ui/server_settings_document.h"
 #include "chrome/browser/magican/startup/startup_document.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican_feed_first.mojom.h"
+#include "chrome/common/magican_settings.mojom.h"
 #endif
 #if BUILDFLAG(IS_MAC)
-#include "chrome/browser/magican/settings_ui/server_settings_document.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/magican_features.h"
-#include "chrome/common/magican_settings.mojom.h"
 #include "chrome/common/magican_theme.mojom.h"
 #include "chrome/common/magican_thread_binding.mojom.h"
 #endif
@@ -527,8 +527,10 @@ void PopulateChromeFrameBinders(
 #endif
 #if BUILDFLAG(IS_LINUX)
   // Welcome preview is Mac-only, so this registration does not call it.
-  // Settings and theme stay in the Mac block above.
+  // Only the Drop document is admitted by the Linux Settings binder.
   if (content::WebContents::FromRenderFrameHost(render_frame_host)) {
+    map->Add<chrome::mojom::MagicanSettings>(
+        &magican::settings_ui::BindServerSettings);
     map->Add<chrome::mojom::MagicanThreadBinding>(
         &MagicanSidePanelCoordinator::BindThreadBinding);
   }

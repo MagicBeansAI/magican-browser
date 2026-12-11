@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/settings_ui/server_settings_document.h"
 
+#include <optional>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -12,11 +13,13 @@
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/magican_settings.mojom.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/navigation_handle.h"
@@ -51,8 +54,25 @@ class AdmittedSettingsDocument final
 
 DOCUMENT_USER_DATA_KEY_IMPL(AdmittedSettingsDocument);
 
+std::optional<SettingsSurface> GetDocumentSurface(
+    content::RenderFrameHost& frame) {
+#if BUILDFLAG(IS_MAC)
+  return GetSettingsSurface(frame);
+#else
+  // Packaged Home can follow login or setup in the same document. Only
+  // the drop-only object is admitted here. Its commands still recheck
+  // the current Home/Feed path. A dev page must commit Home or Feed.
+  if (drop_lite::DropLiteDocument::IsCandidate(frame) ||
+      (chrome::IsPackagedMagicanUiUrl(frame.GetLastCommittedURL()) &&
+       drop_lite::DropLiteDocument::IsTrustedDocument(frame))) {
+    return SettingsSurface::kDropLite;
+  }
+  return std::nullopt;
+#endif
+}
+
 bool CanUseServerSettings(content::RenderFrameHost& frame) {
-  const auto surface = GetSettingsSurface(frame);
+  const auto surface = GetDocumentSurface(frame);
   const auto* document =
       AdmittedSettingsDocument::GetForCurrentDocument(&frame);
   return surface && document && document->surface() == *surface;
@@ -74,7 +94,7 @@ class SettingsNavigationObserver final
       return;
     }
     auto* frame = navigation->GetRenderFrameHost();
-    const auto surface = frame ? GetSettingsSurface(*frame) : std::nullopt;
+    const auto surface = frame ? GetDocumentSurface(*frame) : std::nullopt;
     if (surface && *surface != SettingsSurface::kThisMac &&
         !AdmittedSettingsDocument::GetForCurrentDocument(frame)) {
       AdmittedSettingsDocument::CreateForCurrentDocument(frame, *surface);
@@ -108,10 +128,14 @@ class ServerSettingsDocument final
       std::move(reply).Run(false);
       return;
     }
+#if BUILDFLAG(IS_MAC)
     CheckServerSettingsOrigin(
         render_frame_host(),
         base::BindOnce(&ServerSettingsDocument::FinishProbe,
                        weak_factory_.GetWeakPtr(), std::move(reply)));
+#else
+    FinishProbe(std::move(reply), true);
+#endif
   }
 
   void FinishProbe(ProbeCallback reply, bool allowed) {
@@ -140,15 +164,27 @@ class ServerSettingsDocument final
     }
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
                                  weak_factory_.GetWeakPtr(), std::move(reply));
-    if (GetSettingsSurface(render_frame_host()) == SettingsSurface::kDropLite) {
+    if (GetDocumentSurface(render_frame_host()) == SettingsSurface::kDropLite) {
+      if (!drop_lite::DropLiteDocument::IsCandidate(render_frame_host())) {
+        std::move(finish).Run(
+            base::DictValue()
+                .Set("ok", false)
+                .Set("error", "Lite is unavailable for this action"));
+        return;
+      }
       auto* drop = drop_lite::DropLiteDocument::GetOrCreateForCurrentDocument(
           &render_frame_host());
       drop_document_ = drop->GetWeakPtr();
       drop->Invoke(command, *args, std::move(finish));
       return;
     }
+#if BUILDFLAG(IS_MAC)
     RunSettingsUiCommand(render_frame_host(), command, std::move(*args),
                          std::move(finish));
+#else
+    std::move(finish).Run(
+        base::DictValue().Set("ok", false).Set("error", "Lite is unavailable"));
+#endif
   }
 
   void Reply(InvokeCallback reply, base::DictValue result) {

@@ -50,27 +50,19 @@ bool AllowDevOrigin() {
 #endif
 }
 
-// SettingsBindings freezes window.magicanHost on these Mac documents. The
-// paths match SettingsBindings' drop-lite, server and setup candidates.
-// Linux has no settings binder, so this returns false there. On those Mac
-// documents Feed-first installs an extensible host first, and Settings copies
-// its methods on before freezing.
+// Leave an extensible host for SettingsBindings to finish and freeze.
 bool SettingsOwnsHost(const GURL& url) {
 #if !BUILDFLAG(IS_MAC)
-  return false;
+  return chrome::IsMagicanDropBridgeUrl(url);
 #else
   const auto path = url.path();
-  const bool drop_lite =
-      (url.SchemeIsHTTPOrHTTPS() || chrome::IsPackagedMagicanUiUrl(url)) &&
-      (path == "/home" || path == "/home/" || path == "/feed" ||
-       path == "/feed/");
   const bool server =
       (url.SchemeIsHTTPOrHTTPS() || chrome::IsPackagedMagicanUiUrl(url)) &&
       (path == "/settings" || path == "/settings/" || path == "/hud" ||
        path == "/hud/" || path == "/login" || path == "/login/");
   const bool setup = url.SchemeIs("chrome") && path == "/" &&
                      (url.host() == "magican-setup" || url.host() == "magican-run");
-  return drop_lite || server || setup;
+  return chrome::IsMagicanDropBridgeUrl(url) || server || setup;
 #endif
 }
 
@@ -303,12 +295,15 @@ void FeedFirstBindings::InstallOwnHost(bool include_feed, bool freeze_host) {
     return;
   }
   installed_ = true;
+#if BUILDFLAG(IS_MAC)
   if (!freeze_host) {
-    // SettingsBindings copies dropLite or settings methods onto this object
-    // and then dispatches magicanhostready. An early event would run Lite
-    // before those methods exist.
+    // SettingsBindings copies Drop or Settings methods onto this object
+    // and then dispatches magicanhostready.
     return;
   }
+#endif
+  // Linux also announces Feed-first if the prospective Drop binder is refused,
+  // for example on a dev loopback page outside the selected origin.
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(

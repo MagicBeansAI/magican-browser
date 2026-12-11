@@ -1711,6 +1711,9 @@ source_set("core") {
       "//chrome/browser/magican/os:url_handler",
       "//chrome/browser/magican/shell:os_url",
 
+      # The admitted Home/Feed Drop bridge.
+      "//chrome/browser/magican/drop_lite:document_bridge",
+
       # P7-linux L13: the tray item, quick box and attention window.
       "//chrome/browser/magican/shell",
       "//chrome/browser/ui/views/frame:left_loom_web_view",
