@@ -14,6 +14,8 @@
 #include "ui/color/color_provider.h"
 #include "ui/color/color_provider_key.h"
 #include "ui/color/color_recipe.h"
+#include "ui/color/color_transform.h"
+#include "ui/gfx/color_utils.h"
 
 namespace {
 
@@ -26,8 +28,7 @@ using ThemeType =
 class MagicanFrameSupplier : public CustomThemeSupplier {
  public:
   explicit MagicanFrameSupplier(const magican::theme::FramePalette& palette)
-      : CustomThemeSupplier(ThemeType::kNativeX11),
-        toolbar_colors_(magican::theme::GetFrameToolbarColors(palette)) {
+      : CustomThemeSupplier(ThemeType::kNativeX11), palette_(palette) {
     SetColor(ThemeProperties::COLOR_FRAME_ACTIVE, palette.frame);
     SetColor(ThemeProperties::COLOR_FRAME_INACTIVE, palette.frame);
     SetColor(ThemeProperties::COLOR_TOOLBAR, palette.surface);
@@ -43,14 +44,95 @@ class MagicanFrameSupplier : public CustomThemeSupplier {
 
   void AddColorMixers(ui::ColorProvider* provider,
                       const ui::ColorProviderKey& key) const override {
-    CustomThemeSupplier::AddColorMixers(provider, key);
-    if (key.contrast_mode == ui::ColorProviderKey::ContrastMode::kHigh) {
+    if (key.contrast_mode == ui::ColorProviderKey::ContrastMode::kHigh ||
+        key.forced_colors != ui::ColorProviderKey::ForcedColors::kNone) {
       return;
     }
+    CustomThemeSupplier::AddColorMixers(provider, key);
 
     ui::ColorMixer& mixer = provider->AddMixer();
-    mixer[kColorMagicanThreadInkDrop] = {toolbar_colors_.thread_ink_drop};
-    mixer[kColorToolbarExtensionSeparatorEnabled] = {toolbar_colors_.divider};
+    const auto toolbar = magican::theme::GetFrameToolbarColors(palette_);
+    mixer[kColorMagicanThreadInkDrop] = {toolbar.thread_ink_drop};
+    mixer[kColorToolbarExtensionSeparatorEnabled] = {toolbar.divider};
+    mixer[kColorToolbarContentAreaSeparator] = {palette_.border};
+
+    mixer[kColorFrameCaptionActive] = {palette_.text};
+    mixer[kColorFrameCaptionInactive] = {palette_.secondary_text};
+    mixer[kColorToolbarBackgroundSubtleEmphasis] = {palette_.control};
+    mixer[kColorToolbarBackgroundSubtleEmphasisHovered] = {
+        color_utils::GetResultingPaintColor(SkColorSetA(palette_.accent, 0x12),
+                                            palette_.control)};
+    mixer[kColorLocationBarBackground] = {
+        kColorToolbarBackgroundSubtleEmphasis};
+    mixer[kColorLocationBarBackgroundHovered] = {
+        kColorToolbarBackgroundSubtleEmphasisHovered};
+    mixer[kColorLocationBarBorder] = {palette_.border};
+    mixer[kColorOmniboxTextDimmed] = {palette_.secondary_text};
+
+    const SkColor hover = SkColorSetA(palette_.accent, 0x1f);
+    const SkColor press = SkColorSetA(palette_.accent, 0x33);
+    const SkColor engaged =
+        color_utils::GetResultingPaintColor(press, palette_.surface);
+    const SkColor toolbar_accent =
+        color_utils::BlendForMinContrast(palette_.accent_ink, engaged,
+                                         palette_.text)
+            .color;
+    mixer[kColorToolbarButtonIconDefault] = {palette_.text};
+    mixer[kColorToolbarButtonIconInactive] = {palette_.secondary_text};
+    mixer[kColorToolbarButtonIconHovered] = {toolbar_accent};
+    mixer[kColorToolbarButtonIconPressed] = {toolbar_accent};
+    mixer[kColorToolbarInkDrop] = {palette_.accent_ink};
+    mixer[kColorToolbarInkDropHover] = {hover};
+    mixer[kColorToolbarInkDropRipple] = {press};
+    mixer[kColorMagicanToolbarButtonHover] = {kColorToolbarInkDropHover};
+    mixer[kColorMagicanToolbarButtonPressed] = {kColorToolbarInkDropRipple};
+    mixer[kColorMagicanToolbarFocus] = {palette_.accent_ink};
+    mixer[kColorToolbarActionItemEngaged] = {toolbar_accent};
+    mixer[kColorToolbarButtonBackgroundHighlightedDefault] = {engaged};
+
+    mixer[kColorTabBackgroundInactiveFrameActive] = {palette_.frame};
+    mixer[kColorTabBackgroundInactiveFrameInactive] = {palette_.frame};
+    mixer[kColorTabBackgroundInactiveHoverFrameActive] = {palette_.raised};
+    mixer[kColorTabBackgroundInactiveHoverFrameInactive] = {palette_.raised};
+    mixer[kColorTabBackgroundActiveFrameActive] = {palette_.tab};
+    mixer[kColorTabBackgroundActiveFrameInactive] = {palette_.tab};
+    mixer[kColorTabBackgroundSelectedFrameActive] = {ui::GetResultingPaintColor(
+        kColorToolbarInkDropHover,
+        kColorTabBackgroundInactiveHoverFrameActive)};
+    mixer[kColorTabBackgroundSelectedFrameInactive] = {
+        kColorTabBackgroundSelectedFrameActive};
+    mixer[kColorTabBackgroundSelectedHoverFrameActive] = {
+        ui::GetResultingPaintColor(
+            kColorToolbarInkDropRipple,
+            kColorTabBackgroundInactiveHoverFrameActive)};
+    mixer[kColorTabBackgroundSelectedHoverFrameInactive] = {
+        kColorTabBackgroundSelectedHoverFrameActive};
+    mixer[kColorTabForegroundInactiveFrameActive] = {palette_.text};
+    mixer[kColorTabForegroundInactiveFrameInactive] = {palette_.secondary_text};
+    mixer[kColorTabForegroundInactiveHoverFrameActive] = {palette_.text};
+    mixer[kColorTabForegroundInactiveHoverFrameInactive] = {palette_.text};
+    mixer[kColorTabDividerFrameActive] = {palette_.border};
+    mixer[kColorTabDividerFrameInactive] = {palette_.border};
+    mixer[kColorTabFocusRingActive] = {palette_.accent_ink};
+    mixer[kColorTabFocusRingInactive] = {palette_.accent_ink};
+    mixer[kColorTabCloseButtonFocusRingActive] = {palette_.accent_ink};
+    mixer[kColorTabCloseButtonFocusRingInactive] = {palette_.accent_ink};
+    mixer[kColorNewTabButtonFocusRing] = {palette_.accent_ink};
+    mixer[kColorNewTabButtonForegroundFrameActive] = {palette_.text};
+    mixer[kColorNewTabButtonForegroundFrameInactive] = {
+        palette_.secondary_text};
+    mixer[kColorTabStripControlButtonInkDrop] = {hover};
+    mixer[kColorTabStripControlButtonInkDropFrameInactive] = {hover};
+    mixer[kColorTabStripControlButtonInkDropRipple] = {press};
+    mixer[kColorTabStripControlButtonInkDropRippleFrameInactive] = {press};
+    mixer[kColorNewTabButtonCRBackgroundFrameActive] = {palette_.raised};
+    mixer[kColorNewTabButtonCRBackgroundFrameInactive] = {palette_.raised};
+    mixer[kColorNewTabButtonCRForegroundFrameActive] = {palette_.text};
+    mixer[kColorNewTabButtonCRForegroundFrameInactive] = {
+        palette_.secondary_text};
+    mixer[kColorMagicanVerticalTabControlIcon] = {palette_.text};
+    mixer[kColorMagicanVerticalTabControlSelectedIcon] = {palette_.accent_ink};
+    mixer[kColorMagicanVerticalTabControlHover] = {kColorToolbarInkDropHover};
   }
 
   bool GetColor(int id, SkColor* color) const override {
@@ -68,7 +150,7 @@ class MagicanFrameSupplier : public CustomThemeSupplier {
   void SetColor(int id, SkColor color) override { colors_[id] = color; }
 
  private:
-  const magican::theme::FrameToolbarColors toolbar_colors_;
+  const magican::theme::FramePalette palette_;
   base::flat_map<int, SkColor> colors_;
 };
 

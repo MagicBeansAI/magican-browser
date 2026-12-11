@@ -13,9 +13,9 @@ namespace magican::theme {
 
 // The six driver colours (design-language.html, "Driver colors", in the
 // magician repo's docs/plans/magican-browser/designs/). Each marks one kind
-// of actor or state, in the frame and in overlays only. Theme colours never
-// use these hues: a frame colour near one yields to neutral
-// (magican_frame_palette.h). The mixer serves them as kColorMagicanDriver*
+// of actor or state in the frame and in overlays. These status swatches
+// remain fixed when ordinary shell surfaces and controls follow the theme.
+// The mixer serves them as kColorMagicanDriver*
 // (chrome/browser/ui/color/magican_color_mixer.cc).
 //
 // `hue` is the design value: the mark colour in both modes (cursor,
@@ -50,7 +50,7 @@ inline constexpr DriverSwatch kDriverAgent = {
     SkColorSetRGB(0x8f, 0x72, 0xff), SkColorSetRGB(0x53, 0x42, 0x94),
     SkColorSetRGB(0xe9, 0xe3, 0xff), SkColorSetRGB(0xbe, 0xad, 0xff),
     SkColorSetARGB(0x29, 0x8f, 0x72, 0xff)};
-// Paused and waiting for you. The only amber in the frame.
+// Paused and waiting for you.
 inline constexpr DriverSwatch kDriverNeedsYou = {
     SkColorSetRGB(0xf5, 0xa5, 0x24), SkColorSetRGB(0x8e, 0x60, 0x15),
     SkColorSetRGB(0xfd, 0xed, 0xd3), SkColorSetRGB(0xf7, 0xb4, 0x49),
@@ -75,11 +75,6 @@ inline constexpr DriverSwatch kDriverRec = {
 inline constexpr std::array<DriverSwatch, 6> kDriverSwatches = {
     kDriverYou,  kDriverAgent, kDriverNeedsYou,
     kDriverDone, kDriverPeer,  kDriverRec};
-
-// Every reserved hue, for the frame-table check.
-inline constexpr std::array<SkColor, 6> kDriverHues = {
-    kDriverYou.hue,  kDriverAgent.hue, kDriverNeedsYou.hue,
-    kDriverDone.hue, kDriverPeer.hue,  kDriverRec.hue};
 
 }  // namespace magican::theme
 

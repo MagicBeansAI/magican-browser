@@ -1309,6 +1309,7 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
         base::BindRepeating(&BrowserView::MoveMagicanPanelRight,
                             weak_ptr_factory_.GetWeakPtr()),
         u"→");
+    move_panel->SetEnabledTextColors(kColorToolbarText);
     move_panel->SetTooltipText(u"Move Thread to the right");
     move_panel->GetViewAccessibility().SetName(u"Move Thread to the right");
     move_panel->SetVisible(false);

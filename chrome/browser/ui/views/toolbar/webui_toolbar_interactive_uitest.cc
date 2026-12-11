@@ -2505,6 +2505,32 @@ class WebUIToolbarFocusMinimalInteractiveUiTest
 };
 
 IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusMinimalInteractiveUiTest,
+                       BackButtonWrapperUsesFrameHoverColor) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/title2.html")));
+
+  const DeepQuery wrapper({"toolbar-app", "#back", "#buttonWrapper"});
+  RunTestSequence(
+      WaitForToolbarLoaded(),
+      WaitForElementVisible(WebUIToolbarId(), wrapper),
+      WaitForJsResultAt(WebUIToolbarId(), wrapper,
+                        "el => !el.hasAttribute('disabled')", true),
+      ExecuteJsAt(WebUIToolbarId(), {"toolbar-app"}, R"JS(
+        el => el.style.setProperty('--color-magican-toolbar-button-hover',
+                                   'rgba(12, 34, 56, 0.12)')
+      )JS"),
+      MoveMouseTo(WebUIToolbarId(), wrapper),
+      WaitForJsResultAt(WebUIToolbarId(), wrapper, R"JS(
+        el => el.matches(':hover') &&
+              getComputedStyle(el.querySelector('#button')).backgroundColor ===
+                  'rgba(12, 34, 56, 0.12)'
+      )JS", true));
+}
+
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusMinimalInteractiveUiTest,
                        KeyboardNavigation) {
   // Navigate to a URL so that back button is enabled.
   ASSERT_TRUE(embedded_test_server()->Start());

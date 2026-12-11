@@ -392,7 +392,7 @@ void LeftLoomWebView::OnPaint(gfx::Canvas* canvas) {
   constexpr int kIconSize = 18;
   constexpr int kStep = 36;
   const int x = (width() - kIconSize) / 2;
-  const SkColor color = colors->GetColor(kColorToolbarButtonIconDisabled);
+  const SkColor color = colors->GetColor(kColorToolbarButtonIconInactive);
   canvas->DrawImageInt(
       gfx::CreateVectorIcon(vector_icons::kHomeIcon, kIconSize, color), x, 14);
   canvas->DrawImageInt(

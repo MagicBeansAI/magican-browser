@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cmath>
 #include <ios>
-#include <numbers>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -29,76 +28,6 @@ bool ExpectDark(std::string_view id) {
     return false;
   }
   return id == "arcane-terminal" || id == "retro-16bit" || id == "jarvis";
-}
-
-// The clash rule of plans/work/tools/bake_frame_palette.py, which bakes the
-// table. Keep the two in step.
-constexpr double kClashChroma = 0.06;
-constexpr double kClashHueDegrees = 18;
-// "Equals or is perceptually near" a driver colour as a whole: OKLab
-// distance. 0.1 is a clearly visible difference.
-constexpr double kMinDriverDistance = 0.1;
-
-struct OkLab {
-  double l;
-  double a;
-  double b;
-};
-
-double ToLinear(U8CPU channel) {
-  const double c = channel / 255.0;
-  return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
-}
-
-OkLab ToOkLab(SkColor color) {
-  const double r = ToLinear(SkColorGetR(color));
-  const double g = ToLinear(SkColorGetG(color));
-  const double b = ToLinear(SkColorGetB(color));
-  const double l =
-      std::cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-  const double m =
-      std::cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-  const double s =
-      std::cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  return {0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-          1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-          0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s};
-}
-
-double Chroma(const OkLab& lab) {
-  return std::hypot(lab.a, lab.b);
-}
-
-double HueDegrees(const OkLab& lab) {
-  const double degrees = std::atan2(lab.b, lab.a) * 180 / std::numbers::pi;
-  return degrees < 0 ? degrees + 360 : degrees;
-}
-
-double HueDistance(double x, double y) {
-  const double d = std::fabs(x - y);
-  return std::min(d, 360 - d);
-}
-
-// Driver hues are reserved in the frame (design-language.html, theme rule 3).
-// A frame colour may not equal a driver colour, sit near one, or carry a
-// driver's hue at more than a neutral tint.
-void ExpectNotDriverHue(std::string_view id,
-                        std::string_view field,
-                        SkColor color) {
-  const OkLab lab = ToOkLab(color);
-  for (const SkColor driver : kDriverHues) {
-    const OkLab driver_lab = ToOkLab(driver);
-    EXPECT_NE(color, driver) << id << " " << field;
-    EXPECT_GE(std::hypot(lab.l - driver_lab.l, lab.a - driver_lab.a,
-                         lab.b - driver_lab.b),
-              kMinDriverDistance)
-        << id << " " << field << " is near a driver colour";
-    if (Chroma(lab) >= kClashChroma) {
-      EXPECT_GE(HueDistance(HueDegrees(lab), HueDegrees(driver_lab)),
-                kClashHueDegrees)
-          << id << " " << field << " carries a driver hue; rebake the table";
-    }
-  }
 }
 
 TEST(MagicanFramePaletteTest, AutoResolvesBothVariantsOfEveryFamily) {
@@ -139,46 +68,51 @@ TEST(MagicanFramePalette, BakedTableHasTwentyFourDistinctRows) {
   EXPECT_EQ(colors.size(), 24u);
 }
 
-TEST(MagicanFramePalette, ThreadTintAndDividerContrastInEveryAppearance) {
+TEST(MagicanFramePalette, ChromeRolesReachContrastInEveryAppearance) {
   for (const FramePalette& row : AllFramePalettes()) {
     SCOPED_TRACE(row.id);
-    const FrameToolbarColors colors = GetFrameToolbarColors(row);
-    const SkColor active_surface =
-        color_utils::GetResultingPaintColor(colors.thread_ink_drop, row.surface);
-    EXPECT_GE(color_utils::GetContrastRatio(active_surface, row.surface), 1.25f);
-    EXPECT_GE(color_utils::GetContrastRatio(colors.divider, row.surface),
+    const auto toolbar = GetFrameToolbarColors(row);
+    const SkColor address_hover = color_utils::GetResultingPaintColor(
+        SkColorSetA(row.accent, 0x12), row.control);
+    const SkColor selected = color_utils::GetResultingPaintColor(
+        SkColorSetA(row.accent, 0x1f), row.raised);
+    const SkColor selected_hover = color_utils::GetResultingPaintColor(
+        SkColorSetA(row.accent, 0x33), row.raised);
+    const SkColor engaged = color_utils::GetResultingPaintColor(
+        SkColorSetA(row.accent, 0x33), row.surface);
+    for (SkColor surface :
+         {row.frame, row.surface, row.raised, row.control, row.tab,
+          address_hover, selected, selected_hover, engaged}) {
+      EXPECT_EQ(SkColorGetA(surface), SK_AlphaOPAQUE);
+      EXPECT_GE(color_utils::GetContrastRatio(row.text, surface), 4.5f);
+      EXPECT_GE(color_utils::GetContrastRatio(row.accent_ink, surface), 3.f);
+    }
+    EXPECT_GE(color_utils::GetContrastRatio(row.secondary_text, row.frame),
+              4.5f);
+    EXPECT_GE(color_utils::GetContrastRatio(row.secondary_text, row.control),
+              4.5f);
+    EXPECT_GE(color_utils::GetContrastRatio(row.secondary_text, address_hover),
+              4.5f);
+    EXPECT_GE(color_utils::GetContrastRatio(toolbar.divider, row.surface),
               color_utils::kMinimumVisibleContrastRatio);
-    EXPECT_GT(SkColorGetR(colors.thread_ink_drop),
-              SkColorGetG(colors.thread_ink_drop));
-    EXPECT_GT(SkColorGetR(colors.thread_ink_drop),
-              SkColorGetB(colors.thread_ink_drop));
+    EXPECT_EQ(SkColorSetA(toolbar.thread_ink_drop, SK_AlphaOPAQUE),
+              row.accent_ink);
   }
 }
 
-TEST(MagicanFramePalette, NoFrameColourIsADriverHue) {
-  for (const FramePalette& row : AllFramePalettes()) {
-    ExpectNotDriverHue(row.id, "frame", row.frame);
-    ExpectNotDriverHue(row.id, "surface", row.surface);
-    ExpectNotDriverHue(row.id, "text", row.text);
-  }
-}
-
-// The rows the audit named. Each one yielded, and kept its mode's lightness.
-TEST(MagicanFramePalette, ClashingThemesYieldToNeutral) {
-  const FramePalette* retro = FindFramePalette("retro-16bit");
-  const FramePalette* mixtape_dark = FindFramePalette("mixtape-dark");
-  const FramePalette* mario = FindFramePalette("mario-8bit");
-  ASSERT_TRUE(retro);
+TEST(MagicanFramePalette, StrongThemesKeepTheirPaperAndAccent) {
+  const auto* mixtape = FindFramePalette("mixtape");
+  const auto* longhand = FindFramePalette("longhand");
+  const auto* mixtape_dark = FindFramePalette("mixtape-dark");
+  ASSERT_TRUE(mixtape);
+  ASSERT_TRUE(longhand);
   ASSERT_TRUE(mixtape_dark);
-  ASSERT_TRUE(mario);
-  // Retro's amber text and Mixtape's gold text were the frame's amber.
-  EXPECT_NE(retro->text, SkColorSetRGB(0xff, 0xb0, 0x00));
-  EXPECT_NE(mixtape_dark->text, SkColorSetRGB(0xe8, 0xc6, 0x6a));
-  EXPECT_GT(ToOkLab(retro->text).l, 0.7);
-  EXPECT_GT(ToOkLab(mixtape_dark->text).l, 0.7);
-  // 8-bit's sky-blue frame sat on done-blue.
-  EXPECT_NE(mario->frame, SkColorSetRGB(0x5c, 0x94, 0xfc));
-  EXPECT_LT(Chroma(ToOkLab(mario->frame)), kClashChroma);
+  EXPECT_EQ(mixtape->frame, SkColorSetRGB(0xe9, 0xd5, 0x9f));
+  EXPECT_EQ(mixtape->surface, SkColorSetRGB(0xdc, 0xc6, 0x92));
+  EXPECT_EQ(mixtape->accent_ink, SkColorSetRGB(0x78, 0x28, 0x1c));
+  EXPECT_EQ(longhand->frame, SkColorSetRGB(0xf3, 0xea, 0xd6));
+  EXPECT_EQ(longhand->tab, SkColorSetRGB(0xfa, 0xf3, 0xe0));
+  EXPECT_EQ(mixtape_dark->text, SkColorSetRGB(0xe8, 0xc6, 0x6a));
 }
 
 TEST(MagicanFramePalette, DriverHuesMatchTheDesign) {
@@ -191,9 +125,13 @@ TEST(MagicanFramePalette, DriverHuesMatchTheDesign) {
 }
 
 double RelativeLuminance(SkColor color) {
-  return 0.2126 * ToLinear(SkColorGetR(color)) +
-         0.7152 * ToLinear(SkColorGetG(color)) +
-         0.0722 * ToLinear(SkColorGetB(color));
+  const auto linear = [](U8CPU channel) {
+    const double c = channel / 255.0;
+    return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * linear(SkColorGetR(color)) +
+         0.7152 * linear(SkColorGetG(color)) +
+         0.0722 * linear(SkColorGetB(color));
 }
 
 // WCAG 2 contrast ratio between two opaque colours.
@@ -226,6 +164,7 @@ TEST(MagicanFramePalette, DriverChipLabelsReachContrast) {
     if (row.mode == FrameMode::kDark) {
       dark_tabs.push_back(row.frame);
       dark_tabs.push_back(row.surface);
+      dark_tabs.push_back(row.tab);
     }
   }
   for (size_t i = 0; i < kDriverSwatches.size(); ++i) {

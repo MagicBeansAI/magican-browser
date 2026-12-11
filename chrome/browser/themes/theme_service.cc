@@ -945,8 +945,10 @@ ui::ColorProviderKey ThemeService::GetColorProviderKey(
   if (paints_magican_frame &&
       UseMagicanFrameTheme(is_incognito, is_isolated)) {
     key.custom_theme = magican_frame_supplier_;
-    if (const auto* row =
-            magican::theme::FindFramePalette(magican_frame_theme_id_)) {
+    const auto* row = magican::theme::FindFramePalette(magican_frame_theme_id_);
+    if (row &&
+        key.contrast_mode == ui::ColorProviderKey::ContrastMode::kNormal &&
+        key.forced_colors == ui::ColorProviderKey::ForcedColors::kNone) {
       key.color_mode = row->mode == magican::theme::FrameMode::kDark
                            ? ui::ColorProviderKey::ColorMode::kDark
                            : ui::ColorProviderKey::ColorMode::kLight;

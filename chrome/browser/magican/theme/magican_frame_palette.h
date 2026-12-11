@@ -31,16 +31,20 @@ inline constexpr size_t kMaxThemeIdLength = 64;
 // `light` and `dark` from the token export. Not derived from the id again.
 enum class FrameMode { kLight, kDark };
 
-// One row of the frame table. `frame` is --bg-base, `surface` is
-// --bg-surface, and `text` is --text-primary. --accent-primary is a paper
-// colour and stays out of the frame. A colour near a driver hue has already
-// yielded to neutral (magican_driver_colors.h).
+// One row of resolved Unified UI Frame and Paper roles for browser chrome.
 struct FramePalette {
   std::string_view id;
   FrameMode mode;
   SkColor frame;
   SkColor surface;
   SkColor text;
+  SkColor secondary_text;
+  SkColor raised;
+  SkColor control;
+  SkColor tab;
+  SkColor accent;
+  SkColor accent_ink;
+  SkColor border;
 };
 
 // Toolbar marks are derived from the baked frame in each appearance.

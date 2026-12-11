@@ -309,8 +309,14 @@
   E_CPONLY(kColorMagicanDriverYou) \
   E_CPONLY(kColorMagicanDriverYouBackground) \
   E_CPONLY(kColorMagicanDriverYouForeground) \
-  /* Magican Thread toolbar colors. */ \
+  /* Magican toolbar colors. */ \
   E_CPONLY(kColorMagicanThreadInkDrop) \
+  E_CPONLY(kColorMagicanToolbarButtonHover) \
+  E_CPONLY(kColorMagicanToolbarButtonPressed) \
+  E_CPONLY(kColorMagicanToolbarFocus) \
+  E_CPONLY(kColorMagicanVerticalTabControlIcon) \
+  E_CPONLY(kColorMagicanVerticalTabControlSelectedIcon) \
+  E_CPONLY(kColorMagicanVerticalTabControlHover) \
   /* Media router colors. */ \
   E_CPONLY(kColorMediaRouterIconActive) \
   E_CPONLY(kColorMediaRouterIconWarning) \

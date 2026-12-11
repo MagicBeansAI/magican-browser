@@ -76,6 +76,10 @@ VIEWS_EXPORT void SetCascadingRadioGroupView(
 VIEWS_EXPORT extern const ui::ClassProperty<CascadingProperty<SkColor>*>* const
     kCascadingBackgroundColor;
 
+// Accent to contrast against the cascading background in this subtree.
+VIEWS_EXPORT extern const ui::ClassProperty<CascadingProperty<SkColor>*>* const
+    kCascadingAccentColor;
+
 VIEWS_EXPORT extern const ui::ClassProperty<CascadingProperty<View*>*>* const
     kCascadingRadioGroupView;
 

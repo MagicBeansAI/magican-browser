@@ -83,7 +83,7 @@ VerticalTabStripSegmentedControl::VerticalTabStripSegmentedControl(
     auto* const ink_drop = views::InkDrop::Get(button.get());
     ink_drop->SetMode(views::InkDropHost::InkDropMode::ON);
     ink_drop->SetLayerRegion(views::LayerRegion::kAbove);
-    ink_drop->SetBaseColor(ui::kColorSysStateHoverOnSubtle);
+    ink_drop->SetBaseColor(kColorMagicanVerticalTabControlHover);
     ink_drop->SetHighlightOpacity(1.0f);
     views::ImageButton* button_ptr = AddChildView(std::move(button));
     layout->SetFlexForView(button_ptr, 1);
@@ -183,7 +183,8 @@ void VerticalTabStripSegmentedControl::UpdateButtonIcons() {
   auto update_button_icon = [&](Segment segment, const gfx::VectorIcon& icon) {
     const bool is_active = (active_segment_ == segment);
     const ui::ColorId color_id =
-        is_active ? ui::kColorSysOnTonalContainer : ui::kColorIcon;
+        is_active ? kColorMagicanVerticalTabControlSelectedIcon
+                  : kColorMagicanVerticalTabControlIcon;
     GetButton(segment)->SetImageModel(
         views::Button::STATE_NORMAL,
         ui::ImageModel::FromVectorIcon(icon, color_id, icon_size));
@@ -244,7 +245,8 @@ void VerticalTabStripSegmentedControl::ShowContextMenuForViewImpl(
   menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
   menu_model_->AddItemWithStringIdAndIcon(
       command_id, string_id,
-      ui::ImageModel::FromVectorIcon(icon, ui::kColorIcon, 16));
+      ui::ImageModel::FromVectorIcon(icon, kColorMagicanVerticalTabControlIcon,
+                                     16));
   menu_model_->SetElementIdentifierAt(0, kTabSearchUnpinMenuItem);
 
   menu_model_adapter_ = std::make_unique<views::MenuModelAdapter>(
