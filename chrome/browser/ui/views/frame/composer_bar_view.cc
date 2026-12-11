@@ -16,9 +16,11 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/views/location_bar/composer_go_chrome.h"
 #include "chrome/common/magican/composer.mojom.h"
+#include "components/permissions/permission_request_manager.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "extensions/buildflags/buildflags.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "third_party/skia/include/core/SkPath.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
@@ -27,6 +29,10 @@
 #include "ui/gfx/geometry/size.h"
 #include "ui/views/view_targeter.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "extensions/browser/view_type_utils.h"
+#endif
 
 namespace magican {
 namespace {
@@ -50,6 +56,12 @@ ComposerBarView::ComposerBarView(BrowserWindowInterface& browser,
   SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
   auto* contents = GetWebContents(GURL(composer::kComposerUrl));
   contents->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  // The dock is browser-owned UI, like Chromium's WebUI omnibox popup.
+  // Speech recognition still goes through the ordinary microphone prompt.
+  extensions::SetViewType(contents, extensions::mojom::ViewType::kComponent);
+#endif
+  permissions::PermissionRequestManager::CreateForWebContents(contents);
   composer::RegisterComposerContents(
       *contents, browser, ready_,
       base::BindRepeating(&ComposerBarView::ResizeForContent,

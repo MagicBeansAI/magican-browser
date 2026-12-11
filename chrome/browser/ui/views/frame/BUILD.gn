@@ -1041,6 +1041,12 @@ source_set("browser_view") {
     "//ui/views",
     "//ui/views/controls/webview",
   ]
+  if ((is_mac || is_linux) && enable_extensions_core) {
+    deps += [
+      "//extensions/browser",
+      "//extensions/buildflags",
+    ]
+  }
   if (use_aura) {
     deps += [
       "//chrome/browser/ui/views:theme_profile_key",

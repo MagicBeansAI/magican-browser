@@ -298,6 +298,7 @@ class ComposerDocument final
   void SetClient(mojo::PendingRemote<mojom::ComposerClient> client) override;
   void GetState(GetStateCallback reply) override;
   void Navigate(const std::string& text) override;
+  void NewTab() override;
   void Back() override;
   void Forward() override;
   void Reload() override;
@@ -842,6 +843,15 @@ content::WebContents* ComposerDocument::NavigationTarget() {
     RefreshPanelTarget();
   }
   return ActiveTab();
+}
+
+void ComposerDocument::NewTab() {
+  auto* session = CurrentSession();
+  if (!session || session->IsPanel() || mode_ != mojom::ComposerMode::kGo ||
+      !HasUserAction()) {
+    return;
+  }
+  chrome::NewTab(session->browser.get(), NewTabTypes::kNewTabButton);
 }
 
 void ComposerDocument::Back() {

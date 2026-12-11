@@ -76,6 +76,7 @@ class EmProfileService : public base::SupportsUserData::Data,
   // admitted endpoint, the scope's em_state stream is on, and no settings
   // read is in flight.
   bool CaptureEnabled() const;
+  std::string_view CaptureStatus() const;
 
   // True during a settings read. Capture is off, and a tab keeps its dwell
   // across that read. Definite off is capture off without this hold and
@@ -269,6 +270,7 @@ class EmProfileService : public base::SupportsUserData::Data,
                                    const SelectionResult&)>
       selection_listeners_;
   std::deque<std::string> ear_unread_;
+  std::string_view logged_capture_status_;
   Loudness selection_loudness_ = Loudness::kGraded;
 
   uint64_t read_epoch_ = 0;

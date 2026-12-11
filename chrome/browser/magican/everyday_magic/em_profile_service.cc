@@ -189,6 +189,9 @@ EmProfileService::EmProfileService(Profile* profile)
     : profile_(profile),
       profile_key_(reinterpret_cast<uintptr_t>(profile)) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  selection_loudness_ = ParseLoudness(profile_->GetPrefs()->GetString(
+                                          prefs::kMagicanEmSelectionLoudness))
+                            .value_or(Loudness::kGraded);
   prefs_.Init(profile_->GetPrefs());
   prefs_.Add(prefs::kMagicanEverydayMagicEnabled,
              base::BindRepeating(&EmProfileService::OnPrefsChanged,
@@ -223,21 +226,39 @@ EmProfileService::~EmProfileService() {
 }
 
 bool EmProfileService::CaptureEnabled() const {
+  return CaptureStatus() == "ready";
+}
+
+std::string_view EmProfileService::CaptureStatus() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!everyday_magic::IsEnabled(profile_) || !positive_ ||
-      settings_in_flight_ || !stream_live_ || !caller_ready_ ||
-      bound_origin_ != caller_.origin) {
-    return false;
+  if (!everyday_magic::IsEnabled(profile_)) {
+    return "browser-off";
   }
-  const std::optional<std::string> authority =
+  if (!caller_ready_) {
+    return "identity-pending";
+  }
+  if (settings_in_flight_) {
+    return "settings-pending";
+  }
+  if (!positive_) {
+    return "settings-unconfirmed";
+  }
+  if (bound_origin_ != caller_.origin) {
+    return "origin-changed";
+  }
+  if (!stream_live_) {
+    return "stream-pending";
+  }
+  const auto authority =
       startup::GetStartupSession().SessionAuthority(profile_key_);
   if (!authority || *authority != bound_authority_) {
-    return false;
+    return "authority-changed";
   }
-  const std::optional<startup::Scope> scope =
-      startup::GetStartupSession().VerifiedScope(profile_key_);
+  const auto scope = startup::GetStartupSession().VerifiedScope(profile_key_);
   return scope && scope->principal == caller_.principal &&
-         scope->workspace == caller_.workspace;
+                 scope->workspace == caller_.workspace
+             ? "ready"
+             : "scope-unverified";
 }
 
 void EmProfileService::NoteHostOff() {
@@ -337,10 +358,13 @@ void EmProfileService::NoteEarOpened() {
 
 void EmProfileService::SetSelectionLoudness(Loudness loudness) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (CaptureEnabled() && selection_loudness_ != loudness) {
-    selection_loudness_ = loudness;
-    Notify();
+  if (!everyday_magic::IsEnabled(profile_) || selection_loudness_ == loudness) {
+    return;
   }
+  selection_loudness_ = loudness;
+  profile_->GetPrefs()->SetString(prefs::kMagicanEmSelectionLoudness,
+                                  LoudnessName(loudness));
+  Notify();
 }
 
 std::optional<std::string> EmProfileService::SelectionScopeKey() const {
@@ -856,7 +880,6 @@ void EmProfileService::WipeCaller() {
   Wipe(&caller_.workspace);
   caller_.origin = GURL();
   caller_ready_ = false;
-  selection_loudness_ = Loudness::kGraded;
 }
 
 void EmProfileService::Install(Caller fresh) {
@@ -870,6 +893,13 @@ void EmProfileService::Install(Caller fresh) {
 }
 
 void EmProfileService::Notify() {
+  if (VLOG_IS_ON(1)) {
+    const auto status = CaptureStatus();
+    if (status != logged_capture_status_) {
+      logged_capture_status_ = status;
+      VLOG(1) << "EM capture gate: " << status;
+    }
+  }
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   listeners_.Notify();
 }

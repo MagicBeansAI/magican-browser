@@ -368,6 +368,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // Set by ShowConversationSearch until the panel document is /search.
   bool focus_search_ = false;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  void PublishEverydayMagicEarStatus();
+  base::CallbackListSubscription ear_status_subscription_;
   bool explicit_ear_open_ = false;
 #endif
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};
