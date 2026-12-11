@@ -113,6 +113,9 @@ constexpr char kInstall[] = R"js(
           invoke('reportDockWidth', Math.ceil(width));
         }
       },
+      reportAddressAnchor(rect) {
+        invoke('reportAddressAnchor', rect ? [rect.x, rect.y, rect.width, rect.height] : []);
+      },
       reportDockRegions(regions) {
         if (!Array.isArray(regions) || !regions.length || regions.length > 2) return;
         invoke('reportDockRegions', regions.flatMap(r => [r.x, r.y, r.width, r.height]));
@@ -378,6 +381,16 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&pixels)) {
       host_->ReportDockWidth(pixels);
     }
+  } else if (method == "reportAddressAnchor") {
+    std::vector<uint32_t> rect;
+    if (args->GetNext(&rect)) {
+      if (rect.empty()) {
+        host_->ReportAddressAnchor(nullptr);
+      } else if (rect.size() == 4) {
+        host_->ReportAddressAnchor(
+            mojom::ComposerDockRegion::New(rect[0], rect[1], rect[2], rect[3]));
+      }
+    }
   } else if (method == "reportDockRegions") {
     std::vector<uint32_t> values;
     constexpr size_t kFields = 4;
@@ -596,6 +609,14 @@ void ComposerBindings::OnSelection(const std::optional<std::string>& text) {
 
 void ComposerBindings::OnFocusRequest(mojom::ComposerFocusReason reason) {
   Call(listener_, "focusRequest", base::Value(FocusName(reason)));
+}
+
+void ComposerBindings::OnGlance(const std::string& tab_revision,
+                                uint32_t idea) {
+  base::DictValue payload;
+  payload.Set("tabRevision", tab_revision);
+  payload.Set("idea", static_cast<int>(idea));
+  Call(listener_, "glance", base::Value(std::move(payload)));
 }
 
 }  // namespace magican

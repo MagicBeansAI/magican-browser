@@ -35,11 +35,17 @@ constexpr uint32_t kMaxWidth = 900;
 
 }  // namespace
 
-ComposerBarView::ComposerBarView(BrowserWindowInterface& browser,
-                                 base::RepeatingCallback<void(bool)> ready,
-                                 base::RepeatingCallback<uint32_t()> dock_room,
-                                 base::RepeatingClosure show_page_info)
-    : views::WebView(browser.GetProfile()), ready_(std::move(ready)) {
+ComposerBarView::ComposerBarView(
+    BrowserWindowInterface& browser,
+    base::RepeatingCallback<void(bool)> ready,
+    base::RepeatingCallback<uint32_t()> dock_room,
+    base::RepeatingClosure show_page_info,
+    base::RepeatingClosure toolbar_changed,
+    base::RepeatingCallback<bool()> toolbar_popup_open)
+    : views::WebView(browser.GetProfile()),
+      ready_(std::move(ready)),
+      toolbar_changed_(std::move(toolbar_changed)),
+      toolbar_popup_open_(std::move(toolbar_popup_open)) {
   SetVisible(false);
   SetPreferredSize(gfx::Size(0, kCollapsedHeight));
   SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
@@ -59,6 +65,12 @@ ComposerBarView::ComposerBarView(BrowserWindowInterface& browser,
                           weak_factory_.GetWeakPtr()),
       std::move(show_page_info));
   composer::SetGoChrome(*web_contents(), composer::CreateGoChrome(*this));
+  composer::SetComposerToolbarCallbacks(
+      *web_contents(),
+      base::BindRepeating(&ComposerBarView::SetToolbarMode,
+                          weak_factory_.GetWeakPtr()),
+      base::BindRepeating(&ComposerBarView::SetAddressAnchor,
+                          weak_factory_.GetWeakPtr()));
 }
 
 ComposerBarView::~ComposerBarView() {
@@ -81,6 +93,43 @@ bool ComposerBarView::SendFocus(mojom::ComposerFocusReason reason) {
     FocusEditor();
   }
   return true;
+}
+
+bool ComposerBarView::SendGlance(uint32_t idea) {
+  if (!GetVisible() || !web_contents() ||
+      !composer::RequestComposerGlance(*web_contents(), idea)) {
+    return false;
+  }
+  FocusEditor();
+  return true;
+}
+
+void ComposerBarView::SetToolbarMode(mojom::ComposerMode mode,
+                                     mojom::ComposerMotion motion,
+                                     bool can_glance) {
+  if (mode_ == mode && motion_ == motion && can_glance_ == can_glance) {
+    return;
+  }
+  if (mode == mojom::ComposerMode::kGo && mode_ != mode) {
+    address_anchor_ = gfx::Rect();
+  }
+  mode_ = mode;
+  motion_ = motion;
+  can_glance_ = can_glance;
+  toolbar_changed_.Run();
+}
+
+void ComposerBarView::SetAddressAnchor(mojom::ComposerDockRegionPtr anchor) {
+  gfx::Rect next;
+  if (anchor && anchor->x <= 32768 && anchor->y <= 32768 &&
+      anchor->width <= 32768 && anchor->height <= 32768) {
+    next = gfx::Rect(anchor->x, anchor->y, anchor->width, anchor->height);
+    next.Intersect(GetLocalBounds());
+  }
+  if (next != address_anchor_) {
+    address_anchor_ = next;
+    toolbar_changed_.Run();
+  }
 }
 
 void ComposerBarView::FocusEditor() {
@@ -108,7 +157,7 @@ void ComposerBarView::ReportBlurIfUnfocused() {
     return;
   }
   auto* view = web_contents()->GetRenderWidgetHostView();
-  if (view && !view->HasFocus() &&
+  if (view && !view->HasFocus() && !toolbar_popup_open_.Run() &&
       !composer::IsComposerMenuShowing(*web_contents())) {
     SendFocus(mojom::ComposerFocusReason::kBlur);
   }

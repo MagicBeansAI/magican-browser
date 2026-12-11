@@ -107,6 +107,9 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
       panel_mode;
   base::RepeatingCallback<void(content::WebContents&)> panel_page_info;
   base::RepeatingClosure panel_target_changed;
+  ToolbarModeCallback toolbar_mode;
+  base::RepeatingCallback<void(mojom::ComposerDockRegionPtr)> address_anchor;
+  base::RepeatingCallback<bool(uint32_t)> glance;
   base::RepeatingCallback<bool(const content::ContextMenuParams&)> go_edit_menu;
   std::unique_ptr<GoChrome> go_chrome;
 
@@ -321,6 +324,9 @@ class ComposerDocument final
   void ShowPageInfo() override;
   void ReportHeight(uint32_t css_pixels) override;
   void ReportDockWidth(uint32_t css_pixels) override;
+  void ReportAddressAnchor(mojom::ComposerDockRegionPtr anchor) override;
+  void PublishToolbarMode();
+  bool SendGlance(uint32_t idea);
   void ReportDockRegions(
       std::vector<mojom::ComposerDockRegionPtr> regions) override;
   void ReportPanelExpanded(bool expanded) override;
@@ -351,6 +357,7 @@ class ComposerDocument final
   void OnNoAiChanged(base::WeakPtr<content::WebContents> contents);
 
   mojom::ComposerMode mode_ = mojom::ComposerMode::kGo;
+  mojom::ComposerMotion motion_ = mojom::ComposerMotion::kStill;
   uint64_t generation_ = 0;
   base::UnguessableToken context_token_ = base::UnguessableToken::Create();
   base::UnguessableToken tab_revision_ = base::UnguessableToken::Create();
@@ -425,6 +432,13 @@ void ComposerDocument::SetClient(
         return document && document->SendFocus(reason);
       },
       weak_factory_.GetWeakPtr());
+  if (!session->IsPanel()) {
+    session->glance = base::BindRepeating(
+        [](base::WeakPtr<ComposerDocument> document, uint32_t idea) {
+          return document && document->SendGlance(idea);
+        },
+        weak_factory_.GetWeakPtr());
+  }
   session->go_edit_menu = base::BindRepeating(
       [](base::WeakPtr<ComposerDocument> document,
          const content::ContextMenuParams& params) {
@@ -472,6 +486,7 @@ void ComposerDocument::DisconnectClient() {
       session->go_chrome->SetTarget(nullptr, nullptr, true, {});
     }
     session->focus.Reset();
+    session->glance.Reset();
     session->go_edit_menu.Reset();
     session->panel_target_changed.Reset();
     session->ready.Run(false);
@@ -531,6 +546,7 @@ void ComposerDocument::PublishState() {
   if (CurrentSession()) {
     client_->OnTabState(ReadState());
     UpdateGoChrome();
+    PublishToolbarMode();
   }
 }
 
@@ -785,9 +801,38 @@ void ComposerDocument::SetMode(mojom::ComposerMode mode,
     mode_ = mode;
     UpdateGoChrome(true);
   }
+  motion_ = motion;
   if (session->panel_mode) {
     session->panel_mode.Run(mode, motion);
   }
+  PublishToolbarMode();
+}
+
+void ComposerDocument::PublishToolbarMode() {
+  if (auto* session = CurrentSession();
+      session && mode_seen_ && session->toolbar_mode) {
+    auto* tab = ActiveTab();
+    session->toolbar_mode.Run(mode_, motion_, tab && CanSharePageContext(*tab));
+  }
+}
+
+void ComposerDocument::ReportAddressAnchor(
+    mojom::ComposerDockRegionPtr anchor) {
+  if (auto* session = CurrentSession();
+      session && session->address_anchor && mode_ == mojom::ComposerMode::kGo) {
+    session->address_anchor.Run(std::move(anchor));
+  }
+}
+
+bool ComposerDocument::SendGlance(uint32_t idea) {
+  auto* session = CurrentSession();
+  auto* tab = ActiveTab();
+  if (!session || session->IsPanel() || !tab || !CanSharePageContext(*tab) ||
+      idea >= 3) {
+    return false;
+  }
+  client_->OnGlance(tab_revision_.ToString(), idea);
+  return true;
 }
 
 void ComposerDocument::UpdateGoChrome(bool new_document) {
@@ -1359,6 +1404,22 @@ void MaybeAddComposerNavigationThrottle(
     registry.AddThrottle(
         std::make_unique<ComposerNavigationThrottle>(registry));
   }
+}
+
+void SetComposerToolbarCallbacks(
+    content::WebContents& contents,
+    ToolbarModeCallback mode,
+    base::RepeatingCallback<void(mojom::ComposerDockRegionPtr)>
+        address_anchor) {
+  if (auto* session = ComposerSession::FromWebContents(&contents)) {
+    session->toolbar_mode = std::move(mode);
+    session->address_anchor = std::move(address_anchor);
+  }
+}
+
+bool RequestComposerGlance(content::WebContents& contents, uint32_t idea) {
+  auto* session = ComposerSession::FromWebContents(&contents);
+  return session && session->glance && session->glance.Run(idea);
 }
 
 bool RequestComposerFocus(content::WebContents& contents,

@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/functional/callback_forward.h"
 #include "base/callback_list.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
@@ -200,6 +201,13 @@ class LocationBarView
   bool CanUseComposer() const;
   void SetComposerActive(bool active);
   void SetComposerPageControls(bool visible);
+  void SetComposerTopRow(bool identity,
+                         bool glance,
+                         base::RepeatingClosure open_address,
+                         base::RepeatingClosure open_glance);
+  views::LabelButton* composer_identity_button() { return composer_identity_; }
+  views::LabelButton* composer_glance_button() { return composer_glance_; }
+  std::u16string ComposerTopRowAddress() const;
   OmniboxPopupView* GetOmniboxPopupView() override;
   OmniboxPopupPresenterDelegate* GetPresenterDelegate() override;
   OmniboxController* GetOmniboxController() override;
@@ -668,6 +676,8 @@ class LocationBarView
 
   bool composer_active_ = false;
   bool composer_page_controls_ = false;
+  raw_ptr<views::LabelButton> composer_identity_ = nullptr;
+  raw_ptr<views::LabelButton> composer_glance_ = nullptr;
   SkColor background_color_ = gfx::kPlaceholderColor;
 
   // The focus manager associated with this view. The focus manager is expected

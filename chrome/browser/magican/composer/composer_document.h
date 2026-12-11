@@ -82,6 +82,13 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(content::WebContents&)> show_page_info);
 void SetPanelComposerTarget(content::WebContents& contents,
                             BrowserWindowInterface* browser);
+using ToolbarModeCallback = base::RepeatingCallback<
+    void(mojom::ComposerMode, mojom::ComposerMotion, bool)>;
+void SetComposerToolbarCallbacks(
+    content::WebContents& contents,
+    ToolbarModeCallback mode,
+    base::RepeatingCallback<void(mojom::ComposerDockRegionPtr)> address_anchor);
+bool RequestComposerGlance(content::WebContents& contents, uint32_t idea);
 bool RequestComposerFocus(content::WebContents& contents,
                           mojom::ComposerFocusReason reason);
 void MaybeAddComposerNavigationThrottle(

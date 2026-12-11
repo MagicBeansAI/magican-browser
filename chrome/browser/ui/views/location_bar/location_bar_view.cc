@@ -869,6 +869,31 @@ void LocationBarView::SetComposerPageControls(bool visible) {
   }
 }
 
+void LocationBarView::SetComposerTopRow(bool identity,
+                                        bool glance,
+                                        base::RepeatingClosure open_address,
+                                        base::RepeatingClosure open_glance) {
+  if (identity && !composer_identity_) {
+    composer_identity_ = AddChildView(std::make_unique<views::LabelButton>(
+        std::move(open_address), std::u16string()));
+    composer_identity_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  }
+  if (glance && !composer_glance_) {
+    composer_glance_ = AddChildView(std::make_unique<views::LabelButton>(
+        std::move(open_glance), u"Glance"));
+  }
+  if (composer_identity_) {
+    composer_identity_->SetVisible(identity);
+  }
+  if (composer_glance_) {
+    composer_glance_->SetVisible(glance);
+  }
+}
+
+std::u16string LocationBarView::ComposerTopRowAddress() const {
+  return GetLocationBarModel()->GetURLForDisplay();
+}
+
 void LocationBarView::Revert() {
   omnibox_view_->RevertAll();
   // `Revert()` is only reached from explicit browser commands that end the
@@ -1090,7 +1115,10 @@ void LocationBarView::Layout(PassKey) {
   // label/chip.
   const double kLeadingDecorationMaxFraction = 0.5;
 
-  const bool projected_chrome = composer_active_ && composer_page_controls_;
+  const bool showing_identity =
+      composer_identity_ && composer_identity_->GetVisible();
+  const bool projected_chrome =
+      composer_active_ && composer_page_controls_ && !showing_identity;
   const bool show_overriding_permission_chip =
       !projected_chrome && permission_dashboard_view_->GetVisible() &&
       !ShouldShowKeywordBubble();
@@ -1226,6 +1254,11 @@ void LocationBarView::Layout(PassKey) {
   add_trailing_decoration(clear_all_button_, /*intra_item_padding=*/0,
                           /*edge_padding=*/trailing_decorations_edge_padding);
 
+  if (composer_glance_) {
+    add_trailing_decoration(composer_glance_, /*intra_item_padding=*/4,
+                            trailing_decorations_edge_padding);
+  }
+
   // Perform layout.
   int entry_width = width();
 
@@ -1259,6 +1292,14 @@ void LocationBarView::Layout(PassKey) {
   // |omnibox_view_| has an opaque background, so ensure it doesn't paint atop
   // the rounded ends.
   location_bounds.Intersect(GetLocalBoundsWithoutEndcaps());
+  if (showing_identity) {
+    const auto address = ComposerTopRowAddress();
+    composer_identity_->SetText(address.empty() ? u"Search or enter address"
+                                                : address);
+    composer_identity_->GetViewAccessibility().SetName(
+        address.empty() ? u"Edit address" : u"Edit address, " + address);
+    composer_identity_->SetBoundsRect(location_bounds);
+  }
 
   if (!ime_inline_autocomplete_view_->GetVisible() &&
       !omnibox_additional_text_view_->GetVisible()) {
@@ -2873,6 +2914,7 @@ ui::MouseEvent LocationBarView::AdjustMouseEventLocationForOmniboxView(
 
 bool LocationBarView::GetPopupMode() const {
   return is_popup_mode_;
+
 }
 
 bool LocationBarView::in_popup_state_transition() const {
@@ -2913,7 +2955,6 @@ void LocationBarView::OnAppShimChanged(const webapps::AppId& app_id) {
   }
 }
 #endif
-
 
 BEGIN_METADATA(LocationBarView)
 ADD_READONLY_PROPERTY_METADATA(int, BorderRadius)

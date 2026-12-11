@@ -126,6 +126,7 @@ interface ComposerClient {
   OnSelection(string? text);
   OnGoChrome(ComposerGoChrome? chrome);
   OnFocusRequest(ComposerFocusReason reason);
+  OnGlance(string tab_revision, uint32 idea);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -165,4 +166,5 @@ interface ComposerHost {
   ReportDockRegions(array<ComposerDockRegion> regions);
   // Only the floating panel uses the expanded width.
   ReportPanelExpanded(bool expanded);
+  ReportAddressAnchor(ComposerDockRegion? anchor);
 };
