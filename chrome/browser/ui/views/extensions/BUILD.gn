@@ -168,6 +168,7 @@ source_set("extensions_menu_site_permissions_page_view") {
 
 source_set("extensions_container_views") {
   public = [ "extensions_container_views.h" ]
+  sources = [ "extensions_container_views.cc" ]
   public_deps = [
     "//base",
     "//chrome/browser/ui/extensions",
