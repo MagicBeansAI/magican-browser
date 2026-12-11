@@ -292,7 +292,7 @@ bool MagicanQuickBox::ShowBox() {
       LoadBoxDocument();
     }
     EnsureWidget();
-    widget_->SetBounds(ComputeBounds());
+    ApplyBounds();
     composer_ready_timeout_.Start(FROM_HERE, kComposerReadyTimeout, this,
                                   &MagicanQuickBox::OnHudLoadFailure);
     PresentComposerIfReady();
@@ -304,7 +304,7 @@ bool MagicanQuickBox::ShowBox() {
     LoadBoxDocument();
   }
   EnsureWidget();
-  widget_->SetBounds(ComputeBounds());
+  ApplyBounds();
   widget_->Show();
   widget_->Activate();
   web_contents_->Focus();
@@ -353,6 +353,8 @@ void MagicanQuickBox::OpenInBrowser(const GURL& url) {
 
 void MagicanQuickBox::OnFileChooserOpened() {
   file_chooser_open_ = true;
+  composer_resize_timer_.Stop();
+  composer_animated_width_ = 0;
   // A refusal leaves the local flag, which already blocks auto-hide.
   if (hud_session_) {
     hud_session_->SetFilePickerOpen(HudScope::Desktop(), true);
@@ -363,6 +365,13 @@ void MagicanQuickBox::OnFileChooserClosed() {
   file_chooser_open_ = false;
   if (hud_session_) {
     hud_session_->SetFilePickerOpen(HudScope::Desktop(), false);
+  }
+  if (composer_mode_) {
+    // FileSelectHelper can still be unwinding its resize canceller when it
+    // calls the listener. Apply the accumulated layout on the next UI turn.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&MagicanQuickBox::FinishFileChooserResize,
+                                  weak_factory_.GetWeakPtr()));
   }
 }
 
@@ -483,8 +492,9 @@ void MagicanQuickBox::RunFileChooser(
     content::RenderFrameHost* render_frame_host,
     scoped_refptr<content::FileSelectListener> listener,
     const blink::mojom::FileChooserParams& params) {
-  if (composer_mode_ &&
-      (!ComposerIsInteractive() || !IsSurfaceFrame(render_frame_host))) {
+  if (file_chooser_open_ ||
+      (composer_mode_ &&
+       (!ComposerIsInteractive() || !IsSurfaceFrame(render_frame_host)))) {
     listener->FileSelectionCanceled();
     return;
   }
@@ -780,13 +790,14 @@ void MagicanQuickBox::LoadBoxDocument() {
 }
 
 void MagicanQuickBox::PresentComposerIfReady() {
-  if (!composer_pending_ || !composer_ready_ || !composer_height_ || !widget_) {
+  if (!composer_pending_ || !composer_ready_ || !composer_height_ || !widget_ ||
+      FileChooserBlocksHide()) {
     return;
   }
   composer_pending_ = false;
   composer_ready_timeout_.Stop();
   on_load_failure_.Reset();
-  widget_->SetBounds(ComputeBounds());
+  ApplyBounds();
   widget_->Show();
   widget_->Activate();
   web_contents_->Focus();
@@ -814,7 +825,7 @@ void MagicanQuickBox::OnComposerHeight(uint32_t height) {
   }
   composer_height_ = std::min(height, 32768u);
   if (IsShowing()) {
-    widget_->SetBounds(ComputeBounds());
+    ApplyBounds();
   }
   PresentComposerIfReady();
 }
@@ -867,13 +878,16 @@ int MagicanQuickBox::ComposerTargetWidth() const {
 }
 
 void MagicanQuickBox::ResizeComposer() {
+  if (FileChooserBlocksHide()) {
+    return;
+  }
   const int target = ComposerTargetWidth();
   if (!IsShowing() || !composer_height_ ||
       composer_resize_duration_.is_zero()) {
     composer_resize_timer_.Stop();
     composer_animated_width_ = 0;
     if (IsShowing() && composer_height_) {
-      widget_->SetBounds(ComputeBounds());
+      ApplyBounds();
     }
     return;
   }
@@ -893,7 +907,7 @@ void MagicanQuickBox::ResizeComposer() {
 }
 
 void MagicanQuickBox::AnimateComposerWidth() {
-  if (!IsShowing()) {
+  if (!IsShowing() || FileChooserBlocksHide()) {
     composer_resize_timer_.Stop();
     composer_animated_width_ = 0;
     return;
@@ -910,7 +924,23 @@ void MagicanQuickBox::AnimateComposerWidth() {
         composer_resize_from_ +
         static_cast<int>((composer_resize_to_ - composer_resize_from_) * eased);
   }
-  widget_->SetBounds(ComputeBounds());
+  ApplyBounds();
+}
+
+void MagicanQuickBox::ApplyBounds() {
+  if (widget_ && !widget_->IsClosed() && !FileChooserBlocksHide()) {
+    widget_->SetBounds(ComputeBounds());
+  }
+}
+
+void MagicanQuickBox::FinishFileChooserResize() {
+  if (!composer_mode_) {
+    return;
+  }
+  if (IsShowing()) {
+    ApplyBounds();
+  }
+  PresentComposerIfReady();
 }
 
 bool MagicanQuickBox::ComposerIsInteractive() const {

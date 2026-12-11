@@ -175,6 +175,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void ResetComposerWidth();
   void ResizeComposer();
   void AnimateComposerWidth();
+  void ApplyBounds();
+  void FinishFileChooserResize();
   int ComposerTargetWidth() const;
   bool ComposerIsInteractive() const;
   void ShowComposerPageInfo(content::WebContents& tab);
