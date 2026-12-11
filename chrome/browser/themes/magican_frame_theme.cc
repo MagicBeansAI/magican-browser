@@ -52,6 +52,7 @@ class MagicanFrameSupplier : public CustomThemeSupplier {
 
     ui::ColorMixer& mixer = provider->AddMixer();
     const auto toolbar = magican::theme::GetFrameToolbarColors(palette_);
+    mixer[kColorMagicanComposerAccent] = {palette_.accent};
     mixer[kColorMagicanThreadInkDrop] = {toolbar.thread_ink_drop};
     mixer[kColorToolbarExtensionSeparatorEnabled] = {toolbar.divider};
     mixer[kColorToolbarContentAreaSeparator] = {palette_.border};

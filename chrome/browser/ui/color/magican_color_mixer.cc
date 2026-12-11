@@ -34,6 +34,7 @@ void AddMagicanColorMixer(ui::ColorProvider* provider,
                           const ui::ColorProviderKey& key) {
   ui::ColorMixer& mixer = provider->AddMixer();
   // The Magican frame supplier gives Thread the theme accent ink drop.
+  mixer[kColorMagicanComposerAccent] = {ui::kColorSysPrimary};
   mixer[kColorMagicanThreadInkDrop] = {kColorToolbarInkDropRipple};
   mixer[kColorMagicanToolbarButtonHover] = {ui::kColorSysStateHover};
   mixer[kColorMagicanToolbarButtonPressed] = {ui::kColorSysStatePressed};

@@ -3116,7 +3116,9 @@ void BrowserView::UpdateComposerTopRow() {
       composer_bar_->GetVisible() &&
       !GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanComposerAtTop);
   const bool identity = floor && composer_bar_->shows_identity_above();
-  const bool glance = floor && composer_bar_->can_glance();
+  const bool glance =
+      floor && composer_bar_->is_go() && composer_bar_->can_glance();
+  const bool title = floor && composer_bar_->is_go() && !glance;
   if (composer_identity_at_top_ != identity) {
     CancelComposerAddressTravel();
     if (floor &&
@@ -3136,11 +3138,13 @@ void BrowserView::UpdateComposerTopRow() {
     CancelComposerAddressTravel();
   }
   if (composer_glance_visible_ != glance ||
+      composer_page_title_visible_ != title ||
       identity != (location->composer_identity_button() &&
                    location->composer_identity_button()->GetVisible())) {
     composer_glance_visible_ = glance;
+    composer_page_title_visible_ = title;
     location->SetComposerTopRow(
-        identity, glance,
+        identity, glance, title,
         base::BindRepeating(&BrowserView::SetFocusToLocationBar,
                             weak_ptr_factory_.GetWeakPtr(), true),
         base::BindRepeating(&BrowserView::ActivateComposerGlance,
@@ -5896,6 +5900,13 @@ void BrowserView::Layout(PassKey) {
   const bool had_left_loom_rail = IsLeftLoomRailReserved();
   LayoutSuperclass<views::View>(this);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (composer_bar_ && composer_bar_->GetVisible() && toolbar_ &&
+      !composer_bar_->bounds().IsEmpty()) {
+    if (auto* location = toolbar_->location_bar_view()) {
+      location->SetComposerPageAxis(
+          composer_bar_->GetBoundsInScreen().CenterPoint().x());
+    }
+  }
   if (!composer_address_start_.IsEmpty()) {
     StartComposerAddressTravel();
   }

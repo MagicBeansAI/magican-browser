@@ -21,6 +21,7 @@
 #include "base/strings/string_util.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
+#include "cc/paint/paint_flags.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/actor/ui/actor_ui_window_controller.h"
@@ -154,10 +155,14 @@
 #include "ui/events/event.h"
 #include "ui/gfx/animation/slide_animation.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/color_utils.h"
 #include "ui/gfx/font_list.h"
+#include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/skia_conversions.h"
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/paint_vector_icon.h"
+#include "ui/gfx/shadow_value.h"
+#include "ui/gfx/skia_paint_util.h"
 #include "ui/gfx/text_utils.h"
 #include "ui/gfx/vector_icon_types.h"
 #include "ui/menus/simple_menu_model.h"
@@ -885,12 +890,11 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
   explicit ComposerIdentityButton(base::RepeatingClosure open)
       : views::Button(std::move(open)) {
     SetFocusBehavior(FocusBehavior::ALWAYS);
-    SetBackground(views::CreateRoundedRectBackground(
-        kColorLocationBarBackgroundHovered, 14));
     views::FocusRing::Install(this);
     views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(), 14);
     host_ = AddAddressLabel(gfx::Font::Weight::BOLD, kColorOmniboxText);
     path_ = AddAddressLabel(gfx::Font::Weight::MEDIUM, kColorOmniboxTextDimmed);
+    host_->SetElideBehavior(gfx::NO_ELIDE);
   }
 
   void SetAddress(std::u16string_view host, std::u16string_view path) {
@@ -900,6 +904,10 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
         host.empty()
             ? u"Edit address"
             : u"Edit address, " + std::u16string(host) + std::u16string(path));
+  }
+
+  int HostWidth() const {
+    return 2 * kSidePadding + host_->GetPreferredSize().width();
   }
 
   gfx::Rect HostBounds() const {
@@ -965,6 +973,7 @@ std::pair<std::u16string_view, std::u16string_view> SplitComposerAddress(
 void LocationBarView::SetComposerTopRow(
     bool identity,
     bool glance,
+    bool title,
     base::RepeatingClosure open_address,
     base::RepeatingCallback<void(uint32_t)> open_glance) {
   if (identity && !composer_identity_) {
@@ -1039,6 +1048,15 @@ void LocationBarView::SetComposerTopRow(
     }
     composer_glance_ = row;
   }
+  if (title && !composer_page_title_) {
+    composer_page_title_ = AddChildView(std::make_unique<views::Label>());
+    composer_page_title_->SetSubpixelRenderingEnabled(false);
+    composer_page_title_->SetEnabledColor(kColorOmniboxText);
+    composer_page_title_->SetElideBehavior(gfx::ELIDE_TAIL);
+  }
+  if (composer_page_title_) {
+    composer_page_title_->SetVisible(title);
+  }
   if (composer_identity_) {
     composer_identity_->SetVisible(identity);
   }
@@ -1047,6 +1065,18 @@ void LocationBarView::SetComposerTopRow(
   }
   if (composer_glance_) {
     composer_glance_->SetVisible(glance);
+  }
+}
+
+void LocationBarView::SetComposerPageAxis(int screen_x) {
+  const int axis = GetMirroredXInView(
+      views::View::ConvertPointFromScreen(this, gfx::Point(screen_x, 0)).x());
+  if (composer_page_axis_ != axis) {
+    composer_page_axis_ = axis;
+    if (composer_active_) {
+      InvalidateLayout();
+      DeprecatedLayoutImmediately();
+    }
   }
 }
 
@@ -1471,6 +1501,33 @@ void LocationBarView::Layout(PassKey) {
   // |omnibox_view_| has an opaque background, so ensure it doesn't paint atop
   // the rounded ends.
   location_bounds.Intersect(GetLocalBoundsWithoutEndcaps());
+  const gfx::Rect previous_capsule = composer_capsule_bounds_;
+  composer_capsule_bounds_ = gfx::Rect();
+  // The native omnibox reserves trailing decorations separately. In the
+  // Composer identity row those same views are inside the capsule.
+  gfx::Rect capsule_space = GetLocalBounds();
+  capsule_space.Inset(gfx::Insets::VH(0, std::min(8, width() / 2)));
+  const int page_axis =
+      composer_page_axis_.value_or(capsule_space.CenterPoint().x());
+  const auto layout_capsule = [&](int preferred_width, int minimum_width) {
+    const int axis =
+        std::clamp(page_axis, capsule_space.x(), capsule_space.right());
+    const int symmetric_room =
+        2 * std::min(axis - capsule_space.x(), capsule_space.right() - axis);
+    const int capsule_width = std::min(
+        capsule_space.width(),
+        std::max(std::min(preferred_width, symmetric_room), minimum_width));
+    const int capsule_height = std::min(34, capsule_space.height());
+    const int x = std::clamp(axis - capsule_width / 2, capsule_space.x(),
+                             capsule_space.right() - capsule_width);
+    composer_capsule_bounds_ =
+        gfx::Rect(x, capsule_space.CenterPoint().y() - capsule_height / 2,
+                  capsule_width, capsule_height);
+    gfx::Rect content = composer_capsule_bounds_;
+    content.Inset(gfx::Insets::VH(std::min(3, content.height() / 2),
+                                  std::min(3, content.width() / 2)));
+    return content;
+  };
   if (showing_identity) {
     const auto address = GetLocationBarModel()->GetURLForDisplay();
     const auto [host, path] = SplitComposerAddress(address);
@@ -1490,19 +1547,18 @@ void LocationBarView::Layout(PassKey) {
     });
 
     constexpr int kGap = 4;
-    constexpr int kHeight = 28;
     int adornment_width = kGap * (static_cast<int>(controls.size()) - 1);
     for (const auto* view : controls) {
       if (view != composer_identity_.get()) {
         adornment_width += view->GetPreferredSize().width();
       }
     }
-    const int address_width =
-        std::min(composer_identity_->GetPreferredSize().width(),
-                 std::max(0, location_bounds.width() - adornment_width));
-    gfx::Rect bounds = location_bounds;
-    bounds.ClampToCenteredSize(
-        gfx::Size(adornment_width + address_width, kHeight));
+    constexpr int kCapsuleInsets = 6;
+    gfx::Rect bounds = layout_capsule(
+        adornment_width + composer_identity_->GetPreferredSize().width() +
+            kCapsuleInsets,
+        adornment_width + composer_identity_->HostWidth() + kCapsuleInsets);
+    const int address_width = std::max(0, bounds.width() - adornment_width);
     int x = bounds.x();
     for (auto* view : controls) {
       const int row_width = view == composer_identity_.get()
@@ -1525,12 +1581,22 @@ void LocationBarView::Layout(PassKey) {
                  : std::u16string();
     composer_glance_title_->SetText(title.empty() ? u"Summarize this page"
                                                   : title);
-    gfx::Rect bounds = location_bounds;
-    bounds.ClampToCenteredSize(
-        gfx::Size(std::min(location_bounds.width(),
-                           composer_glance_->GetPreferredSize().width()),
-                  std::min(28, location_bounds.height())));
-    composer_glance_->SetBoundsRect(bounds);
+    composer_glance_->SetBoundsRect(
+        layout_capsule(composer_glance_->GetPreferredSize().width() + 18, 0));
+  } else if (composer_page_title_ && composer_page_title_->GetVisible()) {
+    const auto* contents = GetWebContents();
+    const std::u16string title =
+        contents ? base::CollapseWhitespace(contents->GetTitle(), false)
+                 : std::u16string();
+    composer_page_title_->SetText(title);
+    composer_page_title_->SetBoundsRect(
+        title.empty()
+            ? gfx::Rect()
+            : layout_capsule(
+                  composer_page_title_->GetPreferredSize().width() + 30, 0));
+  }
+  if (previous_capsule != composer_capsule_bounds_) {
+    SchedulePaint();
   }
 
   if (!ime_inline_autocomplete_view_->GetVisible() &&
@@ -1964,6 +2030,40 @@ gfx::Rect LocationBarView::GetLocalBoundsWithoutEndcaps() const {
   gfx::Rect bounds_without_endcaps(GetLocalBounds());
   bounds_without_endcaps.Inset(gfx::Insets::VH(0, border_radius));
   return bounds_without_endcaps;
+}
+
+void LocationBarView::OnPaintBackground(gfx::Canvas* canvas) {
+  views::View::OnPaintBackground(canvas);
+  if (!composer_active_ || composer_capsule_bounds_.height() <= 1 ||
+      composer_capsule_bounds_.width() <= 1) {
+    return;
+  }
+  const auto* colors = GetColorProvider();
+  if (!colors) {
+    return;
+  }
+  const SkColor accent = colors->GetColor(kColorMagicanComposerAccent);
+  const SkColor edge = color_utils::AlphaBlend(
+      accent, colors->GetColor(kColorLocationBarBorder), 0.32f);
+  const int radius = composer_capsule_bounds_.height() / 2;
+  gfx::Rect halo = composer_capsule_bounds_;
+  halo.Outset(4);
+  cc::PaintFlags flags;
+  flags.setAntiAlias(true);
+  flags.setColor(SkColorSetA(accent, 15));
+  canvas->DrawRoundRect(halo, radius + 4, flags);
+
+  flags.setColor(colors->GetColor(kColorLocationBarBackground));
+  flags.setLooper(gfx::CreateShadowDrawLooper(
+      {gfx::ShadowValue(gfx::Vector2d(0, 6), 20, SkColorSetA(accent, 77))}));
+  canvas->DrawRoundRect(composer_capsule_bounds_, radius, flags);
+  flags.setLooper(nullptr);
+  flags.setColor(edge);
+  flags.setStyle(cc::PaintFlags::kStroke_Style);
+  flags.setStrokeWidth(1.0f);
+  gfx::RectF stroke(composer_capsule_bounds_);
+  stroke.Inset(0.5f);
+  canvas->DrawRoundRect(stroke, radius - 0.5f, flags);
 }
 
 void LocationBarView::RefreshBackground() {
