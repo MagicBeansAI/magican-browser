@@ -58,6 +58,7 @@
 #include "chrome/renderer/chrome_content_settings_agent_delegate.h"
 #include "chrome/renderer/chrome_render_frame_observer.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/renderer/magican_composer_bindings.h"
 #include "chrome/renderer/magican_feed_first_bindings.h"
 #endif
 #include "chrome/renderer/magican_thread_admission.h"
@@ -676,6 +677,7 @@ void ChromeContentRendererClient::RenderFrameCreated(
   // copy feedFirst and authRetirement into the host object it freezes.
   if (render_frame->IsMainFrame()) {
     new magican::FeedFirstBindings(render_frame);
+    new magican::ComposerBindings(render_frame);
   }
 #endif
 
