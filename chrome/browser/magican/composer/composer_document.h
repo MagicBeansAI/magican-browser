@@ -77,7 +77,8 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(bool)> expanded,
     base::RepeatingCallback<void(uint32_t, uint32_t)> envelope,
     base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> room,
-    base::RepeatingCallback<void(mojom::ComposerPanelFace)> face,
+    base::RepeatingCallback<void(bool)> adjust_position,
+    base::RepeatingCallback<void(bool, bool, bool)> voice,
     base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
         regions,
     base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>
@@ -87,6 +88,8 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(content::WebContents&)> show_page_info);
 // A visible panel follows the front browser in its own profile.
 void SetPanelComposerVisible(content::WebContents& contents, bool visible);
+void PublishPanelRoom(content::WebContents& contents,
+                      mojom::ComposerPanelRoomPtr room);
 using ToolbarModeCallback = base::RepeatingCallback<
     void(mojom::ComposerMode, mojom::ComposerMotion, bool)>;
 void SetComposerToolbarCallbacks(

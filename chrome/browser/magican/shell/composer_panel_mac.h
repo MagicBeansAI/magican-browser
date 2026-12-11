@@ -13,6 +13,7 @@ namespace magican::shell {
 
 void SetComposerPanelIgnoresMouse(views::Widget& widget, bool ignore);
 bool ComposerPanelPrefersReducedMotion();
+bool ComposerPanelPrimaryButtonDown();
 
 }  // namespace magican::shell
 

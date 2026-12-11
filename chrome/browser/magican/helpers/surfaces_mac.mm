@@ -101,6 +101,7 @@ const SurfaceSpec kSurfaces[] = {
 constexpr NSInteger kDrawBlackboardSeconds = 15;
 constexpr CGFloat kOrbWidth = 40;
 constexpr CGFloat kOrbHeight = 106;
+constexpr CGFloat kComposerEarHeight = 56;
 constexpr CGFloat kOrbDrawerWidth = 424;
 constexpr CGFloat kOrbInboxMinHeight = 272;
 constexpr CGFloat kOrbInboxMaxHeight = 560;
@@ -592,7 +593,6 @@ void NoteAssistMenuOpen(bool open);
   BOOL _orbDragMoved;
   BOOL _voiceDrawer;
   BOOL _composerEnabled;
-  BOOL _composerOpen;
   BOOL _inboxOpen;
   BOOL _runsOpen;
   BOOL _runLabelOpen;
@@ -935,6 +935,10 @@ void NoteAssistMenuOpen(bool open);
 - (NSRect)orbDockBase {
   const NSRect work = _screen.visibleFrame;
   NSRect base = FrameFor(*_spec, _screen, false, 0, {});
+  if (_composerEnabled && !_attentionOnly) {
+    base.origin.y = NSMaxY(base) - kComposerEarHeight;
+    base.size.height = kComposerEarHeight;
+  }
   const CGFloat travel = std::max(0., NSHeight(work) - NSHeight(base));
   const CGFloat offset = _orbDock
                              ? *_orbDock * travel
@@ -969,6 +973,9 @@ void NoteAssistMenuOpen(bool open);
                             28 * std::min<NSUInteger>(_notchRuns.count, 4));
     const CGFloat width = _runLabelOpen ? 238 : NSWidth(base);
     return AnchorTopRight(ear, NSMakeSize(width, height), work);
+  }
+  if (_composerEnabled && !_attentionOnly && _notchCount.intValue > 0) {
+    return AnchorTopRight(ear, NSMakeSize(NSWidth(base), kOrbHeight), work);
   }
   return base;
 }
@@ -1120,26 +1127,22 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)applyOrbComposer:(const base::DictValue&)presentation {
   const auto enabled = presentation.FindBool("enabled");
-  const auto open = presentation.FindBool("open");
-  const auto voice = presentation.FindBool("voice");
-  const auto* mode = presentation.FindString("mode");
-  if (!enabled || !open || !voice || !mode ||
-      (*mode != "go" && *mode != "do" && *mode != "teach")) {
+  const auto dictate = presentation.FindBool("dictate");
+  const auto active = presentation.FindBool("active");
+  const auto speaking = presentation.FindBool("speaking");
+  if (!enabled || !dictate || !active || !speaking) {
     return;
   }
-  const BOOL wasOpen = _composerOpen;
+  const BOOL enabledChanged = _composerEnabled != *enabled;
   _composerEnabled = *enabled;
-  _composerOpen = *enabled && *open;
-  if (_composerOpen && !wasOpen) {
-    // Keep the helper window and existing drawers alive behind the composer.
-    [_panel orderOut:nil];
-  } else if (wasOpen && !_composerOpen && _browserPresented && _wantsVisible) {
-    [self show];
+  if (enabledChanged) {
+    [self presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
   }
   NSDictionary* state = @{
     @"enabled" : @(_composerEnabled),
-    @"mode" : base::SysUTF8ToNSString(*mode),
-    @"voice" : @(*voice),
+    @"dictate" : @(*dictate),
+    @"active" : @(*active),
+    @"speaking" : @(*speaking),
   };
   if (![_latest[@"orb://composer"] isEqual:state]) {
     [self acceptBrowserEvent:@"orb://composer" payload:state];
@@ -1245,7 +1248,7 @@ void NoteAssistMenuOpen(bool open);
     return;
   }
   _wantsVisible = YES;
-  if (!_committed || _disposed || _composerOpen) {
+  if (!_committed || _disposed) {
     return;
   }
   _panel.level = _spec->kind == Kind::kHud && _expanded ? NSNormalWindowLevel
@@ -2050,7 +2053,8 @@ void NoteAssistMenuOpen(bool open);
       return nil;
     }
     _subscriptions[handler] = event;
-    if ([event isEqualToString:@"app-theme-changed"]) {
+    if ([event isEqualToString:@"app-theme-changed"] ||
+        [event isEqualToString:@"orb://composer"]) {
       id retained = _latest[event];
       if (retained) {
         [self sendEvent:event payload:retained];
@@ -2322,19 +2326,27 @@ void NoteAssistMenuOpen(bool open);
         _reducedMotion = reduced.boolValue;
         return NSNull.null;
       }
+      if ([command isEqualToString:@"composer_toggle_voice"]) {
+        if (!_composerEnabled || !_emitEvent || !_browserPresented ||
+            !_committed || _disposed || !_panel.visible || _attentionOnly ||
+            args.count != 0) {
+          return nil;
+        }
+        auto payload =
+            base::DictValue().Set("lease", base::SysNSStringToUTF8(_lease));
+        [self addOrbComposerAnchor:payload];
+        YieldToBrowser();
+        _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                        "desktop.composer.open", std::move(payload)});
+        return NSNull.null;
+      }
       if ([command isEqualToString:@"orb_toggle_voice_drawer"] ||
           [command isEqualToString:@"notch_show_runs"] ||
           [command isEqualToString:@"notch_set_inbox_open"]) {
         _runLabelOpen = NO;
         if ([command isEqualToString:@"orb_toggle_voice_drawer"]) {
-          if (_composerEnabled && _emitEvent && _browserPresented &&
-              _committed && !_disposed && _panel.visible && args.count == 0) {
-            auto payload =
-                base::DictValue().Set("lease", base::SysNSStringToUTF8(_lease));
-            [self addOrbComposerAnchor:payload];
-            _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
-                            "desktop.composer.open", std::move(payload)});
-            return NSNull.null;
+          if (_composerEnabled) {
+            return nil;
           }
           _voiceDrawer = !_voiceDrawer;
           _inboxOpen = _runsOpen = NO;
@@ -3719,44 +3731,6 @@ Message HandleSurfaceRequest(
       request.name == kAssistConfigResultEvent ||
       request.name == kAssistDataResultEvent) {
     return FinishAssistBrowserReply(request);
-  }
-
-  if (request.name == "desktop.hud_open") {
-    const auto* hud_lease = params.FindString("lease");
-    if (!params.FindBool("enabled").value_or(false)) {
-      return {Message::Kind::kResult, request.id, {},
-              base::DictValue().Set("ok", false).Set("reason", "disabled")};
-    }
-    if (!hud_lease || !ValidLease(*hud_lease) || NSScreen.screens.count == 0) {
-      return Failure(request, "desktop_body_or_display_unavailable");
-    }
-    NSString* lease_text = base::SysUTF8ToNSString(*hud_lease);
-    MagicanDesktopSurface* hud = Surfaces()[@"overlay"];
-    if (hud && ![hud.lease isEqualToString:lease_text]) {
-      return Failure(request, "surface_owned");
-    }
-    if (!hud) {
-      auto acquire = base::DictValue()
-                         .Set("label", "overlay")
-                         .Set("lease", *hud_lease)
-                         .Set("hidden", false);
-      auto result = HandleSurfaceRequest(
-          {Message::Kind::kRequest, request.id, "surface.acquire",
-           std::move(acquire)},
-          emit_state, emit_event);
-      if (result.kind != Message::Kind::kResult) {
-        return result;
-      }
-      hud = Surfaces()[@"overlay"];
-    } else {
-      hud.browserPresented = YES;
-      [hud show];
-    }
-    if (!hud) {
-      return Failure(request, "surface_unavailable");
-    }
-    return {Message::Kind::kResult, request.id, {},
-            base::DictValue().Set("ok", true)};
   }
 
   const bool picker = request.name == "desktop.screen_picker_open";

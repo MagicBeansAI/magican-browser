@@ -22,4 +22,8 @@ bool ComposerPanelPrefersReducedMotion() {
   return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
+bool ComposerPanelPrimaryButtonDown() {
+  return NSEvent.pressedMouseButtons & 1;
+}
+
 }  // namespace magican::shell

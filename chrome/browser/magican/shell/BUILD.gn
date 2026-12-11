@@ -270,6 +270,7 @@ source_set("unit_tests") {
     "//chrome/browser:magican_url",
     "//base/test:test_support",
     "//chrome/common:magican_ui_origin",
+    "//chrome/common:mojo_bindings",
     "//testing/gmock",
     "//testing/gtest",
     "//ui/gfx:test_support",

@@ -151,11 +151,11 @@ void VoiceGestureTap::Apply(const AssistTapResult& result) {
       menu_schedule_.Disarm();
       menu_.Stop();
       break;
-    case AssistTapRequest::kOpenHud:
+    case AssistTapRequest::kToggleComposerVoice:
       menu_schedule_.Disarm();
       menu_.Stop();
       if (assist_emit_) {
-        assist_emit_.Run(AssistOpen::kHud);
+        assist_emit_.Run(AssistOpen::kComposerVoice);
       }
       break;
     case AssistTapRequest::kNone:

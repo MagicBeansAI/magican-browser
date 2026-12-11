@@ -36,7 +36,7 @@ AssistTapResult AssistTapRecognizer::OnOptionDown(base::TimeTicks now) {
   AssistTapResult result;
   // A new press cancels a pending menu before this release is classified.
   // A hold that never saw its release is cancelled too. The double-tap
-  // window stays, so this down can still complete a HUD.
+  // window stays, so this down can still start Composer voice.
   if (std::exchange(engaged_, false)) {
     result.voice = VoiceGesture::kCancel;
   }
@@ -77,14 +77,14 @@ AssistTapResult AssistTapRecognizer::OnOptionUp(base::TimeTicks now) {
     last_short_release_.reset();
     return result;
   }
-  // Suppression blocks the menu only. The HUD still answers a second tap,
-  // which is why the double-tap check comes first.
+  // Suppression blocks the menu only. Composer voice still answers a second
+  // tap, which is why the double-tap check comes first.
   if (last_short_release_ &&
       now - *last_short_release_ <= kAssistDoubleTapWindow) {
     last_short_release_.reset();
     menu_pending_ = false;
-    suppress_until_ = now + kAssistHudSuppression;
-    result.assist = AssistTapRequest::kOpenHud;
+    suppress_until_ = now + kAssistVoiceSuppression;
+    result.assist = AssistTapRequest::kToggleComposerVoice;
     return result;
   }
   last_short_release_ = now;

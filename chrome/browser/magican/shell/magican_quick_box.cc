@@ -5,7 +5,6 @@
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 
 #include <algorithm>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -17,6 +16,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/magican/composer/composer_document.h"
@@ -34,9 +34,13 @@
 #include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "chrome/common/pref_names.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/permissions/permission_request_manager.h"
+#include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "content/public/browser/file_select_listener.h"
+#include "content/public/browser/keyboard_event_processing_result.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
@@ -44,6 +48,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
@@ -71,6 +76,7 @@ namespace {
 constexpr int kStageWidth = 1000;
 constexpr int kStageHeight = 760;
 constexpr int kComposerExpandedWidth = 720;
+constexpr int kComposerGoRestWidth = 800;
 constexpr int kComposerGoExpandedWidth = 840;
 constexpr int kComposerGutter = 16;
 constexpr int kComposerRestHeight = 56;
@@ -84,27 +90,30 @@ gfx::Rect CursorWorkArea() {
                 : gfx::Rect(kStageWidth, kStageHeight);
 }
 
-std::pair<gfx::Rect, gfx::Point> ComposerPlacement(
-    std::optional<gfx::Point> requested_anchor) {
-  const gfx::Rect work = CursorWorkArea();
+display::Display ComposerDisplay(std::optional<gfx::Point> ear_anchor) {
+  auto* screen = display::Screen::Get();
+  if (!screen) {
+    display::Display fallback;
+    fallback.set_work_area(gfx::Rect(kStageWidth, kStageHeight));
+    return fallback;
+  }
 #if BUILDFLAG(IS_MAC)
-  if (!requested_anchor) {
+  if (!ear_anchor) {
     if (auto status = helpers::GetOrbTrayStatus();
         status && status->composer_anchor) {
-      requested_anchor.emplace(status->composer_anchor->x,
-                               status->composer_anchor->y);
-    }
-  }
-  if (auto* screen = display::Screen::Get(); screen && requested_anchor) {
-    const gfx::Point anchor = *requested_anchor;
-    const gfx::Point ear_pixel(anchor.x() - 1, anchor.y());
-    const auto display = screen->GetDisplayNearestPoint(ear_pixel);
-    if (display.bounds().Contains(ear_pixel)) {
-      return {display.work_area(), anchor};
+      ear_anchor.emplace(status->composer_anchor->x,
+                         status->composer_anchor->y);
     }
   }
 #endif
-  return {work, gfx::Point(work.right(), work.y() + 18)};
+  if (ear_anchor) {
+    const gfx::Point ear_pixel(ear_anchor->x() - 1, ear_anchor->y());
+    const auto display = screen->GetDisplayNearestPoint(ear_pixel);
+    if (display.bounds().Contains(ear_pixel)) {
+      return display;
+    }
+  }
+  return screen->GetDisplayNearestPoint(screen->GetCursorScreenPoint());
 }
 
 // Percent of the work area the stage may use.
@@ -200,9 +209,7 @@ MagicanQuickBox::MagicanQuickBox(Profile* profile)
                         profile && profile->IsRegularProfile() &&
                         !profile->IsOffTheRecord()),
       composer_mode_(composer_enabled_),
-      composer_mode_label_(mojom::ComposerMode::kGo),
-      composer_motion_(mojom::ComposerMotion::kFull),
-      composer_face_(mojom::ComposerPanelFace::kTyping) {}
+      composer_motion_(mojom::ComposerMotion::kFull) {}
 
 // static
 MagicanQuickBox* MagicanQuickBox::FromWebContents(
@@ -248,7 +255,7 @@ bool MagicanQuickBox::AllowNavigation(content::NavigationHandle& handle,
 }
 
 MagicanQuickBox::~MagicanQuickBox() {
-  PublishComposerEar(false);
+  PublishComposerVoice(composer_dictate_, false, false);
   weak_factory_.InvalidateWeakPtrs();
   widget_observation_.Reset();
   if (web_view_) {
@@ -282,26 +289,55 @@ bool MagicanQuickBox::Toggle(base::OnceClosure on_load_failure) {
 }
 
 bool MagicanQuickBox::Show() {
-  if (composer_enabled_ && !composer_mode_ && !IsShowing()) {
-    ResetWebContents();
-    composer_mode_ = true;
+#if BUILDFLAG(IS_MAC)
+  if (!composer_enabled_) {
+    return false;
   }
+#endif
   return ShowBox();
 }
 
-void MagicanQuickBox::ShowFromEar(const gfx::Point& anchor) {
-  if (composer_enabled_ && !IsShowing() && !composer_pending_) {
-    next_composer_anchor_ = anchor;
-    Show();
-    next_composer_anchor_.reset();
+void MagicanQuickBox::PrepareVoiceEar() {
+  if (composer_enabled_ && !web_contents_) {
+    EnsureWebContents();
   }
+}
+
+void MagicanQuickBox::ToggleVoice(std::optional<gfx::Point> anchor) {
+  if (!composer_enabled_ || FileChooserBlocksHide()) {
+    return;
+  }
+  const auto reason = mojom::ComposerFocusReason::kTogglePanelMic;
+  if (IsShowing() && !composer_dismiss_timer_.IsRunning()) {
+    widget_->Activate();
+    web_contents_->Focus();
+    SendComposerGesture(reason);
+    return;
+  }
+  if (pending_composer_gesture_ == reason) {
+    pending_composer_gesture_.reset();
+    return;
+  }
+  pending_composer_gesture_ = reason;
+  if (IsShowing()) {
+    Show();
+    if (pending_composer_gesture_ == reason) {
+      pending_composer_gesture_.reset();
+      SendComposerGesture(reason);
+    }
+    return;
+  }
+  next_composer_anchor_ = anchor;
+  if (!Show()) {
+    pending_composer_gesture_.reset();
+  }
+  next_composer_anchor_.reset();
 }
 
 bool MagicanQuickBox::ShowBox() {
   if (composer_mode_ && composer_pending_) {
     return true;
   }
-  ++show_generation_;
   // The signed overlay is lane H. The session still records the show, and
   // the stub declines that window. This panel is the browser presentation.
   if (hud_session_ &&
@@ -317,7 +353,6 @@ bool MagicanQuickBox::ShowBox() {
       if (composer_dismiss_timer_.IsRunning()) {
         composer_dismiss_timer_.Stop();
         AnimateComposer(/*opening=*/true);
-        PublishComposerEar(true);
 #if BUILDFLAG(IS_MAC)
         composer_pointer_timer_.Start(FROM_HERE, base::Milliseconds(16), this,
                                       &MagicanQuickBox::UpdateComposerPointer);
@@ -325,15 +360,14 @@ bool MagicanQuickBox::ShowBox() {
       }
       widget_->Activate();
       web_contents_->Focus();
-      composer::RequestComposerFocus(*web_contents_,
-                                     mojom::ComposerFocusReason::kSummon);
+      if (!pending_composer_gesture_) {
+        composer::RequestComposerFocus(*web_contents_,
+                                       mojom::ComposerFocusReason::kSummon);
+      }
       return true;
     }
     composer_dismiss_timer_.Stop();
-    auto [area, anchor] =
-        ComposerPlacement(std::exchange(next_composer_anchor_, std::nullopt));
-    composer_work_area_ = area;
-    composer_anchor_ = anchor;
+    PlaceComposer();
     composer_pending_ = true;
     EnsureWebContents();
     if (reload_on_show_) {
@@ -369,9 +403,12 @@ bool MagicanQuickBox::ShowBox() {
 }
 
 void MagicanQuickBox::Hide() {
-  ++show_generation_;
+  HideWithDraft(/*preserve_draft=*/false);
+}
+
+void MagicanQuickBox::HideWithDraft(bool preserve_draft) {
   composer_dismiss_timer_.Stop();
-  ClearComposerPresentation();
+  ClearComposerPresentation(preserve_draft);
   on_load_failure_.Reset();
   if (hud_session_) {
     hud_session_->Hide();
@@ -404,6 +441,7 @@ void MagicanQuickBox::OpenInBrowser(const GURL& url) {
 }
 
 uint64_t MagicanQuickBox::OnFileChooserOpened() {
+  SettleComposerPosition(/*reset=*/false);
   ++file_chooser_generation_;
   file_chooser_open_ = true;
   // A refusal leaves the local flag, which already blocks auto-hide.
@@ -528,6 +566,33 @@ void MagicanQuickBox::CloseContents(content::WebContents* source) {
                                 weak_factory_.GetWeakPtr()));
 }
 
+content::KeyboardEventProcessingResult MagicanQuickBox::PreHandleKeyboardEvent(
+    content::WebContents* source,
+    const input::NativeWebKeyboardEvent& event) {
+  using Result = content::KeyboardEventProcessingResult;
+#if BUILDFLAG(IS_MAC)
+  using Event = blink::WebInputEvent;
+  if (source == web_contents_.get() && composer_mode_ &&
+      event.windows_key_code == ui::VKEY_K) {
+    if (event.GetType() == Event::Type::kKeyUp) {
+      if (std::exchange(composer_command_key_down_, false)) {
+        return Result::HANDLED;
+      }
+    } else if (composer_command_key_down_) {
+      return Result::HANDLED;
+    } else if ((event.GetType() == Event::Type::kRawKeyDown ||
+                event.GetType() == Event::Type::kKeyDown) &&
+               (event.GetModifiers() & Event::kInputModifiers) ==
+                   Event::kMetaKey &&
+               SendComposerGesture(mojom::ComposerFocusReason::kCommand)) {
+      composer_command_key_down_ = true;
+      return Result::HANDLED;
+    }
+  }
+#endif
+  return Result::NOT_HANDLED;
+}
+
 bool MagicanQuickBox::HandleKeyboardEvent(
     content::WebContents* source,
     const input::NativeWebKeyboardEvent& event) {
@@ -642,7 +707,7 @@ void MagicanQuickBox::DidStartNavigation(content::NavigationHandle* handle) {
     composer_pending_ = true;
     composer::SetPanelComposerVisible(*web_contents_, false);
     composer_pointer_timer_.Stop();
-    PublishComposerEar(false);
+    PublishComposerVoice(composer_dictate_, false, false);
     widget_->Hide();
     composer_ready_timeout_.Start(FROM_HERE, kComposerReadyTimeout, this,
                                   &MagicanQuickBox::OnHudLoadFailure);
@@ -707,26 +772,8 @@ void MagicanQuickBox::PrimaryMainFrameRenderProcessGone(
 
 void MagicanQuickBox::OnHudLoadFailure() {
   auto fallback = std::move(on_load_failure_);
-  const bool try_legacy_hud =
-      composer_mode_ && (composer_pending_ || IsShowing());
   Hide();
   reload_on_show_ = true;
-  if (try_legacy_hud) {
-    // Retire the failed document after its navigation or Mojo callback
-    // returns. A newer summon cancels this queued fallback.
-    const uint64_t generation = show_generation_;
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(
-            [](base::WeakPtr<MagicanQuickBox> box, uint64_t generation,
-               base::OnceClosure callback) {
-              if (box && box->show_generation_ == generation) {
-                box->FinishComposerFallback(std::move(callback));
-              }
-            },
-            weak_factory_.GetWeakPtr(), generation, std::move(fallback)));
-    return;
-  }
   if (fallback) {
     // Avoid presenting a Cocoa menu from inside a WebContents callback.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
@@ -736,14 +783,18 @@ void MagicanQuickBox::OnHudLoadFailure() {
 
 void MagicanQuickBox::OnWidgetActivationChanged(views::Widget* widget,
                                                 bool active) {
+  composer_deactivation_timer_.Stop();
   if (active || FileChooserBlocksHide()) {
     return;
   }
-  // Click-outside dismiss, as Desktop's HUD does. Activation can flicker
-  // while the window is reordered, so check again after this event.
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&MagicanQuickBox::HideIfInactive,
-                                weak_factory_.GetWeakPtr()));
+  SettleComposerPosition(/*reset=*/false);
+  // The nonactivating helper can borrow key status on a voice-ear click.
+  // Give its leased stop request time to arrive, then dismiss if the panel
+  // is still inactive. Other click-outside dismissals run on the next turn.
+  composer_deactivation_timer_.Start(
+      FROM_HERE,
+      composer_voice_active_ ? base::Milliseconds(200) : base::TimeDelta(),
+      this, &MagicanQuickBox::HideIfInactive);
 }
 
 void MagicanQuickBox::OnWidgetDestroying(views::Widget* widget) {
@@ -754,7 +805,6 @@ void MagicanQuickBox::OnWidgetDestroying(views::Widget* widget) {
   if (widget != widget_.get()) {
     return;
   }
-  ++show_generation_;
   composer_dismiss_timer_.Stop();
   ClearComposerPresentation();
   on_load_failure_.Reset();
@@ -774,8 +824,10 @@ void MagicanQuickBox::EnsureWebContents() {
     return;
   }
   content::WebContents::CreateParams params(profile_.get());
-  // The page detects the box by window.name (hudWindow.ts).
-  params.main_frame_name = kFrameName;
+  // The non-Mac HUD detects its floating host by window.name.
+  if (!composer_mode_) {
+    params.main_frame_name = kFrameName;
+  }
   web_contents_ = content::WebContents::Create(params);
   web_contents_->SetDelegate(this);
   QuickBoxTag::CreateForWebContents(web_contents_.get(),
@@ -785,7 +837,7 @@ void MagicanQuickBox::EnsureWebContents() {
   // hosts it (permission_prompt_base_view.cc).
   permissions::PermissionRequestManager::CreateForWebContents(
       web_contents_.get());
-  // /hud draws its own rounded panel on a transparent stage.
+  // The document draws its own rounded panel on a transparent stage.
   views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
       web_contents_.get(), SK_ColorTRANSPARENT);
   Observe(web_contents_.get());
@@ -799,7 +851,8 @@ void MagicanQuickBox::EnsureWebContents() {
                             weak_factory_.GetWeakPtr()),
         base::BindRepeating(&MagicanQuickBox::OnComposerHeight,
                             weak_factory_.GetWeakPtr()),
-        base::BindRepeating([](bool) {}),
+        base::BindRepeating(&MagicanQuickBox::OnComposerExpanded,
+                            weak_factory_.GetWeakPtr()),
         base::BindRepeating(&MagicanQuickBox::OnComposerEnvelope,
                             weak_factory_.GetWeakPtr()),
         base::BindRepeating(
@@ -808,7 +861,9 @@ void MagicanQuickBox::EnsureWebContents() {
                          : mojom::ComposerPanelRoom::New();
             },
             weak_factory_.GetWeakPtr()),
-        base::BindRepeating(&MagicanQuickBox::OnComposerFace,
+        base::BindRepeating(&MagicanQuickBox::AdjustComposerPosition,
+                            weak_factory_.GetWeakPtr()),
+        base::BindRepeating(&MagicanQuickBox::PublishComposerVoice,
                             weak_factory_.GetWeakPtr()),
         base::BindRepeating(&MagicanQuickBox::OnComposerRegions,
                             weak_factory_.GetWeakPtr()),
@@ -887,12 +942,18 @@ void MagicanQuickBox::EnsureWidget() {
 }
 
 void MagicanQuickBox::LoadBoxDocument() {
+  composer_expanded_ = false;
+  composer_command_key_down_ = false;
   reload_on_show_ = false;
   composer_ready_ = false;
   ResetComposerGeometry();
   composer_height_ = 0;
-  content::NavigationController::LoadURLParams load_params{
-      GURL(composer_mode_ ? composer::kComposerUrl : kHudUrl)};
+#if BUILDFLAG(IS_MAC)
+  const GURL url(composer::kComposerUrl);
+#else
+  const GURL url(composer_mode_ ? composer::kComposerUrl : kHudUrl);
+#endif
+  content::NavigationController::LoadURLParams load_params(url);
   load_params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
   web_contents_->GetController().LoadURLWithParams(load_params);
 }
@@ -911,12 +972,12 @@ void MagicanQuickBox::PresentComposerIfReady() {
   widget_->Activate();
   web_contents_->Focus();
   composer::SetPanelComposerVisible(*web_contents_, true);
-  composer::RequestComposerFocus(*web_contents_,
-                                 mojom::ComposerFocusReason::kSummon);
-  PublishComposerEar(true);
   if (pending_composer_gesture_) {
     SendComposerGesture(
         *std::exchange(pending_composer_gesture_, std::nullopt));
+  } else {
+    composer::RequestComposerFocus(*web_contents_,
+                                   mojom::ComposerFocusReason::kSummon);
   }
 #if BUILDFLAG(IS_MAC)
   composer_pointer_timer_.Start(FROM_HERE, base::Milliseconds(16), this,
@@ -942,22 +1003,23 @@ bool MagicanQuickBox::SendComposerGesture(mojom::ComposerFocusReason reason) {
     pending_composer_gesture_.reset();
     return false;
   }
-  return ComposerIsInteractive() && web_contents_ &&
+  // During an ear click AppKit may still be returning key status. Deliver
+  // the stop to the visible document. A new microphone request still goes
+  // through RequestMediaAccessPermission's interactive-panel check.
+  return web_contents_ &&
+         (ComposerIsInteractive() ||
+          (reason == mojom::ComposerFocusReason::kTogglePanelMic &&
+           IsShowing() && !composer_dismiss_timer_.IsRunning())) &&
          composer::RequestComposerFocus(*web_contents_, reason);
 }
 
-void MagicanQuickBox::PublishComposerEar(bool open) {
+void MagicanQuickBox::PublishComposerVoice(bool dictate,
+                                           bool active,
+                                           bool speaking) {
+  composer_dictate_ = dictate;
+  composer_voice_active_ = active;
 #if BUILDFLAG(IS_MAC)
-  if (!open && !composer_ear_open_) {
-    return;
-  }
-  composer_ear_open_ = open;
-  const std::string_view mode =
-      composer_mode_label_ == mojom::ComposerMode::kTeach ? "teach"
-      : composer_mode_label_ == mojom::ComposerMode::kDo  ? "do"
-                                                          : "go";
-  helpers::SetOrbComposerPresentation(
-      open, mode, composer_face_ != mojom::ComposerPanelFace::kTyping);
+  helpers::SetOrbComposerVoice(dictate, active, speaking);
 #endif
 }
 
@@ -974,27 +1036,26 @@ void MagicanQuickBox::AnimateComposer(bool opening) {
     (opening => {
       const root = document.documentElement;
       const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const expanded = {opacity: 1, transform: 'none', clipPath: 'inset(0)'};
+      const expanded = {opacity: 1, transform: 'none'};
       const tucked = reduced ? {opacity: 0} : {
         opacity: 0,
-        transform: 'translateX(26px) scale(.86, .9)',
-        clipPath: 'inset(0 0 0 calc(100% - 44px) round 26px)',
+        transform: 'translateY(6px) scale(.94)',
       };
-      const current = root.getAnimations().find(a => a.id === 'magican-ear');
+      const current = root.getAnimations().find(a => a.id === 'magican-composer-panel');
       let first = opening ? tucked : expanded;
       if (current) {
         const style = getComputedStyle(root);
-        first = {opacity: style.opacity, transform: style.transform, clipPath: style.clipPath};
+        first = {opacity: style.opacity, transform: style.transform};
         current.cancel();
       }
       if (!reduced && __STILL__) return;
-      root.style.transformOrigin = 'right __ANCHOR__px';
+      root.style.transformOrigin = '50% __ANCHOR__px';
       const animation = root.animate([first, opening ? expanded : tucked], {
-        duration: reduced ? 120 : (__CALM__ ? 256 : 512),
+        duration: reduced ? 120 : (__CALM__ ? 160 : 260),
         easing: 'cubic-bezier(.2,.9,.25,1)',
         fill: opening ? 'none' : 'forwards',
       });
-      animation.id = 'magican-ear';
+      animation.id = 'magican-composer-panel';
     })(__OPEN__)
   )JS";
   std::u16string script(kAnimation);
@@ -1020,14 +1081,15 @@ void MagicanQuickBox::DismissComposer() {
        ComposerPanelPrefersReducedMotion())) {
     if (!composer_dismiss_timer_.IsRunning()) {
       composer_pointer_timer_.Stop();
+      composer_drag_.reset();
       SetComposerPanelIgnoresMouse(*widget_, true);
       AnimateComposer(/*opening=*/false);
       composer_dismiss_timer_.Start(
           FROM_HERE,
           base::Milliseconds(ComposerPanelPrefersReducedMotion() ? 120
                              : composer_motion_ == mojom::ComposerMotion::kCalm
-                                 ? 256
-                                 : 512),
+                                 ? 160
+                                 : 260),
           this, &MagicanQuickBox::Hide);
     }
     return;
@@ -1053,6 +1115,13 @@ void MagicanQuickBox::OnComposerHeight(uint32_t height) {
   OnComposerEnvelope(height, 0);
 }
 
+void MagicanQuickBox::OnComposerExpanded(bool expanded) {
+  if ((composer_pending_ || IsShowing()) &&
+      !composer_dismiss_timer_.IsRunning()) {
+    composer_expanded_ = expanded;
+  }
+}
+
 void MagicanQuickBox::OnComposerEnvelope(uint32_t height, uint32_t above) {
   if (!composer_ready_ || !height || above >= height ||
       height > kComposerMaxEnvelope) {
@@ -1070,39 +1139,119 @@ mojom::ComposerPanelRoomPtr MagicanQuickBox::GetComposerRoom() const {
   const int above = std::max(0, composer_anchor_.y() - composer_work_area_.y());
   const int below =
       std::max(0, composer_work_area_.bottom() - composer_anchor_.y());
-  // Reserve space for the compact capsule, minimum attached sheet and gap.
-  constexpr int kMinimumRoomBelow = 384;
+  const int below_center = composer_anchor_.y() - CenteredComposerAnchor().y();
   return mojom::ComposerPanelRoom::New(
-      above, below, below < kMinimumRoomBelow && above > below);
+      above, below, below_center > composer_work_area_.height() * 12 / 100);
 }
 
 void MagicanQuickBox::OnComposerMode(mojom::ComposerMode mode,
                                      mojom::ComposerMotion motion) {
   composer_motion_ = motion;
-  if (mode == mojom::ComposerMode::kGo || mode == mojom::ComposerMode::kDo ||
-      mode == mojom::ComposerMode::kTeach) {
-    if ((composer_pending_ || IsShowing()) &&
-        !composer_dismiss_timer_.IsRunning()) {
-      composer_go_ = mode == mojom::ComposerMode::kGo;
-      if (composer_mode_label_ != mode) {
-        composer_mode_label_ = mode;
-        if (IsShowing()) {
-          PublishComposerEar(true);
-        }
-      }
-    }
+  if ((composer_pending_ || IsShowing()) &&
+      !composer_dismiss_timer_.IsRunning()) {
+    composer_go_ = mode == mojom::ComposerMode::kGo;
   }
   // The settled envelope for this mode applies the new width and height
   // together. The document animates within that one window resize.
 }
 
-void MagicanQuickBox::OnComposerFace(mojom::ComposerPanelFace face) {
-  if (!IsShowing() || composer_dismiss_timer_.IsRunning() ||
-      composer_face_ == face) {
+void MagicanQuickBox::PlaceComposer() {
+  const auto display =
+      ComposerDisplay(std::exchange(next_composer_anchor_, std::nullopt));
+  composer_work_area_ = display.work_area();
+  if (composer_work_area_.IsEmpty()) {
+    composer_work_area_ = gfx::Rect(kStageWidth, kStageHeight);
+  }
+  composer_display_id_ =
+      display.is_valid() ? std::optional(display.id()) : std::nullopt;
+  composer_anchor_ = CenteredComposerAnchor();
+#if BUILDFLAG(IS_MAC)
+  if (composer_display_id_) {
+    const auto& offsets =
+        profile_->GetPrefs()->GetDict(prefs::kMagicanComposerPanelOffset);
+    if (const auto* offset =
+            offsets.FindDict(base::NumberToString(*composer_display_id_))) {
+      const int width = composer_work_area_.width();
+      const int height = composer_work_area_.height();
+      composer_anchor_.Offset(
+          std::clamp(offset->FindInt("x").value_or(0), -width, width),
+          std::clamp(offset->FindInt("y").value_or(0), -height, height));
+    }
+  }
+#endif
+  composer_anchor_ = ClampComposerAnchor(composer_anchor_);
+}
+
+gfx::Point MagicanQuickBox::CenteredComposerAnchor() const {
+  gfx::Point centre = composer_work_area_.CenterPoint();
+  centre.Offset(0, -kComposerRestHeight / 2);
+  return centre;
+}
+
+gfx::Point MagicanQuickBox::ClampComposerAnchor(gfx::Point anchor) const {
+  const int width = ComposerTargetWidth();
+  return gfx::Point(
+      std::clamp(anchor.x(), composer_work_area_.x() + width / 2,
+                 composer_work_area_.right() - (width - width / 2)),
+      std::clamp(
+          anchor.y(), composer_work_area_.y(),
+          composer_work_area_.bottom() -
+              std::min(kComposerRestHeight, composer_work_area_.height())));
+}
+
+void MagicanQuickBox::AdjustComposerPosition(bool reset) {
+#if BUILDFLAG(IS_MAC)
+  if (!ComposerIsInteractive() || FileChooserBlocksHide() ||
+      composer::IsComposerMenuShowing(*web_contents_)) {
     return;
   }
-  composer_face_ = face;
-  PublishComposerEar(true);
+  if (reset) {
+    composer_anchor_ = ClampComposerAnchor(CenteredComposerAnchor());
+    SettleComposerPosition(/*reset=*/true);
+    return;
+  }
+  auto* screen = display::Screen::Get();
+  if (!screen || composer_drag_ || !ComposerPanelPrimaryButtonDown() ||
+      composer_regions_.empty()) {
+    return;
+  }
+  const gfx::Point cursor = screen->GetCursorScreenPoint();
+  const auto window = widget_->GetWindowBoundsInScreen();
+  const gfx::Point local(cursor.x() - window.x(), cursor.y() - window.y());
+  // The first reported region is the capsule. Only a press on its grip starts
+  // a native drag; the renderer cannot specify a screen position.
+  const auto& capsule = composer_regions_.front();
+  const gfx::Rect grip(capsule.CenterPoint().x() - 32, capsule.y(), 64, 14);
+  if (grip.Contains(local)) {
+    composer_drag_ = ComposerDrag{cursor, composer_anchor_};
+  }
+#endif
+}
+
+void MagicanQuickBox::SettleComposerPosition(bool reset) {
+#if BUILDFLAG(IS_MAC)
+  const bool persist = reset || (composer_drag_ && composer_drag_->moved);
+  composer_drag_.reset();
+  if (!persist) {
+    return;
+  }
+  if (composer_display_id_) {
+    ScopedDictPrefUpdate offsets(profile_->GetPrefs(),
+                                 prefs::kMagicanComposerPanelOffset);
+    const auto key = base::NumberToString(*composer_display_id_);
+    if (reset) {
+      offsets->Remove(key);
+    } else {
+      const auto offset = composer_anchor_ - CenteredComposerAnchor();
+      offsets->Set(key,
+                   base::DictValue().Set("x", offset.x()).Set("y", offset.y()));
+    }
+  }
+  ApplyBounds();
+  if (web_contents_) {
+    composer::PublishPanelRoom(*web_contents_, GetComposerRoom());
+  }
+#endif
 }
 
 void MagicanQuickBox::OnComposerRegions(
@@ -1133,6 +1282,19 @@ void MagicanQuickBox::UpdateComposerPointer() {
     return;
   }
   const gfx::Point cursor = screen->GetCursorScreenPoint();
+  if (composer_drag_) {
+    const auto delta = cursor - composer_drag_->pointer;
+    if (delta.LengthSquared() >= 9 || composer_drag_->moved) {
+      composer_drag_->moved = true;
+      composer_anchor_ = ClampComposerAnchor(composer_drag_->anchor + delta);
+      ApplyBounds();
+    }
+    if (ComposerPanelPrimaryButtonDown()) {
+      return;
+    }
+    SettleComposerPosition(/*reset=*/false);
+    return;
+  }
   const gfx::Point local(cursor.x() - window.x(), cursor.y() - window.y());
   const bool hit = composer_got_regions_
                        ? std::ranges::any_of(composer_regions_,
@@ -1146,17 +1308,20 @@ void MagicanQuickBox::UpdateComposerPointer() {
 }
 
 void MagicanQuickBox::ResetComposerGeometry() {
+  composer_drag_.reset();
   composer_above_ = 0;
   composer_got_regions_ = false;
   composer_regions_.clear();
 }
 
 int MagicanQuickBox::ComposerTargetWidth() const {
-  const int requested =
-      composer_go_ ? kComposerGoExpandedWidth : kComposerExpandedWidth;
-  return std::min(requested,
-                  std::max(1, composer_anchor_.x() - composer_work_area_.x() -
-                                  kComposerGutter));
+  int requested = kComposerExpandedWidth;
+  if (composer_go_) {
+    requested =
+        composer_expanded_ ? kComposerGoExpandedWidth : kComposerGoRestWidth;
+  }
+  const int available = composer_work_area_.width() - 2 * kComposerGutter;
+  return std::min(requested, std::max(1, available));
 }
 
 void MagicanQuickBox::ApplyBounds() {
@@ -1215,29 +1380,23 @@ bool MagicanQuickBox::IsSurfaceFrame(content::RenderFrameHost* frame) const {
          IsComposerPath(frame->GetLastCommittedURL());
 }
 
-void MagicanQuickBox::FinishComposerFallback(
-    base::OnceClosure on_load_failure) {
-  ResetWebContents();
-  composer_mode_ = false;
-  on_load_failure_ = std::move(on_load_failure);
-  if (!ShowBox()) {
-    auto fallback = std::move(on_load_failure_);
-    if (fallback) {
-      std::move(fallback).Run();
-    }
+void MagicanQuickBox::ClearComposerPresentation(bool preserve_draft) {
+  if (!preserve_draft) {
+    composer_expanded_ = false;
   }
-}
-
-void MagicanQuickBox::ClearComposerPresentation() {
+  composer_command_key_down_ = false;
   composer_ready_timeout_.Stop();
+  composer_deactivation_timer_.Stop();
   composer_pointer_timer_.Stop();
+  composer_drag_.reset();
   pending_composer_gesture_.reset();
-  PublishComposerEar(false);
+  PublishComposerVoice(composer_dictate_, false, false);
   composer_pending_ = false;
   if (composer_mode_ && web_contents_) {
     composer::SetPanelComposerVisible(*web_contents_, false);
-    composer::RequestComposerFocus(*web_contents_,
-                                   mojom::ComposerFocusReason::kDismiss);
+    composer::RequestComposerFocus(
+        *web_contents_, preserve_draft ? mojom::ComposerFocusReason::kBlur
+                                       : mojom::ComposerFocusReason::kDismiss);
   }
 }
 
@@ -1272,7 +1431,7 @@ void MagicanQuickBox::HideIfInactive() {
     }
   }
   last_auto_hide_ = base::TimeTicks::Now();
-  Hide();
+  HideWithDraft(/*preserve_draft=*/composer_mode_);
 }
 
 void MagicanQuickBox::OnComposerMenuClosed() {
@@ -1332,17 +1491,20 @@ gfx::Rect MagicanQuickBox::ComputeBounds() const {
   if (composer_mode_ && !composer_work_area_.IsEmpty()) {
     const auto room = GetComposerRoom();
     const int above = std::min(composer_above_, static_cast<int>(room->above));
-    int below = std::max(1, composer_height_ - composer_above_);
+    const int below = std::clamp(composer_height_ - composer_above_, 1,
+                                 std::max(1, static_cast<int>(room->below)));
+    int height = above + below;
     int width = ComposerTargetWidth();
     if (file_chooser_open_) {
       const gfx::Size minimum = FileSelectHelper::GetMinimumWindowSize();
-      width = std::max(width, minimum.width());
-      below = std::max(below, minimum.height() - above);
+      width = std::min(work_area.width(), std::max(width, minimum.width()));
+      height = std::min(work_area.height(), std::max(height, minimum.height()));
     }
-    width = std::min(width, std::max(1, composer_anchor_.x() - work_area.x()));
-    below = std::min(below, std::max(1, static_cast<int>(room->below)));
-    return gfx::Rect(composer_anchor_.x() - width, composer_anchor_.y() - above,
-                     width, above + below);
+    const int left = std::clamp(composer_anchor_.x() - width / 2, work_area.x(),
+                                work_area.right() - width);
+    const int top = std::clamp(composer_anchor_.y() - above, work_area.y(),
+                               work_area.bottom() - height);
+    return gfx::Rect(left, top, width, height);
   }
   const int width =
       std::min(kStageWidth, work_area.width() * kMaxScreenPercent / 100);

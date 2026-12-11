@@ -117,8 +117,11 @@ constexpr char kInstall[] = R"js(
         return panel ? new Promise(resolve => invoke('getPanelRoom', resolve)) :
             Promise.resolve(null);
       },
-      reportPanelFace(face) {
-        if (panel) invoke('reportPanelFace', face);
+      adjustPanelPosition(reset) {
+        if (panel && typeof reset === 'boolean') invoke('adjustPanelPosition', reset);
+      },
+      reportPanelVoice(dictate, active, speaking) {
+        if (panel) invoke('reportPanelVoice', dictate, active, speaking);
       },
       reportDockWidth(width) {
         if (Number.isFinite(width) && width > 0 && width < 32768) {
@@ -137,6 +140,14 @@ constexpr char kInstall[] = R"js(
     return true;
   }
 )js";
+
+base::Value PanelRoomValue(const mojom::ComposerPanelRoom& room) {
+  base::DictValue result;
+  result.Set("above", static_cast<int>(room.above));
+  result.Set("below", static_cast<int>(room.below));
+  result.Set("opensAbove", room.opens_above);
+  return base::Value(std::move(result));
+}
 
 std::string_view SecurityName(mojom::ComposerSecurity security) {
   switch (security) {
@@ -169,6 +180,8 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
       return "dictate-stop";
     case mojom::ComposerFocusReason::kToggleVoice:
       return "toggle-voice";
+    case mojom::ComposerFocusReason::kTogglePanelMic:
+      return "toggle-panel-mic";
   }
 }
 
@@ -435,17 +448,16 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerPanelRoomPtr()));
     }
-  } else if (method == "reportPanelFace") {
-    std::string face;
-    if (!args->GetNext(&face)) {
-      return;
+  } else if (method == "adjustPanelPosition") {
+    bool reset;
+    if (args->GetNext(&reset)) {
+      host_->AdjustPanelPosition(reset);
     }
-    if (face == "typing") {
-      host_->ReportPanelFace(mojom::ComposerPanelFace::kTyping);
-    } else if (face == "voice") {
-      host_->ReportPanelFace(mojom::ComposerPanelFace::kVoice);
-    } else if (face == "audio-only") {
-      host_->ReportPanelFace(mojom::ComposerPanelFace::kAudioOnly);
+  } else if (method == "reportPanelVoice") {
+    bool dictate, active, speaking;
+    if (args->GetNext(&dictate) && args->GetNext(&active) &&
+        args->GetNext(&speaking)) {
+      host_->ReportPanelVoice(dictate, active, speaking);
     }
   } else if (method == "reportExpanded") {
     bool expanded;
@@ -570,11 +582,7 @@ void ComposerBindings::ResolvePanelRoom(v8::Global<v8::Function> reply,
     Call(reply, {}, base::Value());
     return;
   }
-  base::DictValue result;
-  result.Set("above", static_cast<int>(room->above));
-  result.Set("below", static_cast<int>(room->below));
-  result.Set("opensAbove", room->opens_above);
-  Call(reply, {}, base::Value(std::move(result)));
+  Call(reply, {}, PanelRoomValue(*room));
 }
 
 void ComposerBindings::ResolveSuggestions(
@@ -605,6 +613,10 @@ void ComposerBindings::ResolveSuggestions(
 void ComposerBindings::ResolveAccept(v8::Global<v8::Function> reply,
                                      bool accepted) {
   Call(reply, {}, base::Value(accepted));
+}
+
+void ComposerBindings::OnPanelRoom(mojom::ComposerPanelRoomPtr room) {
+  Call(listener_, "panelRoom", PanelRoomValue(*room));
 }
 
 void ComposerBindings::OnTabState(mojom::ComposerTabStatePtr state) {

@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 
 #include "chrome/browser/magican/shell/hud_session.h"
+#include "chrome/common/magican/composer.mojom.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::shell {
@@ -92,6 +93,50 @@ TEST(MagicanQuickBoxTest, PinsPackagedComposerDocument) {
       MagicanQuickBox::IsComposerPath(GURL("http://localhost:5173/composer")));
   EXPECT_FALSE(MagicanQuickBox::IsComposerPath(
       GURL("chrome-untrusted://magican-app/hud")));
+}
+
+TEST(MagicanQuickBoxTest, CentersAndClampsComposer) {
+  MagicanQuickBox box(nullptr);
+  box.composer_mode_ = true;
+  box.composer_work_area_ = gfx::Rect(-1000, 40, 1000, 800);
+  box.composer_anchor_ = box.CenteredComposerAnchor();
+  box.composer_height_ = 56;
+  EXPECT_EQ(gfx::Rect(-900, 412, 800, 56), box.ComputeBounds());
+  box.composer_expanded_ = true;
+  EXPECT_EQ(gfx::Rect(-920, 412, 840, 56), box.ComputeBounds());
+
+  // A lifted sheet reserves space above without moving the capsule.
+  box.composer_height_ = 286;
+  box.composer_above_ = 230;
+  EXPECT_EQ(gfx::Rect(-920, 182, 840, 286), box.ComputeBounds());
+
+  box.composer_anchor_ = box.ClampComposerAnchor(gfx::Point(-1100, 10));
+  EXPECT_EQ(gfx::Rect(-1000, 40, 840, 56), box.ComputeBounds());
+
+  // Narrow screens keep the 16 px gutters and clamp even the moved capsule.
+  box.composer_work_area_ = gfx::Rect(0, 0, 400, 300);
+  box.composer_above_ = 0;
+  box.composer_height_ = 56;
+  box.composer_anchor_ = box.ClampComposerAnchor(gfx::Point(420, 320));
+  EXPECT_EQ(gfx::Rect(32, 244, 368, 56), box.ComputeBounds());
+}
+
+TEST(MagicanQuickBoxTest, ComposerSheetOpensAboveWhenLow) {
+  MagicanQuickBox box(nullptr);
+  box.composer_work_area_ = gfx::Rect(100, 40, 1200, 800);
+  box.composer_anchor_ = box.CenteredComposerAnchor();
+  auto room = box.GetComposerRoom();
+  EXPECT_EQ(372u, room->above);
+  EXPECT_EQ(428u, room->below);
+  EXPECT_FALSE(room->opens_above);
+
+  box.composer_anchor_.Offset(0, 96);
+  EXPECT_FALSE(box.GetComposerRoom()->opens_above);
+  box.composer_anchor_.Offset(0, 1);
+  room = box.GetComposerRoom();
+  EXPECT_EQ(469u, room->above);
+  EXPECT_EQ(331u, room->below);
+  EXPECT_TRUE(room->opens_above);
 }
 
 }  // namespace magican::shell

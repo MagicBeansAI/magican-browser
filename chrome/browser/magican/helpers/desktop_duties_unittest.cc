@@ -76,6 +76,45 @@ TEST(DesktopDutiesTest, OrbTrayUsesTheSignedWindowAndItsCapabilities) {
                                     "orb-lease", true));
 }
 
+TEST(DesktopDutiesTest, ComposerVoiceAcceptsOnlyTheCurrentOrbLease) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("orb-lease", "");
+  int toggles = 0;
+  std::optional<OrbComposerAnchor> anchor;
+  RegisterDesktopShell({}, {});
+  PublishOrbTrayQueue(queue);
+  RegisterDesktopComposer(
+      base::BindLambdaForTesting([&](std::optional<OrbComposerAnchor> source) {
+        ++toggles;
+        anchor = source;
+      }));
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    RegisterDesktopComposer({});
+    RegisterDesktopShell({}, {});
+    PublishOrbTrayQueue(nullptr);
+  }));
+
+  auto request = base::DictValue()
+                     .Set("lease", "old-lease")
+                     .Set("anchor_x", 1234)
+                     .Set("anchor_y", 200);
+  DispatchDesktopComposerVoice(request);
+  tasks.RunUntilIdle();
+  EXPECT_EQ(toggles, 0);
+
+  request.Set("lease", "orb-lease");
+  DispatchDesktopComposerVoice(request);
+  tasks.RunUntilIdle();
+  EXPECT_EQ(toggles, 1);
+  ASSERT_TRUE(anchor);
+  EXPECT_EQ(anchor->x, 1234);
+  EXPECT_EQ(anchor->y, 200);
+
+  ToggleDesktopComposerVoice();
+  EXPECT_EQ(toggles, 2);
+  EXPECT_FALSE(anchor);
+}
+
 TEST(DesktopDutiesTest, RegisteredShellHandlesOpenAppAndNotifyCount) {
   content::BrowserTaskEnvironment tasks;
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
@@ -261,7 +300,7 @@ TEST(DesktopDutiesTest, LocalAssistKeepsAProbeAndStaysBehind) {
   base::ListValue excluded;
   excluded.Append("Terminal");
   PublishDesktopDutyQueue(nullptr);
-  EXPECT_FALSE(QueueLocalAssist(/*hud=*/false, /*enabled=*/true, excluded));
+  EXPECT_FALSE(QueueLocalAssist(/*enabled=*/true, excluded));
 
   PublishDesktopDutyQueue(queue);
   host::SetHostGatewayServing(false);
@@ -272,7 +311,7 @@ TEST(DesktopDutiesTest, LocalAssistKeepsAProbeAndStaysBehind) {
   const std::string presentation = queue->BeginAssistPresentation();
   ASSERT_TRUE(queue->InstallAssistProbe(presentation, base::DictValue()));
   EXPECT_TRUE(queue->IsAssistCurrent(presentation));
-  EXPECT_FALSE(QueueLocalAssist(/*hud=*/false, /*enabled=*/true, excluded));
+  EXPECT_FALSE(QueueLocalAssist(/*enabled=*/true, excluded));
   EXPECT_TRUE(queue->IsAssistCurrent(presentation));
   host::SetHostGatewayServing(true);
   ASSERT_TRUE(queue->Push(
@@ -280,7 +319,7 @@ TEST(DesktopDutiesTest, LocalAssistKeepsAProbeAndStaysBehind) {
        base::TimeTicks::Now() + base::Seconds(3),
        base::BindOnce([](DesktopRouteReply) {})}));
 
-  EXPECT_TRUE(QueueLocalAssist(/*hud=*/false, /*enabled=*/false, excluded));
+  EXPECT_TRUE(QueueLocalAssist(/*enabled=*/false, excluded));
   EXPECT_TRUE(queue->IsAssistCurrent(presentation));
 
   auto first = queue->Take();
@@ -307,18 +346,10 @@ TEST(DesktopDutiesTest, LocalAssistKeepsAProbeAndStaysBehind) {
   ASSERT_EQ(apps->size(), 1u);
   EXPECT_EQ((*apps)[0].GetString(), "Terminal");
 
-  EXPECT_TRUE(QueueLocalAssist(/*hud=*/true, /*enabled=*/true, excluded));
-  auto hud = queue->Take();
-  ASSERT_TRUE(hud);
-  EXPECT_EQ(hud->method, "desktop.hud_open");
-  EXPECT_EQ(*hud->body.FindString("label"), "overlay");
-  EXPECT_FALSE(hud->body.FindString("display"));
-  EXPECT_FALSE(hud->body.FindBool("hidden").value_or(true));
-  EXPECT_TRUE(hud->body.FindBool("enabled").value_or(false));
   EXPECT_TRUE(queue->IsAssistCurrent(presentation));
 
   queue->Disconnect();
-  EXPECT_FALSE(QueueLocalAssist(/*hud=*/false, /*enabled=*/true, excluded));
+  EXPECT_FALSE(QueueLocalAssist(/*enabled=*/true, excluded));
   EXPECT_FALSE(queue->IsAssistCurrent(presentation));
 }
 
@@ -369,7 +400,7 @@ TEST(DesktopDutiesTest, OrdinaryNotchLeaseRoutesOnlyThroughTheShell) {
   EXPECT_EQ(opened, "/attention?attention_item=known");
   ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, request, true));
   EXPECT_FALSE(DesktopScreenActionsAvailable());
-  EXPECT_FALSE(QueueLocalAssist(/*hud=*/false, /*enabled=*/true, {}));
+  EXPECT_FALSE(QueueLocalAssist(/*enabled=*/true, {}));
 }
 
 TEST(DesktopDutiesTest, LocalCaptureAvailabilityDoesNotDisableRecording) {
