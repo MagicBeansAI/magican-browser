@@ -750,13 +750,12 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
             service->SetSelectionLoudness(*mode);
           }
         }
-        const std::string mode(
-            magican::em::LoudnessName(service->selection_loudness()));
-        web_contents()->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
-            base::UTF8ToUTF16(
-                "document.documentElement.dataset.emSelectionLoudness = '" +
-                mode + "';"),
-            {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+        if (!ear_status_subscription_) {
+          ear_status_subscription_ = service->AddListener(base::BindRepeating(
+              &MagicanSidePanelCoordinator::PublishEverydayMagicEarStatus,
+              weak_factory_.GetWeakPtr()));
+        }
+        PublishEverydayMagicEarStatus();
       }
     }
   }
@@ -886,6 +885,32 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+void MagicanSidePanelCoordinator::PublishEverydayMagicEarStatus() {
+  auto* contents = web_contents();
+  if (!contents ||
+      !magican::browser_ui::IsEverydayMagicEarDocument(*contents)) {
+    return;
+  }
+  auto* frame = contents->GetPrimaryMainFrame();
+  auto* service = magican::em::EmProfileService::Get(browser_->GetProfile());
+  if (!frame || !service) {
+    return;
+  }
+  const std::string mode(
+      magican::em::LoudnessName(service->selection_loudness()));
+  const std::string status(service->CaptureStatus());
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16(
+          "(() => { const publish = () => {"
+          "const root = document.documentElement;"
+          "root.dataset.emSelectionLoudness = '" +
+          mode + "'; root.dataset.emCaptureStatus = '" + status +
+          "'; }; if (document.documentElement) publish(); else "
+          "document.addEventListener('DOMContentLoaded', publish, {once:true});"
+          "})();"),
+      {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
+
 void MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
   SidePanelUI* panel = SidePanelUI::From(browser_);
   if (!panel || !IsSupported(browser_->GetProfile()) ||

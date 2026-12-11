@@ -10,6 +10,7 @@
 #include <ranges>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/auto_reset.h"
 #include "base/command_line.h"
@@ -17,8 +18,10 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/field_trial_params.h"
+#include "base/strings/string_util.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
+#include "chrome/app/chrome_command_ids.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/actor/ui/actor_ui_window_controller.h"
 #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
@@ -35,6 +38,8 @@
 #include "chrome/browser/translate/translate_service.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_actions.h"
+#include "chrome/browser/ui/browser_command_controller.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
@@ -123,6 +128,7 @@
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -148,6 +154,7 @@
 #include "ui/events/event.h"
 #include "ui/gfx/animation/slide_animation.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/skia_conversions.h"
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/paint_vector_icon.h"
@@ -169,6 +176,7 @@
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/box_layout_view.h"
 #include "ui/views/property_effects.h"
 #include "ui/views/style/typography.h"
 #include "ui/views/style/typography_provider.h"
@@ -872,32 +880,191 @@ void LocationBarView::SetComposerPageControls(bool visible) {
   }
 }
 
-void LocationBarView::SetComposerTopRow(bool identity,
-                                        bool glance,
-                                        base::RepeatingClosure open_address,
-                                        base::RepeatingClosure open_glance) {
+class LocationBarView::ComposerIdentityButton : public views::Button {
+ public:
+  explicit ComposerIdentityButton(base::RepeatingClosure open)
+      : views::Button(std::move(open)) {
+    SetFocusBehavior(FocusBehavior::ALWAYS);
+    SetBackground(views::CreateRoundedRectBackground(
+        kColorLocationBarBackgroundHovered, 14));
+    views::FocusRing::Install(this);
+    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(), 14);
+    host_ = AddAddressLabel(gfx::Font::Weight::BOLD, kColorOmniboxText);
+    path_ = AddAddressLabel(gfx::Font::Weight::MEDIUM, kColorOmniboxTextDimmed);
+  }
+
+  void SetAddress(std::u16string_view host, std::u16string_view path) {
+    host_->SetText(host.empty() ? u"Search or enter address" : host);
+    path_->SetText(path);
+    GetViewAccessibility().SetName(
+        host.empty()
+            ? u"Edit address"
+            : u"Edit address, " + std::u16string(host) + std::u16string(path));
+  }
+
+  gfx::Rect HostBounds() const {
+    return IsDrawn() ? host_->GetBoundsInScreen() : gfx::Rect();
+  }
+
+  gfx::Size CalculatePreferredSize(
+      const views::SizeBounds& available_size) const override {
+    return gfx::Size(2 * kSidePadding + host_->GetPreferredSize().width() +
+                         path_->GetPreferredSize().width(),
+                     28);
+  }
+
+  void Layout(PassKey) override {
+    const int available = std::max(0, width() - 2 * kSidePadding);
+    const int host_width =
+        std::min(available, host_->GetPreferredSize().width());
+    host_->SetBounds(kSidePadding, 0, host_width, height());
+    path_->SetBounds(kSidePadding + host_width, 0, available - host_width,
+                     height());
+  }
+
+ private:
+  static constexpr int kSidePadding = 14;
+
+  views::Label* AddAddressLabel(gfx::Font::Weight weight, ui::ColorId color) {
+    auto* label = AddChildView(std::make_unique<views::Label>());
+    label->SetSubpixelRenderingEnabled(false);
+    label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    label->SetElideBehavior(gfx::ELIDE_TAIL);
+    label->SetEnabledColor(color);
+    const gfx::FontList font = label->font_list();
+    label->SetFontList(
+        font.Derive(13 - font.GetFontSize(), gfx::Font::NORMAL, weight));
+    label->GetViewAccessibility().SetIsIgnored(true);
+    return label;
+  }
+
+  raw_ptr<views::Label> host_;
+  raw_ptr<views::Label> path_;
+};
+
+namespace {
+
+std::pair<std::u16string_view, std::u16string_view> SplitComposerAddress(
+    std::u16string_view display) {
+  if (display.starts_with(u"https://")) {
+    display.remove_prefix(8);
+  } else if (display.starts_with(u"http://")) {
+    display.remove_prefix(7);
+  }
+  const size_t scheme = display.find(u"://");
+  const size_t host_end =
+      display.find_first_of(u"/?#", scheme == display.npos ? 0 : scheme + 3);
+  if (host_end == display.npos || host_end == 0) {
+    return {display, {}};
+  }
+  return {display.substr(0, host_end), display.substr(host_end)};
+}
+
+}  // namespace
+
+void LocationBarView::SetComposerTopRow(
+    bool identity,
+    bool glance,
+    base::RepeatingClosure open_address,
+    base::RepeatingCallback<void(uint32_t)> open_glance) {
   if (identity && !composer_identity_) {
-    composer_identity_ = AddChildView(std::make_unique<views::LabelButton>(
-        std::move(open_address), std::u16string()));
-    composer_identity_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    // Composer leaves the native location-bar layer transparent (see Doors).
-    composer_identity_->SetTextSubpixelRenderingEnabled(false);
+    composer_identity_ = AddChildView(
+        std::make_unique<ComposerIdentityButton>(std::move(open_address)));
+    const auto share_label = l10n_util::GetStringUTF16(IDS_SHARING_HUB_TOOLTIP);
+    composer_share_ = AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(
+            [](LocationBarView* bar) {
+              auto* controller =
+                  chrome::BrowserCommandController::From(bar->browser_);
+              if (controller && controller->IsCommandEnabled(IDC_SHARING_HUB)) {
+                chrome::SharingHub(bar->browser_);
+              }
+            },
+            base::Unretained(this)),
+        std::u16string()));
+    composer_share_->GetViewAccessibility().SetName(share_label);
+    composer_share_->SetTooltipText(share_label);
+    composer_share_->SetImageModel(
+        views::Button::STATE_NORMAL,
+        ui::ImageModel::FromVectorIcon(omnibox::kShareIcon,
+                                       kColorOmniboxTextDimmed, 14));
+    composer_share_->SetMinSize(gfx::Size(28, 28));
+    composer_share_->SetTextSubpixelRenderingEnabled(false);
   }
   if (glance && !composer_glance_) {
-    composer_glance_ = AddChildView(std::make_unique<views::LabelButton>(
-        std::move(open_glance), u"Glance"));
-    composer_glance_->SetTextSubpixelRenderingEnabled(false);
+    auto* row = AddChildView(std::make_unique<views::BoxLayoutView>());
+    row->SetMainAxisAlignment(views::BoxLayout::MainAxisAlignment::kCenter);
+    row->SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    row->SetBetweenChildSpacing(6);
+    auto* label =
+        row->AddChildView(std::make_unique<views::Label>(u"On this page"));
+    label->SetSubpixelRenderingEnabled(false);
+    label->SetEnabledColor(kColorOmniboxTextDimmed);
+    const gfx::FontList font = label->font_list();
+    label->SetFontList(font.Derive(11 - font.GetFontSize(), gfx::Font::NORMAL,
+                                   gfx::Font::Weight::BOLD));
+    const auto chips = std::to_array<std::u16string_view>(
+        {u"Page title", u"Key details", u"Next step",
+         u"Ask about this page →"});
+    for (uint32_t index = 0; index < chips.size(); ++index) {
+      auto* chip = row->AddChildView(std::make_unique<views::LabelButton>(
+          base::BindRepeating(
+              [](LocationBarView* bar,
+                 const base::RepeatingCallback<void(uint32_t)>& activate,
+                 uint32_t index) {
+                auto* contents = bar->GetWebContents();
+                auto* frame =
+                    contents ? contents->GetPrimaryMainFrame() : nullptr;
+                if (frame && bar->composer_glance_->IsDrawn() &&
+                    frame == bar->composer_glance_target_
+                                 .AsRenderFrameHostIfValid()) {
+                  activate.Run(index);
+                }
+              },
+              base::Unretained(this), open_glance, index),
+          chips[index]));
+      chip->SetTextSubpixelRenderingEnabled(false);
+      chip->SetEnabledTextColors(kColorOmniboxText);
+      chip->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 10)));
+      chip->SetMinSize(gfx::Size(0, 28));
+      chip->SetMaxSize(gfx::Size(200, 28));
+      if (index + 1 != chips.size()) {
+        chip->SetBackground(views::CreateRoundedRectBackground(
+            kColorLocationBarBackgroundHovered, 14));
+        row->SetFlexForView(chip, 1);
+      }
+      if (index == 0) {
+        composer_glance_title_ = chip;
+      }
+    }
+    composer_glance_ = row;
   }
   if (composer_identity_) {
     composer_identity_->SetVisible(identity);
+  }
+  if (composer_share_) {
+    composer_share_->SetVisible(identity);
   }
   if (composer_glance_) {
     composer_glance_->SetVisible(glance);
   }
 }
 
-std::u16string LocationBarView::ComposerTopRowAddress() const {
-  return GetLocationBarModel()->GetURLForDisplay();
+views::Button* LocationBarView::composer_identity_button() {
+  return composer_identity_;
+}
+
+views::View* LocationBarView::composer_share_button() {
+  return composer_share_;
+}
+
+gfx::Rect LocationBarView::ComposerTopRowHostBounds() const {
+  return composer_identity_ ? composer_identity_->HostBounds() : gfx::Rect();
+}
+
+std::u16string LocationBarView::ComposerTopRowHost() const {
+  const auto address = GetLocationBarModel()->GetURLForDisplay();
+  return std::u16string(SplitComposerAddress(address).first);
 }
 
 void LocationBarView::Revert() {
@@ -1135,7 +1302,7 @@ void LocationBarView::Layout(PassKey) {
       view->SetBoundsRect(gfx::Rect());
     }
   }
-  if (show_overriding_permission_chip) {
+  if (show_overriding_permission_chip && !showing_identity) {
     leading_decorations.AddDecoration(vertical_padding, location_height, false,
                                       0, /*intra_item_padding=*/0, icon_left,
                                       permission_dashboard_view_);
@@ -1149,6 +1316,8 @@ void LocationBarView::Layout(PassKey) {
         vertical_padding, location_height, false, kLeadingDecorationMaxFraction,
         /*intra_item_padding=*/0, icon_left, selected_keyword_view_);
     selected_keyword_view_->SetKeyword(keyword);
+  } else if (showing_identity) {
+    location_icon_view_->SetVisible(true);
   } else if (location_icon_view_->GetShowText() &&
              !ShouldChipOverrideLocationIcon()) {
     location_icon_view_->SetVisible(true);
@@ -1212,7 +1381,16 @@ void LocationBarView::Layout(PassKey) {
     }
   };
 
-  if (!projected_chrome && features::IsPageActionsElevatedToolbarEnabled()) {
+  if (composer_share_) {
+    auto* controller = chrome::BrowserCommandController::From(browser_);
+    composer_share_->SetVisible(
+        showing_identity && GetWebContents() &&
+        GetWebContents()->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+        controller && controller->IsCommandEnabled(IDC_SHARING_HUB));
+  }
+
+  if (!showing_identity && !projected_chrome &&
+      features::IsPageActionsElevatedToolbarEnabled()) {
     if (page_action_container_ && page_action_container_->GetVisible()) {
       const bool is_capsule_active = page_action_container_->IsCapsuleActive();
       const int capsule_height =
@@ -1229,7 +1407,7 @@ void LocationBarView::Layout(PassKey) {
           /*auto_collapse=*/false, /*max_fraction=*/0,
           /*intra_item_padding=*/0, edge_padding, page_action_container_);
     }
-  } else if (!projected_chrome) {
+  } else if (!showing_identity && !projected_chrome) {
     // When the AIM page action is shown as the right-most page action in the
     // location bar, it should be positioned flush against the right edge of the
     // location bar.
@@ -1249,7 +1427,7 @@ void LocationBarView::Layout(PassKey) {
   }
   add_trailing_decoration(ai_mode_hint_label_, /*intra_item_padding=*/0,
                           /*edge_padding=*/trailing_decorations_edge_padding);
-  if (!projected_chrome) {
+  if (!showing_identity && !projected_chrome) {
     for (ContentSettingImageView* view :
          std::views::reverse(content_setting_views_)) {
       add_trailing_decoration(view, kContentSettingIntraItemPadding,
@@ -1259,11 +1437,6 @@ void LocationBarView::Layout(PassKey) {
 
   add_trailing_decoration(clear_all_button_, /*intra_item_padding=*/0,
                           /*edge_padding=*/trailing_decorations_edge_padding);
-
-  if (composer_glance_) {
-    add_trailing_decoration(composer_glance_, /*intra_item_padding=*/4,
-                            trailing_decorations_edge_padding);
-  }
 
   // Perform layout.
   int entry_width = width();
@@ -1299,12 +1472,65 @@ void LocationBarView::Layout(PassKey) {
   // the rounded ends.
   location_bounds.Intersect(GetLocalBoundsWithoutEndcaps());
   if (showing_identity) {
-    const auto address = ComposerTopRowAddress();
-    composer_identity_->SetText(address.empty() ? u"Search or enter address"
-                                                : address);
-    composer_identity_->GetViewAccessibility().SetName(
-        address.empty() ? u"Edit address" : u"Edit address, " + address);
-    composer_identity_->SetBoundsRect(location_bounds);
+    const auto address = GetLocationBarModel()->GetURLForDisplay();
+    const auto [host, path] = SplitComposerAddress(address);
+    composer_identity_->SetAddress(host, path);
+    std::vector<views::View*> controls{location_icon_view_.get(),
+                                       composer_identity_.get()};
+    if (show_overriding_permission_chip) {
+      controls.push_back(permission_dashboard_view_.get());
+    }
+    for (ContentSettingImageView* view : content_setting_views_) {
+      controls.push_back(view);
+    }
+    controls.push_back(page_action_container_.get());
+    controls.push_back(composer_share_.get());
+    std::erase_if(controls, [](const views::View* view) {
+      return !view || !view->GetVisible();
+    });
+
+    constexpr int kGap = 4;
+    constexpr int kHeight = 28;
+    int adornment_width = kGap * (static_cast<int>(controls.size()) - 1);
+    for (const auto* view : controls) {
+      if (view != composer_identity_.get()) {
+        adornment_width += view->GetPreferredSize().width();
+      }
+    }
+    const int address_width =
+        std::min(composer_identity_->GetPreferredSize().width(),
+                 std::max(0, location_bounds.width() - adornment_width));
+    gfx::Rect bounds = location_bounds;
+    bounds.ClampToCenteredSize(
+        gfx::Size(adornment_width + address_width, kHeight));
+    int x = bounds.x();
+    for (auto* view : controls) {
+      const int row_width = view == composer_identity_.get()
+                                ? address_width
+                                : view->GetPreferredSize().width();
+      view->SetBounds(x, bounds.y(),
+                      std::min(row_width, std::max(0, bounds.right() - x)),
+                      bounds.height());
+      x += row_width + kGap;
+    }
+  }
+  if (composer_glance_ && composer_glance_->GetVisible()) {
+    auto* contents = GetWebContents();
+    auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+    composer_glance_target_ =
+        frame ? frame->GetWeakDocumentPtr() : content::WeakDocumentPtr();
+    const std::u16string title =
+        contents ? base::CollapseWhitespace(contents->GetTitle(), false)
+                       .substr(0, 100)
+                 : std::u16string();
+    composer_glance_title_->SetText(title.empty() ? u"Summarize this page"
+                                                  : title);
+    gfx::Rect bounds = location_bounds;
+    bounds.ClampToCenteredSize(
+        gfx::Size(std::min(location_bounds.width(),
+                           composer_glance_->GetPreferredSize().width()),
+                  std::min(28, location_bounds.height())));
+    composer_glance_->SetBoundsRect(bounds);
   }
 
   if (!ime_inline_autocomplete_view_->GetVisible() &&

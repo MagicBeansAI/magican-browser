@@ -58,6 +58,8 @@ enum ComposerGoControlKind {
   kToolbar,
   kProfile,
   kExtensions,
+  kBookmark,
+  kCopyAddress,
 };
 
 enum ComposerGoTrigger {
@@ -153,6 +155,7 @@ interface ComposerHost {
   SetClient(pending_remote<ComposerClient> client);
   GetState() => (ComposerTabState? state);
   Navigate(string text);
+  NewTab();
   Back();
   Forward();
   Reload();

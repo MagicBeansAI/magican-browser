@@ -189,6 +189,9 @@ EmProfileService::EmProfileService(Profile* profile)
     : profile_(profile),
       profile_key_(reinterpret_cast<uintptr_t>(profile)) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  selection_loudness_ = ParseLoudness(profile_->GetPrefs()->GetString(
+                                          prefs::kMagicanEmSelectionLoudness))
+                            .value_or(Loudness::kGraded);
   prefs_.Init(profile_->GetPrefs());
   prefs_.Add(prefs::kMagicanEverydayMagicEnabled,
              base::BindRepeating(&EmProfileService::OnPrefsChanged,
@@ -223,21 +226,39 @@ EmProfileService::~EmProfileService() {
 }
 
 bool EmProfileService::CaptureEnabled() const {
+  return CaptureStatus() == "ready";
+}
+
+std::string_view EmProfileService::CaptureStatus() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!everyday_magic::IsEnabled(profile_) || !positive_ ||
-      settings_in_flight_ || !stream_live_ || !caller_ready_ ||
-      bound_origin_ != caller_.origin) {
-    return false;
+  if (!everyday_magic::IsEnabled(profile_)) {
+    return "browser-off";
   }
-  const std::optional<std::string> authority =
+  if (!caller_ready_) {
+    return "identity-pending";
+  }
+  if (settings_in_flight_) {
+    return "settings-pending";
+  }
+  if (!positive_) {
+    return "settings-unconfirmed";
+  }
+  if (bound_origin_ != caller_.origin) {
+    return "origin-changed";
+  }
+  if (!stream_live_) {
+    return "stream-pending";
+  }
+  const auto authority =
       startup::GetStartupSession().SessionAuthority(profile_key_);
   if (!authority || *authority != bound_authority_) {
-    return false;
+    return "authority-changed";
   }
-  const std::optional<startup::Scope> scope =
-      startup::GetStartupSession().VerifiedScope(profile_key_);
+  const auto scope = startup::GetStartupSession().VerifiedScope(profile_key_);
   return scope && scope->principal == caller_.principal &&
-         scope->workspace == caller_.workspace;
+                 scope->workspace == caller_.workspace
+             ? "ready"
+             : "scope-unverified";
 }
 
 void EmProfileService::NoteHostOff() {
@@ -337,10 +358,13 @@ void EmProfileService::NoteEarOpened() {
 
 void EmProfileService::SetSelectionLoudness(Loudness loudness) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (CaptureEnabled() && selection_loudness_ != loudness) {
-    selection_loudness_ = loudness;
-    Notify();
+  if (!everyday_magic::IsEnabled(profile_) || selection_loudness_ == loudness) {
+    return;
   }
+  selection_loudness_ = loudness;
+  profile_->GetPrefs()->SetString(prefs::kMagicanEmSelectionLoudness,
+                                  LoudnessName(loudness));
+  Notify();
 }
 
 std::optional<std::string> EmProfileService::SelectionScopeKey() const {
@@ -518,7 +542,6 @@ void EmProfileService::RefreshSettings() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const uint64_t epoch = ++read_epoch_;
   if (!everyday_magic::IsEnabled(profile_)) {
-    VLOG(1) << "EM capture paused: browser_off";
     NoteOff();
     return;
   }
@@ -631,6 +654,7 @@ void EmProfileService::StartSettingsGet(uint64_t epoch) {
       base::BindOnce(&EmProfileService::OnSettings, weak_factory_.GetWeakPtr(),
                      settings_epoch),
       kMaxSettingsBytes);
+  Notify(/*force=*/false);
 }
 
 void EmProfileService::OnSettings(uint64_t epoch,
@@ -728,9 +752,7 @@ void EmProfileService::NoteOff() {
   if (revoke) {
     PostRevoke(/*tab_id=*/"", /*generation=*/0, "em_off", /*all=*/true);
   }
-  if (was || revoke) {
-    Notify();
-  }
+  Notify(/*force=*/was || revoke);
 }
 
 void EmProfileService::LoseScope() {
@@ -782,15 +804,10 @@ void EmProfileService::HoldForPendingRead() {
   settings_loader_.reset();
   // The stream stays up across this read so an em_state Off is not delayed
   // until the next poll. Detectors are kept: this hold is not definite off.
-  if (!positive_) {
-    CancelMoment();
-    DiscardQueue();
-    return;
-  }
-  positive_ = false;
+  const bool was_positive = std::exchange(positive_, false);
   CancelMoment();
   DiscardQueue();
-  Notify();
+  Notify(/*force=*/was_positive);
 }
 
 bool EmProfileService::PageAdmitted(const QueuedMoment& item) const {
@@ -856,7 +873,6 @@ void EmProfileService::WipeCaller() {
   Wipe(&caller_.workspace);
   caller_.origin = GURL();
   caller_ready_ = false;
-  selection_loudness_ = Loudness::kGraded;
 }
 
 void EmProfileService::Install(Caller fresh) {
@@ -869,9 +885,17 @@ void EmProfileService::Install(Caller fresh) {
   caller_ready_ = true;
 }
 
-void EmProfileService::Notify() {
+void EmProfileService::Notify(bool force) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  listeners_.Notify();
+  const auto status = CaptureStatus();
+  const bool changed = status != last_capture_status_;
+  if (changed) {
+    last_capture_status_ = status;
+    VLOG(1) << "EM capture gate: " << status;
+  }
+  if (force || changed) {
+    listeners_.Notify();
+  }
 }
 
 void EmProfileService::CancelMoment() {
@@ -1333,6 +1357,10 @@ void EmProfileService::OnStreamResponse(
     const GURL& final_url,
     const network::mojom::URLResponseHead& head) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (epoch == stream_bind_epoch_) {
+    VLOG(1) << "EM stream HTTP response: "
+            << (head.headers ? head.headers->response_code() : 0);
+  }
   (void)final_url;
   // A stale callback belongs to a loader this scope already dropped. Stopping
   // again would tear down a stream the new scope just opened.

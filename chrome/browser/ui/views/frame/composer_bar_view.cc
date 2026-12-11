@@ -16,9 +16,11 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/views/location_bar/composer_go_chrome.h"
 #include "chrome/common/magican/composer.mojom.h"
+#include "components/permissions/permission_request_manager.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "extensions/buildflags/buildflags.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "third_party/skia/include/core/SkPath.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
@@ -28,6 +30,10 @@
 #include "ui/views/view_targeter.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "extensions/browser/view_type_utils.h"
+#endif
+
 namespace magican {
 namespace {
 
@@ -36,23 +42,26 @@ constexpr uint32_t kMaxWidth = 900;
 
 }  // namespace
 
-ComposerBarView::ComposerBarView(
-    BrowserWindowInterface& browser,
-    base::RepeatingCallback<void(bool)> ready,
-    base::RepeatingCallback<uint32_t()> dock_room,
-    base::RepeatingClosure show_page_info,
-    base::RepeatingClosure toolbar_changed,
-    base::RepeatingCallback<bool()> toolbar_popup_open)
+ComposerBarView::ComposerBarView(BrowserWindowInterface& browser,
+                                 base::RepeatingCallback<void(bool)> ready,
+                                 base::RepeatingCallback<uint32_t()> dock_room,
+                                 base::RepeatingClosure show_page_info,
+                                 base::RepeatingClosure toolbar_changed)
     : views::WebView(browser.GetProfile()),
       ready_(std::move(ready)),
-      toolbar_changed_(std::move(toolbar_changed)),
-      toolbar_popup_open_(std::move(toolbar_popup_open)) {
+      toolbar_changed_(std::move(toolbar_changed)) {
   SetVisible(false);
   SetPreferredSize(gfx::Size(0, kCollapsedHeight));
   SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
   SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
   auto* contents = GetWebContents(GURL(composer::kComposerUrl));
   contents->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  // The dock is browser-owned UI, like Chromium's WebUI omnibox popup.
+  // Speech recognition still goes through the ordinary microphone prompt.
+  extensions::SetViewType(contents, extensions::mojom::ViewType::kComponent);
+#endif
+  permissions::PermissionRequestManager::CreateForWebContents(contents);
   composer::RegisterComposerContents(
       *contents, browser, ready_,
       base::BindRepeating(&ComposerBarView::ResizeForContent,
@@ -158,7 +167,7 @@ void ComposerBarView::ReportBlurIfUnfocused() {
     return;
   }
   auto* view = web_contents()->GetRenderWidgetHostView();
-  if (view && !view->HasFocus() && !toolbar_popup_open_.Run() &&
+  if (view && !view->HasFocus() &&
       !composer::IsComposerMenuShowing(*web_contents())) {
     SendFocus(mojom::ComposerFocusReason::kBlur);
   }

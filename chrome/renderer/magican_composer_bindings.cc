@@ -49,6 +49,7 @@ constexpr char kInstall[] = R"js(
       navigate(text) {
         if (typeof text === 'string') invoke('navigate', text);
       },
+      newTab() { invoke('newTab'); },
       back() { invoke('back'); },
       forward() { invoke('forward'); },
       reload() { invoke('reload'); },
@@ -451,6 +452,8 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&expanded)) {
       host_->ReportPanelExpanded(expanded);
     }
+  } else if (method == "newTab") {
+    host_->NewTab();
   } else if (method == "back") {
     host_->Back();
   } else if (method == "forward") {
@@ -628,6 +631,12 @@ void ComposerBindings::OnGoChrome(mojom::ComposerGoChromePtr chrome) {
         break;
       case mojom::ComposerGoControlKind::kPageAction:
         kind = "page-action";
+        break;
+      case mojom::ComposerGoControlKind::kBookmark:
+        kind = "bookmark";
+        break;
+      case mojom::ComposerGoControlKind::kCopyAddress:
+        kind = "copy-address";
         break;
       case mojom::ComposerGoControlKind::kShare:
         kind = "share";

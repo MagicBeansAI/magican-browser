@@ -31,8 +31,7 @@ class ComposerBarView : public views::WebView,
                   base::RepeatingCallback<void(bool)> ready,
                   base::RepeatingCallback<uint32_t()> dock_room,
                   base::RepeatingClosure show_page_info,
-                  base::RepeatingClosure toolbar_changed,
-                  base::RepeatingCallback<bool()> toolbar_popup_open);
+                  base::RepeatingClosure toolbar_changed);
   ~ComposerBarView() override;
 
   void Load();
@@ -73,7 +72,6 @@ class ComposerBarView : public views::WebView,
   gfx::Rect address_anchor_;
   base::RepeatingCallback<void(bool)> ready_;
   base::RepeatingClosure toolbar_changed_;
-  base::RepeatingCallback<bool()> toolbar_popup_open_;
   base::WeakPtrFactory<ComposerBarView> weak_factory_{this};
 };
 

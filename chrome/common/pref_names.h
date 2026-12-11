@@ -45,6 +45,8 @@ inline constexpr char kMagicanEmDeniedHostsAdmin[] =
 // Default off, so Everyday Magic stays dark until Magican settings turns it on.
 inline constexpr char kMagicanEverydayMagicEnabled[] =
     "magican.everyday_magic.enabled";
+inline constexpr char kMagicanEmSelectionLoudness[] =
+    "magican.everyday_magic.selection_loudness";
 
 // *************** PROFILE PREFS ***************
 // These are attached to the user profile

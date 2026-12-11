@@ -73,6 +73,7 @@ using toolbar_ui_api::mojom::PageActionId;
 
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerActionAnchor);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerShareAnchor);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerCopyAddressAnchor);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerGoHostElement);
 
 class ChromeAdapter;
@@ -594,7 +595,11 @@ void ChromeAdapter::PublishState() {
     const auto element = provider.Contains(action)
                              ? provider.GetProperties(action).element_identifier
                              : ui::ElementIdentifier();
-    AddControl(Kind::kPageAction, icons_.RasterizedDataUrl(state->icon),
+    const Kind kind =
+        !panel_ && state->page_action_id == PageActionId::kActionBookmarkThisTab
+            ? Kind::kBookmark
+            : Kind::kPageAction;
+    AddControl(kind, icons_.RasterizedDataUrl(state->icon),
                state->should_show_chip ? state->text : std::u16string(),
                state->accessible_name.empty() ? state->tooltip_text
                                               : state->accessible_name,
@@ -607,6 +612,12 @@ void ChromeAdapter::PublishState() {
     const auto label = l10n_util::GetStringUTF16(IDS_SHARING_HUB_TOOLTIP);
     AddControl(Kind::kShare, std::string(), label, label, true, false,
                kComposerShareAnchor);
+  }
+  if (!panel_ && tab_->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+      chrome::CanCopyUrl(browser_.get())) {
+    const auto label = l10n_util::GetStringUTF16(IDS_COPY_URL);
+    AddControl(Kind::kCopyAddress, std::string(), label, label, true, false,
+               kComposerCopyAddressAnchor);
   }
   if (panel_ && GetCommandController()->IsCommandEnabled(IDC_SHOW_APP_MENU)) {
     const auto label = l10n_util::GetStringUTF16(IDS_APPMENU_TOOLTIP);
@@ -761,6 +772,10 @@ void ChromeAdapter::Activate(const std::string& presentation,
   if (control.display->kind == Kind::kShare &&
       GetCommandController()->IsCommandEnabled(IDC_SHARING_HUB)) {
     chrome::SharingHub(browser_.get());
+  } else if (control.display->kind == Kind::kCopyAddress &&
+             tab_->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+             chrome::CanCopyUrl(browser_.get())) {
+    chrome::CopyURL(browser_.get(), tab_.get());
   } else if (control.display->kind == Kind::kToolbar &&
              GetCommandController()->IsCommandEnabled(IDC_SHOW_APP_MENU)) {
     if (!toolbar_menu_) {
