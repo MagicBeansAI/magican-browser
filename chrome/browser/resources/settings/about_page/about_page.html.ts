@@ -104,6 +104,28 @@ export function getHtml(this: SettingsAboutPageElement) {
       role-description="$i18n{subpageArrowRoleDescription}"
       ?hidden="${!this.isManaged_}"></cr-link-row>
 </settings-section>
+<if expr="is_macosx or is_linux">
+<settings-section page-title="Magican" id="magicanVersions">
+  <div class="cr-row">
+    <div class="flex">UI version</div>
+    <div class="secondary" id="magicanUiVersion">
+      ${this.magicanVersionText_(this.magicanUi_)}
+    </div>
+  </div>
+  <div class="cr-row">
+    <div class="flex">Engine</div>
+    <div class="secondary" id="magicanEngineVersion">
+      ${this.magicanVersionText_(this.magicanEngine_)}
+    </div>
+  </div>
+  <div class="cr-row">
+    <div class="flex">Build</div>
+    <div class="secondary" id="magicanBuild">
+      ${this.magicanVersionText_(this.magicanBuild_)}
+    </div>
+  </div>
+</settings-section>
+</if>
 
 <settings-section>
   <div class="info-sections">

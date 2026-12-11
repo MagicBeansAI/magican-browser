@@ -11,6 +11,14 @@ export class TestAboutPageBrowserProxy extends TestBrowserProxy implements
     AboutPageBrowserProxy {
   private updateStatus_: UpdateStatus = UpdateStatus.UPDATED;
 
+  // <if expr="is_macosx or is_linux">
+  private magicanVersions_: {ui: string, engine: string, build: string} = {
+    ui: '',
+    engine: '',
+    build: '',
+  };
+  // </if>
+
   constructor() {
     super([
       'pageReady', 'refreshUpdateStatus', 'openHelpPage', 'openFeedbackDialog',
@@ -18,8 +26,18 @@ export class TestAboutPageBrowserProxy extends TestBrowserProxy implements
       // <if expr="is_macosx">
       'promoteUpdater',
       // </if>
+
+      // <if expr="is_macosx or is_linux">
+      'getMagicanVersions',
+      // </if>
     ]);
   }
+
+  // <if expr="is_macosx or is_linux">
+  setMagicanVersions(versions: {ui: string, engine: string, build: string}) {
+    this.magicanVersions_ = versions;
+  }
+  // </if>
 
   setUpdateStatus(updateStatus: UpdateStatus) {
     this.updateStatus_ = updateStatus;
@@ -48,6 +66,13 @@ export class TestAboutPageBrowserProxy extends TestBrowserProxy implements
   // <if expr="is_macosx">
   promoteUpdater() {
     this.methodCalled('promoteUpdater');
+  }
+  // </if>
+
+  // <if expr="is_macosx or is_linux">
+  getMagicanVersions() {
+    this.methodCalled('getMagicanVersions');
+    return Promise.resolve(this.magicanVersions_);
   }
   // </if>
 }

@@ -328,6 +328,32 @@ suite('AllBuilds', function() {
     return aboutBrowserProxy.whenCalled('openHelpPage');
   });
 
+  // <if expr="is_macosx or is_linux">
+  test('MagicanVersions', async function() {
+    const row = (id: string) => {
+      const el = page.shadowRoot.querySelector<HTMLElement>(id);
+      assertTrue(!!el);
+      return (el.textContent || '').trim();
+    };
+    aboutBrowserProxy.setMagicanVersions({
+      ui: '0.1.92',
+      engine: '0.7.4',
+      build: '8f3c2a10-1b04-4c2a-9d11-001122334455',
+    });
+    await initNewPage();
+    assertEquals('0.1.92', row('#magicanUiVersion'));
+    assertEquals('0.7.4', row('#magicanEngineVersion'));
+    assertEquals(
+        '8f3c2a10-1b04-4c2a-9d11-001122334455', row('#magicanBuild'));
+
+    aboutBrowserProxy.setMagicanVersions({ui: '', engine: '', build: ''});
+    await initNewPage();
+    assertEquals('\u2014', row('#magicanUiVersion'));
+    assertEquals('\u2014', row('#magicanEngineVersion'));
+    assertEquals('\u2014', row('#magicanBuild'));
+  });
+  // </if>
+
   test('searchContents', async function() {
     let result = await page.searchContents('foo');
     assertFalse(result.canceled);

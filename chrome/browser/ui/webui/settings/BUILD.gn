@@ -375,6 +375,10 @@ source_set("impl") {
     sources += [ "on_device_ai_settings_handler.cc" ]
   }
 
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/browser_ui" ]
+  }
+
   if (is_mac) {
     deps += [ "//chrome/browser/magican/welcome" ]
     sources += [

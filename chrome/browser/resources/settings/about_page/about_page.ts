@@ -93,6 +93,12 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
       // </if>
 
       feedbackAllowedPref_: {type: Object},
+
+      // <if expr="is_macosx or is_linux">
+      magicanUi_: {type: String},
+      magicanEngine_: {type: String},
+      magicanBuild_: {type: String},
+      // </if>
     };
   }
 
@@ -128,6 +134,12 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
   protected accessor feedbackAllowedPref_:
       chrome.settingsPrivate.PrefObject<boolean>|undefined;
 
+  // <if expr="is_macosx or is_linux">
+  protected accessor magicanUi_: string = '';
+  protected accessor magicanEngine_: string = '';
+  protected accessor magicanBuild_: string = '';
+  // </if>
+
   private aboutBrowserProxy_: AboutPageBrowserProxy =
       AboutPageBrowserProxyImpl.getInstance();
 
@@ -135,6 +147,10 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
     super.connectedCallback();
 
     this.aboutBrowserProxy_.pageReady();
+
+    // <if expr="is_macosx or is_linux">
+    this.loadMagicanVersions_();
+    // </if>
 
     // <if expr="not is_chromeos">
     this.startListening_();
@@ -223,6 +239,23 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
   protected onHelpClick_() {
     this.aboutBrowserProxy_.openHelpPage();
   }
+
+  // <if expr="is_macosx or is_linux">
+  private loadMagicanVersions_() {
+    this.aboutBrowserProxy_.getMagicanVersions().then((versions) => {
+      if (!this.isConnected) {
+        return;
+      }
+      this.magicanUi_ = versions.ui;
+      this.magicanEngine_ = versions.engine;
+      this.magicanBuild_ = versions.build;
+    });
+  }
+
+  protected magicanVersionText_(value: string): string {
+    return value || '\u2014';
+  }
+  // </if>
 
   protected onRelaunchClick_() {
     this.performRestart(RestartType.RELAUNCH);

@@ -29,6 +29,12 @@ class FilePath;
 
 class Profile;
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+namespace network {
+class SimpleURLLoader;
+}  // namespace network
+#endif
+
 namespace settings {
 
 // WebUI message handler for the help page.
@@ -241,6 +247,17 @@ class AboutHandler : public settings::SettingsPageUIHandler,
 
   // Override to test the EOL string displayed in the About details page.
   raw_ptr<base::Clock> clock_;
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Packaged UI version plus the local engine, for chrome://settings/help.
+  void HandleGetMagicanVersions(const base::ListValue& args);
+  void OnMagicanVersions(const std::string& callback_id,
+                         base::DictValue versions);
+
+  // Lives until the next read or until JavaScript is disallowed. The
+  // completion callback must not destroy it.
+  std::unique_ptr<network::SimpleURLLoader> magican_versions_loader_;
+#endif
 
   // Used for callbacks.
   base::WeakPtrFactory<AboutHandler> weak_factory_{this};

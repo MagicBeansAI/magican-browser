@@ -50,6 +50,11 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "v8/include/v8-version-string.h"
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/browser_ui/magican_about_versions.h"
+#include "services/network/public/cpp/simple_url_loader.h"
+#endif
+
 #if BUILDFLAG(IS_CHROMEOS)
 #include <optional>
 
@@ -314,6 +319,12 @@ void AboutHandler::RegisterMessages() {
   web_ui()->RegisterMessageCallback(
       "openHelpPage", base::BindRepeating(&AboutHandler::HandleOpenHelpPage,
                                           base::Unretained(this)));
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  web_ui()->RegisterMessageCallback(
+      "getMagicanVersions",
+      base::BindRepeating(&AboutHandler::HandleGetMagicanVersions,
+                          base::Unretained(this)));
+#endif
 #if BUILDFLAG(IS_CHROMEOS)
   web_ui()->RegisterMessageCallback(
       "openDiagnostics",
@@ -449,6 +460,9 @@ void AboutHandler::OnJavascriptAllowed() {
 void AboutHandler::OnJavascriptDisallowed() {
   // Invalidate all existing WeakPtrs so that no stale callbacks occur.
   weak_factory_.InvalidateWeakPtrs();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  magican_versions_loader_.reset();
+#endif
 
   apply_changes_from_upgrade_observer_ = false;
   version_updater_.reset();
@@ -526,6 +540,27 @@ void AboutHandler::HandleOpenHelpPage(const base::ListValue& args) {
           web_ui()->GetWebContents());
   chrome::ShowHelp(browser, chrome::HelpSource::kWebUI);
 }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+void AboutHandler::HandleGetMagicanVersions(const base::ListValue& args) {
+  CHECK_EQ(1U, args.size());
+  AllowJavascript();
+  const std::string& callback_id = args[0].GetString();
+  magican_versions_loader_.reset();
+  magican_versions_loader_ = magican::browser_ui::FetchMagicanAboutVersions(
+      profile_, base::BindOnce(&AboutHandler::OnMagicanVersions,
+                               weak_factory_.GetWeakPtr(), callback_id));
+  if (!magican_versions_loader_) {
+    OnMagicanVersions(callback_id,
+                      magican::browser_ui::CurrentMagicanAboutVersionDict(""));
+  }
+}
+
+void AboutHandler::OnMagicanVersions(const std::string& callback_id,
+                                     base::DictValue versions) {
+  ResolveJavascriptCallback(base::Value(callback_id), versions);
+}
+#endif
 
 #if BUILDFLAG(IS_CHROMEOS)
 void AboutHandler::HandleOpenDiagnostics(const base::ListValue& args) {
