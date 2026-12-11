@@ -301,26 +301,51 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
                                                   true);
   browser_view()->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
   ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
-  auto* tabs = browser_view()->vertical_tab_strip_region_view_for_testing();
-  ASSERT_TRUE(tabs);
-  ASSERT_TRUE(tabs->GetVisible());
-  for (const bool expanded : {false, true}) {
-    if (expanded) {
-      ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
-                                  "location.replace('#expand/still');"));
-      ASSERT_TRUE(base::test::RunUntil([&] {
-        return loom()->width() >= LeftLoomCoordinator::kMinOpenWidth;
-      }));
-    }
+  auto* strip_view =
+      browser_view()->vertical_tab_strip_region_view_for_testing();
+  ASSERT_TRUE(strip_view);
+  ASSERT_TRUE(strip_view->GetVisible());
+  auto* controller = tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(controller);
+  const auto check_column = [&] {
     RunScheduledLayouts();
     const gfx::Rect rail = loom()->GetBoundsInScreen();
-    const gfx::Rect strip = tabs->GetBoundsInScreen();
+    const gfx::Rect strip = strip_view->GetBoundsInScreen();
     const gfx::Rect toolbar = browser_view()->toolbar()->GetBoundsInScreen();
-    EXPECT_EQ(rail.y(), strip.y());
-    EXPECT_EQ(rail.bottom(), strip.bottom());
+    const gfx::Rect window = browser_view()->GetBoundsInScreen();
+    EXPECT_EQ(window.y(), rail.y());
+    EXPECT_EQ(window.y(), strip.y());
+    EXPECT_EQ(window.bottom(), rail.bottom());
+    EXPECT_EQ(window.bottom(), strip.bottom());
     EXPECT_EQ(rail.x(), strip.right());
     EXPECT_GE(toolbar.x(), rail.right());
-  }
+  };
+
+  controller->RequestCollapse(false);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !controller->IsCollapsed() &&
+           strip_view->width() > tabs::kVerticalTabStripCollapsedWidth;
+  }));
+  EXPECT_EQ(LeftLoomCoordinator::kFoldedWidth, loom()->width());
+  check_column();
+
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                              "location.replace('#expand/still');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return controller->IsCollapsed() &&
+           strip_view->width() == tabs::kVerticalTabStripCollapsedWidth &&
+           loom()->width() >= LeftLoomCoordinator::kMinOpenWidth;
+  }));
+  check_column();
+
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                              "location.replace('#fold/still-again');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return controller->IsCollapsed() &&
+           strip_view->width() == tabs::kVerticalTabStripCollapsedWidth &&
+           loom()->width() == LeftLoomCoordinator::kFoldedWidth;
+  }));
+  check_column();
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,

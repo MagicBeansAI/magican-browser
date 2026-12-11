@@ -792,6 +792,16 @@ int BrowserViewTabbedLayoutImpl::GetCollapsedVerticalTabStripRelativeTop()
     return 0;
   }
 
+  // The reserved Loom and the vertical strip share the window's top edge.
+  // Keep the strip there throughout collapse and expansion. Its own top
+  // container still reserves space for caption buttons.
+  if (layout_data_->tab_strip_type == TabStripType::kVertical &&
+      layout_data_->horizontal_layout.left_loom_width > 0 &&
+      IsParentedTo(views().vertical_tab_strip_region_view,
+                   views().browser_view)) {
+    return 0;
+  }
+
   const auto& params = layout_data_->revised_params;
 
   // If there is no leading exclusion, the tabstrip goes all the way to the top.
@@ -1621,7 +1631,7 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
 }
 
 void BrowserViewTabbedLayoutImpl::ConfigureTopContainerBackground(
-    const BrowserLayoutParams& params,
+    const BrowserLayoutParams&,
     CustomCornersBackground* background) {
   CHECK(layout_data_);
   // The top container always draws an opaque background in tabbed browser mode
@@ -1652,7 +1662,7 @@ void BrowserViewTabbedLayoutImpl::ConfigureTopContainerBackground(
       const bool vertical_tab_strip_reaches_top =
           GetVerticalTabStripCollapsedState() !=
               VerticalTabStripCollapsedState::kCollapsed ||
-          params.leading_exclusion.IsEmpty();
+          GetCollapsedVerticalTabStripRelativeTop() == 0;
       if (!vertical_tab_strip_reaches_top) {
         corners[CornerOrientation::kTopLeading] =
             background->GetWindowCorner(/*upper=*/true);
@@ -1708,7 +1718,20 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
       views().toolbar) {
     const int toolbar_height =
         delegate().IsToolbarVisible() ? views().toolbar->height() : 0;
-    magican::SetLeftLoomToolbarHeight(*views().left_loom_rail, toolbar_height);
+    int caption_overlap = 0;
+    if (layout_data_->tab_strip_type == TabStripType::kVertical &&
+        layout_data_->horizontal_layout.left_loom_width > 0 &&
+        IsParentedTo(views().top_container, views().browser_view)) {
+      // A folded tab strip can be narrower than the leading traffic lights.
+      // Reserve only the portion of those native controls over the Loom.
+      const int caption_right =
+          params.visual_client_area.x() +
+          base::ClampCeil(params.leading_exclusion.content.width());
+      caption_overlap =
+          std::max(0, caption_right - views().left_loom_rail->bounds().x());
+    }
+    magican::SetLeftLoomHeaderGeometry(*views().left_loom_rail, toolbar_height,
+                                       caption_overlap);
   }
 
   // If the window goes out of glass mode, these changes won't hurt anything.
