@@ -779,7 +779,7 @@ source_set("left_loom_web_view") {
     "//chrome/browser/ui/views/side_panel",
     "//chrome/common",
     "//chrome/common:magican_ui_origin",
-    "//components/sessions/content",
+    "//components/sessions",
     "//components/tabs:public",
     "//components/vector_icons",
     "//content/public/browser",
