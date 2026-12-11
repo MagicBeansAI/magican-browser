@@ -26,6 +26,9 @@ struct ComposerTabState {
   bool can_go_forward;
   bool loading;
   bool dock_at_top;
+  // Authority for explicitly attached AI context. The display URL stays
+  // available for navigation when this token is absent.
+  string? context_token;
 };
 
 struct ComposerSuggestion {

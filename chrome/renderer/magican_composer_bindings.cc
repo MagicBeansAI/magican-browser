@@ -104,14 +104,18 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   if (!state) {
     return base::Value();
   }
-  return base::Value(base::DictValue()
-                         .Set("url", state->url)
-                         .Set("title", state->title)
-                         .Set("security", SecurityName(state->security))
-                         .Set("canGoBack", state->can_go_back)
-                         .Set("canGoForward", state->can_go_forward)
-                         .Set("loading", state->loading)
-                         .Set("dockAtTop", state->dock_at_top));
+  base::DictValue value;
+  value.Set("url", state->url);
+  value.Set("title", state->title);
+  value.Set("security", SecurityName(state->security));
+  value.Set("canGoBack", state->can_go_back);
+  value.Set("canGoForward", state->can_go_forward);
+  value.Set("loading", state->loading);
+  value.Set("dockAtTop", state->dock_at_top);
+  if (state->context_token) {
+    value.Set("contextToken", *state->context_token);
+  }
+  return base::Value(std::move(value));
 }
 
 }  // namespace
