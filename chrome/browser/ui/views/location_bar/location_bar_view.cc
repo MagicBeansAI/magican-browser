@@ -886,6 +886,8 @@ void LocationBarView::SetComposerPageControls(bool visible) {
 }
 
 class LocationBarView::ComposerIdentityButton : public views::Button {
+  METADATA_HEADER(ComposerIdentityButton, views::Button)
+
  public:
   explicit ComposerIdentityButton(base::RepeatingClosure open)
       : views::Button(std::move(open)) {
@@ -949,6 +951,9 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
   raw_ptr<views::Label> host_;
   raw_ptr<views::Label> path_;
 };
+
+BEGIN_METADATA(LocationBarView, ComposerIdentityButton)
+END_METADATA
 
 namespace {
 
@@ -1584,7 +1589,7 @@ void LocationBarView::Layout(PassKey) {
     composer_glance_->SetBoundsRect(
         layout_capsule(composer_glance_->GetPreferredSize().width() + 18, 0));
   } else if (composer_page_title_ && composer_page_title_->GetVisible()) {
-    const auto* contents = GetWebContents();
+    auto* contents = GetWebContents();
     const std::u16string title =
         contents ? base::CollapseWhitespace(contents->GetTitle(), false)
                  : std::u16string();
