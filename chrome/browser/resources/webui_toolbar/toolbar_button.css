@@ -34,6 +34,16 @@ cr-icon-button {
   --iph-pressed-color: var(--color-toolbar-ink-drop-ripple);
 }
 
+@media (forced-colors: none) {
+  cr-icon-button {
+    --cr-icon-button-hover-background-color: var(
+        --color-magican-toolbar-button-hover, var(--cr-hover-background-color));
+    --cr-icon-button-active-background-color: var(
+        --color-magican-toolbar-button-pressed,
+        var(--cr-active-background-color));
+  }
+}
+
 cr-button {
   cursor: default;
   /* Zero out font-size and line-height because cr-button wraps slotted content
@@ -69,7 +79,8 @@ cr-button {
 cr-icon-button[is-menu-open],
 cr-button[is-menu-open],
 :host(.anchor-highlight) cr-icon-button {
-  background-color: var(--cr-active-background-color);
+  background-color: var(--cr-icon-button-active-background-color,
+      var(--cr-active-background-color));
 }
 
 /* The "Blue Bar" status indicator that appears when a split is active */

@@ -84,6 +84,9 @@ class MagicanFrameSupplier : public CustomThemeSupplier {
     mixer[kColorToolbarInkDrop] = {palette_.accent_ink};
     mixer[kColorToolbarInkDropHover] = {hover};
     mixer[kColorToolbarInkDropRipple] = {press};
+    mixer[kColorMagicanToolbarButtonHover] = {kColorToolbarInkDropHover};
+    mixer[kColorMagicanToolbarButtonPressed] = {kColorToolbarInkDropRipple};
+    mixer[kColorMagicanToolbarFocus] = {palette_.accent_ink};
     mixer[kColorToolbarActionItemEngaged] = {toolbar_accent};
     mixer[kColorToolbarButtonBackgroundHighlightedDefault] = {engaged};
 

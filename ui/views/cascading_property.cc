@@ -48,6 +48,8 @@ class CascadingRadioGroupView final : public CascadingProperty<View*> {
 
 DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CascadingProperty<SkColor>,
                                    kCascadingBackgroundColor)
+DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CascadingProperty<SkColor>,
+                                   kCascadingAccentColor)
 
 DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CascadingProperty<View*>,
                                    kCascadingRadioGroupView)
@@ -76,11 +78,13 @@ SkColor GetCascadingBackgroundColor(View* view) {
 }
 
 SkColor GetCascadingAccentColor(View* view) {
-  const SkColor default_color =
-      view->GetColorProvider()->GetColor(ui::kColorFocusableBorderFocused);
+  const SkColor accent_color =
+      GetCascadingProperty(view, kCascadingAccentColor)
+          .value_or(view->GetColorProvider()->GetColor(
+              ui::kColorFocusableBorderFocused));
   const SkColor background_color = GetCascadingBackgroundColor(view);
   return color_utils::BlendForMinContrast(
-             default_color, background_color, std::nullopt,
+             accent_color, background_color, std::nullopt,
              color_utils::kMinimumVisibleContrastRatio)
       .color;
 }

@@ -20,6 +20,10 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
+#include "chrome/browser/ui/views/toolbar/reload_button.h"
+#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+#include "chrome/common/chrome_features.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/test/base/in_process_browser_test.h"
@@ -35,6 +39,7 @@
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/no_renderer_crashes_assertion.h"
 #include "content/public/test/test_navigation_observer.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/color/color_provider.h"
 #include "ui/color/color_provider_key.h"
@@ -43,6 +48,8 @@
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
+#include "ui/views/cascading_property.h"
+#include "ui/views/controls/focus_ring.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
@@ -107,7 +114,7 @@ class ThemePickerBrowserTest : public InProcessBrowserTest {
   ThemePickerBrowserTest() {
     features_.InitWithFeatures({chrome::features::kMagicanPhase3,
                                 chrome::features::kMagicanThemePicker},
-                               {});
+                               {::features::kWebUIToolbar});
   }
 
  protected:
@@ -229,6 +236,28 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, CommitClearsPreview) {
             preview_colors->GetColor(kColorLocationBarBackground));
   EXPECT_EQ(dark->accent_ink,
             preview_colors->GetColor(kColorTabFocusRingActive));
+  EXPECT_EQ(dark->accent_ink,
+            preview_colors->GetColor(kColorMagicanToolbarFocus));
+  EXPECT_EQ(SkColorSetA(dark->accent, 0x1f),
+            preview_colors->GetColor(kColorToolbarInkDropHover));
+  EXPECT_EQ(SkColorSetA(dark->accent, 0x33),
+            preview_colors->GetColor(kColorToolbarInkDropRipple));
+  EXPECT_EQ(preview_colors->GetColor(kColorToolbarInkDropHover),
+            preview_colors->GetColor(kColorMagicanToolbarButtonHover));
+  EXPECT_EQ(preview_colors->GetColor(kColorToolbarInkDropRipple),
+            preview_colors->GetColor(kColorMagicanToolbarButtonPressed));
+
+  auto* location_bar = browser_view()->GetLocationBarView();
+  auto* reload = browser_view()->toolbar()->reload_button();
+  ASSERT_TRUE(location_bar);
+  ASSERT_TRUE(reload);
+  for (auto* ring :
+       {views::FocusRing::Get(location_bar), views::FocusRing::Get(reload)}) {
+    ASSERT_TRUE(ring);
+    EXPECT_FALSE(ring->GetColorId().has_value());
+    EXPECT_EQ(dark->accent_ink, views::GetCascadingAccentColor(ring));
+  }
+
   EXPECT_EQ(dark->tab,
             preview_colors->GetColor(kColorTabBackgroundActiveFrameActive));
   EXPECT_EQ(dark->raised, preview_colors->GetColor(

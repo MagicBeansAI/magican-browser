@@ -1096,6 +1096,39 @@ suite('ToolbarAppTest', () => {
     rootStyle.removeProperty('--color-toolbar-button-icon-inactive');
   });
 
+  test('UsesFrameColorsForFocusHoverAndPress', async () => {
+    loadTimeData.overrideValues({enableAppMenuButton: true});
+    app = document.createElement('toolbar-app');
+    app.style.setProperty('--color-magican-toolbar-focus', 'rgb(12, 34, 56)');
+    app.style.setProperty(
+        '--color-magican-toolbar-button-hover', 'rgba(12, 34, 56, 0.12)');
+    app.style.setProperty(
+        '--color-magican-toolbar-button-pressed', 'rgba(12, 34, 56, 0.2)');
+    document.body.appendChild(app);
+    browserProxy.fireToolbarStateListener([], createMockToolbarState());
+    await microtasksFinished();
+
+    const root = app.shadowRoot;
+    const address = root.querySelector('location-bar')!;
+    const reload = root.querySelector('reload-button')!.$.button;
+    const chip = root.querySelector('app-menu-button')!.shadowRoot.querySelector(
+        'toolbar-chip-button')!;
+    const color = (element: Element, property: string) =>
+        getComputedStyle(element).getPropertyValue(property).trim();
+
+    for (const control of [address, reload, chip]) {
+      assertEquals('rgb(12, 34, 56)', color(control, '--cr-focus-outline-color'));
+    }
+    assertEquals(
+        'rgba(12, 34, 56, 0.12)',
+        color(reload, '--cr-icon-button-hover-background-color'));
+    assertEquals(
+        'rgba(12, 34, 56, 0.2)',
+        color(reload, '--cr-icon-button-active-background-color'));
+    reload.setAttribute('is-menu-open', '');
+    assertEquals('rgba(12, 34, 56, 0.2)', getComputedStyle(reload).backgroundColor);
+  });
+
   test('ControlsAppearInactiveLabels', async () => {
     loadTimeData.overrideValues({
       enableAvatarButton: true,

@@ -307,6 +307,8 @@ ToolbarView::ToolbarView(BrowserWindowInterface* browser,
   }
   views::SetCascadingColorProviderColor(this, views::kCascadingBackgroundColor,
                                         kColorToolbar);
+  views::SetCascadingColorProviderColor(this, views::kCascadingAccentColor,
+                                        kColorMagicanToolbarFocus);
 
   mouse_watcher_ = std::make_unique<views::MouseWatcher>(
       std::make_unique<views::MouseWatcherViewHost>(this, gfx::Insets()), this);

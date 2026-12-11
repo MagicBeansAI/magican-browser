@@ -585,6 +585,8 @@ if (!is_android) {
         "//chrome/browser/magican/theme:preview",
         "//chrome/browser/profiles:profile",
         "//chrome/browser/ui/browser_window",
+        "//chrome/browser/ui/views/location_bar",
+        "//chrome/common:chrome_features",
         "//chrome/common:magican_features",
         "//chrome/common:magican_ui_origin",
         "//content/public/browser",
