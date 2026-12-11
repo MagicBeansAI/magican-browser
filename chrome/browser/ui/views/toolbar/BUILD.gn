@@ -587,6 +587,7 @@ if (!is_android) {
         defines += [ "MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS" ]
       }
       deps += [
+        "//chrome/browser/magican/composer",
         "//chrome/browser/magican/theme:palette",
         "//chrome/browser/magican/theme:preview",
         "//chrome/browser/profiles:profile",
@@ -602,6 +603,8 @@ if (!is_android) {
         "//ui/gfx:animation_scale",
         "//ui/gfx:test_support",
         "//ui/gfx/animation",
+        "//ui/native_theme",
+        "//ui/views/controls/webview",
       ]
     }
 

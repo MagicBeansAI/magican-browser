@@ -12,7 +12,9 @@
 #include "base/no_destructor.h"
 #include "base/trace_event/trace_event.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_handle.h"
@@ -27,19 +29,20 @@ namespace {
 class ThemeWindowTag : public content::WebContentsUserData<ThemeWindowTag> {
  public:
   BrowserWindowInterface* window() const { return window_.get(); }
-  bool is_picker() const { return is_picker_; }
+  enum class Surface { kWindow, kPicker, kDockedComposer, kFloatingComposer };
+  Surface surface() const { return surface_; }
 
  private:
   friend class content::WebContentsUserData<ThemeWindowTag>;
   ThemeWindowTag(content::WebContents* contents,
-                 BrowserWindowInterface& window,
-                 bool is_picker)
+                 BrowserWindowInterface* window,
+                 Surface surface)
       : WebContentsUserData(*contents),
-        window_(window.GetWeakPtr()),
-        is_picker_(is_picker) {}
+        window_(window ? window->GetWeakPtr() : nullptr),
+        surface_(surface) {}
 
   const base::WeakPtr<BrowserWindowInterface> window_;
-  const bool is_picker_;
+  const Surface surface_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
@@ -156,7 +159,26 @@ void ThemePickerSession::Notify() {
 void AssociateThemeWindow(content::WebContents& contents,
                           BrowserWindowInterface& window,
                           bool is_picker) {
-  ThemeWindowTag::CreateForWebContents(&contents, window, is_picker);
+  ThemeWindowTag::CreateForWebContents(&contents, &window,
+                                       is_picker
+                                           ? ThemeWindowTag::Surface::kPicker
+                                           : ThemeWindowTag::Surface::kWindow);
+}
+
+void AssociateComposerTheme(content::WebContents& contents,
+                            BrowserWindowInterface* window) {
+  ThemeWindowTag::CreateForWebContents(
+      &contents, window,
+      window ? ThemeWindowTag::Surface::kDockedComposer
+             : ThemeWindowTag::Surface::kFloatingComposer);
+}
+
+bool IsComposerThemeDocument(content::WebContents& contents, const GURL& url) {
+  const auto* tag = ThemeWindowTag::FromWebContents(&contents);
+  return tag &&
+         (tag->surface() == ThemeWindowTag::Surface::kDockedComposer ||
+          tag->surface() == ThemeWindowTag::Surface::kFloatingComposer) &&
+         chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/composer";
 }
 
 bool IsThemePickerUrl(const GURL& url) {
@@ -168,7 +190,7 @@ void MaybeAddThemePickerNavigationThrottle(
     content::NavigationThrottleRegistry& registry) {
   const auto* tag = ThemeWindowTag::FromWebContents(
       registry.GetNavigationHandle().GetWebContents());
-  if (tag && tag->is_picker()) {
+  if (tag && tag->surface() == ThemeWindowTag::Surface::kPicker) {
     registry.AddThrottle(std::make_unique<PickerNavigationThrottle>(registry));
   }
 }
@@ -178,6 +200,29 @@ ThemePickerSession* PickerSessionForContents(content::WebContents& contents) {
   if (auto* tab = tabs::TabInterface::MaybeGetFromContents(&contents)) {
     window = tab->GetBrowserWindowInterface();
   } else if (auto* tag = ThemeWindowTag::FromWebContents(&contents)) {
+    if (tag->surface() == ThemeWindowTag::Surface::kFloatingComposer) {
+      const auto* profile =
+          Profile::FromBrowserContext(contents.GetBrowserContext());
+      ThemePickerSession* preview = nullptr;
+      if (auto* browsers = GlobalBrowserCollection::GetInstance()) {
+        browsers->ForEach(
+            [&](BrowserWindowInterface* candidate) {
+              if (candidate->GetProfile() != profile ||
+                  candidate->IsDeleteScheduled()) {
+                return true;
+              }
+              auto* session =
+                  ThemePickerSession::Get(candidate->GetUnownedUserDataHost());
+              if (session && session->palette()) {
+                preview = session;
+                return false;
+              }
+              return true;
+            },
+            BrowserCollection::Order::kActivation);
+      }
+      return preview;
+    }
     window = tag->window();
   }
   return window ? ThemePickerSession::Get(window->GetUnownedUserDataHost())

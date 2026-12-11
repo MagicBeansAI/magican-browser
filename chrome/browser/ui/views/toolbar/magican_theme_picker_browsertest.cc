@@ -5,14 +5,18 @@
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #include "chrome/browser/profiles/profile.h"
@@ -48,8 +52,10 @@
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
+#include "ui/native_theme/native_theme.h"
 #include "ui/views/cascading_property.h"
 #include "ui/views/controls/focus_ring.h"
+#include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
@@ -111,13 +117,22 @@ class PublishedFrameColors final : public ui::ColorProviderSourceObserver {
 
 class ThemePickerBrowserTest : public InProcessBrowserTest {
  public:
-  ThemePickerBrowserTest() {
-    features_.InitWithFeatures({chrome::features::kMagicanPhase3,
-                                chrome::features::kMagicanThemePicker},
-                               {::features::kWebUIToolbar});
-  }
+  ThemePickerBrowserTest() : ThemePickerBrowserTest(/*composer=*/false) {}
 
  protected:
+  explicit ThemePickerBrowserTest(bool composer) {
+    if (composer) {
+      features_.InitWithFeatures({chrome::features::kMagicanPhase3,
+                                  chrome::features::kMagicanThemePicker,
+                                  chrome::features::kMagicanComposerBar},
+                                 {::features::kWebUIToolbar});
+    } else {
+      features_.InitWithFeatures({chrome::features::kMagicanPhase3,
+                                  chrome::features::kMagicanThemePicker},
+                                 {::features::kWebUIToolbar});
+    }
+  }
+
   void SetUpOnMainThread() override {
     content::URLDataSource::Add(browser()->GetProfile(),
                                 std::make_unique<PickerTestDocument>());
@@ -275,6 +290,102 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, CommitClearsPreview) {
   EXPECT_FALSE(session()->palette());
   EXPECT_FALSE(FindFrameSnapshot(*widget));
   EXPECT_EQ("sorbet-dark", prefs->GetString(kThemeIdPref));
+}
+
+class ThemePickerComposerBrowserTest : public ThemePickerBrowserTest {
+ public:
+  ThemePickerComposerBrowserTest()
+      : ThemePickerBrowserTest(/*composer=*/true) {}
+};
+
+IN_PROC_BROWSER_TEST_F(ThemePickerComposerBrowserTest,
+                       ComposerHostsObservePreviewCommitAndSystemAppearance) {
+  using Scheme = ui::NativeTheme::PreferredColorScheme;
+  const base::ScopedClosureRunner restore_scheme(
+      base::BindOnce(&ui::NativeTheme::SetPreferredColorSchemeOverride,
+                     ui::NativeTheme::GetPreferredColorSchemeOverride()));
+  ui::NativeTheme::SetPreferredColorSchemeOverride(Scheme::kLight);
+
+  auto* profile = browser()->GetProfile();
+  profile->GetPrefs()->SetString(kThemeIdPref, "sky");
+  auto* bar = browser_view()->composer_bar_for_testing();
+  ASSERT_TRUE(bar);
+  auto* dock = bar->web_contents();
+  ASSERT_TRUE(dock);
+  auto panel =
+      content::WebContents::Create(content::WebContents::CreateParams(profile));
+  composer::RegisterPanelComposerContents(
+      *panel, base::DoNothing(), base::DoNothing(), {}, {}, {}, {}, {}, {},
+      base::BindRepeating([] { return true; }), base::DoNothing(), {});
+
+  for (auto* contents : {dock, panel.get()}) {
+    ASSERT_TRUE(content::NavigateToURL(contents, GURL(composer::kComposerUrl)));
+    ASSERT_NO_FATAL_FAILURE(WaitForThemeBridge(contents));
+    ASSERT_TRUE(content::ExecJs(contents, R"JS(
+      const read = async () => {
+        const {theme} = await window.magican.theme.getPreference();
+        document.documentElement.dataset.committed = theme;
+      };
+      window.addEventListener('magicanthemechange', read);
+      window.addEventListener('magicanthemepreviewchange', event => {
+        document.documentElement.dataset.preview = event.detail;
+      });
+      read();
+    )JS"));
+  }
+
+  auto expect_themes = [&](std::string_view committed,
+                           std::string_view preview) {
+    for (auto* contents : {dock, panel.get()}) {
+      EXPECT_EQ(true, content::EvalJs(contents,
+                                      content::JsReplace(R"JS(
+        (async () => {
+          const root = document.documentElement;
+          const matches = () =>
+            root.dataset.committed === $1 && (root.dataset.preview || '') === $2;
+          const deadline = performance.now() + 5000;
+          while (!matches() && performance.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          return matches();
+        })()
+      )JS",
+                                                         committed, preview)));
+    }
+  };
+
+  expect_themes("sky", "");
+  // A Composer can present appearance but cannot commit it through the
+  // legacy writer. A read on the same pipe follows the attempted write.
+  EXPECT_EQ("sky", content::EvalJs(dock, R"JS(
+    (async () => {
+      await window.magican.theme.setPreference('sorbet', '');
+      return (await window.magican.theme.getPreference()).theme;
+    })()
+  )JS"));
+  ASSERT_NO_FATAL_FAILURE(OpenPicker());
+  auto* picker = session()->picker_for_testing();
+  ASSERT_TRUE(content::ExecJs(
+      picker, "window.magican.theme.previewTheme('arcane-terminal');"));
+  expect_themes("sky", "arcane-terminal");
+  ASSERT_TRUE(content::ExecJs(picker, "window.magican.theme.clearPreview();"));
+  expect_themes("sky", "");
+  ASSERT_TRUE(content::ExecJs(
+      picker, "window.magican.theme.previewTheme('longhand-dark');"));
+  expect_themes("sky", "longhand-dark");
+  ASSERT_EQ(true, content::EvalJs(picker,
+                                  "window.magican.theme.applyPickerTheme("
+                                  "'longhand-dark', '');"));
+  expect_themes("longhand-dark", "");
+
+  ASSERT_EQ(true, content::EvalJs(picker,
+                                  "window.magican.theme.applyPickerTheme("
+                                  "'sky', 'sky');"));
+  expect_themes("sky", "");
+  ui::NativeTheme::SetPreferredColorSchemeOverride(Scheme::kDark);
+  expect_themes("sky-dark", "");
+  ui::NativeTheme::SetPreferredColorSchemeOverride(Scheme::kLight);
+  expect_themes("sky", "");
 }
 
 IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, SnapshotFadesPublishOnce) {
