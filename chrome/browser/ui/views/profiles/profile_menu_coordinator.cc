@@ -39,13 +39,11 @@ ProfileMenuCoordinator::~ProfileMenuCoordinator() {
 void ProfileMenuCoordinator::Show(
     bool is_source_accelerator,
     bool from_avatar_promo,
-    base::ScopedClosureRunner keep_anchor_visible) {
-  // TODO(crbug.com/425953501): Update this code.
-  auto avatar_toolbar_button = GetAvatarToolbarButton();
-
-  // Do not show avatar bubble if there is no avatar menu button or if the
-  // bubble is already showing.
-  if (avatar_toolbar_button.IsNull() || IsShowing()) {
+    base::ScopedClosureRunner keep_anchor_visible,
+    base::RepeatingCallback<views::BubbleAnchor()> anchor_provider) {
+  if ((anchor_provider ? anchor_provider.Run() : GetAvatarToolbarButton())
+          .IsNull() ||
+      IsShowing()) {
     return;
   }
 
@@ -65,18 +63,21 @@ void ProfileMenuCoordinator::Show(
       *GetProfile(),
       base::BindOnce(&ProfileMenuCoordinator::ShowWithPromoResults,
                      weak_pointer_factory_.GetWeakPtr(), is_source_accelerator,
-                     from_avatar_promo, std::move(keep_anchor_visible)),
+                     from_avatar_promo, std::move(keep_anchor_visible),
+                     std::move(anchor_provider)),
       allow_batch_upload_promos);
 #else
   ShowWithPromoResults(is_source_accelerator, from_avatar_promo,
-                       std::move(keep_anchor_visible));
+                       std::move(keep_anchor_visible),
+                       std::move(anchor_provider));
 #endif
 }
 
 void ProfileMenuCoordinator::ShowWithPromoResults(
     bool is_source_accelerator,
     bool from_avatar_promo,
-    base::ScopedClosureRunner keep_anchor_visible
+    base::ScopedClosureRunner keep_anchor_visible,
+    base::RepeatingCallback<views::BubbleAnchor()> anchor_provider
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
     ,
     signin::ProfileMenuAvatarButtonPromoInfo promo_info
@@ -85,7 +86,9 @@ void ProfileMenuCoordinator::ShowWithPromoResults(
   // Results are asynchronous, which can cause the menu to be already shown
   // before receiving them. If this happens, ignore the second request as the
   // menu is already shown.
-  if (IsShowing()) {
+  auto avatar_toolbar_button =
+      anchor_provider ? anchor_provider.Run() : GetAvatarToolbarButton();
+  if (IsShowing() || avatar_toolbar_button.IsNull()) {
     return;
   }
 
@@ -102,7 +105,6 @@ void ProfileMenuCoordinator::ShowWithPromoResults(
           FeaturePromoFeatureUsedAction::kClosePromoIfPresent);
 #endif
 
-  auto avatar_toolbar_button = GetAvatarToolbarButton();
   std::unique_ptr<ProfileMenuViewBase> bubble;
   const bool is_incognito = GetProfile()->IsIncognitoProfile();
   if (is_incognito) {

@@ -43,6 +43,7 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void OnDestruct() override;
 
   void OnTabState(mojom::ComposerTabStatePtr state) override;
+  void OnGoChrome(mojom::ComposerGoChromePtr chrome) override;
   void OnSelection(const std::optional<std::string>& text) override;
   void OnFocusRequest(mojom::ComposerFocusReason reason) override;
 
@@ -50,6 +51,7 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void Probe();
   void Install(bool admitted, bool panel);
   void Invoke(gin::Arguments* arguments);
+  void ResolveAccept(v8::Global<v8::Function> reply, bool accepted);
   void ResolveState(v8::Global<v8::Function> reply,
                     mojom::ComposerTabStatePtr state);
   void ResolveSuggestions(v8::Global<v8::Function> reply,

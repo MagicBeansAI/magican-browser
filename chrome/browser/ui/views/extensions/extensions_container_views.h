@@ -97,6 +97,10 @@ class ExtensionsContainerViews {
   // anchor at creation time and cannot be changed during re-anchoring.
   virtual views::BubbleAnchor GetExtensionsButtonAnchor() = 0;
 
+  // A second toolbar surface can open the same menu at its own anchor.
+  virtual bool CanToggleExtensionsMenuAt() const { return false; }
+  virtual void ToggleExtensionsMenuAt(views::BubbleAnchor anchor) {}
+
   // Returns the arrow to use for popups and menus anchored to this container.
   virtual views::BubbleBorder::Arrow GetPopupArrow() const = 0;
 

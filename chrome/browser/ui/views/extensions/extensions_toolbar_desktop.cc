@@ -955,6 +955,15 @@ void ExtensionsToolbarDesktop::ToggleExtensionsMenu() {
   GetExtensionsButton()->ToggleExtensionsMenu();
 }
 
+bool ExtensionsToolbarDesktop::CanToggleExtensionsMenuAt() const {
+  return toolbar_view_model_->HasAnyExtensions();
+}
+
+void ExtensionsToolbarDesktop::ToggleExtensionsMenuAt(
+    views::BubbleAnchor anchor) {
+  GetExtensionsButton()->ToggleExtensionsMenuAt(anchor);
+}
+
 bool ExtensionsToolbarDesktop::GetDropFormats(
     int* formats,
     std::set<ui::ClipboardFormatType>* format_types) {

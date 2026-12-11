@@ -17,9 +17,9 @@
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/file_select_helper.h"
-#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/shell/hud_session.h"
+#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -27,6 +27,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/page_info/page_info_dialog.h"
+#include "chrome/browser/ui/views/location_bar/composer_go_chrome.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican_features.h"
@@ -35,9 +36,9 @@
 #include "components/permissions/permission_request_manager.h"
 #include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page_navigator.h"
-#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -64,6 +65,9 @@ constexpr int kStageWidth = 1000;
 constexpr int kStageHeight = 760;
 constexpr int kComposerWidth = 680;
 constexpr int kComposerExpandedWidth = 720;
+constexpr int kComposerGoWidth = 800;
+constexpr int kComposerGoExpandedWidth = 840;
+constexpr int kComposerGutter = 16;
 constexpr base::TimeDelta kComposerReadyTimeout = base::Seconds(3);
 
 gfx::Rect CursorWorkArea() {
@@ -101,7 +105,7 @@ class QuickBoxFileSelectListener : public content::FileSelectListener {
                              scoped_refptr<content::FileSelectListener> inner)
       : box_(std::move(box)), inner_(std::move(inner)) {
     if (box_) {
-      box_->OnFileChooserOpened();
+      generation_ = box_->OnFileChooserOpened();
     }
   }
 
@@ -133,12 +137,13 @@ class QuickBoxFileSelectListener : public content::FileSelectListener {
     }
     closed_ = true;
     if (box_) {
-      box_->OnFileChooserClosed();
+      box_->OnFileChooserClosed(generation_);
     }
   }
 
   base::WeakPtr<MagicanQuickBox> box_;
   scoped_refptr<content::FileSelectListener> inner_;
+  uint64_t generation_ = 0;
   bool closed_ = false;
 };
 
@@ -290,7 +295,7 @@ bool MagicanQuickBox::ShowBox() {
       LoadBoxDocument();
     }
     EnsureWidget();
-    widget_->SetBounds(ComputeBounds());
+    ApplyBounds();
     composer_ready_timeout_.Start(FROM_HERE, kComposerReadyTimeout, this,
                                   &MagicanQuickBox::OnHudLoadFailure);
     PresentComposerIfReady();
@@ -302,7 +307,7 @@ bool MagicanQuickBox::ShowBox() {
     LoadBoxDocument();
   }
   EnsureWidget();
-  widget_->SetBounds(ComputeBounds());
+  ApplyBounds();
   widget_->Show();
   widget_->Activate();
   web_contents_->Focus();
@@ -349,38 +354,30 @@ void MagicanQuickBox::OpenInBrowser(const GURL& url) {
   ::Navigate(&params);
 }
 
-void MagicanQuickBox::OnFileChooserOpened() {
+uint64_t MagicanQuickBox::OnFileChooserOpened() {
+  ++file_chooser_generation_;
   file_chooser_open_ = true;
+  composer_resize_timer_.Stop();
+  composer_animated_width_ = 0;
   // A refusal leaves the local flag, which already blocks auto-hide.
   if (hud_session_) {
     hud_session_->SetFilePickerOpen(HudScope::Desktop(), true);
   }
   if (composer_mode_ && IsShowing()) {
+    // Reserve space before FileSelectHelper installs its resize canceller.
+    // Keep the current animation width until the chooser has finished.
+    composer_animated_width_ = widget_->GetWindowBoundsInScreen().width();
     widget_->SetBounds(ComputeBounds());
   }
+  return file_chooser_generation_;
 }
 
-void MagicanQuickBox::OnFileChooserClosed() {
-  if (composer_mode_ && IsShowing()) {
-    // FileSelectHelper unregisters its resize canceller after notifying the
-    // listener. Shrinking the host inside the callback could cancel the run
-    // that just selected a file.
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(&MagicanQuickBox::FinishFileChooser,
-                                  weak_factory_.GetWeakPtr()));
-    return;
-  }
-  FinishFileChooser();
-}
-
-void MagicanQuickBox::FinishFileChooser() {
-  file_chooser_open_ = false;
-  if (hud_session_) {
-    hud_session_->SetFilePickerOpen(HudScope::Desktop(), false);
-  }
-  if (composer_mode_ && IsShowing()) {
-    widget_->SetBounds(ComputeBounds());
-  }
+void MagicanQuickBox::OnFileChooserClosed(uint64_t generation) {
+  // FileSelectHelper can still be unwinding its resize canceller when it calls
+  // the listener. Release the hold and apply the new layout on the next turn.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanQuickBox::FinishFileChooser,
+                                weak_factory_.GetWeakPtr(), generation));
 }
 
 content::WebContents* MagicanQuickBox::OpenURLFromTab(
@@ -496,6 +493,12 @@ bool MagicanQuickBox::HandleKeyboardEvent(
   return false;
 }
 
+bool MagicanQuickBox::HandleContextMenu(
+    content::RenderFrameHost& frame,
+    const content::ContextMenuParams& params) {
+  return composer_mode_ && composer::HandleGoContextMenu(frame, params);
+}
+
 void MagicanQuickBox::RunFileChooser(
     content::RenderFrameHost* render_frame_host,
     scoped_refptr<content::FileSelectListener> listener,
@@ -517,6 +520,8 @@ void MagicanQuickBox::RunFileChooser(
         refusal = "work_area_too_small";
       }
     }
+  } else if (file_chooser_open_) {
+    refusal = "chooser_already_open";
   }
   if (refusal) {
     VLOG(1) << "Composer file chooser canceled: " << refusal;
@@ -584,7 +589,7 @@ void MagicanQuickBox::DidStartNavigation(content::NavigationHandle* handle) {
   }
   composer_ready_ = false;
   composer_height_ = 0;
-  composer_expanded_ = false;
+  ResetComposerWidth();
   if (IsShowing()) {
     composer_pending_ = true;
     composer::SetPanelComposerTarget(*web_contents_, nullptr);
@@ -706,6 +711,9 @@ void MagicanQuickBox::OnWidgetDestroying(views::Widget* widget) {
     hud_session_->Hide();
   }
   file_chooser_open_ = false;
+  if (composer_mode_ && web_contents_) {
+    composer::SetGoChrome(*web_contents_, nullptr);
+  }
   widget_observation_.Reset();
   web_view_ = nullptr;
 }
@@ -742,6 +750,8 @@ void MagicanQuickBox::EnsureWebContents() {
                             weak_factory_.GetWeakPtr()),
         base::BindRepeating(&MagicanQuickBox::OnComposerExpanded,
                             weak_factory_.GetWeakPtr()),
+        base::BindRepeating(&MagicanQuickBox::OnComposerMode,
+                            weak_factory_.GetWeakPtr()),
         base::BindRepeating(
             [](base::WeakPtr<MagicanQuickBox> box) {
               return box && box->ComposerIsInteractive();
@@ -750,6 +760,14 @@ void MagicanQuickBox::EnsureWebContents() {
         base::BindRepeating(&MagicanQuickBox::Hide, weak_factory_.GetWeakPtr()),
         base::BindRepeating(&MagicanQuickBox::ShowComposerPageInfo,
                             weak_factory_.GetWeakPtr()));
+    if (web_view_) {
+      composer::SetGoChrome(
+          *web_contents_,
+          composer::CreateGoChrome(
+              *web_view_, /*panel=*/true,
+              base::BindRepeating(&MagicanQuickBox::OnComposerMenuClosed,
+                                  weak_factory_.GetWeakPtr())));
+    }
   }
   LoadBoxDocument();
 }
@@ -759,6 +777,9 @@ void MagicanQuickBox::EnsureWidget() {
     return;
   }
   widget_observation_.Reset();
+  if (composer_mode_ && web_contents_) {
+    composer::SetGoChrome(*web_contents_, nullptr);
+  }
   web_view_ = nullptr;
   widget_.reset();
   widget_delegate_.reset();
@@ -792,12 +813,20 @@ void MagicanQuickBox::EnsureWidget() {
   widget_->SetActivationIndependence(true);
 #endif
   widget_observation_.Observe(widget_.get());
+  if (composer_mode_ && web_contents_) {
+    composer::SetGoChrome(
+        *web_contents_,
+        composer::CreateGoChrome(
+            *web_view_, /*panel=*/true,
+            base::BindRepeating(&MagicanQuickBox::OnComposerMenuClosed,
+                                weak_factory_.GetWeakPtr())));
+  }
 }
 
 void MagicanQuickBox::LoadBoxDocument() {
   reload_on_show_ = false;
   composer_ready_ = false;
-  composer_expanded_ = false;
+  ResetComposerWidth();
   composer_height_ = 0;
   content::NavigationController::LoadURLParams load_params{
       GURL(composer_mode_ ? composer::kComposerUrl : kHudUrl)};
@@ -806,13 +835,14 @@ void MagicanQuickBox::LoadBoxDocument() {
 }
 
 void MagicanQuickBox::PresentComposerIfReady() {
-  if (!composer_pending_ || !composer_ready_ || !composer_height_ || !widget_) {
+  if (!composer_pending_ || !composer_ready_ || !composer_height_ || !widget_ ||
+      FileChooserBlocksHide()) {
     return;
   }
   composer_pending_ = false;
   composer_ready_timeout_.Stop();
   on_load_failure_.Reset();
-  widget_->SetBounds(ComputeBounds());
+  ApplyBounds();
   widget_->Show();
   widget_->Activate();
   web_contents_->Focus();
@@ -825,7 +855,7 @@ void MagicanQuickBox::OnComposerConnected(bool ready) {
   const bool was_ready = std::exchange(composer_ready_, ready);
   if (!ready) {
     composer_height_ = 0;
-    composer_expanded_ = false;
+    ResetComposerWidth();
     if (was_ready && IsShowing()) {
       OnHudLoadFailure();
     }
@@ -840,7 +870,7 @@ void MagicanQuickBox::OnComposerHeight(uint32_t height) {
   }
   composer_height_ = std::min(height, 32768u);
   if (IsShowing()) {
-    widget_->SetBounds(ComputeBounds());
+    ApplyBounds();
   }
   PresentComposerIfReady();
 }
@@ -849,9 +879,119 @@ void MagicanQuickBox::OnComposerExpanded(bool expanded) {
   if (!composer_ready_) {
     return;
   }
-  composer_expanded_ = expanded;
-  if (IsShowing() && composer_height_) {
+  if (composer_expanded_ != expanded) {
+    composer_expanded_ = expanded;
+    ResizeComposer();
+  }
+}
+
+void MagicanQuickBox::OnComposerMode(mojom::ComposerMode mode,
+                                     mojom::ComposerMotion motion) {
+  if (!composer_ready_) {
+    return;
+  }
+  switch (motion) {
+    case mojom::ComposerMotion::kFull:
+      composer_resize_duration_ = base::Milliseconds(300);
+      break;
+    case mojom::ComposerMotion::kCalm:
+      composer_resize_duration_ = base::Milliseconds(160);
+      break;
+    case mojom::ComposerMotion::kStill:
+      composer_resize_duration_ = base::TimeDelta();
+      break;
+  }
+  composer_go_ = mode == mojom::ComposerMode::kGo;
+  ResizeComposer();
+}
+
+void MagicanQuickBox::ResetComposerWidth() {
+  composer_resize_timer_.Stop();
+  composer_animated_width_ = 0;
+  composer_expanded_ = false;
+  composer_go_ = true;
+}
+
+int MagicanQuickBox::ComposerTargetWidth() const {
+  const gfx::Rect area =
+      composer_work_area_.IsEmpty() ? CursorWorkArea() : composer_work_area_;
+  const int requested =
+      composer_go_
+          ? (composer_expanded_ ? kComposerGoExpandedWidth : kComposerGoWidth)
+          : (composer_expanded_ ? kComposerExpandedWidth : kComposerWidth);
+  return std::min(requested, std::max(1, area.width() - 2 * kComposerGutter));
+}
+
+void MagicanQuickBox::ResizeComposer() {
+  if (FileChooserBlocksHide()) {
+    return;
+  }
+  const int target = ComposerTargetWidth();
+  if (!IsShowing() || !composer_height_ ||
+      composer_resize_duration_.is_zero()) {
+    composer_resize_timer_.Stop();
+    composer_animated_width_ = 0;
+    if (IsShowing() && composer_height_) {
+      ApplyBounds();
+    }
+    return;
+  }
+  if (composer_resize_timer_.IsRunning() && composer_resize_to_ == target) {
+    return;
+  }
+  composer_resize_from_ = widget_->GetWindowBoundsInScreen().width();
+  if (composer_resize_from_ == target) {
+    composer_resize_timer_.Stop();
+    composer_animated_width_ = 0;
+    return;
+  }
+  composer_resize_to_ = target;
+  composer_resize_start_ = base::TimeTicks::Now();
+  composer_resize_timer_.Start(FROM_HERE, base::Milliseconds(16), this,
+                               &MagicanQuickBox::AnimateComposerWidth);
+}
+
+void MagicanQuickBox::AnimateComposerWidth() {
+  if (!IsShowing() || FileChooserBlocksHide()) {
+    composer_resize_timer_.Stop();
+    composer_animated_width_ = 0;
+    return;
+  }
+  const double progress = (base::TimeTicks::Now() - composer_resize_start_) /
+                          composer_resize_duration_;
+  if (progress >= 1) {
+    composer_resize_timer_.Stop();
+    composer_animated_width_ = 0;
+  } else {
+    const double remaining = 1 - progress;
+    const double eased = 1 - remaining * remaining * remaining;
+    composer_animated_width_ =
+        composer_resize_from_ +
+        static_cast<int>((composer_resize_to_ - composer_resize_from_) * eased);
+  }
+  ApplyBounds();
+}
+
+void MagicanQuickBox::ApplyBounds() {
+  if (widget_ && !widget_->IsClosed() && !FileChooserBlocksHide()) {
     widget_->SetBounds(ComputeBounds());
+  }
+}
+
+void MagicanQuickBox::FinishFileChooser(uint64_t generation) {
+  if (!file_chooser_open_ || generation != file_chooser_generation_) {
+    return;
+  }
+  file_chooser_open_ = false;
+  composer_animated_width_ = 0;
+  if (hud_session_) {
+    hud_session_->SetFilePickerOpen(HudScope::Desktop(), false);
+  }
+  if (composer_mode_) {
+    if (IsShowing()) {
+      ApplyBounds();
+    }
+    PresentComposerIfReady();
   }
 }
 
@@ -921,8 +1061,27 @@ void MagicanQuickBox::HideIfInactive() {
       return;
     }
   }
+  if (composer_mode_) {
+    if (web_contents_ && composer::IsComposerMenuShowing(*web_contents_)) {
+      return;
+    }
+    const auto owned_widgets =
+        views::Widget::GetAllOwnedWidgets(widget_->GetNativeView());
+    if (std::ranges::any_of(owned_widgets, [&](views::Widget* owned) {
+          return owned != widget_.get() && owned->IsVisible() &&
+                 owned->IsActive();
+        })) {
+      return;
+    }
+  }
   last_auto_hide_ = base::TimeTicks::Now();
   Hide();
+}
+
+void MagicanQuickBox::OnComposerMenuClosed() {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanQuickBox::HideIfInactive,
+                                weak_factory_.GetWeakPtr()));
 }
 
 void MagicanQuickBox::LeaveHud(const GURL& url) {
@@ -975,9 +1134,8 @@ gfx::Rect MagicanQuickBox::ComputeBounds() const {
                                   : CursorWorkArea();
   const int width =
       composer_mode_
-          ? std::min(
-                composer_expanded_ ? kComposerExpandedWidth : kComposerWidth,
-                work_area.width())
+          ? (composer_animated_width_ > 0 ? composer_animated_width_
+                                          : ComposerTargetWidth())
           : std::min(kStageWidth, work_area.width() * kMaxScreenPercent / 100);
   const int height =
       composer_mode_

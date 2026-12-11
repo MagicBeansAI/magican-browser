@@ -8,6 +8,7 @@
 
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/share/share_attempt.h"
+#include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller.h"
@@ -42,8 +43,8 @@ SharingHubWindowController::~SharingHubWindowController() = default;
 #if !BUILDFLAG(IS_CHROMEOS)
 SharingHubBubbleView* SharingHubWindowController::ShowSharingHubBubble(
     share::ShareAttempt attempt) {
-  views::BubbleAnchor anchor =
-      ToolbarButtonProvider::From(&*browser_)->GetBubbleAnchor(std::nullopt);
+  views::BubbleAnchor anchor = ToolbarButtonProvider::From(&*browser_)
+                                   ->GetBubbleAnchor(kActionSharingHub);
   auto bubble = std::make_unique<SharingHubBubbleViewImpl>(
       anchor, attempt,
       SharingHubBubbleController::CreateOrGetFromWebContents(

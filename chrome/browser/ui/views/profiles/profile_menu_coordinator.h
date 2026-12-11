@@ -7,6 +7,7 @@
 
 #include <optional>
 
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
@@ -45,9 +46,12 @@ class ProfileMenuCoordinator {
   // `keep_anchor_visible` is kept alive until the menu is closed, or destroyed
   // immediately if no menu is shown, so callers can keep the avatar button
   // visible while the menu is anchored to it.
-  void Show(bool is_source_accelerator,
-            bool from_avatar_promo = false,
-            base::ScopedClosureRunner keep_anchor_visible = {});
+  // An alternate anchor is resolved again after any async promo lookup.
+  void Show(
+      bool is_source_accelerator,
+      bool from_avatar_promo = false,
+      base::ScopedClosureRunner keep_anchor_visible = {},
+      base::RepeatingCallback<views::BubbleAnchor()> anchor_provider = {});
 
   // Returns true if the bubble is currently showing for the owning browser.
   bool IsShowing() const;
@@ -62,12 +66,14 @@ class ProfileMenuCoordinator {
 
   views::BubbleAnchor GetAvatarToolbarButton();
 
-  void ShowWithPromoResults(bool is_source_accelerator,
-                            bool from_avatar_promo,
-                            base::ScopedClosureRunner keep_anchor_visible
+  void ShowWithPromoResults(
+      bool is_source_accelerator,
+      bool from_avatar_promo,
+      base::ScopedClosureRunner keep_anchor_visible,
+      base::RepeatingCallback<views::BubbleAnchor()> anchor_provider
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
-                            ,
-                            signin::ProfileMenuAvatarButtonPromoInfo promo_info
+      ,
+      signin::ProfileMenuAvatarButtonPromoInfo promo_info
 #endif
   );
 

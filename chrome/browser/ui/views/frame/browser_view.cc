@@ -210,6 +210,9 @@
 #include "chrome/browser/ui/views/interaction/browser_elements_views.h"
 #include "chrome/browser/ui/views/interaction/browser_elements_views_impl.h"
 #include "chrome/browser/ui/views/location_bar/doors_host.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/ui/views/location_bar/composer_go_chrome.h"
+#endif
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 #include "chrome/browser/ui/views/new_tab_footer/footer_web_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_closer.h"
@@ -3025,6 +3028,14 @@ autofill::AutofillBubbleHandler* BrowserView::GetAutofillBubbleHandler() {
 }
 
 LocationBar* BrowserView::GetLocationBar() const {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (toolbar_ && browser_) {
+    if (auto* composer_location =
+            magican::composer::GetGoLocationBar(*browser_)) {
+      return composer_location;
+    }
+  }
+#endif
   return toolbar_ ? toolbar_->location_bar() : nullptr;
 }
 

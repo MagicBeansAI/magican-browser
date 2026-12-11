@@ -10,8 +10,13 @@ import("//chrome/common/features.gni")
 
 source_set("location_bar") {
   public = []
+  public_deps = []
 
   if (toolkit_views) {
+    if (is_mac || is_linux) {
+      public += [ "composer_go_chrome.h" ]
+      public_deps = [ "//ui/actions" ]
+    }
     public += [
       "content_setting_image_view.h",
       "doors_button.h",
@@ -36,7 +41,7 @@ source_set("location_bar") {
       "zoom_bubble_view.h",
     ]
 
-    public_deps = [
+    public_deps += [
       ":icon_label_bubble",
       "//base",
       "//chrome/browser/lens/region_search",
@@ -109,6 +114,29 @@ source_set("impl") {
       "zoom_bubble_view.cc",
     ]
 
+    if (is_mac || is_linux) {
+      sources += [ "composer_go_chrome.cc" ]
+      deps += [
+        "//chrome/app:branded_strings_grit",
+        "//chrome/app:generated_resources_grit",
+        "//chrome/browser/magican/composer",
+        "//chrome/browser/ui:browser_commands",
+        "//chrome/browser/ui/actions:actions_headers",
+        "//chrome/browser/ui/tabs:tab_strip",
+        "//chrome/browser/ui/views/extensions:extensions_container_views",
+        "//chrome/browser/ui/views/permissions",
+        "//chrome/browser/ui/views/profiles:profile_menu_coordinator",
+        "//chrome/browser/ui/webui/webui_toolbar",
+        "//chrome/browser/ui/webui/webui_toolbar/utils",
+        "//chrome/common:mojo_bindings",
+        "//third_party/blink/public/common",
+        "//ui/actions",
+        "//ui/base/clipboard",
+        "//ui/menus",
+        "//ui/touch_selection",
+      ]
+    }
+
     if (is_mac) {
       deps += [
         "//chrome/browser/magican/drop_lite",
@@ -152,6 +180,7 @@ source_set("impl") {
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/call_to_action",
       "//chrome/browser/ui/color:color_headers",
+      "//chrome/browser/ui/content_settings",
       "//chrome/browser/ui/contextual_search",
       "//chrome/browser/ui/find_bar",
       "//chrome/browser/ui/lens",
@@ -177,6 +206,7 @@ source_set("impl") {
       "//chrome/browser/ui/views/zoom",
       "//chrome/browser/ui/web_applications",
       "//chrome/browser/ui/webui:webui_util",
+      "//chrome/browser/ui/webui/util",
       "//chrome/browser/ui/webui/cr_components/composebox",
       "//chrome/browser/ui/webui/omnibox_popup",
       "//chrome/browser/ui/window_metadata",

@@ -19,6 +19,8 @@ source_set("composer") {
     "//chrome/browser/autocomplete",
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/search_engines",
+    "//components/search_engines",
     "//chrome/browser/ssl",
     "//chrome/browser/ui:browser_commands",
     "//chrome/browser/ui/browser_window",

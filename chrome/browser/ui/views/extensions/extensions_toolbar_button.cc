@@ -144,6 +144,11 @@ void ExtensionsToolbarButton::OnWidgetDestroying(views::Widget* widget) {
 }
 
 void ExtensionsToolbarButton::ToggleExtensionsMenu() {
+  ToggleExtensionsMenuAt(views::BubbleAnchor(this));
+}
+
+void ExtensionsToolbarButton::ToggleExtensionsMenuAt(
+    views::BubbleAnchor anchor) {
   if (extensions_menu_coordinator_ &&
       extensions_menu_coordinator_->IsShowing()) {
     extensions_menu_coordinator_->Hide();
@@ -167,16 +172,15 @@ void ExtensionsToolbarButton::ToggleExtensionsMenu() {
       base::RecordAction(base::UserMetricsAction(
           "Extensions.Toolbar.MenuOpenedWhenExtensionsAreRequestingAccess"));
     }
-    extensions_menu_coordinator_->Show(views::BubbleAnchor(this),
-                                       extensions_toolbar_);
+    extensions_menu_coordinator_->Show(anchor, extensions_toolbar_);
     menu = extensions_menu_coordinator_->GetExtensionsMenuWidget();
   } else {
     // Desktop Android will use the
     // extensions_features::kExtensionsMenuAccessControl menu, therefore we can
     // use Browser for the other menu until the feature is rolled out.
     menu = ExtensionsMenuView::ShowBubble(
-        views::BubbleAnchor(this), browser_,
-        extensions_toolbar_->GetToolbarViewModel(), extensions_toolbar_);
+        anchor, browser_, extensions_toolbar_->GetToolbarViewModel(),
+        extensions_toolbar_);
   }
   extensions_menu_widget_ = menu->GetWeakPtr();
   extension_menu_observation_.Observe(menu);
