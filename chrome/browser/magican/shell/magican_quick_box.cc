@@ -40,6 +40,7 @@
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "content/public/browser/file_select_listener.h"
+#include "content/public/browser/keyboard_event_processing_result.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
@@ -47,6 +48,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
@@ -74,6 +76,7 @@ namespace {
 constexpr int kStageWidth = 1000;
 constexpr int kStageHeight = 760;
 constexpr int kComposerExpandedWidth = 720;
+constexpr int kComposerGoRestWidth = 800;
 constexpr int kComposerGoExpandedWidth = 840;
 constexpr int kComposerGutter = 16;
 constexpr int kComposerRestHeight = 56;
@@ -530,6 +533,33 @@ void MagicanQuickBox::CloseContents(content::WebContents* source) {
                                 weak_factory_.GetWeakPtr()));
 }
 
+content::KeyboardEventProcessingResult MagicanQuickBox::PreHandleKeyboardEvent(
+    content::WebContents* source,
+    const input::NativeWebKeyboardEvent& event) {
+  using Result = content::KeyboardEventProcessingResult;
+#if BUILDFLAG(IS_MAC)
+  using Event = blink::WebInputEvent;
+  if (source == web_contents_.get() && composer_mode_ &&
+      event.windows_key_code == ui::VKEY_K) {
+    if (event.GetType() == Event::Type::kKeyUp) {
+      if (std::exchange(composer_command_key_down_, false)) {
+        return Result::HANDLED;
+      }
+    } else if (composer_command_key_down_) {
+      return Result::HANDLED;
+    } else if ((event.GetType() == Event::Type::kRawKeyDown ||
+                event.GetType() == Event::Type::kKeyDown) &&
+               (event.GetModifiers() & Event::kInputModifiers) ==
+                   Event::kMetaKey &&
+               SendComposerGesture(mojom::ComposerFocusReason::kCommand)) {
+      composer_command_key_down_ = true;
+      return Result::HANDLED;
+    }
+  }
+#endif
+  return Result::NOT_HANDLED;
+}
+
 bool MagicanQuickBox::HandleKeyboardEvent(
     content::WebContents* source,
     const input::NativeWebKeyboardEvent& event) {
@@ -802,7 +832,8 @@ void MagicanQuickBox::EnsureWebContents() {
                             weak_factory_.GetWeakPtr()),
         base::BindRepeating(&MagicanQuickBox::OnComposerHeight,
                             weak_factory_.GetWeakPtr()),
-        base::BindRepeating([](bool) {}),
+        base::BindRepeating(&MagicanQuickBox::OnComposerExpanded,
+                            weak_factory_.GetWeakPtr()),
         base::BindRepeating(&MagicanQuickBox::OnComposerEnvelope,
                             weak_factory_.GetWeakPtr()),
         base::BindRepeating(
@@ -890,6 +921,8 @@ void MagicanQuickBox::EnsureWidget() {
 }
 
 void MagicanQuickBox::LoadBoxDocument() {
+  composer_expanded_ = false;
+  composer_command_key_down_ = false;
   reload_on_show_ = false;
   composer_ready_ = false;
   ResetComposerGeometry();
@@ -1051,6 +1084,13 @@ void MagicanQuickBox::OnComposerHeight(uint32_t height) {
   OnComposerEnvelope(height, 0);
 }
 
+void MagicanQuickBox::OnComposerExpanded(bool expanded) {
+  if ((composer_pending_ || IsShowing()) &&
+      !composer_dismiss_timer_.IsRunning()) {
+    composer_expanded_ = expanded;
+  }
+}
+
 void MagicanQuickBox::OnComposerEnvelope(uint32_t height, uint32_t above) {
   if (!composer_ready_ || !height || above >= height ||
       height > kComposerMaxEnvelope) {
@@ -1076,9 +1116,7 @@ mojom::ComposerPanelRoomPtr MagicanQuickBox::GetComposerRoom() const {
 void MagicanQuickBox::OnComposerMode(mojom::ComposerMode mode,
                                      mojom::ComposerMotion motion) {
   composer_motion_ = motion;
-  if ((mode == mojom::ComposerMode::kGo || mode == mojom::ComposerMode::kDo ||
-       mode == mojom::ComposerMode::kTeach) &&
-      (composer_pending_ || IsShowing()) &&
+  if ((composer_pending_ || IsShowing()) &&
       !composer_dismiss_timer_.IsRunning()) {
     composer_go_ = mode == mojom::ComposerMode::kGo;
   }
@@ -1246,8 +1284,11 @@ void MagicanQuickBox::ResetComposerGeometry() {
 }
 
 int MagicanQuickBox::ComposerTargetWidth() const {
-  const int requested =
-      composer_go_ ? kComposerGoExpandedWidth : kComposerExpandedWidth;
+  int requested = kComposerExpandedWidth;
+  if (composer_go_) {
+    requested =
+        composer_expanded_ ? kComposerGoExpandedWidth : kComposerGoRestWidth;
+  }
   const int available = composer_work_area_.width() - 2 * kComposerGutter;
   return std::min(requested, std::max(1, available));
 }
@@ -1322,6 +1363,8 @@ void MagicanQuickBox::FinishComposerFallback(
 }
 
 void MagicanQuickBox::ClearComposerPresentation() {
+  composer_expanded_ = false;
+  composer_command_key_down_ = false;
   composer_ready_timeout_.Stop();
   composer_pointer_timer_.Stop();
   composer_drag_.reset();

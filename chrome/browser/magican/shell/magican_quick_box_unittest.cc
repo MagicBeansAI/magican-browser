@@ -101,6 +101,8 @@ TEST(MagicanQuickBoxTest, CentersAndClampsComposer) {
   box.composer_work_area_ = gfx::Rect(-1000, 40, 1000, 800);
   box.composer_anchor_ = box.CenteredComposerAnchor();
   box.composer_height_ = 56;
+  EXPECT_EQ(gfx::Rect(-900, 412, 800, 56), box.ComputeBounds());
+  box.composer_expanded_ = true;
   EXPECT_EQ(gfx::Rect(-920, 412, 840, 56), box.ComputeBounds());
 
   // A lifted sheet reserves space above without moving the capsule.

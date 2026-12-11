@@ -138,6 +138,9 @@ class MagicanQuickBox : public content::WebContentsDelegate,
       content::SessionStorageNamespaceHandle* session_storage_namespace)
       override;
   void CloseContents(content::WebContents* source) override;
+  content::KeyboardEventProcessingResult PreHandleKeyboardEvent(
+      content::WebContents* source,
+      const input::NativeWebKeyboardEvent& event) override;
   bool HandleKeyboardEvent(content::WebContents* source,
                            const input::NativeWebKeyboardEvent& event) override;
   bool HandleContextMenu(content::RenderFrameHost& frame,
@@ -179,6 +182,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void OnComposerConnected(bool ready);
   void DismissComposer();
   void OnComposerHeight(uint32_t height);
+  void OnComposerExpanded(bool expanded);
   void OnComposerMode(mojom::ComposerMode mode, mojom::ComposerMotion motion);
   void OnComposerEnvelope(uint32_t height, uint32_t above);
   mojom::ComposerPanelRoomPtr GetComposerRoom() const;
@@ -233,6 +237,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   bool composer_pending_ = false;
   bool composer_ready_ = false;
   bool composer_go_ = true;
+  bool composer_expanded_ = false;
+  bool composer_command_key_down_ = false;
   mojom::ComposerMotion composer_motion_;
   std::optional<mojom::ComposerFocusReason> pending_composer_gesture_;
   base::RepeatingTimer composer_pointer_timer_;
