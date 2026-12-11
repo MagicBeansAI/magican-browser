@@ -33,8 +33,13 @@ void AddDriver(ui::ColorMixer& mixer,
 void AddMagicanColorMixer(ui::ColorProvider* provider,
                           const ui::ColorProviderKey& key) {
   ui::ColorMixer& mixer = provider->AddMixer();
-  // The Magican frame supplier gives Thread a brand-tinted ink drop.
+  // The Magican frame supplier gives Thread the theme accent ink drop.
   mixer[kColorMagicanThreadInkDrop] = {kColorToolbarInkDropRipple};
+  mixer[kColorMagicanVerticalTabControlIcon] = {ui::kColorIcon};
+  mixer[kColorMagicanVerticalTabControlSelectedIcon] = {
+      ui::kColorSysOnTonalContainer};
+  mixer[kColorMagicanVerticalTabControlHover] = {
+      ui::kColorSysStateHoverOnSubtle};
 
   const bool dark = key.color_mode == ui::ColorProviderKey::ColorMode::kDark;
   AddDriver(mixer, dark, magican::theme::kDriverYou, kColorMagicanDriverYou,

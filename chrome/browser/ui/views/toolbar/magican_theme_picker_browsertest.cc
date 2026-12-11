@@ -18,6 +18,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -219,8 +220,19 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, CommitClearsPreview) {
   EXPECT_EQ(committed, widget->GetColorProviderKeyForTesting());
   EXPECT_NE(committed_color,
             widget->GetColorProvider()->GetColor(ui::kColorFrameActive));
-  EXPECT_EQ(FindFramePalette("sorbet-dark")->frame,
-            widget->GetColorProvider()->GetColor(ui::kColorFrameActive));
+  const auto* dark = FindFramePalette("sorbet-dark");
+  ASSERT_TRUE(dark);
+  const auto* preview_colors = widget->GetColorProvider();
+  EXPECT_EQ(dark->frame, preview_colors->GetColor(ui::kColorFrameActive));
+  EXPECT_EQ(dark->surface, preview_colors->GetColor(kColorToolbar));
+  EXPECT_EQ(dark->control,
+            preview_colors->GetColor(kColorLocationBarBackground));
+  EXPECT_EQ(dark->accent_ink,
+            preview_colors->GetColor(kColorTabFocusRingActive));
+  EXPECT_EQ(dark->tab,
+            preview_colors->GetColor(kColorTabBackgroundActiveFrameActive));
+  EXPECT_EQ(dark->raised, preview_colors->GetColor(
+                              kColorTabBackgroundInactiveHoverFrameActive));
   EXPECT_EQ(kDefaultThemeId, prefs->GetString(kThemeIdPref));
   EXPECT_EQ(kDefaultThemeId,
             content::EvalJs(session()->picker_for_testing(), R"(

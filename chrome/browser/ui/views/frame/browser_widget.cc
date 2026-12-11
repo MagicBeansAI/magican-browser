@@ -717,6 +717,13 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKeyForPalette(
     auto* service = ThemeServiceFactory::GetForProfile(
         browser_view_->browser()->GetProfile());
     key.custom_theme = service->GetMagicanPreviewSupplier(*palette);
+    if (!color_mode_override().has_value() &&
+        key.contrast_mode == ui::ColorProviderKey::ContrastMode::kNormal &&
+        key.forced_colors == ui::ColorProviderKey::ForcedColors::kNone) {
+      key.color_mode = palette->mode == magican::theme::FrameMode::kDark
+                           ? ui::ColorProviderKey::ColorMode::kDark
+                           : ui::ColorProviderKey::ColorMode::kLight;
+    }
   }
   return key;
 }

@@ -2,12 +2,12 @@
 /**
  * export-theme-tokens.mjs
  *
- * Extracts and resolves CSS custom property design tokens for all 12 Magican theme families
- * (24 theme variants: light and dark) from app.css and themeStore.ts.
+ * Resolves design tokens from app.css and tokens.css for the 24 variants in
+ * themePreference.ts.
  * Emits plans/work/out/theme-tokens.json for the Chromium ColorProvider mixer.
  *
  * Usage:
- *   node plans/work/tools/export-theme-tokens.mjs
+ *   node plans/work/tools/export-theme-tokens.mjs [output.json]
  */
 
 import fs from 'node:fs';
@@ -19,26 +19,22 @@ const __dirname = path.dirname(__filename);
 
 // Paths
 const MAG_ROOT = process.env.MAG || '/Users/gouravd/Development/magicbeanbs100x/magician';
-const FORK_ROOT = process.env.FORK || '/Volumes/SSD1/magican-browser/src';
 const WORKTREE_ROOT = path.resolve(__dirname, '../../..');
 
-const APP_CSS_PATH = path.resolve(MAG_ROOT, 'ui/unified-ui/src/app.css');
-const THEME_STORE_PATH = path.resolve(MAG_ROOT, 'ui/unified-ui/src/lib/shared/stores/themeStore.ts');
+const CSS_PATHS = ['ui/unified-ui/src/app.css',
+  'ui/unified-ui/src/lib/design/tokens.css'];
+const THEME_REGISTRY_PATH = path.resolve(MAG_ROOT, 'ui/unified-ui/src/lib/shared/themePreference.ts');
 
-if (!fs.existsSync(APP_CSS_PATH)) {
-  console.error(`Error: app.css not found at ${APP_CSS_PATH}`);
-  process.exit(1);
-}
-if (!fs.existsSync(THEME_STORE_PATH)) {
-  console.error(`Error: themeStore.ts not found at ${THEME_STORE_PATH}`);
+if (!fs.existsSync(THEME_REGISTRY_PATH)) {
+  console.error(`Error: themePreference.ts not found at ${THEME_REGISTRY_PATH}`);
   process.exit(1);
 }
 
-// 1. Read VALID_THEMES from themeStore.ts
-const themeStoreContent = fs.readFileSync(THEME_STORE_PATH, 'utf8');
-const validThemesMatch = themeStoreContent.match(/export const VALID_THEMES = \[([\s\S]*?)\] as const;/);
+// 1. Read VALID_THEMES from themePreference.ts
+const themeRegistryContent = fs.readFileSync(THEME_REGISTRY_PATH, 'utf8');
+const validThemesMatch = themeRegistryContent.match(/export const VALID_THEMES = \[([\s\S]*?)\] as const;/);
 if (!validThemesMatch) {
-  console.error('Error: Could not extract VALID_THEMES from themeStore.ts');
+  console.error('Error: Could not extract VALID_THEMES from themePreference.ts');
   process.exit(1);
 }
 
@@ -48,7 +44,7 @@ const VALID_THEMES = validThemesMatch[1]
   .filter(line => line.startsWith("'") || line.startsWith('"'))
   .map(line => line.replace(/['",]/g, '').trim());
 
-console.log(`Loaded ${VALID_THEMES.length} themes from themeStore.ts`);
+console.log(`Loaded ${VALID_THEMES.length} themes from themePreference.ts`);
 
 // Theme family metadata
 const THEME_FAMILIES = [
@@ -94,7 +90,8 @@ function getThemeMetadata(themeName) {
 }
 
 // 2. Parse app.css rules
-const cssContent = fs.readFileSync(APP_CSS_PATH, 'utf8');
+const cssContent = CSS_PATHS.map(file =>
+  fs.readFileSync(path.resolve(MAG_ROOT, file), 'utf8')).join('\n');
 
 function parseCssRules(cssText) {
   const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -146,43 +143,26 @@ function extractDeclarations(body) {
   return decls;
 }
 
-const allRules = parseCssRules(cssContent);
+const allRules = parseCssRules(cssContent).map(({selector, body}) => ({
+  selectors: selector.split(',').map(part => part.trim()),
+  declarations: extractDeclarations(body),
+}));
 
-// Collect base variables (:root, [data-theme])
-const baseTokens = {};
-const themeOverrides = {};
-for (const theme of VALID_THEMES) {
-  themeOverrides[theme] = {};
+function themeTokens(theme) {
+  // Match selectors on the themed HTML root. A doubled theme attribute
+  // overrides single-attribute roles regardless of their source order.
+  const attribute = `[data-theme="${theme}"]`;
+  const matched = allRules.flatMap(({selectors, declarations}) => {
+    const specificity = Math.max(...selectors.map(selector => {
+      if (selector === attribute + '[data-theme]') return 2;
+      if ([':root', '[data-theme]', attribute].includes(selector)) return 1;
+      return 0;
+    }));
+    return specificity ? [{specificity, declarations}] : [];
+  });
+  matched.sort((a, b) => a.specificity - b.specificity);
+  return Object.assign({}, ...matched.map(match => match.declarations));
 }
-
-for (const rule of allRules) {
-  const decls = extractDeclarations(rule.body);
-  const keys = Object.keys(decls);
-  if (keys.length === 0) continue;
-
-  const selectors = rule.selector.split(',').map(s => s.trim());
-  let isBase = false;
-
-  for (const sel of selectors) {
-    if (sel === ':root' || sel === '[data-theme]' || sel === ':root, [data-theme]') {
-      isBase = true;
-    }
-
-    const match = sel.match(/^\[data-theme="([^"]+)"\]$/);
-    if (match) {
-      const themeName = match[1];
-      if (themeOverrides[themeName]) {
-        Object.assign(themeOverrides[themeName], decls);
-      }
-    }
-  }
-
-  if (isBase) {
-    Object.assign(baseTokens, decls);
-  }
-}
-
-console.log(`Base tokens extracted: ${Object.keys(baseTokens).length}`);
 
 // 3. Resolve var() expressions
 function resolveValue(val, tokens, visited = new Set()) {
@@ -256,7 +236,7 @@ function resolveValue(val, tokens, visited = new Set()) {
 const output = {
   meta: {
     description: 'Magican theme tokens export for Chromium ColorProvider mixer',
-    source: 'ui/unified-ui/src/app.css',
+    source: CSS_PATHS.join(', '),
     totalThemes: VALID_THEMES.length,
     themeFamilies: THEME_FAMILIES.length,
     exportedAt: new Date().toISOString()
@@ -266,7 +246,7 @@ const output = {
 
 for (const theme of VALID_THEMES) {
   const { family, mode } = getThemeMetadata(theme);
-  const combinedRaw = { ...baseTokens, ...themeOverrides[theme] };
+  const combinedRaw = themeTokens(theme);
   const resolvedTokens = {};
 
   for (const [prop, val] of Object.entries(combinedRaw)) {
@@ -282,22 +262,9 @@ for (const theme of VALID_THEMES) {
   };
 }
 
-// 5. Write output to plans/work/out/theme-tokens.json
-const targets = [
-  path.resolve(FORK_ROOT, 'plans/work/out/theme-tokens.json'),
-  path.resolve(WORKTREE_ROOT, 'plans/work/out/theme-tokens.json')
-];
-
-const jsonString = JSON.stringify(output, null, 2);
-
-for (const target of targets) {
-  try {
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, jsonString, 'utf8');
-    console.log(`Wrote theme tokens to: ${target}`);
-  } catch (err) {
-    console.warn(`Could not write to ${target}: ${err.message}`);
-  }
-}
-
-console.log('Theme tokens export completed successfully.');
+// 5. Write only inside the worktree unless an output path is given.
+const target = process.argv[2] ??
+  path.resolve(WORKTREE_ROOT, 'plans/work/out/theme-tokens.json');
+fs.mkdirSync(path.dirname(target), {recursive: true});
+fs.writeFileSync(target, JSON.stringify(output, null, 2), 'utf8');
+console.log(`Wrote theme tokens to: ${target}`);

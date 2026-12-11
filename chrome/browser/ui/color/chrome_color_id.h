@@ -311,6 +311,9 @@
   E_CPONLY(kColorMagicanDriverYouForeground) \
   /* Magican Thread toolbar colors. */ \
   E_CPONLY(kColorMagicanThreadInkDrop) \
+  E_CPONLY(kColorMagicanVerticalTabControlIcon) \
+  E_CPONLY(kColorMagicanVerticalTabControlSelectedIcon) \
+  E_CPONLY(kColorMagicanVerticalTabControlHover) \
   /* Media router colors. */ \
   E_CPONLY(kColorMediaRouterIconActive) \
   E_CPONLY(kColorMediaRouterIconWarning) \
