@@ -22,6 +22,15 @@ chromium-metrics-reviews@google.com.
 
 <histograms>
 
+<histogram name="Magican.LeftLoom.LoadToReady" units="ms"
+    expires_after="2027-06-01">
+  <owner>file://chrome/browser/ui/views/frame/OWNERS</owner>
+  <summary>
+    Time from native Left Loom navigation start to the packaged document's
+    ready signal. Recorded for loads that report ready.
+  </summary>
+</histogram>
+
 <variants name="BubbleName">
   <variant name="All" summary="Aggregated metrics for all bubbles"/>
   <variant name="DownloadBubbleContentsView"

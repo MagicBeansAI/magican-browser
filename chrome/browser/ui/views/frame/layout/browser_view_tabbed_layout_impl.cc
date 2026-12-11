@@ -1235,7 +1235,9 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
             : loom_width;
     const bool thread_on_left = views().left_loom_coordinator &&
                                 views().left_loom_coordinator->IsThreadOnLeft();
-    const int footer = thread_on_left && loom_width > 0
+    const bool loom_ready = views().left_loom_coordinator &&
+                            views().left_loom_coordinator->loom_available();
+    const int footer = loom_ready && thread_on_left && loom_width > 0
                            ? std::min(36, params.visual_client_area.height())
                            : 0;
     const gfx::Rect bounds(params.visual_client_area.x(),
@@ -1245,7 +1247,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     if (IsParentedTo(views().left_loom_resize, views().browser_view)) {
       constexpr int kResizeHandleWidth = 6;
       const bool show_handle =
-          loom_width > 0 && painted_width == loom_width && !thread_on_left;
+          loom_ready && loom_width > 0 && painted_width == loom_width &&
+          !thread_on_left;
       layout.AddChild(views().left_loom_resize,
                       gfx::Rect(bounds.right() - kResizeHandleWidth, bounds.y(),
                                 kResizeHandleWidth, bounds.height()),

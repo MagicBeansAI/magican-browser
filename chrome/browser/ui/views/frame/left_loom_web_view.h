@@ -19,6 +19,7 @@ class NavigationThrottleRegistry;
 namespace magican {
 
 enum class LeftLoomDocumentEvent {
+  kLoading,
   kUnavailable,
   kReady,
   kExpand,
@@ -37,6 +38,7 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
 
 void LoadLeftLoomDocument(views::WebView& view);
 void SetLeftLoomDocumentDocked(views::WebView& view, bool docked);
+bool IsLeftLoomSkeletonVisibleForTesting(views::WebView& view);
 
 void MaybeAddLeftLoomNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
