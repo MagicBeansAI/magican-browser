@@ -18,6 +18,8 @@ namespace magican::helpers {
 inline constexpr char kAssistProbeEvent[] = "desktop.assist.probe";
 inline constexpr char kAssistCatalogEvent[] = "desktop.assist.catalog";
 inline constexpr char kAssistConfigEvent[] = "desktop.assist.config";
+inline constexpr char kAssistDataEvent[] = "desktop.assist.data";
+inline constexpr char kAssistDataResultEvent[] = "desktop.assist.data.result";
 inline constexpr char kAssistCatalogResultEvent[] =
     "desktop.assist.catalog.result";
 inline constexpr char kAssistConfigResultEvent[] =

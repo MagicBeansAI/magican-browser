@@ -59,6 +59,7 @@ void DispatchDesktopAssistProbe(const base::DictValue& payload);
 // A missing settings document fails get_config. The catalog falls back
 // to the local copy. Neither call installs a probe.
 void DispatchDesktopAssistCatalog(const base::DictValue& payload);
+void DispatchDesktopAssistData(const base::DictValue& payload);
 void DispatchDesktopAssistConfig(const base::DictValue& payload);
 
 // Starts or pauses the helper's passive chip. The posted task forces
@@ -130,6 +131,8 @@ struct DesktopRequest {
   base::TimeTicks expires;
   DesktopRouteCallback reply;
   std::optional<StagedBrowserAssist> browser_assist = std::nullopt;
+  // Assist data is scoped. The supervisor checks this again before delivery.
+  base::RepeatingCallback<bool()> authorize_data_reply = {};
 };
 
 using NotchEngineReader =

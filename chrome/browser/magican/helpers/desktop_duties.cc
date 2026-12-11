@@ -1073,14 +1073,18 @@ scoped_refptr<DesktopDutyQueue> ConnectedAssistQueue(std::string_view lease) {
   return queue;
 }
 
-void PushAssistReply(const std::string& method, base::DictValue params) {
+void PushAssistReply(
+    const std::string& method,
+    base::DictValue params,
+    base::RepeatingCallback<bool()> authorize_data_reply = {}) {
   auto queue = ConnectedAssistQueue(*params.FindString("lease"));
   if (!queue) {
     return;
   }
   queue->Push({method, std::move(params),
                base::TimeTicks::Now() + base::Seconds(3),
-               base::BindOnce([](DesktopRouteReply) {})});
+               base::BindOnce([](DesktopRouteReply) {}), std::nullopt,
+               std::move(authorize_data_reply)});
 }
 
 }  // namespace
@@ -1130,6 +1134,66 @@ void DispatchDesktopAssistCatalog(const base::DictValue& payload) {
             PushAssistReply(kAssistCatalogResultEvent, std::move(params));
           },
           std::move(id), std::move(label), std::move(lease)));
+}
+
+void DispatchDesktopAssistData(const base::DictValue& payload) {
+  std::string id;
+  std::string label;
+  std::string lease;
+  const auto* operation = payload.FindString("operation");
+  const auto* selection = payload.FindDict("selection");
+  if (!operation || !AssistReplyTarget(payload, &id, &label, &lease)) {
+    return;
+  }
+  const bool save = *operation == "save_selection";
+  if (save ? (!selection || payload.size() != 5)
+           : (*operation != "personalities" || payload.size() != 4)) {
+    return;
+  }
+  auto queue = ConnectedAssistQueue(lease);
+  if (!queue) {
+    return;
+  }
+  base::ThreadPool::PostTask(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](scoped_refptr<DesktopDutyQueue> queue, std::string id,
+             std::string label, std::string lease,
+             std::optional<base::DictValue> selection) {
+            auto scope = queue->PinNotchDelivery();
+            auto current = base::BindRepeating(
+                [](scoped_refptr<DesktopDutyQueue> queue,
+                   const std::string& lease,
+                   const NotchDeliveryFence& scope) {
+                  return scope && queue->NotchScopeReady() && scope.Run() &&
+                         ConnectedAssistQueue(lease) == queue;
+                },
+                queue, lease, scope);
+            std::optional<base::DictValue> data;
+            if (current.Run()) {
+              data = selection
+                         ? SaveAssistSelection(std::move(*selection), current)
+                         : FetchAssistPersonalities(current);
+            }
+            auto reply = base::DictValue()
+                             .Set("id", id)
+                             .Set("label", label)
+                             .Set("lease", lease);
+            if (data && current.Run()) {
+              reply.Set("data", std::move(*data));
+              if (!Encode({Message::Kind::kRequest, 1, kAssistDataResultEvent,
+                           reply.Clone()})) {
+                reply.Remove("data");
+              }
+            }
+            PushAssistReply(kAssistDataResultEvent, std::move(reply),
+                            std::move(scope));
+          },
+          std::move(queue), std::move(id), std::move(label), std::move(lease),
+          selection ? std::optional<base::DictValue>(selection->Clone())
+                    : std::nullopt));
 }
 
 void DispatchDesktopAssistConfig(const base::DictValue& payload) {

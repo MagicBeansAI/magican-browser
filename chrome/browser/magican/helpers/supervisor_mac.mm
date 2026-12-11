@@ -203,6 +203,10 @@ void DispatchEvent(const Message& message,
     DispatchDesktopAssistCatalog(message.payload);
     return;
   }
+  if (message.name == kAssistDataEvent) {
+    DispatchDesktopAssistData(message.payload);
+    return;
+  }
   if (message.name == kAssistConfigEvent) {
     DispatchDesktopAssistConfig(message.payload);
     return;
@@ -1043,6 +1047,11 @@ bool Supervise(Channel& channel,
           if (request->method == kAssistWatchEvent &&
               !host::HostGatewayServing()) {
             request->body.Set("running", false);
+          }
+          if (request->authorize_data_reply &&
+              (!duty_queue->NotchScopeReady() ||
+               !request->authorize_data_reply.Run())) {
+            request->body.Remove("data");
           }
           const bool orb_tray = request->method == "surface.orb.tray";
           bool enable_saved_wake = false;

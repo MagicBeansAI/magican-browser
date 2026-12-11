@@ -15,9 +15,12 @@
 #include "base/json/json_writer.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
+#include "base/uuid.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
+#include "chrome/browser/magican/helpers/wire.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -32,6 +35,11 @@ namespace {
 
 constexpr char kCatalog[] = "/api/magician/v2/contextual-writing/catalog";
 constexpr char kActions[] = "/api/magician/v2/contextual-writing/actions";
+constexpr char kSkills[] = "/api/magician/v2/skills";
+constexpr char kCaptureSelection[] = "/api/magician/v2/notes/capture-selection";
+constexpr size_t kMaxAssistMetadataBytes = 4096;
+constexpr size_t kMaxPersonalityBytes = 256;
+constexpr size_t kMaxPersonalities = 128;
 
 struct Engine {
   GURL url;
@@ -96,8 +104,9 @@ std::optional<GURL> AssistEngineOrigin() {
 }
 
 std::optional<base::DictValue> Fetch(const Engine& engine,
-                                     std::string_view path,
-                                     std::optional<base::DictValue> body) {
+                                    const AssistValidity& current,
+                                    std::string_view path,
+                                    std::optional<base::DictValue> body) {
   if (SelectedEngine() != engine.url) {
     return std::nullopt;
   }
@@ -128,14 +137,24 @@ std::optional<base::DictValue> Fetch(const Engine& engine,
   std::ranges::fill(base::span(*bearer), '\0');
   if (json) {
     request.headers.emplace_back("content-type", "application/json");
-    request.headers.emplace_back("x-workspace", "default");
+    if (path == kActions) {
+      request.headers.emplace_back("x-workspace", "default");
+    }
     request.body = std::move(*json);
   }
-  auto transport = credential::CreateUrlSessionTransportForAssist();
+  if (current && !current.Run()) {
+    std::ranges::fill(base::span(request.headers.front().second), '\0');
+    return std::nullopt;
+  }
+  const bool panel = path == kSkills || path == kCaptureSelection;
+  auto transport = panel ? credential::CreateUrlSessionTransportForBudget(
+                               base::Seconds(5))
+                         : credential::CreateUrlSessionTransportForAssist();
   auto response = transport->Send(request);
   std::ranges::fill(base::span(request.headers.front().second), '\0');
   if (!response || response->status < 200 || response->status >= 300 ||
-      SelectedEngine() != engine.url || ReadTag(engine.url) != engine.tag) {
+      SelectedEngine() != engine.url || ReadTag(engine.url) != engine.tag ||
+      (current && !current.Run())) {
     return std::nullopt;
   }
   return base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
@@ -174,13 +193,17 @@ std::string SessionKey(std::string_view source) {
   return "contextual-writing:" + slug;
 }
 
-AssistFetch ConnectToEngine() {
+AssistFetch ConnectToEngineWithFence(AssistValidity current) {
   const auto origin = SelectedEngine();
   auto tag = origin ? ReadTag(*origin) : std::nullopt;
   if (!tag) {
     return {};
   }
-  return base::BindRepeating(&Fetch, Engine{*origin, *tag});
+  return base::BindRepeating(&Fetch, Engine{*origin, *tag}, std::move(current));
+}
+
+AssistFetch ConnectToEngine() {
+  return ConnectToEngineWithFence({});
 }
 
 struct PreparedAction {
@@ -388,6 +411,63 @@ std::optional<base::ListValue> FetchAssistActionCatalog() {
     return std::nullopt;
   }
   return states->Clone();
+}
+
+std::optional<base::DictValue> FetchAssistPersonalities(AssistValidity current) {
+  auto fetch = ConnectToEngineWithFence(std::move(current));
+  auto response = fetch ? fetch.Run(kSkills, std::nullopt) : std::nullopt;
+  const auto* skills = response ? response->FindList("skills") : nullptr;
+  if (!skills) {
+    return std::nullopt;
+  }
+  base::ListValue options;
+  for (const auto& skill : *skills) {
+    const auto* entry = skill.GetIfDict();
+    const auto* name = entry ? entry->FindString("name") : nullptr;
+    const auto* kind = entry ? entry->FindString("kind") : nullptr;
+    if (!name || name->empty() || name->size() > kMaxPersonalityBytes || !kind ||
+        *kind != "personality-mode") {
+      continue;
+    }
+    options.Append(base::DictValue().Set("name", *name).Set("kind", *kind));
+    if (options.size() == kMaxPersonalities) {
+      break;
+    }
+  }
+  return base::DictValue().Set("skills", std::move(options));
+}
+
+std::optional<base::DictValue> SaveAssistSelection(
+    base::DictValue selection,
+    AssistValidity current) {
+  const auto* text = selection.FindString("text");
+  const auto* capture_id = selection.FindString("capture_id");
+  if (!text || text->size() > kMaxFrameBytes ||
+      base::TrimWhitespaceASCII(*text, base::TRIM_ALL).empty() ||
+      !capture_id || !base::Uuid::ParseLowercase(*capture_id).is_valid()) {
+    return std::nullopt;
+  }
+  // Construct a fresh request. The panel cannot supply a workspace, provider,
+  // destination path or network URL.
+  auto capture =
+      base::DictValue().Set("text", *text).Set("capture_id", *capture_id);
+  for (const char* key : {"source_app", "source_title", "source_url"}) {
+    const auto* value = selection.FindString(key);
+    if (value && value->size() <= kMaxAssistMetadataBytes) {
+      capture.Set(key, *value);
+    }
+  }
+  auto fetch = ConnectToEngineWithFence(std::move(current));
+  auto response = fetch ? fetch.Run(kCaptureSelection, std::move(capture))
+                        : std::nullopt;
+  if (!response) {
+    return std::nullopt;
+  }
+  const auto* path = response->FindString("path");
+  if (!path || path->empty() || path->size() > kMaxAssistMetadataBytes) {
+    return std::nullopt;
+  }
+  return base::DictValue().Set("path", *path);
 }
 
 void RunBrowserAssistGenerate(base::DictValue probe,
