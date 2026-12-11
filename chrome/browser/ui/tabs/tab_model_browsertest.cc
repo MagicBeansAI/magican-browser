@@ -4,14 +4,20 @@
 
 #include "chrome/browser/ui/tabs/tab_model.h"
 
+#include "base/run_loop.h"
 #include "base/test/mock_callback.h"
+#include "base/test/run_until.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/split_tabs/split_tab_visual_data.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "ui/events/keycodes/dom/dom_code.h"
+#include "ui/events/keycodes/dom/dom_key.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "url/gurl.h"
 #include "url/url_constants.h"
 
@@ -80,4 +86,33 @@ IN_PROC_BROWSER_TEST_F(TabModelBrowserTest, VisibilityCallbacks) {
 
   // Verify that the callbacks were called for each tab.
   VerifyAndClearCallbacks();
+}
+
+IN_PROC_BROWSER_TEST_F(TabModelBrowserTest, MagicanTabHandsOffOnlyForTyping) {
+  auto* contents = tab_strip_model()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(contents, GURL("data:text/html,<input>")));
+  content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(contents);
+  auto* tab = tab_strip_model()->GetActiveTab();
+  tab_strip_model()->SetMagicanTabOwnership(*tab, true);
+
+  // A Space on the page is navigation, not an edit.
+  content::SimulateCharTyped(contents, u' ');
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(tab->IsMagicanOwned());
+
+  ASSERT_TRUE(
+      content::ExecJs(contents, "document.querySelector('input').focus()"));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return contents->IsFocusedElementEditable(); }));
+  content::SimulateKeyPressWithoutChar(
+      contents, ui::DomKey::ARROW_LEFT, ui::DomCode::ARROW_LEFT, ui::VKEY_LEFT,
+      false, false, false, false);
+  content::SimulateKeyPressWithoutChar(
+      contents, ui::DomKey::ESCAPE, ui::DomCode::ESCAPE, ui::VKEY_ESCAPE, false,
+      false, false, false);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(tab->IsMagicanOwned());
+
+  content::SimulateCharTyped(contents, u'a');
+  EXPECT_TRUE(base::test::RunUntil([&] { return !tab->IsMagicanOwned(); }));
 }

@@ -46,8 +46,9 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
-#include "third_party/blink/public/common/input/web_input_event.h"
+#include "third_party/blink/public/common/input/web_keyboard_event.h"
 #include "third_party/perfetto/include/perfetto/tracing/traced_value.h"
+#include "ui/events/keycodes/dom/dom_key.h"
 #include "ui/views/widget/native_widget.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
@@ -198,6 +199,18 @@ void TabModel::DidGetUserInteraction(const blink::WebInputEvent& event) {
        (blink::WebInputEvent::kFromMagican |
         blink::WebInputEvent::kFromDebugger |
         blink::WebInputEvent::kControlKey | blink::WebInputEvent::kMetaKey))) {
+    return;
+  }
+  const auto& keyboard_event =
+      static_cast<const blink::WebKeyboardEvent&>(event);
+  const ui::DomKey key(keyboard_event.dom_key);
+  if (keyboard_event.is_browser_shortcut || keyboard_event.is_system_key ||
+      !key.IsCharacter() || !contents_->IsFocusedElementEditable()) {
+    return;
+  }
+  // A Unicode control, such as DEL, still does not insert text.
+  const uint32_t character = key.ToCharacter();
+  if (character < 0x20 || (character >= 0x7f && character <= 0x9f)) {
     return;
   }
   // Model moves can dispatch observers. Leave the input notification before

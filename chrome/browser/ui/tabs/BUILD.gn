@@ -348,6 +348,7 @@ if (!is_android) {
       "//components/tab_groups",
       "//components/tabs:impl",
       "//third_party/blink/public/common:headers",
+      "//ui/events:dom_keycode_converter",
     ]
 
     if (is_chromeos) {
@@ -1033,6 +1034,8 @@ if (!is_android) {
       "//content/test:test_support",
       "//ui/base:features",
       "//ui/base:types",
+      "//ui/events:dom_keycode_converter",
+      "//ui/events:events_base",
       "//url",
     ]
   }
