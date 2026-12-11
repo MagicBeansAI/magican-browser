@@ -161,6 +161,17 @@ class TabStripView::TargetViewsTracker : public views::ViewObserver {
       observations_{this};
 };
 
+void TabStripView::SetMagicanUpperDeckHeight(int height) {
+  if (magican_upper_deck_height_ == height) {
+    return;
+  }
+  magican_upper_deck_height_ = height;
+  if (auto* unpinned = GetUnpinnedTabsContainer()) {
+    unpinned->SetMagicanUpperDeckHeight(height);
+  }
+  InvalidateLayout();
+}
+
 TabStripView::TabStripView(TabCollectionNode* collection_node)
     : orientation_(collection_node->orientation()),
       collection_node_(collection_node),

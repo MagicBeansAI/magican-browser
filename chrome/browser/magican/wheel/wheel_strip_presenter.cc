@@ -223,7 +223,11 @@ void WheelStripPresenter::OnStripCall(WheelStripCall requested) {
   }
   WheelController* controller = host->wheel_controller();
   if (requested == WheelStripCall::kTakeOver) {
-    controller->TakeWheelOnUserInput(*tab_key_);
+    const auto key = *tab_key_;
+    controller->TakeWheelOnUserInput(key);
+    if (controller->HasUserHold(key)) {
+      host->HandOffPresentationTab(key);
+    }
   } else if (requested == WheelStripCall::kResume && lane_ &&
              !execution_id_.empty()) {
     controller->RequestResume(*tab_key_, *lane_, execution_id_);

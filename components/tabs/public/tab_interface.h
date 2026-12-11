@@ -319,7 +319,17 @@ class TabInterface : public SupportsTabHandles {
 
   // Presentation ownership. Borrowing a tab for an automation lane does not
   // change who opened it or grant any authority over that tab.
+  static constexpr char kMagicanOwnershipSessionKey[] = "magican.tab_owned";
   virtual bool IsMagicanOwned() const { return false; }
+  virtual bool IsMagicanTabFinished() const { return false; }
+  virtual bool IsMagicanTabHandOffShowing() const { return false; }
+  virtual void MarkMagicanTabFinished(bool finished) {}
+  const char* MagicanOwnershipSessionValue() const {
+    if (!IsMagicanOwned()) {
+      return "0";
+    }
+    return IsMagicanTabFinished() ? "done" : "1";
+  }
   virtual base::CallbackListSubscription RegisterMagicanOwnershipChanged(
       base::RepeatingClosure callback);
 

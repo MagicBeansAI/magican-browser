@@ -308,6 +308,13 @@ void SessionServiceBase::TabInserted(WebContents* contents) {
                         std::make_unique<SessionServiceBaseUserData>(
                             GetDesiredBrowserTypeForWebContents()));
   OnNoAiTabChanged(contents->GetWeakPtr());
+  if (const auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
+      tab && tab->IsMagicanOwned()) {
+    ScheduleCommand(sessions::CreateAddTabExtraDataCommand(
+        session_tab_helper->session_id(),
+        tabs::TabInterface::kMagicanOwnershipSessionKey,
+        tab->MagicanOwnershipSessionValue()));
+  }
 }
 
 void SessionServiceBase::OnNoAiTabChanged(
@@ -644,6 +651,14 @@ void SessionServiceBase::BuildCommandsForTab(
             session_id, magican::kNoAiTabSessionKey, std::string(value)));
   }
 
+  if (const auto* tab_interface = tabs::TabInterface::MaybeGetFromContents(tab);
+      tab_interface && tab_interface->IsMagicanOwned()) {
+    command_storage_manager()->AppendRebuildCommand(
+        sessions::CreateAddTabExtraDataCommand(
+            session_id, tabs::TabInterface::kMagicanOwnershipSessionKey,
+            tab_interface->MagicanOwnershipSessionValue()));
+  }
+
   const int current_index = tab->GetController().GetCurrentEntryIndex();
   const int min_index =
       std::max(current_index - sessions::gMaxPersistNavigationCount, 0);
@@ -802,6 +817,13 @@ void SessionServiceBase::BuildCommandsForBrowser(
               tabs::TabStripModelSelectionState::kFocusedTabGroupIdKey,
               focused_group->ToString()));
     }
+  }
+
+  if (tab_strip->magican_tabs_quiet()) {
+    command_storage_manager()->AppendRebuildCommand(
+        sessions::CreateAddWindowExtraDataCommand(
+            browser->GetSessionID(), TabStripModel::kMagicanTabsQuietSessionKey,
+            "1"));
   }
 
   if (const auto* init = BrowserInitState::From(browser);

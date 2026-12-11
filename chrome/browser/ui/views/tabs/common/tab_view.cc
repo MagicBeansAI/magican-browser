@@ -80,6 +80,7 @@
 #include "ui/compositor/layer.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/events/types/event_type.h"
+#include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
@@ -408,6 +409,14 @@ TabView::TabView(TabCollectionNode* collection_node)
   tab_state_changed_subscription_ =
       collection_node_->RegisterTabSelectionChangedCallback(base::BindRepeating(
           &TabView::OnTabStateChanged, base::Unretained(this)));
+  magican_tab_changed_ =
+      tab->RegisterMagicanOwnershipChanged(base::BindRepeating(
+          [](TabView* view) {
+            view->UpdateAccessibleName();
+            view->PreferredSizeChanged();
+            view->SchedulePaint();
+          },
+          base::Unretained(this)));
   tab_data_observer_ = std::make_unique<tabs::TabDataObserver>(tab);
   tab_data_changed_subscription_ =
       tab_data_observer_->RegisterTabDataChangedCallback(base::BindRepeating(
@@ -843,6 +852,13 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
   if (!(pinned_ && split_)) {
     tab_styling()->PaintTab(canvas);
     views::View::OnPaint(canvas);
+  }
+  const auto* tab = collection_node_ ? GetTabInterface() : nullptr;
+  if (tab && GetColorProvider()) {
+    magican::wheel::PaintTabOwnership(
+        *canvas, *tab, tab_data_.wheel_driver, GetLocalBounds(),
+        icon_->GetVisible() ? icon_->GetMirroredBounds() : gfx::Rect(),
+        *GetColorProvider());
   }
   if ((tab_data_.wheel_driver || tab_data_.has_foreign_devtools) &&
       GetColorProvider()) {

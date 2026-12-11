@@ -222,6 +222,7 @@ class BrowserAutomationHost : public AutomationHost,
   bool IsIsolatedLane(const std::string& lane) const override;
   // SD7 for lane_partition.h's escape rule (review I3).
   bool LatestInputWasUser(content::WebContents* initiator) const;
+  void HandOffPresentationTab(TabKey key);
 
   // magican::menus::AutomationLink:
   bool SendControlEvent(std::string_view method,

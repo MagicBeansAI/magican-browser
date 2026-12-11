@@ -12,6 +12,7 @@
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/timer/timer.h"
 #include "components/split_tabs/split_tab_id.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_interface.h"
@@ -163,6 +164,9 @@ class TabModel final : public TabInterface,
   tabs::TabFeatures* GetTabFeatures() override;
   const tabs::TabFeatures* GetTabFeatures() const override;
   bool IsMagicanOwned() const override;
+  bool IsMagicanTabFinished() const override;
+  bool IsMagicanTabHandOffShowing() const override;
+  void MarkMagicanTabFinished(bool finished) override;
   base::CallbackListSubscription RegisterMagicanOwnershipChanged(
       base::RepeatingClosure callback) override;
   bool IsPinned() const override;
@@ -212,6 +216,9 @@ class TabModel final : public TabInterface,
 
   // Updates the tab's properties based on all of its ancestor collections.
   void UpdateProperties();
+  void PersistMagicanOwnership();
+  void ArmMagicanRest();
+  void RestFinishedMagicanGroup();
 
   // Tracks whether a tab-modal UI is showing.
   class ScopedTabModalUIImpl : public ScopedTabModalUI {
@@ -241,6 +248,9 @@ class TabModel final : public TabInterface,
   tabs::TabHandle opener_handle_;
   bool reset_opener_on_active_tab_change_ = false;
   bool magican_owned_ = false;
+  bool magican_finished_ = false;
+  base::OneShotTimer magican_rest_timer_;
+  base::OneShotTimer magican_handoff_timer_;
   base::RepeatingClosureList magican_ownership_changed_;
   bool pinned_ = false;
   bool blocked_ = false;

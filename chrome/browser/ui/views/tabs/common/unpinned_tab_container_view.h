@@ -19,6 +19,13 @@
 #include "ui/views/layout/layout_manager_base.h"
 #include "ui/views/view.h"
 
+namespace views {
+class LabelButton;
+}
+namespace magican::wheel {
+class TabTrayButton;
+}
+
 class TabCollectionNode;
 class TabGroupView;
 
@@ -80,6 +87,7 @@ class UnpinnedTabContainerView
   // Returns the total preferred width of all visible children at standard size,
   // ignoring any active tab closing mode override.
   int GetUnconstrainedPreferredWidth() const;
+  void SetMagicanUpperDeckHeight(int height);
 
  private:
   friend class UnpinnedTabContainerViewVerticalLayout;
@@ -100,6 +108,18 @@ class UnpinnedTabContainerView
                                const gfx::Point& point_in_screen) const;
 
   void ResetCollectionNode();
+  void ToggleMagicanSection();
+  void ToggleUserSection();
+  bool IsMagicanOwnedChild(const views::View& child) const;
+  bool IsHorizontallyQuiet() const;
+  int magican_upper_deck_height_ = 0;
+  void UpdateSectionHeaders();
+  void Layout(PassKey) override;
+  void OnPaintBackground(gfx::Canvas* canvas) override;
+  raw_ptr<magican::wheel::TabTrayButton> magican_header_ = nullptr;
+  raw_ptr<views::LabelButton> user_header_ = nullptr;
+  bool magican_section_folded_ = false;
+  bool user_section_folded_ = false;
   void OnCollapseStateChanged(tabs::VerticalTabStripCollapseState state);
 
   const TabStripOrientation orientation_;

@@ -13,14 +13,14 @@
 #include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "cc/paint/paint_flags.h"
+#include "cc/paint/path_effect.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/window_occlusion_watcher.h"
 #include "chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/grit/generated_resources.h"
-#include "ui/views/accessibility/view_accessibility.h"
+#include "components/tabs/public/tab_interface.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
-#include "ui/views/widget/widget.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/color/color_provider.h"
@@ -31,6 +31,10 @@
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/text_utils.h"
+#include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/border.h"
+#include "ui/views/controls/label.h"
+#include "ui/views/widget/widget.h"
 
 namespace magican::wheel {
 
@@ -151,6 +155,138 @@ ui::ColorId DriverForegroundColorId(WheelDriver driver) {
   }
   NOTREACHED();
 }
+
+void PaintTabTray(gfx::Canvas& canvas,
+                  const gfx::Rect& bounds,
+                  const ui::ColorProvider& colors) {
+  const SkColor plum = colors.GetColor(DriverHueColorId(WheelDriver::kMagican));
+  cc::PaintFlags paint;
+  paint.setAntiAlias(true);
+  paint.setColor(SkColorSetA(plum, 23));
+  canvas.DrawRoundRect(bounds, 10, paint);
+  paint.setColor(SkColorSetA(plum, 79));
+  paint.setStyle(cc::PaintFlags::kStroke_Style);
+  canvas.DrawRoundRect(bounds, 10, paint);
+}
+
+void PaintTabOwnership(gfx::Canvas& canvas,
+                       const tabs::TabInterface& tab,
+                       std::optional<WheelDriver> driver,
+                       const gfx::Rect& tab_bounds,
+                       const gfx::Rect& favicon_bounds,
+                       const ui::ColorProvider& colors) {
+  constexpr SkColor kMint = SkColorSetRGB(0x29, 0x91, 0x70);
+  cc::PaintFlags paint;
+  paint.setAntiAlias(true);
+  if (tab.IsMagicanTabHandOffShowing()) {
+    paint.setColor(SkColorSetA(kMint, 0x36));
+    canvas.DrawRoundRect(tab_bounds, 10, paint);
+  }
+  paint.setStyle(cc::PaintFlags::kStroke_Style);
+  paint.setStrokeWidth(1.5f);
+  if (driver == WheelDriver::kMagican && tab_bounds.width() > 10) {
+    gfx::Rect outline = tab_bounds;
+    outline.Inset(gfx::Insets::TLBR(3, 4, 2, 4));
+    paint.setColor(colors.GetColor(DriverHueColorId(*driver)));
+    constexpr float kDash[] = {3.f, 3.f};
+    paint.setPathEffect(cc::PathEffect::MakeDash(kDash, 2, 0.f));
+    canvas.DrawRoundRect(outline, 9, paint);
+    paint.setPathEffect(nullptr);
+  }
+  if (tab.IsMagicanOwned() && !favicon_bounds.IsEmpty()) {
+    paint.setColor(tab.IsMagicanTabFinished()
+                       ? kMint
+                       : colors.GetColor(DriverHueColorId(
+                             driver.value_or(WheelDriver::kMagican))));
+    canvas.DrawCircle(favicon_bounds.CenterPoint(), 10, paint);
+  }
+}
+
+TabTrayButton::TabTrayButton(PressedCallback callback,
+                             const std::u16string& text)
+    : LabelButton(std::move(callback), text) {
+  label()->SetSubpixelRenderingEnabled(false);
+  SetHorizontalAlignment(gfx::ALIGN_LEFT);
+}
+
+TabTrayButton::~TabTrayButton() = default;
+
+void TabTrayButton::SetMarks(std::vector<TabTrayMark> marks, bool motion) {
+  if (marks.size() > 5) {
+    const bool hidden_need =
+        std::ranges::find(marks, TabTrayMark::kNeedsYou) != marks.end();
+    marks.resize(5);
+    if (hidden_need &&
+        std::ranges::find(marks, TabTrayMark::kNeedsYou) == marks.end()) {
+      marks.back() = TabTrayMark::kNeedsYou;
+    }
+  }
+  if (marks_ == marks && motion_ == motion) {
+    return;
+  }
+  const bool size_changed = marks_.size() != marks.size();
+  marks_ = std::move(marks);
+  motion_ = motion;
+  if (size_changed) {
+    SetBorder(views::CreateEmptyBorder(
+        gfx::Insets::TLBR(2, 8, 2, 8 + 9 * static_cast<int>(marks_.size()))));
+  }
+  UpdatePulse();
+  SchedulePaint();
+}
+
+void TabTrayButton::UpdatePulse() {
+  const bool needs_you =
+      std::ranges::find(marks_, TabTrayMark::kNeedsYou) != marks_.end();
+  if (!needs_you || !motion_ || !IsDrawn() ||
+      gfx::Animation::PrefersReducedMotion()) {
+    pulse_timer_.Stop();
+    pulse_ = false;
+    return;
+  }
+  if (!pulse_timer_.IsRunning()) {
+    pulse_timer_.Start(FROM_HERE, motion::kDurHalo / 2,
+                       base::BindRepeating(
+                           [](TabTrayButton* button) {
+                             button->pulse_ = !button->pulse_;
+                             button->SchedulePaint();
+                           },
+                           base::Unretained(this)));
+  }
+}
+
+void TabTrayButton::VisibilityChanged(views::View* starting_from,
+                                      bool is_visible) {
+  LabelButton::VisibilityChanged(starting_from, is_visible);
+  UpdatePulse();
+}
+
+void TabTrayButton::OnPaint(gfx::Canvas* canvas) {
+  LabelButton::OnPaint(canvas);
+  const auto* colors = GetColorProvider();
+  if (!colors) {
+    return;
+  }
+  cc::PaintFlags dot;
+  dot.setAntiAlias(true);
+  const int visible = std::min(static_cast<int>(marks_.size()),
+                               std::max(0, (width() - 28) / 9));
+  for (int i = 0; i < visible; ++i) {
+    const auto mark = marks_[i];
+    const bool needs_you = mark == TabTrayMark::kNeedsYou;
+    dot.setColor(
+        mark == TabTrayMark::kDone
+            ? SkColorSetRGB(0x29, 0x91, 0x70)
+            : colors->GetColor(DriverHueColorId(
+                  needs_you ? WheelDriver::kNeedsYou : WheelDriver::kMagican)));
+    const int x = GetMirroredXInView(width() - 10 - 9 * (visible - i - 1));
+    canvas->DrawCircle(gfx::Point(x, height() / 2), pulse_ && needs_you ? 4 : 3,
+                       dot);
+  }
+}
+
+BEGIN_METADATA(TabTrayButton)
+END_METADATA
 
 WheelChipView::WheelChipView() {
   SetCanProcessEventsWithinSubtree(false);

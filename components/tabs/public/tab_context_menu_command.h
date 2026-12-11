@@ -45,6 +45,7 @@ enum TabContextMenuCommand {
   CommandMagicanGroupLooseTabs,
   CommandMagicanToggleNoAi,
   CommandMagicanToggleNoAiSite,
+  CommandKeepMagicanTab,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/tab/histograms.xml:TabContextMenuCommand)
 

@@ -665,6 +665,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_GROUP_LOOSE_TABS" desc="A tab context menu command that organizes ungrouped tabs into groups on this computer.">
           Group loose tabs by purpose
         </message>
+        <message name="IDS_MAGICAN_KEEP_TAB" desc="Tab context menu action that moves a finished Magican tab into your own tabs.">
+          Keep in your tabs
+        </message>
         <message name="IDS_MAGICAN_NO_AI_ENABLE" desc="Tab context menu action that blocks Magican AI access to this tab.">
           Turn on No AI for this tab
         </message>

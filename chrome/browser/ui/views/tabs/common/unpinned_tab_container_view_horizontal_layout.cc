@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
@@ -18,6 +19,7 @@
 #include "components/tab_groups/tab_group_id.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
+#include "ui/views/controls/button/label_button.h"
 #include "ui/views/layout/proposed_layout.h"
 #include "ui/views/view.h"
 
@@ -118,16 +120,29 @@ UnpinnedTabContainerViewHorizontalLayout::CalculateProposedLayout(
   }
 
   const int container_height = TabStyle::Get()->GetStandardHeight();
-
+  const auto& container = UnpinnedTabContainerView();
+  const int deck_height = container.magican_upper_deck_height_;
+  const bool quiet = container.IsHorizontallyQuiet();
+  int owned_sections = 0;
+  for (auto* child : children) {
+    owned_sections += container.IsMagicanOwnedChild(*child);
+  }
+  const bool show_work_control = owned_sections > 0 && !focused_group_id;
+  const int control_width =
+      show_work_control ? container.magican_header_->GetPreferredSize().width()
+                        : 0;
+  const auto is_main = [&](const views::View* view) {
+    return IsChildVisibleInContainer(focused_group_id, view) &&
+           (!show_work_control || (!quiet && !deck_height) ||
+            !container.IsMagicanOwnedChild(*view));
+  };
   TabStripCollectionLayoutInfo collection = CollectVisibleChildLayoutInfo(
       children, container_height,
       base::BindRepeating(
-          &UnpinnedTabContainerViewHorizontalLayout::IsChildVisibleInContainer,
-          base::Unretained(this), focused_group_id));
-
-  if (collection.visible_children.empty()) {
-    return layouts;
-  }
+          [](const decltype(is_main)* visible, const views::View* child) {
+            return (*visible)(child);
+          },
+          &is_main));
 
   const int net_preferred_width = collection.leading_padding +
                                   collection.total_preferred_width -
@@ -139,7 +154,10 @@ UnpinnedTabContainerViewHorizontalLayout::CalculateProposedLayout(
     available_width = std::min(*override_width, available_width);
   }
   if (size_bounds.width().is_bounded()) {
-    available_width = std::min(size_bounds.width().value(), available_width);
+    available_width =
+        std::min(std::max(0, size_bounds.width().value() -
+                                 (deck_height ? 0 : control_width)),
+                 available_width);
   }
 
   const int min_layout_width = collection.leading_padding +
@@ -177,12 +195,37 @@ UnpinnedTabContainerViewHorizontalLayout::CalculateProposedLayout(
 
   const int host_width = std::max(computed_width, dragged_view_right);
   int x = collection.leading_padding;
+  int deck_x = control_width;
+  bool placed_control = false;
   size_t visible_index = 0;
+  const int deck_budget = size_bounds.width().value_or(1200);
 
   for (views::View* child : children) {
+    const bool owned = container.IsMagicanOwnedChild(*child);
+    if (owned && show_work_control && !placed_control) {
+      const int control_x = deck_height ? 0 : x;
+      layouts.child_layouts.emplace_back(
+          container.magican_header_.get(), true,
+          gfx::Rect(control_x, 3, control_width, 28));
+      placed_control = true;
+      if (!deck_height) {
+        x += control_width;
+      }
+    }
+    if (deck_height && owned && show_work_control) {
+      const int tab_width = std::min(child->GetPreferredSize().width(),
+                                     std::clamp((deck_budget - control_width) /
+                                                    std::max(1, owned_sections),
+                                                1, 200));
+      layouts.child_layouts.emplace_back(
+          child, IsChildVisibleInContainer(focused_group_id, child),
+          gfx::Rect(deck_x, 3, tab_width, std::clamp(deck_height - 6, 0, 28)));
+      deck_x += tab_width;
+      continue;
+    }
     auto drag_data =
         UnpinnedTabContainerView().GetVisualDataForDraggedView(*child);
-    bool should_show_child = IsChildVisibleInContainer(focused_group_id, child);
+    const bool should_show_child = is_main(child);
 
     if (!should_show_child) {
       layouts.child_layouts.emplace_back(
@@ -193,8 +236,8 @@ UnpinnedTabContainerViewHorizontalLayout::CalculateProposedLayout(
     }
 
     int child_width = allocated_widths[visible_index];
-    gfx::Rect bounds(drag_data ? drag_data->offset.x() : x, 0, child_width,
-                     container_height);
+    gfx::Rect bounds(drag_data ? drag_data->offset.x() : x, deck_height,
+                     child_width, container_height);
 
     layouts.child_layouts.emplace_back(child, true, bounds);
 
@@ -208,7 +251,13 @@ UnpinnedTabContainerViewHorizontalLayout::CalculateProposedLayout(
     visible_index++;
   }
 
-  layouts.host_size = gfx::Size(host_width, container_height);
+  if (!placed_control) {
+    layouts.child_layouts.emplace_back(container.magican_header_.get(), false,
+                                       gfx::Rect());
+  }
+  layouts.host_size = gfx::Size(
+      std::max(host_width + (deck_height ? 0 : control_width), deck_x),
+      container_height + deck_height);
   return layouts;
 }
 

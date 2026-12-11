@@ -19,7 +19,6 @@
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
-#include "cc/paint/paint_flags.h"
 #include "chrome/browser/dictation/dictation_keyed_service.h"
 #include "chrome/browser/glic/browser_ui/tab_underline_controller.h"
 #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
@@ -450,6 +449,14 @@ Tab::Tab(tabs::TabHandle handle, TabSlotController* controller)
   if (tab_interface) {
     // The wheel chip's halo pauses while this tab's window is occluded.
     wheel_chip_->SetTab(tab_interface);
+    magican_tab_changed_ =
+        tab_interface->RegisterMagicanOwnershipChanged(base::BindRepeating(
+            [](Tab* view) {
+              view->UpdateAccessibleName();
+              view->PreferredSizeChanged();
+              view->SchedulePaint();
+            },
+            base::Unretained(this)));
     tab_data_observer_ = std::make_unique<tabs::TabDataObserver>(tab_interface);
     // base::Unretained(this) is safe because the Tab owns the TabDataObserver
     // so it is guaranteed to outlive the data observer.
@@ -637,8 +644,12 @@ void Tab::Layout(PassKey) {
       title_right = close_x - after_title_padding;
     }
     // The wheel chip takes the title's end, or the tab paints a dot instead.
-    wheel_chip_bounds = wheel_chip_->PlaceAfterTitle(
-        width(), height(), title_left, title_right);
+    const auto* tab = tab_handle_.Get();
+    if (!tab || !tab->IsMagicanOwned() ||
+        data_.wheel_driver == magican::wheel::WheelDriver::kNeedsYou) {
+      wheel_chip_bounds = wheel_chip_->PlaceAfterTitle(width(), height(),
+                                                       title_left, title_right);
+    }
     const int title_width = std::max(title_right - title_left, 0);
     // The Label will automatically center the font's cap height within the
     // provided vertical space.
@@ -948,6 +959,13 @@ void Tab::PaintChildren(const views::PaintInfo& info) {
 
 void Tab::OnPaint(gfx::Canvas* canvas) {
   tab_style_views()->PaintTab(canvas);
+  const auto* tab = tab_handle_.Get();
+  if (tab && GetColorProvider()) {
+    magican::wheel::PaintTabOwnership(
+        *canvas, *tab, data_.wheel_driver, GetLocalBounds(),
+        icon_->GetVisible() ? icon_->GetMirroredBounds() : gfx::Rect(),
+        *GetColorProvider());
+  }
   if ((data_.wheel_driver || data_.has_foreign_devtools) &&
       GetColorProvider()) {
     wheel_chip_->PaintCompactBadge(

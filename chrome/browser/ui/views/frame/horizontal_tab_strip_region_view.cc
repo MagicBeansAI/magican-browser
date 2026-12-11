@@ -33,10 +33,10 @@
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
 #include "chrome/browser/ui/views/tabs/new_tab_button.h"
+#include "chrome/browser/ui/views/tabs/purpose_chip_row.h"
 #include "chrome/browser/ui/views/tabs/shared/new_tab_button.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_combo_button.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h"
-#include "chrome/browser/ui/views/tabs/purpose_chip_row.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/tabs/tab_strip_action_container.h"
 #include "chrome/browser/ui/views/tabs/tab_strip_control_button.h"
@@ -57,6 +57,7 @@
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/compositor/layer.h"
+#include "ui/gfx/animation/animation.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/views/accessible_pane_view.h"
@@ -356,6 +357,14 @@ void HorizontalTabStripRegionViewOld::Layout(PassKey) {
 
   UpdateTabStripMargin();
   LayoutSuperclass<views::AccessiblePaneView>(this);
+  const int deck_height = MagicanUpperDeckHeight(width());
+  if (deck_height) {
+    auto strip_bounds = tab_strip_->bounds();
+    strip_bounds.set_y(0);
+    strip_bounds.set_height(height());
+    tab_strip_->SetBoundsRect(strip_bounds);
+  }
+  tab_strip_->SetMagicanUpperDeckHeight(deck_height);
 
   if (combo_button_) {
     AdjustViewBoundsRect(combo_button_, 0);
@@ -375,7 +384,8 @@ void HorizontalTabStripRegionViewOld::Layout(PassKey) {
             GetLayoutConstant(LayoutConstant::kTabStripPadding) +
             GetLayoutConstant(LayoutConstant::kNewTabButtonLeadingMargin);
 
-    gfx::Point button_new_position = gfx::Point(x, GetInsets().top());
+    gfx::Point button_new_position =
+        gfx::Point(x, GetInsets().top() + deck_height);
     gfx::Rect button_new_bounds = gfx::Rect(button_new_position, button_size);
 
     // If the tabsearch button is before the tabstrip container, then manually
@@ -447,6 +457,27 @@ views::View* HorizontalTabStripRegionViewOld::GetDefaultFocusableChild() {
   auto* focusable_child = tab_strip_->GetDefaultFocusableChild();
   return focusable_child ? focusable_child
                          : AccessiblePaneView::GetDefaultFocusableChild();
+}
+
+int HorizontalTabStripRegionViewOld::MagicanUpperDeckHeight(
+    int available_width) {
+  if (!tab_strip_set_) {
+    return 0;
+  }
+  const auto* model = browser_view_->browser()->GetTabStripModel();
+  const int pinned_width = model->IndexOfFirstNonPinnedTab() *
+                           TabStyle::Get()->GetPinnedWidth(/*is_split=*/false);
+  const int controls_width =
+      (combo_button_ ? combo_button_->GetPreferredSize().width() : 0) +
+      (new_tab_button_ ? new_tab_button_->GetPreferredSize().width() : 0) +
+      (purpose_chips_->GetVisible() ? purpose_chips_->GetPreferredSize().width()
+                                    : 0);
+  return AnimateMagicanUpperDeckHeight(
+      model->MagicanUpperDeckHeight(available_width - pinned_width -
+                                    controls_width),
+      browser_view_->LeftRailAnimationDuration(/*peek=*/false)
+          .value_or(
+              gfx::Animation::RichAnimationDuration(base::Milliseconds(350))));
 }
 
 Profile* HorizontalTabStripRegionViewOld::profile() {
@@ -876,9 +907,41 @@ bool HorizontalTabStripRegionViewNew::HasLeadingButtons() const {
   return false;
 }
 
+int HorizontalTabStripRegionViewNew::MagicanUpperDeckHeight(
+    int available_width) {
+  if (!tab_strip_view()) {
+    return 0;
+  }
+  const auto* model = browser_view()->browser()->GetTabStripModel();
+  const int pinned_width = model->IndexOfFirstNonPinnedTab() *
+                           TabStyle::Get()->GetPinnedWidth(/*is_split=*/false);
+  const int controls_width =
+      (combo_button_ ? combo_button_->GetPreferredSize().width() : 0) +
+      (new_tab_button_ ? new_tab_button_->GetPreferredSize().width() : 0) +
+      (purpose_chips_->GetVisible() ? purpose_chips_->GetPreferredSize().width()
+                                    : 0);
+  return AnimateMagicanUpperDeckHeight(
+      model->MagicanUpperDeckHeight(available_width - pinned_width -
+                                    controls_width),
+      browser_view()
+          ->LeftRailAnimationDuration(/*peek=*/false)
+          .value_or(
+              gfx::Animation::RichAnimationDuration(base::Milliseconds(350))));
+}
+
 void HorizontalTabStripRegionViewNew::Layout(PassKey) {
   UpdateTabStripMargin();
   LayoutSuperclass<BaseTabStripRegionView>(this);
+  if (tab_strip_view()) {
+    const int deck_height = MagicanUpperDeckHeight(width());
+    if (deck_height) {
+      auto strip_bounds = tab_strip_view()->bounds();
+      strip_bounds.set_y(0);
+      strip_bounds.set_height(height());
+      tab_strip_view()->SetBoundsRect(strip_bounds);
+    }
+    tab_strip_view()->SetMagicanUpperDeckHeight(deck_height);
+  }
 
   if (combo_button_) {
     AdjustViewBoundsRect(combo_button_, 0);

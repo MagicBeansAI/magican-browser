@@ -633,6 +633,23 @@ class TabStripModelTest : public testing::Test {
   std::unique_ptr<TabStripModel> tabstrip_ = nullptr;
 };
 
+TEST_F(TabStripModelTest, MagicanUpperDeckUsesHysteresisAndHonoursQuiet) {
+  PrepareTabs(tabstrip(), 2);
+  tabstrip()->InsertWebContentsAt(
+      tabstrip()->count(), CreateWebContentsWithID(2), ADD_MAGICAN_OWNED);
+  EXPECT_EQ(0, tabstrip()->MagicanUpperDeckHeight(100));
+  tabstrip()->InsertWebContentsAt(
+      tabstrip()->count(), CreateWebContentsWithID(3), ADD_MAGICAN_OWNED);
+  EXPECT_EQ(0, tabstrip()->MagicanUpperDeckHeight(480));
+  EXPECT_EQ(34, tabstrip()->MagicanUpperDeckHeight(479));
+  EXPECT_EQ(34, tabstrip()->MagicanUpperDeckHeight(559));
+  EXPECT_EQ(0, tabstrip()->MagicanUpperDeckHeight(560));
+  tabstrip()->SetMagicanTabsQuiet(true);
+  EXPECT_EQ(0, tabstrip()->MagicanUpperDeckHeight(479));
+  tabstrip()->SetMagicanTabsQuiet(false);
+  EXPECT_EQ(34, tabstrip()->MagicanUpperDeckHeight(479));
+}
+
 TEST_F(TabStripModelTest, MagicanTabOwnershipPartitionsTheModel) {
   PrepareTabs(tabstrip(), 3);
   auto* home = tabstrip()->GetTabAtIndex(0);

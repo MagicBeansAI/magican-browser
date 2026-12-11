@@ -84,6 +84,7 @@ class TabStrip : public views::View,
 
   // Initializes the `tab_container_` so tabs can be added to it.
   void Initialize();
+  void SetMagicanUpperDeckHeight(int height);
 
   // Resets the tab strip by removing the tabs in `tab_container_` .
   void Reset();

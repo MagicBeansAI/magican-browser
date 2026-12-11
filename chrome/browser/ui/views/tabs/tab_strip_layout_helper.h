@@ -102,12 +102,17 @@ class TabStripLayoutHelper {
   // Generates and sets the ideal bounds for the views in `tabs` and
   // `group_headers`. Returns the total width occupied by the new ideal bounds.
   int UpdateIdealBounds(int available_width);
+  void SetMagicanPresentation(int deck_height, int control_width, bool quiet);
 
  private:
   struct TabSlot;
 
   // Calculates the bounds each tab should occupy, subject to the provided
   // width constraint.
+  int magican_deck_height_ = 0;
+  int magican_control_width_ = 0;
+  bool magican_quiet_ = false;
+
   std::pair<std::vector<gfx::Rect>, LayoutDomain> CalculateIdealBounds(
       std::optional<int> available_width);
 

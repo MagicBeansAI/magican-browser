@@ -7,12 +7,14 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
+#include "base/json/string_escape.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
@@ -26,6 +28,7 @@
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -40,6 +43,8 @@
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "components/sessions/content/session_tab_helper.h"
+#include "components/tabs/public/tab_interface.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
@@ -123,6 +128,7 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
       TabStripModel* tab_strip_model,
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override;
+  void OnTabGroupChanged(const TabGroupChange& change) override;
   void OnTabChangedAt(tabs::TabInterface* tab,
                       TabChangeType change_type) override;
 
@@ -404,6 +410,11 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
   uint64_t publish_generation_ = 0;
   base::TimeTicks load_started_;
   base::OneShotTimer loading_skeleton_timer_;
+  void PublishFinishedTaskTabs();
+  void PublishFinishedTaskTabsSoon();
+  void OpenFinishedTaskTab(int id);
+  std::string published_finished_tabs_;
+  bool finished_tabs_publish_pending_ = false;
   bool show_loading_skeleton_ = false;
   ActiveTabObserver active_tab_observer_{*this};
   base::WeakPtrFactory<LeftLoomWebView> weak_factory_{this};
@@ -536,12 +547,28 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   }
   PublishActiveAppSoon();
   if (!handle->IsSameDocument()) {
+    published_finished_tabs_.clear();
     document_docked_.reset();
     published_presentation_.reset();
     BeginLoading();
     return;
   }
   std::string_view fragment = handle->GetURL().ref();
+  if (fragment.starts_with("finished-tab/")) {
+    fragment.remove_prefix(sizeof("finished-tab/") - 1);
+    if (fragment.ends_with("-again")) {
+      fragment.remove_suffix(6);
+    }
+    int id = 0;
+    if (base::StringToInt(fragment, &id) && id > 0 &&
+        (handle->HasUserGesture() ||
+         handle->GetRenderFrameHost()->HasTransientUserActivation())) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenFinishedTaskTab,
+                                    weak_factory_.GetWeakPtr(), id));
+    }
+    return;
+  }
   // #open/<path> shows that app page in the current app tab. A repeat uses
   // #open-again/ so the same path is a new same-document navigation.
   if (fragment.starts_with("open/") || fragment.starts_with("open-again/")) {
@@ -573,6 +600,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   }
   if (fragment == "ready") {
     RevealDocument();
+    PublishFinishedTaskTabsSoon();
     on_event_.Run(LeftLoomDocumentEvent::kReady);
   } else if (fragment == "expand") {
     on_event_.Run(LeftLoomDocumentEvent::kExpand);
@@ -605,11 +633,83 @@ void LeftLoomWebView::OnTabStripModelChanged(
     TabStripModel*,
     const TabStripModelChange&,
     const TabStripSelectionChange& selection) {
+  PublishFinishedTaskTabsSoon();
   if (!selection.active_tab_changed()) {
     return;
   }
   WatchActiveTab();
   PublishActiveAppSoon();
+}
+
+void LeftLoomWebView::OnTabGroupChanged(const TabGroupChange&) {
+  PublishFinishedTaskTabsSoon();
+}
+
+void LeftLoomWebView::PublishFinishedTaskTabsSoon() {
+  if (finished_tabs_publish_pending_) {
+    return;
+  }
+  finished_tabs_publish_pending_ = true;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&LeftLoomWebView::PublishFinishedTaskTabs,
+                                weak_factory_.GetWeakPtr()));
+}
+
+void LeftLoomWebView::PublishFinishedTaskTabs() {
+  finished_tabs_publish_pending_ = false;
+  auto* frame =
+      web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+  auto* model = browser_->GetTabStripModel();
+  if (!frame || !frame->IsRenderFrameLive() ||
+      !IsLoomDocument(frame->GetLastCommittedURL()) || !model) {
+    return;
+  }
+  base::ListValue finished;
+  std::set<tab_groups::TabGroupId> seen;
+  for (const auto* tab : *model) {
+    const auto group = tab->GetGroup();
+    if (!tab->IsMagicanOwned() || !tab->IsMagicanTabFinished() || !group ||
+        !model->IsGroupCollapsed(*group) ||
+        magican::NoAiTab(tab->GetContents()) || !seen.insert(*group).second) {
+      continue;
+    }
+    const auto id = sessions::SessionTabHelper::IdForTab(tab->GetContents());
+    finished.Append(
+        base::DictValue()
+            .Set("id", id.id())
+            .Set("title", base::UTF16ToUTF8(tab->GetContents()->GetTitle())));
+    if (finished.size() == 20u) {
+      break;
+    }
+  }
+  auto json = base::WriteJson(finished);
+  if (!json || *json == published_finished_tabs_) {
+    return;
+  }
+  published_finished_tabs_ = std::move(*json);
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16(
+          "document.documentElement.dataset.magicanLoomFinishedTabs = " +
+          base::GetQuotedJSONString(published_finished_tabs_) +
+          ";window.dispatchEvent(new Event('magican-loom-finished-tabs'));"),
+      {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
+
+void LeftLoomWebView::OpenFinishedTaskTab(int id) {
+  auto* model = browser_->GetTabStripModel();
+  if (!model || !web_contents() ||
+      !IsLoomDocument(web_contents()->GetLastCommittedURL())) {
+    return;
+  }
+  for (int i = 0; i < model->count(); ++i) {
+    const auto* tab = model->GetTabAtIndex(i);
+    if (tab->IsMagicanOwned() && tab->IsMagicanTabFinished() &&
+        tab->GetGroup() && !magican::NoAiTab(tab->GetContents()) &&
+        sessions::SessionTabHelper::IdForTab(tab->GetContents()).id() == id) {
+      model->ActivateTabAt(i);
+      return;
+    }
+  }
 }
 
 // A loading or title update does not always follow a selection change.

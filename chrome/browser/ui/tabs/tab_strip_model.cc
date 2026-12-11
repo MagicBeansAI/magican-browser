@@ -657,6 +657,20 @@ gfx::Range TabStripModel::InsertDetachedSplitTabAt(
     static_cast<tabs::TabModel*>(tab)->OnAddedToModel(this);
   }
 
+  if (!pinned) {
+    const bool magican_owned = (*split_collection->begin())->IsMagicanOwned();
+    const int boundary = IndexOfFirstUserTab();
+    index =
+        magican_owned ? std::min(index, boundary) : std::max(index, boundary);
+    if (group_id && group_model_) {
+      const auto* group = group_model_->GetTabGroup(*group_id);
+      const auto* first = group ? group->GetFirstTab() : nullptr;
+      if (first && first->IsMagicanOwned() != magican_owned) {
+        group_id.reset();
+      }
+    }
+  }
+
   return InsertDetachedCollectionImpl(
       split_collection, split->active_index_,
       base::BindOnce(&tabs::TabStripCollection::InsertTabCollectionAt,
@@ -1182,6 +1196,18 @@ void TabStripModel::MoveSplitTo(
 
   std::vector<std::pair<tabs::TabInterface*, int>> tabs_with_indices =
       GetTabsAndIndicesInSplit(split_id);
+
+  if (!pinned) {
+    const auto* first = tabs_with_indices.front().first;
+    to_index = ConstrainMagicanMoveIndex(
+        to_index, *first, static_cast<int>(tabs_with_indices.size()));
+    if (group_id && group_model_) {
+      const auto* target = group_model_->GetTabGroup(*group_id)->GetFirstTab();
+      if (target && target->IsMagicanOwned() != first->IsMagicanOwned()) {
+        return;
+      }
+    }
+  }
 
   // Invalid to move an to an index that breaks another split.
   std::optional<split_tabs::SplitTabId> destination_split =
@@ -2038,6 +2064,16 @@ split_tabs::SplitTabId TabStripModel::AddToNewSplit(
   // Check that the indices are unique.
   std::ranges::sort(indices);
   CHECK(std::ranges::adjacent_find(indices) == indices.end());
+  auto* focused_tab = GetTabModelAtIndex(pivot_index);
+  auto* other_tab =
+      GetTabModelAtIndex(indices[0] == pivot_index ? indices[1] : indices[0]);
+  if (focused_tab->IsMagicanOwned() != other_tab->IsMagicanOwned()) {
+    auto* magican_tab = focused_tab->IsMagicanOwned() ? focused_tab : other_tab;
+    SetMagicanTabOwnershipImpl(*magican_tab, false);
+    pivot_index = GetIndexOfTab(focused_tab);
+    indices = {pivot_index, GetIndexOfTab(other_tab)};
+    std::ranges::sort(indices);
+  }
 
   split_tabs::RecordSplitTabCreated(source, visual_data.split_layout());
 
@@ -2091,9 +2127,30 @@ tab_groups::TabGroupId TabStripModel::AddToNewGroup(
   CHECK(std::ranges::is_sorted(indices));
   CHECK(std::ranges::adjacent_find(indices) == indices.end());
 
+  // A user-created group spanning both sections keeps the selected tabs
+  // together in the user's section. Hand off only the selected Magican tabs.
+  std::vector<int> group_indices = indices;
+  const auto selected = GetTabsAtIndices(indices);
+  const auto owned_count = std::ranges::count_if(
+      selected, [](const auto* tab) { return tab->IsMagicanOwned(); });
+  if (owned_count > 0 && static_cast<size_t>(owned_count) != selected.size()) {
+    // Moving the last owned tab first preserves their relative order.
+    for (auto it = selected.rbegin(); it != selected.rend(); ++it) {
+      auto* tab = static_cast<tabs::TabModel*>(*it);
+      if (tab->IsMagicanOwned() && !tab->IsPinned()) {
+        SetMagicanTabOwnershipImpl(*tab, false);
+      }
+    }
+    group_indices.clear();
+    for (const auto* tab : selected) {
+      group_indices.push_back(GetIndexOfTab(tab));
+    }
+    std::ranges::sort(group_indices);
+  }
+
   // Extensions API may call this function on indices that contain only part of
   // a split. In that case, unsplit said split tabs.
-  MaybeRemoveSplitsForUpdate(indices);
+  MaybeRemoveSplitsForUpdate(group_indices);
 
   // The odds of `new_group` colliding with an existing group are astronomically
   // low. If there is a collision, a DCHECK will fail in `AddToNewGroupImpl()`,
@@ -2101,7 +2158,7 @@ tab_groups::TabGroupId TabStripModel::AddToNewGroup(
   // `tab_groups::TabGroupId::GenerateNew()`.
   const tab_groups::TabGroupId new_group =
       tab_groups::TabGroupId::GenerateNew();
-  AddToNewGroupImpl(indices, new_group, is_ephemeral);
+  AddToNewGroupImpl(group_indices, new_group, is_ephemeral);
   delegate_->GroupAdded(new_group);
 
   for (TabStripModelObserver& observer : observers_) {
@@ -2778,6 +2835,11 @@ bool TabStripModel::IsContextMenuCommandEnabled(
     case CommandAddToReadLater:
       return true;
 
+    case CommandKeepMagicanTab: {
+      const auto* tab = GetTabAtIndex(context_index);
+      return !tab->IsPinned() && tab->IsMagicanOwned() &&
+             tab->IsMagicanTabFinished();
+    }
     case CommandMagicanToggleNoAi:
       return true;
     case CommandMagicanToggleNoAiSite:
@@ -3109,6 +3171,13 @@ void TabStripModel::ExecuteContextMenuCommand(int context_index,
       break;
     }
 
+    case CommandKeepMagicanTab: {
+      auto* tab = GetTabAtIndex(context_index);
+      if (tab->IsMagicanTabFinished()) {
+        SetMagicanTabOwnership(*tab, false);
+      }
+      break;
+    }
     case CommandMagicanToggleNoAi: {
       auto* contents = GetWebContentsAt(context_index);
       magican::SetNoAiTab(contents, !magican::NoAiTab(contents));
@@ -4079,6 +4148,9 @@ int TabStripModel::InsertTabAtImpl(
     if ((add_types & ADD_MAGICAN_OWNED) != 0 && profile()->IsRegularProfile() &&
         !profile()->IsOffTheRecord()) {
       tab->SetMagicanOwned(true, base::PassKey<TabStripModel>());
+      if ((add_types & ADD_MAGICAN_FINISHED) != 0) {
+        tab->MarkMagicanTabFinished(true);
+      }
     }
     if (group) {
       auto* first = group_model_->GetTabGroup(*group)->GetFirstTab();
@@ -4127,6 +4199,23 @@ int TabStripModel::InsertTabAtImpl(
   return index;
 }
 
+void TabStripModel::SetMagicanTabsQuiet(bool quiet) {
+  magican_tabs_quiet_ = quiet;
+}
+
+int TabStripModel::MagicanUpperDeckHeight(int available_width) const {
+  const int pinned = IndexOfFirstNonPinnedTab();
+  const int owned = IndexOfFirstUserTab() - pinned;
+  const int unpinned = count() - pinned;
+  if (magican_tabs_quiet_ || owned < 2) {
+    magican_upper_deck_ = false;
+    return 0;
+  }
+  const int threshold = magican_upper_deck_ ? 140 : 120;
+  magican_upper_deck_ = available_width < unpinned * threshold;
+  return magican_upper_deck_ ? kMagicanUpperDeckHeight : 0;
+}
+
 int TabStripModel::IndexOfFirstUserTab() const {
   int index = IndexOfFirstNonPinnedTab();
   while (index < count() && GetTabAtIndex(index)->IsMagicanOwned()) {
@@ -4142,16 +4231,20 @@ void TabStripModel::SetMagicanTabOwnership(tabs::TabInterface& tab,
     return;
   }
   const int index = GetIndexOfTab(&tab);
-  if (index == kNoTab) {
-    return;
+  if (index != kNoTab) {
+    ReentrancyCheck reentrancy_check(&reentrancy_guard_);
+    SetMagicanTabOwnershipImpl(*GetTabModelAtIndex(index), owned);
   }
-  ReentrancyCheck reentrancy_check(&reentrancy_guard_);
-  auto* model = GetTabModelAtIndex(index);
+}
+
+void TabStripModel::SetMagicanTabOwnershipImpl(tabs::TabModel& tab,
+                                               bool owned) {
+  const int index = GetIndexOfTab(&tab);
   const int boundary = IndexOfFirstUserTab();
-  model->SetMagicanOwned(owned, base::PassKey<TabStripModel>());
+  tab.SetMagicanOwned(owned, base::PassKey<TabStripModel>());
   MoveTabToIndexImpl(index, boundary - (index < boundary ? 1 : 0), std::nullopt,
                      /*pin=*/false, /*select_after_move=*/false);
-  model->NotifyMagicanOwnershipChanged(base::PassKey<TabStripModel>());
+  tab.NotifyMagicanOwnershipChanged(base::PassKey<TabStripModel>());
 }
 
 int TabStripModel::GetIndexOfTab(const tabs::TabInterface* tab) const {
@@ -5740,14 +5833,17 @@ int TabStripModel::SetTabPinnedImpl(int index, bool pinned) {
     had_pinned_tabs_in_focus_session_ = true;
   }
 
-  const auto* tab = GetTabAtIndex(index);
+  auto* tab = GetTabModelAtIndex(index);
+  const bool kept = pinned && tab->IsMagicanOwned();
+  if (kept) {
+    tab->SetMagicanOwned(false, base::PassKey<TabStripModel>());
+  }
   const int final_index =
-      pinned ? IndexOfFirstNonPinnedTab()
-             : (tab->IsMagicanOwned() ? IndexOfFirstNonPinnedTab()
-                                      : IndexOfFirstUserTab()) -
-                   1;
-
+      pinned ? IndexOfFirstNonPinnedTab() : IndexOfFirstUserTab() - 1;
   MoveTabToIndexImpl(index, final_index, std::nullopt, pinned, false);
+  if (kept) {
+    tab->NotifyMagicanOwnershipChanged(base::PassKey<TabStripModel>());
+  }
   return final_index;
 }
 

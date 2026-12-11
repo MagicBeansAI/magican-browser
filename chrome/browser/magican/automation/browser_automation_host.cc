@@ -264,6 +264,29 @@ GroupMark MarkFor(const LaneStatus* status) {
   NOTREACHED();
 }
 
+void EnsurePinnedMagicanHome(BrowserWindowInterface& window) {
+  if (window.GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
+      !window.GetProfile()->IsRegularProfile()) {
+    return;
+  }
+  auto* strip = window.GetTabStripModel();
+  const GURL home(std::string(chrome::kPackagedMagicanUiOrigin) + "/home");
+  for (auto* tab : *strip) {
+    if (!tab->IsPinned()) {
+      break;
+    }
+    if (tab->GetContents()->GetVisibleURL() == home) {
+      return;
+    }
+  }
+  NavigateParams params(&window, home, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+  params.tabstrip_index = 0;
+  params.tabstrip_add_types =
+      AddTabTypes::ADD_PINNED | AddTabTypes::ADD_FORCE_INDEX;
+  Navigate(&params);
+}
+
 // The window `contents` is a tab of, and its index there.
 std::optional<std::pair<BrowserWindowInterface*, int>> PlaceOf(
     content::WebContents* contents) {
@@ -1489,6 +1512,9 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     std::optional<tab_groups::TabGroupId> group = GroupNewTab(lane, contents);
     std::optional<std::pair<BrowserWindowInterface*, int>> place =
         PlaceOf(contents);
+    if (place) {
+      EnsurePinnedMagicanHome(*place->first);
+    }
     if (group && place) {
       surfaces_[lane] = {place->first->GetSessionID(), group,
                          /*in_owner_window=*/true};
@@ -1526,6 +1552,7 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     window->GetWindow()->Close();
     return contents;
   }
+  EnsurePinnedMagicanHome(*window);
   LaneSurface surface;
   surface.window = window->GetSessionID();
   if (kind != SurfaceKind::kOwnWindow &&
@@ -1760,7 +1787,7 @@ void BrowserAutomationHost::ReleaseLaneSurface(
     for (TabKey key : tabs) {
       tabs::TabInterface* tab = tabs::TabHandle(key).Get();
       if (!tab || tab->GetBrowserWindowInterface() != window ||
-          tab->GetGroup() != group) {
+          tab->GetGroup() != group || tab->IsMagicanTabFinished()) {
         continue;
       }
       // Indices move as tabs leave; look each one up afresh.
@@ -1786,6 +1813,12 @@ void BrowserAutomationHost::TagTaskGroup(const std::string& lane) {
 }
 
 void BrowserAutomationHost::OnLaneStatusChanged(const LaneStatus& status) {
+  const bool finished = status.status == LaneRunStatus::kSucceeded;
+  for (TabKey key : registry_.OwnedTabs(status.lane)) {
+    if (auto* tab = tabs::TabHandle(key).Get()) {
+      tab->MarkMagicanTabFinished(finished);
+    }
+  }
   TagTaskGroup(status.lane);
   RetitleGroup(status.lane);
 }
@@ -2723,6 +2756,7 @@ base::expected<TabTarget, std::string> BrowserAutomationHost::PromoteTarget(
   if (BrowserWindowInterface* window = LiveSurfaceWindow(lane)) {
     // A surface an earlier promotion made: join its group.
     NavigateParams params(window, std::move(owned));
+    params.tabstrip_add_types |= AddTabTypes::ADD_MAGICAN_OWNED;
     params.disposition = focus ? WindowOpenDisposition::kNewForegroundTab
                                : WindowOpenDisposition::kNewBackgroundTab;
     params.group = surfaces_[lane].group;
@@ -2773,6 +2807,13 @@ base::expected<TabTarget, std::string> BrowserAutomationHost::PromoteTarget(
   target.url = inserted->GetLastCommittedURL().spec();
   target.title = base::UTF16ToUTF8(inserted->GetTitle());
   return target;
+}
+
+void BrowserAutomationHost::HandOffPresentationTab(TabKey key) {
+  auto* tab = tabs::TabHandle(key).Get();
+  if (auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr) {
+    window->GetTabStripModel()->SetMagicanTabOwnership(*tab, false);
+  }
 }
 
 bool BrowserAutomationHost::LatestInputWasUser(

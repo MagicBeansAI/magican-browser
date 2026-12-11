@@ -126,7 +126,8 @@ views::ProposedLayout TabStripViewLayout::CalculateHorizontalLayout(
     x += leading_overlap;
   }
 
-  gfx::Rect pinned_bounds(x, 0, pinned_width, container_height);
+  const int deck_height = tab_strip_view->magican_upper_deck_height();
+  gfx::Rect pinned_bounds(x, deck_height, pinned_width, container_height);
   layouts.child_layouts.emplace_back(pinned_tabs_scroll_view,
                                      pinned_tabs_scroll_view->GetVisible(),
                                      pinned_bounds);
@@ -217,11 +218,12 @@ views::ProposedLayout TabStripViewLayout::CalculateHorizontalLayout(
             is_pinned_overflowing);
       }
     }
-    unpinned_available_size =
-        views::SizeBounds(available_unpinned_width, container_height);
+    unpinned_available_size = views::SizeBounds(available_unpinned_width,
+                                                container_height + deck_height);
     unpinned_width = std::min(unpinned_width, available_unpinned_width);
   }
-  gfx::Rect unpinned_bounds(x, 0, unpinned_width, container_height);
+  gfx::Rect unpinned_bounds(x, 0, unpinned_width,
+                            container_height + deck_height);
   x += unpinned_width;
 
   // Add `scroll_button_container` to `child_layouts` before
@@ -249,7 +251,8 @@ views::ProposedLayout TabStripViewLayout::CalculateHorizontalLayout(
   int total_host_width =
       has_unpinned ? std::max(pinned_bounds.right(), x) : pinned_bounds.right();
 
-  layouts.host_size = gfx::Size(total_host_width, container_height);
+  layouts.host_size =
+      gfx::Size(total_host_width, container_height + deck_height);
   return layouts;
 }
 
