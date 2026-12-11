@@ -110,7 +110,9 @@ class EditMenu : public OmniboxContextMenuMixin<ui::SimpleMenuModel::Delegate> {
         base::BindOnce(&EditMenu::Run, weak_factory_.GetWeakPtr()));
   }
 
-  bool IsShowing() const { return runner_ && runner_->IsRunning(); }
+  bool IsShowing() const {
+    return paste_pending_ || (runner_ && runner_->IsRunning());
+  }
 
  private:
   using Commands = ui::TouchEditable::MenuCommands;
@@ -146,6 +148,7 @@ class EditMenu : public OmniboxContextMenuMixin<ui::SimpleMenuModel::Delegate> {
       return;
     }
     if (command == IDC_PASTE_AND_GO) {
+      paste_pending_ = true;
       GetClipboardText(
           /*notify_if_restricted=*/true,
           base::BindOnce(&EditMenu::OnPaste, weak_factory_.GetWeakPtr()));
@@ -161,6 +164,10 @@ class EditMenu : public OmniboxContextMenuMixin<ui::SimpleMenuModel::Delegate> {
     }
   }
   void OnPaste(std::u16string text) {
+    paste_pending_ = false;
+    if (closed_) {
+      closed_.Run();
+    }
     if (is_current_.Run() && !text.empty() &&
         !ui::Clipboard::GetForCurrentThread()
              ->IsMarkedByOriginatorAsConfidential()) {
@@ -196,6 +203,7 @@ class EditMenu : public OmniboxContextMenuMixin<ui::SimpleMenuModel::Delegate> {
   base::RepeatingCallback<void(std::u16string)> paste_and_go_;
   std::unique_ptr<ui::SimpleMenuModel> model_;
   std::unique_ptr<views::MenuRunner> runner_;
+  bool paste_pending_ = false;
   base::WeakPtrFactory<EditMenu> weak_factory_{this};
 };
 
