@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "base/callback_list.h"
+#include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -23,10 +24,12 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/cancelable_task_tracker.h"
 #include "base/unguessable_token.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
+#include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
@@ -42,6 +45,8 @@
 #include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
+#include "components/history/core/browser/history_service.h"
+#include "components/history/core/browser/history_types.h"
 #include "components/omnibox/browser/autocomplete_classifier.h"
 #include "components/omnibox/browser/autocomplete_controller.h"
 #include "components/omnibox/browser/autocomplete_controller_config.h"
@@ -52,6 +57,7 @@
 #include "components/omnibox/browser/autocomplete_result.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
+#include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/security_state/core/security_state.h"
 #include "content/public/browser/context_menu_params.h"
@@ -66,6 +72,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "services/network/public/cpp/resource_request_body.h"
 #include "third_party/blink/public/common/chrome_debug_urls.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
@@ -78,6 +85,7 @@ namespace {
 constexpr size_t kMaxSelectionBytes = 2048;
 constexpr size_t kMaxInputBytes = 16384;
 constexpr size_t kMaxSuggestions = 12;
+constexpr size_t kMaxRecentPlaces = 3;
 
 class ComposerSession : public content::WebContentsUserData<ComposerSession> {
  public:
@@ -86,6 +94,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::WeakPtr<BrowserWindowInterface> browser;
   base::RepeatingCallback<void(bool)> ready;
   base::RepeatingCallback<void(uint32_t)> height;
+  base::RepeatingCallback<void(uint32_t)> dock_width;
   base::RepeatingClosure show_page_info;
   base::RepeatingCallback<bool()> panel_interactive;
   base::RepeatingClosure panel_dismiss;
@@ -231,6 +240,13 @@ bool CanNavigate(const GURL& url) {
          !url.SchemeIs(url::kJavaScriptScheme);
 }
 
+bool IsGoAddress(const AutocompleteInput& input, const GURL& public_url) {
+  return (input.type() == metrics::OmniboxInputType::URL &&
+          CanNavigate(input.canonicalized_url())) ||
+         (public_url.SchemeIs(chrome::kMagicanScheme) &&
+          !chrome::MagicanAppPathForAlias(public_url).empty());
+}
+
 class ComposerDocument final
     : public content::DocumentService<mojom::ComposerHost>,
       public content::WebContentsObserver,
@@ -258,7 +274,8 @@ class ComposerDocument final
   void DisconnectClient();
   void SelectionFor(content::RenderFrameHost* frame, std::u16string_view text);
   bool HasUserAction();
-  void OpenMatch(const AutocompleteMatch& match, bool switch_tabs);
+  bool OpenMatch(const AutocompleteMatch& match, bool switch_tabs);
+  bool OpenWebSearch(const std::string& text);
 
   void Probe(ProbeCallback reply) override;
   void SetClient(mojo::PendingRemote<mojom::ComposerClient> client) override;
@@ -280,6 +297,7 @@ class ComposerDocument final
                      AcceptGoMatchCallback reply) override;
   void EndGoEdit() override;
   void SubmitGo(const std::string& text, const std::string& keyword) override;
+  void SearchWeb(const std::string& text, SearchWebCallback reply) override;
   void SetGoKeyword(const std::string& keyword) override;
   void OpenTypedInput(const std::string& text, const std::string& keyword);
   bool ShowGoEditMenu(const content::ContextMenuParams& params);
@@ -297,9 +315,13 @@ class ComposerDocument final
   void FocusPage() override;
   void ShowPageInfo() override;
   void ReportHeight(uint32_t css_pixels) override;
+  void ReportDockWidth(uint32_t css_pixels) override;
   void ReportPanelExpanded(bool expanded) override;
 
   void FinishSuggestions();
+  void QueryRecentPlaces();
+  void FinishRecentPlaces(history::QueryResults results);
+  void CancelSuggestions();
   void OnResultChanged(AutocompleteController* controller,
                        bool default_match_changed) override;
   void OnAutocompleteStopTimerTriggered(
@@ -324,6 +346,7 @@ class ComposerDocument final
   mojom::ComposerMode mode_ = mojom::ComposerMode::kGo;
   uint64_t generation_ = 0;
   base::UnguessableToken context_token_ = base::UnguessableToken::Create();
+  base::UnguessableToken tab_revision_ = base::UnguessableToken::Create();
   base::UnguessableToken go_edit_session_ = base::UnguessableToken::Create();
   mojo::Remote<mojom::ComposerClient> client_;
   raw_ptr<TabStripModel> tabs_ = nullptr;
@@ -334,6 +357,8 @@ class ComposerDocument final
                           AutocompleteController::Observer>
       suggestions_{this};
   SuggestCallback suggestion_reply_;
+  base::CancelableTaskTracker recent_places_task_;
+  bool recent_places_pending_ = false;
   std::vector<std::pair<std::string, AutocompleteMatch>> sent_matches_;
   std::u16string keyword_;
   bool composing_ = false;
@@ -432,9 +457,6 @@ void ComposerDocument::DisconnectClient() {
   Observe(nullptr);
   no_ai_subscription_ = {};
   dock_pref_.Reset();
-  if (suggestion_reply_) {
-    std::move(suggestion_reply_).Run({});
-  }
   EndGoEdit();
   suggestions_.Reset();
   autocomplete_.reset();
@@ -480,6 +502,7 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       SecurityFor(*tab), chrome::CanGoBack(tab),
       tab->GetController().CanGoForward(), tab->IsLoading(),
       GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanComposerAtTop),
+      tab_revision_.ToString(),
       web_contents() == tab &&
               (!CurrentSession()->IsPanel() ||
                CurrentSession()->IsInteractive()) &&
@@ -516,9 +539,6 @@ void ComposerDocument::OnPanelTargetChanged() {
   if (tabs_) {
     std::exchange(tabs_, nullptr)->RemoveObserver(this);
   }
-  if (suggestion_reply_) {
-    std::move(suggestion_reply_).Run({});
-  }
   EndGoEdit();
   suggestions_.Reset();
   autocomplete_.reset();
@@ -533,6 +553,7 @@ void ComposerDocument::OnPanelTargetChanged() {
 
 void ComposerDocument::InvalidateContext() {
   context_token_ = base::UnguessableToken::Create();
+  tab_revision_ = base::UnguessableToken::Create();
   EndGoEdit();
   UpdateGoChrome(true);
   if (client_.is_bound()) {
@@ -554,9 +575,55 @@ void ComposerDocument::Navigate(const std::string& text) {
 
 void ComposerDocument::SubmitGo(const std::string& text,
                                 const std::string& keyword) {
-  if (mode_ == mojom::ComposerMode::kGo && !composing_ && HasUserAction()) {
-    OpenTypedInput(text, keyword);
+  if (mode_ != mojom::ComposerMode::kGo || composing_ || !HasUserAction() ||
+      text.empty() || text.size() > kMaxInputBytes || keyword.size() > 512) {
+    return;
   }
+  const AutocompleteInput input(
+      base::UTF8ToUTF16(text), metrics::OmniboxEventProto::OTHER,
+      ChromeAutocompleteSchemeClassifier(GetProfile()));
+  if (!keyword.empty() ||
+      IsGoAddress(input, chrome::PublicMagicanAppUrl(GURL(text)))) {
+    OpenTypedInput(text, keyword);
+  } else {
+    OpenWebSearch(text);
+  }
+}
+
+void ComposerDocument::SearchWeb(const std::string& text,
+                                 SearchWebCallback reply) {
+  auto* session = CurrentSession();
+  if (!session || mode_ != mojom::ComposerMode::kGo || composing_ ||
+      !keyword_.empty() || !HasUserAction() || text.empty() ||
+      text.size() > kMaxInputBytes) {
+    std::move(reply).Run(false);
+    return;
+  }
+  std::move(reply).Run(OpenWebSearch(text));
+}
+
+bool ComposerDocument::OpenWebSearch(const std::string& text) {
+  auto* session = CurrentSession();
+  if (!session || (!session->IsPanel() && !ActiveTab())) {
+    return false;
+  }
+  auto* service = TemplateURLServiceFactory::GetForProfile(GetProfile());
+  const auto* provider =
+      service ? service->GetDefaultSearchProvider() : nullptr;
+  if (!provider ||
+      !provider->url_ref().SupportsReplacement(service->search_terms_data())) {
+    return false;
+  }
+  auto post_content = std::make_unique<TemplateURLRef::PostContent>();
+  AutocompleteMatch match;
+  match.transition = ui::PAGE_TRANSITION_GENERATED;
+  match.destination_url = GURL(provider->url_ref().ReplaceSearchTerms(
+      TemplateURLRef::SearchTermsArgs(base::UTF8ToUTF16(text)),
+      service->search_terms_data(), post_content.get()));
+  if (!post_content->first.empty()) {
+    match.post_content = std::move(post_content);
+  }
+  return OpenMatch(match, /*switch_tabs=*/false);
 }
 
 void ComposerDocument::OpenTypedInput(const std::string& text,
@@ -592,15 +659,15 @@ void ComposerDocument::OpenTypedInput(const std::string& text,
   OpenMatch(match, /*switch_tabs=*/false);
 }
 
-void ComposerDocument::OpenMatch(const AutocompleteMatch& match,
+bool ComposerDocument::OpenMatch(const AutocompleteMatch& match,
                                  bool switch_tabs) {
   auto* session = CurrentSession();
   if (!session) {
-    return;
+    return false;
   }
   const GURL url = chrome::PublicMagicanAppUrl(match.destination_url);
   if (!CanNavigate(url)) {
-    return;
+    return false;
   }
   auto* browser = session->browser.get();
   NavigateParams params =
@@ -620,6 +687,12 @@ void ComposerDocument::OpenMatch(const AutocompleteMatch& match,
   for (const auto& [name, value] : match.extra_headers) {
     base::StrAppend(&params.extra_headers, {name, ": ", value, "\r\n"});
   }
+  if (match.post_content && !match.post_content->first.empty()) {
+    base::StrAppend(&params.extra_headers,
+                    {"Content-Type: ", match.post_content->first, "\r\n"});
+    params.post_data = network::ResourceRequestBody::CreateFromCopyOfBytes(
+        base::as_byte_span(match.post_content->second));
+  }
   // The floating window returns focus to the browser for a completed Go.
   auto dismiss = session->panel_dismiss;
   if (session->IsPanel()) {
@@ -629,6 +702,7 @@ void ComposerDocument::OpenMatch(const AutocompleteMatch& match,
   if (dismiss) {
     dismiss.Run();
   }
+  return true;
 }
 
 void ComposerDocument::Back() {
@@ -777,6 +851,12 @@ void ComposerDocument::ReportHeight(uint32_t css_pixels) {
   }
 }
 
+void ComposerDocument::ReportDockWidth(uint32_t css_pixels) {
+  if (auto* session = CurrentSession(); session && session->dock_width) {
+    session->dock_width.Run(css_pixels);
+  }
+}
+
 void ComposerDocument::ReportPanelExpanded(bool expanded) {
   if (auto* session = CurrentSession(); session && session->IsPanel()) {
     session->panel_expanded.Run(expanded);
@@ -843,9 +923,7 @@ void ComposerDocument::EndGoEdit() {
   sent_matches_.clear();
   keyword_.clear();
   composing_ = false;
-  if (suggestion_reply_) {
-    std::move(suggestion_reply_).Run({});
-  }
+  CancelSuggestions();
 }
 
 void ComposerDocument::AcceptGoMatch(const std::string& edit_token,
@@ -881,24 +959,23 @@ void ComposerDocument::EditGo(const std::string& text,
   if (!session || mode_ != mojom::ComposerMode::kGo ||
       !session->IsInteractive() || text.size() > kMaxInputBytes ||
       keyword.size() > 512) {
-    std::move(reply).Run({});
+    std::move(reply).Run(mojom::ComposerGoSuggestions::New());
     return;
   }
   sent_matches_.clear();
-  if (suggestion_reply_) {
-    std::move(suggestion_reply_).Run({});
-  }
+  CancelSuggestions();
   composing_ = composing;
   if (composing) {
-    std::move(reply).Run({});
+    std::move(reply).Run(mojom::ComposerGoSuggestions::New());
     return;
   }
 
   auto* profile = GetProfile();
   const auto edit_text = base::UTF8ToUTF16(text);
   SetGoKeyword(keyword);
+  suggestion_reply_ = std::move(reply);
   if (edit_text.empty() && keyword_.empty()) {
-    std::move(reply).Run({});
+    QueryRecentPlaces();
     return;
   }
   if (!autocomplete_) {
@@ -911,7 +988,6 @@ void ComposerDocument::EditGo(const std::string& text,
         std::make_unique<ChromeAutocompleteProviderClient>(profile), config);
     suggestions_.Observe(autocomplete_.get());
   }
-  suggestion_reply_ = std::move(reply);
   const auto input_text =
       keyword_.empty() ? edit_text : base::StrCat({keyword_, u" ", edit_text});
   auto input = AutocompleteInput(input_text, metrics::OmniboxEventProto::OTHER,
@@ -924,6 +1000,68 @@ void ComposerDocument::EditGo(const std::string& text,
   if (autocomplete_->done()) {
     FinishSuggestions();
   }
+}
+
+void ComposerDocument::CancelSuggestions() {
+  recent_places_task_.TryCancelAll();
+  recent_places_pending_ = false;
+  if (suggestion_reply_) {
+    std::move(suggestion_reply_).Run(mojom::ComposerGoSuggestions::New());
+  }
+}
+
+void ComposerDocument::QueryRecentPlaces() {
+  auto* profile = GetProfile();
+  auto* service =
+      profile->IsRegularProfile() && !profile->IsOffTheRecord()
+          ? HistoryServiceFactory::GetForProfileWithoutCreating(profile)
+          : nullptr;
+  if (!service) {
+    std::move(suggestion_reply_).Run(mojom::ComposerGoSuggestions::New());
+    return;
+  }
+  history::QueryOptions options;
+  options.max_count = kMaxSuggestions;
+  options.duplicate_policy = history::QueryOptions::REMOVE_ALL_DUPLICATES;
+  options.policy_for_404_visits = history::VisitQuery404sPolicy::kExclude404s;
+  recent_places_pending_ = true;
+  service->QueryHistory(std::u16string(), options,
+                        base::BindOnce(&ComposerDocument::FinishRecentPlaces,
+                                       weak_factory_.GetWeakPtr()),
+                        &recent_places_task_);
+}
+
+void ComposerDocument::FinishRecentPlaces(history::QueryResults results) {
+  if (!recent_places_pending_ || !suggestion_reply_) {
+    return;
+  }
+  recent_places_pending_ = false;
+  auto response = mojom::ComposerGoSuggestions::New();
+  if (auto* session = CurrentSession(); session && session->IsInteractive()) {
+    for (const auto& result : results) {
+      const auto& url = result.url();
+      if (!url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
+          url.has_password() || !CanNavigate(url)) {
+        continue;
+      }
+      AutocompleteMatch match;
+      match.destination_url = url;
+      match.transition = ui::PAGE_TRANSITION_TYPED;
+      auto token = base::UnguessableToken::Create().ToString();
+      sent_matches_.emplace_back(token, std::move(match));
+      auto suggestion = mojom::ComposerSuggestion::New();
+      suggestion->kind = "history-url";
+      suggestion->title = base::UTF16ToUTF8(result.title());
+      suggestion->url = url.spec();
+      suggestion->hint = std::string(url.host());
+      suggestion->edit_token = std::move(token);
+      response->matches.push_back(std::move(suggestion));
+      if (response->matches.size() == kMaxRecentPlaces) {
+        break;
+      }
+    }
+  }
+  std::move(suggestion_reply_).Run(std::move(response));
 }
 
 void ComposerDocument::SetGoKeyword(const std::string& keyword) {
@@ -939,10 +1077,10 @@ void ComposerDocument::SetGoKeyword(const std::string& keyword) {
 }
 
 void ComposerDocument::FinishSuggestions() {
-  if (!suggestion_reply_) {
+  if (!suggestion_reply_ || recent_places_pending_) {
     return;
   }
-  std::vector<mojom::ComposerSuggestionPtr> matches;
+  auto response = mojom::ComposerGoSuggestions::New();
   if (CurrentSession()) {
     std::vector<std::pair<const AutocompleteMatch*, GURL>> candidates;
     for (const auto& match : autocomplete_->result()) {
@@ -961,6 +1099,8 @@ void ComposerDocument::FinishSuggestions() {
     const auto& input = autocomplete_->input().text();
     const auto input_utf8 = base::UTF16ToUTF8(input);
     const auto address = chrome::PublicMagicanAppUrl(GURL(input_utf8));
+    response->is_address =
+        keyword_.empty() && IsGoAddress(autocomplete_->input(), address);
     const bool has_address_match =
         keyword_.empty() && input_utf8.find("://") != std::string::npos &&
         CanNavigate(address) &&
@@ -986,16 +1126,17 @@ void ComposerDocument::FinishSuggestions() {
         }
       }
       sent_matches_.emplace_back(token, match);
-      matches.push_back(mojom::ComposerSuggestion::New(
+      response->matches.push_back(mojom::ComposerSuggestion::New(
           AutocompleteMatchTypeToString(match.type),
           base::UTF16ToUTF8(match.contents), url.spec(),
           base::UTF16ToUTF8(match.description),
           base::UTF16ToUTF8(match.fill_into_edit),
           base::UTF16ToUTF8(match.inline_autocompletion), std::move(token),
-          base::UTF16ToUTF8(hint)));
+          base::UTF16ToUTF8(hint),
+          AutocompleteMatch::IsSearchType(match.type)));
     }
   }
-  std::move(suggestion_reply_).Run(std::move(matches));
+  std::move(suggestion_reply_).Run(std::move(response));
 }
 
 void ComposerDocument::OnResultChanged(AutocompleteController* controller,
@@ -1106,14 +1247,18 @@ void ComposerDocument::OnNoAiChanged(
 
 }  // namespace
 
-void RegisterComposerContents(content::WebContents& contents,
-                              BrowserWindowInterface& browser,
-                              base::RepeatingCallback<void(bool)> ready,
-                              base::RepeatingCallback<void(uint32_t)> height,
-                              base::RepeatingClosure show_page_info) {
+void RegisterComposerContents(
+    content::WebContents& contents,
+    BrowserWindowInterface& browser,
+    base::RepeatingCallback<void(bool)> ready,
+    base::RepeatingCallback<void(uint32_t)> height,
+    base::RepeatingCallback<void(uint32_t)> dock_width,
+    base::RepeatingClosure show_page_info) {
   ComposerSession::CreateForWebContents(&contents, &browser, std::move(ready),
                                         std::move(height),
                                         std::move(show_page_info));
+  ComposerSession::FromWebContents(&contents)->dock_width =
+      std::move(dock_width);
 }
 
 void RegisterPanelComposerContents(

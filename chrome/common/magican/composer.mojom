@@ -80,6 +80,8 @@ struct ComposerTabState {
   bool can_go_forward;
   bool loading;
   bool dock_at_top;
+  // Display revision for the active tab and document, independent of AI grants.
+  string tab_revision;
   // Authority for explicitly attached AI context. The display URL stays
   // available for navigation when this token is absent.
   string? context_token;
@@ -94,6 +96,12 @@ struct ComposerSuggestion {
   string inline_autocompletion;
   string edit_token;
   string keyword_hint;
+  bool is_search;
+};
+
+struct ComposerGoSuggestions {
+  array<ComposerSuggestion> matches;
+  bool is_address;
 };
 
 // This connection represents the native window that owns the receiving
@@ -120,13 +128,14 @@ interface ComposerHost {
   Forward();
   Reload();
   Stop();
-  Suggest(string text) => (array<ComposerSuggestion> matches);
+  Suggest(string text) => (ComposerGoSuggestions result);
   ActivateSuggestion(string url);
   EditGo(string text, uint32 selection_start, uint32 selection_end,
-         bool composing, string keyword) => (array<ComposerSuggestion> matches);
+         bool composing, string keyword) => (ComposerGoSuggestions result);
   AcceptGoMatch(string edit_token) => (bool accepted);
   EndGoEdit();
   SubmitGo(string text, string keyword);
+  SearchWeb(string text) => (bool opened);
   SetGoKeyword(string keyword);
   DragGoSite(string presentation_id);
   SetDockAtTop(bool at_top);
@@ -137,6 +146,7 @@ interface ComposerHost {
   ShowPageInfo();
   // The browser clamps the requested height to the available dock area.
   ReportHeight(uint32 css_pixels);
+  ReportDockWidth(uint32 css_pixels);
   // Only the floating panel uses the expanded width.
   ReportPanelExpanded(bool expanded);
 };

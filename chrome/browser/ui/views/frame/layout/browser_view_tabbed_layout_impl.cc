@@ -30,6 +30,7 @@
 #include "chrome/browser/ui/views/animations/side_panel_animations.h"
 #include "chrome/browser/ui/views/animations/tab_strip_animations.h"
 #include "chrome/browser/ui/views/bookmarks/bookmark_bar_view.h"
+#include "chrome/browser/ui/views/frame/composer_bar_view.h"
 #include "chrome/browser/ui/views/frame/custom_corners.h"
 #include "chrome/browser/ui/views/frame/custom_corners_background.h"
 #include "chrome/browser/ui/views/frame/custom_floating_corner.h"
@@ -1299,8 +1300,12 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     layout.AddChild(views().composer,
                     gfx::Rect(area.x(), at_top ? area.y() : area.bottom() - height,
                               area.width(), height));
-    const auto insets = gfx::Insets::TLBR(at_top ? height : 0, 0,
-                                        at_top ? 0 : height, 0);
+    // Expanded Composer rows overlay the page. Reserving their animated
+    // height would move the page and its side rails on every frame.
+    const int inset =
+        std::min(magican::ComposerBarView::kCollapsedHeight, area.height() / 2);
+    const auto insets =
+        gfx::Insets::TLBR(at_top ? inset : 0, 0, at_top ? 0 : inset, 0);
     params.Inset(insets);
     unclipped_contents_region.Inset(insets);
   }

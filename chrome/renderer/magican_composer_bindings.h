@@ -55,7 +55,7 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void ResolveState(v8::Global<v8::Function> reply,
                     mojom::ComposerTabStatePtr state);
   void ResolveSuggestions(v8::Global<v8::Function> reply,
-                          std::vector<mojom::ComposerSuggestionPtr> matches);
+                          mojom::ComposerGoSuggestionsPtr suggestions);
   void Call(v8::Global<v8::Function>& callback,
             std::string_view event,
             base::Value value);
