@@ -1294,6 +1294,7 @@ class BrowserView : public BrowserWindow,
   bool composer_ready_ = false;
   bool composer_identity_at_top_ = false;
   bool composer_glance_visible_ = false;
+  bool composer_page_title_visible_ = false;
   gfx::Rect composer_address_start_;
   gfx::Rect composer_address_destination_;
   raw_ptr<views::Label> composer_address_copy_ = nullptr;

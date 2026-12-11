@@ -310,6 +310,7 @@
   E_CPONLY(kColorMagicanDriverYouBackground) \
   E_CPONLY(kColorMagicanDriverYouForeground) \
   /* Magican toolbar colors. */ \
+  E_CPONLY(kColorMagicanComposerAccent) \
   E_CPONLY(kColorMagicanThreadInkDrop) \
   E_CPONLY(kColorMagicanToolbarButtonHover) \
   E_CPONLY(kColorMagicanToolbarButtonPressed) \

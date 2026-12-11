@@ -9,6 +9,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -205,8 +206,10 @@ class LocationBarView
   void SetComposerPageControls(bool visible);
   void SetComposerTopRow(bool identity,
                          bool glance,
+                         bool title,
                          base::RepeatingClosure open_address,
                          base::RepeatingCallback<void(uint32_t)> open_glance);
+  void SetComposerPageAxis(int screen_x);
   views::Button* composer_identity_button();
   views::View* composer_share_button();
   gfx::Rect ComposerTopRowHostBounds() const;
@@ -476,6 +479,7 @@ class LocationBarView
   void OnVisibleBoundsChanged() override;
   void VisibilityChanged(views::View* starting_from, bool is_visible) override;
   void OnFocus() override;
+  void OnPaintBackground(gfx::Canvas* canvas) override;
   void OnPaintBorder(gfx::Canvas* canvas) override;
   // LocationBarView directs mouse button events from
   // |omnibox_additional_text_view_| to |omnibox_view_| so that e.g., clicking
@@ -683,6 +687,9 @@ class LocationBarView
   raw_ptr<ComposerIdentityButton> composer_identity_ = nullptr;
   raw_ptr<views::View> composer_glance_ = nullptr;
   raw_ptr<views::LabelButton> composer_glance_title_ = nullptr;
+  raw_ptr<views::Label> composer_page_title_ = nullptr;
+  std::optional<int> composer_page_axis_;
+  gfx::Rect composer_capsule_bounds_;
   content::WeakDocumentPtr composer_glance_target_;
   raw_ptr<views::LabelButton> composer_share_ = nullptr;
   SkColor background_color_ = gfx::kPlaceholderColor;
