@@ -774,8 +774,7 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
   }
 
   bool Dismiss(bool restore_focus, bool for_dock_change = false) {
-    tick_.Stop();
-    dwell_.Reset();
+    StopDwell();
     const bool loom_peeking = view_->left_loom_coordinator_->IsLoomPeeking();
     auto* tabs = view_->vertical_tab_strip_region_view_.get();
     const bool tabs_peeking = tabs && tabs->IsExpandedOnHover();
@@ -810,6 +809,9 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
   }
 
   void OnEvent(const ui::Event& event) override {
+    if (event.flags() & ui::EF_IS_SYNTHESIZED) {
+      return;
+    }
     OnPointerEvent(event.type(),
                    display::Screen::Get()->GetCursorScreenPoint());
   }
@@ -825,6 +827,7 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
     const bool inside_loom = loom->GetVisible() && !inside_tabs &&
                              loom->GetBoundsInScreen().Contains(point);
     if (!inside_loom) {
+      StopDwell();
       suppress_loom_ = false;
     }
     if (type == ui::EventType::kMouseDragged ||
@@ -847,6 +850,11 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
   }
 
  private:
+  void StopDwell() {
+    tick_.Stop();
+    dwell_.Reset();
+  }
+
   void AnimationProgressed(const gfx::Animation* animation) override {
     auto* coordinator = view_->left_loom_coordinator_.get();
     if (animation == &dock_motion_) {
@@ -887,6 +895,7 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
 
   void Sample() {
     auto* loom = view_->left_loom_rail_.get();
+    const auto* tabs = view_->vertical_tab_strip_region_view_.get();
     auto* widget = view_->GetWidget();
     auto* controller =
         tabs::VerticalTabStripStateController::From(view_->browser());
@@ -899,12 +908,26 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
         view_->left_loom_coordinator_->IsThreadOnLeft() ||
         !view_->GetProfile()->GetPrefs()->GetBoolean(
             prefs::kVerticalTabsExpandOnHoverEnabled) ||
+        !view_->left_loom_coordinator_->loom_available() || suppress_loom_ ||
         !loom->GetVisible() ||
         loom->width() != magican::LeftLoomCoordinator::kFoldedWidth ||
-        !bounds.Contains(point)) {
-      tick_.Stop();
-      dwell_.Reset();
+        !bounds.Contains(point) ||
+        (tabs && tabs->GetVisible() &&
+         tabs->GetBoundsInScreen().Contains(point))) {
+      StopDwell();
       return;
+    }
+
+    if (tabs && tabs->GetVisible()) {
+      const auto motion =
+          BrowserAnimationController::From(view_->browser())
+              ->GetCurrentMotion(TabStripAnimations::kVerticalTabStrip);
+      if (tabs->IsExpandedOnHover() ||
+          motion == TabStripAnimations::kCollapseOnHover) {
+        // Do not carry dwell accumulated over Tabs into a fresh Loom hover.
+        dwell_.Reset();
+        return;
+      }
     }
 
     const int inside_edge = base::i18n::IsRTL() ? bounds.x() : bounds.right();
@@ -915,18 +938,7 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
       return;
     }
 
-    if (const auto* tabs = view_->vertical_tab_strip_region_view_.get();
-        tabs && tabs->GetVisible()) {
-      const auto motion =
-          BrowserAnimationController::From(view_->browser())
-              ->GetCurrentMotion(TabStripAnimations::kVerticalTabStrip);
-      if (tabs->IsExpandedOnHover() ||
-          motion == TabStripAnimations::kCollapseOnHover) {
-        return;
-      }
-    }
-    tick_.Stop();
-    dwell_.Reset();
+    StopDwell();
     OpenLoomPeek();
   }
 
