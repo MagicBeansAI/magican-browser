@@ -48,7 +48,7 @@ class ComposerBindings final : public content::RenderFrameObserver,
 
   void Reset();
   void Probe();
-  void Install(bool admitted);
+  void Install(bool admitted, bool panel);
   void Invoke(gin::Arguments* arguments);
   void ResolveState(v8::Global<v8::Function> reply,
                     mojom::ComposerTabStatePtr state);

@@ -10,17 +10,25 @@
 
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/shell/hud_session.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/bubble_anchor_util.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/page_info/page_info_dialog.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
+#include "chrome/common/magican/composer.mojom.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/permissions/permission_request_manager.h"
@@ -28,10 +36,12 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page_navigator.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/ui_base_types.h"
 #include "ui/base/window_open_disposition.h"
@@ -51,6 +61,26 @@ namespace {
 // panel, and capped to 90% of a small screen.
 constexpr int kStageWidth = 1000;
 constexpr int kStageHeight = 760;
+constexpr int kComposerWidth = 680;
+constexpr int kComposerExpandedWidth = 720;
+constexpr base::TimeDelta kComposerReadyTimeout = base::Seconds(3);
+
+gfx::Rect CursorWorkArea() {
+  display::Screen* screen = display::Screen::Get();
+  return screen ? screen->GetDisplayNearestPoint(screen->GetCursorScreenPoint())
+                      .work_area()
+                : gfx::Rect(kStageWidth, kStageHeight);
+}
+
+base::WeakPtr<BrowserWindowInterface> ComposerTarget(Profile* profile) {
+  auto* browser = GetLastActiveBrowserWindowInterfaceWithAnyProfile();
+  if (browser && browser->GetProfile() == profile &&
+      browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+      browser->GetWindow() && browser->GetWindow()->IsActive()) {
+    return browser->GetWeakPtr();
+  }
+  return {};
+}
 // Percent of the work area the stage may use.
 constexpr int kMaxScreenPercent = 90;
 
@@ -136,7 +166,12 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(QuickBoxTag);
 
 }  // namespace
 
-MagicanQuickBox::MagicanQuickBox(Profile* profile) : profile_(profile) {}
+MagicanQuickBox::MagicanQuickBox(Profile* profile)
+    : profile_(profile),
+      composer_enabled_(chrome::features::IsMagicanComposerPanelEnabled() &&
+                        profile && profile->IsRegularProfile() &&
+                        !profile->IsOffTheRecord()),
+      composer_mode_(composer_enabled_) {}
 
 // static
 MagicanQuickBox* MagicanQuickBox::FromWebContents(
@@ -149,6 +184,9 @@ MagicanQuickBox* MagicanQuickBox::FromWebContents(
 bool MagicanQuickBox::AllowNavigation(content::NavigationHandle& handle,
                                       bool is_start) {
   const GURL& url = handle.GetURL();
+  if (composer_mode_) {
+    return handle.IsInPrimaryMainFrame() && IsComposerPath(url);
+  }
   if (!handle.IsRendererInitiated()) {
     // The box's own loads: about:blank to go quiet, and magican://hud, whose
     // URL here is already the alias's resolution and so fixes the UI origin.
@@ -179,6 +217,7 @@ bool MagicanQuickBox::AllowNavigation(content::NavigationHandle& handle,
 }
 
 MagicanQuickBox::~MagicanQuickBox() {
+  weak_factory_.InvalidateWeakPtrs();
   widget_observation_.Reset();
   if (web_view_) {
     web_view_->SetWebContents(nullptr);
@@ -191,7 +230,7 @@ MagicanQuickBox::~MagicanQuickBox() {
 }
 
 bool MagicanQuickBox::Toggle(base::OnceClosure on_load_failure) {
-  if (IsShowing()) {
+  if (IsShowing() || composer_pending_) {
     Hide();
     return true;
   }
@@ -199,7 +238,8 @@ bool MagicanQuickBox::Toggle(base::OnceClosure on_load_failure) {
       base::TimeTicks::Now() - last_auto_hide_ < kReopenGuard) {
     return true;
   }
-  if (!web_contents_ || reload_on_show_ || web_contents_->IsLoading()) {
+  if (!web_contents_ || reload_on_show_ || web_contents_->IsLoading() ||
+      (composer_enabled_ && (!composer_ready_ || !composer_height_))) {
     on_load_failure_ = std::move(on_load_failure);
   }
   if (Show()) {
@@ -210,6 +250,18 @@ bool MagicanQuickBox::Toggle(base::OnceClosure on_load_failure) {
 }
 
 bool MagicanQuickBox::Show() {
+  if (composer_enabled_ && !composer_mode_ && !IsShowing()) {
+    ResetWebContents();
+    composer_mode_ = true;
+  }
+  return ShowBox();
+}
+
+bool MagicanQuickBox::ShowBox() {
+  if (composer_mode_ && composer_pending_) {
+    return true;
+  }
+  ++show_generation_;
   // The signed overlay is lane H. The session still records the show, and
   // the stub declines that window. This panel is the browser presentation.
   if (hud_session_ &&
@@ -220,10 +272,32 @@ bool MagicanQuickBox::Show() {
   if (hud_session_ && file_chooser_open_) {
     hud_session_->SetFilePickerOpen(HudScope::Desktop(), true);
   }
+  if (composer_mode_) {
+    if (IsShowing()) {
+      widget_->Activate();
+      web_contents_->Focus();
+      composer::RequestComposerFocus(*web_contents_,
+                                     mojom::ComposerFocusReason::kSummon);
+      return true;
+    }
+    composer_target_ = ComposerTarget(profile_.get());
+    composer_work_area_ = CursorWorkArea();
+    composer_pending_ = true;
+    EnsureWebContents();
+    if (reload_on_show_) {
+      LoadBoxDocument();
+    }
+    EnsureWidget();
+    widget_->SetBounds(ComputeBounds());
+    composer_ready_timeout_.Start(FROM_HERE, kComposerReadyTimeout, this,
+                                  &MagicanQuickBox::OnHudLoadFailure);
+    PresentComposerIfReady();
+    return true;
+  }
   const bool reopening = !IsShowing() && web_contents_ && !reload_on_show_;
   EnsureWebContents();
   if (reload_on_show_) {
-    LoadHud();
+    LoadBoxDocument();
   }
   EnsureWidget();
   widget_->SetBounds(ComputeBounds());
@@ -243,6 +317,8 @@ bool MagicanQuickBox::Show() {
 }
 
 void MagicanQuickBox::Hide() {
+  ++show_generation_;
+  ClearComposerPresentation();
   on_load_failure_.Reset();
   if (hud_session_) {
     hud_session_->Hide();
@@ -293,6 +369,14 @@ content::WebContents* MagicanQuickBox::OpenURLFromTab(
         navigation_handle_callback) {
   // A same-tab navigation the browser was asked to perform stays in the box;
   // DidFinishNavigation moves it to a tab if it leaves /hud.
+  if (composer_mode_) {
+    if (ComposerIsInteractive() && params.user_gesture &&
+        IsQuickBoxBrowserDestination(params.url) &&
+        !IsComposerPath(params.url)) {
+      OpenInBrowser(params.url);
+    }
+    return nullptr;
+  }
   if (params.disposition == WindowOpenDisposition::kCurrentTab) {
     source->GetController().LoadURLWithParams(
         content::NavigationController::LoadURLParams(params));
@@ -314,6 +398,19 @@ content::WebContents* MagicanQuickBox::AddNewContents(
     const blink::mojom::WindowFeatures& window_features,
     bool user_gesture,
     bool* was_blocked) {
+  // The Composer has an admitted navigation bridge. A popup must be a
+  // deliberate ordinary link rather than a new renderer-owned window.
+  if (composer_mode_) {
+    if (was_blocked) {
+      *was_blocked = true;
+    }
+    if (ComposerIsInteractive() && user_gesture &&
+        IsQuickBoxBrowserDestination(target_url) &&
+        !IsComposerPath(target_url)) {
+      OpenInBrowser(target_url);
+    }
+    return nullptr;
+  }
   // window.open() from the page: the new contents become a regular tab.
   Hide();
   NavigateParams params(profile_.get(), target_url, ui::PAGE_TRANSITION_LINK);
@@ -382,6 +479,11 @@ void MagicanQuickBox::RunFileChooser(
     content::RenderFrameHost* render_frame_host,
     scoped_refptr<content::FileSelectListener> listener,
     const blink::mojom::FileChooserParams& params) {
+  if (composer_mode_ &&
+      (!ComposerIsInteractive() || !IsSurfaceFrame(render_frame_host))) {
+    listener->FileSelectionCanceled();
+    return;
+  }
   FileSelectHelper::RunFileChooser(
       render_frame_host,
       base::MakeRefCounted<QuickBoxFileSelectListener>(
@@ -393,11 +495,17 @@ void MagicanQuickBox::RequestMediaAccessPermission(
     content::WebContents* web_contents,
     const content::MediaStreamRequest& request,
     content::MediaResponseCallback callback) {
-  // Only the /hud document in the box's main frame may capture (the
-  // composer's dictation); any other frame or page is refused outright.
-  if (!IsHudFrame(content::RenderFrameHost::FromID(request.render_process_id,
-                                                   request.render_frame_id)) ||
-      !hud_origin_ || !hud_origin_->IsSameOriginWith(request.url_origin)) {
+  // The packaged panel admits microphone capture from its main document.
+  // The fallback HUD keeps its existing media policy.
+  auto* frame = content::RenderFrameHost::FromID(request.render_process_id,
+                                                 request.render_frame_id);
+  if (!IsSurfaceFrame(frame) ||
+      !frame->GetLastCommittedOrigin().IsSameOriginWith(request.url_origin) ||
+      (composer_mode_ &&
+       (!ComposerIsInteractive() ||
+        request.audio_type !=
+            blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE ||
+        request.video_type != blink::mojom::MediaStreamType::NO_SERVICE))) {
     std::move(callback).Run(
         blink::mojom::StreamDevicesSet(),
         blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED,
@@ -412,17 +520,46 @@ bool MagicanQuickBox::CheckMediaAccessPermission(
     content::RenderFrameHost* render_frame_host,
     const url::Origin& security_origin,
     blink::mojom::MediaStreamType type) {
-  if (!IsHudFrame(render_frame_host) || !hud_origin_ ||
-      !hud_origin_->IsSameOriginWith(security_origin)) {
+  if (!IsSurfaceFrame(render_frame_host) ||
+      !render_frame_host->GetLastCommittedOrigin().IsSameOriginWith(
+          security_origin) ||
+      (composer_mode_ &&
+       (!IsShowing() ||
+        type != blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE))) {
     return false;
   }
   return MediaCaptureDevicesDispatcher::GetInstance()
       ->CheckMediaAccessPermission(render_frame_host, security_origin, type);
 }
 
+void MagicanQuickBox::DidStartNavigation(content::NavigationHandle* handle) {
+  if (!composer_mode_ || !handle->IsInPrimaryMainFrame() ||
+      handle->IsSameDocument() || !IsComposerPath(handle->GetURL())) {
+    return;
+  }
+  composer_ready_ = false;
+  composer_height_ = 0;
+  composer_expanded_ = false;
+  if (IsShowing()) {
+    composer_pending_ = true;
+    composer::SetPanelComposerTarget(*web_contents_, nullptr);
+    widget_->Hide();
+    composer_ready_timeout_.Start(FROM_HERE, kComposerReadyTimeout, this,
+                                  &MagicanQuickBox::OnHudLoadFailure);
+  }
+}
+
 void MagicanQuickBox::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
   if (!navigation_handle->IsInPrimaryMainFrame()) {
+    return;
+  }
+  if (composer_mode_) {
+    if (navigation_handle->IsErrorPage() ||
+        (!navigation_handle->HasCommitted() &&
+         IsComposerPath(navigation_handle->GetURL()))) {
+      OnHudLoadFailure();
+    }
     return;
   }
   // The box's own load of /hud failed (the UI server was not up yet, a
@@ -470,8 +607,26 @@ void MagicanQuickBox::PrimaryMainFrameRenderProcessGone(
 
 void MagicanQuickBox::OnHudLoadFailure() {
   auto fallback = std::move(on_load_failure_);
+  const bool try_legacy_hud =
+      composer_mode_ && (composer_pending_ || IsShowing());
   Hide();
   reload_on_show_ = true;
+  if (try_legacy_hud) {
+    // Retire the failed document after its navigation or Mojo callback
+    // returns. A newer summon cancels this queued fallback.
+    const uint64_t generation = show_generation_;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](base::WeakPtr<MagicanQuickBox> box, uint64_t generation,
+               base::OnceClosure callback) {
+              if (box && box->show_generation_ == generation) {
+                box->FinishComposerFallback(std::move(callback));
+              }
+            },
+            weak_factory_.GetWeakPtr(), generation, std::move(fallback)));
+    return;
+  }
   if (fallback) {
     // Avoid presenting a Cocoa menu from inside a WebContents callback.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
@@ -499,6 +654,8 @@ void MagicanQuickBox::OnWidgetDestroying(views::Widget* widget) {
   if (widget != widget_.get()) {
     return;
   }
+  ++show_generation_;
+  ClearComposerPresentation();
   on_load_failure_.Reset();
   if (hud_session_) {
     hud_session_->Hide();
@@ -531,7 +688,25 @@ void MagicanQuickBox::EnsureWebContents() {
   if (web_view_) {
     web_view_->SetWebContents(web_contents_.get());
   }
-  LoadHud();
+  if (composer_mode_) {
+    composer::RegisterPanelComposerContents(
+        *web_contents_,
+        base::BindRepeating(&MagicanQuickBox::OnComposerConnected,
+                            weak_factory_.GetWeakPtr()),
+        base::BindRepeating(&MagicanQuickBox::OnComposerHeight,
+                            weak_factory_.GetWeakPtr()),
+        base::BindRepeating(&MagicanQuickBox::OnComposerExpanded,
+                            weak_factory_.GetWeakPtr()),
+        base::BindRepeating(
+            [](base::WeakPtr<MagicanQuickBox> box) {
+              return box && box->ComposerIsInteractive();
+            },
+            weak_factory_.GetWeakPtr()),
+        base::BindRepeating(&MagicanQuickBox::Hide, weak_factory_.GetWeakPtr()),
+        base::BindRepeating(&MagicanQuickBox::ShowComposerPageInfo,
+                            weak_factory_.GetWeakPtr()));
+  }
+  LoadBoxDocument();
 }
 
 void MagicanQuickBox::EnsureWidget() {
@@ -574,12 +749,114 @@ void MagicanQuickBox::EnsureWidget() {
   widget_observation_.Observe(widget_.get());
 }
 
-void MagicanQuickBox::LoadHud() {
+void MagicanQuickBox::LoadBoxDocument() {
   reload_on_show_ = false;
-  // Browser-initiated, so the magican:// alias resolves to the UI origin.
-  content::NavigationController::LoadURLParams load_params{GURL(kHudUrl)};
+  composer_ready_ = false;
+  composer_expanded_ = false;
+  composer_height_ = 0;
+  content::NavigationController::LoadURLParams load_params{
+      GURL(composer_mode_ ? composer::kComposerUrl : kHudUrl)};
   load_params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
   web_contents_->GetController().LoadURLWithParams(load_params);
+}
+
+void MagicanQuickBox::PresentComposerIfReady() {
+  if (!composer_pending_ || !composer_ready_ || !composer_height_ || !widget_) {
+    return;
+  }
+  composer_pending_ = false;
+  composer_ready_timeout_.Stop();
+  on_load_failure_.Reset();
+  widget_->SetBounds(ComputeBounds());
+  widget_->Show();
+  widget_->Activate();
+  web_contents_->Focus();
+  composer::SetPanelComposerTarget(*web_contents_, composer_target_.get());
+  composer::RequestComposerFocus(*web_contents_,
+                                 mojom::ComposerFocusReason::kSummon);
+}
+
+void MagicanQuickBox::OnComposerConnected(bool ready) {
+  const bool was_ready = std::exchange(composer_ready_, ready);
+  if (!ready) {
+    composer_height_ = 0;
+    composer_expanded_ = false;
+    if (was_ready && IsShowing()) {
+      OnHudLoadFailure();
+    }
+    return;
+  }
+  PresentComposerIfReady();
+}
+
+void MagicanQuickBox::OnComposerHeight(uint32_t height) {
+  if (!composer_ready_ || !height) {
+    return;
+  }
+  composer_height_ = std::min(height, 32768u);
+  if (IsShowing()) {
+    widget_->SetBounds(ComputeBounds());
+  }
+  PresentComposerIfReady();
+}
+
+void MagicanQuickBox::OnComposerExpanded(bool expanded) {
+  if (!composer_ready_) {
+    return;
+  }
+  composer_expanded_ = expanded;
+  if (IsShowing() && composer_height_) {
+    widget_->SetBounds(ComputeBounds());
+  }
+}
+
+bool MagicanQuickBox::ComposerIsInteractive() const {
+  return IsShowing() && widget_->IsActive();
+}
+
+void MagicanQuickBox::ShowComposerPageInfo(content::WebContents& tab) {
+  auto* browser = composer_target_.get();
+  if (!browser || !browser->GetWindow() ||
+      !tab.GetController().GetVisibleEntry()) {
+    return;
+  }
+  browser->GetWindow()->Activate();
+  Hide();
+  ShowPageInfoDialog(&tab, base::DoNothing(),
+                     bubble_anchor_util::Anchor::kLocationBar);
+}
+
+bool MagicanQuickBox::IsSurfaceFrame(content::RenderFrameHost* frame) const {
+  if (!composer_mode_) {
+    return IsHudFrame(frame);
+  }
+  return frame && web_contents_ && !frame->IsErrorDocument() &&
+         frame->IsActive() && frame == web_contents_->GetPrimaryMainFrame() &&
+         IsComposerPath(frame->GetLastCommittedURL());
+}
+
+void MagicanQuickBox::FinishComposerFallback(
+    base::OnceClosure on_load_failure) {
+  ResetWebContents();
+  composer_mode_ = false;
+  on_load_failure_ = std::move(on_load_failure);
+  if (!ShowBox()) {
+    auto fallback = std::move(on_load_failure_);
+    if (fallback) {
+      std::move(fallback).Run();
+    }
+  }
+}
+
+void MagicanQuickBox::ClearComposerPresentation() {
+  composer_ready_timeout_.Stop();
+  composer_pending_ = false;
+  composer_target_.reset();
+  if (composer_mode_ && web_contents_) {
+    composer::SetPanelComposerTarget(*web_contents_, nullptr);
+    composer::RequestComposerFocus(*web_contents_,
+                                   mojom::ComposerFocusReason::kDismiss);
+  }
 }
 
 bool MagicanQuickBox::FileChooserBlocksHide() const {
@@ -633,6 +910,11 @@ bool MagicanQuickBox::IsHudFrame(
 }
 
 // static
+bool MagicanQuickBox::IsComposerPath(const GURL& url) {
+  return url.GetWithoutRef() == GURL(composer::kComposerUrl);
+}
+
+// static
 bool MagicanQuickBox::IsHudPath(const GURL& url) {
   return IsQuickBoxBrowserDestination(url) &&
          (url.path() == "/hud" || url.path() == "/hud/");
@@ -643,15 +925,20 @@ bool MagicanQuickBox::IsHudUrl(const GURL& url) const {
 }
 
 gfx::Rect MagicanQuickBox::ComputeBounds() const {
-  display::Screen* screen = display::Screen::Get();
-  const gfx::Rect work_area =
-      screen ? screen->GetDisplayNearestPoint(screen->GetCursorScreenPoint())
-                   .work_area()
-             : gfx::Rect(kStageWidth, kStageHeight);
+  const gfx::Rect work_area = composer_mode_ && !composer_work_area_.IsEmpty()
+                                  ? composer_work_area_
+                                  : CursorWorkArea();
   const int width =
-      std::min(kStageWidth, work_area.width() * kMaxScreenPercent / 100);
+      composer_mode_
+          ? std::min(
+                composer_expanded_ ? kComposerExpandedWidth : kComposerWidth,
+                work_area.width())
+          : std::min(kStageWidth, work_area.width() * kMaxScreenPercent / 100);
   const int height =
-      std::min(kStageHeight, work_area.height() * kMaxScreenPercent / 100);
+      composer_mode_
+          ? std::min(std::max(composer_height_, 1), work_area.height())
+          : std::min(kStageHeight,
+                     work_area.height() * kMaxScreenPercent / 100);
   gfx::Rect bounds(width, height);
   bounds.set_origin(gfx::Point(work_area.x() + (work_area.width() - width) / 2,
                                work_area.y() +

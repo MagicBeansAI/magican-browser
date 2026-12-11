@@ -47,6 +47,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/grit/generated_resources.h"
+#include "chrome/common/magican_features.h"
 #include "components/policy/core/common/policy_pref_names.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
@@ -135,6 +136,9 @@ ui::Accelerator HotkeyFromCommandLine() {
       base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
           kQuickHotkeySwitch);
   if (value.empty()) {
+    if (chrome::features::IsMagicanComposerPanelEnabled()) {
+      return ui::Accelerator(ui::VKEY_SPACE, ui::EF_ALT_DOWN);
+    }
     return ui::Accelerator();
   }
   const ui::Accelerator hotkey = ui::Command::StringToAccelerator(value);

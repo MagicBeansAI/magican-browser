@@ -31,13 +31,14 @@ namespace magican {
 namespace {
 
 constexpr char kInstall[] = R"js(
-  invoke => {
+  (invoke, panel) => {
     const root = window.magican ?? {};
     if (window.magican == null) {
       Object.defineProperty(window, 'magican', { value: root });
     }
     if (typeof root !== 'object' || root.composer) return false;
     Object.defineProperty(root, 'composer', { value: Object.freeze({
+      panel,
       connect(listener) {
         if (typeof listener === 'function') invoke('connect', listener);
       },
@@ -62,6 +63,11 @@ constexpr char kInstall[] = R"js(
       suggest(text) {
         if (typeof text !== 'string') return Promise.resolve([]);
         return new Promise(resolve => invoke('suggest', text, resolve));
+      },
+      reportExpanded(expanded) {
+        if (panel && typeof expanded === 'boolean') {
+          invoke('reportExpanded', expanded);
+        }
       },
       reportHeight(height) {
         if (Number.isFinite(height) && height >= 0 && height < 32768) {
@@ -128,7 +134,8 @@ ComposerBindings::~ComposerBindings() = default;
 void ComposerBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
                                               int32_t world_id) {
   if (world_id != 0 || !render_frame()->IsMainFrame() ||
-      !base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar)) {
+      (!base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar) &&
+       !chrome::features::IsMagicanComposerPanelEnabled())) {
     return;
   }
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
@@ -176,10 +183,10 @@ void ComposerBindings::Probe() {
   }
   host_->Probe(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
       base::BindOnce(&ComposerBindings::Install, weak_factory_.GetWeakPtr()),
-      false));
+      false, false));
 }
 
-void ComposerBindings::Install(bool admitted) {
+void ComposerBindings::Install(bool admitted, bool panel) {
   if (!admitted || installed_ || context_.IsEmpty()) {
     return;
   }
@@ -204,10 +211,10 @@ void ComposerBindings::Install(bool admitted) {
       !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
     return;
   }
-  v8::Local<v8::Value> args[] = {native};
+  v8::Local<v8::Value> args[] = {native, v8::Boolean::New(isolate, panel)};
   v8::Local<v8::Value> result;
   installed_ = factory.As<v8::Function>()
-                   ->Call(context, v8::Undefined(isolate), 1, args)
+                   ->Call(context, v8::Undefined(isolate), 2, args)
                    .ToLocal(&result) &&
                result->IsTrue();
 }
@@ -255,6 +262,11 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     uint32_t pixels;
     if (args->GetNext(&pixels)) {
       host_->ReportHeight(pixels);
+    }
+  } else if (method == "reportExpanded") {
+    bool expanded;
+    if (args->GetNext(&expanded)) {
+      host_->ReportPanelExpanded(expanded);
     }
   } else if (method == "back") {
     host_->Back();

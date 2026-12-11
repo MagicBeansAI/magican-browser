@@ -46,6 +46,9 @@ BASE_DECLARE_FEATURE(kMagicanSelfUpdate);
 BASE_DECLARE_FEATURE(kMagicanLeftLoom);
 // The window-owned address and composer surface.
 BASE_DECLARE_FEATURE(kMagicanComposerBar);
+// Mac quick-box rollout is independent of the docked address bar.
+BASE_DECLARE_FEATURE(kMagicanComposerPanel);
+bool IsMagicanComposerPanelEnabled();
 BASE_DECLARE_FEATURE(kMagicanThemePicker);
 
 }  // namespace chrome::features

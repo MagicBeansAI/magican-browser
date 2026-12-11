@@ -7,7 +7,7 @@
 
 #include <cstdint>
 
-#include "base/functional/callback_forward.h"
+#include "base/functional/callback.h"
 #include "chrome/common/magican/composer.mojom-forward.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
@@ -29,6 +29,18 @@ void RegisterComposerContents(content::WebContents& contents,
                               base::RepeatingCallback<void(bool)> ready,
                               base::RepeatingCallback<void(uint32_t)> height,
                               base::RepeatingClosure show_page_info);
+// The browser-owned quick box can run with no regular tab target. It still
+// uses its regular profile for typed navigation and the existing engine UI.
+void RegisterPanelComposerContents(
+    content::WebContents& contents,
+    base::RepeatingCallback<void(bool)> ready,
+    base::RepeatingCallback<void(uint32_t)> height,
+    base::RepeatingCallback<void(bool)> expanded,
+    base::RepeatingCallback<bool()> interactive,
+    base::RepeatingClosure dismiss,
+    base::RepeatingCallback<void(content::WebContents&)> show_page_info);
+void SetPanelComposerTarget(content::WebContents& contents,
+                            BrowserWindowInterface* browser);
 bool RequestComposerFocus(content::WebContents& contents,
                           mojom::ComposerFocusReason reason);
 void MaybeAddComposerNavigationThrottle(
