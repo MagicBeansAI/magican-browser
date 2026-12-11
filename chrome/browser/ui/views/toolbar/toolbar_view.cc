@@ -2142,6 +2142,12 @@ views::BubbleAnchor ToolbarView::GetBubbleAnchor(
           magican::composer::GetGoActionAnchor(*browser_, action_id)) {
     return views::BubbleAnchor(anchor);
   }
+  if (action_id == kActionSharingHub && location_bar_view_) {
+    auto* share = location_bar_view_->composer_share_button();
+    if (share && share->IsDrawn()) {
+      return views::BubbleAnchor(share);
+    }
+  }
 #endif
   // If a pinned toolbar actions button exists for the action_id, return that.
   if (pinned_toolbar_actions_ && action_id.has_value() &&
@@ -2179,6 +2185,12 @@ views::BubbleAnchor ToolbarView::GetPageActionBubbleAnchor(
   if (auto* anchor =
           magican::composer::GetGoActionAnchor(*browser_, action_id)) {
     return views::BubbleAnchor(anchor);
+  }
+  if (action_id == kActionSharingHub && location_bar_view_) {
+    auto* share = location_bar_view_->composer_share_button();
+    if (share && share->IsDrawn()) {
+      return views::BubbleAnchor(share);
+    }
   }
 #endif
   page_actions::PageActionViewInterface* view =

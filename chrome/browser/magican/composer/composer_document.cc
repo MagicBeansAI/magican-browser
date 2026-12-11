@@ -963,8 +963,9 @@ void ComposerDocument::ReportAddressAnchor(
 bool ComposerDocument::SendGlance(uint32_t idea) {
   auto* session = CurrentSession();
   auto* tab = ActiveTab();
-  if (!session || session->IsPanel() || !tab || !CanSharePageContext(*tab) ||
-      idea >= 3) {
+  if (!session || session->IsPanel() || !tab || !client_.is_bound() ||
+      mode_ != mojom::ComposerMode::kGo || !CanSharePageContext(*tab) ||
+      idea > 3) {
     return false;
   }
   client_->OnGlance(tab_revision_.ToString(), idea);

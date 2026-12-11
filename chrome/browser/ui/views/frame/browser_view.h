@@ -132,7 +132,6 @@ enum class Channel;
 }
 
 namespace views {
-class BubbleDialogDelegate;
 class Label;
 class LabelButton;
 class NativeViewHost;
@@ -957,8 +956,11 @@ class BrowserView : public BrowserWindow,
   void OnComposerDocumentReady(bool ready);
   void UpdateComposerVisibility();
   void UpdateComposerTopRow();
-  void ShowComposerGlance();
+  void ActivateComposerGlance(uint32_t idea);
   void StartComposerAddressTravel();
+  gfx::Rect CurrentComposerHostBounds() const;
+  void UpdateComposerAddressTravelDestination();
+  void SetComposerAddressTravelBounds(const gfx::Rect& bounds);
   void CancelComposerAddressTravel();
   void UpdateComposerDock();
   void ShowComposerPageInfo();
@@ -1295,8 +1297,6 @@ class BrowserView : public BrowserWindow,
   gfx::Rect composer_address_start_;
   gfx::Rect composer_address_destination_;
   raw_ptr<views::Label> composer_address_copy_ = nullptr;
-  std::unique_ptr<views::BubbleDialogDelegate> composer_glance_delegate_;
-  std::unique_ptr<views::Widget> composer_glance_;
   int composer_address_travel_revision_ = 0;
 #endif
   class LeftLoomInput;

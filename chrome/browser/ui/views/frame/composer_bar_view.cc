@@ -36,17 +36,14 @@ constexpr uint32_t kMaxWidth = 900;
 
 }  // namespace
 
-ComposerBarView::ComposerBarView(
-    BrowserWindowInterface& browser,
-    base::RepeatingCallback<void(bool)> ready,
-    base::RepeatingCallback<uint32_t()> dock_room,
-    base::RepeatingClosure show_page_info,
-    base::RepeatingClosure toolbar_changed,
-    base::RepeatingCallback<bool()> toolbar_popup_open)
+ComposerBarView::ComposerBarView(BrowserWindowInterface& browser,
+                                 base::RepeatingCallback<void(bool)> ready,
+                                 base::RepeatingCallback<uint32_t()> dock_room,
+                                 base::RepeatingClosure show_page_info,
+                                 base::RepeatingClosure toolbar_changed)
     : views::WebView(browser.GetProfile()),
       ready_(std::move(ready)),
-      toolbar_changed_(std::move(toolbar_changed)),
-      toolbar_popup_open_(std::move(toolbar_popup_open)) {
+      toolbar_changed_(std::move(toolbar_changed)) {
   SetVisible(false);
   SetPreferredSize(gfx::Size(0, kCollapsedHeight));
   SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
@@ -158,7 +155,7 @@ void ComposerBarView::ReportBlurIfUnfocused() {
     return;
   }
   auto* view = web_contents()->GetRenderWidgetHostView();
-  if (view && !view->HasFocus() && !toolbar_popup_open_.Run() &&
+  if (view && !view->HasFocus() &&
       !composer::IsComposerMenuShowing(*web_contents())) {
     SendFocus(mojom::ComposerFocusReason::kBlur);
   }

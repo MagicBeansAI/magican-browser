@@ -13,8 +13,8 @@
 #include <string_view>
 #include <vector>
 
-#include "base/functional/callback_forward.h"
 #include "base/callback_list.h"
+#include "base/functional/callback_forward.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -31,6 +31,7 @@
 #include "components/permissions/permission_prompt.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/security_state/core/security_state.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "services/device/public/cpp/geolocation/buildflags.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -76,6 +77,7 @@ class PageActionController;
 }  // namespace page_actions
 
 namespace views {
+class Button;
 class ImageButton;
 class Label;
 class LabelButton;
@@ -204,10 +206,11 @@ class LocationBarView
   void SetComposerTopRow(bool identity,
                          bool glance,
                          base::RepeatingClosure open_address,
-                         base::RepeatingClosure open_glance);
-  views::LabelButton* composer_identity_button() { return composer_identity_; }
-  views::LabelButton* composer_glance_button() { return composer_glance_; }
-  std::u16string ComposerTopRowAddress() const;
+                         base::RepeatingCallback<void(uint32_t)> open_glance);
+  views::Button* composer_identity_button();
+  views::View* composer_share_button();
+  gfx::Rect ComposerTopRowHostBounds() const;
+  std::u16string ComposerTopRowHost() const;
   OmniboxPopupView* GetOmniboxPopupView() override;
   OmniboxPopupPresenterDelegate* GetPresenterDelegate() override;
   OmniboxController* GetOmniboxController() override;
@@ -676,8 +679,12 @@ class LocationBarView
 
   bool composer_active_ = false;
   bool composer_page_controls_ = false;
-  raw_ptr<views::LabelButton> composer_identity_ = nullptr;
-  raw_ptr<views::LabelButton> composer_glance_ = nullptr;
+  class ComposerIdentityButton;
+  raw_ptr<ComposerIdentityButton> composer_identity_ = nullptr;
+  raw_ptr<views::View> composer_glance_ = nullptr;
+  raw_ptr<views::LabelButton> composer_glance_title_ = nullptr;
+  content::WeakDocumentPtr composer_glance_target_;
+  raw_ptr<views::LabelButton> composer_share_ = nullptr;
   SkColor background_color_ = gfx::kPlaceholderColor;
 
   // The focus manager associated with this view. The focus manager is expected

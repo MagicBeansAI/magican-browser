@@ -375,6 +375,7 @@
 #include "ui/gfx/animation/tween.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
+#include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/outsets.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
@@ -386,13 +387,11 @@
 #include "ui/views/accessibility/view_accessibility_utils.h"
 #include "ui/views/animation/animation_builder.h"
 #include "ui/views/animation/compositor_animation_runner.h"
-#include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/button/menu_button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/controls/resize_area.h"
-#include "ui/views/controls/scroll_view.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/event_monitor.h"
@@ -1277,14 +1276,7 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
         base::BindRepeating(&BrowserView::ShowComposerPageInfo,
                             weak_ptr_factory_.GetWeakPtr()),
         base::BindRepeating(&BrowserView::UpdateComposerTopRow,
-                            weak_ptr_factory_.GetWeakPtr()),
-        base::BindRepeating(
-            [](base::WeakPtr<BrowserView> view) {
-              return view && view->composer_glance_ &&
-                     !view->composer_glance_->IsClosed() &&
-                     view->composer_glance_->IsVisible();
-            },
-            weak_ptr_factory_.GetWeakPtr())));
+                            weak_ptr_factory_.GetWeakPtr())));
   }
   if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
       GetProfile()->IsRegularProfile() && !GetProfile()->IsOffTheRecord() &&
@@ -3134,16 +3126,11 @@ void BrowserView::UpdateComposerTopRow() {
         composer_address_start_ =
             composer_bar_->address_anchor() +
             composer_bar_->GetBoundsInScreen().OffsetFromOrigin();
-      } else if (composer_bar_->is_go() &&
-                 location->composer_identity_button()) {
-        composer_address_start_ =
-            location->composer_identity_button()->GetBoundsInScreen();
+      } else if (composer_bar_->is_go()) {
+        composer_address_start_ = location->ComposerTopRowHostBounds();
       }
     }
     composer_identity_at_top_ = identity;
-    if (composer_glance_) {
-      composer_glance_->Close();
-    }
   }
   if (!floor) {
     CancelComposerAddressTravel();
@@ -3152,17 +3139,15 @@ void BrowserView::UpdateComposerTopRow() {
       identity != (location->composer_identity_button() &&
                    location->composer_identity_button()->GetVisible())) {
     composer_glance_visible_ = glance;
-    if (!glance && composer_glance_) {
-      composer_glance_->Close();
-    }
     location->SetComposerTopRow(
         identity, glance,
         base::BindRepeating(&BrowserView::SetFocusToLocationBar,
                             weak_ptr_factory_.GetWeakPtr(), true),
-        base::BindRepeating(&BrowserView::ShowComposerGlance,
+        base::BindRepeating(&BrowserView::ActivateComposerGlance,
                             weak_ptr_factory_.GetWeakPtr()));
     location->InvalidateLayout();
   }
+  UpdateComposerAddressTravelDestination();
   if (!composer_address_start_.IsEmpty()) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&BrowserView::StartComposerAddressTravel,
@@ -3175,14 +3160,7 @@ void BrowserView::StartComposerAddressTravel() {
       !toolbar_->IsDrawn()) {
     return;
   }
-  auto* location = toolbar_->location_bar_view();
-  gfx::Rect end;
-  if (composer_identity_at_top_ && location->composer_identity_button()) {
-    end = location->composer_identity_button()->GetBoundsInScreen();
-  } else if (!composer_bar_->address_anchor().IsEmpty()) {
-    end = composer_bar_->address_anchor() +
-          composer_bar_->GetBoundsInScreen().OffsetFromOrigin();
-  }
+  const gfx::Rect end = CurrentComposerHostBounds();
   if (end.IsEmpty()) {
     return;
   }
@@ -3201,18 +3179,35 @@ void BrowserView::StartComposerAddressTravel() {
     composer_address_copy_->layer()->SetFillsBoundsOpaquely(false);
     // Text on a transparent layer cannot use subpixel antialiasing.
     composer_address_copy_->SetSubpixelRenderingEnabled(false);
+    composer_address_copy_->SetEnabledColor(kColorOmniboxText);
+    const gfx::FontList font = composer_address_copy_->font_list();
+    composer_address_copy_->SetFontList(font.Derive(
+        14 - font.GetFontSize(), gfx::Font::NORMAL, gfx::Font::Weight::BOLD));
   }
-  composer_address_destination_ = end;
-  composer_address_copy_->SetText(location->ComposerTopRowAddress());
-  composer_address_copy_->SetBoundsRect(
-      views::View::ConvertRectFromScreen(this, end));
+  const auto host = toolbar_->location_bar_view()->ComposerTopRowHost();
+  if (host.empty()) {
+    return;
+  }
+  composer_address_copy_->SetText(host);
+  SetComposerAddressTravelBounds(end);
+  const float dx = start.x() - end.x();
+  const float dy = start.y() - end.y();
   gfx::Transform offset;
-  offset.Translate(start.x() - end.x(), start.y() - end.y());
+  offset.Translate(dx, dy);
   composer_address_copy_->SetTransform(offset);
+  composer_address_copy_->layer()->SetOpacity(1.f);
   composer_address_copy_->SetVisible(true);
   const int revision = ++composer_address_travel_revision_;
   const bool calm =
       composer_bar_->motion() == magican::mojom::ComposerMotion::kCalm;
+  const auto half = base::Milliseconds(calm ? 110 : 260);
+  gfx::Transform midpoint;
+  midpoint.Translate(dx / 2.f,
+                     dy / 2.f + (composer_identity_at_top_ ? -10.f : 10.f));
+  midpoint.Scale(1.04f, 1.04f);
+  gfx::Transform landed;
+  const float landing_scale = composer_identity_at_top_ ? .87f : 1.f;
+  landed.Scale(landing_scale, landing_scale);
   views::AnimationBuilder()
       .OnEnded(base::BindOnce(
           [](base::WeakPtr<BrowserView> view, int revision) {
@@ -3222,9 +3217,46 @@ void BrowserView::StartComposerAddressTravel() {
           },
           weak_ptr_factory_.GetWeakPtr(), revision))
       .Once()
-      .SetDuration(base::Milliseconds(calm ? 160 : 320))
-      .SetTransform(composer_address_copy_, gfx::Transform(),
-                    gfx::Tween::EASE_OUT);
+      .SetDuration(half)
+      .SetTransform(composer_address_copy_, midpoint, gfx::Tween::LINEAR)
+      .Then()
+      .SetDuration(half)
+      .SetTransform(composer_address_copy_, landed, gfx::Tween::EASE_OUT)
+      .SetOpacity(composer_address_copy_, .2f, gfx::Tween::EASE_OUT);
+}
+
+gfx::Rect BrowserView::CurrentComposerHostBounds() const {
+  if (composer_identity_at_top_) {
+    return toolbar_->location_bar_view()->ComposerTopRowHostBounds();
+  }
+  const auto& anchor = composer_bar_->address_anchor();
+  return anchor.IsEmpty()
+             ? gfx::Rect()
+             : anchor + composer_bar_->GetBoundsInScreen().OffsetFromOrigin();
+}
+
+void BrowserView::UpdateComposerAddressTravelDestination() {
+  if (composer_address_destination_.IsEmpty()) {
+    return;
+  }
+  const gfx::Rect current = CurrentComposerHostBounds();
+  if (current.IsEmpty() ||
+      composer_bar_->motion() == magican::mojom::ComposerMotion::kStill) {
+    CancelComposerAddressTravel();
+  } else if (current != composer_address_destination_) {
+    // The destination moves while the capsule grows. Move the base bounds
+    // with it and let the layer's existing animation finish.
+    SetComposerAddressTravelBounds(current);
+  }
+}
+
+void BrowserView::SetComposerAddressTravelBounds(const gfx::Rect& bounds) {
+  composer_address_destination_ = bounds;
+  gfx::Rect copy_bounds = bounds;
+  copy_bounds.set_width(std::max(
+      bounds.width(), composer_address_copy_->GetPreferredSize().width()));
+  composer_address_copy_->SetBoundsRect(
+      views::View::ConvertRectFromScreen(this, copy_bounds));
 }
 
 void BrowserView::CancelComposerAddressTravel() {
@@ -3232,75 +3264,16 @@ void BrowserView::CancelComposerAddressTravel() {
   composer_address_destination_ = gfx::Rect();
   ++composer_address_travel_revision_;
   if (composer_address_copy_) {
+    composer_address_copy_->layer()->GetAnimator()->AbortAllAnimations();
     composer_address_copy_->SetVisible(false);
     composer_address_copy_->SetTransform(gfx::Transform());
   }
 }
 
-void BrowserView::ShowComposerGlance() {
-  auto* tab = GetActiveWebContents();
-  auto* anchor = toolbar_->location_bar_view()->composer_glance_button();
-  if (!tab || !tab->GetPrimaryMainFrame() || !anchor || !anchor->IsDrawn() ||
-      !composer_bar_->can_glance()) {
-    return;
+void BrowserView::ActivateComposerGlance(uint32_t idea) {
+  if (composer_bar_->is_go() && composer_bar_->can_glance()) {
+    composer_bar_->SendGlance(idea);
   }
-  if (composer_glance_ && !composer_glance_->IsClosed()) {
-    composer_glance_->Close();
-    return;
-  }
-
-  const auto expected = tab->GetPrimaryMainFrame()->GetWeakDocumentPtr();
-  composer_glance_.reset();
-  composer_glance_delegate_ = std::make_unique<views::BubbleDialogDelegate>(
-      anchor, views::BubbleBorder::TOP_RIGHT);
-  auto* bubble = composer_glance_delegate_.get();
-  bubble->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
-  bubble->SetTitle(u"Glance");
-  bubble->SetShowTitle(false);
-  bubble->SetShowCloseButton(false);
-  bubble->set_adjust_if_offscreen(false);
-  bubble->set_margins(gfx::Insets());
-  bubble->SetEnableArrowKeyTraversal(true);
-  bubble->set_close_on_deactivate(true);
-  const auto anchor_bounds = anchor->GetBoundsInScreen();
-  const auto display =
-      display::Screen::Get()->GetDisplayMatching(anchor_bounds);
-  const int room = display.work_area().bottom() - anchor_bounds.bottom();
-  const int height = std::clamp(room - 24, 260, 420);
-  auto records = std::make_unique<views::BoxLayoutView>();
-  records->SetOrientation(views::BoxLayout::Orientation::kVertical);
-  records->SetBetweenChildSpacing(4);
-  const auto ideas = std::to_array<std::u16string_view>({u"Summarize this page",
-                                       u"Pull out the key details",
-                                       u"Suggest a next step"});
-  for (uint32_t idea = 0; idea < std::size(ideas); ++idea) {
-    auto* row = records->AddChildView(std::make_unique<views::LabelButton>(
-        base::BindRepeating(
-            [](base::WeakPtr<BrowserView> view,
-               content::WeakDocumentPtr expected, uint32_t idea) {
-              if (!view || !view->composer_glance_) {
-                return;
-              }
-              view->composer_glance_->Close();
-              auto* tab = view->GetActiveWebContents();
-              if (tab && tab->GetPrimaryMainFrame() ==
-                             expected.AsRenderFrameHostIfValid()) {
-                view->composer_bar_->SendGlance(idea);
-              }
-            },
-            weak_ptr_factory_.GetWeakPtr(), expected, idea),
-        std::u16string(ideas[idea])));
-    row->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    if (idea == 0) {
-      bubble->SetInitiallyFocusedView(row);
-    }
-  }
-  auto* scroll = bubble->SetContentsView(std::make_unique<views::ScrollView>());
-  scroll->SetContents(std::move(records));
-  scroll->ClipHeightTo(height, height);
-  scroll->SetPreferredSize(gfx::Size(320, height));
-  composer_glance_ = views::BubbleDialogDelegate::CreateBubble(bubble);
-  composer_glance_->Show();
 }
 
 void BrowserView::UpdateComposerDock() {
@@ -3985,9 +3958,6 @@ void BrowserView::DidFinishNavigation(
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   CancelComposerAddressTravel();
-  if (composer_glance_) {
-    composer_glance_->Close();
-  }
 #endif
   ApplyLeftLoomDefault(navigation_handle->GetURL());
 
@@ -4570,9 +4540,6 @@ void BrowserView::OnTabStripModelChanged(
   if (selection.active_tab_changed()) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     CancelComposerAddressTravel();
-    if (composer_glance_) {
-      composer_glance_->Close();
-    }
 #endif
     toolbar_->InvalidateLayout();
 
@@ -5932,17 +5899,7 @@ void BrowserView::Layout(PassKey) {
   if (!composer_address_start_.IsEmpty()) {
     StartComposerAddressTravel();
   }
-  if (composer_bar_ && !composer_address_destination_.IsEmpty()) {
-    auto* identity = toolbar_->location_bar_view()->composer_identity_button();
-    const gfx::Rect current =
-        composer_identity_at_top_ && identity
-            ? identity->GetBoundsInScreen()
-            : composer_bar_->address_anchor() +
-                  composer_bar_->GetBoundsInScreen().OffsetFromOrigin();
-    if (current != composer_address_destination_) {
-      CancelComposerAddressTravel();
-    }
-  }
+  UpdateComposerAddressTravelDestination();
 #endif
   if (had_left_loom_rail != IsLeftLoomRailReserved()) {
     if (auto* bar = GetLocationBarView()) {

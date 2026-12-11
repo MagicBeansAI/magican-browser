@@ -58,6 +58,8 @@ enum ComposerGoControlKind {
   kToolbar,
   kProfile,
   kExtensions,
+  kBookmark,
+  kCopyAddress,
 };
 
 enum ComposerGoTrigger {

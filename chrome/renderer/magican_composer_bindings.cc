@@ -629,6 +629,12 @@ void ComposerBindings::OnGoChrome(mojom::ComposerGoChromePtr chrome) {
       case mojom::ComposerGoControlKind::kPageAction:
         kind = "page-action";
         break;
+      case mojom::ComposerGoControlKind::kBookmark:
+        kind = "bookmark";
+        break;
+      case mojom::ComposerGoControlKind::kCopyAddress:
+        kind = "copy-address";
+        break;
       case mojom::ComposerGoControlKind::kShare:
         kind = "share";
         break;
