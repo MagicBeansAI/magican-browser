@@ -330,6 +330,8 @@ class ComposerDocument final
   std::vector<std::pair<std::string, AutocompleteMatch>> sent_matches_;
   std::u16string keyword_;
   bool composing_ = false;
+  bool mode_seen_ = false;
+  uint32_t pending_height_ = 0;
   base::WeakPtrFactory<ComposerDocument> weak_factory_{this};
 };
 
@@ -399,7 +401,8 @@ void ComposerDocument::SetClient(
                  base::BindRepeating(&ComposerDocument::PublishState,
                                      weak_factory_.GetWeakPtr()));
   WatchActiveTab();
-  session->ready.Run(true);
+  // A client from an older packaged UI can connect without implementing Go.
+  // Keep the stock browser controls until this document reports its mode.
 }
 
 void ComposerDocument::DisconnectClient() {
@@ -665,6 +668,16 @@ void ComposerDocument::SetMode(mojom::ComposerMode mode,
   if (!session) {
     return;
   }
+  if (!session->go_chrome) {
+    return;
+  }
+  if (!mode_seen_) {
+    mode_seen_ = true;
+    session->ready.Run(true);
+    if (pending_height_) {
+      session->height.Run(std::exchange(pending_height_, 0));
+    }
+  }
   if (mode_ != mode) {
     EndGoEdit();
     mode_ = mode;
@@ -740,7 +753,11 @@ void ComposerDocument::ShowPageInfo() {
 
 void ComposerDocument::ReportHeight(uint32_t css_pixels) {
   if (auto* session = CurrentSession()) {
-    session->height.Run(css_pixels);
+    if (mode_seen_) {
+      session->height.Run(css_pixels);
+    } else {
+      pending_height_ = css_pixels;
+    }
   }
 }
 
