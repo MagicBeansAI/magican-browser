@@ -170,6 +170,20 @@ TEST(HostGatewayTest, PreservesExactExemptionsAndBothMessagesHeaders) {
                   "x-magician-host-token: host\r\n\r\n"));
 }
 
+TEST(HostGatewayTest, DesktopHelperRoutesAreChecked) {
+  // Every route the Desktop Helper serves (helpers::IsDesktopHelperRoute)
+  // must pass the checked-route table, or the gateway answers 404 before
+  // ServeHelperRoute sees it.
+  for (const auto& [method, path] :
+       {std::pair{"POST", "/host/contextual-assist/open"},
+        std::pair{"POST", "/host/overlay/draw"},
+        std::pair{"POST", "/host/overlay/status"}}) {
+    SCOPED_TRACE(path);
+    EXPECT_TRUE(IsCheckedHostRoute(method, path));
+  }
+  EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/contextual-assist/open"));
+}
+
 TEST(HostGatewayTest, CheckedSpeechRoutesStillRequireTheHostToken) {
   for (const auto& [method, path] :
        {std::pair{"GET", "/host/speech/status"},
