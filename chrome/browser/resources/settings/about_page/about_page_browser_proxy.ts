@@ -47,6 +47,14 @@ export interface UpdateStatusChangedEvent {
   size?: string;
 }
 
+/**
+ * Magican UI, engine, and build. An empty string means that part is unknown.
+ */
+export interface MagicanVersions {
+  ui: string;
+  engine: string;
+  build: string;
+}
 
 export interface AboutPageBrowserProxy {
   /**
@@ -67,7 +75,7 @@ export interface AboutPageBrowserProxy {
   /**
    * Magican UI, engine, and build. An empty string means that part is unknown.
    */
-  getMagicanVersions(): Promise<{ui: string, engine: string, build: string}>;
+  getMagicanVersions(): Promise<MagicanVersions>;
   // </if>
 
   // <if expr="_google_chrome">
@@ -106,8 +114,8 @@ export class AboutPageBrowserProxyImpl implements AboutPageBrowserProxy {
   }
 
   // <if expr="is_macosx or is_linux">
-  getMagicanVersions() {
-    return sendWithPromise('getMagicanVersions');
+  getMagicanVersions(): Promise<MagicanVersions> {
+    return sendWithPromise<MagicanVersions>('getMagicanVersions');
   }
   // </if>
 
