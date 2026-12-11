@@ -24,6 +24,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram name="Magican.LeftLoom.LoadToReady" units="ms"
     expires_after="2027-06-01">
+  <owner>magican-browser@magican.invalid</owner>
   <owner>file://chrome/browser/ui/views/frame/OWNERS</owner>
   <summary>
     Time from native Left Loom navigation start to the packaged document's
