@@ -179,7 +179,7 @@ TEST(HostGatewayTest, DesktopHelperRoutesAreChecked) {
         std::pair{"POST", "/host/overlay/draw"},
         std::pair{"POST", "/host/overlay/status"}}) {
     SCOPED_TRACE(path);
-    EXPECT_EQ(IsCheckedHostRoute(method, path), BUILDFLAG(IS_MAC));
+    EXPECT_TRUE(IsCheckedHostRoute(method, path));
   }
   EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/contextual-assist/open"));
 }
