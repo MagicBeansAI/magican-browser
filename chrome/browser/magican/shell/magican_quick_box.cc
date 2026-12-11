@@ -802,8 +802,12 @@ void MagicanQuickBox::EnsureWebContents() {
         base::BindRepeating([](bool) {}),
         base::BindRepeating(&MagicanQuickBox::OnComposerEnvelope,
                             weak_factory_.GetWeakPtr()),
-        base::BindRepeating(&MagicanQuickBox::GetComposerRoom,
-                            weak_factory_.GetWeakPtr()),
+        base::BindRepeating(
+            [](base::WeakPtr<MagicanQuickBox> box) {
+              return box ? box->GetComposerRoom()
+                         : mojom::ComposerPanelRoom::New();
+            },
+            weak_factory_.GetWeakPtr()),
         base::BindRepeating(&MagicanQuickBox::OnComposerFace,
                             weak_factory_.GetWeakPtr()),
         base::BindRepeating(&MagicanQuickBox::OnComposerRegions,
@@ -1124,7 +1128,7 @@ void MagicanQuickBox::UpdateComposerPointer() {
     return;
   }
   const gfx::Rect window = widget_->GetWindowBoundsInScreen();
-  const auto* screen = display::Screen::Get();
+  auto* screen = display::Screen::Get();
   if (!screen) {
     return;
   }

@@ -879,7 +879,7 @@ void ComposerDocument::Reload() {
     tab->GetController().Reload(content::ReloadType::NORMAL,
                                 /*check_for_repost=*/true);
   } else if (chrome::CanReload(session->browser.get())) {
-    chrome::Reload(session->browser.get(), WindowOpenDisposition::CURRENT_TAB);
+    chrome::Reload(session->browser.get(), WindowOpenDisposition::kCurrentTab);
   }
 }
 

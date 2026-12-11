@@ -319,8 +319,8 @@ void MagicanSelectionControls::ShowShimmer() {
     }
   }
   const PrefService* prefs = browser_view_->GetProfile()->GetPrefs();
-  const std::string_view motion = prefs->FindPreference("magican.theme_motion")
-      ? prefs->GetString("magican.theme_motion") : "full";
+  const std::string motion = prefs->FindPreference("magican.theme_motion")
+      ? prefs->GetString("magican.theme_motion") : std::string("full");
   if (owner && !area.IsEmpty() &&
       gfx::Animation::ShouldRenderRichAnimation() &&
       !gfx::Animation::PrefersReducedMotion() && motion != "still") {

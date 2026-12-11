@@ -3267,9 +3267,9 @@ void BrowserView::ShowComposerGlance() {
   auto records = std::make_unique<views::BoxLayoutView>();
   records->SetOrientation(views::BoxLayout::Orientation::kVertical);
   records->SetBetweenChildSpacing(4);
-  const std::u16string_view ideas[] = {u"Summarize this page",
+  const auto ideas = std::to_array<std::u16string_view>({u"Summarize this page",
                                        u"Pull out the key details",
-                                       u"Suggest a next step"};
+                                       u"Suggest a next step"});
   for (uint32_t idea = 0; idea < std::size(ideas); ++idea) {
     auto* row = records->AddChildView(std::make_unique<views::LabelButton>(
         base::BindRepeating(
