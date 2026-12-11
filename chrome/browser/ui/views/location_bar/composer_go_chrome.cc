@@ -433,8 +433,8 @@ bool ChromeAdapter::IsCommittedTarget() const {
       browser_->GetTabStripModel()->GetActiveWebContents() != tab_.get()) {
     return false;
   }
-  const auto& controller = tab_->GetController();
-  auto* entry = controller.GetLastCommittedEntry();
+  auto& controller = tab_->GetController();
+  const auto* entry = controller.GetLastCommittedEntry();
   return entry && !entry->IsInitialEntry() &&
          entry->GetUniqueID() == entry_id_ &&
          controller.GetVisibleEntry() == entry;
