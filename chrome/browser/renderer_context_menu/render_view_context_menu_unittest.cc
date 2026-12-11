@@ -3377,6 +3377,36 @@ TEST_F(RenderViewContextMenuPrefsTest, ExecPlatformCommandCalledAndLogged) {
                                      1);
 }
 
+TEST_F(RenderViewContextMenuPrefsTest, MagicanActionsRecordUsedUma) {
+  class MetricsMenu : public TestRenderViewContextMenu {
+   public:
+    using TestRenderViewContextMenu::RecordUsedItem;
+    using TestRenderViewContextMenu::TestRenderViewContextMenu;
+  };
+
+  base::HistogramTester histogram_tester;
+  MetricsMenu menu(*web_contents()->GetPrimaryMainFrame(),
+                   CreateParams(MenuItem::PAGE));
+  menu.Init();
+  constexpr std::pair<int, int> kCommandBuckets[] = {
+      {IDC_CONTENT_CONTEXT_MAGICAN_ASK, 174},
+      {IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE, 175},
+      {IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES, 176},
+      {IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE, 177},
+      {IDC_CONTENT_CONTEXT_MAGICAN_REWRITE, 178},
+      {IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN, 179},
+      {IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY, 180},
+      {IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE, 181},
+      {IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC, 182},
+      {IDC_CONTENT_CONTEXT_MAGICAN, 183},
+  };
+  for (const auto& [command, bucket] : kCommandBuckets) {
+    SCOPED_TRACE(command);
+    menu.RecordUsedItem(command);
+    histogram_tester.ExpectBucketCount("RenderViewContextMenu.Used", bucket, 1);
+  }
+}
+
 class RenderViewContextMenuOrderTest : public RenderViewContextMenuPrefsTest {
  public:
   static constexpr int kSeparatorId = -1;

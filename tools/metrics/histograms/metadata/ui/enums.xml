@@ -455,6 +455,13 @@ chromium-metrics-reviews@google.com.
   <int value="174" label="IDC_CONTENT_CONTEXT_MAGICAN_ASK"/>
   <int value="175" label="IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE"/>
   <int value="176" label="IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES"/>
+  <int value="177" label="IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE"/>
+  <int value="178" label="IDC_CONTENT_CONTEXT_MAGICAN_REWRITE"/>
+  <int value="179" label="IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN"/>
+  <int value="180" label="IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY"/>
+  <int value="181" label="IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE"/>
+  <int value="182" label="IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC"/>
+  <int value="183" label="IDC_CONTENT_CONTEXT_MAGICAN"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/renderer_context_menu/render_view_context_menu.cc:RenderViewContextMenuItem) -->
