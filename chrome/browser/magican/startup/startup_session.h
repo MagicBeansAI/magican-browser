@@ -163,6 +163,10 @@ class StartupSession {
   // The live grant's scope. Missing, unreadable, invalid, or a restored
   // record with no current grant is nullopt. This does not load a key.
   std::optional<Scope> VerifiedScope(uintptr_t profile_key) const;
+  // Checks a native credential against the live grant without exposing the
+  // grant's bearer tag or accepting the tag of an unfinished exchange.
+  bool MatchesSessionBearerTag(uintptr_t profile_key,
+                               const std::array<uint8_t, 32>& tag) const;
   bool ConfirmRevocation(uintptr_t profile_key);
   bool ReplaceServer(uintptr_t profile_key);
 
@@ -174,6 +178,7 @@ class StartupSession {
   void FenceNativeCredentials(uintptr_t profile_key);
   bool MatchesProfile(uintptr_t profile_key, std::string_view stable_id) const;
   void RequireNativeCustody(uintptr_t profile_key);
+  bool RequiresNativeCustody(uintptr_t profile_key) const;
   void BindNativeRoute(uintptr_t profile_key, uint64_t route_revision);
   void NotifyNativeAcquisitionSettled(uintptr_t profile_key);
   bool TryStartNativeAcquisition(uintptr_t profile_key);

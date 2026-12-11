@@ -546,6 +546,16 @@ std::optional<Scope> StartupSession::VerifiedScope(
   return *profile->scope;
 }
 
+bool StartupSession::MatchesSessionBearerTag(
+    uintptr_t profile_key,
+    const std::array<uint8_t, 32>& tag) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile && profile->grant && profile->grant->bearer_tag &&
+         TagsEqual(*profile->grant->bearer_tag, tag) &&
+         SessionAuthority(profile_key).has_value();
+}
+
 bool StartupSession::ConfirmRevocation(uintptr_t profile_key) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Ensure(profile_key);
@@ -666,6 +676,12 @@ void StartupSession::RequireNativeCustody(uintptr_t profile_key) {
       FenceNativeCredentials(profile_key);
     }
   }
+}
+
+bool StartupSession::RequiresNativeCustody(uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  return profile && profile->requires_native_custody;
 }
 
 void StartupSession::BindNativeRoute(uintptr_t profile_key,

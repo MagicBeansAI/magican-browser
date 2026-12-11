@@ -25,15 +25,18 @@
 #include "base/scoped_environment_variable_override.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/scoped_run_loop_timeout.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac_test_support.h"
+#include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/startup_types.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "content/public/browser/render_frame_host.h"
@@ -63,6 +66,9 @@ constexpr char kLoginPath[] = "/api/magician/v2/auth/login";
 constexpr char kSessionPath[] = "/api/magician/v2/auth/session";
 constexpr char kReadinessPath[] = "/api/magician/v2/startup";
 constexpr char kSnapshotPath[] = "/api/magician/v2/startup/snapshot";
+constexpr char kEmSettingsPath[] = "/api/magician/v2/magic/settings";
+constexpr char kEmStreamPath[] = "/api/magician/v2/magic/stream";
+constexpr char kEmOn[] = R"({"enabled":true,"set_by":"owner"})";
 constexpr char kPrincipal[] = "signin-test-user";
 constexpr char kWorkspace[] = "signin-test-workspace";
 constexpr char kPassword[] = "test-password";
@@ -187,7 +193,8 @@ class TemporaryKeychain {
 class PackagedSignInBrowserTest : public InProcessBrowserTest {
  public:
   PackagedSignInBrowserTest() {
-    feature_list_.InitAndDisableFeature(::features::kInitialWebUI);
+    feature_list_.InitWithFeatures({chrome::features::kMagicanEverydayMagic},
+                                   {::features::kInitialWebUI});
   }
 
  protected:
@@ -226,6 +233,14 @@ class PackagedSignInBrowserTest : public InProcessBrowserTest {
     for (auto& snapshot : snapshots_) {
       snapshot = std::make_unique<ControllableHttpResponse>(
           embedded_test_server(), kSnapshotPath);
+    }
+    for (auto& settings : em_settings_) {
+      settings = std::make_unique<ControllableHttpResponse>(
+          embedded_test_server(), kEmSettingsPath);
+    }
+    for (auto& stream : em_streams_) {
+      stream = std::make_unique<ControllableHttpResponse>(
+          embedded_test_server(), kEmStreamPath);
     }
     embedded_test_server()->RegisterRequestHandler(
         base::BindRepeating(&AnswerEngine));
@@ -344,6 +359,32 @@ class PackagedSignInBrowserTest : public InProcessBrowserTest {
     snapshot.Done();
   }
 
+  void ConfirmNativeCapture(size_t index) {
+    // Wait for recovery well below the periodic settings refresh interval.
+    base::test::ScopedRunLoopTimeout timeout(FROM_HERE, base::Seconds(15));
+    auto* service = em::EmProfileService::Get(browser()->GetProfile());
+    ASSERT_TRUE(service);
+    auto& settings = *em_settings_[index];
+    settings.WaitForRequest();
+    EXPECT_TRUE(HasHeader(*settings.http_request(), "Authorization",
+                          std::string("Bearer ") + kBearer));
+    EXPECT_FALSE(service->CaptureEnabled());
+    settings.Send(net::HTTP_OK, "application/json", kEmOn);
+    settings.Done();
+
+    auto& stream = *em_streams_[index];
+    stream.WaitForRequest();
+    EXPECT_TRUE(HasHeader(*stream.http_request(), "Authorization",
+                          std::string("Bearer ") + kBearer));
+    EXPECT_FALSE(service->CaptureEnabled());
+    stream.Send(net::HTTP_OK, "text/event-stream",
+                std::string("event: em_state\ndata: ") + kEmOn + "\n\n");
+    ASSERT_TRUE(
+        base::test::RunUntil([&] { return service->CaptureEnabled(); }));
+  }
+
+  void CloseCaptureStream(size_t index) { em_streams_[index]->Done(); }
+
  private:
   base::test::ScopedFeatureList feature_list_;
   base::ScopedTempDir state_;
@@ -353,6 +394,8 @@ class PackagedSignInBrowserTest : public InProcessBrowserTest {
   std::optional<base::ScopedEnvironmentVariableOverride> manage_runtime_;
   TemporaryKeychain keychain_;
   std::array<std::unique_ptr<ControllableHttpResponse>, 2> snapshots_;
+  std::array<std::unique_ptr<ControllableHttpResponse>, 2> em_settings_;
+  std::array<std::unique_ptr<ControllableHttpResponse>, 2> em_streams_;
 };
 
 IN_PROC_BROWSER_TEST_F(PackagedSignInBrowserTest,
@@ -365,6 +408,12 @@ IN_PROC_BROWSER_TEST_F(PackagedSignInBrowserTest,
   EXPECT_EQ(AcquisitionState::kIdle, acquisition_state());
   const Scope expected{kPrincipal, kWorkspace};
   ASSERT_EQ(expected, GetStartupSession().VerifiedScope(profile_key()));
+
+  // The test Keychain only has the packaged profile's session. Closing the
+  // first stream models an engine restart with the browser still open.
+  ASSERT_NO_FATAL_FAILURE(ConfirmNativeCapture(0));
+  CloseCaptureStream(0);
+  ASSERT_NO_FATAL_FAILURE(ConfirmNativeCapture(1));
 
   auto* feed = browser()->GetTabStripModel()->GetActiveWebContents();
   EXPECT_EQ(kProjectionTitle, content::EvalJs(feed, R"(
@@ -382,6 +431,8 @@ IN_PROC_BROWSER_TEST_F(PackagedSignInBrowserTest,
   // reply.
   ASSERT_NO_FATAL_FAILURE(SignIn());
   ASSERT_FALSE(GetStartupSession().VerifiedScope(profile_key()));
+  EXPECT_FALSE(
+      em::EmProfileService::Get(browser()->GetProfile())->CaptureEnabled());
   ASSERT_NO_FATAL_FAILURE(AttachFeedAndWaitForSnapshot(snapshot(1)));
 
   auto* tabs = browser()->GetTabStripModel();
