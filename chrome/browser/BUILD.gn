@@ -1008,6 +1008,7 @@ source_set("magican_url") {
   deps = [
     "//base",
     "//chrome/common",
+    "//chrome/common:magican_ui_origin",
     "//net",
     "//url",
   ]
@@ -1681,6 +1682,7 @@ source_set("core") {
   if (is_mac || is_linux) {
     deps += [
       "//chrome/browser/magican/automation",
+      "//chrome/browser/magican/composer",
       "//chrome/browser/magican/settings",
       "//chrome/browser/magican/startup",
     ]

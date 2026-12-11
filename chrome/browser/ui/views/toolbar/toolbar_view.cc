@@ -2201,7 +2201,31 @@ void ToolbarView::OnTouchUiChanged() {
   }
 }
 
+bool ToolbarView::CanUseComposer() const {
+  return back_ && forward_ && reload_ && location_bar_view_ &&
+         location_bar_view_->CanUseComposer();
+}
+
+void ToolbarView::SetComposerActive(bool active) {
+  if (!CanUseComposer() || active == composer_active_) {
+    return;
+  }
+  if (active) {
+    forward_visible_without_composer_ = forward_->GetVisible();
+  }
+  composer_active_ = active;
+  back_->SetVisible(!active);
+  reload_->SetVisible(!active);
+  forward_->SetVisible(!active && forward_visible_without_composer_);
+  location_bar_view_->SetComposerActive(active);
+  PreferredSizeChanged();
+}
+
 void ToolbarView::SetForwardButtonVisibility(bool visible) {
+  if (composer_active_) {
+    forward_visible_without_composer_ = visible;
+    return;
+  }
   if (features::IsWebUIBackForwardButtonEnabled()) {
     toolbar_webview_->SetForwardVisible(visible);
   } else {

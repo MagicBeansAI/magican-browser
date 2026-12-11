@@ -20,6 +20,7 @@
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_policy.h"
 #include "chrome/browser/magican/welcome/welcome_ui.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
 #include "chrome/browser/profiles/profile_observer.h"
@@ -330,7 +331,8 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     // Browse for now still switches to the plain new tab.
     const bool finish_import =
         destination == GURL("chrome://newtab/#import-browser");
-    NavigateParams params(profile_.get(), std::move(destination),
+    NavigateParams params(profile_.get(),
+                          chrome::PublicMagicanAppUrl(destination),
                           ui::PAGE_TRANSITION_LINK);
     params.disposition = closes_welcome && !finish_import
                              ? WindowOpenDisposition::kSwitchToTab

@@ -197,6 +197,8 @@ class LocationBarView
                      bool clear_focus_if_failed) override;
   void Revert() override;
   OmniboxView* GetOmniboxView() override;
+  bool CanUseComposer() const;
+  void SetComposerActive(bool active);
   OmniboxPopupView* GetOmniboxPopupView() override;
   OmniboxPopupPresenterDelegate* GetPresenterDelegate() override;
   OmniboxController* GetOmniboxController() override;
@@ -320,6 +322,7 @@ class LocationBarView
   void OnLocationIconPressed(const ui::MouseEvent& event) override;
   void OnLocationIconDragged(const ui::MouseEvent& event) override;
   bool ShowPageInfoDialog() override;
+  bool ShowPageInfoDialogFrom(views::View* anchor);
   SkColor GetSecurityChipColor(
       security_state::SecurityLevel security_level) const override;
   ui::ImageModel GetLocationIcon(
@@ -662,6 +665,7 @@ class LocationBarView
 
   bool is_initialized_ = false;
 
+  bool composer_active_ = false;
   SkColor background_color_ = gfx::kPlaceholderColor;
 
   // The focus manager associated with this view. The focus manager is expected

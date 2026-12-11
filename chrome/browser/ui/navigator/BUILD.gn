@@ -45,6 +45,7 @@ source_set("impl") {
     ":navigator",
     "//base",
     "//chrome/browser:browser_about_handler",
+    "//chrome/browser:magican_url",
     "//chrome/browser:primitives",
     "//chrome/browser/picture_in_picture",
     "//chrome/browser/prefs",

@@ -21,6 +21,7 @@ BASE_FEATURE(kMagicanRetireDesktop, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kMagicanSelfUpdate, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanLeftLoom, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMagicanComposerBar, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanThemePicker, base::FEATURE_ENABLED_BY_DEFAULT);
 
 }  // namespace chrome::features

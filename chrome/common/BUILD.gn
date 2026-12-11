@@ -737,7 +737,10 @@ mojom("mojo_bindings") {
   }
 
   if (is_mac || is_linux) {
-    sources += [ "magican_feed_first.mojom" ]
+    sources += [
+      "magican/composer.mojom",
+      "magican_feed_first.mojom",
+    ]
   }
 
   deps = [

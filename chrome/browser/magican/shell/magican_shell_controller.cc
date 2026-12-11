@@ -39,6 +39,7 @@
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/status_icons/status_icon.h"
@@ -93,7 +94,7 @@ constexpr char16_t kThisMacLabel[] = u"This Mac…";
 #endif
 
 // Open App lands on Home, as Desktop's open_app (tray.rs:1053) does.
-constexpr char kHomeUrl[] = "magican://home";
+constexpr char kHomeUrl[] = "magican://feed";
 
 // A template image: macOS tints it for the menu bar. Placeholder glyph until
 // lane A supplies the Magican menu-bar icon.
@@ -1509,8 +1510,13 @@ void MagicanShellController::OpenInTab(const GURL& url) {
   if (!profile_) {
     return;
   }
-  NavigateParams params(profile_.get(), url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
-  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  const GURL public_url = chrome::PublicMagicanAppUrl(url);
+  NavigateParams params(profile_.get(), public_url,
+                        ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  params.disposition =
+      chrome::IsPlainMagicanFeedTabUrl(public_url)
+          ? WindowOpenDisposition::kSingletonTab
+          : WindowOpenDisposition::kNewForegroundTab;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
   ::Navigate(&params);
 }

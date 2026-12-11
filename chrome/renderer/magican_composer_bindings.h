@@ -1,0 +1,71 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_RENDERER_MAGICAN_COMPOSER_BINDINGS_H_
+#define CHROME_RENDERER_MAGICAN_COMPOSER_BINDINGS_H_
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/memory/weak_ptr.h"
+#include "chrome/common/magican/composer.mojom.h"
+#include "content/public/renderer/render_frame_observer.h"
+#include "mojo/public/cpp/bindings/receiver.h"
+#include "mojo/public/cpp/bindings/remote.h"
+#include "v8/include/v8-forward.h"
+#include "v8/include/v8-persistent-handle.h"
+
+namespace base {
+class Value;
+}
+namespace gin {
+class Arguments;
+}
+
+namespace magican {
+
+class ComposerBindings final : public content::RenderFrameObserver,
+                               public mojom::ComposerClient {
+ public:
+  explicit ComposerBindings(content::RenderFrame* frame);
+  ~ComposerBindings() override;
+
+ private:
+  void DidCreateScriptContext(v8::Local<v8::Context> context,
+                              int32_t world_id) override;
+  void WillReleaseScriptContext(v8::Local<v8::Context> context,
+                                int32_t world_id) override;
+  void DidFinishLoad() override;
+  void OnDestruct() override;
+
+  void OnTabState(mojom::ComposerTabStatePtr state) override;
+  void OnSelection(const std::optional<std::string>& text) override;
+  void OnFocusRequest(mojom::ComposerFocusReason reason) override;
+
+  void Reset();
+  void Probe();
+  void Install(bool admitted);
+  void Invoke(gin::Arguments* arguments);
+  void ResolveState(v8::Global<v8::Function> reply,
+                    mojom::ComposerTabStatePtr state);
+  void ResolveSuggestions(v8::Global<v8::Function> reply,
+                          std::vector<mojom::ComposerSuggestionPtr> matches);
+  void Call(v8::Global<v8::Function>& callback,
+            std::string_view event,
+            base::Value value);
+
+  bool installed_ = false;
+  mojo::Remote<mojom::ComposerHost> host_;
+  mojo::Receiver<mojom::ComposerClient> client_{this};
+  v8::Global<v8::Context> context_;
+  v8::Global<v8::Function> listener_;
+  base::WeakPtrFactory<ComposerBindings> weak_factory_{this};
+};
+
+}  // namespace magican
+
+#endif  // CHROME_RENDERER_MAGICAN_COMPOSER_BINDINGS_H_

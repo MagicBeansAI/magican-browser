@@ -1,0 +1,70 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module magican.mojom;
+
+enum ComposerSecurity {
+  kNeutral,
+  kSecure,
+  kWarning,
+  kDangerous,
+};
+
+enum ComposerFocusReason {
+  kAddress,
+  kCommand,
+  kSummon,
+  kDismiss,
+};
+
+struct ComposerTabState {
+  string url;
+  string title;
+  ComposerSecurity security;
+  bool can_go_back;
+  bool can_go_forward;
+  bool loading;
+  bool dock_at_top;
+};
+
+struct ComposerSuggestion {
+  string kind;
+  string title;
+  string url;
+  string hint;
+  string fill_into_edit;
+  string inline_autocompletion;
+};
+
+// This connection represents the native window that owns the receiving
+// Composer document. A missing state means the window has no active tab.
+interface ComposerClient {
+  OnTabState(ComposerTabState? state);
+  // Plain text of the active primary page's selection, up to 2 KiB.
+  // A null selection also clears the earlier value when the tab changes.
+  OnSelection(string? text);
+  OnFocusRequest(ComposerFocusReason reason);
+};
+
+// Available only in the browser-owned Composer WebContents at the packaged
+// Composer route. Do and Teach use the existing engine client.
+interface ComposerHost {
+  Probe() => (bool admitted);
+  // Register before revealing the page so the host can publish initial state
+  // and deliver the first keyboard focus request.
+  SetClient(pending_remote<ComposerClient> client);
+  GetState() => (ComposerTabState? state);
+  Navigate(string text);
+  Back();
+  Forward();
+  Reload();
+  Stop();
+  Suggest(string text) => (array<ComposerSuggestion> matches);
+  ActivateSuggestion(string url);
+  SetDockAtTop(bool at_top);
+  FocusPage();
+  ShowPageInfo();
+  // The browser clamps the requested height to the available dock area.
+  ReportHeight(uint32 css_pixels);
+};

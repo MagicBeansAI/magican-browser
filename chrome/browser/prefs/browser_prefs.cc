@@ -2552,6 +2552,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
 
   tabs::RegisterProfilePrefs(registry);
   registry->RegisterIntegerPref(prefs::kMagicanLeftLoomWidth, 262);
+  registry->RegisterBooleanPref(prefs::kMagicanComposerAtTop, false);
 
   CertificateManagerPageHandler::RegisterProfilePrefs(registry);
 

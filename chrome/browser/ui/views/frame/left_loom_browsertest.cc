@@ -18,6 +18,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -31,6 +32,7 @@
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "components/omnibox/browser/location_bar_model.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
@@ -76,6 +78,88 @@ class DockContractDocument : public content::URLDataSource {
   std::string GetMimeType(const GURL&) override { return "text/html"; }
   bool ShouldServeMimeTypeAsContentTypeHeader() override { return true; }
 };
+
+class ComposerBarBrowserTest : public InProcessBrowserTest {
+ public:
+  ComposerBarBrowserTest() {
+    features_.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest, DockWaitsForTheOwnedDocument) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser());
+  auto* bar = view->composer_bar_for_testing();
+  ASSERT_TRUE(bar);
+  ASSERT_FALSE(bar->GetVisible());
+  ASSERT_TRUE(view->IsLocationBarVisible());
+
+  const GURL url("chrome-untrusted://magican-app/composer");
+  auto* page = view->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(page, url));
+  EXPECT_EQ(false, content::EvalJs(page, "!!window.magican?.composer"));
+  EXPECT_FALSE(bar->GetVisible());
+
+  auto* contents = bar->web_contents();
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::NavigateToURL(contents, url));
+  ASSERT_EQ(true, content::EvalJs(contents, R"JS(
+    (async () => {
+      const deadline = performance.now() + 5000;
+      while (!window.magican?.composer && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      if (!window.magican?.composer) return false;
+      window.magican.composer.connect((kind, data) => {
+        if (kind === 'focusRequest') document.body.dataset.focusReason = data;
+      });
+      return true;
+    })()
+  )JS"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return bar->GetVisible(); }));
+  RunScheduledLayouts();
+  EXPECT_GE(bar->GetBoundsInScreen().y(),
+            view->GetContentsView()->GetBoundsInScreen().bottom());
+
+  view->SetFocusToLocationBar(/*is_user_initiated=*/true);
+  EXPECT_EQ("address", content::EvalJs(contents, R"JS(
+    (async () => {
+      const deadline = performance.now() + 5000;
+      while (!document.body.dataset.focusReason && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      return document.body.dataset.focusReason;
+    })()
+  )JS"));
+
+#if BUILDFLAG(IS_MAC)
+  constexpr int kCommandModifier = ui::EF_COMMAND_DOWN;
+#else
+  constexpr int kCommandModifier = ui::EF_CONTROL_DOWN;
+#endif
+  ASSERT_TRUE(view->GetFocusManager()->ProcessAccelerator(
+      ui::Accelerator(ui::VKEY_K, kCommandModifier)));
+  EXPECT_EQ("command", content::EvalJs(contents, R"JS(
+    (async () => {
+      const deadline = performance.now() + 5000;
+      while (document.body.dataset.focusReason !== 'command' &&
+             performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      return document.body.dataset.focusReason;
+    })()
+  )JS"));
+
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kMagicanComposerAtTop,
+                                                 true);
+  RunScheduledLayouts();
+  EXPECT_LE(bar->GetBoundsInScreen().bottom(),
+            view->GetContentsView()->GetBoundsInScreen().y());
+}
 
 class LeftLoomBrowserTest : public InProcessBrowserTest {
  public:
@@ -502,6 +586,44 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
            active->GetPrimaryMainFrame()->GetLastCommittedURL() == notes_root;
   }));
   EXPECT_EQ(ordinary, tab->GetLastCommittedURL());
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, HomeReusesTheExistingFeedTab) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  ASSERT_TRUE(loom());
+  ASSERT_TRUE(content::NavigateToURL(
+      loom()->web_contents(),
+      GURL("chrome-untrusted://magican-app/loom?left-loom=1")));
+  auto* view = browser_view();
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  auto* tabs = browser()->GetTabStripModel();
+  auto* feed = tabs->GetActiveWebContents();
+  ASSERT_TRUE(feed);
+  const GURL public_feed("magican://feed");
+
+  // Force the old direct packaged document instead of going through the
+  // public URL rewrite. Existing tabs can still have this location.
+  ASSERT_TRUE(content::NavigateToURL(
+      feed, GURL("chrome-untrusted://magican-app/home")));
+  EXPECT_EQ("/home", feed->GetPrimaryMainFrame()->GetLastCommittedURL().path());
+  EXPECT_EQ(public_feed,
+            view->GetLocationBarView()->GetLocationBarModel()->GetURL());
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL ordinary = embedded_test_server()->GetURL("/title1.html");
+  ASSERT_TRUE(AddTabAtIndex(1, ordinary, ui::PAGE_TRANSITION_TYPED));
+  ASSERT_NE(feed, tabs->GetActiveWebContents());
+  const int count = tabs->count();
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                             "location.replace('#open/%2Fdrops');"));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return tabs->GetActiveWebContents() == feed; }));
+  EXPECT_EQ(count, tabs->count());
+  EXPECT_EQ("/home", feed->GetPrimaryMainFrame()->GetLastCommittedURL().path());
+  EXPECT_EQ(public_feed,
+            view->GetLocationBarView()->GetLocationBarModel()->GetURL());
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, OffTheRecordWindowHasNoLoomHost) {

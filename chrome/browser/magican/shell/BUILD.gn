@@ -29,6 +29,7 @@ source_set("app_path") {
   ]
   deps = [
     "//base",
+    "//chrome/browser:magican_url",
     "//chrome/common",
     "//net",
   ]
@@ -78,6 +79,7 @@ if (is_linux) {
       ":os_url_rules",
       ":shell",
       "//base",
+      "//chrome/browser:magican_url",
       "//chrome/browser/magican/edge",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/profiles:profile_manager",
@@ -255,6 +257,7 @@ source_set("unit_tests") {
     ":shell",
     ":tray",
     "//base",
+    "//chrome/browser:magican_url",
     "//base/test:test_support",
     "//chrome/common:magican_ui_origin",
     "//testing/gmock",

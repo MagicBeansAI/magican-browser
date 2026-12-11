@@ -270,6 +270,8 @@ static_library("renderer") {
 
   if (is_mac || is_linux) {
     sources += [
+      "magican_composer_bindings.cc",
+      "magican_composer_bindings.h",
       "magican_thread_admission.h",
       "magican_thread_bindings.cc",
       "magican_thread_bindings.h",

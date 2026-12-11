@@ -170,7 +170,9 @@
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/startup/startup_document.h"
+#include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican_feed_first.mojom.h"
 #endif
 #if BUILDFLAG(IS_MAC)
@@ -519,6 +521,7 @@ void PopulateChromeFrameBinders(
     if (feed_first) {
       map->Add<chrome::mojom::MagicanFeedFirst>(
           &magican::startup::BindFeedFirst);
+      map->Add<magican::mojom::ComposerHost>(&magican::composer::BindComposer);
     }
   }
 #endif

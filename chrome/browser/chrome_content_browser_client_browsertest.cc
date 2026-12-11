@@ -268,10 +268,26 @@ IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
             page_entry->GetURL());
 }
 
+IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
+                       MagicanFeedAliasesKeepRouteParameters) {
+  for (const char* alias : {"magican://home", "magican:///feed",
+                            "magican://drops/"}) {
+    const GURL url(base::StrCat({alias, "?new-desktop=1#import-browser"}));
+    auto entry = content::NavigationController::CreateNavigationEntry(
+        url, content::Referrer(), /*initiator_origin=*/std::nullopt,
+        /*initiator_base_url=*/std::nullopt, ui::PAGE_TRANSITION_TYPED,
+        /*is_renderer_initiated=*/false, std::string(), browser()->GetProfile(),
+        /*blob_url_loader_factory=*/nullptr);
+    EXPECT_EQ(chrome::ResolveMagicanUiOrigin("", false).Resolve(
+                  "/feed?new-desktop=1#import-browser"),
+              entry->GetURL());
+  }
+}
+
 // Magican: unsupported preview origins fall back to the packaged UI origin.
 struct MagicanUiOriginCase {
   const char* origin;
-  const char* home;
+  const char* feed;
 };
 
 class MagicanUiOriginBrowserTest
@@ -291,11 +307,11 @@ IN_PROC_BROWSER_TEST_P(MagicanUiOriginBrowserTest, MatchesWebShell) {
       /*initiator_origin=*/std::nullopt, /*initiator_base_url=*/std::nullopt,
       ui::PAGE_TRANSITION_TYPED, /*is_renderer_initiated=*/false, std::string(),
       browser()->GetProfile(), /*blob_url_loader_factory=*/nullptr);
-  const GURL fallback = chrome::ResolveMagicanUiOrigin("", false).Resolve("/home");
+  const GURL fallback = chrome::ResolveMagicanUiOrigin("", false).Resolve("/feed");
 #if defined(OFFICIAL_BUILD)
   EXPECT_EQ(fallback, entry->GetURL());
 #else
-  EXPECT_EQ(GetParam().home ? GURL(GetParam().home) : fallback, entry->GetURL());
+  EXPECT_EQ(GetParam().feed ? GURL(GetParam().feed) : fallback, entry->GetURL());
 #endif
 }
 
@@ -303,13 +319,12 @@ INSTANTIATE_TEST_SUITE_P(
     Magican,
     MagicanUiOriginBrowserTest,
     testing::Values(MagicanUiOriginCase{"http://localhost:5173",
-                                        "http://localhost:5173/home"},
+                                        "http://localhost:5173/feed"},
                     MagicanUiOriginCase{"http://127.0.0.1:5173",
-                                        "http://127.0.0.1:5173/home"},
+                                        "http://127.0.0.1:5173/feed"},
                     MagicanUiOriginCase{"http://[::1]:5173", nullptr}));
 
-// Magican Phase 3: New Tab resolves to magican://feed when MagicanPhase3 is
-// active, and falls back to magican://home otherwise.
+// The Feed URL is the same when Phase 3 is enabled or disabled.
 class MagicanPhase3NewTabBrowserTest
     : public ChromeContentBrowserClientBrowserTest,
       public testing::WithParamInterface<bool> {
@@ -386,16 +401,14 @@ IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest, CommitsNtpDisplayAlias) {
                          ui::PAGE_TRANSITION_TYPED),
                      /*navigation_handle_callback=*/{});
   observer.Wait();
-  const GURL expected_url =
-      embedded_test_server()->GetURL(GetParam() ? "/feed" : "/home");
+  const GURL expected_url = embedded_test_server()->GetURL("/feed");
   ASSERT_TRUE(observer.last_navigation_succeeded());
   EXPECT_EQ(expected_url, observer.last_navigation_url());
   content::NavigationEntry* entry =
       web_contents->GetController().GetLastCommittedEntry();
   ASSERT_TRUE(entry != nullptr);
   EXPECT_EQ(expected_url, entry->GetURL());
-  EXPECT_EQ(GURL(GetParam() ? "magican://feed" : "magican://home"),
-            entry->GetVirtualURL());
+  EXPECT_EQ(GURL("magican://feed"), entry->GetVirtualURL());
 }
 
 #if BUILDFLAG(IS_MAC)
@@ -424,13 +437,11 @@ IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest,
       browser()->tab_strip_model()->GetActiveWebContents();
   ASSERT_TRUE(content::WaitForLoadStop(web_contents));
 
-  const GURL page =
-      embedded_test_server()->GetURL(GetParam() ? "/feed" : "/home");
+  const GURL page = embedded_test_server()->GetURL("/feed");
   GURL::Replacements finish_ref;
   finish_ref.SetRefStr("import-browser");
   const GURL finish_page = page.ReplaceComponents(finish_ref);
-  const GURL finish_alias(base::StrCat(
-      {GetParam() ? "magican://feed" : "magican://home", "#import-browser"}));
+  const GURL finish_alias("magican://feed#import-browser");
 
   content::TestNavigationObserver finish_observer(web_contents);
   browser()->OpenURL(
@@ -462,8 +473,7 @@ IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest,
   ASSERT_TRUE(entry != nullptr);
   EXPECT_EQ(page, entry->GetURL());
   EXPECT_FALSE(entry->GetURL().has_ref());
-  EXPECT_EQ(GURL(GetParam() ? "magican://feed" : "magican://home"),
-            entry->GetVirtualURL());
+  EXPECT_EQ(GURL("magican://feed"), entry->GetVirtualURL());
 }
 #endif
 

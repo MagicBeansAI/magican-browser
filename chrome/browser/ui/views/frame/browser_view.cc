@@ -178,6 +178,10 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/ui/views/frame/composer_bar_view.h"
+#include "chrome/common/magican/composer.mojom.h"
+#endif
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 #include "chrome/browser/ui/views/frame/main_background_region_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
@@ -1238,6 +1242,29 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
   side_panel_ = AddChildView(std::make_unique<SidePanel>(this));
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (GetIsNormalType() && GetProfile()->IsRegularProfile() &&
+      !GetProfile()->IsOffTheRecord() &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar)) {
+    composer_bar_ = AddChildView(std::make_unique<magican::ComposerBarView>(
+        *browser_,
+        base::BindRepeating(&BrowserView::OnComposerDocumentReady,
+                            weak_ptr_factory_.GetWeakPtr()),
+        base::BindRepeating(&BrowserView::ShowComposerPageInfo,
+                            weak_ptr_factory_.GetWeakPtr())));
+    composer_bar_->SetOnEscCallback(base::BindRepeating(
+        [](base::WeakPtr<BrowserView> view) {
+          if (!view || !view->composer_bar_ ||
+              !view->composer_bar_->SendFocus(
+                  magican::mojom::ComposerFocusReason::kDismiss)) {
+            return false;
+          }
+          if (auto* page = view->GetActiveContentsWebView()) {
+            page->RequestFocus();
+          }
+          return true;
+        },
+        weak_ptr_factory_.GetWeakPtr()));
+  }
   if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
       GetProfile()->IsRegularProfile() && !GetProfile()->IsOffTheRecord() &&
       base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom)) {
@@ -1347,6 +1374,13 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
 #endif
 
   registrar_.Init(GetProfile()->GetPrefs());
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (composer_bar_) {
+    registrar_.Add(prefs::kMagicanComposerAtTop,
+                   base::BindRepeating(&BrowserView::UpdateComposerDock,
+                                        weak_ptr_factory_.GetWeakPtr()));
+  }
+#endif
   registrar_.Add(
       prefs::kFullscreenAllowed,
       base::BindRepeating(&BrowserView::UpdateFullscreenAllowedFromPolicy,
@@ -3004,7 +3038,58 @@ PinnedToolbarActions* BrowserView::GetPinnedToolbarActions() {
   return provider ? provider->GetPinnedToolbarActions() : nullptr;
 }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+views::WebView* BrowserView::composer_bar_for_testing() const {
+  return composer_bar_;
+}
+
+bool BrowserView::FocusComposerCommand() {
+  return composer_bar_ &&
+         composer_bar_->SendFocus(magican::mojom::ComposerFocusReason::kCommand);
+}
+
+void BrowserView::OnComposerDocumentReady(bool ready) {
+  composer_ready_ = ready;
+  UpdateComposerVisibility();
+  InvalidateLayout();
+}
+
+void BrowserView::UpdateComposerVisibility() {
+  if (!composer_bar_) {
+    return;
+  }
+  const bool visible =
+      composer_ready_ && !IsFullscreen() && toolbar_->CanUseComposer();
+  if (composer_bar_->GetVisible() != visible) {
+    composer_bar_->SetVisible(visible);
+    toolbar_->SetComposerActive(visible);
+  }
+}
+
+void BrowserView::UpdateComposerDock() {
+  if (auto* layout = GetBrowserViewLayout()) {
+    layout->set_composer_at_top(
+        GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanComposerAtTop));
+    InvalidateLayout();
+  }
+}
+
+void BrowserView::ShowComposerPageInfo() {
+  if (composer_bar_ && composer_bar_->GetVisible()) {
+    if (auto* location = GetLocationBarView()) {
+      location->ShowPageInfoDialogFrom(composer_bar_);
+    }
+  }
+}
+#endif
+
 void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (composer_bar_ &&
+      composer_bar_->SendFocus(magican::mojom::ComposerFocusReason::kAddress)) {
+    return;
+  }
+#endif
   // On Windows, changing focus to the location bar causes the browser window to
   // become active. This can steal focus if the user has another window open
   // already. On Chrome OS, changing focus makes a view believe it has a focus
@@ -5529,6 +5614,9 @@ void BrowserView::Layout(PassKey) {
     return;
   }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  UpdateComposerVisibility();
+#endif
   if (base::FeatureList::IsEnabled(
           features::kDeferLayoutDuringBrowserStartup) &&
       startup_layout_state_ == StartupLayoutState::kDeferring &&
@@ -5826,6 +5914,11 @@ void BrowserView::AddedToWidget() {
   layout_views.vertical_tab_strip_top_corner = vertical_tab_strip_top_corner_;
   layout_views.organizer_tray = organizer_tray_;
   layout_views.toolbar = toolbar_;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  layout_views.composer = composer_bar_;
+  layout_views.composer_at_top =
+      GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanComposerAtTop);
+#endif
   layout_views.infobar_container = infobar_container_;
   layout_views.multi_contents_view = multi_contents_view_;
   layout_views.side_panel = side_panel_;
@@ -5888,6 +5981,11 @@ void BrowserView::AddedToWidget() {
       kFallbackPopupAnchorElementId, *this);
 
   initialized_ = true;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (composer_bar_) {
+    composer_bar_->Load();
+  }
+#endif
   if (left_loom_rail_) {
     left_loom_input_ = std::make_unique<LeftLoomInput>(*this);
     magican::LoadLeftLoomDocument(*left_loom_rail_);
@@ -6005,6 +6103,13 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
     }
     return true;
   }
+
+#if BUILDFLAG(IS_MAC)
+  if (accelerator == ui::Accelerator(ui::VKEY_K, ui::EF_COMMAND_DOWN) &&
+      FocusComposerCommand()) {
+    return true;
+  }
+#endif
 
   int command_id;
   // Though AcceleratorManager should not send unknown |accelerator| to us, it's
@@ -6407,6 +6512,14 @@ void BrowserView::LoadAccelerators() {
         ui::AcceleratorManager::kNormalPriority, this);
 #endif
   }
+
+#if BUILDFLAG(IS_MAC)
+  if (composer_bar_) {
+    focus_manager->RegisterAccelerator(
+        ui::Accelerator(ui::VKEY_K, ui::EF_COMMAND_DOWN),
+        ui::AcceleratorManager::kNormalPriority, this);
+  }
+#endif
 
   // Let's fill our own accelerator table.
   const bool is_app_mode = IsRunningInForcedAppMode();

@@ -2726,6 +2726,13 @@ void FocusLocationBar(BrowserWindowInterface* browser) {
 void FocusSearch(BrowserWindowInterface* browser) {
   // TODO(beng): replace this with FocusLocationBar
   base::RecordAction(UserMetricsAction("FocusSearch"));
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (auto* view = BrowserView::GetBrowserViewForBrowser(browser);
+      view && view->FocusComposerCommand()) {
+    ActivateWindowAfterFocusCommand(browser);
+    return;
+  }
+#endif
   BrowserWindow::FromBrowser(browser)->GetLocationBar()->FocusSearch();
   ActivateWindowAfterFocusCommand(browser);
 }

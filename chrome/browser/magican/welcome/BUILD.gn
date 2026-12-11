@@ -68,6 +68,7 @@ source_set("welcome") {
     ":policy",
     ":welcome_resources",
     "//base",
+    "//chrome/browser:magican_url",
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/edge:selected_engine",

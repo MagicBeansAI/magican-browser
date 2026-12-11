@@ -16,6 +16,7 @@
 #include "chrome/browser/magican/shell/magican_os_url_hook.h"
 #include "chrome/browser/magican/shell/magican_os_url_rules.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
@@ -32,7 +33,7 @@ namespace magican::shell {
 namespace {
 
 // Open App lands on Home (the tray's Open App does the same).
-constexpr char kHomeUrl[] = "magican://home";
+constexpr char kHomeUrl[] = "magican://feed";
 
 // Opens `url` in a new foreground tab, browser-initiated so the magican://
 // alias resolves to the UI origin. `untrusted` gives it an opaque initiator,
@@ -51,11 +52,14 @@ void OpenTabNow(base::WeakPtr<Profile> profile_weak,
     return;
   }
   profile = profile->GetOriginalProfile();
-  NavigateParams params(profile, url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  const GURL public_url = chrome::PublicMagicanAppUrl(url);
+  NavigateParams params(profile, public_url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   if (untrusted) {
     params.initiator_origin = url::Origin();
   }
-  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.disposition = chrome::IsPlainMagicanFeedTabUrl(public_url)
+                           ? WindowOpenDisposition::kSingletonTab
+                           : WindowOpenDisposition::kNewForegroundTab;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
   ::Navigate(&params);
 }

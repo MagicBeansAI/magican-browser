@@ -6,6 +6,7 @@
 
 #include <algorithm>
 
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/renderer_host/chrome_navigation_ui_data.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
@@ -137,6 +138,8 @@ int GetIndexOfExistingTabMatchingURL(BrowserWindowInterface* browser,
   // URL.
   const bool target_is_view_source =
       params.url.SchemeIs(content::kViewSourceScheme);
+  // A plain Feed opener can reuse an older spelling or startup marker.
+  const bool plain_feed = chrome::IsPlainMagicanFeedTabUrl(params.url);
   GURL rewritten_url(params.url);
   content::BrowserURLHandler::GetInstance()->RewriteURLIfNecessary(
       &rewritten_url, browser->GetProfile());
@@ -165,6 +168,9 @@ int GetIndexOfExistingTabMatchingURL(BrowserWindowInterface* browser,
     }
 
     GURL tab_url = tab->GetVisibleURL();
+    if (plain_feed && chrome::IsMagicanFeedTabUrl(tab_url)) {
+      return tab_index;
+    }
 
     // RewriteURLIfNecessary removes the "view-source:" scheme which could lead
     // to incorrect matching, so ensure that the target and the candidate are

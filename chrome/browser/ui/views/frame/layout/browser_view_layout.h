@@ -83,6 +83,8 @@ struct BrowserViewLayoutViews {
   raw_ptr<CustomFloatingCorner> vertical_tab_strip_top_corner = nullptr;
   raw_ptr<OrganizerTrayView> organizer_tray = nullptr;
   raw_ptr<views::View> toolbar = nullptr;
+  raw_ptr<views::View> composer = nullptr;
+  bool composer_at_top = false;
   raw_ptr<InfoBarContainerView> infobar_container = nullptr;
   raw_ptr<MultiContentsView> multi_contents_view = nullptr;
   raw_ptr<SidePanel> side_panel = nullptr;
@@ -143,6 +145,8 @@ class BrowserViewLayout : public views::LayoutManager {
   SidePanelAnimationContentView* side_panel_animation_content() {
     return views_.side_panel_animation_content;
   }
+
+  void set_composer_at_top(bool at_top) { views_.composer_at_top = at_top; }
 
   // views::LayoutManager overrides:
   gfx::Size GetPreferredSize(

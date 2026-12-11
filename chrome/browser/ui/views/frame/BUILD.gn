@@ -768,6 +768,7 @@ source_set("left_loom_web_view") {
   public_deps = [ "//ui/views/controls/webview" ]
   deps = [
     "//base",
+    "//chrome/browser:magican_url",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/navigator",
@@ -788,6 +789,12 @@ source_set("left_loom_web_view") {
 
 source_set("browser_view") {
   sources = [ "browser_view.cc" ]
+  if (is_mac || is_linux) {
+    sources += [
+      "composer_bar_view.cc",
+      "composer_bar_view.h",
+    ]
+  }
   public_deps = [ ":browser_view_header" ]
   deps = [
     ":app_menu_button",
@@ -1063,6 +1070,9 @@ source_set("browser_view") {
       "//chrome/browser/win:jumplist",
       "//ui/native_theme",
     ]
+  }
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/composer" ]
   }
 }
 
@@ -2342,6 +2352,8 @@ source_set("browser_tests") {
   if (is_mac || is_linux) {
     deps += [
       "//chrome/browser/ui:browser_element_identifiers",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//components/omnibox/browser:location_bar",
       "//ui/views:test_support",
     ]
   }
