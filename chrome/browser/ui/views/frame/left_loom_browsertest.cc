@@ -18,6 +18,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -31,6 +32,7 @@
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "components/omnibox/browser/location_bar_model.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
@@ -502,6 +504,44 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
            active->GetPrimaryMainFrame()->GetLastCommittedURL() == notes_root;
   }));
   EXPECT_EQ(ordinary, tab->GetLastCommittedURL());
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, HomeReusesTheExistingFeedTab) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  ASSERT_TRUE(loom());
+  ASSERT_TRUE(content::NavigateToURL(
+      loom()->web_contents(),
+      GURL("chrome-untrusted://magican-app/loom?left-loom=1")));
+  auto* view = browser_view();
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  auto* tabs = browser()->GetTabStripModel();
+  auto* feed = tabs->GetActiveWebContents();
+  ASSERT_TRUE(feed);
+  const GURL public_feed("magican://feed");
+
+  // Force the old direct packaged document instead of going through the
+  // public URL rewrite. Existing tabs can still have this location.
+  ASSERT_TRUE(content::NavigateToURL(
+      feed, GURL("chrome-untrusted://magican-app/home")));
+  EXPECT_EQ("/home", feed->GetPrimaryMainFrame()->GetLastCommittedURL().path());
+  EXPECT_EQ(public_feed,
+            view->GetLocationBarView()->GetLocationBarModel()->GetURL());
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL ordinary = embedded_test_server()->GetURL("/title1.html");
+  ASSERT_TRUE(AddTabAtIndex(1, ordinary, ui::PAGE_TRANSITION_TYPED));
+  ASSERT_NE(feed, tabs->GetActiveWebContents());
+  const int count = tabs->count();
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                             "location.replace('#open/%2Fdrops');"));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return tabs->GetActiveWebContents() == feed; }));
+  EXPECT_EQ(count, tabs->count());
+  EXPECT_EQ("/home", feed->GetPrimaryMainFrame()->GetLastCommittedURL().path());
+  EXPECT_EQ(public_feed,
+            view->GetLocationBarView()->GetLocationBarModel()->GetURL());
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, OffTheRecordWindowHasNoLoomHost) {

@@ -1024,14 +1024,9 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
 #endif
 #endif
 
-  // Mirror Desktop's deep_link_path: prepend the host to the path, and use
-  // /home for an empty path or root. Preserve query and fragment components.
-  std::string path = url->has_host()
-                         ? base::StrCat({"/", url->host(), url->path()})
-                         : url->GetPath();
-  std::string_view trimmed = base::TrimWhitespaceASCII(path, base::TRIM_ALL);
-  if (trimmed.empty() || trimmed == "/") {
-    path = "/home";
+  const std::string path = chrome::MagicanAppPathForAlias(*url);
+  if (path.empty()) {
+    return false;
   }
 
   GURL::Replacements replacements;
@@ -1046,8 +1041,7 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
   return true;
 }
 
-bool HandleMagicanURLReverseRewrite(GURL* url,
-                                    content::BrowserContext* browser_context) {
+bool HandleMagicanURLReverseRewrite(GURL* url, content::BrowserContext*) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (*url == GURL(magican::setup::kSetupUrl)) {
     *url = GURL(magican::setup::kSetupAlias);
@@ -1068,35 +1062,14 @@ bool HandleMagicanURLReverseRewrite(GURL* url,
 #endif
 #endif
 
-  // Returning true with the URL as-is also clears the old virtual URL on a
-  // redirect away from the UI origin.
-  if ((!url->SchemeIsHTTPOrHTTPS() && !chrome::IsPackagedMagicanUiUrl(*url)) ||
-      url->has_username() ||
-      url->has_password() ||
-      !url::Origin::Create(GetMagicanUiOrigin()).IsSameOriginWith(*url) ||
-      url->path() == "/") {
-    return true;
-  }
-
-  // Prefer magican://task/x, with magican:///task/x as a fallback for
-  // segments that cannot round-trip as hosts.
-  for (std::string_view separator : {"://", ":///"}) {
-    std::string_view path = url->PathForRequestPiece();
-    GURL alias(base::StrCat({chrome::kMagicanScheme, separator, path.substr(1),
-                             url->has_ref() ? "#" : "", url->ref()}));
-    GURL resolved = alias;
-    if (alias.is_valid() &&
-        HandleMagicanURLRewrite(&resolved, browser_context) &&
-        resolved == *url) {
-      *url = std::move(alias);
-      break;
-    }
-  }
+  // Returning true with the URL as-is also clears an old virtual URL after
+  // a redirect off the app origin.
+  *url = chrome::PublicMagicanAppUrl(*url);
   return true;
 }
 
 #if !BUILDFLAG(IS_ANDROID)
-// Magican: Use Feed (Phase 3) or Home as the default NTP for regular profiles.
+// Magican: Feed is the default NTP for regular profiles.
 bool HandleMagicanNewTabURLRewrite(GURL* url,
                                    content::BrowserContext* browser_context) {
   Profile* profile = Profile::FromBrowserContext(browser_context);
@@ -1111,9 +1084,7 @@ bool HandleMagicanNewTabURLRewrite(GURL* url,
   // automatic New Tab offer is no longer eligible.
   const bool explicit_finish_import = url->ref() == "import-browser";
 #endif
-  *url = GURL(base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)
-                  ? "magican://feed"
-                  : "magican://home");
+  *url = GURL("magican://feed");
 #if BUILDFLAG(IS_MAC)
   if (profile->IsRegularProfile() &&
       magican::welcome::ConsumeNewDesktopLite(*profile->GetPrefs())) {

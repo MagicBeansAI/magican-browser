@@ -11,6 +11,7 @@
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_interface.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search/search.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
@@ -76,7 +77,7 @@ bool ChromeLocationBarModelDelegate::GetURL(GURL* url) const {
     return false;
   }
 
-  *url = entry->GetVirtualURL();
+  *url = chrome::PublicMagicanAppUrl(entry->GetVirtualURL());
   return true;
 }
 

@@ -5,11 +5,11 @@
 #include "chrome/browser/magican/shell/magican_app_path.h"
 
 #include <algorithm>
-#include <utility>
 
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/common/url_constants.h"
 #include "net/base/url_util.h"
 #include "url/origin.h"
@@ -124,8 +124,8 @@ std::optional<AppDestination> ResolveAppPath(std::string_view path) {
     };
   }
 
-  // magican:///path keeps the whole path, however its first segment reads;
-  // the alias maps it, query and fragment included, onto the UI origin.
+  // Start with the path-only spelling to preserve case and escaping before
+  // choosing the public spelling.
   GURL tab_url(
       base::StrCat({chrome::kMagicanScheme, "://", url.PathForRequestPiece(),
                     url.has_ref() ? "#" : "", url.ref()}));
@@ -134,7 +134,7 @@ std::optional<AppDestination> ResolveAppPath(std::string_view path) {
   }
   return AppDestination{
       .kind = AppDestination::Kind::kTab,
-      .url = std::move(tab_url),
+      .url = chrome::PublicMagicanAppUrl(tab_url),
   };
 }
 

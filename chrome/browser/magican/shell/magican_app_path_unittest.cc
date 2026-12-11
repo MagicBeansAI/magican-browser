@@ -97,19 +97,22 @@ TEST(MagicanAppPathTest, AttentionItemIsPercentEncoded) {
 }
 
 TEST(MagicanAppPathTest, OtherPathsOpenInATab) {
-  EXPECT_EQ(TabUrlFor("/home"), "magican:///home");
-  EXPECT_EQ(TabUrlFor("/chat"), "magican:///chat");
+  EXPECT_EQ(TabUrlFor("/home"), "magican://feed");
+  EXPECT_EQ(TabUrlFor("/chat"), "magican://chat");
   EXPECT_EQ(TabUrlFor("settings/model-routing"),
-            "magican:///settings/model-routing");
+            "magican://settings/model-routing");
   EXPECT_EQ(TabUrlFor("/t/thread-7?panel=details#notes"),
-            "magican:///t/thread-7?panel=details#notes");
-  EXPECT_EQ(TabUrlFor("/attention-history"), "magican:///attention-history");
+            "magican://t/thread-7?panel=details#notes");
+  EXPECT_EQ(TabUrlFor("/attention-history"), "magican://attention-history");
   EXPECT_EQ(TabUrlFor("/Attention"), "magican:///Attention");
-  EXPECT_EQ(TabUrlFor("/users/@me"), "magican:///users/@me");
+  EXPECT_EQ(TabUrlFor("/users/@me"), "magican://users/@me");
   EXPECT_EQ(TabUrlFor("/a b"), "magican:///a%20b");
   // The alias opens Home for the root.
-  EXPECT_EQ(TabUrlFor(""), "magican:///");
-  EXPECT_EQ(TabUrlFor("/"), "magican:///");
+  EXPECT_EQ(TabUrlFor(""), "magican://feed");
+  EXPECT_EQ(TabUrlFor("/"), "magican://feed");
+  EXPECT_EQ(TabUrlFor("/drops"), "magican://feed");
+  EXPECT_EQ(TabUrlFor("/feed?view=recent#item"),
+            "magican://feed?view=recent#item");
 }
 
 // The tray's View Logs… opens ViewLogsUrl() in a tab (OpenInTab). With the

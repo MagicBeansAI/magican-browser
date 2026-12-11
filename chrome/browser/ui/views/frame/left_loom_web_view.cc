@@ -19,6 +19,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
@@ -226,11 +227,14 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
         !chrome::IsPackagedMagicanUiUrl(url) || IsLoomDocument(url)) {
       return;
     }
-    NavigateParams params(&*browser_, url, ui::PAGE_TRANSITION_LINK);
+    const GURL public_url = chrome::PublicMagicanAppUrl(url);
+    NavigateParams params(&*browser_, public_url, ui::PAGE_TRANSITION_LINK);
     params.user_gesture = true;
     params.disposition = WindowOpenDisposition::kNewForegroundTab;
-    // Keep ordinary sites in their tabs when Loom opens an app page.
-    if (ActivePackagedAppUrl()) {
+    if (chrome::IsPlainMagicanFeedTabUrl(public_url)) {
+      params.disposition = WindowOpenDisposition::kSingletonTab;
+    } else if (ActivePackagedAppUrl()) {
+      // Keep ordinary sites in their tabs when Loom opens an app page.
       params.disposition = WindowOpenDisposition::kCurrentTab;
     }
     ::Navigate(&params);
@@ -265,8 +269,12 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
         !IsLoomDocument(web_contents()->GetLastCommittedURL())) {
       return;
     }
-    NavigateParams params(&*browser_, url, ui::PAGE_TRANSITION_LINK);
-    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    const GURL public_url = chrome::PublicMagicanAppUrl(url);
+    NavigateParams params(&*browser_, public_url, ui::PAGE_TRANSITION_LINK);
+    params.disposition =
+        chrome::IsPlainMagicanFeedTabUrl(public_url)
+            ? WindowOpenDisposition::kSingletonTab
+            : WindowOpenDisposition::kNewForegroundTab;
     params.user_gesture = true;
     ::Navigate(&params);
   }
