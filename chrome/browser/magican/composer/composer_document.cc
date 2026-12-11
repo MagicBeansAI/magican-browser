@@ -695,9 +695,11 @@ void ComposerDocument::SelectionFor(content::RenderFrameHost* frame,
       CanSharePageContext(*tab) &&
       !tab->IsFocusedElementEditable() &&
       !frame->IsFocusedElementPasswordLike()) {
-    std::string capped = base::TruncateUTF8ToByteSize(
+    // TruncateUTF8ToByteSize returns a view into its argument; copy it out
+    // before the converted temporary is destroyed.
+    std::string capped(base::TruncateUTF8ToByteSize(
         base::UTF16ToUTF8(text.substr(0, kMaxSelectionBytes)),
-        kMaxSelectionBytes);
+        kMaxSelectionBytes));
     if (!capped.empty()) {
       result = std::move(capped);
     }
