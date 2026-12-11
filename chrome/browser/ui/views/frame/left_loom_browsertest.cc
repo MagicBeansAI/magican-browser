@@ -33,6 +33,7 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
@@ -442,6 +443,65 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, DedicatedViewConfinesItsDocument) {
     EXPECT_FALSE(observer.last_navigation_succeeded());
     EXPECT_EQ(contents->GetLastCommittedURL(), before);
   }
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       ActiveAppTracksAliasedTabAndPreservesWebTab) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  ASSERT_TRUE(loom());
+  auto* rail = loom()->web_contents();
+  ASSERT_TRUE(rail);
+  ASSERT_TRUE(content::NavigateToURL(
+      rail, GURL("chrome-untrusted://magican-app/loom?left-loom=1")));
+
+  auto* view = browser_view();
+  auto* tab = view->GetActiveWebContents();
+  ASSERT_TRUE(tab);
+  const GURL alias("magican://notes?view=recent#section");
+  const GURL notes("chrome-untrusted://magican-app/notes?view=recent#section");
+  // NavigateToURL compares the tab's virtual URL. The frame retains the
+  // packaged URL that Loom needs for selection and tab reuse.
+  ASSERT_TRUE(content::NavigateToURL(tab, alias));
+  ASSERT_EQ(notes, tab->GetPrimaryMainFrame()->GetLastCommittedURL());
+
+  constexpr char kWaitForActiveApp[] = R"JS(
+    (async () => {
+      const deadline = performance.now() + 5000;
+      while ((document.documentElement.dataset.magicanActiveApp ?? '') !== $1) {
+        if (performance.now() > deadline) return false;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      return true;
+    })()
+  )JS";
+  ASSERT_EQ(true,
+            content::EvalJs(rail, content::JsReplace(kWaitForActiveApp,
+                                                     "/notes?view=recent")));
+
+  const GURL work("chrome-untrusted://magican-app/work");
+  ASSERT_TRUE(content::ExecJs(rail, "location.replace('#open/%2Fwork');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    auto* active = view->GetActiveWebContents();
+    return active &&
+           active->GetPrimaryMainFrame()->GetLastCommittedURL() == work;
+  }));
+  ASSERT_EQ(tab, view->GetActiveWebContents());
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL ordinary = embedded_test_server()->GetURL("/title1.html");
+  ASSERT_TRUE(content::NavigateToURL(tab, ordinary));
+  ASSERT_EQ(true,
+            content::EvalJs(rail, content::JsReplace(kWaitForActiveApp, "")));
+
+  ASSERT_TRUE(content::ExecJs(rail, "location.replace('#open/%2Fnotes');"));
+  const GURL notes_root("chrome-untrusted://magican-app/notes");
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    auto* active = view->GetActiveWebContents();
+    return active && active != tab &&
+           active->GetPrimaryMainFrame()->GetLastCommittedURL() == notes_root;
+  }));
+  EXPECT_EQ(ordinary, tab->GetLastCommittedURL());
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, OffTheRecordWindowHasNoLoomHost) {

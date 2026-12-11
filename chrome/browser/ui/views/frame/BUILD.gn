@@ -771,6 +771,8 @@ source_set("left_loom_web_view") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/views/side_panel",
     "//chrome/common",
     "//chrome/common:magican_ui_origin",
     "//content/public/browser",

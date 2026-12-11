@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 
+#include "chrome/browser/ui/views/frame/browser_view.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -84,6 +86,14 @@ constexpr char kSidePanelPath[] = "/side-panel";
 constexpr char kOfflineUiHost[] = "magican-offline";
 constexpr char kEmptyTabFragment[] = "tab=";
 constexpr char kThreadPath[] = "/thread";
+
+bool IsLeftLoomFocusRef(std::string_view ref) {
+  return ref == "focus-left-loom" || ref == "focus-left-loom-again";
+}
+
+bool IsRightPanelLoom(const GURL& url) {
+  return url.path() == "/loom" && url.query() != "left-loom=1";
+}
 static_assert(magican::kMagicanSidePanelPath ==
               std::string_view(kSidePanelPath));
 static_assert(magican::kMagicanThreadPath == std::string_view(kThreadPath));
@@ -736,6 +746,13 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   // NavigationController's re-entrancy CHECK (self-C2-p1panel-x3fix-r2,
   // Critical). The re-check runs as a task, against what the panel shows
   // then.
+  // Steer before the fragment restore so a #focus-left-loom request is seen
+  // before UpdateTabFragment clears it. Neither task loads from inside this
+  // callback.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail,
+                     weak_factory_.GetWeakPtr()));
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&MagicanSidePanelCoordinator::UpdateTabFragment,
                                 weak_factory_.GetWeakPtr()));
@@ -755,11 +772,11 @@ std::unique_ptr<views::View>
 MagicanSidePanelCoordinator::CreateMagicanWebView(
     SidePanelEntryScope& scope) {
   DetachObservedWebContents();
-  const GURL initial_url =
-      focus_loom_ ? LoomUrl() : BuildSidePanelUrl(CurrentTabFragment());
-  if (focus_loom_) {
-    focus_loom_ = false;
-  }
+  const GURL initial_url = focus_search_ ? SearchUrl()
+                           : focus_loom_ ? LoomUrl()
+                                         : BuildSidePanelUrl(CurrentTabFragment());
+  focus_search_ = false;
+  focus_loom_ = false;
 
   auto web_view = std::make_unique<MagicanSidePanelWebView>(
       browser_->GetProfile(), weak_factory_.GetWeakPtr());
@@ -807,11 +824,111 @@ GURL MagicanSidePanelCoordinator::LoomUrl() const {
 }
 
 void MagicanSidePanelCoordinator::FocusLoom() {
+  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
+    if (!BrowserView::ShouldUseLoomFallback(view->FocusLeftLoom())) {
+      focus_loom_ = false;
+      return;
+    }
+  }
   focus_loom_ = true;
+  focus_search_ = false;
   if (SidePanelUI* panel = SidePanelUI::From(browser_)) {
     panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
   }
   LoadLoom();
+}
+
+void MagicanSidePanelCoordinator::ShowConversationSearch() {
+  focus_search_ = true;
+  focus_loom_ = false;
+  if (SidePanelUI* panel = SidePanelUI::From(browser_)) {
+    panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
+  }
+  LoadSearch();
+}
+
+GURL MagicanSidePanelCoordinator::SearchUrl() const {
+  GURL::Replacements replacements;
+  replacements.SetPathStr("/search");
+  replacements.ClearQuery();
+  replacements.ClearRef();
+  return GetUiOrigin().ReplaceComponents(replacements);
+}
+
+void MagicanSidePanelCoordinator::LoadSearch() {
+  if (!focus_search_) {
+    return;
+  }
+  content::WebContents* contents = web_contents();
+  if (!contents) {
+    return;
+  }
+  const GURL search = SearchUrl();
+  focus_search_ = false;
+  if (!IsAllowedNavigationUrl(GetUiOrigin(), search)) {
+    return;
+  }
+  const GURL& committed = contents->GetLastCommittedURL();
+  if (committed.path() == "/search" &&
+      IsAllowedNavigationUrl(GetUiOrigin(), committed)) {
+    return;
+  }
+  content::NavigationController::LoadURLParams params(search);
+  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  params.force_no_https_upgrade = true;
+  contents->GetController().LoadURLWithParams(params);
+}
+
+void MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail() {
+  content::WebContents* contents = web_contents();
+  if (!contents) {
+    return;
+  }
+  const GURL& url = contents->GetLastCommittedURL();
+  if (!IsAllowedNavigationUrl(GetUiOrigin(), url)) {
+    return;
+  }
+  const bool panel_loom = IsRightPanelLoom(url);
+  const bool focus_request = IsLeftLoomFocusRef(url.ref());
+  if (!panel_loom && !focus_request) {
+    return;
+  }
+  BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_);
+  const bool fallback =
+      !view || BrowserView::ShouldUseLoomFallback(view->FocusLeftLoom());
+  if (!fallback) {
+    if (!panel_loom) {
+      return;
+    }
+    GURL::Replacements replacements;
+    replacements.SetPathStr(kThreadPath);
+    replacements.ClearRef();
+    const GURL thread = url.ReplaceComponents(replacements);
+    if (!IsAllowedNavigationUrl(GetUiOrigin(), thread) || thread == url) {
+      return;
+    }
+    content::NavigationController::LoadURLParams params(thread);
+    params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+    params.should_replace_current_entry = true;
+    params.force_no_https_upgrade = true;
+    contents->GetController().LoadURLWithParams(params);
+    return;
+  }
+  if (!focus_request || panel_loom) {
+    return;
+  }
+  GURL::Replacements replacements;
+  replacements.SetPathStr("/loom");
+  replacements.ClearRef();
+  const GURL loom = url.ReplaceComponents(replacements);
+  if (!IsAllowedNavigationUrl(GetUiOrigin(), loom) || loom == url) {
+    return;
+  }
+  content::NavigationController::LoadURLParams params(loom);
+  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  params.should_replace_current_entry = true;
+  params.force_no_https_upgrade = true;
+  contents->GetController().LoadURLWithParams(params);
 }
 
 void MagicanSidePanelCoordinator::LoadLoom() {
