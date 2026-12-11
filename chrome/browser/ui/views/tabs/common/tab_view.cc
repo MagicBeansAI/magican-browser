@@ -65,6 +65,7 @@
 #include "components/tabs/public/tab_alert.h"
 #include "components/tabs/public/tab_collection_types.h"
 #include "components/tabs/public/tab_interface.h"
+#include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/navigation_controller.h"
 #include "third_party/skia/include/core/SkPath.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
@@ -72,9 +73,11 @@
 #include "ui/accessibility/ax_enums.mojom-shared.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/models/image_model.h"
 #include "ui/base/models/list_selection_model.h"
 #include "ui/base/theme_provider.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/color/color_id.h"
 #include "ui/compositor/clip_recorder.h"
 #include "ui/compositor/compositor.h"
 #include "ui/compositor/layer.h"
@@ -92,6 +95,7 @@
 #include "ui/views/controls/button/button.h"
 #include "ui/views/controls/focus_ring.h"
 #include "ui/views/controls/highlight_path_generator.h"
+#include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/layout/delegating_layout_manager.h"
 #include "ui/views/layout/layout_types.h"
@@ -372,6 +376,30 @@ TabView::TabView(TabCollectionNode* collection_node)
       AddChildView(std::make_unique<magican::wheel::WheelChipView>());
   // The halo pauses while this tab's window is occluded.
   wheel_chip_->SetTab(tab);
+
+  if (orientation_ == TabStripOrientation::kVertical) {
+    foreign_automation_label_ = AddChildView(std::make_unique<views::Label>(
+        l10n_util::GetStringUTF16(IDS_MAGICAN_FOREIGN_DEVTOOLS_BADGE)));
+    foreign_automation_label_->SetEnabledColor(ui::kColorSysInverseOnSurface);
+    foreign_automation_label_->SetSubpixelRenderingEnabled(false);
+    foreign_automation_label_->SetBorder(
+        views::CreateEmptyBorder(gfx::Insets::VH(1, 6)));
+
+    foreign_automation_icon_ = AddChildView(std::make_unique<views::ImageView>());
+    foreign_automation_icon_->SetImage(ui::ImageModel::FromVectorIcon(
+        vector_icons::kDesktopWindowsIcon, ui::kColorSysInverseOnSurface, 11));
+
+    // The tab's accessible name and hover card carry the full status.
+    for (views::View* marker :
+         {static_cast<views::View*>(foreign_automation_label_.get()),
+          static_cast<views::View*>(foreign_automation_icon_.get())}) {
+      marker->SetBackground(
+          views::CreateRoundedRectBackground(ui::kColorSysInverseSurface, 4));
+      marker->SetCanProcessEventsWithinSubtree(false);
+      marker->GetViewAccessibility().SetIsIgnored(true);
+      marker->SetVisible(false);
+    }
+  }
 
   title_->SetProperty(views::kElementIdentifierKey, kVerticalTabTitleElementId);
   SetProperty(views::kElementIdentifierKey, kTabElementId);
@@ -860,10 +888,12 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
         icon_->GetVisible() ? icon_->GetMirroredBounds() : gfx::Rect(),
         *GetColorProvider());
   }
-  if ((tab_data_.wheel_driver || tab_data_.has_foreign_devtools) &&
-      GetColorProvider()) {
+  const bool foreign_compact_badge =
+      orientation_ != TabStripOrientation::kVertical &&
+      tab_data_.has_foreign_devtools;
+  if ((tab_data_.wheel_driver || foreign_compact_badge) && GetColorProvider()) {
     wheel_chip_->PaintCompactBadge(
-        *canvas, width(), tab_data_.has_foreign_devtools,
+        *canvas, width(), foreign_compact_badge,
         tab_styling()->CalculateTargetColors().foreground_color);
   }
 }
@@ -1255,6 +1285,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
           this, TabSlotController::HoverCardUpdateType::kTabDataChanged);
     }
   }
+}
+
+const views::View* TabView::GetForeignAutomationMarkerForTesting() const {
+  if (foreign_automation_label_ && foreign_automation_label_->GetVisible()) {
+    return foreign_automation_label_.get();
+  }
+  return foreign_automation_icon_ && foreign_automation_icon_->GetVisible()
+             ? foreign_automation_icon_.get()
+             : nullptr;
 }
 
 void TabView::SetDataForTesting(const tabs::TabData& data) {

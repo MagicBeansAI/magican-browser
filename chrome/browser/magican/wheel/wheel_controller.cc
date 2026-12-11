@@ -137,43 +137,54 @@ void WheelController::TakeWheelOnUserInput(TabKey tab) {
   if (run == runs_.end()) {
     return;
   }
-  if (run->second.resume) {
+  const bool resume_was_pending = run->second.resume.has_value();
+  if (resume_was_pending) {
     InvalidateResume(run->second);
     SchedulePause(*lane);
   }
   if (it->second->snapshot.driver != WheelDriver::kMagican) {
+    if (resume_was_pending) {
+      RefreshLane(*lane);
+    }
     return;
   }
   it->second->user_hold = true;
   run->second.pause_needed = true;
-  RefreshTab(tab);
   auto weak = weak_factory_.GetWeakPtr();
-  NotifyUpdates();
+  RefreshLane(*lane);
   if (weak) {
     SendPendingPause(*lane);
   }
 }
 
+bool WheelController::CanRequestResume(TabKey tab,
+                                       std::string_view lane,
+                                       std::string_view execution_id) const {
+  const std::string lane_id(lane);
+  const auto found = runs_.find(lane_id);
+  const auto entry = tabs_.find(tab);
+  return !send_control_.is_null() && found != runs_.end() &&
+         entry != tabs_.end() && registry_->RunIsOpen(lane_id) &&
+         registry_->IsOwned(lane_id, tab) &&
+         found->second.execution_id == execution_id &&
+         !found->second.terminal && !found->second.handoff &&
+         !found->second.needs_user && !found->second.resume &&
+         entry->second->snapshot.driver == WheelDriver::kYou &&
+         (entry->second->user_hold || found->second.paused);
+}
+
 bool WheelController::RequestResume(TabKey tab,
                                     std::string_view lane,
                                     std::string_view execution_id) {
-  const std::string lane_id(lane);
-  auto found = runs_.find(lane_id);
-  auto entry = tabs_.find(tab);
-  if (send_control_.is_null() || found == runs_.end() || entry == tabs_.end() ||
-      !registry_->RunIsOpen(lane_id) || !registry_->IsOwned(lane_id, tab) ||
-      found->second.execution_id != execution_id || found->second.terminal ||
-      found->second.handoff || found->second.needs_user ||
-      found->second.resume ||
-      entry->second->snapshot.driver != WheelDriver::kYou ||
-      (!entry->second->user_hold && !found->second.paused)) {
+  if (!CanRequestResume(tab, lane, execution_id)) {
     return false;
   }
 
-  Run& run = found->second;
+  const std::string lane_id(lane);
+  Run& run = runs_.at(lane_id);
   // Keep a local hold even if a generic running push arrives in the meantime.
   const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
-  const uint64_t revision = entry->second->snapshot.revision;
+  const uint64_t revision = tabs_.at(tab)->snapshot.revision;
   run.resume_required = true;
   run.resume =
       ResumeRequest{tab, revision, id, base::TimeTicks::Now() + kResumeTimeout};
@@ -192,6 +203,9 @@ bool WheelController::RequestResume(TabKey tab,
       current->second.resume_timeout.Stop();
     }
   }
+  if (weak) {
+    RefreshLane(lane_id);
+  }
   return sent;
 }
 
@@ -200,6 +214,9 @@ void WheelController::OnControlConnectionChanged(bool connected) {
     for (auto& [lane, run] : runs_) {
       if (run.resume) {
         InvalidateResume(run);
+        for (TabKey tab : registry_->OwnedTabs(lane)) {
+          RefreshTab(tab);
+        }
       }
       // A transport may have closed before delivering the queued pause.
       // A reconnect can retry the same UUID until it is acknowledged.
@@ -207,6 +224,7 @@ void WheelController::OnControlConnectionChanged(bool connected) {
         run.pause_sent = false;
       }
     }
+    NotifyUpdates();
     return;
   }
   std::vector<std::string> lanes;
@@ -236,6 +254,12 @@ std::optional<uint64_t> WheelController::AgentRevision(TabKey tab) const {
 bool WheelController::HasUserHold(TabKey tab) const {
   auto entry = tabs_.find(tab);
   return entry != tabs_.end() && entry->second->user_hold;
+}
+
+bool WheelController::IsSignInHandoffTab(TabKey tab) const {
+  const auto lane = registry_->LaneOf(tab);
+  const auto run = lane ? runs_.find(*lane) : runs_.end();
+  return run != runs_.end() && run->second.handoff_tab == tab;
 }
 
 base::CallbackListSubscription WheelController::WatchWheel(
@@ -474,6 +498,11 @@ void WheelController::InvalidateResumeForTab(TabKey tab) {
     if (run.resume && run.resume->tab == tab) {
       InvalidateResume(run);
       SchedulePause(lane);
+      for (TabKey other : registry_->OwnedTabs(lane)) {
+        if (other != tab) {
+          RefreshTab(other);
+        }
+      }
       return;
     }
   }
@@ -493,7 +522,11 @@ void WheelController::OnResumeTimeout(const std::string& lane) {
   auto found = runs_.find(lane);
   if (found != runs_.end() && found->second.resume) {
     InvalidateResume(found->second);
-    SendPendingPause(lane);
+    auto weak = weak_factory_.GetWeakPtr();
+    RefreshLane(lane);
+    if (weak) {
+      SendPendingPause(lane);
+    }
   }
 }
 
@@ -561,6 +594,7 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
   const auto& entry = it->second;
   uint64_t epoch = 0;
   std::optional<WheelDriver> driver;
+  bool resume_pending = false;
   if (entry->available) {
     const std::optional<std::string> lane = registry_->LaneOf(tab);
     if (lane && registry_->RunIsOpen(*lane)) {
@@ -569,6 +603,7 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
         epoch = run->second.epoch;
       }
       if (run != runs_.end() && !run->second.terminal) {
+        resume_pending = run->second.resume.has_value();
         const bool holds_this_run =
             entry->user_hold && entry->run_epoch == epoch;
         if (run->second.needs_user || run->second.handoff_tab == tab) {
@@ -584,15 +619,21 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
     }
   }
 
-  if (entry->snapshot.driver == driver && entry->run_epoch == epoch &&
-      !(driver && invalidate_revision)) {
+  const bool revision_changed = entry->snapshot.driver != driver ||
+                                entry->run_epoch != epoch ||
+                                (driver && invalidate_revision);
+  if (!revision_changed && entry->snapshot.resume_pending == resume_pending) {
     return;
   }
   if (entry->run_epoch != epoch) {
     entry->user_hold = false;
   }
   entry->run_epoch = epoch;
-  entry->snapshot = {.driver = driver, .revision = ++revision_};
+  entry->snapshot = {
+      .driver = driver,
+      .revision = revision_changed ? ++revision_ : entry->snapshot.revision,
+      .resume_pending = resume_pending,
+  };
   if (!entry->changed.empty()) {
     updates_.push_back({entry, entry->snapshot});
   }

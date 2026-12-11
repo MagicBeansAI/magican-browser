@@ -903,6 +903,40 @@ class ForeignDevToolsTabViewTest : public TabViewTest {
 };
 
 IN_PROC_BROWSER_TEST_F(ForeignDevToolsTabViewTest,
+                       VerticalMarkerIsInTheRowAndSurvivesCollapse) {
+  using Source = content::DevToolsAgentHostClient::AttachmentSource;
+  auto* view = GetTabView(0);
+  ASSERT_TRUE(view);
+  auto* contents = tab_strip_model()->GetWebContentsAt(0);
+  EXPECT_FALSE(view->GetForeignAutomationMarkerForTesting());
+
+  TaggedDebuggerClient remote(Source::kRemoteDebugger);
+  remote.AttachToTabTarget(contents);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return view->GetForeignAutomationMarkerForTesting() != nullptr;
+  }));
+  const auto* label = views::AsViewClass<views::Label>(
+      view->GetForeignAutomationMarkerForTesting());
+  ASSERT_TRUE(label);
+  EXPECT_EQ(label->GetText(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_FOREIGN_DEVTOOLS_BADGE));
+  EXPECT_FALSE(label->bounds().Intersects(view->title_for_testing()->bounds()));
+
+  tabs::VerticalTabStripStateController::From(browser())->RequestCollapse(true);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return view->GetForeignAutomationMarkerForTesting() != label;
+  }));
+  const auto* icon = view->GetForeignAutomationMarkerForTesting();
+  ASSERT_NE(icon, nullptr);
+  EXPECT_GE(icon->width(), 14);
+  EXPECT_TRUE(view->GetLocalBounds().Contains(icon->bounds()));
+
+  remote.DetachProtocolClient();
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return view->GetForeignAutomationMarkerForTesting() == nullptr; }));
+}
+
+IN_PROC_BROWSER_TEST_F(ForeignDevToolsTabViewTest,
                        MixedSessionsUpdateOpenHoverCardAndAccessibleName) {
   using Source = content::DevToolsAgentHostClient::AttachmentSource;
   auto* view = GetTabView(0);

@@ -9,7 +9,9 @@
 #include <optional>
 #include <string>
 
+#include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "chrome/browser/magican/automation/lane_observers.h"
 #include "chrome/browser/magican/automation/tab_key.h"
 #include "chrome/browser/magican/wheel/wheel_strip_model.h"
@@ -17,6 +19,10 @@
 #include "ui/views/widget/widget_delegate.h"
 
 class BrowserWindowInterface;
+
+namespace content {
+class WebContents;
+}  // namespace content
 
 namespace views {
 class View;
@@ -55,6 +61,7 @@ class WheelStripPresenter : public views::WidgetDelegate,
   void EnsureWidget();
   void EnsureStatusObserver();
   void WatchTab(automation::TabKey tab);
+  bool WatchForeignControl(content::WebContents* contents);
   void OnWheelChanged();
   void OnStripCall(WheelStripCall call);
   gfx::Rect StripBounds() const;
@@ -64,10 +71,15 @@ class WheelStripPresenter : public views::WidgetDelegate,
   std::unique_ptr<views::Widget> widget_;
   raw_ptr<WheelStripView> strip_ = nullptr;
   std::optional<automation::TabKey> tab_key_;
-  std::optional<std::string> lane_;
-  std::string execution_id_;
+  std::optional<WheelStripTarget> target_;
   WheelStripDecision decision_;
   std::unique_ptr<WheelStateObservation> wheel_watch_;
+  base::CallbackListSubscription control_connection_;
+  base::CallbackListSubscription window_activated_;
+  base::CallbackListSubscription window_deactivated_;
+  base::WeakPtr<content::WebContents> foreign_contents_;
+  base::CallbackListSubscription active_tab_subscription_;
+  base::CallbackListSubscription foreign_subscription_;
   bool refreshing_ = false;
   bool observing_status_ = false;
 };

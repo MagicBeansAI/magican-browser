@@ -123,9 +123,11 @@ source_set("strip") {
   ]
   deps = [
     ":controller",
+    ":foreign_devtools_state",
     ":presentation",
     "//chrome/browser/magican/automation",
     "//chrome/browser/ui/browser_window",
     "//components/tabs:public",
+    "//content/public/browser",
   ]
 }

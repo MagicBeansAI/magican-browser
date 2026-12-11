@@ -20,6 +20,9 @@ enum class WheelDriver { kYou, kMagican, kNeedsYou };
 struct WheelSnapshot {
   std::optional<WheelDriver> driver;
   uint64_t revision = 0;
+  // Presentation-only. An outstanding request leaves the current driver and
+  // the pinned control revision unchanged until the engine acknowledges it.
+  bool resume_pending = false;
 
   bool operator==(const WheelSnapshot&) const = default;
 };

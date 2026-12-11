@@ -15,6 +15,8 @@
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
+#include "ui/views/controls/image_view.h"
+#include "ui/views/controls/label.h"
 #include "ui/views/view_utils.h"
 
 namespace {
@@ -22,6 +24,8 @@ constexpr int kIconDesignWidth = 16;
 constexpr int kTitleMinWidth = 10;
 constexpr int kHorizontalInset = 8;
 constexpr int kDefaultPadding = 4;
+constexpr int kForeignMarkerSize = 15;
+constexpr int kTitleWidthWithForeignLabel = 30;
 }  // namespace
 
 TabViewVerticalLayout::TabViewVerticalLayout() = default;
@@ -64,8 +68,24 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
   const bool is_centered = (TabView().pinned_ || TabView().collapsed_) &&
                            !TabView().IsInExpandOnHover(width);
 
+  const bool foreign = TabView().tab_data_.has_foreign_devtools;
+  gfx::Rect label_bounds;
   int placed_children = 0;
   for (const auto& child : tab_children_configs_) {
+    if (foreign && child.view == TabView().title_ && !is_centered) {
+      const gfx::Size badge_size =
+          TabView().foreign_automation_label_->GetPreferredSize();
+      if (bounds_remaining.width() >=
+          badge_size.width() + kDefaultPadding + kTitleWidthWithForeignLabel) {
+        label_bounds = gfx::Rect(
+            bounds_remaining.right() - badge_size.width(),
+            bounds_remaining.y() +
+                (bounds_remaining.height() - badge_size.height()) / 2,
+            badge_size.width(), badge_size.height());
+        bounds_remaining.Inset(
+            gfx::Insets().set_right(badge_size.width() + kDefaultPadding));
+      }
+    }
     const bool can_render_child =
         is_centered
             ? (placed_children == 0)
@@ -95,6 +115,22 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
           gfx::Rect(bounds_remaining.x(), bounds_remaining.y(), 0, 0));
     }
   }
+
+  layouts.child_layouts.emplace_back(TabView().foreign_automation_label_.get(),
+                                     !label_bounds.IsEmpty(), label_bounds);
+  const bool show_icon = foreign && label_bounds.IsEmpty() &&
+                         width >= 2 * kForeignMarkerSize &&
+                         height >= kForeignMarkerSize + 2;
+  // Keep the compact status on the favicon side in a narrow expanded row.
+  // In a folded row the centered close control may replace the favicon, so
+  // keep the status against the trailing edge, below the control's center.
+  const int icon_left = is_centered ? width - kForeignMarkerSize - 2
+                                    : kHorizontalInset + 5;
+  layouts.child_layouts.emplace_back(
+      TabView().foreign_automation_icon_.get(), show_icon,
+      show_icon ? gfx::Rect(icon_left, height - kForeignMarkerSize - 2,
+                            kForeignMarkerSize, kForeignMarkerSize)
+                : gfx::Rect());
 
   // Vertical tabs show the wheel driver as the compact dot only.
   layouts.child_layouts.emplace_back(TabView().wheel_chip_.get(),

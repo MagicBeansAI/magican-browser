@@ -428,7 +428,14 @@ TEST_F(WheelControllerTest, NavigationAndInputResendPauseForAbandonedResume) {
   connected_ = true;
   Push("execution", LaneRunStatus::kPaused);
   for (bool navigate : {true, false}) {
+    const auto held_revision = Read(kTab).revision;
+    EXPECT_TRUE(controller_.CanRequestResume(kTab, kLane, "execution"));
+    EXPECT_FALSE(controller_.CanRequestResume(kTab, kLane, "previous-run"));
     ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
+    EXPECT_EQ(Read(kTab).revision, held_revision);
+    EXPECT_TRUE(Read(kTab).resume_pending);
+    EXPECT_TRUE(Read(kOtherTab).resume_pending);
+    EXPECT_FALSE(controller_.CanRequestResume(kOtherTab, kLane, "execution"));
     const auto resume_id = requests_.back().id;
     const size_t prior = requests_.size();
     if (navigate) {
@@ -436,6 +443,8 @@ TEST_F(WheelControllerTest, NavigationAndInputResendPauseForAbandonedResume) {
     } else {
       controller_.TakeWheelOnUserInput(kTab);
     }
+    EXPECT_FALSE(Read(kTab).resume_pending);
+    EXPECT_FALSE(Read(kOtherTab).resume_pending);
     Push("execution", LaneRunStatus::kRunning, kLane, resume_id);
     task_environment_.RunUntilIdle();
     ASSERT_EQ(requests_.size(), prior + 1);
@@ -485,7 +494,10 @@ TEST_F(WheelControllerTest, ATimedOutResumeRepausesAndCanBeRetried) {
   Push("execution", LaneRunStatus::kPaused);
   ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
   const auto expired = requests_.back().id;
+  EXPECT_TRUE(Read(kTab).resume_pending);
   task_environment_.FastForwardBy(base::Seconds(10));
+  EXPECT_FALSE(Read(kTab).resume_pending);
+  EXPECT_FALSE(Read(kOtherTab).resume_pending);
   ASSERT_EQ(requests_.size(), 2u);
   EXPECT_EQ(requests_.back().action, ExecutionControlAction::kPause);
   EXPECT_NE(requests_.back().id, expired);
@@ -560,10 +572,13 @@ TEST_F(WheelControllerTest, OnlyTheExactLiveHandoffTabNeedsTheUser) {
   handoff.handoff_target_id = "exact";
   registry_.observers().SetStatus(handoff);
   EXPECT_EQ(Read(kTab).driver, WheelDriver::kNeedsYou);
+  EXPECT_TRUE(controller_.IsSignInHandoffTab(kTab));
+  EXPECT_FALSE(controller_.IsSignInHandoffTab(kOtherTab));
   EXPECT_FALSE(controller_.AgentRevision(kTab));
   EXPECT_TRUE(controller_.AgentRevision(kOtherTab));
 
   controller_.TabDocumentChanged(kTab, /*replaced_contents=*/true);
+  EXPECT_FALSE(controller_.IsSignInHandoffTab(kTab));
   EXPECT_EQ(Read(kTab).driver, WheelDriver::kYou);
   EXPECT_FALSE(controller_.AgentRevision(kOtherTab));
   Push("execution", LaneRunStatus::kRunning);

@@ -9,21 +9,18 @@
 #include "base/functional/bind.h"
 #include "chrome/browser/magican/automation/automation_service.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/wheel/foreign_devtools_state.h"
 #include "chrome/browser/magican/wheel/wheel_controller.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/magican/wheel/wheel_strip_view.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/web_contents.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
 
 namespace magican::wheel {
-namespace {
-
-constexpr int kStripHeight = 36;
-
-}  // namespace
 
 WheelStripPresenter::WheelStripPresenter(BrowserWindowInterface* browser,
                                          views::View* anchor)
@@ -37,9 +34,26 @@ WheelStripPresenter::WheelStripPresenter(BrowserWindowInterface* browser,
   SetShowCloseButton(false);
   SetShowTitle(false);
   SetTitle(u"Wheel");
+  if (browser_) {
+    // The strip can change even when the toolbar's bounds are unchanged.
+    auto refresh = base::BindRepeating(
+        [](WheelStripPresenter* presenter, BrowserWindowInterface*) {
+          presenter->Refresh();
+        },
+        base::Unretained(this));
+    active_tab_subscription_ = browser_->RegisterActiveTabDidChange(refresh);
+    window_activated_ = browser_->RegisterDidBecomeActive(refresh);
+    window_deactivated_ = browser_->RegisterDidBecomeInactive(refresh);
+  }
 }
 
 WheelStripPresenter::~WheelStripPresenter() {
+  active_tab_subscription_ = {};
+  window_activated_ = {};
+  window_deactivated_ = {};
+  control_connection_ = {};
+  wheel_watch_.reset();
+  foreign_subscription_ = {};
   if (observing_status_) {
     if (automation::BrowserAutomationHost* host =
             automation::GetBrowserAutomationHost()) {
@@ -90,6 +104,9 @@ void WheelStripPresenter::EnsureStatusObserver() {
     return;
   }
   host->registry().observers().AddStatusObserver(this);
+  control_connection_ = host->AddControlConnectionObserver(base::BindRepeating(
+      [](WheelStripPresenter* presenter, bool) { presenter->Refresh(); },
+      base::Unretained(this)));
   observing_status_ = true;
 }
 
@@ -107,6 +124,21 @@ void WheelStripPresenter::WatchTab(automation::TabKey tab) {
                base::Unretained(this)));
 }
 
+bool WheelStripPresenter::WatchForeignControl(content::WebContents* contents) {
+  if (!contents || contents->IsBeingDestroyed()) {
+    foreign_subscription_ = {};
+    foreign_contents_.reset();
+    return false;
+  }
+  auto* state = ForeignDevToolsState::GetOrCreateForWebContents(contents);
+  if (foreign_contents_.get() != contents) {
+    foreign_subscription_ = state->RegisterChangedCallback(base::BindRepeating(
+        &WheelStripPresenter::Refresh, base::Unretained(this)));
+    foreign_contents_ = contents->GetWeakPtr();
+  }
+  return state->attached();
+}
+
 void WheelStripPresenter::OnWheelChanged() {
   Refresh();
 }
@@ -119,8 +151,10 @@ gfx::Rect WheelStripPresenter::StripBounds() const {
   if (toolbar.IsEmpty()) {
     return gfx::Rect();
   }
+  const int rows =
+      decision_.foreign_control && !decision_.message.empty() ? 2 : 1;
   return gfx::Rect(toolbar.x(), toolbar.bottom(), toolbar.width(),
-                   kStripHeight);
+                   rows * kWheelStripRowHeight);
 }
 
 void WheelStripPresenter::EnsureWidget() {
@@ -157,28 +191,37 @@ void WheelStripPresenter::Refresh() {
   WheelStripInput input;
   input.wheel_ui_enabled = IsWheelUiEnabled();
   input.provider_installed = HasWheelStateProvider();
-  lane_.reset();
-  execution_id_.clear();
+  target_.reset();
   tabs::TabInterface* tab =
       browser_ ? browser_->GetActiveTabInterface() : nullptr;
+  input.foreign_control = WatchForeignControl(
+      input.wheel_ui_enabled && tab ? tab->GetContents() : nullptr);
   if (tab) {
     const automation::TabKey key = tab->GetHandle().raw_value();
     input.window_active = browser_->IsActive();
     input.tab_visible = tab->IsVisible();
     WatchTab(key);
     tab_key_ = key;
-    input.driver = ReadWheelState(key).driver;
+    const WheelSnapshot snapshot = ReadWheelState(key);
+    input.driver = snapshot.driver;
+    input.resume_pending = snapshot.resume_pending;
     if (automation::BrowserAutomationHost* host =
             automation::GetBrowserAutomationHost()) {
-      if (WheelController* controller = host->wheel_controller()) {
+      input.control_connected = host->HasControlConnection();
+      WheelController* controller = host->wheel_controller();
+      if (controller) {
         input.user_hold = controller->HasUserHold(key);
+        input.sign_in_handoff = controller->IsSignInHandoffTab(key);
       }
       if (std::optional<std::string> lane = host->registry().LaneOf(key);
           lane && host->registry().RunIsOpen(*lane)) {
-        lane_ = lane;
+        target_ = WheelStripTarget{key, snapshot.revision, *lane, {}};
         if (const automation::LaneStatus* status =
                 host->registry().observers().GetStatus(*lane)) {
-          execution_id_ = status->execution_id;
+          target_->execution_id = status->execution_id;
+          input.resume_available = controller && controller->CanRequestResume(
+                                                      key, *lane,
+                                                      status->execution_id);
           if (status->submission_request_id &&
               !status->submission_request_id->empty()) {
             input.submission_request_id = status->submission_request_id;
@@ -212,8 +255,10 @@ void WheelStripPresenter::Refresh() {
 }
 
 void WheelStripPresenter::OnStripCall(WheelStripCall requested) {
+  const auto clicked_target = target_;
   Refresh();
-  if (CallFor(decision_) != requested || !tab_key_) {
+  if (!clicked_target || clicked_target != target_ ||
+      CallFor(decision_) != requested) {
     return;
   }
   automation::BrowserAutomationHost* host =
@@ -223,14 +268,15 @@ void WheelStripPresenter::OnStripCall(WheelStripCall requested) {
   }
   WheelController* controller = host->wheel_controller();
   if (requested == WheelStripCall::kTakeOver) {
-    const auto key = *tab_key_;
+    const auto key = clicked_target->tab;
     controller->TakeWheelOnUserInput(key);
     if (controller->HasUserHold(key)) {
       host->HandOffPresentationTab(key);
     }
-  } else if (requested == WheelStripCall::kResume && lane_ &&
-             !execution_id_.empty()) {
-    controller->RequestResume(*tab_key_, *lane_, execution_id_);
+  } else if (requested == WheelStripCall::kResume) {
+    host->RequestExecutionControl(clicked_target->lane,
+                                  clicked_target->execution_id, "resume",
+                                  clicked_target->tab);
   }
   Refresh();
 }

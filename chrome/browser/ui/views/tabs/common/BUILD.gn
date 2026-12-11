@@ -99,6 +99,7 @@ source_set("impl") {
   deps = [
     "//base:i18n",
     "//cc/paint",
+    "//chrome/app:generated_resources",
     "//chrome/app/theme:theme_resources",
     "//chrome/browser:primitives",
     "//chrome/browser/dictation",
@@ -149,6 +150,7 @@ source_set("impl") {
     "//components/performance_manager",
     "//components/tab_groups",
     "//components/tabs:impl",
+    "//components/vector_icons",
     "//content/public/browser",
     "//skia",
     "//third_party/abseil-cpp:absl",
