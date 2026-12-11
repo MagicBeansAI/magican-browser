@@ -167,6 +167,35 @@ TEST(MagicanAppPathTest, RefusesAnythingButAUiRelativePath) {
   EXPECT_TRUE(ResolveAppPath(std::string(kMaxAppPathLength, 'a')).has_value());
 }
 
+TEST(MagicanAppPathTest, LiveWorkRestoresTheDrawerAndSelectedWorkItem) {
+  const std::string base =
+      "magican://coding-runs?native_attention=1&notch_attention=1";
+  EXPECT_EQ(LiveWorkWindowUrl("").spec(), base);
+  EXPECT_EQ(LiveWorkWindowUrl("legacy_run").spec(), base + "&run=legacy_run");
+  EXPECT_EQ(LiveWorkWindowUrl("run:task_a&b").spec(), base + "&run=task_a%26b");
+  EXPECT_EQ(LiveWorkWindowUrl("task:task_9").spec(),
+            base + "&item=task%3Atask_9");
+  // Public deep links and ordinary helper opens still use the browser tab.
+  EXPECT_EQ(
+      AttentionUrlFor("/coding-runs?native_attention=1&notch_attention=1"),
+      "tab");
+}
+
+TEST(MagicanAppPathTest, LiveWorkDrawerStaysOnItsOwnOriginAndRoute) {
+  const GURL packaged(chrome::kPackagedMagicanUiOrigin);
+  const GURL preview("http://127.0.0.1:5173");
+  const std::string route = "/coding-runs?native_attention=1&notch_attention=1";
+  EXPECT_TRUE(IsLiveWorkWindowUrl(packaged.Resolve(route), packaged));
+  EXPECT_TRUE(IsLiveWorkWindowUrl(preview.Resolve(route), preview));
+  EXPECT_FALSE(IsLiveWorkWindowUrl(preview.Resolve(route), packaged));
+  EXPECT_FALSE(IsLiveWorkWindowUrl(packaged.Resolve("/coding-runs"), packaged));
+  EXPECT_FALSE(IsLiveWorkWindowUrl(
+      packaged.Resolve("/coding-runs?native_attention=1"), packaged));
+  EXPECT_FALSE(IsLiveWorkWindowUrl(
+      packaged.Resolve("/attention?native_attention=1&notch_attention=1"),
+      packaged));
+}
+
 TEST(MagicanAppPathTest, IsAttentionPath) {
   EXPECT_TRUE(IsAttentionPath(GURL("http://127.0.0.1:3002/attention")));
   EXPECT_TRUE(IsAttentionPath(GURL("https://localhost/attention/?x=1")));

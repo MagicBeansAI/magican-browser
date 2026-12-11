@@ -55,6 +55,12 @@ std::optional<AppDestination> ResolveAppPath(std::string_view path);
 // `item_id` is not empty (Desktop's attention_deep_link_path).
 GURL AttentionWindowUrl(std::string_view item_id);
 
+// The existing notch drawer route with a selected run or work item.
+GURL LiveWorkWindowUrl(std::string_view item_id);
+
+// True for the drawer on the selected UI origin, with both native flags.
+bool IsLiveWorkWindowUrl(const GURL& url, const GURL& ui_origin);
+
 // The tray's This Mac destination. The browser serves the page even when the
 // engine is down. Desktop's former /logs path opened its bundled Settings.
 GURL ViewLogsUrl();

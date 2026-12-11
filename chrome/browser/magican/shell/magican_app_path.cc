@@ -149,6 +149,34 @@ GURL AttentionWindowUrl(std::string_view item_id) {
   return GURL(spec);
 }
 
+GURL LiveWorkWindowUrl(std::string_view item_id) {
+  std::string spec =
+      "magican://coding-runs?native_attention=1&notch_attention=1";
+  // Desktop used bare IDs for coding runs before work items had prefixes.
+  const bool coding_run =
+      !item_id.starts_with("crew:") && !item_id.starts_with("task:");
+  if (item_id.starts_with("run:")) {
+    item_id.remove_prefix(4);
+  }
+  if (!item_id.empty()) {
+    base::StrAppend(&spec, {coding_run ? "&run=" : "&item=",
+                            PercentEncodeComponent(item_id)});
+  }
+  return GURL(spec);
+}
+
+bool IsLiveWorkWindowUrl(const GURL& url, const GURL& ui_origin) {
+  std::string native;
+  std::string notch;
+  return url.is_valid() && !url.has_username() && !url.has_password() &&
+         url::IsSameOriginWith(ui_origin, url) &&
+         url.path() == "/coding-runs" &&
+         net::GetValueForKeyInQuery(url, "native_attention", &native) &&
+         native == "1" &&
+         net::GetValueForKeyInQuery(url, "notch_attention", &notch) &&
+         notch == "1";
+}
+
 GURL ViewLogsUrl() {
   return GURL(kViewLogsUrl);
 }

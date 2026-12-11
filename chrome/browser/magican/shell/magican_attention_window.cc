@@ -22,6 +22,8 @@
 #include "chrome/browser/subresource_filter/chrome_content_subresource_filter_web_contents_helper_factory.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "chrome/grit/generated_resources.h"
 #include "components/blocked_content/popup_blocker.h"
 #include "components/blocked_content/safe_browsing_triggered_popup_blocker.h"
 #include "components/content_settings/browser/page_specific_content_settings.h"
@@ -29,7 +31,6 @@
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "components/embedder_support/switches.h"
-#include "chrome/grit/generated_resources.h"
 #include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
@@ -182,8 +183,8 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(AttentionWindowTag);
 
 }  // namespace
 
-MagicanAttentionWindow::MagicanAttentionWindow(Profile* profile)
-    : profile_(profile) {}
+MagicanAttentionWindow::MagicanAttentionWindow(Profile* profile, Page page)
+    : profile_(profile), page_(page) {}
 
 MagicanAttentionWindow::~MagicanAttentionWindow() {
   widget_observation_.Reset();
@@ -244,12 +245,12 @@ bool MagicanAttentionWindow::AllowNavigation(content::NavigationHandle& handle,
     if (url.IsAboutBlank()) {
       return true;
     }
-    if (is_start && IsAttentionPath(url)) {
+    if (is_start && IsWindowPath(url)) {
       ui_origin_ = url::Origin::Create(url);
       return true;
     }
   }
-  if (IsAttentionUrl(url)) {
+  if (IsWindowUrl(url)) {
     return true;
   }
   // Anything else never commits in the window. An http(s) page continues in
@@ -258,7 +259,7 @@ bool MagicanAttentionWindow::AllowNavigation(content::NavigationHandle& handle,
   // has nothing to show and closes.
   // Renderer- and browser-initiated alike go through LeaveAttention, which
   // raises a tab only while the user is with the window (self r2 I1).
-  if (handle.IsInPrimaryMainFrame() && url.SchemeIsHTTPOrHTTPS()) {
+  if (handle.IsInPrimaryMainFrame() && CanHandOffUrl(url)) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&MagicanAttentionWindow::LeaveAttention,
                                   weak_factory_.GetWeakPtr(), url,
@@ -420,11 +421,11 @@ void MagicanAttentionWindow::DidFinishNavigation(
   // resolved by the alias, fixes the UI origin; renderer-initiated loads
   // never do.
   if (!ui_origin_ && !navigation_handle->IsRendererInitiated() &&
-      IsAttentionPath(url)) {
+      IsWindowPath(url)) {
     ui_origin_ = url::Origin::Create(url);
   }
   // Error pages commit with the URL that failed; the next request retries.
-  if (IsAttentionUrl(url) || !url.SchemeIsHTTPOrHTTPS()) {
+  if (IsWindowUrl(url) || !CanHandOffUrl(url)) {
     // The request's own load has landed: from here on only the user's
     // presence lets the page raise a tab (X1 swap r1, I3).
     if (fresh_open_navigation_id_ == navigation_handle->GetNavigationId()) {
@@ -465,12 +466,14 @@ void MagicanAttentionWindow::OnWidgetActivationChanged(views::Widget* widget,
 }
 
 void MagicanAttentionWindow::OnWidgetDestroying(views::Widget* widget) {
-  // The platform window closed (the red button, Command+W, or Close()). The
-  // WebView goes with it; the contents survive, and the widget is rebuilt
-  // where it was on the next request.
+  // Remember the frame. Live Work retires its live subscriptions with the
+  // platform window; the standalone Attention document keeps its lifecycle.
   last_bounds_ = widget->GetRestoredBounds();
   ClearFreshOpen();
   widget_observation_.Reset();
+  if (page_ == Page::kLiveWork) {
+    ResetWebContents();
+  }
   web_view_ = nullptr;
 }
 
@@ -516,7 +519,9 @@ void MagicanAttentionWindow::EnsureWidget() {
   auto delegate = std::make_unique<views::WidgetDelegate>();
   delegate->SetCanActivate(true);
   delegate->SetTitle(
-      l10n_util::GetStringUTF16(IDS_MAGICAN_ATTENTION_WINDOW_TITLE));
+      page_ == Page::kLiveWork
+          ? u"Magican — Live work"
+          : l10n_util::GetStringUTF16(IDS_MAGICAN_ATTENTION_WINDOW_TITLE));
   delegate->SetCanResize(true);
   delegate->SetCanMinimize(true);
   // The page has a maximum size, so no full screen.
@@ -609,9 +614,19 @@ void MagicanAttentionWindow::ResetWebContents() {
   web_contents_.reset();
 }
 
-bool MagicanAttentionWindow::IsAttentionUrl(const GURL& url) const {
-  return IsAttentionPath(url) && ui_origin_ &&
-         ui_origin_->IsSameOriginWith(url);
+bool MagicanAttentionWindow::IsWindowPath(const GURL& url) const {
+  return page_ == Page::kLiveWork
+             ? IsLiveWorkWindowUrl(url, chrome::GetMagicanUiOrigin())
+             : IsAttentionPath(url);
+}
+
+bool MagicanAttentionWindow::CanHandOffUrl(const GURL& url) const {
+  return url.SchemeIsHTTPOrHTTPS() ||
+         (page_ == Page::kLiveWork && chrome::IsPackagedMagicanUiUrl(url));
+}
+
+bool MagicanAttentionWindow::IsWindowUrl(const GURL& url) const {
+  return IsWindowPath(url) && ui_origin_ && ui_origin_->IsSameOriginWith(url);
 }
 
 gfx::Rect MagicanAttentionWindow::ComputeBounds() const {

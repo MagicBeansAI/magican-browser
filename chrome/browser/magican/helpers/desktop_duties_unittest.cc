@@ -170,6 +170,57 @@ TEST(DesktopDutiesTest, RegisteredShellHandlesOpenAppAndNotifyCount) {
   EXPECT_FALSE(queue->Take());
 }
 
+TEST(DesktopDutiesTest, LiveWorkOpensOnlyThroughTheCurrentOrbLease) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      base::Uuid::GenerateRandomV4().AsLowercaseString(),
+      base::Uuid::GenerateRandomV4().AsLowercaseString());
+  PublishDesktopDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    RegisterDesktopShell({}, {});
+    PublishDesktopDutyQueue(nullptr);
+  }));
+
+  std::optional<std::string> selected_item;
+  RegisterDesktopShell(
+      base::BindLambdaForTesting([](std::string_view) {
+        ADD_FAILURE() << "Live Work took the ordinary app path";
+        return false;
+      }),
+      {}, base::BindLambdaForTesting([&](std::string_view item) {
+        selected_item = std::string(item);
+        return true;
+      }));
+
+  const auto open =
+      base::DictValue()
+          .Set("verb", "open_live_work")
+          .Set("label", "magician-notch-orb")
+          .Set("lease", queue->ShellLease(false))
+          .Set("id", base::Uuid::GenerateRandomV4().AsLowercaseString())
+          .Set("item", "task:ship&test");
+  DispatchDesktopShellRequest(open.Clone().Set(
+      "lease", base::Uuid::GenerateRandomV4().AsLowercaseString()));
+  DispatchDesktopShellRequest(open.Clone()
+                                  .Set("label", "notify-overlay")
+                                  .Set("lease", queue->ShellLease(true)));
+  tasks.RunUntilIdle();
+  EXPECT_FALSE(selected_item);
+  EXPECT_FALSE(queue->Take());
+
+  DispatchDesktopShellRequest(open);
+  queue->SetNotchScopeSettled(false);
+  tasks.RunUntilIdle();
+  EXPECT_FALSE(selected_item);
+  ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, open, false));
+
+  queue->SetNotchScopeSettled(true);
+  DispatchDesktopShellRequest(open);
+  tasks.RunUntilIdle();
+  EXPECT_EQ(selected_item, "task:ship&test");
+  ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, open, true));
+}
+
 TEST(DesktopDutiesTest, BrowserAssistRequiresProofBeforeChangingPresentation) {
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
   PublishDesktopDutyQueue(queue);

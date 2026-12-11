@@ -69,8 +69,10 @@ void PostAssistWatch(bool running, bool paused);
 // supervisor posts authenticated helper requests back to that sequence.
 using OpenDesktopPath = base::RepeatingCallback<bool(std::string_view)>;
 using PublishPendingApprovalCount = base::RepeatingCallback<bool(int)>;
+// open_live_work takes a selected work item ID, or an empty ID for the list.
 void RegisterDesktopShell(OpenDesktopPath open,
-                          PublishPendingApprovalCount count);
+                          PublishPendingApprovalCount count,
+                          OpenDesktopPath open_live_work = {});
 void DispatchDesktopShellRequest(const base::DictValue& request);
 void DispatchDesktopAssistEvent(const Message& event, AssistRun run);
 

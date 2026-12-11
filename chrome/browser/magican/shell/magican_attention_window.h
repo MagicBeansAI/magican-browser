@@ -48,8 +48,8 @@ namespace magican::shell {
 // One window: a new request points it at the new item and brings it forward.
 // Closing it (the red button, Command+W) destroys the platform window but
 // keeps the page; the window is rebuilt where it was on the next request.
-// Only the UI origin's /attention and /approvals commit in it; any other web
-// page opens in a regular browser tab.
+// Its Live Work instance hosts the existing /coding-runs notch drawer
+// independently. Any other web page opens in a regular browser tab.
 //
 // The page can ask to be closed by opening kDismissUrl; it detects the window
 // through the main frame name kFrameName.
@@ -62,7 +62,9 @@ class MagicanAttentionWindow : public content::WebContentsDelegate,
   // The URL the page opens to close the window.
   static constexpr char kDismissUrl[] = "about:blank#magican-attention-dismiss";
 
-  explicit MagicanAttentionWindow(Profile* profile);
+  enum class Page { kAttention, kLiveWork };
+  explicit MagicanAttentionWindow(Profile* profile,
+                                  Page page = Page::kAttention);
   MagicanAttentionWindow(const MagicanAttentionWindow&) = delete;
   MagicanAttentionWindow& operator=(const MagicanAttentionWindow&) = delete;
   ~MagicanAttentionWindow() override;
@@ -71,7 +73,7 @@ class MagicanAttentionWindow : public content::WebContentsDelegate,
   static MagicanAttentionWindow* FromWebContents(
       content::WebContents* web_contents);
 
-  // Loads `url` (an AttentionWindowUrl()) and brings the window forward,
+  // Loads the configured page URL and brings the window forward,
   // creating it if needed.
   void Open(const GURL& url);
   // Closes the platform window; the page stays loaded.
@@ -156,14 +158,17 @@ class MagicanAttentionWindow : public content::WebContentsDelegate,
   // Drops the foreground exception of the last Open().
   void ClearFreshOpen();
   void ResetWebContents();
-  // True for an http(s) /attention or /approvals URL on the UI origin. False
-  // until the origin is known from the window's own load.
-  bool IsAttentionUrl(const GURL& url) const;
+  // A window serves only its own route on the UI origin. The origin is pinned
+  // by the window's browser-initiated load.
+  bool IsWindowPath(const GURL& url) const;
+  bool IsWindowUrl(const GURL& url) const;
+  bool CanHandOffUrl(const GURL& url) const;
   // Where a rebuilt window goes: where the user left it, else centred on the
   // display under the cursor.
   gfx::Rect ComputeBounds() const;
 
   const raw_ptr<Profile> profile_;
+  const Page page_;
 
   // Declared before `widget_` so the widget goes first.
   std::unique_ptr<content::WebContents> web_contents_;

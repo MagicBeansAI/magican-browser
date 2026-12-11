@@ -2351,7 +2351,7 @@ void NoteAssistMenuOpen(bool open);
           _voiceDrawer = !_voiceDrawer;
           _inboxOpen = _runsOpen = NO;
         } else if ([command isEqualToString:@"notch_show_runs"]) {
-          _runsOpen = _notchRuns.count > 0 && !_runsOpen;
+          _runsOpen = _notchRuns.count > 0;
           _inboxOpen = _voiceDrawer = NO;
         } else {
           NSNumber* open = ReadBoolean(args[@"open"]);
@@ -2535,7 +2535,29 @@ void NoteAssistMenuOpen(bool open);
       notchOpen ? base::apple::ObjCCast<NSString>(args[@"id"]) : nil;
   NSString* notchAttempt =
       notchOpen ? base::apple::ObjCCast<NSString>(args[@"attempt"]) : nil;
-  if (open) {
+  if (runsOpen) {
+    // An empty selection opens the full list, including the overflow row.
+    NSString* item =
+        args.count == 0 ? @"" : base::apple::ObjCCast<NSString>(args[@"id"]);
+    BOOL listed = args.count == 0;
+    if (args.count == 1 && item.length > 0) {
+      for (NSDictionary* run in _notchRuns) {
+        if ([run[@"id"] isEqualToString:item]) {
+          listed = YES;
+          break;
+        }
+      }
+    }
+    if (!_panel.visible || !_committed || _disposed || !listed) {
+      reply(nil, @"Live work selection refused");
+      return YES;
+    }
+    payload.Set("verb", "open_live_work");
+    payload.Set("item", [item isEqualToString:@"overflow"]
+                            ? std::string()
+                            : base::SysNSStringToUTF8(item));
+    YieldToBrowser();
+  } else if (open) {
     NSString* path = nil;
     if (notchOpen && _browserPresented && args.count == 2) {
       auto target =
@@ -2547,27 +2569,9 @@ void NoteAssistMenuOpen(bool open);
             "/attention?attention_item=" +
             base::EscapeQueryParamValue(*target, /*use_plus=*/false));
       }
-    } else if (runsOpen && _panel.visible && args.count <= 1) {
-      NSString* item = base::apple::ObjCCast<NSString>(args[@"id"]);
-      if (args.count == 0) {
-        path = @"/coding-runs";
-      } else if (item) {
-        for (NSDictionary* run in _notchRuns) {
-          if ([run[@"id"] isEqualToString:item]) {
-            path =
-                [item isEqualToString:@"overflow"]
-                    ? @"/coding-runs"
-                    : base::SysUTF8ToNSString("/coding-runs?item=" +
-                                              base::EscapeQueryParamValue(
-                                                  base::SysNSStringToUTF8(item),
-                                                  /*use_plus=*/false));
-            break;
-          }
-        }
-      }
     } else if (inboxOpen && _panel.visible && args.count == 0) {
       path = @"/attention";
-    } else if (!notchOpen && !runsOpen && !inboxOpen && _panel.visible &&
+    } else if (!notchOpen && !inboxOpen && _panel.visible &&
                args.count == (_spec->kind == Kind::kOrb ? 0u : 1u)) {
       path = _spec->kind == Kind::kOrb
                  ? @"/home"
