@@ -28,6 +28,7 @@ WheelStripView::WheelStripView(ActionCallback action)
   message_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   message_->SetPaintToLayer();
   message_->layer()->SetFillsBoundsOpaquely(false);
+  message_->SetSubpixelRenderingEnabled(false);
   layout->SetFlexForView(message_, 1);
   button_ = AddChildView(std::make_unique<views::LabelButton>(
       base::BindRepeating(&WheelStripView::OnAction, base::Unretained(this)),

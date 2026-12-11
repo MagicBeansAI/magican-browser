@@ -3199,6 +3199,8 @@ void BrowserView::StartComposerAddressTravel() {
     composer_address_copy_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
     composer_address_copy_->SetPaintToLayer();
     composer_address_copy_->layer()->SetFillsBoundsOpaquely(false);
+    // Text on a transparent layer cannot use subpixel antialiasing.
+    composer_address_copy_->SetSubpixelRenderingEnabled(false);
   }
   composer_address_destination_ = end;
   composer_address_copy_->SetText(location->ComposerTopRowAddress());
