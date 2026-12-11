@@ -7,15 +7,15 @@
 
 #include <stdint.h>
 
+#include <array>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
-
-#include <functional>
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
@@ -35,6 +35,10 @@
 #include "services/network/public/cpp/simple_url_loader_stream_consumer.h"
 
 class Profile;
+
+namespace base {
+class FilePath;
+}  // namespace base
 
 namespace network {
 class SharedURLLoaderFactory;
@@ -156,13 +160,39 @@ class EmProfileService : public base::SupportsUserData::Data,
  private:
   explicit EmProfileService(Profile* profile);
 
-  struct BearerRead {
-    bool engine_refused = false;
-    GURL origin;
-    std::string token;
+  struct ReadContext {
+    ReadContext(std::string authority,
+                std::string principal,
+                std::string workspace,
+                uint64_t route_revision,
+                bool native_custody);
+    ReadContext(ReadContext&&);
+    ~ReadContext();
+
+    std::string authority;
+    std::string principal;
+    std::string workspace;
+    uint64_t route_revision;
+    bool native_custody;
+    bool operator==(const ReadContext&) const = default;
   };
 
-  static BearerRead ReadLoopbackBearer();
+  struct BearerRead {
+    BearerRead();
+    BearerRead(BearerRead&&);
+    ~BearerRead();
+
+    GURL origin;
+    std::string token;
+    std::array<uint8_t, 32> tag{};
+    base::Time expiry = base::Time::Max();
+  };
+
+  static BearerRead ReadLoopbackBearer(const base::FilePath& profile_path,
+                                       uint64_t route_revision,
+                                       bool native_custody);
+  bool ReadContextCurrent(const ReadContext& context) const;
+  bool CallerCurrent() const;
 
   struct RevokeInFlight {
     uint64_t id = 0;
@@ -170,10 +200,7 @@ class EmProfileService : public base::SupportsUserData::Data,
   };
 
   void RefreshSettings();
-  void OnBearer(uint64_t epoch,
-                std::string principal,
-                std::string workspace,
-                BearerRead read);
+  void OnBearer(uint64_t epoch, ReadContext context, BearerRead read);
   void StartSettingsGet(uint64_t epoch);
   void OnSettings(uint64_t epoch, std::optional<std::string> body);
   void OnStartup(uintptr_t profile_key, bool auth_lost);
@@ -181,7 +208,7 @@ class EmProfileService : public base::SupportsUserData::Data,
 
   void NoteOff();
   void LoseScope();
-  void CloseForAuthLoss();
+  void RecoverAfterStreamGap();
   void HoldForPendingRead();
   bool PageAdmitted(const QueuedMoment& item) const;
   bool SameDocument(const content::WeakDocumentPtr& left,
@@ -190,7 +217,6 @@ class EmProfileService : public base::SupportsUserData::Data,
   void DiscardQueue();
   void DiscardTabQueue(std::string_view tab_id);
   void WipeCaller();
-  void Install(Caller fresh);
   // When not forced, publish only a new capture gate, even between two
   // paused states. Other effects such as a loudness change force a notice.
   void Notify(bool force = true);
@@ -243,14 +269,14 @@ class EmProfileService : public base::SupportsUserData::Data,
   };
 
   Caller caller_;
-  bool caller_ready_ = false;
+  std::optional<ReadContext> caller_context_;
+  std::array<uint8_t, 32> caller_tag_{};
+  base::Time caller_expiry_;
   bool positive_ = false;
   bool had_positive_ = false;
   bool settings_in_flight_ = false;
   bool stream_live_ = false;
   bool stream_connecting_ = false;
-  GURL bound_origin_;
-  std::string bound_authority_;
   std::map<std::string, LivePage, std::less<>> pages_;
   std::map<std::string, content::WeakDocumentPtr, std::less<>>
       moment_documents_;
@@ -294,10 +320,6 @@ class EmProfileService : public base::SupportsUserData::Data,
 
   uint64_t stream_epoch_ = 0;
   uint64_t stream_bind_epoch_ = 0;
-  GURL stream_origin_;
-  std::string stream_authority_;
-  std::string stream_principal_;
-  std::string stream_workspace_;
   std::string stream_line_;
   std::string stream_event_;
   std::string stream_data_;
@@ -306,6 +328,8 @@ class EmProfileService : public base::SupportsUserData::Data,
 
   PrefChangeRegistrar prefs_;
   base::RepeatingCallbackList<void()> listeners_;
+  size_t reconnect_attempts_left_ = 0;
+  base::OneShotTimer reconnect_timer_;
   base::RepeatingTimer refresh_timer_;
   // Wakes Pump when an owned ambient body must wait out a later attempt.
   base::OneShotTimer ambient_wait_;

@@ -341,6 +341,32 @@ TEST_F(FeedFirstSessionTest, WriteFailureKeepsThePreviousRecordAndHidesTheView) 
   EXPECT_EQ(cipher.decrypts, 0);
 }
 
+TEST_F(FeedFirstSessionTest, LiveBearerTagChangesOnlyWithTheGrant) {
+  const auto first = crypto::hash::Sha256("first-test-session");
+  const auto next = crypto::hash::Sha256("next-test-session");
+  auto grant = Envelope();
+  grant.expiry = base::Time::Now() + base::Hours(1);
+
+  session_->NoteBearer(kProfile, "first-test-session");
+  EXPECT_FALSE(session_->MatchesSessionBearerTag(kProfile, first));
+  ASSERT_TRUE(Accept(grant));
+  const auto authority = session_->SessionAuthority(kProfile);
+  ASSERT_TRUE(authority);
+  EXPECT_TRUE(session_->MatchesSessionBearerTag(kProfile, first));
+  EXPECT_FALSE(session_->MatchesSessionBearerTag(kOtherProfile, first));
+
+  session_->NoteBearer(kProfile, "next-test-session");
+  EXPECT_FALSE(session_->MatchesSessionBearerTag(kProfile, next));
+  EXPECT_TRUE(session_->MatchesSessionBearerTag(kProfile, first));
+  ASSERT_TRUE(Accept(grant));
+  EXPECT_EQ(session_->SessionAuthority(kProfile), authority);
+  EXPECT_FALSE(session_->MatchesSessionBearerTag(kProfile, first));
+  EXPECT_TRUE(session_->MatchesSessionBearerTag(kProfile, next));
+
+  ASSERT_TRUE(session_->ConfirmRevocation(kProfile));
+  EXPECT_FALSE(session_->MatchesSessionBearerTag(kProfile, next));
+}
+
 TEST_F(FeedFirstSessionTest, LateGrantCannotRepublish) {
   EXPECT_TRUE(Accept(Envelope()));
   EXPECT_EQ(SavedTitle(Context()), kTitle);
