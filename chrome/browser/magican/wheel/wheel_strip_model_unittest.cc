@@ -79,6 +79,8 @@ TEST(WheelStripModelTest, HandBackAndResumeAreTheResumeCall) {
   WheelStripInput held = Driving();
   held.driver = WheelDriver::kYou;
   held.user_hold = true;
+  held.control_connected = true;
+  held.resume_available = true;
   const WheelStripDecision hand = DecideWheelStrip(held);
   EXPECT_EQ(hand.action, WheelStripAction::kHandBack);
   EXPECT_EQ(CallFor(hand), WheelStripCall::kResume);
@@ -88,6 +90,46 @@ TEST(WheelStripModelTest, HandBackAndResumeAreTheResumeCall) {
   const WheelStripDecision resume = DecideWheelStrip(held);
   EXPECT_EQ(resume.action, WheelStripAction::kResume);
   EXPECT_EQ(CallFor(resume), WheelStripCall::kResume);
+}
+
+TEST(WheelStripModelTest, HandBackWaitsForTheConnectionAndAcknowledgment) {
+  WheelStripInput input = Driving();
+  input.driver = WheelDriver::kYou;
+  input.user_hold = true;
+  input.resume_available = true;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
+
+  input.control_connected = true;
+  input.resume_pending = true;
+  const auto pending = DecideWheelStrip(input);
+  EXPECT_EQ(CallFor(pending), WheelStripCall::kNone);
+  EXPECT_EQ(pending.message, "Handing back to Magican…");
+
+  input.resume_pending = false;
+  input.resume_available = false;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
+
+  input.resume_available = true;
+  input.window_active = false;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
+
+  input.window_active = true;
+  input.tab_visible = false;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
+
+  input.tab_visible = true;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kResume);
+}
+
+TEST(WheelStripModelTest, SignInDirectsTheUserToTheExistingConfirmation) {
+  WheelStripInput input = Driving();
+  input.driver = WheelDriver::kNeedsYou;
+  input.sign_in_handoff = true;
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message,
+            "Finish signing in on this tab, then confirm in Attention");
+  EXPECT_EQ(decision.action, WheelStripAction::kNone);
+  EXPECT_EQ(CallFor(decision), WheelStripCall::kNone);
 }
 
 TEST(WheelStripModelTest, NeedsYouDoesNotTakeTheWheelOrShowTheGuard) {

@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STRIP_MODEL_H_
 #define CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STRIP_MODEL_H_
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -20,6 +21,15 @@ enum class WheelStripAction { kNone, kTakeOver, kHandBack, kResume };
 // makes none: Take over is not invoked when its preconditions fail.
 enum class WheelStripCall { kNone, kTakeOver, kResume };
 
+struct WheelStripTarget {
+  automation::TabKey tab;
+  uint64_t revision;
+  std::string lane;
+  std::string execution_id;
+
+  bool operator==(const WheelStripTarget&) const = default;
+};
+
 struct WheelStripInput {
   bool wheel_ui_enabled = false;
   bool provider_installed = false;
@@ -28,6 +38,10 @@ struct WheelStripInput {
   bool user_hold = false;
   bool window_active = false;
   bool tab_visible = false;
+  bool control_connected = false;
+  bool resume_available = false;
+  bool resume_pending = false;
+  bool sign_in_handoff = false;
   // Set only when the current lane status carries a submission request id.
   // needs_user and browser_handoff do not set this.
   std::optional<std::string> submission_request_id;

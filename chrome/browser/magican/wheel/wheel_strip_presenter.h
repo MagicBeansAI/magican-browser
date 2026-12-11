@@ -71,10 +71,12 @@ class WheelStripPresenter : public views::WidgetDelegate,
   std::unique_ptr<views::Widget> widget_;
   raw_ptr<WheelStripView> strip_ = nullptr;
   std::optional<automation::TabKey> tab_key_;
-  std::optional<std::string> lane_;
-  std::string execution_id_;
+  std::optional<WheelStripTarget> target_;
   WheelStripDecision decision_;
   std::unique_ptr<WheelStateObservation> wheel_watch_;
+  base::CallbackListSubscription control_connection_;
+  base::CallbackListSubscription window_activated_;
+  base::CallbackListSubscription window_deactivated_;
   base::WeakPtr<content::WebContents> foreign_contents_;
   base::CallbackListSubscription active_tab_subscription_;
   base::CallbackListSubscription foreign_subscription_;
