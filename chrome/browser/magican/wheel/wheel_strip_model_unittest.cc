@@ -28,6 +28,30 @@ TEST(WheelStripModelTest, HiddenWithoutPhase3OrAProvider) {
   EXPECT_FALSE(DecideWheelStrip(input).visible);
 }
 
+TEST(WheelStripModelTest, ForeignControlIsIndependentOfTheWheelProvider) {
+  WheelStripInput input;
+  input.wheel_ui_enabled = true;
+  input.foreign_control = true;
+  const auto notice = DecideWheelStrip(input);
+  EXPECT_TRUE(notice.visible);
+  EXPECT_TRUE(notice.foreign_control);
+  EXPECT_TRUE(notice.message.empty());
+  EXPECT_EQ(CallFor(notice), WheelStripCall::kNone);
+
+  input.wheel_ui_enabled = false;
+  EXPECT_FALSE(DecideWheelStrip(input).visible);
+}
+
+TEST(WheelStripModelTest, ForeignControlKeepsTheSubmissionGuard) {
+  WheelStripInput input = Driving();
+  input.foreign_control = true;
+  input.submission_request_id = "req-1";
+  const auto notice = DecideWheelStrip(input);
+  EXPECT_TRUE(notice.foreign_control);
+  EXPECT_TRUE(notice.guard);
+  EXPECT_EQ(CallFor(notice), WheelStripCall::kNone);
+}
+
 TEST(WheelStripModelTest, TakeOverCallsOnlyWhenTheWindowAndTabAreReady) {
   const WheelStripDecision ready = DecideWheelStrip(Driving());
   EXPECT_EQ(ready.action, WheelStripAction::kTakeOver);

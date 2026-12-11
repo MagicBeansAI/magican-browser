@@ -23,6 +23,7 @@ enum class WheelStripCall { kNone, kTakeOver, kResume };
 struct WheelStripInput {
   bool wheel_ui_enabled = false;
   bool provider_installed = false;
+  bool foreign_control = false;
   std::optional<WheelDriver> driver;
   bool user_hold = false;
   bool window_active = false;
@@ -35,6 +36,7 @@ struct WheelStripInput {
 struct WheelStripDecision {
   bool visible = false;
   bool guard = false;
+  bool foreign_control = false;
   std::optional<WheelDriver> driver;
   WheelStripAction action = WheelStripAction::kNone;
   bool action_enabled = false;
@@ -42,8 +44,8 @@ struct WheelStripDecision {
   std::string message;
 };
 
-// Phase 3 and an installed provider are required. The guard shares this
-// strip and wins: controls hide while a submission id is present.
+// Phase 3 enables the strip. Foreign control is an independent notice.
+// The provider is required for Wheel and submission guard controls.
 WheelStripDecision DecideWheelStrip(const WheelStripInput& input);
 
 inline WheelStripCall CallFor(const WheelStripDecision& decision) {

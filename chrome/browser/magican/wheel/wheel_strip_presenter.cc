@@ -9,21 +9,18 @@
 #include "base/functional/bind.h"
 #include "chrome/browser/magican/automation/automation_service.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/wheel/foreign_devtools_state.h"
 #include "chrome/browser/magican/wheel/wheel_controller.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/magican/wheel/wheel_strip_view.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/web_contents.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
 
 namespace magican::wheel {
-namespace {
-
-constexpr int kStripHeight = 36;
-
-}  // namespace
 
 WheelStripPresenter::WheelStripPresenter(BrowserWindowInterface* browser,
                                          views::View* anchor)
@@ -37,9 +34,19 @@ WheelStripPresenter::WheelStripPresenter(BrowserWindowInterface* browser,
   SetShowCloseButton(false);
   SetShowTitle(false);
   SetTitle(u"Wheel");
+  if (browser_) {
+    active_tab_subscription_ = browser_->RegisterActiveTabDidChange(
+        base::BindRepeating(
+            [](WheelStripPresenter* presenter, BrowserWindowInterface*) {
+              presenter->Refresh();
+            },
+            base::Unretained(this)));
+  }
 }
 
 WheelStripPresenter::~WheelStripPresenter() {
+  active_tab_subscription_ = {};
+  foreign_subscription_ = {};
   if (observing_status_) {
     if (automation::BrowserAutomationHost* host =
             automation::GetBrowserAutomationHost()) {
@@ -107,6 +114,21 @@ void WheelStripPresenter::WatchTab(automation::TabKey tab) {
                base::Unretained(this)));
 }
 
+bool WheelStripPresenter::WatchForeignControl(content::WebContents* contents) {
+  if (!contents || contents->IsBeingDestroyed()) {
+    foreign_subscription_ = {};
+    foreign_contents_.reset();
+    return false;
+  }
+  auto* state = ForeignDevToolsState::GetOrCreateForWebContents(contents);
+  if (foreign_contents_.get() != contents) {
+    foreign_subscription_ = state->RegisterChangedCallback(base::BindRepeating(
+        &WheelStripPresenter::Refresh, base::Unretained(this)));
+    foreign_contents_ = contents->GetWeakPtr();
+  }
+  return state->attached();
+}
+
 void WheelStripPresenter::OnWheelChanged() {
   Refresh();
 }
@@ -119,8 +141,10 @@ gfx::Rect WheelStripPresenter::StripBounds() const {
   if (toolbar.IsEmpty()) {
     return gfx::Rect();
   }
+  const int rows =
+      decision_.foreign_control && !decision_.message.empty() ? 2 : 1;
   return gfx::Rect(toolbar.x(), toolbar.bottom(), toolbar.width(),
-                   kStripHeight);
+                   rows * kWheelStripRowHeight);
 }
 
 void WheelStripPresenter::EnsureWidget() {
@@ -161,6 +185,8 @@ void WheelStripPresenter::Refresh() {
   execution_id_.clear();
   tabs::TabInterface* tab =
       browser_ ? browser_->GetActiveTabInterface() : nullptr;
+  input.foreign_control = WatchForeignControl(
+      input.wheel_ui_enabled && tab ? tab->GetContents() : nullptr);
   if (tab) {
     const automation::TabKey key = tab->GetHandle().raw_value();
     input.window_active = browser_->IsActive();

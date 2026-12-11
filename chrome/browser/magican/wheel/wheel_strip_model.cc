@@ -25,7 +25,12 @@ bool HasSubmissionId(const WheelStripInput& input) {
 
 WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
   WheelStripDecision decision;
-  if (!input.wheel_ui_enabled || !input.provider_installed) {
+  if (!input.wheel_ui_enabled) {
+    return decision;
+  }
+  decision.foreign_control = input.foreign_control;
+  decision.visible = input.foreign_control;
+  if (!input.provider_installed) {
     return decision;
   }
   const bool guard = HasSubmissionId(input);
