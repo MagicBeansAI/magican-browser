@@ -39,6 +39,8 @@ source_set("browser_ui") {
     "browser_ui.h",
     "everyday_magic_frames.cc",
     "everyday_magic_frames.h",
+    "magican_about_versions.cc",
+    "magican_about_versions.h",
   ]
   deps = [
     "//base",
@@ -50,6 +52,8 @@ source_set("browser_ui") {
     "//content/public/browser",
     "//content/public/common",
     "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
     "//services/network/public/mojom:mojom_content_security_policy",
     "//ui/base",
     "//url",
@@ -63,7 +67,10 @@ source_set("browser_ui") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "browser_ui_unittest.cc" ]
+  sources = [
+    "browser_ui_unittest.cc",
+    "magican_about_versions_unittest.cc",
+  ]
   deps = [
     ":browser_ui",
     "//base",

@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_BROWSER_UI_BROWSER_UI_H_
 #define CHROME_BROWSER_MAGICAN_BROWSER_UI_BROWSER_UI_H_
 
+#include <string>
 #include <string_view>
 
 #include "content/public/browser/webui_config.h"
@@ -26,6 +27,11 @@ bool IsEverydayMagicEarDocument(const content::WebContents& contents);
 // Resolve packaged assets and SPA routes. API and generated asset misses
 // fail. Standalone Everyday Magic frame routes bypass the asset index.
 std::string_view ResolveAssetPath(std::string_view path, bool asset_exists);
+
+// Contents of magican-version.txt in the packaged UI, or empty when this
+// browser has no packaged copy. The UI build writes that file from the same
+// package version it bakes into the app.
+std::string ReadPackagedUiVersion();
 
 // Untrusted: no WebUI bindings, so the packaged app keeps network access.
 class BrowserUI : public ui::UntrustedWebUIController {

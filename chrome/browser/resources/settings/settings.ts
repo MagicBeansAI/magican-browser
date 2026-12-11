@@ -54,7 +54,7 @@ export {SettingsToggleButtonElement} from './controls/settings_toggle_button.js'
 export {ABOUT_PAGE_PRIVACY_POLICY_URL} from './about_page/about_page.js';
 // </if>
 export {AboutPageBrowserProxyImpl, UpdateStatus} from './about_page/about_page_browser_proxy.js';
-export type {AboutPageBrowserProxy} from './about_page/about_page_browser_proxy.js';
+export type {AboutPageBrowserProxy, MagicanVersions} from './about_page/about_page_browser_proxy.js';
 // <if expr="_google_chrome and is_macosx">
 export type {PromoteUpdaterStatus} from './about_page/about_page_browser_proxy.js';
 // </if>

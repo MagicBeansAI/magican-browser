@@ -186,6 +186,14 @@ class Assets {
 
   const std::string& script_sources() const { return script_sources_; }
 
+  std::string VersionFile() const {
+    auto data = Read("magican-version.txt");
+    if (!data) {
+      return {};
+    }
+    return std::string(base::as_string_view(base::span(*data)));
+  }
+
  private:
   scoped_refptr<base::RefCountedMemory> bytes_;
   base::DictValue index_;
@@ -196,6 +204,14 @@ const Assets& GetAssets() {
   static const base::NoDestructor<Assets> assets;
   return *assets;
 }
+
+}  // namespace
+
+std::string ReadPackagedUiVersion() {
+  return GetAssets().VersionFile();
+}
+
+namespace {
 
 class BrowserAppSource final : public content::URLDataSource {
  public:

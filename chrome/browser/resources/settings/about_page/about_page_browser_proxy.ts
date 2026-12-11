@@ -7,6 +7,10 @@
  * the browser.
  */
 
+// <if expr="is_macosx or is_linux">
+import {sendWithPromise} from 'chrome://resources/js/cr.js';
+// </if>
+
 /**
  * Enumeration of all possible update statuses. The string literals must match
  * the ones defined at |AboutHandler::UpdateStatusToString|.
@@ -43,6 +47,14 @@ export interface UpdateStatusChangedEvent {
   size?: string;
 }
 
+/**
+ * Magican UI, engine, and build. An empty string means that part is unknown.
+ */
+export interface MagicanVersions {
+  ui: string;
+  engine: string;
+  build: string;
+}
 
 export interface AboutPageBrowserProxy {
   /**
@@ -58,6 +70,13 @@ export interface AboutPageBrowserProxy {
 
   /** Opens the help page. */
   openHelpPage(): void;
+
+  // <if expr="is_macosx or is_linux">
+  /**
+   * Magican UI, engine, and build. An empty string means that part is unknown.
+   */
+  getMagicanVersions(): Promise<MagicanVersions>;
+  // </if>
 
   // <if expr="_google_chrome">
   /**
@@ -93,6 +112,12 @@ export class AboutPageBrowserProxyImpl implements AboutPageBrowserProxy {
   openHelpPage() {
     chrome.send('openHelpPage');
   }
+
+  // <if expr="is_macosx or is_linux">
+  getMagicanVersions(): Promise<MagicanVersions> {
+    return sendWithPromise<MagicanVersions>('getMagicanVersions');
+  }
+  // </if>
 
   // <if expr="_google_chrome">
   openFeedbackDialog() {
