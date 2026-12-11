@@ -74,7 +74,16 @@ struct OrbMachineDeleter {
 
 namespace {
 
-enum class Kind { kHud, kDraw, kAssist, kNotify, kPicker, kOrb, kAttention };
+enum class Kind {
+  kHud,
+  kDraw,
+  kAssist,
+  kNotify,
+  kPicker,
+  kOrb,
+  kAttention,
+  kComposer,
+};
 
 struct SurfaceSpec {
   Kind kind;
@@ -96,6 +105,8 @@ const SurfaceSpec kSurfaces[] = {
     {Kind::kAttention, @"notch-attention",
      @"/attention?native_attention=1&notch_attention=1", NSStatusWindowLevel,
      true},
+    {Kind::kComposer, @"desktop-composer", @"/composer", NSFloatingWindowLevel,
+     true},
 };
 
 constexpr NSInteger kDrawBlackboardSeconds = 15;
@@ -104,6 +115,8 @@ constexpr CGFloat kOrbHeight = 106;
 constexpr CGFloat kOrbDrawerWidth = 424;
 constexpr CGFloat kOrbInboxMinHeight = 272;
 constexpr CGFloat kOrbInboxMaxHeight = 560;
+constexpr CGFloat kComposerRestingWidth = 680;
+constexpr CGFloat kComposerExpandedWidth = 720;
 NSString* const kInvokeHandler = @"desktopSurface";
 
 NSNumber* FiniteNumber(id value) {
@@ -213,6 +226,12 @@ NSRect FrameFor(const SurfaceSpec& surface,
                    NSMakePoint(NSMaxX(frame) - kOrbWidth,
                                station_top - kOrbHeight),
                    NSMakeSize(kOrbWidth, kOrbHeight));
+    case Kind::kComposer: {
+      const CGFloat width =
+          expanded ? kComposerExpandedWidth : kComposerRestingWidth;
+      return Centered(work, std::min(NSWidth(work), width),
+                      std::min(NSHeight(work), notify_height));
+    }
     case Kind::kAttention: {
       const NSSize size = NSMakeSize(480, 640);
       return FitAt(work,
@@ -281,6 +300,7 @@ NSArray<NSString*>* EventNames(Kind kind) {
         @"notch://runs-select"
       ];
     case Kind::kAttention:
+    case Kind::kComposer:
       return @[];
   }
 }
@@ -604,6 +624,7 @@ void NoteAssistMenuOpen(bool open);
   NSRect _initialScreenFrame;
   CGFloat _initialScreenScale;
   CGFloat _notifyHeight;
+  std::optional<CGFloat> _composerHeight;
   BOOL _expanded;
   BOOL _committed;
   BOOL _wantsVisible;
@@ -821,7 +842,8 @@ void NoteAssistMenuOpen(bool open);
   if ([_view respondsToSelector:@selector(_setDrawsBackground:)]) {
     [_view _setDrawsBackground:NO];
   }
-  if (spec.kind == Kind::kOrb || spec.kind == Kind::kAttention) {
+  if (spec.kind == Kind::kOrb || spec.kind == Kind::kAttention ||
+      spec.kind == Kind::kComposer) {
     _view.underPageBackgroundColor = NSColor.clearColor;
   }
   if (spec.kind == Kind::kNotify) {
@@ -840,6 +862,9 @@ void NoteAssistMenuOpen(bool open);
       nonactivatingPanelWithContentRect:FrameFor(spec, screen, false, 1,
                                                  _anchor)];
   _panel.admitsKey = spec.key;
+  if (spec.kind == Kind::kComposer) {
+    _panel.becomesKeyOnlyIfNeeded = NO;
+  }
   _panel.delegate = self;
   _panel.contentView = _view;
   _panel.opaque = NO;
@@ -850,7 +875,8 @@ void NoteAssistMenuOpen(bool open);
   _panel.hidesOnDeactivate = NO;
   _panel.ignoresMouseEvents =
       spec.kind == Kind::kDraw || spec.kind == Kind::kNotify;
-  if (spec.kind == Kind::kOrb || spec.kind == Kind::kAttention) {
+  if (spec.kind == Kind::kOrb || spec.kind == Kind::kAttention ||
+      spec.kind == Kind::kComposer) {
     _panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
                                 NSWindowCollectionBehaviorFullScreenAuxiliary |
                                 NSWindowCollectionBehaviorStationary |
@@ -1189,14 +1215,16 @@ void NoteAssistMenuOpen(bool open);
     return;
   }
   _wantsVisible = YES;
-  if (!_committed || _disposed) {
+  if (!_committed || _disposed ||
+      (_spec->kind == Kind::kComposer && !_composerHeight)) {
     return;
   }
   _panel.level = _spec->kind == Kind::kHud && _expanded ? NSNormalWindowLevel
                                                         : _spec->level;
   if (_spec->kind == Kind::kNotify) {
     (void)magican::helpers::HelperNotifications(_panel).SetVisible(true);
-  } else if (_spec->kind == Kind::kHud || _spec->kind == Kind::kPicker) {
+  } else if (_spec->kind == Kind::kHud || _spec->kind == Kind::kPicker ||
+             _spec->kind == Kind::kComposer) {
     [_panel makeKeyAndOrderFront:nil];
   } else {
     [_panel orderFrontRegardless];
@@ -1416,6 +1444,11 @@ void NoteAssistMenuOpen(bool open);
 - (void)webView:(WKWebView*)view
     didStartProvisionalNavigation:(WKNavigation*)navigation {
   _committed = NO;
+  if (_spec->kind == Kind::kComposer) {
+    _composerHeight.reset();
+    [_panel orderOut:nil];
+    [self setSurfaceState:@"pending"];
+  }
   [self releaseTutorAudioFocus];
   [_subscriptions removeAllObjects];
   if (_spec->kind == Kind::kNotify) {
@@ -2308,6 +2341,37 @@ void NoteAssistMenuOpen(bool open);
         return @[];
       }
       break;
+    case Kind::kComposer: {
+      if (!_browserPresented || !_wantsVisible) {
+        break;
+      }
+      if ([command isEqualToString:@"composer_dismiss"] && args.count == 0) {
+        _browserPresented = NO;
+        [self hide];
+        return NSNull.null;
+      }
+      if (![command isEqualToString:@"composer_layout"] || args.count != 2) {
+        break;
+      }
+      NSNumber* height = FiniteNumber(args[@"height"]);
+      NSNumber* expanded = ReadBoolean(args[@"expanded"]);
+      if (!height || !expanded || height.doubleValue < 1 ||
+          height.doubleValue > 16384) {
+        break;
+      }
+      const bool needs_first_paint = !_composerHeight.has_value();
+      _composerHeight = std::ceil(height.doubleValue);
+      _expanded = expanded.boolValue;
+      const NSRect frame =
+          FrameFor(*_spec, _screen, _expanded, *_composerHeight, _anchor);
+      if (!NSEqualRects(frame, _panel.frame)) {
+        [_panel setFrame:frame display:YES];
+      }
+      if (needs_first_paint) {
+        [self show];
+      }
+      return NSNull.null;
+    }
     case Kind::kAttention:
       if (([command isEqualToString:@"plugin:window|close"] &&
            [window_label isEqualToString:_spec->label]) ||

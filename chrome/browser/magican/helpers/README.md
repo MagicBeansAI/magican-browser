@@ -122,6 +122,11 @@ accepts the window's local lifecycle commands and event subscriptions.
 The package blocks network requests, child frames, WebKit media capture and
 file panels. The browser owns backend calls and credentials.
 
+The `desktop-composer` development checkpoint renders the signed `/composer`
+document. It centres the panel on the selected display and waits for the page's
+first layout report before showing it. The preview is for geometry, theme and
+keyboard dismissal. The shipped quick box and the orb still own live actions.
+
 ### Window messages
 
 These are requests on the authenticated browser-to-helper channel. Each
