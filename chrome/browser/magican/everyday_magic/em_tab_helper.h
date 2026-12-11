@@ -81,7 +81,9 @@ class EmTabHelper : public content::WebContentsObserver,
   void Unwatch();
   void PublishPage();
   void CancelInputAttribution();
-  void OpenSelectCredit(content::RenderFrameHost* frame);
+  void BindSelectCredit(content::RenderFrameHost* frame);
+  void StartSelectCredit();
+  void ScheduleSelection();
   void CloseSelectCredit();
   void OpenScrollCredit(content::RenderFrameHost* frame);
   void CloseScrollCredit();
@@ -163,6 +165,7 @@ class EmTabHelper : public content::WebContentsObserver,
   bool have_sample_ = false;
   bool committed_public_network_ = false;
   bool select_credit_open_ = false;
+  bool selecting_with_mouse_ = false;
   bool select_change_credited_ = false;
   bool scroll_credit_open_ = false;
   bool scroll_credit_has_baseline_ = false;
@@ -176,7 +179,6 @@ class EmTabHelper : public content::WebContentsObserver,
   base::TimeTicks last_select_;
   base::TimeTicks select_credit_until_;
   base::TimeTicks scroll_credit_until_;
-  base::TimeTicks pending_selection_at_;
   std::string last_prefix_;
   std::string pending_selection_;
   content::GlobalRenderFrameHostId input_frame_;

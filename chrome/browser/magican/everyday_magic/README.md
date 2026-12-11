@@ -49,6 +49,10 @@ hostname of `localhost`, a missing bearer, or an empty scope stays off.
 Remote, dev-preview, and container engines are not called. Issuing that
 session is unchanged.
 
+The browser's effective Everyday Magic preference gates capture. Turning it
+off disarms the detectors, discards queued uploads and revokes in-flight work.
+The command-line override follows the same precedence as the browser host.
+
 The browser side is macOS and Linux. The renderer agent is built on every
 desktop so the mojom exists there, and nothing on Windows or ChromeOS arms it.
 
@@ -78,7 +82,9 @@ geometry and, when asked, whether the selection is private. It does not
 collect page text for a dwell or an article-done, and it does not
 authorize a moment. A selection must sit still for about 450ms, the focused
 element must not be a typing control, and the renderer must answer that the
-selection is not private. The renderer can still answer private=false. That
+selection is not private. A primary-widget drag starts its 1.5-second
+selection credit at mouse-up, after a matching left-button press. Frames on
+other widgets do not make the primary widget ambiguous. The renderer can still answer private=false. That
 is a known limit. DevTools input that the browser forwards as a
 browser-sourced event can still look like a user. `SimulateUserInteraction`
 does not. A same-process subframe that shares the primary widget does not

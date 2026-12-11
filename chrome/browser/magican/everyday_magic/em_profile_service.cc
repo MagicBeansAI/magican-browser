@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/magican/common/automation_link.h"
@@ -18,6 +19,7 @@
 #include "chrome/browser/magican/everyday_magic/em_switch.h"
 #include "chrome/browser/magican/everyday_magic/em_text.h"
 #include "chrome/browser/magican/everyday_magic/em_url.h"
+#include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
@@ -184,6 +186,9 @@ EmProfileService::EmProfileService(Profile* profile)
       profile_key_(reinterpret_cast<uintptr_t>(profile)) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   prefs_.Init(profile_->GetPrefs());
+  prefs_.Add(prefs::kMagicanEverydayMagicEnabled,
+             base::BindRepeating(&EmProfileService::OnPrefsChanged,
+                                 base::Unretained(this)));
   prefs_.Add(prefs::kMagicanEmDeniedHosts,
              base::BindRepeating(&EmProfileService::OnPrefsChanged,
                                  base::Unretained(this)));
@@ -215,7 +220,8 @@ EmProfileService::~EmProfileService() {
 
 bool EmProfileService::CaptureEnabled() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!positive_ || settings_in_flight_ || !stream_live_ || !caller_ready_ ||
+  if (!everyday_magic::IsEnabled(profile_) || !positive_ ||
+      settings_in_flight_ || !stream_live_ || !caller_ready_ ||
       bound_origin_ != caller_.origin) {
     return false;
   }
@@ -406,6 +412,11 @@ void EmProfileService::DropQueued(std::string_view tab_id) {
 void EmProfileService::RefreshSettings() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const uint64_t epoch = ++read_epoch_;
+  if (!everyday_magic::IsEnabled(profile_)) {
+    VLOG(1) << "EM capture paused: browser_off";
+    NoteOff();
+    return;
+  }
   const std::optional<startup::Scope> scope =
       startup::GetStartupSession().VerifiedScope(profile_key_);
   if (!scope) {
@@ -587,7 +598,10 @@ void EmProfileService::OnStartup(uintptr_t profile_key, bool auth_lost) {
 
 void EmProfileService::OnPrefsChanged(const std::string& pref) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  (void)pref;
+  if (pref == prefs::kMagicanEverydayMagicEnabled) {
+    RefreshSettings();
+    return;
+  }
   Notify();
 }
 

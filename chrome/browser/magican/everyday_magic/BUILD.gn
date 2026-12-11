@@ -50,6 +50,7 @@ source_set("everyday_magic") {
     "//mojo/public/cpp/bindings",
   ]
   deps = [
+    ":enabled",
     "//chrome/browser/magican/common",
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/credential:credential",

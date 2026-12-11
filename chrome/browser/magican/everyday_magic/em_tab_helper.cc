@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -29,6 +30,7 @@
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/input/web_keyboard_event.h"
+#include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "ui/base/ime/text_input_type.h"
 #include "url/origin.h"
 
@@ -48,6 +50,7 @@ std::string DocumentKey(const content::RenderFrameHost* frame) {
 // geometry sample, short enough that a later DOM or script change is a
 // different event.
 constexpr base::TimeDelta kActionCredit = base::Milliseconds(1500);
+constexpr base::TimeDelta kSelectionSettle = base::Milliseconds(450);
 
 // Process attribution is not user intent. DevTools forwards input as
 // kBrowser and sets kFromDebugger. Magican synthesis, cursor-relative
@@ -82,10 +85,14 @@ bool PrimaryIsSoleFrame(content::WebContents* contents) {
   if (!primary) {
     return false;
   }
+  const auto* widget = primary->GetRenderWidgetHost();
+  if (!widget) {
+    return false;
+  }
   bool sole = true;
   primary->ForEachRenderFrameHostWithAction(
       [&](content::RenderFrameHost* host) {
-        if (host != primary) {
+        if (host != primary && host->GetRenderWidgetHost() == widget) {
           sole = false;
           return content::RenderFrameHost::FrameIterationAction::kStop;
         }
@@ -503,25 +510,36 @@ void EmTabHelper::CancelInputAttribution() {
   CloseScrollCredit();
 }
 
-void EmTabHelper::OpenSelectCredit(content::RenderFrameHost* frame) {
-  if (!frame) {
-    CloseSelectCredit();
-    return;
-  }
+void EmTabHelper::BindSelectCredit(content::RenderFrameHost* frame) {
+  DCHECK(frame);
   select_credit_open_ = true;
-  select_change_credited_ = false;
-  select_credit_until_ = base::TimeTicks::Now() + kActionCredit;
   select_credit_frame_ = frame->GetGlobalId();
   select_credit_document_ = frame->GetWeakDocumentPtr();
+}
+
+void EmTabHelper::StartSelectCredit() {
+  selecting_with_mouse_ = false;
+  select_credit_until_ = base::TimeTicks::Now() + kActionCredit;
+  if (!pending_selection_.empty()) {
+    ScheduleSelection();
+  }
+}
+
+void EmTabHelper::ScheduleSelection() {
+  const uint64_t epoch = ++selection_epoch_;
+  selection_timer_.Start(
+      FROM_HERE, kSelectionSettle,
+      base::BindOnce(&EmTabHelper::MaybeSendSelection, weak_factory_.GetWeakPtr(),
+                     epoch));
 }
 
 void EmTabHelper::CloseSelectCredit() {
   selection_timer_.Stop();
   ++selection_epoch_;
   Wipe(&pending_selection_);
-  pending_selection_at_ = base::TimeTicks();
   pending_selection_frame_ = content::GlobalRenderFrameHostId();
   select_credit_open_ = false;
+  selecting_with_mouse_ = false;
   select_change_credited_ = false;
   select_credit_until_ = base::TimeTicks();
   select_credit_frame_ = content::GlobalRenderFrameHostId();
@@ -803,7 +821,8 @@ void EmTabHelper::OnInputEvent(const content::RenderWidgetHost& host,
     if (IsSelectKey(key) && SelectionAllowed(frame)) {
       CloseScrollCredit();
       CloseSelectCredit();
-      OpenSelectCredit(frame);
+      BindSelectCredit(frame);
+      StartSelectCredit();
       return;
     }
     if (IsScrollKey(key) && SelectionAllowed(frame)) {
@@ -819,17 +838,35 @@ void EmTabHelper::OnInputEvent(const content::RenderWidgetHost& host,
   // Pointer, wheel, gesture, and touch are a renderer hit-test. Admit them
   // only when this primary frame is the only frame on the widget.
   if (!sole) {
+    if (type == blink::WebInputEvent::Type::kMouseDown) {
+      VLOG(1) << "EM selection dropped: ambiguous_widget";
+    }
+    CloseSelectCredit();
     return;
   }
-  if (type == blink::WebInputEvent::Type::kMouseDown) {
+  if (type == blink::WebInputEvent::Type::kMouseDown ||
+      type == blink::WebInputEvent::Type::kMouseUp) {
+    const auto& mouse = static_cast<const blink::WebMouseEvent&>(event);
+    if (type == blink::WebInputEvent::Type::kMouseUp) {
+      if (mouse.button == blink::WebMouseEvent::Button::kLeft &&
+          selecting_with_mouse_ && SelectCreditMatches(frame) &&
+          (!focused || focused_primary) &&
+          SelectionAllowed(frame)) {
+        last_input_ = base::TimeTicks::Now();
+        StartSelectCredit();
+      } else if (selecting_with_mouse_) {
+        CloseSelectCredit();
+      }
+      return;
+    }
     last_input_ = base::TimeTicks::Now();
     input_frame_ = frame->GetGlobalId();
     CloseScrollCredit();
-    if (SelectionAllowed(frame)) {
-      CloseSelectCredit();
-      OpenSelectCredit(frame);
-    } else {
-      CloseSelectCredit();
+    CloseSelectCredit();
+    if (mouse.button == blink::WebMouseEvent::Button::kLeft &&
+        SelectionAllowed(frame)) {
+      BindSelectCredit(frame);
+      selecting_with_mouse_ = true;
     }
     return;
   }
@@ -987,24 +1024,25 @@ void EmTabHelper::OnTextSelectionChanged(
     ++selection_epoch_;
     Wipe(&pending_selection_);
     Wipe(&utf8);
-    pending_selection_at_ = base::TimeTicks();
     pending_selection_frame_ = content::GlobalRenderFrameHostId();
     return;
   }
-  if (!AcceptingReports() || !SelectCreditLive(render_frame_host) ||
+  const bool attributable =
+      selecting_with_mouse_ ? SelectCreditMatches(render_frame_host)
+                            : SelectCreditLive(render_frame_host);
+  if (!AcceptingReports() || !attributable ||
       !SelectionAllowed(render_frame_host)) {
+    VLOG(1) << "EM selection dropped: selection_not_admitted";
     Wipe(&utf8);
     CloseSelectCredit();
     return;
   }
+  Wipe(&pending_selection_);
   pending_selection_ = std::move(utf8);
   pending_selection_frame_ = render_frame_host->GetGlobalId();
-  pending_selection_at_ = base::TimeTicks::Now();
-  const uint64_t epoch = ++selection_epoch_;
-  selection_timer_.Start(
-      FROM_HERE, base::Milliseconds(450),
-      base::BindOnce(&EmTabHelper::MaybeSendSelection, weak_factory_.GetWeakPtr(),
-                     epoch));
+  if (!selecting_with_mouse_) {
+    ScheduleSelection();
+  }
 }
 
 void EmTabHelper::MaybeSendSelection(uint64_t epoch) {
@@ -1016,6 +1054,7 @@ void EmTabHelper::MaybeSendSelection(uint64_t epoch) {
   if (!frame || !AcceptingReports() || !SelectCreditLive(frame) ||
       frame->GetGlobalId() != pending_selection_frame_ ||
       !SelectionAllowed(frame) || !agent_.is_bound()) {
+    VLOG(1) << "EM selection dropped: credit_or_document_changed";
     CloseSelectCredit();
     return;
   }
@@ -1041,12 +1080,15 @@ void EmTabHelper::OnSelectionPrivate(uint64_t epoch, bool is_private) {
                     frame->GetGlobalId() == pending_selection_frame_;
   if (is_private || text.empty() || !held || !AcceptingReports() ||
       !SelectionAllowed(frame)) {
+    VLOG(1) << (is_private ? "EM selection dropped: private"
+                            : "EM selection dropped: stale_selection");
     Wipe(&text);
     CloseSelectCredit();
     return;
   }
   std::optional<std::string> url = CurrentSanitized();
   if (!url) {
+    VLOG(1) << "EM selection dropped: url_not_admitted";
     Wipe(&text);
     CloseSelectCredit();
     Recheck();
@@ -1057,6 +1099,7 @@ void EmTabHelper::OnSelectionPrivate(uint64_t epoch, bool is_private) {
       &last_prefix_);
   Wipe(&text);
   if (!selection) {
+    VLOG(1) << "EM selection dropped: short_or_duplicate";
     CloseSelectCredit();
     return;
   }
@@ -1068,7 +1111,9 @@ void EmTabHelper::OnSelectionPrivate(uint64_t epoch, bool is_private) {
   draft.url = std::move(*url);
   draft.title = PageTitle();
   draft.selection = std::move(*selection);
-  Send(std::move(draft));
+  if (!Send(std::move(draft))) {
+    VLOG(1) << "EM selection dropped: enqueue_refused";
+  }
   CloseSelectCredit();
 }
 
