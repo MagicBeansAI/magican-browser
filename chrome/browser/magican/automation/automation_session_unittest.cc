@@ -86,6 +86,9 @@ class FakeHost : public AutomationHost {
   bool KeepWheelHeldTab(TabKey tab) const override {
     return wheel_holds.contains(tab);
   }
+  bool IsTabVisible(TabKey tab) const override {
+    return visible_tabs.contains(tab);
+  }
   std::string BrowserProduct() override { return "Magican/1.0"; }
   std::vector<TabTarget> ListTabs() override {
     std::vector<TabTarget> tabs;
@@ -246,6 +249,7 @@ class FakeHost : public AutomationHost {
 
   std::map<TabKey, std::optional<uint64_t>> wheel_revisions;
   std::set<TabKey> wheel_holds;
+  std::set<TabKey> visible_tabs;
 
   bool ContextualAssistAvailable() override { return assist_available; }
   bool SetSyncEndpoint(std::string_view origin,
@@ -2711,6 +2715,26 @@ TEST_F(MagicanAutomationSessionTest, AttachRepliesThenEmitsAttachedEvent) {
                  "Page.enable", "Target.setAutoAttach",
                  "Emulation.setFocusEmulationEnabled",
                  "Page.setWebLifecycleState"}),
+            methods);
+}
+
+// A visible lane tab (the stage presenter) must not get the lifecycle nudge:
+// content DCHECKs on SetPageFrozen for a visible page, even when unfreezing.
+TEST_F(MagicanAutomationSessionTest, VisibleLaneTabSkipsLifecycleState) {
+  host_.AddTab(1, "https://a.example/");
+  host_.visible_tabs.insert(1);
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  ASSERT_FALSE(AttachTo("T1").empty());
+  ASSERT_EQ(1u, host_.channels.size());
+  std::vector<std::string> methods;
+  for (const base::DictValue& sent : host_.channels[0]->sent) {
+    methods.push_back(*sent.FindString("method"));
+  }
+  EXPECT_EQ(std::vector<std::string>(
+                {"Network.enable", "Runtime.enable", "DOM.enable",
+                 "Page.enable", "Target.setAutoAttach",
+                 "Emulation.setFocusEmulationEnabled"}),
             methods);
 }
 

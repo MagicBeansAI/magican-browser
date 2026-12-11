@@ -322,6 +322,10 @@ std::optional<uint64_t> AutomationHost::WheelMutationRevision(
   return 0;
 }
 
+bool AutomationHost::IsTabVisible(TabKey tab) const {
+  return false;
+}
+
 bool AutomationHost::TablessAvailable() const {
   return false;
 }
@@ -1648,6 +1652,13 @@ void AutomationSession::SendInternal(Attachment& attachment,
                                      std::string_view method,
                                      base::DictValue params,
                                      const std::string* child_session_id) {
+  // A visible tab (e.g. the stage presenter) is never frozen, and content
+  // DCHECKs on any SetPageFrozen for it; the lifecycle nudge is only for
+  // background task tabs. Checked at send time so deferred replays agree.
+  if (method == "Page.setWebLifecycleState" &&
+      host_->IsTabVisible(attachment.target.tab)) {
+    return;
+  }
   if (!IsAllowedUnderUserControl(method) &&
       (host_->registry().GetControl(attachment.target.tab) == Control::kUser ||
        (lane_ && (!LaneStillOwns(attachment) ||

@@ -111,6 +111,9 @@ class AutomationHost {
   // nullopt refuses a scoped mutation; zero preserves the legacy path when
   // Wheel is disabled. A changed revision invalidates a reservation.
   virtual std::optional<uint64_t> WheelMutationRevision(TabKey tab) const;
+  // True while the tab is on screen. Content forbids freezing or unfreezing a
+  // visible page, so the lane bootstrap skips Page.setWebLifecycleState then.
+  virtual bool IsTabVisible(TabKey tab) const;
   // Closing a run hands tabs actually taken by the user back to them.
   virtual bool KeepWheelHeldTab(TabKey tab) const;
   // "<product>/<version>" for the hello reply.
