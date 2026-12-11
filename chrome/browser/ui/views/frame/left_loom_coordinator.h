@@ -27,6 +27,7 @@ class LeftLoomCoordinator {
 
   void SetTabsEnabled(bool enabled, bool tabs_prefer_collapsed);
   void SetLoomAvailable(bool available, bool tabs_prefer_collapsed);
+  void SetLoomLoading(bool loading) { loom_loading_ = loading; }
   void RequestTabsCollapse(bool collapse);
   void RequestLoomExpansion(bool expanded);
   void SetPreferredWidth(int width);
@@ -62,6 +63,7 @@ class LeftLoomCoordinator {
  private:
   Dock dock_ = Dock::kNone;
   bool loom_available_ = false;
+  bool loom_loading_ = false;
   bool tabs_enabled_ = false;
   bool loom_peeking_ = false;
   bool thread_on_left_ = false;

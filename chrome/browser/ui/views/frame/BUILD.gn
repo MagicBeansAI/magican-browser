@@ -770,14 +770,20 @@ source_set("left_loom_web_view") {
     "//base",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/color:color_headers",
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/views/side_panel",
     "//chrome/common",
     "//chrome/common:magican_ui_origin",
+    "//components/vector_icons",
     "//content/public/browser",
+    "//skia",
     "//ui/base",
     "//ui/base/metadata",
+    "//ui/color",
+    "//ui/gfx",
+    "//ui/views",
     "//url",
   ]
 
@@ -2341,6 +2347,7 @@ source_set("browser_tests") {
 
   if (is_mac || is_linux) {
     deps += [
+      ":left_loom_web_view",
       "//chrome/browser/ui:browser_element_identifiers",
       "//ui/views:test_support",
     ]

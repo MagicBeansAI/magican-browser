@@ -14,13 +14,17 @@
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/strings/escape.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -28,6 +32,7 @@
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
@@ -36,9 +41,15 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/color/color_provider.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/image/image_skia.h"
+#include "ui/gfx/paint_vector_icon.h"
+#include "ui/views/controls/native/native_view_host.h"
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
 
@@ -83,6 +94,12 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
       BrowserWindowInterface& browser,
       base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event);
   ~LeftLoomWebView() override;
+
+  void BeginLoading();
+  bool show_loading_skeleton_for_testing() const {
+    return show_loading_skeleton_;
+  }
+  void OnPaint(gfx::Canvas* canvas) override;
 
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void PrimaryMainFrameRenderProcessGone(
@@ -129,6 +146,11 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
       bool* was_blocked) override;
 
  private:
+  void StopLoading();
+  void RevealDocument();
+  void SetDocumentVisible(bool visible);
+  void ShowLoadingSkeleton();
+
   class ActiveTabObserver : public content::WebContentsObserver {
    public:
     explicit ActiveTabObserver(LeftLoomWebView& owner);
@@ -275,6 +297,9 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
   base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event_;
   std::optional<bool> document_docked_;
   uint64_t publish_generation_ = 0;
+  base::TimeTicks load_started_;
+  base::OneShotTimer loading_skeleton_timer_;
+  bool show_loading_skeleton_ = false;
   ActiveTabObserver active_tab_observer_{*this};
   base::WeakPtrFactory<LeftLoomWebView> weak_factory_{this};
 };
@@ -299,21 +324,99 @@ LeftLoomWebView::~LeftLoomWebView() {
   }
 }
 
+void LeftLoomWebView::BeginLoading() {
+  SetDocumentVisible(false);
+  if (!load_started_.is_null()) {
+    return;
+  }
+  load_started_ = base::TimeTicks::Now();
+  loading_skeleton_timer_.Start(
+      FROM_HERE, base::Seconds(3),
+      base::BindOnce(&LeftLoomWebView::ShowLoadingSkeleton,
+                     weak_factory_.GetWeakPtr()));
+  on_event_.Run(LeftLoomDocumentEvent::kLoading);
+}
+
+void LeftLoomWebView::StopLoading() {
+  load_started_ = base::TimeTicks();
+  loading_skeleton_timer_.Stop();
+  if (show_loading_skeleton_) {
+    show_loading_skeleton_ = false;
+    SchedulePaint();
+  }
+}
+
+void LeftLoomWebView::ShowLoadingSkeleton() {
+  show_loading_skeleton_ = true;
+  SchedulePaint();
+}
+
+void LeftLoomWebView::OnPaint(gfx::Canvas* canvas) {
+  views::WebView::OnPaint(canvas);
+  const auto* colors = GetColorProvider();
+  if (!show_loading_skeleton_ || !colors) {
+    return;
+  }
+  constexpr int kIconSize = 18;
+  constexpr int kStep = 36;
+  const int x = (width() - kIconSize) / 2;
+  const SkColor color = colors->GetColor(kColorToolbarButtonIconDisabled);
+  canvas->DrawImageInt(
+      gfx::CreateVectorIcon(vector_icons::kHomeIcon, kIconSize, color), x, 14);
+  canvas->DrawImageInt(
+      gfx::CreateVectorIcon(vector_icons::kFolderOpenIcon, kIconSize, color), x,
+      14 + kStep);
+  canvas->DrawImageInt(
+      gfx::CreateVectorIcon(vector_icons::kSearchIcon, kIconSize, color), x,
+      14 + 2 * kStep);
+  canvas->DrawImageInt(
+      gfx::CreateVectorIcon(vector_icons::kSettingsIcon, kIconSize, color), x,
+      14 + 3 * kStep);
+}
+
+void LeftLoomWebView::SetDocumentVisible(bool visible) {
+  SetFocusBehavior(visible ? FocusBehavior::ALWAYS : FocusBehavior::NEVER);
+  if (holder()->GetVisible() == visible) {
+    return;
+  }
+  auto* frame =
+      web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+  if (frame && frame->IsRenderFrameLive() &&
+      IsLoomDocument(frame->GetLastCommittedURL())) {
+    frame->ExecuteJavaScriptInIsolatedWorld(
+        visible ? u"document.documentElement?.setAttribute("
+                  u"'data-magican-loom-revealed', '')"
+                : u"document.documentElement?.removeAttribute("
+                  u"'data-magican-loom-revealed')",
+        {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  }
+  holder()->SetVisible(visible);
+}
+
+void LeftLoomWebView::RevealDocument() {
+  if (!load_started_.is_null()) {
+    base::UmaHistogramMediumTimes("Magican.LeftLoom.LoadToReady",
+                                  base::TimeTicks::Now() - load_started_);
+  }
+  StopLoading();
+  SetDocumentVisible(true);
+}
+
 void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted()) {
     return;
   }
+  if (handle->IsErrorPage() || !IsLoomDocument(handle->GetURL())) {
+    document_docked_.reset();
+    StopLoading();
+    SetDocumentVisible(false);
+    on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
+    return;
+  }
+  PublishActiveAppSoon();
   if (!handle->IsSameDocument()) {
     document_docked_.reset();
-  }
-  // The first commit is not same-document, so it reports unavailable below.
-  // Publish before that return. The page reads the attribute when it mounts.
-  if (!handle->IsErrorPage() && IsLoomDocument(handle->GetURL())) {
-    PublishActiveAppSoon();
-  }
-  if (handle->IsErrorPage() || !IsLoomDocument(handle->GetURL()) ||
-      !handle->IsSameDocument()) {
-    on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
+    BeginLoading();
     return;
   }
   std::string_view fragment = handle->GetURL().ref();
@@ -347,6 +450,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
     }
   }
   if (fragment == "ready") {
+    RevealDocument();
     on_event_.Run(LeftLoomDocumentEvent::kReady);
   } else if (fragment == "expand") {
     on_event_.Run(LeftLoomDocumentEvent::kExpand);
@@ -355,6 +459,8 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   } else if (fragment == "toggle") {
     on_event_.Run(LeftLoomDocumentEvent::kToggle);
   } else if (fragment == "unavailable") {
+    StopLoading();
+    SetDocumentVisible(false);
     on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
   } else if (fragment == "search") {
     // Posted so the side panel load is not nested in this navigation.
@@ -367,6 +473,8 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
 void LeftLoomWebView::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
   document_docked_.reset();
+  StopLoading();
+  SetDocumentVisible(false);
   on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
 }
 
@@ -494,7 +602,12 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
 void LoadLeftLoomDocument(views::WebView& view) {
   const GURL url(kLoomUrl);
   // Set the tag before the first navigation so both throttle paths see it.
-  LeftLoomTag::CreateForWebContents(view.GetWebContents(url));
+  auto* contents = view.GetWebContents(url);
+  LeftLoomTag::CreateForWebContents(contents);
+  contents->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
+  if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
+    loom->BeginLoading();
+  }
   view.LoadInitialURL(url, views::WebView::HttpsUpgradePolicy::kNoUpgrade);
 }
 
@@ -502,6 +615,11 @@ void SetLeftLoomDocumentDocked(views::WebView& view, bool docked) {
   if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
     loom->SetDocumentDocked(docked);
   }
+}
+
+bool IsLeftLoomSkeletonVisibleForTesting(views::WebView& view) {
+  auto* loom = views::AsViewClass<LeftLoomWebView>(&view);
+  return loom && loom->show_loading_skeleton_for_testing();
 }
 
 void MaybeAddLeftLoomNavigationThrottle(

@@ -1958,6 +1958,7 @@ void BrowserView::OnLeftLoomDocumentEvent(
       }
       return;
     case Event::kReady: {
+      left_loom_coordinator_->SetLoomLoading(false);
       left_loom_coordinator_->SetLoomAvailable(
           true, controller && controller->GetPreferredCollapsed());
       left_loom_dock_chosen_ = RestoreLeftLoomDock();
@@ -1968,7 +1969,9 @@ void BrowserView::OnLeftLoomDocumentEvent(
       }
       break;
     }
+    case Event::kLoading:
     case Event::kUnavailable:
+      left_loom_coordinator_->SetLoomLoading(event == Event::kLoading);
       if (left_loom_input_) {
         left_loom_input_->Dismiss(/*restore_focus=*/false);
       }
@@ -2172,9 +2175,10 @@ bool BrowserView::ShouldUseLoomFallback(LeftLoomFocusResult result) {
 }
 
 bool BrowserView::IsLeftLoomRailReserved() const {
-  // The tabbed layout shows this view only when ReservedWidth is positive.
-  // A hover peek can change the painted width without changing the reservation.
-  return left_loom_rail_ && left_loom_rail_->GetVisible();
+  // A loading placeholder reserves geometry only. Callers can still offer
+  // their fallback controls until the Loom document is available.
+  return left_loom_rail_ && left_loom_coordinator_->loom_available() &&
+         left_loom_rail_->GetVisible();
 }
 
 void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {

@@ -22,6 +22,7 @@
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
+#include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/location_bar/doors_host.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
@@ -49,6 +50,7 @@
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/native/native_view_host.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/interaction/element_tracker_views.h"
@@ -419,6 +421,51 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
            tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth;
   }));
   EXPECT_EQ(page_bounds, view->GetContentsView()->GetBoundsInScreen());
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       ReservesBlankRailThenShowsSkeletonUntilReady) {
+  auto* profile = browser()->GetProfile();
+  content::URLDataSource::Add(profile,
+                              std::make_unique<DockContractDocument>());
+  const GURL loom_url("chrome-untrusted://magican-app/loom?left-loom=1");
+  for (const bool new_window : {false, true}) {
+    SCOPED_TRACE(new_window);
+    auto* window = new_window ? CreateBrowser(profile) : browser();
+    auto* view = BrowserView::GetBrowserViewForBrowser(window);
+    ASSERT_TRUE(view);
+    view->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+    auto* rail = view->left_loom_rail_for_testing();
+    ASSERT_TRUE(rail);
+    auto* contents = rail->web_contents();
+    ASSERT_TRUE(contents);
+    if (new_window) {
+      ASSERT_TRUE(content::WaitForLoadStop(contents));
+      ASSERT_EQ(loom_url, contents->GetLastCommittedURL());
+      ASSERT_TRUE(base::test::RunUntil([&] { return rail->GetVisible(); }));
+      EXPECT_EQ(LeftLoomCoordinator::kFoldedWidth, rail->width());
+      EXPECT_FALSE(rail->holder()->GetVisible());
+    } else {
+      ASSERT_TRUE(content::NavigateToURL(contents, loom_url));
+    }
+    EXPECT_FALSE(view->IsLeftLoomRailReserved());
+    EXPECT_FALSE(rail->holder()->GetVisible());
+    ASSERT_TRUE(base::test::RunUntil(
+        [&] { return IsLeftLoomSkeletonVisibleForTesting(*rail); }));
+    EXPECT_FALSE(rail->holder()->GetVisible());
+
+    ASSERT_TRUE(content::ExecJs(contents, "location.replace('#ready/still');"));
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return rail->holder()->GetVisible() && view->IsLeftLoomRailReserved();
+    }));
+    EXPECT_FALSE(IsLeftLoomSkeletonVisibleForTesting(*rail));
+    EXPECT_EQ(true, content::EvalJs(contents, R"JS(
+      document.documentElement.hasAttribute('data-magican-loom-revealed')
+    )JS"));
+    if (new_window) {
+      view->GetWidget()->CloseNow();
+    }
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, DedicatedViewConfinesItsDocument) {

@@ -89,9 +89,12 @@ const char* LeftLoomCoordinator::DockForSession() const {
 int LeftLoomCoordinator::ReservedWidth(int width_after_tabs_and_side_panel,
                                        int minimum_page_width,
                                        bool tabs_reserve_open_width) const {
-  if (!loom_available_ ||
+  if ((!loom_available_ && !loom_loading_) ||
       width_after_tabs_and_side_panel - minimum_page_width < kFoldedWidth) {
     return 0;
+  }
+  if (loom_loading_) {
+    return kFoldedWidth;
   }
   // Tab and Loom animations are independent. Keep Loom folded until Tabs
   // releases its open reservation, including when the dock was just restored.
