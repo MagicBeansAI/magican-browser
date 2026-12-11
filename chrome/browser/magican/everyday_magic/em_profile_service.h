@@ -92,7 +92,7 @@ class EmProfileService : public base::SupportsUserData::Data,
 
   Denylist CurrentDenylist() const;
 
-  // Fired when capture flips or the denylist prefs change.
+  // Fired when the capture status, denylist, or Ear state changes.
   base::CallbackListSubscription AddListener(base::RepeatingClosure listener);
 
   using SelectionListener =
@@ -191,7 +191,9 @@ class EmProfileService : public base::SupportsUserData::Data,
   void DiscardTabQueue(std::string_view tab_id);
   void WipeCaller();
   void Install(Caller fresh);
-  void Notify();
+  // When not forced, publish only a new capture gate, even between two
+  // paused states. Other effects such as a loudness change force a notice.
+  void Notify(bool force = true);
 
   void CancelMoment();
   void Pump();
@@ -270,7 +272,7 @@ class EmProfileService : public base::SupportsUserData::Data,
                                    const SelectionResult&)>
       selection_listeners_;
   std::deque<std::string> ear_unread_;
-  std::string_view logged_capture_status_;
+  std::string_view last_capture_status_;
   Loudness selection_loudness_ = Loudness::kGraded;
 
   uint64_t read_epoch_ = 0;

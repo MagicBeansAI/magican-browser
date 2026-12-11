@@ -542,7 +542,6 @@ void EmProfileService::RefreshSettings() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const uint64_t epoch = ++read_epoch_;
   if (!everyday_magic::IsEnabled(profile_)) {
-    VLOG(1) << "EM capture paused: browser_off";
     NoteOff();
     return;
   }
@@ -655,6 +654,7 @@ void EmProfileService::StartSettingsGet(uint64_t epoch) {
       base::BindOnce(&EmProfileService::OnSettings, weak_factory_.GetWeakPtr(),
                      settings_epoch),
       kMaxSettingsBytes);
+  Notify(/*force=*/false);
 }
 
 void EmProfileService::OnSettings(uint64_t epoch,
@@ -752,9 +752,7 @@ void EmProfileService::NoteOff() {
   if (revoke) {
     PostRevoke(/*tab_id=*/"", /*generation=*/0, "em_off", /*all=*/true);
   }
-  if (was || revoke) {
-    Notify();
-  }
+  Notify(/*force=*/was || revoke);
 }
 
 void EmProfileService::LoseScope() {
@@ -806,15 +804,10 @@ void EmProfileService::HoldForPendingRead() {
   settings_loader_.reset();
   // The stream stays up across this read so an em_state Off is not delayed
   // until the next poll. Detectors are kept: this hold is not definite off.
-  if (!positive_) {
-    CancelMoment();
-    DiscardQueue();
-    return;
-  }
-  positive_ = false;
+  const bool was_positive = std::exchange(positive_, false);
   CancelMoment();
   DiscardQueue();
-  Notify();
+  Notify(/*force=*/was_positive);
 }
 
 bool EmProfileService::PageAdmitted(const QueuedMoment& item) const {
@@ -892,16 +885,17 @@ void EmProfileService::Install(Caller fresh) {
   caller_ready_ = true;
 }
 
-void EmProfileService::Notify() {
-  if (VLOG_IS_ON(1)) {
-    const auto status = CaptureStatus();
-    if (status != logged_capture_status_) {
-      logged_capture_status_ = status;
-      VLOG(1) << "EM capture gate: " << status;
-    }
-  }
+void EmProfileService::Notify(bool force) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  listeners_.Notify();
+  const auto status = CaptureStatus();
+  const bool changed = status != last_capture_status_;
+  if (changed) {
+    last_capture_status_ = status;
+    VLOG(1) << "EM capture gate: " << status;
+  }
+  if (force || changed) {
+    listeners_.Notify();
+  }
 }
 
 void EmProfileService::CancelMoment() {
