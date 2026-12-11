@@ -404,7 +404,7 @@ std::optional<std::string> EmProfileService::SelectionScopeKey() const {
   if (!stream_live_ || !StreamScopeCurrent()) {
     return std::nullopt;
   }
-  return stream_principal_ + ":" + stream_workspace_;
+  return caller_context_->principal + ":" + caller_context_->workspace;
 }
 
 void EmProfileService::CountEarOffer(SelectionUpload& upload,
