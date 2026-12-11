@@ -24,7 +24,7 @@
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/bubble_anchor_util.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -107,15 +107,6 @@ std::pair<gfx::Rect, gfx::Point> ComposerPlacement(
   return {work, gfx::Point(work.right(), work.y() + 18)};
 }
 
-base::WeakPtr<BrowserWindowInterface> ComposerTarget(Profile* profile) {
-  auto* browser = GetLastActiveBrowserWindowInterfaceWithAnyProfile();
-  if (browser && browser->GetProfile() == profile &&
-      browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
-      browser->GetWindow()) {
-    return browser->GetWeakPtr();
-  }
-  return {};
-}
 // Percent of the work area the stage may use.
 constexpr int kMaxScreenPercent = 90;
 
@@ -338,7 +329,6 @@ bool MagicanQuickBox::ShowBox() {
                                      mojom::ComposerFocusReason::kSummon);
       return true;
     }
-    composer_target_ = ComposerTarget(profile_.get());
     composer_dismiss_timer_.Stop();
     auto [area, anchor] =
         ComposerPlacement(std::exchange(next_composer_anchor_, std::nullopt));
@@ -650,7 +640,7 @@ void MagicanQuickBox::DidStartNavigation(content::NavigationHandle* handle) {
   ResetComposerGeometry();
   if (IsShowing()) {
     composer_pending_ = true;
-    composer::SetPanelComposerTarget(*web_contents_, nullptr);
+    composer::SetPanelComposerVisible(*web_contents_, false);
     composer_pointer_timer_.Stop();
     PublishComposerEar(false);
     widget_->Hide();
@@ -916,7 +906,7 @@ void MagicanQuickBox::PresentComposerIfReady() {
   widget_->Show();
   widget_->Activate();
   web_contents_->Focus();
-  composer::SetPanelComposerTarget(*web_contents_, composer_target_.get());
+  composer::SetPanelComposerVisible(*web_contents_, true);
   composer::RequestComposerFocus(*web_contents_,
                                  mojom::ComposerFocusReason::kSummon);
   PublishComposerEar(true);
@@ -1200,7 +1190,8 @@ bool MagicanQuickBox::ComposerIsInteractive() const {
 }
 
 void MagicanQuickBox::ShowComposerPageInfo(content::WebContents& tab) {
-  auto* browser = composer_target_.get();
+  auto* collection = GlobalBrowserCollection::GetInstance();
+  auto* browser = collection ? collection->FindBrowserWithTab(&tab) : nullptr;
   if (!browser || !browser->GetWindow() ||
       !tab.GetController().GetVisibleEntry()) {
     return;
@@ -1239,9 +1230,8 @@ void MagicanQuickBox::ClearComposerPresentation() {
   pending_composer_gesture_.reset();
   PublishComposerEar(false);
   composer_pending_ = false;
-  composer_target_.reset();
   if (composer_mode_ && web_contents_) {
-    composer::SetPanelComposerTarget(*web_contents_, nullptr);
+    composer::SetPanelComposerVisible(*web_contents_, false);
     composer::RequestComposerFocus(*web_contents_,
                                    mojom::ComposerFocusReason::kDismiss);
   }

@@ -85,8 +85,8 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<bool()> interactive,
     base::RepeatingClosure dismiss,
     base::RepeatingCallback<void(content::WebContents&)> show_page_info);
-void SetPanelComposerTarget(content::WebContents& contents,
-                            BrowserWindowInterface* browser);
+// A visible panel follows the front browser in its own profile.
+void SetPanelComposerVisible(content::WebContents& contents, bool visible);
 using ToolbarModeCallback = base::RepeatingCallback<
     void(mojom::ComposerMode, mojom::ComposerMotion, bool)>;
 void SetComposerToolbarCallbacks(

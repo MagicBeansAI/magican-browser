@@ -28,7 +28,6 @@
 #include "url/gurl.h"
 #include "url/origin.h"
 
-class BrowserWindowInterface;
 class Profile;
 
 namespace content {
@@ -242,7 +241,6 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   gfx::Rect composer_work_area_;
   gfx::Point composer_anchor_;
   std::optional<gfx::Point> next_composer_anchor_;
-  base::WeakPtr<BrowserWindowInterface> composer_target_;
   base::OneShotTimer composer_ready_timeout_;
   uint64_t show_generation_ = 0;
   base::OnceClosure on_load_failure_;
