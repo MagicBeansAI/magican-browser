@@ -148,6 +148,10 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
       return "dismiss";
     case mojom::ComposerFocusReason::kBlur:
       return "blur";
+    case mojom::ComposerFocusReason::kDictateStart:
+      return "dictate-start";
+    case mojom::ComposerFocusReason::kDictateStop:
+      return "dictate-stop";
   }
 }
 

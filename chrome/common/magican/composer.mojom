@@ -31,6 +31,9 @@ enum ComposerFocusReason {
   kSummon,
   kDismiss,
   kBlur,
+  // Native hold gestures are distinct from a regular warm summon.
+  kDictateStart,
+  kDictateStop,
 };
 
 enum ComposerGoControlKind {
