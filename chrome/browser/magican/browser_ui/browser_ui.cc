@@ -81,7 +81,7 @@ class SelectionNavigationThrottle final : public content::NavigationThrottle {
 
  private:
   ThrottleCheckResult Check() {
-    const auto* handle = navigation_handle();
+    auto* handle = navigation_handle();
     const GURL& url = handle->GetURL();
     if (!handle->IsInPrimaryMainFrame() || !chrome::IsPackagedMagicanUiUrl(url) ||
         url.path() != kEverydayMagicSelectionPath || url.has_query() ||
