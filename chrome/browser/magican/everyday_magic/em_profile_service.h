@@ -216,7 +216,7 @@ class EmProfileService : public base::SupportsUserData::Data,
   // False when the frame turned capture off and the loader is gone.
   bool ConsumeStream(std::string_view chunk);
   bool FinishStreamFrame();
-  void TrackSelectionUpload(const QueuedMoment& item);
+  void TrackSelection(const QueuedMoment& item, bool started);
   void DeliverSelectionResult(const SelectionResult& result);
   void OnStreamResponse(uint64_t epoch,
                         const GURL& final_url,
@@ -261,6 +261,7 @@ class EmProfileService : public base::SupportsUserData::Data,
     std::vector<std::string> opened;
     std::vector<std::string> routed_to_ear;
     bool presented = false;
+    bool started = false;
   };
   void CountEarOffer(SelectionUpload& upload, const std::string& offer_id);
   std::deque<SelectionUpload> selection_uploads_;

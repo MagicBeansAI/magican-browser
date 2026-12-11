@@ -14,8 +14,8 @@
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
-#include "chrome/browser/magican/everyday_magic/em_selection_result.h"
 #include "chrome/browser/magican/everyday_magic/em_moment.h"
+#include "chrome/browser/magican/everyday_magic/em_selection_result.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/events/event_observer.h"
@@ -25,6 +25,7 @@ class BrowserView;
 
 namespace content {
 class RenderFrameHost;
+class RenderWidgetHostView;
 }
 
 namespace views {
@@ -48,7 +49,9 @@ class MagicanSelectionControls : public ui::EventObserver,
                    const SelectionResult& result);
   void OnEvent(const ui::Event& event) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
+  void DOMContentLoaded(content::RenderFrameHost* frame) override;
   void Show(content::RenderFrameHost& frame, std::string moment);
+  void OnSelectionBoundsChanged(content::RenderWidgetHostView* view);
   void ShowShimmer();
   void ShowResult();
   void CloseResult();
@@ -65,6 +68,7 @@ class MagicanSelectionControls : public ui::EventObserver,
   const raw_ref<BrowserView> browser_view_;
   base::CallbackListSubscription subscription_;
   base::CallbackListSubscription capture_subscription_;
+  base::CallbackListSubscription bounds_subscription_;
   content::WeakDocumentPtr document_;
   std::string moment_;
   gfx::Rect selection_bounds_;

@@ -407,6 +407,7 @@ source_set("impl") {
     deps += [
       "//chrome/browser/magican/everyday_magic",
       "//ui/gfx/animation",
+      "//ui/gfx/geometry",
     ]
   }
 
@@ -422,7 +423,6 @@ source_set("impl") {
       "//chrome/common:magican_features",
       "//ui/base/mojom:ui_base_types",
       "//ui/gfx:color_utils",
-      "//ui/gfx/geometry",
     ]
   }
 }

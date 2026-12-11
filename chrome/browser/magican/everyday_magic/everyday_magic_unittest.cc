@@ -458,6 +458,16 @@ TEST(EmMomentTest, JsonKeepsTheContractFields) {
   EXPECT_EQ(select.FindString("offer_id"), nullptr);
   EXPECT_EQ(select.FindString("loudness"), nullptr);
 
+  MomentDraft quiet = SelectDraft();
+  quiet.loudness = Loudness::kQuiet;
+  const auto quiet_json = BuildMomentJson(quiet);
+  ASSERT_TRUE(quiet_json);
+  const auto quiet_body = Parse(*quiet_json);
+  ASSERT_TRUE(quiet_body.FindString("loudness"));
+  EXPECT_EQ(ParseLoudness(*quiet_body.FindString("loudness")),
+            Loudness::kQuiet);
+  EXPECT_FALSE(ParseLoudness("edge"));
+
   MomentDraft dwell = SelectDraft();
   dwell.kind = MomentKind::kDwell;
   dwell.selection.clear();

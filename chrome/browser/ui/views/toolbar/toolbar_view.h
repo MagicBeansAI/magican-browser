@@ -63,6 +63,7 @@ class ReloadButton;
 class WebUIToolbarWebView;
 class PinnedToolbarActionsContainer;
 class ToolbarButton;
+class EverydayMagicEarButton;
 class AvatarToolbarButtonBrowserTest;
 class ToolbarController;
 class ToolbarDivider;
@@ -538,7 +539,7 @@ class ToolbarView : public views::AccessiblePaneView,
   void PulseEverydayMagicEar(const std::u16string& title,
                              const std::u16string& message,
                              bool show_toast);
-  raw_ptr<ToolbarButton> everyday_magic_ear_ = nullptr;
+  raw_ptr<EverydayMagicEarButton> everyday_magic_ear_ = nullptr;
   base::CallbackListSubscription everyday_magic_subscription_;
   size_t everyday_magic_unread_ = 0;
   std::unique_ptr<views::Widget> everyday_magic_toast_;

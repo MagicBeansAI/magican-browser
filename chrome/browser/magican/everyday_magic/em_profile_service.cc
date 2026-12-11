@@ -394,9 +394,13 @@ bool EmProfileService::Enqueue(std::string tab_id,
   }
   if (ambient) {
     HoldAmbient(flight, item.tab_id);
+  } else {
+    TrackSelection(item, /*started=*/false);
   }
   if (!queue_.Push(std::move(item))) {
     moment_documents_.erase(id);
+    std::erase_if(selection_uploads_,
+                  [&](const auto& upload) { return upload.moment_id == id; });
     if (ambient) {
       ReleaseAmbient(flight);
     }
@@ -925,7 +929,7 @@ void EmProfileService::Pump() {
         ambient_gate_.NoteAttempt(now);
       }
     } else {
-      TrackSelectionUpload(*front);
+      TrackSelection(*front, /*started=*/true);
     }
     ambient_wait_.Stop();
     const uint64_t epoch = moment_epoch_;
@@ -1156,12 +1160,18 @@ void EmProfileService::ClearStreamParse() {
   stream_frame_unsafe_ = false;
 }
 
-void EmProfileService::TrackSelectionUpload(const QueuedMoment& item) {
+void EmProfileService::TrackSelection(const QueuedMoment& item, bool started) {
   const auto document = moment_documents_.find(item.moment_id);
-  if (document == moment_documents_.end() ||
-      std::ranges::any_of(selection_uploads_, [&](const auto& upload) {
-        return upload.moment_id == item.moment_id;
-      })) {
+  if (document == moment_documents_.end()) {
+    return;
+  }
+  auto existing = std::ranges::find(selection_uploads_, item.moment_id,
+                                    &SelectionUpload::moment_id);
+  if (existing != selection_uploads_.end()) {
+    if (started && !existing->started) {
+      existing->started = true;
+      existing->expires = base::TimeTicks::Now() + kSelectionResultsLifetime;
+    }
     return;
   }
   if (selection_uploads_.size() == kMaxSelectionUploads) {
@@ -1176,6 +1186,7 @@ void EmProfileService::TrackSelectionUpload(const QueuedMoment& item) {
       .offers = {},
       .opened = {},
       .routed_to_ear = {},
+      .started = started,
   });
 }
 
@@ -1187,7 +1198,7 @@ void EmProfileService::DeliverSelectionResult(const SelectionResult& result) {
   });
   auto upload = std::ranges::find(selection_uploads_, result.moment_id,
                                   &SelectionUpload::moment_id);
-  if (upload == selection_uploads_.end()) {
+  if (upload == selection_uploads_.end() || !upload->started) {
     return;
   }
   const auto page = pages_.find(upload->tab_id);

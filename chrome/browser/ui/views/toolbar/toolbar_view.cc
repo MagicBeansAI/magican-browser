@@ -183,8 +183,11 @@
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/strings/string_number_conversions.h"
+#include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
+#include "ui/gfx/geometry/transform_util.h"
+#include "ui/views/animation/animation_builder.h"
 #endif
 
 #if BUILDFLAG(IS_MAC)
@@ -206,6 +209,55 @@ DEFINE_UI_CLASS_PROPERTY_KEY(bool, kActionItemUnderlineIndicatorKey, false)
 DEFINE_UI_CLASS_PROPERTY_KEY(ActionItemEngagedIndicatorStyle,
                              kActionItemEngagedIndicatorStyleKey,
                              ActionItemEngagedIndicatorStyle::kUnderline)
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+class EverydayMagicEarButton : public ToolbarButton {
+ public:
+  explicit EverydayMagicEarButton(PressedCallback callback)
+      : ToolbarButton(std::move(callback)) {
+    SetVectorIcon(kMagicanStarIcon);
+  }
+
+  void Pulse(bool calm, bool peek) {
+    auto* text = label();
+    if (!text->layer()) {
+      text->SetPaintToLayer();
+      text->layer()->SetFillsBoundsOpaquely(false);
+    }
+    views::AnimationBuilder animation;
+    auto* block = &animation
+                       .SetPreemptionStrategy(
+                           ui::LayerAnimator::IMMEDIATELY_ANIMATE_TO_NEW_TARGET)
+                       .Once();
+    if (peek && !calm) {
+      auto* star = image_container_view();
+      if (!star->layer()) {
+        star->SetPaintToLayer();
+        star->layer()->SetFillsBoundsOpaquely(false);
+      }
+      gfx::Transform lean;
+      lean.Translate(0, -3);
+      lean.Rotate(-14);
+      block =
+          &block->SetDuration(base::Milliseconds(520))
+               .SetTransform(
+                   star,
+                   gfx::TransformAboutPivot(
+                       gfx::PointF(star->GetLocalBounds().CenterPoint()), lean))
+               .Then()
+               .SetDuration(base::Milliseconds(420))
+               .SetTransform(star, gfx::Transform())
+               .At(base::Milliseconds(1100));
+    }
+    const gfx::Point center = text->GetLocalBounds().CenterPoint();
+    block->SetDuration(base::Milliseconds(calm ? 140 : 240))
+        .SetTransform(text, gfx::GetScaleTransform(center, calm ? 1.05f : 1.3f))
+        .Then()
+        .SetDuration(base::Milliseconds(calm ? 160 : 320))
+        .SetTransform(text, gfx::Transform());
+  }
+};
+#endif
 
 namespace {
 
@@ -536,9 +588,10 @@ void ToolbarView::Init() {
   if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
     if (auto* service = magican::em::EmProfileService::Get(
             browser_->GetProfile())) {
-      everyday_magic_ear_ = AddChildView(std::make_unique<ToolbarButton>(
-          base::BindRepeating(&BrowserView::OpenEverydayMagicEar,
-                              base::Unretained(browser_view_.get()))));
+      everyday_magic_ear_ =
+          AddChildView(std::make_unique<EverydayMagicEarButton>(
+              base::BindRepeating(&BrowserView::OpenEverydayMagicEar,
+                                  base::Unretained(browser_view_.get()))));
       everyday_magic_subscription_ = service->AddListener(base::BindRepeating(
           &ToolbarView::RefreshEverydayMagicEar, base::Unretained(this)));
       RefreshEverydayMagicEar();
@@ -2266,12 +2319,14 @@ void ToolbarView::PulseEverydayMagicEar(const std::u16string& title,
     return;
   }
   const auto* prefs = browser_->GetProfile()->GetPrefs();
+  const std::string_view motion = prefs->FindPreference("magican.theme_motion")
+                                      ? prefs->GetString("magican.theme_motion")
+                                      : "full";
   if (gfx::Animation::ShouldRenderRichAnimation() &&
-      !gfx::Animation::PrefersReducedMotion() &&
-      (!prefs->FindPreference("magican.theme_motion") ||
-       prefs->GetString("magican.theme_motion") != "still")) {
+      !gfx::Animation::PrefersReducedMotion() && motion != "still") {
     everyday_magic_ear_->SetHighlight(
         title, SkColorSetA(colors->GetColor(ui::kColorAccent), 45));
+    everyday_magic_ear_->Pulse(motion == "calm", /*peek=*/!show_toast);
   }
   if (show_toast) {
     auto label = std::make_unique<views::Label>(message);

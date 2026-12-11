@@ -148,6 +148,28 @@ void MagicanSelectionControls::OnSelection(content::WeakDocumentPtr document,
     if (frame && content::WebContents::FromRenderFrameHost(frame) ==
                      browser_view_->GetActiveWebContents()) {
       Show(*frame, result.moment_id);
+      if (!menu_) {
+        document_ = std::move(document);
+        moment_ = result.moment_id;
+        // Selection text and selection bounds arrive on separate paths.
+        base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+            FROM_HERE,
+            base::BindOnce(
+                [](base::WeakPtr<MagicanSelectionControls> controls,
+                   const std::string& moment) {
+                  if (!controls || controls->moment_ != moment) {
+                    return;
+                  }
+                  auto* frame = controls->document_.AsRenderFrameHostIfValid();
+                  if (frame &&
+                      content::WebContents::FromRenderFrameHost(frame) ==
+                          controls->browser_view_->GetActiveWebContents()) {
+                    controls->Show(*frame, moment);
+                  }
+                },
+                weak_factory_.GetWeakPtr(), moment_),
+            base::Milliseconds(32));
+      }
     }
     return;
   }
@@ -215,7 +237,10 @@ void MagicanSelectionControls::Show(content::RenderFrameHost& frame,
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
   auto* window = browser_view_->GetWidget();
   auto* view = frame.GetView();
-  if (!window || !window->IsActive() || !contents || !view) {
+  if (!window || !window->IsActive() || !contents || !view ||
+      &frame != contents->GetPrimaryMainFrame() || !frame.IsActive() ||
+      contents->GetVisibility() != content::Visibility::VISIBLE ||
+      NoAiTab(contents) || HasNoAiSiteRule(contents)) {
     return;
   }
   const auto selection = contents->GetTextSelectionBounds(&frame);
@@ -254,9 +279,20 @@ void MagicanSelectionControls::Show(content::RenderFrameHost& frame,
   menu_ = CreatePopup(*window, bounds, /*accepts_input=*/true);
   menu_->SetContentsView(std::move(row));
   menu_->ShowInactive();
+  bounds_subscription_ = contents->RegisterFocusSelectionBoundsChanged(
+      base::BindRepeating(&MagicanSelectionControls::OnSelectionBoundsChanged,
+                          weak_factory_.GetWeakPtr()));
   monitor_ = views::EventMonitor::CreateApplicationMonitor(
       this, window->GetNativeWindow(),
       {ui::EventType::kMousePressed, ui::EventType::kKeyPressed});
+}
+
+void MagicanSelectionControls::OnSelectionBoundsChanged(
+    content::RenderWidgetHostView* view) {
+  auto* frame = document_.AsRenderFrameHostIfValid();
+  if (frame && frame->GetView() == view && !CurrentFrame()) {
+    Dismiss();
+  }
 }
 
 void MagicanSelectionControls::ShowShimmer() {
@@ -421,7 +457,6 @@ void MagicanSelectionControls::DidFinishNavigation(
     return;
   }
   if (!navigation->IsSameDocument()) {
-    PushResult();
     return;
   }
   if (!navigation->HasUserGesture()) {
@@ -471,6 +506,13 @@ void MagicanSelectionControls::DidFinishNavigation(
   }
 }
 
+void MagicanSelectionControls::DOMContentLoaded(
+    content::RenderFrameHost* frame) {
+  if (web_contents() && frame == web_contents()->GetPrimaryMainFrame()) {
+    PushResult();
+  }
+}
+
 void MagicanSelectionControls::OnCaptureStateChanged() {
   auto* service = EmProfileService::Get(browser_view_->GetProfile());
   if (!service ||
@@ -508,6 +550,7 @@ void MagicanSelectionControls::ReleaseResult() {
 }
 
 void MagicanSelectionControls::Dismiss() {
+  bounds_subscription_ = {};
   monitor_.reset();
   menu_.reset();
   CloseResult();
@@ -545,8 +588,9 @@ void MagicanSelectionControls::PostAction(bool save) {
 content::RenderFrameHost* MagicanSelectionControls::CurrentFrame() const {
   auto* contents = browser_view_->GetActiveWebContents();
   auto* frame = document_.AsRenderFrameHostIfValid();
-  if (!menu_ || !menu_->IsVisible() || !contents || !frame ||
-      frame != contents->GetPrimaryMainFrame() || !frame->IsActive() ||
+  if ((!offer_open_ && (!menu_ || !menu_->IsVisible())) || !contents ||
+      !frame || frame != contents->GetPrimaryMainFrame() ||
+      !frame->IsActive() ||
       contents->GetVisibility() != content::Visibility::VISIBLE ||
       NoAiTab(contents) || HasNoAiSiteRule(contents) ||
       contents->GetTextSelectionBounds(frame) != selection_bounds_) {
