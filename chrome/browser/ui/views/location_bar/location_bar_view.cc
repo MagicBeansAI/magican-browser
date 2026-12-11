@@ -647,6 +647,9 @@ void LocationBarView::Init() {
         base::BindRepeating(&LocationBarView::OnDoorsPressed,
                             base::Unretained(this)),
         u"Doors"));
+    // This fallback can paint before Loom is ready, while Composer leaves
+    // the native location-bar layer transparent.
+    doors_button_->SetTextSubpixelRenderingEnabled(false);
     doors_button_->SetID(magican::kDoorsButtonViewId);
     doors_button_->GetViewAccessibility().SetName(u"Doors");
   }
