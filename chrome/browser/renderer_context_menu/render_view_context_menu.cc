@@ -690,13 +690,20 @@ int UmaEnumForCommand(int key, UmaEnumIdLookupType type) {
        {IDC_CONTENT_CONTEXT_MAGICAN_ASK, 174},
        {IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE, 175},
        {IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES, 176},
+       {IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE, 177},
+       {IDC_CONTENT_CONTEXT_MAGICAN_REWRITE, 178},
+       {IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN, 179},
+       {IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY, 180},
+       {IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE, 181},
+       {IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC, 182},
+       {IDC_CONTENT_CONTEXT_MAGICAN, 183},
        // To add new items:
        //   - Add one more line above this comment block, using the UMA value
        //     from the line below this comment block.
        //   - Increment the UMA value in that latter line.
        //   - Add the new item to the RenderViewContextMenuItem enum in
        //     tools/metrics/histograms/metadata/ui/enums.xml.
-       {kUmaMaxValueKey, 177}});
+       {kUmaMaxValueKey, 184}});
   // LINT.ThenChange(//tools/metrics/histograms/metadata/ui/enums.xml:RenderViewContextMenuItem)
 
   // LINT.IfChange(ContextMenuOptionDesktop)

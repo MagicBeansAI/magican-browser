@@ -71,14 +71,23 @@ AXUIElementRef CopyAttribute(AXUIElementRef element, CFStringRef name) {
   }
   CFTypeRef value = nullptr;
   const AXError error = AXUIElementCopyAttributeValue(element, name, &value);
-  if (error != kAXErrorSuccess || !value) {
+  if (!value) {
     return nullptr;
   }
-  if (CFGetTypeID(value) != AXUIElementGetTypeID()) {
+  if (error != kAXErrorSuccess ||
+      CFGetTypeID(value) != AXUIElementGetTypeID()) {
     CFRelease(value);
     return nullptr;
   }
-  return static_cast<AXUIElementRef>(value);
+  auto child = static_cast<AXUIElementRef>(value);
+  pid_t pid = 0;
+  // Check the reference's owning PID before sending it any AX requests.
+  if (AXUIElementGetPid(child, &pid) != kAXErrorSuccess || pid <= 0 ||
+      pid == getpid()) {
+    CFRelease(value);
+    return nullptr;
+  }
+  return child;
 }
 
 struct FrontElements {
@@ -87,17 +96,15 @@ struct FrontElements {
 };
 
 FrontElements FocusedApp() {
-  FrontElements focused;
-  if (!AXIsProcessTrusted()) {
-    return focused;
+  const pid_t pid =
+      NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+  if (pid <= 0 || pid == getpid() || !AXIsProcessTrusted()) {
+    return {};
   }
-  AXUIElementRef system = AXUIElementCreateSystemWide();
-  focused.app = CopyAttribute(system, kAXFocusedApplicationAttribute);
-  CFRelease(system);
-  if (focused.app) {
-    AXUIElementGetPid(focused.app, &focused.pid);
-  }
-  return focused;
+  // An app-scoped reference stays bound to this external PID if the helper
+  // comes forward between the frontmost check and the first AX attribute read.
+  AXUIElementRef app = AXUIElementCreateApplication(pid);
+  return app ? FrontElements{app, pid} : FrontElements{};
 }
 
 }  // namespace
