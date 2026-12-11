@@ -15,6 +15,21 @@ constexpr char kNeedsYouMessage[] = "Needs you";
 constexpr char kWindowInactive[] = "The window is not active";
 constexpr char kTabHidden[] = "The tab is not visible";
 constexpr char kWaiting[] = "Magican is waiting on you";
+constexpr char kSignIn[] =
+    "Finish signing in on this tab, then confirm in Attention";
+constexpr char kDisconnected[] = "Waiting for Magician to reconnect";
+constexpr char kHandingBack[] = "Handing back to Magican…";
+constexpr char kUnavailable[] = "The run cannot be resumed here";
+
+std::string InactiveReason(const WheelStripInput& input) {
+  if (!input.window_active) {
+    return kWindowInactive;
+  }
+  if (!input.tab_visible) {
+    return kTabHidden;
+  }
+  return {};
+}
 
 bool HasSubmissionId(const WheelStripInput& input) {
   return input.submission_request_id &&
@@ -25,7 +40,12 @@ bool HasSubmissionId(const WheelStripInput& input) {
 
 WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
   WheelStripDecision decision;
-  if (!input.wheel_ui_enabled || !input.provider_installed) {
+  if (!input.wheel_ui_enabled) {
+    return decision;
+  }
+  decision.foreign_control = input.foreign_control;
+  decision.visible = input.foreign_control;
+  if (!input.provider_installed) {
     return decision;
   }
   const bool guard = HasSubmissionId(input);
@@ -43,13 +63,8 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
     case WheelDriver::kMagican:
       decision.message = kMagicanMessage;
       decision.action = WheelStripAction::kTakeOver;
-      if (!input.window_active) {
-        decision.disabled_reason = kWindowInactive;
-      } else if (!input.tab_visible) {
-        decision.disabled_reason = kTabHidden;
-      } else {
-        decision.action_enabled = true;
-      }
+      decision.disabled_reason = InactiveReason(input);
+      decision.action_enabled = decision.disabled_reason.empty();
       break;
     case WheelDriver::kYou:
       decision.message = kYouMessage;
@@ -58,12 +73,27 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
       } else {
         decision.action = WheelStripAction::kResume;
       }
-      decision.action_enabled = true;
+      decision.disabled_reason = InactiveReason(input);
+      if (input.resume_pending && input.control_connected) {
+        decision.message = kHandingBack;
+      }
+      if (decision.disabled_reason.empty()) {
+        if (!input.control_connected) {
+          decision.disabled_reason = kDisconnected;
+        } else if (input.resume_pending) {
+          decision.disabled_reason = kHandingBack;
+        } else if (!input.resume_available) {
+          decision.disabled_reason = kUnavailable;
+        }
+      }
+      decision.action_enabled = decision.disabled_reason.empty();
       break;
     case WheelDriver::kNeedsYou:
-      decision.message = kNeedsYouMessage;
-      decision.action = WheelStripAction::kTakeOver;
-      decision.disabled_reason = kWaiting;
+      decision.message = input.sign_in_handoff ? kSignIn : kNeedsYouMessage;
+      if (!input.sign_in_handoff) {
+        decision.action = WheelStripAction::kTakeOver;
+        decision.disabled_reason = kWaiting;
+      }
       break;
   }
   return decision;

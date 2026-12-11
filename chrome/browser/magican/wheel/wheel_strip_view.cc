@@ -7,11 +7,16 @@
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
+#include "chrome/grit/generated_resources.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/color/color_provider.h"
 #include "ui/compositor/layer.h"
 #include "ui/gfx/animation/tween.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/views/background.h"
+#include "ui/views/border.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/layout/box_layout.h"
@@ -22,15 +27,32 @@ WheelStripView::WheelStripView(ActionCallback action)
     : action_(std::move(action)), handover_(this) {
   SetID(kWheelStripViewId);
   handover_.SetDuration(motion::Dur(motion::kDurHandoff));
-  auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+  auto* rows = SetLayoutManager(std::make_unique<views::BoxLayout>(
+      views::BoxLayout::Orientation::kVertical));
+  foreign_notice_ = AddChildView(std::make_unique<views::Label>(
+      l10n_util::GetStringUTF16(IDS_MAGICAN_FOREIGN_DEVTOOLS_ATTACHED)));
+  constexpr SkColor kForeignBackground = SkColorSetRGB(29, 27, 31);
+  foreign_notice_->SetBackground(
+      views::CreateSolidBackground(kForeignBackground));
+  foreign_notice_->SetBackgroundColor(kForeignBackground);
+  foreign_notice_->SetEnabledColor(SK_ColorWHITE);
+  foreign_notice_->SetSubpixelRenderingEnabled(false);
+  foreign_notice_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  foreign_notice_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 10)));
+  foreign_notice_->SetPreferredSize(gfx::Size(0, kWheelStripRowHeight));
+  foreign_notice_->SetVisible(false);
+
+  wheel_row_ = AddChildView(std::make_unique<views::View>());
+  rows->SetFlexForView(wheel_row_, 1);
+  auto* layout = wheel_row_->SetLayoutManager(std::make_unique<views::BoxLayout>(
       views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(6, 10), 8));
-  message_ = AddChildView(std::make_unique<views::Label>());
+  message_ = wheel_row_->AddChildView(std::make_unique<views::Label>());
   message_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   message_->SetPaintToLayer();
   message_->layer()->SetFillsBoundsOpaquely(false);
   message_->SetSubpixelRenderingEnabled(false);
   layout->SetFlexForView(message_, 1);
-  button_ = AddChildView(std::make_unique<views::LabelButton>(
+  button_ = wheel_row_->AddChildView(std::make_unique<views::LabelButton>(
       base::BindRepeating(&WheelStripView::OnAction, base::Unretained(this)),
       std::u16string()));
   button_->SetVisible(false);
@@ -54,6 +76,8 @@ std::u16string WheelStripView::ActionLabel() const {
 void WheelStripView::SetDecision(const WheelStripDecision& decision) {
   const std::u16string previous(message_->GetText());
   decision_ = decision;
+  foreign_notice_->SetVisible(decision_.foreign_control);
+  wheel_row_->SetVisible(!decision_.message.empty());
   const std::u16string next = base::UTF8ToUTF16(decision_.message);
   message_->SetText(next);
   const bool show_button = decision_.action != WheelStripAction::kNone;
@@ -94,7 +118,7 @@ void WheelStripView::ApplyColors() {
                       : decision_.driver.value_or(WheelDriver::kMagican);
   const SkColor background = colors->GetColor(DriverBackgroundColorId(hue));
   const SkColor foreground = colors->GetColor(DriverForegroundColorId(hue));
-  SetBackground(views::CreateSolidBackground(background));
+  wheel_row_->SetBackground(views::CreateSolidBackground(background));
   message_->SetEnabledColor(foreground);
   message_->SetBackgroundColor(background);
   button_->SetEnabledTextColors(foreground);

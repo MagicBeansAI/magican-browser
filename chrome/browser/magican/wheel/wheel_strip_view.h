@@ -23,6 +23,7 @@ class LabelButton;
 namespace magican::wheel {
 
 inline constexpr int kWheelStripViewId = 90413015;
+inline constexpr int kWheelStripRowHeight = 36;
 
 // The one status.wheel strip. The chip stays the chip. This view paints the
 // decision from DecideWheelStrip and invokes the enabled action only.
@@ -53,6 +54,8 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
 
   WheelStripDecision decision_;
   ActionCallback action_;
+  raw_ptr<views::Label> foreign_notice_ = nullptr;
+  raw_ptr<views::View> wheel_row_ = nullptr;
   raw_ptr<views::Label> message_ = nullptr;
   raw_ptr<views::LabelButton> button_ = nullptr;
   gfx::LinearAnimation handover_;

@@ -46,6 +46,11 @@ namespace glic {
 class TabUnderlineView;
 }  // namespace glic
 
+namespace views {
+class ImageView;
+class Label;
+}  // namespace views
+
 namespace magican::wheel {
 class WheelChipView;
 }  // namespace magican::wheel
@@ -122,6 +127,7 @@ class TabView : public views::View,
   TabCloseButton* close_button_for_testing() { return close_button_; }
   TabIcon* GetTabIconForTesting() { return icon_; }
   void SetDataForTesting(const tabs::TabData& data);
+  const views::View* GetForeignAutomationMarkerForTesting() const;
 
   // HoverCardAnchorTarget:
   bool NeedsToShowThumbnail() const override;
@@ -234,6 +240,8 @@ class TabView : public views::View,
   // The wheel driver chip. The horizontal layout places it after the title;
   // otherwise it stays hidden and OnPaint draws the compact dot.
   raw_ptr<magican::wheel::WheelChipView> wheel_chip_ = nullptr;
+  raw_ptr<views::Label> foreign_automation_label_ = nullptr;
+  raw_ptr<views::ImageView> foreign_automation_icon_ = nullptr;
 
   base::CallbackListSubscription node_destroyed_subscription_;
   base::CallbackListSubscription tab_state_changed_subscription_;
