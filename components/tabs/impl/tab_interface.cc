@@ -66,4 +66,16 @@ const TabInterface* TabInterface::MaybeGetFromContents(
   return lookup->model();
 }
 
+bool TabInterface::IsMagicanOwned() const {
+  return false;
+}
+
+bool TabInterface::IsMagicanTabFinished() const {
+  return false;
+}
+
+bool TabInterface::IsMagicanTabHandOffShowing() const {
+  return false;
+}
+
 }  // namespace tabs
