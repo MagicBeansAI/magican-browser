@@ -1363,6 +1363,10 @@ void EmProfileService::OnStreamResponse(
     const GURL& final_url,
     const network::mojom::URLResponseHead& head) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (epoch == stream_bind_epoch_) {
+    VLOG(1) << "EM stream HTTP response: "
+            << (head.headers ? head.headers->response_code() : 0);
+  }
   (void)final_url;
   // A stale callback belongs to a loader this scope already dropped. Stopping
   // again would tear down a stream the new scope just opened.
