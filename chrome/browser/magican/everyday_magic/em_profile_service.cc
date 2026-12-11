@@ -40,7 +40,10 @@ constexpr char kSettingsPath[] = "/api/magician/v2/magic/settings";
 constexpr char kStreamPath[] = "/api/magician/v2/magic/stream";
 constexpr char kMomentsPath[] = "/api/magician/v2/magic/browser/moments";
 constexpr char kRevokePath[] = "/api/magician/v2/magic/browser/revoke";
-constexpr size_t kMaxStreamLine = 512;
+constexpr size_t kMaxSettingsFrame = 512;
+constexpr size_t kMaxStreamLine = 16 * 1024;
+constexpr size_t kMaxSelectionUploads = 64;
+constexpr base::TimeDelta kSelectionResultsLifetime = base::Minutes(5);
 
 constexpr size_t kMaxSettingsBytes = 4096;
 constexpr size_t kMaxMomentResponseBytes = 2048;
@@ -264,6 +267,12 @@ base::CallbackListSubscription EmProfileService::AddListener(
   return listeners_.Add(std::move(listener));
 }
 
+base::CallbackListSubscription EmProfileService::AddSelectionListener(
+    SelectionListener listener) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return selection_listeners_.Add(std::move(listener));
+}
+
 bool EmProfileService::Enqueue(std::string tab_id,
                                int generation,
                                std::string document_key,
@@ -393,6 +402,9 @@ void EmProfileService::DropTab(std::string_view tab_id,
     CancelMoment();
   }
   DiscardTabQueue(tab_id);
+  std::erase_if(selection_uploads_, [&](const SelectionUpload& item) {
+    return item.tab_id == tab_id && item.generation == generation;
+  });
   if (caller_ready_ && IsRevokeReason(reason)) {
     PostRevoke(tab_id, generation, reason, /*all=*/false);
   }
@@ -822,6 +834,8 @@ void EmProfileService::Pump() {
         // body and keeps its reservation.
         ambient_gate_.NoteAttempt(now);
       }
+    } else {
+      TrackSelectionUpload(*front);
     }
     ambient_wait_.Stop();
     const uint64_t epoch = moment_epoch_;
@@ -976,6 +990,7 @@ void EmProfileService::StopStream() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   ++stream_epoch_;
   stream_loader_.reset();
+  selection_uploads_.clear();
   stream_live_ = false;
   stream_connecting_ = false;
   stream_origin_ = GURL();
@@ -1033,7 +1048,11 @@ bool EmProfileService::StreamScopeCurrent() const {
   }
   const std::optional<startup::Scope> scope =
       startup::GetStartupSession().VerifiedScope(profile_key_);
-  return scope && scope->principal == stream_principal_ &&
+  const auto authority =
+      startup::GetStartupSession().SessionAuthority(profile_key_);
+  return everyday_magic::IsEnabled(profile_) && authority &&
+         *authority == stream_authority_ && scope &&
+         scope->principal == stream_principal_ &&
          scope->workspace == stream_workspace_ &&
          IsLoopbackEngine(stream_origin_);
 }
@@ -1044,6 +1063,54 @@ void EmProfileService::ClearStreamParse() {
   Wipe(&stream_data_);
   stream_line_overflow_ = false;
   stream_frame_unsafe_ = false;
+}
+
+void EmProfileService::TrackSelectionUpload(const QueuedMoment& item) {
+  const auto document = moment_documents_.find(item.moment_id);
+  if (document == moment_documents_.end() ||
+      std::ranges::any_of(selection_uploads_, [&](const auto& upload) {
+        return upload.moment_id == item.moment_id;
+      })) {
+    return;
+  }
+  if (selection_uploads_.size() == kMaxSelectionUploads) {
+    selection_uploads_.pop_front();
+  }
+  selection_uploads_.push_back({
+      .moment_id = item.moment_id,
+      .tab_id = item.tab_id,
+      .generation = item.generation,
+      .document = document->second,
+      .expires = base::TimeTicks::Now() + kSelectionResultsLifetime,
+      .offers = {},
+  });
+}
+
+void EmProfileService::DeliverSelectionResult(const SelectionResult& result) {
+  const auto now = base::TimeTicks::Now();
+  std::erase_if(selection_uploads_, [&](const SelectionUpload& upload) {
+    return upload.expires <= now ||
+           !upload.document.AsRenderFrameHostIfValid();
+  });
+  auto upload = std::ranges::find(selection_uploads_, result.moment_id,
+                                  &SelectionUpload::moment_id);
+  if (upload == selection_uploads_.end()) {
+    return;
+  }
+  const auto page = pages_.find(upload->tab_id);
+  if (page == pages_.end() || page->second.generation != upload->generation ||
+      !SameDocument(page->second.document, upload->document)) {
+    return;
+  }
+  if (result.offer) {
+    auto& ids = upload->offers;
+    if (ids.size() >= 3 ||
+        std::ranges::find(ids, result.offer->id) != ids.end()) {
+      return;
+    }
+    ids.push_back(result.offer->id);
+  }
+  selection_listeners_.Notify(upload->document, result);
 }
 
 bool EmProfileService::ConsumeStream(std::string_view chunk) {
@@ -1069,14 +1136,13 @@ bool EmProfileService::ConsumeStream(std::string_view chunk) {
       const std::string_view line = TrimView(stream_line_);
       if (base::StartsWith(line, "event:")) {
         stream_event_ = std::string(TrimView(line.substr(6)));
-        // A frame that is not em_state can carry page text. Drop it as soon
-        // as the name is known.
-        if (!stream_event_.empty() && stream_event_ != "em_state") {
+        if (stream_event_ != "em_state" &&
+            !IsSelectionResultEvent(stream_event_)) {
           Wipe(&stream_data_);
         }
       } else if (base::StartsWith(line, "data:")) {
-        const bool keep =
-            stream_event_.empty() || stream_event_ == "em_state";
+        const bool keep = stream_event_.empty() || stream_event_ == "em_state" ||
+                          IsSelectionResultEvent(stream_event_);
         if (keep) {
           const std::string_view payload = TrimView(line.substr(5));
           if (stream_data_.size() + payload.size() + 1 > kMaxStreamLine) {
@@ -1090,7 +1156,7 @@ bool EmProfileService::ConsumeStream(std::string_view chunk) {
         }
       }
     }
-    stream_line_.clear();
+    Wipe(&stream_line_);
     stream_line_overflow_ = false;
   }
   return stream_loader_ != nullptr;
@@ -1113,8 +1179,13 @@ bool EmProfileService::FinishStreamFrame() {
     return false;
   }
   if (event != "em_state") {
+    if (!unsafe && stream_live_ && StreamScopeCurrent()) {
+      if (const auto result = ParseSelectionResult(event, data)) {
+        DeliverSelectionResult(*result);
+      }
+    }
     Wipe(&data);
-    return true;
+    return stream_loader_ != nullptr;
   }
   if (!StreamScopeCurrent()) {
     Wipe(&data);
@@ -1122,7 +1193,7 @@ bool EmProfileService::FinishStreamFrame() {
     Notify();
     return false;
   }
-  if (unsafe) {
+  if (unsafe || data.size() > kMaxSettingsFrame) {
     Wipe(&data);
     NoteOff();
     return false;

@@ -7,6 +7,7 @@
 #include "chrome/browser/magican/everyday_magic/em_detectors.h"
 #include "chrome/browser/magican/everyday_magic/em_moment.h"
 #include "chrome/browser/magican/everyday_magic/em_page.h"
+#include "chrome/browser/magican/everyday_magic/em_selection_result.h"
 #include "chrome/browser/magican/everyday_magic/em_switch.h"
 #include "chrome/browser/magican/everyday_magic/em_text.h"
 #include "chrome/browser/magican/everyday_magic/em_url.h"
@@ -649,6 +650,41 @@ TEST(EmTextTest, MapsBreaksToOneSpace) {
   EXPECT_EQ(*capped, "a b");
 
   EXPECT_FALSE(CleanClip("a\n\xff", 10, CleanBreaks::kSpace));
+}
+
+TEST(EverydayMagicSelectionResultTest, ProjectsOnlyTheOfferDisplay) {
+  const auto result = ParseSelectionResult("offer", R"({
+    "offer": {"id":"o_1","moment_id":"m_1","family":"deeper","line":"One idea",
+      "placement":"chip","scores":{"surprise":1,"relevance":1},
+      "source_text":"private source","source_title":"private title"}
+  })");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->moment_id, "m_1");
+  ASSERT_TRUE(result->offer);
+  EXPECT_EQ(result->offer->line, "One idea");
+  EXPECT_DOUBLE_EQ(result->offer->score, 0.6);
+  EXPECT_TRUE(result->offer->rare);
+  EXPECT_EQ(result->offer->placement, SelectionPlacement::kChip);
+  EXPECT_FALSE(ParseSelectionResult("offer", R"({
+    "offer": {"id":"o_1","moment_id":"m_1","family":"deeper","line":"One idea",
+      "placement":"edge","scores":{}}
+  })"));
+  EXPECT_FALSE(ParseSelectionResult("moments", R"({"moment_id":"m_1"})"));
+}
+
+TEST(EverydayMagicSelectionResultTest, KeepsHoldSeparateFromNoResult) {
+  const auto held = ParseSelectionResult("consent_needed",
+                                         R"({"moment_id":"m_1","kind":"health"})");
+  ASSERT_TRUE(held);
+  EXPECT_EQ(held->stage, SelectionStage::kWaitingForConsent);
+  EXPECT_FALSE(ParseSelectionResult(
+      "gate", R"({"moment_id":"m_1","verdict":{"worth":false,"sensitive":true}})"));
+  EXPECT_FALSE(ParseSelectionResult("consent",
+                                    R"({"moment_id":"m_1","allowed":true})"));
+  const auto empty =
+      ParseSelectionResult("budget", R"({"moment_id":"m_1","placement":null})");
+  ASSERT_TRUE(empty);
+  EXPECT_EQ(empty->stage, SelectionStage::kEmpty);
 }
 
 }  // namespace magican::em
