@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 
+#include "base/functional/callback.h"
 #include "ui/actions/action_id.h"
 
 class BrowserWindowInterface;
@@ -22,7 +23,10 @@ class WebView;
 namespace magican::composer {
 class GoChrome;
 
-std::unique_ptr<GoChrome> CreateGoChrome(views::WebView& host, bool panel = false);
+std::unique_ptr<GoChrome> CreateGoChrome(
+    views::WebView& host,
+    bool panel = false,
+    base::RepeatingClosure menu_closed = {});
 // Native bubbles use the currently presented box's anchor. A missing anchor
 // leaves the browser's existing fallback in charge.
 ui::TrackedElement* GetGoActionAnchor(BrowserWindowInterface& browser,

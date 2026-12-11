@@ -38,6 +38,7 @@ class ExtensionsToolbarButton : public ToolbarChipButton,
   // Toggle the Extensions menu. If the ExtensionsToolbarDesktop is in
   // kAutoHide mode and hidden this will cause it to show.
   void ToggleExtensionsMenu();
+  void ToggleExtensionsMenuAt(views::BubbleAnchor anchor);
 
   bool GetExtensionsMenuShowing() const;
 

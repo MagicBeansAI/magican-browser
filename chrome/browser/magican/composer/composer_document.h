@@ -17,6 +17,7 @@
 class BrowserWindowInterface;
 
 namespace content {
+struct ContextMenuParams;
 class NavigationThrottleRegistry;
 class RenderFrameHost;
 class WebContents;
@@ -40,7 +41,11 @@ class GoChrome {
   virtual void SetAnchors(
       const std::string& presentation,
       const std::vector<mojom::ComposerGoAnchorPtr>& anchors) = 0;
-  virtual void ShowEditMenu(uint32_t x, uint32_t y, bool pointer) = 0;
+  virtual void ShowEditMenu(
+      const content::ContextMenuParams& params,
+      base::RepeatingCallback<bool()> is_current,
+      base::RepeatingCallback<void(std::u16string)> paste_and_go) = 0;
+  virtual bool IsMenuShowing() const = 0;
   virtual void DragSite(const std::string& presentation) = 0;
   virtual void Activate(const std::string& presentation,
                         uint32_t id,
@@ -49,6 +54,9 @@ class GoChrome {
 
 void SetGoChrome(content::WebContents& contents,
                  std::unique_ptr<GoChrome> chrome);
+bool HandleGoContextMenu(content::RenderFrameHost& frame,
+                         const content::ContextMenuParams& params);
+bool IsComposerMenuShowing(content::WebContents& contents);
 void RegisterComposerContents(content::WebContents& contents,
                               BrowserWindowInterface& browser,
                               base::RepeatingCallback<void(bool)> ready,

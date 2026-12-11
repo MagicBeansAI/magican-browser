@@ -71,6 +71,12 @@ void ComposerBarView::DidFinishNavigation(
   }
 }
 
+bool ComposerBarView::HandleContextMenu(
+    content::RenderFrameHost& frame,
+    const content::ContextMenuParams& params) {
+  return composer::HandleGoContextMenu(frame, params);
+}
+
 void ComposerBarView::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
   ready_.Run(false);

@@ -30,6 +30,8 @@ class ComposerBarView : public views::WebView {
   bool SendFocus(mojom::ComposerFocusReason reason);
 
  private:
+  bool HandleContextMenu(content::RenderFrameHost& frame,
+                         const content::ContextMenuParams& params) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;

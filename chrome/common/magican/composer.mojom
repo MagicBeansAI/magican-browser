@@ -39,6 +39,8 @@ enum ComposerGoControlKind {
   kPageAction,
   kShare,
   kToolbar,
+  kProfile,
+  kExtensions,
 };
 
 enum ComposerGoTrigger {
@@ -125,7 +127,7 @@ interface ComposerHost {
   AcceptGoMatch(string edit_token) => (bool accepted);
   EndGoEdit();
   SubmitGo(string text, string keyword);
-  ShowGoEditMenu(uint32 x, uint32 y, bool pointer);
+  SetGoKeyword(string keyword);
   DragGoSite(string presentation_id);
   SetDockAtTop(bool at_top);
   SetMode(ComposerMode mode, ComposerMotion motion);

@@ -85,7 +85,7 @@ constexpr char kInstall[] = R"js(
       },
       endGoEdit() { invoke('endGoEdit'); },
       submitGo(text, keyword) { invoke('submitGo', text, keyword); },
-      showGoEditMenu(x, y, pointer) { invoke('showGoEditMenu', x, y, pointer); },
+      setGoKeyword(keyword) { invoke('setGoKeyword', keyword); },
       dragGoSite(presentation) { invoke('dragGoSite', presentation); },
       reportExpanded(expanded) {
         if (panel && typeof expanded === 'boolean') {
@@ -312,12 +312,10 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&text) && args->GetNext(&keyword)) {
       host_->SubmitGo(text, keyword);
     }
-  } else if (method == "showGoEditMenu") {
-    uint32_t x;
-    uint32_t y;
-    bool pointer;
-    if (args->GetNext(&x) && args->GetNext(&y) && args->GetNext(&pointer)) {
-      host_->ShowGoEditMenu(x, y, pointer);
+  } else if (method == "setGoKeyword") {
+    std::string keyword;
+    if (args->GetNext(&keyword)) {
+      host_->SetGoKeyword(keyword);
     }
   } else if (method == "dragGoSite") {
     std::string presentation;
@@ -503,6 +501,12 @@ void ComposerBindings::OnGoChrome(mojom::ComposerGoChromePtr chrome) {
         break;
       case mojom::ComposerGoControlKind::kToolbar:
         kind = "toolbar";
+        break;
+      case mojom::ComposerGoControlKind::kProfile:
+        kind = "profile";
+        break;
+      case mojom::ComposerGoControlKind::kExtensions:
+        kind = "extensions";
         break;
     }
     base::DictValue item;

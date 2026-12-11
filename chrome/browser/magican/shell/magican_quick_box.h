@@ -98,8 +98,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
 
   // Called by the file chooser wrapper; an open chooser takes key status
   // from the box, which must not hide it.
-  void OnFileChooserOpened();
-  void OnFileChooserClosed();
+  uint64_t OnFileChooserOpened();
+  void OnFileChooserClosed(uint64_t generation);
 
   // content::WebContentsDelegate:
   content::WebContents* OpenURLFromTab(
@@ -137,6 +137,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void CloseContents(content::WebContents* source) override;
   bool HandleKeyboardEvent(content::WebContents* source,
                            const input::NativeWebKeyboardEvent& event) override;
+  bool HandleContextMenu(content::RenderFrameHost& frame,
+                         const content::ContextMenuParams& params) override;
   void RunFileChooser(content::RenderFrameHost* render_frame_host,
                       scoped_refptr<content::FileSelectListener> listener,
                       const blink::mojom::FileChooserParams& params) override;
@@ -176,7 +178,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void ResizeComposer();
   void AnimateComposerWidth();
   void ApplyBounds();
-  void FinishFileChooserResize();
+  void FinishFileChooser(uint64_t generation);
   int ComposerTargetWidth() const;
   bool ComposerIsInteractive() const;
   void ShowComposerPageInfo(content::WebContents& tab);
@@ -185,6 +187,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void ClearComposerPresentation();
   void OnHudLoadFailure();
   void HideIfInactive();
+  void OnComposerMenuClosed();
   // The chooser's own flag, or the session's, holds the panel up.
   bool FileChooserBlocksHide() const;
   void LeaveHud(const GURL& url);
@@ -229,6 +232,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   uint64_t show_generation_ = 0;
   base::OnceClosure on_load_failure_;
   bool file_chooser_open_ = false;
+  uint64_t file_chooser_generation_ = 0;
   raw_ptr<HudSession> hud_session_ = nullptr;
   // When the box last hid itself on losing key status.
   base::TimeTicks last_auto_hide_;

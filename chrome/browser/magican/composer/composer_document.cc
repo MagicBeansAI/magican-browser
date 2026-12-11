@@ -53,6 +53,7 @@
 #include "components/prefs/pref_service.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/security_state/core/security_state.h"
+#include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
@@ -92,6 +93,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
       panel_mode;
   base::RepeatingCallback<void(content::WebContents&)> panel_page_info;
   base::RepeatingClosure panel_target_changed;
+  base::RepeatingCallback<bool(const content::ContextMenuParams&)> go_edit_menu;
   std::unique_ptr<GoChrome> go_chrome;
 
   bool IsPanel() const { return !panel_interactive.is_null(); }
@@ -277,8 +279,11 @@ class ComposerDocument final
                      AcceptGoMatchCallback reply) override;
   void EndGoEdit() override;
   void SubmitGo(const std::string& text, const std::string& keyword) override;
+  void SetGoKeyword(const std::string& keyword) override;
   void OpenTypedInput(const std::string& text, const std::string& keyword);
-  void ShowGoEditMenu(uint32_t x, uint32_t y, bool pointer) override;
+  bool ShowGoEditMenu(const content::ContextMenuParams& params);
+  bool IsCurrentGoEditor(base::UnguessableToken target);
+  void PasteAndGo(base::UnguessableToken target, std::u16string text);
   void DragGoSite(const std::string& presentation) override;
   void SetDockAtTop(bool at_top) override;
   void SetMode(mojom::ComposerMode mode, mojom::ComposerMotion motion) override;
@@ -318,6 +323,7 @@ class ComposerDocument final
   mojom::ComposerMode mode_ = mojom::ComposerMode::kGo;
   uint64_t generation_ = 0;
   base::UnguessableToken context_token_ = base::UnguessableToken::Create();
+  base::UnguessableToken go_edit_session_ = base::UnguessableToken::Create();
   mojo::Remote<mojom::ComposerClient> client_;
   raw_ptr<TabStripModel> tabs_ = nullptr;
   base::CallbackListSubscription no_ai_subscription_;
@@ -386,6 +392,12 @@ void ComposerDocument::SetClient(
         return document && document->SendFocus(reason);
       },
       weak_factory_.GetWeakPtr());
+  session->go_edit_menu = base::BindRepeating(
+      [](base::WeakPtr<ComposerDocument> document,
+         const content::ContextMenuParams& params) {
+        return document && document->ShowGoEditMenu(params);
+      },
+      weak_factory_.GetWeakPtr());
   if (session->IsPanel()) {
     session->panel_target_changed = base::BindRepeating(
         &ComposerDocument::OnPanelTargetChanged, weak_factory_.GetWeakPtr());
@@ -430,6 +442,7 @@ void ComposerDocument::DisconnectClient() {
       session->go_chrome->SetTarget(nullptr, nullptr, true, {});
     }
     session->focus.Reset();
+    session->go_edit_menu.Reset();
     session->panel_target_changed.Reset();
     session->ready.Run(false);
   }
@@ -533,12 +546,14 @@ bool ComposerDocument::HasUserAction() {
 }
 
 void ComposerDocument::Navigate(const std::string& text) {
-  OpenTypedInput(text, std::string());
+  if (HasUserAction()) {
+    OpenTypedInput(text, std::string());
+  }
 }
 
 void ComposerDocument::SubmitGo(const std::string& text,
                                 const std::string& keyword) {
-  if (mode_ == mojom::ComposerMode::kGo && !composing_) {
+  if (mode_ == mojom::ComposerMode::kGo && !composing_ && HasUserAction()) {
     OpenTypedInput(text, keyword);
   }
 }
@@ -546,7 +561,7 @@ void ComposerDocument::SubmitGo(const std::string& text,
 void ComposerDocument::OpenTypedInput(const std::string& text,
                                       const std::string& keyword) {
   auto* session = CurrentSession();
-  if (!session || !HasUserAction() || text.empty() || keyword.size() > 512 ||
+  if (!session || text.empty() || keyword.size() > 512 ||
       text.size() > kMaxInputBytes || (!session->IsPanel() && !ActiveTab())) {
     return;
   }
@@ -557,7 +572,7 @@ void ComposerDocument::OpenTypedInput(const std::string& text,
   }
   AutocompleteMatch match;
   const GURL explicit_url(text);
-  if (explicit_url.SchemeIs(chrome::kMagicanScheme) &&
+  if (keyword.empty() && explicit_url.SchemeIs(chrome::kMagicanScheme) &&
       !chrome::MagicanAppPathForAlias(explicit_url).empty()) {
     match.destination_url = explicit_url;
     OpenMatch(match, /*switch_tabs=*/false);
@@ -767,12 +782,51 @@ void ComposerDocument::ReportPanelExpanded(bool expanded) {
   }
 }
 
-void ComposerDocument::ShowGoEditMenu(uint32_t x, uint32_t y, bool pointer) {
+bool ComposerDocument::ShowGoEditMenu(
+    const content::ContextMenuParams& params) {
   auto* session = CurrentSession();
-  if (session && session->go_chrome && HasUserAction() &&
-      mode_ == mojom::ComposerMode::kGo) {
-    session->go_chrome->ShowEditMenu(x, y, pointer);
+  if (!session || !session->go_chrome || !session->IsInteractive() ||
+      !params.is_editable ||
+      params.form_control_type != blink::mojom::FormControlType::kInputText ||
+      !IsCurrentGoEditor(go_edit_session_)) {
+    return false;
   }
+  session->go_chrome->ShowEditMenu(
+      params,
+      base::BindRepeating(
+          [](base::WeakPtr<ComposerDocument> document,
+             base::UnguessableToken target) {
+            return document && document->IsCurrentGoEditor(target);
+          },
+          weak_factory_.GetWeakPtr(), go_edit_session_),
+      base::BindRepeating(&ComposerDocument::PasteAndGo,
+                          weak_factory_.GetWeakPtr(), go_edit_session_));
+  return true;
+}
+
+bool ComposerDocument::IsCurrentGoEditor(base::UnguessableToken target) {
+  auto& frame = render_frame_host();
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  return CurrentSession() && mode_ == mojom::ComposerMode::kGo && !composing_ &&
+         target == go_edit_session_ && contents &&
+         contents->GetFocusedFrame() == &frame &&
+         !render_frame_host().IsFocusedElementPasswordLike();
+}
+
+void ComposerDocument::PasteAndGo(base::UnguessableToken target,
+                                  std::u16string text) {
+  auto* session = CurrentSession();
+  auto typed = base::UTF16ToUTF8(text);
+  if (!session || !IsCurrentGoEditor(target) || typed.empty() ||
+      typed.size() > kMaxInputBytes) {
+    return;
+  }
+  const auto keyword = base::UTF16ToUTF8(keyword_);
+  EndGoEdit();
+  if (!session->IsPanel()) {
+    client_->OnFocusRequest(mojom::ComposerFocusReason::kDismiss);
+  }
+  OpenTypedInput(typed, keyword);
 }
 
 void ComposerDocument::DragGoSite(const std::string& presentation) {
@@ -784,6 +838,7 @@ void ComposerDocument::DragGoSite(const std::string& presentation) {
 }
 
 void ComposerDocument::EndGoEdit() {
+  go_edit_session_ = base::UnguessableToken::Create();
   sent_matches_.clear();
   keyword_.clear();
   composing_ = false;
@@ -840,11 +895,7 @@ void ComposerDocument::EditGo(const std::string& text,
 
   auto* profile = GetProfile();
   const auto edit_text = base::UTF8ToUTF16(text);
-  auto* service = TemplateURLServiceFactory::GetForProfile(profile);
-  keyword_ = base::UTF8ToUTF16(keyword);
-  if (!service || !service->GetTemplateURLForKeyword(keyword_)) {
-    keyword_.clear();
-  }
+  SetGoKeyword(keyword);
   if (edit_text.empty() && keyword_.empty()) {
     std::move(reply).Run({});
     return;
@@ -871,6 +922,18 @@ void ComposerDocument::EditGo(const std::string& text,
   autocomplete_->Start(input);
   if (autocomplete_->done()) {
     FinishSuggestions();
+  }
+}
+
+void ComposerDocument::SetGoKeyword(const std::string& keyword) {
+  if (!CurrentSession() || mode_ != mojom::ComposerMode::kGo ||
+      keyword.size() > 512) {
+    return;
+  }
+  auto* service = TemplateURLServiceFactory::GetForProfile(GetProfile());
+  keyword_ = base::UTF8ToUTF16(keyword);
+  if (!service || !service->GetTemplateURLForKeyword(keyword_)) {
+    keyword_.clear();
   }
 }
 
@@ -1056,6 +1119,17 @@ void SetGoChrome(content::WebContents& contents,
   if (auto* session = ComposerSession::FromWebContents(&contents)) {
     session->go_chrome = std::move(chrome);
   }
+}
+
+bool HandleGoContextMenu(content::RenderFrameHost& frame,
+                         const content::ContextMenuParams& params) {
+  auto* session = AdmittedSession(frame);
+  return session && session->go_edit_menu && session->go_edit_menu.Run(params);
+}
+
+bool IsComposerMenuShowing(content::WebContents& contents) {
+  auto* session = ComposerSession::FromWebContents(&contents);
+  return session && session->go_chrome && session->go_chrome->IsMenuShowing();
 }
 
 void SetPanelComposerTarget(content::WebContents& contents,

@@ -19,18 +19,25 @@
 #include "base/unguessable_token.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/magican/composer/composer_document.h"
+#include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/content_settings/content_setting_image_model.h"
+#include "chrome/browser/ui/omnibox/clipboard_utils.h"
 #include "chrome/browser/ui/page_action/page_action_controller.h"
 #include "chrome/browser/ui/page_action/page_action_properties_provider.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/extensions/extensions_container_views.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
 #include "chrome/browser/ui/views/location_bar/webui_location_bar.h"
+#include "chrome/browser/ui/views/omnibox/omnibox_context_menu_mixin.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_chip_view.h"
+#include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
+#include "chrome/browser/ui/views/toolbar/webui_app_menu_control.h"
 #include "chrome/browser/ui/views/toolbar/webui_toolbar_web_view.h"
 #include "chrome/browser/ui/webui/webui_toolbar/icon_table.h"
 #include "chrome/browser/ui/webui/webui_toolbar/utils/toolbar_button_utils.h"
@@ -41,14 +48,17 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
-#include "third_party/blink/public/common/context_menu_data/edit_flags.h"
 #include "ui/actions/actions.h"
+#include "ui/base/clipboard/clipboard.h"
 #include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
 #include "ui/base/interaction/element_tracker.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
+#include "ui/menus/simple_menu_model.h"
+#include "ui/touch_selection/touch_editing_controller.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/interaction/view_subregion_anchor.h"
 #include "ui/views/view_tracker.h"
@@ -61,6 +71,7 @@ using toolbar_ui_api::mojom::LhsChipIdentifier;
 using toolbar_ui_api::mojom::PageActionId;
 
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerActionAnchor);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerShareAnchor);
 
 class ChromeAdapter;
 using Owners = std::multimap<BrowserWindowInterface*, ChromeAdapter*>;
@@ -78,12 +89,128 @@ struct Control {
   uint32_t permission_token = 0;
 };
 
+class EditMenu : public OmniboxContextMenuMixin<ui::SimpleMenuModel::Delegate> {
+ public:
+  EditMenu(views::WebView& host, base::RepeatingClosure closed)
+      : OmniboxContextMenuMixin(nullptr, nullptr),
+        host_(host),
+        closed_(std::move(closed)) {}
+
+  void Show(const content::ContextMenuParams& params,
+            base::RepeatingCallback<bool()> is_current,
+            base::RepeatingCallback<void(std::u16string)> paste_and_go) {
+    if (IsShowing()) {
+      return;
+    }
+    weak_factory_.InvalidateWeakPtrs();
+    params_ = params;
+    is_current_ = std::move(is_current);
+    paste_and_go_ = std::move(paste_and_go);
+    PrepareToShowContextMenu(
+        base::BindOnce(&EditMenu::Run, weak_factory_.GetWeakPtr()));
+  }
+
+  bool IsShowing() const { return runner_ && runner_->IsRunning(); }
+
+ private:
+  using Commands = ui::TouchEditable::MenuCommands;
+
+  bool IsContextMenuForReadOnlyOmnibox() const override { return false; }
+  const gfx::FontList& FontListForContextMenu() const override {
+    return views::Textfield::GetDefaultFontList();
+  }
+  views::Widget* GetWidgetForTextServices() override {
+    return host_->GetWidget();
+  }
+  bool IsContextMenuTextEditingCommandEnabled(int command) const override {
+    return HandleIsContextMenuTextEditingCommandEnabled(command, params_);
+  }
+  bool IsItemForCommandIdDynamic(int command) const override { return false; }
+  bool IsCommandIdEnabled(int command) const override {
+    constexpr int paste = static_cast<int>(Commands::kPaste);
+    if (command == paste || command == IDC_PASTE_AND_GO) {
+      return IsContextMenuTextEditingCommandEnabled(paste) &&
+             HandleIsCommandIdEnabled(paste) &&
+             (command != IDC_PASTE_AND_GO ||
+              !ui::Clipboard::GetForCurrentThread()
+                   ->IsMarkedByOriginatorAsConfidential());
+    }
+    return HandleIsCommandIdEnabled(command);
+  }
+  bool GetAcceleratorForCommandId(int command,
+                                  ui::Accelerator* accelerator) const override {
+    return HandleGetAcceleratorForCommandId(command, accelerator);
+  }
+  void ExecuteCommand(int command, int flags) override {
+    if (!is_current_.Run() || !IsCommandIdEnabled(command)) {
+      return;
+    }
+    if (command == IDC_PASTE_AND_GO) {
+      GetClipboardText(
+          /*notify_if_restricted=*/true,
+          base::BindOnce(&EditMenu::OnPaste, weak_factory_.GetWeakPtr()));
+    } else if (!HandleExecuteCommand(command, flags)) {
+      if (auto* contents = host_->web_contents()) {
+        HandleExecuteTextEditingCommandOnWebContents(contents, command, flags);
+      }
+    }
+  }
+  void MenuClosed(ui::SimpleMenuModel* source) override {
+    if (closed_) {
+      closed_.Run();
+    }
+  }
+  void OnPaste(std::u16string text) {
+    if (is_current_.Run() && !text.empty() &&
+        !ui::Clipboard::GetForCurrentThread()
+             ->IsMarkedByOriginatorAsConfidential()) {
+      paste_and_go_.Run(std::move(text));
+    }
+  }
+  void Run() {
+    auto* contents = host_->web_contents();
+    auto* widget = host_->GetWidget();
+    if (!contents || !widget || !host_->IsDrawn() || !is_current_.Run()) {
+      return;
+    }
+    runner_.reset();
+    model_ = std::make_unique<ui::SimpleMenuModel>(this);
+    AddTextfieldItems(contents->GetWeakPtr(), params_, model_.get());
+    const auto paste =
+        model_->GetIndexOfCommandId(static_cast<int>(Commands::kPaste));
+    model_->InsertItemWithStringIdAt(paste.value() + 1, IDC_PASTE_AND_GO,
+                                     IDS_PASTE_AND_GO_EMPTY);
+    runner_ = std::make_unique<views::MenuRunner>(
+        model_.get(), views::MenuRunner::CONTEXT_MENU);
+    gfx::Point point(params_.x, params_.y);
+    views::View::ConvertPointToScreen(&*host_, &point);
+    runner_->RunMenuAt(widget, nullptr, gfx::Rect(point, gfx::Size()),
+                       views::MenuAnchorPosition::kTopLeft,
+                       params_.source_type);
+  }
+
+  const raw_ref<views::WebView> host_;
+  base::RepeatingClosure closed_;
+  content::ContextMenuParams params_;
+  base::RepeatingCallback<bool()> is_current_;
+  base::RepeatingCallback<void(std::u16string)> paste_and_go_;
+  std::unique_ptr<ui::SimpleMenuModel> model_;
+  std::unique_ptr<views::MenuRunner> runner_;
+  base::WeakPtrFactory<EditMenu> weak_factory_{this};
+};
+
 class ChromeAdapter final : public GoChrome,
                             public WebUIToolbarControlDelegate,
                             public webui_toolbar::IconTable::Delegate {
  public:
-  ChromeAdapter(views::WebView& host, bool panel)
-      : host_(host), panel_(panel), icons_(this) {}
+  ChromeAdapter(views::WebView& host,
+                bool panel,
+                base::RepeatingClosure menu_closed)
+      : host_(host),
+        panel_(panel),
+        icons_(this),
+        edit_menu_(host, menu_closed),
+        menu_closed_(std::move(menu_closed)) {}
   ~ChromeAdapter() override { Reset(); }
 
   void SetTarget(BrowserWindowInterface* browser,
@@ -93,7 +220,16 @@ class ChromeAdapter final : public GoChrome,
   void SetAnchors(
       const std::string& presentation,
       const std::vector<mojom::ComposerGoAnchorPtr>& anchors) override;
-  void ShowEditMenu(uint32_t x, uint32_t y, bool pointer) override;
+  void ShowEditMenu(
+      const content::ContextMenuParams& params,
+      base::RepeatingCallback<bool()> is_current,
+      base::RepeatingCallback<void(std::u16string)> paste_and_go) override {
+    edit_menu_.Show(params, std::move(is_current), std::move(paste_and_go));
+  }
+  bool IsMenuShowing() const override {
+    return edit_menu_.IsShowing() ||
+           (toolbar_menu_ && toolbar_menu_->IsMenuShowing());
+  }
   void DragSite(const std::string& presentation) override;
   void Activate(const std::string& presentation,
                 uint32_t id,
@@ -123,6 +259,9 @@ class ChromeAdapter final : public GoChrome,
                   ui::ElementIdentifier anchor_id);
   bool ExposesAnchors() const;
   bool IsCommittedTarget() const;
+  views::BubbleAnchor ControlAnchor(const std::string& presentation,
+                                    uint32_t id);
+  ExtensionsContainerViews* ExtensionsContainer() const;
 
   // WebUIToolbarControlDelegate. Composer hosts only the location-bar models.
   BrowserWindowInterface* GetBrowser() override { return browser_.get(); }
@@ -154,7 +293,11 @@ class ChromeAdapter final : public GoChrome,
   void OnPerformanceInterventionControlStateChanged(
       toolbar_ui_api::mojom::PerformanceInterventionControlStatePtr) override {}
   void OnAppMenuControlStateChanged(
-      toolbar_ui_api::mojom::AppMenuControlStatePtr) override {}
+      toolbar_ui_api::mojom::AppMenuControlStatePtr) override {
+    if (menu_closed_ && !IsMenuShowing()) {
+      menu_closed_.Run();
+    }
+  }
   void OnOverflowButtonControlStateChanged(
       toolbar_ui_api::mojom::OverflowButtonControlStatePtr) override {}
   void OnBatterySaverControlStateChanged(
@@ -226,6 +369,9 @@ class ChromeAdapter final : public GoChrome,
   std::vector<Control> controls_;
   std::map<uint32_t, std::unique_ptr<views::ViewSubregionAnchor>> anchors_;
   mojom::ComposerGoChromePtr sent_;
+  EditMenu edit_menu_;
+  base::RepeatingClosure menu_closed_;
+  std::unique_ptr<WebUIAppMenuControl> toolbar_menu_;
   bool publish_pending_ = false;
   base::WeakPtrFactory<ChromeAdapter> weak_factory_{this};
 };
@@ -259,6 +405,7 @@ void ChromeAdapter::RememberOwner() {
 }
 
 void ChromeAdapter::Reset() {
+  toolbar_menu_.reset();
   SetDockProjection(false);
   native_bar_.SetView(nullptr);
   RemoveOwner();
@@ -443,12 +590,25 @@ void ChromeAdapter::PublishState() {
       GetCommandController()->IsCommandEnabled(IDC_SHARING_HUB)) {
     const auto label = l10n_util::GetStringUTF16(IDS_SHARING_HUB_TOOLTIP);
     AddControl(Kind::kShare, std::string(), label, label, true, false,
-               kLocationBarElementId);
+               kComposerShareAnchor);
   }
   if (panel_ && GetCommandController()->IsCommandEnabled(IDC_SHOW_APP_MENU)) {
     const auto label = l10n_util::GetStringUTF16(IDS_APPMENU_TOOLTIP);
     AddControl(Kind::kToolbar, std::string(), label, label, true, false,
-               kLocationBarElementId);
+               kToolbarAppMenuButtonElementId);
+  }
+  if (panel_ && ProfileMenuCoordinator::From(browser_.get()) &&
+      GetCommandController()->IsCommandEnabled(IDC_SHOW_AVATAR_MENU)) {
+    const auto label =
+        l10n_util::GetStringUTF16(IDS_PROFILES_PROFILE_BUBBLE_ACCESSIBLE_TITLE);
+    AddControl(Kind::kProfile, std::string(), label, label, true, false,
+               kToolbarAvatarButtonElementId);
+  }
+  if (auto* extensions = panel_ ? ExtensionsContainer() : nullptr;
+      extensions && extensions->CanToggleExtensionsMenuAt()) {
+    const auto label = l10n_util::GetStringUTF16(IDS_EXTENSIONS_MENU_TITLE);
+    AddControl(Kind::kExtensions, std::string(), label, label, true, false,
+               kExtensionsMenuButtonElementId);
   }
   auto snapshot = mojom::ComposerGoChrome::New();
   for (const auto& control : controls_) {
@@ -527,7 +687,9 @@ ui::TrackedElement* ChromeAdapter::Anchor(
     return nullptr;
   }
   for (const auto& control : controls_) {
-    if ((action && control.action &&
+    if ((action == kActionSharingHub &&
+         control.display->kind == Kind::kShare) ||
+        (action && control.action &&
          webui_toolbar::MojomPageActionIdToActionId(*control.action) ==
              *action) ||
         (!action && control.chip == LhsChipIdentifier::kLocationIcon)) {
@@ -540,23 +702,20 @@ ui::TrackedElement* ChromeAdapter::Anchor(
   return nullptr;
 }
 
-void ChromeAdapter::ShowEditMenu(uint32_t x, uint32_t y, bool pointer) {
-  if (!ExposesAnchors() || x >= static_cast<uint32_t>(host_->width()) ||
-      y >= static_cast<uint32_t>(host_->height())) {
-    return;
+views::BubbleAnchor ChromeAdapter::ControlAnchor(
+    const std::string& presentation,
+    uint32_t id) {
+  if (sent_ && sent_->presentation_id == presentation && IsActiveHost()) {
+    if (auto it = anchors_.find(id); it != anchors_.end()) {
+      return views::BubbleAnchor(it->second.get());
+    }
   }
-  gfx::Point point(x, y);
-  views::View::ConvertPointToScreen(&*host_, &point);
-  content::ContextMenuParams params;
-  params.is_editable = true;
-  using Flags = blink::ContextMenuDataEditFlags;
-  params.edit_flags = Flags::kCanUndo | Flags::kCanCut | Flags::kCanCopy |
-                      Flags::kCanPaste | Flags::kCanDelete |
-                      Flags::kCanSelectAll;
-  location_->HandleContextMenu(host_->GetWidget(), point,
-                               pointer ? ui::mojom::MenuSourceType::kMouse
-                                       : ui::mojom::MenuSourceType::kKeyboard,
-                               params);
+  return {};
+}
+
+ExtensionsContainerViews* ChromeAdapter::ExtensionsContainer() const {
+  auto* provider = ToolbarButtonProvider::From(browser_.get());
+  return provider ? provider->GetExtensionsContainerViews() : nullptr;
 }
 
 void ChromeAdapter::DragSite(const std::string& presentation) {
@@ -586,7 +745,31 @@ void ChromeAdapter::Activate(const std::string& presentation,
     chrome::SharingHub(browser_.get());
   } else if (control.display->kind == Kind::kToolbar &&
              GetCommandController()->IsCommandEnabled(IDC_SHOW_APP_MENU)) {
-    chrome::ShowAppMenu(browser_.get());
+    if (!toolbar_menu_) {
+      toolbar_menu_ = std::make_unique<WebUIAppMenuControl>(*this);
+    }
+    toolbar_menu_->HandleContextMenu(
+        anchors_.at(id)->GetScreenBounds(),
+        pointer ? ui::mojom::MenuSourceType::kMouse
+                : ui::mojom::MenuSourceType::kKeyboard);
+  } else if (control.display->kind == Kind::kProfile &&
+             GetCommandController()->IsCommandEnabled(IDC_SHOW_AVATAR_MENU)) {
+    if (auto* profile = ProfileMenuCoordinator::From(browser_.get())) {
+      profile->Show(
+          /*is_source_accelerator=*/!pointer, /*from_avatar_promo=*/false, {},
+          base::BindRepeating(
+              [](base::WeakPtr<ChromeAdapter> adapter,
+                 const std::string& presentation, uint32_t id) {
+                return adapter ? adapter->ControlAnchor(presentation, id)
+                               : views::BubbleAnchor();
+              },
+              weak_factory_.GetWeakPtr(), presentation, id));
+    }
+  } else if (control.display->kind == Kind::kExtensions) {
+    auto* extensions = ExtensionsContainer();
+    if (extensions && extensions->CanToggleExtensionsMenuAt()) {
+      extensions->ToggleExtensionsMenuAt(ControlAnchor(presentation, id));
+    }
   } else if (control.chip) {
     location_->OnLhsChipClicked(*control.chip, pointer,
                                 control.permission_token);
@@ -619,8 +802,10 @@ ChromeAdapter* ActivePresentation(BrowserWindowInterface& browser) {
 
 }  // namespace
 
-std::unique_ptr<GoChrome> CreateGoChrome(views::WebView& host, bool panel) {
-  return std::make_unique<ChromeAdapter>(host, panel);
+std::unique_ptr<GoChrome> CreateGoChrome(views::WebView& host,
+                                         bool panel,
+                                         base::RepeatingClosure menu_closed) {
+  return std::make_unique<ChromeAdapter>(host, panel, std::move(menu_closed));
 }
 
 ui::TrackedElement* GetGoActionAnchor(BrowserWindowInterface& browser,

@@ -104,7 +104,7 @@ class QuickBoxFileSelectListener : public content::FileSelectListener {
                              scoped_refptr<content::FileSelectListener> inner)
       : box_(std::move(box)), inner_(std::move(inner)) {
     if (box_) {
-      box_->OnFileChooserOpened();
+      generation_ = box_->OnFileChooserOpened();
     }
   }
 
@@ -135,12 +135,13 @@ class QuickBoxFileSelectListener : public content::FileSelectListener {
     }
     closed_ = true;
     if (box_) {
-      box_->OnFileChooserClosed();
+      box_->OnFileChooserClosed(generation_);
     }
   }
 
   base::WeakPtr<MagicanQuickBox> box_;
   scoped_refptr<content::FileSelectListener> inner_;
+  uint64_t generation_ = 0;
   bool closed_ = false;
 };
 
@@ -351,7 +352,8 @@ void MagicanQuickBox::OpenInBrowser(const GURL& url) {
   ::Navigate(&params);
 }
 
-void MagicanQuickBox::OnFileChooserOpened() {
+uint64_t MagicanQuickBox::OnFileChooserOpened() {
+  ++file_chooser_generation_;
   file_chooser_open_ = true;
   composer_resize_timer_.Stop();
   composer_animated_width_ = 0;
@@ -359,20 +361,15 @@ void MagicanQuickBox::OnFileChooserOpened() {
   if (hud_session_) {
     hud_session_->SetFilePickerOpen(HudScope::Desktop(), true);
   }
+  return file_chooser_generation_;
 }
 
-void MagicanQuickBox::OnFileChooserClosed() {
-  file_chooser_open_ = false;
-  if (hud_session_) {
-    hud_session_->SetFilePickerOpen(HudScope::Desktop(), false);
-  }
-  if (composer_mode_) {
-    // FileSelectHelper can still be unwinding its resize canceller when it
-    // calls the listener. Apply the accumulated layout on the next UI turn.
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(&MagicanQuickBox::FinishFileChooserResize,
-                                  weak_factory_.GetWeakPtr()));
-  }
+void MagicanQuickBox::OnFileChooserClosed(uint64_t generation) {
+  // FileSelectHelper can still be unwinding its resize canceller when it calls
+  // the listener. Release the hold and apply the new layout on the next turn.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanQuickBox::FinishFileChooser,
+                                weak_factory_.GetWeakPtr(), generation));
 }
 
 content::WebContents* MagicanQuickBox::OpenURLFromTab(
@@ -486,6 +483,12 @@ bool MagicanQuickBox::HandleKeyboardEvent(
     return true;
   }
   return false;
+}
+
+bool MagicanQuickBox::HandleContextMenu(
+    content::RenderFrameHost& frame,
+    const content::ContextMenuParams& params) {
+  return composer_mode_ && composer::HandleGoContextMenu(frame, params);
 }
 
 void MagicanQuickBox::RunFileChooser(
@@ -725,8 +728,12 @@ void MagicanQuickBox::EnsureWebContents() {
         base::BindRepeating(&MagicanQuickBox::ShowComposerPageInfo,
                             weak_factory_.GetWeakPtr()));
     if (web_view_) {
-      composer::SetGoChrome(*web_contents_,
-                            composer::CreateGoChrome(*web_view_, /*panel=*/true));
+      composer::SetGoChrome(
+          *web_contents_,
+          composer::CreateGoChrome(
+              *web_view_, /*panel=*/true,
+              base::BindRepeating(&MagicanQuickBox::OnComposerMenuClosed,
+                                  weak_factory_.GetWeakPtr())));
     }
   }
   LoadBoxDocument();
@@ -774,7 +781,12 @@ void MagicanQuickBox::EnsureWidget() {
 #endif
   widget_observation_.Observe(widget_.get());
   if (composer_mode_ && web_contents_) {
-    composer::SetGoChrome(*web_contents_, composer::CreateGoChrome(*web_view_, /*panel=*/true));
+    composer::SetGoChrome(
+        *web_contents_,
+        composer::CreateGoChrome(
+            *web_view_, /*panel=*/true,
+            base::BindRepeating(&MagicanQuickBox::OnComposerMenuClosed,
+                                weak_factory_.GetWeakPtr())));
   }
 }
 
@@ -933,14 +945,20 @@ void MagicanQuickBox::ApplyBounds() {
   }
 }
 
-void MagicanQuickBox::FinishFileChooserResize() {
-  if (!composer_mode_) {
+void MagicanQuickBox::FinishFileChooser(uint64_t generation) {
+  if (!file_chooser_open_ || generation != file_chooser_generation_) {
     return;
   }
-  if (IsShowing()) {
-    ApplyBounds();
+  file_chooser_open_ = false;
+  if (hud_session_) {
+    hud_session_->SetFilePickerOpen(HudScope::Desktop(), false);
   }
-  PresentComposerIfReady();
+  if (composer_mode_) {
+    if (IsShowing()) {
+      ApplyBounds();
+    }
+    PresentComposerIfReady();
+  }
 }
 
 bool MagicanQuickBox::ComposerIsInteractive() const {
@@ -1010,6 +1028,9 @@ void MagicanQuickBox::HideIfInactive() {
     }
   }
   if (composer_mode_) {
+    if (web_contents_ && composer::IsComposerMenuShowing(*web_contents_)) {
+      return;
+    }
     const auto owned_widgets =
         views::Widget::GetAllOwnedWidgets(widget_->GetNativeView());
     if (std::ranges::any_of(owned_widgets, [&](views::Widget* owned) {
@@ -1021,6 +1042,12 @@ void MagicanQuickBox::HideIfInactive() {
   }
   last_auto_hide_ = base::TimeTicks::Now();
   Hide();
+}
+
+void MagicanQuickBox::OnComposerMenuClosed() {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanQuickBox::HideIfInactive,
+                                weak_factory_.GetWeakPtr()));
 }
 
 void MagicanQuickBox::LeaveHud(const GURL& url) {
