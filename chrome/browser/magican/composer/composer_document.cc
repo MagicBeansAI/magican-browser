@@ -83,13 +83,23 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<void(bool)> ready;
   base::RepeatingCallback<void(uint32_t)> height;
   base::RepeatingClosure show_page_info;
+  base::RepeatingCallback<bool()> panel_interactive;
+  base::RepeatingClosure panel_dismiss;
+  base::RepeatingCallback<void(bool)> panel_expanded;
+  base::RepeatingCallback<void(content::WebContents&)> panel_page_info;
+  base::RepeatingClosure panel_target_changed;
+
+  bool IsPanel() const { return !panel_interactive.is_null(); }
+  bool IsInteractive() const {
+    return IsPanel() ? panel_interactive.Run() : browser && browser->IsActive();
+  }
   base::RepeatingCallback<bool(mojom::ComposerFocusReason)> focus;
   uint64_t generation = 0;
 
  private:
   friend class content::WebContentsUserData<ComposerSession>;
   ComposerSession(content::WebContents* contents,
-                  BrowserWindowInterface& window,
+                  BrowserWindowInterface* window,
                   base::RepeatingCallback<void(bool)> ready_callback,
                   base::RepeatingCallback<void(uint32_t)> height_callback,
                   base::RepeatingClosure page_info_callback);
@@ -98,12 +108,12 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
 
 ComposerSession::ComposerSession(
     content::WebContents* contents,
-    BrowserWindowInterface& window,
+    BrowserWindowInterface* window,
     base::RepeatingCallback<void(bool)> ready_callback,
     base::RepeatingCallback<void(uint32_t)> height_callback,
     base::RepeatingClosure page_info_callback)
     : content::WebContentsUserData<ComposerSession>(*contents),
-      browser(window.GetWeakPtr()),
+      browser(window ? window->GetWeakPtr() : nullptr),
       ready(std::move(ready_callback)),
       height(std::move(height_callback)),
       show_page_info(std::move(page_info_callback)) {}
@@ -162,8 +172,7 @@ const char* ComposerNavigationThrottle::GetNameForLogging() {
 }
 
 ComposerSession* AdmittedSession(content::RenderFrameHost& frame) {
-  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar) ||
-      !frame.IsActive() || !frame.IsInPrimaryMainFrame() ||
+  if (!frame.IsActive() || !frame.IsInPrimaryMainFrame() ||
       frame.IsErrorDocument() || frame.GetParentOrOuterDocument() ||
       frame.GetLastCommittedURL().GetWithoutRef() != GURL(kComposerUrl)) {
     return nullptr;
@@ -171,13 +180,18 @@ ComposerSession* AdmittedSession(content::RenderFrameHost& frame) {
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
   auto* session =
       contents ? ComposerSession::FromWebContents(contents) : nullptr;
-  if (!session || !session->browser ||
-      contents->GetPrimaryMainFrame() != &frame) {
+  if (!session || contents->GetPrimaryMainFrame() != &frame) {
+    return nullptr;
+  }
+  if (session->IsPanel() ? !chrome::features::IsMagicanComposerPanelEnabled()
+                         : (!base::FeatureList::IsEnabled(
+                                chrome::features::kMagicanComposerBar) ||
+                            !session->browser)) {
     return nullptr;
   }
   auto* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
   if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord() ||
-      profile != session->browser->GetProfile()) {
+      (session->browser && profile != session->browser->GetProfile())) {
     return nullptr;
   }
   return session;
@@ -225,7 +239,9 @@ class ComposerDocument final
   ComposerSession* CurrentSession();
   content::WebContents* ActiveTab();
   mojom::ComposerTabStatePtr ReadState();
+  Profile* GetProfile();
   void WatchActiveTab();
+  void OnPanelTargetChanged();
   void PublishState();
   void InvalidateContext();
   bool SendFocus(mojom::ComposerFocusReason reason);
@@ -248,6 +264,7 @@ class ComposerDocument final
   void FocusPage() override;
   void ShowPageInfo() override;
   void ReportHeight(uint32_t css_pixels) override;
+  void ReportPanelExpanded(bool expanded) override;
 
   void FinishSuggestions();
   void OnResultChanged(AutocompleteController* controller,
@@ -305,12 +322,19 @@ ComposerSession* ComposerDocument::CurrentSession() {
 
 content::WebContents* ComposerDocument::ActiveTab() {
   auto* session = CurrentSession();
-  auto* tabs = session ? session->browser->GetTabStripModel() : nullptr;
+  auto* tabs = session && session->browser
+                   ? session->browser->GetTabStripModel()
+                   : nullptr;
   return tabs ? tabs->GetActiveWebContents() : nullptr;
 }
 
+Profile* ComposerDocument::GetProfile() {
+  return Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
+}
+
 void ComposerDocument::Probe(ProbeCallback reply) {
-  std::move(reply).Run(AdmittedSession(render_frame_host()) != nullptr);
+  auto* session = AdmittedSession(render_frame_host());
+  std::move(reply).Run(session != nullptr, session && session->IsPanel());
 }
 
 void ComposerDocument::SetClient(
@@ -329,13 +353,17 @@ void ComposerDocument::SetClient(
         return document && document->SendFocus(reason);
       },
       weak_factory_.GetWeakPtr());
-  tabs_ = session->browser->GetTabStripModel();
+  if (session->IsPanel()) {
+    session->panel_target_changed = base::BindRepeating(
+        &ComposerDocument::OnPanelTargetChanged, weak_factory_.GetWeakPtr());
+  }
+  tabs_ = session->browser ? session->browser->GetTabStripModel() : nullptr;
   if (tabs_) {
     tabs_->AddObserver(this);
   }
   no_ai_subscription_ = ObserveNoAiTabChanges(base::BindRepeating(
       &ComposerDocument::OnNoAiChanged, weak_factory_.GetWeakPtr()));
-  dock_pref_.Init(session->browser->GetProfile()->GetPrefs());
+  dock_pref_.Init(GetProfile()->GetPrefs());
   dock_pref_.Add(prefs::kMagicanComposerAtTop,
                  base::BindRepeating(&ComposerDocument::PublishState,
                                      weak_factory_.GetWeakPtr()));
@@ -364,6 +392,7 @@ void ComposerDocument::DisconnectClient() {
   autocomplete_.reset();
   if (active) {
     session->focus.Reset();
+    session->panel_target_changed.Reset();
     session->ready.Run(false);
   }
 }
@@ -398,9 +427,11 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
       SecurityFor(*tab), chrome::CanGoBack(tab),
       tab->GetController().CanGoForward(), tab->IsLoading(),
-      CurrentSession()->browser->GetProfile()->GetPrefs()->GetBoolean(
-          prefs::kMagicanComposerAtTop),
-      web_contents() == tab && CanSharePageContext(*tab)
+      GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanComposerAtTop),
+      web_contents() == tab &&
+              (!CurrentSession()->IsPanel() ||
+               CurrentSession()->IsInteractive()) &&
+              CanSharePageContext(*tab)
           ? std::optional<std::string>(context_token_.ToString())
           : std::nullopt);
 }
@@ -424,6 +455,28 @@ void ComposerDocument::WatchActiveTab() {
   PublishState();
 }
 
+void ComposerDocument::OnPanelTargetChanged() {
+  auto* session = CurrentSession();
+  if (!session) {
+    return;
+  }
+  if (tabs_) {
+    std::exchange(tabs_, nullptr)->RemoveObserver(this);
+  }
+  if (suggestion_reply_) {
+    std::move(suggestion_reply_).Run({});
+  }
+  suggestions_.Reset();
+  autocomplete_.reset();
+  tabs_ = session->browser ? session->browser->GetTabStripModel() : nullptr;
+  if (tabs_) {
+    tabs_->AddObserver(this);
+  }
+  Observe(ActiveTab());
+  InvalidateContext();
+  PublishState();
+}
+
 void ComposerDocument::InvalidateContext() {
   context_token_ = base::UnguessableToken::Create();
   if (client_.is_bound()) {
@@ -433,17 +486,17 @@ void ComposerDocument::InvalidateContext() {
 
 bool ComposerDocument::HasUserAction() {
   auto* session = CurrentSession();
-  return session && session->browser->IsActive() &&
+  return session && session->IsInteractive() &&
          render_frame_host().HasTransientUserActivation();
 }
 
 void ComposerDocument::Navigate(const std::string& text) {
   auto* session = CurrentSession();
   if (!session || !HasUserAction() || text.empty() ||
-      text.size() > kMaxInputBytes || !ActiveTab()) {
+      text.size() > kMaxInputBytes || (!session->IsPanel() && !ActiveTab())) {
     return;
   }
-  auto* profile = session->browser->GetProfile();
+  auto* profile = GetProfile();
   auto* classifier = AutocompleteClassifierFactory::GetForProfile(profile);
   if (!classifier) {
     return;
@@ -472,19 +525,33 @@ void ComposerDocument::OpenMatch(const AutocompleteMatch& match,
   if (!CanNavigate(url)) {
     return;
   }
-  NavigateParams params(session->browser.get(), url, match.transition);
+  auto* browser = session->browser.get();
+  NavigateParams params =
+      browser ? NavigateParams(browser, url, match.transition)
+              : NavigateParams(GetProfile(), url, match.transition);
   params.user_gesture = true;
   if (switch_tabs) {
     params.disposition = WindowOpenDisposition::kSwitchToTab;
   } else if (chrome::IsPlainMagicanFeedTabUrl(url)) {
     params.disposition = WindowOpenDisposition::kSingletonTab;
+  } else if (session->IsPanel() &&
+             (!browser || url.SchemeIs(chrome::kMagicanScheme))) {
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
   } else {
     params.disposition = WindowOpenDisposition::kCurrentTab;
   }
   for (const auto& [name, value] : match.extra_headers) {
     base::StrAppend(&params.extra_headers, {name, ": ", value, "\r\n"});
   }
+  // The floating window returns focus to the browser for a completed Go.
+  auto dismiss = session->panel_dismiss;
+  if (session->IsPanel()) {
+    params.window_action = NavigateParams::WindowAction::kShowWindow;
+  }
   ::Navigate(&params);
+  if (dismiss) {
+    dismiss.Run();
+  }
 }
 
 void ComposerDocument::Back() {
@@ -514,8 +581,9 @@ void ComposerDocument::Stop() {
 }
 
 void ComposerDocument::ActivateSuggestion(const std::string& url) {
-  if (!HasUserAction() || !autocomplete_ || !ActiveTab() ||
-      url.size() > kMaxInputBytes) {
+  auto* session = CurrentSession();
+  if (!session || !HasUserAction() || !autocomplete_ ||
+      (!session->IsPanel() && !ActiveTab()) || url.size() > kMaxInputBytes) {
     return;
   }
   for (const auto& match : autocomplete_->result()) {
@@ -527,22 +595,33 @@ void ComposerDocument::ActivateSuggestion(const std::string& url) {
 }
 
 void ComposerDocument::SetDockAtTop(bool at_top) {
-  if (auto* session = CurrentSession(); session && HasUserAction()) {
-    session->browser->GetProfile()->GetPrefs()->SetBoolean(
-        prefs::kMagicanComposerAtTop, at_top);
+  if (auto* session = CurrentSession();
+      session && !session->IsPanel() && HasUserAction()) {
+    GetProfile()->GetPrefs()->SetBoolean(prefs::kMagicanComposerAtTop, at_top);
   }
 }
 
 void ComposerDocument::FocusPage() {
   auto* session = CurrentSession();
-  if (auto* tab = ActiveTab(); tab && session && session->browser->IsActive()) {
+  if (!session || !session->IsInteractive()) {
+    return;
+  }
+  if (session->IsPanel()) {
+    session->panel_dismiss.Run();
+  } else if (auto* tab = ActiveTab()) {
     tab->Focus();
   }
 }
 
 void ComposerDocument::ShowPageInfo() {
   if (auto* session = CurrentSession(); session && HasUserAction()) {
-    session->show_page_info.Run();
+    if (session->IsPanel()) {
+      if (auto* tab = ActiveTab()) {
+        session->panel_page_info.Run(*tab);
+      }
+    } else {
+      session->show_page_info.Run();
+    }
   }
 }
 
@@ -552,17 +631,23 @@ void ComposerDocument::ReportHeight(uint32_t css_pixels) {
   }
 }
 
+void ComposerDocument::ReportPanelExpanded(bool expanded) {
+  if (auto* session = CurrentSession(); session && session->IsPanel()) {
+    session->panel_expanded.Run(expanded);
+  }
+}
+
 void ComposerDocument::Suggest(const std::string& text, SuggestCallback reply) {
   auto* session = CurrentSession();
   if (!session || text.empty() || text.size() > kMaxInputBytes ||
-      !session->browser->IsActive()) {
+      !session->IsInteractive()) {
     std::move(reply).Run({});
     return;
   }
   if (suggestion_reply_) {
     std::move(suggestion_reply_).Run({});
   }
-  auto* profile = session->browser->GetProfile();
+  auto* profile = GetProfile();
   if (!autocomplete_) {
     AutocompleteControllerConfig config;
     config.provider_types =
@@ -692,8 +777,8 @@ void ComposerDocument::SelectionFor(content::RenderFrameHost* frame,
   auto* tab = ActiveTab();
   std::optional<std::string> result;
   if (tab && frame && frame == tab->GetPrimaryMainFrame() && !text.empty() &&
-      CanSharePageContext(*tab) &&
-      !tab->IsFocusedElementEditable() &&
+      (!CurrentSession()->IsPanel() || CurrentSession()->IsInteractive()) &&
+      CanSharePageContext(*tab) && !tab->IsFocusedElementEditable() &&
       !frame->IsFocusedElementPasswordLike()) {
     // TruncateUTF8ToByteSize returns a view into its argument; copy it out
     // before the converted temporary is destroyed.
@@ -722,9 +807,44 @@ void RegisterComposerContents(content::WebContents& contents,
                               base::RepeatingCallback<void(bool)> ready,
                               base::RepeatingCallback<void(uint32_t)> height,
                               base::RepeatingClosure show_page_info) {
-  ComposerSession::CreateForWebContents(&contents, browser, std::move(ready),
+  ComposerSession::CreateForWebContents(&contents, &browser, std::move(ready),
                                         std::move(height),
                                         std::move(show_page_info));
+}
+
+void RegisterPanelComposerContents(
+    content::WebContents& contents,
+    base::RepeatingCallback<void(bool)> ready,
+    base::RepeatingCallback<void(uint32_t)> height,
+    base::RepeatingCallback<void(bool)> expanded,
+    base::RepeatingCallback<bool()> interactive,
+    base::RepeatingClosure dismiss,
+    base::RepeatingCallback<void(content::WebContents&)> show_page_info) {
+  ComposerSession::CreateForWebContents(&contents, nullptr, std::move(ready),
+                                        std::move(height),
+                                        base::RepeatingClosure());
+  auto* session = ComposerSession::FromWebContents(&contents);
+  session->panel_interactive = std::move(interactive);
+  session->panel_dismiss = std::move(dismiss);
+  session->panel_expanded = std::move(expanded);
+  session->panel_page_info = std::move(show_page_info);
+}
+
+void SetPanelComposerTarget(content::WebContents& contents,
+                            BrowserWindowInterface* browser) {
+  auto* session = ComposerSession::FromWebContents(&contents);
+  if (!session || !session->IsPanel()) {
+    return;
+  }
+  if (browser && (browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+                  browser->GetProfile() != Profile::FromBrowserContext(
+                                               contents.GetBrowserContext()))) {
+    browser = nullptr;
+  }
+  session->browser = browser ? browser->GetWeakPtr() : nullptr;
+  if (session->panel_target_changed) {
+    session->panel_target_changed.Run();
+  }
 }
 
 void MaybeAddComposerNavigationThrottle(

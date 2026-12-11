@@ -53,7 +53,7 @@ interface ComposerClient {
 // Available only in the browser-owned Composer WebContents at the packaged
 // Composer route. Do and Teach use the existing engine client.
 interface ComposerHost {
-  Probe() => (bool admitted);
+  Probe() => (bool admitted, bool panel);
   // Register before revealing the page so the host can publish initial state
   // and deliver the first keyboard focus request.
   SetClient(pending_remote<ComposerClient> client);
@@ -70,4 +70,6 @@ interface ComposerHost {
   ShowPageInfo();
   // The browser clamps the requested height to the available dock area.
   ReportHeight(uint32 css_pixels);
+  // Only the floating panel uses the expanded width.
+  ReportPanelExpanded(bool expanded);
 };

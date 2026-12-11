@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_QUICK_BOX_H_
 #define CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_QUICK_BOX_H_
 
+#include <stdint.h>
+
 #include <memory>
 #include <optional>
 #include <string>
@@ -15,6 +17,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/gfx/geometry/rect.h"
@@ -23,6 +26,7 @@
 #include "url/gurl.h"
 #include "url/origin.h"
 
+class BrowserWindowInterface;
 class Profile;
 
 namespace content {
@@ -40,10 +44,9 @@ namespace magican::shell {
 
 class HudSession;
 
-// Magican: the quick box (Quick Automate). A borderless floating panel that
-// hosts the web UI's existing /hud page through the magican:// alias, in the
-// profile's default storage partition, so it uses the same sign-in and API
-// calls as the web UI in a tab. No bindings are exposed to the page.
+// Quick Automate is a borderless browser-owned window in the regular
+// profile's storage partition. On Mac it hosts the packaged Composer with
+// its document-scoped Mojo binding. The fallback hosts /hud.
 //
 // The page asks the box to hide by opening kDismissUrl (see
 // ui/unified-ui/src/lib/shell/hudWindow.ts); it detects the box through the
@@ -145,6 +148,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
                                   blink::mojom::MediaStreamType type) override;
 
   // content::WebContentsObserver:
+  void DidStartNavigation(content::NavigationHandle* handle) override;
   void DidFinishNavigation(
       content::NavigationHandle* navigation_handle) override;
   void PrimaryMainFrameRenderProcessGone(
@@ -156,10 +160,21 @@ class MagicanQuickBox : public content::WebContentsDelegate,
 
  private:
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, AcceptsPackagedHudDocument);
+  FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, PinsPackagedComposerDocument);
 
+  bool ShowBox();
   void EnsureWebContents();
   void EnsureWidget();
-  void LoadHud();
+  void LoadBoxDocument();
+  void PresentComposerIfReady();
+  void OnComposerConnected(bool ready);
+  void OnComposerHeight(uint32_t height);
+  void OnComposerExpanded(bool expanded);
+  bool ComposerIsInteractive() const;
+  void ShowComposerPageInfo(content::WebContents& tab);
+  bool IsSurfaceFrame(content::RenderFrameHost* frame) const;
+  void FinishComposerFallback(base::OnceClosure on_load_failure);
+  void ClearComposerPresentation();
   void OnHudLoadFailure();
   void HideIfInactive();
   // The chooser's own flag, or the session's, holds the panel up.
@@ -168,11 +183,13 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void ResetWebContents();
   // True for /hud at the packaged origin or an HTTP(S) preview.
   static bool IsHudPath(const GURL& url);
+  static bool IsComposerPath(const GURL& url);
   // True for /hud on the UI origin pinned by the box's own load.
   bool IsHudUrl(const GURL& url) const;
   gfx::Rect ComputeBounds() const;
 
   const raw_ptr<Profile> profile_;
+  const bool composer_enabled_;
 
   // Declared before `widget_` so the widget goes first.
   std::unique_ptr<content::WebContents> web_contents_;
@@ -186,6 +203,15 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   std::optional<url::Origin> hud_origin_;
   // The page left /hud or died; load it again on the next show.
   bool reload_on_show_ = false;
+  bool composer_mode_;
+  bool composer_pending_ = false;
+  bool composer_ready_ = false;
+  bool composer_expanded_ = false;
+  int composer_height_ = 0;
+  gfx::Rect composer_work_area_;
+  base::WeakPtr<BrowserWindowInterface> composer_target_;
+  base::OneShotTimer composer_ready_timeout_;
+  uint64_t show_generation_ = 0;
   base::OnceClosure on_load_failure_;
   bool file_chooser_open_ = false;
   raw_ptr<HudSession> hud_session_ = nullptr;

@@ -79,4 +79,19 @@ TEST(MagicanQuickBoxTest, AcceptsPackagedHudDocument) {
       GURL("chrome-untrusted://other-app/hud")));
 }
 
+TEST(MagicanQuickBoxTest, PinsPackagedComposerDocument) {
+  EXPECT_TRUE(MagicanQuickBox::IsComposerPath(
+      GURL("chrome-untrusted://magican-app/composer")));
+  EXPECT_TRUE(MagicanQuickBox::IsComposerPath(
+      GURL("chrome-untrusted://magican-app/composer#draft")));
+  EXPECT_FALSE(MagicanQuickBox::IsComposerPath(
+      GURL("chrome-untrusted://magican-app/composer?panel=1")));
+  EXPECT_FALSE(MagicanQuickBox::IsComposerPath(
+      GURL("chrome-untrusted://other-app/composer")));
+  EXPECT_FALSE(
+      MagicanQuickBox::IsComposerPath(GURL("http://localhost:5173/composer")));
+  EXPECT_FALSE(MagicanQuickBox::IsComposerPath(
+      GURL("chrome-untrusted://magican-app/hud")));
+}
+
 }  // namespace magican::shell

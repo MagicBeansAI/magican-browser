@@ -4,6 +4,8 @@
 
 #include "chrome/common/magican_features.h"
 
+#include "build/build_config.h"
+
 namespace chrome::features {
 
 // The name of each is the identifier without the leading k (MagicanPhase3,
@@ -22,6 +24,12 @@ BASE_FEATURE(kMagicanRetireDesktop, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanSelfUpdate, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanLeftLoom, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanComposerBar, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMagicanComposerPanel, base::FEATURE_ENABLED_BY_DEFAULT);
+
+bool IsMagicanComposerPanelEnabled() {
+  return BUILDFLAG(IS_MAC) &&
+         base::FeatureList::IsEnabled(kMagicanComposerPanel);
+}
 BASE_FEATURE(kMagicanThemePicker, base::FEATURE_ENABLED_BY_DEFAULT);
 
 }  // namespace chrome::features
