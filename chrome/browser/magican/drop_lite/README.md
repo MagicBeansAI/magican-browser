@@ -34,6 +34,8 @@ the browser with `--enable-speech-dispatcher` and a working local Speech
 Dispatcher installation with a native voice. Without it, Listen reports
 unavailable. The active browser window owns the utterance, and window
 deactivation, tab detachment and the shared document gates cancel it.
+The Linux activation reply sets `listenUsesLocalSpeech` so the attached
+Feed can offer Listen independently of engine voice readiness.
 The microphone button and Left Option hold remain macOS features.
 
 See the Drop/Lite native bridge contract in the browser work plan for the

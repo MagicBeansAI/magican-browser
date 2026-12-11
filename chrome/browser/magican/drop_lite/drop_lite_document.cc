@@ -298,7 +298,13 @@ void DropLiteDocument::Invoke(std::string_view method,
       args.size() == 1) {
     if (auto active = args.FindBool("active")) {
       SetActive(*active);
-      std::move(reply).Run(Accepted());
+      auto accepted = Accepted();
+#if BUILDFLAG(IS_LINUX)
+      if (*active) {
+        accepted.Set("listenUsesLocalSpeech", true);
+      }
+#endif
+      std::move(reply).Run(std::move(accepted));
       return;
     }
   }
