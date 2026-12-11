@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 
+#include "build/build_config.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "url/gurl.h"
 
