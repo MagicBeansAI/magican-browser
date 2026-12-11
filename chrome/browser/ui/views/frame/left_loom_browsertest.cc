@@ -24,6 +24,7 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
+#include "chrome/browser/ui/views/frame/shadow_frame_view.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/location_bar/doors_host.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
@@ -59,6 +60,7 @@
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/test/button_test_api.h"
 #include "ui/views/view.h"
+#include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
@@ -417,12 +419,26 @@ void LeftLoomBrowserTest::CheckDockToggleFromPeek(bool packaged) {
           if (path === '/api/magician/v2/ui/preferences') {
             return Response.json({display_mode:'work'});
           }
+          if (path === '/api/magician/v2/agents') {
+            return Response.json({agents:[{definition:{
+              agent_id:'loom-helper', name:'Loom helper'
+            }}]});
+          }
+          if (path === '/api/magician/v2/chat/sessions') {
+            return Response.json({sessions:[{
+              id:'loom-thread', agent_id:'loom-helper', title:'Loom conversation',
+              principal:'loom-test', workspace:'test-space', history_lane:'personal',
+              ui_thread_id:'general', updated_at:Date.now()
+            }]});
+          }
           return new Response(null, {status:503});
         };
         const key = 'magician:auth:scoped-bearer';
         localStorage.setItem(key, 'loom-browser-test');
         window.dispatchEvent(new StorageEvent('storage', {key}));
         await until(() => document.getElementById('loom-dock-toggle'));
+        await until(() => document.querySelector('.profile > .agent-avatar') &&
+                          document.querySelector('.conversation-icon .stack-member'));
       })()
     )JS"));
   } else {
@@ -464,16 +480,38 @@ void LeftLoomBrowserTest::CheckDockToggleFromPeek(bool packaged) {
   if (packaged) {
     ASSERT_TRUE(content::ExecJs(contents, R"JS(
       const scroller = document.getElementById('loom-contents');
+      window.loomCentre = selector => {
+        const bounds = document.querySelector(selector).getBoundingClientRect();
+        return bounds.x + bounds.width / 2;
+      };
       window.loomLayout = () => {
         const header = document.getElementById('loom-running-heading');
         const icon = document.querySelector('.room-icon');
+        const toggle = document.getElementById('loom-dock-toggle');
+        const roomIcon = icon.getBoundingClientRect();
+        const toggleIcon = toggle.getBoundingClientRect();
         return [
-          header.offsetHeight, icon.getBoundingClientRect().x,
-          scroller.clientWidth, scroller.scrollHeight, scroller.scrollTop
+          header.offsetHeight, roomIcon.x, roomIcon.width,
+          toggleIcon.x + toggleIcon.width / 2,
+          scroller.clientWidth, scroller.scrollHeight, scroller.scrollTop,
+          window.loomCentre('.profile > .agent-avatar'),
+          window.loomCentre('.conversation-icon .stack-member')
         ];
       };
       scroller.scrollTop = 80;
       window.foldedLoomLayout = window.loomLayout();
+    )JS"));
+    EXPECT_EQ(true, content::EvalJs(contents, R"JS(
+      const [, left, width, chevron, , , , crew, conversation] =
+          window.foldedLoomLayout;
+      width === 40 && Math.abs(left + width / 2 - chevron) < 0.5 &&
+          Math.abs(crew - conversation) < 0.5 &&
+          Math.abs(crew - chevron) < 0.5;
+    )JS"));
+    EXPECT_EQ(true, content::EvalJs(contents, R"JS(
+      const crewSearch = document.getElementById('next-crew-search');
+      const field = crewSearch.closest('.crew-field');
+      field.inert && field.getBoundingClientRect().left >= window.innerWidth;
     )JS"));
   }
   const auto chevron_position =
@@ -825,10 +863,20 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   ASSERT_TRUE(trigger_focus);
   const auto before = PageAndThreadBounds();
   const ui::Accelerator escape(ui::VKEY_ESCAPE, ui::EF_NONE);
+  ShadowFrameView* shadow = nullptr;
+  for (views::View* child : loom()->children()) {
+    if (auto* frame = views::AsViewClass<ShadowFrameView>(child)) {
+      shadow = frame;
+      break;
+    }
+  }
+  ASSERT_TRUE(shadow);
+  EXPECT_FALSE(shadow->layer());
 
   view->OpenLeftLoomPeekForTesting();
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return loom()->width() > LeftLoomCoordinator::kFoldedWidth; }));
+  EXPECT_TRUE(shadow->layer());
   EXPECT_EQ(before, PageAndThreadBounds());
   {
     // Requesting a Tabs peek while Loom owns the preview cannot start one.
@@ -842,6 +890,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   EXPECT_TRUE(focus_manager->ProcessAccelerator(escape));
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return loom()->width() == LeftLoomCoordinator::kFoldedWidth; }));
+  EXPECT_FALSE(shadow->layer());
   EXPECT_EQ(before, PageAndThreadBounds());
   EXPECT_EQ(trigger_focus, focus_manager->GetFocusedView());
 
