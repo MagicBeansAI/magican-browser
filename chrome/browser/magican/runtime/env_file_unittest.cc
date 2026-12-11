@@ -616,13 +616,14 @@ TEST(MagicanEnvFile, KeysAreTauris) {
 // whole.
 TEST(MagicanEnvFile, SecretKeyNames) {
   for (std::string_view key :
-       {"OPENAI_API_KEY", "MAGICIAN_OWNER_KAPSO_IDENTITIES", "MY_KEY",
+       {"OPENAI_API_KEY", "MAGICIAN_OWNER_TELEGRAM_IDENTITIES", "MY_KEY",
         "api_token", "CLIENT_SECRET", "DB_PASSWORD", "AAA"}) {
     EXPECT_TRUE(IsSecretEnvKey(key)) << key;
   }
   for (std::string_view key :
        {"CF_ACCESS_CLIENT_ID", "KAPSO_WEBHOOK_URL", "MAGICIAN_UI_ACCESS_EMAILS",
-        "KAPSO_PHONE_NUMBER", "DATABASE_URL", "REDIS_DSN", "magician_port"}) {
+        "KAPSO_PHONE_NUMBER", "MAGICIAN_OWNER_KAPSO_IDENTITIES", "DATABASE_URL",
+        "REDIS_DSN", "magician_port"}) {
     EXPECT_TRUE(IsSecretEnvKey(key)) << key;
   }
   for (std::string_view key : {"MAGICIAN_PORT", "MAGICIAN_MINIMAX_GROUP_ID",
@@ -780,16 +781,17 @@ TEST(MagicanEnvFile, SnapshotListsKnownKeysThenTheRest) {
   EXPECT_EQ(snapshot.FindBool("loads"), true);
   EXPECT_TRUE(snapshot.Find("load_warning")->is_none());
   const base::ListValue& entries = *snapshot.FindList("entries");
-  // 42 known keys and the two unknown ones.
-  ASSERT_EQ(entries.size(), 44u);
+  // 41 known keys and the two unknown ones.
+  ASSERT_EQ(entries.size(), 43u);
   for (const base::Value& entry : entries) {
     EXPECT_EQ(entry.GetDict().FindBool("loads"), true);
   }
   EXPECT_EQ(KeyAt(snapshot, 0), "OPENAI_API_KEY");
   EXPECT_EQ(KeyAt(snapshot, 1), "ANTHROPIC_API_KEY");
-  EXPECT_EQ(KeyAt(snapshot, 41), "MAGICIAN_VOSK_MODEL_DIR");
-  EXPECT_EQ(KeyAt(snapshot, 42), "AAA");
-  EXPECT_EQ(KeyAt(snapshot, 43), "ZED_TOKEN");
+  EXPECT_EQ(KeyAt(snapshot, 40), "MAGICIAN_VOSK_MODEL_DIR");
+  EXPECT_EQ(KeyAt(snapshot, 41), "AAA");
+  EXPECT_EQ(KeyAt(snapshot, 42), "ZED_TOKEN");
+  EXPECT_FALSE(EntryFor(snapshot, "MAGICIAN_OWNER_KAPSO_IDENTITIES"));
 
   const base::DictValue* openai = EntryFor(snapshot, "OPENAI_API_KEY");
   ASSERT_TRUE(openai);

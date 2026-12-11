@@ -156,10 +156,6 @@ constexpr auto kKnownEnvKeys = std::to_array<KnownEnvKey>({
     {"MAGICIAN_ROOT_DIR", "Runtime Root Directory", "Runtime",
      "Optional runtime root override used before the default storage path.",
      false},
-    {"MAGICIAN_OWNER_KAPSO_IDENTITIES", "Kapso Owner Identities", "Access",
-     "Private comma-separated Kapso/WhatsApp sender identities referenced by "
-     "envoy.owner_identity_envs.",
-     true},
     {"MAGICIAN_OWNER_TELEGRAM_IDENTITIES", "Telegram Owner Identities",
      "Access",
      "Private comma-separated Telegram numeric chat ids referenced by "
@@ -237,7 +233,6 @@ constexpr auto kConfigPaths =
         {"MAGICIAN_ROOT_DIR", "storage_path"},
         {"MAGICIAN_PORT", "network.magician_port"},
         {"MAGICUTOR_PORT", "network.magicutor_port"},
-        {"MAGICIAN_OWNER_KAPSO_IDENTITIES", "envoy.owner_identity_envs"},
         {"MAGICIAN_OWNER_TELEGRAM_IDENTITIES", "envoy.owner_identity_envs"},
         {"MAGICIAN_OWNER_AGENTMAIL_IDENTITIES", "envoy.owner_identity_envs"},
         {"MAGICIAN_OLLAMA_KEEP_ALIVE", "runtime.ollama.keep_alive"},
