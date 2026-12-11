@@ -31,6 +31,10 @@ class ShadowFrameView : public views::View {
     double dark_ambient = 0.0;
   };
 
+  static std::unique_ptr<ShadowFrameView> CreateForExpandOnHover();
+  static double ExpandOnHoverOpacity(double width_progress);
+  static float ExpandOnHoverOutlineOpacity(double shadow_opacity);
+
   ShadowFrameView(int elevation, ShadowAlpha alpha);
   ~ShadowFrameView() override;
 

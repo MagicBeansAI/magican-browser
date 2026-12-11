@@ -10,6 +10,7 @@
 #include "base/functional/callback_forward.h"
 #include "ui/views/controls/webview/webview.h"
 
+class BrowserView;
 class BrowserWindowInterface;
 
 namespace content {
@@ -34,13 +35,17 @@ enum class LeftLoomDocumentEvent {
 // to this WebContents and changes only browser chrome presentation.
 std::unique_ptr<views::WebView> CreateLeftLoomWebView(
     BrowserWindowInterface& browser,
+    BrowserView& browser_view,
     base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event);
 
 void LoadLeftLoomDocument(views::WebView& view);
 void SetLeftLoomDocumentDocked(views::WebView& view, bool docked);
-void SetLeftLoomHeaderGeometry(views::View& view,
-                               int toolbar_height,
-                               int caption_overlap);
+void SetLeftLoomPanelChrome(views::View& view,
+                            int preferred_width,
+                            bool width_settled,
+                            bool reveal_labels,
+                            double peek_progress,
+                            bool glass);
 bool IsLeftLoomSkeletonVisibleForTesting(views::WebView& view);
 
 void MaybeAddLeftLoomNavigationThrottle(

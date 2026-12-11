@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/frame/shadow_frame_view.h"
 
+#include <algorithm>
 #include <memory>
 
 #include "base/numerics/safe_conversions.h"
@@ -16,6 +17,30 @@
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/views/view_decoration.h"
+
+// static
+std::unique_ptr<ShadowFrameView> ShadowFrameView::CreateForExpandOnHover() {
+  constexpr int kExpandOnHoverShadowElevation = 4;
+  constexpr ShadowAlpha kExpandOnHoverShadowAlpha{.light_key = 0.3,
+                                                  .light_ambient = 0.0,
+                                                  .dark_key = 0.6,
+                                                  .dark_ambient = 0.0};
+  return std::make_unique<ShadowFrameView>(kExpandOnHoverShadowElevation,
+                                           kExpandOnHoverShadowAlpha);
+}
+
+// static
+double ShadowFrameView::ExpandOnHoverOpacity(double width_progress) {
+  // The Tabs animation crosses from a positive corner to a rounded corner
+  // in the second half of the width transition.
+  return std::clamp(2.0 * width_progress - 1.0, 0.0, 1.0);
+}
+
+// static
+float ShadowFrameView::ExpandOnHoverOutlineOpacity(double shadow_opacity) {
+  // A partial outline remains visible against the shadow, especially in dark.
+  return static_cast<float>(1.0 - 0.5 * shadow_opacity);
+}
 
 BEGIN_METADATA(ShadowFrameView)
 END_METADATA

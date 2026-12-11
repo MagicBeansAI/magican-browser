@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -12,9 +13,11 @@
 
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -31,6 +34,9 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+#include "chrome/browser/ui/views/frame/custom_corners_background.h"
+#include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
+#include "chrome/browser/ui/views/frame/shadow_frame_view.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -49,10 +55,14 @@
 #include "ui/base/window_open_disposition.h"
 #include "ui/color/color_provider.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/paint_vector_icon.h"
+#include "ui/views/border.h"
 #include "ui/views/controls/native/native_view_host.h"
+#include "ui/views/controls/separator.h"
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
 
@@ -95,6 +105,7 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
  public:
   LeftLoomWebView(
       BrowserWindowInterface& browser,
+      BrowserView& browser_view,
       base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event);
   ~LeftLoomWebView() override;
 
@@ -103,6 +114,7 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
     return show_loading_skeleton_;
   }
   void OnPaint(gfx::Canvas* canvas) override;
+  void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
 
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void PrimaryMainFrameRenderProcessGone(
@@ -134,24 +146,61 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
         {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
   }
 
-  void SetHeaderGeometry(int toolbar_height, int caption_overlap) {
-    header_geometry_ = gfx::Size(caption_overlap, toolbar_height);
-    auto* frame =
-        web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
-    if (published_header_geometry_ == header_geometry_ || !frame ||
-        !frame->IsRenderFrameLive() ||
-        !IsLoomDocument(frame->GetLastCommittedURL())) {
-      return;
+  void UpdatePanelChrome(int preferred_width,
+                         bool width_settled,
+                         bool reveal_labels,
+                         double peek_progress,
+                         bool glass) {
+    if (preferred_width != preferred_width_) {
+      preferred_width_ = preferred_width;
+      open_width_ = preferred_width - 2 * views::Separator::kThickness;
     }
-    published_header_geometry_ = header_geometry_;
-    frame->ExecuteJavaScriptInIsolatedWorld(
-        u"document.documentElement?.style.setProperty("
-        u"'--magican-loom-toolbar-height','" +
-            base::NumberToString16(toolbar_height) +
-            u"px');document.documentElement?.style.setProperty("
-            u"'--magican-loom-caption-overlap','" +
-            base::NumberToString16(caption_overlap) + u"px')",
-        {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+    if (width_settled && width() >= LeftLoomCoordinator::kMinOpenWidth) {
+      open_width_ = GetContentsBounds().width();
+    }
+    reveal_labels_ = reveal_labels;
+    PublishPresentation();
+
+    auto* const chrome = background()->AsA<CustomCornersBackground>();
+    const auto corner_type =
+        glass || peek_progress > 0.0
+            ? CustomCornersBackground::CornerType::kRounded
+            : CustomCornersBackground::CornerType::kRoundedWithBackground;
+    CustomCornersBackground::Corners corners;
+    for (auto corner :
+         {CornerOrientation::kTopLeading, CornerOrientation::kTopTrailing,
+          CornerOrientation::kBottomLeading,
+          CornerOrientation::kBottomTrailing}) {
+      corners[corner].type = corner_type;
+    }
+    chrome->SetCorners(corners);
+    chrome->SetPrimaryColor(CustomCornersBackground::ColorChoiceWithAlpha(
+        CustomCornersBackground::FrameTheme(),
+        glass && peek_progress == 0.0 ? 0.0f : 1.0f));
+
+    const double shadow_opacity =
+        ShadowFrameView::ExpandOnHoverOpacity(peek_progress);
+    chrome->SetOutline({
+        .color = {.color = kColorVerticalTabStripShadow,
+                  .opacity = ShadowFrameView::ExpandOnHoverOutlineOpacity(
+                      shadow_opacity)},
+        .top = true,
+        .leading = true,
+        .bottom = true,
+        .trailing = true,
+    });
+    const float radius = chrome->default_radius();
+    if (holder()->native_view()) {
+      const gfx::RoundedCornersF inner_corners(
+          std::max(0.0f, radius - views::Separator::kThickness));
+      if (holder()->GetNativeViewCornerRadii() != inner_corners) {
+        holder()->SetNativeViewCornerRadii(inner_corners);
+      }
+    }
+    shadow_frame_->SetShadowCornerRadius(
+        base::ClampRound(radius * shadow_opacity));
+    shadow_frame_->SetShadowOpacity(shadow_opacity);
+    shadow_frame_->SetShadowVisible(shadow_opacity > 0.0);
   }
 
   content::WebContents* OpenURLFromTab(
@@ -169,6 +218,26 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
       bool* was_blocked) override;
 
  private:
+  void PublishPresentation() {
+    const std::pair presentation(open_width_, reveal_labels_);
+    auto* frame =
+        web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+    if (published_presentation_ == presentation || !frame ||
+        !frame->IsRenderFrameLive() ||
+        !IsLoomDocument(frame->GetLastCommittedURL())) {
+      return;
+    }
+    published_presentation_ = presentation;
+    frame->ExecuteJavaScriptInIsolatedWorld(
+        u"document.documentElement?.style.setProperty("
+        u"'--magican-loom-open-width','" +
+            base::NumberToString16(open_width_) +
+            u"px');document.documentElement?.setAttribute("
+            u"'data-magican-loom-labels','" +
+            (reveal_labels_ ? u"open" : u"folded") + u"')",
+        {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  }
+
   void StopLoading();
   void RevealDocument();
   void SetDocumentVisible(bool visible);
@@ -326,8 +395,12 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
   const raw_ref<BrowserWindowInterface> browser_;
   base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event_;
   std::optional<bool> document_docked_;
-  gfx::Size header_geometry_;
-  std::optional<gfx::Size> published_header_geometry_;
+  raw_ptr<ShadowFrameView> shadow_frame_ = nullptr;
+  int preferred_width_ = LeftLoomCoordinator::kDefaultWidth;
+  int open_width_ =
+      LeftLoomCoordinator::kDefaultWidth - 2 * views::Separator::kThickness;
+  bool reveal_labels_ = false;
+  std::optional<std::pair<int, bool>> published_presentation_;
   uint64_t publish_generation_ = 0;
   base::TimeTicks load_started_;
   base::OneShotTimer loading_skeleton_timer_;
@@ -338,10 +411,17 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
 
 LeftLoomWebView::LeftLoomWebView(
     BrowserWindowInterface& browser,
+    BrowserView& browser_view,
     base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event)
     : views::WebView(browser.GetProfile()),
       browser_(browser),
       on_event_(std::move(on_event)) {
+  SetBorder(
+      views::CreateEmptyBorder(gfx::Insets(views::Separator::kThickness)));
+  SetBackground(std::make_unique<CustomCornersBackground>(
+      *this, browser_view, CustomCornersBackground::FrameTheme(),
+      CustomCornersBackground::ToolbarTheme()));
+  shadow_frame_ = AddChildView(ShadowFrameView::CreateForExpandOnHover());
   SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
   if (TabStripModel* tabs = browser_->GetTabStripModel()) {
     tabs->AddObserver(this);
@@ -381,6 +461,13 @@ void LeftLoomWebView::StopLoading() {
 void LeftLoomWebView::ShowLoadingSkeleton() {
   show_loading_skeleton_ = true;
   SchedulePaint();
+}
+
+void LeftLoomWebView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
+  views::WebView::OnBoundsChanged(previous_bounds);
+  if (shadow_frame_) {
+    shadow_frame_->SetBoundsRect(GetLocalBounds());
+  }
 }
 
 void LeftLoomWebView::OnPaint(gfx::Canvas* canvas) {
@@ -431,7 +518,7 @@ void LeftLoomWebView::RevealDocument() {
                                   base::TimeTicks::Now() - load_started_);
   }
   StopLoading();
-  SetHeaderGeometry(header_geometry_.height(), header_geometry_.width());
+  PublishPresentation();
   SetDocumentVisible(true);
 }
 
@@ -441,7 +528,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   }
   if (handle->IsErrorPage() || !IsLoomDocument(handle->GetURL())) {
     document_docked_.reset();
-    published_header_geometry_.reset();
+    published_presentation_.reset();
     StopLoading();
     SetDocumentVisible(false);
     on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
@@ -450,7 +537,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   PublishActiveAppSoon();
   if (!handle->IsSameDocument()) {
     document_docked_.reset();
-    published_header_geometry_.reset();
+    published_presentation_.reset();
     BeginLoading();
     return;
   }
@@ -508,7 +595,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
 void LeftLoomWebView::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
   document_docked_.reset();
-  published_header_geometry_.reset();
+  published_presentation_.reset();
   StopLoading();
   SetDocumentVisible(false);
   on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
@@ -626,8 +713,10 @@ const char* LeftLoomNavigationThrottle::GetNameForLogging() {
 
 std::unique_ptr<views::WebView> CreateLeftLoomWebView(
     BrowserWindowInterface& browser,
+    BrowserView& browser_view,
     base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event) {
-  auto view = std::make_unique<LeftLoomWebView>(browser, std::move(on_event));
+  auto view = std::make_unique<LeftLoomWebView>(browser, browser_view,
+                                                std::move(on_event));
 #if BUILDFLAG(IS_MAC)
   magican::theme::AssociateThemeWindow(*view->GetWebContents(GURL(kLoomUrl)),
                                        browser);
@@ -653,11 +742,15 @@ void SetLeftLoomDocumentDocked(views::WebView& view, bool docked) {
   }
 }
 
-void SetLeftLoomHeaderGeometry(views::View& view,
-                               int toolbar_height,
-                               int caption_overlap) {
+void SetLeftLoomPanelChrome(views::View& view,
+                            int preferred_width,
+                            bool width_settled,
+                            bool reveal_labels,
+                            double peek_progress,
+                            bool glass) {
   if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
-    loom->SetHeaderGeometry(toolbar_height, caption_overlap);
+    loom->UpdatePanelChrome(preferred_width, width_settled, reveal_labels,
+                            peek_progress, glass);
   }
 }
 

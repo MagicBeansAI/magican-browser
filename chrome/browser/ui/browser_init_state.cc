@@ -49,7 +49,7 @@ BrowserInitState::BrowserInitState(BrowserWindowCreateParams params,
 BrowserInitState::~BrowserInitState() = default;
 
 void BrowserInitState::SetLeftLoomDock(std::string dock) {
-  if (dock == "none" || dock == "loom" || dock == "tabs") {
+  if (dock == "none" || dock == "loom" || dock == "tabs" || dock == "both") {
     left_loom_dock_ = std::move(dock);
   }
 }

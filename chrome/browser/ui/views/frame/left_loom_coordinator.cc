@@ -14,44 +14,40 @@ LeftLoomCoordinator::~LeftLoomCoordinator() = default;
 
 void LeftLoomCoordinator::SetTabsEnabled(bool enabled,
                                         bool tabs_prefer_collapsed) {
-  if (tabs_enabled_ == enabled) {
-    return;
-  }
-  tabs_enabled_ = enabled;
-  if (dock_ != Dock::kLoom) {
-    dock_ = enabled && !tabs_prefer_collapsed ? Dock::kTabs : Dock::kNone;
+  if (tabs_enabled_ != enabled) {
+    tabs_enabled_ = enabled;
+    tabs_open_ = enabled && !tabs_prefer_collapsed;
   }
 }
 
 void LeftLoomCoordinator::SetLoomAvailable(bool available,
                                           bool tabs_prefer_collapsed) {
-  if (loom_available_ == available) {
-    return;
+  if (loom_available_ != available) {
+    loom_available_ = available;
+    loom_open_ = false;
+    if (!available) {
+      tabs_open_ = tabs_enabled_ && !tabs_prefer_collapsed;
+    }
   }
-  loom_available_ = available;
-  dock_ = tabs_enabled_ && !tabs_prefer_collapsed ? Dock::kTabs : Dock::kNone;
 }
 
 void LeftLoomCoordinator::RequestTabsCollapse(bool collapse) {
-  if (!tabs_enabled_) {
-    return;
-  }
-  if (!collapse) {
-    dock_ = Dock::kTabs;
-  } else if (dock_ == Dock::kTabs) {
-    dock_ = Dock::kNone;
+  if (tabs_enabled_) {
+    tabs_open_ = !collapse;
   }
 }
 
 void LeftLoomCoordinator::RequestLoomExpansion(bool expanded) {
-  if (!loom_available_) {
-    return;
+  if (loom_available_) {
+    loom_open_ = expanded;
   }
-  if (expanded) {
-    dock_ = Dock::kLoom;
-  } else if (dock_ == Dock::kLoom) {
-    dock_ = Dock::kNone;
+}
+
+LeftLoomCoordinator::Dock LeftLoomCoordinator::dock() const {
+  if (loom_open_) {
+    return tabs_open_ ? Dock::kBoth : Dock::kLoom;
   }
+  return tabs_open_ ? Dock::kTabs : Dock::kNone;
 }
 
 void LeftLoomCoordinator::SetPreferredWidth(int width) {
@@ -62,24 +58,23 @@ bool LeftLoomCoordinator::RestoreDock(std::string_view choice) {
   if (!loom_available_) {
     return false;
   }
-  if (choice == "loom") {
-    dock_ = Dock::kLoom;
-  } else if (choice == "tabs") {
-    dock_ = tabs_enabled_ ? Dock::kTabs : Dock::kNone;
-  } else if (choice == "none") {
-    dock_ = Dock::kNone;
-  } else {
+  if (choice != "loom" && choice != "tabs" && choice != "both" &&
+      choice != "none") {
     return false;
   }
+  loom_open_ = choice == "loom" || choice == "both";
+  tabs_open_ = tabs_enabled_ && (choice == "tabs" || choice == "both");
   return true;
 }
 
 const char* LeftLoomCoordinator::DockForSession() const {
-  switch (dock_) {
+  switch (dock()) {
     case Dock::kLoom:
       return "loom";
     case Dock::kTabs:
       return "tabs";
+    case Dock::kBoth:
+      return "both";
     case Dock::kNone:
       return "none";
   }
@@ -87,8 +82,7 @@ const char* LeftLoomCoordinator::DockForSession() const {
 }
 
 int LeftLoomCoordinator::ReservedWidth(int width_after_tabs_and_side_panel,
-                                       int minimum_page_width,
-                                       bool tabs_reserve_open_width) const {
+                                       int minimum_page_width) const {
   if ((!loom_available_ && !loom_loading_) ||
       width_after_tabs_and_side_panel - minimum_page_width < kFoldedWidth) {
     return 0;
@@ -96,15 +90,13 @@ int LeftLoomCoordinator::ReservedWidth(int width_after_tabs_and_side_panel,
   if (loom_loading_) {
     return kFoldedWidth;
   }
-  // Tab and Loom animations are independent. Keep Loom folded until Tabs
-  // releases its open reservation, including when the dock was just restored.
-  if (thread_on_left_ || tabs_reserve_open_width) {
+  if (thread_on_left_) {
     return kFoldedWidth;
   }
 
   const int available = width_after_tabs_and_side_panel -
                         std::max(minimum_page_width, kPreferredPageWidth);
-  const int dock_width = dock_ == Dock::kLoom && available >= kMinOpenWidth
+  const int dock_width = loom_open_ && available >= kMinOpenWidth
                              ? std::min(available, preferred_width_)
                              : kFoldedWidth;
   const int animated = static_cast<int>(

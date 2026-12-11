@@ -12,28 +12,27 @@ namespace {
 
 using Dock = LeftLoomCoordinator::Dock;
 
-TEST(LeftLoomCoordinatorTest, OpeningEitherDockFoldsTheOther) {
+TEST(LeftLoomCoordinatorTest, RailsFoldIndependently) {
   LeftLoomCoordinator coordinator;
   coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
   coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
   EXPECT_EQ(coordinator.dock(), Dock::kTabs);
 
   coordinator.RequestLoomExpansion(true);
+  EXPECT_EQ(coordinator.dock(), Dock::kBoth);
+  EXPECT_FALSE(coordinator.ShouldFoldTabs());
+
+  coordinator.RequestTabsCollapse(true);
   EXPECT_EQ(coordinator.dock(), Dock::kLoom);
+  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+
+  coordinator.RequestLoomExpansion(false);
+  EXPECT_EQ(coordinator.dock(), Dock::kNone);
   EXPECT_TRUE(coordinator.ShouldFoldTabs());
 
   coordinator.RequestTabsCollapse(false);
   EXPECT_EQ(coordinator.dock(), Dock::kTabs);
   EXPECT_FALSE(coordinator.ShouldFoldTabs());
-
-  coordinator.RequestTabsCollapse(true);
-  EXPECT_EQ(coordinator.dock(), Dock::kNone);
-  EXPECT_TRUE(coordinator.ShouldFoldTabs());
-
-  coordinator.RequestLoomExpansion(true);
-  coordinator.RequestLoomExpansion(false);
-  EXPECT_EQ(coordinator.dock(), Dock::kNone);
-  EXPECT_TRUE(coordinator.ShouldFoldTabs());
 }
 
 TEST(LeftLoomCoordinatorTest, OrientationAndAvailability) {
@@ -77,23 +76,20 @@ TEST(LeftLoomCoordinatorTest, RailWidthPreservesPageBudgetAndDockChoice) {
   EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 220);
 }
 
-TEST(LeftLoomCoordinatorTest, RestoredLoomWaitsForTheTabsReservation) {
+TEST(LeftLoomCoordinatorTest, BothRailsRestoreWithoutBypassingPageBudget) {
   LeftLoomCoordinator coordinator;
   coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
   coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  ASSERT_TRUE(coordinator.RestoreDock("both"));
+  EXPECT_EQ(coordinator.dock(), Dock::kBoth);
+  EXPECT_STREQ(coordinator.DockForSession(), "both");
+  EXPECT_FALSE(coordinator.ShouldFoldTabs());
+  EXPECT_EQ(LeftLoomCoordinator::kDefaultWidth,
+            coordinator.ReservedWidth(1024, 200));
+  EXPECT_EQ(LeftLoomCoordinator::kFoldedWidth,
+            coordinator.ReservedWidth(800, 200));
   ASSERT_TRUE(coordinator.RestoreDock("loom"));
   EXPECT_TRUE(coordinator.ShouldFoldTabs());
-  EXPECT_EQ(LeftLoomCoordinator::kFoldedWidth,
-            coordinator.ReservedWidth(1024, 200,
-                                      /*tabs_reserve_open_width=*/true));
-  EXPECT_EQ(LeftLoomCoordinator::kDefaultWidth,
-            coordinator.ReservedWidth(1024, 200,
-                                      /*tabs_reserve_open_width=*/false));
-  ASSERT_TRUE(coordinator.RestoreDock("tabs"));
-  EXPECT_FALSE(coordinator.ShouldFoldTabs());
-  EXPECT_EQ(LeftLoomCoordinator::kFoldedWidth,
-            coordinator.ReservedWidth(1024, 200,
-                                      /*tabs_reserve_open_width=*/true));
 }
 
 TEST(LeftLoomCoordinatorTest, PeekPreservesReservedWidth) {
@@ -144,7 +140,7 @@ TEST(LeftLoomCoordinatorTest, LeftThreadRequiresAnExplicitMoveBeforeOpening) {
 
   coordinator.SetThreadOnLeft(false);
   EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 262);
-  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+  EXPECT_FALSE(coordinator.ShouldFoldTabs());
 }
 
 TEST(LeftLoomCoordinatorTest, DockProgressInterpolatesAndClamps) {
