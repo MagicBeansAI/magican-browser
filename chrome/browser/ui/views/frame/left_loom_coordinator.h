@@ -13,7 +13,7 @@ namespace magican {
 // native tab preferences and both hosts own their contents and focus.
 class LeftLoomCoordinator {
  public:
-  enum class Dock { kNone, kLoom, kTabs };
+  enum class Dock { kNone, kLoom, kTabs, kBoth };
   enum class Motion { kFull, kCalm, kStill };
 
   static constexpr int kFoldedWidth = 58;
@@ -42,26 +42,32 @@ class LeftLoomCoordinator {
   void SetMotion(Motion motion) { motion_ = motion; }
   Motion motion() const { return motion_; }
   bool IsLoomPeeking() const { return loom_peeking_; }
+  double peek_progress() const { return peek_progress_; }
+  bool IsWidthTransitionIdle() const {
+    return dock_progress_ == 1.0 &&
+           (peek_progress_ == 0.0 || peek_progress_ == 1.0);
+  }
   void SetThreadOnLeft(bool on_left) { thread_on_left_ = on_left; }
   bool IsThreadOnLeft() const { return thread_on_left_; }
 
   bool loom_available() const { return loom_available_; }
-  Dock dock() const { return dock_; }
+  Dock dock() const;
+  bool loom_open() const { return loom_open_; }
+  bool tabs_open() const { return tabs_open_; }
   int preferred_width() const { return preferred_width_; }
   bool ShouldFoldTabs() const {
-    return loom_available_ && tabs_enabled_ && dock_ != Dock::kTabs &&
-           !(thread_on_left_ && dock_ == Dock::kLoom);
+    return loom_available_ && tabs_enabled_ && !tabs_open_;
   }
 
   // The hard page minimum controls whether even the folded rail fits. The
   // preferred page budget controls whether the selected open rail fits.
   int ReservedWidth(int width_after_tabs_and_side_panel,
-                    int minimum_page_width,
-                    bool tabs_reserve_open_width = false) const;
+                    int minimum_page_width) const;
   int PaintedWidth(int reserved_width, int available_width) const;
 
  private:
-  Dock dock_ = Dock::kNone;
+  bool loom_open_ = false;
+  bool tabs_open_ = false;
   bool loom_available_ = false;
   bool loom_loading_ = false;
   bool tabs_enabled_ = false;

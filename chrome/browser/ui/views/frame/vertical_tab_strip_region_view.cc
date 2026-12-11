@@ -91,15 +91,6 @@ constexpr int kCollapsedResizeAreaWidth = 2;
 constexpr int kKeyboardResizeWidth = 50;
 constexpr int kSnapDistance = 15;
 
-// Shadow is used in expand-on-hover mode. Shadow radius and opacity are dynamic
-// and set by the layout.
-constexpr int kExpandOnHoverShadowElevation = 4;
-constexpr ShadowFrameView::ShadowAlpha kExpandOnHoverShadowAlpha(
-    {.light_key = 0.3,
-     .light_ambient = 0.0,
-     .dark_key = 0.6,
-     .dark_ambient = 0.0});
-
 }  // namespace
 
 DEFINE_CLASS_CUSTOM_ELEMENT_EVENT_TYPE(VerticalTabStripRegionView,
@@ -205,8 +196,7 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
       /*primary_color=*/CustomCornersBackground::FrameTheme(),
       /*corner_color=*/CustomCornersBackground::ToolbarTheme()));
 
-  shadow_frame_ = AddChildView(std::make_unique<ShadowFrameView>(
-      kExpandOnHoverShadowElevation, kExpandOnHoverShadowAlpha));
+  shadow_frame_ = AddChildView(ShadowFrameView::CreateForExpandOnHover());
   shadow_frame_->SetProperty(views::kViewIgnoredByLayoutKey, true);
 
   if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing)) {

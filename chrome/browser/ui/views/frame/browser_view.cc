@@ -4,10 +4,10 @@
 
 #include "chrome/browser/ui/views/frame/browser_view.h"
 
-#include <array>
 #include <stdint.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <memory>
 #include <optional>
@@ -152,6 +152,7 @@
 #include "chrome/browser/ui/view_ids.h"
 #include "chrome/browser/ui/views/accessibility/accessibility_focus_highlight.h"
 #include "chrome/browser/ui/views/accessibility/caret_browsing_dialog_delegate.h"
+#include "chrome/browser/ui/views/animations/common_animation_values.h"
 #include "chrome/browser/ui/views/animations/tab_strip_animations.h"
 #include "chrome/browser/ui/views/autofill/autofill_bubble_handler_impl.h"
 #include "chrome/browser/ui/views/bookmarks/bookmark_bar_view.h"
@@ -712,7 +713,9 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
             view.GetNativeWindow(),
             {ui::EventType::kMouseMoved, ui::EventType::kMouseEntered,
              ui::EventType::kMouseExited, ui::EventType::kMousePressed,
-             ui::EventType::kMouseDragged})) {}
+             ui::EventType::kMouseDragged})) {
+    peek_motion_.SetTweenType(browser_animations::kFlyoutTween);
+  }
 
   void AnimateDockFrom(int previous_width) {
     dock_start_width_ =
@@ -753,8 +756,15 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
   }
 
   void OpenLoomPeek() {
+    if (!view_->left_loom_rail_->GetVisible() ||
+        view_->left_loom_rail_->width() !=
+            magican::LeftLoomCoordinator::kFoldedWidth ||
+        view_->left_loom_coordinator_->IsThreadOnLeft()) {
+      return;
+    }
     if (auto* tabs = view_->vertical_tab_strip_region_view_.get();
         tabs && tabs->GetVisible()) {
+      tabs->DismissHoverForCompanionRail();
       tabs_lock_ =
           tabs->GetExpandOnHoverLock(ExpandOnHoverLockType::kForceCollapse);
       tabs_lock_held_for_loom_ = true;
@@ -810,10 +820,10 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
     }
     auto* loom = view_->left_loom_rail_.get();
     auto* tabs = view_->vertical_tab_strip_region_view_.get();
-    const bool inside_loom =
-        loom->GetVisible() && loom->GetBoundsInScreen().Contains(point);
     const bool inside_tabs =
         tabs && tabs->GetVisible() && tabs->GetBoundsInScreen().Contains(point);
+    const bool inside_loom = loom->GetVisible() && !inside_tabs &&
+                             loom->GetBoundsInScreen().Contains(point);
     if (!inside_loom) {
       suppress_loom_ = false;
     }
@@ -1285,8 +1295,9 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
     left_loom_coordinator_->SetPreferredWidth(
         GetProfile()->GetPrefs()->GetInteger(prefs::kMagicanLeftLoomWidth));
     left_loom_rail_ = AddChildView(magican::CreateLeftLoomWebView(
-        *browser_, base::BindRepeating(&BrowserView::OnLeftLoomDocumentEvent,
-                                       weak_ptr_factory_.GetWeakPtr())));
+        *browser_, *this,
+        base::BindRepeating(&BrowserView::OnLeftLoomDocumentEvent,
+                            weak_ptr_factory_.GetWeakPtr())));
     left_loom_rail_->SetVisible(false);
     left_loom_rail_->SetOnEscCallback(base::BindRepeating(
         [](base::WeakPtr<BrowserView> view) {
@@ -2035,17 +2046,17 @@ void BrowserView::OnLeftLoomDocumentEvent(
           (controller && controller->IsResizing())) {
         return;
       }
-      const auto previous = left_loom_coordinator_->dock();
+      const bool was_open = left_loom_coordinator_->loom_open();
       const bool panel_on_left = IsMagicanPanelOnLeft();
-      const bool expand = event == Event::kExpand ||
-                          (event == Event::kToggle &&
-                           (previous != Loom::Dock::kLoom || panel_on_left));
+      const bool expand =
+          event == Event::kExpand ||
+          (event == Event::kToggle && (!was_open || panel_on_left));
       const int dock_width = left_loom_coordinator_->IsLoomPeeking()
                                  ? Loom::kFoldedWidth
                                  : left_loom_rail_->width();
       const bool loom_blocked_by_panel = expand && panel_on_left;
-      if (expand && !loom_blocked_by_panel &&
-          previous != Loom::Dock::kLoom && vertical_tab_strip_region_view_ &&
+      if (expand && !loom_blocked_by_panel && !was_open &&
+          vertical_tab_strip_region_view_ &&
           vertical_tab_strip_region_view_->GetVisible()) {
         // The dock switch uses the strip's own suppression. Settle its peek
         // before Dismiss can take the lock used for Escape and click-away.
@@ -2062,7 +2073,7 @@ void BrowserView::OnLeftLoomDocumentEvent(
       left_loom_coordinator_->RequestLoomExpansion(expand);
       RememberLeftLoomDock();
       if (left_loom_input_ && !left_loom_resize_start_ &&
-          left_loom_coordinator_->dock() != previous) {
+          left_loom_coordinator_->loom_open() != was_open) {
         left_loom_input_->AnimateDockFrom(dock_width);
       }
       break;
@@ -2197,11 +2208,12 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
     left_loom_move_panel_->RequestFocus();
     return LeftLoomFocusResult::kShown;
   }
-  const auto* controller =
-      tabs::VerticalTabStripStateController::From(browser_);
-  const int tabs_width = controller && controller->ShouldDisplayVerticalTabs()
+  const auto* tabs_view = vertical_tab_strip_region_view_.get();
+  const bool tabs_visible = tabs_view && tabs_view->GetVisible();
+  const int tabs_width = !tabs_visible ? 0
+                         : tabs_view->IsExpandedOnHover()
                              ? tabs::kVerticalTabStripCollapsedWidth
-                             : 0;
+                             : tabs_view->width();
   const int panel_width =
       side_panel_->GetVisible()
           ? side_panel_->GetPreferredSize().width() +
@@ -2235,14 +2247,9 @@ void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
     left_loom_input_->Dismiss(/*restore_focus=*/false,
                               /*for_dock_change=*/true);
   }
-  const auto previous = left_loom_coordinator_->dock();
   left_loom_coordinator_->RequestTabsCollapse(collapse);
   if (left_loom_coordinator_->loom_available()) {
     RememberLeftLoomDock();
-  }
-  if (left_loom_input_ && !collapse &&
-      previous == magican::LeftLoomCoordinator::Dock::kLoom) {
-    left_loom_input_->AnimateDockFrom(left_loom_rail_->width());
   }
   UpdateLeftLoomTabCollapse();
   InvalidateLayout();
@@ -2251,10 +2258,9 @@ void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
 void BrowserView::UpdateLeftLoomTabCollapse() {
   using Loom = magican::LeftLoomCoordinator;
   if (left_loom_rail_) {
-    const bool docked = left_loom_coordinator_->dock() == Loom::Dock::kLoom &&
+    const bool docked = left_loom_coordinator_->loom_open() &&
                         !left_loom_coordinator_->IsThreadOnLeft();
-    magican::SetLeftLoomDocumentDocked(
-        *left_loom_rail_, docked);
+    magican::SetLeftLoomDocumentDocked(*left_loom_rail_, docked);
   }
   if (auto* controller = tabs::VerticalTabStripStateController::From(browser_)) {
     const bool vertical_tabs = controller->ShouldDisplayVerticalTabs();
@@ -2264,7 +2270,7 @@ void BrowserView::UpdateLeftLoomTabCollapse() {
         side_panel_->GetVisible() ? side_panel_->GetPreferredSize().width() : 0;
     const bool fold_for_space =
         left_loom_coordinator_->loom_available() &&
-        left_loom_coordinator_->dock() == Loom::Dock::kTabs && vertical_tabs &&
+        left_loom_coordinator_->tabs_open() && vertical_tabs &&
         !controller->IsResizing() && !TabDragController::IsActive() &&
         width() > 0 &&
         width() < side_panel_width + Loom::kPreferredPageWidth +
@@ -2289,7 +2295,7 @@ void BrowserView::OnResize(int resize_amount, bool done_resizing) {
   constexpr int kSnapWidth = (Loom::kFoldedWidth + Loom::kMinOpenWidth) / 2;
   if (width >= kSnapWidth) {
     left_loom_coordinator_->SetPreferredWidth(width);
-    if (left_loom_coordinator_->dock() != Loom::Dock::kLoom) {
+    if (!left_loom_coordinator_->loom_open()) {
       OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
     }
     InvalidateLayout();
@@ -6324,7 +6330,7 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
     }
     using Loom = magican::LeftLoomCoordinator;
     if (!IsFullscreen() && IsLeftLoomRailReserved() &&
-        left_loom_coordinator_->dock() == Loom::Dock::kLoom &&
+        left_loom_coordinator_->loom_open() &&
         left_loom_rail_->width() >= Loom::kMinOpenWidth) {
       OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kFold);
       if (auto* page = GetActiveContentsWebView()) {
