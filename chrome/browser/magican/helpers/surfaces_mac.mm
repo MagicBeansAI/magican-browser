@@ -124,6 +124,19 @@ NSNumber* ReadBoolean(id value) {
              : nil;
 }
 
+// The second ear is only live work that is waiting or running. A paused,
+// finished, or idle row is not something for that ear to show.
+bool LiveNotchRun(NSDictionary* item) {
+  NSString* state = base::apple::ObjCCast<NSString>(item[@"state"]);
+  NSString* id_value = base::apple::ObjCCast<NSString>(item[@"id"]);
+  if ([id_value isEqualToString:@"overflow"]) {
+    NSNumber* working = ReadBoolean(item[@"working"]);
+    return working && working.boolValue;
+  }
+  return [state isEqualToString:@"needs_you"] ||
+         [state isEqualToString:@"working"];
+}
+
 CGDirectDisplayID DisplayId(NSScreen* screen) {
   return [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
 }
@@ -152,6 +165,17 @@ NSRect FitAt(NSRect bounds, NSPoint point, NSSize size) {
       std::clamp(point.x, NSMinX(bounds), NSMaxX(bounds) - size.width),
       std::clamp(point.y, NSMinY(bounds), NSMaxY(bounds) - size.height),
       size.width, size.height);
+}
+
+// Keep `top_right` (the resting ear's corner) fixed. A panel that does not
+// fit shrinks toward that corner. It does not slide the ear elsewhere.
+NSRect AnchorTopRight(NSPoint top_right, NSSize size, NSRect room) {
+  const CGFloat room_w = std::max<CGFloat>(0., top_right.x - NSMinX(room));
+  const CGFloat room_h = std::max<CGFloat>(0., top_right.y - NSMinY(room));
+  const CGFloat width = room_w > 0 ? std::min(size.width, room_w) : size.width;
+  const CGFloat height =
+      room_h > 0 ? std::min(size.height, room_h) : size.height;
+  return NSMakeRect(top_right.x - width, top_right.y - height, width, height);
 }
 
 NSRect FrameFor(const SurfaceSpec& surface,
@@ -557,7 +581,6 @@ void NoteAssistMenuOpen(bool open);
   std::optional<CGFloat> _orbPressY;
   std::optional<CGFloat> _orbDragOriginY;
   BOOL _orbDragMoved;
-  NSScreen* _orbSpotlightScreen;
   BOOL _voiceDrawer;
   BOOL _inboxOpen;
   BOOL _runsOpen;
@@ -907,33 +930,30 @@ void NoteAssistMenuOpen(bool open);
 
 - (NSRect)orbFrameForMode:(NSString*)mode {
   const BOOL expanded = ![mode isEqualToString:@"resting"];
-  if ([mode isEqualToString:@"spotlight"]) {
-    NSScreen* screen = _orbSpotlightScreen ?: _screen;
-    const NSRect work = screen.visibleFrame;
-    return Centered(work, std::min<CGFloat>(568, NSWidth(work)),
-                    std::min<CGFloat>(580, NSHeight(work)));
-  }
-
   const NSRect work = _screen.visibleFrame;
   const NSRect base = [self orbDockBase];
+  const NSPoint ear = NSMakePoint(NSMaxX(base), NSMaxY(base));
+  if ([mode isEqualToString:@"spotlight"]) {
+    // Open from the ear. Do not carry the window to the display center.
+    return AnchorTopRight(ear,
+                          NSMakeSize(std::min<CGFloat>(568, NSWidth(work)),
+                                     std::min<CGFloat>(580, NSHeight(work))),
+                          work);
+  }
   const bool drawer = _voiceDrawer || _inboxOpen || _runsOpen;
   if (expanded || drawer) {
     const CGFloat width = expanded ? 604 : kOrbDrawerWidth;
     const CGFloat drawer_height =
         _inboxOpen ? _inboxHeight : _runsOpen ? 312 : 264;
     const CGFloat height = expanded ? 364 : drawer_height;
-    return FitAt(work,
-                 NSMakePoint(NSMaxX(base) - width, NSMaxY(base) - height),
-                 NSMakeSize(width, height));
+    return AnchorTopRight(ear, NSMakeSize(width, height), work);
   }
   if (_notchRuns.count) {
     const CGFloat height = std::max<CGFloat>(
         NSHeight(base), (_attentionOnly ? 0 : 42) + 40 +
                             28 * std::min<NSUInteger>(_notchRuns.count, 4));
     const CGFloat width = _runLabelOpen ? 238 : NSWidth(base);
-    return FitAt(work,
-                 NSMakePoint(NSMaxX(base) - width, NSMaxY(base) - height),
-                 NSMakeSize(width, height));
+    return AnchorTopRight(ear, NSMakeSize(width, height), work);
   }
   return base;
 }
@@ -946,9 +966,13 @@ void NoteAssistMenuOpen(bool open);
   }
   const NSRect frame = [self orbFrameForMode:mode];
   if (!NSEqualRects(frame, _panel.frame)) {
-    [_panel setFrame:frame
-             display:YES
-             animate:!_reducedMotion && !_orbDragOriginY.has_value()];
+    // AppKit animates a window from its origin. A panel open then slides
+    // the ear across the screen before the frame settles. The ear's corner
+    // is already the anchor of `frame`, so place that rect at once.
+    [NSAnimationContext beginGrouping];
+    NSAnimationContext.currentContext.duration = 0;
+    [_panel setFrame:frame display:YES animate:NO];
+    [NSAnimationContext endGrouping];
   }
   [self acceptBrowserEvent:@"orb://presentation"
                    payload:@{
@@ -2249,7 +2273,8 @@ void NoteAssistMenuOpen(bool open);
           [command isEqualToString:@"orb_collapse"]) {
         _voiceDrawer = _inboxOpen = _runsOpen = _runLabelOpen = NO;
         const BOOL spotlight = [command isEqualToString:@"orb_spotlight"];
-        _orbSpotlightScreen = spotlight ? FindScreen(0, false) : nil;
+        // Stay on the ear's display. A panel must not carry the ear to the
+        // display under the pointer.
         [self presentOrb:spotlight ? @"spotlight" : @"resting"];
         return NSNull.null;
       }
@@ -2967,6 +2992,10 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
       if (NSNumber* working = ReadBoolean(item[@"working"])) {
         selected[@"working"] = working;
       }
+      // Paused, finished, and idle rows are not waiting or running.
+      if (!LiveNotchRun(selected)) {
+        continue;
+      }
       [bounded addObject:selected];
       if (bounded.count == 12) {
         break;
@@ -2982,6 +3011,12 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     count = count ?: @(rows.count);
     if (count.doubleValue != count.intValue || count.intValue < 0) {
       return false;
+    }
+    // A badge with no rows is an empty second ear. Hide it until an ask
+    // or a HITL item is actually in the list, and hide it again when the
+    // list clears.
+    if (rows.count == 0) {
+      count = @0;
     }
     base::ListValue inbox;
     for (id row in rows) {
