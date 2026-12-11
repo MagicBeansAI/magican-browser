@@ -1254,19 +1254,6 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
                             weak_ptr_factory_.GetWeakPtr()),
         base::BindRepeating(&BrowserView::ShowComposerPageInfo,
                             weak_ptr_factory_.GetWeakPtr())));
-    composer_bar_->SetOnEscCallback(base::BindRepeating(
-        [](base::WeakPtr<BrowserView> view) {
-          if (!view || !view->composer_bar_ ||
-              !view->composer_bar_->SendFocus(
-                  magican::mojom::ComposerFocusReason::kDismiss)) {
-            return false;
-          }
-          if (auto* page = view->GetActiveContentsWebView()) {
-            page->RequestFocus();
-          }
-          return true;
-        },
-        weak_ptr_factory_.GetWeakPtr()));
   }
   if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
       GetProfile()->IsRegularProfile() && !GetProfile()->IsOffTheRecord() &&

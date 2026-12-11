@@ -9,12 +9,14 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/views/location_bar/composer_go_chrome.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "third_party/skia/include/core/SkPath.h"
@@ -48,6 +50,8 @@ ComposerBarView::ComposerBarView(BrowserWindowInterface& browser,
                           weak_factory_.GetWeakPtr()),
       base::BindRepeating(&ComposerBarView::SetContentWidth,
                           weak_factory_.GetWeakPtr()),
+      base::BindRepeating(&ComposerBarView::FocusEditor,
+                          weak_factory_.GetWeakPtr()),
       std::move(show_page_info));
   composer::SetGoChrome(*web_contents(), composer::CreateGoChrome(*this));
 }
@@ -67,10 +71,42 @@ bool ComposerBarView::SendFocus(mojom::ComposerFocusReason reason) {
       !composer::RequestComposerFocus(*web_contents(), reason)) {
     return false;
   }
-  if (reason != mojom::ComposerFocusReason::kDismiss) {
-    RequestFocus();
+  if (reason != mojom::ComposerFocusReason::kDismiss &&
+      reason != mojom::ComposerFocusReason::kBlur) {
+    FocusEditor();
   }
   return true;
+}
+
+void ComposerBarView::FocusEditor() {
+  if (!IsDrawn() || !web_contents()) {
+    return;
+  }
+  // The DOM can have an active element while the native first responder is
+  // still another WebView. Synchronize both the Views and native focus paths.
+  RequestFocus();
+  if (auto* view = web_contents()->GetRenderWidgetHostView();
+      view && !view->HasFocus()) {
+    web_contents()->Focus();
+  }
+}
+
+void ComposerBarView::OnWebContentsLostFocus(content::RenderWidgetHost*) {
+  // Read the settled native focus after any in-flight responder transition.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&ComposerBarView::ReportBlurIfUnfocused,
+                                weak_factory_.GetWeakPtr()));
+}
+
+void ComposerBarView::ReportBlurIfUnfocused() {
+  if (!web_contents()) {
+    return;
+  }
+  auto* view = web_contents()->GetRenderWidgetHostView();
+  if (view && !view->HasFocus() &&
+      !composer::IsComposerMenuShowing(*web_contents())) {
+    SendFocus(mojom::ComposerFocusReason::kBlur);
+  }
 }
 
 void ComposerBarView::DidFinishNavigation(

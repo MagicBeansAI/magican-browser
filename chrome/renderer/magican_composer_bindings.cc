@@ -53,6 +53,7 @@ constexpr char kInstall[] = R"js(
       reload() { invoke('reload'); },
       stop() { invoke('stop'); },
       focusPage() { invoke('focusPage'); },
+      focusDock() { invoke('focusDock'); },
       showPageInfo() { invoke('showPageInfo'); },
       activateSuggestion(url) {
         if (typeof url === 'string') invoke('activateSuggestion', url);
@@ -140,6 +141,8 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
       return "summon";
     case mojom::ComposerFocusReason::kDismiss:
       return "dismiss";
+    case mojom::ComposerFocusReason::kBlur:
+      return "blur";
   }
 }
 
@@ -380,6 +383,8 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     host_->Stop();
   } else if (method == "focusPage") {
     host_->FocusPage();
+  } else if (method == "focusDock") {
+    host_->FocusDock();
   } else if (method == "showPageInfo") {
     host_->ShowPageInfo();
   } else if (method == "activateSuggestion") {

@@ -30,6 +30,7 @@ enum ComposerFocusReason {
   kCommand,
   kSummon,
   kDismiss,
+  kBlur,
 };
 
 enum ComposerGoControlKind {
@@ -142,6 +143,8 @@ interface ComposerHost {
   SetMode(ComposerMode mode, ComposerMotion motion);
   ReportGoAnchors(string presentation_id, array<ComposerGoAnchor> anchors);
   ActivateGoControl(string presentation_id, uint32 id, ComposerGoTrigger trigger);
+  // Only the registered dock can take focus, after a trusted user action.
+  FocusDock();
   FocusPage();
   ShowPageInfo();
   // The browser clamps the requested height to the available dock area.

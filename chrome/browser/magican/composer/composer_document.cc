@@ -95,6 +95,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<void(bool)> ready;
   base::RepeatingCallback<void(uint32_t)> height;
   base::RepeatingCallback<void(uint32_t)> dock_width;
+  base::RepeatingClosure focus_dock;
   base::RepeatingClosure show_page_info;
   base::RepeatingCallback<bool()> panel_interactive;
   base::RepeatingClosure panel_dismiss;
@@ -313,6 +314,7 @@ class ComposerDocument final
                          uint32_t id,
                          mojom::ComposerGoTrigger trigger) override;
   void FocusPage() override;
+  void FocusDock() override;
   void ShowPageInfo() override;
   void ReportHeight(uint32_t css_pixels) override;
   void ReportDockWidth(uint32_t css_pixels) override;
@@ -474,6 +476,10 @@ void ComposerDocument::DisconnectClient() {
 bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
   if (!CurrentSession()) {
     return false;
+  }
+  if (reason == mojom::ComposerFocusReason::kBlur) {
+    client_->OnFocusRequest(reason);
+    return true;
   }
   if (auto* tab = ActiveTab()) {
     auto* frame = tab->GetPrimaryMainFrame();
@@ -826,6 +832,13 @@ void ComposerDocument::FocusPage() {
     session->panel_dismiss.Run();
   } else if (auto* tab = ActiveTab()) {
     tab->Focus();
+  }
+}
+
+void ComposerDocument::FocusDock() {
+  if (auto* session = CurrentSession();
+      session && session->focus_dock && HasUserAction()) {
+    session->focus_dock.Run();
   }
 }
 
@@ -1253,12 +1266,14 @@ void RegisterComposerContents(
     base::RepeatingCallback<void(bool)> ready,
     base::RepeatingCallback<void(uint32_t)> height,
     base::RepeatingCallback<void(uint32_t)> dock_width,
+    base::RepeatingClosure focus_dock,
     base::RepeatingClosure show_page_info) {
   ComposerSession::CreateForWebContents(&contents, &browser, std::move(ready),
                                         std::move(height),
                                         std::move(show_page_info));
-  ComposerSession::FromWebContents(&contents)->dock_width =
-      std::move(dock_width);
+  auto* session = ComposerSession::FromWebContents(&contents);
+  session->dock_width = std::move(dock_width);
+  session->focus_dock = std::move(focus_dock);
 }
 
 void RegisterPanelComposerContents(

@@ -38,10 +38,13 @@ class ComposerBarView : public views::WebView,
   bool HandleContextMenu(content::RenderFrameHost& frame,
                          const content::ContextMenuParams& params) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
+  void OnWebContentsLostFocus(content::RenderWidgetHost*) override;
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
   void ResizeForContent(uint32_t height);
   void SetContentWidth(uint32_t width);
+  void FocusEditor();
+  void ReportBlurIfUnfocused();
 
   int content_width_ = 0;
   base::RepeatingCallback<void(bool)> ready_;
