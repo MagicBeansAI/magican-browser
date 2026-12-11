@@ -860,6 +860,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_WHEEL_STATUS_AND_TITLE" desc="Tab title followed by a browser automation status, such as the wheel driver or debugger attachment.">
           <ph name="TITLE">$1<ex>Page title</ex></ph>, <ph name="STATUS">$2<ex>Needs you</ex></ph>
         </message>
+        <message name="IDS_MAGICAN_FOREIGN_DEVTOOLS_BADGE" desc="Short label on a tab controlled by an external app or extension. Keep it brief.">
+          External
+        </message>
         <message name="IDS_MAGICAN_FOREIGN_DEVTOOLS_ATTACHED" desc="Tab status when an external app or extension is attached to the browser debugger for this tab.">
           Another app is controlling this tab
         </message>
