@@ -234,12 +234,11 @@ views::ProposedLayout VerticalTabStripTopContainer::CalculateProposedLayout(
                                          size_bounds.width().is_bounded() &&
                                          WillWrapDueToOverflow(available_width);
 
-    // In collapsed mode with expand on hover, the vertical tab strip is
-    // positioned below the caption buttons exclusion zone, so the collapse
-    // button does not need to be shifted over.
+    // When a hovered strip sits below the toolbar, its collapse button need
+    // not reserve caption space. A strip at the window top still needs it.
     const int left_alignment =
         (wrapped_due_to_overflow || is_exiting_expand_on_hover_ ||
-         (is_collapsed && is_expand_on_hover) ||
+         (is_collapsed && is_expand_on_hover && toolbar_height_ <= 0) ||
          (keep_horizontal_layout &&
           available_width < tabs::kVerticalTabStripCollapseSnapWidth))
             ? 0

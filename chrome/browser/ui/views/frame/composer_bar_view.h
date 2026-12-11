@@ -10,7 +10,7 @@
 
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
-#include "chrome/common/magican/composer.mojom-forward.h"
+#include "chrome/common/magican/composer.mojom.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/controls/webview/webview.h"
@@ -30,11 +30,22 @@ class ComposerBarView : public views::WebView,
   ComposerBarView(BrowserWindowInterface& browser,
                   base::RepeatingCallback<void(bool)> ready,
                   base::RepeatingCallback<uint32_t()> dock_room,
-                  base::RepeatingClosure show_page_info);
+                  base::RepeatingClosure show_page_info,
+                  base::RepeatingClosure toolbar_changed,
+                  base::RepeatingCallback<bool()> toolbar_popup_open);
   ~ComposerBarView() override;
 
   void Load();
   bool SendFocus(mojom::ComposerFocusReason reason);
+  bool SendGlance(uint32_t idea);
+  bool is_go() const { return mode_ == mojom::ComposerMode::kGo; }
+  bool shows_identity_above() const {
+    return mode_ == mojom::ComposerMode::kDo ||
+           mode_ == mojom::ComposerMode::kTeach;
+  }
+  bool can_glance() const { return can_glance_; }
+  mojom::ComposerMotion motion() const { return motion_; }
+  const gfx::Rect& address_anchor() const { return address_anchor_; }
 
  private:
   bool GetHitTestMask(SkPath* mask) const override;
@@ -49,10 +60,20 @@ class ComposerBarView : public views::WebView,
   void SetContentRegions(std::vector<mojom::ComposerDockRegionPtr> regions);
   void FocusEditor();
   void ReportBlurIfUnfocused();
+  void SetToolbarMode(mojom::ComposerMode mode,
+                      mojom::ComposerMotion motion,
+                      bool can_glance);
+  void SetAddressAnchor(mojom::ComposerDockRegionPtr anchor);
 
   int content_width_ = 0;
   std::vector<gfx::Rect> content_regions_;
+  mojom::ComposerMode mode_ = mojom::ComposerMode::kGo;
+  mojom::ComposerMotion motion_ = mojom::ComposerMotion::kStill;
+  bool can_glance_ = false;
+  gfx::Rect address_anchor_;
   base::RepeatingCallback<void(bool)> ready_;
+  base::RepeatingClosure toolbar_changed_;
+  base::RepeatingCallback<bool()> toolbar_popup_open_;
   base::WeakPtrFactory<ComposerBarView> weak_factory_{this};
 };
 

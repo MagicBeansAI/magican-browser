@@ -75,13 +75,25 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(bool)> ready,
     base::RepeatingCallback<void(uint32_t)> height,
     base::RepeatingCallback<void(bool)> expanded,
+    base::RepeatingCallback<void(uint32_t, uint32_t)> envelope,
+    base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> room,
+    base::RepeatingCallback<void(mojom::ComposerPanelFace)> face,
+    base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
+        regions,
     base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>
         mode,
     base::RepeatingCallback<bool()> interactive,
     base::RepeatingClosure dismiss,
     base::RepeatingCallback<void(content::WebContents&)> show_page_info);
-void SetPanelComposerTarget(content::WebContents& contents,
-                            BrowserWindowInterface* browser);
+// A visible panel follows the front browser in its own profile.
+void SetPanelComposerVisible(content::WebContents& contents, bool visible);
+using ToolbarModeCallback = base::RepeatingCallback<
+    void(mojom::ComposerMode, mojom::ComposerMotion, bool)>;
+void SetComposerToolbarCallbacks(
+    content::WebContents& contents,
+    ToolbarModeCallback mode,
+    base::RepeatingCallback<void(mojom::ComposerDockRegionPtr)> address_anchor);
+bool RequestComposerGlance(content::WebContents& contents, uint32_t idea);
 bool RequestComposerFocus(content::WebContents& contents,
                           mojom::ComposerFocusReason reason);
 void MaybeAddComposerNavigationThrottle(

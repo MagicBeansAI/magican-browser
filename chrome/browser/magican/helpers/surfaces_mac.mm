@@ -275,10 +275,10 @@ NSArray<NSString*>* EventNames(Kind kind) {
       return @[ @"screen-region-picker-reset" ];
     case Kind::kOrb:
       return @[
-        @"orb://phase", @"orb://presentation", @"orb://caption",
-        @"orb://caption-clear", @"orb://audio-level", @"orb://ended",
-        @"orb://intro", @"notch://inbox", @"notch://pointer", @"notch://report",
-        @"notch://runs-select"
+        @"orb://phase", @"orb://presentation", @"orb://composer",
+        @"orb://caption", @"orb://caption-clear", @"orb://audio-level",
+        @"orb://ended", @"orb://intro", @"notch://inbox", @"notch://pointer",
+        @"notch://report", @"notch://runs-select"
       ];
     case Kind::kAttention:
       return @[];
@@ -536,6 +536,8 @@ void NoteAssistMenuOpen(bool open);
     (const base::RepeatingCallback<void(magican::helpers::Message)>&)emitEvent;
 - (BOOL)applyOrbAction:(const base::DictValue&)action;
 - (base::DictValue)orbTrayState;
+- (void)applyOrbComposer:(const base::DictValue&)presentation;
+- (void)addOrbComposerAnchor:(base::DictValue&)payload;
 - (BOOL)applyOrbTrayCommand:(std::string_view)command expected:(bool)expected;
 - (void)presentOrb:(NSString*)mode;
 - (void)setOrbDock:(double)dock;
@@ -589,6 +591,8 @@ void NoteAssistMenuOpen(bool open);
   std::optional<CGFloat> _orbDragOriginY;
   BOOL _orbDragMoved;
   BOOL _voiceDrawer;
+  BOOL _composerEnabled;
+  BOOL _composerOpen;
   BOOL _inboxOpen;
   BOOL _runsOpen;
   BOOL _runLabelOpen;
@@ -1105,6 +1109,43 @@ void NoteAssistMenuOpen(bool open);
   }
 }
 
+- (void)addOrbComposerAnchor:(base::DictValue&)payload {
+  const NSRect base = [self orbDockBase];
+  const CGRect display = CGDisplayBounds(DisplayId(_screen));
+  payload.Set("anchor_x", static_cast<int>(std::round(NSMaxX(base))));
+  payload.Set("anchor_y", static_cast<int>(std::round(CGRectGetMinY(display) +
+                                                      NSMaxY(_screen.frame) -
+                                                      NSMaxY(base))));
+}
+
+- (void)applyOrbComposer:(const base::DictValue&)presentation {
+  const auto enabled = presentation.FindBool("enabled");
+  const auto open = presentation.FindBool("open");
+  const auto voice = presentation.FindBool("voice");
+  const auto* mode = presentation.FindString("mode");
+  if (!enabled || !open || !voice || !mode ||
+      (*mode != "go" && *mode != "do" && *mode != "teach")) {
+    return;
+  }
+  const BOOL wasOpen = _composerOpen;
+  _composerEnabled = *enabled;
+  _composerOpen = *enabled && *open;
+  if (_composerOpen && !wasOpen) {
+    // Keep the helper window and existing drawers alive behind the composer.
+    [_panel orderOut:nil];
+  } else if (wasOpen && !_composerOpen && _browserPresented && _wantsVisible) {
+    [self show];
+  }
+  NSDictionary* state = @{
+    @"enabled" : @(_composerEnabled),
+    @"mode" : base::SysUTF8ToNSString(*mode),
+    @"voice" : @(*voice),
+  };
+  if (![_latest[@"orb://composer"] isEqual:state]) {
+    [self acceptBrowserEvent:@"orb://composer" payload:state];
+  }
+}
+
 - (base::DictValue)orbTrayState {
   NSDictionary* phase = _latest[@"orb://phase"];
   NSString* state = base::apple::ObjCCast<NSString>(phase[@"state"]) ?: @"off";
@@ -1117,16 +1158,20 @@ void NoteAssistMenuOpen(bool open);
     @"armed", @"heard", @"connecting", @"listening", @"thinking", @"speaking",
     @"cooldown", @"hold_ready", @"recoverable_error", @"paused"
   ] containsObject:state];
-  return base::DictValue()
-      .Set("status", base::SysNSStringToUTF8(status))
-      .Set("visible",
-           _trayVoiceVisible.value_or(
-               [_latest[@"orb://presentation"][@"voice_visible"] boolValue] ||
-               (!_latest[@"orb://presentation"] && _wantsVisible)))
-      .Set("paused", static_cast<bool>([state isEqualToString:@"paused"]))
-      .Set("armed", armed)
-      .Set("can_talk", can_talk)
-      .Set("can_pause", can_pause);
+  auto result =
+      base::DictValue()
+          .Set("status", base::SysNSStringToUTF8(status))
+          .Set("visible",
+               _trayVoiceVisible.value_or(
+                   [_latest[@"orb://presentation"][@"voice_visible"]
+                       boolValue] ||
+                   (!_latest[@"orb://presentation"] && _wantsVisible)))
+          .Set("paused", static_cast<bool>([state isEqualToString:@"paused"]))
+          .Set("armed", armed)
+          .Set("can_talk", can_talk)
+          .Set("can_pause", can_pause);
+  [self addOrbComposerAnchor:result];
+  return result;
 }
 
 - (BOOL)applyOrbTrayCommand:(std::string_view)command expected:(bool)expected {
@@ -1200,7 +1245,7 @@ void NoteAssistMenuOpen(bool open);
     return;
   }
   _wantsVisible = YES;
-  if (!_committed || _disposed) {
+  if (!_committed || _disposed || _composerOpen) {
     return;
   }
   _panel.level = _spec->kind == Kind::kHud && _expanded ? NSNormalWindowLevel
@@ -2282,6 +2327,15 @@ void NoteAssistMenuOpen(bool open);
           [command isEqualToString:@"notch_set_inbox_open"]) {
         _runLabelOpen = NO;
         if ([command isEqualToString:@"orb_toggle_voice_drawer"]) {
+          if (_composerEnabled && _emitEvent && _browserPresented &&
+              _committed && !_disposed && _panel.visible && args.count == 0) {
+            auto payload =
+                base::DictValue().Set("lease", base::SysNSStringToUTF8(_lease));
+            [self addOrbComposerAnchor:payload];
+            _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                            "desktop.composer.open", std::move(payload)});
+            return NSNull.null;
+          }
           _voiceDrawer = !_voiceDrawer;
           _inboxOpen = _runsOpen = NO;
         } else if ([command isEqualToString:@"notch_show_runs"]) {
@@ -4158,10 +4212,20 @@ Message HandleSurfaceRequest(
       return Failure(request, "invalid_blackboard");
     }
     [surface setBlackboard:*enabled];
+  } else if (request.name == "surface.orb.composer") {
+    if (spec->kind != Kind::kOrb || !surface.browserPresented) {
+      return Failure(request, "orb_composer_unavailable");
+    }
+    if (const auto* composer = params.FindDict("composer")) {
+      [surface applyOrbComposer:*composer];
+    }
   } else if (request.name == "surface.orb.tray") {
     if (spec->kind != Kind::kOrb || !surface.browserPresented ||
         [surface.state isEqualToString:@"failed"]) {
       return Failure(request, "orb_tray_unavailable");
+    }
+    if (const auto* composer = params.FindDict("composer")) {
+      [surface applyOrbComposer:*composer];
     }
     if (const auto* command = params.FindString("command")) {
       const auto expected = params.FindBool("expected");

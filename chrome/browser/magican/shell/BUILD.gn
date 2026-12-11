@@ -225,6 +225,10 @@ source_set("shell") {
   deps += [ ":os_url_rules" ]
 
   if (is_mac) {
+    sources += [
+      "composer_panel_mac.h",
+      "composer_panel_mac.mm",
+    ]
     deps += [
       "//chrome/browser/magican/android_observation",
       "//chrome/browser/magican/helpers:supervisor",

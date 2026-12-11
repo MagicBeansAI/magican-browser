@@ -20,6 +20,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/browser_process.h"
@@ -35,19 +36,20 @@
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_features.h"
 #include "chrome/browser/magican/shell/orb_session.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
-#include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/status_icons/status_icon.h"
 #include "chrome/browser/status_icons/status_tray.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
-#include "chrome/grit/generated_resources.h"
+#include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/grit/generated_resources.h"
 #include "components/policy/core/common/policy_pref_names.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
@@ -252,12 +254,69 @@ class MagicanShellController::HotkeyRegistrar
 
   // ui::GlobalAcceleratorListener::Observer:
   void OnKeyPressed(const ui::Accelerator& accelerator) override {
+#if BUILDFLAG(IS_MAC)
+    if (accelerator.key_code() == ui::VKEY_SPACE &&
+        accelerator.modifiers() == ui::EF_ALT_DOWN && controller_->quick_box_ &&
+        controller_->quick_box_->IsComposerAvailable()) {
+      if (!pressed_) {
+        pressed_ = true;
+        hold_.Start(FROM_HERE, base::Milliseconds(260), this,
+                    &HotkeyRegistrar::BeginDictation);
+      }
+      return;
+    }
+#endif
     controller_->ToggleQuickBox();
   }
+
+#if BUILDFLAG(IS_MAC)
+  void OnKeyReleased(const ui::Accelerator&) override {
+    if (!std::exchange(pressed_, false)) {
+      return;
+    }
+    hold_.Stop();
+    if (std::exchange(held_, false)) {
+      FinishDictation();
+    } else if (auto* box = controller_->quick_box_.get()) {
+      if (box->IsShowing()) {
+        if (!box->SendComposerGesture(
+                mojom::ComposerFocusReason::kToggleVoice)) {
+          box->Show();
+        }
+      } else {
+        box->Show();
+      }
+    }
+  }
+#endif
   void ExecuteCommand(const std::string& accelerator_group_id,
                       const std::string& command_id) override {}
 
  private:
+#if BUILDFLAG(IS_MAC)
+  void BeginDictation() {
+    held_ = true;
+    if (auto* box = controller_->quick_box_.get();
+        box &&
+        box->SendComposerGesture(mojom::ComposerFocusReason::kDictateStart)) {
+      // Losing the physical release cannot leave a capture held indefinitely.
+      release_watchdog_.Start(FROM_HERE, base::Seconds(30), this,
+                              &HotkeyRegistrar::FinishDictation);
+    }
+  }
+
+  void FinishDictation() {
+    release_watchdog_.Stop();
+    if (auto* box = controller_->quick_box_.get()) {
+      box->SendComposerGesture(mojom::ComposerFocusReason::kDictateStop);
+    }
+  }
+
+  bool pressed_ = false;
+  bool held_ = false;
+  base::OneShotTimer hold_;
+  base::OneShotTimer release_watchdog_;
+#endif
   const raw_ptr<MagicanShellController> controller_;
   bool registered_ = false;
 };
@@ -528,6 +587,18 @@ void MagicanShellController::Start(Profile* profile) {
   orb_session_->SetTutorSession(draw_tutor_.get());
   quick_box_ = std::make_unique<MagicanQuickBox>(profile);
   quick_box_->SetHudSession(hud_session_.get());
+#if BUILDFLAG(IS_MAC)
+  if (quick_box_->IsComposerAvailable()) {
+    helpers::RegisterDesktopComposer(base::BindRepeating(
+        [](base::WeakPtr<MagicanShellController> controller,
+           helpers::OrbComposerAnchor anchor) {
+          if (controller && controller->quick_box_) {
+            controller->quick_box_->ShowFromEar(gfx::Point(anchor.x, anchor.y));
+          }
+        },
+        weak_factory_.GetWeakPtr()));
+  }
+#endif
   hotkey_ = HotkeyFromCommandLine();
   if (!hotkey_.IsEmpty()) {
     hotkey_registrar_ = std::make_unique<HotkeyRegistrar>(this, hotkey_);
@@ -730,6 +801,9 @@ void MagicanShellController::Stop() {
   status_command_id_ = 0;
   runtime_command_id_ = 0;
   hotkey_registrar_.reset();
+#if BUILDFLAG(IS_MAC)
+  helpers::RegisterDesktopComposer({});
+#endif
   if (quick_box_) {
     quick_box_->Hide();
     quick_box_->SetHudSession(nullptr);

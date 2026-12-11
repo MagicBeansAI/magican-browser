@@ -113,4 +113,12 @@ void GlobalAcceleratorListener::NotifyKeyPressed(
   iter->second->OnKeyPressed(accelerator);
 }
 
+void GlobalAcceleratorListener::NotifyKeyReleased(
+    const ui::Accelerator& accelerator) {
+  auto iter = accelerator_map_.find(accelerator);
+  if (iter != accelerator_map_.end()) {
+    iter->second->OnKeyReleased(accelerator);
+  }
+}
+
 }  // namespace ui

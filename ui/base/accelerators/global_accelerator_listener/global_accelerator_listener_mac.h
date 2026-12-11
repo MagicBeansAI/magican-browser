@@ -45,7 +45,7 @@ class GlobalAcceleratorListenerMac : public GlobalAcceleratorListener,
   using IdHotKeyRefMap = std::map<KeyId, EventHotKeyRef>;
 
   // Keyboard event callbacks.
-  void OnHotKeyEvent(EventHotKeyID hot_key_id);
+  void OnHotKeyEvent(EventHotKeyID hot_key_id, bool released);
 
   // GlobalAcceleratorListener implementation.
   void StartListening() override;

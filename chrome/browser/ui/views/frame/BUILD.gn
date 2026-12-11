@@ -2588,15 +2588,22 @@ source_set("interactive_ui_tests") {
   if (is_mac) {
     sources += [
       "browser_native_widget_mac_interactive_uitest.mm",
+      "composer_panel_mac_interactive_uitest.cc",
       "immersive_mode_controller_mac_interactive_uitest.mm",
     ]
     deps += [
       ":browser_native_widget_mac",
       ":immersive_mode_controller_mac",
+      "//chrome/browser/magican/composer",
+      "//chrome/browser/profiles:profile",
       "//chrome/browser/ui:browser_commands_mac",
+      "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/views:find_bar_views",
+      "//chrome/common:magican_features",
+      "//chrome/common:magican_ui_origin",
       "//components/remote_cocoa/app_shim",
       "//components/remote_cocoa/common:mojo",
+      "//net:test_support",
     ]
   }
 
@@ -3130,6 +3137,7 @@ source_set("browser_view_tabbed_layout_impl") {
     ":custom_floating_corner",
     ":frame",
     ":left_loom_coordinator",
+    ":left_loom_web_view",
     ":multi_contents_view",
     ":shadow",
     ":vertical_tab_strip_background_blur_backdrop",

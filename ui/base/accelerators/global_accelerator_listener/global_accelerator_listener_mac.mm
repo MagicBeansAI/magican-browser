@@ -111,13 +111,18 @@ void GlobalAcceleratorListenerMac::StopListening() {
   is_listening_ = false;
 }
 
-void GlobalAcceleratorListenerMac::OnHotKeyEvent(EventHotKeyID hot_key_id) {
+void GlobalAcceleratorListenerMac::OnHotKeyEvent(EventHotKeyID hot_key_id,
+                                                 bool released) {
   CHECK(BrowserThread::CurrentlyOn(BrowserThread::UI));
-  // This hot key should be registered.
-  DCHECK(id_accelerators_.find(hot_key_id.id) != id_accelerators_.end());
-  // Look up the accelerator based on this hot key ID.
-  const ui::Accelerator& accelerator = id_accelerators_[hot_key_id.id];
-  NotifyKeyPressed(accelerator);
+  const auto it = id_accelerators_.find(hot_key_id.id);
+  if (it == id_accelerators_.end()) {
+    return;
+  }
+  if (released) {
+    NotifyKeyReleased(it->second);
+  } else {
+    NotifyKeyPressed(it->second);
+  }
 }
 
 bool GlobalAcceleratorListenerMac::StartListeningForAccelerator(
@@ -280,10 +285,11 @@ void GlobalAcceleratorListenerMac::UnregisterHotKey(
 void GlobalAcceleratorListenerMac::StartWatchingHotKeys() {
   DCHECK(!event_handler_);
   EventHandlerUPP hot_key_function = NewEventHandlerUPP(HotKeyHandler);
-  EventTypeSpec event_type;
-  event_type.eventClass = kEventClassKeyboard;
-  event_type.eventKind = kEventHotKeyPressed;
-  InstallApplicationEventHandler(hot_key_function, 1, &event_type, this,
+  const EventTypeSpec event_types[] = {
+      {kEventClassKeyboard, kEventHotKeyPressed},
+      {kEventClassKeyboard, kEventHotKeyReleased},
+  };
+  InstallApplicationEventHandler(hot_key_function, 2, event_types, this,
                                  &event_handler_);
 }
 
@@ -319,7 +325,8 @@ OSStatus GlobalAcceleratorListenerMac::HotKeyHandler(
 
   GlobalAcceleratorListenerMac* shortcut_listener =
       static_cast<GlobalAcceleratorListenerMac*>(user_data);
-  shortcut_listener->OnHotKeyEvent(hot_key_id);
+  shortcut_listener->OnHotKeyEvent(hot_key_id,
+                                   GetEventKind(event) == kEventHotKeyReleased);
   return noErr;
 }
 

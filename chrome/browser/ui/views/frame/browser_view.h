@@ -132,6 +132,8 @@ enum class Channel;
 }
 
 namespace views {
+class BubbleDialogDelegate;
+class Label;
 class LabelButton;
 class NativeViewHost;
 class ResizeArea;
@@ -954,6 +956,10 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void OnComposerDocumentReady(bool ready);
   void UpdateComposerVisibility();
+  void UpdateComposerTopRow();
+  void ShowComposerGlance();
+  void StartComposerAddressTravel();
+  void CancelComposerAddressTravel();
   void UpdateComposerDock();
   void ShowComposerPageInfo();
 #endif
@@ -1284,6 +1290,14 @@ class BrowserView : public BrowserWindow,
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   bool composer_ready_ = false;
+  bool composer_identity_at_top_ = false;
+  bool composer_glance_visible_ = false;
+  gfx::Rect composer_address_start_;
+  gfx::Rect composer_address_destination_;
+  raw_ptr<views::Label> composer_address_copy_ = nullptr;
+  std::unique_ptr<views::BubbleDialogDelegate> composer_glance_delegate_;
+  std::unique_ptr<views::Widget> composer_glance_;
+  int composer_address_travel_revision_ = 0;
 #endif
   class LeftLoomInput;
   std::unique_ptr<magican::LeftLoomCoordinator> left_loom_coordinator_;
