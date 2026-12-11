@@ -22,6 +22,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
@@ -195,6 +196,14 @@ mojom::ComposerSecurity SecurityFor(content::WebContents& contents) {
   }
 }
 
+bool CanSharePageContext(content::WebContents& tab) {
+  auto* frame = tab.GetPrimaryMainFrame();
+  return frame && frame->IsActive() && !frame->IsErrorDocument() &&
+         frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+         tab.GetVisibleURL() == frame->GetLastCommittedURL() &&
+         !tab.GetController().GetPendingEntry() && !NoAiTab(&tab);
+}
+
 bool CanNavigate(const GURL& url) {
   return url.is_valid() && !blink::IsRendererDebugURL(url) &&
          !url.SchemeIs(url::kJavaScriptScheme);
@@ -218,6 +227,7 @@ class ComposerDocument final
   mojom::ComposerTabStatePtr ReadState();
   void WatchActiveTab();
   void PublishState();
+  void InvalidateContext();
   bool SendFocus(mojom::ComposerFocusReason reason);
   void DisconnectClient();
   void SelectionFor(content::RenderFrameHost* frame, std::u16string_view text);
@@ -249,6 +259,7 @@ class ComposerDocument final
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override;
   void OnTabStripModelDestroyed(TabStripModel* model) override;
+  void DidStartNavigation(content::NavigationHandle* navigation) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
   void DidStartLoading() override;
   void DidStopLoading() override;
@@ -261,6 +272,7 @@ class ComposerDocument final
   void OnNoAiChanged(base::WeakPtr<content::WebContents> contents);
 
   uint64_t generation_ = 0;
+  base::UnguessableToken context_token_ = base::UnguessableToken::Create();
   mojo::Remote<mojom::ComposerClient> client_;
   raw_ptr<TabStripModel> tabs_ = nullptr;
   base::CallbackListSubscription no_ai_subscription_;
@@ -387,7 +399,10 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       SecurityFor(*tab), chrome::CanGoBack(tab),
       tab->GetController().CanGoForward(), tab->IsLoading(),
       CurrentSession()->browser->GetProfile()->GetPrefs()->GetBoolean(
-          prefs::kMagicanComposerAtTop));
+          prefs::kMagicanComposerAtTop),
+      web_contents() == tab && CanSharePageContext(*tab)
+          ? std::optional<std::string>(context_token_.ToString())
+          : std::nullopt);
 }
 
 void ComposerDocument::GetState(GetStateCallback reply) {
@@ -404,11 +419,16 @@ void ComposerDocument::WatchActiveTab() {
   auto* tab = ActiveTab();
   if (web_contents() != tab) {
     Observe(tab);
-    if (CurrentSession()) {
-      client_->OnSelection(std::nullopt);
-    }
+    InvalidateContext();
   }
   PublishState();
+}
+
+void ComposerDocument::InvalidateContext() {
+  context_token_ = base::UnguessableToken::Create();
+  if (client_.is_bound()) {
+    client_->OnSelection(std::nullopt);
+  }
 }
 
 bool ComposerDocument::HasUserAction() {
@@ -611,13 +631,25 @@ void ComposerDocument::OnTabStripModelChanged(
 void ComposerDocument::OnTabStripModelDestroyed(TabStripModel* model) {
   tabs_ = nullptr;
   Observe(nullptr);
+  InvalidateContext();
+  if (client_.is_bound()) {
+    client_->OnTabState(nullptr);
+  }
+}
+
+void ComposerDocument::DidStartNavigation(
+    content::NavigationHandle* navigation) {
+  if (navigation->IsInPrimaryMainFrame()) {
+    InvalidateContext();
+    PublishState();
+  }
 }
 
 void ComposerDocument::DidFinishNavigation(
     content::NavigationHandle* navigation) {
-  if (navigation->IsInPrimaryMainFrame() && navigation->HasCommitted()) {
-    if (CurrentSession()) {
-      client_->OnSelection(std::nullopt);
+  if (navigation->IsInPrimaryMainFrame()) {
+    if (navigation->HasCommitted()) {
+      InvalidateContext();
     }
     PublishState();
   }
@@ -660,8 +692,7 @@ void ComposerDocument::SelectionFor(content::RenderFrameHost* frame,
   auto* tab = ActiveTab();
   std::optional<std::string> result;
   if (tab && frame && frame == tab->GetPrimaryMainFrame() && !text.empty() &&
-      !frame->IsErrorDocument() && !NoAiTab(tab) &&
-      frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+      CanSharePageContext(*tab) &&
       !tab->IsFocusedElementEditable() &&
       !frame->IsFocusedElementPasswordLike()) {
     std::string capped = base::TruncateUTF8ToByteSize(
@@ -677,7 +708,8 @@ void ComposerDocument::SelectionFor(content::RenderFrameHost* frame,
 void ComposerDocument::OnNoAiChanged(
     base::WeakPtr<content::WebContents> contents) {
   if (CurrentSession() && contents && contents.get() == ActiveTab()) {
-    client_->OnSelection(std::nullopt);
+    InvalidateContext();
+    PublishState();
   }
 }
 
