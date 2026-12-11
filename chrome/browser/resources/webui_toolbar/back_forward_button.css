@@ -43,5 +43,6 @@
 }
 
 #buttonWrapper:not([disabled]):hover #button {
-  background-color: var(--cr-hover-background-color);
+  background-color: var(--cr-icon-button-hover-background-color,
+      var(--cr-hover-background-color));
 }
