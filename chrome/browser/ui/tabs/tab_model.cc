@@ -8,7 +8,9 @@
 
 #include "base/auto_reset.h"
 #include "base/check.h"
+#include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
+#include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/session_tab_helper_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
@@ -31,10 +33,12 @@
 #include "components/web_modal/modal_dialog_host.h"
 #include "components/web_modal/web_contents_modal_dialog_host.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/perfetto/include/perfetto/tracing/traced_value.h"
 #include "ui/views/widget/native_widget.h"
 #include "ui/views/widget/widget.h"
@@ -67,6 +71,48 @@ TabModel::TabModel(std::unique_ptr<content::WebContents> contents,
   if (!g_disable_tab_feature_initialization) {
     tab_features_->Init(
         *this, Profile::FromBrowserContext(contents_->GetBrowserContext()));
+  }
+}
+
+bool TabModel::IsMagicanOwned() const {
+  return magican_owned_;
+}
+
+base::CallbackListSubscription TabModel::RegisterMagicanOwnershipChanged(
+    base::RepeatingClosure callback) {
+  return magican_ownership_changed_.Add(std::move(callback));
+}
+
+void TabModel::SetMagicanOwned(bool owned, base::PassKey<TabStripModel>) {
+  magican_owned_ = owned;
+}
+
+void TabModel::NotifyMagicanOwnershipChanged(base::PassKey<TabStripModel>) {
+  magican_ownership_changed_.Notify();
+}
+
+void TabModel::DidGetUserInteraction(const blink::WebInputEvent& event) {
+  if (!magican_owned_ || !IsActivated() ||
+      (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown &&
+       event.GetType() != blink::WebInputEvent::Type::kKeyDown) ||
+      (event.GetModifiers() & (blink::WebInputEvent::kFromMagican |
+                               blink::WebInputEvent::kFromDebugger))) {
+    return;
+  }
+  // Model moves can dispatch observers. Leave the input notification before
+  // reordering, and keep the decision tied to the page that received the key.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&TabModel::HandOffAfterTyping, weak_factory_.GetWeakPtr(),
+                     contents_->GetWeakPtr(),
+                     contents_->GetPrimaryMainFrame()->GetNavigationId()));
+}
+
+void TabModel::HandOffAfterTyping(base::WeakPtr<content::WebContents> contents,
+                                  int64_t navigation_id) {
+  if (owning_model_ && contents && contents.get() == contents_.get() &&
+      contents_->GetPrimaryMainFrame()->GetNavigationId() == navigation_id) {
+    owning_model_->SetMagicanTabOwnership(*this, false);
   }
 }
 

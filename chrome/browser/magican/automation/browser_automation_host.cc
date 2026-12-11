@@ -56,6 +56,7 @@
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
@@ -1409,6 +1410,7 @@ std::optional<TabTarget> BrowserAutomationHost::CreateTab(
   if (BrowserWindowInterface* window = LiveSurfaceWindow(lane)) {
     NavigateParams params(window, GURL(url), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
     params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+    params.tabstrip_add_types |= AddTabTypes::ADD_MAGICAN_OWNED;
     params.group = surfaces_[lane].group;
     Navigate(&params);
     contents = params.navigated_or_inserted_contents;
@@ -1474,6 +1476,7 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
   if (owner && owner->GetProfile() == profile &&
       owner->GetTabStripModel()->SupportsTabGroups()) {
     NavigateParams params = make_params(owner);
+    params.tabstrip_add_types |= AddTabTypes::ADD_MAGICAN_OWNED;
     params.disposition = focus_tab ? WindowOpenDisposition::kNewForegroundTab
                                    : WindowOpenDisposition::kNewBackgroundTab;
     if (focus_tab) {
@@ -1510,6 +1513,7 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     return nullptr;
   }
   NavigateParams params = make_params(window);
+  params.tabstrip_add_types |= AddTabTypes::ADD_MAGICAN_OWNED;
   // The window's first tab.
   params.disposition = WindowOpenDisposition::kNewForegroundTab;
   params.window_action =
@@ -1558,6 +1562,10 @@ std::optional<tab_groups::TabGroupId> BrowserAutomationHost::GroupNewTab(
 
 void BrowserAutomationHost::JoinLaneGroup(const std::string& lane,
                                           tabs::TabInterface* tab) {
+  auto* popup_window = tab->GetBrowserWindowInterface();
+  if (popup_window) {
+    popup_window->GetTabStripModel()->SetMagicanTabOwnership(*tab, true);
+  }
   BrowserWindowInterface* window = LiveSurfaceWindow(lane);
   if (!window || !surfaces_[lane].group ||
       tab->GetBrowserWindowInterface() != window) {
@@ -2856,6 +2864,7 @@ content::WebContents* BrowserAutomationHost::CreateIsolatedTab(
   if (BrowserWindowInterface* window = LiveSurfaceWindow(lane)) {
     NavigateParams params(window, std::move(owned));
     params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+    params.tabstrip_add_types |= AddTabTypes::ADD_MAGICAN_OWNED;
     params.group = surfaces_[lane].group;
     Navigate(&params);
     inserted = params.navigated_or_inserted_contents;

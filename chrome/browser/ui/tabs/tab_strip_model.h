@@ -917,6 +917,11 @@ class TabStripModel {
 
   // Convert between tabs and indices.
   int GetIndexOfTab(const tabs::TabInterface* tab) const;
+
+  // Presentation only. This neither grants nor releases lane authority.
+  // A hand-off inserts the tab at the front of the user's section.
+  void SetMagicanTabOwnership(tabs::TabInterface& tab, bool owned);
+  int IndexOfFirstUserTab() const;
   tabs::TabInterface* GetTabAtIndex(int index) const;
   // Gets the tabs at the specified indices using two pointers instead of
   // calling GetTabAtIndex repeatedly, making the runtime O(count()) instead of
@@ -1116,6 +1121,9 @@ class TabStripModel {
   bool ShouldRunUnloadListenerBeforeClosing(content::WebContents* contents);
 
   int ConstrainInsertionIndex(int index, bool pinned_tab) const;
+  int ConstrainMagicanMoveIndex(int index,
+                                const tabs::TabInterface& tab,
+                                int tab_count) const;
 
   int ConstrainMoveIndex(int index, bool pinned_tab) const;
 

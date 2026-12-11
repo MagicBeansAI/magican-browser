@@ -317,6 +317,12 @@ class TabInterface : public SupportsTabHandles {
   virtual tabs::TabFeatures* GetTabFeatures() = 0;
   virtual const tabs::TabFeatures* GetTabFeatures() const = 0;
 
+  // Presentation ownership. Borrowing a tab for an automation lane does not
+  // change who opened it or grant any authority over that tab.
+  virtual bool IsMagicanOwned() const { return false; }
+  virtual base::CallbackListSubscription RegisterMagicanOwnershipChanged(
+      base::RepeatingClosure callback);
+
   // Return true if the tab is pinned in its tabstrip, or false otherwise.
   virtual bool IsPinned() const = 0;
 

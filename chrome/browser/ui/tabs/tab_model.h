@@ -162,7 +162,13 @@ class TabModel final : public TabInterface,
   const BrowserWindowInterface* GetBrowserWindowInterface() const override;
   tabs::TabFeatures* GetTabFeatures() override;
   const tabs::TabFeatures* GetTabFeatures() const override;
+  bool IsMagicanOwned() const override;
+  base::CallbackListSubscription RegisterMagicanOwnershipChanged(
+      base::RepeatingClosure callback) override;
   bool IsPinned() const override;
+
+  void SetMagicanOwned(bool owned, base::PassKey<TabStripModel>);
+  void NotifyMagicanOwnershipChanged(base::PassKey<TabStripModel>);
   bool IsBlocked() const override;
   bool IsSplit() const override;
   std::optional<tab_groups::TabGroupId> GetGroup() const override;
@@ -195,6 +201,9 @@ class TabModel final : public TabInterface,
  private:
   // content::WebContentsObserver:
   void OnVisibilityChanged(content::Visibility visibility) override;
+  void DidGetUserInteraction(const blink::WebInputEvent& event) override;
+  void HandOffAfterTyping(base::WeakPtr<content::WebContents> contents,
+                          int64_t navigation_id);
 
   // TODO(https://crbug.com/346692548): This will not be necessary once
   // soon_to_be_owning_model_ is removed. TabInterface logic can only be invoked
@@ -231,6 +240,8 @@ class TabModel final : public TabInterface,
   bool will_be_detaching_ = false;
   tabs::TabHandle opener_handle_;
   bool reset_opener_on_active_tab_change_ = false;
+  bool magican_owned_ = false;
+  base::RepeatingClosureList magican_ownership_changed_;
   bool pinned_ = false;
   bool blocked_ = false;
   bool visible_ = false;
