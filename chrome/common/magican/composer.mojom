@@ -34,6 +34,19 @@ enum ComposerFocusReason {
   // Native hold gestures are distinct from a regular warm summon.
   kDictateStart,
   kDictateStop,
+  kToggleVoice,
+};
+
+enum ComposerPanelFace {
+  kTyping,
+  kVoice,
+  kAudioOnly,
+};
+
+struct ComposerPanelRoom {
+  uint32 above;
+  uint32 below;
+  bool opens_above;
 };
 
 enum ComposerGoControlKind {
@@ -98,6 +111,8 @@ struct ComposerTabState {
   // Authority for explicitly attached AI context. The display URL stays
   // available for navigation when this token is absent.
   string? context_token;
+  bool can_reload;
+  bool panel_opens_above;
 };
 
 struct ComposerSuggestion {
@@ -164,7 +179,11 @@ interface ComposerHost {
   ReportHeight(uint32 css_pixels);
   ReportDockWidth(uint32 css_pixels);
   ReportDockRegions(array<ComposerDockRegion> regions);
-  // Only the floating panel uses the expanded width.
+  // The floating panel reports whether its composer is expanded.
   ReportPanelExpanded(bool expanded);
   ReportAddressAnchor(ComposerDockRegion? anchor);
+  // Panel only. The bounding box may extend above the anchored capsule.
+  ReportPanelEnvelope(uint32 height, uint32 above);
+  GetPanelRoom() => (ComposerPanelRoom? room);
+  ReportPanelFace(ComposerPanelFace face);
 };

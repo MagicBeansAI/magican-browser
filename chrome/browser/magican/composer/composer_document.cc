@@ -103,6 +103,9 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<bool()> panel_interactive;
   base::RepeatingClosure panel_dismiss;
   base::RepeatingCallback<void(bool)> panel_expanded;
+  base::RepeatingCallback<void(uint32_t, uint32_t)> panel_envelope;
+  base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> panel_room;
+  base::RepeatingCallback<void(mojom::ComposerPanelFace)> panel_face;
   base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>
       panel_mode;
   base::RepeatingCallback<void(content::WebContents&)> panel_page_info;
@@ -330,6 +333,9 @@ class ComposerDocument final
   void ReportDockRegions(
       std::vector<mojom::ComposerDockRegionPtr> regions) override;
   void ReportPanelExpanded(bool expanded) override;
+  void ReportPanelEnvelope(uint32_t height, uint32_t above) override;
+  void GetPanelRoom(GetPanelRoomCallback reply) override;
+  void ReportPanelFace(mojom::ComposerPanelFace face) override;
 
   void FinishSuggestions();
   void QueryRecentPlaces();
@@ -378,6 +384,7 @@ class ComposerDocument final
   bool composing_ = false;
   bool mode_seen_ = false;
   uint32_t pending_height_ = 0;
+  std::optional<uint32_t> pending_above_;
   base::WeakPtrFactory<ComposerDocument> weak_factory_{this};
 };
 
@@ -523,19 +530,33 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
     replacements.ClearPassword();
     displayed = displayed.ReplaceComponents(replacements);
   }
+  auto* session = CurrentSession();
+  const auto panel_room =
+      session->panel_room ? session->panel_room.Run() : nullptr;
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
-      SecurityFor(*tab), chrome::CanGoBack(tab),
-      tab->GetController().CanGoForward(), tab->IsLoading(),
+      SecurityFor(*tab),
+      session->IsPanel()
+          ? chrome::ShouldEnableBackButton(session->browser.get())
+          : chrome::CanGoBack(tab),
+      session->IsPanel()
+          ? chrome::ShouldEnableForwardButton(session->browser.get())
+          : tab->GetController().CanGoForward(),
+      tab->IsLoading(),
       GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanComposerAtTop),
-      CurrentSession()->dock_room ? CurrentSession()->dock_room.Run() : 0,
+      panel_room
+          ? (panel_room->opens_above ? panel_room->above : panel_room->below)
+      : session->dock_room ? session->dock_room.Run()
+                           : 0,
       tab_revision_.ToString(),
       web_contents() == tab &&
               (!CurrentSession()->IsPanel() ||
                CurrentSession()->IsInteractive()) &&
               CanSharePageContext(*tab)
           ? std::optional<std::string>(context_token_.ToString())
-          : std::nullopt);
+          : std::nullopt,
+      chrome::CanReload(session->browser.get()),
+      panel_room && panel_room->opens_above);
 }
 
 void ComposerDocument::GetState(GetStateCallback reply) {
@@ -734,27 +755,48 @@ bool ComposerDocument::OpenMatch(const AutocompleteMatch& match,
 }
 
 void ComposerDocument::Back() {
-  if (auto* tab = ActiveTab(); tab && HasUserAction()) {
+  auto* session = CurrentSession();
+  if (auto* tab = ActiveTab();
+      tab && HasUserAction() &&
+      (!session->IsPanel() ||
+       (mode_ == mojom::ComposerMode::kGo &&
+        chrome::ShouldEnableBackButton(session->browser.get())))) {
     chrome::GoBack(tab);
   }
 }
 
 void ComposerDocument::Forward() {
+  auto* session = CurrentSession();
   if (auto* tab = ActiveTab();
-      tab && HasUserAction() && tab->GetController().CanGoForward()) {
-    tab->GetController().GoForward();
+      tab && HasUserAction() &&
+      (session->IsPanel()
+           ? mode_ == mojom::ComposerMode::kGo &&
+                 chrome::ShouldEnableForwardButton(session->browser.get())
+           : tab->GetController().CanGoForward())) {
+    chrome::GoForward(tab);
   }
 }
 
 void ComposerDocument::Reload() {
-  if (auto* tab = ActiveTab(); tab && HasUserAction()) {
+  auto* session = CurrentSession();
+  auto* tab = ActiveTab();
+  if (!tab || !HasUserAction()) {
+    return;
+  }
+  if (!session->IsPanel()) {
     tab->GetController().Reload(content::ReloadType::NORMAL,
                                 /*check_for_repost=*/true);
+  } else if (mode_ == mojom::ComposerMode::kGo &&
+             chrome::CanReload(session->browser.get())) {
+    chrome::Reload(session->browser.get(), WindowOpenDisposition::CURRENT_TAB);
   }
 }
 
 void ComposerDocument::Stop() {
-  if (auto* tab = ActiveTab(); tab && HasUserAction()) {
+  auto* session = CurrentSession();
+  if (auto* tab = ActiveTab();
+      tab && HasUserAction() &&
+      (!session->IsPanel() || mode_ == mojom::ComposerMode::kGo)) {
     tab->Stop();
   }
 }
@@ -789,12 +831,9 @@ void ComposerDocument::SetMode(mojom::ComposerMode mode,
   if (!session->go_chrome) {
     return;
   }
-  if (!mode_seen_) {
-    mode_seen_ = true;
+  const bool first_mode = !std::exchange(mode_seen_, true);
+  if (first_mode) {
     session->ready.Run(true);
-    if (pending_height_) {
-      session->height.Run(std::exchange(pending_height_, 0));
-    }
   }
   if (mode_ != mode) {
     EndGoEdit();
@@ -804,6 +843,15 @@ void ComposerDocument::SetMode(mojom::ComposerMode mode,
   motion_ = motion;
   if (session->panel_mode) {
     session->panel_mode.Run(mode, motion);
+  }
+  if (first_mode && pending_height_) {
+    const uint32_t height = std::exchange(pending_height_, 0);
+    if (pending_above_ && session->panel_envelope) {
+      session->panel_envelope.Run(height, *pending_above_);
+      pending_above_.reset();
+    } else {
+      session->height.Run(height);
+    }
   }
   PublishToolbarMode();
 }
@@ -911,6 +959,7 @@ void ComposerDocument::ReportHeight(uint32_t css_pixels) {
       session->height.Run(css_pixels);
     } else {
       pending_height_ = css_pixels;
+      pending_above_.reset();
     }
   }
 }
@@ -924,7 +973,6 @@ void ComposerDocument::ReportDockWidth(uint32_t css_pixels) {
 void ComposerDocument::ReportDockRegions(
     std::vector<mojom::ComposerDockRegionPtr> regions) {
   if (auto* session = CurrentSession(); session && session->dock_regions &&
-                                        !regions.empty() &&
                                         regions.size() <= 2) {
     session->dock_regions.Run(std::move(regions));
   }
@@ -933,6 +981,31 @@ void ComposerDocument::ReportDockRegions(
 void ComposerDocument::ReportPanelExpanded(bool expanded) {
   if (auto* session = CurrentSession(); session && session->IsPanel()) {
     session->panel_expanded.Run(expanded);
+  }
+}
+
+void ComposerDocument::ReportPanelEnvelope(uint32_t height, uint32_t above) {
+  auto* session = CurrentSession();
+  if (!session || !session->panel_envelope || !height || above >= height) {
+    return;
+  }
+  if (!mode_seen_) {
+    pending_height_ = height;
+    pending_above_ = above;
+    return;
+  }
+  session->panel_envelope.Run(height, above);
+}
+
+void ComposerDocument::GetPanelRoom(GetPanelRoomCallback reply) {
+  auto* session = CurrentSession();
+  std::move(reply).Run(
+      session && session->panel_room ? session->panel_room.Run() : nullptr);
+}
+
+void ComposerDocument::ReportPanelFace(mojom::ComposerPanelFace face) {
+  if (auto* session = CurrentSession(); session && session->panel_face) {
+    session->panel_face.Run(face);
   }
 }
 
@@ -1346,6 +1419,11 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(bool)> ready,
     base::RepeatingCallback<void(uint32_t)> height,
     base::RepeatingCallback<void(bool)> expanded,
+    base::RepeatingCallback<void(uint32_t, uint32_t)> envelope,
+    base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> room,
+    base::RepeatingCallback<void(mojom::ComposerPanelFace)> face,
+    base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
+        regions,
     base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>
         mode,
     base::RepeatingCallback<bool()> interactive,
@@ -1358,6 +1436,10 @@ void RegisterPanelComposerContents(
   session->panel_interactive = std::move(interactive);
   session->panel_dismiss = std::move(dismiss);
   session->panel_expanded = std::move(expanded);
+  session->panel_envelope = std::move(envelope);
+  session->panel_room = std::move(room);
+  session->panel_face = std::move(face);
+  session->dock_regions = std::move(regions);
   session->panel_mode = std::move(mode);
   session->panel_page_info = std::move(show_page_info);
 }

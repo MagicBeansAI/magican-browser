@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/functional/callback.h"
 #include "base/gtest_prod_util.h"
@@ -87,6 +88,9 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   bool Show();
   void Hide();
   bool IsShowing() const;
+  bool IsComposerAvailable() const { return composer_enabled_; }
+  void ShowFromEar(const gfx::Point& anchor);
+  bool SendComposerGesture(mojom::ComposerFocusReason reason);
 
   // The shell's HUD session, or null. Not owned. Show, Hide, and the file
   // chooser report through it. A Show that the session refuses does not
@@ -172,12 +176,17 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void LoadBoxDocument();
   void PresentComposerIfReady();
   void OnComposerConnected(bool ready);
+  void DismissComposer();
   void OnComposerHeight(uint32_t height);
-  void OnComposerExpanded(bool expanded);
   void OnComposerMode(mojom::ComposerMode mode, mojom::ComposerMotion motion);
-  void ResetComposerWidth();
-  void ResizeComposer();
-  void AnimateComposerWidth();
+  void OnComposerEnvelope(uint32_t height, uint32_t above);
+  mojom::ComposerPanelRoomPtr GetComposerRoom() const;
+  void OnComposerFace(mojom::ComposerPanelFace face);
+  void OnComposerRegions(std::vector<mojom::ComposerDockRegionPtr> regions);
+  void ResetComposerGeometry();
+  void UpdateComposerPointer();
+  void PublishComposerEar(bool open);
+  void AnimateComposer(bool opening);
   void ApplyBounds();
   void FinishFileChooser(uint64_t generation);
   int ComposerTargetWidth() const;
@@ -218,16 +227,21 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   bool composer_mode_;
   bool composer_pending_ = false;
   bool composer_ready_ = false;
-  bool composer_expanded_ = false;
   bool composer_go_ = true;
-  base::TimeDelta composer_resize_duration_;
-  base::TimeTicks composer_resize_start_;
-  base::RepeatingTimer composer_resize_timer_;
-  int composer_resize_from_ = 0;
-  int composer_resize_to_ = 0;
-  int composer_animated_width_ = 0;
+  mojom::ComposerMode composer_mode_label_;
+  mojom::ComposerMotion composer_motion_;
+  mojom::ComposerPanelFace composer_face_;
+  std::optional<mojom::ComposerFocusReason> pending_composer_gesture_;
+  base::RepeatingTimer composer_pointer_timer_;
+  base::OneShotTimer composer_dismiss_timer_;
+  std::vector<gfx::Rect> composer_regions_;
+  bool composer_got_regions_ = false;
+  bool composer_ear_open_ = false;
   int composer_height_ = 0;
+  int composer_above_ = 0;
   gfx::Rect composer_work_area_;
+  gfx::Point composer_anchor_;
+  std::optional<gfx::Point> next_composer_anchor_;
   base::WeakPtr<BrowserWindowInterface> composer_target_;
   base::OneShotTimer composer_ready_timeout_;
   uint64_t show_generation_ = 0;

@@ -29,6 +29,8 @@ class COMPONENT_EXPORT(GLOBAL_ACCELERATOR_LISTENER) GlobalAcceleratorListener {
    public:
     // Called when your global accelerator is struck.
     virtual void OnKeyPressed(const ui::Accelerator& accelerator) = 0;
+    // Delivered where the native registered hotkey provides key-up events.
+    virtual void OnKeyReleased(const ui::Accelerator& accelerator) {}
     // Called when a command should be executed
     // directly.
     virtual void ExecuteCommand(const std::string& accelerator_group_id,
@@ -110,6 +112,7 @@ class COMPONENT_EXPORT(GLOBAL_ACCELERATOR_LISTENER) GlobalAcceleratorListener {
   // Called by platform specific implementations of this class whenever a key
   // is struck. Only called for keys that have an observer registered.
   void NotifyKeyPressed(const ui::Accelerator& accelerator);
+  void NotifyKeyReleased(const ui::Accelerator& accelerator);
 
   size_t accelerator_map_size() const { return accelerator_map_.size(); }
 

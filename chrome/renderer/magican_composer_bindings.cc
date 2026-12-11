@@ -103,10 +103,21 @@ constexpr char kInstall[] = R"js(
           invoke('reportExpanded', expanded);
         }
       },
-      reportHeight(height) {
-        if (Number.isFinite(height) && height >= 0 && height < 32768) {
+      reportHeight(height, above) {
+        if (!Number.isFinite(height) || height <= 0 || height >= 32768) return;
+        if (panel && Number.isFinite(above) && above >= 0 &&
+            Math.ceil(above) < Math.ceil(height)) {
+          invoke('reportPanelEnvelope', Math.ceil(height), Math.ceil(above));
+        } else {
           invoke('reportHeight', Math.ceil(height));
         }
+      },
+      getPanelRoom() {
+        return panel ? new Promise(resolve => invoke('getPanelRoom', resolve)) :
+            Promise.resolve(null);
+      },
+      reportPanelFace(face) {
+        if (panel) invoke('reportPanelFace', face);
       },
       reportDockWidth(width) {
         if (Number.isFinite(width) && width > 0 && width < 32768) {
@@ -117,7 +128,7 @@ constexpr char kInstall[] = R"js(
         invoke('reportAddressAnchor', rect ? [rect.x, rect.y, rect.width, rect.height] : []);
       },
       reportDockRegions(regions) {
-        if (!Array.isArray(regions) || !regions.length || regions.length > 2) return;
+        if (!Array.isArray(regions) || regions.length > 2) return;
         invoke('reportDockRegions', regions.flatMap(r => [r.x, r.y, r.width, r.height]));
       },
     }) });
@@ -155,6 +166,8 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
       return "dictate-start";
     case mojom::ComposerFocusReason::kDictateStop:
       return "dictate-stop";
+    case mojom::ComposerFocusReason::kToggleVoice:
+      return "toggle-voice";
   }
 }
 
@@ -168,6 +181,8 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   value.Set("security", SecurityName(state->security));
   value.Set("canGoBack", state->can_go_back);
   value.Set("canGoForward", state->can_go_forward);
+  value.Set("canReload", state->can_reload);
+  value.Set("panelOpensAbove", state->panel_opens_above);
   value.Set("loading", state->loading);
   value.Set("dockAtTop", state->dock_at_top);
   value.Set("dockRoom", static_cast<int>(state->dock_room));
@@ -394,8 +409,8 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
   } else if (method == "reportDockRegions") {
     std::vector<uint32_t> values;
     constexpr size_t kFields = 4;
-    if (!args->GetNext(&values) || values.empty() ||
-        values.size() > 2 * kFields || values.size() % kFields != 0) {
+    if (!args->GetNext(&values) || values.size() > 2 * kFields ||
+        values.size() % kFields != 0) {
       return;
     }
     std::vector<mojom::ComposerDockRegionPtr> regions;
@@ -404,6 +419,33 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
           values[i], values[i + 1], values[i + 2], values[i + 3]));
     }
     host_->ReportDockRegions(std::move(regions));
+  } else if (method == "reportPanelEnvelope") {
+    uint32_t height;
+    uint32_t above;
+    if (args->GetNext(&height) && args->GetNext(&above)) {
+      host_->ReportPanelEnvelope(height, above);
+    }
+  } else if (method == "getPanelRoom") {
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&callback)) {
+      host_->GetPanelRoom(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ComposerBindings::ResolvePanelRoom,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(isolate, callback)),
+          mojom::ComposerPanelRoomPtr()));
+    }
+  } else if (method == "reportPanelFace") {
+    std::string face;
+    if (!args->GetNext(&face)) {
+      return;
+    }
+    if (face == "typing") {
+      host_->ReportPanelFace(mojom::ComposerPanelFace::kTyping);
+    } else if (face == "voice") {
+      host_->ReportPanelFace(mojom::ComposerPanelFace::kVoice);
+    } else if (face == "audio-only") {
+      host_->ReportPanelFace(mojom::ComposerPanelFace::kAudioOnly);
+    }
   } else if (method == "reportExpanded") {
     bool expanded;
     if (args->GetNext(&expanded)) {
@@ -517,6 +559,19 @@ void ComposerBindings::Call(v8::Global<v8::Function>& callback,
 void ComposerBindings::ResolveState(v8::Global<v8::Function> reply,
                                     mojom::ComposerTabStatePtr state) {
   Call(reply, {}, TabState(std::move(state)));
+}
+
+void ComposerBindings::ResolvePanelRoom(v8::Global<v8::Function> reply,
+                                        mojom::ComposerPanelRoomPtr room) {
+  if (!room) {
+    Call(reply, {}, base::Value());
+    return;
+  }
+  base::DictValue result;
+  result.Set("above", static_cast<int>(room->above));
+  result.Set("below", static_cast<int>(room->below));
+  result.Set("opensAbove", room->opens_above);
+  Call(reply, {}, base::Value(std::move(result)));
 }
 
 void ComposerBindings::ResolveSuggestions(

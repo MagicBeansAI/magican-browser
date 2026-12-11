@@ -55,6 +55,8 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void ResolveAccept(v8::Global<v8::Function> reply, bool accepted);
   void ResolveState(v8::Global<v8::Function> reply,
                     mojom::ComposerTabStatePtr state);
+  void ResolvePanelRoom(v8::Global<v8::Function> reply,
+                        mojom::ComposerPanelRoomPtr room);
   void ResolveSuggestions(v8::Global<v8::Function> reply,
                           mojom::ComposerGoSuggestionsPtr suggestions);
   void Call(v8::Global<v8::Function>& callback,

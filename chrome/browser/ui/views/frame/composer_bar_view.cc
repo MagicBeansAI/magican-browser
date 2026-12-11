@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/profiles/profile.h"
@@ -188,9 +189,13 @@ void ComposerBarView::PrimaryMainFrameRenderProcessGone(
 }
 
 void ComposerBarView::ResizeForContent(uint32_t height) {
-  SetPreferredSize(gfx::Size(
+  const gfx::Size envelope(
       0,
-      std::clamp(height, static_cast<uint32_t>(kCollapsedHeight), kMaxHeight)));
+      std::clamp(height, static_cast<uint32_t>(kCollapsedHeight), kMaxHeight));
+  if (GetPreferredSize() != envelope) {
+    VLOG(1) << "Dock Composer envelope height " << envelope.height();
+    SetPreferredSize(envelope);
+  }
 }
 
 void ComposerBarView::SetContentWidth(uint32_t width) {

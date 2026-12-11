@@ -97,6 +97,10 @@ enum class OrbTrayAction {
   kPauseOrResume,
   kArmOrRest
 };
+struct OrbComposerAnchor {
+  int x;
+  int y;
+};
 struct OrbTrayStatus {
   std::string lease;
   std::string status;
@@ -106,8 +110,14 @@ struct OrbTrayStatus {
   bool can_talk = false;
   bool can_pause = false;
   bool can_arm = false;
+  std::optional<OrbComposerAnchor> composer_anchor;
 };
 std::optional<OrbTrayStatus> GetOrbTrayStatus();
+void RegisterDesktopComposer(
+    base::RepeatingCallback<void(OrbComposerAnchor)> open);
+base::DictValue OrbComposerPresentation();
+void DispatchDesktopComposerOpen(const base::DictValue& request);
+void SetOrbComposerPresentation(bool open, std::string_view mode, bool voice);
 bool TriggerOrbTrayAction(OrbTrayAction action,
                           std::string_view rendered_lease,
                           bool expected);

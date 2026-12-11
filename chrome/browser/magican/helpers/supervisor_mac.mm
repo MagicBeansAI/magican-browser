@@ -211,6 +211,10 @@ void DispatchEvent(const Message& message,
     DispatchDesktopAssistConfig(message.payload);
     return;
   }
+  if (message.name == "desktop.composer.open") {
+    DispatchDesktopComposerOpen(message.payload);
+    return;
+  }
   if (message.name == "desktop.shell.request") {
     DispatchDesktopShellRequest(message.payload);
     return;
@@ -751,10 +755,11 @@ bool Supervise(Channel& channel,
     if (!duty_queue || orb_lease.empty()) {
       return true;
     }
-    auto result = request_voice.Run("surface.orb.tray",
-                                    base::DictValue()
-                                        .Set("label", "magician-notch-orb")
-                                        .Set("lease", orb_lease));
+    auto result = request_voice.Run(
+        "surface.orb.tray", base::DictValue()
+                                .Set("label", "magician-notch-orb")
+                                .Set("lease", orb_lease)
+                                .Set("composer", OrbComposerPresentation()));
     duty_queue->SetOrbTrayStatus(
         result && result->kind == Message::Kind::kResult ? &result->payload
                                                          : nullptr,
@@ -883,6 +888,9 @@ bool Supervise(Channel& channel,
     return result.has_value();
   };
   const auto forward_duty = [&request_voice](DesktopRequest& request) {
+    if (request.method == "surface.orb.composer") {
+      request.body.Set("composer", OrbComposerPresentation());
+    }
     if (request.method != "desktop.draw" ||
         Encode({Message::Kind::kRequest, std::numeric_limits<int>::max(),
                 request.method, request.body.Clone()})) {

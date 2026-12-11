@@ -42,6 +42,11 @@ struct Registration {
   scoped_refptr<DesktopDutyQueue> notch_queue GUARDED_BY(lock);
   ScreenCaptureStager stager GUARDED_BY(lock);
   OpenDesktopPath open GUARDED_BY(lock);
+  base::RepeatingCallback<void(OrbComposerAnchor)> open_composer
+      GUARDED_BY(lock);
+  bool composer_open GUARDED_BY(lock) = false;
+  std::string composer_mode GUARDED_BY(lock) = "go";
+  bool composer_voice GUARDED_BY(lock) = false;
   PublishPendingApprovalCount count GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   scoped_refptr<base::SingleThreadTaskRunner> ui GUARDED_BY(lock);
@@ -91,7 +96,13 @@ void DesktopDutyQueue::SetOrbTrayStatus(const base::DictValue* snapshot,
       .can_talk = talk_ready && snapshot->FindBool("can_talk").value_or(false),
       .can_pause =
           wake_owned && snapshot->FindBool("can_pause").value_or(false),
-      .can_arm = can_change_wake_preference || wake_owned};
+      .can_arm = can_change_wake_preference || wake_owned,
+      .composer_anchor = std::nullopt};
+  const auto x = snapshot->FindInt("anchor_x");
+  const auto y = snapshot->FindInt("anchor_y");
+  if (x && y && *x >= -32768 && *x <= 32768 && *y >= -32768 && *y <= 32768) {
+    orb_tray_status_->composer_anchor = OrbComposerAnchor{*x, *y};
+  }
 }
 
 std::optional<OrbTrayStatus> DesktopDutyQueue::ReadOrbTrayStatus() {
@@ -541,6 +552,92 @@ void PublishOrbTrayQueue(scoped_refptr<DesktopDutyQueue> queue) {
 std::optional<OrbTrayStatus> GetOrbTrayStatus() {
   auto queue = OrbTrayQueue();
   return queue ? queue->ReadOrbTrayStatus() : std::nullopt;
+}
+
+void RegisterDesktopComposer(
+    base::RepeatingCallback<void(OrbComposerAnchor)> open) {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  registration.open_composer = std::move(open);
+  registration.composer_open = false;
+  registration.composer_mode = "go";
+  registration.composer_voice = false;
+}
+
+base::DictValue OrbComposerPresentation() {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  return base::DictValue()
+      .Set("enabled", static_cast<bool>(registration.open_composer))
+      .Set("open", registration.composer_open)
+      .Set("mode", registration.composer_mode)
+      .Set("voice", registration.composer_voice);
+}
+
+void DispatchDesktopComposerOpen(const base::DictValue& request) {
+  const auto* lease = request.FindString("lease");
+  const auto x = request.FindInt("anchor_x");
+  const auto y = request.FindInt("anchor_y");
+  if (request.size() != 3 || !lease || !x || !y || *x < -32768 || *x > 32768 ||
+      *y < -32768 || *y > 32768) {
+    return;
+  }
+  const auto queue = OrbTrayQueue();
+  if (!queue || queue->ShellLease(false) != *lease) {
+    return;
+  }
+  scoped_refptr<base::SingleThreadTaskRunner> ui;
+  base::RepeatingCallback<void(OrbComposerAnchor)> open;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    ui = registration.ui;
+    open = registration.open_composer;
+  }
+  if (!ui || !open) {
+    return;
+  }
+  ui->PostTask(FROM_HERE,
+               base::BindOnce(
+                   [](scoped_refptr<DesktopDutyQueue> queue,
+                      base::RepeatingCallback<void(OrbComposerAnchor)> open,
+                      OrbComposerAnchor anchor, base::TimeTicks expires) {
+                     if (base::TimeTicks::Now() >= expires ||
+                         OrbTrayQueue() != queue || !queue->connected()) {
+                       return;
+                     }
+                     {
+                       auto& registration = GetRegistration();
+                       base::AutoLock lock(registration.lock);
+                       if (registration.open_composer != open) {
+                         return;
+                       }
+                     }
+                     open.Run(anchor);
+                   },
+                   queue, std::move(open), OrbComposerAnchor{*x, *y},
+                   base::TimeTicks::Now() + base::Seconds(2)));
+}
+
+void SetOrbComposerPresentation(bool open, std::string_view mode, bool voice) {
+  auto& registration = GetRegistration();
+  {
+    base::AutoLock lock(registration.lock);
+    if (!registration.open_composer) {
+      return;
+    }
+    registration.composer_open = open;
+    registration.composer_mode = mode;
+    registration.composer_voice = voice;
+  }
+  if (const auto queue = OrbTrayQueue(); queue && queue->connected()) {
+    queue->Push({"surface.orb.composer",
+                 base::DictValue()
+                     .Set("label", "magician-notch-orb")
+                     .Set("lease", queue->ShellLease(false)),
+                 base::TimeTicks::Now() + base::Seconds(2),
+                 {}});
+  }
 }
 
 bool TriggerOrbTrayAction(OrbTrayAction action,
