@@ -34,7 +34,12 @@ bool IsCheckedHostRoute(std::string_view method, std::string_view path) {
       {"POST", "/host/app/open"},
       {"POST", "/host/app/pending-approvals"},
       {"POST", "/host/applescript"},
+      // The Desktop Helper's routes (helpers::IsDesktopHelperRoute). Without
+      // them here the gateway answered 404 before reaching ServeHelperRoute.
+      {"POST", "/host/contextual-assist/open"},
       {"POST", "/host/imessage/query"},
+      {"POST", "/host/overlay/draw"},
+      {"POST", "/host/overlay/status"},
       {"POST", "/host/reminders/create"},
       {"POST", "/host/screen/capture"},
       {"POST", "/host/speech/synthesize"},
