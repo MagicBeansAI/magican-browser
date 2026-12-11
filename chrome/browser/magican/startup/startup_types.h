@@ -72,6 +72,8 @@ struct Card {
   std::string id;
   std::string title;
   std::string status;
+  std::string author;
+  std::string preview;
 };
 
 struct Conversation {
@@ -93,6 +95,8 @@ struct Projection {
   std::vector<Card> drops;
   std::vector<Conversation> conversations;
   std::vector<CrewMember> crew;
+  std::optional<double> saved_at;
+  std::string owner_name;
 };
 
 // The document the browser observed. The session does not include content

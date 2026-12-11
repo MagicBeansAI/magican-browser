@@ -53,6 +53,14 @@ bool ParseCard(const base::Value& value, Card* card, std::set<std::string>* ids)
   card->id = *id;
   card->title = *title;
   card->status = *status;
+  if (const std::string* author = row.FindString("author");
+      author && IsLabel(*author)) {
+    card->author = *author;
+  }
+  if (const std::string* preview = row.FindString("preview");
+      preview && IsLabel(*preview) && preview->size() <= 180) {
+    card->preview = *preview;
+  }
   return true;
 }
 
@@ -149,6 +157,15 @@ std::optional<Projection> ParseProjection(std::string_view json) {
   }
   Projection projection;
   projection.revision = *revision;
+  if (const std::string* owner_name = root->FindString("ownerName");
+      owner_name && IsLabel(*owner_name)) {
+    projection.owner_name = *owner_name;
+  }
+  if (const std::optional<double> saved_at = root->FindDouble("savedAt");
+      saved_at && *saved_at > 0 && *saved_at <= 8.64e15 &&
+      std::trunc(*saved_at) == *saved_at) {
+    projection.saved_at = saved_at;
+  }
   if (!ParseCards(root->FindList("feed"), kMaxFeedCards, &projection.feed) ||
       !ParseCards(root->FindList("drops"), kMaxDropCards, &projection.drops)) {
     return std::nullopt;
