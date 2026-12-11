@@ -230,6 +230,8 @@ class EverydayMagicEarButton : public ToolbarButton {
     if (!text->layer()) {
       text->SetPaintToLayer();
       text->layer()->SetFillsBoundsOpaquely(false);
+      // A label on a transparent layer cannot use subpixel text.
+      text->SetSubpixelRenderingEnabled(false);
     }
     views::AnimationBuilder animation;
     auto* block = &animation
