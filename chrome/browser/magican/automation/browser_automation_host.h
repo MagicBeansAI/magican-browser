@@ -179,6 +179,9 @@ class BrowserAutomationHost : public AutomationHost,
                                   const base::DictValue& params,
                                   ControlReply reply) override;
   void ProbeContextualAssist(ControlReply reply) override;
+  void CaptureTapeFrame(const std::string& lane,
+                        const std::string& execution_id,
+                        ControlReply reply) override;
   void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,
       ControlReply reply) override;

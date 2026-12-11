@@ -137,6 +137,7 @@ void WheelController::TakeWheelOnUserInput(TabKey tab) {
   if (run == runs_.end()) {
     return;
   }
+  run->second.tape_private = true;
   const bool resume_was_pending = run->second.resume.has_value();
   if (resume_was_pending) {
     InvalidateResume(run->second);
@@ -249,6 +250,18 @@ std::optional<uint64_t> WheelController::AgentRevision(TabKey tab) const {
     return std::nullopt;
   }
   return it->second->snapshot.revision;
+}
+
+std::optional<uint64_t> WheelController::TapeCaptureRevision(
+    TabKey tab,
+    std::string_view execution_id) const {
+  const auto lane = registry_->LaneOf(tab);
+  const auto found = lane ? runs_.find(*lane) : runs_.end();
+  if (found == runs_.end() || found->second.tape_private ||
+      found->second.execution_id != execution_id) {
+    return std::nullopt;
+  }
+  return AgentRevision(tab);
 }
 
 bool WheelController::HasUserHold(TabKey tab) const {
@@ -372,6 +385,7 @@ void WheelController::OnLaneStatusChanged(
                     status.escalation && !status.escalation->empty()) ||
                    (status.status == LaneRunStatus::kWaitingUser &&
                     !external_wait && !run.handoff);
+  run.tape_private |= run.handoff || run.needs_user;
   if ((run.handoff || run.needs_user) && run.resume) {
     InvalidateResume(run);
   }
@@ -415,6 +429,11 @@ void WheelController::OnLaneRunEnded(const std::string& lane) {
 }
 
 void WheelController::OnTabControlChanged(TabKey tab) {
+  if (registry_->GetControl(tab) == Control::kUser) {
+    if (const auto lane = registry_->LaneOf(tab); lane) {
+      runs_[*lane].tape_private = true;
+    }
+  }
   InvalidateResumeForTab(tab);
   RefreshTab(tab, /*invalidate_revision=*/true);
   NotifyUpdates();

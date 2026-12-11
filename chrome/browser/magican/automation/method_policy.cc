@@ -40,6 +40,7 @@ constexpr auto kBrowserLevel =
         // Contextual assist, Magician only (contract v1 §4.7, P1-menus).
         {"Magican.probeContextualAssist",
          BrowserLevelAction::kProbeContextualAssist},
+        {"Magican.captureTapeFrame", BrowserLevelAction::kCaptureTapeFrame},
         {"Magican.captureContextualAssistTab",
          BrowserLevelAction::kCaptureContextualAssistTab},
         // Magician's WhatsApp ring view, Magician only (contract v1.1 §14,

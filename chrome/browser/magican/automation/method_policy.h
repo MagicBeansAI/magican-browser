@@ -55,6 +55,7 @@ enum class BrowserLevelAction {
   kControlNative,
   // Contract v1 §4.7 (P1-menus): Magician only.
   kProbeContextualAssist,       // Magican.probeContextualAssist.
+  kCaptureTapeFrame,            // Magican.captureTapeFrame.
   kCaptureContextualAssistTab,  // Magican.captureContextualAssistTab.
   // Contract v1.1 §14 (P1-signals): Magician only.
   kSetWhatsAppRing,             // Magican.setWhatsAppRing.

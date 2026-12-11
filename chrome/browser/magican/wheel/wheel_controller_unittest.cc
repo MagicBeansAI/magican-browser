@@ -338,6 +338,8 @@ TEST_F(WheelControllerTest, ClearsOnTabAndProfileTeardown) {
 
 TEST_F(WheelControllerTest, QueuesPauseOnceAndRequiresMatchingResume) {
   OpenLane();
+  EXPECT_TRUE(controller_.TapeCaptureRevision(kTab, "execution"));
+  EXPECT_FALSE(controller_.TapeCaptureRevision(kTab, "other-execution"));
   controller_.TakeWheelOnUserInput(kTab);
   controller_.TakeWheelOnUserInput(kTab);
   EXPECT_TRUE(requests_.empty());
@@ -367,6 +369,9 @@ TEST_F(WheelControllerTest, QueuesPauseOnceAndRequiresMatchingResume) {
   Push("execution", LaneRunStatus::kRunning, kLane, resume_id);
   EXPECT_TRUE(controller_.AgentRevision(kTab));
   EXPECT_TRUE(controller_.AgentRevision(kOtherTab));
+  // A resumed lane can still show values the person entered during handoff.
+  EXPECT_FALSE(controller_.TapeCaptureRevision(kTab, "execution"));
+  EXPECT_FALSE(controller_.TapeCaptureRevision(kOtherTab, "execution"));
   const auto resumed = Read(kTab);
   Push("execution", LaneRunStatus::kPaused, kLane, pause_id);
   Push("execution", LaneRunStatus::kRunning, kLane, resume_id);

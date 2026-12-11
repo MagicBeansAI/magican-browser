@@ -223,6 +223,9 @@ class AutomationHost {
   // addition, out/contract-browser-sock-v1-draft-P1menus.md).
   virtual bool ContextualAssistAvailable();
   virtual void ProbeContextualAssist(ControlReply reply);
+  virtual void CaptureTapeFrame(const std::string& lane,
+                                const std::string& execution_id,
+                                ControlReply reply);
   virtual void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,
       ControlReply reply);
@@ -557,6 +560,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // Contextual assist (contract v1 §4.7, P1-menus): Magician only, and
   // only where the host offers it.
   void HandleProbeContextualAssist(int id);
+  void HandleCaptureTapeFrame(int id, const base::DictValue& params);
   void HandleCaptureContextualAssistTab(int id, const base::DictValue& params);
   // Contract v1.1 §14 (P1-signals): Magician only.
   void HandleSetWhatsAppRing(int id, const base::DictValue& params);
