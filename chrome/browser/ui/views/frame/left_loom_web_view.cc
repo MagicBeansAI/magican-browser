@@ -4,36 +4,37 @@
 
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 
-#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
-
+#include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
-#include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/escape.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
-#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/navigation_handle.h"
-#include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/page_transition_types.h"
@@ -64,124 +65,34 @@ class LeftLoomTag : public content::WebContentsUserData<LeftLoomTag> {
  private:
   friend class content::WebContentsUserData<LeftLoomTag>;
 
-  explicit LeftLoomTag(content::WebContents* contents)
-      : content::WebContentsUserData<LeftLoomTag>(*contents) {}
+  explicit LeftLoomTag(content::WebContents* contents);
+
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
+
+LeftLoomTag::LeftLoomTag(content::WebContents* contents)
+    : content::WebContentsUserData<LeftLoomTag>(*contents) {}
+
 WEB_CONTENTS_USER_DATA_KEY_IMPL(LeftLoomTag);
 
-class LeftLoomWebView : public views::WebView,
-                        public TabStripModelObserver {
+class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
   METADATA_HEADER(LeftLoomWebView, views::WebView)
 
  public:
   LeftLoomWebView(
       BrowserWindowInterface& browser,
-      base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event)
-      : views::WebView(browser.GetProfile()),
-        browser_(browser),
-        on_event_(std::move(on_event)) {
-    SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
-    if (TabStripModel* tabs = browser_->GetTabStripModel()) {
-      tabs->AddObserver(this);
-    }
-    WatchActiveTab();
-  }
+      base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event);
+  ~LeftLoomWebView() override;
 
-  ~LeftLoomWebView() override {
-    active_tab_observer_.Observe(nullptr);
-    if (TabStripModel* tabs = browser_->GetTabStripModel()) {
-      tabs->RemoveObserver(this);
-    }
-  }
-
-  void DidFinishNavigation(content::NavigationHandle* handle) override {
-    if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted()) {
-      return;
-    }
-    if (!handle->IsSameDocument()) {
-      document_docked_.reset();
-    }
-    // The first commit is not same-document, so it reports unavailable below.
-    // Publish before that return. The page reads the attribute when it mounts.
-    if (!handle->IsErrorPage() && IsLoomDocument(handle->GetURL())) {
-      PublishActiveAppSoon();
-    }
-    if (handle->IsErrorPage() || !IsLoomDocument(handle->GetURL()) ||
-        !handle->IsSameDocument()) {
-      on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
-      return;
-    }
-    std::string_view fragment = handle->GetURL().ref();
-    // #open/<path> shows that app page in the current app tab. A repeat uses
-    // #open-again/ so the same path is a new same-document navigation.
-    if (fragment.starts_with("open/") || fragment.starts_with("open-again/")) {
-      const auto slash = fragment.find('/');
-      const std::string path = base::UnescapeURLComponent(
-          fragment.substr(slash + 1),
-          base::UnescapeRule::NORMAL | base::UnescapeRule::SPACES |
-              base::UnescapeRule::PATH_SEPARATORS |
-              base::UnescapeRule::URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS);
-      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenAppPage,
-                                    weak_factory_.GetWeakPtr(), path));
-      return;
-    }
-    if (fragment.ends_with("-again")) {
-      fragment.remove_suffix(6);
-    }
-    const auto separator = fragment.find('/');
-    if (separator != std::string_view::npos) {
-      const auto motion = fragment.substr(separator + 1);
-      fragment = fragment.substr(0, separator);
-      if (motion == "full") {
-        on_event_.Run(LeftLoomDocumentEvent::kFullMotion);
-      } else if (motion == "calm") {
-        on_event_.Run(LeftLoomDocumentEvent::kCalmMotion);
-      } else if (motion == "still") {
-        on_event_.Run(LeftLoomDocumentEvent::kStillMotion);
-      }
-    }
-    if (fragment == "ready") {
-      on_event_.Run(LeftLoomDocumentEvent::kReady);
-    } else if (fragment == "expand") {
-      on_event_.Run(LeftLoomDocumentEvent::kExpand);
-    } else if (fragment == "fold") {
-      on_event_.Run(LeftLoomDocumentEvent::kFold);
-    } else if (fragment == "toggle") {
-      on_event_.Run(LeftLoomDocumentEvent::kToggle);
-    } else if (fragment == "unavailable") {
-      on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
-    } else if (fragment == "search") {
-      // Posted so the side panel load is not nested in this navigation.
-      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenConversationSearch,
-                                    weak_factory_.GetWeakPtr()));
-    }
-  }
-
+  void DidFinishNavigation(content::NavigationHandle* handle) override;
   void PrimaryMainFrameRenderProcessGone(
-      base::TerminationStatus status) override {
-    document_docked_.reset();
-    on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
-  }
-
+      base::TerminationStatus status) override;
   void OnTabStripModelChanged(
-      TabStripModel*,
-      const TabStripModelChange&,
-      const TabStripSelectionChange& selection) override {
-    if (!selection.active_tab_changed()) {
-      return;
-    }
-    WatchActiveTab();
-    PublishActiveAppSoon();
-  }
-
-  // A loading or title update does not always follow a selection change.
-  // Read the active tab again. Do not call through the changed tab.
-  void OnTabChangedAt(tabs::TabInterface*, TabChangeType) override {
-    PublishActiveAppSoon();
-  }
+      TabStripModel* tab_strip_model,
+      const TabStripModelChange& change,
+      const TabStripSelectionChange& selection) override;
+  void OnTabChangedAt(tabs::TabInterface* tab,
+                      TabChangeType change_type) override;
 
   void SetDocumentDocked(bool docked) {
     if (document_docked_ == docked || !web_contents()) {
@@ -207,11 +118,7 @@ class LeftLoomWebView : public views::WebView,
       content::WebContents* source,
       const content::OpenURLParams& params,
       base::OnceCallback<void(content::NavigationHandle&)>
-          navigation_handle_callback) override {
-    MaybeOpenInBrowser(source, params.url, params.user_gesture);
-    return nullptr;
-  }
-
+          navigation_handle_callback) override;
   content::WebContents* AddNewContents(
       content::WebContents* source,
       std::unique_ptr<content::WebContents> new_contents,
@@ -219,57 +126,45 @@ class LeftLoomWebView : public views::WebView,
       WindowOpenDisposition disposition,
       const blink::mojom::WindowFeatures& window_features,
       bool user_gesture,
-      bool* was_blocked) override {
-    const bool opened = MaybeOpenInBrowser(source, target_url, user_gesture);
-    if (was_blocked) {
-      *was_blocked = !opened;
-    }
-    // Open a new tab ourselves so the rail never shares scripting authority
-    // with the opened page.
-    return nullptr;
-  }
+      bool* was_blocked) override;
 
  private:
   class ActiveTabObserver : public content::WebContentsObserver {
    public:
-    explicit ActiveTabObserver(LeftLoomWebView* owner) : owner_(owner) {}
+    explicit ActiveTabObserver(LeftLoomWebView& owner);
+    ~ActiveTabObserver() override;
 
-    void DidFinishNavigation(content::NavigationHandle* handle) override {
-      if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted() ||
-          !owner_) {
-        return;
-      }
-      owner_->PublishActiveAppSoon();
-    }
+    void Watch(content::WebContents* contents);
+    void DidFinishNavigation(content::NavigationHandle* handle) override;
 
    private:
-    raw_ptr<LeftLoomWebView> owner_;
+    const raw_ref<LeftLoomWebView> owner_;
   };
+
+  // Use the document URL because the tab strip can show a magican:// alias.
+  const GURL* ActivePackagedAppUrl() const {
+    TabStripModel* tabs = browser_->GetTabStripModel();
+    const auto* active = tabs ? tabs->GetActiveWebContents() : nullptr;
+    const auto* frame = active ? active->GetPrimaryMainFrame() : nullptr;
+    if (!frame || frame->IsErrorDocument()) {
+      return nullptr;
+    }
+    const GURL& url = frame->GetLastCommittedURL();
+    return chrome::IsPackagedMagicanUiUrl(url) ? &url : nullptr;
+  }
 
   // Path and query of the active tab when it is a packaged app page.
   // A web page, the rail itself, and a URL with credentials publish nothing.
   std::string ActiveAppLocation() const {
-    TabStripModel* tabs = browser_->GetTabStripModel();
-    if (!tabs) {
+    const GURL* url = ActivePackagedAppUrl();
+    if (!url || IsLoomDocument(*url) || url->path().empty() ||
+        url->path().front() != '/' || url->path().starts_with("//")) {
       return std::string();
     }
-    content::WebContents* active = tabs->GetActiveWebContents();
-    if (!active) {
-      return std::string();
-    }
-    const GURL& url = active->GetLastCommittedURL();
-    if (!url.is_valid() || url.has_username() || url.has_password() ||
-        !chrome::IsPackagedMagicanUiUrl(url) || IsLoomDocument(url)) {
-      return std::string();
-    }
-    if (url.path().empty() || url.path().front() != '/' ||
-        url.path().starts_with("//")) {
-      return std::string();
-    }
-    std::string location = url.path();
-    if (url.has_query()) {
+    std::string location(url->path());
+    if (url->has_query()) {
       location.push_back('?');
-      location.append(url.query());
+      location.append(url->query());
     }
     return location;
   }
@@ -279,7 +174,7 @@ class LeftLoomWebView : public views::WebView,
     if (TabStripModel* tabs = browser_->GetTabStripModel()) {
       active = tabs->GetActiveWebContents();
     }
-    active_tab_observer_.Observe(active);
+    active_tab_observer_.Watch(active);
   }
 
   void PublishActiveAppSoon() {
@@ -313,8 +208,8 @@ class LeftLoomWebView : public views::WebView,
         u"if(next)root.dataset.magicanActiveApp=next;"
         u"else delete root.dataset.magicanActiveApp;"
         u"root.dispatchEvent(new Event('magican-active-app'));})()";
-    frame->ExecuteJavaScriptInIsolatedWorld(
-        script, {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+    frame->ExecuteJavaScriptInIsolatedWorld(script, {},
+                                            ISOLATED_WORLD_ID_CHROME_INTERNAL);
   }
 
   void OpenAppPage(const std::string& path) {
@@ -334,13 +229,9 @@ class LeftLoomWebView : public views::WebView,
     NavigateParams params(&*browser_, url, ui::PAGE_TRANSITION_LINK);
     params.user_gesture = true;
     params.disposition = WindowOpenDisposition::kNewForegroundTab;
-    if (TabStripModel* tabs = browser_->GetTabStripModel()) {
-      if (content::WebContents* active = tabs->GetActiveWebContents()) {
-        // Reuse the app tab the sidebar used to navigate. A web page stays.
-        if (chrome::IsPackagedMagicanUiUrl(active->GetLastCommittedURL())) {
-          params.disposition = WindowOpenDisposition::kCurrentTab;
-        }
-      }
+    // Keep ordinary sites in their tabs when Loom opens an app page.
+    if (ActivePackagedAppUrl()) {
+      params.disposition = WindowOpenDisposition::kCurrentTab;
     }
     ::Navigate(&params);
   }
@@ -384,9 +275,159 @@ class LeftLoomWebView : public views::WebView,
   base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event_;
   std::optional<bool> document_docked_;
   uint64_t publish_generation_ = 0;
-  ActiveTabObserver active_tab_observer_{this};
+  ActiveTabObserver active_tab_observer_{*this};
   base::WeakPtrFactory<LeftLoomWebView> weak_factory_{this};
 };
+
+LeftLoomWebView::LeftLoomWebView(
+    BrowserWindowInterface& browser,
+    base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event)
+    : views::WebView(browser.GetProfile()),
+      browser_(browser),
+      on_event_(std::move(on_event)) {
+  SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
+  if (TabStripModel* tabs = browser_->GetTabStripModel()) {
+    tabs->AddObserver(this);
+  }
+  WatchActiveTab();
+}
+
+LeftLoomWebView::~LeftLoomWebView() {
+  active_tab_observer_.Watch(nullptr);
+  if (TabStripModel* tabs = browser_->GetTabStripModel()) {
+    tabs->RemoveObserver(this);
+  }
+}
+
+void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
+  if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted()) {
+    return;
+  }
+  if (!handle->IsSameDocument()) {
+    document_docked_.reset();
+  }
+  // The first commit is not same-document, so it reports unavailable below.
+  // Publish before that return. The page reads the attribute when it mounts.
+  if (!handle->IsErrorPage() && IsLoomDocument(handle->GetURL())) {
+    PublishActiveAppSoon();
+  }
+  if (handle->IsErrorPage() || !IsLoomDocument(handle->GetURL()) ||
+      !handle->IsSameDocument()) {
+    on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
+    return;
+  }
+  std::string_view fragment = handle->GetURL().ref();
+  // #open/<path> shows that app page in the current app tab. A repeat uses
+  // #open-again/ so the same path is a new same-document navigation.
+  if (fragment.starts_with("open/") || fragment.starts_with("open-again/")) {
+    const auto slash = fragment.find('/');
+    const std::string path = base::UnescapeURLComponent(
+        fragment.substr(slash + 1),
+        base::UnescapeRule::NORMAL | base::UnescapeRule::SPACES |
+            base::UnescapeRule::PATH_SEPARATORS |
+            base::UnescapeRule::URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS);
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenAppPage,
+                                  weak_factory_.GetWeakPtr(), path));
+    return;
+  }
+  if (fragment.ends_with("-again")) {
+    fragment.remove_suffix(6);
+  }
+  const auto separator = fragment.find('/');
+  if (separator != std::string_view::npos) {
+    const auto motion = fragment.substr(separator + 1);
+    fragment = fragment.substr(0, separator);
+    if (motion == "full") {
+      on_event_.Run(LeftLoomDocumentEvent::kFullMotion);
+    } else if (motion == "calm") {
+      on_event_.Run(LeftLoomDocumentEvent::kCalmMotion);
+    } else if (motion == "still") {
+      on_event_.Run(LeftLoomDocumentEvent::kStillMotion);
+    }
+  }
+  if (fragment == "ready") {
+    on_event_.Run(LeftLoomDocumentEvent::kReady);
+  } else if (fragment == "expand") {
+    on_event_.Run(LeftLoomDocumentEvent::kExpand);
+  } else if (fragment == "fold") {
+    on_event_.Run(LeftLoomDocumentEvent::kFold);
+  } else if (fragment == "toggle") {
+    on_event_.Run(LeftLoomDocumentEvent::kToggle);
+  } else if (fragment == "unavailable") {
+    on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
+  } else if (fragment == "search") {
+    // Posted so the side panel load is not nested in this navigation.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenConversationSearch,
+                                  weak_factory_.GetWeakPtr()));
+  }
+}
+
+void LeftLoomWebView::PrimaryMainFrameRenderProcessGone(
+    base::TerminationStatus status) {
+  document_docked_.reset();
+  on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
+}
+
+void LeftLoomWebView::OnTabStripModelChanged(
+    TabStripModel*,
+    const TabStripModelChange&,
+    const TabStripSelectionChange& selection) {
+  if (!selection.active_tab_changed()) {
+    return;
+  }
+  WatchActiveTab();
+  PublishActiveAppSoon();
+}
+
+// A loading or title update does not always follow a selection change.
+// Read the active tab again. Do not call through the changed tab.
+void LeftLoomWebView::OnTabChangedAt(tabs::TabInterface*, TabChangeType) {
+  PublishActiveAppSoon();
+}
+
+content::WebContents* LeftLoomWebView::OpenURLFromTab(
+    content::WebContents* source,
+    const content::OpenURLParams& params,
+    base::OnceCallback<void(content::NavigationHandle&)>
+        navigation_handle_callback) {
+  MaybeOpenInBrowser(source, params.url, params.user_gesture);
+  return nullptr;
+}
+
+content::WebContents* LeftLoomWebView::AddNewContents(
+    content::WebContents* source,
+    std::unique_ptr<content::WebContents> new_contents,
+    const GURL& target_url,
+    WindowOpenDisposition disposition,
+    const blink::mojom::WindowFeatures& window_features,
+    bool user_gesture,
+    bool* was_blocked) {
+  const bool opened = MaybeOpenInBrowser(source, target_url, user_gesture);
+  if (was_blocked) {
+    *was_blocked = !opened;
+  }
+  // Open a new tab ourselves so the rail never shares scripting authority
+  // with the opened page.
+  return nullptr;
+}
+
+LeftLoomWebView::ActiveTabObserver::ActiveTabObserver(LeftLoomWebView& owner)
+    : owner_(owner) {}
+
+LeftLoomWebView::ActiveTabObserver::~ActiveTabObserver() = default;
+
+void LeftLoomWebView::ActiveTabObserver::Watch(content::WebContents* contents) {
+  Observe(contents);
+}
+
+void LeftLoomWebView::ActiveTabObserver::DidFinishNavigation(
+    content::NavigationHandle* handle) {
+  if (handle->IsInPrimaryMainFrame() && handle->HasCommitted()) {
+    owner_->PublishActiveAppSoon();
+  }
+}
 
 BEGIN_METADATA(LeftLoomWebView)
 END_METADATA
@@ -394,16 +435,13 @@ END_METADATA
 class LeftLoomNavigationThrottle : public content::NavigationThrottle {
  public:
   explicit LeftLoomNavigationThrottle(
-      content::NavigationThrottleRegistry& registry)
-      : content::NavigationThrottle(registry) {}
+      content::NavigationThrottleRegistry& registry);
+  ~LeftLoomNavigationThrottle() override;
 
-  ThrottleCheckResult WillStartRequest() override { return Check(); }
-  ThrottleCheckResult WillRedirectRequest() override { return Check(); }
-  ThrottleCheckResult WillCommitWithoutUrlLoader() override { return Check(); }
-
-  const char* GetNameForLogging() override {
-    return "LeftLoomNavigationThrottle";
-  }
+  ThrottleCheckResult WillStartRequest() override;
+  ThrottleCheckResult WillRedirectRequest() override;
+  ThrottleCheckResult WillCommitWithoutUrlLoader() override;
+  const char* GetNameForLogging() override;
 
  private:
   ThrottleCheckResult Check() {
@@ -414,6 +452,31 @@ class LeftLoomNavigationThrottle : public content::NavigationThrottle {
     return CANCEL_AND_IGNORE;
   }
 };
+
+LeftLoomNavigationThrottle::LeftLoomNavigationThrottle(
+    content::NavigationThrottleRegistry& registry)
+    : content::NavigationThrottle(registry) {}
+
+LeftLoomNavigationThrottle::~LeftLoomNavigationThrottle() = default;
+
+content::NavigationThrottle::ThrottleCheckResult
+LeftLoomNavigationThrottle::WillStartRequest() {
+  return Check();
+}
+
+content::NavigationThrottle::ThrottleCheckResult
+LeftLoomNavigationThrottle::WillRedirectRequest() {
+  return Check();
+}
+
+content::NavigationThrottle::ThrottleCheckResult
+LeftLoomNavigationThrottle::WillCommitWithoutUrlLoader() {
+  return Check();
+}
+
+const char* LeftLoomNavigationThrottle::GetNameForLogging() {
+  return "LeftLoomNavigationThrottle";
+}
 
 }  // namespace
 
@@ -445,7 +508,8 @@ void MaybeAddLeftLoomNavigationThrottle(
     content::NavigationThrottleRegistry& registry) {
   if (LeftLoomTag::FromWebContents(
           registry.GetNavigationHandle().GetWebContents())) {
-    registry.AddThrottle(std::make_unique<LeftLoomNavigationThrottle>(registry));
+    registry.AddThrottle(
+        std::make_unique<LeftLoomNavigationThrottle>(registry));
   }
 }
 
