@@ -1288,6 +1288,20 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     layout.AddChild(views().infobar_container, infobar_bounds, infobar_visible);
   }
 
+  if (IsParentedToAndVisible(views().composer, views().browser_view)) {
+    const gfx::Rect area = params.visual_client_area;
+    const int height =
+        std::min(views().composer->GetPreferredSize().height(), area.height() / 2);
+    const bool at_top = views().composer_at_top;
+    layout.AddChild(views().composer,
+                    gfx::Rect(area.x(), at_top ? area.y() : area.bottom() - height,
+                              area.width(), height));
+    const auto insets = gfx::Insets::TLBR(at_top ? height : 0, 0,
+                                        at_top ? 0 : height, 0);
+    params.Inset(insets);
+    unclipped_contents_region.Inset(insets);
+  }
+
   // Top separator is unnecessary when already in the shadow box; this is
   // especially obvious in split view, where turning the separator off provides
   // the required top padding.

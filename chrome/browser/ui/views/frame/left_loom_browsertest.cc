@@ -79,6 +79,88 @@ class DockContractDocument : public content::URLDataSource {
   bool ShouldServeMimeTypeAsContentTypeHeader() override { return true; }
 };
 
+class ComposerBarBrowserTest : public InProcessBrowserTest {
+ public:
+  ComposerBarBrowserTest() {
+    features_.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest, DockWaitsForTheOwnedDocument) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser());
+  auto* bar = view->composer_bar_for_testing();
+  ASSERT_TRUE(bar);
+  ASSERT_FALSE(bar->GetVisible());
+  ASSERT_TRUE(view->IsLocationBarVisible());
+
+  const GURL url("chrome-untrusted://magican-app/composer");
+  auto* page = view->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(page, url));
+  EXPECT_EQ(false, content::EvalJs(page, "!!window.magican?.composer"));
+  EXPECT_FALSE(bar->GetVisible());
+
+  auto* contents = bar->web_contents();
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::NavigateToURL(contents, url));
+  ASSERT_EQ(true, content::EvalJs(contents, R"JS(
+    (async () => {
+      const deadline = performance.now() + 5000;
+      while (!window.magican?.composer && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      if (!window.magican?.composer) return false;
+      window.magican.composer.connect((kind, data) => {
+        if (kind === 'focusRequest') document.body.dataset.focusReason = data;
+      });
+      return true;
+    })()
+  )JS"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return bar->GetVisible(); }));
+  RunScheduledLayouts();
+  EXPECT_GE(bar->GetBoundsInScreen().y(),
+            view->GetContentsView()->GetBoundsInScreen().bottom());
+
+  view->SetFocusToLocationBar(/*is_user_initiated=*/true);
+  EXPECT_EQ("address", content::EvalJs(contents, R"JS(
+    (async () => {
+      const deadline = performance.now() + 5000;
+      while (!document.body.dataset.focusReason && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      return document.body.dataset.focusReason;
+    })()
+  )JS"));
+
+#if BUILDFLAG(IS_MAC)
+  constexpr int kCommandModifier = ui::EF_COMMAND_DOWN;
+#else
+  constexpr int kCommandModifier = ui::EF_CONTROL_DOWN;
+#endif
+  ASSERT_TRUE(view->GetFocusManager()->ProcessAccelerator(
+      ui::Accelerator(ui::VKEY_K, kCommandModifier)));
+  EXPECT_EQ("command", content::EvalJs(contents, R"JS(
+    (async () => {
+      const deadline = performance.now() + 5000;
+      while (document.body.dataset.focusReason !== 'command' &&
+             performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      return document.body.dataset.focusReason;
+    })()
+  )JS"));
+
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kMagicanComposerAtTop,
+                                                 true);
+  RunScheduledLayouts();
+  EXPECT_LE(bar->GetBoundsInScreen().bottom(),
+            view->GetContentsView()->GetBoundsInScreen().y());
+}
+
 class LeftLoomBrowserTest : public InProcessBrowserTest {
  public:
   LeftLoomBrowserTest() {

@@ -52,6 +52,13 @@ constexpr char kInstall[] = R"js(
       reload() { invoke('reload'); },
       stop() { invoke('stop'); },
       focusPage() { invoke('focusPage'); },
+      showPageInfo() { invoke('showPageInfo'); },
+      activateSuggestion(url) {
+        if (typeof url === 'string') invoke('activateSuggestion', url);
+      },
+      setDockAtTop(top) {
+        if (typeof top === 'boolean') invoke('setDockAtTop', top);
+      },
       suggest(text) {
         if (typeof text !== 'string') return Promise.resolve([]);
         return new Promise(resolve => invoke('suggest', text, resolve));
@@ -103,7 +110,8 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
                          .Set("security", SecurityName(state->security))
                          .Set("canGoBack", state->can_go_back)
                          .Set("canGoForward", state->can_go_forward)
-                         .Set("loading", state->loading));
+                         .Set("loading", state->loading)
+                         .Set("dockAtTop", state->dock_at_top));
 }
 
 }  // namespace
@@ -254,6 +262,18 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     host_->Stop();
   } else if (method == "focusPage") {
     host_->FocusPage();
+  } else if (method == "showPageInfo") {
+    host_->ShowPageInfo();
+  } else if (method == "activateSuggestion") {
+    std::string url;
+    if (args->GetNext(&url)) {
+      host_->ActivateSuggestion(url);
+    }
+  } else if (method == "setDockAtTop") {
+    bool top;
+    if (args->GetNext(&top)) {
+      host_->SetDockAtTop(top);
+    }
   }
 }
 

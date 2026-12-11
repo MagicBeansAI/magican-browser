@@ -27,6 +27,7 @@ source_set("composer") {
     "//chrome/common:magican_features",
     "//chrome/common:magican_ui_origin",
     "//components/omnibox/browser",
+    "//components/prefs",
     "//components/security_state/core",
     "//content/public/browser",
     "//third_party/blink/public/common",

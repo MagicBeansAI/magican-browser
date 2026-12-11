@@ -25,6 +25,7 @@ struct ComposerTabState {
   bool can_go_back;
   bool can_go_forward;
   bool loading;
+  bool dock_at_top;
 };
 
 struct ComposerSuggestion {
@@ -60,7 +61,10 @@ interface ComposerHost {
   Reload();
   Stop();
   Suggest(string text) => (array<ComposerSuggestion> matches);
+  ActivateSuggestion(string url);
+  SetDockAtTop(bool at_top);
   FocusPage();
+  ShowPageInfo();
   // The browser clamps the requested height to the available dock area.
   ReportHeight(uint32 css_pixels);
 };

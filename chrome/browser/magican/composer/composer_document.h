@@ -14,6 +14,7 @@
 class BrowserWindowInterface;
 
 namespace content {
+class NavigationThrottleRegistry;
 class RenderFrameHost;
 class WebContents;
 }  // namespace content
@@ -26,9 +27,12 @@ inline constexpr char kComposerUrl[] =
 void RegisterComposerContents(content::WebContents& contents,
                               BrowserWindowInterface& browser,
                               base::RepeatingCallback<void(bool)> ready,
-                              base::RepeatingCallback<void(uint32_t)> height);
+                              base::RepeatingCallback<void(uint32_t)> height,
+                              base::RepeatingClosure show_page_info);
 bool RequestComposerFocus(content::WebContents& contents,
                           mojom::ComposerFocusReason reason);
+void MaybeAddComposerNavigationThrottle(
+    content::NavigationThrottleRegistry& registry);
 void BindComposer(content::RenderFrameHost* frame,
                   mojo::PendingReceiver<mojom::ComposerHost> receiver);
 

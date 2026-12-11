@@ -842,6 +842,23 @@ void LocationBarView::FocusLocation(bool is_user_initiated,
   }
 }
 
+bool LocationBarView::CanUseComposer() const {
+  return IsInitialized() && !is_full_webui_omnibox_;
+}
+
+void LocationBarView::SetComposerActive(bool active) {
+  if (composer_active_ == active) {
+    return;
+  }
+  composer_active_ = active;
+  if (active) {
+    Revert();
+  }
+  omnibox_view_->SetVisible(!active);
+  RefreshBackground();
+  PreferredSizeChanged();
+}
+
 void LocationBarView::Revert() {
   omnibox_view_->RevertAll();
   // `Revert()` is only reached from explicit browser commands that end the
@@ -1093,7 +1110,8 @@ void LocationBarView::Layout(PassKey) {
   }
 
   if (magican_verb_chip_) {
-    magican_verb_chip_->SetVisible(!ShouldShowKeywordBubble() && !IsDropLite());
+    magican_verb_chip_->SetVisible(!composer_active_ &&
+                                  !ShouldShowKeywordBubble() && !IsDropLite());
     if (magican_verb_chip_->GetVisible()) {
       leading_decorations.AddDecoration(
           vertical_padding, location_height, /*auto_collapse=*/true,
@@ -1654,6 +1672,11 @@ gfx::Rect LocationBarView::GetLocalBoundsWithoutEndcaps() const {
 }
 
 void LocationBarView::RefreshBackground() {
+  if (composer_active_) {
+    // Keep native page actions and permission chips in their existing host.
+    SetBackground(nullptr);
+    return;
+  }
   const double opacity = hover_animation_.GetCurrentValue();
   const bool is_caret_visible =
       GetOmniboxController()->edit_model()->is_caret_visible();
@@ -2712,6 +2735,10 @@ SkColor LocationBarView::GetSecurityChipColor(
 }
 
 bool LocationBarView::ShowPageInfoDialog() {
+  return ShowPageInfoDialogFrom(this);
+}
+
+bool LocationBarView::ShowPageInfoDialogFrom(views::View* anchor) {
   WebContents* contents = GetWebContents();
   if (!contents) {
     return false;
@@ -2725,7 +2752,7 @@ bool LocationBarView::ShowPageInfoDialog() {
   DCHECK(GetWidget());
 
   std::unique_ptr<PageInfoBubbleSpecification> specification =
-      PageInfoBubbleSpecification::Builder(views::BubbleAnchor(this),
+      PageInfoBubbleSpecification::Builder(views::BubbleAnchor(anchor),
                                            GetWidget()->GetNativeWindow(),
                                            contents, entry->GetVirtualURL())
           .AddInitializedCallback(
@@ -2738,7 +2765,9 @@ bool LocationBarView::ShowPageInfoDialog() {
           .Build();
   views::BubbleDialogDelegateView* const bubble =
       PageInfoBubbleView::CreatePageInfoBubble(std::move(specification));
-  bubble->SetHighlightedElement(kLocationIconElementId);
+  if (anchor == this) {
+    bubble->SetHighlightedElement(kLocationIconElementId);
+  }
   bubble->GetWidget()->Show();
   return true;
 }

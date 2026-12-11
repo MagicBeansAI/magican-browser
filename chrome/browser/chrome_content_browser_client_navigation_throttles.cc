@@ -50,6 +50,7 @@
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 #endif
 #include "chrome/browser/ui/web_applications/navigation_capturing_redirection_throttle.h"
@@ -673,6 +674,7 @@ void CreateAndAddChromeThrottlesForNavigation(
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Magican: the menu-bar quick box only ever commits /hud, and the
   // attention window only /attention and /approvals.
+  magican::composer::MaybeAddComposerNavigationThrottle(registry);
   magican::MaybeAddLeftLoomNavigationThrottle(registry);
 #if BUILDFLAG(IS_MAC)
   magican::theme::MaybeAddThemePickerNavigationThrottle(registry);
@@ -715,6 +717,7 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  magican::composer::MaybeAddComposerNavigationThrottle(registry);
   magican::MaybeAddLeftLoomNavigationThrottle(registry);
 #if BUILDFLAG(IS_MAC)
   magican::theme::MaybeAddThemePickerNavigationThrottle(registry);

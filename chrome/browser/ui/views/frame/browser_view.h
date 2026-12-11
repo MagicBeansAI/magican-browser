@@ -110,6 +110,7 @@ class AnimationRunner;
 }  // namespace gfx
 
 namespace magican {
+class ComposerBarView;
 class LeftLoomCoordinator;
 enum class LeftLoomDocumentEvent;
 }
@@ -296,6 +297,10 @@ class BrowserView : public BrowserWindow,
   void OnVerticalTabsPeekOpened();
   std::optional<base::TimeDelta> LeftRailAnimationDuration(bool peek) const;
   views::WebView* left_loom_rail_for_testing() { return left_loom_rail_; }
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  views::WebView* composer_bar_for_testing() const;
+  bool FocusComposerCommand();
+#endif
   void OpenLeftLoomPeekForTesting();
   void MoveLeftRailPointerForTesting(const gfx::Point& point_in_screen);
 
@@ -941,6 +946,12 @@ class BrowserView : public BrowserWindow,
 
   // Returns the BrowserViewLayout.
   BrowserViewLayout* GetBrowserViewLayout() const;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  void OnComposerDocumentReady(bool ready);
+  void UpdateComposerVisibility();
+  void UpdateComposerDock();
+  void ShowComposerPageInfo();
+#endif
   void OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent event);
   bool DismissLeftRailPeekForEscape();
   void ApplyLeftLoomDefault(const GURL& active_url);
@@ -1264,6 +1275,10 @@ class BrowserView : public BrowserWindow,
 
   // The view responsible for housing the contents of the vertical tab strip.
   raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
+  bool composer_ready_ = false;
+#endif
   class LeftLoomInput;
   std::unique_ptr<magican::LeftLoomCoordinator> left_loom_coordinator_;
   std::unique_ptr<LeftLoomInput> left_loom_input_;

@@ -19,6 +19,7 @@
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
@@ -36,6 +37,8 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/pref_names.h"
+#include "chrome/common/url_constants.h"
 #include "components/omnibox/browser/autocomplete_classifier.h"
 #include "components/omnibox/browser/autocomplete_controller.h"
 #include "components/omnibox/browser/autocomplete_controller_config.h"
@@ -44,10 +47,14 @@
 #include "components/omnibox/browser/autocomplete_match_type.h"
 #include "components/omnibox/browser/autocomplete_provider.h"
 #include "components/omnibox/browser/autocomplete_result.h"
+#include "components/prefs/pref_change_registrar.h"
+#include "components/prefs/pref_service.h"
 #include "components/security_state/core/security_state.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/navigation_throttle.h"
+#include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
@@ -74,6 +81,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::WeakPtr<BrowserWindowInterface> browser;
   base::RepeatingCallback<void(bool)> ready;
   base::RepeatingCallback<void(uint32_t)> height;
+  base::RepeatingClosure show_page_info;
   base::RepeatingCallback<bool(mojom::ComposerFocusReason)> focus;
   uint64_t generation = 0;
 
@@ -82,7 +90,8 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   ComposerSession(content::WebContents* contents,
                   BrowserWindowInterface& window,
                   base::RepeatingCallback<void(bool)> ready_callback,
-                  base::RepeatingCallback<void(uint32_t)> height_callback);
+                  base::RepeatingCallback<void(uint32_t)> height_callback,
+                  base::RepeatingClosure page_info_callback);
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
@@ -90,15 +99,66 @@ ComposerSession::ComposerSession(
     content::WebContents* contents,
     BrowserWindowInterface& window,
     base::RepeatingCallback<void(bool)> ready_callback,
-    base::RepeatingCallback<void(uint32_t)> height_callback)
+    base::RepeatingCallback<void(uint32_t)> height_callback,
+    base::RepeatingClosure page_info_callback)
     : content::WebContentsUserData<ComposerSession>(*contents),
       browser(window.GetWeakPtr()),
       ready(std::move(ready_callback)),
-      height(std::move(height_callback)) {}
+      height(std::move(height_callback)),
+      show_page_info(std::move(page_info_callback)) {}
 
 ComposerSession::~ComposerSession() = default;
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(ComposerSession);
+
+class ComposerNavigationThrottle final : public content::NavigationThrottle {
+ public:
+  explicit ComposerNavigationThrottle(
+      content::NavigationThrottleRegistry& registry);
+  ~ComposerNavigationThrottle() override;
+
+ private:
+  ThrottleCheckResult WillStartRequest() override;
+  ThrottleCheckResult WillRedirectRequest() override;
+  ThrottleCheckResult WillCommitWithoutUrlLoader() override;
+  const char* GetNameForLogging() override;
+
+  ThrottleCheckResult CheckNavigation();
+};
+
+ComposerNavigationThrottle::ComposerNavigationThrottle(
+    content::NavigationThrottleRegistry& registry)
+    : NavigationThrottle(registry) {}
+
+ComposerNavigationThrottle::~ComposerNavigationThrottle() = default;
+
+content::NavigationThrottle::ThrottleCheckResult
+ComposerNavigationThrottle::CheckNavigation() {
+  auto* handle = navigation_handle();
+  return handle->IsInPrimaryMainFrame() &&
+                 handle->GetURL().GetWithoutRef() == GURL(kComposerUrl)
+             ? PROCEED
+             : CANCEL_AND_IGNORE;
+}
+
+content::NavigationThrottle::ThrottleCheckResult
+ComposerNavigationThrottle::WillStartRequest() {
+  return CheckNavigation();
+}
+
+content::NavigationThrottle::ThrottleCheckResult
+ComposerNavigationThrottle::WillRedirectRequest() {
+  return CheckNavigation();
+}
+
+content::NavigationThrottle::ThrottleCheckResult
+ComposerNavigationThrottle::WillCommitWithoutUrlLoader() {
+  return CheckNavigation();
+}
+
+const char* ComposerNavigationThrottle::GetNameForLogging() {
+  return "ComposerNavigationThrottle";
+}
 
 ComposerSession* AdmittedSession(content::RenderFrameHost& frame) {
   if (!base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar) ||
@@ -162,6 +222,7 @@ class ComposerDocument final
   void DisconnectClient();
   void SelectionFor(content::RenderFrameHost* frame, std::u16string_view text);
   bool HasUserAction();
+  void OpenMatch(const AutocompleteMatch& match, bool switch_tabs);
 
   void Probe(ProbeCallback reply) override;
   void SetClient(mojo::PendingRemote<mojom::ComposerClient> client) override;
@@ -172,7 +233,10 @@ class ComposerDocument final
   void Reload() override;
   void Stop() override;
   void Suggest(const std::string& text, SuggestCallback reply) override;
+  void ActivateSuggestion(const std::string& url) override;
+  void SetDockAtTop(bool at_top) override;
   void FocusPage() override;
+  void ShowPageInfo() override;
   void ReportHeight(uint32_t css_pixels) override;
 
   void FinishSuggestions();
@@ -200,6 +264,7 @@ class ComposerDocument final
   mojo::Remote<mojom::ComposerClient> client_;
   raw_ptr<TabStripModel> tabs_ = nullptr;
   base::CallbackListSubscription no_ai_subscription_;
+  PrefChangeRegistrar dock_pref_;
   std::unique_ptr<AutocompleteController> autocomplete_;
   base::ScopedObservation<AutocompleteController,
                           AutocompleteController::Observer>
@@ -258,6 +323,10 @@ void ComposerDocument::SetClient(
   }
   no_ai_subscription_ = ObserveNoAiTabChanges(base::BindRepeating(
       &ComposerDocument::OnNoAiChanged, weak_factory_.GetWeakPtr()));
+  dock_pref_.Init(session->browser->GetProfile()->GetPrefs());
+  dock_pref_.Add(prefs::kMagicanComposerAtTop,
+                 base::BindRepeating(&ComposerDocument::PublishState,
+                                     weak_factory_.GetWeakPtr()));
   WatchActiveTab();
   session->ready.Run(true);
 }
@@ -275,6 +344,7 @@ void ComposerDocument::DisconnectClient() {
   }
   Observe(nullptr);
   no_ai_subscription_ = {};
+  dock_pref_.Reset();
   if (suggestion_reply_) {
     std::move(suggestion_reply_).Run({});
   }
@@ -292,7 +362,8 @@ bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
   }
   if (auto* tab = ActiveTab()) {
     auto* frame = tab->GetPrimaryMainFrame();
-    auto* view = frame ? frame->GetView() : nullptr;
+    auto* view =
+        frame && tab->GetFocusedFrame() == frame ? frame->GetView() : nullptr;
     SelectionFor(frame, view ? view->GetSelectedText() : std::u16string());
   }
   client_->OnFocusRequest(reason);
@@ -314,7 +385,9 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
       SecurityFor(*tab), chrome::CanGoBack(tab),
-      tab->GetController().CanGoForward(), tab->IsLoading());
+      tab->GetController().CanGoForward(), tab->IsLoading(),
+      CurrentSession()->browser->GetProfile()->GetPrefs()->GetBoolean(
+          prefs::kMagicanComposerAtTop));
 }
 
 void ComposerDocument::GetState(GetStateCallback reply) {
@@ -356,18 +429,41 @@ void ComposerDocument::Navigate(const std::string& text) {
     return;
   }
   AutocompleteMatch match;
+  const GURL explicit_url(text);
+  if (explicit_url.SchemeIs(chrome::kMagicanScheme) &&
+      !chrome::MagicanAppPathForAlias(explicit_url).empty()) {
+    match.destination_url = explicit_url;
+    OpenMatch(match, /*switch_tabs=*/false);
+    return;
+  }
   classifier->Classify(base::UTF8ToUTF16(text), /*in_keyword_mode=*/false,
                        /*allow_exact_keyword_match=*/true,
                        metrics::OmniboxEventProto::OTHER, &match, nullptr);
+  OpenMatch(match, /*switch_tabs=*/false);
+}
+
+void ComposerDocument::OpenMatch(const AutocompleteMatch& match,
+                                 bool switch_tabs) {
+  auto* session = CurrentSession();
+  if (!session) {
+    return;
+  }
   const GURL url = chrome::PublicMagicanAppUrl(match.destination_url);
   if (!CanNavigate(url)) {
     return;
   }
   NavigateParams params(session->browser.get(), url, match.transition);
   params.user_gesture = true;
-  params.disposition = chrome::IsPlainMagicanFeedTabUrl(url)
-                           ? WindowOpenDisposition::kSingletonTab
-                           : WindowOpenDisposition::kCurrentTab;
+  if (switch_tabs) {
+    params.disposition = WindowOpenDisposition::kSwitchToTab;
+  } else if (chrome::IsPlainMagicanFeedTabUrl(url)) {
+    params.disposition = WindowOpenDisposition::kSingletonTab;
+  } else {
+    params.disposition = WindowOpenDisposition::kCurrentTab;
+  }
+  for (const auto& [name, value] : match.extra_headers) {
+    base::StrAppend(&params.extra_headers, {name, ": ", value, "\r\n"});
+  }
   ::Navigate(&params);
 }
 
@@ -397,10 +493,36 @@ void ComposerDocument::Stop() {
   }
 }
 
+void ComposerDocument::ActivateSuggestion(const std::string& url) {
+  if (!HasUserAction() || !autocomplete_ || !ActiveTab() ||
+      url.size() > kMaxInputBytes) {
+    return;
+  }
+  for (const auto& match : autocomplete_->result()) {
+    if (chrome::PublicMagicanAppUrl(match.destination_url).spec() == url) {
+      OpenMatch(match, match.has_tab_match.value_or(false));
+      return;
+    }
+  }
+}
+
+void ComposerDocument::SetDockAtTop(bool at_top) {
+  if (auto* session = CurrentSession(); session && HasUserAction()) {
+    session->browser->GetProfile()->GetPrefs()->SetBoolean(
+        prefs::kMagicanComposerAtTop, at_top);
+  }
+}
+
 void ComposerDocument::FocusPage() {
   auto* session = CurrentSession();
   if (auto* tab = ActiveTab(); tab && session && session->browser->IsActive()) {
     tab->Focus();
+  }
+}
+
+void ComposerDocument::ShowPageInfo() {
+  if (auto* session = CurrentSession(); session && HasUserAction()) {
+    session->show_page_info.Run();
   }
 }
 
@@ -564,9 +686,20 @@ void ComposerDocument::OnNoAiChanged(
 void RegisterComposerContents(content::WebContents& contents,
                               BrowserWindowInterface& browser,
                               base::RepeatingCallback<void(bool)> ready,
-                              base::RepeatingCallback<void(uint32_t)> height) {
+                              base::RepeatingCallback<void(uint32_t)> height,
+                              base::RepeatingClosure show_page_info) {
   ComposerSession::CreateForWebContents(&contents, browser, std::move(ready),
-                                        std::move(height));
+                                        std::move(height),
+                                        std::move(show_page_info));
+}
+
+void MaybeAddComposerNavigationThrottle(
+    content::NavigationThrottleRegistry& registry) {
+  if (ComposerSession::FromWebContents(
+          registry.GetNavigationHandle().GetWebContents())) {
+    registry.AddThrottle(
+        std::make_unique<ComposerNavigationThrottle>(registry));
+  }
 }
 
 bool RequestComposerFocus(content::WebContents& contents,

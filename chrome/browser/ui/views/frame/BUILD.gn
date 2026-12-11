@@ -789,6 +789,12 @@ source_set("left_loom_web_view") {
 
 source_set("browser_view") {
   sources = [ "browser_view.cc" ]
+  if (is_mac || is_linux) {
+    sources += [
+      "composer_bar_view.cc",
+      "composer_bar_view.h",
+    ]
+  }
   public_deps = [ ":browser_view_header" ]
   deps = [
     ":app_menu_button",
@@ -1064,6 +1070,9 @@ source_set("browser_view") {
       "//chrome/browser/win:jumplist",
       "//ui/native_theme",
     ]
+  }
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/composer" ]
   }
 }
 
