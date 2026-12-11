@@ -121,7 +121,8 @@ bool WebUIContentSettingImageControl::UpdatePermissionDashboard(
 
 std::vector<toolbar_ui_api::mojom::ContentSettingImageStatePtr>
 WebUIContentSettingImageControl::ProcessContentSettingState(
-    content::WebContents* web_contents) {
+    content::WebContents* web_contents,
+    bool allow_ui_effects) {
   std::vector<toolbar_ui_api::mojom::ContentSettingImageStatePtr> state;
   if (!web_contents) {
     return state;
@@ -158,7 +159,7 @@ WebUIContentSettingImageControl::ProcessContentSettingState(
 
         model->AccessibilityWasNotified(web_contents);
       }
-      if (model->ShouldAutoOpenBubble(web_contents)) {
+      if (allow_ui_effects && model->ShouldAutoOpenBubble(web_contents)) {
         auto result = ShowContentSettingsBubbleImpl(model->image_type());
         CHECK(result.has_value()) << result.error()->message;
         model->SetBubbleWasAutoOpened(web_contents);
@@ -267,8 +268,14 @@ WebUIContentSettingImageControl::ShowContentSettingsBubbleImpl(ImageType type) {
   // TODO: crbug.com/500069767 - When we support multiple window types, change
   // this from hard-coded to something that get the right anchor for the
   // current window type.
+  ui::TrackedElement* element = webui_delegate_
+                                    ? webui_delegate_->GetLocationBarElement(
+                                          model->GetElementIdentifier())
+                                    : nullptr;
   views::BubbleAnchor anchor(
-      BrowserElements::From(browser)->GetElement(kLocationBarElementId));
+      element
+          ? element
+          : BrowserElements::From(browser)->GetElement(kLocationBarElementId));
 
   auto bubble_contents = std::make_unique<ContentSettingBubbleContents>(
       std::move(bubble_model), web_contents, anchor,

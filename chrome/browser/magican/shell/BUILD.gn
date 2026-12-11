@@ -197,6 +197,7 @@ source_set("shell") {
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/page_info",
+    "//chrome/browser/ui/views/location_bar",
     "//chrome/common",
     "//chrome/common:magican_features",
     "//chrome/common:magican_ui_origin",

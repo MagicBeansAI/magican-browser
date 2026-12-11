@@ -620,6 +620,20 @@ IconTable::MakeIconTableFetcher() {
   return std::make_unique<IconTableFetcherImpl>(weak_ptr_factory_.GetWeakPtr());
 }
 
+std::string IconTable::RasterizedDataUrl(
+    const toolbar_ui_api::IconHandle& handle) {
+  auto it = registered_icons_.find(handle.HandleId());
+  if (it == registered_icons_.end() || !delegate_->GetColorProvider()) {
+    return {};
+  }
+  const auto& image = it->second->MaybeImageModel();
+  return image && !image->IsEmpty()
+             ? webui::EncodePNGAndMakeDataURI(
+                   image->Rasterize(delegate_->GetColorProvider()),
+                   delegate_->GetScaleFactor())
+             : std::string();
+}
+
 std::vector<toolbar_ui_api::mojom::IconUpdatePtr> IconTable::GetFullState() {
   float scale_factor = delegate_->GetScaleFactor();
   std::vector<toolbar_ui_api::mojom::IconUpdatePtr> icons;

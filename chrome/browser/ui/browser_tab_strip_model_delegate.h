@@ -51,6 +51,9 @@ class BrowserTabStripModelDelegate : public TabStripModelDelegate {
                 bool foreground,
                 std::optional<tab_groups::TabGroupId> group,
                 bool pinned) override;
+  void AddTabFromContextMenu(
+      int index,
+      std::optional<tab_groups::TabGroupId> group) override;
   BrowserWindowInterface* CreateNewStripWithTabs(
       std::vector<NewStripContents> tabs,
       const gfx::Rect& window_bounds,

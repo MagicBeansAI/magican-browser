@@ -57,6 +57,18 @@ constexpr char kInstall[] = R"js(
       activateSuggestion(url) {
         if (typeof url === 'string') invoke('activateSuggestion', url);
       },
+      reportGoAnchors(presentation, anchors) {
+        if (typeof presentation !== 'string' || !Array.isArray(anchors) ||
+            anchors.length > 96) return;
+        invoke('reportGoAnchors', presentation,
+            anchors.flatMap(a => [a.id, a.x, a.y, a.width, a.height]));
+      },
+      activateGoControl(presentation, id, trigger) {
+        invoke('activateGoControl', presentation, id, trigger);
+      },
+      setMode(mode, motion) {
+        invoke('setMode', mode, motion);
+      },
       setDockAtTop(top) {
         if (typeof top === 'boolean') invoke('setDockAtTop', top);
       },
@@ -64,6 +76,17 @@ constexpr char kInstall[] = R"js(
         if (typeof text !== 'string') return Promise.resolve([]);
         return new Promise(resolve => invoke('suggest', text, resolve));
       },
+      editGo(text, start, end, composing, keyword) {
+        return new Promise(resolve =>
+          invoke('editGo', text, start, end, composing, keyword, resolve));
+      },
+      acceptGoMatch(token) {
+        return new Promise(resolve => invoke('acceptGoMatch', token, resolve));
+      },
+      endGoEdit() { invoke('endGoEdit'); },
+      submitGo(text, keyword) { invoke('submitGo', text, keyword); },
+      setGoKeyword(keyword) { invoke('setGoKeyword', keyword); },
+      dragGoSite(presentation) { invoke('dragGoSite', presentation); },
       reportExpanded(expanded) {
         if (panel && typeof expanded === 'boolean') {
           invoke('reportExpanded', expanded);
@@ -253,6 +276,54 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                    v8::Global<v8::Function>(isolate, callback)),
                     std::vector<mojom::ComposerSuggestionPtr>()));
     }
+  } else if (method == "editGo") {
+    std::string text;
+    std::string keyword;
+    uint32_t start;
+    uint32_t end;
+    bool composing;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&text) && args->GetNext(&start) && args->GetNext(&end) &&
+        args->GetNext(&composing) && args->GetNext(&keyword) &&
+        args->GetNext(&callback)) {
+      host_->EditGo(
+          text, start, end, composing, keyword,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveSuggestions,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::vector<mojom::ComposerSuggestionPtr>()));
+    }
+  } else if (method == "acceptGoMatch") {
+    std::string token;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&token) && args->GetNext(&callback)) {
+      host_->AcceptGoMatch(
+          token,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
+    }
+  } else if (method == "submitGo") {
+    std::string text;
+    std::string keyword;
+    if (args->GetNext(&text) && args->GetNext(&keyword)) {
+      host_->SubmitGo(text, keyword);
+    }
+  } else if (method == "setGoKeyword") {
+    std::string keyword;
+    if (args->GetNext(&keyword)) {
+      host_->SetGoKeyword(keyword);
+    }
+  } else if (method == "dragGoSite") {
+    std::string presentation;
+    if (args->GetNext(&presentation)) {
+      host_->DragGoSite(presentation);
+    }
+  } else if (method == "endGoEdit") {
+    host_->EndGoEdit();
   } else if (method == "navigate") {
     std::string text;
     if (args->GetNext(&text)) {
@@ -285,6 +356,59 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&url)) {
       host_->ActivateSuggestion(url);
     }
+  } else if (method == "reportGoAnchors") {
+    std::string presentation;
+    std::vector<uint32_t> values;
+    constexpr size_t kFields = 5;
+    if (!args->GetNext(&presentation) || !args->GetNext(&values) ||
+        values.size() > 96 * kFields || values.size() % kFields != 0) {
+      return;
+    }
+    std::vector<mojom::ComposerGoAnchorPtr> anchors;
+    for (size_t index = 0; index < values.size(); index += kFields) {
+      anchors.push_back(mojom::ComposerGoAnchor::New(
+          values[index], values[index + 1], values[index + 2],
+          values[index + 3], values[index + 4]));
+    }
+    host_->ReportGoAnchors(presentation, std::move(anchors));
+  } else if (method == "activateGoControl") {
+    std::string presentation;
+    std::string trigger;
+    uint32_t id;
+    if (args->GetNext(&presentation) && args->GetNext(&id) &&
+        args->GetNext(&trigger) &&
+        (trigger == "pointer" || trigger == "keyboard")) {
+      host_->ActivateGoControl(presentation, id,
+                               trigger == "pointer"
+                                   ? mojom::ComposerGoTrigger::kPointer
+                                   : mojom::ComposerGoTrigger::kKeyboard);
+    }
+  } else if (method == "setMode") {
+    std::string name;
+    std::string motion_name;
+    if (!args->GetNext(&name) || !args->GetNext(&motion_name)) {
+      return;
+    }
+    using Mode = mojom::ComposerMode;
+    using Motion = mojom::ComposerMotion;
+    Mode mode;
+    if (name == "go") {
+      mode = Mode::kGo;
+    } else if (name == "do") {
+      mode = Mode::kDo;
+    } else if (name == "teach") {
+      mode = Mode::kTeach;
+    } else if (name == "command") {
+      mode = Mode::kCommand;
+    } else if (name == "answer") {
+      mode = Mode::kAnswer;
+    } else {
+      return;
+    }
+    const Motion motion = motion_name == "full"   ? Motion::kFull
+                          : motion_name == "calm" ? Motion::kCalm
+                                                  : Motion::kStill;
+    host_->SetMode(mode, motion);
   } else if (method == "setDockAtTop") {
     bool top;
     if (args->GetNext(&top)) {
@@ -328,20 +452,77 @@ void ComposerBindings::ResolveSuggestions(
     std::vector<mojom::ComposerSuggestionPtr> matches) {
   base::ListValue result;
   for (const auto& match : matches) {
-    result.Append(
-        base::DictValue()
-            .Set("kind", match->kind)
-            .Set("title", match->title)
-            .Set("url", match->url)
-            .Set("hint", match->hint)
-            .Set("fillIntoEdit", match->fill_into_edit)
-            .Set("inlineAutocompletion", match->inline_autocompletion));
+    base::DictValue value;
+    value.Set("kind", match->kind);
+    value.Set("title", match->title);
+    value.Set("url", match->url);
+    value.Set("hint", match->hint);
+    value.Set("fillIntoEdit", match->fill_into_edit);
+    value.Set("inlineAutocompletion", match->inline_autocompletion);
+    value.Set("editToken", match->edit_token);
+    value.Set("keywordHint", match->keyword_hint);
+    result.Append(std::move(value));
   }
   Call(reply, {}, base::Value(std::move(result)));
 }
 
+void ComposerBindings::ResolveAccept(v8::Global<v8::Function> reply,
+                                     bool accepted) {
+  Call(reply, {}, base::Value(accepted));
+}
+
 void ComposerBindings::OnTabState(mojom::ComposerTabStatePtr state) {
   Call(listener_, "tabState", TabState(std::move(state)));
+}
+
+void ComposerBindings::OnGoChrome(mojom::ComposerGoChromePtr chrome) {
+  if (!chrome) {
+    Call(listener_, "goChrome", base::Value());
+    return;
+  }
+  base::ListValue controls;
+  for (const auto& control : chrome->controls) {
+    std::string_view kind;
+    switch (control->kind) {
+      case mojom::ComposerGoControlKind::kSite:
+        kind = "site";
+        break;
+      case mojom::ComposerGoControlKind::kPermission:
+        kind = "permission";
+        break;
+      case mojom::ComposerGoControlKind::kContentSetting:
+        kind = "content-setting";
+        break;
+      case mojom::ComposerGoControlKind::kPageAction:
+        kind = "page-action";
+        break;
+      case mojom::ComposerGoControlKind::kShare:
+        kind = "share";
+        break;
+      case mojom::ComposerGoControlKind::kToolbar:
+        kind = "toolbar";
+        break;
+      case mojom::ComposerGoControlKind::kProfile:
+        kind = "profile";
+        break;
+      case mojom::ComposerGoControlKind::kExtensions:
+        kind = "extensions";
+        break;
+    }
+    base::DictValue item;
+    item.Set("id", static_cast<double>(control->id));
+    item.Set("kind", kind);
+    item.Set("icon", control->icon);
+    item.Set("label", control->label);
+    item.Set("accessibleName", control->accessible_name);
+    item.Set("enabled", control->enabled);
+    item.Set("active", control->active);
+    controls.Append(std::move(item));
+  }
+  base::DictValue snapshot;
+  snapshot.Set("presentationId", chrome->presentation_id);
+  snapshot.Set("controls", std::move(controls));
+  Call(listener_, "goChrome", base::Value(std::move(snapshot)));
 }
 
 void ComposerBindings::OnSelection(const std::optional<std::string>& text) {

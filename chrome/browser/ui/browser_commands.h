@@ -315,6 +315,9 @@ void CloseFind(BrowserWindowInterface* browser);
 void Zoom(BrowserWindowInterface* browser, content::PageZoom zoom);
 void FocusToolbar(BrowserWindowInterface* browser);
 void FocusLocationBar(BrowserWindowInterface* browser);
+// Called after an explicit command or menu action opens a foreground new tab.
+void FocusComposerForNewTab(BrowserWindowInterface* browser,
+                            content::WebContents& contents);
 void FocusSearch(BrowserWindowInterface* browser);
 void FocusAppMenu(BrowserWindowInterface* browser);
 void FocusBookmarksToolbar(BrowserWindowInterface* browser);

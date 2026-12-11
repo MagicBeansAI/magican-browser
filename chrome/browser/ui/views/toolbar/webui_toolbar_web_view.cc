@@ -171,6 +171,11 @@ bool ShouldToolbarControlsAppearInactive(const views::Widget* widget) {
 
 }  // namespace
 
+ui::TrackedElement* WebUIToolbarControlDelegate::GetLocationBarElement(
+    ui::ElementIdentifier id) {
+  return nullptr;
+}
+
 class WebUIToolbarInternalWebView : public views::WebView {
   METADATA_HEADER(WebUIToolbarInternalWebView, views::WebView)
 

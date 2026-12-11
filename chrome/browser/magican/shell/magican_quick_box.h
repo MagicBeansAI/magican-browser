@@ -18,6 +18,7 @@
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "chrome/common/magican/composer.mojom-forward.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/gfx/geometry/rect.h"
@@ -97,8 +98,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
 
   // Called by the file chooser wrapper; an open chooser takes key status
   // from the box, which must not hide it.
-  void OnFileChooserOpened();
-  void OnFileChooserClosed();
+  uint64_t OnFileChooserOpened();
+  void OnFileChooserClosed(uint64_t generation);
 
   // content::WebContentsDelegate:
   content::WebContents* OpenURLFromTab(
@@ -136,9 +137,12 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void CloseContents(content::WebContents* source) override;
   bool HandleKeyboardEvent(content::WebContents* source,
                            const input::NativeWebKeyboardEvent& event) override;
+  bool HandleContextMenu(content::RenderFrameHost& frame,
+                         const content::ContextMenuParams& params) override;
   void RunFileChooser(content::RenderFrameHost* render_frame_host,
                       scoped_refptr<content::FileSelectListener> listener,
                       const blink::mojom::FileChooserParams& params) override;
+  std::optional<gfx::Rect> GetWindowBoundsInScreen() override;
   void RequestMediaAccessPermission(
       content::WebContents* web_contents,
       const content::MediaStreamRequest& request,
@@ -170,6 +174,13 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void OnComposerConnected(bool ready);
   void OnComposerHeight(uint32_t height);
   void OnComposerExpanded(bool expanded);
+  void OnComposerMode(mojom::ComposerMode mode, mojom::ComposerMotion motion);
+  void ResetComposerWidth();
+  void ResizeComposer();
+  void AnimateComposerWidth();
+  void ApplyBounds();
+  void FinishFileChooser(uint64_t generation);
+  int ComposerTargetWidth() const;
   bool ComposerIsInteractive() const;
   void ShowComposerPageInfo(content::WebContents& tab);
   bool IsSurfaceFrame(content::RenderFrameHost* frame) const;
@@ -177,6 +188,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void ClearComposerPresentation();
   void OnHudLoadFailure();
   void HideIfInactive();
+  void OnComposerMenuClosed();
   // The chooser's own flag, or the session's, holds the panel up.
   bool FileChooserBlocksHide() const;
   void LeaveHud(const GURL& url);
@@ -207,6 +219,13 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   bool composer_pending_ = false;
   bool composer_ready_ = false;
   bool composer_expanded_ = false;
+  bool composer_go_ = true;
+  base::TimeDelta composer_resize_duration_;
+  base::TimeTicks composer_resize_start_;
+  base::RepeatingTimer composer_resize_timer_;
+  int composer_resize_from_ = 0;
+  int composer_resize_to_ = 0;
+  int composer_animated_width_ = 0;
   int composer_height_ = 0;
   gfx::Rect composer_work_area_;
   base::WeakPtr<BrowserWindowInterface> composer_target_;
@@ -214,6 +233,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   uint64_t show_generation_ = 0;
   base::OnceClosure on_load_failure_;
   bool file_chooser_open_ = false;
+  uint64_t file_chooser_generation_ = 0;
   raw_ptr<HudSession> hud_session_ = nullptr;
   // When the box last hid itself on losing key status.
   base::TimeTicks last_auto_hide_;

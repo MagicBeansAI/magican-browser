@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
@@ -86,6 +87,9 @@ class IconTable {
   // Creates an IconTableFetcher for `this`. Only one of these should be
   // active at once due to statefullness of the TakePendingUpdates() API.
   std::unique_ptr<toolbar_ui_api::IconTableFetcher> MakeIconTableFetcher();
+
+  // Return a renderer-safe PNG for a native model registered in this table.
+  std::string RasterizedDataUrl(const toolbar_ui_api::IconHandle& handle);
 
   // Gets the entire state of the current icon table.
   std::vector<toolbar_ui_api::mojom::IconUpdatePtr> GetFullState();

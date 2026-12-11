@@ -68,6 +68,8 @@ class WebUIToolbarExtensionsContainer
   bool ShowToolbarActionPopupForAPICall(const std::string& action_id,
                                         ShowPopupCallback callback) override;
   void ToggleExtensionsMenu() override;
+  bool CanToggleExtensionsMenuAt() const override;
+  void ToggleExtensionsMenuAt(views::BubbleAnchor anchor) override;
   bool HasAnyExtensions() const override;
   void ShowPinnedByDefaultIPH(const std::string& extension_id) override;
 

@@ -11,11 +11,65 @@ enum ComposerSecurity {
   kDangerous,
 };
 
+enum ComposerMode {
+  kGo,
+  kDo,
+  kTeach,
+  kCommand,
+  kAnswer,
+};
+
+enum ComposerMotion {
+  kFull,
+  kCalm,
+  kStill,
+};
+
 enum ComposerFocusReason {
   kAddress,
   kCommand,
   kSummon,
   kDismiss,
+};
+
+enum ComposerGoControlKind {
+  kSite,
+  kPermission,
+  kContentSetting,
+  kPageAction,
+  kShare,
+  kToolbar,
+  kProfile,
+  kExtensions,
+};
+
+enum ComposerGoTrigger {
+  kPointer,
+  kKeyboard,
+};
+
+struct ComposerGoControl {
+  uint32 id;
+  ComposerGoControlKind kind;
+  // Browser-rendered icon; only PNG data URLs are exposed to the document.
+  string icon;
+  string label;
+  string accessible_name;
+  bool enabled;
+  bool active;
+};
+
+struct ComposerGoChrome {
+  string presentation_id;
+  array<ComposerGoControl> controls;
+};
+
+struct ComposerGoAnchor {
+  uint32 id;
+  uint32 x;
+  uint32 y;
+  uint32 width;
+  uint32 height;
 };
 
 struct ComposerTabState {
@@ -38,6 +92,8 @@ struct ComposerSuggestion {
   string hint;
   string fill_into_edit;
   string inline_autocompletion;
+  string edit_token;
+  string keyword_hint;
 };
 
 // This connection represents the native window that owns the receiving
@@ -47,6 +103,7 @@ interface ComposerClient {
   // Plain text of the active primary page's selection, up to 2 KiB.
   // A null selection also clears the earlier value when the tab changes.
   OnSelection(string? text);
+  OnGoChrome(ComposerGoChrome? chrome);
   OnFocusRequest(ComposerFocusReason reason);
 };
 
@@ -65,7 +122,17 @@ interface ComposerHost {
   Stop();
   Suggest(string text) => (array<ComposerSuggestion> matches);
   ActivateSuggestion(string url);
+  EditGo(string text, uint32 selection_start, uint32 selection_end,
+         bool composing, string keyword) => (array<ComposerSuggestion> matches);
+  AcceptGoMatch(string edit_token) => (bool accepted);
+  EndGoEdit();
+  SubmitGo(string text, string keyword);
+  SetGoKeyword(string keyword);
+  DragGoSite(string presentation_id);
   SetDockAtTop(bool at_top);
+  SetMode(ComposerMode mode, ComposerMotion motion);
+  ReportGoAnchors(string presentation_id, array<ComposerGoAnchor> anchors);
+  ActivateGoControl(string presentation_id, uint32 id, ComposerGoTrigger trigger);
   FocusPage();
   ShowPageInfo();
   // The browser clamps the requested height to the available dock area.

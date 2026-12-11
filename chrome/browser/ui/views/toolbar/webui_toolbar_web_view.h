@@ -145,6 +145,7 @@ class WebUIToolbarControlDelegate {
 
   // Read the latest state.
   virtual const toolbar_ui_api::mojom::ToolbarState& GetState() const = 0;
+  virtual ui::TrackedElement* GetLocationBarElement(ui::ElementIdentifier id);
 };
 
 // A view that displays one or more adjacent controls on the toolbar as a single

@@ -11,6 +11,7 @@
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/views/location_bar/composer_go_chrome.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "content/public/browser/navigation_handle.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
@@ -37,9 +38,14 @@ ComposerBarView::ComposerBarView(BrowserWindowInterface& browser,
       base::BindRepeating(&ComposerBarView::ResizeForContent,
                           weak_factory_.GetWeakPtr()),
       std::move(show_page_info));
+  composer::SetGoChrome(*web_contents(), composer::CreateGoChrome(*this));
 }
 
-ComposerBarView::~ComposerBarView() = default;
+ComposerBarView::~ComposerBarView() {
+  if (web_contents()) {
+    composer::SetGoChrome(*web_contents(), nullptr);
+  }
+}
 
 void ComposerBarView::Load() {
   LoadInitialURL(GURL(composer::kComposerUrl));
@@ -63,6 +69,12 @@ void ComposerBarView::DidFinishNavigation(
        navigation->GetURL().GetWithoutRef() != GURL(composer::kComposerUrl))) {
     ready_.Run(false);
   }
+}
+
+bool ComposerBarView::HandleContextMenu(
+    content::RenderFrameHost& frame,
+    const content::ContextMenuParams& params) {
+  return composer::HandleGoContextMenu(frame, params);
 }
 
 void ComposerBarView::PrimaryMainFrameRenderProcessGone(

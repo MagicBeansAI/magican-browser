@@ -82,13 +82,6 @@ namespace {
 // dialog without occlusion risk (See crbug.com/479258455).
 constexpr gfx::Size kMinFileChooserWindowSize(400, 300);
 
-gfx::Size GetMinFileChooserWindowSize() {
-  if (!base::FeatureList::IsEnabled(features::kFileChooserMinWindowSize)) {
-    return gfx::Size();
-  }
-  return kMinFileChooserWindowSize;
-}
-
 void LogFileChooserWindowTooSmallDetails(content::WebContents* web_contents) {
   if (!web_contents) {
     return;
@@ -666,6 +659,15 @@ void FileSelectHelper::RunFileChooser(
                                      params.Clone());
 }
 
+#if !BUILDFLAG(IS_ANDROID)
+// static
+gfx::Size FileSelectHelper::GetMinimumWindowSize() {
+  return base::FeatureList::IsEnabled(features::kFileChooserMinWindowSize)
+             ? kMinFileChooserWindowSize
+             : gfx::Size();
+}
+#endif
+
 // static
 void FileSelectHelper::EnumerateDirectory(
     content::WebContents* tab,
@@ -784,7 +786,7 @@ void FileSelectHelper::RunFileChooserOnUIThread(
                                       : web_contents_->GetPrimaryMainFrame();
   web_contents_based_canceller_ = content::WebContentsBasedCanceller::Create(
       rfh, content::WebContentsBasedCanceller::CancelCondition::kWindowSize,
-      GetMinFileChooserWindowSize());
+      GetMinimumWindowSize());
   LogFileChooserSuppressedByWindowSize(
       web_contents_, /*suppressed=*/!web_contents_based_canceller_);
   if (!web_contents_based_canceller_) {
@@ -909,7 +911,7 @@ void FileSelectHelper::EnumerateDirectoryImpl(
   web_contents_based_canceller_ = content::WebContentsBasedCanceller::Create(
       web_contents_->GetPrimaryMainFrame(),
       content::WebContentsBasedCanceller::CancelCondition::kWindowSize,
-      GetMinFileChooserWindowSize());
+      GetMinimumWindowSize());
   LogFileChooserSuppressedByWindowSize(
       web_contents_, /*suppressed=*/!web_contents_based_canceller_);
   if (!web_contents_based_canceller_) {

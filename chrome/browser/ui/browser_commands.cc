@@ -1413,8 +1413,13 @@ content::WebContents& NewTab(BrowserWindowInterface* browser,
 
   if (WindowFeatureController::From(browser)->SupportsWindowFeature(
           WindowFeatureController::WindowFeature::kFeatureTabStrip)) {
-    return *AddAndReturnTabAt(browser, GURL(), -1, /*foreground=*/true,
-                              std::nullopt, /*pinned=*/false, window_action);
+    auto* contents =
+        AddAndReturnTabAt(browser, GURL(), -1, /*foreground=*/true,
+                          std::nullopt, /*pinned=*/false, window_action);
+    if (contents && context != NewTabTypes::kNoUserAction) {
+      FocusComposerForNewTab(browser, *contents);
+    }
+    return *contents;
   }
 
   ScopedTabbedBrowserDisplayer displayer(browser->GetProfile());
@@ -1428,6 +1433,9 @@ content::WebContents& NewTab(BrowserWindowInterface* browser,
   // window was not active, so we have to do it explicitly.
   // See http://crbug.com/41270207.
   displayer_browser->GetTabStripModel()->GetActiveWebContents()->RestoreFocus();
+  if (contents && context != NewTabTypes::kNoUserAction) {
+    FocusComposerForNewTab(displayer_browser, *contents);
+  }
 
   return *contents;
 }
@@ -2721,6 +2729,15 @@ void FocusLocationBar(BrowserWindowInterface* browser) {
   base::RecordAction(UserMetricsAction("FocusLocation"));
   BrowserWindow::FromBrowser(browser)->SetFocusToLocationBar(true);
   ActivateWindowAfterFocusCommand(browser);
+}
+
+void FocusComposerForNewTab(BrowserWindowInterface* browser,
+                            content::WebContents& contents) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (auto* view = BrowserView::GetBrowserViewForBrowser(browser)) {
+    view->FocusComposerForNewTab(contents);
+  }
+#endif
 }
 
 void FocusSearch(BrowserWindowInterface* browser) {

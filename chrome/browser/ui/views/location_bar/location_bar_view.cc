@@ -647,6 +647,9 @@ void LocationBarView::Init() {
         base::BindRepeating(&LocationBarView::OnDoorsPressed,
                             base::Unretained(this)),
         u"Doors"));
+    // This fallback can paint before Loom is ready, while Composer leaves
+    // the native location-bar layer transparent.
+    doors_button_->SetTextSubpixelRenderingEnabled(false);
     doors_button_->SetID(magican::kDoorsButtonViewId);
     doors_button_->GetViewAccessibility().SetName(u"Doors");
   }
@@ -857,6 +860,13 @@ void LocationBarView::SetComposerActive(bool active) {
   omnibox_view_->SetVisible(!active);
   RefreshBackground();
   PreferredSizeChanged();
+}
+
+void LocationBarView::SetComposerPageControls(bool visible) {
+  if (composer_page_controls_ != visible) {
+    composer_page_controls_ = visible;
+    InvalidateLayout();
+  }
 }
 
 void LocationBarView::Revert() {
@@ -1080,15 +1090,26 @@ void LocationBarView::Layout(PassKey) {
   // label/chip.
   const double kLeadingDecorationMaxFraction = 0.5;
 
+  const bool projected_chrome = composer_active_ && composer_page_controls_;
   const bool show_overriding_permission_chip =
-      permission_dashboard_view_->GetVisible() && !ShouldShowKeywordBubble();
+      !projected_chrome && permission_dashboard_view_->GetVisible() &&
+      !ShouldShowKeywordBubble();
+  if (projected_chrome) {
+    permission_dashboard_view_->SetBoundsRect(gfx::Rect());
+    page_action_container_->SetBoundsRect(gfx::Rect());
+    for (ContentSettingImageView* view : content_setting_views_) {
+      view->SetBoundsRect(gfx::Rect());
+    }
+  }
   if (show_overriding_permission_chip) {
     leading_decorations.AddDecoration(vertical_padding, location_height, false,
                                       0, /*intra_item_padding=*/0, icon_left,
                                       permission_dashboard_view_);
   }
 
-  if (ShouldShowKeywordBubble()) {
+  if (projected_chrome) {
+    location_icon_view_->SetVisible(false);
+  } else if (ShouldShowKeywordBubble()) {
     location_icon_view_->SetVisible(false);
     leading_decorations.AddDecoration(
         vertical_padding, location_height, false, kLeadingDecorationMaxFraction,
@@ -1157,7 +1178,7 @@ void LocationBarView::Layout(PassKey) {
     }
   };
 
-  if (features::IsPageActionsElevatedToolbarEnabled()) {
+  if (!projected_chrome && features::IsPageActionsElevatedToolbarEnabled()) {
     if (page_action_container_ && page_action_container_->GetVisible()) {
       const bool is_capsule_active = page_action_container_->IsCapsuleActive();
       const int capsule_height =
@@ -1174,7 +1195,7 @@ void LocationBarView::Layout(PassKey) {
           /*auto_collapse=*/false, /*max_fraction=*/0,
           /*intra_item_padding=*/0, edge_padding, page_action_container_);
     }
-  } else {
+  } else if (!projected_chrome) {
     // When the AIM page action is shown as the right-most page action in the
     // location bar, it should be positioned flush against the right edge of the
     // location bar.
@@ -1194,11 +1215,12 @@ void LocationBarView::Layout(PassKey) {
   }
   add_trailing_decoration(ai_mode_hint_label_, /*intra_item_padding=*/0,
                           /*edge_padding=*/trailing_decorations_edge_padding);
-  for (ContentSettingImageView* view :
-       std::views::reverse(content_setting_views_)) {
-    int intra_item_padding = kContentSettingIntraItemPadding;
-    add_trailing_decoration(view, intra_item_padding,
-                            /*edge_padding=*/trailing_decorations_edge_padding);
+  if (!projected_chrome) {
+    for (ContentSettingImageView* view :
+         std::views::reverse(content_setting_views_)) {
+      add_trailing_decoration(view, kContentSettingIntraItemPadding,
+                              trailing_decorations_edge_padding);
+    }
   }
 
   add_trailing_decoration(clear_all_button_, /*intra_item_padding=*/0,

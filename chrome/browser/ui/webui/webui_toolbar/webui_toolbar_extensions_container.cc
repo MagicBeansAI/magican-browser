@@ -297,6 +297,15 @@ bool WebUIToolbarExtensionsContainer::ShowToolbarActionPopupForAPICall(
 }
 
 void WebUIToolbarExtensionsContainer::ToggleExtensionsMenu() {
+  ToggleExtensionsMenuAt(views::BubbleAnchor(GetExtensionsMenuButtonAnchor()));
+}
+
+bool WebUIToolbarExtensionsContainer::CanToggleExtensionsMenuAt() const {
+  return HasAnyExtensions();
+}
+
+void WebUIToolbarExtensionsContainer::ToggleExtensionsMenuAt(
+    views::BubbleAnchor anchor) {
   if (extensions_menu_coordinator_ &&
       extensions_menu_coordinator_->IsShowing()) {
     extensions_menu_coordinator_->Hide();
@@ -307,12 +316,9 @@ void WebUIToolbarExtensionsContainer::ToggleExtensionsMenu() {
   }
 
   if (extensions_menu_coordinator_) {
-    extensions_menu_coordinator_->Show(
-        views::BubbleAnchor(GetExtensionsMenuButtonAnchor()), this);
+    extensions_menu_coordinator_->Show(anchor, this);
   } else {
-    ExtensionsMenuView::ShowBubble(
-        views::BubbleAnchor(GetExtensionsMenuButtonAnchor()), &browser_.get(),
-        this, this);
+    ExtensionsMenuView::ShowBubble(anchor, &browser_.get(), this, this);
   }
 }
 

@@ -90,6 +90,7 @@ class WebUIPermissionChip : public PermissionChipInterface {
   toolbar_ui_api::mojom::PermissionChipStatePtr GetState() const;
 
   uint32_t state_token() const { return state_token_; }
+  const gfx::VectorIcon* GetVectorIcon() const { return vector_icon_; }
 
  private:
   friend class WebUIPermissionChipTest;
@@ -126,6 +127,7 @@ class WebUIPermissionChip : public PermissionChipInterface {
   uint32_t state_token_ = 1;
   bool is_visible_ = false;
   std::string icon_name_;
+  raw_ptr<const gfx::VectorIcon> vector_icon_ = nullptr;
   std::u16string message_;
   std::u16string tooltip_;
   PermissionChipTheme theme_ = PermissionChipTheme::kNormalVisibility;
