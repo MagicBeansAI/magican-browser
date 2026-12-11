@@ -139,6 +139,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void RunFileChooser(content::RenderFrameHost* render_frame_host,
                       scoped_refptr<content::FileSelectListener> listener,
                       const blink::mojom::FileChooserParams& params) override;
+  std::optional<gfx::Rect> GetWindowBoundsInScreen() override;
   void RequestMediaAccessPermission(
       content::WebContents* web_contents,
       const content::MediaStreamRequest& request,
@@ -179,6 +180,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void HideIfInactive();
   // The chooser's own flag, or the session's, holds the panel up.
   bool FileChooserBlocksHide() const;
+  void FinishFileChooser();
   void LeaveHud(const GURL& url);
   void ResetWebContents();
   // True for /hud at the packaged origin or an HTTP(S) preview.

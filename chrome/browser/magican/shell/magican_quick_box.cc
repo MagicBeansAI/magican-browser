@@ -12,6 +12,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
+#include "base/logging.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
@@ -117,6 +118,7 @@ class QuickBoxFileSelectListener : public content::FileSelectListener {
   }
 
   void FileSelectionCanceled() override {
+    VLOG(1) << "Quick box file chooser canceled: dialog_canceled";
     MarkClosed();
     inner_->FileSelectionCanceled();
   }
@@ -353,12 +355,31 @@ void MagicanQuickBox::OnFileChooserOpened() {
   if (hud_session_) {
     hud_session_->SetFilePickerOpen(HudScope::Desktop(), true);
   }
+  if (composer_mode_ && IsShowing()) {
+    widget_->SetBounds(ComputeBounds());
+  }
 }
 
 void MagicanQuickBox::OnFileChooserClosed() {
+  if (composer_mode_ && IsShowing()) {
+    // FileSelectHelper unregisters its resize canceller after notifying the
+    // listener. Shrinking the host inside the callback could cancel the run
+    // that just selected a file.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&MagicanQuickBox::FinishFileChooser,
+                                  weak_factory_.GetWeakPtr()));
+    return;
+  }
+  FinishFileChooser();
+}
+
+void MagicanQuickBox::FinishFileChooser() {
   file_chooser_open_ = false;
   if (hud_session_) {
     hud_session_->SetFilePickerOpen(HudScope::Desktop(), false);
+  }
+  if (composer_mode_ && IsShowing()) {
+    widget_->SetBounds(ComputeBounds());
   }
 }
 
@@ -479,8 +500,26 @@ void MagicanQuickBox::RunFileChooser(
     content::RenderFrameHost* render_frame_host,
     scoped_refptr<content::FileSelectListener> listener,
     const blink::mojom::FileChooserParams& params) {
-  if (composer_mode_ &&
-      (!ComposerIsInteractive() || !IsSurfaceFrame(render_frame_host))) {
+  const char* refusal = nullptr;
+  if (composer_mode_) {
+    if (!IsSurfaceFrame(render_frame_host)) {
+      refusal = "frame_refused";
+    } else if (!ComposerIsInteractive()) {
+      refusal = "panel_inactive";
+    } else if (file_chooser_open_) {
+      refusal = "chooser_already_open";
+    } else {
+      const gfx::Size minimum = FileSelectHelper::GetMinimumWindowSize();
+      const gfx::Rect work_area =
+          composer_work_area_.IsEmpty() ? CursorWorkArea() : composer_work_area_;
+      if (work_area.width() < minimum.width() ||
+          work_area.height() < minimum.height()) {
+        refusal = "work_area_too_small";
+      }
+    }
+  }
+  if (refusal) {
+    VLOG(1) << "Composer file chooser canceled: " << refusal;
     listener->FileSelectionCanceled();
     return;
   }
@@ -489,6 +528,12 @@ void MagicanQuickBox::RunFileChooser(
       base::MakeRefCounted<QuickBoxFileSelectListener>(
           weak_factory_.GetWeakPtr(), std::move(listener)),
       params);
+}
+
+std::optional<gfx::Rect> MagicanQuickBox::GetWindowBoundsInScreen() {
+  return composer_mode_ && IsShowing()
+             ? std::optional(widget_->GetWindowBoundsInScreen())
+             : std::nullopt;
 }
 
 void MagicanQuickBox::RequestMediaAccessPermission(
@@ -943,6 +988,14 @@ gfx::Rect MagicanQuickBox::ComputeBounds() const {
   bounds.set_origin(gfx::Point(work_area.x() + (work_area.width() - width) / 2,
                                work_area.y() +
                                    (work_area.height() - height) / 2));
+  if (composer_mode_ && file_chooser_open_) {
+    const gfx::Size minimum = FileSelectHelper::GetMinimumWindowSize();
+    // Leave room for the chooser below the existing card. Preserve the
+    // card's location when the work area can fit the larger window there.
+    bounds.set_width(std::max(bounds.width(), minimum.width()));
+    bounds.set_height(std::max(bounds.height(), minimum.height()));
+    bounds.AdjustToFit(work_area);
+  }
   return bounds;
 }
 

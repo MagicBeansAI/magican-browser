@@ -22,6 +22,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "net/base/directory_lister.h"
 #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
 
 #if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)
@@ -72,6 +73,12 @@ class FileSelectHelper : public base::RefCountedThreadSafe<
       content::RenderFrameHost* render_frame_host,
       scoped_refptr<content::FileSelectListener> listener,
       const blink::mojom::FileChooserParams& params);
+
+#if !BUILDFLAG(IS_ANDROID)
+  // Minimum actual top-level window size for renderer file choosers.
+  // An empty size means the size check is disabled.
+  static gfx::Size GetMinimumWindowSize();
+#endif
 
   // Enumerates all the files in directory.
   static void EnumerateDirectory(
