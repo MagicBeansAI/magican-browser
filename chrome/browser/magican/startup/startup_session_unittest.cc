@@ -529,6 +529,34 @@ TEST_F(FeedFirstSessionTest, EmptyInstallationAndForgottenProfileDoNotGrant) {
   EXPECT_EQ(SavedTitle(Context()), "");
 }
 
+TEST_F(FeedFirstSessionTest, OtherAppPagesReadOnlyTheLoomReservation) {
+  EXPECT_EQ(ClassifyFeedRead(Doc("/home"), true), FeedReadKind::kSession);
+  EXPECT_EQ(ClassifyFeedRead(Doc("/feed"), true), FeedReadKind::kSession);
+  EXPECT_EQ(ClassifyFeedRead(Doc("/work"), true), FeedReadKind::kReservation);
+  EXPECT_EQ(ClassifyFeedRead(Doc("/thread"), true), FeedReadKind::kReservation);
+  EXPECT_EQ(ClassifyFeedRead(Doc("/settings"), true), FeedReadKind::kReservation);
+  auto denied = Doc("/work");
+  denied.off_the_record = true;
+  EXPECT_EQ(ClassifyFeedRead(denied, true), FeedReadKind::kDenied);
+  auto foreign = Doc("/work", "https://example.invalid");
+  EXPECT_EQ(ClassifyFeedRead(foreign, true), FeedReadKind::kDenied);
+  EXPECT_TRUE(session_->ContextJson(Doc("/work"), true, Now()).empty());
+
+  const auto reserved =
+      base::JSONReader::ReadDict(LoomReservationJson(true), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(reserved);
+  EXPECT_TRUE(reserved->FindBool("nativeLeftLoom").value_or(false));
+  EXPECT_EQ(reserved->Find("scope"), nullptr);
+  EXPECT_EQ(reserved->Find("saved"), nullptr);
+  EXPECT_EQ(reserved->Find("authority"), nullptr);
+  EXPECT_EQ(reserved->Find("mode"), nullptr);
+
+  const auto open =
+      base::JSONReader::ReadDict(LoomReservationJson(false), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(open);
+  EXPECT_FALSE(open->FindBool("nativeLeftLoom").value_or(true));
+}
+
 TEST_F(FeedFirstSessionTest, LeftLoomReservationComesFromTheReadingDocument) {
   auto with_loom = Doc();
   with_loom.native_left_loom = true;

@@ -226,6 +226,22 @@ bool IsFeedFirstDocument(const StartupDocument& document, bool allow_dev) {
   return chrome::IsMagicanFeedFirstUrl(DocumentUrl(document), allow_dev);
 }
 
+FeedReadKind ClassifyFeedRead(const StartupDocument& document, bool allow_dev) {
+  if (IsFeedFirstDocument(document, allow_dev)) {
+    return FeedReadKind::kSession;
+  }
+  if (IsStartupSurface(document, allow_dev)) {
+    return FeedReadKind::kReservation;
+  }
+  return FeedReadKind::kDenied;
+}
+
+std::string LoomReservationJson(bool reserved) {
+  base::DictValue root;
+  root.Set("nativeLeftLoom", reserved);
+  return base::WriteJson(root).value_or(std::string());
+}
+
 namespace {
 
 bool IsLowerHex(std::string_view value, size_t exact) {

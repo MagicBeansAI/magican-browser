@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -11,7 +13,9 @@
 #include "base/functional/bind.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
+#include "base/strings/escape.h"
 #include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -87,6 +91,20 @@ class LeftLoomWebView : public views::WebView {
       return;
     }
     std::string_view fragment = handle->GetURL().ref();
+    // #open/<path> shows that app page in the current app tab. A repeat uses
+    // #open-again/ so the same path is a new same-document navigation.
+    if (fragment.starts_with("open/") || fragment.starts_with("open-again/")) {
+      const auto slash = fragment.find('/');
+      const std::string path = base::UnescapeURLComponent(
+          fragment.substr(slash + 1),
+          base::UnescapeRule::NORMAL | base::UnescapeRule::SPACES |
+              base::UnescapeRule::PATH_SEPARATORS |
+              base::UnescapeRule::URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS);
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenAppPage,
+                                    weak_factory_.GetWeakPtr(), path));
+      return;
+    }
     if (fragment.ends_with("-again")) {
       fragment.remove_suffix(6);
     }
@@ -112,6 +130,11 @@ class LeftLoomWebView : public views::WebView {
       on_event_.Run(LeftLoomDocumentEvent::kToggle);
     } else if (fragment == "unavailable") {
       on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
+    } else if (fragment == "search") {
+      // Posted so the side panel load is not nested in this navigation.
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenConversationSearch,
+                                    weak_factory_.GetWeakPtr()));
     }
   }
 
@@ -168,6 +191,44 @@ class LeftLoomWebView : public views::WebView {
   }
 
  private:
+  void OpenAppPage(const std::string& path) {
+    if (!web_contents() ||
+        !IsLoomDocument(web_contents()->GetLastCommittedURL())) {
+      return;
+    }
+    if (path.empty() || path.front() != '/' || path.starts_with("//") ||
+        path.find('\\') != std::string::npos) {
+      return;
+    }
+    const GURL url = chrome::GetMagicanUiOrigin().Resolve(path);
+    if (!url.is_valid() || url.has_username() || url.has_password() ||
+        !chrome::IsPackagedMagicanUiUrl(url) || IsLoomDocument(url)) {
+      return;
+    }
+    NavigateParams params(&*browser_, url, ui::PAGE_TRANSITION_LINK);
+    params.user_gesture = true;
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    if (TabStripModel* tabs = browser_->GetTabStripModel()) {
+      if (content::WebContents* active = tabs->GetActiveWebContents()) {
+        // Reuse the app tab the sidebar used to navigate. A web page stays.
+        if (chrome::IsPackagedMagicanUiUrl(active->GetLastCommittedURL())) {
+          params.disposition = WindowOpenDisposition::kCurrentTab;
+        }
+      }
+    }
+    ::Navigate(&params);
+  }
+
+  void OpenConversationSearch() {
+    if (!web_contents() ||
+        !IsLoomDocument(web_contents()->GetLastCommittedURL())) {
+      return;
+    }
+    if (auto* panel = MagicanSidePanelCoordinator::From(&*browser_)) {
+      panel->ShowConversationSearch();
+    }
+  }
+
   bool MaybeOpenInBrowser(content::WebContents* source,
                           const GURL& url,
                           bool user_gesture) {

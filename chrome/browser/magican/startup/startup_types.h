@@ -174,6 +174,15 @@ bool IsStartupSurface(const StartupDocument& document, bool allow_dev);
 // Surface plus /home or /feed and none of the blocked query keys.
 bool IsFeedFirstDocument(const StartupDocument& document, bool allow_dev);
 
+// What Read may return. kSession is the full startup context. kReservation
+// is only the window's Left Loom bit. kDenied is an empty string.
+enum class FeedReadKind { kDenied, kReservation, kSession };
+
+FeedReadKind ClassifyFeedRead(const StartupDocument& document, bool allow_dev);
+
+// {"nativeLeftLoom":true|false}. No scope, grant, or saved projection.
+std::string LoomReservationJson(bool reserved);
+
 // The grant object, or the HTTP body `{"grant": ...}`. A JSON null grant
 // is withheld. Disagreeing camelCase and snake_case values are malformed.
 GrantBody ParseGrantBody(std::string_view json);

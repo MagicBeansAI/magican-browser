@@ -235,10 +235,15 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void RenderFrameDeleted(content::RenderFrameHost* render_frame_host) override;
   void WebContentsDestroyed() override;
 
-  // Doors, trusted Work or Power only. Shows this panel on /loom. This is the
-  // one caller that replaces a committed Thread or /side-panel. A Doors
-  // document that has not reached that response does not call it.
+  // Doors, trusted Work or Power only. When this window's Left Loom can
+  // show, expands that rail and does not load /loom here. Otherwise shows
+  // this panel on /loom. A Doors document that has not reached that response
+  // does not call it.
   void FocusLoom();
+
+  // The Left Loom's "Search conversation history" opens this panel on
+  // /search. Posted from that document; never called inside its navigation.
+  void ShowConversationSearch();
 
   GURL CommittedPanelUrlForTesting() const;
 
@@ -252,7 +257,13 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
 
   GURL BuildSidePanelUrl(std::string_view fragment) const;
   GURL LoomUrl() const;
+  GURL SearchUrl() const;
   void LoadLoom();
+  void LoadSearch();
+  // A committed /loom, or a #focus-left-loom request, opens the Left Loom
+  // when that rail is reserved. Posted, never called from inside
+  // DidFinishNavigation.
+  void SteerPanelLoomToLeftRail();
   std::string CurrentTabFragment() const;
   void UpdateTabFragment();
   void ClearPendingPush();
@@ -351,6 +362,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // Set by FocusLoom until the panel document is /loom. CreateMagicanWebView
   // reads it when the panel is not up yet.
   bool focus_loom_ = false;
+  // Set by ShowConversationSearch until the panel document is /search.
+  bool focus_search_ = false;
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};
 };
 

@@ -207,20 +207,26 @@ class FeedFirstDocument final
 
   void Read(ReadCallback reply) override {
     StartupDocument document = Current();
-    if (!IsFeedFirstDocument(document, AllowDevOrigin())) {
+    const bool allow_dev = AllowDevOrigin();
+    const FeedReadKind kind = ClassifyFeedRead(document, allow_dev);
+    if (kind == FeedReadKind::kDenied) {
       std::move(reply).Run(std::string());
       return;
     }
-    if (document.origin == chrome::kPackagedMagicanUiOrigin) {
-      if (auto* contents =
-              content::WebContents::FromRenderFrameHost(&render_frame_host())) {
-        const auto* window =
-            BrowserWindow::FindBrowserWindowWithWebContents(contents);
-        document.native_left_loom = window && window->IsLeftLoomRailReserved();
-      }
+    // The same window bit the Feed puts on its startup context. Other
+    // admitted app pages get only this bit, not the session.
+    if (auto* contents =
+            content::WebContents::FromRenderFrameHost(&render_frame_host())) {
+      const auto* window =
+          BrowserWindow::FindBrowserWindowWithWebContents(contents);
+      document.native_left_loom = window && window->IsLeftLoomRailReserved();
     }
-    std::move(reply).Run(GetStartupSession().ContextJson(
-        document, AllowDevOrigin(), base::Time::Now()));
+    if (kind == FeedReadKind::kReservation) {
+      std::move(reply).Run(LoomReservationJson(document.native_left_loom));
+      return;
+    }
+    std::move(reply).Run(
+        GetStartupSession().ContextJson(document, allow_dev, base::Time::Now()));
   }
 
   void AllowsSaved(const std::string& authority,
