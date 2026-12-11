@@ -58,7 +58,7 @@ class TabStripRegionView : public views::AccessiblePaneView,
   // -- Life Time Management --
   virtual void InitializeTabStrip() = 0;
   virtual void ResetTabStrip() = 0;
-  virtual int MagicanUpperDeckHeight(int available_width) { return 0; }
+  virtual int MagicanUpperDeckHeight(int available_width);
 
   // -- View State Queries --
   virtual bool IsTabStripEditable() const = 0;

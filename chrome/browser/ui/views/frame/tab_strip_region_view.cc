@@ -20,6 +20,10 @@ int TabStripRegionView::MagicanDeckHeightAt(base::TimeTicks now) const {
                                fraction * (2.0 - fraction)));
 }
 
+int TabStripRegionView::MagicanUpperDeckHeight(int available_width) {
+  return 0;
+}
+
 int TabStripRegionView::AnimateMagicanUpperDeckHeight(
     int target,
     base::TimeDelta duration) {
