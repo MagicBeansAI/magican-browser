@@ -61,6 +61,7 @@
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/interaction/view_subregion_anchor.h"
+#include "ui/views/view_class_properties.h"
 #include "ui/views/view_tracker.h"
 
 namespace magican::composer {
@@ -72,6 +73,7 @@ using toolbar_ui_api::mojom::PageActionId;
 
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerActionAnchor);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerShareAnchor);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerGoHostElement);
 
 class ChromeAdapter;
 using Owners = std::multimap<BrowserWindowInterface*, ChromeAdapter*>;
@@ -218,7 +220,13 @@ class ChromeAdapter final : public GoChrome,
         panel_(panel),
         icons_(this),
         edit_menu_(host, menu_closed),
-        menu_closed_(std::move(menu_closed)) {}
+        menu_closed_(std::move(menu_closed)) {
+    // ViewSubregionAnchor tracks its host through the element tracker, so
+    // the Composer view needs an identifier before any bubble anchors on it.
+    if (!host.GetProperty(views::kElementIdentifierKey)) {
+      host.SetProperty(views::kElementIdentifierKey, kComposerGoHostElement);
+    }
+  }
   ~ChromeAdapter() override { Reset(); }
 
   void SetTarget(BrowserWindowInterface* browser,
