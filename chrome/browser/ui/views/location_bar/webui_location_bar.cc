@@ -23,6 +23,7 @@
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/content_settings/content_setting_image_model.h"
 #include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/omnibox/ai_mode_page_action_controller.h"
@@ -787,14 +788,13 @@ ui::ImageModel WebUILocationBar::UpdateLocationIcon(
 std::string WebUILocationBar::ComposerContentSettingIcon(
     toolbar_ui_api::mojom::ContentSettingImageType type) {
   auto* model = content_setting_image_control_.GetModel(type);
-  return model ? webui::EncodePNGAndMakeDataURI(
-                     model
-                         ->GetIcon(toolbar_delegate_->GetView()
-                                       ->GetColorProvider()
-                                       ->GetColor(kColorOmniboxText))
-                         .AsImageSkia(),
-                     1.0f)
-               : std::string();
+  const auto* color_provider = toolbar_delegate_->GetView()->GetColorProvider();
+  if (!model || !color_provider) {
+    return {};
+  }
+  return webui::EncodePNGAndMakeDataURI(
+      model->GetIcon(color_provider->GetColor(kColorOmniboxText)).AsImageSkia(),
+      1.0f);
 }
 
 std::string WebUILocationBar::ComposerPermissionIcon(
@@ -1098,6 +1098,9 @@ void WebUILocationBar::OnLhsChipDrag(
   auto data = std::make_unique<ui::OSExchangeData>();
   favicon::FaviconDriver* favicon_driver =
       favicon::ContentFaviconDriver::FromWebContents(web_contents);
+  if (!favicon_driver) {
+    return;
+  }
   gfx::ImageSkia favicon = favicon_driver->GetFavicon().AsImageSkia();
 
   button_drag_utils::SetURLAndDragImage(web_contents->GetVisibleURL(),

@@ -60,6 +60,8 @@ using Kind = mojom::ComposerGoControlKind;
 using toolbar_ui_api::mojom::LhsChipIdentifier;
 using toolbar_ui_api::mojom::PageActionId;
 
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerActionAnchor);
+
 class ChromeAdapter;
 using Owners = std::multimap<BrowserWindowInterface*, ChromeAdapter*>;
 Owners& Presentations() {
@@ -410,6 +412,7 @@ void ChromeAdapter::PublishState() {
       page_actions.begin(), page_actions.end(), [](const auto& state) {
         return state->page_action_id == PageActionId::kActionBookmarkThisTab;
       });
+  const page_actions::PageActionPropertiesProvider provider;
   for (const auto& state : page_actions) {
     if (state->page_action_id == PageActionId::kActionAiMode) {
       continue;
@@ -425,13 +428,15 @@ void ChromeAdapter::PublishState() {
     if (!item) {
       continue;
     }
-    const page_actions::PageActionPropertiesProvider provider;
+    const auto element = provider.Contains(action)
+                             ? provider.GetProperties(action).element_identifier
+                             : ui::ElementIdentifier();
     AddControl(Kind::kPageAction, icons_.RasterizedDataUrl(state->icon),
                state->should_show_chip ? state->text : std::u16string(),
                state->accessible_name.empty() ? state->tooltip_text
                                               : state->accessible_name,
                item->GetEnabled(), state->is_active,
-               provider.GetProperties(action).element_identifier);
+               element ? element : kComposerActionAnchor);
     controls_.back().action = state->page_action_id;
   }
   if (tab_->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
