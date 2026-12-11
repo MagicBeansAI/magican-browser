@@ -38,6 +38,13 @@ void RegisterWelcomePrefs(PrefRegistrySimple& registry) {
   registry.RegisterBooleanPref(kWelcomeImportRelaunchPending, false);
 }
 
+std::optional<GURL> PendingFirstDaysFeed(const PrefService& prefs) {
+  if (!prefs.GetBoolean(kNewDesktopLite)) {
+    return std::nullopt;
+  }
+  return GURL("magican://feed?new-desktop=1#import-browser");
+}
+
 bool ConsumeNewDesktopLite(PrefService& prefs) {
   if (!prefs.GetBoolean(kNewDesktopLite)) {
     return false;

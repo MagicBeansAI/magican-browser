@@ -270,7 +270,7 @@ IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
 
 IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
                        MagicanFeedAliasesKeepRouteParameters) {
-  for (const char* alias : {"magican://home", "magican:///feed",
+  for (const char* alias : {"magican://home", "magican://feed", "magican:///feed",
                             "magican://drops/"}) {
     const GURL url(base::StrCat({alias, "?new-desktop=1#import-browser"}));
     auto entry = content::NavigationController::CreateNavigationEntry(
