@@ -62,6 +62,12 @@ enum AddTabTypes {
   // If set the newly inserted tab's opener is set to the active tab. If not
   // set the tab may still inherit the opener under certain situations.
   ADD_INHERIT_OPENER = 1 << 3,
+
+  // Set by a browser-owned Magican action creating a new tab.
+  ADD_MAGICAN_OWNED = 1 << 4,
+
+  // Restore the completed presentation of an already owned Magican tab.
+  ADD_MAGICAN_FINISHED = 1 << 5,
 };
 
 // Enumerates different ways to open a new tab. Does not apply to opening

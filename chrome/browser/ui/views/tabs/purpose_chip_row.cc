@@ -140,6 +140,10 @@ void FoldBackgroundPurposeGroups(TabStripModel& model) {
     const bool collapse =
         purposes::BackgroundGroupCollapsed(layout.expanded, purpose->kind);
     TabGroup* group = model.group_model()->GetTabGroup(id);
+    if (group && group->GetFirstTab() &&
+        group->GetFirstTab()->IsMagicanOwned()) {
+      continue;
+    }
     const tab_groups::TabGroupVisualData* visual =
         group ? group->visual_data() : nullptr;
     if (!visual || visual->is_collapsed() == collapse) {

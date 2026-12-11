@@ -141,6 +141,15 @@ std::u16string GetAccessibleTabLabel(const TabInterface* tab,
     }
   }
 
+  if (tab->IsMagicanOwned()) {
+    title = u"Magican tab: " + title;
+    if (tab->IsMagicanTabFinished()) {
+      title += u", done";
+    } else if (!tab_data->wheel_driver) {
+      title += u", working";
+    }
+  }
+
   // Tab is pinned.
   if (tab->IsPinned()) {
     title = l10n_util::GetStringFUTF16(IDS_TAB_AX_LABEL_PINNED_FORMAT, title);

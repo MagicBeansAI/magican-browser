@@ -2231,6 +2231,12 @@ gfx::Size TabStrip::CalculatePreferredSize(
   return preferred_size;
 }
 
+void TabStrip::SetMagicanUpperDeckHeight(int height) {
+  if (tab_container_) {
+    tab_container_->SetMagicanUpperDeckHeight(height);
+  }
+}
+
 void TabStrip::Layout(PassKey) {
   if (!tab_container_) {
     return;

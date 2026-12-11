@@ -1409,6 +1409,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
       manager->SetWindowCreationInfo(
           waap::NewWindowCreationSource::kSessionRestore, now);
     }
+    if (const auto quiet =
+            extra_data.find(TabStripModel::kMagicanTabsQuietSessionKey);
+        quiet != extra_data.end()) {
+      browser_window->GetTabStripModel()->SetMagicanTabsQuiet(quiet->second ==
+                                                              "1");
+    }
     g_is_any_session_restored = true;
     return browser_window;
   }

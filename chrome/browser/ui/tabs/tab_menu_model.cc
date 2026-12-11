@@ -563,6 +563,13 @@ void TabMenuModel::Build(int index) {
                       IDS_TAB_CXMENU_DUPLICATE);
   SetElementIdentifierAt(GetItemCount() - 1, kDuplicateMenuItem);
 
+  if (const auto* tab = tab_strip_->GetTabAtIndex(index);
+      tab->IsMagicanOwned() && tab->IsMagicanTabFinished() &&
+      !tab->IsPinned()) {
+    AddItemWithStringId(TabStripModel::CommandKeepMagicanTab,
+                        IDS_MAGICAN_KEEP_TAB);
+  }
+
   bool will_pin = tab_strip_->WillContextMenuPin(index);
   AddItemWithStringId(
       TabStripModel::CommandTogglePinned,

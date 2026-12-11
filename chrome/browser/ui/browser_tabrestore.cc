@@ -6,6 +6,7 @@
 
 #include <map>
 #include <memory>
+#include <string_view>
 #include <utility>
 
 #include "base/containers/span.h"
@@ -147,11 +148,18 @@ WebContents* AddRestoredTabImpl(std::unique_ptr<WebContents> web_contents,
                                 std::optional<tab_groups::TabGroupId> group,
                                 bool select,
                                 bool pin,
+                                std::string_view magican_ownership,
                                 bool from_session_restore,
                                 std::optional<bool> is_active_browser) {
   TabStripModel* const tab_strip_model = browser->tab_strip_model();
 
   int add_types = select ? AddTabTypes::ADD_ACTIVE : AddTabTypes::ADD_NONE;
+  if (!pin && (magican_ownership == "1" || magican_ownership == "done")) {
+    add_types |= AddTabTypes::ADD_MAGICAN_OWNED;
+    if (magican_ownership == "done") {
+      add_types |= AddTabTypes::ADD_MAGICAN_FINISHED;
+    }
+  }
   if (pin) {
     tab_index =
         std::min(tab_index, tab_strip_model->IndexOfFirstNonPinnedTab());
@@ -295,9 +303,13 @@ WebContents* AddRestoredTab(
       last_active_time_ticks, last_active_time, session_storage_namespace,
       user_agent_override, extra_data, initially_hidden, from_session_restore);
 
-  return AddRestoredTabImpl(std::move(web_contents), browser, tab_index, group,
-                            select, pin, from_session_restore,
-                            is_active_browser);
+  const auto owned =
+      extra_data.find(tabs::TabInterface::kMagicanOwnershipSessionKey);
+  return AddRestoredTabImpl(
+      std::move(web_contents), browser, tab_index, group, select, pin,
+      owned != extra_data.end() ? std::string_view(owned->second)
+                                : std::string_view(),
+      from_session_restore, is_active_browser);
 }
 
 WebContents* ReplaceRestoredTab(

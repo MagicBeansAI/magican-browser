@@ -206,6 +206,10 @@ std::map<std::string, std::string> BrowserLiveTabContext::GetExtraDataForTab(
       !privacy.empty()) {
     extra_data.emplace(magican::kNoAiTabSessionKey, privacy);
   }
+  if (tab->IsMagicanOwned()) {
+    extra_data.emplace(tabs::TabInterface::kMagicanOwnershipSessionKey,
+                       tab->MagicanOwnershipSessionValue());
+  }
   glic::PopulateGlicExtraData(tab, &extra_data);
   if (auto* contextual_tasks_controller =
           contextual_tasks::ContextualTasksPanelController::From(
@@ -219,6 +223,9 @@ std::map<std::string, std::string> BrowserLiveTabContext::GetExtraDataForTab(
 std::map<std::string, std::string>
 BrowserLiveTabContext::GetExtraDataForWindow() const {
   std::map<std::string, std::string> data;
+  if (tab_strip_model_->magican_tabs_quiet()) {
+    data.emplace(TabStripModel::kMagicanTabsQuietSessionKey, "1");
+  }
   if (const auto* init = BrowserInitState::From(&browser_.get());
       init && !init->left_loom_dock().empty()) {
     data.emplace(BrowserInitState::kLeftLoomDockKey, init->left_loom_dock());

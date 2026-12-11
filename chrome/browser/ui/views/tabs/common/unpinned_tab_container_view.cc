@@ -4,9 +4,16 @@
 
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
 
+#include <algorithm>
+
+#include "base/strings/string_number_conversions.h"
+#include "chrome/browser/magican/wheel/wheel_presentation.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/layout_constants.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
 #include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
@@ -17,10 +24,13 @@
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_horizontal_layout.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.h"
+#include "components/tabs/public/tab_collection.h"
 #include "components/tabs/public/tab_group.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/layout/layout_types.h"
 #include "ui/views/layout/proposed_layout.h"
@@ -124,14 +134,182 @@ UnpinnedTabContainerView::UnpinnedTabContainerView(
     auto* state_controller =
         collection_node_->GetController()->GetStateController();
     CHECK(state_controller);
+    magican_header_ =
+        AddChildView(std::make_unique<magican::wheel::TabTrayButton>(
+            base::BindRepeating(&UnpinnedTabContainerView::ToggleMagicanSection,
+                                base::Unretained(this)),
+            u"✦ Magican"));
+    user_header_ = AddChildView(std::make_unique<magican::wheel::TabTrayButton>(
+        base::BindRepeating(&UnpinnedTabContainerView::ToggleUserSection,
+                            base::Unretained(this)),
+        u"Your tabs"));
+    magican_header_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    user_header_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
     collapsed_state_changed_subscription_ =
         state_controller->RegisterOnCollapseChanged(base::BindRepeating(
             &UnpinnedTabContainerView::OnCollapseStateChanged,
             base::Unretained(this)));
+  } else {
+    magican_header_ =
+        AddChildView(std::make_unique<magican::wheel::TabTrayButton>(
+            base::BindRepeating(&UnpinnedTabContainerView::ToggleMagicanSection,
+                                base::Unretained(this)),
+            u"✦"));
   }
 }
 
 UnpinnedTabContainerView::~UnpinnedTabContainerView() = default;
+
+bool UnpinnedTabContainerView::IsMagicanOwnedChild(
+    const views::View& child) const {
+  const auto* node = GetCollectionNodeFromView(child);
+  if (!node) {
+    return false;
+  }
+  auto data = node->GetNodeData();
+  if (const auto* tab =
+          std::get_if<tabs::ConstDanglingUntriagedTabInterface>(&data)) {
+    return (*tab)->IsMagicanOwned();
+  }
+  const auto collection_tabs =
+      std::get<tabs::ConstDanglingUntriagedTabCollection>(data)
+          ->GetTabsRecursive();
+  return !collection_tabs.empty() && collection_tabs.front()->IsMagicanOwned();
+}
+
+void UnpinnedTabContainerView::SetMagicanUpperDeckHeight(int height) {
+  if (magican_upper_deck_height_ != height) {
+    magican_upper_deck_height_ = height;
+    InvalidateLayout();
+  }
+}
+
+bool UnpinnedTabContainerView::IsHorizontallyQuiet() const {
+  if (orientation_ != TabStripOrientation::kHorizontal || !collection_node_) {
+    return false;
+  }
+  auto* browser =
+      collection_node_->GetController()->GetBrowserView()->browser();
+  return browser->GetTabStripModel()->magican_tabs_quiet();
+}
+
+void UnpinnedTabContainerView::ToggleMagicanSection() {
+  if (orientation_ == TabStripOrientation::kHorizontal && collection_node_) {
+    auto* view = collection_node_->GetController()->GetBrowserView();
+    view->SetMagicanTabsQuiet(!IsHorizontallyQuiet());
+    InvalidateLayout();
+    return;
+  }
+  magican_section_folded_ = !magican_section_folded_;
+  InvalidateLayout();
+}
+
+void UnpinnedTabContainerView::ToggleUserSection() {
+  user_section_folded_ = !user_section_folded_;
+  InvalidateLayout();
+}
+
+void UnpinnedTabContainerView::UpdateSectionHeaders() {
+  if (!collection_node_ || !magican_header_) {
+    return;
+  }
+  int owned = 0;
+  int user = 0;
+  std::vector<magican::wheel::TabTrayMark> marks;
+  const auto visit = [&](const auto& self,
+                         const TabCollectionNode& node) -> void {
+    if (const auto* view = views::AsViewClass<TabView>(node.view())) {
+      if (const auto* tab = view->GetTabInterface()) {
+        if (tab->IsMagicanOwned()) {
+          ++owned;
+          if (view->data().wheel_driver ==
+              magican::wheel::WheelDriver::kNeedsYou) {
+            marks.push_back(magican::wheel::TabTrayMark::kNeedsYou);
+          } else if (tab->IsMagicanTabFinished()) {
+            marks.push_back(magican::wheel::TabTrayMark::kDone);
+          } else {
+            marks.push_back(magican::wheel::TabTrayMark::kWorking);
+          }
+        } else {
+          ++user;
+        }
+      }
+      return;
+    }
+    for (const auto& child : node.children()) {
+      visit(self, *child);
+    }
+  };
+  visit(visit, *collection_node_);
+  const auto* controller = collection_node_->GetController();
+  const auto* browser_view =
+      controller ? controller->GetBrowserView() : nullptr;
+  const bool animate =
+      browser_view &&
+      browser_view
+              ->LeftRailAnimationDuration(
+                  /*peek=*/false)
+              .value_or(base::Milliseconds(350)) >= base::Milliseconds(350);
+  const bool has_alert =
+      std::ranges::find(marks, magican::wheel::TabTrayMark::kNeedsYou) !=
+      marks.end();
+  const bool quiet = IsHorizontallyQuiet();
+  if (orientation_ == TabStripOrientation::kVertical || quiet) {
+    magican_header_->SetMarks(std::move(marks), animate);
+  } else {
+    magican_header_->SetMarks({}, false);
+  }
+  if (orientation_ == TabStripOrientation::kHorizontal) {
+    magican_header_->SetText(IsHorizontallyQuiet()
+                                 ? u"✦ " + base::NumberToString16(owned)
+                             : magican_upper_deck_height_ ? u"Quiet"
+                                                          : u"✦");
+    magican_header_->SetAccessibleName(
+        IsHorizontallyQuiet() ? u"Show Magican tabs" : u"Fold Magican tabs");
+    return;
+  }
+  const bool showing_labels = GetTabStripCollapseState() ==
+                              tabs::VerticalTabStripCollapseState::kExpanded;
+  magican_header_->SetText(
+      showing_labels ? u"✦  Magican  " + base::NumberToString16(owned) +
+                           (magican_section_folded_ ? u"  ›" : u"  ⌄")
+                     : u"✦");
+  user_header_->SetText(showing_labels
+                            ? u"Your tabs  " + base::NumberToString16(user) +
+                                  (user_section_folded_ ? u"  ›" : u"  ⌄")
+                            : u"━");
+  magican_header_->SetAccessibleName(
+      magican_section_folded_ ? (has_alert ? u"Expand Magican tabs, needs you"
+                                           : u"Expand Magican tabs")
+                              : u"Fold Magican tabs");
+  user_header_->SetAccessibleName(user_section_folded_ ? u"Expand your tabs"
+                                                       : u"Fold your tabs");
+}
+
+void UnpinnedTabContainerView::OnPaintBackground(gfx::Canvas* canvas) {
+  TabCollectionZOrderManager::OnPaintBackground(canvas);
+  if (!collection_node_ || !GetColorProvider()) {
+    return;
+  }
+  gfx::Rect tray;
+  for (auto* child : collection_node_->GetDirectChildren()) {
+    if (child->GetVisible() && IsMagicanOwnedChild(*child)) {
+      tray.Union(child->GetMirroredBounds());
+    }
+  }
+  if (orientation_ == TabStripOrientation::kVertical &&
+      magican_header_->GetVisible()) {
+    tray.Union(magican_header_->GetMirroredBounds());
+  }
+  if (!tray.IsEmpty()) {
+    magican::wheel::PaintTabTray(*canvas, tray, *GetColorProvider());
+  }
+}
+
+void UnpinnedTabContainerView::Layout(PassKey) {
+  UpdateSectionHeaders();
+  LayoutSuperclass<TabCollectionZOrderManager>(this);
+}
 
 int UnpinnedTabContainerView::LayoutManager::GetUnconstrainedPreferredWidth()
     const {

@@ -5,11 +5,18 @@
 #include "chrome/browser/ui/tabs/tab_model.h"
 
 #include <memory>
+#include <string_view>
 
 #include "base/auto_reset.h"
 #include "base/check.h"
+#include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/sessions/session_service.h"
+#include "chrome/browser/sessions/session_service_factory.h"
 #include "chrome/browser/sessions/session_tab_helper_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -17,25 +24,31 @@
 #include "chrome/browser/ui/tabs/public/tab_dialog_manager.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "components/constrained_window/constrained_window_views.h"
+#include "components/prefs/pref_service.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/sessions/core/session_id.h"
 #include "components/split_tabs/split_tab_id.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/split_tab_collection.h"
 #include "components/tabs/public/tab_collection.h"
+#include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_group_tab_collection.h"
 #include "components/web_modal/modal_dialog_host.h"
 #include "components/web_modal/web_contents_modal_dialog_host.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "third_party/blink/public/common/input/web_keyboard_event.h"
 #include "third_party/perfetto/include/perfetto/tracing/traced_value.h"
+#include "ui/events/keycodes/dom/dom_key.h"
 #include "ui/views/widget/native_widget.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
@@ -67,6 +80,153 @@ TabModel::TabModel(std::unique_ptr<content::WebContents> contents,
   if (!g_disable_tab_feature_initialization) {
     tab_features_->Init(
         *this, Profile::FromBrowserContext(contents_->GetBrowserContext()));
+  }
+}
+
+bool TabModel::IsMagicanOwned() const {
+  return magican_owned_;
+}
+
+bool TabModel::IsMagicanTabFinished() const {
+  return magican_finished_;
+}
+
+bool TabModel::IsMagicanTabHandOffShowing() const {
+  return magican_handoff_timer_.IsRunning();
+}
+
+void TabModel::MarkMagicanTabFinished(bool finished) {
+  if (magican_owned_ && magican_finished_ != finished) {
+    magican_finished_ = finished;
+    if (finished) {
+      ArmMagicanRest();
+    } else {
+      magican_rest_timer_.Stop();
+    }
+    PersistMagicanOwnership();
+    magican_ownership_changed_.Notify();
+  }
+}
+
+base::CallbackListSubscription TabModel::RegisterMagicanOwnershipChanged(
+    base::RepeatingClosure callback) {
+  return magican_ownership_changed_.Add(std::move(callback));
+}
+
+void TabModel::SetMagicanOwned(bool owned, base::PassKey<TabStripModel>) {
+  const bool handoff = magican_owned_ && !owned;
+  magican_handoff_timer_.Stop();
+  if (handoff) {
+    const auto* prefs = GetProfile()->GetPrefs();
+    const std::string_view mode =
+        prefs->FindPreference(magican::theme::kThemeMotionPref)
+            ? prefs->GetString(magican::theme::kThemeMotionPref)
+            : std::string_view();
+    const auto duration =
+        mode == "still"
+            ? base::TimeDelta()
+            : magican::motion::Dur(mode == "calm"
+                                       ? magican::motion::kDurQuick
+                                       : magican::motion::kDurHandoff);
+    if (duration.is_positive()) {
+      magican_handoff_timer_.Start(
+          FROM_HERE, duration,
+          base::BindOnce(
+              [](TabModel* tab) { tab->magican_ownership_changed_.Notify(); },
+              base::Unretained(this)));
+    }
+  }
+  magican_owned_ = owned;
+  magican_finished_ = false;
+  magican_rest_timer_.Stop();
+}
+
+void TabModel::NotifyMagicanOwnershipChanged(base::PassKey<TabStripModel>) {
+  PersistMagicanOwnership();
+  magican_ownership_changed_.Notify();
+}
+
+void TabModel::PersistMagicanOwnership() {
+  auto* session_tab = sessions::SessionTabHelper::FromWebContents(contents_);
+  if (auto* service =
+          SessionServiceFactory::GetForProfileIfExisting(GetProfile());
+      service && session_tab && session_tab->window_id().is_valid()) {
+    service->AddTabExtraData(
+        session_tab->window_id(), session_tab->session_id(),
+        kMagicanOwnershipSessionKey, MagicanOwnershipSessionValue());
+  }
+}
+
+void TabModel::ArmMagicanRest() {
+  magican_rest_timer_.Start(FROM_HERE, base::Days(1), this,
+                            &TabModel::RestFinishedMagicanGroup);
+}
+
+void TabModel::RestFinishedMagicanGroup() {
+  if (!owning_model_ || !magican_owned_ || !magican_finished_ || !group_ ||
+      IsActivated() || !owning_model_->group_model()) {
+    return;
+  }
+  const auto* group = owning_model_->group_model()->GetTabGroup(*group_);
+  if (!group || group->visual_data()->is_collapsed()) {
+    return;
+  }
+  // Fold the saved task group without closing any tab. If someone is still
+  // using one of its pages, that tab's own timer will retry after it leaves the
+  // foreground.
+  const auto range = group->ListTabs();
+  for (auto i = range.start(); i < range.end(); ++i) {
+    const auto* tab = owning_model_->GetTabAtIndex(i);
+    if (tab->IsActivated() || !tab->IsMagicanTabFinished() ||
+        base::TimeTicks::Now() - tab->GetContents()->GetLastActiveTimeTicks() <
+            base::Days(1)) {
+      return;
+    }
+  }
+  const auto* visuals = group->visual_data();
+  owning_model_->ChangeTabGroupVisuals(
+      *group_,
+      tab_groups::TabGroupVisualData(visuals->title(), visuals->color(),
+                                     /*is_collapsed=*/true),
+      /*is_customized=*/false);
+}
+
+void TabModel::DidGetUserInteraction(const blink::WebInputEvent& event) {
+  if (!magican_owned_ || !IsActivated() ||
+      (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown &&
+       event.GetType() != blink::WebInputEvent::Type::kKeyDown) ||
+      (event.GetModifiers() &
+       (blink::WebInputEvent::kFromMagican |
+        blink::WebInputEvent::kFromDebugger |
+        blink::WebInputEvent::kControlKey | blink::WebInputEvent::kMetaKey))) {
+    return;
+  }
+  const auto& keyboard_event =
+      static_cast<const blink::WebKeyboardEvent&>(event);
+  const ui::DomKey key(keyboard_event.dom_key);
+  if (keyboard_event.is_browser_shortcut || keyboard_event.is_system_key ||
+      !key.IsCharacter() || !contents_->IsFocusedElementEditable()) {
+    return;
+  }
+  // A Unicode control, such as DEL, still does not insert text.
+  const uint32_t character = key.ToCharacter();
+  if (character < 0x20 || (character >= 0x7f && character <= 0x9f)) {
+    return;
+  }
+  // Model moves can dispatch observers. Leave the input notification before
+  // reordering, and keep the decision tied to the page that received the key.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&TabModel::HandOffAfterTyping, weak_factory_.GetWeakPtr(),
+                     contents_->GetWeakPtr(),
+                     contents_->GetPrimaryMainFrame()->GetNavigationId()));
+}
+
+void TabModel::HandOffAfterTyping(base::WeakPtr<content::WebContents> contents,
+                                  int64_t navigation_id) {
+  if (owning_model_ && contents && contents.get() == contents_.get() &&
+      contents_->GetPrimaryMainFrame()->GetNavigationId() == navigation_id) {
+    owning_model_->SetMagicanTabOwnership(*this, false);
   }
 }
 
@@ -179,6 +339,9 @@ void TabModel::WillBecomeHidden(base::PassKey<TabStripModel>) {
 }
 
 void TabModel::WillDeactivate(base::PassKey<TabStripModel>) {
+  if (magican_finished_) {
+    ArmMagicanRest();
+  }
   will_deactivate_callback_list_.Notify(this);
 }
 
@@ -352,6 +515,7 @@ void TabModel::Close() {
 }
 
 void TabModel::DidEnterForeground(base::PassKey<TabStripModel>) {
+  magican_rest_timer_.Stop();
   did_enter_foreground_callback_list_.Notify(this);
 }
 

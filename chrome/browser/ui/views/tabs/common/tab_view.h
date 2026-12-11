@@ -267,6 +267,7 @@ class TabView : public views::View,
   std::optional<performance_manager::freezing::FreezingVote>
       focus_mode_freezing_vote_;
 
+  base::CallbackListSubscription magican_tab_changed_;
   std::unique_ptr<tabs::TabDataObserver> tab_data_observer_;
 
   base::ScopedObservation<views::View, views::ViewObserver>

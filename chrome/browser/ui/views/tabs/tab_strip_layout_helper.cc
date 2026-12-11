@@ -20,6 +20,7 @@
 #include "chrome/browser/ui/views/tabs/tab_width_constraints.h"
 #include "components/split_tabs/split_tab_id.h"
 #include "components/tab_groups/tab_group_id.h"
+#include "components/tabs/public/tab_interface.h"
 #include "tab_container_controller.h"
 #include "ui/gfx/range/range.h"
 #include "ui/views/view_model.h"
@@ -189,13 +190,21 @@ void TabStripLayoutHelper::SetActiveTab(
 int TabStripLayoutHelper::CalculateMinimumWidth() {
   auto [bounds, layout_domain] = CalculateIdealBounds(0);
 
-  return bounds.empty() ? 0 : bounds.back().right();
+  int trailing = 0;
+  for (const auto& rect : bounds) {
+    trailing = std::max(trailing, rect.right());
+  }
+  return trailing;
 }
 
 int TabStripLayoutHelper::CalculatePreferredWidth() {
   auto [bounds, layout_domain] = CalculateIdealBounds(std::nullopt);
 
-  return bounds.empty() ? 0 : bounds.back().right();
+  int trailing = 0;
+  for (const auto& rect : bounds) {
+    trailing = std::max(trailing, rect.right());
+  }
+  return trailing;
 }
 
 int TabStripLayoutHelper::UpdateIdealBounds(int available_width) {
@@ -236,7 +245,11 @@ int TabStripLayoutHelper::UpdateIdealBounds(int available_width) {
     }
   }
 
-  return bounds.back().right();
+  int trailing = 0;
+  for (const auto& rect : bounds) {
+    trailing = std::max(trailing, rect.right());
+  }
+  return trailing;
 }
 
 std::pair<std::vector<gfx::Rect>, LayoutDomain>
@@ -280,7 +293,78 @@ TabStripLayoutHelper::CalculateIdealBounds(std::optional<int> available_width) {
     tab_widths.emplace_back(state, size_info);
   }
 
-  return CalculateTabBounds(tab_widths, available_width);
+  if (!magican_deck_height_ && !magican_control_width_) {
+    return CalculateTabBounds(tab_widths, available_width);
+  }
+
+  std::vector<int> main_slots;
+  std::vector<int> deck_slots;
+  std::vector<TabWidthConstraints> main_tabs;
+  std::vector<TabWidthConstraints> deck_tabs;
+  std::optional<size_t> first_user_slot;
+  for (int i = 0; i < static_cast<int>(slots_.size()); ++i) {
+    const TabSlot& slot = slots_[i];
+    const auto* tab = views::AsViewClass<Tab>(slot.view);
+    if (!tab && i + 1 < static_cast<int>(slots_.size())) {
+      tab = views::AsViewClass<Tab>(slots_[i + 1].view);
+    }
+    const auto* model = tab ? tab->tab_handle().Get() : nullptr;
+    const bool owned = model && model->IsMagicanOwned() && !model->IsPinned();
+    if (owned) {
+      if (magican_deck_height_) {
+        deck_slots.push_back(i);
+        deck_tabs.push_back(tab_widths[i]);
+      }
+      if (magican_deck_height_ || magican_quiet_) {
+        continue;
+      }
+    }
+    if (!first_user_slot && (!model || !model->IsPinned())) {
+      first_user_slot = main_slots.size();
+    }
+    main_slots.push_back(i);
+    main_tabs.push_back(tab_widths[i]);
+  }
+
+  std::optional<int> main_width = available_width;
+  if (main_width) {
+    *main_width = std::max(
+        0, *main_width - (magican_deck_height_ ? 0 : magican_control_width_));
+  }
+  auto [main, domain] = CalculateTabBounds(main_tabs, main_width);
+  std::vector<gfx::Rect> result(slots_.size());
+  for (size_t i = 0; i < main.size(); ++i) {
+    main[i].Offset(
+        !magican_deck_height_ && first_user_slot && i >= *first_user_slot
+            ? magican_control_width_
+            : 0,
+        magican_deck_height_);
+    result[main_slots[i]] = main[i];
+  }
+  if (!deck_slots.empty()) {
+    const int deck_count = static_cast<int>(deck_slots.size());
+    const int budget = std::clamp(
+        (available_width.value_or(200 * deck_count) - magican_control_width_) /
+            deck_count,
+        1, 200);
+    int x = 0;
+    for (size_t i = 0; i < deck_slots.size(); ++i) {
+      const int width =
+          std::min(budget, static_cast<int>(deck_tabs[i].GetPreferredWidth()));
+      result[deck_slots[i]] =
+          gfx::Rect(x, 3, width, std::clamp(magican_deck_height_ - 6, 0, 28));
+      x += width;
+    }
+  }
+  return {std::move(result), domain};
+}
+
+void TabStripLayoutHelper::SetMagicanPresentation(int deck_height,
+                                                  int control_width,
+                                                  bool quiet) {
+  magican_deck_height_ = deck_height;
+  magican_control_width_ = control_width;
+  magican_quiet_ = quiet;
 }
 
 int TabStripLayoutHelper::GetSlotIndexForExistingTab(int model_index) const {

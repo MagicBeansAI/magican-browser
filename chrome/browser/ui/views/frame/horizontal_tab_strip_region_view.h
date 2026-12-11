@@ -68,6 +68,7 @@ class HorizontalTabStripRegionViewOld : public TabStripRegionView {
   views::View* GetDefaultFocusableChild() override;
 
   Profile* profile();
+  int MagicanUpperDeckHeight(int available_width) override;
 
   TabStrip* tab_strip() { return tab_strip_; }
   TabStripComboButton* combo_button() { return combo_button_; }
@@ -163,6 +164,7 @@ class HorizontalTabStripRegionViewNew : public BaseTabStripRegionView {
   void ChildPreferredSizeChanged(views::View* child) override;
 
   bool HasLeadingButtons() const;
+  int MagicanUpperDeckHeight(int available_width) override;
   TabStripComboButton* combo_button() { return combo_button_; }
 
   // TabStripRegionView:

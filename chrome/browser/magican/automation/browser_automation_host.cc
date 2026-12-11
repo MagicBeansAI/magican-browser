@@ -56,6 +56,7 @@
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
@@ -261,6 +262,29 @@ GroupMark MarkFor(const LaneStatus* status) {
       return GroupMark::kNone;
   }
   NOTREACHED();
+}
+
+void EnsurePinnedMagicanHome(BrowserWindowInterface& window) {
+  if (window.GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
+      !window.GetProfile()->IsRegularProfile()) {
+    return;
+  }
+  auto* strip = window.GetTabStripModel();
+  const GURL home(std::string(chrome::kPackagedMagicanUiOrigin) + "/home");
+  for (auto* tab : *strip) {
+    if (!tab->IsPinned()) {
+      break;
+    }
+    if (tab->GetContents()->GetVisibleURL() == home) {
+      return;
+    }
+  }
+  NavigateParams params(&window, home, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+  params.tabstrip_index = 0;
+  params.tabstrip_add_types =
+      AddTabTypes::ADD_PINNED | AddTabTypes::ADD_FORCE_INDEX;
+  Navigate(&params);
 }
 
 // The window `contents` is a tab of, and its index there.
@@ -1409,6 +1433,7 @@ std::optional<TabTarget> BrowserAutomationHost::CreateTab(
   if (BrowserWindowInterface* window = LiveSurfaceWindow(lane)) {
     NavigateParams params(window, GURL(url), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
     params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+    params.tabstrip_add_types |= AddTabTypes::ADD_MAGICAN_OWNED;
     params.group = surfaces_[lane].group;
     Navigate(&params);
     contents = params.navigated_or_inserted_contents;
@@ -1474,6 +1499,7 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
   if (owner && owner->GetProfile() == profile &&
       owner->GetTabStripModel()->SupportsTabGroups()) {
     NavigateParams params = make_params(owner);
+    params.tabstrip_add_types |= AddTabTypes::ADD_MAGICAN_OWNED;
     params.disposition = focus_tab ? WindowOpenDisposition::kNewForegroundTab
                                    : WindowOpenDisposition::kNewBackgroundTab;
     if (focus_tab) {
@@ -1486,6 +1512,9 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     std::optional<tab_groups::TabGroupId> group = GroupNewTab(lane, contents);
     std::optional<std::pair<BrowserWindowInterface*, int>> place =
         PlaceOf(contents);
+    if (place) {
+      EnsurePinnedMagicanHome(*place->first);
+    }
     if (group && place) {
       surfaces_[lane] = {place->first->GetSessionID(), group,
                          /*in_owner_window=*/true};
@@ -1510,6 +1539,7 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     return nullptr;
   }
   NavigateParams params = make_params(window);
+  params.tabstrip_add_types |= AddTabTypes::ADD_MAGICAN_OWNED;
   // The window's first tab.
   params.disposition = WindowOpenDisposition::kNewForegroundTab;
   params.window_action =
@@ -1522,6 +1552,7 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     window->GetWindow()->Close();
     return contents;
   }
+  EnsurePinnedMagicanHome(*window);
   LaneSurface surface;
   surface.window = window->GetSessionID();
   if (kind != SurfaceKind::kOwnWindow &&
@@ -1558,6 +1589,10 @@ std::optional<tab_groups::TabGroupId> BrowserAutomationHost::GroupNewTab(
 
 void BrowserAutomationHost::JoinLaneGroup(const std::string& lane,
                                           tabs::TabInterface* tab) {
+  auto* popup_window = tab->GetBrowserWindowInterface();
+  if (popup_window) {
+    popup_window->GetTabStripModel()->SetMagicanTabOwnership(*tab, true);
+  }
   BrowserWindowInterface* window = LiveSurfaceWindow(lane);
   if (!window || !surfaces_[lane].group ||
       tab->GetBrowserWindowInterface() != window) {
@@ -1752,7 +1787,7 @@ void BrowserAutomationHost::ReleaseLaneSurface(
     for (TabKey key : tabs) {
       tabs::TabInterface* tab = tabs::TabHandle(key).Get();
       if (!tab || tab->GetBrowserWindowInterface() != window ||
-          tab->GetGroup() != group) {
+          tab->GetGroup() != group || tab->IsMagicanTabFinished()) {
         continue;
       }
       // Indices move as tabs leave; look each one up afresh.
@@ -1778,6 +1813,12 @@ void BrowserAutomationHost::TagTaskGroup(const std::string& lane) {
 }
 
 void BrowserAutomationHost::OnLaneStatusChanged(const LaneStatus& status) {
+  const bool finished = status.status == LaneRunStatus::kSucceeded;
+  for (TabKey key : registry_.OwnedTabs(status.lane)) {
+    if (auto* tab = tabs::TabHandle(key).Get()) {
+      tab->MarkMagicanTabFinished(finished);
+    }
+  }
   TagTaskGroup(status.lane);
   RetitleGroup(status.lane);
 }
@@ -2715,6 +2756,7 @@ base::expected<TabTarget, std::string> BrowserAutomationHost::PromoteTarget(
   if (BrowserWindowInterface* window = LiveSurfaceWindow(lane)) {
     // A surface an earlier promotion made: join its group.
     NavigateParams params(window, std::move(owned));
+    params.tabstrip_add_types |= AddTabTypes::ADD_MAGICAN_OWNED;
     params.disposition = focus ? WindowOpenDisposition::kNewForegroundTab
                                : WindowOpenDisposition::kNewBackgroundTab;
     params.group = surfaces_[lane].group;
@@ -2765,6 +2807,13 @@ base::expected<TabTarget, std::string> BrowserAutomationHost::PromoteTarget(
   target.url = inserted->GetLastCommittedURL().spec();
   target.title = base::UTF16ToUTF8(inserted->GetTitle());
   return target;
+}
+
+void BrowserAutomationHost::HandOffPresentationTab(TabKey key) {
+  auto* tab = tabs::TabHandle(key).Get();
+  if (auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr) {
+    window->GetTabStripModel()->SetMagicanTabOwnership(*tab, false);
+  }
 }
 
 bool BrowserAutomationHost::LatestInputWasUser(
@@ -2856,6 +2905,7 @@ content::WebContents* BrowserAutomationHost::CreateIsolatedTab(
   if (BrowserWindowInterface* window = LiveSurfaceWindow(lane)) {
     NavigateParams params(window, std::move(owned));
     params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+    params.tabstrip_add_types |= AddTabTypes::ADD_MAGICAN_OWNED;
     params.group = surfaces_[lane].group;
     Navigate(&params);
     inserted = params.navigated_or_inserted_contents;

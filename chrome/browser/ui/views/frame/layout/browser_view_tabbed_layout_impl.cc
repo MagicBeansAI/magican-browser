@@ -920,6 +920,10 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
       const int leading_margin = GetHorizontalTabStripLeadingMargin(params);
       horizontal_tab_strip_bounds = GetBoundsWithExclusion(
           params, views().horizontal_tab_strip_region_view, leading_margin);
+      horizontal_tab_strip_bounds.set_height(
+          horizontal_tab_strip_bounds.height() +
+          views().horizontal_tab_strip_region_view->MagicanUpperDeckHeight(
+              horizontal_tab_strip_bounds.width()));
       params.SetTop(horizontal_tab_strip_bounds.bottom() -
                     GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap));
       needs_exclusion = false;

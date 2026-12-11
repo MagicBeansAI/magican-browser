@@ -331,6 +331,8 @@ if (!is_android) {
       "//chrome/app/vector_icons",
       "//chrome/browser/commerce",
       "//chrome/browser/feedback",
+      "//chrome/browser/magican/theme:motion",
+      "//chrome/browser/magican/theme:palette",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/sessions",
       "//chrome/browser/ui:tab_ui_helper",
@@ -341,9 +343,12 @@ if (!is_android) {
       "//chrome/browser/ui/toasts",
       "//chrome/browser/ui/views/tabs/groups",
       "//chrome/browser/ui/window_metadata",
+      "//components/prefs",
       "//components/saved_tab_groups/public",
       "//components/tab_groups",
       "//components/tabs:impl",
+      "//third_party/blink/public/common:headers",
+      "//ui/events:dom_keycode_converter",
     ]
 
     if (is_chromeos) {
@@ -1029,6 +1034,8 @@ if (!is_android) {
       "//content/test:test_support",
       "//ui/base:features",
       "//ui/base:types",
+      "//ui/events:dom_keycode_converter",
+      "//ui/events:events_base",
       "//url",
     ]
   }

@@ -208,14 +208,19 @@ bool AssignPurposeToTab(tabs::TabInterface& tab,
 
   auto* service =
       tab_groups::TabGroupSyncServiceFactory::GetForProfile(strip->profile());
-  // A Do acknowledgment labels only its source. It may not add that source
-  // to any existing task group, even if the stored purpose matches.
-  if (!is_task) {
+  // Borrowed tabs keep their position. They may get a purpose label, but
+  // only a tab Magican opened can join another Magican purpose group.
+  if (!is_task && tab.IsMagicanOwned()) {
     for (const auto& group : service->GetAllGroups()) {
       if (group.magican_purpose() == purpose && group.local_group_id() &&
           strip->group_model()->ContainsTabGroup(*group.local_group_id())) {
-        strip->AddToExistingGroup({index}, *group.local_group_id());
-        return true;
+        const auto* local =
+            strip->group_model()->GetTabGroup(*group.local_group_id());
+        const auto* first = local->GetFirstTab();
+        if (first && first->IsMagicanOwned()) {
+          strip->AddToExistingGroup({index}, *group.local_group_id());
+          return tab.GetGroup() == group.local_group_id();
+        }
       }
     }
   }

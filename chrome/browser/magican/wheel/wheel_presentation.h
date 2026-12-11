@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
@@ -19,6 +20,7 @@
 #include "ui/gfx/animation/linear_animation.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_f.h"
+#include "ui/views/controls/button/label_button.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
@@ -30,6 +32,10 @@ class Canvas;
 namespace tabs {
 class TabInterface;
 }  // namespace tabs
+
+namespace ui {
+class ColorProvider;
+}
 
 namespace magican::wheel {
 
@@ -45,6 +51,38 @@ int DriverChipLabelId(WheelDriver driver);
 ui::ColorId DriverHueColorId(WheelDriver driver);
 ui::ColorId DriverBackgroundColorId(WheelDriver driver);
 ui::ColorId DriverForegroundColorId(WheelDriver driver);
+
+void PaintTabTray(gfx::Canvas& canvas,
+                  const gfx::Rect& bounds,
+                  const ui::ColorProvider& colors);
+void PaintTabOwnership(gfx::Canvas& canvas,
+                       const tabs::TabInterface& tab,
+                       std::optional<WheelDriver> driver,
+                       const gfx::Rect& tab_bounds,
+                       const gfx::Rect& favicon_bounds,
+                       const ui::ColorProvider& colors);
+
+enum class TabTrayMark { kWorking, kNeedsYou, kDone };
+
+// Shared between the horizontal Quiet pill and the vertical Magican header.
+class TabTrayButton : public views::LabelButton {
+  METADATA_HEADER(TabTrayButton, views::LabelButton)
+
+ public:
+  explicit TabTrayButton(PressedCallback callback, const std::u16string& text);
+  ~TabTrayButton() override;
+  void SetMarks(std::vector<TabTrayMark> marks, bool motion);
+
+ private:
+  void UpdatePulse();
+  void VisibilityChanged(views::View* starting_from, bool is_visible) override;
+  void OnPaint(gfx::Canvas* canvas) override;
+
+  std::vector<TabTrayMark> marks_;
+  bool motion_ = false;
+  bool pulse_ = false;
+  base::RepeatingTimer pulse_timer_;
+};
 
 // The tab's driver chip (design-language.html, "Driver chip"). It sits right
 // of the title on a wide tab. A narrow tab hides this view and paints the

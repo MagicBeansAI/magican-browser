@@ -633,6 +633,56 @@ class TabStripModelTest : public testing::Test {
   std::unique_ptr<TabStripModel> tabstrip_ = nullptr;
 };
 
+TEST_F(TabStripModelTest, MagicanUpperDeckUsesHysteresisAndHonoursQuiet) {
+  PrepareTabs(tabstrip(), 2);
+  tabstrip()->InsertWebContentsAt(
+      tabstrip()->count(), CreateWebContentsWithID(2), ADD_MAGICAN_OWNED);
+  EXPECT_EQ(0, tabstrip()->MagicanUpperDeckHeight(100));
+  tabstrip()->InsertWebContentsAt(
+      tabstrip()->count(), CreateWebContentsWithID(3), ADD_MAGICAN_OWNED);
+  EXPECT_EQ(0, tabstrip()->MagicanUpperDeckHeight(480));
+  EXPECT_EQ(34, tabstrip()->MagicanUpperDeckHeight(479));
+  EXPECT_EQ(34, tabstrip()->MagicanUpperDeckHeight(559));
+  EXPECT_EQ(0, tabstrip()->MagicanUpperDeckHeight(560));
+  tabstrip()->SetMagicanTabsQuiet(true);
+  EXPECT_EQ(0, tabstrip()->MagicanUpperDeckHeight(479));
+  tabstrip()->SetMagicanTabsQuiet(false);
+  EXPECT_EQ(34, tabstrip()->MagicanUpperDeckHeight(479));
+}
+
+TEST_F(TabStripModelTest, MagicanTabOwnershipPartitionsTheModel) {
+  PrepareTabs(tabstrip(), 3);
+  auto* home = tabstrip()->GetTabAtIndex(0);
+  auto* first_user = tabstrip()->GetTabAtIndex(1);
+  auto* second_user = tabstrip()->GetTabAtIndex(2);
+  tabstrip()->SetTabPinned(0, true);
+  int created = tabstrip()->InsertWebContentsAt(
+      tabstrip()->count(), CreateWebContentsWithID(3), ADD_MAGICAN_OWNED);
+  auto* work = tabstrip()->GetTabAtIndex(created);
+  ASSERT_TRUE(work->IsMagicanOwned());
+  EXPECT_EQ(home, tabstrip()->GetTabAtIndex(0));
+  EXPECT_EQ(work, tabstrip()->GetTabAtIndex(1));
+  EXPECT_EQ(first_user, tabstrip()->GetTabAtIndex(2));
+
+  // Opening a user tab at a position inside the tray cannot claim it.
+  int opened =
+      tabstrip()->InsertWebContentsAt(1, CreateWebContentsWithID(4), ADD_NONE);
+  ASSERT_EQ(2, opened);
+  auto* user_opened = tabstrip()->GetTabAtIndex(opened);
+  EXPECT_FALSE(user_opened->IsMagicanOwned());
+  EXPECT_EQ(2, tabstrip()->MoveWebContentsAt(opened, 1, false));
+
+  base::MockRepeatingClosure handoff;
+  auto subscription = work->RegisterMagicanOwnershipChanged(handoff.Get());
+  EXPECT_CALL(handoff, Run()).Times(1);
+  tabstrip()->SetMagicanTabOwnership(*work, false);
+  EXPECT_FALSE(work->IsMagicanOwned());
+  EXPECT_EQ(work, tabstrip()->GetTabAtIndex(1));
+  EXPECT_EQ(user_opened, tabstrip()->GetTabAtIndex(2));
+  EXPECT_EQ(first_user, tabstrip()->GetTabAtIndex(3));
+  EXPECT_EQ(second_user, tabstrip()->GetTabAtIndex(4));
+}
+
 TEST_F(TabStripModelTest, TestBasicAPI) {
   typedef MockTabStripModelObserver::State State;
 

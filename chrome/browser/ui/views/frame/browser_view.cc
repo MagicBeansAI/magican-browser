@@ -2088,6 +2088,17 @@ bool BrowserView::RestoreLeftLoomDock() {
   return init && left_loom_coordinator_->RestoreDock(init->left_loom_dock());
 }
 
+void BrowserView::SetMagicanTabsQuiet(bool quiet) {
+  browser_->GetTabStripModel()->SetMagicanTabsQuiet(quiet);
+  if (auto* service =
+          SessionServiceFactory::GetForProfileIfExisting(GetProfile())) {
+    service->AddWindowExtraData(browser_->GetSessionID(),
+                                TabStripModel::kMagicanTabsQuietSessionKey,
+                                quiet ? "1" : "0");
+  }
+  InvalidateLayout();
+}
+
 void BrowserView::RememberLeftLoomDock() {
   left_loom_dock_chosen_ = true;
   auto* init = BrowserInitState::From(browser_);

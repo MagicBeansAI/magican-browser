@@ -299,6 +299,7 @@ class BrowserView : public BrowserWindow,
   bool HasLeftLoomShortcut() const { return left_loom_coordinator_ != nullptr; }
   void OnLeftRailMouseMoved(const ui::MouseEvent& event);
   void OnVerticalTabsPeekOpened();
+  void SetMagicanTabsQuiet(bool quiet);
   std::optional<base::TimeDelta> LeftRailAnimationDuration(bool peek) const;
   views::WebView* left_loom_rail_for_testing() { return left_loom_rail_; }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)

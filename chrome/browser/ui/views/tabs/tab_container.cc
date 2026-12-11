@@ -9,9 +9,14 @@
 
 #include "base/check.h"
 #include "base/i18n/rtl.h"
+#include "base/strings/string_number_conversions.h"
+#include "chrome/browser/magican/wheel/wheel_presentation.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_root_view.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
@@ -29,12 +34,16 @@
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
 #include "chrome/browser/ui/views/tabs/z_orderable_tab_container_element.h"
 #include "components/tab_groups/tab_group_id.h"
+#include "components/tabs/public/tab_interface.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/display/screen.h"
+#include "ui/gfx/canvas.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_operations.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/background.h"
+#include "ui/views/controls/button/label_button.h"
 #include "ui/views/mouse_watcher_view_host.h"
 #include "ui/views/rect_based_targeting_utils.h"
 #include "ui/views/view_utils.h"
@@ -123,6 +132,15 @@ TabContainer::TabContainer(
   bounds_animator_.AddObserver(this);
 
   overall_bounds_view_->SetVisible(false);
+  magican_quiet_button_ =
+      AddChildView(std::make_unique<magican::wheel::TabTrayButton>(
+          base::BindRepeating(&TabContainer::ToggleMagicanQuiet,
+                              base::Unretained(this)),
+          u"Quiet"));
+  magican_quiet_button_->SetBackground(
+      views::CreateRoundedRectBackground(SkColorSetRGB(0xe6, 0xd9, 0xeb), 14));
+  magican_quiet_button_->SetEnabledTextColors(SkColorSetRGB(0x43, 0x24, 0x52));
+  magican_quiet_button_->SetVisible(false);
 }
 
 TabContainer::~TabContainer() {
@@ -144,6 +162,7 @@ TabContainer::~TabContainer() {
   // but before moving the mouse.
   RemoveMessageLoopObserver();
 
+  magican_quiet_button_ = nullptr;
   RemoveAllChildViews();
 }
 
@@ -894,6 +913,24 @@ void TabContainer::Layout(PassKey) {
   UpdateAccessibleTabIndicesIfNeeded();
 }
 
+void TabContainer::OnPaintBackground(gfx::Canvas* canvas) {
+  views::View::OnPaintBackground(canvas);
+  gfx::Rect tray;
+  for (int i = 0; i < GetTabCount(); ++i) {
+    auto* view = GetTabAtModelIndex(i);
+    const auto* tab = view->tab_handle().Get();
+    if (tab && tab->IsMagicanOwned() && !tab->IsPinned() &&
+        view->GetVisible()) {
+      tray.Union(view->GetMirroredBounds());
+    }
+  }
+  if (tray.IsEmpty() || !GetColorProvider()) {
+    return;
+  }
+  tray.Inset(gfx::Insets::TLBR(2, 0, 0, 0));
+  magican::wheel::PaintTabTray(*canvas, tray, *GetColorProvider());
+}
+
 void TabContainer::PaintChildren(const views::PaintInfo& paint_info) {
   // N.B. We override PaintChildren only to define paint order for our children.
   // We do this instead of GetChildrenInZOrder because GetChildrenInZOrder is
@@ -907,6 +944,9 @@ void TabContainer::PaintChildren(const views::PaintInfo& paint_info) {
     if (!child.view()->layer()) {
       child.view()->Paint(paint_info);
     }
+  }
+  if (magican_quiet_button_ && magican_quiet_button_->GetVisible()) {
+    magican_quiet_button_->Paint(paint_info);
   }
 }
 
@@ -993,6 +1033,10 @@ std::optional<BrowserRootView::DropIndex> TabContainer::GetDropIndex(
   // Loop until we find a tab or group header that intersects `event`'s
   // location.
   for (TabSlotView* view : views) {
+    if (magican_deck_height_ &&
+        (event.y() < view->y() || event.y() >= view->bounds().bottom())) {
+      continue;
+    }
     const int max_x = view->x() + view->width();
     if (x >= max_x) {
       continue;
@@ -1196,14 +1240,114 @@ void TabContainer::AnimateTabSlotViewTo(TabSlotView* tab_slot_view,
       std::make_unique<TabSlotAnimationDelegate>(this, tab_slot_view));
 }
 
+void TabContainer::SetMagicanUpperDeckHeight(int height) {
+  if (magican_deck_height_ != height) {
+    magican_deck_height_ = height;
+    InvalidateLayout();
+  }
+}
+
+void TabContainer::ToggleMagicanQuiet() {
+  auto* window = tab_slot_controller_->GetBrowserWindowInterface();
+  auto* model = window ? window->GetTabStripModel() : nullptr;
+  if (!model) {
+    return;
+  }
+  if (auto* browser_view = BrowserView::GetBrowserViewForBrowser(window)) {
+    browser_view->SetMagicanTabsQuiet(!model->magican_tabs_quiet());
+  }
+  PreferredSizeChanged();
+  InvalidateLayout();
+}
+
+bool TabContainer::IsHiddenByMagicanQuiet(const Tab& tab) const {
+  auto* window = tab_slot_controller_->GetBrowserWindowInterface();
+  auto* model = window ? window->GetTabStripModel() : nullptr;
+  const auto* live = tab.tab_handle().Get();
+  return model && model->magican_tabs_quiet() && live &&
+         live->IsMagicanOwned() && !live->IsPinned();
+}
+
+void TabContainer::LayoutMagicanQuietButton() {
+  auto* window = tab_slot_controller_->GetBrowserWindowInterface();
+  auto* model = window ? window->GetTabStripModel() : nullptr;
+  const int pinned = model ? model->IndexOfFirstNonPinnedTab() : 0;
+  const int owned = model ? model->IndexOfFirstUserTab() - pinned : 0;
+  magican_quiet_button_->SetVisible(owned != 0);
+  if (!owned || GetTabCount() < pinned + owned) {
+    layout_helper_->SetMagicanPresentation(0, 0, false);
+    return;
+  }
+  if (model->magican_tabs_quiet()) {
+    int needs_you = 0;
+    std::vector<magican::wheel::TabTrayMark> marks;
+    for (int i = pinned; i < pinned + owned; ++i) {
+      const auto* view = GetTabAtModelIndex(i);
+      const auto driver = view->data().wheel_driver;
+      const auto* tab = view->tab_handle().Get();
+      const bool needs = driver == magican::wheel::WheelDriver::kNeedsYou;
+      needs_you += needs;
+      marks.push_back(needs ? magican::wheel::TabTrayMark::kNeedsYou
+                      : tab && tab->IsMagicanTabFinished()
+                          ? magican::wheel::TabTrayMark::kDone
+                          : magican::wheel::TabTrayMark::kWorking);
+    }
+    const auto* browser_view = BrowserView::GetBrowserViewForBrowser(window);
+    const bool animate =
+        browser_view &&
+        browser_view
+                ->LeftRailAnimationDuration(
+                    /*peek=*/false)
+                .value_or(base::Milliseconds(350)) >= base::Milliseconds(350);
+    magican_quiet_button_->SetMarks(std::move(marks), animate);
+    std::u16string title = u"✦ " + base::NumberToString16(owned);
+    if (needs_you) {
+      title += u"  " + base::NumberToString16(needs_you) + u" needs you";
+    }
+    magican_quiet_button_->SetText(title);
+    magican_quiet_button_->SetAccessibleName(
+        u"Show Magican tabs, " + base::NumberToString16(owned) + u" tabs, " +
+        base::NumberToString16(needs_you) + u" need you");
+  } else {
+    magican_quiet_button_->SetMarks({}, false);
+    magican_quiet_button_->SetText(magican_deck_height_ ? u"Quiet" : u"✦");
+    magican_quiet_button_->SetAccessibleName(u"Fold Magican tabs");
+  }
+  layout_helper_->SetMagicanPresentation(
+      magican_deck_height_,
+      magican_quiet_button_->GetPreferredSize().width() + 4,
+      model->magican_tabs_quiet());
+}
+
 void TabContainer::UpdateIdealBounds() {
   // No tabs = no width. This can happen during startup and shutdown, or, if
   // CompoundTabContainer is in use, all the tabs are in the other TabContainer.
   if (GetTabCount() == 0) {
+    magican_quiet_button_->SetVisible(false);
     return;
   }
 
-  layout_helper_->UpdateIdealBounds(CalculateAvailableWidthForTabs());
+  LayoutMagicanQuietButton();
+  const int available_width = CalculateAvailableWidthForTabs();
+  layout_helper_->UpdateIdealBounds(available_width);
+  if (magican_quiet_button_->GetVisible()) {
+    auto* model =
+        tab_slot_controller_->GetBrowserWindowInterface()->GetTabStripModel();
+    const int pinned = model->IndexOfFirstNonPinnedTab();
+    const int end = model->IndexOfFirstUserTab();
+    if (GetTabCount() < end) {
+      return;
+    }
+    const int button_width = magican_quiet_button_->GetPreferredSize().width();
+    const int x =
+        magican_deck_height_
+            ? tabs_view_model_.ideal_bounds(end - 1).right()
+            : (pinned ? tabs_view_model_.ideal_bounds(pinned - 1).right() : 0);
+    const int y = magican_deck_height_ ? 3 : 2;
+    magican_quiet_button_->SetBounds(
+        std::clamp(x, 0, std::max(0, width() - button_width)), y, button_width,
+        28);
+  }
 }
 
 void TabContainer::SnapToIdealBounds() {
@@ -1690,7 +1834,7 @@ Tab* TabContainer::FindTabHitByPoint(const gfx::Point& point) {
 
 bool TabContainer::ShouldTabBeVisible(const Tab* tab) const {
   // Detached tabs should always be invisible (as they close).
-  if (tab->detached()) {
+  if (tab->detached() || IsHiddenByMagicanQuiet(*tab)) {
     return false;
   }
 

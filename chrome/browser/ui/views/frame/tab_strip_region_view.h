@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 
+#include "base/timer/timer.h"
 #include "chrome/browser/ui/tabs/tab_data.h"
 #include "chrome/browser/ui/views/frame/browser_root_view.h"
 #include "components/tab_groups/tab_group_id.h"
@@ -57,6 +58,7 @@ class TabStripRegionView : public views::AccessiblePaneView,
   // -- Life Time Management --
   virtual void InitializeTabStrip() = 0;
   virtual void ResetTabStrip() = 0;
+  virtual int MagicanUpperDeckHeight(int available_width) { return 0; }
 
   // -- View State Queries --
   virtual bool IsTabStripEditable() const = 0;
@@ -108,6 +110,17 @@ class TabStripRegionView : public views::AccessiblePaneView,
   // -- Locks --
   virtual std::unique_ptr<ExpandOnHoverLock> GetExpandOnHoverLock(
       ExpandOnHoverLockType lock_type) = 0;
+
+ protected:
+  int AnimateMagicanUpperDeckHeight(int target, base::TimeDelta duration);
+
+ private:
+  int MagicanDeckHeightAt(base::TimeTicks now) const;
+  int magican_deck_from_ = 0;
+  int magican_deck_target_ = 0;
+  base::TimeTicks magican_deck_started_;
+  base::TimeDelta magican_deck_duration_;
+  base::RepeatingTimer magican_deck_timer_;
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_TAB_STRIP_REGION_VIEW_H_

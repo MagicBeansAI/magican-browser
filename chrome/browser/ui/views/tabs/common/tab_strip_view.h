@@ -47,6 +47,8 @@ class TabStripView final : public views::View,
   views::Separator* GetTabsSeparator() const { return tabs_separator_; }
 
   PinnedTabContainerView* GetPinnedTabsContainer() const;
+  void SetMagicanUpperDeckHeight(int height);
+  int magican_upper_deck_height() const { return magican_upper_deck_height_; }
   UnpinnedTabContainerView* GetUnpinnedTabsContainer() const;
   TabScrollButtonContainer* GetScrollButtonContainer() const;
   bool IsTabScrollButtonsPinned() const;
@@ -142,6 +144,7 @@ class TabStripView final : public views::View,
 
   PrefChangeRegistrar pref_change_registrar_;
   const TabStripOrientation orientation_;
+  int magican_upper_deck_height_ = 0;
   raw_ptr<TabCollectionNode> collection_node_ = nullptr;
   raw_ptr<views::ScrollView> pinned_tabs_scroll_view_ = nullptr;
   raw_ptr<PinnedTabContainerView> pinned_tabs_container_view_ = nullptr;

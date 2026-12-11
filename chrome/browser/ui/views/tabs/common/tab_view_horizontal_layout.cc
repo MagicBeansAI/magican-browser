@@ -17,6 +17,7 @@
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "ui/base/pointer/touch_ui_controller.h"
 #include "ui/gfx/favicon_size.h"
@@ -94,7 +95,13 @@ views::ProposedLayout TabViewHorizontalLayout::CalculateProposedLayout(
         std::clamp(size_bounds.width().value_or(preferred_width),
                    TabView().IsClosing() ? 0 : minimum_width, preferred_width);
   }
-  const int height = TabView().tab_styling()->tab_style()->GetStandardHeight();
+  const int standard_height =
+      TabView().tab_styling()->tab_style()->GetStandardHeight();
+  const auto* tab = TabView().GetTabInterface();
+  const int height =
+      tab && tab->IsMagicanOwned() && size_bounds.height().is_bounded()
+          ? std::min(standard_height, size_bounds.height().value())
+          : standard_height;
 
   views::ProposedLayout layouts;
   layouts.host_size = gfx::Size(width, height);
@@ -230,8 +237,12 @@ views::ProposedLayout TabViewHorizontalLayout::CalculateProposedLayout(
       title_right = close_x;
     }
     // The wheel chip takes the title's end, or the tab paints a dot instead.
-    wheel_chip_bounds = TabView().wheel_chip_->PlaceAfterTitle(
-        width, height, title_left, title_right);
+    if (!tab || !tab->IsMagicanOwned() ||
+        TabView().data().wheel_driver ==
+            magican::wheel::WheelDriver::kNeedsYou) {
+      wheel_chip_bounds = TabView().wheel_chip_->PlaceAfterTitle(
+          width, height, title_left, title_right);
+    }
     const int title_width = std::max(title_right - title_left, 0);
     // The Label will automatically center the font's cap height within the
     // provided vertical space.

@@ -366,6 +366,7 @@ class Tab : public gfx::AnimationDelegate,
 
   std::unique_ptr<TabCloseButtonObserver> tab_close_button_observer_;
 
+  base::CallbackListSubscription magican_tab_changed_;
   std::unique_ptr<tabs::TabDataObserver> tab_data_observer_;
 
   std::optional<performance_manager::freezing::FreezingVote>& GetFreezingVote(

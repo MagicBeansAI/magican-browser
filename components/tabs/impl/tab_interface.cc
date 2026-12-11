@@ -15,6 +15,11 @@ void TabDeleter::operator()(TabInterface* tab) const {
   }
 }
 
+base::CallbackListSubscription TabInterface::RegisterMagicanOwnershipChanged(
+    base::RepeatingClosure callback) {
+  return {};
+}
+
 void TabInterface::DeleteSelf() {
   delete this;
 }

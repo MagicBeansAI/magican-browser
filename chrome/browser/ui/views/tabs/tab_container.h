@@ -38,6 +38,10 @@
 #include "ui/views/view_model.h"
 #include "ui/views/view_targeter_delegate.h"
 
+namespace magican::wheel {
+class TabTrayButton;
+}
+
 class TabStrip;
 class TabHoverCardController;
 class TabDragPositioningDelegateBase;
@@ -162,6 +166,7 @@ class TabContainer : public views::View,
   // before calling this and/or replace the animation for some tabs or group
   // views after calling this.
   void AnimateToIdealBounds();
+  void SetMagicanUpperDeckHeight(int height);
 
   // Returns true if any tabs are being animated by this TabContainer.
   bool IsAnimating() const;
@@ -204,6 +209,7 @@ class TabContainer : public views::View,
 
   // views::View
   void Layout(PassKey) override;
+  void OnPaintBackground(gfx::Canvas* canvas) override;
   void PaintChildren(const views::PaintInfo& paint_info) override;
   gfx::Size GetMinimumSize() const override;
   gfx::Size CalculatePreferredSize(
@@ -267,6 +273,11 @@ class TabContainer : public views::View,
   // animate the tabs to those bounds so callers can use this information for
   // other purposes - see AnimateToIdealBounds.
   void UpdateIdealBounds();
+  void ToggleMagicanQuiet();
+  void LayoutMagicanQuietButton();
+  bool IsHiddenByMagicanQuiet(const Tab& tab) const;
+  raw_ptr<magican::wheel::TabTrayButton> magican_quiet_button_ = nullptr;
+  int magican_deck_height_ = 0;
 
   // Teleports the tabs to their ideal bounds.
   // NOTE: this does *not* invoke UpdateIdealBounds, it uses the bounds
