@@ -559,16 +559,30 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   if (fragment.ends_with("-again")) {
     fragment.remove_suffix(6);
   }
+  std::string_view mode;
   const auto separator = fragment.find('/');
   if (separator != std::string_view::npos) {
-    const auto motion = fragment.substr(separator + 1);
+    auto motion = fragment.substr(separator + 1);
     fragment = fragment.substr(0, separator);
+    if (const auto mode_separator = motion.find('/');
+        mode_separator != std::string_view::npos) {
+      mode = motion.substr(mode_separator + 1);
+      motion = motion.substr(0, mode_separator);
+    }
     if (motion == "full") {
       on_event_.Run(LeftLoomDocumentEvent::kFullMotion);
     } else if (motion == "calm") {
       on_event_.Run(LeftLoomDocumentEvent::kCalmMotion);
     } else if (motion == "still") {
       on_event_.Run(LeftLoomDocumentEvent::kStillMotion);
+    }
+  }
+  if (fragment == "ready" || fragment == "unavailable") {
+    if (mode == "lite") {
+      on_event_.Run(LeftLoomDocumentEvent::kLiteDisplayMode);
+    } else if (mode == "work" || (mode.empty() && fragment == "ready")) {
+      // Older hosted documents only report ready in Work and Power.
+      on_event_.Run(LeftLoomDocumentEvent::kWorkDisplayMode);
     }
   }
   if (fragment == "ready") {

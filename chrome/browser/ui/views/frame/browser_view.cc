@@ -2005,6 +2005,10 @@ void BrowserView::OnLeftLoomDocumentEvent(
   using Loom = magican::LeftLoomCoordinator;
   auto* controller = tabs::VerticalTabStripStateController::From(browser_);
   switch (event) {
+    case Event::kLiteDisplayMode:
+    case Event::kWorkDisplayMode:
+      left_loom_lite_mode_ = event == Event::kLiteDisplayMode;
+      return;
     case Event::kFullMotion:
     case Event::kCalmMotion:
     case Event::kStillMotion:
@@ -2114,8 +2118,9 @@ void BrowserView::ApplyLeftLoomDefault(const GURL& active_url) {
       (chrome::IsPackagedMagicanUiUrl(active_url) &&
        (active_url.path() == "/home" || active_url.path() == "/feed"));
   const auto previous = left_loom_coordinator_->dock();
-  left_loom_coordinator_->RequestLoomExpansion(home);
-  if (!home) {
+  const bool expand = home && !left_loom_lite_mode_;
+  left_loom_coordinator_->RequestLoomExpansion(expand);
+  if (!expand) {
     if (auto* controller =
             tabs::VerticalTabStripStateController::From(browser_)) {
       left_loom_coordinator_->RequestTabsCollapse(
