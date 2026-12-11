@@ -21,6 +21,7 @@
 #include "components/renderer_context_menu/render_view_context_menu_proxy.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
+#include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "skia/ext/image_operations.h"
@@ -28,6 +29,7 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
 #include "ui/base/resource/resource_bundle.h"
+#include "ui/color/color_id.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/image/image_skia.h"
@@ -78,6 +80,10 @@ int StringIdFor(ContextMenuRow row) {
   switch (row) {
     case ContextMenuRow::kSummarize:
       return IDS_CONTENT_CONTEXT_MAGICAN_SUMMARIZE;
+    case ContextMenuRow::kReply:
+      return IDS_CONTENT_CONTEXT_MAGICAN_REPLY;
+    case ContextMenuRow::kMore:
+      return IDS_CONTENT_CONTEXT_MAGICAN_MORE;
     case ContextMenuRow::kRewrite:
       return IDS_CONTENT_CONTEXT_MAGICAN_REWRITE;
     case ContextMenuRow::kShorten:
@@ -101,6 +107,10 @@ int CommandIdFor(ContextMenuRow row) {
   switch (row) {
     case ContextMenuRow::kSummarize:
       return IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE;
+    case ContextMenuRow::kReply:
+      return IDC_CONTENT_CONTEXT_MAGICAN_REPLY;
+    case ContextMenuRow::kMore:
+      return IDC_CONTENT_CONTEXT_MAGICAN_MORE;
     case ContextMenuRow::kRewrite:
       return IDC_CONTENT_CONTEXT_MAGICAN_REWRITE;
     case ContextMenuRow::kShorten:
@@ -118,6 +128,39 @@ int CommandIdFor(ContextMenuRow row) {
     case ContextMenuRow::kSeparator:
       return 0;
   }
+}
+
+ui::ImageModel ActionIconFor(ContextMenuRow row) {
+  const gfx::VectorIcon* icon = nullptr;
+  switch (row) {
+    case ContextMenuRow::kSummarize:
+    case ContextMenuRow::kSummarizePage:
+      icon = &vector_icons::kDescriptionIcon;
+      break;
+    case ContextMenuRow::kReply:
+    case ContextMenuRow::kAskPage:
+      icon = &vector_icons::kChatIcon;
+      break;
+    case ContextMenuRow::kRewrite:
+      icon = &vector_icons::kEditIcon;
+      break;
+    case ContextMenuRow::kShorten:
+      icon = &vector_icons::kExpandMoreOldIcon;
+      break;
+    case ContextMenuRow::kClarify:
+      icon = &vector_icons::kHelpIcon;
+      break;
+    case ContextMenuRow::kSaveToNotes:
+      icon = &vector_icons::kStickyNote2Icon;
+      break;
+    case ContextMenuRow::kMore:
+      icon = &vector_icons::kArrowRightAltIcon;
+      break;
+    case ContextMenuRow::kEverydayMagic:
+    case ContextMenuRow::kSeparator:
+      return {};
+  }
+  return ui::ImageModel::FromVectorIcon(*icon, ui::kColorMenuIcon, kStarDip);
 }
 
 void FillTabFields(content::WebContents* contents, MenuClick& click) {
@@ -154,6 +197,9 @@ const char* WritingActionId(int command_id) {
   switch (command_id) {
     case IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE:
       return "summarize";
+    case IDC_CONTENT_CONTEXT_MAGICAN_REPLY:
+      // The selection catalog maps this id to draft_reply_to_selection.
+      return "draft_reply";
     case IDC_CONTENT_CONTEXT_MAGICAN_REWRITE:
       return "rewrite";
     case IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN:
@@ -268,7 +314,8 @@ void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
       if (row == ContextMenuRow::kEverydayMagic) {
         submenu_model_.AddCheckItem(CommandIdFor(row), title);
       } else {
-        submenu_model_.AddItem(CommandIdFor(row), title);
+        submenu_model_.AddItemWithIcon(CommandIdFor(row), title,
+                                       ActionIconFor(row));
       }
     }
     proxy_->AddSubMenuWithStringIdAndIcon(IDC_CONTENT_CONTEXT_MAGICAN,
@@ -289,6 +336,8 @@ bool MagicanMenuObserver::IsCommandIdSupported(int command_id) {
     case IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN:
     case IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY:
     case IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE:
+    case IDC_CONTENT_CONTEXT_MAGICAN_REPLY:
+    case IDC_CONTENT_CONTEXT_MAGICAN_MORE:
     case IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC:
       return true;
     default:
@@ -380,6 +429,15 @@ void MagicanMenuObserver::ExecuteCommand(int command_id) {
       }
       RunAskAboutPage(std::move(click));
       return;
+    case IDC_CONTENT_CONTEXT_MAGICAN_MORE:
+      // The submenu always opens Assist, including on a page where the
+      // explicit Ask action can instead route the user to Thread.
+      if (ShowsAskPageItem(*params_)) {
+        RunAskAboutPage(std::move(click), /*open_menu=*/true);
+      } else if (ShowsAskItem(*params_)) {
+        RunAskFromMenu(std::move(click), frame_id, /*open_menu=*/true);
+      }
+      return;
     case IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES:
       RunSaveSelectionToNotes(std::move(click));
       return;
@@ -387,6 +445,7 @@ void MagicanMenuObserver::ExecuteCommand(int command_id) {
     case IDC_CONTENT_CONTEXT_MAGICAN_REWRITE:
     case IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN:
     case IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY:
+    case IDC_CONTENT_CONTEXT_MAGICAN_REPLY:
       RunMenuWritingAction(std::move(click), frame_id, WritingActionId(command_id),
                            /*page=*/false);
       return;

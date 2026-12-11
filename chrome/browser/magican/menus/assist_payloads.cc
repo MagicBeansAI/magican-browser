@@ -178,11 +178,16 @@ ContextMenuLayout LayoutContextMenu(const content::ContextMenuParams& params,
   layout.top_level_ask = ShowsAskItem(params) || ask_about_page;
   if (!params.selection_text.empty() && params.is_editable) {
     layout.submenu = {ContextMenuRow::kRewrite, ContextMenuRow::kShorten,
-                      ContextMenuRow::kClarify, ContextMenuRow::kSaveToNotes};
+                      ContextMenuRow::kClarify};
   } else if (!params.selection_text.empty()) {
-    layout.submenu = {ContextMenuRow::kSummarize, ContextMenuRow::kSaveToNotes};
+    layout.submenu = {ContextMenuRow::kSummarize, ContextMenuRow::kReply,
+                      ContextMenuRow::kSaveToNotes};
   } else if (ask_about_page) {
-    layout.submenu = {ContextMenuRow::kAskPage, ContextMenuRow::kSummarizePage};
+    layout.submenu = {ContextMenuRow::kSummarizePage, ContextMenuRow::kAskPage};
+  }
+  if (!layout.submenu.empty()) {
+    layout.submenu.push_back(ContextMenuRow::kSeparator);
+    layout.submenu.push_back(ContextMenuRow::kMore);
   }
   if (show_everyday_magic) {
     if (!layout.submenu.empty()) {

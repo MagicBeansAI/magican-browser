@@ -418,6 +418,8 @@
 #define IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC 50258
 // Parent of the Magican submenu. Opening it does not run a command.
 #define IDC_CONTENT_CONTEXT_MAGICAN 50259
+#define IDC_CONTENT_CONTEXT_MAGICAN_REPLY 50260
+#define IDC_CONTENT_CONTEXT_MAGICAN_MORE 50261
 // Context menu items in the bookmark bar
 #define IDC_BOOKMARK_BAR_OPEN_ALL 51000
 #define IDC_BOOKMARK_BAR_OPEN_ALL_NEW_WINDOW 51001

@@ -896,6 +896,12 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_CONTENT_CONTEXT_MAGICAN_SUMMARIZE" desc="Magican: the context menu item that summarizes the selected text.">
           Summarize
         </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_REPLY" desc="Magican: the context menu item that drafts a reply to the selected text.">
+          Reply
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_MORE" desc="Magican: the context menu item that opens the full set of Assist actions.">
+          More…
+        </message>
         <message name="IDS_CONTENT_CONTEXT_MAGICAN_REWRITE" desc="Magican: the context menu item that rewrites the selected text in a field.">
           Rewrite
         </message>
