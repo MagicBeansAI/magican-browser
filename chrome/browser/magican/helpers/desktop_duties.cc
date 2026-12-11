@@ -45,8 +45,6 @@ struct Registration {
   base::RepeatingCallback<void(OrbComposerAnchor)> open_composer
       GUARDED_BY(lock);
   bool composer_open GUARDED_BY(lock) = false;
-  std::string composer_mode GUARDED_BY(lock) = "go";
-  bool composer_voice GUARDED_BY(lock) = false;
   PublishPendingApprovalCount count GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   scoped_refptr<base::SingleThreadTaskRunner> ui GUARDED_BY(lock);
@@ -562,8 +560,6 @@ void RegisterDesktopComposer(
   base::AutoLock lock(registration.lock);
   registration.open_composer = std::move(open);
   registration.composer_open = false;
-  registration.composer_mode = "go";
-  registration.composer_voice = false;
 }
 
 base::DictValue OrbComposerPresentation() {
@@ -571,9 +567,7 @@ base::DictValue OrbComposerPresentation() {
   base::AutoLock lock(registration.lock);
   return base::DictValue()
       .Set("enabled", static_cast<bool>(registration.open_composer))
-      .Set("open", registration.composer_open)
-      .Set("mode", registration.composer_mode)
-      .Set("voice", registration.composer_voice);
+      .Set("open", registration.composer_open);
 }
 
 void DispatchDesktopComposerOpen(const base::DictValue& request) {
@@ -621,7 +615,7 @@ void DispatchDesktopComposerOpen(const base::DictValue& request) {
                    base::TimeTicks::Now() + base::Seconds(2)));
 }
 
-void SetOrbComposerPresentation(bool open, std::string_view mode, bool voice) {
+void SetOrbComposerPresentation(bool open) {
   auto& registration = GetRegistration();
   {
     base::AutoLock lock(registration.lock);
@@ -629,8 +623,6 @@ void SetOrbComposerPresentation(bool open, std::string_view mode, bool voice) {
       return;
     }
     registration.composer_open = open;
-    registration.composer_mode = mode;
-    registration.composer_voice = voice;
   }
   if (const auto queue = OrbTrayQueue(); queue && queue->connected()) {
     queue->Push({"surface.orb.composer",

@@ -101,6 +101,7 @@ const SurfaceSpec kSurfaces[] = {
 constexpr NSInteger kDrawBlackboardSeconds = 15;
 constexpr CGFloat kOrbWidth = 40;
 constexpr CGFloat kOrbHeight = 106;
+constexpr CGFloat kComposerEarHeight = 56;
 constexpr CGFloat kOrbDrawerWidth = 424;
 constexpr CGFloat kOrbInboxMinHeight = 272;
 constexpr CGFloat kOrbInboxMaxHeight = 560;
@@ -935,6 +936,10 @@ void NoteAssistMenuOpen(bool open);
 - (NSRect)orbDockBase {
   const NSRect work = _screen.visibleFrame;
   NSRect base = FrameFor(*_spec, _screen, false, 0, {});
+  if (_composerEnabled && !_attentionOnly) {
+    base.origin.y = NSMaxY(base) - kComposerEarHeight;
+    base.size.height = kComposerEarHeight;
+  }
   const CGFloat travel = std::max(0., NSHeight(work) - NSHeight(base));
   const CGFloat offset = _orbDock
                              ? *_orbDock * travel
@@ -969,6 +974,9 @@ void NoteAssistMenuOpen(bool open);
                             28 * std::min<NSUInteger>(_notchRuns.count, 4));
     const CGFloat width = _runLabelOpen ? 238 : NSWidth(base);
     return AnchorTopRight(ear, NSMakeSize(width, height), work);
+  }
+  if (_composerEnabled && !_attentionOnly && _notchCount.intValue > 0) {
+    return AnchorTopRight(ear, NSMakeSize(NSWidth(base), kOrbHeight), work);
   }
   return base;
 }
@@ -1121,15 +1129,16 @@ void NoteAssistMenuOpen(bool open);
 - (void)applyOrbComposer:(const base::DictValue&)presentation {
   const auto enabled = presentation.FindBool("enabled");
   const auto open = presentation.FindBool("open");
-  const auto voice = presentation.FindBool("voice");
-  const auto* mode = presentation.FindString("mode");
-  if (!enabled || !open || !voice || !mode ||
-      (*mode != "go" && *mode != "do" && *mode != "teach")) {
+  if (!enabled || !open) {
     return;
   }
   const BOOL wasOpen = _composerOpen;
+  const BOOL enabledChanged = _composerEnabled != *enabled;
   _composerEnabled = *enabled;
   _composerOpen = *enabled && *open;
+  if (enabledChanged) {
+    [self presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
+  }
   if (_composerOpen && !wasOpen) {
     // Keep the helper window and existing drawers alive behind the composer.
     [_panel orderOut:nil];
@@ -1138,8 +1147,6 @@ void NoteAssistMenuOpen(bool open);
   }
   NSDictionary* state = @{
     @"enabled" : @(_composerEnabled),
-    @"mode" : base::SysUTF8ToNSString(*mode),
-    @"voice" : @(*voice),
   };
   if (![_latest[@"orb://composer"] isEqual:state]) {
     [self acceptBrowserEvent:@"orb://composer" payload:state];

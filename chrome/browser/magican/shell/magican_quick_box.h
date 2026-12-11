@@ -168,6 +168,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
  private:
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, AcceptsPackagedHudDocument);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, PinsPackagedComposerDocument);
+  FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, CentersAndClampsComposer);
+  FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, ComposerSheetOpensAboveWhenLow);
 
   bool ShowBox();
   void EnsureWebContents();
@@ -180,7 +182,11 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void OnComposerMode(mojom::ComposerMode mode, mojom::ComposerMotion motion);
   void OnComposerEnvelope(uint32_t height, uint32_t above);
   mojom::ComposerPanelRoomPtr GetComposerRoom() const;
-  void OnComposerFace(mojom::ComposerPanelFace face);
+  void PlaceComposer();
+  gfx::Point CenteredComposerAnchor() const;
+  gfx::Point ClampComposerAnchor(gfx::Point anchor) const;
+  void AdjustComposerPosition(bool reset);
+  void SettleComposerPosition(bool reset);
   void OnComposerRegions(std::vector<mojom::ComposerDockRegionPtr> regions);
   void ResetComposerGeometry();
   void UpdateComposerPointer();
@@ -227,9 +233,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   bool composer_pending_ = false;
   bool composer_ready_ = false;
   bool composer_go_ = true;
-  mojom::ComposerMode composer_mode_label_;
   mojom::ComposerMotion composer_motion_;
-  mojom::ComposerPanelFace composer_face_;
   std::optional<mojom::ComposerFocusReason> pending_composer_gesture_;
   base::RepeatingTimer composer_pointer_timer_;
   base::OneShotTimer composer_dismiss_timer_;
@@ -238,8 +242,16 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   bool composer_ear_open_ = false;
   int composer_height_ = 0;
   int composer_above_ = 0;
+  struct ComposerDrag {
+    gfx::Point pointer;
+    gfx::Point anchor;
+    bool moved = false;
+  };
   gfx::Rect composer_work_area_;
+  // Centre of the capsule horizontally and its top edge vertically.
   gfx::Point composer_anchor_;
+  std::optional<int64_t> composer_display_id_;
+  std::optional<ComposerDrag> composer_drag_;
   std::optional<gfx::Point> next_composer_anchor_;
   base::OneShotTimer composer_ready_timeout_;
   uint64_t show_generation_ = 0;

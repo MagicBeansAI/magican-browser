@@ -108,7 +108,8 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<void(bool)> panel_expanded;
   base::RepeatingCallback<void(uint32_t, uint32_t)> panel_envelope;
   base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> panel_room;
-  base::RepeatingCallback<void(mojom::ComposerPanelFace)> panel_face;
+  base::RepeatingCallback<void(bool)> adjust_panel_position;
+  base::RepeatingCallback<void(mojom::ComposerPanelRoomPtr)> publish_panel_room;
   base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>
       panel_mode;
   base::RepeatingCallback<void(content::WebContents&)> panel_page_info;
@@ -342,7 +343,8 @@ class ComposerDocument final
   void ReportPanelExpanded(bool expanded) override;
   void ReportPanelEnvelope(uint32_t height, uint32_t above) override;
   void GetPanelRoom(GetPanelRoomCallback reply) override;
-  void ReportPanelFace(mojom::ComposerPanelFace face) override;
+  void AdjustPanelPosition(bool reset) override;
+  void SendPanelRoom(mojom::ComposerPanelRoomPtr room);
 
   void FinishSuggestions();
   void QueryRecentPlaces();
@@ -464,6 +466,8 @@ void ComposerDocument::SetClient(
       },
       weak_factory_.GetWeakPtr());
   if (session->IsPanel()) {
+    session->publish_panel_room = base::BindRepeating(
+        &ComposerDocument::SendPanelRoom, weak_factory_.GetWeakPtr());
     session->panel_visibility_changed =
         base::BindRepeating(&ComposerDocument::OnPanelVisibilityChanged,
                             weak_factory_.GetWeakPtr());
@@ -512,6 +516,7 @@ void ComposerDocument::DisconnectClient() {
     session->glance.Reset();
     session->go_edit_menu.Reset();
     session->panel_visibility_changed.Reset();
+    session->publish_panel_room.Reset();
     if (session->IsPanel()) {
       session->browser.reset();
     }
@@ -1091,9 +1096,16 @@ void ComposerDocument::GetPanelRoom(GetPanelRoomCallback reply) {
       session && session->panel_room ? session->panel_room.Run() : nullptr);
 }
 
-void ComposerDocument::ReportPanelFace(mojom::ComposerPanelFace face) {
-  if (auto* session = CurrentSession(); session && session->panel_face) {
-    session->panel_face.Run(face);
+void ComposerDocument::AdjustPanelPosition(bool reset) {
+  if (auto* session = CurrentSession();
+      session && session->adjust_panel_position && HasUserAction()) {
+    session->adjust_panel_position.Run(reset);
+  }
+}
+
+void ComposerDocument::SendPanelRoom(mojom::ComposerPanelRoomPtr room) {
+  if (CurrentSession()) {
+    client_->OnPanelRoom(std::move(room));
   }
 }
 
@@ -1509,7 +1521,7 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(bool)> expanded,
     base::RepeatingCallback<void(uint32_t, uint32_t)> envelope,
     base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> room,
-    base::RepeatingCallback<void(mojom::ComposerPanelFace)> face,
+    base::RepeatingCallback<void(bool)> adjust_position,
     base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
         regions,
     base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>
@@ -1526,7 +1538,7 @@ void RegisterPanelComposerContents(
   session->panel_expanded = std::move(expanded);
   session->panel_envelope = std::move(envelope);
   session->panel_room = std::move(room);
-  session->panel_face = std::move(face);
+  session->adjust_panel_position = std::move(adjust_position);
   session->dock_regions = std::move(regions);
   session->panel_mode = std::move(mode);
   session->panel_page_info = std::move(show_page_info);
@@ -1558,6 +1570,14 @@ void SetPanelComposerVisible(content::WebContents& contents, bool visible) {
   session->panel_visible = visible;
   if (session->panel_visibility_changed) {
     session->panel_visibility_changed.Run();
+  }
+}
+
+void PublishPanelRoom(content::WebContents& contents,
+                      mojom::ComposerPanelRoomPtr room) {
+  if (auto* session = ComposerSession::FromWebContents(&contents);
+      session && session->publish_panel_room) {
+    session->publish_panel_room.Run(std::move(room));
   }
 }
 

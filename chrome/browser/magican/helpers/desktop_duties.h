@@ -117,7 +117,7 @@ void RegisterDesktopComposer(
     base::RepeatingCallback<void(OrbComposerAnchor)> open);
 base::DictValue OrbComposerPresentation();
 void DispatchDesktopComposerOpen(const base::DictValue& request);
-void SetOrbComposerPresentation(bool open, std::string_view mode, bool voice);
+void SetOrbComposerPresentation(bool open);
 bool TriggerOrbTrayAction(OrbTrayAction action,
                           std::string_view rendered_lease,
                           bool expected);

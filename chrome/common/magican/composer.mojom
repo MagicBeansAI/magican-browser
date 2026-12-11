@@ -37,12 +37,6 @@ enum ComposerFocusReason {
   kToggleVoice,
 };
 
-enum ComposerPanelFace {
-  kTyping,
-  kVoice,
-  kAudioOnly,
-};
-
 struct ComposerPanelRoom {
   uint32 above;
   uint32 below;
@@ -142,6 +136,7 @@ interface ComposerClient {
   OnGoChrome(ComposerGoChrome? chrome);
   OnFocusRequest(ComposerFocusReason reason);
   OnGlance(string tab_revision, uint32 idea);
+  OnPanelRoom(ComposerPanelRoom room);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -185,5 +180,6 @@ interface ComposerHost {
   // Panel only. The bounding box may extend above the anchored capsule.
   ReportPanelEnvelope(uint32 height, uint32 above);
   GetPanelRoom() => (ComposerPanelRoom? room);
-  ReportPanelFace(ComposerPanelFace face);
+  // Panel only. Dragging follows native pointer coordinates until release.
+  AdjustPanelPosition(bool reset);
 };
