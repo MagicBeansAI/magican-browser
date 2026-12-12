@@ -73,19 +73,23 @@
 #include "base/feature_list.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/bind_post_task.h"
+#include "cc/paint/paint_flags.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #include "chrome/common/magican_features.h"
 #include "components/prefs/pref_service.h"
+#include "third_party/skia/include/core/SkRRect.h"
 #include "ui/color/color_provider_manager.h"
 #include "ui/compositor/canvas_painter.h"
 #include "ui/compositor/layer.h"
 #include "ui/compositor/layer_animator.h"
 #include "ui/compositor/layer_delegate.h"
+#include "ui/compositor/layer_solid_color.h"
 #include "ui/compositor/paint_recorder.h"
 #include "ui/compositor/transform_recorder.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/geometry/transform.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/views/animation/animation_builder.h"
@@ -144,6 +148,28 @@ void PaintSnapshotView(const ui::PaintContext& context,
   gfx::Transform transform;
   transform.Translate(origin.x(), origin.y());
   recorder.Transform(transform);
+  // A View with a layer-based solid background
+  // (views::CreateLayerBasedSolidBackground) draws through a SOLID_COLOR
+  // layer; its Background::Paint() is NOTREACHED(), so View::Paint() would
+  // abort the browser (theme picker preview crash, 12 Dec). Such a layer has
+  // no painted content, only a colour and corner radii, so draw exactly that.
+  // Layer-backed children are still painted by PaintSnapshotLayers().
+  if (const ui::LayerSolidColor* layer =
+          view.layer() ? view.layer()->AsSolidColor() : nullptr) {
+    ui::PaintRecorder paint(context, view.size());
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setColor(layer->background_color());
+    const gfx::RoundedCornersF& radii = layer->rounded_corner_radii();
+    const SkVector corners[4] = {{radii.upper_left(), radii.upper_left()},
+                                 {radii.upper_right(), radii.upper_right()},
+                                 {radii.lower_right(), radii.lower_right()},
+                                 {radii.lower_left(), radii.lower_left()}};
+    SkRRect rrect;
+    rrect.setRectRadii(SkRect::MakeWH(view.width(), view.height()), corners);
+    paint.canvas()->sk_canvas()->drawRRect(rrect, flags);
+    return;
+  }
   view.Paint(
       views::PaintInfo::CreateRootPaintInfo(context, origin_view->size()));
 }
