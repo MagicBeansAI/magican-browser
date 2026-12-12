@@ -1316,8 +1316,15 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
   if (GetIsNormalType() && GetProfile()->IsRegularProfile() &&
       !GetProfile()->IsOffTheRecord() &&
       base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
+#if BUILDFLAG(IS_MAC)
+    const bool profile_publishers_allowed =
+        !magican::startup::RequiresWorkspaceWindowSession(*browser_);
+#else
+    const bool profile_publishers_allowed = true;
+#endif
     notifiers_ = AddChildView(
-        std::make_unique<magican::MagicanNotifiersView>(GetProfile()));
+        std::make_unique<magican::MagicanNotifiersView>(
+            GetProfile(), profile_publishers_allowed));
     notifiers_->SetEarControls(
         base::BindRepeating(
             [](base::WeakPtr<BrowserView> view,

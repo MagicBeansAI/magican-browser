@@ -236,6 +236,7 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   state.Set("maxDropdownHeight", geometry->max_dropdown_height);
   state.Set("presentation", geometry->presentation);
   state.Set("earListening", geometry->ear_listening);
+  state.Set("profilePublishersAllowed", geometry->profile_publishers_allowed);
   switch (geometry->ear_loudness) {
     case mojom::NotifiersEarLoudness::kQuiet:
       state.Set("earLoudness", "quiet");

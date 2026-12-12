@@ -48,7 +48,8 @@ class MagicanNotifiersView : public views::WebView,
   METADATA_HEADER(MagicanNotifiersView, views::WebView)
 
  public:
-  explicit MagicanNotifiersView(content::BrowserContext* context);
+  MagicanNotifiersView(content::BrowserContext* context,
+                       bool profile_publishers_allowed);
   ~MagicanNotifiersView() override;
 
   void Load();
@@ -101,6 +102,7 @@ class MagicanNotifiersView : public views::WebView,
   void OpenPageUtility(uint32_t revision,
                        const base::RepeatingCallback<bool()>& open);
 
+  const bool profile_publishers_allowed_;
   uint32_t revision_ = 0;
   bool presentation_ = false;
   bool ear_listening_ = false;

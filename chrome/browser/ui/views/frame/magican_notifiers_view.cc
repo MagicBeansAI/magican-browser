@@ -270,8 +270,11 @@ class MagicanNotifiersView::PointerMonitor final : public ui::EventObserver {
   std::unique_ptr<views::EventMonitor> monitor_;
 };
 
-MagicanNotifiersView::MagicanNotifiersView(content::BrowserContext* context)
-    : views::WebView(context) {
+MagicanNotifiersView::MagicanNotifiersView(
+    content::BrowserContext* context,
+    bool profile_publishers_allowed)
+    : views::WebView(context),
+      profile_publishers_allowed_(profile_publishers_allowed) {
   SetVisible(false);
   SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
 }
@@ -420,7 +423,8 @@ void MagicanNotifiersView::PauseEar(uint32_t revision) {
 mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
   return mojom::NotifiersGeometry::New(revision_, width(), height(),
                                        max_dropdown_height_, presentation_,
-                                       ear_listening_, ear_loudness_);
+                                       ear_listening_, ear_loudness_,
+                                       profile_publishers_allowed_);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(

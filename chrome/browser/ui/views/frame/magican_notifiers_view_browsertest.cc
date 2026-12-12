@@ -31,7 +31,8 @@ using MagicanNotifiersViewBrowserTest = InProcessBrowserTest;
 
 IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
                        ClipToPageAndRejectOtherDocuments) {
-  magican::MagicanNotifiersView overlay(browser()->GetProfile());
+  magican::MagicanNotifiersView overlay(
+      browser()->GetProfile(), /*profile_publishers_allowed=*/false);
   overlay.SetPageArea(gfx::Rect(210, 90, 650, 640), 800,
                       /*presentation=*/false);
   EXPECT_EQ(gfx::Rect(210, 100, 650, 616), overlay.bounds());
@@ -47,6 +48,7 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
   EXPECT_FALSE(overlay.SetHitRegions(*frame, overlay.revision(), regions));
 
   const uint32_t initial_revision = overlay.revision();
+  EXPECT_FALSE(overlay.GetGeometry()->profile_publishers_allowed);
   EXPECT_FALSE(overlay.GetGeometry()->ear_listening);
   overlay.SetEarListening(true);
   EXPECT_TRUE(overlay.GetGeometry()->ear_listening);
@@ -91,13 +93,15 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
                        ReportsRegionsFromPackagedFrame) {
   auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
   auto& overlay = *browser_view->AddChildView(
-      std::make_unique<magican::MagicanNotifiersView>(browser()->GetProfile()));
+      std::make_unique<magican::MagicanNotifiersView>(
+          browser()->GetProfile(), /*profile_publishers_allowed=*/true));
   overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650,
                       /*presentation=*/false);
   overlay.Load();
   auto* contents = overlay.GetWebContents();
   ASSERT_TRUE(content::WaitForLoadStop(contents));
   ASSERT_TRUE(overlay.CanBind(*contents->GetPrimaryMainFrame()));
+  EXPECT_TRUE(overlay.GetGeometry()->profile_publishers_allowed);
   EXPECT_EQ(true, content::EvalJs(contents, R"js(
       (async () => {
         if (!window.magican?.notifiers) {
@@ -190,7 +194,8 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
                        AppDestinationRequiresCurrentGestureAndAllowedRoute) {
   auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
   auto& overlay = *browser_view->AddChildView(
-      std::make_unique<magican::MagicanNotifiersView>(browser()->GetProfile()));
+      std::make_unique<magican::MagicanNotifiersView>(
+          browser()->GetProfile(), /*profile_publishers_allowed=*/true));
   overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650, /*presentation=*/false);
   overlay.Load();
   auto* contents = overlay.GetWebContents();

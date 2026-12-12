@@ -18,6 +18,8 @@ struct NotifiersGeometry {
   bool presentation;
   bool ear_listening;
   NotifiersEarLoudness ear_loudness = kGraded;
+  // Bound or restoring Workspace windows cannot use the shared profile grant.
+  bool profile_publishers_allowed;
 };
 
 enum NotifiersCommand {
