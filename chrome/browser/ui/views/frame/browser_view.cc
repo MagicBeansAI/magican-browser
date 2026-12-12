@@ -4428,6 +4428,10 @@ void BrowserView::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (notifiers_ && navigation_handle->IsInPrimaryMainFrame()) {
+    // A pause belongs to the document it was made on. Read the Ear again
+    // first, so the geometry InvalidatePage sends does not carry a pause the
+    // new document never had.
+    UpdateNotifiersCapture();
     notifiers_->InvalidatePage();
   }
 #endif
