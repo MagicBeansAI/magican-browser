@@ -21,6 +21,7 @@
 
 namespace {
 constexpr int kIconDesignWidth = 16;
+constexpr int kIconTrackWidth = 40;
 constexpr int kTitleMinWidth = 10;
 constexpr int kHorizontalInset = 8;
 constexpr int kDefaultPadding = 4;
@@ -70,8 +71,21 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
 
   const bool foreign = TabView().tab_data_.has_foreign_devtools;
   gfx::Rect label_bounds;
+  bool fixed_track = false;
   int placed_children = 0;
-  for (const auto& child : tab_children_configs_) {
+  for (const auto& original_child : tab_children_configs_) {
+    auto child = original_child;
+    if (child.view == TabView().icon_ && !TabView().pinned_ &&
+        !TabView().tab_styling()->UsesTerminalLook() &&
+        width >= kIconTrackWidth + 2 * kHorizontalInset &&
+        (is_centered || bounds_remaining.width() > kIconTrackWidth)) {
+      // The ordinary row's icon stays at the center of the same 40-DIP
+      // track when the 56-DIP rail folds. Keep pinned and terminal layouts
+      // on their existing geometry.
+      child.min_width = kIconTrackWidth;
+      child.padding = 0;
+      fixed_track = true;
+    }
     if (foreign && child.view == TabView().title_ && !is_centered) {
       const gfx::Size badge_size =
           TabView().foreign_automation_label_->GetPreferredSize();
@@ -93,9 +107,15 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
                placed_children < 2);
     const bool is_child_visible = IsChildVisible(child.view, width);
     if (is_child_visible && can_render_child) {
+      gfx::Rect child_bounds =
+          GetChildBounds(bounds_remaining, child, is_centered);
+      if (is_centered && child.view == TabView().icon_ && fixed_track) {
+        // Do not recenter the icon on each intermediate folding width.
+        child_bounds.set_x(TabView().tab_styling()->GetContentsInsets().left() +
+                           (kIconTrackWidth - child_bounds.width()) / 2);
+      }
       layouts.child_layouts.emplace_back(
-          child.view.get(), is_child_visible,
-          GetChildBounds(bounds_remaining, child, is_centered));
+          child.view.get(), is_child_visible, child_bounds);
 
       if (!is_centered) {
         bounds_remaining.Inset(
@@ -124,8 +144,11 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
   // Keep the compact status on the favicon side in a narrow expanded row.
   // In a folded row the centered close control may replace the favicon, so
   // keep the status against the trailing edge, below the control's center.
-  const int icon_left = is_centered ? width - kForeignMarkerSize - 2
-                                    : kHorizontalInset + 5;
+  const int icon_left =
+      is_centered ? width - kForeignMarkerSize - 2
+                  : kHorizontalInset + 5 +
+                        (fixed_track ? (kIconTrackWidth - kIconDesignWidth) / 2
+                                     : 0);
   layouts.child_layouts.emplace_back(
       TabView().foreign_automation_icon_.get(), show_icon,
       show_icon ? gfx::Rect(icon_left, height - kForeignMarkerSize - 2,
