@@ -39,14 +39,39 @@ std::optional<SelectionOffer> ReadOffer(const base::DictValue& value) {
     return std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0.0;
   };
   const double surprise = score("surprise");
+  const auto* thread_id = value.FindString("thread_id");
+  const bool private_offer =
+      value.FindBool("sensitive").value_or(value.contains("sensitive")) ||
+      value.FindBool("private_comms").value_or(value.contains("private_comms"));
+  std::string saved_context;
+  const auto* memory = value.FindList("memory_used");
+  if (!private_offer && *placement == "chip" && ValidId(thread_id) && memory) {
+    for (const auto& entry : *memory) {
+      const auto* text = entry.GetIfString();
+      if (text && !text->empty() && text->size() <= 256 &&
+          !base::TrimWhitespaceASCII(*text, base::TRIM_ALL).empty()) {
+        saved_context = *text;
+        break;
+      }
+    }
+  }
+  const double relevance = score("relevance");
+  const double confidence = score("confidence");
+  const bool connection_extra = *family == "connect" && !saved_context.empty() &&
+                                surprise >= 0.9 && relevance >= 0.75 &&
+                                confidence >= 0.75;
   return SelectionOffer{
       .id = *id,
       .family = *family,
       .line = *line,
-      .score = 0.3 * surprise + 0.3 * score("relevance") +
+      .thread_id = ValidId(thread_id) ? *thread_id : std::string(),
+      .saved_context = std::move(saved_context),
+      .score = 0.3 * surprise + 0.3 * relevance +
                0.15 * score("variety") + 0.1 * score("doability") +
-               0.15 * score("confidence"),
+               0.15 * confidence,
       .rare = surprise >= 0.9,
+      .connection_extra = connection_extra,
+      .private_offer = private_offer,
       .card = value.FindString("render") && *value.FindString("render") == "card",
       .placement = *placement == "chip" ? SelectionPlacement::kChip
                                         : SelectionPlacement::kEar,

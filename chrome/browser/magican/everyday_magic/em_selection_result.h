@@ -31,8 +31,12 @@ struct SelectionOffer {
   std::string id;
   std::string family;
   std::string line;
+  std::string thread_id;
+  std::string saved_context;
   double score = 0;
   bool rare = false;
+  bool connection_extra = false;
+  bool private_offer = false;
   bool card = false;
   SelectionPlacement placement = SelectionPlacement::kChip;
 };

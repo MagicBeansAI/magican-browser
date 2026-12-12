@@ -421,7 +421,11 @@ void MagicanSelectionControls::PushResult() {
                      .Set("family", offer.family)
                      .Set("line", offer.line)
                      .Set("score", offer.score)
-                     .Set("rare", offer.rare));
+                     .Set("rare", offer.rare)
+                     .Set("threadId", offer.thread_id)
+                     .Set("savedContext", offer.saved_context)
+                     .Set("connectionExtra", offer.connection_extra)
+                     .Set("privateOffer", offer.private_offer));
   }
   const auto value = base::WriteJson(
       base::DictValue()
