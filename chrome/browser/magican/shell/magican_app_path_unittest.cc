@@ -167,30 +167,37 @@ TEST(MagicanAppPathTest, RefusesAnythingButAUiRelativePath) {
   EXPECT_TRUE(ResolveAppPath(std::string(kMaxAppPathLength, 'a')).has_value());
 }
 
-TEST(MagicanAppPathTest, LiveWorkRestoresTheDrawerAndSelectedWorkItem) {
+TEST(MagicanAppPathTest, LiveWorkOpensTheNotchPanelAndSelectedWorkItem) {
   const std::string base =
-      "magican://coding-runs?native_attention=1&notch_attention=1";
+      "magican://notch-runs?native_attention=1&notch_attention=1";
   EXPECT_EQ(LiveWorkWindowUrl("").spec(), base);
   EXPECT_EQ(LiveWorkWindowUrl("legacy_run").spec(), base + "&run=legacy_run");
   EXPECT_EQ(LiveWorkWindowUrl("run:task_a&b").spec(), base + "&run=task_a%26b");
   EXPECT_EQ(LiveWorkWindowUrl("task:task_9").spec(),
             base + "&item=task%3Atask_9");
+  EXPECT_EQ(LiveWorkWindowUrl("crew:team_4").spec(),
+            base + "&item=crew%3Ateam_4");
   // Public deep links and ordinary helper opens still use the browser tab.
   EXPECT_EQ(
-      AttentionUrlFor("/coding-runs?native_attention=1&notch_attention=1"),
+      AttentionUrlFor("/notch-runs?native_attention=1&notch_attention=1"),
       "tab");
 }
 
 TEST(MagicanAppPathTest, LiveWorkDrawerStaysOnItsOwnOriginAndRoute) {
   const GURL packaged(chrome::kPackagedMagicanUiOrigin);
   const GURL preview("http://127.0.0.1:5173");
-  const std::string route = "/coding-runs?native_attention=1&notch_attention=1";
+  const std::string route = "/notch-runs?native_attention=1&notch_attention=1";
   EXPECT_TRUE(IsLiveWorkWindowUrl(packaged.Resolve(route), packaged));
   EXPECT_TRUE(IsLiveWorkWindowUrl(preview.Resolve(route), preview));
   EXPECT_FALSE(IsLiveWorkWindowUrl(preview.Resolve(route), packaged));
-  EXPECT_FALSE(IsLiveWorkWindowUrl(packaged.Resolve("/coding-runs"), packaged));
+  EXPECT_FALSE(IsLiveWorkWindowUrl(packaged.Resolve("/notch-runs"), packaged));
   EXPECT_FALSE(IsLiveWorkWindowUrl(
-      packaged.Resolve("/coding-runs?native_attention=1"), packaged));
+      packaged.Resolve("/notch-runs?native_attention=1"), packaged));
+  EXPECT_FALSE(IsLiveWorkWindowUrl(
+      packaged.Resolve("/notch-runs?notch_attention=1"), packaged));
+  EXPECT_FALSE(IsLiveWorkWindowUrl(
+      packaged.Resolve("/coding-runs?native_attention=1&notch_attention=1"),
+      packaged));
   EXPECT_FALSE(IsLiveWorkWindowUrl(
       packaged.Resolve("/attention?native_attention=1&notch_attention=1"),
       packaged));
@@ -247,6 +254,17 @@ TEST(MagicanAppPathTest, ComputeAttentionWindowBounds) {
   EXPECT_EQ(
       ComputeAttentionWindowBounds(gfx::Rect(0, 0, 1000, 1000), gfx::Size()),
       gfx::Rect(90, 120, 820, 760));
+}
+
+TEST(MagicanAppPathTest, NotchRunsPanelFitsBesideTheEar) {
+  const gfx::Rect display(-1440, -900, 1440, 875);
+  const gfx::Rect panel = ComputeAttentionWindowBounds(
+      display, gfx::Size(0, 28), kNotchRunsPageSize, kNotchRunsPageMinSize);
+  EXPECT_EQ(panel.size(), gfx::Size(400, 558));
+  EXPECT_EQ(AnchorNotchRunsWindow(panel, display, gfx::Point(0, -840)),
+            gfx::Rect(-448, -840, 400, 558));
+  EXPECT_EQ(AnchorNotchRunsWindow(panel, display, gfx::Point(-1400, -80)),
+            gfx::Rect(-1392, -583, 400, 558));
 }
 
 TEST(MagicanAppPathTest, DecideAttentionDeepLink) {
