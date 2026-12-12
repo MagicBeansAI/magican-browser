@@ -20,6 +20,7 @@
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -152,6 +153,11 @@ std::optional<WorkspaceRoster> ReadWorkspaceRoster(CustodyOwner login_owner,
   return roster;
 }
 
+bool IsWorkspaceRosterEpochCurrent(const WorkspaceRoster& roster) {
+  return roster.ticket.current() &&
+         roster.route_revision == settings::EngineRouteRevision();
+}
+
 bool IsWorkspaceRosterCurrent(const WorkspaceRoster& roster) {
   auto route = edge::ReadSelectedSettingsEngineRoute();
   return roster.ticket.current() && route && route->url == roster.engine &&
@@ -205,7 +211,8 @@ WorkspaceWindowSession::~WorkspaceWindowSession() {
 }
 
 bool WorkspaceWindowSession::current() const {
-  return roster_.ticket.current() && session_.expiry() > base::Time::Now();
+  return IsWorkspaceRosterEpochCurrent(roster_) &&
+         session_.expiry() > base::Time::Now();
 }
 
 std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(

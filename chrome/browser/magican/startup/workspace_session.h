@@ -44,6 +44,9 @@ struct WorkspaceRoster {
 // Blocking, native-only. Neither result exposes a bearer to the caller's UI.
 std::optional<WorkspaceRoster> ReadWorkspaceRoster(CustodyOwner login_owner,
                                                    CustodyTicket ticket);
+// Checks the in-process custody and engine route epochs without reading disk.
+bool IsWorkspaceRosterEpochCurrent(const WorkspaceRoster& roster);
+// Also re-reads the configured engine route. Blocking.
 bool IsWorkspaceRosterCurrent(const WorkspaceRoster& roster);
 struct WorkspaceMenuCreation {
   int status = 0;

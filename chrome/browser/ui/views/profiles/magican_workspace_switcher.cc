@@ -55,6 +55,33 @@ bool IsEligibleProfile(Profile* profile) {
              BrowserWindowInterface::CreationStatus::kOk;
 }
 
+// A roster read through the login credential still belongs to the window
+// that asked for it. Tagged and pending-restore windows never fall back to
+// the Chromium profile's unrelated login.
+bool CanUseWorkspaceRoster(BrowserWindowInterface& source,
+                           const WorkspaceRoster& roster,
+                           const startup::WorkspaceWindowSession* session) {
+  if (source.IsDeleteScheduled() || !WorkspaceSwitcherEnabled(source) ||
+      !startup::IsWorkspaceRosterEpochCurrent(roster)) {
+    return false;
+  }
+  if (!session) {
+    return !startup::RequiresWorkspaceWindowSession(source) &&
+           roster.login_owner.path == source.GetProfile()->GetPath() &&
+           roster.login_scope.workspace == "default";
+  }
+  const auto& enrolled = session->roster();
+  const auto& workspace = session->workspace();
+  const auto row =
+      std::ranges::find(roster.rows, workspace.id, &WorkspaceRow::id);
+  return enrolled.login_owner.path == roster.login_owner.path &&
+         enrolled.login_scope.principal == roster.login_scope.principal &&
+         enrolled.engine == roster.engine &&
+         enrolled.route_revision == roster.route_revision &&
+         row != roster.rows.end() && row->sign_in_set == workspace.sign_in_set &&
+         row->generation == workspace.generation;
+}
+
 using TargetKey = std::pair<std::string, std::string>;
 auto& PendingTargets() {
   static base::NoDestructor<std::set<TargetKey>> targets;
@@ -412,41 +439,52 @@ bool OpenNewWorkspaceWindow(BrowserWindowInterface& source) {
 void ReadWorkspaceMenu(
     BrowserWindowInterface& browser,
     base::OnceCallback<void(std::optional<WorkspaceRoster>)> callback) {
-  if (!WorkspaceSwitcherEnabled(browser)) {
+  if (!WorkspaceSwitcherEnabled(browser) || browser.IsDeleteScheduled()) {
     std::move(callback).Run(std::nullopt);
     return;
   }
   auto session = startup::WorkspaceSessionForWindow(browser);
+  if (!session && startup::RequiresWorkspaceWindowSession(browser)) {
+    std::move(callback).Run(std::nullopt);
+    return;
+  }
   auto owner = session
                    ? session->roster().login_owner
                    : startup::MakeCustodyOwner(browser.GetProfile()->GetPath());
   auto ticket =
       session ? session->roster().ticket : startup::ObserveCustody(owner);
-  const auto window = browser.GetWeakPtr();
-  base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE,
-      {base::MayBlock(), base::WithBaseSyncPrimitives(),
-       base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(&startup::ReadWorkspaceRoster, std::move(owner),
-                     std::move(ticket)),
-      base::BindOnce(
-          [](base::WeakPtr<BrowserWindowInterface> window,
-             base::OnceCallback<void(std::optional<WorkspaceRoster>)> callback,
-             std::optional<WorkspaceRoster> roster) {
-            if (!window || window->IsDeleteScheduled() || !roster ||
-                !roster->ticket.current()) {
-              std::move(callback).Run(std::nullopt);
-              return;
-            }
-            std::move(callback).Run(std::move(roster));
-          },
-          window, std::move(callback)));
+  auto [task_reply, refused_reply] =
+      base::SplitOnceCallback(std::move(callback));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&startup::ReadWorkspaceRoster, std::move(owner),
+                         std::move(ticket)),
+          base::BindOnce(
+              [](base::WeakPtr<BrowserWindowInterface> window,
+                 scoped_refptr<startup::WorkspaceWindowSession> session,
+                 base::OnceCallback<void(std::optional<WorkspaceRoster>)> reply,
+                 std::optional<WorkspaceRoster> roster) {
+                if (!window || !roster ||
+                    startup::WorkspaceSessionForWindow(*window) != session ||
+                    !CanUseWorkspaceRoster(*window, *roster, session.get())) {
+                  std::move(reply).Run(std::nullopt);
+                  return;
+                }
+                std::move(reply).Run(std::move(roster));
+              },
+              browser.GetWeakPtr(), std::move(session),
+              std::move(task_reply)))) {
+    std::move(refused_reply).Run(std::nullopt);
+  }
 }
 
 void ActivateWorkspace(BrowserWindowInterface& source,
                        WorkspaceRoster roster,
                        std::string workspace_id) {
-  if (!WorkspaceSwitcherEnabled(source) || !roster.ticket.current()) {
+  const auto session = startup::WorkspaceSessionForWindow(source);
+  if (!CanUseWorkspaceRoster(source, roster, session.get())) {
     return;
   }
   const auto row =
