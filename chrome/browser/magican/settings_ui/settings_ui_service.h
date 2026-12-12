@@ -29,6 +29,7 @@ enum class SettingsSurface {
   kServerSettings,
   kLocalLogin,
   kSetup,
+  kWelcomeResume,
   kRunSetup,
   kHud,
   kDropLite,

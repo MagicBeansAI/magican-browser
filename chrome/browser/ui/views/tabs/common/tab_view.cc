@@ -16,7 +16,9 @@
 #include "chrome/browser/glic/browser_ui/tab_underline_controller.h"
 #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/themes/theme_properties.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -149,6 +151,19 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
   }
   return std::make_unique<TabViewHorizontalLayout>();
 }
+
+void PushWheelMotionLevel(magican::wheel::WheelChipView* chip,
+                          BrowserWindowInterface* browser) {
+  if (!chip || !browser) {
+    return;
+  }
+  const Profile* profile = browser->GetProfile();
+  if (!profile) {
+    return;
+  }
+  chip->SetMotionLevel(magican::motion::MotionLevelFor(profile->GetPrefs()));
+}
+
 }  // namespace
 
 class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
@@ -1035,6 +1050,9 @@ void TabView::UpdateLayerRoundedCorners() {
 void TabView::OnThemeChanged() {
   views::View::OnThemeChanged();
   UpdateColors();
+  tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(GetTabInterface());
+  PushWheelMotionLevel(wheel_chip_,
+                       tab ? tab->GetBrowserWindowInterface() : nullptr);
 }
 
 bool TabView::GetHitTestMask(SkPath* mask) const {
@@ -1275,14 +1293,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
   const bool status_changed =
       old_data.wheel_driver != tab_data_.wheel_driver ||
       old_data.has_foreign_devtools != tab_data_.has_foreign_devtools;
+  tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(GetTabInterface());
   if (status_changed) {
+    PushWheelMotionLevel(wheel_chip_,
+                         tab ? tab->GetBrowserWindowInterface() : nullptr);
     wheel_chip_->SetDriver(tab_data_.wheel_driver);
     // The chip's width, or whether it fits, changed with the driver.
     InvalidateLayout();
     SchedulePaint();
   }
-
-  tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(GetTabInterface());
 
   if (tabs::ShouldUpdateAccessibleName(old_data, tab_data_)) {
     UpdateAccessibleName();

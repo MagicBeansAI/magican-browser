@@ -815,6 +815,7 @@ if (is_mac || is_linux) {
       "//ui/views/controls/webview",
     ]
     deps = [
+      "//chrome/common:magican_ui_origin",
       "//content/public/browser",
       "//skia",
       "//ui/events",

@@ -77,17 +77,6 @@ int ChipWidthFor(WheelDriver driver) {
          label;
 }
 
-// The halo's still state: under reduced motion, and under battery saver
-// (motion-and-delight.html, "Budget"), it is a solid ring with no loop.
-bool HaloIsStill() {
-  if (gfx::Animation::PrefersReducedMotion()) {
-    return true;
-  }
-  using performance_manager::user_tuning::BatterySaverModeManager;
-  return BatterySaverModeManager::HasInstance() &&
-         BatterySaverModeManager::GetInstance()->IsBatterySaverActive();
-}
-
 SkColor WithOpacity(SkColor color, float opacity) {
   const float alpha =
       SkColorGetA(color) * std::clamp(opacity, 0.0f, 1.0f) + 0.5f;
@@ -292,7 +281,8 @@ WheelChipView::WheelChipView() {
   SetCanProcessEventsWithinSubtree(false);
   GetViewAccessibility().SetIsIgnored(true);
   SetVisible(false);
-  handover_.SetDuration(motion::kDurHandoff);
+  handover_.SetDuration(HandoffDuration());
+  // The halo keep token stays kDurHalo. Still is a pose, not a shorter loop.
   halo_.SetDuration(motion::kDurHalo);
 }
 
@@ -319,14 +309,45 @@ void WheelChipView::SetDriver(std::optional<WheelDriver> driver) {
   handover_.Stop();
   previous_driver_.reset();
   // A cleared chip leaves at once; the host reclaims its space. Otherwise the
-  // new driver fades in over the old one, or snaps under reduced motion.
-  if (driver_ && !motion::Dur(motion::kDurHandoff).is_zero()) {
+  // new driver fades in over the old one, or snaps when the hand-off has no
+  // travel (saved Still, or OS reduced motion when no level was pushed).
+  const base::TimeDelta duration = HandoffDuration();
+  handover_.SetDuration(duration);
+  if (driver_ && duration.is_positive()) {
     previous_driver_ = old;
     previous_chip_width_ = old_width;
     handover_.Start();
   }
   UpdateHalo();
   RepaintHost();
+}
+
+void WheelChipView::SetMotionLevel(motion::Level level) {
+  if (motion_level_ == level) {
+    return;
+  }
+  motion_level_ = level;
+  if (driver_ == WheelDriver::kNeedsYou) {
+    UpdateHalo();
+  }
+}
+
+bool WheelChipView::HaloIsStill() const {
+  using performance_manager::user_tuning::BatterySaverModeManager;
+  if (BatterySaverModeManager::HasInstance() &&
+      BatterySaverModeManager::GetInstance()->IsBatterySaverActive()) {
+    return true;
+  }
+  if (motion_level_) {
+    return *motion_level_ == motion::Level::kStill;
+  }
+  return gfx::Animation::PrefersReducedMotion();
+}
+
+base::TimeDelta WheelChipView::HandoffDuration() const {
+  return motion_level_
+             ? motion::DurationFor(*motion_level_, motion::kDurHandoff)
+             : motion::Dur(motion::kDurHandoff);
 }
 
 std::optional<gfx::Rect> WheelChipView::PlaceAfterTitle(
@@ -449,8 +470,9 @@ void WheelChipView::OnWidgetDestroying(views::Widget* widget) {
 
 void WheelChipView::AnimationProgressed(const gfx::Animation* animation) {
   if (animation == &halo_ && (HaloIsStill() || !CanAnimateHalo())) {
-    // Reduced motion or battery saver came on, or the halo went out of
-    // sight, mid-pulse: stop now and let the one halo path decide.
+    // Saved Still, OS reduced motion, or battery saver came on, or the halo
+    // went out of sight, mid-pulse: stop now and let the one halo path
+    // decide.
     halo_.Stop();
     StartHaloPulse();
     return;
@@ -623,7 +645,7 @@ void WheelChipView::PaintHalo(gfx::Canvas& canvas,
                       height);
     opacity = 0.85f * (1 - p);
   }
-  // Reduced motion or battery saver: the still is a solid ring.
+  // Saved Still, OS reduced motion, or battery saver: a solid ring.
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
   flags.setStyle(cc::PaintFlags::kStroke_Style);
@@ -654,11 +676,12 @@ void WheelChipView::StartHaloPulse() {
   if (driver_ != WheelDriver::kNeedsYou || !GetWidget()) {
     return;
   }
-  // The one halo path for both modes. No loop under reduced motion or
-  // battery saver, or while the halo is out of sight (hidden tab, occluded
-  // or minimized window): no frames, only a timer that looks again a few
-  // periods later. Visibility and occlusion changes also call back here, so
-  // the loop resumes as soon as it can be seen.
+  // The one halo path. No loop for a saved Still, for OS reduced motion
+  // when no level was pushed, for battery saver, or while the halo is out
+  // of sight (hidden tab, occluded or minimized window): no frames, only a
+  // timer that looks again a few periods later. A saved Full keeps the
+  // pulse under OS reduced motion. Visibility and occlusion changes also
+  // call back here, so the loop resumes as soon as it can be seen.
   if (HaloIsStill() || !CanAnimateHalo()) {
     halo_.Stop();
     halo_pause_.Start(FROM_HERE,

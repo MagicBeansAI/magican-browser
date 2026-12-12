@@ -58,9 +58,9 @@ TEST(DoorsRequest, OpeningTheDocumentIsNotALoomHandoff) {
   EXPECT_EQ(request.kind, DoorsRequestKind::kOpen);
 }
 
-TEST(DoorsRequest, SevenRoutesAndNothingElse) {
+TEST(DoorsRequest, OnlyAdmittedSheetRoutes) {
   const char* kRoutes[] = {"/work", "/chat", "/crew", "/work?view=goals",
-                           "/notes", "/apps", "/settings"};
+                           "/notes", "/apps", "/vibe", "/settings"};
   for (const char* route : kRoutes) {
     const GURL url = DoorsRouteUrl(route);
     EXPECT_TRUE(url.is_valid()) << route;
@@ -81,6 +81,9 @@ TEST(DoorsRequest, SevenRoutesAndNothingElse) {
 
   EXPECT_FALSE(IsDoorsRoute("/settings/models"));
   EXPECT_FALSE(IsDoorsRoute("/work?view=goals&extra=1"));
+  EXPECT_EQ(ParseDoorsFragment("open=%2Fvibe").route, "/vibe");
+  EXPECT_FALSE(IsDoorsRoute("/vibe?project=stored"));
+  EXPECT_FALSE(IsDoorsRoute("/vibe#preview"));
   EXPECT_FALSE(IsDoorsRoute("/loom"));
   EXPECT_FALSE(IsDoorsRoute("https://example.com/work"));
   EXPECT_FALSE(IsDoorsRoute("/work/../settings"));

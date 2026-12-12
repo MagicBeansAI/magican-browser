@@ -840,6 +840,14 @@ void SessionServiceBase::BuildCommandsForBrowser(
         sessions::CreateAddWindowExtraDataCommand(
             browser->GetSessionID(), BrowserInitState::kMagicanWorkspaceKey,
             init->magican_workspace_restore_hint()));
+    const auto& restore_reference = init->magican_workspace_restore_reference();
+    if (!restore_reference.empty()) {
+      command_storage_manager()->AppendRebuildCommand(
+          sessions::CreateAddWindowExtraDataCommand(
+              browser->GetSessionID(),
+              BrowserInitState::kMagicanWorkspaceRestoreReferenceKey,
+              restore_reference));
+    }
   }
 
   if (const auto* const controller =

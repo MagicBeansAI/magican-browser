@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "build/build_config.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 
 #include <algorithm>
@@ -279,6 +280,32 @@ void VerticalTabStripRegionView::OnAnimationProgressed(
         update_state_controller_collapsed_callback_.Run(true);
       }
       break;
+  }
+}
+
+void VerticalTabStripRegionView::SetMagicanTabOverviewAction(
+    base::RepeatingClosure open) {
+  CHECK(!magican_tab_overview_button_);
+  auto button = std::make_unique<views::LabelButton>(
+      std::move(open), state_controller_->IsCollapsed() ? u"▦" : u"▦ Overview");
+  button->GetViewAccessibility().SetName(u"Overview");
+#if BUILDFLAG(IS_MAC)
+  button->SetTooltipText(u"Overview (⌘⇧\\)");
+#else
+  button->SetTooltipText(u"Overview");
+#endif
+  const int padding =
+      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+  button->SetProperty(views::kMarginsKey, gfx::Insets::VH(0, padding));
+  const size_t index =
+      content_area_view_->GetIndexOf(top_button_separator_).value();
+  magican_tab_overview_button_ =
+      content_area_view_->AddChildViewAt(std::move(button), index + 1);
+}
+
+void VerticalTabStripRegionView::SetMagicanTabOverviewVisible(bool visible) {
+  if (magican_tab_overview_button_) {
+    magican_tab_overview_button_->SetVisible(visible);
   }
 }
 
@@ -909,10 +936,12 @@ void VerticalTabStripRegionView::AddTabStripView(
 
   views::View* const content_parent =
       content_area_view_ ? content_area_view_.get() : this;
-  std::optional<size_t> separator_index =
-      content_parent->GetIndexOf(top_button_separator_);
-  CHECK(separator_index.has_value());
-  content_parent->AddChildViewAt(std::move(view), separator_index.value() + 1);
+  const views::View* preceding_view = top_button_separator_.get();
+  if (magican_tab_overview_button_) {
+    preceding_view = magican_tab_overview_button_.get();
+  }
+  const size_t index = content_parent->GetIndexOf(preceding_view).value();
+  content_parent->AddChildViewAt(std::move(view), index + 1);
 
   // Pre-set the animation values to the appropriate state.
   auto* const animation_controller =
@@ -961,6 +990,9 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
 
   if (tab_strip_view()) {
     tab_strip_view()->SetCollapsedState(collapsed);
+  }
+  if (magican_tab_overview_button_) {
+    magican_tab_overview_button_->SetText(collapsed ? u"▦" : u"▦ Overview");
   }
 
   if ((state == tabs::VerticalTabStripCollapseState::kCollapsing) ||
