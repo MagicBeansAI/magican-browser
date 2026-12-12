@@ -72,6 +72,7 @@
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/magican/sync/magican_sync_endpoint.h"
+#include "chrome/browser/magican/sync/magican_sync_passphrase.h"
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/browser/magican/sync/magican_sync_service.h"
 #include "chrome/browser/profiles/profile.h"
@@ -1900,6 +1901,67 @@ bool WorkspaceSyncUnlocked(Profile& profile) {
          sync::GetSyncStatus(profile).state == sync::SyncStatus::State::kOk;
 }
 
+void FinishWorkspaceSyncCode(
+    content::WeakDocumentPtr document,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& profile_id,
+    uint64_t endpoint_generation,
+    std::string code,
+    SettingsReply reply,
+    bool authorized) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
+  if (!authorized || !window ||
+      startup::WorkspaceSessionForWindow(*window) != session ||
+      sync::GetLocalSyncEndpointGeneration() != endpoint_generation ||
+      ActiveLocalSyncProfile(*window->GetProfile(), *session) != profile_id ||
+      !WorkspaceSyncUnlocked(*window->GetProfile())) {
+    std::ranges::fill(code, '\0');
+    Finish(false, std::move(reply),
+           SettingsUiError("This sign-in set's sync profile changed."));
+    return;
+  }
+  Finish(false, std::move(reply),
+         base::DictValue().Set("ok", true).Set("code", std::move(code)));
+}
+
+void AuthorizeWorkspaceSyncCode(
+    content::WeakDocumentPtr document,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& profile_id,
+    uint64_t endpoint_generation,
+    SettingsReply reply,
+    std::optional<std::string> code) {
+  if (!code) {
+    Finish(false, std::move(reply),
+           SettingsUiError(
+               "Only the Mac that created the sync code can show it."));
+    return;
+  }
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
+  if (!window || startup::WorkspaceSessionForWindow(*window) != session ||
+      sync::GetLocalSyncEndpointGeneration() != endpoint_generation ||
+      ActiveLocalSyncProfile(*window->GetProfile(), *session) != profile_id) {
+    std::ranges::fill(*code, '\0');
+    Finish(false, std::move(reply),
+           SettingsUiError("This sign-in set's sync profile changed."));
+    return;
+  }
+  // Only authenticated membership metadata goes to the engine. The code
+  // stays in the UI callback and is disclosed after the fresh member check.
+  auto [task_reply, refused_reply] = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+          base::BindOnce(&VerifyLocalSyncMembership, session, profile_id),
+          base::BindOnce(&FinishWorkspaceSyncCode, document, session,
+                         profile_id, endpoint_generation, std::move(*code),
+                         std::move(task_reply)))) {
+    Finish(false, std::move(refused_reply),
+           SettingsUiError("Could not check local sync."));
+  }
+}
+
 void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                              std::string_view command,
                              base::DictValue args,
@@ -1917,12 +1979,14 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   const bool read = command == "workspaceSyncStatus";
   const bool write = command == "workspaceSyncSetType";
   const bool open_tabs = command == "workspaceSyncOpenTabs";
+  const bool show_code = command == "workspaceSyncShowCode";
   const auto enabled = args.FindBool("on");
   const auto selection = std::ranges::find(
       kWorkspaceSyncTypes, type ? std::string_view(*type) : std::string_view(),
       &WorkspaceSyncType::name);
   if (!session || !set || *set != session->workspace().sign_in_set ||
-      (!read && !write && !open_tabs) || args.size() != (write ? 3u : 1u) ||
+      (!read && !write && !open_tabs && !show_code) ||
+      args.size() != (write ? 3u : 1u) ||
       (write && (selection == std::end(kWorkspaceSyncTypes) || !enabled)) ||
       Pending().normal >= kMaxPendingOperations) {
     std::move(reply).Run(
@@ -1941,6 +2005,19 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
     change.Set(selection->field, *enabled);
   }
   const uint64_t endpoint_generation = sync::GetLocalSyncEndpointGeneration();
+  if (show_code) {
+    if (!WorkspaceSyncUnlocked(profile)) {
+      std::move(reply).Run(SettingsUiError(
+          "This sync code is unavailable while sync is locked or off."));
+      return;
+    }
+    ++Pending().normal;
+    sync::GetSyncCode(
+        profile, base::BindOnce(
+                     &AuthorizeWorkspaceSyncCode, frame.GetWeakDocumentPtr(),
+                     session, *id, endpoint_generation, std::move(reply)));
+    return;
+  }
   ++Pending().normal;
   auto replies = base::SplitOnceCallback(std::move(reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(

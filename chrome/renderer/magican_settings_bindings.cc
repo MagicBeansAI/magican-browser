@@ -65,6 +65,7 @@ constexpr char kCreateBridge[] = R"js(
           },
           setType: (set, type, on) => invoke('workspaceSyncSetType', {set, type, on}),
           openTabs: set => invoke('workspaceSyncOpenTabs', {set}),
+          showCode: set => invoke('workspaceSyncShowCode', {set}),
         });
         host.vibeOpenProject = (project, task) =>
           invoke('vibeOpenProject', task === undefined ? {project} : {project, task});
