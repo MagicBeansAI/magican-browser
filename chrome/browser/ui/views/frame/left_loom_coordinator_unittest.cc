@@ -245,6 +245,26 @@ TEST(LeftLoomCoordinatorTest, DockProgressInterpolatesAndClamps) {
   EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 262);
 }
 
+TEST(LeftLoomCoordinatorTest, OneBudgetServesLayoutPinAndDock) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  constexpr int kFoldedTabs = 56;
+  const int minimum = coordinator.MinDockableWidth(kFoldedTabs);
+  // 800 px page + folded Loom + folded tabs + one gap beside each.
+  EXPECT_EQ(minimum, LeftLoomCoordinator::kPreferredPageWidth +
+                         LeftLoomCoordinator::kFoldedWidth + kFoldedTabs +
+                         2 * LeftLoomCoordinator::kCompanionRailGap);
+  EXPECT_FALSE(coordinator.CanDockAnything(minimum - 1, kFoldedTabs));
+  EXPECT_TRUE(coordinator.CanDockAnything(minimum, kFoldedTabs));
+  // The layout's tab-strip cap is the same arithmetic as the minimum: with the
+  // folded tabs it returns exactly the folded width.
+  EXPECT_EQ(coordinator.MaxTabsWidthForPage(minimum), kFoldedTabs);
+  EXPECT_EQ(coordinator.MaxTabsWidthForPage(minimum + 100), kFoldedTabs + 100);
+  // A pin is refused until the explicit pin width, never earlier than docking.
+  EXPECT_GE(*coordinator.LoomPinWidthShortfall(minimum, kFoldedTabs), 1);
+}
+
 TEST(RailHoverDwellTest, NativeDwellAndInsideEdgeDelay) {
   RailHoverDwell dwell;
   const base::TimeTicks start = base::TimeTicks() + base::Seconds(1);

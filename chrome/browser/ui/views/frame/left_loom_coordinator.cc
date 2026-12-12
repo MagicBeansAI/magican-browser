@@ -126,6 +126,21 @@ std::optional<int> LeftLoomCoordinator::LoomPinWidthShortfall(
   return std::max(0, pin_width - available_width);
 }
 
+int LeftLoomCoordinator::MinDockableWidth(int folded_tabs_width) const {
+  return PageBudgetForFoldedRails(folded_tabs_width);
+}
+
+bool LeftLoomCoordinator::CanDockAnything(int available_width,
+                                          int folded_tabs_width) const {
+  return available_width >= MinDockableWidth(folded_tabs_width);
+}
+
+int LeftLoomCoordinator::MaxTabsWidthForPage(
+    int width_after_side_panel) const {
+  return width_after_side_panel - kPreferredPageWidth - kFoldedWidth -
+         2 * kCompanionRailGap;
+}
+
 bool LeftLoomCoordinator::CanOpenLoom(int available_width,
                                      int folded_tabs_width) const {
   return LoomPinWidthShortfall(available_width, folded_tabs_width) == 0;
