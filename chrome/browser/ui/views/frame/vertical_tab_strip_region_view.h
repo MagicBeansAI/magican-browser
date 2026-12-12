@@ -41,6 +41,10 @@ class VerticalTabStripBottomContainer;
 class VerticalTabStripFocusSwipeController;
 class ShadowFrameView;
 
+namespace magican {
+class PurposeChipRow;
+}  // namespace magican
+
 namespace tabs {
 class VerticalTabStripStateController;
 }  // namespace tabs
@@ -235,6 +239,7 @@ class VerticalTabStripRegionView final
   raw_ptr<VerticalTabStripTopContainer> top_button_container_ = nullptr;
   raw_ptr<views::Separator> top_button_separator_ = nullptr;
   raw_ptr<views::LabelButton> magican_tab_overview_button_ = nullptr;
+  raw_ptr<magican::PurposeChipRow> purpose_chips_ = nullptr;
   raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
   raw_ptr<views::View> gemini_button_ = nullptr;
   raw_ptr<views::ResizeArea> resize_area_ = nullptr;
