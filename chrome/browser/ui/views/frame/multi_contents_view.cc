@@ -793,6 +793,16 @@ MultiContentsView::ViewSizes MultiContentsView::ClampToMinSize(
 int MultiContentsView::GetMinViewSize(gfx::Rect available_space) const {
   CHECK(IsInSplitView());
 
+  // A side-by-side split shares the Shell's page budget. Preserve both
+  // columns when the divider is dragged inside that reserved width.
+  if (browser_view_->IsLeftLoomRailReserved() &&
+      GetSplitLayout() == split_tabs::SplitTabLayout::kSideBySide) {
+    constexpr int kMinBudgetedPaneWidth = 360;
+    const int pane_space = std::max(
+        0, available_space.width() - resize_area_->GetPreferredSize().width());
+    return std::min(kMinBudgetedPaneWidth, pane_space / 2);
+  }
+
   // The minimum size (in the resize axis) for a content view in a split should
   // be the lesser of kMinWebContentsSize, and kMinWebContentsSizePercentage as
   // a percentage of the MultiContentsView's available size with a lower bound

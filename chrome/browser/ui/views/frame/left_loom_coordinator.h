@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_FRAME_LEFT_LOOM_COORDINATOR_H_
 #define CHROME_BROWSER_UI_VIEWS_FRAME_LEFT_LOOM_COORDINATOR_H_
 
+#include <optional>
 #include <string_view>
 
 namespace magican {
@@ -20,7 +21,9 @@ class LeftLoomCoordinator {
   static constexpr int kDefaultWidth = 262;
   static constexpr int kMinOpenWidth = 220;
   static constexpr int kMaxOpenWidth = 360;
-  static constexpr int kPreferredPageWidth = 640;
+  static constexpr int kPreferredPageWidth = 800;
+  static constexpr int kPageBudgetReturnMargin = 24;
+  static constexpr int kCompanionRailGap = 8;
 
   LeftLoomCoordinator();
   ~LeftLoomCoordinator();
@@ -55,9 +58,13 @@ class LeftLoomCoordinator {
   bool loom_open() const { return loom_open_; }
   bool tabs_open() const { return tabs_open_; }
   int preferred_width() const { return preferred_width_; }
-  bool ShouldFoldTabs() const {
-    return loom_available_ && tabs_enabled_ && !tabs_open_;
-  }
+  bool ShouldFoldTabs() const;
+  bool IsLoomDocked() const;
+  bool CanOpenLoom(int available_width, int folded_tabs_width) const;
+  void RecordRailFocus(bool loom) { prefer_loom_for_space_ = loom; }
+  void UpdatePageBudget(int available_width,
+                        int folded_tabs_width,
+                        int maximum_tabs_width);
 
   // The hard page minimum controls whether even the folded rail fits. The
   // preferred page budget controls whether the selected open rail fits.
@@ -66,6 +73,8 @@ class LeftLoomCoordinator {
   int PaintedWidth(int reserved_width, int available_width) const;
 
  private:
+  int PageBudgetForFoldedRails(int folded_tabs_width) const;
+
   bool loom_open_ = false;
   bool tabs_open_ = false;
   bool loom_available_ = false;
@@ -73,6 +82,8 @@ class LeftLoomCoordinator {
   bool tabs_enabled_ = false;
   bool loom_peeking_ = false;
   bool thread_on_left_ = false;
+  bool prefer_loom_for_space_ = false;
+  std::optional<Dock> budget_dock_;
   int preferred_width_ = kDefaultWidth;
   int dock_start_width_ = kFoldedWidth;
   double dock_progress_ = 1.0;
