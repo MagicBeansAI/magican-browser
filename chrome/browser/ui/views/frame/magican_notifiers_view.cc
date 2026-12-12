@@ -290,9 +290,17 @@ void MagicanNotifiersView::InvalidatePage() {
   ResetHitRegions();
 }
 
+void MagicanNotifiersView::SetEarListening(bool listening) {
+  if (ear_listening_ != listening) {
+    ear_listening_ = listening;
+    geometry_observers_.Notify();
+  }
+}
+
 mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
   return mojom::NotifiersGeometry::New(revision_, width(), height(),
-                                       max_dropdown_height_, presentation_);
+                                       max_dropdown_height_, presentation_,
+                                       ear_listening_);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(

@@ -45,6 +45,12 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
   EXPECT_FALSE(overlay.SetHitRegions(*frame, overlay.revision(), regions));
 
   const uint32_t initial_revision = overlay.revision();
+  EXPECT_FALSE(overlay.GetGeometry()->ear_listening);
+  overlay.SetEarListening(true);
+  EXPECT_TRUE(overlay.GetGeometry()->ear_listening);
+  EXPECT_EQ(initial_revision, overlay.revision());
+  overlay.SetEarListening(false);
+  EXPECT_FALSE(overlay.GetGeometry()->ear_listening);
   overlay.SetPageArea(gfx::Rect(210, 90, 650, 200), 800,
                       /*presentation=*/false);
   EXPECT_EQ(gfx::Rect(210, 100, 650, 190), overlay.bounds());
