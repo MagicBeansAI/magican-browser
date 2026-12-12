@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 
 #include <algorithm>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -62,6 +63,7 @@
 #include "chrome/browser/magican/settings_ui/cua_driver_setup.h"
 #include "chrome/browser/magican/settings_ui/settings_local_state.h"
 #include "chrome/browser/magican/settings_ui/shared_settings_page.h"
+#include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_packaged_exchange.h"
@@ -70,6 +72,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/document_user_data.h"
@@ -80,6 +83,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/url_constants.h"
 #include "net/base/url_util.h"
+#include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
@@ -1717,6 +1721,59 @@ BrowserWindowInterface* PackagedWorkspaceWindow(
              : nullptr;
 }
 
+void VerifyAndOpenVibeDevProject(
+    content::RenderFrameHost& frame,
+    BrowserWindowInterface& window,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    std::string project,
+    SettingsReply reply) {
+  auto document = frame.GetWeakDocumentPtr();
+  auto window_ref = window.GetWeakPtr();
+  const GURL source_url = frame.GetLastCommittedURL();
+  ++Pending().normal;
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(
+              [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                 std::string project) {
+                return CanOpenVibeDevProject(*session, project);
+              },
+              session, project),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document,
+                 base::WeakPtr<BrowserWindowInterface> owner, GURL source_url,
+                 scoped_refptr<startup::WorkspaceWindowSession> session,
+                 std::string project, SettingsReply reply, bool verified) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                auto* window = frame ? PackagedWorkspaceWindow(*frame) : nullptr;
+                auto* contents =
+                    frame ? content::WebContents::FromRenderFrameHost(frame)
+                          : nullptr;
+                if (!verified || !window || window != owner.get() ||
+                    !window->GetWindow() || !window->GetWindow()->IsActive() ||
+                    frame->GetLastCommittedURL() != source_url ||
+                    window->GetTabStripModel()->GetActiveWebContents() !=
+                        contents ||
+                    startup::WorkspaceSessionForWindow(*window) != session ||
+                    !OpenVibeDevProjectTab(*window, *session, project)) {
+                  Finish(
+                      false, std::move(reply),
+                      SettingsUiError("Project is unavailable in this workspace"));
+                  return;
+                }
+                Finish(false, std::move(reply),
+                       base::DictValue().Set("ok", true));
+              },
+              document, std::move(window_ref), source_url, session, project,
+              std::move(replies.first)))) {
+    Finish(false, std::move(replies.second),
+           SettingsUiError("Could not check the project"));
+  }
+}
+
 void RunWorkspaceCommand(content::RenderFrameHost& frame,
                          std::string_view command,
                          base::DictValue args,
@@ -1731,6 +1788,27 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
       identity.Set("displayName", session->workspace().label);
     }
     std::move(reply).Run(std::move(identity));
+    return;
+  }
+  if (command == "vibeOpenProject") {
+    const auto* project = args.FindString("project");
+    const bool valid_project =
+        project && !project->empty() && project->size() <= 128 &&
+        std::ranges::all_of(*project, [](char c) {
+          return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+        });
+    if (!session || window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+        !window->GetWindow() || !window->GetWindow()->IsActive() ||
+        frame.IsErrorDocument() || frame.GetLastCommittedURL().path() != "/vibe" ||
+        args.size() != 1 || !valid_project ||
+        Pending().normal >= kMaxPendingOperations ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(
+          SettingsUiError("Project is unavailable in this workspace"));
+      return;
+    }
+    VerifyAndOpenVibeDevProject(frame, *window, std::move(session), *project,
+                               std::move(reply));
     return;
   }
   const auto* method = args.FindString("method");

@@ -52,6 +52,7 @@ constexpr char kCreateBridge[] = R"js(
       if (workspaceCandidate) {
         host.workspaceIdentity = () => invoke('workspaceIdentity', {});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
+        host.vibeOpenProject = project => invoke('vibeOpenProject', {project});
       }
       return Object.freeze(host);
     }
