@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_ENDPOINT_H_
 #define CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_ENDPOINT_H_
 
+#include <stdint.h>
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -39,6 +41,7 @@ void SetLocalSyncEndpoint(std::optional<LocalSyncEndpoint> endpoint);
 
 // UI thread.
 std::optional<LocalSyncEndpoint> GetLocalSyncEndpoint();
+uint64_t GetLocalSyncEndpointGeneration();
 
 // UI thread. Runs `changed` after every SetLocalSyncEndpoint().
 base::CallbackListSubscription AddLocalSyncEndpointObserver(

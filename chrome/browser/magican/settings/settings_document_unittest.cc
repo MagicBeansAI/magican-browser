@@ -699,6 +699,22 @@ TEST(SettingsDocumentTest, EmptyVoiceDocumentStaysSpeechOnly) {
   EXPECT_EQ(*comments, VoiceArming());
 }
 
+TEST(SettingsDocumentTest, OrbShortcutRespectsSavedValueAndExplicitClear) {
+  const auto defaults = ReadVoiceArming("");
+  ASSERT_TRUE(defaults);
+  EXPECT_EQ(defaults->orb_shortcut, "Alt+O");
+  const auto section = ReadVoiceArming("[orb]\nhotkey = 'Control+O'\n");
+  ASSERT_TRUE(section);
+  EXPECT_EQ(section->orb_shortcut, "Control+O");
+  const auto empty = ReadVoiceArming("orb = { hotkey = '' }\n");
+  ASSERT_TRUE(empty);
+  EXPECT_TRUE(empty->orb_shortcut.empty());
+  const auto invalid = ReadVoiceArming("orb.hotkey = false\n");
+  ASSERT_TRUE(invalid);
+  EXPECT_TRUE(invalid->orb_shortcut.empty());
+  EXPECT_EQ(invalid->duty, "note");
+}
+
 TEST(SettingsDocumentTest, SavedDocumentUsesDesktopVoiceDefaults) {
   const auto arming = ReadVoiceArming("[network]\nmagician_port = 3002\n");
   ASSERT_TRUE(arming.has_value());

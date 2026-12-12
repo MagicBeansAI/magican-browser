@@ -618,7 +618,12 @@ bool AdmitContextualAssistMenuProbe(
   probe.Set("tabTitle", tab.title);
   probe.Set("frameUrl", *request.menu_context.FindString("frameUrl"));
   probe.Set("state", *request.menu_context.FindString("state"));
-  if (const auto* text = request.menu_context.FindString("contextText")) {
+  if (const auto* state = request.menu_context.FindString("state");
+      state && *state == "admission-failed") {
+    request.menu_context.Remove("contextText");
+    request.menu_context.Set("hasSelection", false);
+    request.menu_context.Set("selectedTextLength", 0);
+  } else if (const auto* text = request.menu_context.FindString("contextText")) {
     probe.Set("contextText", *text);
   }
   auto publish_document = base::BindPostTask(

@@ -945,6 +945,8 @@ class BrowserView : public BrowserWindow,
   // as to what tabs are affected.
   void RevealTopContainerIfNeeded();
 
+  bool CanOpenMagicanTabOverview() const;
+  void OpenMagicanTabOverview();
   void OnVerticalTabStripModeChanged(
       tabs::VerticalTabStripStateController* controller);
 

@@ -23,6 +23,10 @@ bool WorkspaceSwitcherEnabled(BrowserWindowInterface& browser);
 // Handles File > New Window for a workspace-tagged normal browser. A
 // browsing-only window retains the workspace hint when issuance is unavailable.
 bool OpenNewWorkspaceWindow(BrowserWindowInterface& source);
+// Recover a hinted normal window only from an exact verified restore identity.
+// The callback runs after the new native session is attached.
+void RestoreWorkspaceWindow(BrowserWindowInterface& browser,
+                            base::OnceClosure on_restored);
 void ReadWorkspaceMenu(
     BrowserWindowInterface& browser,
     base::OnceCallback<void(std::optional<startup::WorkspaceRoster>)> callback);

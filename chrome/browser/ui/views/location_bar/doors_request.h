@@ -27,16 +27,16 @@ enum class DoorsRequestKind {
 
 struct DoorsRequest {
   DoorsRequestKind kind = DoorsRequestKind::kIgnore;
-  // Path and query, only when kind is kOpenRoute. One of the seven sheet rows.
+  // Path and query, only when kind is kOpenRoute. One of the sheet rows.
   std::string route;
 };
 
-// The seven sheet rows. Exact match, including the Wishes query. A longer
+// The sheet rows. Exact match, including the Wishes query. A longer
 // settings path, an extra query, or a scheme is not a row.
 inline bool IsDoorsRoute(std::string_view route) {
   return route == "/work" || route == "/chat" || route == "/crew" ||
          route == "/work?view=goals" || route == "/notes" || route == "/apps" ||
-         route == "/settings";
+         route == "/vibe" || route == "/settings";
 }
 
 inline GURL DoorsDocumentUrl() {

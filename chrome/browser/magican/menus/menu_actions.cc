@@ -77,30 +77,51 @@ void OnAskContext(MenuClick click,
                   bool open_menu,
                   std::optional<base::DictValue> context) {
   auto* frame = click.document.AsRenderFrameHostIfValid();
-  // Fail closed: the menu's saved selection may come from a password field
-  // or a region the page marked private, and only the page script can tell
-  // (contextual_assist_context.js:50-56, :128-147). Without its affirmative
-  // "not secure" answer (no answer in time, a frame it cannot run in, a
-  // script error), nothing is sent.
-  if (!frame || !context ||
-      !Admitted(click, frame, frame_id, navigation_id, context)) {
+  const bool same_document = frame && frame->GetGlobalId() == frame_id;
+  const bool same_navigation =
+      frame && frame->GetNavigationId() == navigation_id;
+  const bool url_still_matches =
+      frame && (click.frame_url.is_empty() ||
+                click.frame_url == frame->GetLastCommittedURL());
+  const std::optional<bool> secure =
+      context ? context->FindBool("secure") : std::nullopt;
+  // An explicit secure answer stays silent. A separate slice posts the
+  // signed refusal. This path must not send field text either way.
+  if (secure.has_value() && *secure) {
     LOG(WARNING) << "magican menus: could not confirm the field is not "
                     "secure, so Ask sent nothing";
     return;
   }
-  std::optional<base::DictValue> payload = BuildAskPayload(click, &*context);
-  if (!payload) {
-    // A secure field, or nothing to assist with: the extension returned
-    // without posting (contextual_assist_menu.js:122-124, :129).
+  if (frame && context &&
+      Admitted(click, frame, frame_id, navigation_id, context)) {
+    std::optional<base::DictValue> payload = BuildAskPayload(click, &*context);
+    if (!payload) {
+      // Nothing to assist with: the extension returned without posting
+      // (contextual_assist_menu.js:122-124, :129).
+      return;
+    }
+    if (!action_id.empty()) {
+      payload->Set("actionId", action_id);
+    }
+    if (open_menu || !action_id.empty()) {
+      payload->Set("display", "menu");
+    }
+    PostMenuOpen(std::move(*payload), *frame);
     return;
   }
-  if (!action_id.empty()) {
-    payload->Set("actionId", action_id);
+  // The frame is still this document, but the answer was missing or not
+  // admitted. Tell the menu, without the selection.
+  if (!same_document || !same_navigation || !url_still_matches) {
+    LOG(WARNING) << "magican menus: could not confirm the field is not "
+                    "secure, so Ask sent nothing";
+    return;
   }
-  if (open_menu || !action_id.empty()) {
-    payload->Set("display", "menu");
+  std::optional<base::DictValue> failure = BuildAdmissionFailurePayload(click);
+  if (!failure) {
+    return;
   }
-  PostMenuOpen(std::move(*payload), *frame);
+  failure->Set("display", "menu");
+  PostMenuOpen(std::move(*failure), *frame);
 }
 
 void RunSelectionAssist(MenuClick click,

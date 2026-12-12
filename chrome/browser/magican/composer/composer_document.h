@@ -99,6 +99,18 @@ void SetComposerToolbarCallbacks(
 bool RequestComposerGlance(content::WebContents& contents, uint32_t idea);
 bool RequestComposerFocus(content::WebContents& contents,
                           mojom::ComposerFocusReason reason);
+// Only the companion rail owned by the browser registers this host.
+void RegisterLoomConversationHost(content::WebContents& contents,
+                                  BrowserWindowInterface& browser,
+                                  base::RepeatingCallback<bool()> is_drawn);
+bool IsLoomConversationHost(content::RenderFrameHost& source);
+void SelectLoomConversation(content::RenderFrameHost& source,
+                            const std::string& kind,
+                            const std::string& id,
+                            base::OnceCallback<void(bool)> reply);
+void ReplyToFeedConversation(content::RenderFrameHost& source,
+                             const std::string& session_id,
+                             base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
 void BindComposer(content::RenderFrameHost* frame,

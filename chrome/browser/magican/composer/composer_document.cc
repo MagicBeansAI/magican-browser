@@ -21,11 +21,14 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/cancelable_task_tracker.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
@@ -49,6 +52,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_feed_first_url.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
@@ -68,6 +72,7 @@
 #include "components/search_engines/template_url_service.h"
 #include "components/security_state/core/security_state.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/document_service.h"
@@ -89,6 +94,7 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 #include "url/url_constants.h"
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -96,6 +102,7 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #endif
@@ -107,6 +114,13 @@ constexpr size_t kMaxSelectionBytes = 2048;
 constexpr size_t kMaxInputBytes = 16384;
 constexpr size_t kMaxSuggestions = 12;
 constexpr size_t kMaxRecentPlaces = 3;
+
+class ComposerSession;
+
+auto& FloorOwners() {
+  static base::NoDestructor<std::map<int32_t, raw_ptr<ComposerSession>>> owners;
+  return *owners;
+}
 
 class ComposerSession : public content::WebContentsUserData<ComposerSession> {
  public:
@@ -137,6 +151,11 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   ToolbarModeCallback toolbar_mode;
   base::RepeatingCallback<void(mojom::ComposerDockRegionPtr)> address_anchor;
   base::RepeatingCallback<bool(uint32_t)> glance;
+  base::RepeatingCallback<void(content::RenderFrameHost&,
+                               const std::string&,
+                               const std::string&,
+                               base::OnceCallback<void(bool)>)>
+      select_conversation;
   base::RepeatingCallback<bool(const content::ContextMenuParams&)> go_edit_menu;
   std::unique_ptr<GoChrome> go_chrome;
 
@@ -154,6 +173,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                   base::RepeatingCallback<void(bool)> ready_callback,
                   base::RepeatingCallback<void(uint32_t)> height_callback,
                   base::RepeatingClosure page_info_callback);
+  std::optional<int32_t> floor_window_id_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
@@ -167,9 +187,21 @@ ComposerSession::ComposerSession(
       browser(window ? window->GetWeakPtr() : nullptr),
       ready(std::move(ready_callback)),
       height(std::move(height_callback)),
-      show_page_info(std::move(page_info_callback)) {}
+      show_page_info(std::move(page_info_callback)) {
+  if (window) {
+    floor_window_id_ = window->GetSessionID().id();
+    FloorOwners().insert_or_assign(*floor_window_id_, this);
+  }
+}
 
-ComposerSession::~ComposerSession() = default;
+ComposerSession::~ComposerSession() {
+  if (floor_window_id_) {
+    auto owner = FloorOwners().find(*floor_window_id_);
+    if (owner != FloorOwners().end() && owner->second == this) {
+      FloorOwners().erase(owner);
+    }
+  }
+}
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(ComposerSession);
 
@@ -289,6 +321,144 @@ bool IsGoAddress(const AutocompleteInput& input, const GURL& public_url) {
           !chrome::MagicanAppPathForAlias(public_url).empty());
 }
 
+class LoomConversationHost
+    : public content::WebContentsUserData<LoomConversationHost> {
+ public:
+  const base::WeakPtr<BrowserWindowInterface> browser;
+  const base::RepeatingCallback<bool()> is_drawn;
+
+ private:
+  friend class content::WebContentsUserData<LoomConversationHost>;
+  LoomConversationHost(content::WebContents* contents,
+                       BrowserWindowInterface* owner,
+                       base::RepeatingCallback<bool()> drawn)
+      : content::WebContentsUserData<LoomConversationHost>(*contents),
+        browser(owner->GetWeakPtr()),
+        is_drawn(std::move(drawn)) {}
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(LoomConversationHost);
+
+LoomConversationHost* GetLoomConversationHost(content::RenderFrameHost& frame) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  const auto& url = frame.GetLastCommittedURL();
+  if (!contents || contents->GetPrimaryMainFrame() != &frame ||
+      !frame.IsActive() || frame.GetParentOrOuterDocument() ||
+      frame.IsErrorDocument() || !frame.GetWebUI() ||
+      !chrome::IsPackagedMagicanUiUrl(url) || url.path() != "/loom" ||
+      url.query() != "left-loom=1" ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(url) ||
+      contents->GetController().GetPendingEntry()) {
+    return nullptr;
+  }
+  auto* host = LoomConversationHost::FromWebContents(contents);
+  auto* window = host ? host->browser.get() : nullptr;
+  return window && !window->IsDeleteScheduled() &&
+                 window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+                 window->GetProfile()->IsRegularProfile() &&
+                 !window->GetProfile()->IsOffTheRecord() &&
+                 frame.GetBrowserContext() == window->GetProfile()
+             ? host
+             : nullptr;
+}
+
+BrowserWindowInterface* ForegroundLoomWindow(content::RenderFrameHost& frame) {
+  auto* host = GetLoomConversationHost(frame);
+  return host && host->browser->IsActive() && host->is_drawn.Run()
+             ? host->browser.get()
+             : nullptr;
+}
+
+BrowserWindowInterface* ForegroundFeedWindow(content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  if (!frame.IsActive() || !frame.IsInPrimaryMainFrame() ||
+      frame.GetParentOrOuterDocument() || frame.IsErrorDocument() ||
+      !frame.GetWebUI() || !chrome::IsPackagedMagicanUiUrl(url) ||
+      !chrome::IsMagicanFeedPath(url) ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
+    return nullptr;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  if (!contents || contents->GetPrimaryMainFrame() != &frame ||
+      contents->GetVisibility() != content::Visibility::VISIBLE ||
+      contents->GetController().GetPendingEntry()) {
+    return nullptr;
+  }
+  auto* collection = GlobalBrowserCollection::GetInstance();
+  auto* window = collection ? collection->FindBrowserWithTab(contents) : nullptr;
+  auto* profile = window ? window->GetProfile() : nullptr;
+  return window && window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+                 !window->IsDeleteScheduled() && window->IsActive() && profile &&
+                 profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
+                 window->GetTabStripModel()->GetActiveWebContents() == contents
+             ? window
+             : nullptr;
+}
+
+struct FeedAuthority {
+  std::string grant;
+  std::string principal;
+  std::string workspace;
+#if BUILDFLAG(IS_MAC)
+  scoped_refptr<startup::WorkspaceWindowSession> workspace_session;
+#endif
+
+  bool operator==(const FeedAuthority&) const = default;
+};
+
+std::optional<FeedAuthority> LiveFeedAuthority(
+    [[maybe_unused]] BrowserWindowInterface& window) {
+#if BUILDFLAG(IS_MAC)
+  if (startup::RequiresWorkspaceWindowSession(window)) {
+    auto session = startup::WorkspaceSessionForWindow(window);
+    if (!session) {
+      return std::nullopt;
+    }
+    return FeedAuthority{.grant = {},
+                         .principal = session->roster().login_scope.principal,
+                         .workspace = session->workspace().id,
+                         .workspace_session = std::move(session)};
+  }
+  const auto key = reinterpret_cast<uintptr_t>(window.GetProfile());
+  auto grant = startup::GetStartupSession().SessionAuthority(key);
+  auto scope = startup::GetStartupSession().VerifiedScope(key);
+  if (grant && scope) {
+    return FeedAuthority{.grant = std::move(*grant),
+                         .principal = std::move(scope->principal),
+                         .workspace = std::move(scope->workspace),
+                         .workspace_session = nullptr};
+  }
+#endif
+  return std::nullopt;
+}
+
+class FloorConversationSourceObserver : public content::WebContentsObserver {
+ public:
+  explicit FloorConversationSourceObserver(base::RepeatingClosure cancel)
+      : cancel_(std::move(cancel)) {}
+
+  void Watch(content::WebContents* source) { Observe(source); }
+
+ private:
+  void DidStartNavigation(content::NavigationHandle* handle) override {
+    if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
+      cancel_.Run();
+    }
+  }
+
+  void OnVisibilityChanged(content::Visibility visibility) override {
+    if (visibility != content::Visibility::VISIBLE) {
+      cancel_.Run();
+    }
+  }
+
+  void WebContentsDestroyed() override { cancel_.Run(); }
+
+  const base::RepeatingClosure cancel_;
+};
+
 class ComposerDocument final
     : public content::DocumentService<mojom::ComposerHost>,
       public content::WebContentsObserver,
@@ -356,6 +526,13 @@ class ComposerDocument final
   void PublishGoChrome(mojom::ComposerGoChromePtr chrome);
   bool SendFocus(mojom::ComposerFocusReason reason);
   void DisconnectClient();
+  void BeginFloorConversation(content::RenderFrameHost& source,
+                              const std::string& loom_kind,
+                              const std::string& id,
+                              base::OnceCallback<void(bool)> reply);
+  void FinishFeedConversation(const std::string& request_id,
+                              bool accepted) override;
+  void ResolveFeedConversation(bool accepted);
   void SelectionFor(content::RenderFrameHost* frame, std::u16string_view text);
   bool HasUserAction();
   bool OpenMatch(const AutocompleteMatch& match,
@@ -478,6 +655,20 @@ class ComposerDocument final
   uint32_t pending_height_ = 0;
   std::optional<uint32_t> pending_above_;
   bool pending_quick_chat_open_ = false;
+  struct PendingFeedConversation {
+    base::UnguessableToken id;
+    base::UnguessableToken tab_revision;
+    content::WeakDocumentPtr source;
+    bool loom;
+    FeedAuthority authority;
+    base::Time deadline;
+    base::OnceCallback<void(bool)> reply;
+  };
+  std::optional<PendingFeedConversation> pending_feed_;
+  base::OneShotTimer feed_timer_;
+  FloorConversationSourceObserver floor_source_{
+      base::BindRepeating(&ComposerDocument::ResolveFeedConversation,
+                          base::Unretained(this), false)};
   base::WeakPtrFactory<ComposerDocument> weak_factory_{this};
 };
 
@@ -536,6 +727,11 @@ void ComposerDocument::SetClient(
           return document && document->SendGlance(idea);
         },
         weak_factory_.GetWeakPtr());
+    session->select_conversation = base::BindRepeating(
+        &ComposerDocument::BeginFloorConversation, weak_factory_.GetWeakPtr());
+    if (auto* collection = GlobalBrowserCollection::GetInstance()) {
+      browsers_.Observe(collection);
+    }
   }
   session->go_edit_menu = base::BindRepeating(
       [](base::WeakPtr<ComposerDocument> document,
@@ -569,6 +765,7 @@ void ComposerDocument::SetClient(
 }
 
 void ComposerDocument::DisconnectClient() {
+  ResolveFeedConversation(false);
   auto* contents =
       content::WebContents::FromRenderFrameHost(&render_frame_host());
   auto* session =
@@ -592,6 +789,7 @@ void ComposerDocument::DisconnectClient() {
     }
     session->focus.Reset();
     session->glance.Reset();
+    session->select_conversation.Reset();
     session->go_edit_menu.Reset();
     session->panel_visibility_changed.Reset();
     session->publish_panel_room.Reset();
@@ -1046,10 +1244,15 @@ void ComposerDocument::OnBrowserActivated(BrowserWindowInterface* browser) {
 }
 
 void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
+  if (auto* session = CurrentSession();
+      session && session->browser.get() == browser) {
+    ResolveFeedConversation(false);
+  }
   RefreshPanelTarget();
 }
 
 void ComposerDocument::InvalidateContext() {
+  ResolveFeedConversation(false);
   context_token_ = base::UnguessableToken::Create();
   tab_revision_ = base::UnguessableToken::Create();
   EndGoEdit();
@@ -1057,6 +1260,86 @@ void ComposerDocument::InvalidateContext() {
   if (client_.is_bound()) {
     client_->OnSelection(std::nullopt);
   }
+}
+
+void ComposerDocument::BeginFloorConversation(
+    content::RenderFrameHost& source,
+    const std::string& loom_kind,
+    const std::string& id,
+    base::OnceCallback<void(bool)> reply) {
+  const bool loom = !loom_kind.empty();
+  auto* session = CurrentSession();
+  auto* window = loom ? ForegroundLoomWindow(source)
+                      : ForegroundFeedWindow(source);
+  auto* active_tab = ActiveTab();
+  auto* source_contents = content::WebContents::FromRenderFrameHost(&source);
+  if (!session || session->IsPanel() || !window ||
+      session->browser.get() != window || !active_tab || !source_contents ||
+      active_tab->GetController().GetPendingEntry() || pending_feed_ ||
+      !client_.is_bound() || (!loom && active_tab != source_contents)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto authority = LiveFeedAuthority(*window);
+  if (!authority || !source.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  constexpr auto kReplyWindow = base::Seconds(5);
+  PublishState();
+  pending_feed_.emplace(PendingFeedConversation{
+      base::UnguessableToken::Create(), tab_revision_,
+      source.GetWeakDocumentPtr(), loom, std::move(*authority),
+      base::Time::Now() + kReplyWindow, std::move(reply)});
+  feed_timer_.Start(FROM_HERE, kReplyWindow,
+                    base::BindOnce(&ComposerDocument::ResolveFeedConversation,
+                                   weak_factory_.GetWeakPtr(), false));
+  if (loom) {
+    floor_source_.Watch(source_contents);
+  }
+  const auto& pending = *pending_feed_;
+  const int64_t expiry = pending.deadline.InMillisecondsSinceUnixEpoch();
+  if (loom) {
+    client_->OnLoomConversation(
+        pending.id.ToString(), loom_kind, id, tab_revision_.ToString(),
+        pending.authority.principal, pending.authority.workspace, expiry);
+  } else {
+    client_->OnFeedConversation(
+        pending.id.ToString(), id, tab_revision_.ToString(),
+        pending.authority.principal, pending.authority.workspace, expiry);
+  }
+}
+
+void ComposerDocument::FinishFeedConversation(const std::string& request_id,
+                                              bool accepted) {
+  if (!pending_feed_ || request_id != pending_feed_->id.ToString()) {
+    return;
+  }
+  auto* session = CurrentSession();
+  auto* source = pending_feed_->source.AsRenderFrameHostIfValid();
+  auto* window = !source ? nullptr
+                 : pending_feed_->loom ? ForegroundLoomWindow(*source)
+                                       : ForegroundFeedWindow(*source);
+  ResolveFeedConversation(
+      accepted && session && !session->IsPanel() && window &&
+      session->browser.get() == window &&
+      pending_feed_->tab_revision == tab_revision_ &&
+      base::Time::Now() < pending_feed_->deadline &&
+      LiveFeedAuthority(*window) == pending_feed_->authority);
+}
+
+void ComposerDocument::ResolveFeedConversation(bool accepted) {
+  if (!pending_feed_) {
+    return;
+  }
+  if (!accepted && client_.is_bound()) {
+    client_->OnFeedConversationCancelled(pending_feed_->id.ToString());
+  }
+  auto reply = std::move(pending_feed_->reply);
+  pending_feed_.reset();
+  feed_timer_.Stop();
+  floor_source_.Watch(nullptr);
+  std::move(reply).Run(accepted);
 }
 
 bool ComposerDocument::HasUserAction() {
@@ -1940,6 +2223,59 @@ void ComposerDocument::OnNoAiChanged(
 }
 
 }  // namespace
+
+void RegisterLoomConversationHost(content::WebContents& contents,
+                                  BrowserWindowInterface& browser,
+                                  base::RepeatingCallback<bool()> is_drawn) {
+  LoomConversationHost::CreateForWebContents(&contents, &browser,
+                                            std::move(is_drawn));
+}
+
+bool IsLoomConversationHost(content::RenderFrameHost& source) {
+  return GetLoomConversationHost(source) != nullptr;
+}
+
+namespace {
+
+void SelectFloorConversation(content::RenderFrameHost& source,
+                             BrowserWindowInterface* window,
+                             const std::string& loom_kind,
+                             const std::string& id,
+                             base::OnceCallback<void(bool)> reply) {
+  if (!window || id.empty() || id.size() > 512 ||
+      !std::ranges::all_of(id, [](char c) { return c > ' ' && c < 127; })) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto owner = FloorOwners().find(window->GetSessionID().id());
+  if (owner == FloorOwners().end() || !owner->second->select_conversation) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->select_conversation.Run(source, loom_kind, id,
+                                          std::move(reply));
+}
+
+}  // namespace
+
+void ReplyToFeedConversation(content::RenderFrameHost& source,
+                             const std::string& session_id,
+                             base::OnceCallback<void(bool)> reply) {
+  SelectFloorConversation(source, ForegroundFeedWindow(source), std::string(),
+                          session_id, std::move(reply));
+}
+
+void SelectLoomConversation(content::RenderFrameHost& source,
+                            const std::string& kind,
+                            const std::string& id,
+                            base::OnceCallback<void(bool)> reply) {
+  if (kind != "session" && kind != "thread") {
+    std::move(reply).Run(false);
+    return;
+  }
+  SelectFloorConversation(source, ForegroundLoomWindow(source), kind, id,
+                          std::move(reply));
+}
 
 void RegisterComposerContents(
     content::WebContents& contents,

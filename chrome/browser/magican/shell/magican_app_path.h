@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "ui/base/window_open_disposition.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
@@ -25,6 +26,8 @@ namespace magican::shell {
 inline constexpr gfx::Size kAttentionPageSize(820, 760);
 inline constexpr gfx::Size kAttentionPageMinSize(620, 560);
 inline constexpr gfx::Size kAttentionPageMaxSize(1100, 900);
+inline constexpr gfx::Size kNotchRunsPageSize(400, 530);
+inline constexpr gfx::Size kNotchRunsPageMinSize(320, 300);
 
 // The longest path OpenAppPath accepts.
 inline constexpr size_t kMaxAppPathLength = 4096;
@@ -155,7 +158,14 @@ AttentionPopupCheck DecideAttentionPopupCheck(bool popup_blocking_disabled,
 // default size, shrunk to fit `work_area` but never below the minimum, plus
 // `frame` (what the window frame adds to the page), centred in `work_area`.
 gfx::Rect ComputeAttentionWindowBounds(const gfx::Rect& work_area,
-                                       const gfx::Size& frame);
+                                       const gfx::Size& frame,
+                                       gfx::Size initial = kAttentionPageSize,
+                                       gfx::Size minimum = kAttentionPageMinSize);
+
+// Places the Runs panel next to the 40 DIP ear without moving the ear.
+gfx::Rect AnchorNotchRunsWindow(gfx::Rect bounds,
+                               const gfx::Rect& work_area,
+                               gfx::Point ear_top_right);
 
 }  // namespace magican::shell
 

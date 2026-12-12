@@ -20,6 +20,7 @@
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -94,6 +95,14 @@ auto& WindowSessions() {
   return *map;
 }
 
+auto& WorkspaceMetadataObservers() {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  static base::NoDestructor<
+      base::RepeatingCallbackList<void(const base::FilePath&, std::string_view)>>
+      observers;
+  return *observers;
+}
+
 void RevokeOnWorker(CustodySession session) {
   auto transport =
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
@@ -102,54 +111,26 @@ void RevokeOnWorker(CustodySession session) {
 
 }  // namespace
 
+base::CallbackListSubscription ObserveWorkspaceMetadata(
+    WorkspaceMetadataObserver observer) {
+  return WorkspaceMetadataObservers().Add(std::move(observer));
+}
+
+void NotifyWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
+                                    std::string_view workspace) {
+  WorkspaceMetadataObservers().Notify(login_profile_path, workspace);
+}
+
 std::optional<WorkspaceRoster> ReadWorkspaceRoster(CustodyOwner login_owner,
                                                    CustodyTicket ticket) {
-  auto route = edge::ReadSelectedSettingsEngineRoute();
-  if (!ticket.current() || !route ||
-      !url::Origin::Create(route->url)
-           .IsSameOriginWith(GURL(chrome::kMagicianEngineOrigin))) {
-    return std::nullopt;
-  }
-  auto login = ReadCustody(login_owner, route->url);
-  if (!login.has_value()) {
-    return std::nullopt;
-  }
-  auto reply = Send(*login, "GET", route->url.Resolve(kAuthSession), {});
-  if (!reply || reply->status != 200 || !ticket.current()) {
-    return std::nullopt;
-  }
-  auto object = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
-  const auto* principal = object ? object->FindString("principal") : nullptr;
-  const auto* workspace = object ? object->FindString("workspace") : nullptr;
-  const auto* rows = object ? object->FindList("workspaces") : nullptr;
-  if (!principal || !IsSlug(*principal) || !workspace || !IsSlug(*workspace) ||
-      !rows || rows->empty() || rows->size() > kRosterLimit) {
-    return std::nullopt;
-  }
-  WorkspaceRoster roster{std::move(login_owner),
-                         std::move(ticket),
-                         route->url,
-                         route->revision,
-                         Scope{*principal, *workspace},
-                         {}};
-  for (const auto& entry : *rows) {
-    const auto* dictionary = entry.GetIfDict();
-    auto row = dictionary ? ReadRow(*dictionary) : std::nullopt;
-    if (!row ||
-        dictionary->FindInt("display_order") !=
-            static_cast<int>(roster.rows.size()) ||
-        std::ranges::contains(roster.rows, row->id, &WorkspaceRow::id)) {
-      return std::nullopt;
-    }
-    roster.rows.push_back(std::move(*row));
-  }
-  if (roster.rows.front().id != "default" ||
-      roster.rows.front().sign_in_set != "personal" ||
-      !std::ranges::contains(roster.rows, *workspace, &WorkspaceRow::id) ||
-      !IsWorkspaceRosterCurrent(roster)) {
-    return std::nullopt;
-  }
-  return roster;
+  auto roster = ReadWorkspaceRosterForRestore(std::move(login_owner),
+                                              std::move(ticket), std::nullopt);
+  return roster ? std::make_optional(std::move(*roster)) : std::nullopt;
+}
+
+bool IsWorkspaceRosterEpochCurrent(const WorkspaceRoster& roster) {
+  return roster.ticket.current() &&
+         roster.route_revision == settings::EngineRouteRevision();
 }
 
 bool IsWorkspaceRosterCurrent(const WorkspaceRoster& roster) {
@@ -205,7 +186,8 @@ WorkspaceWindowSession::~WorkspaceWindowSession() {
 }
 
 bool WorkspaceWindowSession::current() const {
-  return roster_.ticket.current() && session_.expiry() > base::Time::Now();
+  return IsWorkspaceRosterEpochCurrent(roster_) &&
+         session_.expiry() > base::Time::Now();
 }
 
 std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
@@ -299,7 +281,7 @@ scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
     return nullptr;
   }
   const auto it = WindowSessions().find(
-      init->create_params().magican_workspace_session_key);
+      init->magican_workspace_session_key());
   if (it == WindowSessions().end() ||
       browser.GetProfile()->GetPath() != it->second.profile_path ||
       !it->second.credential->current()) {
@@ -309,7 +291,8 @@ scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
   const auto& binding = *init->magican_workspace();
   if (binding.principal != session->roster().login_scope.principal ||
       binding.workspace_id != session->workspace().id ||
-      binding.sign_in_set_id != session->workspace().sign_in_set) {
+      binding.sign_in_set_id != session->workspace().sign_in_set ||
+      binding.generation != session->workspace().generation) {
     return nullptr;
   }
   return session;
@@ -318,6 +301,65 @@ scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
 bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser) {
   const auto* init = BrowserInitState::From(&browser);
   return init && init->RequiresMagicanWorkspaceSession();
+}
+
+base::expected<WorkspaceRoster, WorkspaceRestoreReadError>
+ReadWorkspaceRosterForRestore(CustodyOwner login_owner,
+                              CustodyTicket ticket,
+                              std::optional<uint64_t> route_revision) {
+  auto route = edge::ReadSelectedSettingsEngineRoute();
+  if (!ticket.current() || !route ||
+      (route_revision && route->revision != *route_revision) ||
+      !url::Origin::Create(route->url)
+           .IsSameOriginWith(GURL(chrome::kMagicianEngineOrigin))) {
+    return base::unexpected(WorkspaceRestoreReadError::kRefused);
+  }
+  auto login = ReadCustody(login_owner, route->url);
+  if (!login.has_value()) {
+    return base::unexpected(WorkspaceRestoreReadError::kRefused);
+  }
+  auto reply = Send(*login, "GET", route->url.Resolve(kAuthSession), {});
+  if (!ticket.current()) {
+    return base::unexpected(WorkspaceRestoreReadError::kRefused);
+  }
+  if (!reply || reply->status == 503) {
+    return base::unexpected(WorkspaceRestoreReadError::kEngineUnreachable);
+  }
+  if (reply->status != 200) {
+    return base::unexpected(WorkspaceRestoreReadError::kRefused);
+  }
+  auto object = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto* principal = object ? object->FindString("principal") : nullptr;
+  const auto* workspace = object ? object->FindString("workspace") : nullptr;
+  const auto* rows = object ? object->FindList("workspaces") : nullptr;
+  if (!principal || !IsSlug(*principal) || !workspace || !IsSlug(*workspace) ||
+      !rows || rows->empty() || rows->size() > kRosterLimit) {
+    return base::unexpected(WorkspaceRestoreReadError::kRefused);
+  }
+  WorkspaceRoster roster{std::move(login_owner),
+                         std::move(ticket),
+                         route->url,
+                         route->revision,
+                         Scope{*principal, *workspace},
+                         {}};
+  for (const auto& entry : *rows) {
+    const auto* dictionary = entry.GetIfDict();
+    auto row = dictionary ? ReadRow(*dictionary) : std::nullopt;
+    if (!row ||
+        dictionary->FindInt("display_order") !=
+            static_cast<int>(roster.rows.size()) ||
+        std::ranges::contains(roster.rows, row->id, &WorkspaceRow::id)) {
+      return base::unexpected(WorkspaceRestoreReadError::kRefused);
+    }
+    roster.rows.push_back(std::move(*row));
+  }
+  if (roster.rows.front().id != "default" ||
+      roster.rows.front().sign_in_set != "personal" ||
+      !std::ranges::contains(roster.rows, *workspace, &WorkspaceRow::id) ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return base::unexpected(WorkspaceRestoreReadError::kRefused);
+  }
+  return roster;
 }
 
 }  // namespace magican::startup

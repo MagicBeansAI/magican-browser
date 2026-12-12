@@ -50,6 +50,20 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void OnPanelRoom(mojom::ComposerPanelRoomPtr room) override;
   void OnPageInteraction(const std::string& tab_revision,
                          bool is_scroll) override;
+  void OnFeedConversation(const std::string& request_id,
+                          const std::string& session_id,
+                          const std::string& tab_revision,
+                          const std::string& principal,
+                          const std::string& workspace,
+                          int64_t expires_at_ms) override;
+  void OnFeedConversationCancelled(const std::string& request_id) override;
+  void OnLoomConversation(const std::string& request_id,
+                          const std::string& kind,
+                          const std::string& id,
+                          const std::string& tab_revision,
+                          const std::string& principal,
+                          const std::string& workspace,
+                          int64_t expires_at_ms) override;
 
   void Reset();
   void Probe();

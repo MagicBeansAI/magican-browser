@@ -29,11 +29,14 @@ enum class SettingsSurface {
   kServerSettings,
   kLocalLogin,
   kSetup,
+  kWelcomeResume,
   kRunSetup,
   kHud,
   kDropLite,
+  kLoomConversation,
   kWorkspace,
   kWorkspaceMenu,
+  kVibeDevTerminal,
 };
 
 std::optional<SettingsSurface> GetSettingsSurface(
