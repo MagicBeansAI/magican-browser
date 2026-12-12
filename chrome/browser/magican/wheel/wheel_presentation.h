@@ -201,9 +201,8 @@ class WheelChipView : public views::View,
                  const gfx::RectF& shape,
                  float inset) const;
 
-  // Battery saver is always still. A pushed Still is still. A pushed Full
-  // or Calm keeps the pulse. With no pushed level, OS reduced motion is
-  // still.
+  // A pushed Still is still. A pushed Full or Calm keeps the pulse. With no
+  // pushed level, OS reduced motion is still.
   bool HaloIsStill() const;
 
   // kDurHandoff through the saved level, or Dur() when none was pushed.

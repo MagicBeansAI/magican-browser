@@ -481,9 +481,8 @@ void WheelChipView::OnWidgetDestroying(views::Widget* widget) {
 
 void WheelChipView::AnimationProgressed(const gfx::Animation* animation) {
   if (animation == &halo_ && (HaloIsStill() || !CanAnimateHalo())) {
-    // Saved Still, OS reduced motion, or battery saver came on, or the halo
-    // went out of sight, mid-pulse: stop now and let the one halo path
-    // decide.
+    // Saved Still or OS reduced motion came on, or the halo went out of
+    // sight mid-pulse: stop now and let the one halo path decide.
     halo_.Stop();
     StartHaloPulse();
     return;
