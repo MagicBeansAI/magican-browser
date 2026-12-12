@@ -183,11 +183,28 @@ void PaintTabOwnership(gfx::Canvas& canvas,
     paint.setPathEffect(nullptr);
   }
   if (tab.IsMagicanOwned() && !favicon_bounds.IsEmpty()) {
-    paint.setColor(tab.IsMagicanTabFinished()
-                       ? kMint
-                       : colors.GetColor(DriverHueColorId(
-                             driver.value_or(WheelDriver::kMagican))));
-    canvas.DrawCircle(favicon_bounds.CenterPoint(), 10, paint);
+    const bool done = tab.IsMagicanTabFinished() && !driver;
+    paint.setColor(colors.GetColor(
+        done ? kColorMagicanDriverDone
+             : DriverHueColorId(driver.value_or(WheelDriver::kMagican))));
+    const gfx::Point center = favicon_bounds.CenterPoint();
+    canvas.DrawCircle(center, 10, paint);
+    const gfx::Point badge(
+        center.x() + (base::i18n::IsRTL() ? -8 : 8), center.y() + 7);
+    if (done && tab_bounds.Contains(gfx::Rect(badge.x() - 4,
+                                             badge.y() - 4, 8, 8))) {
+      paint.setStyle(cc::PaintFlags::kFill_Style);
+      paint.setColor(colors.GetColor(kColorMagicanDriverDoneBackground));
+      canvas.DrawCircle(gfx::PointF(badge), 4, paint);
+      paint.setStyle(cc::PaintFlags::kStroke_Style);
+      paint.setStrokeWidth(1);
+      paint.setColor(colors.GetColor(kColorMagicanDriverDoneForeground));
+      SkPathBuilder check;
+      check.moveTo(badge.x() - 2, badge.y())
+          .lineTo(badge.x() - 0.5f, badge.y() + 1.5f)
+          .lineTo(badge.x() + 2.5f, badge.y() - 1.5f);
+      canvas.DrawPath(check.detach(), paint);
+    }
   }
 }
 
@@ -263,11 +280,11 @@ void TabTrayButton::PaintButtonContents(gfx::Canvas* canvas) {
   for (int i = 0; i < visible; ++i) {
     const auto mark = marks_[i];
     const bool needs_you = mark == TabTrayMark::kNeedsYou;
-    dot.setColor(
-        mark == TabTrayMark::kDone
-            ? SkColorSetRGB(0x29, 0x91, 0x70)
-            : colors->GetColor(DriverHueColorId(
-                  needs_you ? WheelDriver::kNeedsYou : WheelDriver::kMagican)));
+    const auto hue = mark == TabTrayMark::kDone
+                         ? kColorMagicanDriverDone
+                         : DriverHueColorId(needs_you ? WheelDriver::kNeedsYou
+                                                      : WheelDriver::kMagican);
+    dot.setColor(colors->GetColor(hue));
     const int x = GetMirroredXInView(width() - 10 - 9 * (visible - i - 1));
     canvas->DrawCircle(gfx::Point(x, height() / 2), pulse_ && needs_you ? 4 : 3,
                        dot);
