@@ -247,6 +247,27 @@ std::optional<base::DictValue> BuildAskPayload(
   return payload;
 }
 
+std::optional<base::DictValue> BuildSecureRefusalPayload(
+    const MenuClick& click) {
+  if (!click.tab_id) {
+    return std::nullopt;
+  }
+  base::DictValue payload;
+  payload.Set("source", kSource);
+  payload.Set("state", "secure");
+  payload.Set("app", kApp);
+  SetStringOrNull(payload, "windowTitle", base::UTF16ToUTF8(click.tab_title));
+  SetStringOrNull(payload, "url", PageUrl(click));
+  SetStringOrNull(payload, "frameUrl", UrlOrEmpty(click.frame_url));
+  payload.Set("editable", click.editable);
+  payload.Set("hasSelection", false);
+  payload.Set("selectedTextLength", 0);
+  SetIntOrNull(payload, "tabId", click.tab_id);
+  SetIntOrNull(payload, "windowId", click.window_id);
+  SetAnchor(payload, click);
+  return payload;
+}
+
 std::optional<base::DictValue> BuildAskPagePayload(const MenuClick& click) {
   const std::string url = PageUrl(click);
   const GURL parsed(url);

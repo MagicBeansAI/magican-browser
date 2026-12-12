@@ -13,7 +13,6 @@
 #include "chrome/browser/magican/menus/assist_payloads.h"
 #include "chrome/browser/magican/menus/menu_actions.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
-#include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/grit/chrome_unscaled_resources.h"
@@ -415,23 +414,13 @@ void MagicanMenuObserver::ExecuteCommand(int command_id) {
 
   switch (command_id) {
     case IDC_CONTENT_CONTEXT_MAGICAN_ASK:
-      if (!click.selection_text.empty() &&
-          ThreadAskHandler::TryOpen(proxy_->GetWebContents(), frame,
-                                    /*require_selection=*/true)) {
-        return;
-      }
-      RunAskFromMenu(std::move(click), frame_id);
+      RunAskFromMenu(std::move(click), frame_id, /*open_menu=*/true);
       return;
     case IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE:
-      if (ThreadAskHandler::TryOpen(proxy_->GetWebContents(), nullptr,
-                                    /*require_selection=*/false)) {
-        return;
-      }
-      RunAskAboutPage(std::move(click));
+      RunAskAboutPage(std::move(click), /*open_menu=*/true);
       return;
     case IDC_CONTENT_CONTEXT_MAGICAN_MORE:
-      // The submenu always opens Assist, including on a page where the
-      // explicit Ask action can instead route the user to Thread.
+      // Ask and More both open Assist on the same payload path.
       if (ShowsAskPageItem(*params_)) {
         RunAskAboutPage(std::move(click), /*open_menu=*/true);
       } else if (ShowsAskItem(*params_)) {

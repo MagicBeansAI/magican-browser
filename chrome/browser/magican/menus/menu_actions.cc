@@ -81,17 +81,38 @@ void OnAskContext(MenuClick click,
   // or a region the page marked private, and only the page script can tell
   // (contextual_assist_context.js:50-56, :128-147). Without its affirmative
   // "not secure" answer (no answer in time, a frame it cannot run in, a
-  // script error), nothing is sent.
-  if (!frame || !context ||
-      !Admitted(click, frame, frame_id, navigation_id, context)) {
+  // script error), nothing is sent. An explicit secure answer is different:
+  // the panel opens on state "secure" and the field text stays out.
+  if (!frame || !context) {
+    LOG(WARNING) << "magican menus: could not confirm the field is not "
+                    "secure, so Ask sent nothing";
+    return;
+  }
+  const bool same_document = frame->GetGlobalId() == frame_id;
+  const bool same_navigation = frame->GetNavigationId() == navigation_id;
+  const bool url_still_matches =
+      click.frame_url.is_empty() ||
+      click.frame_url == frame->GetLastCommittedURL();
+  const std::optional<bool> secure = context->FindBool("secure");
+  if (secure == true && MayReadMenuSource(frame) && same_document &&
+      same_navigation && url_still_matches) {
+    std::optional<base::DictValue> refusal = BuildSecureRefusalPayload(click);
+    if (!refusal) {
+      return;
+    }
+    refusal->Set("display", "menu");
+    PostMenuOpen(std::move(*refusal), *frame);
+    return;
+  }
+  if (!Admitted(click, frame, frame_id, navigation_id, context)) {
     LOG(WARNING) << "magican menus: could not confirm the field is not "
                     "secure, so Ask sent nothing";
     return;
   }
   std::optional<base::DictValue> payload = BuildAskPayload(click, &*context);
   if (!payload) {
-    // A secure field, or nothing to assist with: the extension returned
-    // without posting (contextual_assist_menu.js:122-124, :129).
+    // No assist state. An explicit secure answer already opened above
+    // (contextual_assist_menu.js:122-124, :129).
     return;
   }
   if (!action_id.empty()) {

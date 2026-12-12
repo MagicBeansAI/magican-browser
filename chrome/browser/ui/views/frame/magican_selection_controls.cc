@@ -20,7 +20,6 @@
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/menus/menu_actions.h"
-#include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
@@ -636,9 +635,8 @@ void MagicanSelectionControls::PerformAction(std::string moment, bool save) {
   }
   if (save) {
     menus::RunSaveSelectionToNotes(std::move(click));
-  } else if (!menus::ThreadAskHandler::TryOpen(contents, frame,
-                                              /*require_selection=*/true)) {
-    menus::RunAskFromMenu(std::move(click), frame_id);
+  } else {
+    menus::RunAskFromMenu(std::move(click), frame_id, /*open_menu=*/true);
   }
 }
 

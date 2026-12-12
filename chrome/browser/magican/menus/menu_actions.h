@@ -16,9 +16,10 @@
 namespace magican::menus {
 
 // "Magican": reads the clicked frame (contextual_assist_menu.js:195-208),
-// refuses a secure field, then opens the desktop's assist (:120-161). Unlike
-// the extension, it also sends nothing when the frame's answer is missing,
-// so an unverified selection never leaves the browser.
+// then opens Assist (:120-161). An explicit secure answer opens state
+// "secure" with no field text. A missing script answer still sends nothing,
+// so an unverified selection never leaves the browser. Ask does not open
+// Thread.
 void RunAskFromMenu(MenuClick click,
                     content::GlobalRenderFrameHostId frame,
                     bool open_menu = false);

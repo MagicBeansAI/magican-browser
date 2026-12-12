@@ -139,10 +139,31 @@ TEST(MagicanMenusTest, AskRefusesSecureFieldAndNoState) {
   base::DictValue secure;
   secure.Set("ok", true);
   secure.Set("secure", true);
+  secure.Set("contextText", "secret-selection");
   EXPECT_FALSE(BuildAskPayload(click, &secure));
 
   MenuClick nothing = Click();
   EXPECT_FALSE(BuildAskPayload(nothing, nullptr));
+}
+
+TEST(MagicanMenusTest, SecureRefusalCarriesNoFieldText) {
+  MenuClick click = Click();
+  click.editable = true;
+  click.selection_text = u"secret-selection";
+  std::optional<base::DictValue> payload = BuildSecureRefusalPayload(click);
+  ASSERT_TRUE(payload);
+  EXPECT_EQ(*Str(*payload, "state"), "secure");
+  EXPECT_EQ(*Str(*payload, "source"), "chrome_context_menu");
+  EXPECT_FALSE(payload->Find("contextText"));
+  EXPECT_EQ(payload->FindBool("hasSelection"), false);
+  EXPECT_EQ(payload->FindInt("selectedTextLength"), 0);
+  EXPECT_EQ(payload->FindInt("tabId"), 7);
+  EXPECT_EQ(*Str(*payload, "url"), "https://example.com/a");
+
+  MenuClick unpinned = Click();
+  unpinned.tab_id.reset();
+  unpinned.selection_text = u"secret-selection";
+  EXPECT_FALSE(BuildSecureRefusalPayload(unpinned));
 }
 
 TEST(MagicanMenusTest, AskSelectionInFieldFromPageContext) {
