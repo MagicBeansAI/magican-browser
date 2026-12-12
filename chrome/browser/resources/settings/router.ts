@@ -10,6 +10,23 @@ import {dedupingMixin as polymerDedupingMixin} from 'chrome://resources/polymer/
 
 import {loadTimeData} from './i18n_setup.js';
 
+function forwardMagicanWorkspaceSettings(path: string) {
+  if (!loadTimeData.valueExists('magicanWorkspaceSettingsRoutes') ||
+      !loadTimeData.getBoolean('magicanWorkspaceSettingsRoutes')) {
+    return;
+  }
+  const canonical = path.replace(/\/+$/, '');
+  switch (canonical) {
+    case '/people':
+    case '/manageProfile':
+    case '/account':
+    case '/syncSetup':
+    case '/syncSetup/advanced':
+      chrome.send('forwardMagicanWorkspaceSettings', [canonical]);
+      break;
+  }
+}
+
 /**
  * Specifies all possible routes in settings.
  */
@@ -415,6 +432,7 @@ export class Router {
     // History serializes the state, so we don't push the actual route object.
     window.history.pushState(this.currentRoute.path, '', url);
     this.setCurrentRoute(route, params, false);
+    forwardMagicanWorkspaceSettings(route.path);
   }
 
   /**
@@ -443,7 +461,8 @@ export class Router {
     assert(!this.initializeRouteFromUrlCalled_);
     this.initializeRouteFromUrlCalled_ = true;
 
-    const route = this.getRouteForPath(window.location.pathname);
+    const requestedPath = window.location.pathname;
+    const route = this.getRouteForPath(requestedPath);
 
     // Record all correct paths entered on the settings page, and
     // as all incorrect paths are routed to the main settings page,
@@ -460,6 +479,7 @@ export class Router {
     }
 
     this.updateTitle_();
+    forwardMagicanWorkspaceSettings(requestedPath);
   }
 
   /**

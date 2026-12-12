@@ -39,5 +39,10 @@ bool IsMagicanComposerPanelEnabled() {
 }
 BASE_FEATURE(kMagicanThemePicker, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanWorkspaces, base::FEATURE_DISABLED_BY_DEFAULT);
+// The avatar requires packaged /workspace-menu. Legacy route aliases also
+// wait for the replacement Settings destinations.
+BASE_FEATURE(kMagicanWorkspaceMenu, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMagicanWorkspaceSettingsRoutes,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace chrome::features

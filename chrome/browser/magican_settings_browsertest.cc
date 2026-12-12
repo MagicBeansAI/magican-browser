@@ -13,15 +13,18 @@
 #include "base/scoped_environment_variable_override.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/test/scoped_command_line.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/threading/thread_restrictions.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/chrome_test_utils.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/page_navigator.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_navigation_observer.h"
@@ -275,6 +278,31 @@ IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
     })()
   )"));
 }
+
+#if defined(MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS)
+class MagicanWorkspaceMenuBrowserTest : public MagicanSettingsBrowserTest {
+ public:
+  MagicanWorkspaceMenuBrowserTest() {
+    features_.InitWithFeatures({chrome::features::kMagicanWorkspaces,
+                                chrome::features::kMagicanWorkspaceMenu}, {});
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+IN_PROC_BROWSER_TEST_F(MagicanWorkspaceMenuBrowserTest,
+                       OrdinaryTabCannotBindTheAvatarMenu) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL("chrome-untrusted://magican-app/workspace-menu")));
+  ASSERT_EQ(GURL("chrome-untrusted://magican-app/workspace-menu"),
+            Tab()->GetLastCommittedURL());
+  ASSERT_FALSE(Tab()->GetPrimaryMainFrame()->IsErrorDocument());
+  EXPECT_EQ("undefined",
+            content::EvalJs(Tab(),
+                            "typeof window.magicanHost?.workspaceMenuAction"));
+}
+#endif
 
 IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
                        WorkspaceSectionsReuseTheInvokingWindowsSettings) {
