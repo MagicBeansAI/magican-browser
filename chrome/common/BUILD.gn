@@ -726,14 +726,14 @@ mojom("mojo_bindings") {
   ]
 
   if (is_mac || is_linux) {
-    sources += [ "magican_thread_binding.mojom" ]
+    sources += [
+      "magican_settings.mojom",
+      "magican_thread_binding.mojom",
+    ]
   }
 
   if (is_mac) {
-    sources += [
-      "magican_settings.mojom",
-      "magican_theme.mojom",
-    ]
+    sources += [ "magican_theme.mojom" ]
   }
 
   if (is_mac || is_linux) {

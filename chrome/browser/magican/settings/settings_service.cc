@@ -23,11 +23,14 @@
 #include "base/threading/sequence_bound.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "chrome/browser/magican/os/login_item_mutation.h"
+#include "chrome/browser/magican/settings/settings_document.h"
+#endif
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/common/private_run_dir.h"
-#include "chrome/browser/magican/os/login_item_mutation.h"
-#include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_server.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #endif
@@ -92,10 +95,14 @@ class LaunchAtLoginWatcher {
   base::TimeTicks retry_at_;
   base::RepeatingTimer timer_;
 };
+#endif
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 struct Service {
   std::unique_ptr<SettingsServer> server;
+#if BUILDFLAG(IS_MAC)
   base::SequenceBound<LaunchAtLoginWatcher> login_item;
+#endif
   base::CallbackListSubscription on_terminating;
 };
 
@@ -123,17 +130,15 @@ base::FilePath HomeDir() {
 }  // namespace
 
 base::FilePath SettingsConfigPath() {
-#if BUILDFLAG(IS_MAC)
-  return ConfigPathForHome(HomeDir(), "macos");
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return ConfigPathForHome(HomeDir(), CurrentOsName());
 #else
   return {};
 #endif
 }
 
 void MaybeStartSettingsBridge() {
-#if !BUILDFLAG(IS_MAC)
-  return;
-#else
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (Slot()) {
     return;
   }
@@ -160,10 +165,12 @@ void MaybeStartSettingsBridge() {
   }
   auto service = std::make_unique<Service>();
   service->server = std::move(server);
+#if BUILDFLAG(IS_MAC)
   service->login_item = base::SequenceBound<LaunchAtLoginWatcher>(
       base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock()}),
       config_path);
   service->login_item.AsyncCall(&LaunchAtLoginWatcher::Start);
+#endif
   service->on_terminating =
       browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
   Slot() = std::move(service);

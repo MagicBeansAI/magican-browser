@@ -1678,7 +1678,7 @@ source_set("core") {
 
   # Magican restricted automation client (unix socket; desktop POSIX only)
   # and the settings-document socket. Settings is not gated on the automation
-  # switch; chrome_browser_main.cc starts it on macOS only.
+  # switch; chrome_browser_main.cc starts it for the owning desktop browser.
   if (is_mac || is_linux) {
     deps += [
       "//chrome/browser/magican/automation",

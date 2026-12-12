@@ -11,7 +11,7 @@ namespace magican::settings {
 
 base::FilePath SettingsConfigPath();
 
-// Listens on the settings socket on macOS. Not gated on
+// Listens on the settings socket on macOS and Linux. Not gated on
 // --magican-native-automation: that switch owns browser.sock only. A missing
 // home does not crash; the socket is simply not opened. Does not bind
 // :3017 or :3018 and does not write run/host-gateway.owner.

@@ -35,7 +35,7 @@ source_set("unit_tests") {
     sources += [ "settings_server_unittest.cc" ]
     deps += [ ":settings" ]
   }
-  if (is_mac) {
+  if (is_mac || is_linux) {
     # T5: the bridge stays off in a headless browser.
     sources += [ "settings_service_unittest.cc" ]
     deps += [ "//ui/gfx:gfx_switches" ]
@@ -62,7 +62,7 @@ source_set("settings") {
   if (is_mac) {
     deps += [ "//chrome/browser/magican/os:login_item_mutation" ]
   }
-  if (is_mac) {
+  if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/common:private_run_dir" ]
   }
 }
