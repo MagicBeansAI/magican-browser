@@ -122,6 +122,13 @@ TEST(WelcomePolicyTest, PackagedWelcomeAdmitsTheChecklistWithoutClosing) {
   EXPECT_TRUE(browse->closes_welcome);
   EXPECT_FALSE(browse->destination.has_ref());
 
+  const auto browse_with_resume = AdmittedWelcomeBrowserLink(
+      GURL("chrome://newtab/#setup-running"), harness);
+  ASSERT_TRUE(browse_with_resume.has_value());
+  EXPECT_EQ(browse_with_resume->destination,
+            GURL("chrome://newtab/#setup-running"));
+  EXPECT_TRUE(browse_with_resume->closes_welcome);
+
   const std::optional<WelcomeBrowserLink> finish =
       AdmittedWelcomeBrowserLink(GURL("chrome://newtab/#import-browser"),
                                  harness);
@@ -169,6 +176,8 @@ TEST(WelcomePolicyTest, PackagedWelcomeAdmitsTheChecklistWithoutClosing) {
         GURL("chrome://newtab/#other"),
         GURL("chrome://newtab/#import-browser-extra"),
         GURL("chrome://newtab/#Import-browser"),
+        GURL("chrome://newtab/#setup-running-extra"),
+        GURL("chrome://newtab/?q=1#setup-running"),
         GURL("chrome://newtab/?q=1"),
         GURL("chrome://newtab/?q=1#import-browser"),
         browser_import::SafariImportFromWelcomeUrl(),
