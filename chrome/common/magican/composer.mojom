@@ -110,6 +110,8 @@ struct ComposerTabState {
   string? context_token;
   bool can_reload;
   bool panel_opens_above;
+  // The last committed packaged app address, separate from pending Go text.
+  string? committed_app_url;
 };
 
 struct ComposerSuggestion {

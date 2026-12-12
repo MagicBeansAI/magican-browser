@@ -201,6 +201,7 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   value.Set("dockAtTop", state->dock_at_top);
   value.Set("dockRoom", static_cast<int>(state->dock_room));
   value.Set("tabRevision", state->tab_revision);
+  value.Set("committedAppUrl", state->committed_app_url.value_or(""));
   if (state->context_token) {
     value.Set("contextToken", *state->context_token);
   }

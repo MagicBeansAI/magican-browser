@@ -46,6 +46,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
 #include "components/history/core/browser/history_service.h"
@@ -565,6 +566,13 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
   auto* session = CurrentSession();
   const auto panel_room =
       session->panel_room ? session->panel_room.Run() : nullptr;
+  std::optional<std::string> committed_app_url;
+  if (const auto* frame = tab->GetPrimaryMainFrame();
+      frame && frame->IsActive() && !frame->IsErrorDocument() &&
+      chrome::IsPackagedMagicanUiUrl(frame->GetLastCommittedURL())) {
+    committed_app_url =
+        chrome::PublicMagicanAppUrl(frame->GetLastCommittedURL()).spec();
+  }
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
       SecurityFor(*tab),
@@ -588,7 +596,7 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
           ? std::optional<std::string>(context_token_.ToString())
           : std::nullopt,
       chrome::CanReload(session->browser.get()),
-      panel_room && panel_room->opens_above);
+      panel_room && panel_room->opens_above, std::move(committed_app_url));
 }
 
 void ComposerDocument::GetState(GetStateCallback reply) {
