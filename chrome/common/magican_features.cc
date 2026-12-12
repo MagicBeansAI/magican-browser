@@ -22,8 +22,14 @@ BASE_FEATURE(kMagicanNativeAutomation, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanRetireDesktop, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kMagicanSelfUpdate, base::FEATURE_ENABLED_BY_DEFAULT);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+BASE_FEATURE(kMagicanLeftLoom, base::FEATURE_ENABLED_BY_DEFAULT);
+#else
 BASE_FEATURE(kMagicanLeftLoom, base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kMagicanComposerBar, base::FEATURE_DISABLED_BY_DEFAULT);
+#endif
+BASE_FEATURE(kMagicanComposerBar,
+             BUILDFLAG(IS_LINUX) ? base::FEATURE_ENABLED_BY_DEFAULT
+                                 : base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanComposerPanel, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsMagicanComposerPanelEnabled() {
