@@ -172,6 +172,10 @@ void ProfileMenuCoordinator::Show(
               }
               add_page(u"You · settings", SettingsSection::kYou);
               add_page(u"Devices & sync", SettingsSection::kDevices);
+              if (roster) {
+                add_page(u"Circle · people and installs",
+                         SettingsSection::kCircle);
+              }
               if (profiles::IsGuestModeEnabled(*browser->GetProfile())) {
                 add_button(u"Guest window", base::BindRepeating([] {
                              profiles::SwitchToGuestProfile();
