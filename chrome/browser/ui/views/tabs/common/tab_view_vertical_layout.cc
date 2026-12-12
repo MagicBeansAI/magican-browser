@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.h"
 
+#include <optional>
+
 #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/ui/layout_constants.h"
@@ -71,6 +73,7 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
 
   const bool foreign = TabView().tab_data_.has_foreign_devtools;
   gfx::Rect label_bounds;
+  std::optional<gfx::Rect> wheel_chip_bounds;
   bool fixed_track = false;
   int placed_children = 0;
   for (const auto& original_child : tab_children_configs_) {
@@ -79,9 +82,8 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
         !TabView().tab_styling()->UsesTerminalLook() &&
         width >= kIconTrackWidth + 2 * kHorizontalInset &&
         (is_centered || bounds_remaining.width() > kIconTrackWidth)) {
-      // The ordinary row's icon stays at the center of the same 40-DIP
-      // track when the 56-DIP rail folds. Keep pinned and terminal layouts
-      // on their existing geometry.
+      // Keep the icon in the same 40-DIP track through rail folding.
+      // Pinned, terminal and constrained rows retain their existing geometry.
       child.min_width = kIconTrackWidth;
       child.padding = 0;
       fixed_track = true;
@@ -107,6 +109,19 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
                placed_children < 2);
     const bool is_child_visible = IsChildVisible(child.view, width);
     if (is_child_visible && can_render_child) {
+      if (child.view == TabView().title_ && !is_centered) {
+        // Reserve the whole chip view, including its halo, before laying out
+        // the title. The foreign-automation label was reserved above and
+        // keeps its own space when both indicators are present.
+        constexpr int kHalo = magican::wheel::WheelChipView::kHaloMargin;
+        int title_right = bounds_remaining.right() - kHalo;
+        wheel_chip_bounds = TabView().wheel_chip_->PlaceAfterTitle(
+            width, height, bounds_remaining.x() + kHalo, title_right);
+        if (wheel_chip_bounds) {
+          bounds_remaining.Inset(gfx::Insets().set_right(
+              bounds_remaining.right() - title_right + kHalo));
+        }
+      }
       gfx::Rect child_bounds =
           GetChildBounds(bounds_remaining, child, is_centered);
       if (is_centered && child.view == TabView().icon_ && fixed_track) {
@@ -114,8 +129,8 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
         child_bounds.set_x(TabView().tab_styling()->GetContentsInsets().left() +
                            (kIconTrackWidth - child_bounds.width()) / 2);
       }
-      layouts.child_layouts.emplace_back(
-          child.view.get(), is_child_visible, child_bounds);
+      layouts.child_layouts.emplace_back(child.view.get(), is_child_visible,
+                                         child_bounds);
 
       if (!is_centered) {
         bounds_remaining.Inset(
@@ -155,9 +170,10 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
                             kForeignMarkerSize, kForeignMarkerSize)
                 : gfx::Rect());
 
-  // Vertical tabs show the wheel driver as the compact dot only.
+  // A folded or narrow row keeps the existing compact driver marker.
   layouts.child_layouts.emplace_back(TabView().wheel_chip_.get(),
-                                     /*visible=*/false, gfx::Rect());
+                                     wheel_chip_bounds.has_value(),
+                                     wheel_chip_bounds.value_or(gfx::Rect()));
 
   if (TabView().glic_tab_underline_view_) {
     const gfx::Rect glic_bounds =
