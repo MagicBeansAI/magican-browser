@@ -6397,13 +6397,15 @@ void BrowserView::Layout(PassKey) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   LayoutComposerSplit();
   UpdateNotifiersLayout();
-  if (composer_bar_ && composer_bar_->GetVisible() && toolbar_ &&
-      !composer_bar_->bounds().IsEmpty()) {
-    if (auto* location = toolbar_->location_bar_view()) {
+  if (auto* location = toolbar_ ? toolbar_->location_bar_view() : nullptr) {
+    std::optional<int> axis;
+    if (composer_bar_ && composer_bar_->GetVisible() &&
+        !composer_split_destination_.IsEmpty()) {
       gfx::Rect destination = composer_split_destination_;
       views::View::ConvertRectToScreen(this, &destination);
-      location->SetComposerPageAxis(destination.CenterPoint().x());
+      axis = destination.CenterPoint().x();
     }
+    location->SetComposerPageAxis(axis);
   }
   if (!composer_address_start_.IsEmpty()) {
     StartComposerAddressTravel();
