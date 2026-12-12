@@ -241,7 +241,8 @@ class CORE_EXPORT InspectorDOMAgent final
       std::optional<int> node_id,
       std::optional<int> backend_node_id,
       std::optional<String> object_id,
-      std::unique_ptr<protocol::DOM::Rect> rect) override;
+      std::unique_ptr<protocol::DOM::Rect> rect,
+      std::optional<int> viewport_bottom_inset) override;
 
   protocol::Response getFrameOwner(const String& frame_id,
                                    int* backend_node_id,

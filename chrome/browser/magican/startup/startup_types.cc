@@ -253,9 +253,12 @@ FeedReadKind ClassifyFeedRead(const StartupDocument& document, bool allow_dev) {
   return FeedReadKind::kDenied;
 }
 
-std::string LoomReservationJson(bool reserved) {
+std::string LoomReservationJson(bool reserved, bool native_composer) {
   base::DictValue root;
   root.Set("nativeLeftLoom", reserved);
+  if (native_composer) {
+    root.Set("nativeComposer", true);
+  }
   return base::WriteJson(root).value_or(std::string());
 }
 

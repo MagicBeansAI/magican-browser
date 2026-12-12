@@ -1117,6 +1117,7 @@ source_set("browser_view") {
     deps += [
       "//cc/paint",
       "//chrome/browser/magican/browser_ui",
+      "//chrome/browser/magican/common:composer_page_viewport",
       "//chrome/browser/magican/common:no_ai_tab",
       ":magican_notifiers_view",
       "//chrome/browser/magican/composer",

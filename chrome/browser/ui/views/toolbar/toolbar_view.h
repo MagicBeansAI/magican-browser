@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_TOOLBAR_TOOLBAR_VIEW_H_
 #define CHROME_BROWSER_UI_VIEWS_TOOLBAR_TOOLBAR_VIEW_H_
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -206,6 +207,7 @@ class ToolbarView : public views::AccessiblePaneView,
   ReloadButton* reload_button() const { return reload_; }
   bool CanUseComposer() const;
   void SetComposerActive(bool active);
+  void SetComposerLinkNavigation(bool visible);
   LocationBarView* location_bar_view() const { return location_bar_view_; }
   LocationBar* location_bar() const { return location_bar_; }
   CustomTabBarView* custom_tab_bar() { return custom_tab_bar_; }
@@ -427,6 +429,8 @@ class ToolbarView : public views::AccessiblePaneView,
   // view hierarchy.
   raw_ptr<ToolbarButton> contextual_tasks_button_ = nullptr;
   bool composer_active_ = false;
+  bool composer_link_navigation_ = false;
+  std::array<size_t, 3> composer_navigation_indices_{};
   bool forward_visible_without_composer_ = false;
   raw_ptr<ToolbarButton> back_ = nullptr;
   raw_ptr<ToolbarButton> forward_ = nullptr;

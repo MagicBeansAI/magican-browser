@@ -68,4 +68,8 @@ struct ScrollIntoViewParams {
   // APIs and most legacy callsites but new uses should carefully consider
   // whether they need this behavior.
   bool cross_origin_boundaries = true;
+
+  // Bottom space occupied by native browser UI, measured in widget pixels.
+  // Only the outermost viewport consumes it.
+  int32 viewport_bottom_inset = 0;
 };

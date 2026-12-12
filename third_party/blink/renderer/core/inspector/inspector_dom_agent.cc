@@ -30,6 +30,8 @@
 
 #include "third_party/blink/renderer/core/inspector/inspector_dom_agent.h"
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
 
 #include "base/notreached.h"
@@ -108,6 +110,7 @@
 #include "third_party/blink/renderer/core/layout/layout_inline.h"
 #include "third_party/blink/renderer/core/layout/layout_view.h"
 #include "third_party/blink/renderer/core/loader/document_loader.h"
+#include "third_party/blink/renderer/core/page/chrome_client.h"
 #include "third_party/blink/renderer/core/page/frame_tree.h"
 #include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/scroll/scroll_alignment.h"
@@ -3434,7 +3437,8 @@ protocol::Response InspectorDOMAgent::scrollIntoViewIfNeeded(
     std::optional<int> node_id,
     std::optional<int> backend_node_id,
     std::optional<String> object_id,
-    std::unique_ptr<protocol::DOM::Rect> rect) {
+    std::unique_ptr<protocol::DOM::Rect> rect,
+    std::optional<int> viewport_bottom_inset) {
   Node* node = nullptr;
   protocol::Response response =
       AssertNode(node_id, backend_node_id, object_id, node);
@@ -3462,14 +3466,21 @@ protocol::Response InspectorDOMAgent::scrollIntoViewIfNeeded(
     rect_to_scroll.SetWidth(LayoutUnit(rect->getWidth()));
     rect_to_scroll.SetHeight(LayoutUnit(rect->getHeight()));
   }
-  scroll_into_view_util::ScrollRectToVisible(
-      *layout_object, rect_to_scroll,
-      scroll_into_view_util::CreateScrollIntoViewParams(
-          ScrollAlignment::CenterIfNeeded(), ScrollAlignment::CenterIfNeeded(),
-          mojom::blink::ScrollType::kProgrammatic,
-          true /* make_visible_in_visual_viewport */,
-          mojom::blink::ScrollBehavior::kInstant,
-          true /* is_for_scroll_sequence */));
+  auto params = scroll_into_view_util::CreateScrollIntoViewParams(
+      ScrollAlignment::CenterIfNeeded(), ScrollAlignment::CenterIfNeeded(),
+      mojom::blink::ScrollType::kProgrammatic,
+      true /* make_visible_in_visual_viewport */,
+      mojom::blink::ScrollBehavior::kInstant,
+      true /* is_for_scroll_sequence */);
+  if (LocalFrame* frame = layout_object->GetFrame();
+      frame && viewport_bottom_inset.value_or(0) > 0) {
+    const int inset = std::min(*viewport_bottom_inset, 32768);
+    params->viewport_bottom_inset = static_cast<int>(
+        std::ceil(frame->GetPage()->GetChromeClient().WindowToViewportScalar(
+            frame, inset)));
+  }
+  scroll_into_view_util::ScrollRectToVisible(*layout_object, rect_to_scroll,
+                                             std::move(params));
   return protocol::Response::Success();
 }
 

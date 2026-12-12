@@ -78,6 +78,7 @@ source_set("impl") {
   sources = [ "context_menu_content_type_factory.cc" ]
 
   deps = [
+    "//chrome/common:magican_features",
     ":renderer_context_menu",
     "//base",
     "//base:i18n",

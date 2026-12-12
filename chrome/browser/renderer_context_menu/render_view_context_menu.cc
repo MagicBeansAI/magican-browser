@@ -168,6 +168,7 @@
 #include "chrome/common/chrome_render_frame.mojom.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/content_restriction.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/common/webui_url_constants.h"
@@ -280,6 +281,7 @@
 #include "third_party/metrics_proto/omnibox_input_type.pb.h"
 #include "third_party/omnibox_proto/chrome_aim_entry_point.pb.h"
 #include "ui/accessibility/accessibility_features.h"
+#include "ui/base/base_window.h"
 #include "ui/base/clipboard/clipboard.h"
 #include "ui/base/clipboard/scoped_clipboard_writer.h"
 #include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
@@ -2053,7 +2055,14 @@ void RenderViewContextMenu::AppendLinkItems() {
       // Opening a link in split view should also go through the same
       // constraints as opening a link in a new tab since a split view tab is a
       // new tab that is then joined with the current active tab.
-      if (IsNormalBrowser()) {
+      const auto* browser = GetBrowser();
+      const auto* window = browser ? browser->GetWindow() : nullptr;
+      if (IsNormalBrowser() &&
+          (!window ||
+           !base::FeatureList::IsEnabled(
+               chrome::features::kMagicanComposerBar) ||
+           window->GetBounds().width() >=
+               chrome::features::kMagicanMinimumSplitWidth)) {
         tabs::TabInterface* tab =
             tabs::TabInterface::MaybeGetFromContents(GetWebContents());
         auto [string_id, icon] =

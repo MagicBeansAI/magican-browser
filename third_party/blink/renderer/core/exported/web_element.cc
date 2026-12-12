@@ -649,7 +649,7 @@ bool WebElement::SetScrollOffset(const gfx::Vector2dF& offset) {
   return element->ScrollTo(scroll_to_options);
 }
 
-void WebElement::ScrollIntoViewIfNeeded() {
+void WebElement::ScrollIntoViewIfNeeded(int viewport_bottom_inset) {
   Element* element = Unwrap<Element>();
   LayoutObject* layout_object = element->GetLayoutObject();
   if (!layout_object) {
@@ -674,6 +674,7 @@ void WebElement::ScrollIntoViewIfNeeded() {
   params->align_y->rect_partial =
       mojom::blink::ScrollAlignment::Behavior::kClosestEdge;
   params->behavior = blink::mojom::ScrollBehavior::kInstant;
+  params->viewport_bottom_inset = viewport_bottom_inset;
   // User scrolling to ensure only user scrollable scrollers are affected.
   params->type = mojom::blink::ScrollType::kUser;
   scroll_into_view_util::ScrollRectToVisible(

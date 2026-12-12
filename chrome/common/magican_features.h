@@ -9,6 +9,8 @@
 
 namespace chrome::features {
 
+inline constexpr int kMagicanMinimumSplitWidth = 900;
+
 // Gates Phase 3 browser/UI surfaces (Feed NTP override, Loom/Thread single
 // side-panel switch, bundled offline page, Thread binding Mojo bridge,
 // Ask-to-Thread routing, tab purposes, and theme mixer). On by default: v1

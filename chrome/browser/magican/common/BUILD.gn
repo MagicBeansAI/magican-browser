@@ -89,6 +89,17 @@ source_set("common") {
   ]
 }
 
+source_set("composer_page_viewport") {
+  sources = [
+    "composer_page_viewport.cc",
+    "composer_page_viewport.h",
+  ]
+  public_deps = [
+    "//base",
+    "//ui/base/unowned_user_data",
+  ]
+}
+
 source_set("no_ai_tab") {
   sources = [
     "no_ai_tab.cc",

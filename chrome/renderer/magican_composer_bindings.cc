@@ -13,6 +13,7 @@
 #include "base/functional/bind.h"
 #include "base/values.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_thread_binding.mojom.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/renderer/render_frame.h"
 #include "content/public/renderer/v8_value_converter.h"
@@ -46,35 +47,16 @@ constexpr char kInstall[] = R"js(
       getState() {
         return new Promise(resolve => invoke('getState', resolve));
       },
-      navigate(text) {
-        if (typeof text === 'string') invoke('navigate', text);
+      captureThreadTab(follow) {
+        return new Promise(resolve => invoke('captureThreadTab', !!follow, resolve));
       },
-      newTab() { invoke('newTab'); },
-      back() { invoke('back'); },
-      forward() { invoke('forward'); },
-      reload() { invoke('reload'); },
-      stop() { invoke('stop'); },
-      focusPage() { invoke('focusPage'); },
-      focusDock() { invoke('focusDock'); },
-      showPageInfo() { invoke('showPageInfo'); },
-      activateSuggestion(url) {
-        if (typeof url === 'string') invoke('activateSuggestion', url);
+      readThreadTab(id, forSend) {
+        return new Promise(resolve => invoke('readThreadTab', id, !!forSend, resolve));
       },
-      reportGoAnchors(presentation, anchors) {
-        if (typeof presentation !== 'string' || !Array.isArray(anchors) ||
-            anchors.length > 96) return;
-        invoke('reportGoAnchors', presentation,
-            anchors.flatMap(a => [a.id, a.x, a.y, a.width, a.height]));
+      setThreadTabFollow(id, follow) {
+        return new Promise(resolve => invoke('setThreadTabFollow', id, !!follow, resolve));
       },
-      activateGoControl(presentation, id, trigger) {
-        invoke('activateGoControl', presentation, id, trigger);
-      },
-      setMode(mode, motion) {
-        invoke('setMode', mode, motion);
-      },
-      setDockAtTop(top) {
-        if (typeof top === 'boolean') invoke('setDockAtTop', top);
-      },
+      releaseThreadTab(id) { invoke('releaseThreadTab', id); },
       suggest(text) {
         if (typeof text !== 'string') return Promise.resolve([]);
         return new Promise(resolve => invoke('suggest', text, resolve))
@@ -94,6 +76,12 @@ constexpr char kInstall[] = R"js(
       },
       endGoEdit() { invoke('endGoEdit'); },
       submitGo(text, keyword) { invoke('submitGo', text, keyword); },
+      submitGoSplit(text) {
+        return new Promise(resolve => invoke('submitGoSplit', text, resolve));
+      },
+      readPageContext() {
+        return new Promise(resolve => invoke('readPageContext', resolve));
+      },
       searchWeb(text) {
         return new Promise(resolve => invoke('searchWeb', text, resolve));
       },
@@ -201,10 +189,52 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   value.Set("dockAtTop", state->dock_at_top);
   value.Set("dockRoom", static_cast<int>(state->dock_room));
   value.Set("tabRevision", state->tab_revision);
+  value.Set("committedAppUrl", state->committed_app_url.value_or(""));
+  value.Set("canBindThreadTab", state->can_bind_thread_tab);
   if (state->context_token) {
     value.Set("contextToken", *state->context_token);
   }
   return base::Value(std::move(value));
+}
+
+base::DictValue PageSnapshot(
+    const chrome::mojom::ThreadBindingSnapshot& snapshot) {
+  base::DictValue page;
+  page.Set("url", snapshot.url);
+  page.Set("windowTitle", snapshot.window_title);
+  page.Set("tabId", snapshot.tab_id);
+  page.Set("hasSelection", snapshot.context_text.has_value());
+  page.Set("selectedTextLength",
+           static_cast<int>(snapshot.selected_text_length));
+  if (snapshot.context_text) {
+    page.Set("contextText", *snapshot.context_text);
+  }
+  if (snapshot.frame_url) {
+    page.Set("frameUrl", *snapshot.frame_url);
+  }
+  if (snapshot.purpose) {
+    base::DictValue purpose;
+    const char* kind = "loose";
+    switch (snapshot.purpose->kind) {
+      case chrome::mojom::ThreadTabPurposeKind::kThread:
+        kind = "thread";
+        break;
+      case chrome::mojom::ThreadTabPurposeKind::kTask:
+        kind = "task";
+        break;
+      case chrome::mojom::ThreadTabPurposeKind::kLesson:
+        kind = "lesson";
+        break;
+      case chrome::mojom::ThreadTabPurposeKind::kLoose:
+        break;
+    }
+    purpose.Set("kind", kind);
+    if (snapshot.purpose->id) {
+      purpose.Set("id", *snapshot.purpose->id);
+    }
+    page.Set("purpose", std::move(purpose));
+  }
+  return page;
 }
 
 }  // namespace
@@ -324,6 +354,68 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerTabStatePtr()));
+    }
+  } else if (method == "readPageContext") {
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&callback)) {
+      host_->ReadPageContext(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ComposerBindings::ResolvePageContext,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(isolate, callback)),
+          mojom::ComposerPageContextPtr()));
+    }
+  } else if (method == "submitGoSplit") {
+    std::string text;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&text) && args->GetNext(&callback)) {
+      host_->SubmitGoSplit(
+          text, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                    base::BindOnce(&ComposerBindings::ResolveThreadFollow,
+                                   weak_factory_.GetWeakPtr(),
+                                   v8::Global<v8::Function>(isolate, callback)),
+                    false));
+    }
+  } else if (method == "captureThreadTab") {
+    bool follow;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&follow) && args->GetNext(&callback)) {
+      host_->CaptureThreadTab(
+          follow,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveThreadTab,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              mojom::ComposerThreadBindingPtr()));
+    }
+  } else if (method == "readThreadTab" || method == "setThreadTabFollow") {
+    std::string id;
+    bool flag;
+    v8::Local<v8::Function> callback;
+    if (!args->GetNext(&id) || !args->GetNext(&flag) ||
+        !args->GetNext(&callback)) {
+      return;
+    }
+    if (method == "readThreadTab") {
+      host_->ReadThreadTab(
+          id, flag,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveThreadTab,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              mojom::ComposerThreadBindingPtr()));
+    } else {
+      host_->SetThreadTabFollow(
+          id, flag,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveThreadFollow,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
+    }
+  } else if (method == "releaseThreadTab") {
+    std::string id;
+    if (args->GetNext(&id)) {
+      host_->ReleaseThreadTab(id);
     }
   } else if (method == "suggest") {
     std::string text;
@@ -527,6 +619,8 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
       mode = Mode::kDo;
     } else if (name == "teach") {
       mode = Mode::kTeach;
+    } else if (name == "dev") {
+      mode = Mode::kDev;
     } else if (name == "command") {
       mode = Mode::kCommand;
     } else if (name == "answer") {
@@ -571,6 +665,48 @@ void ComposerBindings::Call(v8::Global<v8::Function>& callback,
                                             count, values.data());
 }
 
+void ComposerBindings::ResolveThreadTab(
+    v8::Global<v8::Function> reply,
+    mojom::ComposerThreadBindingPtr binding) {
+  if (!binding) {
+    Call(reply, {}, base::Value());
+    return;
+  }
+  base::DictValue value;
+  value.Set("id", binding->id);
+  value.Set("snapshot", PageSnapshot(*binding->snapshot));
+  Call(reply, {}, base::Value(std::move(value)));
+}
+
+void ComposerBindings::ResolvePageContext(
+    v8::Global<v8::Function> reply,
+    mojom::ComposerPageContextPtr context) {
+  if (!context) {
+    Call(reply, {}, base::Value());
+    return;
+  }
+  base::ListValue tabs;
+  for (const auto& tab : context->other_tabs) {
+    base::DictValue value;
+    value.Set("id", tab->id);
+    value.Set("url", tab->url);
+    value.Set("title", tab->title);
+    tabs.Append(std::move(value));
+  }
+  base::DictValue value;
+  value.Set("revision", context->revision);
+  value.Set("page", PageSnapshot(*context->page));
+  value.Set("canonicalUrl", context->canonical_url);
+  value.Set("ogUrl", context->og_url);
+  value.Set("otherTabs", std::move(tabs));
+  Call(reply, {}, base::Value(std::move(value)));
+}
+
+void ComposerBindings::ResolveThreadFollow(v8::Global<v8::Function> reply,
+                                           bool applied) {
+  Call(reply, {}, base::Value(applied));
+}
+
 void ComposerBindings::ResolveState(v8::Global<v8::Function> reply,
                                     mojom::ComposerTabStatePtr state) {
   Call(reply, {}, TabState(std::move(state)));
@@ -613,6 +749,14 @@ void ComposerBindings::ResolveSuggestions(
 void ComposerBindings::ResolveAccept(v8::Global<v8::Function> reply,
                                      bool accepted) {
   Call(reply, {}, base::Value(accepted));
+}
+
+void ComposerBindings::OnPageInteraction(const std::string& tab_revision,
+                                         bool is_scroll) {
+  base::DictValue event;
+  event.Set("tabRevision", tab_revision);
+  event.Set("kind", is_scroll ? "scroll" : "pointer");
+  Call(listener_, "pageInteraction", base::Value(std::move(event)));
 }
 
 void ComposerBindings::OnPanelRoom(mojom::ComposerPanelRoomPtr room) {

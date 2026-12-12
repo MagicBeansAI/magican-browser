@@ -950,6 +950,11 @@ bool WebUIBrowserWindow::IsLeftLoomRailReserved() const {
   return false;
 }
 
+bool WebUIBrowserWindow::CanReplyFromComposer(
+    const content::WebContents& contents) const {
+  return false;
+}
+
 void WebUIBrowserWindow::ShowUpdateChromeDialog() {
   NOTIMPLEMENTED_LOG_ONCE();
 }

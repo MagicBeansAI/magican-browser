@@ -176,6 +176,7 @@ if (!is_android) {
     ]
 
     deps = [
+      "//chrome/common:magican_features",
       ":tab_menu",
       ":tab_model",
       ":tab_strip",

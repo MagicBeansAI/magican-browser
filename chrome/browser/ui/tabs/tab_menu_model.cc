@@ -50,6 +50,7 @@
 #include "chrome/browser/ui/web_applications/web_app_tabbed_utils.h"
 #include "chrome/browser/user_education/user_education_service.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/commerce/core/commerce_constants.h"
@@ -64,6 +65,7 @@
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/buildflags/buildflags.h"
+#include "ui/base/base_window.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/base/window_open_disposition.h"
@@ -362,6 +364,14 @@ void TabMenuModel::Build(int index) {
   }
   SetElementIdentifierAt(GetItemCount() - 1, kAddNewTabAdjacentMenuItem);
 
+  const auto* menu_browser =
+      tab_strip_->delegate()->GetBrowserWindowInterface();
+  const auto* window = menu_browser ? menu_browser->GetWindow() : nullptr;
+  const bool offers_split =
+      !window ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar) ||
+      window->GetBounds().width() >=
+          chrome::features::kMagicanMinimumSplitWidth;
   if (!tab_strip_->GetSplitForTab(index).has_value()) {
     if (tab_strip_->GetActiveTab()->IsSplit()) {
       swap_with_split_submenu_ =
@@ -376,7 +386,7 @@ void TabMenuModel::Build(int index) {
       const int swap_with_split_index = GetItemCount() - 1;
       SetEnabledAt(swap_with_split_index, num_tabs == 1);
       SetElementIdentifierAt(swap_with_split_index, kSwapSplitTabsMenuItem);
-    } else {
+    } else if (offers_split) {
       if (tabs::IsSplitViewHorizontalDirectAccessEnabledForTab()) {
         split_layout_submenu_ =
             std::make_unique<SplitViewLayoutMenuModel>(base::BindOnce(

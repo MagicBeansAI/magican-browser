@@ -316,6 +316,8 @@ domain DOM
       # The rect to be scrolled into view, relative to the node's border box, in CSS pixels.
       # When omitted, center of the node will be used, similar to Element.scrollIntoView.
       optional Rect rect
+      # Bottom inset occupied by native browser chrome, in DIPs.
+      experimental optional integer viewportBottomInset
 
   # Disables DOM agent for the given page.
   command disable

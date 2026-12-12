@@ -30,5 +30,6 @@ interface NativeControlAgent {
   Prepare(string selector, NativeControlAction action)
       => (NativeControlTarget? target);
   Dispatch(NativeControlTarget target, NativeControlAction action, string text,
-           mojo_base.mojom.TimeTicks deadline) => (NativeControlDispatch outcome);
+           mojo_base.mojom.TimeTicks deadline, int32 bottom_inset_dips)
+      => (NativeControlDispatch outcome);
 };

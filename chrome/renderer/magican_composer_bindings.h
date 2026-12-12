@@ -48,12 +48,19 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void OnFocusRequest(mojom::ComposerFocusReason reason) override;
   void OnGlance(const std::string& tab_revision, uint32_t idea) override;
   void OnPanelRoom(mojom::ComposerPanelRoomPtr room) override;
+  void OnPageInteraction(const std::string& tab_revision,
+                         bool is_scroll) override;
 
   void Reset();
   void Probe();
   void Install(bool admitted, bool panel);
   void Invoke(gin::Arguments* arguments);
   void ResolveAccept(v8::Global<v8::Function> reply, bool accepted);
+  void ResolvePageContext(v8::Global<v8::Function> reply,
+                          mojom::ComposerPageContextPtr context);
+  void ResolveThreadTab(v8::Global<v8::Function> reply,
+                        mojom::ComposerThreadBindingPtr binding);
+  void ResolveThreadFollow(v8::Global<v8::Function> reply, bool applied);
   void ResolveState(v8::Global<v8::Function> reply,
                     mojom::ComposerTabStatePtr state);
   void ResolvePanelRoom(v8::Global<v8::Function> reply,

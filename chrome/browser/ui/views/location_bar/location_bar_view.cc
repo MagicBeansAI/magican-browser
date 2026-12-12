@@ -902,6 +902,15 @@ void LocationBarView::SetComposerPageControls(bool visible) {
   }
 }
 
+void LocationBarView::SetComposerLinkNavigation(views::View* back,
+                                                views::View* forward,
+                                                views::View* reload) {
+  composer_back_ = back;
+  composer_forward_ = forward;
+  composer_reload_ = reload;
+  InvalidateLayout();
+}
+
 class LocationBarView::ComposerIdentityButton : public views::Button {
   METADATA_HEADER(ComposerIdentityButton, views::Button)
 
@@ -1559,7 +1568,10 @@ void LocationBarView::Layout(PassKey) {
     const auto address = GetLocationBarModel()->GetURLForDisplay();
     const auto [host, path] = SplitComposerAddress(address);
     composer_identity_->SetAddress(host, path);
-    std::vector<views::View*> controls{location_icon_view_.get(),
+    std::vector<views::View*> controls{composer_back_.get(),
+                                       composer_forward_.get(),
+                                       composer_reload_.get(),
+                                       location_icon_view_.get(),
                                        composer_identity_.get()};
     if (show_overriding_permission_chip) {
       controls.push_back(permission_dashboard_view_.get());
