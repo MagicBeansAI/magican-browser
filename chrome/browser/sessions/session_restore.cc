@@ -876,7 +876,7 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
       }
 
       if (is_first_window && is_normal_window &&
-          ShouldRestoreToExistingBrowser()) {
+          ShouldRestoreToExistingBrowser(*window)) {
         // The first set of tabs is added to the existing browser.
         browser = browser_;
       } else {
@@ -1370,15 +1370,19 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
         dock != extra_data.end()) {
       params.left_loom_dock = dock->second;
     }
-    if (auto workspace_hint =
-            extra_data.find(BrowserInitState::kMagicanWorkspaceKey);
-        workspace_hint != extra_data.end()) {
-      params.magican_workspace_restore_hint = workspace_hint->second;
-    }
-    if (auto reference = extra_data.find(
-            BrowserInitState::kMagicanWorkspaceRestoreReferenceKey);
-        reference != extra_data.end()) {
-      params.magican_workspace_restore_reference = reference->second;
+    // Foreign sessions restore tabs only. Workspace references belong to this
+    // Mac's local session and profile mapping.
+    if (!is_foreign_session_restore_) {
+      if (auto workspace_hint =
+              extra_data.find(BrowserInitState::kMagicanWorkspaceKey);
+          workspace_hint != extra_data.end()) {
+        params.magican_workspace_restore_hint = workspace_hint->second;
+      }
+      if (auto reference = extra_data.find(
+              BrowserInitState::kMagicanWorkspaceRestoreReferenceKey);
+          reference != extra_data.end()) {
+        params.magican_workspace_restore_reference = reference->second;
+      }
     }
 
     if (extra_data.contains(
@@ -1526,12 +1530,24 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
 
   // Returns true if the first set of tabs should be restored the Browser
   // supplied to the constructor.
-  bool ShouldRestoreToExistingBrowser() const {
+  bool ShouldRestoreToExistingBrowser(
+      const sessions::SessionWindow& restored_window) const {
+    if (!browser_ ||
+        restored_window.extra_data.contains(
+            BrowserInitState::kMagicanWorkspaceKey) ||
+        restored_window.extra_data.contains(
+            BrowserInitState::kMagicanWorkspaceRestoreReferenceKey)) {
+      return false;
+    }
+    const auto* init = BrowserInitState::From(browser_);
+    if (init && (init->magican_workspace() ||
+                 !init->magican_workspace_restore_hint().empty())) {
+      return false;
+    }
     // Assume that if the window is not-visible the browser is about to
     // be deleted. This is necessitated by browser destruction first hiding
     // the window, and then asynchronously deleting it.
-    return browser_ &&
-           browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+    return browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
            !browser_->GetProfile()->IsOffTheRecord() &&
            browser_->GetWindow()->IsVisible();
   }
