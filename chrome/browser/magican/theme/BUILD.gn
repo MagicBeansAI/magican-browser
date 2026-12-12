@@ -16,7 +16,9 @@ source_set("motion") {
     "magican_motion.h",
   ]
   public_deps = [
+    ":palette",
     "//base",
+    "//components/prefs",
     "//ui/gfx/animation",
     "//ui/gfx/geometry",
   ]
@@ -120,12 +122,14 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "magican_frame_palette_unittest.cc",
+    "magican_motion_unittest.cc",
     "magican_overlay_colors_unittest.cc",
   ]
   # The overlay script repeats the driver hues; the test reads it from source.
   data = [ "//chrome/renderer/resources/magican/automation_overlay.js" ]
   deps = [
     ":driver_colors",
+    ":motion",
     ":palette",
     "//base",
     "//components/prefs:test_support",

@@ -23,7 +23,9 @@
 #include "chrome/browser/glic/browser_ui/tab_underline_controller.h"
 #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/themes/theme_properties.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
@@ -291,6 +293,18 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
  private:
   const raw_ptr<const Tab> tab_;
 };
+
+void PushWheelMotionLevel(magican::wheel::WheelChipView* chip,
+                          BrowserWindowInterface* browser) {
+  if (!chip || !browser) {
+    return;
+  }
+  const Profile* profile = browser->GetProfile();
+  if (!profile) {
+    return;
+  }
+  chip->SetMotionLevel(magican::motion::MotionLevelFor(profile->GetPrefs()));
+}
 
 }  // namespace
 
@@ -1043,6 +1057,7 @@ void Tab::OnBlur() {
 
 void Tab::OnThemeChanged() {
   TabSlotView::OnThemeChanged();
+  PushWheelMotionLevel(wheel_chip_, controller_->GetBrowserWindowInterface());
   if (auto* theme_provider = GetThemeProvider()) {
     should_fill_background_tab_color_ = theme_provider->GetDisplayProperty(
         ThemeProperties::SHOULD_FILL_BACKGROUND_TAB_COLOR);
@@ -1644,6 +1659,7 @@ void Tab::OnTabDataChanged(TabChangeType tab_change_type,
 
   tabs::TabData old(std::move(data_));
   data_ = tab_data;
+  PushWheelMotionLevel(wheel_chip_, controller_->GetBrowserWindowInterface());
   wheel_chip_->SetDriver(data_.wheel_driver);
   icon_->SetData(data_);
   icon_->SetCanPaintToLayer(controller_->CanPaintThrobberToLayer());
