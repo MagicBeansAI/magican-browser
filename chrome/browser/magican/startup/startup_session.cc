@@ -607,6 +607,13 @@ std::string StartupSession::ContextJson(const StartupDocument& document,
     root.Set("acquisition", "sign-in");
   } else if (profile->acquisition == AcquisitionState::kRetry) {
     root.Set("acquisition", "retry");
+  } else if (packaged_owner &&
+             profile->acquisition == AcquisitionState::kConnecting &&
+             profile->connection_retry_number > 0) {
+    root.Set("connectionRetry",
+             base::DictValue()
+                 .Set("number", profile->connection_retry_number)
+                 .Set("limit", profile->connection_retry_limit));
   }
   if (show && profile->grant) {
     root.Set("saved",
@@ -639,7 +646,24 @@ void StartupSession::SetAcquisitionState(uintptr_t profile_key,
     return;
   }
   profile->acquisition = state;
+  profile->connection_retry_number = 0;
   Notify(profile_key, state == AcquisitionState::kSignIn);
+}
+
+void StartupSession::SetConnectionRetry(uintptr_t profile_key,
+                                        uint64_t attempt_id,
+                                        int number,
+                                        int limit) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(profile_key);
+  if (!profile || profile->attempt_id != attempt_id ||
+      profile->acquisition != AcquisitionState::kConnecting || number < 1 ||
+      number > limit) {
+    return;
+  }
+  profile->connection_retry_number = number;
+  profile->connection_retry_limit = limit;
+  Notify(profile_key, false);
 }
 
 void StartupSession::FenceNativeCredentials(uintptr_t profile_key) {
@@ -989,6 +1013,7 @@ void StartupSession::ReleaseOwnedConnecting(Profile* profile) {
   if (profile->requires_native_custody &&
       profile->acquisition == AcquisitionState::kConnecting) {
     profile->acquisition = AcquisitionState::kRetry;
+    profile->connection_retry_number = 0;
   }
 }
 

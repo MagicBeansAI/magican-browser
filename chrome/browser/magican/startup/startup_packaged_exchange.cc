@@ -38,6 +38,9 @@ constexpr char kClaimPath[] = "/api/magician/v2/startup/document";
 constexpr char kReadinessPath[] = "/api/magician/v2/startup";
 constexpr base::TimeDelta kBudget = base::Seconds(45);
 constexpr base::TimeDelta kWireBudget = base::Seconds(3);
+constexpr std::array kRetryDelays{base::Seconds(1), base::Seconds(2),
+                                  base::Seconds(4), base::Seconds(8),
+                                  base::Seconds(16)};
 using State = StartupSession::AcquisitionState;
 
 class PackagedRouteObserver : public settings::EngineRouteObserver {
@@ -285,6 +288,12 @@ class PackagedAcquisition {
         base::BindOnce(&PackagedAcquisition::OnReply, weak_.GetWeakPtr()));
     if (!worker_running_) {
       Finish(State::kRetry);
+      return;
+    }
+    if (retries_ > 0) {
+      GetStartupSession().SetConnectionRetry(
+          profile_key_, attempt_, static_cast<int>(retries_),
+          static_cast<int>(kRetryDelays.size()));
     }
   }
 
@@ -412,11 +421,8 @@ void ObservePackagedRoute(const CustodyOwner& owner, uintptr_t profile_key) {
 }
 
 std::optional<base::TimeDelta> PackagedRetryDelay(size_t retries) {
-  constexpr std::array delays{base::Seconds(1), base::Seconds(2),
-                              base::Seconds(4), base::Seconds(8),
-                              base::Seconds(16)};
-  return retries < delays.size() ? std::optional(delays[retries])
-                                 : std::nullopt;
+  return retries < kRetryDelays.size() ? std::optional(kRetryDelays[retries])
+                                       : std::nullopt;
 }
 
 bool StartPackagedAcquisition(const CustodyOwner& owner,
