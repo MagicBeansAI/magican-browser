@@ -90,6 +90,10 @@ struct LaneStatus {
   // Set only while a browser submission card is open. needs_user and
   // browser_handoff do not fill this in.
   std::optional<std::string> submission_request_id;
+  // The attention item (approval or HITL request) this run is waiting on,
+  // scoped to this exact run. Absent means no verified link, so a surface
+  // opens the general attention list rather than guessing an item.
+  std::optional<std::string> pending_item_id;
 };
 
 // Display-only classification of a pointer command's CDP subtype.
@@ -233,6 +237,12 @@ class LaneObservers {
   const LaneStatus* GetStatus(const std::string& lane) const;
   // Forgets the lane's status; observers hear of it only if there was one.
   void ClearStatus(const std::string& lane);
+  // Runs when a lane's pending attention item, or whether it is waiting on the
+  // user, changes (a status, a cleared status). It carries no lane or item: a
+  // surface re-reads GetStatus. Safe to hold past this object; the
+  // subscription just stops.
+  base::CallbackListSubscription AddPendingItemObserver(
+      base::RepeatingClosure callback);
 
   void NotifyLaneRevoked(const std::string& lane);
   void NotifyLaneRunOpened(const std::string& lane);
@@ -290,6 +300,7 @@ class LaneObservers {
   base::ObserverList<LaneStatusObserver> status_observers_;
   base::ObserverList<LaneCommandObserver> command_observers_;
   std::map<std::string, LaneStatus> statuses_;
+  base::RepeatingClosureList pending_item_callbacks_;
   std::map<std::string, raw_ptr<LaneTraceSink>> trace_sinks_;
   std::map<std::string, size_t> pending_trace_bodies_;
   std::map<std::string, PendingTraceEnd> deferred_trace_ends_;

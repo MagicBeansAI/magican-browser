@@ -618,6 +618,20 @@ TEST_F(FeedFirstSessionTest, OtherAppPagesReadOnlyTheLoomReservation) {
   EXPECT_FALSE(open->FindBool("nativeLeftLoom").value_or(true));
 }
 
+TEST_F(FeedFirstSessionTest, NativeComposerOwnershipComesFromTheReadingDocument) {
+  auto with_composer = Doc();
+  with_composer.native_composer = true;
+  const auto owned =
+      base::JSONReader::ReadDict(Context(with_composer), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(owned);
+  EXPECT_TRUE(owned->FindBool("nativeComposer").value_or(false));
+
+  const auto absent =
+      base::JSONReader::ReadDict(Context(Doc()), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(absent);
+  EXPECT_EQ(absent->Find("nativeComposer"), nullptr);
+}
+
 TEST_F(FeedFirstSessionTest, LeftLoomReservationComesFromTheReadingDocument) {
   auto with_loom = Doc();
   with_loom.native_left_loom = true;

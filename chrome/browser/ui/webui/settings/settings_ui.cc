@@ -236,8 +236,9 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/common/magican_features.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
-#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/weak_document_ptr.h"
 #endif
 
@@ -249,7 +250,8 @@ namespace {
 bool WorkspaceSettingsRedirectEnabled(Profile* profile) {
   return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
          !profile->IsEnterpriseIsolatedModeProfile() &&
-         !profile->ShutdownStarted() && base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
+         !profile->ShutdownStarted() &&
+         base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
          base::FeatureList::IsEnabled(
              chrome::features::kMagicanWorkspaceSettingsRoutes);
 }
@@ -263,9 +265,24 @@ void ReplaceWorkspaceSettingsRoute(content::WebContents& contents,
   contents.GetController().LoadURLWithParams(params);
 }
 
+// A return to the same Settings URL can preserve the document and the URL
+// while making the old roster request obsolete.
+class PendingWorkspaceSettingsRoute : public content::WebContentsObserver {
+ public:
+  explicit PendingWorkspaceSettingsRoute(content::WebContents& contents)
+      : content::WebContentsObserver(&contents) {}
+
+  void DidFinishNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->HasCommitted() && navigation->IsInPrimaryMainFrame()) {
+      Observe(nullptr);
+    }
+  }
+};
+
 void ForwardPersonalWorkspaceSettings(
     base::WeakPtr<BrowserWindowInterface> window,
     content::WeakDocumentPtr document,
+    std::unique_ptr<PendingWorkspaceSettingsRoute> pending,
     GURL source,
     GURL destination,
     std::optional<magican::startup::WorkspaceRoster> roster) {
@@ -274,6 +291,7 @@ void ForwardPersonalWorkspaceSettings(
                          : nullptr;
   auto* browsers = GlobalBrowserCollection::GetInstance();
   if (!window || window->IsDeleteScheduled() || !contents || !browsers ||
+      pending->web_contents() != contents ||
       browsers->FindBrowserWithTab(contents) != window.get() ||
       contents->GetPrimaryMainFrame() != frame ||
       contents->GetController().GetPendingEntry() ||
@@ -332,6 +350,8 @@ void ForwardWorkspaceSettings(content::WebUI* ui, const base::ListValue& args) {
                        std::move(ticket)),
         base::BindOnce(&ForwardPersonalWorkspaceSettings, window->GetWeakPtr(),
                        contents->GetPrimaryMainFrame()->GetWeakDocumentPtr(),
+                       std::make_unique<PendingWorkspaceSettingsRoute>(
+                           *contents),
                        current, destination));
   }
 }

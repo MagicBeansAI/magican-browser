@@ -11,6 +11,7 @@
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -18,6 +19,7 @@
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -30,7 +32,8 @@ using MagicanNotifiersViewBrowserTest = InProcessBrowserTest;
 
 IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
                        ClipToPageAndRejectOtherDocuments) {
-  magican::MagicanNotifiersView overlay(browser()->GetProfile());
+  magican::MagicanNotifiersView overlay(
+      browser()->GetProfile(), /*profile_publishers_allowed=*/false);
   overlay.SetPageArea(gfx::Rect(210, 90, 650, 640), 800,
                       /*presentation=*/false);
   EXPECT_EQ(gfx::Rect(210, 100, 650, 616), overlay.bounds());
@@ -46,12 +49,20 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
   EXPECT_FALSE(overlay.SetHitRegions(*frame, overlay.revision(), regions));
 
   const uint32_t initial_revision = overlay.revision();
+  EXPECT_FALSE(overlay.GetGeometry()->profile_publishers_allowed);
   EXPECT_FALSE(overlay.GetGeometry()->ear_listening);
   overlay.SetEarListening(true);
   EXPECT_TRUE(overlay.GetGeometry()->ear_listening);
   EXPECT_EQ(initial_revision, overlay.revision());
   overlay.SetEarListening(false);
   EXPECT_FALSE(overlay.GetGeometry()->ear_listening);
+  EXPECT_EQ(overlay.GetGeometry()->capture_state,
+            magican::mojom::NotifiersCaptureState::kStopped);
+  overlay.SetEarCaptureState(magican::mojom::NotifiersCaptureState::kPaused);
+  EXPECT_EQ(overlay.GetGeometry()->capture_state,
+            magican::mojom::NotifiersCaptureState::kPaused);
+  EXPECT_EQ(initial_revision, overlay.revision());
+  overlay.SetEarCaptureState(magican::mojom::NotifiersCaptureState::kStopped);
   overlay.SetPageArea(gfx::Rect(210, 90, 650, 200), 800,
                       /*presentation=*/false);
   EXPECT_EQ(gfx::Rect(210, 100, 650, 190), overlay.bounds());
@@ -90,13 +101,15 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
                        ReportsRegionsFromPackagedFrame) {
   auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
   auto& overlay = *browser_view->AddChildView(
-      std::make_unique<magican::MagicanNotifiersView>(browser()->GetProfile()));
+      std::make_unique<magican::MagicanNotifiersView>(
+          browser()->GetProfile(), /*profile_publishers_allowed=*/true));
   overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650,
                       /*presentation=*/false);
   overlay.Load();
   auto* contents = overlay.GetWebContents();
   ASSERT_TRUE(content::WaitForLoadStop(contents));
   ASSERT_TRUE(overlay.CanBind(*contents->GetPrimaryMainFrame()));
+  EXPECT_TRUE(overlay.GetGeometry()->profile_publishers_allowed);
   EXPECT_EQ(true, content::EvalJs(contents, R"js(
       (async () => {
         if (!window.magican?.notifiers) {
@@ -121,7 +134,7 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
         });
         return true;
       })()
-    )js"));
+    )js", content::EXECUTE_SCRIPT_NO_USER_GESTURE));
   ASSERT_TRUE(base::test::RunUntil([&] { return overlay.GetVisible(); }));
   EXPECT_TRUE(overlay.HitTestPoint(gfx::Point(510, 10)));
   EXPECT_FALSE(overlay.HitTestPoint(gfx::Point(540, 10)));
@@ -130,7 +143,8 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   ASSERT_TRUE(overlay.SendCommand(
       magican::mojom::NotifiersCommand::kOpenThisPage, 600));
   EXPECT_EQ("openThisPage:600",
-            content::EvalJs(contents, "window.notifiersCommand"));
+            content::EvalJs(contents, "window.notifiersCommand",
+                            content::EXECUTE_SCRIPT_NO_USER_GESTURE));
 
   using Command = magican::mojom::NotifiersCommand;
   std::vector<Command> commands;
@@ -149,6 +163,39 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   const uint32_t stale = overlay.revision();
   overlay.InvalidatePage();
   ASSERT_TRUE(base::test::RunUntil([&] { return overlay.GetVisible(); }));
+  using Loudness = magican::mojom::NotifiersEarLoudness;
+  std::vector<Loudness> selected_loudness;
+  int pauses = 0;
+  overlay.SetEarControls(
+      base::BindLambdaForTesting(
+          [&](Loudness choice) { selected_loudness.push_back(choice); }),
+      base::BindLambdaForTesting([&] { ++pauses; }));
+  overlay.SetEarListening(true, Loudness::kGraded);
+  auto& notifiers_frame = *contents->GetPrimaryMainFrame();
+  ASSERT_FALSE(notifiers_frame.HasTransientUserActivation());
+  overlay.SetEarLoudness(notifiers_frame, overlay.revision(), Loudness::kQuiet);
+  overlay.PauseEar(notifiers_frame, overlay.revision());
+  EXPECT_TRUE(selected_loudness.empty());
+  EXPECT_EQ(0, pauses);
+
+  ASSERT_TRUE(content::ExecJs(contents, "true"));
+  ASSERT_TRUE(notifiers_frame.HasTransientUserActivation());
+  overlay.SetEarLoudness(notifiers_frame, stale, Loudness::kQuiet);
+  overlay.PauseEar(notifiers_frame, stale);
+  overlay.SetEarLoudness(notifiers_frame, overlay.revision(), Loudness::kBold);
+  EXPECT_FALSE(notifiers_frame.HasTransientUserActivation());
+  overlay.PauseEar(notifiers_frame, overlay.revision());
+  EXPECT_EQ((std::vector{Loudness::kBold}), selected_loudness);
+  EXPECT_EQ(0, pauses);
+
+  ASSERT_TRUE(content::ExecJs(contents, "true"));
+  overlay.PauseEar(notifiers_frame, overlay.revision());
+  EXPECT_EQ(1, pauses);
+  overlay.SetEarListening(false);
+  ASSERT_TRUE(content::ExecJs(contents, "true"));
+  overlay.PauseEar(notifiers_frame, overlay.revision());
+  EXPECT_EQ(1, pauses);
+
   overlay.OpenPageInfo(stale);
   EXPECT_EQ(0, page_info_opens);
   overlay.OpenPageInfo(overlay.revision());
@@ -169,7 +216,8 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
                        AppDestinationRequiresCurrentGestureAndAllowedRoute) {
   auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
   auto& overlay = *browser_view->AddChildView(
-      std::make_unique<magican::MagicanNotifiersView>(browser()->GetProfile()));
+      std::make_unique<magican::MagicanNotifiersView>(
+          browser()->GetProfile(), /*profile_publishers_allowed=*/true));
   overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650, /*presentation=*/false);
   overlay.Load();
   auto* contents = overlay.GetWebContents();
@@ -208,10 +256,26 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   ASSERT_TRUE(content::ExecJs(contents, R"js(
     magican.notifiers.openAppPath(appPathRevision + 1, '/feed');
     magican.notifiers.openAppPath(appPathRevision, '/settings');
-    magican.notifiers.openAppPath(appPathRevision, '/work?selected=run-1');
+    magican.notifiers.openAppPath(appPathRevision, '/live-work/other');
+    magican.notifiers.openAppPath(appPathRevision, '/live-work?selected=run-1');
   )js"));
   ASSERT_TRUE(base::test::RunUntil([&] { return !destinations.empty(); }));
-  EXPECT_EQ((std::vector{GURL("chrome-untrusted://magican-app/work?selected=run-1")}),
+  EXPECT_EQ((std::vector{
+                GURL("chrome-untrusted://magican-app/live-work?selected=run-1")}),
             destinations);
+
+  ASSERT_TRUE(content::ExecJs(contents, R"js(
+    magican.notifiers.openAppPath(appPathRevision, '/settings/this-mac#privacy');
+    magican.notifiers.openAppPath(appPathRevision, '/settings/this-mac?x=1#browser');
+    magican.notifiers.openAppPath(appPathRevision, '/settings/this-mac#browser');
+  )js"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return destinations.size() >= 2; }));
+  EXPECT_EQ(2u, destinations.size());
+#if BUILDFLAG(IS_MAC)
+  EXPECT_EQ(GURL("chrome://magican-settings/#browser"), destinations.back());
+#else
+  EXPECT_EQ(GURL("chrome-untrusted://magican-app/everyday-magic"),
+            destinations.back());
+#endif
 }
 #endif

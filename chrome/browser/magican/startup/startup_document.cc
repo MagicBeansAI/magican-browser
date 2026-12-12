@@ -235,6 +235,7 @@ class FeedFirstDocument final
           chrome::IsPackagedMagicanUiUrl(
               render_frame_host().GetLastCommittedURL()) &&
           window->CanReplyFromComposer(*contents);
+      document.native_composer = native_composer;
     }
     if (kind == FeedReadKind::kReservation) {
       std::move(reply).Run(

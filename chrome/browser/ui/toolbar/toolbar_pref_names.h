@@ -44,6 +44,11 @@ inline constexpr char kTtcAutoPinnedMigration[] =
 inline constexpr char kMagicanThreadAutoPinnedMigration[] =
     "toolbar.magican_thread_auto_pinned_migration";
 
+// Magican: whether the pinned Thread toggle has been retired for a profile
+// that had it auto-pinned, once the floor bar replaces it. Not synced.
+inline constexpr char kMagicanThreadRetiredMigration[] =
+    "toolbar.magican_thread_retired_migration";
+
 }  // namespace prefs
 
 namespace toolbar {
@@ -54,6 +59,12 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 // Magican: whether the Thread side-panel toggle is pinned by default (the
 // fused UI and native automation are both on).
 bool MagicanThreadPinnedByDefault();
+
+// Magican: the floor bar's conversation row replaces the Thread toolbar
+// button (AU1.shell.R4), so the button is neither pinned by default nor kept
+// pinned for a profile that was auto-pinned. The Thread side panel itself and
+// its menu entry stay until the sole-composer routing retires them (R5).
+bool MagicanThreadButtonRetired();
 
 }  // namespace toolbar
 

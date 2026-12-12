@@ -45,6 +45,8 @@ class LeftLoomCoordinator {
   void SetMotion(Motion motion) { motion_ = motion; }
   Motion motion() const { return motion_; }
   bool IsLoomPeeking() const { return loom_peeking_; }
+  void SetReservedWidthForLayout(int width) { has_reserved_width_ = width > 0; }
+  bool has_reserved_width() const { return has_reserved_width_; }
   double peek_progress() const { return peek_progress_; }
   bool IsWidthTransitionIdle() const {
     return dock_progress_ == 1.0 &&
@@ -85,6 +87,7 @@ class LeftLoomCoordinator {
   bool loom_loading_ = false;
   bool tabs_enabled_ = false;
   bool loom_peeking_ = false;
+  bool has_reserved_width_ = false;
   bool thread_on_left_ = false;
   bool prefer_loom_for_space_ = false;
   std::optional<Dock> budget_dock_;

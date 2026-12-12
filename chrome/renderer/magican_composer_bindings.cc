@@ -203,6 +203,10 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
       return "toggle-voice";
     case mojom::ComposerFocusReason::kTogglePanelMic:
       return "toggle-panel-mic";
+    case mojom::ComposerFocusReason::kPanelHidden:
+      return "panel-hidden";
+    case mojom::ComposerFocusReason::kFoldQuickChat:
+      return "fold-quick-chat";
   }
 }
 
@@ -878,6 +882,23 @@ void ComposerBindings::OnFeedConversation(const std::string& request_id,
        base::Value(base::DictValue()
                        .Set("requestId", request_id)
                        .Set("sessionId", session_id)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnFeedQuickStart(const std::string& request_id,
+                                        mojom::ComposerMode mode,
+                                        const std::string& tab_revision,
+                                        const std::string& principal,
+                                        const std::string& workspace,
+                                        int64_t expires_at_ms) {
+  Call(listener_, "feedQuickStart",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("mode", ModeName(mode))
                        .Set("tabRevision", tab_revision)
                        .Set("scope", base::DictValue()
                                          .Set("principal", principal)
