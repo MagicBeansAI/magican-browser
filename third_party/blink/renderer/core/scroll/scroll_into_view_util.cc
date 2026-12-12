@@ -395,8 +395,16 @@ BubblingScrollResult PerformBubblingScrollIntoViewWithResult(
       }
       ScrollOffset scroll_before = area_to_scroll->GetScrollOffset();
 
+      PhysicalBoxStrut margin = active_scroll_margin;
+      if (params->viewport_bottom_inset > 0 &&
+          current_box->IsGlobalRootScroller() &&
+          current_box->GetFrame()->IsOutermostMainFrame()) {
+        margin.bottom += LayoutUnit(
+            params->viewport_bottom_inset /
+            current_box->GetFrame()->GetPage()->GetVisualViewport().Scale());
+      }
       absolute_rect_to_scroll = area_to_scroll->ScrollIntoView(
-          absolute_rect_to_scroll, active_scroll_margin, params,
+          absolute_rect_to_scroll, margin, params,
           resolver ? resolver->CreateActiveScrollTracker() : nullptr);
 
       // TODO(bokan): Temporary, to track cross-origin scroll-into-view

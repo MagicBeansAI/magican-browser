@@ -138,6 +138,7 @@ class BrowserAutomationHost : public AutomationHost,
   }
   std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override;
   bool IsTabVisible(TabKey tab) const override;
+  int ComposerBottomInset(TabKey tab) const override;
   bool HasNativeScroll() const override;
   PreparedNativeScroll PrepareNativeScroll(const std::string& lane,
                                            TabKey tab) override;

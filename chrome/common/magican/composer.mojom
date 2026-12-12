@@ -165,6 +165,8 @@ interface ComposerClient {
   OnFocusRequest(ComposerFocusReason reason);
   OnGlance(string tab_revision, uint32 idea);
   OnPanelRoom(ComposerPanelRoom room);
+  // Direct pointer or scroll gesture on the active page. No page content.
+  OnPageInteraction(string tab_revision);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged

@@ -84,6 +84,7 @@
 #include "mojo/public/cpp/bindings/remote.h"
 #include "services/network/public/cpp/resource_request_body.h"
 #include "third_party/blink/public/common/chrome_debug_urls.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
@@ -427,6 +428,7 @@ class ComposerDocument final
                               std::u16string_view text) override;
   void OnFocusChangedInPage(
       const content::FocusedNodeDetails& details) override;
+  void DidGetUserInteraction(const blink::WebInputEvent& event) override;
   void OnNoAiChanged(base::WeakPtr<content::WebContents> contents);
 
   mojom::ComposerMode mode_ = mojom::ComposerMode::kGo;
@@ -1760,6 +1762,27 @@ void ComposerDocument::DidChangeVisibleSecurityState() {
 void ComposerDocument::OnTextSelectionChanged(content::RenderFrameHost* frame,
                                               std::u16string_view text) {
   SelectionFor(frame, text);
+}
+
+void ComposerDocument::DidGetUserInteraction(
+    const blink::WebInputEvent& event) {
+  auto* session = CurrentSession();
+  if (!session || session->IsPanel() || !client_.is_bound() ||
+      web_contents() != ActiveTab() ||
+      (event.GetModifiers() & (blink::WebInputEvent::kFromDebugger |
+                               blink::WebInputEvent::kFromMagican))) {
+    return;
+  }
+  using Type = blink::WebInputEvent::Type;
+  switch (event.GetType()) {
+    case Type::kMouseDown:
+    case Type::kTouchStart:
+    case Type::kGestureScrollBegin:
+      client_->OnPageInteraction(tab_revision_.ToString());
+      break;
+    default:
+      break;
+  }
 }
 
 void ComposerDocument::OnFocusChangedInPage(

@@ -48,6 +48,7 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void OnFocusRequest(mojom::ComposerFocusReason reason) override;
   void OnGlance(const std::string& tab_revision, uint32_t idea) override;
   void OnPanelRoom(mojom::ComposerPanelRoomPtr room) override;
+  void OnPageInteraction(const std::string& tab_revision) override;
 
   void Reset();
   void Probe();

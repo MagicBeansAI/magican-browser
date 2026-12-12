@@ -114,6 +114,8 @@ class AutomationHost {
   // True while the tab is on screen. Content forbids freezing or unfreezing a
   // visible page, so the lane bootstrap skips Page.setWebLifecycleState then.
   virtual bool IsTabVisible(TabKey tab) const;
+  // Bottom space covered by browser chrome on the focused Do pane, in DIPs.
+  virtual int ComposerBottomInset(TabKey tab) const;
   // Closing a run hands tabs actually taken by the user back to them.
   virtual bool KeepWheelHeldTab(TabKey tab) const;
   // "<product>/<version>" for the hello reply.

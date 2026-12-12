@@ -751,6 +751,10 @@ void ComposerBindings::ResolveAccept(v8::Global<v8::Function> reply,
   Call(reply, {}, base::Value(accepted));
 }
 
+void ComposerBindings::OnPageInteraction(const std::string& tab_revision) {
+  Call(listener_, "pageInteraction", base::Value(tab_revision));
+}
+
 void ComposerBindings::OnPanelRoom(mojom::ComposerPanelRoomPtr room) {
   Call(listener_, "panelRoom", PanelRoomValue(*room));
 }

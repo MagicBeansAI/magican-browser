@@ -38,6 +38,7 @@
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/automation/user_input.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
+#include "chrome/browser/magican/common/composer_page_viewport.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
@@ -189,6 +190,7 @@ void DispatchNativeControl(base::WeakPtr<BrowserAutomationHost> host,
     std::move(reply).Run(base::unexpected(Error::kWheelHeld));
     return;
   }
+  const int bottom_inset = host->ComposerBottomInset(tab);
   auto on_dispatch = base::BindOnce(
       [](NativeInputDocumentPin document, mojom::NativeControlAction action,
          AutomationHost::NativeInputReply reply, Dispatch outcome) {
@@ -208,7 +210,7 @@ void DispatchNativeControl(base::WeakPtr<BrowserAutomationHost> host,
       },
       std::move(document), action, std::move(reply));
   channel->remote()->Dispatch(
-      std::move(target), action, text, deadline,
+      std::move(target), action, text, deadline, bottom_inset,
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindPostTaskToCurrentDefault(std::move(on_dispatch)),
           Dispatch::kUnconfirmed));
@@ -947,6 +949,17 @@ std::optional<uint64_t> BrowserAutomationHost::WheelMutationRevision(
     return wheel_controller_->AgentRevision(tab);
   }
   return 0;
+}
+
+int BrowserAutomationHost::ComposerBottomInset(TabKey tab) const {
+  auto* contents = ContentsFor(tab);
+  auto* page_tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  auto* browser = page_tab ? page_tab->GetBrowserWindowInterface() : nullptr;
+  const auto* viewport =
+      browser ? ComposerPageViewport::Get(browser->GetUnownedUserDataHost())
+              : nullptr;
+  return viewport ? viewport->BottomInset(*contents) : 0;
 }
 
 bool BrowserAutomationHost::IsTabVisible(TabKey tab) const {

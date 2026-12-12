@@ -11,12 +11,14 @@
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/task/single_thread_task_runner.h"
+#include "chrome/browser/magican/common/composer_page_viewport.h"
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/views/location_bar/composer_go_chrome.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "components/permissions/permission_request_manager.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
@@ -50,6 +52,14 @@ ComposerBarView::ComposerBarView(BrowserWindowInterface& browser,
     : views::WebView(browser.GetProfile()),
       ready_(std::move(ready)),
       toolbar_changed_(std::move(toolbar_changed)) {
+  page_viewport_ = std::make_unique<ComposerPageViewport>(
+      browser.GetUnownedUserDataHost(),
+      base::BindRepeating(
+          [](base::WeakPtr<ComposerBarView> bar, BrowserWindowInterface* owner,
+             content::WebContents& page) {
+            return bar ? bar->PageBottomInset(*owner, page) : 0;
+          },
+          weak_factory_.GetWeakPtr(), base::Unretained(&browser)));
   SetVisible(false);
   SetPreferredSize(gfx::Size(0, kCollapsedHeight));
   SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
@@ -223,6 +233,30 @@ void ComposerBarView::SetContentRegions(
     }
   }
   content_regions_ = std::move(next);
+}
+
+int ComposerBarView::PageBottomInset(BrowserWindowInterface& browser,
+                                     content::WebContents& page) const {
+  auto* active = browser.GetActiveTabInterface();
+  if (!IsDrawn() || mode_ != mojom::ComposerMode::kDo || !active ||
+      active->GetContents() != &page) {
+    return 0;
+  }
+  const gfx::Rect page_bounds = page.GetContainerBounds();
+  const gfx::Rect overlay = GetBoundsInScreen();
+  if (page_bounds.IsEmpty() || overlay.bottom() < page_bounds.bottom()) {
+    return 0;
+  }
+  int inset = 0;
+  for (auto region : content_regions_) {
+    region.Intersect(GetLocalBounds());
+    region.Offset(overlay.OffsetFromOrigin());
+    region.Intersect(page_bounds);
+    if (!region.IsEmpty()) {
+      inset = std::max(inset, page_bounds.bottom() - region.y());
+    }
+  }
+  return inset;
 }
 
 bool ComposerBarView::GetHitTestMask(SkPath* mask) const {
