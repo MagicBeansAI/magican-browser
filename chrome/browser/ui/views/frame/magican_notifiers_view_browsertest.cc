@@ -11,6 +11,7 @@
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -233,5 +234,19 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] { return !destinations.empty(); }));
   EXPECT_EQ((std::vector{GURL("chrome-untrusted://magican-app/work?selected=run-1")}),
             destinations);
+
+  ASSERT_TRUE(content::ExecJs(contents, R"js(
+    magican.notifiers.openAppPath(appPathRevision, '/settings/this-mac#privacy');
+    magican.notifiers.openAppPath(appPathRevision, '/settings/this-mac?x=1#browser');
+    magican.notifiers.openAppPath(appPathRevision, '/settings/this-mac#browser');
+  )js"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return destinations.size() >= 2; }));
+  EXPECT_EQ(2u, destinations.size());
+#if BUILDFLAG(IS_MAC)
+  EXPECT_EQ(GURL("chrome://magican-settings/#browser"), destinations.back());
+#else
+  EXPECT_EQ(GURL("chrome-untrusted://magican-app/everyday-magic"),
+            destinations.back());
+#endif
 }
 #endif

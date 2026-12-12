@@ -13,8 +13,10 @@
 #include "base/memory/raw_ref.h"
 #include "base/memory/self_deleting.h"
 #include "base/strings/strcat.h"
+#include "build/build_config.h"
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "chrome/common/webui_url_constants.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
@@ -51,6 +53,16 @@ constexpr int kCoordinateLimit = 32768;
 constexpr size_t kMaxAppPathBytes = 4096;
 
 GURL NotifierDestination(std::string_view path) {
+  // The settings footer is one fixed browser action. Other app paths still
+  // go through the packaged destination allowlist below.
+  if (path == "/settings/this-mac#browser") {
+#if BUILDFLAG(IS_MAC)
+    return GURL(base::StrCat({chrome::kChromeUIMagicanSettingsURL, "#browser"}));
+#else
+    return GURL(base::StrCat({chrome::kPackagedMagicanUiOrigin,
+                             "/everyday-magic"}));
+#endif
+  }
   if (path.size() > kMaxAppPathBytes ||
       std::ranges::any_of(path, [](unsigned char c) {
         return c <= ' ' || c == 0x7f || c == '\\';
