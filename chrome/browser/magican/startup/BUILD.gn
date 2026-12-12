@@ -29,6 +29,7 @@ source_set("startup") {
     "//chrome/browser/ui:browser_window_header",
     "//chrome/common:magican_ui_origin",
     "//chrome/common:mojo_bindings",
+    "//components/tabs:public",
     "//content/public/browser",
     "//crypto",
     "//url",

@@ -20,6 +20,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
@@ -458,6 +459,8 @@ class FeedFirstDocument final
         GetStartupSession().Retry(Current(), AllowDevOrigin(), generation));
   }
 
+  void FocusAddressBar(FocusAddressBarCallback reply) override;
+
   const uintptr_t profile_key_;
 #if BUILDFLAG(IS_MAC)
   const scoped_refptr<CustodyLiveness> custody_document_ =
@@ -472,6 +475,31 @@ class FeedFirstDocument final
   mojo::Remote<chrome::mojom::MagicanFeedFirstClient> client_;
   base::WeakPtrFactory<FeedFirstDocument> weak_factory_{this};
 };
+
+void FeedFirstDocument::FocusAddressBar(FocusAddressBarCallback reply) {
+  auto& frame = render_frame_host();
+  const auto document = Current();
+  if (!IsFeedFirstDocument(document, /*allow_dev=*/false) ||
+      !document.visible || !frame.IsActive()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  if (!tab || !tab->IsActivated()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto* window = BrowserWindow::FindBrowserWindowWithWebContents(contents);
+  if (!window || !window->IsActive() || !window->IsLocationBarVisible() ||
+      !frame.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  window->SetFocusToLocationBar(/*is_user_initiated=*/true);
+  std::move(reply).Run(true);
+}
 
 }  // namespace
 

@@ -72,7 +72,8 @@ class FeedFirstBindings final : public content::RenderFrameObserver,
                    chrome::mojom::StartupRetirementResult result);
   void RetireCredential(gin::Arguments* arguments);
   void Retry(gin::Arguments* arguments);
-  void RetryDone(v8::Global<v8::Promise::Resolver> resolver, bool accepted);
+  void FocusAddressBar(gin::Arguments* arguments);
+  void ResolveBoolean(v8::Global<v8::Promise::Resolver> resolver, bool accepted);
   void QueueRead(gin::Arguments* arguments);
   void QueueEnqueue(gin::Arguments* arguments);
   void QueueInspect(gin::Arguments* arguments);
