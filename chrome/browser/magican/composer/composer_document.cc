@@ -21,11 +21,14 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/cancelable_task_tracker.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
@@ -49,6 +52,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_feed_first_url.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
@@ -68,6 +72,7 @@
 #include "components/search_engines/template_url_service.h"
 #include "components/security_state/core/security_state.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/document_service.h"
@@ -89,13 +94,15 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 #include "url/url_constants.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #endif
@@ -107,6 +114,13 @@ constexpr size_t kMaxSelectionBytes = 2048;
 constexpr size_t kMaxInputBytes = 16384;
 constexpr size_t kMaxSuggestions = 12;
 constexpr size_t kMaxRecentPlaces = 3;
+
+class ComposerSession;
+
+auto& FloorOwners() {
+  static base::NoDestructor<std::map<int32_t, raw_ptr<ComposerSession>>> owners;
+  return *owners;
+}
 
 class ComposerSession : public content::WebContentsUserData<ComposerSession> {
  public:
@@ -124,7 +138,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<bool()> panel_interactive;
   base::RepeatingClosure panel_dismiss;
   base::RepeatingCallback<void(bool)> panel_expanded;
-  base::RepeatingCallback<void(uint32_t, uint32_t)> panel_envelope;
+  base::RepeatingCallback<void(uint32_t, uint32_t, bool)> panel_envelope;
   base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> panel_room;
   base::RepeatingCallback<void(bool)> adjust_panel_position;
   base::RepeatingCallback<void(bool, bool, bool)> panel_voice;
@@ -137,6 +151,10 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   ToolbarModeCallback toolbar_mode;
   base::RepeatingCallback<void(mojom::ComposerDockRegionPtr)> address_anchor;
   base::RepeatingCallback<bool(uint32_t)> glance;
+  base::RepeatingCallback<void(content::RenderFrameHost&,
+                               const std::string&,
+                               base::OnceCallback<void(bool)>)>
+      feed_reply;
   base::RepeatingCallback<bool(const content::ContextMenuParams&)> go_edit_menu;
   std::unique_ptr<GoChrome> go_chrome;
 
@@ -154,6 +172,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                   base::RepeatingCallback<void(bool)> ready_callback,
                   base::RepeatingCallback<void(uint32_t)> height_callback,
                   base::RepeatingClosure page_info_callback);
+  std::optional<int32_t> floor_window_id_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
@@ -167,9 +186,21 @@ ComposerSession::ComposerSession(
       browser(window ? window->GetWeakPtr() : nullptr),
       ready(std::move(ready_callback)),
       height(std::move(height_callback)),
-      show_page_info(std::move(page_info_callback)) {}
+      show_page_info(std::move(page_info_callback)) {
+  if (window) {
+    floor_window_id_ = window->GetSessionID().id();
+    FloorOwners().insert_or_assign(*floor_window_id_, this);
+  }
+}
 
-ComposerSession::~ComposerSession() = default;
+ComposerSession::~ComposerSession() {
+  if (floor_window_id_) {
+    auto owner = FloorOwners().find(*floor_window_id_);
+    if (owner != FloorOwners().end() && owner->second == this) {
+      FloorOwners().erase(owner);
+    }
+  }
+}
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(ComposerSession);
 
@@ -261,6 +292,14 @@ mojom::ComposerSecurity SecurityFor(content::WebContents& contents) {
   }
 }
 
+bool ModeAllowed(const mojom::ComposerModePolicy& policy,
+                 mojom::ComposerMode mode) {
+  using Mode = mojom::ComposerMode;
+  return std::ranges::contains(policy.allowed, mode) ||
+         (!policy.is_studio && policy.allowed.size() > 1 &&
+          (mode == Mode::kCommand || mode == Mode::kAnswer));
+}
+
 bool CanSharePageContext(content::WebContents& tab) {
   auto* frame = tab.GetPrimaryMainFrame();
   return frame && frame->IsActive() && !frame->IsErrorDocument() &&
@@ -279,6 +318,69 @@ bool IsGoAddress(const AutocompleteInput& input, const GURL& public_url) {
           CanNavigate(input.canonicalized_url())) ||
          (public_url.SchemeIs(chrome::kMagicanScheme) &&
           !chrome::MagicanAppPathForAlias(public_url).empty());
+}
+
+BrowserWindowInterface* ForegroundFeedWindow(content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  if (!frame.IsActive() || !frame.IsInPrimaryMainFrame() ||
+      frame.GetParentOrOuterDocument() || frame.IsErrorDocument() ||
+      !frame.GetWebUI() || !chrome::IsPackagedMagicanUiUrl(url) ||
+      !chrome::IsMagicanFeedPath(url) ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
+    return nullptr;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  if (!contents || contents->GetPrimaryMainFrame() != &frame ||
+      contents->GetVisibility() != content::Visibility::VISIBLE ||
+      contents->GetController().GetPendingEntry()) {
+    return nullptr;
+  }
+  auto* collection = GlobalBrowserCollection::GetInstance();
+  auto* window = collection ? collection->FindBrowserWithTab(contents) : nullptr;
+  auto* profile = window ? window->GetProfile() : nullptr;
+  return window && window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+                 !window->IsDeleteScheduled() && window->IsActive() && profile &&
+                 profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
+                 window->GetTabStripModel()->GetActiveWebContents() == contents
+             ? window
+             : nullptr;
+}
+
+struct FeedAuthority {
+  std::string grant;
+  std::string principal;
+  std::string workspace;
+#if BUILDFLAG(IS_MAC)
+  scoped_refptr<startup::WorkspaceWindowSession> workspace_session;
+#endif
+
+  bool operator==(const FeedAuthority&) const = default;
+};
+
+std::optional<FeedAuthority> LiveFeedAuthority(
+    [[maybe_unused]] BrowserWindowInterface& window) {
+#if BUILDFLAG(IS_MAC)
+  if (startup::RequiresWorkspaceWindowSession(window)) {
+    auto session = startup::WorkspaceSessionForWindow(window);
+    if (!session) {
+      return std::nullopt;
+    }
+    return FeedAuthority{.grant = {},
+                         .principal = session->roster().login_scope.principal,
+                         .workspace = session->workspace().id,
+                         .workspace_session = std::move(session)};
+  }
+  const auto key = reinterpret_cast<uintptr_t>(window.GetProfile());
+  auto grant = startup::GetStartupSession().SessionAuthority(key);
+  auto scope = startup::GetStartupSession().VerifiedScope(key);
+  if (grant && scope) {
+    return FeedAuthority{.grant = std::move(*grant),
+                         .principal = std::move(scope->principal),
+                         .workspace = std::move(scope->workspace),
+                         .workspace_session = nullptr};
+  }
+#endif
+  return std::nullopt;
 }
 
 class ComposerDocument final
@@ -341,11 +443,19 @@ class ComposerDocument final
   void OnPanelVisibilityChanged();
   void RefreshPanelTarget();
   void PublishState();
+  mojom::ComposerModePolicyPtr ReadModePolicy(content::WebContents& tab);
+  void ApplyModePolicy();
   void InvalidateContext();
   void UpdateGoChrome(bool new_document = false);
   void PublishGoChrome(mojom::ComposerGoChromePtr chrome);
   bool SendFocus(mojom::ComposerFocusReason reason);
   void DisconnectClient();
+  void BeginFeedConversation(content::RenderFrameHost& source,
+                             const std::string& session_id,
+                             base::OnceCallback<void(bool)> reply);
+  void FinishFeedConversation(const std::string& request_id,
+                              bool accepted) override;
+  void ResolveFeedConversation(bool accepted);
   void SelectionFor(content::RenderFrameHost* frame, std::u16string_view text);
   bool HasUserAction();
   bool OpenMatch(const AutocompleteMatch& match,
@@ -382,7 +492,9 @@ class ComposerDocument final
   void PasteAndGo(base::UnguessableToken target, std::u16string text);
   void DragGoSite(const std::string& presentation) override;
   void SetDockAtTop(bool at_top) override;
-  void SetMode(mojom::ComposerMode mode, mojom::ComposerMotion motion) override;
+  void SetMode(mojom::ComposerMode mode,
+               mojom::ComposerMotion motion,
+               const std::optional<std::string>& tab_revision) override;
   void ReportGoAnchors(
       const std::string& presentation,
       std::vector<mojom::ComposerGoAnchorPtr> anchors) override;
@@ -400,7 +512,9 @@ class ComposerDocument final
   void ReportDockRegions(
       std::vector<mojom::ComposerDockRegionPtr> regions) override;
   void ReportPanelExpanded(bool expanded) override;
-  void ReportPanelEnvelope(uint32_t height, uint32_t above) override;
+  void ReportPanelEnvelope(uint32_t height,
+                           uint32_t above,
+                           bool quick_chat_open) override;
   void GetPanelRoom(GetPanelRoomCallback reply) override;
   void AdjustPanelPosition(bool reset) override;
   void ReportPanelVoice(bool dictate, bool active, bool speaking) override;
@@ -437,6 +551,8 @@ class ComposerDocument final
   void OnNoAiChanged(base::WeakPtr<content::WebContents> contents);
 
   mojom::ComposerMode mode_ = mojom::ComposerMode::kGo;
+  content::WeakDocumentPtr studio_mode_document_;
+  std::optional<int64_t> pending_mode_navigation_;
   mojom::ComposerMotion motion_ = mojom::ComposerMotion::kStill;
   uint64_t generation_ = 0;
   base::UnguessableToken context_token_ = base::UnguessableToken::Create();
@@ -461,6 +577,17 @@ class ComposerDocument final
   bool mode_seen_ = false;
   uint32_t pending_height_ = 0;
   std::optional<uint32_t> pending_above_;
+  bool pending_quick_chat_open_ = false;
+  struct PendingFeedConversation {
+    base::UnguessableToken id;
+    base::UnguessableToken tab_revision;
+    content::WeakDocumentPtr source;
+    FeedAuthority authority;
+    base::Time deadline;
+    base::OnceCallback<void(bool)> reply;
+  };
+  std::optional<PendingFeedConversation> pending_feed_;
+  base::OneShotTimer feed_timer_;
   base::WeakPtrFactory<ComposerDocument> weak_factory_{this};
 };
 
@@ -519,6 +646,11 @@ void ComposerDocument::SetClient(
           return document && document->SendGlance(idea);
         },
         weak_factory_.GetWeakPtr());
+    session->feed_reply = base::BindRepeating(
+        &ComposerDocument::BeginFeedConversation, weak_factory_.GetWeakPtr());
+    if (auto* collection = GlobalBrowserCollection::GetInstance()) {
+      browsers_.Observe(collection);
+    }
   }
   session->go_edit_menu = base::BindRepeating(
       [](base::WeakPtr<ComposerDocument> document,
@@ -552,6 +684,7 @@ void ComposerDocument::SetClient(
 }
 
 void ComposerDocument::DisconnectClient() {
+  ResolveFeedConversation(false);
   auto* contents =
       content::WebContents::FromRenderFrameHost(&render_frame_host());
   auto* session =
@@ -575,6 +708,7 @@ void ComposerDocument::DisconnectClient() {
     }
     session->focus.Reset();
     session->glance.Reset();
+    session->feed_reply.Reset();
     session->go_edit_menu.Reset();
     session->panel_visibility_changed.Reset();
     session->publish_panel_room.Reset();
@@ -601,6 +735,55 @@ bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
   }
   client_->OnFocusRequest(reason);
   return true;
+}
+
+mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
+    content::WebContents& tab) {
+  auto* session = CurrentSession();
+  if (!BUILDFLAG(IS_MAC) || !session || session->IsPanel() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanVibeDevModePolicy)) {
+    return nullptr;
+  }
+  using Mode = mojom::ComposerMode;
+  auto* frame = tab.GetPrimaryMainFrame();
+  if (pending_mode_navigation_ || tab.GetController().GetPendingEntry() ||
+      !frame || !frame->IsActive() || frame->IsErrorDocument()) {
+    return mojom::ComposerModePolicy::New(
+        std::vector{Mode::kGo}, Mode::kGo, mode_, false);
+  }
+  const auto& url = frame->GetLastCommittedURL();
+  if (frame->GetWebUI() && chrome::IsPackagedMagicanUiUrl(url) &&
+      url.path() == "/vibe") {
+    return mojom::ComposerModePolicy::New(
+        std::vector{Mode::kGo, Mode::kDev}, Mode::kDev, mode_, true);
+  }
+  return mojom::ComposerModePolicy::New(
+      std::vector{Mode::kGo, Mode::kDo, Mode::kTeach, Mode::kDev}, Mode::kGo,
+      mode_, false);
+}
+
+void ComposerDocument::ApplyModePolicy() {
+  auto* tab = ActiveTab();
+  auto policy = tab ? ReadModePolicy(*tab) : nullptr;
+  if (!policy) {
+    studio_mode_document_ = {};
+    return;
+  }
+  bool entered_studio = false;
+  if (policy->is_studio) {
+    auto* frame = tab->GetPrimaryMainFrame();
+    entered_studio =
+        studio_mode_document_.AsRenderFrameHostIfValid() != frame;
+    studio_mode_document_ = frame->GetWeakDocumentPtr();
+  } else {
+    studio_mode_document_ = {};
+  }
+  if (entered_studio || !ModeAllowed(*policy, mode_)) {
+    if (mode_ != policy->default_mode) {
+      EndGoEdit();
+      mode_ = policy->default_mode;
+    }
+  }
 }
 
 mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
@@ -650,7 +833,8 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       chrome::CanReload(session->browser.get()),
       panel_room && panel_room->opens_above, std::move(committed_app_url),
       !session->IsPanel() && CanSharePageContext(*tab) &&
-          CanCaptureThreadBinding(*tab));
+          CanCaptureThreadBinding(*tab),
+      ReadModePolicy(*tab));
 }
 
 void ComposerDocument::CaptureThreadTab(bool follow,
@@ -827,7 +1011,6 @@ void ComposerDocument::FinishPageContext(
 
   std::vector<mojom::ComposerContextTabPtr> other_tabs;
   std::map<int, OfferedContextTab> current_offers;
-  const auto split = tabs_->GetSplitForTab(tabs_->active_index());
   auto add_tab = [&](int index) {
     auto* source = tabs_->GetWebContentsAt(index);
     if (source == active || !CanSharePageContext(*source) ||
@@ -855,17 +1038,22 @@ void ComposerDocument::FinishPageContext(
         token, url.spec(), base::UTF16ToUTF8(source->GetTitle())));
   };
 
-  if (split) {
-    for (int index = 0; index < tabs_->count(); ++index) {
-      if (tabs_->GetSplitForTab(index) == split) {
-        add_tab(index);
+  // The floating panel has no browser tab strip. Its context menu offers the
+  // front tab and selection without enumerating the rest of the window.
+  if (!session->IsPanel()) {
+    const auto split = tabs_->GetSplitForTab(tabs_->active_index());
+    if (split) {
+      for (int index = 0; index < tabs_->count(); ++index) {
+        if (tabs_->GetSplitForTab(index) == split) {
+          add_tab(index);
+        }
       }
     }
-  }
-  for (int index = 0; index < tabs_->count() && other_tabs.size() < 64;
-       ++index) {
-    if (!split || tabs_->GetSplitForTab(index) != split) {
-      add_tab(index);
+    for (int index = 0; index < tabs_->count() && other_tabs.size() < 64;
+         ++index) {
+      if (!split || tabs_->GetSplitForTab(index) != split) {
+        add_tab(index);
+      }
     }
   }
   offered_context_tabs_ = std::move(current_offers);
@@ -884,6 +1072,7 @@ void ComposerDocument::GetState(GetStateCallback reply) {
 
 void ComposerDocument::PublishState() {
   if (CurrentSession()) {
+    ApplyModePolicy();
     client_->OnTabState(ReadState());
     UpdateGoChrome();
     PublishToolbarMode();
@@ -894,6 +1083,8 @@ void ComposerDocument::WatchActiveTab() {
   auto* tab = ActiveTab();
   if (web_contents() != tab) {
     Observe(tab);
+    pending_mode_navigation_.reset();
+    studio_mode_document_ = {};
     InvalidateContext();
   }
   PublishState();
@@ -972,10 +1163,15 @@ void ComposerDocument::OnBrowserActivated(BrowserWindowInterface* browser) {
 }
 
 void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
+  if (auto* session = CurrentSession();
+      session && session->browser.get() == browser) {
+    ResolveFeedConversation(false);
+  }
   RefreshPanelTarget();
 }
 
 void ComposerDocument::InvalidateContext() {
+  ResolveFeedConversation(false);
   context_token_ = base::UnguessableToken::Create();
   tab_revision_ = base::UnguessableToken::Create();
   EndGoEdit();
@@ -983,6 +1179,68 @@ void ComposerDocument::InvalidateContext() {
   if (client_.is_bound()) {
     client_->OnSelection(std::nullopt);
   }
+}
+
+void ComposerDocument::BeginFeedConversation(
+    content::RenderFrameHost& source,
+    const std::string& session_id,
+    base::OnceCallback<void(bool)> reply) {
+  auto* session = CurrentSession();
+  auto* window = ForegroundFeedWindow(source);
+  if (!session || session->IsPanel() || !window ||
+      session->browser.get() != window ||
+      ActiveTab() != content::WebContents::FromRenderFrameHost(&source) ||
+      pending_feed_) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto authority = LiveFeedAuthority(*window);
+  if (!authority || !source.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  constexpr auto kReplyWindow = base::Seconds(5);
+  PublishState();
+  pending_feed_.emplace(PendingFeedConversation{
+      base::UnguessableToken::Create(), tab_revision_,
+      source.GetWeakDocumentPtr(), std::move(*authority),
+      base::Time::Now() + kReplyWindow, std::move(reply)});
+  feed_timer_.Start(FROM_HERE, kReplyWindow,
+                    base::BindOnce(&ComposerDocument::ResolveFeedConversation,
+                                   weak_factory_.GetWeakPtr(), false));
+  client_->OnFeedConversation(
+      pending_feed_->id.ToString(), session_id, tab_revision_.ToString(),
+      pending_feed_->authority.principal, pending_feed_->authority.workspace,
+      pending_feed_->deadline.InMillisecondsSinceUnixEpoch());
+}
+
+void ComposerDocument::FinishFeedConversation(const std::string& request_id,
+                                              bool accepted) {
+  if (!pending_feed_ || request_id != pending_feed_->id.ToString()) {
+    return;
+  }
+  auto* session = CurrentSession();
+  auto* source = pending_feed_->source.AsRenderFrameHostIfValid();
+  auto* window = source ? ForegroundFeedWindow(*source) : nullptr;
+  ResolveFeedConversation(
+      accepted && session && !session->IsPanel() && window &&
+      session->browser.get() == window &&
+      pending_feed_->tab_revision == tab_revision_ &&
+      base::Time::Now() < pending_feed_->deadline &&
+      LiveFeedAuthority(*window) == pending_feed_->authority);
+}
+
+void ComposerDocument::ResolveFeedConversation(bool accepted) {
+  if (!pending_feed_) {
+    return;
+  }
+  if (!accepted && client_.is_bound()) {
+    client_->OnFeedConversationCancelled(pending_feed_->id.ToString());
+  }
+  auto reply = std::move(pending_feed_->reply);
+  pending_feed_.reset();
+  feed_timer_.Stop();
+  std::move(reply).Run(accepted);
 }
 
 bool ComposerDocument::HasUserAction() {
@@ -1238,14 +1496,24 @@ void ComposerDocument::SetDockAtTop(bool at_top) {
   }
 }
 
-void ComposerDocument::SetMode(mojom::ComposerMode mode,
-                               mojom::ComposerMotion motion) {
+void ComposerDocument::SetMode(
+    mojom::ComposerMode mode,
+    mojom::ComposerMotion motion,
+    const std::optional<std::string>& tab_revision) {
   auto* session = CurrentSession();
   if (!session) {
     return;
   }
   if (!session->go_chrome) {
     return;
+  }
+  if (auto* tab = ActiveTab()) {
+    if (const auto policy = ReadModePolicy(*tab)) {
+      if (!tab_revision || *tab_revision != tab_revision_.ToString() ||
+          !ModeAllowed(*policy, mode)) {
+        return;
+      }
+    }
   }
   const bool first_mode = !std::exchange(mode_seen_, true);
   if (first_mode) {
@@ -1263,7 +1531,8 @@ void ComposerDocument::SetMode(mojom::ComposerMode mode,
   if (first_mode && pending_height_) {
     const uint32_t height = std::exchange(pending_height_, 0);
     if (pending_above_ && session->panel_envelope) {
-      session->panel_envelope.Run(height, *pending_above_);
+      session->panel_envelope.Run(height, *pending_above_,
+                                  pending_quick_chat_open_);
       pending_above_.reset();
     } else {
       session->height.Run(height);
@@ -1374,9 +1643,8 @@ void ComposerDocument::ReportHeight(uint32_t css_pixels) {
   if (auto* session = CurrentSession()) {
     if (mode_seen_) {
       session->height.Run(css_pixels);
-    } else {
+    } else if (!pending_above_) {
       pending_height_ = css_pixels;
-      pending_above_.reset();
     }
   }
 }
@@ -1401,7 +1669,9 @@ void ComposerDocument::ReportPanelExpanded(bool expanded) {
   }
 }
 
-void ComposerDocument::ReportPanelEnvelope(uint32_t height, uint32_t above) {
+void ComposerDocument::ReportPanelEnvelope(uint32_t height,
+                                           uint32_t above,
+                                           bool quick_chat_open) {
   auto* session = CurrentSession();
   if (!session || !session->panel_envelope || !height || above >= height) {
     return;
@@ -1409,9 +1679,10 @@ void ComposerDocument::ReportPanelEnvelope(uint32_t height, uint32_t above) {
   if (!mode_seen_) {
     pending_height_ = height;
     pending_above_ = above;
+    pending_quick_chat_open_ = quick_chat_open;
     return;
   }
-  session->panel_envelope.Run(height, above);
+  session->panel_envelope.Run(height, above, quick_chat_open);
 }
 
 void ComposerDocument::GetPanelRoom(GetPanelRoomCallback reply) {
@@ -1749,6 +2020,9 @@ void ComposerDocument::OnTabStripModelDestroyed(TabStripModel* model) {
 void ComposerDocument::DidStartNavigation(
     content::NavigationHandle* navigation) {
   if (navigation->IsInPrimaryMainFrame()) {
+    if (!navigation->IsSameDocument()) {
+      pending_mode_navigation_ = navigation->GetNavigationId();
+    }
     InvalidateContext();
     PublishState();
   }
@@ -1757,6 +2031,9 @@ void ComposerDocument::DidStartNavigation(
 void ComposerDocument::DidFinishNavigation(
     content::NavigationHandle* navigation) {
   if (navigation->IsInPrimaryMainFrame()) {
+    if (pending_mode_navigation_ == navigation->GetNavigationId()) {
+      pending_mode_navigation_.reset();
+    }
     if (navigation->HasCommitted()) {
       InvalidateContext();
     }
@@ -1848,6 +2125,24 @@ void ComposerDocument::OnNoAiChanged(
 
 }  // namespace
 
+void ReplyToFeedConversation(content::RenderFrameHost& source,
+                             const std::string& session_id,
+                             base::OnceCallback<void(bool)> reply) {
+  auto* window = ForegroundFeedWindow(source);
+  if (!window || session_id.empty() || session_id.size() > 512 ||
+      !std::ranges::all_of(session_id,
+                           [](char c) { return c > ' ' && c < 127; })) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto owner = FloorOwners().find(window->GetSessionID().id());
+  if (owner == FloorOwners().end() || !owner->second->feed_reply) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->feed_reply.Run(source, session_id, std::move(reply));
+}
+
 void RegisterComposerContents(
     content::WebContents& contents,
     BrowserWindowInterface& browser,
@@ -1859,7 +2154,7 @@ void RegisterComposerContents(
     base::RepeatingCallback<uint32_t()> dock_room,
     base::RepeatingClosure focus_dock,
     base::RepeatingClosure show_page_info) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   theme::AssociateComposerTheme(contents, &browser);
 #endif
   ComposerSession::CreateForWebContents(&contents, &browser, std::move(ready),
@@ -1877,7 +2172,7 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(bool)> ready,
     base::RepeatingCallback<void(uint32_t)> height,
     base::RepeatingCallback<void(bool)> expanded,
-    base::RepeatingCallback<void(uint32_t, uint32_t)> envelope,
+    base::RepeatingCallback<void(uint32_t, uint32_t, bool)> envelope,
     base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> room,
     base::RepeatingCallback<void(bool)> adjust_position,
     base::RepeatingCallback<void(bool, bool, bool)> voice,

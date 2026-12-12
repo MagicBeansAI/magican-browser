@@ -794,7 +794,7 @@ source_set("left_loom_web_view") {
     "//url",
   ]
 
-  if (is_mac) {
+  if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
   }
 }
@@ -815,6 +815,7 @@ if (is_mac || is_linux) {
       "//ui/views/controls/webview",
     ]
     deps = [
+      "//chrome/common:magican_ui_origin",
       "//content/public/browser",
       "//skia",
       "//ui/events",
@@ -826,7 +827,10 @@ if (is_mac || is_linux) {
 source_set("browser_view") {
   sources = [ "browser_view.cc" ]
   if (is_mac) {
-    deps = [ "//chrome/browser/ui/views/profiles:magican_workspace_switcher" ]
+    deps = [
+      "//chrome/browser/magican/startup",
+      "//chrome/browser/ui/views/profiles:magican_workspace_switcher",
+    ]
   } else {
     deps = []
   }
@@ -3509,7 +3513,7 @@ source_set("browser_widget_impl") {
     deps += [ "//media" ]
   }
 
-  if (is_mac) {
+  if (is_mac || is_linux) {
     deps += [
       "//chrome/browser/magican/theme:motion",
       "//chrome/browser/magican/theme:palette",

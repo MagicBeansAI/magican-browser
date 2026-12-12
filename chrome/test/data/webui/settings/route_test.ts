@@ -231,6 +231,45 @@ suite('Basic', function() {
         });
   });
 
+  test('Workspace Settings aliases forward on popstate', function() {
+    const originalSend = chrome.send;
+    const originalUrl = window.location.href;
+    const originalState = window.history.state;
+    const key = 'magicanWorkspaceSettingsRoutes';
+    const aliasesEnabled =
+        loadTimeData.valueExists(key) && loadTimeData.getBoolean(key);
+    const aliasPaths: unknown[] = [];
+    chrome.send = (name: string, args?: unknown[]) => {
+      if (name === 'forwardMagicanWorkspaceSettings') {
+        aliasPaths.push(args?.[0]);
+      } else {
+        originalSend(name, args);
+      }
+    };
+    try {
+      loadTimeData.overrideValues({[key]: true});
+      window.history.replaceState(null, '', '/syncSetup/advanced/');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      assertEquals(1, aliasPaths.length);
+      assertEquals('/syncSetup/advanced', aliasPaths[0]);
+
+      window.history.replaceState(null, '', '/privacy');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      assertEquals(1, aliasPaths.length);
+
+      loadTimeData.overrideValues({[key]: false});
+      window.history.replaceState(null, '', '/people');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      assertEquals(1, aliasPaths.length);
+    } finally {
+      window.history.replaceState(originalState, '', originalUrl);
+      loadTimeData.overrideValues({[key]: false});
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      loadTimeData.overrideValues({[key]: aliasesEnabled});
+      chrome.send = originalSend;
+    }
+  });
+
   test('getRouteForPath trailing slashes', function() {
     assertEquals(routes.BASIC, Router.getInstance().getRouteForPath('/'));
     assertEquals(null, Router.getInstance().getRouteForPath('//'));

@@ -87,7 +87,8 @@ TEST(MagicanFramePalette, BakedTableHasTwentyFourDistinctRows) {
 }
 
 TEST(MagicanFramePalette, ChromeRolesReachContrastInEveryAppearance) {
-  for (const FramePalette& row : AllFramePalettes()) {
+  for (const FramePalette& palette : AllFramePalettes()) {
+    const FramePalette row = GetNativeFramePalette(palette);
     SCOPED_TRACE(row.id);
     const auto toolbar = GetFrameToolbarColors(row);
     const SkColor address_hover = color_utils::GetResultingPaintColor(
@@ -116,6 +117,22 @@ TEST(MagicanFramePalette, ChromeRolesReachContrastInEveryAppearance) {
     EXPECT_EQ(SkColorSetA(toolbar.thread_ink_drop, SK_AlphaOPAQUE),
               row.accent_ink);
   }
+}
+
+TEST(MagicanFramePalette, NativeInteractiveAccentsReserveDriverHues) {
+  for (const auto* id : {"retro-16bit", "mario-8bit-dark", "mixtape-dark"}) {
+    SCOPED_TRACE(id);
+    const auto* baked = FindFramePalette(id);
+    ASSERT_TRUE(baked);
+    const FramePalette native = GetNativeFramePalette(*baked);
+    EXPECT_NE(native.accent, baked->accent);
+    EXPECT_EQ(native.accent, native.accent_ink);
+    EXPECT_EQ(native.text, baked->text);
+    EXPECT_EQ(native.surface, baked->surface);
+  }
+  const auto* sorbet = FindFramePalette("sorbet");
+  ASSERT_TRUE(sorbet);
+  EXPECT_EQ(GetNativeFramePalette(*sorbet).accent, sorbet->accent);
 }
 
 TEST(MagicanFramePalette, StrongThemesKeepTheirPaperAndAccent) {

@@ -46,6 +46,13 @@ constexpr char kInstall[] = R"js(
       openReader(revision) {
         if (Number.isSafeInteger(revision)) invoke('openReader', revision);
       },
+      openPageInfo(revision) {
+        if (Number.isSafeInteger(revision)) invoke('openPageInfo', revision);
+      },
+      openAppPath(revision, path) {
+        if (Number.isSafeInteger(revision) && typeof path === 'string' &&
+            path.length <= 4096) invoke('openAppPath', revision, path);
+      },
       setHitRegions(revision, rects) {
         if (!Number.isSafeInteger(revision) || !Array.isArray(rects) ||
             rects.length > 12) return;
@@ -172,6 +179,17 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&revision)) {
       host_->OpenReader(revision);
     }
+  } else if (method == "openPageInfo") {
+    uint32_t revision;
+    if (args->GetNext(&revision)) {
+      host_->OpenPageInfo(revision);
+    }
+  } else if (method == "openAppPath") {
+    uint32_t revision;
+    std::string path;
+    if (args->GetNext(&revision) && args->GetNext(&path)) {
+      host_->OpenAppPath(revision, path);
+    }
   } else if (method == "setHitRegions") {
     uint32_t revision;
     std::vector<int32_t> coordinates;
@@ -192,6 +210,7 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   state.Set("height", geometry->height);
   state.Set("maxDropdownHeight", geometry->max_dropdown_height);
   state.Set("presentation", geometry->presentation);
+  state.Set("earListening", geometry->ear_listening);
   Emit(base::Value(std::move(state)));
 }
 

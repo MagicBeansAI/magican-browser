@@ -97,6 +97,13 @@ struct ComposerDockRegion {
   uint32 height;
 };
 
+struct ComposerModePolicy {
+  array<ComposerMode> allowed;
+  ComposerMode default_mode;
+  ComposerMode current_mode;
+  bool is_studio;
+};
+
 struct ComposerTabState {
   string url;
   string title;
@@ -117,6 +124,7 @@ struct ComposerTabState {
   // The last committed packaged app address, separate from pending Go text.
   string? committed_app_url;
   bool can_bind_thread_tab;
+  ComposerModePolicy? mode_policy;
 };
 
 struct ComposerThreadBinding {
@@ -168,6 +176,9 @@ interface ComposerClient {
   OnPanelRoom(ComposerPanelRoom room);
   // Direct pointer or scroll gesture on the active page. No page content.
   OnPageInteraction(string tab_revision, bool is_scroll);
+  OnFeedConversation(string request_id, string session_id, string tab_revision,
+                     string principal, string workspace, int64 expires_at_ms);
+  OnFeedConversationCancelled(string request_id);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -195,7 +206,7 @@ interface ComposerHost {
   SetGoKeyword(string keyword);
   DragGoSite(string presentation_id);
   SetDockAtTop(bool at_top);
-  SetMode(ComposerMode mode, ComposerMotion motion);
+  SetMode(ComposerMode mode, ComposerMotion motion, string? tab_revision);
   ReportGoAnchors(string presentation_id, array<ComposerGoAnchor> anchors);
   ActivateGoControl(string presentation_id, uint32 id, ComposerGoTrigger trigger);
   // Only the registered dock can take focus, after a trusted user action.
@@ -210,7 +221,8 @@ interface ComposerHost {
   ReportPanelExpanded(bool expanded);
   ReportAddressAnchor(ComposerDockRegion? anchor);
   // Panel only. The bounding box may extend above the anchored capsule.
-  ReportPanelEnvelope(uint32 height, uint32 above);
+  // quick_chat_open marks Quick/Tall, which fold before the panel dismisses.
+  ReportPanelEnvelope(uint32 height, uint32 above, bool quick_chat_open);
   GetPanelRoom() => (ComposerPanelRoom? room);
   // Panel only. Dragging follows native pointer coordinates until release.
   AdjustPanelPosition(bool reset);
@@ -222,4 +234,5 @@ interface ComposerHost {
   ReleaseThreadTab(string id);
   ReadPageContext() => (ComposerPageContext? context);
   SubmitGoSplit(string text) => (bool opened);
+  FinishFeedConversation(string request_id, bool accepted);
 };

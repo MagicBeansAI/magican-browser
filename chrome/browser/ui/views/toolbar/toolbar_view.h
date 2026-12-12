@@ -131,7 +131,7 @@ class ToolbarView : public views::AccessiblePaneView,
   // Create the contents of the Browser Toolbar.
   void Init();
   void RefreshTerminalLook();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void ToggleMagicanThemePicker();
   magican::theme::ThemePickerButton* theme_picker_button_for_testing() {
     return theme_picker_button_;
@@ -534,7 +534,7 @@ class ToolbarView : public views::AccessiblePaneView,
 
   // status.wheel. Not a layout child: LayoutCommon would put it in the
   // button row.
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   raw_ptr<magican::theme::ThemePickerButton> theme_picker_button_ = nullptr;
 #endif
   std::unique_ptr<magican::wheel::WheelStripPresenter> wheel_strip_;

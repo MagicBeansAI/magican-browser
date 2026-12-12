@@ -5,10 +5,12 @@
 #ifndef CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STRIP_VIEW_H_
 #define CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STRIP_VIEW_H_
 
+#include <optional>
 #include <string>
 
 #include "base/functional/callback.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/wheel_strip_model.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/gfx/animation/animation_delegate.h"
@@ -41,6 +43,10 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   void SetDecision(const WheelStripDecision& decision);
   const WheelStripDecision& decision() const { return decision_; }
 
+  // The saved Full, Calm, or Still. Full and Calm keep kDurHandoff. Still
+  // snaps the message fade. Without a call, the fade uses Dur().
+  void SetMotionLevel(motion::Level level);
+
   // gfx::AnimationDelegate:
   void AnimationProgressed(const gfx::Animation* animation) override;
 
@@ -51,8 +57,11 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   void OnAction();
   void ApplyColors();
   std::u16string ActionLabel() const;
+  base::TimeDelta HandoffDuration() const;
 
   WheelStripDecision decision_;
+  // Empty until the presenter pushes the saved level. Empty keeps Dur().
+  std::optional<motion::Level> motion_level_;
   ActionCallback action_;
   raw_ptr<views::Label> foreign_notice_ = nullptr;
   raw_ptr<views::View> wheel_row_ = nullptr;

@@ -185,12 +185,25 @@ struct BrowserWindowCreateParams {
     std::string sign_in_set_id;
     // Opaque 24-bit RGB swatch from the workspace registry.
     uint32_t color_rgb = 0;
+    // The immutable registry generation distinguishes recreated workspaces.
+    std::string generation = {};
+  };
+
+  struct MagicanWorkspaceRestoreIdentity {
+    std::string principal;
+    std::string workspace_id;
+    std::string sign_in_set_id;
+    std::string generation;
+
+    bool operator==(const MagicanWorkspaceRestoreIdentity&) const = default;
   };
 
   // Only a browser-side caller with a verified workspace and profile mapping
-  // may supply a live binding. Session restore supplies the ID hint alone.
+  // may supply a live binding. Session restore supplies inert references.
   std::optional<MagicanWorkspaceBinding> magican_workspace;
   std::string magican_workspace_restore_hint;
+  // Local session data only. It is never an authorization to mint a session.
+  std::string magican_workspace_restore_reference;
   // Native-only key. Clone and session restore deliberately do not copy it.
   base::UnguessableToken magican_workspace_session_key;
 

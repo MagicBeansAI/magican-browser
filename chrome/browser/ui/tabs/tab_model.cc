@@ -118,16 +118,18 @@ void TabModel::SetMagicanOwned(bool owned, base::PassKey<TabStripModel>) {
   magican_handoff_timer_.Stop();
   if (handoff) {
     const auto* prefs = GetProfile()->GetPrefs();
+    const auto* motion_pref =
+        prefs->FindPreference(magican::theme::kThemeMotionPref);
     const std::string_view mode =
-        prefs->FindPreference(magican::theme::kThemeMotionPref)
-            ? prefs->GetString(magican::theme::kThemeMotionPref)
-            : std::string_view();
-    const auto duration =
-        mode == "still"
-            ? base::TimeDelta()
-            : magican::motion::Dur(mode == "calm"
-                                       ? magican::motion::kDurQuick
-                                       : magican::motion::kDurHandoff);
+        motion_pref ? prefs->GetString(magican::theme::kThemeMotionPref)
+                    : std::string_view();
+    const auto level = magican::motion::ResolveLevel(
+        mode, !motion_pref || motion_pref->IsDefaultValue(),
+        magican::motion::SystemRequestsStill());
+    const auto duration = magican::motion::DurationFor(
+        level, level == magican::motion::Level::kCalm
+                   ? magican::motion::kDurQuick
+                   : magican::motion::kDurHandoff);
     if (duration.is_positive()) {
       magican_handoff_timer_.Start(
           FROM_HERE, duration,

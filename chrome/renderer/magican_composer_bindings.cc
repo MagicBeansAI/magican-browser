@@ -5,6 +5,7 @@
 #include "chrome/renderer/magican_composer_bindings.h"
 
 #include <array>
+#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -57,6 +58,9 @@ constexpr char kInstall[] = R"js(
         return new Promise(resolve => invoke('setThreadTabFollow', id, !!follow, resolve));
       },
       releaseThreadTab(id) { invoke('releaseThreadTab', id); },
+      finishFeedConversation(requestId, accepted) {
+        if (!panel) invoke('finishFeedConversation', requestId, accepted);
+      },
       suggest(text) {
         if (typeof text !== 'string') return Promise.resolve([]);
         return new Promise(resolve => invoke('suggest', text, resolve))
@@ -79,6 +83,28 @@ constexpr char kInstall[] = R"js(
       submitGoSplit(text) {
         return new Promise(resolve => invoke('submitGoSplit', text, resolve));
       },
+      navigate(text) { invoke('navigate', text); },
+      newTab() { invoke('newTab'); },
+      back() { invoke('back'); },
+      forward() { invoke('forward'); },
+      reload() { invoke('reload'); },
+      stop() { invoke('stop'); },
+      focusPage() { invoke('focusPage'); },
+      focusDock() { invoke('focusDock'); },
+      showPageInfo() { invoke('showPageInfo'); },
+      activateSuggestion(url) { invoke('activateSuggestion', url); },
+      setMode(mode, motion, tabRevision = '') {
+        invoke('setMode', mode, motion, tabRevision);
+      },
+      setDockAtTop(top) { invoke('setDockAtTop', top); },
+      reportGoAnchors(presentation, anchors) {
+        if (!Array.isArray(anchors) || anchors.length > 96) return;
+        invoke('reportGoAnchors', presentation,
+               anchors.flatMap(a => [a.id, a.x, a.y, a.width, a.height]));
+      },
+      activateGoControl(presentation, id, trigger) {
+        invoke('activateGoControl', presentation, id, trigger);
+      },
       readPageContext() {
         return new Promise(resolve => invoke('readPageContext', resolve));
       },
@@ -92,11 +118,12 @@ constexpr char kInstall[] = R"js(
           invoke('reportExpanded', expanded);
         }
       },
-      reportHeight(height, above) {
+      reportHeight(height, above, quickChatOpen = false) {
         if (!Number.isFinite(height) || height <= 0 || height >= 32768) return;
         if (panel && Number.isFinite(above) && above >= 0 &&
             Math.ceil(above) < Math.ceil(height)) {
-          invoke('reportPanelEnvelope', Math.ceil(height), Math.ceil(above));
+          invoke('reportPanelEnvelope', Math.ceil(height), Math.ceil(above),
+                 quickChatOpen === true);
         } else {
           invoke('reportHeight', Math.ceil(height));
         }
@@ -173,6 +200,24 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
   }
 }
 
+std::string_view ModeName(mojom::ComposerMode mode) {
+  using Mode = mojom::ComposerMode;
+  switch (mode) {
+    case Mode::kGo:
+      return "go";
+    case Mode::kDo:
+      return "do";
+    case Mode::kTeach:
+      return "teach";
+    case Mode::kDev:
+      return "dev";
+    case Mode::kCommand:
+      return "command";
+    case Mode::kAnswer:
+      return "answer";
+  }
+}
+
 base::Value TabState(mojom::ComposerTabStatePtr state) {
   if (!state) {
     return base::Value();
@@ -191,6 +236,18 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   value.Set("tabRevision", state->tab_revision);
   value.Set("committedAppUrl", state->committed_app_url.value_or(""));
   value.Set("canBindThreadTab", state->can_bind_thread_tab);
+  if (const auto& policy = state->mode_policy) {
+    base::ListValue allowed;
+    for (const auto mode : policy->allowed) {
+      allowed.Append(ModeName(mode));
+    }
+    value.Set("modePolicy",
+              base::DictValue()
+                  .Set("allowedModes", std::move(allowed))
+                  .Set("defaultMode", ModeName(policy->default_mode))
+                  .Set("currentMode", ModeName(policy->current_mode))
+                  .Set("studio", policy->is_studio));
+  }
   if (state->context_token) {
     value.Set("contextToken", *state->context_token);
   }
@@ -354,6 +411,12 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerTabStatePtr()));
+    }
+  } else if (method == "finishFeedConversation") {
+    std::string id;
+    bool accepted;
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&accepted)) {
+      host_->FinishFeedConversation(id, accepted);
     }
   } else if (method == "readPageContext") {
     v8::Local<v8::Function> callback;
@@ -528,8 +591,10 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
   } else if (method == "reportPanelEnvelope") {
     uint32_t height;
     uint32_t above;
-    if (args->GetNext(&height) && args->GetNext(&above)) {
-      host_->ReportPanelEnvelope(height, above);
+    bool quick_chat_open;
+    if (args->GetNext(&height) && args->GetNext(&above) &&
+        args->GetNext(&quick_chat_open)) {
+      host_->ReportPanelEnvelope(height, above, quick_chat_open);
     }
   } else if (method == "getPanelRoom") {
     v8::Local<v8::Function> callback;
@@ -631,7 +696,14 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     const Motion motion = motion_name == "full"   ? Motion::kFull
                           : motion_name == "calm" ? Motion::kCalm
                                                   : Motion::kStill;
-    host_->SetMode(mode, motion);
+    std::string tab_revision;
+    args->GetNext(&tab_revision);
+    if (tab_revision.size() > 64) {
+      return;
+    }
+    host_->SetMode(mode, motion,
+                   tab_revision.empty() ? std::nullopt
+                                        : std::make_optional(tab_revision));
   } else if (method == "setDockAtTop") {
     bool top;
     if (args->GetNext(&top)) {
@@ -761,6 +833,28 @@ void ComposerBindings::OnPageInteraction(const std::string& tab_revision,
 
 void ComposerBindings::OnPanelRoom(mojom::ComposerPanelRoomPtr room) {
   Call(listener_, "panelRoom", PanelRoomValue(*room));
+}
+
+void ComposerBindings::OnFeedConversation(const std::string& request_id,
+                                          const std::string& session_id,
+                                          const std::string& tab_revision,
+                                          const std::string& principal,
+                                          const std::string& workspace,
+                                          int64_t expires_at_ms) {
+  Call(listener_, "feedConversation",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("sessionId", session_id)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnFeedConversationCancelled(
+    const std::string& request_id) {
+  Call(listener_, "feedConversationCancelled", base::Value(request_id));
 }
 
 void ComposerBindings::OnTabState(mojom::ComposerTabStatePtr state) {

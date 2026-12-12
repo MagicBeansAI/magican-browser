@@ -44,11 +44,36 @@ if (magican_settings_assets_dir != "") {
   }
 }
 
-source_set("settings_ui") {
+source_set("cua_driver_setup") {
   assert(is_mac)
+  visibility = [
+    ":settings_ui",
+    ":unit_tests",
+    "//chrome/browser/magican/welcome:welcome",
+  ]
   sources = [
     "cua_driver_setup.cc",
     "cua_driver_setup.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/magican/edge:selected_engine",
+    "//chrome/browser/magican/startup",
+    "//url",
+  ]
+  deps = [
+    "//chrome/browser/magican/apps_owner",
+    "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/os:browser_accessibility_control",
+    "//chrome/browser/magican/runtime:core",
+    "//chrome/common:magican_ui_origin",
+    "//crypto",
+  ]
+}
+
+source_set("settings_ui") {
+  assert(is_mac)
+  sources = [
     "server_settings_document.cc",
     "server_settings_document.h",
     "settings_local_state.cc",
@@ -72,10 +97,12 @@ source_set("settings_ui") {
   ]
   deps = [
     "//base",
+    ":cua_driver_setup",
     "//chrome/browser:resources",
     "//chrome/browser/lifetime",
     "//chrome/browser/magican/apps_owner",
     "//chrome/browser/magican/common:no_ai_tab",
+    "//chrome/browser/magican/composer",
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/drop_lite",
     "//chrome/browser/magican/edge",
@@ -98,6 +125,7 @@ source_set("settings_ui") {
     "//chrome/browser/magican/startup",
     "//chrome/browser/magican/theme",
     "//chrome/browser/magican/theme:palette",
+    "//chrome/browser/magican/welcome",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles:profile_manager_impl",
@@ -106,6 +134,7 @@ source_set("settings_ui") {
     "//chrome/browser:browser_process",
     "//chrome/browser/ui:browser_init_state",
     "//chrome/browser/ui:browser_tabstrip",
+    "//chrome/browser/ui:chrome_pages",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common:magican_features",
@@ -113,6 +142,7 @@ source_set("settings_ui") {
     "//chrome/common:magican_ui_origin",
     "//components/prefs",
     "//components/sync/base",
+    "//components/sync/service",
     "//components/sync_device_info",
     "//crypto",
     "//net",
@@ -135,6 +165,7 @@ source_set("unit_tests") {
     "sync_settings_state_unittest.cc",
   ]
   deps = [
+    ":cua_driver_setup",
     ":settings_ui",
     "//base",
     "//base/test:test_support",

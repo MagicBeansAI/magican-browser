@@ -332,7 +332,7 @@ class BrowserView : public BrowserWindow,
   // Accessor for the Toolbar.
   const ToolbarView* toolbar() const { return toolbar_; }
   ToolbarView* toolbar() { return toolbar_; }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void ToggleMagicanThemePicker();
 #endif
 
@@ -757,6 +757,10 @@ class BrowserView : public BrowserWindow,
 
   // content::WebContentsObserver:
   void TitleWasSet(content::NavigationEntry* entry) override;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  void DidStartNavigation(
+      content::NavigationHandle* navigation_handle) override;
+#endif
   void DidFinishNavigation(
       content::NavigationHandle* navigation_handle) override;
 
@@ -940,6 +944,8 @@ class BrowserView : public BrowserWindow,
   // as to what tabs are affected.
   void RevealTopContainerIfNeeded();
 
+  bool CanOpenMagicanTabOverview() const;
+  void OpenMagicanTabOverview();
   void OnVerticalTabStripModeChanged(
       tabs::VerticalTabStripStateController* controller);
 
@@ -977,6 +983,8 @@ class BrowserView : public BrowserWindow,
   void ShowComposerPageInfo();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void UpdateNotifiersLayout();
+  void WatchNotifiersCapture();
+  void UpdateNotifiersCapture();
 #endif
 #endif
   void OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent event);
@@ -1306,6 +1314,7 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
+  base::CallbackListSubscription notifiers_capture_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;
   std::unique_ptr<ComposerSplitMotion> composer_split_motion_;

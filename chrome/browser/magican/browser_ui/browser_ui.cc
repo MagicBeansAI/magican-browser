@@ -41,7 +41,7 @@
 #include "ui/base/resource/resource_bundle.h"
 #include "url/gurl.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
 
@@ -279,7 +279,7 @@ class BrowserAppSource final : public content::URLDataSource {
     const auto& assets = GetAssets();
     const std::string_view path = assets.Path(url);
     auto data = path.empty() ? nullptr : assets.Read(path);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     if (data && theme::IsThemePickerUrl(url)) {
       auto* contents = wc_getter.Run();
       auto* session = contents ? theme::PickerSessionForContents(*contents)

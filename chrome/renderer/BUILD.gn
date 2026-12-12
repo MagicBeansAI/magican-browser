@@ -282,7 +282,7 @@ static_library("renderer") {
     ]
   }
 
-  if (is_mac) {
+  if (is_mac || is_linux) {
     sources += [
       "magican_theme_bindings.cc",
       "magican_theme_bindings.h",

@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_UI_VIEWS_FRAME_LEFT_LOOM_WEB_VIEW_H_
 
 #include <memory>
+#include <optional>
 
 #include "base/functional/callback_forward.h"
 #include "ui/views/controls/webview/webview.h"
@@ -41,7 +42,9 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
     base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event);
 
 void LoadLeftLoomDocument(views::WebView& view);
-void SetLeftLoomDocumentDocked(views::WebView& view, bool docked);
+void SetLeftLoomDocumentDockState(views::WebView& view,
+                                 bool docked,
+                                 std::optional<int> pin_width_shortfall);
 void SetLeftLoomPanelChrome(views::View& view,
                             int preferred_width,
                             bool width_settled,

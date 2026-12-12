@@ -26,7 +26,7 @@ namespace magican::wheel {
 WheelStripView::WheelStripView(ActionCallback action)
     : action_(std::move(action)), handover_(this) {
   SetID(kWheelStripViewId);
-  handover_.SetDuration(motion::Dur(motion::kDurHandoff));
+  handover_.SetDuration(HandoffDuration());
   auto* rows = SetLayoutManager(std::make_unique<views::BoxLayout>(
       views::BoxLayout::Orientation::kVertical));
   foreign_notice_ = AddChildView(std::make_unique<views::Label>(
@@ -90,7 +90,7 @@ void WheelStripView::SetDecision(const WheelStripDecision& decision) {
             ? std::u16string(button_->GetText())
             : base::UTF8ToUTF16(decision_.disabled_reason));
   }
-  const base::TimeDelta duration = motion::Dur(motion::kDurHandoff);
+  const base::TimeDelta duration = HandoffDuration();
   if (previous != next && !duration.is_zero()) {
     handover_.SetDuration(duration);
     handover_.Start();
@@ -98,6 +98,19 @@ void WheelStripView::SetDecision(const WheelStripDecision& decision) {
     message_->layer()->SetOpacity(1.f);
   }
   ApplyColors();
+}
+
+void WheelStripView::SetMotionLevel(motion::Level level) {
+  if (motion_level_ == level) {
+    return;
+  }
+  motion_level_ = level;
+}
+
+base::TimeDelta WheelStripView::HandoffDuration() const {
+  return motion_level_
+             ? motion::DurationFor(*motion_level_, motion::kDurHandoff)
+             : motion::Dur(motion::kDurHandoff);
 }
 
 void WheelStripView::OnAction() {

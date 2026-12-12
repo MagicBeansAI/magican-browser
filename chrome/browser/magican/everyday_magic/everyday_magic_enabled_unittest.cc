@@ -33,8 +33,8 @@ class EverydayMagicEnabledTest : public testing::Test {
 
 TEST_F(EverydayMagicEnabledTest, PrefDecidesWhenTheFeatureIsNotOverridden) {
   None();
-  EXPECT_FALSE(IsEnabled(&profile_));
-  EXPECT_FALSE(AreFramesEnabled(&profile_));
+  EXPECT_TRUE(IsEnabled(&profile_));
+  EXPECT_TRUE(AreFramesEnabled(&profile_));
 
   SetPref(true);
   EXPECT_TRUE(IsEnabled(&profile_));
@@ -102,7 +102,7 @@ TEST_F(EverydayMagicEnabledTest, HandlerRoundTripStoresThePref) {
   base::DictValue read =
       ApplySettingsCommand(&profile_, "everydayMagicGet", empty);
   EXPECT_TRUE(read.FindBool("ok").value_or(false));
-  EXPECT_FALSE(read.FindBool("value").value_or(true));
+  EXPECT_TRUE(read.FindBool("value").value_or(false));
 
   base::DictValue turn_on;
   turn_on.Set("enabled", true);

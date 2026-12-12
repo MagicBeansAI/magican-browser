@@ -18,6 +18,7 @@ constexpr size_t kTokenLength = 64;
 
 struct EndpointState {
   std::optional<LocalSyncEndpoint> endpoint;
+  uint64_t generation = 0;
   base::RepeatingClosureList observers;
 };
 
@@ -60,12 +61,22 @@ bool ParseLocalSyncEndpoint(std::string_view origin,
 }
 
 void SetLocalSyncEndpoint(std::optional<LocalSyncEndpoint> endpoint) {
+  const auto& previous = State().endpoint;
+  if (previous.has_value() != endpoint.has_value() ||
+      (previous && endpoint &&
+       (previous->origin != endpoint->origin || previous->token != endpoint->token))) {
+    ++State().generation;
+  }
   State().endpoint = std::move(endpoint);
   State().observers.Notify();
 }
 
 std::optional<LocalSyncEndpoint> GetLocalSyncEndpoint() {
   return State().endpoint;
+}
+
+uint64_t GetLocalSyncEndpointGeneration() {
+  return State().generation;
 }
 
 base::CallbackListSubscription AddLocalSyncEndpointObserver(

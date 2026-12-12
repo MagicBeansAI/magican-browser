@@ -24,7 +24,10 @@
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
+#include "chrome/browser/magican/helpers/helper_permissions.h"
+#include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
+#include "chrome/browser/magican/settings_ui/cua_driver_setup.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_resources.h"
@@ -149,8 +152,12 @@ bool IsPlan(const base::Value* value) {
   const auto& choices = value->GetDict();
   const auto* models = choices.FindList("models");
   const auto* harnesses = choices.FindList("harnesses");
-  if (choices.size() != 5 || !models || models->size() > 3 || !harnesses ||
-      harnesses->size() > 32 ||
+  const auto* infra = choices.Find("infra");
+  const auto* reach = choices.Find("reach");
+  if (choices.size() != 5u + (infra ? 1u : 0u) + (reach ? 1u : 0u) ||
+      (infra && !IsOneOf(infra, {"magican", "own"})) ||
+      (reach && !IsOneOf(reach, {"magican", "plus", "own", "off"})) ||
+      !models || models->size() > 3 || !harnesses || harnesses->size() > 32 ||
       !IsOneOf(choices.Find("source"),
                {"credits", "local", "byok", "linked"}) ||
       !choices.FindBool("remote_embeddings").has_value() ||
@@ -220,7 +227,7 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
     return args.size() == 2 && IsShortString(args.Find("theme"), 64) &&
            family && family->size() <= 64;
   }
-  if (operation == "getSnapshot") {
+  if (operation == "getSnapshot" || operation == "openStorageSettings") {
     return args.empty();
   }
   if (operation == "voicePreviewEnable" || operation == "voicePreviewDisable") {
@@ -239,6 +246,13 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
            IsShortString(args.Find("text"), 700) && base::IsStringUTF8(*text) &&
            text->find_first_of("\r\n") == std::string::npos &&
            text->find('\0') == std::string::npos;
+  }
+  if (operation == "getPermissionStatus" || operation == "restartCuaDriver") {
+    return args.empty();
+  }
+  if (operation == "openPermissionSettings" || operation == "checkPermission") {
+    return args.size() == 1 &&
+           IsOneOf(args.Find("permission"), {"mic", "screen", "control", "disk"});
   }
   if (operation == "requestPermission") {
     return args.size() == 1 && IsOneOf(args.Find("permission"), {"microphone"});
@@ -275,6 +289,38 @@ base::DictValue SetupError(std::string_view code, std::string_view message) {
       .Set("ok", false)
       .Set("error",
            base::DictValue().Set("code", code).Set("message", message));
+}
+
+base::DictValue ReadWelcomePermissions() {
+  auto states = base::DictValue().Set("mic", "idle").Set("disk", "idle");
+  const auto helper = helpers::ReadHelperPermissions();
+  const auto* mic = helper.FindString("microphone");
+  const auto* speech = helper.FindString("speech_recognition");
+  if (mic && speech && *mic == "granted" && *speech == "granted") {
+    states.Set("mic", "allowed");
+  } else if ((mic && *mic == "missing") || (speech && *speech == "missing")) {
+    states.Set("mic", "denied");
+  }
+  const std::string disk = credential::ReadMacFullDiskAccess();
+  if (disk == "granted" || disk == "missing") {
+    states.Set("disk", disk == "granted" ? "allowed" : "denied");
+  }
+  return states;
+}
+
+GURL WelcomePermissionPane(std::string_view permission) {
+  constexpr char kPrivacy[] =
+      "x-apple.systempreferences:com.apple.preference.security?";
+  if (permission == "mic") {
+    return GURL(std::string(kPrivacy) + "Privacy_Microphone");
+  }
+  if (permission == "screen") {
+    return GURL(std::string(kPrivacy) + "Privacy_ScreenCapture");
+  }
+  if (permission == "control") {
+    return GURL(std::string(kPrivacy) + "Privacy_AppBundles");
+  }
+  return GURL(std::string(kPrivacy) + "Privacy_AllFiles");
 }
 
 base::DictValue FetchSetup(std::string operation, base::DictValue args) {
@@ -389,6 +435,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     weak_factory_.InvalidateWeakPtrs();
     setup_read_pending_ = false;
     setup_write_pending_ = false;
+    permission_read_pending_ = false;
+    permission_document_->data.store(false);
+    permission_document_ =
+        base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
     appearance_observation_.reset();
     speech_.reset();
   }
@@ -478,6 +528,80 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (operation == "openPermissionSettings") {
+      if (!frame->ConsumeTransientUserActivation()) {
+        ReplyError(values[0], "interaction_required",
+                   "Select that action in Welcome to continue.");
+        return;
+      }
+      const auto& permission = *values[2].GetDict().FindString("permission");
+      if (!os::BrowserUrlHandler().Open(WelcomePermissionPane(permission))) {
+        ReplyError(values[0], "permission_settings_unavailable",
+                   "Could not open System Settings.");
+        return;
+      }
+      ResolveJavascriptCallback(values[0], base::DictValue().Set("ok", true));
+      return;
+    }
+    const bool restart_driver = operation == "restartCuaDriver";
+    if (operation == "getPermissionStatus" || operation == "checkPermission" ||
+        restart_driver) {
+      std::string permission;
+      if (operation == "checkPermission" || restart_driver) {
+        if (!frame->ConsumeTransientUserActivation()) {
+          ReplyError(values[0], "interaction_required",
+                     "Select that action in Welcome to continue.");
+          return;
+        }
+        permission = restart_driver
+                         ? "screen"
+                         : *values[2].GetDict().FindString("permission");
+        if (permission == "control") {
+          ReplyError(values[0], "permission_check_unavailable",
+                     "Open the permission checklist to verify this grant.");
+          return;
+        }
+      }
+      if (permission_read_pending_) {
+        ReplyError(values[0], "permission_check_busy",
+                   "Wait for the current permission check.");
+        return;
+      }
+      base::OnceCallback<base::DictValue()> read =
+          base::BindOnce(&ReadWelcomePermissions);
+      if (permission == "screen") {
+        auto owner = startup::MakeCustodyOwner(profile->GetPath());
+        auto ticket = startup::ObserveCustody(owner);
+        ticket.document = permission_document_;
+        read = base::BindOnce(
+            [](startup::CustodyOwner owner, startup::CustodyTicket ticket,
+               bool restart) {
+              const auto permissions =
+                  settings_ui::CheckPackagedCuaDriverPermissions(
+                      owner, ticket, restart);
+              base::DictValue states;
+              if (permissions) {
+                states.Set("screen",
+                           permissions->screen_recording ? "allowed" : "guide");
+              }
+              return states;
+            },
+            std::move(owner), std::move(ticket), restart_driver);
+      }
+      permission_read_pending_ = true;
+      if (!base::ThreadPool::PostTaskAndReplyWithResult(
+              FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+              std::move(read),
+              base::BindOnce(&WelcomeMessageHandler::FinishPermissionRead,
+                             weak_factory_.GetWeakPtr(),
+                             frame->GetWeakDocumentPtr(), values[0].Clone(),
+                             std::move(permission)))) {
+        permission_read_pending_ = false;
+        ReplyError(values[0], "permission_check_unavailable",
+                   "Could not check permissions.");
+      }
+      return;
+    }
     if (operation == "getAppearance") {
       if (!appearance_observation_) {
         appearance_observation_ =
@@ -507,6 +631,22 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           base::DictValue()
               .Set("ok", true)
               .Set("value", theme::ProfileAppearanceValue(*profile)));
+      return;
+    }
+    if (operation == "openStorageSettings") {
+      if (!frame->ConsumeTransientUserActivation()) {
+        ReplyError(values[0], "interaction_required",
+                   "Select that action in Welcome to continue.");
+        return;
+      }
+      if (!os::BrowserUrlHandler().Open(
+              GURL("x-apple.systempreferences:com.apple.settings.Storage"))) {
+        ReplyError(values[0], "storage_settings_unavailable",
+                   "Could not open Storage settings.");
+        return;
+      }
+      ResolveJavascriptCallback(values[0],
+                                base::DictValue().Set("ok", true));
       return;
     }
     base::DictValue request_args = values[2].GetDict().Clone();
@@ -557,6 +697,39 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                        weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
                        values[0].Clone(), write, open_credit_approval,
                        std::move(account_intent)));
+  }
+
+  void FinishPermissionRead(content::WeakDocumentPtr document,
+                            base::Value callback_id,
+                            std::string permission,
+                            base::DictValue states) {
+    permission_read_pending_ = false;
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsJavascriptAllowed() || !frame || !contents ||
+        frame != contents->GetPrimaryMainFrame() || !frame->IsActive() ||
+        !IsPackagedWelcomeWindow(*contents) ||
+        !IsRegularProfile(contents->GetBrowserContext())) {
+      return;
+    }
+    const GURL& url = frame->GetLastCommittedURL();
+    if (url != GURL(kWelcomeUrl) && url != GURL(kWelcomeImportResumeUrl)) {
+      return;
+    }
+    if (permission.empty()) {
+      ResolveJavascriptCallback(
+          callback_id,
+          base::DictValue().Set("ok", true).Set("value", std::move(states)));
+      return;
+    }
+    const auto* state = states.FindString(permission);
+    if (!state || *state == "idle") {
+      ReplyError(callback_id, "permission_check_unavailable",
+                 "Could not verify this permission.");
+      return;
+    }
+    ResolveJavascriptCallback(
+        callback_id, base::DictValue().Set("ok", true).Set("value", *state));
   }
 
   void FinishSetup(content::WeakDocumentPtr document,
@@ -725,13 +898,18 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool credit_restart_requested_ = false;
   bool credit_restart_failed_ = false;
   bool setup_write_pending_ = false;
+  bool permission_read_pending_ = false;
+  scoped_refptr<startup::CustodyLiveness> permission_document_ =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
   std::unique_ptr<WelcomeSpeech> speech_;
   std::unique_ptr<theme::ProfileAppearanceObservation> appearance_observation_;
   base::WeakPtrFactory<WelcomeMessageHandler> weak_factory_{this};
 };
 
 WelcomeMessageHandler::WelcomeMessageHandler() = default;
-WelcomeMessageHandler::~WelcomeMessageHandler() = default;
+WelcomeMessageHandler::~WelcomeMessageHandler() {
+  permission_document_->data.store(false);
+}
 
 }  // namespace
 

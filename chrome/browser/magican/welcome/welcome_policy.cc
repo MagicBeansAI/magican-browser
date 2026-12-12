@@ -122,10 +122,10 @@ std::optional<WelcomeBrowserLink> AdmittedWelcomeBrowserLink(
   if (!target.is_valid()) {
     return std::nullopt;
   }
-  // Exact new-tab URLs close Welcome. The plain page is Browse for now.
-  // Finish is that page with only the import-browser ref. Any other path,
-  // query, or ref falls through and is rejected.
+  // Exact new-tab URLs close Welcome. Browse may carry a local return hint
+  // and Finish may carry the import offer. Reject other queries and refs.
   if (target == GURL("chrome://newtab/") ||
+      target == GURL("chrome://newtab/#setup-running") ||
       target == GURL("chrome://newtab/#import-browser")) {
     return WelcomeBrowserLink{target, true};
   }

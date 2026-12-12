@@ -36,6 +36,7 @@ enum class CustodyResult {
   kReady,
   kMissing,
   kRetired,
+  kExpired,
   kDenied,
   kFailed,
   kStale
