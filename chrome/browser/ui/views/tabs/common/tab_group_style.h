@@ -11,12 +11,16 @@
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point.h"
 
+namespace views {
+class View;
+}
+
 // Default styling of tab groups.
 class TabGroupStyle {
  public:
   TabGroupStyle() = delete;
 
-  static int GetTabGroupOverlapAdjustment();
+  static int GetTabGroupOverlapAdjustment(const views::View* view);
   static int GetChipCornerRadius(
       TabStripOrientation orientation = TabStripOrientation::kHorizontal);
   static int GetFocusedChipCornerRadius(
@@ -24,17 +28,18 @@ class TabGroupStyle {
   static int GetEmptyChipSize();
   static int GetFocusedChipHeight();
   static gfx::Point GetTitleChipOffset(
-      std::optional<int> chip_height = std::nullopt);
+      std::optional<int> chip_height = std::nullopt,
+      const views::View* view = nullptr);
   static gfx::Insets GetInsetsForHeaderChip(
       TabStripOrientation orientation = TabStripOrientation::kHorizontal);
   static gfx::Insets GetInsetsForFocusedHeaderChip();
   static gfx::Insets GetInsetsForFocusedUnfocusChip();
   // Returns the horizontal padding between adjacent tab group headers when
   // collapsed.
-  static int GetPaddingBetweenCollapsedHeaders();
+  static int GetPaddingBetweenCollapsedHeaders(const views::View* view);
   // Returns the leading padding for a tab group header when it is the first
   // item in the tab strip.
-  static int GetLeadingGroupHeaderPadding();
+  static int GetLeadingGroupHeaderPadding(const views::View* view);
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_TAB_GROUP_STYLE_H_

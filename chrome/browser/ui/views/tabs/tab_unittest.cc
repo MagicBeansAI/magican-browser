@@ -20,6 +20,7 @@
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/tabs/tab_types.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/views/tabs/common/tab_group_style.h"
 #include "chrome/browser/ui/views/tabs/fake_base_tab_strip_controller.h"
 #include "chrome/browser/ui/views/tabs/fake_tab_slot_controller.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
@@ -28,12 +29,14 @@
 #include "chrome/browser/ui/views/tabs/tab/tab_close_button.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
+#include "chrome/browser/ui/views/tabs/tab_group_underline.h"
 #include "chrome/browser/ui/views/tabs/tab_slot_controller.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/views/chrome_views_test_base.h"
 #include "components/collaboration/public/messaging/message.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "components/tabs/public/tab_alert.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -401,6 +404,32 @@ TEST_F(TabContentsTest, TerminalGeometryAbutsAndRestoresStandard) {
           .getBounds();
   EXPECT_FLOAT_EQ(standard_extension, standard.left());
   EXPECT_FLOAT_EQ(first->width() - standard_extension, standard.right());
+
+  // Create the group while Terminal is already enabled. Its title chip and
+  // hit target start at the group slot's leading edge.
+  TabStyle::SetTerminalLookForView(*root, true);
+  const auto group = tab_groups::TabGroupId::GenerateNew();
+  controller_->AddTabToGroup(0, group);
+  tab_strip_->StopAnimating();
+  auto* header = tab_strip_->group_header(group);
+  ASSERT_TRUE(header);
+  EXPECT_EQ(0, header->x());
+  EXPECT_EQ(0, header->title_chip_for_testing()->x());
+  EXPECT_EQ(header->bounds().right(), first->bounds().x());
+  EXPECT_EQ(0, TabGroupStyle::GetLeadingGroupHeaderPadding(header));
+  EXPECT_EQ(0, TabGroupUnderline::GetStrokeInset(header));
+  EXPECT_TRUE(header->HitTestPoint(gfx::Point(0, header->height() / 2)));
+
+  TabStyle::SetTerminalLookForView(*root, false);
+  header->VisualsChanged();
+  tab_strip_->StopAnimating();
+  const int standard_group_padding =
+      TabGroupStyle::GetLeadingGroupHeaderPadding(header);
+  EXPECT_GT(standard_group_padding, 0);
+  EXPECT_EQ(standard_group_padding, header->title_chip_for_testing()->x());
+  EXPECT_EQ(header->bounds().right() - standard_overlap, first->bounds().x());
+  EXPECT_GT(TabGroupUnderline::GetStrokeInset(header), 0);
+  EXPECT_FALSE(header->HitTestPoint(gfx::Point(0, header->height() / 2)));
 }
 
 TEST_F(TabTest, HitTest) {

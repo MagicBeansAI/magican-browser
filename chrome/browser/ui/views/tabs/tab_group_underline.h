@@ -28,7 +28,7 @@ class TabGroupUnderline : public views::View {
   static constexpr int kStrokeThickness =
       views::FocusRing::kDefaultHaloThickness;
 
-  static int GetStrokeInset();
+  static int GetStrokeInset(const views::View* view = nullptr);
 
   TabGroupUnderline(TabGroupViews* tab_group_views,
                     const tab_groups::TabGroupId& group,

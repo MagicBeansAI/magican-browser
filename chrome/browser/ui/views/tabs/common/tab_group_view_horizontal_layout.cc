@@ -60,7 +60,7 @@ int TabGroupViewHorizontalLayout::GetCrossoverWidth() const {
   }
   const int tab_overlap = TabStyle::GetForView(host_view())->GetTabOverlap();
   const int header_overlap =
-      std::min(tab_overlap, TabGroupStyle::GetTabGroupOverlapAdjustment());
+      TabGroupStyle::GetTabGroupOverlapAdjustment(host_view());
   if (count > 0 && has_header) {
     crossover_width =
         std::max(0, crossover_width - header_overlap -
@@ -104,7 +104,7 @@ gfx::Size TabGroupViewHorizontalLayout::GetMinimumSize(
   }
   const int tab_overlap = TabStyle::GetForView(host_view())->GetTabOverlap();
   const int header_overlap =
-      std::min(tab_overlap, TabGroupStyle::GetTabGroupOverlapAdjustment());
+      TabGroupStyle::GetTabGroupOverlapAdjustment(host_view());
   if (count > 0 && has_header) {
     min_width = std::max(0, min_width - header_overlap -
                                 static_cast<int>(count - 1) * tab_overlap);
@@ -124,7 +124,7 @@ views::ProposedLayout TabGroupViewHorizontalLayout::CalculateProposedLayout(
 
   const int tab_overlap = TabStyle::GetForView(host_view())->GetTabOverlap();
   const int header_overlap =
-      std::min(tab_overlap, TabGroupStyle::GetTabGroupOverlapAdjustment());
+      TabGroupStyle::GetTabGroupOverlapAdjustment(host_view());
   const int container_height = TabStyle::Get()->GetStandardHeight();
 
   // Place the group header.
@@ -133,7 +133,8 @@ views::ProposedLayout TabGroupViewHorizontalLayout::CalculateProposedLayout(
     const bool is_focused = TabGroupView().IsGroupFocused();
     const int header_height = is_focused ? TabGroupStyle::GetFocusedChipHeight()
                                          : TabGroupStyle::GetEmptyChipSize();
-    const int header_y = TabGroupStyle::GetTitleChipOffset(header_height).y();
+    const int header_y =
+        TabGroupStyle::GetTitleChipOffset(header_height, host_view()).y();
     int x_offset = 0;
     if (TabGroupView().unfocus_header_) {
       if (is_focused) {

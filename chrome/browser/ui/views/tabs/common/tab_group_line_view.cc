@@ -103,7 +103,7 @@ void TabGroupLineView::PaintHorizontal(gfx::Canvas* canvas, SkColor color) {
 SkPath TabGroupLineView::GetHorizontalLinePath(
     const std::optional<SkPath>& active_tab_path,
     float scale) const {
-  const float stroke_inset = TabGroupUnderline::GetStrokeInset() * scale;
+  const float stroke_inset = TabGroupUnderline::GetStrokeInset(this) * scale;
   const float stroke_thickness = TabGroupUnderline::kStrokeThickness * scale;
   const bool is_rtl = base::i18n::IsRTL();
   const float width_pixels = width() * scale;

@@ -23,9 +23,11 @@
 constexpr int TabGroupUnderline::kStrokeThickness;
 
 // static
-int TabGroupUnderline::GetStrokeInset() {
-  return TabStyle::Get()->GetTabOverlap() -
-         TabGroupStyle::GetTabGroupOverlapAdjustment() + kStrokeThickness;
+int TabGroupUnderline::GetStrokeInset(const views::View* view) {
+  if (TabStyle::GetForView(view)->is_terminal()) {
+    return 0;
+  }
+  return TabGroupStyle::GetLeadingGroupHeaderPadding(view) + kStrokeThickness;
 }
 
 TabGroupUnderline::TabGroupUnderline(TabGroupViews* tab_group_views,
@@ -71,13 +73,17 @@ void TabGroupUnderline::OnPaint(gfx::Canvas* canvas) {
 
 gfx::Insets TabGroupUnderline::GetInsetsForUnderline(
     const views::View* const sibling_view) const {
+  if (TabStyle::GetForView(sibling_view)->is_terminal()) {
+    return gfx::Insets();
+  }
+
   // Inset normally from a header - this will always be the left boundary of
   // the group, and may be the right boundary if the group is collapsed.
   const TabGroupHeader* const header =
       views::AsViewClass<TabGroupHeader>(sibling_view);
   if (header) {
-    return gfx::Insets::TLBR(0, TabGroupUnderline::GetStrokeInset(), 0,
-                             TabGroupUnderline::GetStrokeInset());
+    return gfx::Insets::TLBR(0, GetStrokeInset(sibling_view), 0,
+                             GetStrokeInset(sibling_view));
   }
 
   const Tab* const tab = views::AsViewClass<Tab>(sibling_view);
@@ -89,8 +95,8 @@ gfx::Insets TabGroupUnderline::GetInsetsForUnderline(
   }
 
   // Inactive tabs are inset like group headers.
-  const int left_inset = TabGroupUnderline::GetStrokeInset();
-  const int right_inset = TabGroupUnderline::GetStrokeInset();
+  const int left_inset = GetStrokeInset(sibling_view);
+  const int right_inset = GetStrokeInset(sibling_view);
 
   return gfx::Insets::TLBR(0, left_inset, 0, right_inset);
 }

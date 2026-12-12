@@ -14,6 +14,7 @@
 #include "chrome/browser/ui/tabs/tab_group_features.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/base_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -896,7 +897,7 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabGroupViewBrowserTest,
   tab_strip_view->GetWidget()->LayoutRootViewIfNecessary();
 
   const int expected_padding =
-      TabGroupStyle::GetPaddingBetweenCollapsedHeaders();
+      TabGroupStyle::GetPaddingBetweenCollapsedHeaders(group_view2);
   EXPECT_EQ(expected_padding, 14);
 
   // Verify padding between group views.
@@ -957,7 +958,7 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabGroupViewBrowserTest,
   // In the unpinned container, group view is the first child and starts at
   // TabGroupStyle::GetLeadingGroupHeaderPadding().
   EXPECT_EQ(group_view->bounds().x(),
-            TabGroupStyle::GetLeadingGroupHeaderPadding());
+            TabGroupStyle::GetLeadingGroupHeaderPadding(group_view));
 
   auto* pinned_node =
       root_node()->GetChildNodeOfType(TabCollectionNode::Type::PINNED);
@@ -972,10 +973,18 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabGroupViewBrowserTest,
 
   // Visually, the header overlaps the pinned tab by
   // TabGroupStyle::GetTabGroupOverlapAdjustment() (2 DIPs).
-  const int header_overlap = TabGroupStyle::GetTabGroupOverlapAdjustment();
+  const int header_overlap =
+      TabGroupStyle::GetTabGroupOverlapAdjustment(group_view);
   EXPECT_EQ(pinned_tab_view->GetBoundsInScreen().right() -
                 header_view->GetBoundsInScreen().x(),
             header_overlap);
+
+  TabStyle::SetTerminalLookForView(*tab_strip_view, true);
+  group_view->InvalidateLayout();
+  tab_strip_view->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(0, group_view->bounds().x());
+  EXPECT_EQ(pinned_tab_view->GetBoundsInScreen().right(),
+            header_view->GetBoundsInScreen().x());
 }
 
 // TODO(crbug.com/490428062): Create Tests to Verify Focus Order of Tab Group

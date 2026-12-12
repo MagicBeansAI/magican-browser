@@ -7,7 +7,6 @@
 #include <memory>
 #include <string>
 
-#include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/views/tabs/common/tab_group_style.h"
 #include "chrome/browser/ui/views/tabs/tab_group_header.h"
 #include "chrome/browser/ui/views/tabs/tab_group_underline.h"
@@ -78,10 +77,10 @@ SkPath TabGroupStyleViews::GetUnderlinePath(
 
 gfx::Rect TabGroupStyleViews::GetEmptyTitleChipBounds(
     const TabGroupHeader* const header) const {
-  return gfx::Rect(TabGroupStyle::GetTitleChipOffset(std::nullopt).x(),
-                   TabGroupStyle::GetTitleChipOffset(std::nullopt).y(),
-                   TabGroupStyle::GetEmptyChipSize(),
-                   TabGroupStyle::GetEmptyChipSize());
+  const gfx::Point origin =
+      TabGroupStyle::GetTitleChipOffset(std::nullopt, header);
+  return gfx::Rect(origin, gfx::Size(TabGroupStyle::GetEmptyChipSize(),
+                                     TabGroupStyle::GetEmptyChipSize()));
 }
 
 std::unique_ptr<views::Background>
@@ -112,9 +111,7 @@ float TabGroupStyleViews::GetAttentionIndicatorWidth() const {
   return kAttentionIndicatorWidth;
 }
 
-int TabGroupStyleViews::GetTabGroupViewOverlap() const {
-  // For refresh the tab has an overlap value is 18. In order to have a margin
-  // of 10 from the neighbor tabs this is required.
-  return TabStyle::Get()->GetTabOverlap() -
-         TabGroupStyle::GetTabGroupOverlapAdjustment();
+int TabGroupStyleViews::GetTabGroupViewOverlap(
+    const TabGroupHeader* header) const {
+  return TabGroupStyle::GetLeadingGroupHeaderPadding(header);
 }

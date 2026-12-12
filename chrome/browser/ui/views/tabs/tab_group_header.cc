@@ -188,7 +188,6 @@ TabGroupHeader::TabGroupHeader(TabSlotController& tab_slot_controller,
       attention_indicator_(
           title_chip_->AddChildView(std::make_unique<views::ImageView>())),
       group_style_(style),
-      tab_style_(TabStyle::Get()),
       group_title_(u""),
       color_(tab_slot_controller_->GetPaintedGroupColor(
           tab_slot_controller_->GetGroupColorId(group))),
@@ -528,15 +527,16 @@ bool TabGroupHeader::DoesIntersectRect(const views::View* target,
                                        const gfx::Rect& rect) const {
   // Tab group headers are only highlighted with a tab shape while dragging, so
   // visually the header is basically a rectangle between two tab separators.
-  // The distance from the endge of the view to the tab separator is half of the
+  // The distance from the edge of the view to the tab separator is half of the
   // overlap distance. We should only accept events between the separators.
   const views::Widget* widget = GetWidget();
   bool extend_hittest = widget->IsMaximized() || widget->IsFullscreen();
 
+  const int half_overlap = TabStyle::GetForView(this)->GetTabOverlap() / 2;
   gfx::Rect contents_rect = GetLocalBounds();
   contents_rect.Inset(gfx::Insets::TLBR(
       extend_hittest ? 0 : GetLayoutConstant(LayoutConstant::kTabStripPadding),
-      tab_style_->GetTabOverlap() / 2, 0, tab_style_->GetTabOverlap() / 2));
+      half_overlap, 0, half_overlap));
   return contents_rect.Intersects(rect);
 }
 
@@ -584,7 +584,8 @@ void TabGroupHeader::VisualsChanged() {
     unfocus_chip_->SetGroupColorData(
         tab_slot_controller_->GetGroupColorId(tab_group_id), is_ephemeral_);
     if (is_focused) {
-      const gfx::Point origin = TabGroupStyle::GetTitleChipOffset(std::nullopt);
+      const gfx::Point origin =
+          TabGroupStyle::GetTitleChipOffset(std::nullopt, this);
       const int chip_height = GetChipHeight();
       const int unfocus_width =
           unfocus_chip_->GetPreferredSize(views::SizeBounds({}, chip_height))
@@ -646,7 +647,7 @@ std::u16string_view TabGroupHeader::GetTitleTextForTesting() const {
 }
 
 int TabGroupHeader::GetDesiredWidth() const {
-  const int overlap_margin = group_style_->GetTabGroupViewOverlap() * 2;
+  const int overlap_margin = group_style_->GetTabGroupViewOverlap(this) * 2;
   return overlap_margin + GetUnfocusChipWidthWithGap() + title_chip_->width();
 }
 
@@ -659,7 +660,7 @@ int TabGroupHeader::GetChipHeight() const {
 }
 
 int TabGroupHeader::GetChipY() const {
-  return TabGroupStyle::GetTitleChipOffset(GetChipHeight()).y();
+  return TabGroupStyle::GetTitleChipOffset(GetChipHeight(), this).y();
 }
 
 bool TabGroupHeader::ShouldShowHeaderIcon() const {
@@ -756,7 +757,7 @@ void TabGroupHeader::CreateHeaderWithoutTitle() {
   const int chip_y = GetChipY();
   const int empty_width = chip_height;
   const gfx::Point empty_origin =
-      TabGroupStyle::GetTitleChipOffset(std::nullopt);
+      TabGroupStyle::GetTitleChipOffset(std::nullopt, this);
 
   const bool is_focused =
       is_ephemeral_ ||
@@ -837,10 +838,11 @@ void TabGroupHeader::CreateHeaderWithTitle() {
 
   // The max width of the content should be half the standard tab width (not
   // counting overlap).
-  const int text_max_width = (tab_style_->GetStandardWidth(/*is_split*/ false) -
-                              tab_style_->GetTabOverlap()) /
-                                 2 -
-                             sync_icon_width - padding_between_label_sync_icon;
+  const TabStyle* style = TabStyle::GetForView(this);
+  const int text_max_width =
+      (style->GetStandardWidth(/*is_split*/ false) - style->GetTabOverlap()) /
+          2 -
+      sync_icon_width - padding_between_label_sync_icon;
   const int text_width = std::min(
       title_->GetPreferredSize(views::SizeBounds(title_->width(), {})).width(),
       text_max_width);
@@ -861,7 +863,7 @@ void TabGroupHeader::CreateHeaderWithTitle() {
 
   const int chip_y = GetChipY();
   const gfx::Point named_origin =
-      TabGroupStyle::GetTitleChipOffset(std::nullopt);
+      TabGroupStyle::GetTitleChipOffset(std::nullopt, this);
 
   const int corner_radius = is_focused
                                 ? TabGroupStyle::GetFocusedChipCornerRadius()

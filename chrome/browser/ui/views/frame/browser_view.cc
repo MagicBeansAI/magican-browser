@@ -251,6 +251,7 @@
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h"
 #include "chrome/browser/ui/views/tabs/tab.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_accessibility.h"
+#include "chrome/browser/ui/views/tabs/tab_group_header.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
 #include "chrome/browser/ui/views/theme_copying_widget.h"
@@ -4588,7 +4589,7 @@ void BrowserView::OnTerminalLookChanged() {
   }
   terminal_look_ = terminal;
   TabStyle::SetTerminalLookForView(*this, terminal);
-  RefreshTerminalTabs();
+  RefreshTerminalTabs(/*refresh_group_geometry=*/true);
   if (horizontal_tab_strip_region_view_) {
     if (auto* strip_view =
             horizontal_tab_strip_region_view_->GetTabStripView()) {
@@ -4601,8 +4602,9 @@ void BrowserView::OnTerminalLookChanged() {
   }
 }
 
-void BrowserView::RefreshTerminalTabs() {
-  const auto visit = [](const auto& self, views::View* view) -> void {
+void BrowserView::RefreshTerminalTabs(bool refresh_group_geometry) {
+  const auto visit = [refresh_group_geometry](const auto& self,
+                                              views::View* view) -> void {
     if (!view) {
       return;
     }
@@ -4610,6 +4612,10 @@ void BrowserView::RefreshTerminalTabs() {
       tab->RefreshTerminalLook();
     } else if (auto* tab_view = views::AsViewClass<TabView>(view)) {
       tab_view->RefreshTerminalLook();
+    } else if (auto* header = views::AsViewClass<TabGroupHeader>(view)) {
+      if (refresh_group_geometry) {
+        header->VisualsChanged();
+      }
     } else {
       for (views::View* child : view->children()) {
         self(self, child);

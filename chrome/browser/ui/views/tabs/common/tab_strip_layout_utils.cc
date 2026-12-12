@@ -158,13 +158,9 @@ int GetChildCrossoverWidth(const views::View* child) {
 
 int GetChildOverlap(const views::View* prev_child,
                     const views::View* next_child) {
-  const TabStyle* style =
-      TabStyle::GetForView(next_child ? next_child : prev_child);
-  if (style->is_terminal()) {
-    return 0;
-  }
-  const int tab_overlap = style->GetTabOverlap();
-  const int header_overlap = TabGroupStyle::GetTabGroupOverlapAdjustment();
+  const views::View* view = next_child ? next_child : prev_child;
+  const int tab_overlap = TabStyle::GetForView(view)->GetTabOverlap();
+  const int header_overlap = TabGroupStyle::GetTabGroupOverlapAdjustment(view);
 
   const auto* prev_group = views::AsViewClass<TabGroupView>(prev_child);
   const auto* next_group = views::AsViewClass<TabGroupView>(next_child);
@@ -172,7 +168,7 @@ int GetChildOverlap(const views::View* prev_child,
   // both adjacent elements are header chips. A negative overlap is returned to
   // provide padding between them.
   if (prev_group && prev_group->IsCollapsed() && next_group) {
-    return -TabGroupStyle::GetPaddingBetweenCollapsedHeaders();
+    return -TabGroupStyle::GetPaddingBetweenCollapsedHeaders(view);
   }
   if (next_group) {
     return header_overlap;
@@ -185,7 +181,7 @@ int GetChildOverlap(const views::View* prev_child,
 
 int GetLeadingChildPadding(const views::View* child) {
   if (child && views::IsViewClass<TabGroupView>(child)) {
-    return TabGroupStyle::GetLeadingGroupHeaderPadding();
+    return TabGroupStyle::GetLeadingGroupHeaderPadding(child);
   }
   return 0;
 }
