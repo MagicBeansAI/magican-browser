@@ -86,6 +86,9 @@ std::optional<SettingsSurface> GetDocumentSurface(
                ? std::make_optional(SettingsSurface::kWorkspaceMenu)
                : std::nullopt;
   }
+  if (composer::IsLoomConversationHost(frame)) {
+    return SettingsSurface::kLoomConversation;
+  }
   return GetSettingsSurface(frame);
 #else
   // Packaged Home can follow login or setup in the same document. Only
@@ -230,6 +233,24 @@ class ServerSettingsDocument final
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
                                  weak_factory_.GetWeakPtr(), std::move(reply));
 #if BUILDFLAG(IS_MAC)
+    if (GetDocumentSurface(render_frame_host()) ==
+        SettingsSurface::kLoomConversation) {
+      const auto* kind = args->FindString("kind");
+      const auto* id = args->FindString("id");
+      if (command != "loomSelectConversation" || !kind || !id ||
+          args->size() != 2) {
+        std::move(finish).Run(base::DictValue().Set("ok", false));
+        return;
+      }
+      composer::SelectLoomConversation(
+          render_frame_host(), *kind, *id,
+          base::BindOnce(
+              [](SettingsReply reply, bool accepted) {
+                std::move(reply).Run(base::DictValue().Set("ok", accepted));
+              },
+              std::move(finish)));
+      return;
+    }
     if (command == "feedReplyConversation") {
       const auto* session = args->FindString("sessionId");
       if (!session || args->size() != 1) {

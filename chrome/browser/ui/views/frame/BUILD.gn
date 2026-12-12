@@ -794,6 +794,9 @@ source_set("left_loom_web_view") {
     "//url",
   ]
 
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/composer" ]
+  }
   if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
   }
