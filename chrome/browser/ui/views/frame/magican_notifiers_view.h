@@ -56,6 +56,8 @@ class MagicanNotifiersView : public views::WebView,
   void InvalidatePage();
   void SetOpenReaderCallback(base::RepeatingCallback<bool()> callback);
   void OpenReader(uint32_t revision);
+  void SetOpenPageInfoCallback(base::RepeatingCallback<bool()> callback);
+  void OpenPageInfo(uint32_t revision);
   bool CanBind(const content::RenderFrameHost& frame) const;
   uint32_t revision() const { return revision_; }
   mojom::NotifiersGeometryPtr GetGeometry() const;
@@ -81,6 +83,8 @@ class MagicanNotifiersView : public views::WebView,
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
   void ResetHitRegions();
+  void OpenPageUtility(uint32_t revision,
+                       const base::RepeatingCallback<bool()>& open);
 
   uint32_t revision_ = 0;
   bool presentation_ = false;
@@ -91,6 +95,7 @@ class MagicanNotifiersView : public views::WebView,
   views::ViewTracker return_focus_;
   std::unique_ptr<PointerMonitor> pointer_monitor_;
   base::RepeatingCallback<bool()> open_reader_;
+  base::RepeatingCallback<bool()> open_page_info_;
   base::RepeatingClosureList geometry_observers_;
   base::RepeatingCallbackList<void(mojom::NotifiersCommand, int)>
       command_observers_;

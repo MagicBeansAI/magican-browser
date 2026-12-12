@@ -1323,6 +1323,24 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
                      view->browser());
         },
         weak_ptr_factory_.GetWeakPtr()));
+    notifiers_->SetOpenPageInfoCallback(base::BindRepeating(
+        [](base::WeakPtr<BrowserView> view) {
+          if (!view || !view->GetWidget() || !view->GetWidget()->IsActive()) {
+            return false;
+          }
+          auto* contents = view->GetActiveWebContents();
+          auto* location = view->GetLocationBarView();
+          if (!contents || !location ||
+              !contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
+              contents->GetController().GetPendingEntry()) {
+            return false;
+          }
+          auto* composer = view->composer_bar_.get();
+          return composer && composer->IsDrawn()
+                     ? location->ShowPageInfoDialogFrom(composer)
+                     : location->ShowPageInfoDialog();
+        },
+        weak_ptr_factory_.GetWeakPtr()));
   }
 #endif
 
@@ -4252,8 +4270,22 @@ void BrowserView::TitleWasSet(content::NavigationEntry* entry) {
   UpdateAccessibleNameForRootView();
 }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+void BrowserView::DidStartNavigation(
+    content::NavigationHandle* navigation_handle) {
+  if (notifiers_ && navigation_handle->IsInPrimaryMainFrame()) {
+    notifiers_->InvalidatePage();
+  }
+}
+#endif
+
 void BrowserView::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (notifiers_ && navigation_handle->IsInPrimaryMainFrame()) {
+    notifiers_->InvalidatePage();
+  }
+#endif
   if (!navigation_handle->IsInPrimaryMainFrame() ||
       !navigation_handle->HasCommitted()) {
     return;

@@ -147,6 +147,12 @@ class NotifiersDocument
     }
   }
 
+  void OpenPageInfo(uint32_t revision) override {
+    if (IsCurrent() && render_frame_host().HasTransientUserActivation()) {
+      view_->OpenPageInfo(revision);
+    }
+  }
+
   bool IsCurrent() { return view_ && view_->CanBind(render_frame_host()); }
 
   void NotifyGeometry() {
@@ -280,8 +286,23 @@ void MagicanNotifiersView::SetOpenReaderCallback(
 }
 
 void MagicanNotifiersView::OpenReader(uint32_t revision) {
-  if (revision == revision_ && !presentation_ && IsDrawn() && open_reader_ &&
-      open_reader_.Run()) {
+  OpenPageUtility(revision, open_reader_);
+}
+
+void MagicanNotifiersView::SetOpenPageInfoCallback(
+    base::RepeatingCallback<bool()> callback) {
+  open_page_info_ = std::move(callback);
+}
+
+void MagicanNotifiersView::OpenPageInfo(uint32_t revision) {
+  OpenPageUtility(revision, open_page_info_);
+}
+
+void MagicanNotifiersView::OpenPageUtility(
+    uint32_t revision,
+    const base::RepeatingCallback<bool()>& open) {
+  if (revision == revision_ && !presentation_ && IsDrawn() && open &&
+      open.Run()) {
     DismissWithoutRestoringFocus();
   }
 }

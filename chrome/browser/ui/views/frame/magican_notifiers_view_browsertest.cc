@@ -134,8 +134,26 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   magican::MagicanNotifiersViewTestApi::Click(overlay, gfx::Point(540, 10));
   EXPECT_EQ((std::vector{Command::kDismiss}), commands);
 
-  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650, /*presentation=*/true);
+  int page_info_opens = 0;
+  overlay.SetOpenPageInfoCallback(base::BindLambdaForTesting([&] {
+    ++page_info_opens;
+    return true;
+  }));
+  const uint32_t stale = overlay.revision();
+  overlay.InvalidatePage();
+  ASSERT_TRUE(base::test::RunUntil([&] { return overlay.GetVisible(); }));
+  overlay.OpenPageInfo(stale);
+  EXPECT_EQ(0, page_info_opens);
+  overlay.OpenPageInfo(overlay.revision());
+  EXPECT_EQ(1, page_info_opens);
   EXPECT_EQ((std::vector{Command::kDismiss, Command::kDismiss}), commands);
+
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650, /*presentation=*/true);
+  EXPECT_EQ(
+      (std::vector{Command::kDismiss, Command::kDismiss, Command::kDismiss}),
+      commands);
+  overlay.OpenPageInfo(overlay.revision());
+  EXPECT_EQ(1, page_info_opens);
   EXPECT_TRUE(overlay.GetGeometry()->presentation);
   EXPECT_FALSE(overlay.SendCommand(Command::kOpenUrgent));
   EXPECT_FALSE(overlay.GetVisible());
