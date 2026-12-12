@@ -52,14 +52,15 @@ struct FramePalette {
   SkColor border;
 };
 
-// Toolbar marks are derived from the baked frame in each appearance.
+// Toolbar marks follow the supplied native frame palette.
 struct FrameToolbarColors {
   SkColor thread_ink_drop;
   SkColor divider;
 };
 
-// Reserve driver hues in the interactive native frame roles. The baked
-// palette remains available for its original appearance and paper roles.
+// Across all appearances, neutralize interactive accent/ink within 18° of
+// a driver hue at 0.2 or higher HSL saturation. Native text, borders and
+// surfaces retain their baked values. The page appearance stays separate.
 FramePalette GetNativeFramePalette(const FramePalette& palette);
 
 FrameToolbarColors GetFrameToolbarColors(const FramePalette& palette);
