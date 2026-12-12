@@ -4,6 +4,12 @@
 
 module magican.mojom;
 
+enum NotifiersEarLoudness {
+  kQuiet,
+  kGraded,
+  kBold,
+};
+
 struct NotifiersGeometry {
   uint32 revision;
   int32 width;
@@ -11,6 +17,7 @@ struct NotifiersGeometry {
   int32 max_dropdown_height;
   bool presentation;
   bool ear_listening;
+  NotifiersEarLoudness ear_loudness = kGraded;
 };
 
 enum NotifiersCommand {
@@ -30,4 +37,6 @@ interface NotifiersHost {
   SetHitRegions(uint32 revision, array<int32> coordinates);
   OpenReader(uint32 revision);
   OpenPageInfo(uint32 revision);
+  SetEarLoudness(uint32 revision, NotifiersEarLoudness loudness);
+  PauseEar(uint32 revision);
 };

@@ -187,6 +187,7 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/everyday_magic/em_tab_helper.h"
 #include "chrome/browser/ui/read_anything/read_anything_entry_point_controller.h"
 #include "chrome/browser/ui/views/frame/composer_bar_view.h"
@@ -1315,6 +1316,45 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
       base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
     notifiers_ = AddChildView(
         std::make_unique<magican::MagicanNotifiersView>(GetProfile()));
+    notifiers_->SetEarControls(
+        base::BindRepeating(
+            [](base::WeakPtr<BrowserView> view,
+               magican::mojom::NotifiersEarLoudness loudness) {
+              auto* contents = view ? view->GetActiveWebContents() : nullptr;
+              auto* helper = view ? view->ActiveNotifiersEar() : nullptr;
+              if (!contents || contents->GetController().GetPendingEntry() ||
+                  !helper || !helper->IsListening()) {
+                return;
+              }
+              auto* service = magican::em::EmProfileService::Get(view->GetProfile());
+              if (!service) {
+                return;
+              }
+              using Dial = magican::mojom::NotifiersEarLoudness;
+              using Loudness = magican::em::Loudness;
+              switch (loudness) {
+                case Dial::kQuiet:
+                  service->SetSelectionLoudness(Loudness::kQuiet);
+                  break;
+                case Dial::kGraded:
+                  service->SetSelectionLoudness(Loudness::kGraded);
+                  break;
+                case Dial::kBold:
+                  service->SetSelectionLoudness(Loudness::kBold);
+                  break;
+              }
+            },
+            weak_ptr_factory_.GetWeakPtr()),
+        base::BindRepeating(
+            [](base::WeakPtr<BrowserView> view) {
+              auto* contents = view ? view->GetActiveWebContents() : nullptr;
+              if (contents && !contents->GetController().GetPendingEntry()) {
+                if (auto* helper = view->ActiveNotifiersEar()) {
+                  helper->PauseListening();
+                }
+              }
+            },
+            weak_ptr_factory_.GetWeakPtr()));
     notifiers_->SetOpenReaderCallback(base::BindRepeating(
         [](base::WeakPtr<BrowserView> view) {
           if (!view || !view->GetWidget() || !view->GetWidget()->IsActive()) {
@@ -3569,18 +3609,30 @@ void BrowserView::UpdateComposerDock() {
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+magican::em::EmTabHelper* BrowserView::ActiveNotifiersEar() const {
+#if BUILDFLAG(IS_MAC)
+  if (magican::startup::RequiresWorkspaceWindowSession(*browser_)) {
+    return nullptr;
+  }
+#endif
+  auto* active = browser_->GetTabStripModel()->GetActiveTab();
+  auto* features = active ? active->GetTabFeatures() : nullptr;
+  return features ? features->magican_em_tab_helper() : nullptr;
+}
+
 void BrowserView::WatchNotifiersCapture() {
   notifiers_capture_subscription_ = {};
+  notifiers_ear_prefs_subscription_ = {};
   if (!notifiers_) {
     return;
   }
-  auto* active = browser_->GetTabStripModel()->GetActiveTab();
-  auto* features = active ? active->GetTabFeatures() : nullptr;
-  auto* helper = features ? features->magican_em_tab_helper() : nullptr;
-  if (helper) {
-    notifiers_capture_subscription_ = helper->ObserveListening(
-        base::BindRepeating(&BrowserView::UpdateNotifiersCapture,
-                            weak_ptr_factory_.GetWeakPtr()));
+  if (auto* helper = ActiveNotifiersEar()) {
+    auto update = base::BindRepeating(&BrowserView::UpdateNotifiersCapture,
+                                     weak_ptr_factory_.GetWeakPtr());
+    notifiers_capture_subscription_ = helper->ObserveListening(update);
+    if (auto* service = magican::em::EmProfileService::Get(GetProfile())) {
+      notifiers_ear_prefs_subscription_ = service->AddListener(update);
+    }
   }
   UpdateNotifiersCapture();
 }
@@ -3589,16 +3641,26 @@ void BrowserView::UpdateNotifiersCapture() {
   if (!notifiers_) {
     return;
   }
-#if BUILDFLAG(IS_MAC)
-  if (magican::startup::RequiresWorkspaceWindowSession(*browser_)) {
+  auto* helper = ActiveNotifiersEar();
+  auto* service = helper && helper->IsListening()
+                      ? magican::em::EmProfileService::Get(GetProfile())
+                      : nullptr;
+  using Dial = magican::mojom::NotifiersEarLoudness;
+  if (!service) {
     notifiers_->SetEarListening(false);
     return;
   }
-#endif
-  auto* active = browser_->GetTabStripModel()->GetActiveTab();
-  auto* features = active ? active->GetTabFeatures() : nullptr;
-  auto* helper = features ? features->magican_em_tab_helper() : nullptr;
-  notifiers_->SetEarListening(helper && helper->IsListening());
+  switch (service->selection_loudness()) {
+    case magican::em::Loudness::kQuiet:
+      notifiers_->SetEarListening(true, Dial::kQuiet);
+      break;
+    case magican::em::Loudness::kGraded:
+      notifiers_->SetEarListening(true, Dial::kGraded);
+      break;
+    case magican::em::Loudness::kBold:
+      notifiers_->SetEarListening(true, Dial::kBold);
+      break;
+  }
 }
 
 void BrowserView::UpdateNotifiersLayout() {

@@ -142,14 +142,27 @@ class NotifiersDocument
   }
 
   void OpenReader(uint32_t revision) override {
-    if (IsCurrent() && render_frame_host().HasTransientUserActivation()) {
+    if (IsCurrent() && render_frame_host().ConsumeTransientUserActivation()) {
       view_->OpenReader(revision);
     }
   }
 
   void OpenPageInfo(uint32_t revision) override {
-    if (IsCurrent() && render_frame_host().HasTransientUserActivation()) {
+    if (IsCurrent() && render_frame_host().ConsumeTransientUserActivation()) {
       view_->OpenPageInfo(revision);
+    }
+  }
+
+  void SetEarLoudness(uint32_t revision,
+                      mojom::NotifiersEarLoudness loudness) override {
+    if (IsCurrent() && render_frame_host().ConsumeTransientUserActivation()) {
+      view_->SetEarLoudness(revision, loudness);
+    }
+  }
+
+  void PauseEar(uint32_t revision) override {
+    if (IsCurrent() && render_frame_host().ConsumeTransientUserActivation()) {
+      view_->PauseEar(revision);
     }
   }
 
@@ -311,17 +324,44 @@ void MagicanNotifiersView::InvalidatePage() {
   ResetHitRegions();
 }
 
-void MagicanNotifiersView::SetEarListening(bool listening) {
-  if (ear_listening_ != listening) {
+void MagicanNotifiersView::SetEarListening(
+    bool listening, mojom::NotifiersEarLoudness loudness) {
+  if (ear_listening_ != listening || ear_loudness_ != loudness) {
     ear_listening_ = listening;
+    ear_loudness_ = loudness;
     geometry_observers_.Notify();
+  }
+}
+
+void MagicanNotifiersView::SetEarControls(
+    base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_loudness,
+    base::RepeatingClosure pause) {
+  set_ear_loudness_ = std::move(set_loudness);
+  pause_ear_ = std::move(pause);
+}
+
+bool MagicanNotifiersView::CanControlEar(uint32_t revision) const {
+  return revision == revision_ && ear_listening_ && !presentation_ &&
+         IsDrawn();
+}
+
+void MagicanNotifiersView::SetEarLoudness(
+    uint32_t revision, mojom::NotifiersEarLoudness loudness) {
+  if (CanControlEar(revision) && set_ear_loudness_) {
+    set_ear_loudness_.Run(loudness);
+  }
+}
+
+void MagicanNotifiersView::PauseEar(uint32_t revision) {
+  if (CanControlEar(revision) && pause_ear_) {
+    pause_ear_.Run();
   }
 }
 
 mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
   return mojom::NotifiersGeometry::New(revision_, width(), height(),
                                        max_dropdown_height_, presentation_,
-                                       ear_listening_);
+                                       ear_listening_, ear_loudness_);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(

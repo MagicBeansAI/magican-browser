@@ -148,6 +148,26 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   const uint32_t stale = overlay.revision();
   overlay.InvalidatePage();
   ASSERT_TRUE(base::test::RunUntil([&] { return overlay.GetVisible(); }));
+  using Loudness = magican::mojom::NotifiersEarLoudness;
+  std::vector<Loudness> selected_loudness;
+  int pauses = 0;
+  overlay.SetEarControls(
+      base::BindLambdaForTesting(
+          [&](Loudness choice) { selected_loudness.push_back(choice); }),
+      base::BindLambdaForTesting([&] { ++pauses; }));
+  overlay.SetEarListening(true, Loudness::kGraded);
+  overlay.SetEarLoudness(stale, Loudness::kQuiet);
+  overlay.PauseEar(stale);
+  EXPECT_TRUE(selected_loudness.empty());
+  EXPECT_EQ(0, pauses);
+  overlay.SetEarLoudness(overlay.revision(), Loudness::kBold);
+  overlay.PauseEar(overlay.revision());
+  EXPECT_EQ((std::vector{Loudness::kBold}), selected_loudness);
+  EXPECT_EQ(1, pauses);
+  overlay.SetEarListening(false);
+  overlay.PauseEar(overlay.revision());
+  EXPECT_EQ(1, pauses);
+
   overlay.OpenPageInfo(stale);
   EXPECT_EQ(0, page_info_opens);
   overlay.OpenPageInfo(overlay.revision());
