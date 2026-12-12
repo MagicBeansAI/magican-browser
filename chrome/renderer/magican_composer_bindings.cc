@@ -200,6 +200,10 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
       return "toggle-voice";
     case mojom::ComposerFocusReason::kTogglePanelMic:
       return "toggle-panel-mic";
+    case mojom::ComposerFocusReason::kPanelHidden:
+      return "panel-hidden";
+    case mojom::ComposerFocusReason::kFoldQuickChat:
+      return "fold-quick-chat";
   }
 }
 

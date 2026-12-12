@@ -211,6 +211,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void ShowComposerPageInfo(content::WebContents& tab);
   bool IsSurfaceFrame(content::RenderFrameHost* frame) const;
   void HideWithDraft(bool preserve_draft);
+  void HidePreservingComposerDraft();
+  bool FoldComposerQuickChat();
   void ClearComposerPresentation(bool preserve_draft = false);
   void OnHudLoadFailure();
   void HideIfInactive();
