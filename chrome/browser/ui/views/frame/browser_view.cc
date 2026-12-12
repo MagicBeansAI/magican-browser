@@ -265,6 +265,7 @@
 #include "chrome/browser/ui/views/tabs/tab_group_header.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
+#include "chrome/browser/ui/views/tabs/tab_overview_host.h"
 #include "chrome/browser/ui/views/theme_copying_widget.h"
 #include "chrome/browser/ui/views/toolbar/app_menu_control.h"
 #include "chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.h"
@@ -1474,6 +1475,11 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
     }
     vertical_tab_strip_region_view_ =
         AddChildView(std::move(vertical_tab_strip_container));
+    if (left_loom_coordinator_) {
+      vertical_tab_strip_region_view_->SetMagicanTabOverviewAction(
+          base::BindRepeating(&BrowserView::OpenMagicanTabOverview,
+                              weak_ptr_factory_.GetWeakPtr()));
+    }
 
     vertical_tab_strip_top_corner_ =
         AddChildView(std::make_unique<CustomFloatingCorner>(
@@ -2157,6 +2163,10 @@ void BrowserView::OnLeftLoomDocumentEvent(
     case Event::kLiteDisplayMode:
     case Event::kWorkDisplayMode:
       left_loom_lite_mode_ = event == Event::kLiteDisplayMode;
+      if (vertical_tab_strip_region_view_) {
+        vertical_tab_strip_region_view_->SetMagicanTabOverviewVisible(
+            !left_loom_lite_mode_);
+      }
       return;
     case Event::kFullMotion:
     case Event::kCalmMotion:
@@ -6757,6 +6767,18 @@ const views::View* BrowserView::GetViewByElementId(
 ///////////////////////////////////////////////////////////////////////////////
 // BrowserView, ui::AcceleratorTarget overrides:
 
+bool BrowserView::CanOpenMagicanTabOverview() const {
+  return left_loom_coordinator_ && !left_loom_lite_mode_ &&
+         vertical_tab_strip_region_view_ &&
+         vertical_tab_strip_region_view_->IsDrawn();
+}
+
+void BrowserView::OpenMagicanTabOverview() {
+  if (CanOpenMagicanTabOverview()) {
+    magican::TabOverviewHost::Show(browser_);
+  }
+}
+
 bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
 #if BUILDFLAG(IS_MAC)
   // Forward accelerators to ExclusiveAccessManager to handle Esc press-and-hold
@@ -6769,6 +6791,14 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
 #endif
 
 #if BUILDFLAG(IS_MAC)
+  if (CanOpenMagicanTabOverview() &&
+      accelerator == ui::Accelerator(ui::VKEY_OEM_5,
+                                     ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN)) {
+    if (!accelerator.IsRepeat()) {
+      OpenMagicanTabOverview();
+    }
+    return true;
+  }
   constexpr int kComposerSplitModifiers = ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN;
   if (composer_bar_ &&
       (accelerator == ui::Accelerator(ui::VKEY_LEFT, kComposerSplitModifiers) ||
@@ -7261,6 +7291,12 @@ void BrowserView::LoadAccelerators() {
 #endif
 
 #if BUILDFLAG(IS_MAC)
+  if (left_loom_coordinator_ && vertical_tab_strip_region_view_) {
+    focus_manager->RegisterAccelerator(
+        ui::Accelerator(ui::VKEY_OEM_5,
+                        ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN),
+        ui::AcceleratorManager::kNormalPriority, this);
+  }
   if (magican::WorkspaceSwitcherEnabled(*browser_)) {
     for (int key = ui::VKEY_1; key <= ui::VKEY_9; ++key) {
       focus_manager->RegisterAccelerator(
