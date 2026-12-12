@@ -51,8 +51,8 @@ source_set("menus") {
   deps = [
     "//chrome/app:command_ids",
     "//chrome/app:generated_resources",
-    "//chrome/app/theme:chrome_unscaled_resources_grit",
     "//chrome/browser:browser_process",
+    "//chrome/browser/magican/common:brand_mark",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
     "//chrome/common",
