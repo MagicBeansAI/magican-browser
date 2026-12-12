@@ -120,6 +120,7 @@ source_set("impl") {
         "//chrome/app:branded_strings_grit",
         "//chrome/app:generated_resources_grit",
         "//chrome/browser/magican/composer",
+        "//chrome/browser/magican/drop_lite",
         "//chrome/browser/ui:browser_commands",
         "//chrome/browser/ui/actions:actions_headers",
         "//chrome/browser/ui/tabs:tab_strip",
@@ -139,7 +140,6 @@ source_set("impl") {
 
     if (is_mac) {
       deps += [
-        "//chrome/browser/magican/drop_lite",
         "//chrome/common",
         "//chrome/common:magican_features",
       ]

@@ -639,11 +639,13 @@ class LocationBarView
   // command.workspace. Present on a normal window on Mac and Linux, including
   // when the verb chip was not created. Null on a popup.
   raw_ptr<views::LabelButton> doors_button_ = nullptr;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void RefreshDropLite(bool tab_changed = false);
   raw_ptr<views::View> drop_lite_chip_ = nullptr;
   raw_ptr<views::Label> drop_lite_frame_ = nullptr;
+#if BUILDFLAG(IS_MAC)
   raw_ptr<views::LabelButton> drop_lite_mic_ = nullptr;
+#endif
   base::CallbackListSubscription drop_lite_subscription_;
 #endif
   raw_ptr<views::View> no_ai_icon_ = nullptr;

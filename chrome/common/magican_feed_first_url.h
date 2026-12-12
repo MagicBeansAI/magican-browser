@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 
+#include "build/build_config.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "url/gurl.h"
 
@@ -42,6 +43,16 @@ inline bool IsMagicanFeedPath(const GURL& url) {
     path.remove_suffix(1);
   }
   return path == "/home" || path == "/feed";
+}
+
+inline bool IsMagicanDropBridgeUrl(const GURL& url) {
+#if BUILDFLAG(IS_LINUX)
+  if (IsPackagedMagicanUiUrl(url)) {
+    return true;
+  }
+#endif
+  return (url.SchemeIsHTTPOrHTTPS() || IsPackagedMagicanUiUrl(url)) &&
+         IsMagicanFeedPath(url);
 }
 
 inline int MagicanQueryHexNibble(char c) {

@@ -32,11 +32,16 @@ inline constexpr bool kInstallThreadBindings = true;
 inline constexpr bool kInstallThreadBindings = false;
 #endif
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+// The Linux renderer exposes only Drop through this binding.
 inline constexpr bool kInstallSettingsBindings = true;
-inline constexpr bool kInstallThemeBindings = true;
 #else
 inline constexpr bool kInstallSettingsBindings = false;
+#endif
+
+#if BUILDFLAG(IS_MAC)
+inline constexpr bool kInstallThemeBindings = true;
+#else
 inline constexpr bool kInstallThemeBindings = false;
 #endif
 

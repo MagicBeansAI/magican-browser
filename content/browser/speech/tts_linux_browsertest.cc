@@ -4,6 +4,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/auto_reset.h"
 #include "base/base_paths.h"
@@ -14,6 +15,7 @@
 #include "base/scoped_native_library.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/test/run_until.h"
+#include "base/test/test_future.h"
 #include "content/browser/speech/test/fake_speech_dispatcher.h"
 #include "content/browser/speech/tts_platform_impl.h"
 #include "content/public/browser/tts_controller.h"
@@ -181,6 +183,34 @@ IN_PROC_BROWSER_TEST_F(TtsLinuxBrowserTest, PauseResumeAndCancel) {
   EXPECT_EQ("start,pause,resume,interrupted",
             EvalJs(shell(), "ttsEvents.join(',')"));
   EXPECT_FALSE(platform_->IsSpeaking());
+}
+
+IN_PROC_BROWSER_TEST_F(TtsLinuxBrowserTest, CancelBeforeSchedulingReply) {
+  std::vector<VoiceData> voices;
+  platform_->GetVoices(&voices);
+  ASSERT_FALSE(voices.empty());
+  base::test::TestFuture<bool> scheduled;
+  platform_->Speak(1, "Test utterance.", "en-US", voices.front(),
+                   UtteranceContinuousParameters(), scheduled.GetCallback());
+  ASSERT_TRUE(platform_->StopSpeaking());
+
+  EXPECT_TRUE(scheduled.Get());
+  EXPECT_FALSE(platform_->IsSpeaking());
+}
+
+IN_PROC_BROWSER_TEST_F(TtsLinuxBrowserTest, CancelWhileParsingDoesNotSpeak) {
+  std::vector<VoiceData> voices;
+  platform_->GetVoices(&voices);
+  ASSERT_FALSE(voices.empty());
+  base::test::TestFuture<bool> scheduled;
+  platform_->Speak(1, R"(<?xml version="1.0"?><speak>Test.</speak>)", "en-US",
+                   voices.front(), UtteranceContinuousParameters(),
+                   scheduled.GetCallback());
+  ASSERT_TRUE(platform_->StopSpeaking());
+
+  EXPECT_FALSE(scheduled.Get());
+  EXPECT_FALSE(platform_->IsSpeaking());
+  EXPECT_EQ(0, state_->say_calls.load());
 }
 
 #if defined(MEMORY_SANITIZER)

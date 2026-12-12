@@ -9,7 +9,7 @@
 #include "content/public/browser/web_contents.h"
 #include "extensions/buildflags/buildflags.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/settings_ui/server_settings_document.h"
 #endif
 
@@ -37,8 +37,8 @@ void AttachUniversalWebContentsObservers(content::WebContents* web_contents) {
   }
 #endif
 
-#if BUILDFLAG(IS_MAC)
-  // Magican: grant the Settings bridge to an eligible committed document.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Magican: admit the native bridge on an eligible committed document.
   magican::settings_ui::ObserveSettingsNavigation(web_contents);
 #endif
 

@@ -272,6 +272,8 @@ static_library("renderer") {
     sources += [
       "magican_composer_bindings.cc",
       "magican_composer_bindings.h",
+      "magican_settings_bindings.cc",
+      "magican_settings_bindings.h",
       "magican_thread_admission.h",
       "magican_thread_bindings.cc",
       "magican_thread_bindings.h",
@@ -280,8 +282,6 @@ static_library("renderer") {
 
   if (is_mac) {
     sources += [
-      "magican_settings_bindings.cc",
-      "magican_settings_bindings.h",
       "magican_theme_bindings.cc",
       "magican_theme_bindings.h",
     ]

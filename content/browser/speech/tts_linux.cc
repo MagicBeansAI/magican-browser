@@ -140,7 +140,8 @@ class TtsPlatformImplLinux : public TtsPlatformImpl {
   void Shutdown() override;
 
   void OnInitialized(bool success, PlatformVoices voices);
-  void OnSpeakScheduled(base::OnceCallback<void(bool)> on_speak_finished,
+  void OnSpeakScheduled(int utterance_id,
+                        base::OnceCallback<void(bool)> on_speak_finished,
                         bool success);
   void OnSpeakFinished(int utterance_id);
 
@@ -478,7 +479,7 @@ void TtsPlatformImplLinux::Speak(
       base::BindOnce(&TtsPlatformImplLinux::ProcessSpeech,
                      base::Unretained(this), utterance_id, lang, voice, params,
                      base::BindOnce(&TtsPlatformImplLinux::OnSpeakScheduled,
-                                    base::Unretained(this),
+                                    base::Unretained(this), utterance_id,
                                     std::move(on_speak_finished))));
 }
 
@@ -558,17 +559,15 @@ void TtsPlatformImplLinux::OnInitialized(bool success, PlatformVoices voices) {
 }
 
 void TtsPlatformImplLinux::OnSpeakScheduled(
+    int utterance_id,
     base::OnceCallback<void(bool)> on_speak_finished,
     bool success) {
   CHECK(BrowserThread::CurrentlyOn(content::BrowserThread::UI),
         base::NotFatalUntil::M159);
-  // TODO(crbug.com/572669194): CHECK-exclusion: Convert to a CHECK once we
-  // are confident it won't be triggered.
-  DCHECK(is_speaking_);
-
   // If the utterance was not able to be emitted, stop the speaking. There
   // won't be any asynchronous TTS event to confirm the end of the speech.
-  if (!success) {
+  // A stop or replacement may have already changed the current utterance.
+  if (!success && is_speaking_ && utterance_id == utterance_id_) {
     is_speaking_ = false;
     utterance_id_ = kInvalidUtteranceId;
   }
@@ -598,6 +597,12 @@ void TtsPlatformImplLinux::ProcessSpeech(
     const std::string& parsed_utterance) {
   CHECK(BrowserThread::CurrentlyOn(content::BrowserThread::UI),
         base::NotFatalUntil::M159);
+
+  // Stop can run while SSML parsing is still pending.
+  if (!is_speaking_ || utterance_id != utterance_id_) {
+    std::move(on_speak_finished).Run(false);
+    return;
+  }
 
   // Speech dispatcher's speech params are around 3x at either limit.
   float rate = std::clamp(static_cast<float>(params.rate), 0.334f, 3.0f);

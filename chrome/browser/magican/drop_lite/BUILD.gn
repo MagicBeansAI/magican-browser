@@ -2,12 +2,13 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-assert(is_mac)
+assert(is_mac || is_linux)
 
 source_set("drop_lite") {
   sources = [
+    "drop_lite_document.cc",
     "drop_lite_document.h",
-    "drop_lite_document_mac.mm",
+    "drop_lite_media.h",
   ]
   public_deps = [
     "//base",
@@ -15,18 +16,48 @@ source_set("drop_lite") {
   ]
   deps = [
     "//chrome/browser/magican/common:no_ai_tab",
-    "//chrome/browser/magican/helpers:drop_speech",
     "//chrome/browser/magican/thread_binding",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
-    "//chrome/common:constants",
     "//chrome/common:magican_ui_origin",
     "//components/tabs:public",
     "//ui/gfx",
     "//url",
   ]
-  frameworks = [
-    "AppKit.framework",
-    "AVFoundation.framework",
-  ]
+  if (is_mac) {
+    sources += [ "drop_lite_document_mac.mm" ]
+    deps += [ "//chrome/browser/magican/helpers:drop_speech" ]
+    frameworks = [
+      "AppKit.framework",
+      "AVFoundation.framework",
+    ]
+  } else {
+    sources += [ "drop_lite_document_linux.cc" ]
+    deps += [ "//ui/views" ]
+  }
+}
+
+if (is_linux) {
+  # Reuse committed-document admission without pulling the Mac Settings
+  # implementation, lifecycle controls, or their packaged settings assets.
+  source_set("document_bridge") {
+    sources = [
+      "../settings_ui/server_settings_document.cc",
+      "../settings_ui/server_settings_document.h",
+      "../settings_ui/settings_ui_service.h",
+    ]
+    public_deps = [
+      "//chrome/common:mojo_bindings",
+      "//mojo/public/cpp/bindings",
+    ]
+    deps = [
+      ":drop_lite",
+      "//base",
+      "//chrome/browser/magican/credential:core",
+      "//chrome/browser/profiles:profile",
+      "//chrome/common:magican_ui_origin",
+      "//content/public/browser",
+      "//url",
+    ]
+  }
 }

@@ -17,6 +17,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/web_contents_observer.h"
 
@@ -41,6 +42,7 @@ class DropLiteDocument final
  public:
   using Reply = base::OnceCallback<void(base::DictValue)>;
 
+  static bool IsTrustedDocument(content::RenderFrameHost& frame);
   static bool IsCandidate(content::RenderFrameHost& frame);
   static DropLiteDocument* ActiveFor(content::WebContents* contents);
   static base::CallbackListSubscription Observe(
@@ -53,9 +55,11 @@ class DropLiteDocument final
               Reply reply);
   void Disconnect();
   bool Submit(std::string text);
-  void ToggleMicrophone();
   const std::u16string& frame_caption() const { return frame_caption_; }
+#if BUILDFLAG(IS_MAC)
+  void ToggleMicrophone();
   bool capturing() const { return capture_ && !released_; }
+#endif
 
  private:
   friend class content::DocumentUserData<DropLiteDocument>;
@@ -78,11 +82,13 @@ class DropLiteDocument final
   void RequestPageSnapshot(Reply reply);
   void SetActive(bool active);
   bool SetFrame(const base::DictValue& args);
+#if BUILDFLAG(IS_MAC)
   void StartCapture();
   void ReleaseCapture();
   void CancelCapture();
   base::DictValue CapturePayload() const;
   void FinishCapture(uint64_t generation, std::string transcript);
+#endif
   // kDropped means playback started and the opening listen event was not queued.
   enum class SpeakOutcome { kRefused, kAccepted, kDropped };
   SpeakOutcome Speak(const base::DictValue& args);
@@ -115,14 +121,16 @@ class DropLiteDocument final
   std::string card_id_;
   std::u16string frame_caption_;
   std::unique_ptr<NativeMedia> media_;
+#if BUILDFLAG(IS_MAC)
   scoped_refptr<helpers::DropSpeechCapture> capture_;
   bool released_ = false;
   uint64_t capture_generation_ = 0;
   std::string last_capture_id_;
+  std::optional<SpokenClaim> capture_claim_;
+#endif
   std::string speech_call_id_;
   std::deque<std::string> lost_listen_calls_;
   std::optional<SpokenClaim> spoken_claim_;
-  std::optional<SpokenClaim> capture_claim_;
   base::CallbackListSubscription tab_deactivation_subscription_;
   base::CallbackListSubscription no_ai_subscription_;
   base::WeakPtrFactory<DropLiteDocument> weak_factory_{this};

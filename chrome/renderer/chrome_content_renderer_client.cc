@@ -60,10 +60,10 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/renderer/magican_composer_bindings.h"
 #include "chrome/renderer/magican_feed_first_bindings.h"
+#include "chrome/renderer/magican_settings_bindings.h"
 #endif
 #include "chrome/renderer/magican_thread_admission.h"
 #if BUILDFLAG(IS_MAC)
-#include "chrome/renderer/magican_settings_bindings.h"
 #include "chrome/renderer/magican_theme_bindings.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -673,7 +673,7 @@ void ChromeContentRendererClient::RenderFrameCreated(
   service_manager::BinderRegistry* registry = render_frame_observer->registry();
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  // Feed-first is constructed before the Mac settings binder so Install can
+  // Feed-first is constructed before the Settings/Drop binder so Install can
   // copy feedFirst and authRetirement into the host object it freezes.
   if (render_frame->IsMainFrame()) {
     new magican::FeedFirstBindings(render_frame);
@@ -682,22 +682,20 @@ void ChromeContentRendererClient::RenderFrameCreated(
 #endif
 
 #if !BUILDFLAG(IS_MAC)
-static_assert(!magican::kInstallSettingsBindings);
-static_assert(!magican::kInstallThemeBindings);
+  static_assert(!magican::kInstallThemeBindings);
 #endif
 #if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_LINUX)
-static_assert(!magican::kInstallThreadBindings);
+  static_assert(!magican::kInstallSettingsBindings);
+  static_assert(!magican::kInstallThreadBindings);
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Magican: install the JS API only after the browser admits this document.
-  // Settings and theme stay on Mac. Thread is constructed here for a Linux
-  // main frame in the same commit as its renderer sources.
+  // Linux admits Drop and Thread; the full Settings API and theme stay on
+  // Mac.
   if (render_frame->IsMainFrame()) {
-#if BUILDFLAG(IS_MAC)
     static_assert(magican::kInstallSettingsBindings);
     new magican::SettingsBindings(render_frame);
-#endif
     static_assert(magican::kInstallThreadBindings);
     new magican::ThreadBindings(render_frame);
 #if BUILDFLAG(IS_MAC)
