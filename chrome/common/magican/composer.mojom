@@ -97,6 +97,13 @@ struct ComposerDockRegion {
   uint32 height;
 };
 
+struct ComposerModePolicy {
+  array<ComposerMode> allowed;
+  ComposerMode default_mode;
+  ComposerMode current_mode;
+  bool is_studio;
+};
+
 struct ComposerTabState {
   string url;
   string title;
@@ -117,6 +124,7 @@ struct ComposerTabState {
   // The last committed packaged app address, separate from pending Go text.
   string? committed_app_url;
   bool can_bind_thread_tab;
+  ComposerModePolicy? mode_policy;
 };
 
 struct ComposerThreadBinding {
@@ -195,7 +203,7 @@ interface ComposerHost {
   SetGoKeyword(string keyword);
   DragGoSite(string presentation_id);
   SetDockAtTop(bool at_top);
-  SetMode(ComposerMode mode, ComposerMotion motion);
+  SetMode(ComposerMode mode, ComposerMotion motion, string? tab_revision);
   ReportGoAnchors(string presentation_id, array<ComposerGoAnchor> anchors);
   ActivateGoControl(string presentation_id, uint32 id, ComposerGoTrigger trigger);
   // Only the registered dock can take focus, after a trusted user action.
