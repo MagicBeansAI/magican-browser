@@ -28,7 +28,8 @@ TEST_F(EverydayMagicMenuTest, ToggleMatchesTheSettingsGet) {
   None();
   EXPECT_TRUE(EverydayMagicRowVisible(&profile_));
   EXPECT_TRUE(EverydayMagicItemEnabled(&profile_));
-  EXPECT_FALSE(EverydayMagicItemChecked(&profile_));
+  EXPECT_TRUE(EverydayMagicItemChecked(&profile_));
+  profile_.GetPrefs()->SetBoolean(prefs::kMagicanEverydayMagicEnabled, false);
 
   ToggleEverydayMagicFromMenu(&profile_);
   const base::DictValue empty;
