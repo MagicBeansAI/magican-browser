@@ -55,6 +55,7 @@ enum ComposerGoControlKind {
   kExtensions,
   kBookmark,
   kCopyAddress,
+  kThisPage,
 };
 
 enum ComposerGoTrigger {

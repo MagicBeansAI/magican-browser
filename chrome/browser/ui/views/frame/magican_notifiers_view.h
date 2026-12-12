@@ -18,6 +18,7 @@
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/masked_targeter_delegate.h"
+#include "ui/views/view_tracker.h"
 
 class SkPath;
 
@@ -55,6 +56,9 @@ class MagicanNotifiersView : public views::WebView,
   uint32_t revision() const { return revision_; }
   mojom::NotifiersGeometryPtr GetGeometry() const;
   base::CallbackListSubscription ObserveGeometry(base::RepeatingClosure cb);
+  base::CallbackListSubscription ObserveCommands(
+      base::RepeatingCallback<void(mojom::NotifiersCommand, int)> cb);
+  bool SendCommand(mojom::NotifiersCommand command, int anchor_x = 0);
   bool SetHitRegions(const content::RenderFrameHost& frame,
                      uint32_t revision,
                      base::span<const gfx::Rect> regions);
@@ -69,10 +73,14 @@ class MagicanNotifiersView : public views::WebView,
 
   uint32_t revision_ = 0;
   bool presentation_ = false;
+  bool focus_on_report_ = false;
   int max_dropdown_height_ = 0;
   std::optional<int64_t> pending_navigation_;
   std::vector<gfx::Rect> hit_regions_;
+  views::ViewTracker return_focus_;
   base::RepeatingClosureList geometry_observers_;
+  base::RepeatingCallbackList<void(mojom::NotifiersCommand, int)>
+      command_observers_;
   base::WeakPtrFactory<MagicanNotifiersView> weak_factory_{this};
 };
 

@@ -674,6 +674,19 @@ void LocationBarView::Init() {
     doors_button_->GetViewAccessibility().SetName(u"Doors");
   }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (doors_context.normal_window && doors_context.regular_profile &&
+      !doors_context.popup && !doors_context.full_webui_omnibox &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
+    this_page_button_ = AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&LocationBarView::OnThisPagePressed,
+                            base::Unretained(this)),
+        u"¶"));
+    this_page_button_->SetTooltipText(u"This page");
+    this_page_button_->GetViewAccessibility().SetName(u"This page");
+  }
+#endif
+
   SkColor icon_color = color_provider->GetColor(kColorOmniboxResultsIcon);
 
   std::vector<std::unique_ptr<ContentSettingImageModel>> models =
@@ -1458,6 +1471,11 @@ void LocationBarView::Layout(PassKey) {
             ? GetLayoutConstant(
                   LayoutConstant::kLocationBarTrailingDecorationAimEdgePadding)
             : trailing_decorations_edge_padding);
+  }
+  if (this_page_button_) {
+    this_page_button_->SetVisible(!projected_chrome);
+    add_trailing_decoration(this_page_button_, /*intra_item_padding=*/0,
+                            trailing_decorations_edge_padding);
   }
   if (no_ai_icon_) {
     no_ai_icon_->SetVisible(magican::NoAiTab(GetWebContents()));
@@ -2895,6 +2913,12 @@ views::LabelButton* LocationBarView::doors_button_for_testing() const {
 
 void LocationBarView::OnDoorsPressed() {
   magican::DoorsHost::Show(browser_);
+}
+
+void LocationBarView::OnThisPagePressed() {
+  if (auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_)) {
+    browser_view->OpenThisPageNotifiers(this_page_button_->GetBoundsInScreen());
+  }
 }
 
 void LocationBarView::OnMagicanVerbPressed(size_t verb_index) {

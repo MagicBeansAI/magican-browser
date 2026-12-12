@@ -178,11 +178,38 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
     return;
   }
   base::DictValue state;
+  state.Set("type", "geometry");
   state.Set("revision", static_cast<double>(geometry->revision));
   state.Set("width", geometry->width);
   state.Set("height", geometry->height);
   state.Set("maxDropdownHeight", geometry->max_dropdown_height);
   state.Set("presentation", geometry->presentation);
+  Emit(base::Value(std::move(state)));
+}
+
+void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
+                                  int32_t anchor_x) {
+  base::DictValue event;
+  event.Set("type", "command");
+  switch (command) {
+    case mojom::NotifiersCommand::kOpenThisPage:
+      event.Set("command", "openThisPage");
+      break;
+    case mojom::NotifiersCommand::kOpenUrgent:
+      event.Set("command", "openUrgent");
+      break;
+    case mojom::NotifiersCommand::kDismiss:
+      event.Set("command", "dismiss");
+      break;
+  }
+  event.Set("anchorX", anchor_x);
+  Emit(base::Value(std::move(event)));
+}
+
+void NotifiersBindings::Emit(base::Value event) {
+  if (listener_.IsEmpty() || context_.IsEmpty()) {
+    return;
+  }
   auto* isolate =
       render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
   v8::HandleScope handles(isolate);
@@ -192,8 +219,7 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
                                  v8::MicrotasksScope::kDoNotRunMicrotasks);
   v8::TryCatch try_catch(isolate);
   auto converter = content::V8ValueConverter::Create();
-  v8::Local<v8::Value> value =
-      converter->ToV8Value(base::Value(std::move(state)), context);
+  v8::Local<v8::Value> value = converter->ToV8Value(event, context);
   std::ignore =
       listener_.Get(isolate)->Call(context, v8::Undefined(isolate), 1, &value);
 }

@@ -276,6 +276,9 @@
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/common/magican/notifiers.mojom.h"
+#endif
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
@@ -3338,6 +3341,26 @@ void BrowserView::UpdateComposerDock() {
   }
 }
 
+bool BrowserView::HasNotifiersOverlay() const {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return notifiers_ != nullptr;
+#else
+  return false;
+#endif
+}
+
+bool BrowserView::OpenThisPageNotifiers(const gfx::Rect& anchor_in_screen) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (notifiers_ && !anchor_in_screen.IsEmpty()) {
+    const gfx::Point anchor = views::View::ConvertPointFromScreen(
+        notifiers_, anchor_in_screen.CenterPoint());
+    return notifiers_->SendCommand(
+        magican::mojom::NotifiersCommand::kOpenThisPage, anchor.x());
+  }
+#endif
+  return false;
+}
+
 void BrowserView::ShowComposerPageInfo() {
   if (composer_bar_ && composer_bar_->GetVisible()) {
     if (auto* location = GetLocationBarView()) {
@@ -6379,6 +6402,32 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
   }
 #endif
 
+#if BUILDFLAG(IS_MAC)
+  if (notifiers_ &&
+      accelerator == ui::Accelerator(ui::VKEY_DOWN,
+                                     ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN)) {
+    return accelerator.IsRepeat() ||
+           notifiers_->SendCommand(
+               magican::mojom::NotifiersCommand::kOpenUrgent);
+  }
+#endif
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (notifiers_ &&
+      accelerator == ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE) &&
+      GetFocusManager() && GetFocusManager()->GetFocusedView() &&
+      notifiers_->Contains(GetFocusManager()->GetFocusedView()) &&
+      notifiers_->SendCommand(magican::mojom::NotifiersCommand::kDismiss)) {
+    if (GetFocusManager()->GetFocusedView() &&
+        notifiers_->Contains(GetFocusManager()->GetFocusedView())) {
+      if (auto* page = GetActiveContentsWebView()) {
+        page->RequestFocus();
+      }
+    }
+    return true;
+  }
+#endif
+
   if (accelerator == ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE) &&
       DismissLeftRailPeekForEscape()) {
     return true;
@@ -6821,7 +6870,27 @@ void BrowserView::LoadAccelerators() {
 #endif
   }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (notifiers_) {
 #if BUILDFLAG(IS_MAC)
+    const bool register_escape = true;
+#else
+    const bool register_escape = !HasLeftLoomShortcut();
+#endif
+    if (register_escape) {
+      focus_manager->RegisterAccelerator(
+          ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE),
+          ui::AcceleratorManager::kNormalPriority, this);
+    }
+  }
+#endif
+
+#if BUILDFLAG(IS_MAC)
+  if (notifiers_) {
+    focus_manager->RegisterAccelerator(
+        ui::Accelerator(ui::VKEY_DOWN, ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN),
+        ui::AcceleratorManager::kNormalPriority, this);
+  }
   if (composer_bar_) {
     focus_manager->RegisterAccelerator(
         ui::Accelerator(ui::VKEY_K, ui::EF_COMMAND_DOWN),

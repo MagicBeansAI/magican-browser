@@ -13,6 +13,10 @@
 #include "v8/include/v8-forward.h"
 #include "v8/include/v8-persistent-handle.h"
 
+namespace base {
+class Value;
+}
+
 namespace gin {
 class Arguments;
 }
@@ -33,11 +37,13 @@ class NotifiersBindings final : public content::RenderFrameObserver,
   void DidFinishLoad() override;
   void OnDestruct() override;
   void OnGeometry(mojom::NotifiersGeometryPtr geometry) override;
+  void OnCommand(mojom::NotifiersCommand command, int32_t anchor_x) override;
 
   void Reset();
   void Probe();
   void Install(bool admitted);
   void Invoke(gin::Arguments* args);
+  void Emit(base::Value event);
 
   bool installed_ = false;
   mojo::Remote<mojom::NotifiersHost> host_;

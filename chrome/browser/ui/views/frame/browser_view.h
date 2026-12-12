@@ -295,6 +295,8 @@ class BrowserView : public BrowserWindow,
     kCannotShowNow,
   };
   LeftLoomFocusResult FocusLeftLoom();
+  bool HasNotifiersOverlay() const;
+  bool OpenThisPageNotifiers(const gfx::Rect& anchor_in_screen);
   static bool ShouldUseLoomFallback(LeftLoomFocusResult result);
   bool IsLeftLoomRailReserved() const override;
   bool HasLeftLoomShortcut() const { return left_loom_coordinator_ != nullptr; }

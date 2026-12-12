@@ -12,8 +12,15 @@ struct NotifiersGeometry {
   bool presentation;
 };
 
+enum NotifiersCommand {
+  kOpenThisPage,
+  kOpenUrgent,
+  kDismiss,
+};
+
 interface NotifiersClient {
   OnGeometry(NotifiersGeometry geometry);
+  OnCommand(NotifiersCommand command, int32 anchor_x);
 };
 
 interface NotifiersHost {

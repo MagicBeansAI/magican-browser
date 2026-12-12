@@ -25,6 +25,7 @@
 #include "third_party/skia/include/core/SkPathBuilder.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/gfx/geometry/insets.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/view_targeter.h"
 #include "url/gurl.h"
 
@@ -109,6 +110,8 @@ class NotifiersDocument
     client_.Bind(std::move(client));
     geometry_subscription_ = view_->ObserveGeometry(base::BindRepeating(
         &NotifiersDocument::NotifyGeometry, base::Unretained(this)));
+    command_subscription_ = view_->ObserveCommands(base::BindRepeating(
+        &NotifiersDocument::NotifyCommand, base::Unretained(this)));
     NotifyGeometry();
   }
 
@@ -141,9 +144,16 @@ class NotifiersDocument
     }
   }
 
+  void NotifyCommand(mojom::NotifiersCommand command, int anchor_x) {
+    if (client_.is_bound() && IsCurrent()) {
+      client_->OnCommand(command, anchor_x);
+    }
+  }
+
   const base::WeakPtr<MagicanNotifiersView> view_;
   mojo::Remote<mojom::NotifiersClient> client_;
   base::CallbackListSubscription geometry_subscription_;
+  base::CallbackListSubscription command_subscription_;
 };
 
 }  // namespace
@@ -218,6 +228,32 @@ base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(
   return geometry_observers_.Add(std::move(cb));
 }
 
+base::CallbackListSubscription MagicanNotifiersView::ObserveCommands(
+    base::RepeatingCallback<void(mojom::NotifiersCommand, int)> cb) {
+  return command_observers_.Add(std::move(cb));
+}
+
+bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
+                                       int anchor_x) {
+  if (command_observers_.empty() || presentation_ || pending_navigation_ ||
+      bounds().IsEmpty()) {
+    return false;
+  }
+  focus_on_report_ = command != mojom::NotifiersCommand::kDismiss;
+  if (focus_on_report_ && GetFocusManager()) {
+    auto* focused = GetFocusManager()->GetFocusedView();
+    if (!focused || !Contains(focused)) {
+      return_focus_.SetView(focused);
+    }
+  }
+  command_observers_.Notify(command, std::clamp(anchor_x, 0, width()));
+  if (!focus_on_report_ && return_focus_.view()) {
+    return_focus_.view()->RequestFocus();
+    return_focus_.SetView(nullptr);
+  }
+  return true;
+}
+
 bool MagicanNotifiersView::CanBind(
     const content::RenderFrameHost& frame) const {
   return !pending_navigation_ && web_contents() &&
@@ -257,6 +293,9 @@ bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
   }
   hit_regions_ = std::move(clipped);
   SetVisible(!hit_regions_.empty());
+  if (std::exchange(focus_on_report_, false) && GetVisible()) {
+    RequestFocus();
+  }
   return true;
 }
 
@@ -295,6 +334,8 @@ void MagicanNotifiersView::PrimaryMainFrameRenderProcessGone(
 
 void MagicanNotifiersView::ResetHitRegions() {
   ++revision_;
+  focus_on_report_ = false;
+  return_focus_.SetView(nullptr);
   hit_regions_.clear();
   SetVisible(false);
   geometry_observers_.Notify();

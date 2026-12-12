@@ -11,6 +11,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/magican/notifiers.mojom.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "content/public/browser/web_contents.h"
@@ -81,7 +82,14 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
           });
         }
         if (!window.magican?.notifiers) return false;
+        window.notifiersCommand = new Promise(resolve => {
+          window.resolveNotifiersCommand = resolve;
+        });
         window.magican.notifiers.subscribe(state => {
+          if (state.type === 'command') {
+            window.resolveNotifiersCommand(state.command + ':' + state.anchorX);
+            return;
+          }
           window.magican.notifiers.setHitRegions(state.revision, [
             {x: 500, y: 0, width: 36, height: 36},
             {x: 550, y: 0, width: 36, height: 36},
@@ -94,5 +102,10 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   EXPECT_TRUE(overlay.HitTestPoint(gfx::Point(510, 10)));
   EXPECT_FALSE(overlay.HitTestPoint(gfx::Point(540, 10)));
   EXPECT_TRUE(overlay.HitTestPoint(gfx::Point(560, 10)));
+
+  ASSERT_TRUE(overlay.SendCommand(
+      magican::mojom::NotifiersCommand::kOpenThisPage, 600));
+  EXPECT_EQ("openThisPage:600",
+            content::EvalJs(contents, "window.notifiersCommand"));
 }
 #endif
