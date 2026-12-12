@@ -567,6 +567,7 @@ source_set("vertical_tab_strip_region_view") {
     "//chrome/browser/ui/tabs:features",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/views/animations",
+    "//chrome/browser/ui/views/tabs:purpose_chips",
     "//chrome/browser/ui/views/tabs/common:impl",
     "//chrome/browser/ui/views/tabs/organizer",
     "//chrome/browser/ui/web_applications",
@@ -2462,6 +2463,7 @@ source_set("browser_tests") {
     sources += [ "browser_frame_view_mac_browsertest.mm" ]
     deps += [
       ":browser_frame_view_mac",
+      "//chrome/browser/magican/startup",
       "//chrome/browser/ui:browser_commands_mac",
       "//ui/base:test_support",
       "//ui/compositor",

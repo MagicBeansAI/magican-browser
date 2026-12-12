@@ -110,6 +110,10 @@ class BrowserInitState {
   const std::string& magican_workspace_restore_hint() const {
     return browser_window_create_params_.magican_workspace_restore_hint;
   }
+  bool RequiresMagicanWorkspaceSession() const {
+    return magican_workspace().has_value() ||
+           !magican_workspace_restore_hint().empty();
+  }
 
   const std::string& magican_workspace_restore_reference() const {
     return browser_window_create_params_.magican_workspace_restore_reference;

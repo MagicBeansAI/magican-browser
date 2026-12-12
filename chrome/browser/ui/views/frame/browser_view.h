@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_FRAME_BROWSER_VIEW_H_
 #define CHROME_BROWSER_UI_VIEWS_FRAME_BROWSER_VIEW_H_
 
+#include <stdint.h>
+
 #include <map>
 #include <memory>
 #include <optional>
@@ -116,6 +118,7 @@ class MagicanNotifiersView;
 class LeftLoomCoordinator;
 enum class LeftLoomDocumentEvent;
 namespace em {
+class EmTabHelper;
 class MagicanSelectionControls;
 }
 }
@@ -983,11 +986,16 @@ class BrowserView : public BrowserWindow,
   void ShowComposerPageInfo();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void UpdateNotifiersLayout();
+  magican::em::EmTabHelper* ActiveNotifiersEar() const;
   void WatchNotifiersCapture();
   void UpdateNotifiersCapture();
 #endif
 #endif
   void OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent event);
+#if BUILDFLAG(IS_MAC)
+  void OnMagicanStartupStateChanged(uintptr_t profile_key, bool auth_lost);
+  void UpdateMagicanAccountChrome();
+#endif
   bool DismissLeftRailPeekForEscape();
   void ApplyLeftLoomDefault(const GURL& active_url);
   bool RestoreLeftLoomDock();
@@ -1315,6 +1323,7 @@ class BrowserView : public BrowserWindow,
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
   base::CallbackListSubscription notifiers_capture_subscription_;
+  base::CallbackListSubscription notifiers_ear_prefs_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;
   std::unique_ptr<ComposerSplitMotion> composer_split_motion_;
@@ -1341,6 +1350,10 @@ class BrowserView : public BrowserWindow,
   std::optional<int> left_loom_resize_start_;
   bool left_loom_dock_chosen_ = false;
   bool left_loom_lite_mode_ = false;
+#if BUILDFLAG(IS_MAC)
+  uint64_t magican_startup_listener_ = 0;
+  bool magican_account_chrome_hidden_ = false;
+#endif
   raw_ptr<VerticalTabStripBackgroundBlurBackdrop>
       vertical_tab_strip_background_blur_backdrop_ = nullptr;
 

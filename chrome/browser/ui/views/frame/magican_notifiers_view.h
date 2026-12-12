@@ -15,7 +15,7 @@
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
-#include "chrome/common/magican/notifiers.mojom-forward.h"
+#include "chrome/common/magican/notifiers.mojom.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/gfx/geometry/rect.h"
@@ -48,7 +48,8 @@ class MagicanNotifiersView : public views::WebView,
   METADATA_HEADER(MagicanNotifiersView, views::WebView)
 
  public:
-  explicit MagicanNotifiersView(content::BrowserContext* context);
+  MagicanNotifiersView(content::BrowserContext* context,
+                       bool profile_publishers_allowed);
   ~MagicanNotifiersView() override;
 
   void Load();
@@ -56,7 +57,16 @@ class MagicanNotifiersView : public views::WebView,
                    int window_height,
                    bool presentation);
   void InvalidatePage();
-  void SetEarListening(bool listening);
+  void SetEarListening(
+      bool listening,
+      mojom::NotifiersEarLoudness loudness = mojom::NotifiersEarLoudness::kGraded);
+  void SetEarControls(
+      base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_loudness,
+      base::RepeatingClosure pause);
+  void SetEarLoudness(content::RenderFrameHost& frame,
+                      uint32_t revision,
+                      mojom::NotifiersEarLoudness loudness);
+  void PauseEar(content::RenderFrameHost& frame, uint32_t revision);
   void SetOpenReaderCallback(base::RepeatingCallback<bool()> callback);
   void OpenReader(uint32_t revision);
   void SetOpenPageInfoCallback(base::RepeatingCallback<bool()> callback);
@@ -66,6 +76,7 @@ class MagicanNotifiersView : public views::WebView,
                    uint32_t revision,
                    std::string_view path);
   bool CanBind(const content::RenderFrameHost& frame) const;
+  bool profile_publishers_allowed() const { return profile_publishers_allowed_; }
   uint32_t revision() const { return revision_; }
   mojom::NotifiersGeometryPtr GetGeometry() const;
   base::CallbackListSubscription ObserveGeometry(base::RepeatingClosure cb);
@@ -90,12 +101,18 @@ class MagicanNotifiersView : public views::WebView,
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
   void ResetHitRegions();
+  bool CanControlEar(const content::RenderFrameHost& frame,
+                     uint32_t revision) const;
   void OpenPageUtility(uint32_t revision,
                        const base::RepeatingCallback<bool()>& open);
 
+  const bool profile_publishers_allowed_;
   uint32_t revision_ = 0;
   bool presentation_ = false;
   bool ear_listening_ = false;
+  mojom::NotifiersEarLoudness ear_loudness_ = mojom::NotifiersEarLoudness::kGraded;
+  base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_ear_loudness_;
+  base::RepeatingClosure pause_ear_;
   bool focus_on_report_ = false;
   int max_dropdown_height_ = 0;
   std::optional<int64_t> pending_navigation_;
