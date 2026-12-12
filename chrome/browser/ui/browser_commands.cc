@@ -546,10 +546,14 @@ BrowserWindowInterface* CreateNewBrowser(BrowserWindowInterface* browser,
 #if BUILDFLAG(IS_MAC)
   const auto* source_init = BrowserInitState::From(browser);
   if (source_init && !source_init->magican_workspace_restore_hint().empty()) {
-    // A synchronous tab transfer can carry the workspace hint. Only a fresh
-    // workspace session can authorize packaged documents in the new window.
+    // Copy the inert identity, never the source window's live session.
+    // Restore checks the destination profile and mints its own session.
     params.magican_workspace_restore_hint =
         source_init->magican_workspace_restore_hint();
+    if (source_init->magican_workspace_restore_identity()) {
+      params.magican_workspace_restore_reference =
+          source_init->magican_workspace_restore_reference();
+    }
     params.should_trigger_session_restore = false;
   }
 #endif
