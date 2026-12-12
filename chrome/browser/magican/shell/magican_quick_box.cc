@@ -353,6 +353,7 @@ bool MagicanQuickBox::ShowBox() {
     if (IsShowing()) {
       if (composer_dismiss_timer_.IsRunning()) {
         composer_dismiss_timer_.Stop();
+        ApplyBounds();
         AnimateComposer(/*opening=*/true);
 #if BUILDFLAG(IS_MAC)
         composer_pointer_timer_.Start(FROM_HERE, base::Milliseconds(16), this,
@@ -1301,6 +1302,7 @@ void MagicanQuickBox::OnComposerRegions(
 void MagicanQuickBox::UpdateComposerPointer() {
 #if BUILDFLAG(IS_MAC)
   if (!composer_mode_ || !IsShowing() || FileChooserBlocksHide() ||
+      composer_dismiss_timer_.IsRunning() ||
       (web_contents_ && composer::IsComposerMenuShowing(*web_contents_))) {
     return;
   }
@@ -1355,7 +1357,10 @@ int MagicanQuickBox::ComposerTargetWidth() const {
 }
 
 void MagicanQuickBox::ApplyBounds() {
-  if (!widget_ || widget_->IsClosed() || FileChooserBlocksHide()) {
+  // Keep the fading window fixed. The latest envelope is still recorded and
+  // will be applied if the person reopens the panel.
+  if (!widget_ || widget_->IsClosed() || FileChooserBlocksHide() ||
+      composer_dismiss_timer_.IsRunning()) {
     return;
   }
   const gfx::Rect bounds = ComputeBounds();
