@@ -779,12 +779,13 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
     focus_before_peek_.SetView(view_->GetFocusManager()->GetFocusedView());
   }
 
-  void OpenLoomPeek() {
-    if (!view_->left_loom_rail_->GetVisible() ||
-        view_->left_loom_rail_->width() !=
-            magican::LeftLoomCoordinator::kFoldedWidth ||
+  bool OpenLoomPeek(bool allow_unreserved = false) {
+    const auto& rail = *view_->left_loom_rail_;
+    if ((!rail.GetVisible() && !allow_unreserved) ||
+        (rail.GetVisible() &&
+         rail.width() != magican::LeftLoomCoordinator::kFoldedWidth) ||
         view_->left_loom_coordinator_->IsThreadOnLeft()) {
-      return;
+      return false;
     }
     if (auto* tabs = view_->vertical_tab_strip_region_view_.get();
         tabs && tabs->GetVisible()) {
@@ -795,6 +796,7 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
     }
     RememberPeekFocus();
     SetPeek(true);
+    return true;
   }
 
   bool Dismiss(bool restore_focus, bool for_dock_change = false) {
@@ -2159,6 +2161,7 @@ void BrowserView::OnLeftLoomDocumentEvent(
     magican::LeftLoomDocumentEvent event) {
   using Event = magican::LeftLoomDocumentEvent;
   using Loom = magican::LeftLoomCoordinator;
+  const bool had_ready_loom = HasReadyLeftLoom();
   auto* controller = tabs::VerticalTabStripStateController::From(browser_);
   switch (event) {
     case Event::kLiteDisplayMode:
@@ -2250,6 +2253,11 @@ void BrowserView::OnLeftLoomDocumentEvent(
     }
   }
   UpdateLeftLoomTabCollapse();
+  if (had_ready_loom != HasReadyLeftLoom()) {
+    if (auto* bar = GetLocationBarView()) {
+      bar->InvalidateLayout();
+    }
+  }
   InvalidateLayout();
 }
 
@@ -2377,7 +2385,25 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
     return LeftLoomFocusResult::kCannotShowNow;
   }
   if (!IsLeftLoomRailReserved()) {
-    return LeftLoomFocusResult::kNoReservedRail;
+    if (left_loom_coordinator_->IsLoomPeeking() &&
+        left_loom_rail_->GetVisible()) {
+      left_loom_rail_->RequestFocus();
+      return LeftLoomFocusResult::kShown;
+    }
+    auto* widget = GetWidget();
+    if (IsFullscreen() || !widget || !left_loom_input_ ||
+        !left_loom_input_->OpenLoomPeek(/*allow_unreserved=*/true)) {
+      return LeftLoomFocusResult::kCannotShowNow;
+    }
+    // Apply the first overlay frame before requesting keyboard focus on a
+    // WebView that was hidden because it had no reservation.
+    widget->LayoutRootViewIfNecessary();
+    if (!left_loom_rail_->GetVisible()) {
+      left_loom_input_->Dismiss(/*restore_focus=*/false);
+      return LeftLoomFocusResult::kCannotShowNow;
+    }
+    left_loom_rail_->RequestFocus();
+    return LeftLoomFocusResult::kShown;
   }
   if (IsMagicanPanelOnLeft() && left_loom_move_panel_->GetVisible()) {
     left_loom_move_panel_->RequestFocus();
@@ -2397,8 +2423,7 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
 
 // static
 bool BrowserView::ShouldUseLoomFallback(LeftLoomFocusResult result) {
-  return result == LeftLoomFocusResult::kHostUnavailable ||
-         result == LeftLoomFocusResult::kNoReservedRail;
+  return result == LeftLoomFocusResult::kHostUnavailable;
 }
 
 bool BrowserView::CanReplyFromComposer(
@@ -2414,8 +2439,13 @@ bool BrowserView::CanReplyFromComposer(
 bool BrowserView::IsLeftLoomRailReserved() const {
   // A loading placeholder reserves geometry only. Callers can still offer
   // their fallback controls until the Loom document is available.
-  return left_loom_rail_ && left_loom_coordinator_->loom_available() &&
+  return HasReadyLeftLoom() && left_loom_coordinator_->has_reserved_width() &&
          left_loom_rail_->GetVisible();
+}
+
+bool BrowserView::HasReadyLeftLoom() const {
+  return left_loom_rail_ && left_loom_coordinator_ &&
+         left_loom_coordinator_->loom_available();
 }
 
 void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {

@@ -1073,7 +1073,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
-                       ToolbarDoorsFollowsTheLeftLoomReservation) {
+                       ToolbarDoorsFollowsLeftLoomReadiness) {
   gfx::ScopedAnimationDurationScaleMode disable(
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
   auto* view = browser_view();
@@ -1101,22 +1101,21 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   // but can consume the rail budget alongside the tabs when the window narrows.
   widget->SetBounds(gfx::Rect(10, 10, 850, 850));
   ASSERT_TRUE(base::test::RunUntil([&] {
-    return !view->IsLeftLoomRailReserved() && doors_button->GetVisible();
+    return !view->IsLeftLoomRailReserved() && !doors_button->GetVisible();
   }));
   auto* focus_manager = view->GetFocusManager();
+  const auto narrow_bounds = PageAndThreadBounds();
   EXPECT_TRUE(focus_manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
-  auto* doors = DoorsHost::GetForTesting(browser());
-  ASSERT_TRUE(doors);
-  auto* contents = doors->web_contents_for_testing();
-  ASSERT_TRUE(contents);
-  ASSERT_TRUE(content::WaitForLoadStop(contents));
-  ASSERT_TRUE(content::ExecJs(contents, "location.assign('#focus-loom');"));
   ASSERT_TRUE(base::test::RunUntil([&] {
-    return !DoorsHost::GetForTesting(browser()) &&
-           MagicanSidePanelCoordinator::From(browser())
-                   ->CommittedPanelUrlForTesting()
-                   .path() == "/loom";
+    return loom()->GetVisible() &&
+           loom()->Contains(focus_manager->GetFocusedView());
   }));
+  EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
+  EXPECT_FALSE(view->IsLeftLoomRailReserved());
+  EXPECT_EQ(narrow_bounds, PageAndThreadBounds());
+  EXPECT_TRUE(focus_manager->ProcessAccelerator(
+      ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE)));
+  ASSERT_TRUE(base::test::RunUntil([&] { return !loom()->GetVisible(); }));
 
   widget->SetBounds(wide);
   ASSERT_TRUE(base::test::RunUntil([&] {
