@@ -2138,7 +2138,7 @@ void BrowserView::OnLeftLoomDocumentEvent(
           (controller && controller->IsResizing())) {
         return;
       }
-      const bool was_open = left_loom_coordinator_->loom_open();
+      const bool was_open = left_loom_coordinator_->IsLoomDocked();
       const bool panel_on_left = IsMagicanPanelOnLeft();
       const bool expand =
           event == Event::kExpand ||
@@ -2165,7 +2165,7 @@ void BrowserView::OnLeftLoomDocumentEvent(
       left_loom_coordinator_->RequestLoomExpansion(expand);
       RememberLeftLoomDock();
       if (left_loom_input_ && !left_loom_resize_start_ &&
-          left_loom_coordinator_->loom_open() != was_open) {
+          left_loom_coordinator_->IsLoomDocked() != was_open) {
         left_loom_input_->AnimateDockFrom(dock_width);
       }
       break;
@@ -2370,29 +2370,27 @@ void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
 }
 
 void BrowserView::UpdateLeftLoomTabCollapse() {
-  using Loom = magican::LeftLoomCoordinator;
-  if (left_loom_rail_) {
-    const bool docked = left_loom_coordinator_->loom_open() &&
-                        !left_loom_coordinator_->IsThreadOnLeft();
-    magican::SetLeftLoomDocumentDocked(*left_loom_rail_, docked);
+  auto* controller = tabs::VerticalTabStripStateController::From(browser_);
+  if (controller) {
+    left_loom_coordinator_->SetTabsEnabled(
+        controller->ShouldDisplayVerticalTabs(),
+        controller->GetPreferredCollapsed());
   }
-  if (auto* controller = tabs::VerticalTabStripStateController::From(browser_)) {
-    const bool vertical_tabs = controller->ShouldDisplayVerticalTabs();
-    left_loom_coordinator_->SetTabsEnabled(vertical_tabs,
-                                           controller->GetPreferredCollapsed());
-    const int side_panel_width =
-        side_panel_->GetVisible() ? side_panel_->GetPreferredSize().width() : 0;
-    const bool fold_for_space =
-        left_loom_coordinator_->loom_available() &&
-        left_loom_coordinator_->tabs_open() && vertical_tabs &&
-        !controller->IsResizing() && !TabDragController::IsActive() &&
-        width() > 0 &&
-        width() < side_panel_width + Loom::kPreferredPageWidth +
-                      Loom::kFoldedWidth +
-                      tabs::kVerticalTabStripUncollapsedMinWidth;
+  const int side_panel_width = side_panel_ && side_panel_->GetVisible()
+                                   ? side_panel_->GetPreferredSize().width()
+                                   : 0;
+  const int available = width() - side_panel_width;
+  left_loom_coordinator_->UpdatePageBudget(
+      available, tabs::kVerticalTabStripCollapsedWidth,
+      tabs::kVerticalTabStripUncollapsedMaxWidth);
+  if (left_loom_rail_) {
+    magican::SetLeftLoomDocumentDocked(*left_loom_rail_,
+                                       left_loom_coordinator_->IsLoomDocked());
+  }
+  if (controller) {
     controller->SetCompanionRailCollapsed(
-        !IsFullscreen() &&
-        (left_loom_coordinator_->ShouldFoldTabs() || fold_for_space));
+        (!IsFullscreen() || IsToolbarVisible()) &&
+        left_loom_coordinator_->ShouldFoldTabs());
   }
 }
 
@@ -7564,6 +7562,14 @@ void BrowserView::OnWillChangeFocus(View* focused_before, View* focused_now) {
   UpdateAccessibleNameForRootView();
 }
 void BrowserView::OnDidChangeFocus(View* focused_before, View* focused_now) {
+  if (focused_now && left_loom_coordinator_) {
+    if (left_loom_rail_ && left_loom_rail_->Contains(focused_now)) {
+      left_loom_coordinator_->RecordRailFocus(/*loom=*/true);
+    } else if (vertical_tab_strip_region_view_ &&
+               vertical_tab_strip_region_view_->Contains(focused_now)) {
+      left_loom_coordinator_->RecordRailFocus(/*loom=*/false);
+    }
+  }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (composer_bar_ && toolbar_ && toolbar_->CanUseComposer() &&
       focused_now != composer_bar_ &&

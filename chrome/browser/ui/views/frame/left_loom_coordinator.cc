@@ -15,6 +15,7 @@ LeftLoomCoordinator::~LeftLoomCoordinator() = default;
 void LeftLoomCoordinator::SetTabsEnabled(bool enabled,
                                         bool tabs_prefer_collapsed) {
   if (tabs_enabled_ != enabled) {
+    budget_dock_.reset();
     tabs_enabled_ = enabled;
     tabs_open_ = enabled && !tabs_prefer_collapsed;
   }
@@ -23,6 +24,7 @@ void LeftLoomCoordinator::SetTabsEnabled(bool enabled,
 void LeftLoomCoordinator::SetLoomAvailable(bool available,
                                           bool tabs_prefer_collapsed) {
   if (loom_available_ != available) {
+    budget_dock_.reset();
     loom_available_ = available;
     loom_open_ = false;
     if (!available) {
@@ -32,14 +34,24 @@ void LeftLoomCoordinator::SetLoomAvailable(bool available,
 }
 
 void LeftLoomCoordinator::RequestTabsCollapse(bool collapse) {
-  if (tabs_enabled_) {
+  if (tabs_enabled_ &&
+      (tabs_open_ == collapse || (!collapse && ShouldFoldTabs()))) {
     tabs_open_ = !collapse;
+    budget_dock_.reset();
+    if (tabs_open_) {
+      prefer_loom_for_space_ = false;
+    }
   }
 }
 
 void LeftLoomCoordinator::RequestLoomExpansion(bool expanded) {
-  if (loom_available_) {
+  if (loom_available_ &&
+      (loom_open_ != expanded || (expanded && !IsLoomDocked()))) {
     loom_open_ = expanded;
+    budget_dock_.reset();
+    if (loom_open_) {
+      prefer_loom_for_space_ = true;
+    }
   }
 }
 
@@ -62,8 +74,14 @@ bool LeftLoomCoordinator::RestoreDock(std::string_view choice) {
       choice != "none") {
     return false;
   }
-  loom_open_ = choice == "loom" || choice == "both";
-  tabs_open_ = tabs_enabled_ && (choice == "tabs" || choice == "both");
+  const bool restore_loom = choice == "loom" || choice == "both";
+  const bool restore_tabs =
+      tabs_enabled_ && (choice == "tabs" || choice == "both");
+  if (restore_loom != loom_open_ || restore_tabs != tabs_open_) {
+    budget_dock_.reset();
+  }
+  loom_open_ = restore_loom;
+  tabs_open_ = restore_tabs;
   return true;
 }
 
@@ -81,6 +99,59 @@ const char* LeftLoomCoordinator::DockForSession() const {
   return "none";
 }
 
+bool LeftLoomCoordinator::ShouldFoldTabs() const {
+  const Dock effective = budget_dock_.value_or(dock());
+  return loom_available_ && tabs_enabled_ && effective != Dock::kTabs &&
+         effective != Dock::kBoth;
+}
+
+bool LeftLoomCoordinator::IsLoomDocked() const {
+  const Dock effective = budget_dock_.value_or(dock());
+  return !thread_on_left_ &&
+         (effective == Dock::kLoom || effective == Dock::kBoth);
+}
+
+void LeftLoomCoordinator::UpdatePageBudget(int available_width,
+                                           int folded_tabs_width,
+                                           int maximum_tabs_width) {
+  if (!loom_available_ || available_width <= 0) {
+    return;
+  }
+  const bool wants_loom = loom_open_ && !thread_on_left_;
+  const bool wants_tabs = tabs_open_ && tabs_enabled_;
+  const int folded_rails =
+      kFoldedWidth +
+      (tabs_enabled_ ? folded_tabs_width + kCompanionRailGap : 0);
+  const int base_width = kPreferredPageWidth + folded_rails;
+  const int loom_delta = kMaxOpenWidth - kFoldedWidth;
+  const int tabs_delta = maximum_tabs_width - folded_tabs_width;
+  const Dock previous = budget_dock_.value_or(dock());
+  const auto fits = [&](int threshold, bool already_docked) {
+    return available_width >=
+           threshold +
+               (budget_dock_ && !already_docked ? kPageBudgetReturnMargin : 0);
+  };
+  if (wants_loom && wants_tabs &&
+      fits(base_width + loom_delta + tabs_delta, previous == Dock::kBoth)) {
+    budget_dock_ = Dock::kBoth;
+    return;
+  }
+  const bool loom_fits =
+      wants_loom && fits(base_width + loom_delta,
+                         previous == Dock::kLoom || previous == Dock::kBoth);
+  const bool tabs_fit =
+      wants_tabs && fits(base_width + tabs_delta,
+                         previous == Dock::kTabs || previous == Dock::kBoth);
+  // Keep the surviving rail while expanding. At the first fold, prefer the
+  // most recently used rail, if it still fits.
+  if (loom_fits && (!tabs_fit || previous == Dock::kLoom ||
+                    (previous != Dock::kTabs && prefer_loom_for_space_))) {
+    budget_dock_ = Dock::kLoom;
+  } else {
+    budget_dock_ = tabs_fit ? Dock::kTabs : Dock::kNone;
+  }
+}
+
 int LeftLoomCoordinator::ReservedWidth(int width_after_tabs_and_side_panel,
                                        int minimum_page_width) const {
   if ((!loom_available_ && !loom_loading_) ||
@@ -96,8 +167,8 @@ int LeftLoomCoordinator::ReservedWidth(int width_after_tabs_and_side_panel,
 
   const int available = width_after_tabs_and_side_panel -
                         std::max(minimum_page_width, kPreferredPageWidth);
-  const int dock_width = loom_open_ && available >= kMinOpenWidth
-                             ? std::min(available, preferred_width_)
+  const int dock_width = IsLoomDocked() && available >= kMaxOpenWidth
+                             ? preferred_width_
                              : kFoldedWidth;
   const int animated = static_cast<int>(
       std::lround(std::lerp(static_cast<double>(dock_start_width_),
