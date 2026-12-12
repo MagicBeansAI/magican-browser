@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -79,6 +80,51 @@ void DetachWindow(const base::UnguessableToken& key, BrowserWindowInterface*) {
   WindowCloseSubscriptions().erase(key);
 }
 
+bool ProfileDirectoryAvailable(const base::DictValue& mappings,
+                               std::string_view key,
+                               std::string_view directory) {
+  if (const auto* existing = mappings.Find(key);
+      existing &&
+      (!existing->is_string() || existing->GetString() != directory)) {
+    return false;
+  }
+  return std::ranges::none_of(mappings, [&](const auto& entry) {
+    return entry.first != key && entry.second.is_string() &&
+           entry.second.GetString() == directory;
+  });
+}
+
+bool MatchesCurrentWorkspaceProfile(Profile* profile,
+                                    const WorkspaceRoster& roster,
+                                    const WorkspaceRow& workspace) {
+  if (!IsEligibleProfile(profile) || !g_browser_process ||
+      !g_browser_process->local_state() ||
+      !g_browser_process->profile_manager()) {
+    return false;
+  }
+  auto* manager = g_browser_process->profile_manager();
+  const auto& path = profile->GetPath();
+  const bool personal = workspace.sign_in_set == "personal";
+  const bool dedicated_set = !personal;
+  if (path.DirName() != manager->user_data_dir() ||
+      (personal && path != roster.login_owner.path)) {
+    return false;
+  }
+  const auto* attributes =
+      manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path);
+  if (!attributes || attributes->IsSigninRequired() ||
+      attributes->IsMagicanSignInSet() != dedicated_set) {
+    return false;
+  }
+  const auto& mappings = g_browser_process->local_state()->GetDict(
+      prefs::kMagicanWorkspaceProfiles);
+  const auto key =
+      base::StrCat({roster.login_scope.principal, "/", workspace.sign_in_set});
+  return mappings.contains(key) &&
+         ProfileDirectoryAvailable(mappings, key,
+                                   path.BaseName().AsUTF8Unsafe());
+}
+
 bool FocusOpenWorkspace(const WorkspaceRoster& roster,
                         const WorkspaceRow& target) {
   BrowserWindowInterface* candidate = nullptr;
@@ -93,6 +139,8 @@ bool FocusOpenWorkspace(const WorkspaceRoster& roster,
             session->workspace().id == target.id &&
             session->workspace().sign_in_set == target.sign_in_set &&
             session->workspace().generation == target.generation &&
+            MatchesCurrentWorkspaceProfile(browser->GetProfile(), roster,
+                                           target) &&
             !browser->IsDeleteScheduled() && browser->GetWindow()) {
           candidate = browser;
           return false;
@@ -135,9 +183,14 @@ void CreateWorkspaceWindow(
              base::UnguessableToken key, base::ScopedClosureRunner finish,
              BrowserWindowInterface* browser) {
             const bool has_session = !key.is_empty();
+            auto issued = has_session && browser
+                              ? startup::WorkspaceSessionForWindow(*browser)
+                              : nullptr;
             if (!browser || !source || source->IsDeleteScheduled() ||
                 (has_session &&
-                 !startup::WorkspaceSessionForWindow(*browser))) {
+                 (!issued || !MatchesCurrentWorkspaceProfile(
+                                 browser->GetProfile(), issued->roster(),
+                                 issued->workspace())))) {
               if (has_session) {
                 startup::ForgetWorkspaceWindowSession(key);
               }
@@ -173,7 +226,8 @@ void FinishWorkspaceLaunch(
   }
   auto* profile =
       g_browser_process->profile_manager()->GetProfileByPath(target_path);
-  if (!IsEligibleProfile(profile) ||
+  if (!MatchesCurrentWorkspaceProfile(profile, session->roster(),
+                                      session->workspace()) ||
       FocusOpenWorkspace(session->roster(), session->workspace())) {
     return;
   }
@@ -191,7 +245,11 @@ void FinishNewWorkspaceWindow(
     return;
   }
   if (startup::WorkspaceSessionForWindow(*source) != source_session ||
-      (issued_session && !issued_session->current())) {
+      (issued_session &&
+       (!issued_session->current() ||
+        !MatchesCurrentWorkspaceProfile(source->GetProfile(),
+                                        issued_session->roster(),
+                                        issued_session->workspace())))) {
     issued_session.reset();
   }
   CreateWorkspaceWindow(*source, *source->GetProfile(),
@@ -205,7 +263,11 @@ void OnProfileReady(base::WeakPtr<BrowserWindowInterface> source,
                     base::FilePath expected_path,
                     base::ScopedClosureRunner finish,
                     Profile* profile) {
-  if (!source || !roster.ticket.current() || !IsEligibleProfile(profile) ||
+  const auto row =
+      std::ranges::find(roster.rows, workspace_id, &WorkspaceRow::id);
+  if (!source || source->IsDeleteScheduled() || !roster.ticket.current() ||
+      row == roster.rows.end() ||
+      !MatchesCurrentWorkspaceProfile(profile, roster, *row) ||
       expected_path != profile->GetPath()) {
     return;
   }
@@ -246,7 +308,11 @@ void StoreNewSignInProfile(std::string key,
   auto* entry = g_browser_process->profile_manager()
                     ->GetProfileAttributesStorage()
                     .GetProfileAttributesWithPath(path);
-  if (!entry || entry->IsSigninRequired()) {
+  const auto directory = path.BaseName().AsUTF8Unsafe();
+  if (!entry || entry->IsSigninRequired() ||
+      !ProfileDirectoryAvailable(
+          local_state->GetDict(prefs::kMagicanWorkspaceProfiles), key,
+          directory)) {
     NotifySignInProfileReady(key, nullptr);
     return;
   }
@@ -254,7 +320,7 @@ void StoreNewSignInProfile(std::string key,
   {
     ScopedDictPrefUpdate mappings(local_state,
                                   prefs::kMagicanWorkspaceProfiles);
-    mappings->Set(key, path.BaseName().AsUTF8Unsafe());
+    mappings->Set(key, directory);
   }
   // Record the mapping before exposing the profile to site sign-ins.
   local_state->CommitPendingWrite(base::BindOnce(
@@ -330,10 +396,7 @@ void ResolveSignInProfile(BrowserWindowInterface& source,
     creating = true;
   }
   if (path.DirName() != manager->user_data_dir() ||
-      std::ranges::any_of(mappings, [&](const auto& item) {
-        return item.first != key && item.second.is_string() &&
-               item.second.GetString() == path.BaseName().AsUTF8Unsafe();
-      })) {
+      !ProfileDirectoryAvailable(mappings, key, path.BaseName().AsUTF8Unsafe())) {
     return;
   }
   const auto source_window = source.GetWeakPtr();
