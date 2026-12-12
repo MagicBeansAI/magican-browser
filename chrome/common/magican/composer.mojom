@@ -179,6 +179,10 @@ interface ComposerClient {
   OnFeedConversation(string request_id, string session_id, string tab_revision,
                      string principal, string workspace, int64 expires_at_ms);
   OnFeedConversationCancelled(string request_id);
+  // A fixed draft selected in the owning Feed. FinishFeedConversation
+  // acknowledges either kind of draft handoff.
+  OnFeedQuickStart(string request_id, ComposerMode mode, string tab_revision,
+                  string principal, string workspace, int64 expires_at_ms);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged

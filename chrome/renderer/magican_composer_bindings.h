@@ -57,6 +57,12 @@ class ComposerBindings final : public content::RenderFrameObserver,
                           const std::string& workspace,
                           int64_t expires_at_ms) override;
   void OnFeedConversationCancelled(const std::string& request_id) override;
+  void OnFeedQuickStart(const std::string& request_id,
+                        mojom::ComposerMode mode,
+                        const std::string& tab_revision,
+                        const std::string& principal,
+                        const std::string& workspace,
+                        int64_t expires_at_ms) override;
 
   void Reset();
   void Probe();

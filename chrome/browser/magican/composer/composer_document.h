@@ -102,6 +102,9 @@ bool RequestComposerFocus(content::WebContents& contents,
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply);
+void OpenFeedQuickStart(content::RenderFrameHost& source,
+                        const std::string& mode,
+                        base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
 void BindComposer(content::RenderFrameHost* frame,
