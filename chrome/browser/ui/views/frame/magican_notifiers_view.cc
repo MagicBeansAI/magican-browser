@@ -12,7 +12,9 @@
 #include "base/functional/bind.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/self_deleting.h"
+#include "base/strings/strcat.h"
 #include "chrome/common/magican/notifiers.mojom.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
@@ -46,6 +48,26 @@ constexpr int kPresentationDotSize = 20;
 constexpr int kPresentationDotCorner = 40;
 constexpr size_t kMaxRegions = 12;
 constexpr int kCoordinateLimit = 32768;
+constexpr size_t kMaxAppPathBytes = 4096;
+
+GURL NotifierDestination(std::string_view path) {
+  if (path.size() > kMaxAppPathBytes ||
+      std::ranges::any_of(path, [](unsigned char c) {
+        return c <= ' ' || c == 0x7f || c == '\\';
+      })) {
+    return GURL();
+  }
+  const std::string_view route = path.substr(0, path.find_first_of("?#"));
+  constexpr std::string_view kDestinations[] = {
+      "/attention", "/coding-runs", "/feed", "/home", "/notes", "/vibe", "/work",
+  };
+  if (!std::ranges::contains(kDestinations, route)) {
+    return GURL();
+  }
+  const GURL url(base::StrCat({chrome::kPackagedMagicanUiOrigin, path}));
+  return chrome::IsPackagedMagicanUiUrl(url) && url.path() == route ? url
+                                                                  : GURL();
+}
 
 class NotifiersContents
     : public content::WebContentsUserData<NotifiersContents> {
@@ -150,6 +172,12 @@ class NotifiersDocument
   void OpenPageInfo(uint32_t revision) override {
     if (IsCurrent() && render_frame_host().ConsumeTransientUserActivation()) {
       view_->OpenPageInfo(revision);
+    }
+  }
+
+  void OpenAppPath(uint32_t revision, const std::string& path) override {
+    if (IsCurrent()) {
+      view_->OpenAppPath(render_frame_host(), revision, path);
     }
   }
 
@@ -309,6 +337,25 @@ void MagicanNotifiersView::SetOpenPageInfoCallback(
 
 void MagicanNotifiersView::OpenPageInfo(uint32_t revision) {
   OpenPageUtility(revision, open_page_info_);
+}
+
+void MagicanNotifiersView::SetOpenAppPathCallback(
+    base::RepeatingCallback<bool(const GURL&)> callback) {
+  open_app_path_ = std::move(callback);
+}
+
+void MagicanNotifiersView::OpenAppPath(content::RenderFrameHost& frame,
+                                       uint32_t revision,
+                                       std::string_view path) {
+  if (!CanBind(frame) || revision != revision_ || presentation_ || !IsDrawn() ||
+      !open_app_path_) {
+    return;
+  }
+  const GURL destination = NotifierDestination(path);
+  if (destination.is_valid() && frame.ConsumeTransientUserActivation() &&
+      open_app_path_.Run(destination)) {
+    DismissWithoutRestoringFocus();
+  }
 }
 
 void MagicanNotifiersView::OpenPageUtility(

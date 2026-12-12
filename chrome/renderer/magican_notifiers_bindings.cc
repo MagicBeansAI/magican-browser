@@ -49,6 +49,10 @@ constexpr char kInstall[] = R"js(
       openPageInfo(revision) {
         if (Number.isSafeInteger(revision)) invoke('openPageInfo', revision);
       },
+      openAppPath(revision, path) {
+        if (Number.isSafeInteger(revision) && typeof path === 'string' &&
+            path.length <= 4096) invoke('openAppPath', revision, path);
+      },
       setEarLoudness(revision, loudness) {
         if (Number.isSafeInteger(revision)) {
           invoke('setEarLoudness', revision, loudness);
@@ -187,6 +191,12 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
     uint32_t revision;
     if (args->GetNext(&revision)) {
       host_->OpenPageInfo(revision);
+    }
+  } else if (method == "openAppPath") {
+    uint32_t revision;
+    std::string path;
+    if (args->GetNext(&revision) && args->GetNext(&path)) {
+      host_->OpenAppPath(revision, path);
     }
   } else if (method == "setEarLoudness") {
     uint32_t revision;
