@@ -137,6 +137,7 @@ class TestBrowserWindow : public BrowserWindow,
   bool IsToolbarVisible() const override;
   bool IsLocationBarVisible() const override;
   bool IsLeftLoomRailReserved() const override;
+  bool CanReplyFromComposer(const content::WebContents& contents) const override;
   bool IsToolbarShowing() const override;
   bool IsUnframedModeEnabled() const override;
   void ShowChromeLabs() override {}

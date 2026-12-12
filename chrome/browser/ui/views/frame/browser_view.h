@@ -296,6 +296,7 @@ class BrowserView : public BrowserWindow,
   LeftLoomFocusResult FocusLeftLoom();
   static bool ShouldUseLoomFallback(LeftLoomFocusResult result);
   bool IsLeftLoomRailReserved() const override;
+  bool CanReplyFromComposer(const content::WebContents& contents) const override;
   bool HasLeftLoomShortcut() const { return left_loom_coordinator_ != nullptr; }
   void OnLeftRailMouseMoved(const ui::MouseEvent& event);
   void OnVerticalTabsPeekOpened();

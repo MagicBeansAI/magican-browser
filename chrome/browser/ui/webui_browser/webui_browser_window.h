@@ -112,6 +112,7 @@ class WebUIBrowserWindow : public BrowserWindow,
   bool IsToolbarShowing() const override;
   bool IsLocationBarVisible() const override;
   bool IsLeftLoomRailReserved() const override;
+  bool CanReplyFromComposer(const content::WebContents& contents) const override;
   void ShowUpdateChromeDialog() override;
   void ShowIntentPickerBubble(
       std::vector<apps::IntentPickerAppInfo> app_info,

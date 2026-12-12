@@ -321,6 +321,11 @@ bool TestBrowserWindow::IsLeftLoomRailReserved() const {
   return false;
 }
 
+bool TestBrowserWindow::CanReplyFromComposer(
+    const content::WebContents& contents) const {
+  return false;
+}
+
 bool TestBrowserWindow::IsUnframedModeEnabled() const {
   return false;
 }

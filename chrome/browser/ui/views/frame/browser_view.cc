@@ -2262,6 +2262,16 @@ bool BrowserView::ShouldUseLoomFallback(LeftLoomFocusResult result) {
          result == LeftLoomFocusResult::kNoReservedRail;
 }
 
+bool BrowserView::CanReplyFromComposer(
+    const content::WebContents& contents) const {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return composer_ready_ && composer_bar_ && composer_bar_->IsDrawn() &&
+         &contents == browser_->GetTabStripModel()->GetActiveWebContents();
+#else
+  return false;
+#endif
+}
+
 bool BrowserView::IsLeftLoomRailReserved() const {
   // A loading placeholder reserves geometry only. Callers can still offer
   // their fallback controls until the Loom document is available.

@@ -184,8 +184,8 @@ enum class FeedReadKind { kDenied, kReservation, kSession };
 
 FeedReadKind ClassifyFeedRead(const StartupDocument& document, bool allow_dev);
 
-// {"nativeLeftLoom":true|false}. No scope, grant, or saved projection.
-std::string LoomReservationJson(bool reserved);
+// Window presentation only. No scope, grant, or saved projection.
+std::string LoomReservationJson(bool reserved, bool native_composer = false);
 
 // The grant object, or the HTTP body `{"grant": ...}`. A JSON null grant
 // is withheld. Disagreeing camelCase and snake_case values are malformed.
