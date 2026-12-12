@@ -16,7 +16,6 @@
 #include "cc/paint/path_effect.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/window_occlusion_watcher.h"
-#include "chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/tabs/public/tab_interface.h"
@@ -350,11 +349,6 @@ void WheelChipView::SetMotionLevel(motion::Level level) {
 }
 
 bool WheelChipView::HaloIsStill() const {
-  using performance_manager::user_tuning::BatterySaverModeManager;
-  if (BatterySaverModeManager::HasInstance() &&
-      BatterySaverModeManager::GetInstance()->IsBatterySaverActive()) {
-    return true;
-  }
   if (motion_level_) {
     return *motion_level_ == motion::Level::kStill;
   }
@@ -662,7 +656,7 @@ void WheelChipView::PaintHalo(gfx::Canvas& canvas,
                       height);
     opacity = 0.85f * (1 - p);
   }
-  // Saved Still, OS reduced motion, or battery saver: a solid ring.
+  // Saved Still, or OS reduced motion without a saved level: a solid ring.
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
   flags.setStyle(cc::PaintFlags::kStroke_Style);
@@ -694,7 +688,7 @@ void WheelChipView::StartHaloPulse() {
     return;
   }
   // The one halo path. No loop for a saved Still, for OS reduced motion
-  // when no level was pushed, for battery saver, or while the halo is out
+  // when no level was pushed, or while the halo is out
   // of sight (hidden tab, occluded or minimized window): no frames, only a
   // timer that looks again a few periods later. A saved Full keeps the
   // pulse under OS reduced motion. Visibility and occlusion changes also
