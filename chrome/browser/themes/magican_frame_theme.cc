@@ -28,17 +28,18 @@ using ThemeType =
 class MagicanFrameSupplier : public CustomThemeSupplier {
  public:
   explicit MagicanFrameSupplier(const magican::theme::FramePalette& palette)
-      : CustomThemeSupplier(ThemeType::kNativeX11), palette_(palette) {
-    SetColor(ThemeProperties::COLOR_FRAME_ACTIVE, palette.frame);
-    SetColor(ThemeProperties::COLOR_FRAME_INACTIVE, palette.frame);
-    SetColor(ThemeProperties::COLOR_TOOLBAR, palette.surface);
-    SetColor(ThemeProperties::COLOR_OMNIBOX_BACKGROUND, palette.surface);
-    SetColor(ThemeProperties::COLOR_TOOLBAR_TEXT, palette.text);
-    SetColor(ThemeProperties::COLOR_OMNIBOX_TEXT, palette.text);
+      : CustomThemeSupplier(ThemeType::kNativeX11),
+        palette_(magican::theme::GetNativeFramePalette(palette)) {
+    SetColor(ThemeProperties::COLOR_FRAME_ACTIVE, palette_.frame);
+    SetColor(ThemeProperties::COLOR_FRAME_INACTIVE, palette_.frame);
+    SetColor(ThemeProperties::COLOR_TOOLBAR, palette_.surface);
+    SetColor(ThemeProperties::COLOR_OMNIBOX_BACKGROUND, palette_.surface);
+    SetColor(ThemeProperties::COLOR_TOOLBAR_TEXT, palette_.text);
+    SetColor(ThemeProperties::COLOR_OMNIBOX_TEXT, palette_.text);
     SetColor(ThemeProperties::COLOR_TAB_FOREGROUND_ACTIVE_FRAME_ACTIVE,
-             palette.text);
+             palette_.text);
     // Generic icons take the frame's text colour.
-    SetColor(ThemeProperties::COLOR_TOOLBAR_BUTTON_ICON, palette.text);
+    SetColor(ThemeProperties::COLOR_TOOLBAR_BUTTON_ICON, palette_.text);
     SetFrameAndToolbarRelatedColors();
   }
 
