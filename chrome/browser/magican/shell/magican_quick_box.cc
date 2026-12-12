@@ -21,6 +21,7 @@
 #include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/shell/hud_session.h"
+#include "chrome/browser/magican/theme/magican_composer_motion.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -1023,10 +1024,29 @@ void MagicanQuickBox::PublishComposerVoice(bool dictate,
 #endif
 }
 
+#if BUILDFLAG(IS_MAC)
+namespace {
+
+base::TimeDelta ComposerAnimationDuration(mojom::ComposerMotion mode) {
+  if (mode == mojom::ComposerMotion::kStill ||
+      ComposerPanelPrefersReducedMotion()) {
+    return base::TimeDelta();
+  }
+  return mode == mojom::ComposerMotion::kCalm ? motion::v2::kComposerCalm
+                                              : motion::v2::kComposerFull;
+}
+
+}  // namespace
+#endif
+
 void MagicanQuickBox::AnimateComposer(bool opening) {
 #if BUILDFLAG(IS_MAC)
   auto* frame = web_contents_ ? web_contents_->GetPrimaryMainFrame() : nullptr;
   if (!IsSurfaceFrame(frame) || !frame->IsRenderFrameLive()) {
+    return;
+  }
+  const auto duration = ComposerAnimationDuration(composer_motion_);
+  if (duration.is_zero()) {
     return;
   }
   // Keep the native bounds and the document's layout steady. Animate only
@@ -1035,9 +1055,8 @@ void MagicanQuickBox::AnimateComposer(bool opening) {
       uR"JS(
     (opening => {
       const root = document.documentElement;
-      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
       const expanded = {opacity: 1, transform: 'none'};
-      const tucked = reduced ? {opacity: 0} : {
+      const tucked = {
         opacity: 0,
         transform: 'translateY(6px) scale(.94)',
       };
@@ -1048,11 +1067,10 @@ void MagicanQuickBox::AnimateComposer(bool opening) {
         first = {opacity: style.opacity, transform: style.transform};
         current.cancel();
       }
-      if (!reduced && __STILL__) return;
       root.style.transformOrigin = '50% __ANCHOR__px';
       const animation = root.animate([first, opening ? expanded : tucked], {
-        duration: reduced ? 120 : (__CALM__ ? 160 : 260),
-        easing: 'cubic-bezier(.2,.9,.25,1)',
+        duration: __DURATION__,
+        easing: '__EASING__',
         fill: opening ? 'none' : 'forwards',
       });
       animation.id = 'magican-composer-panel';
@@ -1060,12 +1078,10 @@ void MagicanQuickBox::AnimateComposer(bool opening) {
   )JS";
   std::u16string script(kAnimation);
   script.replace(script.find(u"__OPEN__"), 8, opening ? u"true" : u"false");
-  script.replace(
-      script.find(u"__CALM__"), 8,
-      composer_motion_ == mojom::ComposerMotion::kCalm ? u"true" : u"false");
-  script.replace(
-      script.find(u"__STILL__"), 9,
-      composer_motion_ == mojom::ComposerMotion::kStill ? u"true" : u"false");
+  script.replace(script.find(u"__DURATION__"), 12,
+                 base::NumberToString16(duration.InMilliseconds()));
+  script.replace(script.find(u"__EASING__"), 10,
+                 motion::v2::kSettleCss);
   const auto y =
       std::min(composer_above_, static_cast<int>(GetComposerRoom()->above));
   script.replace(script.find(u"__ANCHOR__"), 10, base::NumberToString16(y));
@@ -1076,21 +1092,15 @@ void MagicanQuickBox::AnimateComposer(bool opening) {
 
 void MagicanQuickBox::DismissComposer() {
 #if BUILDFLAG(IS_MAC)
-  if (composer_mode_ && IsShowing() &&
-      (composer_motion_ != mojom::ComposerMotion::kStill ||
-       ComposerPanelPrefersReducedMotion())) {
+  const auto duration = ComposerAnimationDuration(composer_motion_);
+  if (composer_mode_ && IsShowing() && !duration.is_zero()) {
     if (!composer_dismiss_timer_.IsRunning()) {
       composer_pointer_timer_.Stop();
       composer_drag_.reset();
       SetComposerPanelIgnoresMouse(*widget_, true);
       AnimateComposer(/*opening=*/false);
-      composer_dismiss_timer_.Start(
-          FROM_HERE,
-          base::Milliseconds(ComposerPanelPrefersReducedMotion() ? 120
-                             : composer_motion_ == mojom::ComposerMotion::kCalm
-                                 ? 160
-                                 : 260),
-          this, &MagicanQuickBox::Hide);
+      composer_dismiss_timer_.Start(FROM_HERE, duration, this,
+                                    &MagicanQuickBox::Hide);
     }
     return;
   }

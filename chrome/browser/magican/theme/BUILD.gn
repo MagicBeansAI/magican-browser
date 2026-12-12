@@ -11,7 +11,10 @@ source_set("driver_colors") {
 
 # Native motion tokens. Header only.
 source_set("motion") {
-  sources = [ "magican_motion.h" ]
+  sources = [
+    "magican_composer_motion.h",
+    "magican_motion.h",
+  ]
   public_deps = [
     "//base",
     "//ui/gfx/animation",

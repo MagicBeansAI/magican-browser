@@ -58,6 +58,7 @@
 #include "chrome/browser/feature_engagement/tracker_factory.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/headless/headless_mode_util.h"
+#include "chrome/browser/magican/theme/magican_composer_motion.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/magican/theme/magican_terminal_look.h"
 #include "chrome/browser/platform_util.h"
@@ -1209,9 +1210,9 @@ class BrowserView::ComposerSplitMotion : public gfx::AnimationDelegate {
  public:
   explicit ComposerSplitMotion(BrowserView& view) : view_(view) {}
 
-  void Start() {
+  void Start(base::TimeDelta duration) {
     animation_.Stop();
-    animation_.SetDuration(base::Milliseconds(280));
+    animation_.SetDuration(duration);
     animation_.Start();
   }
   void Stop() { animation_.Stop(); }
@@ -3506,7 +3507,7 @@ void BrowserView::LayoutComposerSplit() {
     }
   }
   const bool animate =
-      composer_bar_->motion() == magican::mojom::ComposerMotion::kFull &&
+      composer_bar_->motion() != magican::mojom::ComposerMotion::kStill &&
       !gfx::Animation::PrefersReducedMotion();
   if ((!split_side || !animate) && composer_split_motion_) {
     composer_split_motion_->Stop();
@@ -3518,7 +3519,10 @@ void BrowserView::LayoutComposerSplit() {
     if (!composer_split_motion_) {
       composer_split_motion_ = std::make_unique<ComposerSplitMotion>(*this);
     }
-    composer_split_motion_->Start();
+    composer_split_motion_->Start(composer_bar_->motion() ==
+                                          magican::mojom::ComposerMotion::kCalm
+                                      ? magican::motion::v2::kComposerCalm
+                                      : magican::motion::v2::kComposerFull);
   }
   composer_split_side_ = split_side;
   composer_split_destination_ = floor;
@@ -3529,9 +3533,9 @@ void BrowserView::PlaceComposerInFocusedPane() {
   const auto* motion = composer_split_motion_.get();
   gfx::Rect bounds = composer_split_destination_;
   if (motion && motion->is_animating()) {
-    const gfx::CubicBezier curve(.22, 1, .36, 1);
-    bounds = gfx::Tween::RectValueBetween(curve.Solve(motion->progress()),
-                                          composer_split_source_, bounds);
+    bounds = gfx::Tween::RectValueBetween(
+        magican::motion::v2::EaseSettle(motion->progress()),
+        composer_split_source_, bounds);
   }
   composer_bar_->SetBoundsRect(bounds);
 }
