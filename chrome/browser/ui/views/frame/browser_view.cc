@@ -57,6 +57,8 @@
 #include "chrome/browser/feature_engagement/tracker_factory.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/headless/headless_mode_util.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_terminal_look.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -239,6 +241,7 @@
 #include "chrome/browser/ui/views/tab_contents/chrome_web_contents_view_focus_helper.h"
 #include "chrome/browser/ui/views/tab_search_bubble_host.h"
 #include "chrome/browser/ui/views/tabs/browser_tab_strip_controller.h"
+#include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
 #include "chrome/browser/ui/views/tabs/new_tab_button.h"
 #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_view.h"
@@ -1411,6 +1414,15 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
 #endif
 
   registrar_.Init(GetProfile()->GetPrefs());
+#if BUILDFLAG(IS_MAC)
+  if (GetProfile()->GetPrefs()->FindPreference(
+          magican::theme::kAppearancePref)) {
+    registrar_.Add(magican::theme::kAppearancePref,
+                   base::BindRepeating(&BrowserView::OnTerminalLookChanged,
+                                       weak_ptr_factory_.GetWeakPtr()));
+    OnTerminalLookChanged();
+  }
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (composer_bar_) {
     registrar_.Add(prefs::kMagicanComposerAtTop,
@@ -4568,10 +4580,44 @@ void BrowserView::OnTabBlockedStateChanged(tabs::TabInterface* tab) {
   }
 }
 
+void BrowserView::OnTerminalLookChanged() {
+  const bool terminal = magican::theme::UsesTerminalLook(browser_);
+  if (terminal_look_ == terminal) {
+    return;
+  }
+  terminal_look_ = terminal;
+  RefreshTerminalTabs();
+  if (toolbar_) {
+    toolbar_->RefreshTerminalLook();
+  }
+}
+
+void BrowserView::RefreshTerminalTabs() {
+  const auto visit = [](const auto& self, views::View* view) -> void {
+    if (!view) {
+      return;
+    }
+    if (auto* tab = views::AsViewClass<Tab>(view)) {
+      tab->RefreshTerminalLook();
+    } else if (auto* tab_view = views::AsViewClass<TabView>(view)) {
+      tab_view->RefreshTerminalLook();
+    } else {
+      for (views::View* child : view->children()) {
+        self(self, child);
+      }
+    }
+  };
+  visit(visit, horizontal_tab_strip_region_view_);
+  visit(visit, vertical_tab_strip_region_view_);
+}
+
 void BrowserView::OnTabStripModelChanged(
     TabStripModel* tab_strip_model,
     const TabStripModelChange& change,
     const TabStripSelectionChange& selection) {
+  if (terminal_look_ && change.type() != TabStripModelChange::kSelectionOnly) {
+    RefreshTerminalTabs();
+  }
   // When the active tab changes, elements in the omnibox can change, which
   // can change its preferred size. Re-lay-out the toolbar to reflect the
   // possible change.

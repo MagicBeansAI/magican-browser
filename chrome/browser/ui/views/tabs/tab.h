@@ -93,6 +93,7 @@ class Tab : public gfx::AnimationDelegate,
   ~Tab() override;
 
   bool IsActive() const;
+  void RefreshTerminalLook();
 
   // gfx::AnimationDelegate:
   void AnimationEnded(const gfx::Animation* animation) override;

@@ -905,6 +905,9 @@ void TabView::AddedToWidget() {
 
   OnTabStateChanged();
   UpdateClipPathAndRoundedCorners();
+  if (tab_styling()->UsesTerminalLook()) {
+    RefreshTerminalLook();
+  }
 
   // Recompute accessible name when the structure changes.
   UpdateAccessibleName();
@@ -914,6 +917,24 @@ void TabView::AddedToWidget() {
   if (!split_) {
     UpdateHovered(IsMouseHovered());
   }
+}
+
+void TabView::RefreshTerminalLook() {
+  const bool terminal = tab_styling()->UsesTerminalLook();
+  const auto* tab = GetTabInterface();
+  const auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  const auto* model =
+      terminal && browser ? browser->GetTabStripModel() : nullptr;
+  if (!title_->SetTerminalLook(terminal,
+                               model && tab ? model->GetIndexOfTab(tab) : -1)) {
+    return;
+  }
+  if (GetWidget()) {
+    UpdateColors();
+    UpdateClipPathAndRoundedCorners();
+  }
+  layout_manager()->OnShouldDisplayFaviconChanged();
+  InvalidateLayout();
 }
 
 void TabView::RemovedFromWidget() {
@@ -1309,7 +1330,7 @@ void TabView::UpdateTitle(std::u16string title,
   } else {
     title = WindowMetadataController::FormatTitleForDisplay(title);
   }
-  title_->SetText(title);
+  title_->SetTabText(std::move(title));
 }
 
 void TabView::UpdateBorder() {
@@ -1326,7 +1347,7 @@ void TabView::UpdateBorder() {
     } else {
       SetBorder(views::CreateRoundedRectBorder(
           GetLayoutConstant(LayoutConstant::kVerticalTabPinnedBorderThickness),
-          GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius),
+          GetCornerRadius(),
           IsFrameActive() ? kColorVerticalTabPinnedOutline
                           : kColorTabDividerFrameInactive));
     }
@@ -1501,6 +1522,9 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
 }
 
 SkScalar TabView::GetCornerRadius() const {
+  if (tab_styling() && tab_styling()->UsesTerminalLook()) {
+    return 0;
+  }
   return SkIntToScalar(
       GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius) +
       (split_ ? GetInsets().height() : 0));

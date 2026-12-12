@@ -104,6 +104,10 @@ class TabStyleViews {
   TabStyleViews();
   virtual ~TabStyleViews();
 
+  bool UsesTerminalLook() const;
+  std::optional<TabStyle::TabColors> TerminalActiveColors() const;
+  bool PaintTerminalActiveTab(gfx::Canvas* canvas) const;
+
   // Gets the specific `path_type` associated with the specific `tab`.
   // If `force_active` is true, applies an active appearance on the tab (usually
   // involving painting an optional stroke) even if the tab is not the active

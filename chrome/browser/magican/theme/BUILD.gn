@@ -35,6 +35,22 @@ source_set("palette") {
   deps = [ "//ui/gfx:color_utils" ]
 }
 
+source_set("terminal_look") {
+  sources = [
+    "magican_terminal_look.cc",
+    "magican_terminal_look.h",
+  ]
+  deps = [
+    ":palette",
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/common:magican_features",
+    "//components/prefs",
+    "//ui/gfx",
+  ]
+}
+
 source_set("picker_feature") {
   sources = [
     "theme_picker_feature.cc",

@@ -139,6 +139,7 @@ class LocationBarView
 
   // Returns the location bar border radius in DIPs.
   int GetBorderRadius() const;
+  void RefreshTerminalLook();
   static int ComputeBorderRadius(gfx::Size size);
 
   // Initializes the LocationBarView.
@@ -154,7 +155,8 @@ class LocationBarView
       gfx::Size size,
       SkBlendMode blend_mode = SkBlendMode::kSrcOver,
       bool antialias = true,
-      bool should_border_scale = false);
+      bool should_border_scale = false,
+      int radius_override = -1);
 
   // Returns the delegate.
   Delegate* delegate() const { return delegate_; }
@@ -625,6 +627,7 @@ class LocationBarView
   // in progress. Will remain a nullptr if the rich autocompletion
   // feature flag is disabled.
   raw_ptr<views::Label> omnibox_additional_text_view_ = nullptr;
+  raw_ptr<views::Label> terminal_url_label_ = nullptr;
 
   // The following views are used to provide hints and remind the user as to
   // what is going in the edit. They are all added a children of the

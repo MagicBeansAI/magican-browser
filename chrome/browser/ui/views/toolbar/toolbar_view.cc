@@ -36,6 +36,7 @@
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
 #include "chrome/browser/glic/public/service/legacy_glic_activity_manager.h"
+#include "chrome/browser/magican/theme/magican_terminal_look.h"
 #include "chrome/browser/magican/wheel/wheel_strip_presenter.h"
 #include "chrome/browser/media/router/media_router_feature.h"
 #include "chrome/browser/performance_manager/public/user_tuning/user_tuning_utils.h"
@@ -744,6 +745,33 @@ void ToolbarView::Init() {
       std::make_unique<magican::wheel::WheelStripPresenter>(browser_, this);
 
   initialized_ = true;
+  if (magican::theme::UsesTerminalLook(browser_)) {
+    RefreshTerminalLook();
+  }
+}
+
+void ToolbarView::RefreshTerminalLook() {
+  if (!initialized_ || display_mode_ != DisplayMode::kNormal) {
+    return;
+  }
+  if (location_bar_view_) {
+    location_bar_view_->RefreshTerminalLook();
+  }
+  const bool terminal = magican::theme::UsesTerminalLook(browser_);
+  const auto visit = [terminal](const auto& self, views::View* view) -> void {
+    if (auto* button = views::AsViewClass<ToolbarButton>(view)) {
+      button->SetTerminalLook(terminal);
+      return;
+    }
+    for (views::View* child : view->children()) {
+      self(self, child);
+    }
+  };
+  for (views::View* child : children()) {
+    if (child != location_bar_view_) {
+      visit(visit, child);
+    }
+  }
 }
 
 void ToolbarView::InitGlicContainer() {

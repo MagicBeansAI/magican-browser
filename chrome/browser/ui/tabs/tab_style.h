@@ -138,17 +138,17 @@ class TabStyle {
   gfx::Insets GetSeparatorMargins() const;
 
   // Gets the radius of the rounded rect used to draw the separator.
-  int GetSeparatorCornerRadius() const;
+  int GetSeparatorCornerRadius(bool terminal = false) const;
 
   // Gets the preferred size for tab previews, which could be screencaps, hero
   // or og:image images, etc.
   gfx::Size GetPreviewImageSize() const;
 
   // Returns the radius of the outer corners of the tab shape.
-  int GetTopCornerRadius() const;
+  int GetTopCornerRadius(bool terminal = false) const;
 
   // Returns the radius of the outer corners of the tab shape.
-  int GetBottomCornerRadius() const;
+  int GetBottomCornerRadius(bool terminal = false) const;
 
   // Returns the horizontal extent of the tab's bottom corner flare/extension.
   int GetBottomExtensionWidth() const;

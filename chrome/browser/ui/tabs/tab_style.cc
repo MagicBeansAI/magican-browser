@@ -94,12 +94,12 @@ int TabStyle::GetMinimumInactiveWidth() const {
   return min_inactive_width;
 }
 
-int TabStyle::GetTopCornerRadius() const {
-  return 10;
+int TabStyle::GetTopCornerRadius(bool terminal) const {
+  return terminal ? 0 : 10;
 }
 
-int TabStyle::GetBottomCornerRadius() const {
-  return 12;
+int TabStyle::GetBottomCornerRadius(bool terminal) const {
+  return terminal ? 0 : 12;
 }
 
 int TabStyle::GetBottomExtensionWidth() const {
@@ -130,8 +130,8 @@ gfx::Insets TabStyle::GetSeparatorMargins() const {
                            kSeparatorHorizontalMargin);
 }
 
-int TabStyle::GetSeparatorCornerRadius() const {
-  return GetSeparatorSize().width() / 2;
+int TabStyle::GetSeparatorCornerRadius(bool terminal) const {
+  return terminal ? 0 : GetSeparatorSize().width() / 2;
 }
 
 std::tuple<float, float, float, SkColor> TabStyle::GetContrastRatioValues(

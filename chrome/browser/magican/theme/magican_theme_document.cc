@@ -39,6 +39,7 @@
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "ui/native_theme/native_theme.h"
 #include "ui/native_theme/native_theme_observer.h"
@@ -153,12 +154,15 @@ class ThemeCallLimiter {
 };
 
 class ThemeDocument final
-    : public content::DocumentService<chrome::mojom::MagicanTheme> {
+    : public content::DocumentService<chrome::mojom::MagicanTheme>,
+      public content::WebContentsObserver {
  public:
   ThemeDocument(content::RenderFrameHost& frame,
                 mojo::PendingReceiver<chrome::mojom::MagicanTheme> receiver,
                 base::SelfDeletingPassKey key)
-      : DocumentService(frame, std::move(receiver), key) {}
+      : DocumentService(frame, std::move(receiver), key),
+        content::WebContentsObserver(
+            content::WebContents::FromRenderFrameHost(&frame)) {}
 
  private:
   ~ThemeDocument() override = default;
@@ -260,7 +264,7 @@ class ThemeDocument final
 
   void SetLook(const std::string& look, SetLookCallback reply) override {
     auto& frame = render_frame_host();
-    const auto path = frame.GetLastCommittedURL().path_piece();
+    const auto path = frame.GetLastCommittedURL().path();
     if (!IsAdmittedThemeDocument(frame) ||
         (path != "/settings" && path != "/settings/") ||
         (look != kStandardLook && look != kTerminalLook) || !limiter_.Allow() ||
@@ -369,6 +373,11 @@ class ThemeDocument final
   void TabDidInsert(tabs::TabInterface*) {
     tab_detached_ = false;
     NotifyPreview();
+  }
+
+  void PrimaryPageChanged(content::Page&) override {
+    // A BFCache document can miss appearance changes while it is inactive.
+    NotifyLook();
   }
 
   void NotifyLook() {

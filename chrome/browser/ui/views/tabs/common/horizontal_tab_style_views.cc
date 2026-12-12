@@ -82,7 +82,9 @@ SkPath HorizontalTabStyleViews::GetPath(TabStyle::PathType path_type,
   // tab width (in DIP), not our new, scaled-and-aligned bounds.
   float content_corner_radius =
       GetTopCornerRadiusForWidth(delegate_->GetView()->width()) * scale;
-  float extension_corner_radius = tab_style()->GetBottomCornerRadius() * scale;
+  const float extension = tab_style()->GetBottomExtensionWidth() * scale;
+  float extension_corner_radius =
+      tab_style()->GetBottomCornerRadius(UsesTerminalLook()) * scale;
 
   const float separator_overlap = (tab_style()->GetSeparatorMargins().width() +
                                    tab_style()->GetSeparatorSize().width()) *
@@ -110,11 +112,11 @@ SkPath HorizontalTabStyleViews::GetPath(TabStyle::PathType path_type,
       bottom_right_corner_radius = 0;
     }
 
-    float left = aligned_bounds.x() + extension_corner_radius;
+    float left = aligned_bounds.x() + extension;
     float top = aligned_bounds.y() +
                 GetLayoutConstant(LayoutConstant::kTabStripPadding) * scale;
 
-    float right = aligned_bounds.right() - extension_corner_radius;
+    float right = aligned_bounds.right() - extension;
     const int bottom = top + tab_height;
 
     BrowserFrameView* const browser_frame_view =
@@ -190,7 +192,6 @@ SkPath HorizontalTabStyleViews::GetPath(TabStyle::PathType path_type,
 
   // Compute `extension` as the width outside the separators.  This is a fixed
   // value equal to the normal corner radius.
-  const float extension = extension_corner_radius;
   float top_left_corner_radius = content_corner_radius;
   float top_right_corner_radius = content_corner_radius;
 
@@ -222,7 +223,8 @@ SkPath HorizontalTabStyleViews::GetPath(TabStyle::PathType path_type,
     tab_top += 0.5f * stroke_adjustment;
     content_corner_radius -= 0.5f * stroke_adjustment;
     tab_bottom -= 0.5f * stroke_adjustment;
-    extension_corner_radius -= 0.5f * stroke_adjustment;
+    extension_corner_radius =
+        std::max(0.0f, extension_corner_radius - 0.5f * stroke_adjustment);
   }
 
   float left_extension_corner_radius = extension_corner_radius;
@@ -358,6 +360,10 @@ std::optional<SkPath> HorizontalTabStyleViews::GetChildClipPath(
 }
 
 void HorizontalTabStyleViews::PaintTab(gfx::Canvas* canvas) const {
+  if (PaintTerminalActiveTab(canvas)) {
+    PaintSeparators(canvas);
+    return;
+  }
   std::optional<int> active_tab_fill_id;
   if (delegate_->GetView()->GetThemeProvider()->HasCustomImage(
           IDR_THEME_TOOLBAR)) {
@@ -457,6 +463,9 @@ float HorizontalTabStyleViews::GetCurrentActiveOpacity() const {
 }
 
 TabStyle::TabColors HorizontalTabStyleViews::CalculateTargetColors() const {
+  if (const auto terminal = TerminalActiveColors()) {
+    return *terminal;
+  }
   return tab_style()->CalculateTargetColors(
       GetSelectionState(), IsApparentlyActive(), IsHovering(),
       delegate_->GetView()->GetWidget()
@@ -882,15 +891,17 @@ void HorizontalTabStyleViews::PaintSeparators(gfx::Canvas* canvas) const {
   flags.setAntiAlias(true);
   if (separator_opacities.left > 0) {
     flags.setColor(separator_color(separator_opacities.left));
-    canvas->DrawRoundRect(separator_bounds.leading,
-                          tab_style()->GetSeparatorCornerRadius() * scale,
-                          flags);
+    canvas->DrawRoundRect(
+        separator_bounds.leading,
+        tab_style()->GetSeparatorCornerRadius(UsesTerminalLook()) * scale,
+        flags);
   }
   if (separator_opacities.right > 0) {
     flags.setColor(separator_color(separator_opacities.right));
-    canvas->DrawRoundRect(separator_bounds.trailing,
-                          tab_style()->GetSeparatorCornerRadius() * scale,
-                          flags);
+    canvas->DrawRoundRect(
+        separator_bounds.trailing,
+        tab_style()->GetSeparatorCornerRadius(UsesTerminalLook()) * scale,
+        flags);
   }
 }
 
@@ -901,7 +912,7 @@ BrowserFrameView* HorizontalTabStyleViews::GetBrowserFrameView() const {
 float HorizontalTabStyleViews::GetTopCornerRadiusForWidth(int width) const {
   // Get the width of the top of the tab by subtracting the width of the outer
   // corners.
-  const int ideal_radius = tab_style()->GetTopCornerRadius();
+  const int ideal_radius = tab_style()->GetTopCornerRadius(UsesTerminalLook());
   const int top_width = width - ideal_radius * 2;
 
   // To maintain a round-rect appearance, ensure at least one third of the top

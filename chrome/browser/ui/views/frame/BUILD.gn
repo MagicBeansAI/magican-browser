@@ -809,6 +809,9 @@ source_set("browser_view") {
   }
   public_deps = [ ":browser_view_header" ]
   deps = [
+    "//chrome/browser/magican/theme:palette",
+    "//chrome/browser/magican/theme:terminal_look",
+    "//chrome/browser/ui/views/tabs/common",
     ":app_menu_button",
     ":browser_frame_view",
     ":browser_native_widget",

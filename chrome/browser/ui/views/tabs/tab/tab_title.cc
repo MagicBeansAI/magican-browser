@@ -4,15 +4,21 @@
 
 #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
 
+#include <utility>
+
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "chrome/browser/magican/theme/magican_terminal_look.h"
 #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/views/accessibility/view_accessibility.h"
 
 TabTitle::TabTitle() {
   SetHorizontalAlignment(gfx::ALIGN_TO_HEAD);
   SetElideBehavior(gfx::FADE_TAIL);
   SetHandlesTooltips(false);
   SetAutoColorReadabilityEnabled(false);
-  SetText(CoreTabHelper::GetDefaultTitle());
+  SetTabText(CoreTabHelper::GetDefaultTitle());
   SetBackgroundColor(SK_ColorTRANSPARENT);
   // Title paints on top of an opaque region (the tab background) of a
   // non-opaque layer (the tabstrip's layer), which cannot currently be detected
@@ -20,6 +26,41 @@ TabTitle::TabTitle() {
   SetSkipSubpixelRenderingOpacityCheck(true);
   SetCanProcessEventsWithinSubtree(false);
   SetCollapseWhenHidden(true);
+}
+
+TabTitle::~TabTitle() = default;
+
+void TabTitle::SetTabText(std::u16string text) {
+  tab_text_ = std::move(text);
+  UpdateDisplayedText();
+}
+
+bool TabTitle::SetTerminalLook(bool terminal, int model_index) {
+  const bool changed = terminal != standard_font_.has_value();
+  if (terminal && !standard_font_) {
+    standard_font_ = font_list();
+    SetFontList(magican::theme::TerminalFontList(*standard_font_));
+    GetViewAccessibility().SetIsIgnored(true);
+  } else if (!terminal && standard_font_) {
+    SetFontList(*standard_font_);
+    standard_font_.reset();
+    GetViewAccessibility().SetIsIgnored(false);
+  }
+  const int index = terminal ? model_index : -1;
+  if (model_index_ != index) {
+    model_index_ = index;
+    UpdateDisplayedText();
+  }
+  return changed;
+}
+
+void TabTitle::UpdateDisplayedText() {
+  if (model_index_ < 0) {
+    SetText(tab_text_);
+  } else {
+    SetText(base::StrCat(
+        {base::NumberToString16(model_index_ + 1), u":", tab_text_}));
+  }
 }
 
 BEGIN_METADATA(TabTitle)

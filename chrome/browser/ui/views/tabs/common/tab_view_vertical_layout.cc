@@ -188,7 +188,8 @@ bool TabViewVerticalLayout::IsChildVisible(const views::View* child_view,
   if (child_view == TabView().title_) {
     // Pinned titles should be visible in the expand on hover state when the
     // width is sufficient to show the title.
-    return !TabView().pinned_ || TabView().IsInExpandOnHover(width);
+    return TabView().tab_styling()->UsesTerminalLook() || !TabView().pinned_ ||
+           TabView().IsInExpandOnHover(width);
   }
 
   if (child_view == TabView().alert_indicator_) {
@@ -204,8 +205,9 @@ bool TabViewVerticalLayout::IsChildVisible(const views::View* child_view,
   }
 
   if (child_view == TabView().icon_) {
-    return !TabView().pinned_ ||
-           !IsChildVisible(TabView().alert_indicator_, width);
+    return !TabView().tab_styling()->UsesTerminalLook() &&
+           (!TabView().pinned_ ||
+            !IsChildVisible(TabView().alert_indicator_, width));
   }
 
   if (child_view == TabView().close_button_) {
