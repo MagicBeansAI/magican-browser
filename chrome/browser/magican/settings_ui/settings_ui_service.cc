@@ -1709,6 +1709,9 @@ BrowserWindowInterface* PackagedWorkspaceWindow(
     return nullptr;
   }
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  if (!contents) {
+    return nullptr;
+  }
   auto* window =
       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
   // Keep a tagged document out of the legacy Settings bridge even when the
