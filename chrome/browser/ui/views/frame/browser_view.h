@@ -112,6 +112,7 @@ class AnimationRunner;
 
 namespace magican {
 class ComposerBarView;
+class MagicanNotifiersView;
 class LeftLoomCoordinator;
 enum class LeftLoomDocumentEvent;
 namespace em {
@@ -295,6 +296,8 @@ class BrowserView : public BrowserWindow,
     kCannotShowNow,
   };
   LeftLoomFocusResult FocusLeftLoom();
+  bool HasNotifiersOverlay() const;
+  bool OpenThisPageNotifiers(const gfx::Rect& anchor_in_screen);
   static bool ShouldUseLoomFallback(LeftLoomFocusResult result);
   bool IsLeftLoomRailReserved() const override;
   bool CanReplyFromComposer(const content::WebContents& contents) const override;
@@ -972,6 +975,9 @@ class BrowserView : public BrowserWindow,
   bool FocusComposerSplitSide(bool left);
   void SwitchComposerSplitSide();
   void ShowComposerPageInfo();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  void UpdateNotifiersLayout();
+#endif
 #endif
   void OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent event);
   bool DismissLeftRailPeekForEscape();
@@ -1298,6 +1304,7 @@ class BrowserView : public BrowserWindow,
   raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
+  raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;
   std::unique_ptr<ComposerSplitMotion> composer_split_motion_;

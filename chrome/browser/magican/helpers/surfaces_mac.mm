@@ -127,17 +127,36 @@ NSNumber* ReadBoolean(id value) {
              : nil;
 }
 
-// The second ear is only live work that is waiting or running. A paused,
-// finished, or idle row is not something for that ear to show.
-bool LiveNotchRun(NSDictionary* item) {
-  NSString* state = base::apple::ObjCCast<NSString>(item[@"state"]);
-  NSString* id_value = base::apple::ObjCCast<NSString>(item[@"id"]);
-  if ([id_value isEqualToString:@"overflow"]) {
-    NSNumber* working = ReadBoolean(item[@"working"]);
-    return working && working.boolValue;
+constexpr double kNotchRunGlowMs = 5 * 60 * 1000;
+constexpr NSUInteger kNotchRunAgentLimit = 4;
+constexpr NSUInteger kNotchRunRowLimit = kNotchRunAgentLimit + 1;
+
+double NotchRunNowMs() {
+  return NSDate.date.timeIntervalSince1970 * 1000.0;
+}
+
+bool NotchRunWaiting(NSDictionary* item) {
+  return [item[@"state"] isEqualToString:@"needs_you"] ||
+         [item[@"waitingCount"] intValue] > 0;
+}
+
+bool NotchRunOverflow(NSDictionary* item) {
+  return [item[@"id"] isEqualToString:@"overflow"];
+}
+
+bool LiveNotchRun(NSDictionary* item, double now, double viewed_at) {
+  if ([item[@"state"] isEqualToString:@"done"]) {
+    const double finished = [FiniteNumber(item[@"finishedAtMs"]) doubleValue];
+    return finished > viewed_at && finished <= now &&
+           now - finished < kNotchRunGlowMs;
   }
-  return [state isEqualToString:@"needs_you"] ||
-         [state isEqualToString:@"working"];
+  if (NotchRunWaiting(item)) {
+    return true;
+  }
+  if (NotchRunOverflow(item)) {
+    return [ReadBoolean(item[@"working"]) boolValue];
+  }
+  return [item[@"state"] isEqualToString:@"working"];
 }
 
 CGDirectDisplayID DisplayId(NSScreen* screen) {
@@ -578,6 +597,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)showAssistChip:(const base::DictValue&)body;
 - (void)hideAssistChip;
 - (void)updateNotchRuns:(NSArray*)runs;
+- (void)resetNotchRuns;
 - (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count;
 - (void)updateNotchOrbVisibility;
 - (base::DictValue)status;
@@ -601,6 +621,10 @@ void NoteAssistMenuOpen(bool open);
   BOOL _runLabelOpen;
   CGFloat _inboxHeight;
   NSArray* _notchRuns;
+  double _notchRunsViewedAt;
+  dispatch_source_t _notchRunsExpiry;
+  uint64_t _notchRunsExpiryRevision;
+  uint64_t _notchRunsOwnerRevision;
   NSNumber* _notchCount;
   BOOL _reducedMotion;
   raw_ptr<const SurfaceSpec> _spec;
@@ -971,9 +995,12 @@ void NoteAssistMenuOpen(bool open);
     return AnchorTopRight(ear, NSMakeSize(width, height), work);
   }
   if (_notchRuns.count) {
+    const bool compact =
+        [_notchRuns.firstObject objectForKey:@"waitingCount"] != nil;
+    const NSUInteger rows = std::min(_notchRuns.count, kNotchRunRowLimit);
+    const CGFloat stack_height = compact ? 28 + 21 * (rows - 1) : 28 * rows;
     const CGFloat height = std::max<CGFloat>(
-        NSHeight(base), (_attentionOnly ? 0 : 42) + 40 +
-                            28 * std::min<NSUInteger>(_notchRuns.count, 4));
+        NSHeight(base), (_attentionOnly ? 0 : 42) + 40 + stack_height);
     const CGFloat width = _runLabelOpen ? 238 : NSWidth(base);
     return AnchorTopRight(ear, NSMakeSize(width, height), work);
   }
@@ -999,6 +1026,10 @@ void NoteAssistMenuOpen(bool open);
     [_panel setFrame:frame display:YES animate:NO];
     [NSAnimationContext endGrouping];
   }
+  bool runs_waiting = false;
+  for (NSDictionary* item in _notchRuns) {
+    runs_waiting |= NotchRunWaiting(item);
+  }
   [self acceptBrowserEvent:@"orb://presentation"
                    payload:@{
                      @"revision" : @(++_orbRevision),
@@ -1015,6 +1046,7 @@ void NoteAssistMenuOpen(bool open);
                      @"inbox_open" : @(_inboxOpen || _runsOpen),
                      @"runs_panel_open" : @(_runsOpen),
                      @"attention_count" : _notchCount ?: @0,
+                     @"runs_waiting" : @(runs_waiting),
                      @"runs" : _notchRuns ?: @[]
                    }];
 }
@@ -1082,8 +1114,50 @@ void NoteAssistMenuOpen(bool open);
   }
 }
 
+- (void)resetNotchRuns {
+  ++_notchRunsOwnerRevision;
+  _notchRunsViewedAt = 0;
+  [self updateNotchRuns:@[]];
+}
+
 - (void)updateNotchRuns:(NSArray*)runs {
-  _notchRuns = [runs copy];
+  const uint64_t revision = ++_notchRunsExpiryRevision;
+  if (_notchRunsExpiry) {
+    dispatch_source_cancel(_notchRunsExpiry);
+    _notchRunsExpiry = nil;
+  }
+  const double now = NotchRunNowMs();
+  double next_expiry = kNotchRunGlowMs + 1;
+  NSMutableArray* live = [[NSMutableArray alloc] initWithCapacity:runs.count];
+  for (NSDictionary* item in runs) {
+    if (!LiveNotchRun(item, now, _notchRunsViewedAt)) {
+      continue;
+    }
+    [live addObject:item];
+    if ([item[@"state"] isEqualToString:@"done"]) {
+      const double finished = [item[@"finishedAtMs"] doubleValue];
+      next_expiry = std::min(next_expiry, finished + kNotchRunGlowMs - now);
+    }
+  }
+  _notchRuns = [live copy];
+  if (next_expiry <= kNotchRunGlowMs) {
+    const int64_t delay = std::max<int64_t>(1, std::ceil(next_expiry));
+    __weak MagicanDesktopSurface* weak = self;
+    _notchRunsExpiry = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                              dispatch_get_main_queue());
+    dispatch_source_set_timer(
+        _notchRunsExpiry,
+        dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC),
+        DISPATCH_TIME_FOREVER, NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(_notchRunsExpiry, ^{
+      MagicanDesktopSurface* surface = weak;
+      if (surface && !surface->_disposed &&
+          surface->_notchRunsExpiryRevision == revision) {
+        [surface updateNotchRuns:surface->_notchRuns];
+      }
+    });
+    dispatch_resume(_notchRunsExpiry);
+  }
   if (_notchRuns.count == 0) {
     _runsOpen = NO;
   }
@@ -1361,6 +1435,10 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)dispose {
+  if (_notchRunsExpiry) {
+    dispatch_source_cancel(_notchRunsExpiry);
+    _notchRunsExpiry = nil;
+  }
   _disposed = YES;
   if (_orbMouseMonitor) {
     [NSEvent removeMonitor:_orbMouseMonitor];
@@ -2599,7 +2677,23 @@ void NoteAssistMenuOpen(bool open);
   }
   const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
   NSString* key = base::SysUTF8ToNSString(id);
-  _shellReplies[key] = [reply copy];
+  if (runsOpen) {
+    const double clicked_at = NotchRunNowMs();
+    const uint64_t owner_revision = _notchRunsOwnerRevision;
+    __weak MagicanDesktopSurface* weak = self;
+    _shellReplies[key] = [^(id result, NSString* error) {
+      MagicanDesktopSurface* surface = weak;
+      if (surface && !error &&
+          surface->_notchRunsOwnerRevision == owner_revision) {
+        surface->_notchRunsViewedAt =
+            std::max(surface->_notchRunsViewedAt, clicked_at);
+        [surface updateNotchRuns:surface->_notchRuns];
+      }
+      reply(result, error);
+    } copy];
+  } else {
+    _shellReplies[key] = [reply copy];
+  }
   payload.Set("id", id);
   _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
                   "desktop.shell.request", std::move(payload)});
@@ -3074,7 +3168,7 @@ void ClearNotchPublisher(bool retire_document) {
   PublishedNotchCount() = nil;
   MagicanDesktopSurface* orb = Surfaces()[@"magician-notch-orb"];
   [orb updateNotchInbox:@[] count:@0];
-  [orb updateNotchRuns:@[]];
+  [orb resetNotchRuns];
 }
 
 id GetNotchInbox() {
@@ -3174,7 +3268,10 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     return false;
   }
   if (runs) {
-    NSMutableArray<NSDictionary*>* bounded = [[NSMutableArray alloc] init];
+    NSMutableArray<NSDictionary*>* waiting = [[NSMutableArray alloc] init];
+    NSMutableArray<NSDictionary*>* other = [[NSMutableArray alloc] init];
+    NSDictionary* overflow = nil;
+    const double now = NotchRunNowMs();
     for (id row in rows) {
       NSDictionary* item = base::apple::ObjCCast<NSDictionary>(row);
       NSString* id_value = base::apple::ObjCCast<NSString>(item[@"id"]);
@@ -3195,16 +3292,46 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
       if (NSNumber* working = ReadBoolean(item[@"working"])) {
         selected[@"working"] = working;
       }
-      // Paused, finished, and idle rows are not waiting or running.
-      if (!LiveNotchRun(selected)) {
+      if (id raw_count = item[@"waitingCount"]) {
+        NSNumber* count = FiniteNumber(raw_count);
+        if (!count || count.doubleValue != count.intValue ||
+            count.intValue < 0 || count.intValue > 10000) {
+          return false;
+        }
+        selected[@"waitingCount"] = count;
+      }
+      if (id raw_finished = item[@"finishedAtMs"]) {
+        NSNumber* finished = FiniteNumber(raw_finished);
+        if (!finished || finished.doubleValue <= 0 ||
+            std::floor(finished.doubleValue) != finished.doubleValue) {
+          return false;
+        }
+        selected[@"finishedAtMs"] = finished;
+      }
+      if (!LiveNotchRun(selected, now, 0)) {
         continue;
       }
-      [bounded addObject:selected];
-      if (bounded.count == 12) {
-        break;
+      if (NotchRunOverflow(selected)) {
+        if (overflow) {
+          return false;
+        }
+        overflow = [selected copy];
+      } else if (NotchRunWaiting(selected)) {
+        [waiting addObject:[selected copy]];
+      } else {
+        [other addObject:[selected copy]];
       }
     }
-    PublishedNotchRuns() = [bounded copy];
+    [waiting addObjectsFromArray:other];
+    if (waiting.count > kNotchRunAgentLimit) {
+      [waiting removeObjectsInRange:NSMakeRange(
+                                        kNotchRunAgentLimit,
+                                        waiting.count - kNotchRunAgentLimit)];
+    }
+    if (overflow) {
+      [waiting addObject:overflow];
+    }
+    PublishedNotchRuns() = [waiting copy];
     [orb updateNotchRuns:PublishedNotchRuns()];
   } else {
     NSNumber* count = FiniteNumber(args[@"totalCount"]);

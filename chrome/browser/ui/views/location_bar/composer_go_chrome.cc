@@ -74,6 +74,7 @@ using toolbar_ui_api::mojom::PageActionId;
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerActionAnchor);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerShareAnchor);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerCopyAddressAnchor);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerThisPageAnchor);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kComposerGoHostElement);
 
 class ChromeAdapter;
@@ -619,6 +620,13 @@ void ChromeAdapter::PublishState() {
     AddControl(Kind::kCopyAddress, std::string(), label, label, true, false,
                kComposerCopyAddressAnchor);
   }
+  if (!panel_) {
+    const auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_);
+    if (browser_view && browser_view->HasNotifiersOverlay()) {
+      AddControl(Kind::kThisPage, std::string(), u"¶", u"This page", true,
+                 false, kComposerThisPageAnchor);
+    }
+  }
   if (panel_ && GetCommandController()->IsCommandEnabled(IDC_SHOW_APP_MENU)) {
     const auto label = l10n_util::GetStringUTF16(IDS_APPMENU_TOOLTIP);
     AddControl(Kind::kToolbar, std::string(), label, label, true, false,
@@ -769,8 +777,12 @@ void ChromeAdapter::Activate(const std::string& presentation,
   }
   RememberOwner();
   const bool pointer = trigger == mojom::ComposerGoTrigger::kPointer;
-  if (control.display->kind == Kind::kShare &&
-      GetCommandController()->IsCommandEnabled(IDC_SHARING_HUB)) {
+  if (control.display->kind == Kind::kThisPage) {
+    if (auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_)) {
+      browser_view->OpenThisPageNotifiers(anchors_.at(id)->GetScreenBounds());
+    }
+  } else if (control.display->kind == Kind::kShare &&
+             GetCommandController()->IsCommandEnabled(IDC_SHARING_HUB)) {
     chrome::SharingHub(browser_.get());
   } else if (control.display->kind == Kind::kCopyAddress &&
              tab_->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&

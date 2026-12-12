@@ -376,6 +376,7 @@ class LocationBarView
   void OnMagicanVerbPressed(size_t verb_index);
   // Shows the browser-owned Doors document. Does not change the side panel.
   void OnDoorsPressed();
+  void OnThisPagePressed();
 
   void SetRunOmniboxContextMenuForTesting(
       base::RepeatingCallback<void(OmniboxContextMenu*, gfx::Point)> callback) {
@@ -645,6 +646,7 @@ class LocationBarView
   // command.workspace. Present on a normal window on Mac and Linux, including
   // when the verb chip was not created. Null on a popup.
   raw_ptr<views::LabelButton> doors_button_ = nullptr;
+  raw_ptr<views::LabelButton> this_page_button_ = nullptr;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void RefreshDropLite(bool tab_changed = false);
   raw_ptr<views::View> drop_lite_chip_ = nullptr;

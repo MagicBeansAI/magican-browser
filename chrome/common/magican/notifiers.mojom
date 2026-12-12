@@ -1,0 +1,30 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module magican.mojom;
+
+struct NotifiersGeometry {
+  uint32 revision;
+  int32 width;
+  int32 height;
+  int32 max_dropdown_height;
+  bool presentation;
+};
+
+enum NotifiersCommand {
+  kOpenThisPage,
+  kOpenUrgent,
+  kDismiss,
+};
+
+interface NotifiersClient {
+  OnGeometry(NotifiersGeometry geometry);
+  OnCommand(NotifiersCommand command, int32 anchor_x);
+};
+
+interface NotifiersHost {
+  Probe() => (bool admitted);
+  Subscribe(pending_remote<NotifiersClient> client);
+  SetHitRegions(uint32 revision, array<int32> coordinates);
+};

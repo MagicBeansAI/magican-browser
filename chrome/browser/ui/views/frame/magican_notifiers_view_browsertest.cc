@@ -1,0 +1,143 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
+
+#include <array>
+#include <memory>
+#include <vector>
+
+#include "base/test/bind.h"
+#include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/common/magican/notifiers.mojom.h"
+#include "chrome/common/magican_features.h"
+#include "chrome/test/base/in_process_browser_test.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/test/browser_test.h"
+#include "content/public/test/browser_test_utils.h"
+#include "testing/gtest/include/gtest/gtest.h"
+#include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/rect.h"
+
+using MagicanNotifiersViewBrowserTest = InProcessBrowserTest;
+
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
+                       ClipToPageAndRejectOtherDocuments) {
+  magican::MagicanNotifiersView overlay(browser()->GetProfile());
+  overlay.SetPageArea(gfx::Rect(210, 90, 650, 640), 800,
+                      /*presentation=*/false);
+  EXPECT_EQ(gfx::Rect(210, 100, 650, 616), overlay.bounds());
+  EXPECT_FALSE(overlay.GetVisible());
+  EXPECT_FALSE(overlay.HitTestPoint(gfx::Point(500, 40)));
+
+  auto* page = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(page);
+  auto* frame = page->GetPrimaryMainFrame();
+  ASSERT_TRUE(frame);
+  ASSERT_FALSE(overlay.CanBind(*frame));
+  const std::array regions = {gfx::Rect(400, 0, 250, 40)};
+  EXPECT_FALSE(overlay.SetHitRegions(*frame, overlay.revision(), regions));
+
+  const uint32_t initial_revision = overlay.revision();
+  overlay.SetPageArea(gfx::Rect(210, 90, 650, 200), 800,
+                      /*presentation=*/false);
+  EXPECT_EQ(gfx::Rect(210, 100, 650, 190), overlay.bounds());
+  EXPECT_NE(initial_revision, overlay.revision());
+
+  const uint32_t revision_before_presentation = overlay.revision();
+  overlay.SetPageArea(gfx::Rect(210, 90, 650, 200), 800,
+                      /*presentation=*/true);
+  EXPECT_NE(revision_before_presentation, overlay.revision());
+  EXPECT_FALSE(overlay.GetVisible());
+}
+
+#if defined(MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS)
+namespace magican {
+
+class MagicanNotifiersViewTestApi {
+ public:
+  static void Click(MagicanNotifiersView& view, const gfx::Point& point) {
+    view.OnMousePressAt(point);
+  }
+};
+
+}  // namespace magican
+
+class MagicanNotifiersPackagedBrowserTest : public InProcessBrowserTest {
+ public:
+  MagicanNotifiersPackagedBrowserTest() {
+    features_.InitAndEnableFeature(chrome::features::kMagicanNotifiers);
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
+                       ReportsRegionsFromPackagedFrame) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  auto& overlay = *browser_view->AddChildView(
+      std::make_unique<magican::MagicanNotifiersView>(browser()->GetProfile()));
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650,
+                      /*presentation=*/false);
+  overlay.Load();
+  auto* contents = overlay.GetWebContents();
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  ASSERT_TRUE(overlay.CanBind(*contents->GetPrimaryMainFrame()));
+  EXPECT_EQ(true, content::EvalJs(contents, R"js(
+      (async () => {
+        if (!window.magican?.notifiers) {
+          await new Promise(resolve => {
+            window.addEventListener('magican-notifiers-ready', resolve, {once: true});
+            setTimeout(resolve, 3000);
+          });
+        }
+        if (!window.magican?.notifiers) return false;
+        window.notifiersCommand = new Promise(resolve => {
+          window.resolveNotifiersCommand = resolve;
+        });
+        window.magican.notifiers.subscribe(state => {
+          if (state.type === 'command') {
+            window.resolveNotifiersCommand(state.command + ':' + state.anchorX);
+            return;
+          }
+          window.magican.notifiers.setHitRegions(state.revision, [
+            {x: 500, y: 0, width: 36, height: 36},
+            {x: 550, y: 0, width: 36, height: 36},
+          ]);
+        });
+        return true;
+      })()
+    )js"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return overlay.GetVisible(); }));
+  EXPECT_TRUE(overlay.HitTestPoint(gfx::Point(510, 10)));
+  EXPECT_FALSE(overlay.HitTestPoint(gfx::Point(540, 10)));
+  EXPECT_TRUE(overlay.HitTestPoint(gfx::Point(560, 10)));
+
+  ASSERT_TRUE(overlay.SendCommand(
+      magican::mojom::NotifiersCommand::kOpenThisPage, 600));
+  EXPECT_EQ("openThisPage:600",
+            content::EvalJs(contents, "window.notifiersCommand"));
+
+  using Command = magican::mojom::NotifiersCommand;
+  std::vector<Command> commands;
+  auto subscription = overlay.ObserveCommands(base::BindLambdaForTesting(
+      [&](Command command, int) { commands.push_back(command); }));
+  magican::MagicanNotifiersViewTestApi::Click(overlay, gfx::Point(510, 10));
+  EXPECT_TRUE(commands.empty());
+  magican::MagicanNotifiersViewTestApi::Click(overlay, gfx::Point(540, 10));
+  EXPECT_EQ((std::vector{Command::kDismiss}), commands);
+
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650, /*presentation=*/true);
+  EXPECT_EQ((std::vector{Command::kDismiss, Command::kDismiss}), commands);
+  EXPECT_TRUE(overlay.GetGeometry()->presentation);
+  EXPECT_FALSE(overlay.SendCommand(Command::kOpenUrgent));
+  EXPECT_FALSE(overlay.GetVisible());
+}
+#endif

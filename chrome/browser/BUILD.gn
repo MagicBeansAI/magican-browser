@@ -1686,6 +1686,7 @@ source_set("core") {
       "//chrome/browser/magican/composer",
       "//chrome/browser/magican/settings",
       "//chrome/browser/magican/startup",
+      "//chrome/browser/ui/views/frame:magican_notifiers_view",
     ]
   }
   # Edge: macOS, and Linux (not ChromeOS) since P7-linux L12. On Linux it
