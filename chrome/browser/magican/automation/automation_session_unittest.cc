@@ -2135,6 +2135,49 @@ TEST_F(MagicanAutomationSessionTest, SetLaneStatusStoresASubmissionRequestId) {
           .FindDict("error"));
 }
 
+TEST_F(MagicanAutomationSessionTest, SetLaneStatusStoresAPendingItemId) {
+  host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(
+      Call(R"({"id":7,"method":"Magican.setLaneStatus","params":)"
+           R"({"lane":"thread-1","executionId":"e1","status":"waiting_user",)"
+           R"("pendingItemId":"approval_9f-2:a.b"}})")
+          .FindDict("result"));
+  const LaneStatus* stored = host_.registry().observers().GetStatus("thread-1");
+  ASSERT_TRUE(stored);
+  EXPECT_EQ(stored->pending_item_id, "approval_9f-2:a.b");
+
+  // The snake_case spelling X2 named reads the same.
+  ASSERT_TRUE(
+      Call(R"({"id":8,"method":"Magican.setLaneStatus","params":)"
+           R"({"lane":"thread-1","executionId":"e1","status":"waiting_user",)"
+           R"("pending_item_id":"hitl-3"}})")
+          .FindDict("result"));
+  EXPECT_EQ(host_.registry().observers().GetStatus("thread-1")->pending_item_id,
+            "hitl-3");
+
+  // A status without it carries no link, and an empty, unsafe or oversized id
+  // is no link rather than an error.
+  for (const char* bad : {R"("")", R"("a b")", R"("../x")",
+                          R"("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")"}) {
+    ASSERT_TRUE(
+        Call(base::StrCat(
+                 {R"({"id":9,"method":"Magican.setLaneStatus","params":)",
+                  R"({"lane":"thread-1","executionId":"e1",)",
+                  R"("status":"waiting_user","pendingItemId":)", bad, "}}"}))
+            .FindDict("result"));
+    EXPECT_FALSE(
+        host_.registry().observers().GetStatus("thread-1")->pending_item_id);
+  }
+
+  EXPECT_TRUE(
+      Call(R"({"id":10,"method":"Magican.setLaneStatus","params":)"
+           R"({"lane":"thread-1","executionId":"e1","status":"running",)"
+           R"("pendingItemId":3}})")
+          .FindDict("error"));
+}
+
 TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionSetsStatus) {
   host_.registry().GrantLane("thread-1");
   const std::string token = host_.registry().GrantLane("thread-1");

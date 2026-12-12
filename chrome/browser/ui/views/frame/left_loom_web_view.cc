@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/json/string_escape.h"
@@ -33,6 +34,10 @@
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/automation/lane_observers.h"
+#include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/tab_key.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
@@ -635,6 +640,9 @@ class LeftLoomWebView : public views::WebView,
   std::string published_finished_tabs_;
   bool finished_tabs_publish_pending_ = false;
   std::string published_needs_you_tabs_;
+  // Held while a browser automation host exists, so a lane's pending item
+  // changing on its own republishes the list.
+  base::CallbackListSubscription pending_item_subscription_;
   bool needs_you_publish_pending_ = false;
   bool show_loading_skeleton_ = false;
   ActiveTabObserver active_tab_observer_{*this};
@@ -1010,6 +1018,27 @@ void LeftLoomWebView::PublishNeedsYouTabsSoon() {
 // Publishes the Magican-owned tabs whose Wheel is waiting on the person, so
 // the Loom shows the same amber needs-you state the tab strip shows. The page
 // reads data-magican-loom-needs-you-tabs and opens one with #needs-you-tab/id.
+// The attention item this tab's run waits on, only when the run is still open,
+// is waiting on the person, and its own status carries a verified link.
+std::optional<std::string> PendingItemFor(magican::automation::TabKey key) {
+  auto* host = magican::automation::GetBrowserAutomationHost();
+  if (!host) {
+    return std::nullopt;
+  }
+  const std::optional<std::string> lane = host->registry().LaneOf(key);
+  if (!lane || !host->registry().RunIsOpen(*lane)) {
+    return std::nullopt;
+  }
+  const magican::automation::LaneStatus* status =
+      host->registry().observers().GetStatus(*lane);
+  if (!status ||
+      status->status != magican::automation::LaneRunStatus::kWaitingUser ||
+      !status->pending_item_id) {
+    return std::nullopt;
+  }
+  return status->pending_item_id;
+}
+
 void LeftLoomWebView::PublishNeedsYouTabs() {
   needs_you_publish_pending_ = false;
   auto* frame =
@@ -1018,6 +1047,14 @@ void LeftLoomWebView::PublishNeedsYouTabs() {
   if (!frame || !frame->IsRenderFrameLive() ||
       !IsLoomDocument(frame->GetLastCommittedURL()) || !model) {
     return;
+  }
+  if (!pending_item_subscription_) {
+    if (auto* host = magican::automation::GetBrowserAutomationHost()) {
+      pending_item_subscription_ =
+          host->registry().observers().AddPendingItemObserver(
+              base::BindRepeating(&LeftLoomWebView::PublishNeedsYouTabsSoon,
+                                  weak_factory_.GetWeakPtr()));
+    }
   }
   std::set<magican::automation::TabKey> watched;
   for (const auto* tab : *model) {
@@ -1044,10 +1081,14 @@ void LeftLoomWebView::PublishNeedsYouTabs() {
       continue;
     }
     const auto id = sessions::SessionTabHelper::IdForTab(tab->GetContents());
-    waiting.Append(
-        base::DictValue()
-            .Set("id", id.id())
-            .Set("title", base::UTF16ToUTF8(tab->GetContents()->GetTitle())));
+    base::DictValue row;
+    row.Set("id", id.id());
+    row.Set("title", base::UTF16ToUTF8(tab->GetContents()->GetTitle()));
+    if (std::optional<std::string> item =
+            PendingItemFor(tab->GetHandle().raw_value())) {
+      row.Set("item", std::move(*item));
+    }
+    waiting.Append(std::move(row));
     if (waiting.size() == 20u) {
       break;
     }

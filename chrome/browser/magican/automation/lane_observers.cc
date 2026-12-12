@@ -183,8 +183,28 @@ bool LaneObservers::HasCommandObservers() const {
   return !command_observers_.empty();
 }
 
+namespace {
+// What a "needs you" surface shows of a status: the item, and only while the
+// run waits on the user.
+std::optional<std::string> ShownPendingItem(const LaneStatus* status) {
+  return status && status->status == LaneRunStatus::kWaitingUser
+             ? status->pending_item_id
+             : std::nullopt;
+}
+}  // namespace
+
+base::CallbackListSubscription LaneObservers::AddPendingItemObserver(
+    base::RepeatingClosure callback) {
+  return pending_item_callbacks_.Add(std::move(callback));
+}
+
 void LaneObservers::SetStatus(LaneStatus status) {
+  const bool item_changed =
+      ShownPendingItem(GetStatus(status.lane)) != ShownPendingItem(&status);
   statuses_.insert_or_assign(status.lane, status);
+  if (item_changed) {
+    pending_item_callbacks_.Notify();
+  }
   // Observers get their own copy: one may set or clear the stored status
   // while the others are told.
   for (LaneStatusObserver& observer : status_observers_) {
@@ -200,8 +220,12 @@ const LaneStatus* LaneObservers::GetStatus(const std::string& lane) const {
 void LaneObservers::ClearStatus(const std::string& lane) {
   // A copy: `lane` may be the stored status's own field.
   const std::string cleared = lane;
+  const bool had_item = ShownPendingItem(GetStatus(cleared)).has_value();
   if (statuses_.erase(cleared) == 0) {
     return;
+  }
+  if (had_item) {
+    pending_item_callbacks_.Notify();
   }
   for (LaneStatusObserver& observer : status_observers_) {
     observer.OnLaneStatusCleared(cleared);
