@@ -37,7 +37,10 @@ source_set("palette") {
     "//components/prefs",
     "//skia",
   ]
-  deps = [ "//ui/gfx:color_utils" ]
+  deps = [
+    ":driver_colors",
+    "//ui/gfx:color_utils",
+  ]
 }
 
 source_set("terminal_look") {

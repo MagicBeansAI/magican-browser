@@ -112,7 +112,7 @@ void ShowSettings(BrowserWindowInterface* browser);
 // other Magican page stay put, and a new tab opens.
 void ShowMagicanSettings(BrowserWindowInterface* browser);
 
-enum class MagicanWorkspaceSettingsSection { kCreate, kYou, kDevices };
+enum class MagicanWorkspaceSettingsSection { kCreate, kYou, kDevices, kCircle };
 void ShowMagicanWorkspaceSettings(BrowserWindowInterface* browser,
                                   MagicanWorkspaceSettingsSection section);
 void ShowSettingsSubPage(BrowserWindowInterface* browser,

@@ -6,9 +6,12 @@
 
 #include "base/json/json_reader.h"
 #include "base/run_loop.h"
+#include "base/test/run_until.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/purposes/purpose_strip.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #if BUILDFLAG(IS_MAC)
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/magican/purposes/cluster_loose_tabs.h"
@@ -26,6 +29,9 @@
 #include "chrome/browser/ui/views/tabs/purpose_chip_row.h"
 #include "chrome/browser/ui/views/tabs/tab_overview_host.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "components/sessions/content/session_tab_helper.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -66,6 +72,37 @@ IN_PROC_BROWSER_TEST_F(PurposeOverviewBrowserTest,
   if (focused_before) {
     EXPECT_EQ(focused_before, focus->GetFocusedView());
   }
+}
+
+IN_PROC_BROWSER_TEST_F(PurposeOverviewBrowserTest,
+                       SelectingOverviewTabActivatesItAndClosesOverview) {
+  TabStripModel* tabs = browser()->GetTabStripModel();
+  content::WebContents* target = tabs->GetActiveWebContents();
+  ASSERT_TRUE(target);
+  chrome::AddTabAt(browser(), GURL("about:blank"), -1, /*foreground=*/true);
+  ASSERT_NE(target, tabs->GetActiveWebContents());
+
+  magican::TabOverviewHost::Show(browser());
+  magican::TabOverviewHost* host =
+      magican::TabOverviewHost::GetForTesting(browser());
+  ASSERT_TRUE(host);
+  content::WebContents* overview = host->web_contents();
+  ASSERT_TRUE(overview);
+  ASSERT_TRUE(content::WaitForLoadStop(overview));
+
+  const std::string fragment =
+      "focus:" + std::to_string(sessions::SessionTabHelper::IdForTab(target).id());
+  GURL::Replacements replacements;
+  replacements.SetRefStr(fragment);
+  content::NavigationController::LoadURLParams params(
+      host->document_url_for_testing().ReplaceComponents(replacements));
+  overview->GetController().LoadURLWithParams(params);
+
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !magican::TabOverviewHost::GetForTesting(browser());
+  }));
+  EXPECT_EQ(target, tabs->GetActiveWebContents());
+  EXPECT_TRUE(browser_view()->GetWidget()->IsActive());
 }
 
 IN_PROC_BROWSER_TEST_F(PurposeOverviewBrowserTest,
