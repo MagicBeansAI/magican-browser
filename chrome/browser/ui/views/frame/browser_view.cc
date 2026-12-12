@@ -6685,6 +6685,16 @@ void BrowserView::AddedToWidget() {
       kFallbackPopupAnchorElementId, *this);
 
   initialized_ = true;
+#if BUILDFLAG(IS_MAC)
+  magican::RestoreWorkspaceWindow(
+      *browser_, base::BindOnce(
+                     [](base::WeakPtr<BrowserView> view) {
+                       if (view && view->GetWidget() && view->GetFrameView()) {
+                         view->GetFrameView()->InvalidateLayout();
+                       }
+                     },
+                     weak_ptr_factory_.GetWeakPtr()));
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (composer_bar_) {
     composer_bar_->Load();

@@ -84,8 +84,8 @@ scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
     WorkspaceRoster roster,
     std::string_view workspace_id);
 
-// UI sequence. The key is copied into create params before the window attaches
-// its WebContents. It is never cloned or stored with session restore hints.
+// UI sequence. A native window stores its own key after issuing a session.
+// The key is never cloned or stored with session restore hints.
 base::UnguessableToken RegisterWorkspaceWindowSession(
     const base::FilePath& profile_path,
     scoped_refptr<WorkspaceWindowSession> credential);
