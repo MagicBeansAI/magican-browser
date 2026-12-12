@@ -4726,7 +4726,7 @@ BookmarkBarView* BrowserView::GetBookmarkBarView() const {
   return bookmark_bar_view_.get();
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 void BrowserView::ToggleMagicanThemePicker() {
   if (toolbar_) {
     toolbar_->ToggleMagicanThemePicker();

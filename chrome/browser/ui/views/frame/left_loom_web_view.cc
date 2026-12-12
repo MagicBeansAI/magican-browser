@@ -81,7 +81,7 @@
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
 
@@ -1021,7 +1021,7 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
     base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event) {
   auto view = std::make_unique<LeftLoomWebView>(browser, browser_view,
                                                 std::move(on_event));
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican::theme::AssociateThemeWindow(*view->GetWebContents(GURL(kLoomUrl)),
                                        browser);
 #endif

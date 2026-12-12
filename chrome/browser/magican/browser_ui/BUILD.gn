@@ -58,7 +58,7 @@ source_set("browser_ui") {
     "//ui/base",
     "//url",
   ]
-  if (is_mac) {
+  if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
   }
   # browser_ui.h exposes ui::UntrustedWebUIController.

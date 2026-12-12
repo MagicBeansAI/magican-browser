@@ -732,7 +732,7 @@ mojom("mojo_bindings") {
     ]
   }
 
-  if (is_mac) {
+  if (is_mac || is_linux) {
     sources += [ "magican_theme.mojom" ]
   }
 

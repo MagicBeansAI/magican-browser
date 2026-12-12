@@ -64,7 +64,7 @@
 #include "chrome/renderer/magican_settings_bindings.h"
 #endif
 #include "chrome/renderer/magican_thread_admission.h"
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/renderer/magican_theme_bindings.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -683,29 +683,24 @@ void ChromeContentRendererClient::RenderFrameCreated(
   }
 #endif
 
-#if !BUILDFLAG(IS_MAC)
-  static_assert(!magican::kInstallThemeBindings);
-#endif
 #if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_LINUX)
+  static_assert(!magican::kInstallThemeBindings);
   static_assert(!magican::kInstallSettingsBindings);
   static_assert(!magican::kInstallThreadBindings);
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Magican: install the JS API only after the browser admits this document.
-  // Linux admits Drop and Thread; the full Settings API and theme stay on
-  // Mac.
+  // Settings, Thread and Theme each retain their own document admission.
   if (render_frame->IsMainFrame()) {
     static_assert(magican::kInstallSettingsBindings);
     new magican::SettingsBindings(render_frame);
     static_assert(magican::kInstallThreadBindings);
     new magican::ThreadBindings(render_frame);
-#if BUILDFLAG(IS_MAC)
     static_assert(magican::kInstallThemeBindings);
     if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
       new magican::ThemeBindings(render_frame);
     }
-#endif
   }
 #endif
 

@@ -42,7 +42,7 @@ source_set("composer") {
     "//ui/base",
     "//url",
   ]
-  if (is_mac) {
+  if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
   }
 }
