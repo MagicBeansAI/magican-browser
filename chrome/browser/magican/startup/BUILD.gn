@@ -42,6 +42,8 @@ source_set("startup") {
       "startup_packaged_exchange.h",
       "vibedev_tab_history.cc",
       "vibedev_tab_history.h",
+      "vibedev_terminal_focus.cc",
+      "vibedev_terminal_focus.h",
       "workspace_menu_document.cc",
       "workspace_menu_document.h",
       "workspace_session.cc",
@@ -53,9 +55,11 @@ source_set("startup") {
       "//chrome/browser/magican/settings",
       "//chrome/browser/ui:browser_init_state",
       "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/common:magican_features",
       "//net",
       "//ui/base",
+      "//ui/events",
     ]
   }
 }

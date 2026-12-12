@@ -34,6 +34,7 @@ enum class SettingsSurface {
   kDropLite,
   kWorkspace,
   kWorkspaceMenu,
+  kVibeDevTerminal,
 };
 
 std::optional<SettingsSurface> GetSettingsSurface(
