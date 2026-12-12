@@ -89,6 +89,10 @@ class FakeHost : public AutomationHost {
   bool IsTabVisible(TabKey tab) const override {
     return visible_tabs.contains(tab);
   }
+  int ComposerBottomInset(TabKey tab) const override {
+    return tab == 1 ? composer_bottom_inset : 0;
+  }
+  int composer_bottom_inset = 0;
   std::string BrowserProduct() override { return "Magican/1.0"; }
   std::vector<TabTarget> ListTabs() override {
     std::vector<TabTarget> tabs;
@@ -2795,6 +2799,31 @@ TEST_F(MagicanAutomationSessionTest, SessionCommandsReachTheTab) {
   ASSERT_EQ(1u, received_.size());
   EXPECT_EQ(session_id, *received_[0].FindString("sessionId"));
   EXPECT_EQ(1, received_[0].FindIntByDottedPath("result.result.value"));
+}
+
+TEST_F(MagicanAutomationSessionTest, ScrollIntoViewUsesOnlyBrowserInset) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.sent.clear();
+
+  const std::string request =
+      R"({"id":9,"sessionId":")" + session_id +
+      R"(","method":"DOM.scrollIntoViewIfNeeded",)"
+      R"("params":{"nodeId":10,"viewportBottomInset":999}})";
+  Send(request);
+  ASSERT_EQ(1u, record.sent.size());
+  EXPECT_FALSE(
+      record.sent.back().FindIntByDottedPath("params.viewportBottomInset"));
+
+  host_.composer_bottom_inset = 142;
+  Send(request);
+  ASSERT_EQ(2u, record.sent.size());
+  EXPECT_EQ(142, record.sent.back().FindIntByDottedPath(
+                     "params.viewportBottomInset"));
+  EXPECT_EQ(10, record.sent.back().FindIntByDottedPath("params.nodeId"));
 }
 
 // Cookie scope B2.

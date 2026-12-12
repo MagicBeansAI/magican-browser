@@ -962,6 +962,10 @@ bool AutomationHost::KeepWheelHeldTab(TabKey tab) const {
   return false;
 }
 
+int AutomationHost::ComposerBottomInset(TabKey tab) const {
+  return 0;
+}
+
 void AutomationSession::HandleSessionMessage(int id,
                                              const std::string& session_id,
                                              const std::string& method,
@@ -1231,6 +1235,13 @@ void AutomationSession::HandleSessionMessage(int id,
     }
   }
 
+  if (method == "DOM.scrollIntoViewIfNeeded") {
+    // Only the browser's actual Composer bounds can supply this inset.
+    params.Remove("viewportBottomInset");
+    if (const int inset = host_->ComposerBottomInset(tab); inset > 0) {
+      params.Set("viewportBottomInset", inset);
+    }
+  }
   base::DictValue message;
   message.Set("id", wire_id);
   message.Set("method", method);

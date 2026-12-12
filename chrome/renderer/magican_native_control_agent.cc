@@ -5,6 +5,7 @@
 #include "chrome/renderer/magican_native_control_agent.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <utility>
 
@@ -30,6 +31,7 @@
 #include "third_party/re2/src/re2/re2.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rect_f.h"
 
 namespace magican {
 namespace {
@@ -193,6 +195,7 @@ class NativeControlAgent final : public content::RenderFrameObserver,
                 NativeControlAction action,
                 const std::string& text,
                 base::TimeTicks deadline,
+                int32_t bottom_inset_dips,
                 DispatchCallback callback) override {
     auto* frame = render_frame()->GetWebFrame();
     auto doc = frame ? frame->GetDocument() : blink::WebDocument();
@@ -207,6 +210,25 @@ class NativeControlAgent final : public content::RenderFrameObserver,
         base::TimeTicks::Now() >= deadline) {
       std::move(callback).Run(NativeControlDispatch::kRejected);
       return;
+    }
+
+    if (bottom_inset_dips > 0) {
+      auto* widget = frame->FrameWidget();
+      const int viewport_height = widget->VisibleViewportSize().height();
+      const int inset = static_cast<int>(std::ceil(
+          widget->DIPsToBlinkSpace(gfx::RectF(0, 0, 1, bottom_inset_dips))
+              .height()));
+      const int safe_bottom = std::max(0, viewport_height - inset);
+      if (element.VisibleBoundsInWidget().bottom() > safe_bottom) {
+        element.ScrollIntoViewIfNeeded(inset);
+        const gfx::Rect visible = element.VisibleBoundsInWidget();
+        if (visible.IsEmpty() || visible.bottom() > safe_bottom ||
+            !IsAllowedControl(*frame, element, action) ||
+            base::TimeTicks::Now() >= deadline) {
+          std::move(callback).Run(NativeControlDispatch::kRejected);
+          return;
+        }
+      }
     }
 
     switch (action) {

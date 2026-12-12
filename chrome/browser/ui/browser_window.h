@@ -339,6 +339,10 @@ class BrowserWindow : public ui::BaseWindow {
   // false.
   virtual bool IsLeftLoomRailReserved() const = 0;
 
+  // True when the admitted native Composer dock can reply for this tab.
+  virtual bool CanReplyFromComposer(const content::WebContents& contents)
+      const = 0;
+
   // Shows the Update Recommended dialog box.
   virtual void ShowUpdateChromeDialog() = 0;
 

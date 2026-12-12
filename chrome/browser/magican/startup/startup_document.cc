@@ -214,16 +214,21 @@ class FeedFirstDocument final
       std::move(reply).Run(std::string());
       return;
     }
-    // The same window bit the Feed puts on its startup context. Other
-    // admitted app pages get only this bit, not the session.
+    bool native_composer = false;
+    // Other admitted app pages receive window presentation only.
     if (auto* contents =
             content::WebContents::FromRenderFrameHost(&render_frame_host())) {
       const auto* window =
           BrowserWindow::FindBrowserWindowWithWebContents(contents);
       document.native_left_loom = window && window->IsLeftLoomRailReserved();
+      native_composer = window &&
+          chrome::IsPackagedMagicanUiUrl(
+              render_frame_host().GetLastCommittedURL()) &&
+          window->CanReplyFromComposer(*contents);
     }
     if (kind == FeedReadKind::kReservation) {
-      std::move(reply).Run(LoomReservationJson(document.native_left_loom));
+      std::move(reply).Run(
+          LoomReservationJson(document.native_left_loom, native_composer));
       return;
     }
     std::move(reply).Run(

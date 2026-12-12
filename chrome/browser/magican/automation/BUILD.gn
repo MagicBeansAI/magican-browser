@@ -209,6 +209,7 @@ source_set("automation") {
     "//chrome/browser/bookmarks",
     "//chrome/browser/headless",
     "//chrome/browser/magican/common",
+    "//chrome/browser/magican/common:composer_page_viewport",
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/infobars",
     "//chrome/browser/lifetime",

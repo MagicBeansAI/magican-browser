@@ -2247,12 +2247,41 @@ void ToolbarView::SetComposerActive(bool active) {
   }
   if (active) {
     forward_visible_without_composer_ = forward_->GetVisible();
+  } else {
+    SetComposerLinkNavigation(false);
   }
   composer_active_ = active;
   back_->SetVisible(!active);
   reload_->SetVisible(!active);
   forward_->SetVisible(!active && forward_visible_without_composer_);
   location_bar_view_->SetComposerActive(active);
+  PreferredSizeChanged();
+}
+
+void ToolbarView::SetComposerLinkNavigation(bool visible) {
+  if (!composer_active_ || visible == composer_link_navigation_) {
+    return;
+  }
+  composer_link_navigation_ = visible;
+  const std::array<views::View*, 3> controls{back_.get(), forward_.get(),
+                                             reload_.get()};
+  if (visible) {
+    for (size_t i = 0; i < controls.size(); ++i) {
+      composer_navigation_indices_[i] = GetIndexOf(controls[i]).value();
+    }
+    for (auto* control : controls) {
+      location_bar_view_->AddChildViewRaw(control);
+      control->SetVisible(true);
+    }
+    location_bar_view_->SetComposerLinkNavigation(controls[0], controls[1],
+                                                   controls[2]);
+  } else {
+    location_bar_view_->SetComposerLinkNavigation(nullptr, nullptr, nullptr);
+    for (size_t i = 0; i < controls.size(); ++i) {
+      controls[i]->SetVisible(false);
+      AddChildViewAt(controls[i], composer_navigation_indices_[i]);
+    }
+  }
   PreferredSizeChanged();
 }
 

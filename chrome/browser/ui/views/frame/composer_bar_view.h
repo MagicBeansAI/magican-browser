@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_UI_VIEWS_FRAME_COMPOSER_BAR_VIEW_H_
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "base/functional/callback.h"
@@ -19,6 +20,8 @@
 class BrowserWindowInterface;
 
 namespace magican {
+
+class ComposerPageViewport;
 
 class ComposerBarView : public views::WebView,
                         public views::MaskedTargeterDelegate {
@@ -40,13 +43,16 @@ class ComposerBarView : public views::WebView,
   bool is_go() const { return mode_ == mojom::ComposerMode::kGo; }
   bool shows_identity_above() const {
     return mode_ == mojom::ComposerMode::kDo ||
-           mode_ == mojom::ComposerMode::kTeach;
+           mode_ == mojom::ComposerMode::kTeach ||
+           mode_ == mojom::ComposerMode::kDev;
   }
   bool can_glance() const { return can_glance_; }
   mojom::ComposerMotion motion() const { return motion_; }
   const gfx::Rect& address_anchor() const { return address_anchor_; }
 
  private:
+  int PageBottomInset(BrowserWindowInterface& browser,
+                      content::WebContents& page) const;
   bool GetHitTestMask(SkPath* mask) const override;
   bool HandleContextMenu(content::RenderFrameHost& frame,
                          const content::ContextMenuParams& params) override;
@@ -72,6 +78,7 @@ class ComposerBarView : public views::WebView,
   gfx::Rect address_anchor_;
   base::RepeatingCallback<void(bool)> ready_;
   base::RepeatingClosure toolbar_changed_;
+  std::unique_ptr<ComposerPageViewport> page_viewport_;
   base::WeakPtrFactory<ComposerBarView> weak_factory_{this};
 };
 

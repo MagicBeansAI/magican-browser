@@ -119,6 +119,7 @@ class MultiContentsView
   // Sets the index of the active contents view within contents_views_.
   void SetActiveIndex(int index);
   int GetActiveIndex() const { return active_index_; }
+  void SetPresentSingleSplitPane(bool single);
 
   // Updates the size and layout of the contents views based on |visual_data|.
   void UpdateSplitVisualData(const split_tabs::SplitTabVisualData& visual_data);
@@ -324,6 +325,7 @@ class MultiContentsView
 
   // The index in contents_views_ of the active contents view.
   int active_index_ = 0;
+  bool present_single_split_pane_ = false;
 
   // Current ratio of |contents_views_|'s first ContentsContainerView's width /
   // overall contents view width.
