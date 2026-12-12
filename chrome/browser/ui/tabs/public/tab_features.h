@@ -436,6 +436,12 @@ class TabFeatures {
   TabFeatures(const TabFeatures&) = delete;
   TabFeatures& operator=(const TabFeatures&) = delete;
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  magican::em::EmTabHelper* magican_em_tab_helper() const {
+    return magican_em_tab_helper_.get();
+  }
+#endif
+
   enterprise_data_protection::DataProtectionNavigationController*
   data_protection_controller() {
     return data_protection_tab_controller_.get();
