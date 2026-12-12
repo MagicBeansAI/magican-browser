@@ -60,6 +60,10 @@ class LeftLoomCoordinator {
   int preferred_width() const { return preferred_width_; }
   bool ShouldFoldTabs() const;
   bool IsLoomDocked() const;
+  // Returns the extra width needed for an explicit pin, or nullopt if
+  // pinning is unavailable for a reason unrelated to window width.
+  std::optional<int> LoomPinWidthShortfall(int available_width,
+                                           int folded_tabs_width) const;
   bool CanOpenLoom(int available_width, int folded_tabs_width) const;
   void RecordRailFocus(bool loom) { prefer_loom_for_space_ = loom; }
   void UpdatePageBudget(int available_width,

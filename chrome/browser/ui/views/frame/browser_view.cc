@@ -2415,12 +2415,15 @@ void BrowserView::UpdateLeftLoomTabCollapse() {
         controller->ShouldDisplayVerticalTabs(),
         controller->GetPreferredCollapsed());
   }
+  const int page_budget_width = LeftLoomPageBudgetWidth();
   left_loom_coordinator_->UpdatePageBudget(
-      LeftLoomPageBudgetWidth(), tabs::kVerticalTabStripCollapsedWidth,
+      page_budget_width, tabs::kVerticalTabStripCollapsedWidth,
       tabs::kVerticalTabStripUncollapsedMaxWidth);
   if (left_loom_rail_) {
-    magican::SetLeftLoomDocumentDocked(*left_loom_rail_,
-                                       left_loom_coordinator_->IsLoomDocked());
+    magican::SetLeftLoomDocumentDockState(
+        *left_loom_rail_, left_loom_coordinator_->IsLoomDocked(),
+        left_loom_coordinator_->LoomPinWidthShortfall(
+            page_budget_width, tabs::kVerticalTabStripCollapsedWidth));
   }
   if (controller) {
     controller->SetCompanionRailCollapsed(

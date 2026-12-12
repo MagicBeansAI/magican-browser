@@ -144,24 +144,34 @@ class LeftLoomWebView : public views::WebView,
   void OnTabChangedAt(tabs::TabInterface* tab,
                       TabChangeType change_type) override;
 
-  void SetDocumentDocked(bool docked) {
-    if (document_docked_ == docked || !web_contents()) {
-      return;
-    }
-    auto* frame = web_contents()->GetPrimaryMainFrame();
-    if (!frame || !frame->IsRenderFrameLive() ||
+  void SetDocumentDockState(bool docked,
+                            std::optional<int> pin_width_shortfall) {
+    const std::pair state(docked, pin_width_shortfall);
+    auto* frame =
+        web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+    if (document_dock_state_ == state || !frame ||
+        !frame->IsRenderFrameLive() ||
         !IsLoomDocument(frame->GetLastCommittedURL())) {
       return;
     }
-    document_docked_ = docked;
-    // This presentation hint carries no authority. The native dock owns the
-    // meaning of a toggle even if the document has not painted this state yet.
-    frame->ExecuteJavaScriptInIsolatedWorld(
+    document_dock_state_ = state;
+    // Keep the DOM in sync with the native gate. The renderer receives a
+    // presentation hint, and native rechecks the budget when it gets a click.
+    std::u16string script =
         docked ? u"document.documentElement?.setAttribute("
-                 u"'data-magican-loom-docked', '')"
+                 u"'data-magican-loom-docked', '');"
                : u"document.documentElement?.removeAttribute("
-                 u"'data-magican-loom-docked')",
-        {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+                 u"'data-magican-loom-docked');";
+    if (pin_width_shortfall) {
+      script += u"document.documentElement?.setAttribute("
+                u"'data-magican-loom-pin-width','" +
+                base::NumberToString16(*pin_width_shortfall) + u"');";
+    } else {
+      script += u"document.documentElement?.setAttribute("
+                u"'data-magican-loom-pin-width','unavailable');";
+    }
+    frame->ExecuteJavaScriptInIsolatedWorld(
+        script, {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
   }
 
   void UpdatePanelChrome(int preferred_width,
@@ -572,7 +582,7 @@ class LeftLoomWebView : public views::WebView,
       reading_list_observation_{this};
   const raw_ref<BrowserWindowInterface> browser_;
   base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event_;
-  std::optional<bool> document_docked_;
+  std::optional<std::pair<bool, std::optional<int>>> document_dock_state_;
   raw_ptr<ShadowFrameView> shadow_frame_ = nullptr;
   int preferred_width_ = LeftLoomCoordinator::kDefaultWidth;
   int open_width_ =
@@ -711,7 +721,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   }
   if (handle->IsErrorPage() || !IsLoomDocument(handle->GetURL())) {
     CloseLibrary();
-    document_docked_.reset();
+    document_dock_state_.reset();
     published_presentation_.reset();
     StopLoading();
     SetDocumentVisible(false);
@@ -722,7 +732,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   if (!handle->IsSameDocument()) {
     CloseLibrary();
     published_finished_tabs_.clear();
-    document_docked_.reset();
+    document_dock_state_.reset();
     published_presentation_.reset();
     BeginLoading();
     return;
@@ -826,7 +836,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
 
 void LeftLoomWebView::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
-  document_docked_.reset();
+  document_dock_state_.reset();
   published_presentation_.reset();
   StopLoading();
   SetDocumentVisible(false);
@@ -1040,9 +1050,11 @@ void LoadLeftLoomDocument(views::WebView& view) {
   view.LoadInitialURL(url, views::WebView::HttpsUpgradePolicy::kNoUpgrade);
 }
 
-void SetLeftLoomDocumentDocked(views::WebView& view, bool docked) {
+void SetLeftLoomDocumentDockState(views::WebView& view,
+                                 bool docked,
+                                 std::optional<int> pin_width_shortfall) {
   if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
-    loom->SetDocumentDocked(docked);
+    loom->SetDocumentDockState(docked, pin_width_shortfall);
   }
 }
 
