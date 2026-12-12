@@ -363,6 +363,7 @@ if (toolkit_views) {
         "//chrome/browser/ui/navigator",
         "//chrome/browser/ui/tabs:tab_strip",
         "//chrome/common:magican_features",
+        "//chrome/common:magican_ui_origin",
         "//content/public/browser",
         "//url",
       ]

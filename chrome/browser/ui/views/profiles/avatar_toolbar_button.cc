@@ -55,6 +55,8 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/base_window.h"
 #include "ui/base/window_open_disposition.h"
@@ -288,12 +290,30 @@ bool AvatarToolbarButton::OpenMagicanSignIn() {
     return false;
   }
   const GURL destination("magican://feed#sign-in");
+  const GURL reopen("magican://feed#sign-in-reopen");
   for (int i = 0; i < tabs->count(); ++i) {
     auto* tab = tabs->GetWebContentsAt(i);
-    if (chrome::PublicMagicanAppUrl(tab->GetLastCommittedURL()) == destination) {
-      tabs->ActivateTabAt(i);
-      return true;
+    const GURL committed = tab->GetLastCommittedURL();
+    const GURL displayed = chrome::PublicMagicanAppUrl(committed);
+    if (!chrome::IsPackagedMagicanUiUrl(committed) ||
+        (displayed != destination && displayed != reopen)) {
+      continue;
     }
+    auto existing = tab->GetWeakPtr();
+    tabs->ActivateTabAt(i);
+    if (existing && existing->GetLastCommittedURL() == committed) {
+      // Change only the fragment so the existing sheet can reopen after
+      // Cancel without losing an approval that's already in progress.
+      GURL::Replacements fragment;
+      fragment.SetRefStr(displayed == destination ? "sign-in-reopen"
+                                                  : "sign-in");
+      content::NavigationController::LoadURLParams params(
+          committed.ReplaceComponents(fragment));
+      params.transition_type = ui::PAGE_TRANSITION_LINK;
+      params.should_replace_current_entry = true;
+      existing->GetController().LoadURLWithParams(params);
+    }
+    return true;
   }
   NavigateParams params(browser, destination, ui::PAGE_TRANSITION_LINK);
   params.disposition = WindowOpenDisposition::kNewForegroundTab;
