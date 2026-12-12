@@ -207,24 +207,13 @@ MagicanAttentionWindow* MagicanAttentionWindow::FromWebContents(
   return tag ? tag->window() : nullptr;
 }
 
-void MagicanAttentionWindow::Open(const GURL& url,
-                                  std::optional<gfx::Point> runs_ear) {
+void MagicanAttentionWindow::Open(const GURL& url) {
   EnsureWebContents();
   // Every request loads its item, as Desktop navigates its reused window.
   const std::optional<int64_t> navigation_id = Load(url);
   EnsureWidget();
   if (widget_->IsMinimized()) {
     widget_->Restore();
-  }
-  if (page_ == Page::kLiveWork && runs_ear) {
-    if (auto* screen = display::Screen::Get()) {
-      const auto display = screen->GetDisplayNearestPoint(*runs_ear);
-      if (display.bounds().Contains(*runs_ear)) {
-        widget_->SetBounds(ComputeNotchRunsPanelBounds(
-            display.work_area(), widget_->GetWindowBoundsInScreen().size(),
-            *runs_ear));
-      }
-    }
   }
   widget_->Show();
   widget_->Activate();

@@ -18,7 +18,14 @@
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
+#include "chrome/browser/magican/welcome/welcome_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/magican_feed_first_url.h"
+#include "ui/base/base_window.h"
 #endif
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/magican_settings.mojom.h"
@@ -74,6 +81,11 @@ std::optional<SettingsSurface> GetDocumentSurface(
     content::RenderFrameHost& frame) {
 #if BUILDFLAG(IS_MAC)
   const auto& url = frame.GetLastCommittedURL();
+  if (chrome::IsPackagedWelcomeResumeUrl(url) &&
+      IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+      frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
+    return SettingsSurface::kWelcomeResume;
+  }
   if (chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/workspace-menu") {
     return startup::GetWorkspaceMenu(frame)
                ? std::make_optional(SettingsSurface::kWorkspaceMenu)
@@ -136,6 +148,30 @@ class SettingsNavigationObserver final
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(SettingsNavigationObserver);
 
+#if BUILDFLAG(IS_MAC)
+bool ResumeWelcomeFromSetupSurface(content::RenderFrameHost& frame) {
+  const GURL& url = frame.GetLastCommittedURL();
+  if (!IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
+      (!chrome::IsPackagedWelcomeResumeUrl(url) &&
+       !(chrome::IsPackagedMagicanUiUrl(url) && chrome::IsMagicanFeedPath(url))) ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
+    return false;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* browser =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      browser->IsDeleteScheduled() || !browser->GetWindow() ||
+      !browser->GetWindow()->IsActive() || !browser->GetTabStripModel() ||
+      browser->GetTabStripModel()->GetActiveWebContents() != contents ||
+      !frame.ConsumeTransientUserActivation()) {
+    return false;
+  }
+  return welcome::ResumePackagedWelcomeWindow(
+      *Profile::FromBrowserContext(frame.GetBrowserContext()));
+}
+#endif
+
 class ServerSettingsDocument final
     : public content::DocumentService<chrome::mojom::MagicanSettings> {
  public:
@@ -159,8 +195,9 @@ class ServerSettingsDocument final
       return;
     }
 #if BUILDFLAG(IS_MAC)
-    if (GetDocumentSurface(render_frame_host()) ==
-        SettingsSurface::kWorkspaceMenu) {
+    const auto surface = GetDocumentSurface(render_frame_host());
+    if (surface == SettingsSurface::kWorkspaceMenu ||
+        surface == SettingsSurface::kWelcomeResume) {
       FinishProbe(std::move(reply), true);
       return;
     }
@@ -199,6 +236,34 @@ class ServerSettingsDocument final
     }
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
                                  weak_factory_.GetWeakPtr(), std::move(reply));
+#if BUILDFLAG(IS_MAC)
+    if (command == "openSetupWindow") {
+      const bool opened = args->empty() &&
+                          ResumeWelcomeFromSetupSurface(render_frame_host());
+      std::move(finish).Run(base::DictValue().Set("ok", opened));
+      return;
+    }
+    if (GetDocumentSurface(render_frame_host()) ==
+        SettingsSurface::kWelcomeResume) {
+      std::move(finish).Run(base::DictValue().Set("ok", false));
+      return;
+    }
+    if (command == "feedReplyConversation") {
+      const auto* session = args->FindString("sessionId");
+      if (!session || args->size() != 1) {
+        std::move(finish).Run(base::DictValue().Set("ok", false));
+        return;
+      }
+      composer::ReplyToFeedConversation(
+          render_frame_host(), *session,
+          base::BindOnce(
+              [](SettingsReply reply, bool accepted) {
+                std::move(reply).Run(base::DictValue().Set("ok", accepted));
+              },
+              std::move(finish)));
+      return;
+    }
+#endif
     if (GetDocumentSurface(render_frame_host()) == SettingsSurface::kDropLite) {
       if (!drop_lite::DropLiteDocument::IsCandidate(render_frame_host())) {
         std::move(finish).Run(

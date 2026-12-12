@@ -1,0 +1,197 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
+
+#include <string>
+
+#include "base/json/json_reader.h"
+#include "base/memory/weak_ptr.h"
+#include "base/strings/strcat.h"
+#include "chrome/browser/magican/startup/vibedev_tab_history.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "net/base/url_util.h"
+#include "ui/base/base_window.h"
+#include "ui/base/page_transition_types.h"
+#include "url/gurl.h"
+
+namespace magican {
+namespace {
+
+enum class ProjectTabMatch { kNone, kAddress, kPinned, kVerified };
+
+struct ProjectTabCandidate {
+  int index = TabStripModel::kNoTab;
+  ProjectTabMatch match = ProjectTabMatch::kNone;
+};
+
+ProjectTabCandidate FindProject(TabStripModel& tabs,
+                                const startup::WorkspaceWindowSession& session,
+                                std::string_view project_id) {
+  ProjectTabCandidate best;
+  for (int index = 0; index < tabs.count(); ++index) {
+    auto* contents = tabs.GetWebContentsAt(index);
+    if (!contents || contents->IsBeingDestroyed()) {
+      continue;
+    }
+    if (startup::IsVerifiedVibeDevTab(*contents, session, project_id)) {
+      return {index, ProjectTabMatch::kVerified};
+    }
+
+    // Browser navigation inserts the tab before it commits. Include this
+    // address in lookup, below already verified or pinned candidates.
+    const auto* pending = contents->GetController().GetPendingEntry();
+    const auto* frame = contents->GetPrimaryMainFrame();
+    if (!pending && (!frame || frame->IsErrorDocument())) {
+      continue;
+    }
+    const GURL& url = pending ? pending->GetURL()
+                              : contents->GetLastCommittedURL();
+    if (!startup::IsVibeDevProjectUrl(url, project_id)) {
+      continue;
+    }
+    const auto match = tabs.IsTabPinned(index) ? ProjectTabMatch::kPinned
+                                              : ProjectTabMatch::kAddress;
+    if (match > best.match) {
+      best = {index, match};
+    }
+  }
+  return best;
+}
+
+bool SharesProjectScope(BrowserWindowInterface& candidate,
+                        BrowserWindowInterface& source,
+                        const startup::WorkspaceWindowSession& session) {
+  if (candidate.GetProfile() != source.GetProfile() ||
+      candidate.GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      candidate.IsDeleteScheduled() || !candidate.GetWindow() ||
+      !candidate.GetTabStripModel()) {
+    return false;
+  }
+  const auto other = startup::WorkspaceSessionForWindow(candidate);
+  return other && other->roster().engine == session.roster().engine &&
+         other->roster().route_revision == session.roster().route_revision &&
+         other->roster().login_scope.principal ==
+             session.roster().login_scope.principal &&
+         other->workspace().id == session.workspace().id &&
+         other->workspace().sign_in_set == session.workspace().sign_in_set &&
+         other->workspace().generation == session.workspace().generation;
+}
+
+}  // namespace
+
+bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
+                           std::string_view project_id,
+                           std::string_view task_id) {
+  auto reply = session.Request(
+      "GET",
+      task_id.empty() ? base::StrCat({"/api/magician/v2/vibedev/projects/",
+                                      project_id, "/info"})
+                      : base::StrCat({"/api/magician/v2/vibedev/projects/",
+                                      project_id, "/continuation/", task_id}),
+      {});
+  if (!reply || reply->status != 200 || reply->body.size() > 128 * 1024) {
+    return false;
+  }
+  const auto data =
+      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto* verified_id = data ? data->FindString("project_id") : nullptr;
+  const auto* verified_task = data ? data->FindString("task_id") : nullptr;
+  return verified_id && *verified_id == project_id &&
+         (task_id.empty() || (verified_task && *verified_task == task_id));
+}
+
+bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
+                           const startup::WorkspaceWindowSession& session,
+                           std::string_view project_id,
+                           std::string_view task_id) {
+  if (!SharesProjectScope(source, source, session)) {
+    return false;
+  }
+  BrowserWindowInterface* owner = nullptr;
+  ProjectTabCandidate best;
+  GlobalBrowserCollection::GetInstance()->ForEach(
+      [&](BrowserWindowInterface* candidate) {
+        if (SharesProjectScope(*candidate, source, session)) {
+          const auto match =
+              FindProject(*candidate->GetTabStripModel(), session, project_id);
+          if (match.match > best.match) {
+            best = match;
+            owner = candidate;
+          }
+        }
+        return best.match != ProjectTabMatch::kVerified;
+      },
+      BrowserCollection::Order::kCreation);
+  const auto source_ref = source.GetWeakPtr();
+  const auto owner_ref = owner ? owner->GetWeakPtr() : source_ref;
+  base::WeakPtr<content::WebContents> target_contents;
+  if (!owner) {
+    const GURL url = startup::VibeDevProjectUrl(project_id, task_id);
+    auto* contents = chrome::AddSelectedTabWithURL(
+        &source, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+    if (!contents) {
+      return false;
+    }
+    target_contents = contents->GetWeakPtr();
+  } else {
+    auto* contents = owner->GetTabStripModel()->GetWebContentsAt(best.index);
+    target_contents = contents->GetWeakPtr();
+    auto& controller = contents->GetController();
+    const auto* pending = controller.GetPendingEntry();
+    if (pending && !startup::IsVibeDevProjectUrl(pending->GetURL(), project_id)) {
+      // Keep the canonical tab while Go is in flight. A second request must
+      // neither create a duplicate nor interrupt the original navigation.
+      return false;
+    }
+    if (startup::IsVibeDevGoExcursion(*contents, session, project_id)) {
+      if (!startup::ReturnToVerifiedVibeDevTab(*contents, session, project_id,
+                                              task_id)) {
+        return false;
+      }
+    } else {
+      const auto* entry = pending ? pending : controller.GetLastCommittedEntry();
+      if (!entry || !startup::IsVibeDevProjectUrl(entry->GetURL(), project_id)) {
+        return false;
+      }
+      if (!task_id.empty()) {
+        // Keep the Studio variant and other selectors when changing the run.
+        const GURL target =
+            net::AppendOrReplaceQueryParameter(entry->GetURL(), "task", task_id);
+        if (target != entry->GetURL()) {
+          content::NavigationController::LoadURLParams params(target);
+          params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
+          controller.LoadURLWithParams(params);
+        }
+      }
+    }
+  }
+  if (!source_ref || !owner_ref || !target_contents ||
+      startup::WorkspaceSessionForWindow(*source_ref).get() != &session ||
+      !SharesProjectScope(*owner_ref, *source_ref, session)) {
+    return false;
+  }
+  owner = owner_ref.get();
+  auto* tabs = owner->GetTabStripModel();
+  int index = tabs->GetIndexOfWebContents(target_contents.get());
+  if (index == TabStripModel::kNoTab) {
+    return false;
+  }
+  startup::BindVerifiedVibeDevTab(*target_contents, session, project_id);
+  index = tabs->SetTabPinned(index, true);
+  tabs->ActivateTabAt(index);
+  owner->GetWindow()->Show();
+  owner->GetWindow()->Activate();
+  return true;
+}
+
+}  // namespace magican

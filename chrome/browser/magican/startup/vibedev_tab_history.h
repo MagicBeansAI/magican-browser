@@ -1,0 +1,51 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_STARTUP_VIBEDEV_TAB_HISTORY_H_
+#define CHROME_BROWSER_MAGICAN_STARTUP_VIBEDEV_TAB_HISTORY_H_
+
+#include <string_view>
+
+class GURL;
+
+namespace content {
+class NavigationHandle;
+class WebContents;
+}  // namespace content
+
+namespace magican::startup {
+
+class WorkspaceWindowSession;
+
+bool IsVibeDevProjectUrl(const GURL& url, std::string_view project);
+GURL VibeDevProjectUrl(std::string_view project, std::string_view task);
+
+// Call after the engine has verified the project in this workspace.
+void BindVerifiedVibeDevTab(content::WebContents& contents,
+                            const WorkspaceWindowSession& session,
+                            std::string_view project);
+
+// Called for the exact navigation returned by a docked Go command.
+void TrackVibeDevGo(content::NavigationHandle& navigation,
+                    const WorkspaceWindowSession& session);
+
+// A verified marker can survive an in-progress Go navigation.
+bool IsVerifiedVibeDevTab(content::WebContents& contents,
+                          const WorkspaceWindowSession& session,
+                          std::string_view project);
+
+bool IsVibeDevGoExcursion(content::WebContents& contents,
+                          const WorkspaceWindowSession& session,
+                          std::string_view project);
+
+// Call after re-verifying the requested project and optional task. A
+// project-only return uses normal browser history when its entry survives.
+bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
+                                const WorkspaceWindowSession& session,
+                                std::string_view project,
+                                std::string_view task);
+
+}  // namespace magican::startup
+
+#endif  // CHROME_BROWSER_MAGICAN_STARTUP_VIBEDEV_TAB_HISTORY_H_

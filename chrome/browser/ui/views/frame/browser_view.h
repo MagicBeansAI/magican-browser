@@ -332,7 +332,7 @@ class BrowserView : public BrowserWindow,
   // Accessor for the Toolbar.
   const ToolbarView* toolbar() const { return toolbar_; }
   ToolbarView* toolbar() { return toolbar_; }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void ToggleMagicanThemePicker();
 #endif
 
@@ -944,6 +944,8 @@ class BrowserView : public BrowserWindow,
   // as to what tabs are affected.
   void RevealTopContainerIfNeeded();
 
+  bool CanOpenMagicanTabOverview() const;
+  void OpenMagicanTabOverview();
   void OnVerticalTabStripModeChanged(
       tabs::VerticalTabStripStateController* controller);
 

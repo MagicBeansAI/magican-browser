@@ -63,5 +63,17 @@ TEST(MagicanSyncEndpointTest, ObserversSeeEveryChange) {
   EXPECT_EQ(changes, 2);
 }
 
+TEST(MagicanSyncEndpointTest, GenerationFencesTokenRotationOnTheSameOrigin) {
+  const GURL origin("http://127.0.0.1:3002/");
+  SetLocalSyncEndpoint(LocalSyncEndpoint{origin, kToken});
+  const auto generation = GetLocalSyncEndpointGeneration();
+  SetLocalSyncEndpoint(LocalSyncEndpoint{origin, kToken});
+  EXPECT_EQ(GetLocalSyncEndpointGeneration(), generation);
+  SetLocalSyncEndpoint(LocalSyncEndpoint{origin, std::string(64, 'b')});
+  EXPECT_EQ(GetLocalSyncEndpointGeneration(), generation + 1);
+  SetLocalSyncEndpoint(std::nullopt);
+  EXPECT_EQ(GetLocalSyncEndpointGeneration(), generation + 2);
+}
+
 }  // namespace
 }  // namespace magican::sync

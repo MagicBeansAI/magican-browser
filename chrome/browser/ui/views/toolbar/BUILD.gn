@@ -412,7 +412,7 @@ source_set("impl") {
     ]
   }
 
-  if (is_mac) {
+  if (is_mac || is_linux) {
     sources += [
       "magican_theme_picker_button.cc",
       "magican_theme_picker_button.h",
@@ -582,7 +582,7 @@ if (!is_android) {
       ]
     }
 
-    if (is_mac) {
+    if (is_mac || is_linux) {
       sources += [ "magican_theme_picker_browsertest.cc" ]
       if (magican_browser_ui_assets_dir != "") {
         defines += [ "MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS" ]

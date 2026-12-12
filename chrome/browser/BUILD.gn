@@ -1687,6 +1687,8 @@ source_set("core") {
       "//chrome/browser/magican/composer",
       "//chrome/browser/magican/settings",
       "//chrome/browser/magican/startup",
+      "//chrome/browser/magican/theme",
+      "//chrome/browser/magican/theme:preview",
       "//chrome/browser/ui/views/frame:magican_notifiers_view",
     ]
   }
@@ -1738,8 +1740,6 @@ source_set("core") {
       "//chrome/browser/magican/power",
       "//chrome/browser/magican/runtime",
       "//chrome/browser/magican/settings_ui",
-      "//chrome/browser/magican/theme",
-      "//chrome/browser/magican/theme:preview",
       "//chrome/common:magican_features",
     ]
   }

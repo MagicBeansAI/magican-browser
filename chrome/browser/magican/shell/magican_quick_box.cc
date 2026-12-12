@@ -785,7 +785,11 @@ void MagicanQuickBox::OnHudLoadFailure() {
 void MagicanQuickBox::OnWidgetActivationChanged(views::Widget* widget,
                                                 bool active) {
   composer_deactivation_timer_.Stop();
-  if (active || FileChooserBlocksHide()) {
+  if (active) {
+    composer_kept_open_on_blur_ = false;
+    return;
+  }
+  if (FileChooserBlocksHide()) {
     return;
   }
   SettleComposerPosition(/*reset=*/false);
@@ -1122,7 +1126,9 @@ void MagicanQuickBox::OnComposerConnected(bool ready) {
 }
 
 void MagicanQuickBox::OnComposerHeight(uint32_t height) {
-  OnComposerEnvelope(height, 0);
+  if (!composer_has_envelope_) {
+    UpdateComposerGeometry(height, 0, std::nullopt);
+  }
 }
 
 void MagicanQuickBox::OnComposerExpanded(bool expanded) {
@@ -1132,11 +1138,23 @@ void MagicanQuickBox::OnComposerExpanded(bool expanded) {
   }
 }
 
-void MagicanQuickBox::OnComposerEnvelope(uint32_t height, uint32_t above) {
+void MagicanQuickBox::OnComposerEnvelope(uint32_t height,
+                                         uint32_t above,
+                                         bool quick_chat_open) {
+  UpdateComposerGeometry(height, above, quick_chat_open);
+}
+
+void MagicanQuickBox::UpdateComposerGeometry(
+    uint32_t height,
+    uint32_t above,
+    std::optional<bool> quick_chat_open) {
   if (!composer_ready_ || !height || above >= height ||
       height > kComposerMaxEnvelope) {
     return;
   }
+  composer_has_envelope_ = quick_chat_open.has_value();
+  composer_quick_chat_open_ =
+      quick_chat_open.value_or(false) && (IsShowing() || composer_pending_);
   composer_height_ = static_cast<int>(height);
   composer_above_ = static_cast<int>(above);
   if (IsShowing()) {
@@ -1321,6 +1339,8 @@ void MagicanQuickBox::ResetComposerGeometry() {
   composer_drag_.reset();
   composer_above_ = 0;
   composer_got_regions_ = false;
+  composer_has_envelope_ = false;
+  composer_quick_chat_open_ = false;
   composer_regions_.clear();
 }
 
@@ -1402,6 +1422,8 @@ void MagicanQuickBox::ClearComposerPresentation(bool preserve_draft) {
   pending_composer_gesture_.reset();
   PublishComposerVoice(composer_dictate_, false, false);
   composer_pending_ = false;
+  composer_quick_chat_open_ = false;
+  composer_kept_open_on_blur_ = false;
   if (composer_mode_ && web_contents_) {
     composer::SetPanelComposerVisible(*web_contents_, false);
     composer::RequestComposerFocus(
@@ -1416,7 +1438,8 @@ bool MagicanQuickBox::FileChooserBlocksHide() const {
 }
 
 void MagicanQuickBox::HideIfInactive() {
-  if (!IsShowing() || widget_->IsActive() || FileChooserBlocksHide()) {
+  if (!IsShowing() || widget_->IsActive() || FileChooserBlocksHide() ||
+      composer_dismiss_timer_.IsRunning() || composer_kept_open_on_blur_) {
     return;
   }
   // A bubble owned by the box (a permission prompt) has taken key status;
@@ -1439,6 +1462,14 @@ void MagicanQuickBox::HideIfInactive() {
         })) {
       return;
     }
+  }
+  // The first outside interaction folds Quick Chat. The inactive panel keeps
+  // its input and draft, and a subsequent activation starts a new blur cycle.
+  if (composer_mode_ && composer_quick_chat_open_ && web_contents_ &&
+      composer::RequestComposerFocus(*web_contents_,
+                                     mojom::ComposerFocusReason::kBlur)) {
+    composer_kept_open_on_blur_ = true;
+    return;
   }
   last_auto_hide_ = base::TimeTicks::Now();
   HideWithDraft(/*preserve_draft=*/composer_mode_);

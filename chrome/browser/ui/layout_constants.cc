@@ -4,10 +4,12 @@
 
 #include "chrome/browser/ui/layout_constants.h"
 
+#include "base/feature_list.h"
 #include "base/notreached.h"
 #include "build/build_config.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/common/magican_features.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "ui/base/pointer/touch_ui_controller.h"
 #include "ui/base/ui_base_features.h"
@@ -160,7 +162,10 @@ int GetLayoutConstant(LayoutConstant constant) {
     case LayoutConstant::kVerticalTabCornerRadius:
       return 8;
     case LayoutConstant::kVerticalTabHeight:
-      return 30;
+      // Match the hosted Loom's primary rows across fold and peek.
+      return base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom)
+                 ? 36
+                 : 30;
     case LayoutConstant::kVerticalTabPinnedHeight:
       return 32;
     case LayoutConstant::kVerticalTabMinWidth:

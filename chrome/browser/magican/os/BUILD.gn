@@ -117,6 +117,7 @@ source_set("url_handler") {
     "//chrome/browser/magican/desktop_retire:desktop_retire",
     "//chrome/browser/magican/import:import",
     "//chrome/browser/magican/setup:setup",
+    "//chrome/browser/magican/welcome:welcome",
   ]
   sources = [
     "url_handler.cc",
@@ -152,6 +153,7 @@ if (is_mac) {
       "//chrome/browser/magican/credential:credential",
       "//chrome/browser/magican/edge:edge",
       "//chrome/browser/magican/host:host",
+      "//chrome/browser/magican/settings_ui:cua_driver_setup",
     ]
     sources = [
       "browser_accessibility_control_mac.h",

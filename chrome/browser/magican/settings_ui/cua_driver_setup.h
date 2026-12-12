@@ -52,6 +52,13 @@ base::expected<CuaDriverPermissions, std::string> CheckCuaDriverPermissions(
     bool request_grant,
     base::FunctionRef<bool()> session_current);
 
+// Read signed driver status under profile custody and the desktop I/O lease.
+// Restart is limited to a verified pinned daemon and proves its replacement.
+base::expected<CuaDriverPermissions, std::string>
+CheckPackagedCuaDriverPermissions(const startup::CustodyOwner& owner,
+                                  const startup::CustodyTicket& ticket,
+                                  bool restart);
+
 }  // namespace magican::settings_ui
 
 #endif  // CHROME_BROWSER_MAGICAN_SETTINGS_UI_CUA_DRIVER_SETUP_H_

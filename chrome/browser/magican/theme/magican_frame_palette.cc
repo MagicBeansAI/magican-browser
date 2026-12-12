@@ -360,6 +360,18 @@ const FramePalette kPalettes[] = {
 
 }  // namespace
 
+FramePalette GetNativeFramePalette(const FramePalette& palette) {
+  FramePalette native = palette;
+  if (palette.id == "retro-16bit") {
+    native.accent = native.accent_ink = SkColorSetRGB(0xf1, 0xe9, 0xd2);
+  } else if (palette.id == "mario-8bit-dark") {
+    native.accent = native.accent_ink = SkColorSetRGB(0xf5, 0xf5, 0xf0);
+  } else if (palette.id == "mixtape-dark") {
+    native.accent = native.accent_ink = SkColorSetRGB(0xe9, 0xdf, 0xc6);
+  }
+  return native;
+}
+
 FrameToolbarColors GetFrameToolbarColors(const FramePalette& palette) {
   const SkColor divider = color_utils::BlendForMinContrast(
                               palette.border, palette.surface, palette.text,

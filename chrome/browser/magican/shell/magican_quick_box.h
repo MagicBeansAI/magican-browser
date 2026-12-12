@@ -174,6 +174,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, PinsPackagedComposerDocument);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, CentersAndClampsComposer);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, ComposerSheetOpensAboveWhenLow);
+  FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest,
+                           ComposerQuickChatKeepsInputAtAnchor);
 
   bool ShowBox();
   void EnsureWebContents();
@@ -185,7 +187,12 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void OnComposerHeight(uint32_t height);
   void OnComposerExpanded(bool expanded);
   void OnComposerMode(mojom::ComposerMode mode, mojom::ComposerMotion motion);
-  void OnComposerEnvelope(uint32_t height, uint32_t above);
+  void OnComposerEnvelope(uint32_t height,
+                          uint32_t above,
+                          bool quick_chat_open);
+  void UpdateComposerGeometry(uint32_t height,
+                              uint32_t above,
+                              std::optional<bool> quick_chat_open);
   mojom::ComposerPanelRoomPtr GetComposerRoom() const;
   void PlaceComposer();
   gfx::Point CenteredComposerAnchor() const;
@@ -247,6 +254,9 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   base::OneShotTimer composer_deactivation_timer_;
   std::vector<gfx::Rect> composer_regions_;
   bool composer_got_regions_ = false;
+  bool composer_has_envelope_ = false;
+  bool composer_quick_chat_open_ = false;
+  bool composer_kept_open_on_blur_ = false;
   bool composer_dictate_ = false;
   bool composer_voice_active_ = false;
   int composer_height_ = 0;

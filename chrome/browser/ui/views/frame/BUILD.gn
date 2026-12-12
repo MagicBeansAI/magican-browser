@@ -794,7 +794,7 @@ source_set("left_loom_web_view") {
     "//url",
   ]
 
-  if (is_mac) {
+  if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
   }
 }
@@ -3513,7 +3513,7 @@ source_set("browser_widget_impl") {
     deps += [ "//media" ]
   }
 
-  if (is_mac) {
+  if (is_mac || is_linux) {
     deps += [
       "//chrome/browser/magican/theme:motion",
       "//chrome/browser/magican/theme:palette",

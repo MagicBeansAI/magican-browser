@@ -367,7 +367,8 @@ void MagicanNotifiersView::SetEarListening(bool listening) {
 
 mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
   return mojom::NotifiersGeometry::New(revision_, width(), height(),
-                                       max_dropdown_height_, presentation_, ear_listening_);
+                                       max_dropdown_height_, presentation_,
+                                       ear_listening_);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(

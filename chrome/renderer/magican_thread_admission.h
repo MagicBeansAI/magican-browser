@@ -39,7 +39,7 @@ inline constexpr bool kInstallSettingsBindings = true;
 inline constexpr bool kInstallSettingsBindings = false;
 #endif
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 inline constexpr bool kInstallThemeBindings = true;
 #else
 inline constexpr bool kInstallThemeBindings = false;

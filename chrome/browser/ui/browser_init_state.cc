@@ -6,8 +6,12 @@
 
 #include <algorithm>
 #include <string_view>
+#include <utility>
 
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/strings/string_util.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -24,12 +28,72 @@ bool IsMagicanScopeId(std::string_view id) {
   });
 }
 
+using RestoreIdentity = BrowserInitState::MagicanWorkspaceRestoreIdentity;
+using WorkspaceBinding = BrowserWindowCreateParams::MagicanWorkspaceBinding;
+
+RestoreIdentity RestoreIdentityFor(const WorkspaceBinding& binding) {
+  return {binding.principal, binding.workspace_id, binding.sign_in_set_id,
+          binding.generation};
+}
+
+bool IsValidRestoreIdentity(const RestoreIdentity& identity) {
+  return IsMagicanScopeId(identity.principal) &&
+         IsMagicanScopeId(identity.workspace_id) &&
+         !identity.sign_in_set_id.empty() &&
+         identity.sign_in_set_id.size() <= 128 &&
+         std::ranges::all_of(identity.sign_in_set_id, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '_' || c == '-';
+         }) &&
+         !identity.generation.empty() && identity.generation.size() <= 64 &&
+         std::ranges::all_of(identity.generation, [](char c) {
+           return base::IsAsciiPrintable(c);
+         });
+}
+
+std::optional<RestoreIdentity> ReadWorkspaceRestoreReference(
+    std::string_view reference,
+    std::string_view expected_workspace) {
+  if (reference.empty() || reference.size() > 512) {
+    return std::nullopt;
+  }
+  const auto value = base::JSONReader::ReadDict(reference, base::JSON_PARSE_RFC);
+  if (!value || value->size() != 4) {
+    return std::nullopt;
+  }
+  const auto* principal = value->FindString("principal");
+  const auto* workspace = value->FindString("workspace");
+  const auto* sign_in_set = value->FindString("sign_in_set");
+  const auto* generation = value->FindString("generation");
+  if (!principal || !workspace || *workspace != expected_workspace ||
+      !sign_in_set || !generation) {
+    return std::nullopt;
+  }
+  RestoreIdentity identity{*principal, *workspace, *sign_in_set, *generation};
+  if (!IsValidRestoreIdentity(identity)) {
+    return std::nullopt;
+  }
+  return identity;
+}
+
+std::string WriteWorkspaceRestoreReference(const WorkspaceBinding& binding) {
+  if (!IsValidRestoreIdentity(RestoreIdentityFor(binding))) {
+    return {};
+  }
+  return base::WriteJson(base::DictValue()
+                             .Set("principal", binding.principal)
+                             .Set("workspace", binding.workspace_id)
+                             .Set("sign_in_set", binding.sign_in_set_id)
+                             .Set("generation", binding.generation))
+      .value_or(std::string());
+}
+
 BrowserWindowCreateParams ValidateMagicanWorkspace(
     BrowserWindowCreateParams params) {
   if (params.type != BrowserWindowInterface::TYPE_NORMAL ||
       !params.profile->IsRegularProfile() || params.profile->IsOffTheRecord()) {
     params.magican_workspace.reset();
     params.magican_workspace_restore_hint.clear();
+    params.magican_workspace_restore_reference.clear();
     return params;
   }
 
@@ -42,8 +106,14 @@ BrowserWindowCreateParams ValidateMagicanWorkspace(
       IsMagicanScopeId(binding->workspace_id) &&
       !binding->sign_in_set_id.empty() && binding->color_rgb <= 0xffffff) {
     hint = binding->workspace_id;
+    params.magican_workspace_restore_reference =
+        WriteWorkspaceRestoreReference(*binding);
   } else {
     binding.reset();
+    if (!ReadWorkspaceRestoreReference(
+            params.magican_workspace_restore_reference, hint)) {
+      params.magican_workspace_restore_reference.clear();
+    }
   }
   return params;
 }
@@ -89,6 +159,25 @@ BrowserInitState::BrowserInitState(BrowserWindowCreateParams params,
 }
 
 BrowserInitState::~BrowserInitState() = default;
+
+std::optional<BrowserInitState::MagicanWorkspaceRestoreIdentity>
+BrowserInitState::magican_workspace_restore_identity() const {
+  return ReadWorkspaceRestoreReference(magican_workspace_restore_reference(),
+                                       magican_workspace_restore_hint());
+}
+
+bool BrowserInitState::AdoptRestoredMagicanWorkspace(
+    WorkspaceBinding binding,
+    base::UnguessableToken session_key) {
+  if (magican_workspace() || session_key.is_empty() ||
+      binding.color_rgb > 0xffffff ||
+      magican_workspace_restore_identity() != RestoreIdentityFor(binding)) {
+    return false;
+  }
+  restored_workspace_ = std::move(binding);
+  restored_workspace_session_key_ = session_key;
+  return true;
+}
 
 void BrowserInitState::SetLeftLoomDock(std::string dock) {
   if (dock == "none" || dock == "loom" || dock == "tabs" || dock == "both") {

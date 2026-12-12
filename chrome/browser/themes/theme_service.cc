@@ -345,7 +345,7 @@ void ThemeService::RegisterProfilePrefs(
   registry->RegisterStringPref(prefs::kSavedLocalTheme, "");
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 class ThemeService::MagicanNativeThemeObserver : public ui::NativeThemeObserver {
  public:
   explicit MagicanNativeThemeObserver(ThemeService& service)
@@ -379,7 +379,7 @@ void ThemeService::Init() {
   theme_helper_->DCheckCalledOnValidSequence();
 
   InitFromPrefs();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
       profile_->IsRegularProfile() && !profile_->IsOffTheRecord()) {
     magican_native_theme_observer_ =
@@ -416,7 +416,7 @@ void ThemeService::Init() {
     std::vector<std::string> rgb = base::SplitString(
         value, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
     if (rgb.size() != 3) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
       ApplyStoredMagicanTheme();
 #endif
       return;
@@ -448,13 +448,13 @@ void ThemeService::Init() {
   pref_change_registrar_.Add(
       prefs::kUserColor, base::BindRepeating(&ThemeService::NotifyThemeChanged,
                                              base::Unretained(this)));
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   ApplyStoredMagicanTheme();
 #endif
 }
 
 void ThemeService::Shutdown() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican_native_theme_observer_.reset();
 #endif
 #if BUILDFLAG(ENABLE_EXTENSIONS)
@@ -472,7 +472,7 @@ CustomThemeSupplier* ThemeService::GetThemeSupplier() const {
 }
 
 CustomThemeSupplier* ThemeService::GetPaintThemeSupplier() const {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Incognito providers pass nullptr before this call. A normal window uses
   // the baked supplier while it is active.
   if (UseMagicanFrameTheme(/*is_incognito=*/false, /*is_isolated=*/false)) {
@@ -484,7 +484,7 @@ CustomThemeSupplier* ThemeService::GetPaintThemeSupplier() const {
 
 bool ThemeService::UseMagicanFrameTheme(bool is_incognito,
                                         bool is_isolated) const {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   return profile_ && profile_->IsRegularProfile() && !is_incognito &&
          !is_isolated && !UsingPolicyTheme() &&
          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
@@ -767,7 +767,7 @@ void ThemeService::SetBrowserColorScheme(
   NotifyThemeChanged();
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 bool ThemeService::InstallMagicanFrameTheme(
     std::string_view theme_id, bool write_pref) {
   const magican::theme::FramePalette* row =
@@ -800,6 +800,12 @@ void ThemeService::ApplyStoredMagicanTheme() {
   auto* prefs = profile_->GetPrefs();
   const std::string stored = prefs->GetString(magican::theme::kThemeIdPref);
   const auto& appearance = prefs->GetDict(magican::theme::kAppearancePref);
+#if BUILDFLAG(IS_LINUX)
+  if (appearance.empty() &&
+      prefs->FindPreference(magican::theme::kThemeIdPref)->IsDefaultValue()) {
+    return;
+  }
+#endif
   const std::string* saved_family = appearance.FindString("autoFamily");
   if (saved_family && !saved_family->empty()) {
     const std::string family = *saved_family;
@@ -937,7 +943,7 @@ ui::ColorProviderKey ThemeService::GetColorProviderKey(
     key.custom_theme = GetThemeSupplier();
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // The installed Chrome theme stays in theme_supplier_. While this window
   // paints the baked supplier, browser UI follows its mode and its colors.
   // A web app, an overlay app, or tab-group focus passes false and keeps

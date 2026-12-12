@@ -38,7 +38,10 @@ constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu) => {
+  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly) => {
+    if (welcomeResumeOnly) {
+      return Object.freeze({openSetupWindow: () => invoke('openSetupWindow', {})});
+    }
     if (workspaceMenu) {
       return Object.freeze({
         workspaceMenuSnapshot: () => invoke('workspaceMenuSnapshot', {}),
@@ -49,9 +52,32 @@ constexpr char kCreateBridge[] = R"js(
     function withStartup(host) {
       if (authRetirement) host.authRetirement = authRetirement;
       if (feedFirst) host.feedFirst = feedFirst;
+      if (welcomeCandidate) host.openSetupWindow = () => invoke('openSetupWindow', {});
+      if (welcomeCandidate || workspaceCandidate) {
+        host.feedReplyConversation = sessionId =>
+          invoke('feedReplyConversation', {sessionId}).then(reply => reply.ok === true);
+      }
       if (workspaceCandidate) {
+        host.workspaceMetadataChanged = workspace =>
+          invoke('workspaceMetadataChanged', {workspace});
         host.workspaceIdentity = () => invoke('workspaceIdentity', {});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
+        host.sync = Object.freeze({
+          async currentSet() {
+            const reply = await invoke('workspaceSyncCurrentSet', {});
+            return reply.ok ? reply.set : null;
+          },
+          async status(set) {
+            const reply = await invoke('workspaceSyncStatus', {set});
+            if (!reply.ok) throw new Error(reply.error);
+            return reply;
+          },
+          setType: (set, type, on) => invoke('workspaceSyncSetType', {set, type, on}),
+          openTabs: set => invoke('workspaceSyncOpenTabs', {set}),
+          showCode: set => invoke('workspaceSyncShowCode', {set}),
+        });
+        host.vibeOpenProject = (project, task) =>
+          invoke('vibeOpenProject', task === undefined ? {project} : {project, task});
       }
       return Object.freeze(host);
     }
@@ -183,6 +209,7 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
       base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
       chrome::IsPackagedMagicanUiUrl(url);
   if (!server_candidate && !setup_candidate && !workspace_candidate &&
+      !chrome::IsPackagedWelcomeResumeUrl(url) &&
       !chrome::IsMagicanDropBridgeUrl(url)) {
     return;
   }
@@ -269,6 +296,9 @@ void SettingsBindings::Install(bool admitted) {
 #if BUILDFLAG(IS_MAC)
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
   const bool drop_only = chrome::IsMagicanDropBridgeUrl(url);
+  const bool welcome_resume_only = chrome::IsPackagedWelcomeResumeUrl(url);
+  const bool welcome_candidate =
+      chrome::IsPackagedMagicanUiUrl(url) && chrome::IsMagicanFeedPath(url);
   const bool workspace_menu =
       chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/workspace-menu";
   const bool workspace_candidate =
@@ -280,14 +310,18 @@ void SettingsBindings::Install(bool admitted) {
   const bool drop_only = true;
   const bool workspace_candidate = false;
   const bool workspace_menu = false;
+  const bool welcome_candidate = false;
+  const bool welcome_resume_only = false;
 #endif
-  std::array<v8::Local<v8::Value>, 6> args = {
+  std::array<v8::Local<v8::Value>, 8> args = {
       native,
       v8::Boolean::New(isolate, drop_only),
       feed_first,
       auth_retirement,
       v8::Boolean::New(isolate, workspace_candidate),
-      v8::Boolean::New(isolate, workspace_menu)};
+      v8::Boolean::New(isolate, workspace_menu),
+      v8::Boolean::New(isolate, welcome_candidate),
+      v8::Boolean::New(isolate, welcome_resume_only)};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())

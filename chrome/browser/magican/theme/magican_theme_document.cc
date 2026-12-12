@@ -22,7 +22,7 @@
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "base/values.h"
-#include "chrome/browser/magican/helpers/helper_appearance.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #include "chrome/browser/profiles/profile.h"
@@ -45,6 +45,10 @@
 #include "ui/native_theme/native_theme_observer.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/helpers/helper_appearance.h"
+#endif
 
 namespace magican::theme {
 namespace {
@@ -174,7 +178,10 @@ class ThemeDocument final
   }
 
   void SetTheme(const std::string& theme_id) override {
-    if (!IsAdmittedLegacyThemeWriter(render_frame_host()) ||
+    // The Linux native theme changes through an explicit picker commit.
+    // A document's initial default palette cannot replace the desktop theme.
+    if (BUILDFLAG(IS_LINUX) ||
+        !IsAdmittedLegacyThemeWriter(render_frame_host()) ||
         !limiter_.Allow()) {
       return;
     }
@@ -194,15 +201,21 @@ class ThemeDocument final
                          const base::flat_map<std::string, std::string>& tokens,
                          const std::string& motion) override {
     if (!IsAdmittedLegacyThemeWriter(render_frame_host()) ||
-        !limiter_.Allow()) {
+        !limiter_.Allow() || HasPreview()) {
       return;
     }
-    if (!HasPreview() &&
-        ::magican::helpers::QueueHelperAppearance(name, tokens, motion)) {
-      auto* profile =
-          Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
-      profile->GetPrefs()->SetString(kThemeMotionPref, motion);
+#if BUILDFLAG(IS_MAC)
+    if (!::magican::helpers::QueueHelperAppearance(name, tokens, motion)) {
+      return;
     }
+#else
+    if (motion != "full" && motion != "calm" && motion != "still") {
+      return;
+    }
+#endif
+    auto* profile =
+        Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
+    profile->GetPrefs()->SetString(kThemeMotionPref, motion);
   }
 
   void GetPreference(GetPreferenceCallback reply) override {

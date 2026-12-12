@@ -60,6 +60,25 @@ TEST(MagicanV1DefaultsTest, FusedUiAndNativeAutomationOnByDefault) {
             chrome::features::kMagicanNativeAutomation.default_state);
 }
 
+TEST(MagicanV1DefaultsTest, MagicanSurfacesAreOnByDefault) {
+  const std::vector<const base::Feature*> features = {
+      &chrome::features::kMagicanEverydayMagic,
+      &chrome::features::kMagicanEverydayMagicFrames,
+      &chrome::features::kMagicanRetireDesktop,
+      &chrome::features::kMagicanLeftLoom,
+      &chrome::features::kMagicanComposerBar,
+      &chrome::features::kMagicanVibeDevModePolicy,
+      &chrome::features::kMagicanNotifiers,
+      &chrome::features::kMagicanWorkspaces,
+      &chrome::features::kMagicanWorkspaceMenu,
+      &chrome::features::kMagicanWorkspaceSettingsRoutes,
+  };
+  for (const auto* feature : features) {
+    EXPECT_EQ(base::FEATURE_ENABLED_BY_DEFAULT, feature->default_state)
+        << feature->name;
+  }
+}
+
 TEST_F(WheelStateTest, PhaseGateHidesProvider) {
   feature_.InitAndDisableFeature(chrome::features::kMagicanPhase3);
   SetWheelStateProvider(&provider_);

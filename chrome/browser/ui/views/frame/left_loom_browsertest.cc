@@ -251,6 +251,8 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   auto* prefs = profile->GetPrefs();
   prefs->SetBoolean(prefs::kVerticalTabsEnabled, true);
   const GURL home = GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/home");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL web = embedded_test_server()->GetURL("/title1.html");
 
   for (const char* dock : {"", "none", "loom", "tabs", "both"}) {
     SCOPED_TRACE(dock);
@@ -278,8 +280,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     ASSERT_TRUE(content::ExecJs(rail->web_contents(),
                                 "location.replace('#ready/still-again');"));
     const std::string_view choice = dock;
-    const bool tabs_open =
-        choice.empty() || choice == "tabs" || choice == "both";
+    const bool tabs_open = choice == "tabs" || choice == "both";
     const bool loom_open =
         choice.empty() || choice == "loom" || choice == "both";
     ASSERT_TRUE(base::test::RunUntil([&] {
@@ -287,6 +288,16 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
              (tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth) ==
                  tabs_open &&
              (rail->width() >= LeftLoomCoordinator::kMinOpenWidth) == loom_open;
+    }));
+    ASSERT_TRUE(content::NavigateToURL(view->GetActiveWebContents(), web));
+    const bool web_tabs_open = choice.empty() || tabs_open;
+    const bool web_loom_open = !choice.empty() && loom_open;
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return rail->GetVisible() && controller->IsCollapsed() != web_tabs_open &&
+             (tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth) ==
+                 web_tabs_open &&
+             (rail->width() >= LeftLoomCoordinator::kMinOpenWidth) ==
+                 web_loom_open;
     }));
     EXPECT_FALSE(controller->GetPreferredCollapsed());
     widget->CloseNow();
@@ -317,8 +328,10 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     EXPECT_EQ(toolbar.bottom(), strip.y());
     EXPECT_EQ(window.bottom(), rail.bottom());
     EXPECT_EQ(window.bottom(), strip.bottom());
-    EXPECT_GE(rail.x(), strip.right() + 8);
-    EXPECT_GE(toolbar.x(), rail.right());
+    EXPECT_GE(rail.x(), strip.right() + LeftLoomCoordinator::kCompanionRailGap);
+    EXPECT_GE(toolbar.x(), rail.right() + LeftLoomCoordinator::kCompanionRailGap);
+    EXPECT_GE(browser_view()->GetContentsView()->GetBoundsInScreen().x(),
+              rail.right() + LeftLoomCoordinator::kCompanionRailGap);
   };
 
   controller->RequestCollapse(false);
@@ -982,7 +995,9 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
-                       NarrowWindowFocusesFoldedLoomWithoutFallback) {
+                       NarrowWindowPeeksWithoutRedockingOrFallback) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
   auto* view = browser_view();
   view->GetWidget()->SetBounds(gfx::Rect(10, 10, 960, 850));
   ASSERT_NO_FATAL_FAILURE(ShowRightThread());
@@ -1006,15 +1021,55 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
       [&] { return !DoorsHost::GetForTesting(browser()); }));
 
   auto* focus_manager = view->GetFocusManager();
-  EXPECT_TRUE(loom()->Contains(focus_manager->GetFocusedView()));
+  const ui::Accelerator escape(ui::VKEY_ESCAPE, ui::EF_NONE);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return loom()->width() > LeftLoomCoordinator::kFoldedWidth &&
+           loom()->Contains(focus_manager->GetFocusedView());
+  }));
+  EXPECT_EQ(PageAndThreadBounds(), bounds);
+  EXPECT_TRUE(focus_manager->ProcessAccelerator(escape));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return loom()->width() == LeftLoomCoordinator::kFoldedWidth; }));
+
   view->SetFocusToLocationBar(/*is_user_initiated=*/true);
+  auto* original_focus = focus_manager->GetFocusedView();
+  ASSERT_TRUE(original_focus);
   EXPECT_TRUE(focus_manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return loom()->width() > LeftLoomCoordinator::kFoldedWidth &&
+           loom()->Contains(focus_manager->GetFocusedView());
+  }));
   EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
-  EXPECT_TRUE(loom()->Contains(focus_manager->GetFocusedView()));
-  RunScheduledLayouts();
-  EXPECT_EQ(loom()->width(), LeftLoomCoordinator::kFoldedWidth);
   EXPECT_EQ(panel->CommittedPanelUrlForTesting(), panel_url);
   EXPECT_EQ(PageAndThreadBounds(), bounds);
+  EXPECT_TRUE(focus_manager->ProcessAccelerator(escape));
+  EXPECT_EQ(focus_manager->GetFocusedView(), original_focus);
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       VibeDevOpensInLoomWindowWithoutReplacingTheRail) {
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  auto* loom_contents = loom()->web_contents();
+  ASSERT_TRUE(loom_contents);
+  const GURL source = loom_contents->GetLastCommittedURL();
+  auto* tabs = browser()->GetTabStripModel();
+  const int count = tabs->count();
+
+  ASSERT_TRUE(content::ExecJs(loom_contents, R"js(
+    const studio = document.createElement('a');
+    studio.href = '/vibe';
+    studio.target = '_blank';
+    studio.rel = 'noopener noreferrer';
+    document.body.append(studio);
+    studio.click();
+  )js"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    auto* active = tabs->GetActiveWebContents();
+    return tabs->count() == count + 1 && active &&
+           active->GetLastCommittedURL().path() == "/vibe";
+  }));
+  EXPECT_EQ(loom_contents, loom()->web_contents());
+  EXPECT_EQ(source, loom_contents->GetLastCommittedURL());
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,

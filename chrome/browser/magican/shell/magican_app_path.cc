@@ -6,12 +6,10 @@
 
 #include <algorithm>
 
-#include "base/feature_list.h"
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "chrome/browser/magican_url.h"
-#include "chrome/common/magican_features.h"
 #include "chrome/common/url_constants.h"
 #include "net/base/url_util.h"
 #include "url/origin.h"
@@ -23,12 +21,6 @@ namespace {
 // Relative paths are checked against this stand-in for the UI origin; only
 // the path, query and fragment of the result are kept.
 constexpr char kPlaceholderOrigin[] = "http://magican-ui.invalid/";
-
-std::string_view LiveWorkWindowPath() {
-  return base::FeatureList::IsEnabled(chrome::features::kMagicanNotchRunsPanel)
-             ? "/notch-runs"
-             : "/coding-runs";
-}
 
 // This Mac. The same URL as settings_ui's kSettingsUrl, which registers the
 // page; spelled out here because settings_ui depends on the shell, so the
@@ -158,8 +150,8 @@ GURL AttentionWindowUrl(std::string_view item_id) {
 }
 
 GURL LiveWorkWindowUrl(std::string_view item_id) {
-  std::string spec = base::StrCat({"magican://", LiveWorkWindowPath().substr(1),
-                                   "?native_attention=1&notch_attention=1"});
+  std::string spec =
+      "magican://coding-runs?native_attention=1&notch_attention=1";
   // Desktop used bare IDs for coding runs before work items had prefixes.
   const bool coding_run =
       !item_id.starts_with("crew:") && !item_id.starts_with("task:");
@@ -178,7 +170,7 @@ bool IsLiveWorkWindowUrl(const GURL& url, const GURL& ui_origin) {
   std::string notch;
   return url.is_valid() && !url.has_username() && !url.has_password() &&
          url::IsSameOriginWith(ui_origin, url) &&
-         url.path() == LiveWorkWindowPath() &&
+         url.path() == "/coding-runs" &&
          net::GetValueForKeyInQuery(url, "native_attention", &native) &&
          native == "1" &&
          net::GetValueForKeyInQuery(url, "notch_attention", &notch) &&
@@ -298,16 +290,6 @@ gfx::Rect ComputeAttentionWindowBounds(const gfx::Rect& work_area,
       work_area.x() + std::max(0, (work_area.width() - width) / 2),
       work_area.y() + std::max(0, (work_area.height() - height) / 2), width,
       height);
-}
-
-gfx::Rect ComputeNotchRunsPanelBounds(const gfx::Rect& work_area,
-                                      const gfx::Size& window_size,
-                                      const gfx::Point& ear) {
-  constexpr int kEarGap = 8;
-  gfx::Rect bounds(ear.x() - kEarGap - window_size.width(), ear.y(),
-                   window_size.width(), window_size.height());
-  bounds.AdjustToFit(work_area);
-  return bounds;
 }
 
 }  // namespace magican::shell

@@ -1363,7 +1363,7 @@ void BrowserCommandController::HandleCommandWithDisposition(
     case IDC_MAGICAN_SETTINGS:
       ShowMagicanSettings(webui::GetBrowserForOpeningWebUi(browser_));
       break;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     case IDC_MAGICAN_THEME_PICKER:
       if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
         view->ToggleMagicanThemePicker();
@@ -2236,7 +2236,7 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
         enterprise_isolated_mode::IsolatedModeReplacesIncognito(profile()));
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   command_updater_->UpdateCommandEnabled(
       IDC_MAGICAN_THEME_PICKER,
       IsShowingMainUI() &&

@@ -25,6 +25,7 @@ source_set("composer") {
     "//chrome/browser/search_engines",
     "//components/search_engines",
     "//components/sessions",
+    "//components/sessions:session_id",
     "//components/tabs:public",
     "//chrome/browser/ssl",
     "//chrome/browser/ui:browser_commands",
@@ -43,6 +44,9 @@ source_set("composer") {
     "//url",
   ]
   if (is_mac) {
+    deps += [ "//chrome/browser/magican/startup" ]
+  }
+  if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
   }
 }

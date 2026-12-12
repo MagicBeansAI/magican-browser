@@ -256,7 +256,7 @@ source_set("impl") {
     }
   }
 
-  if (is_mac) {
+  if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
   }
 }

@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 
+#include "base/feature_list.h"
 #include "base/functional/callback_helpers.h"
 #include "base/i18n/test/scoped_rtl_for_testing.h"
 #include "base/run_loop.h"
@@ -540,6 +541,28 @@ IN_PROC_BROWSER_TEST_F(TabViewTest, CloseButtonVisibilityHover) {
   tab_view->UpdateHovered(false);
   WaitForLayout(tab_view);
   EXPECT_FALSE(close_button->GetVisible());
+}
+
+IN_PROC_BROWSER_TEST_F(TabViewTest, LoomRowHeightPersistsThroughFold) {
+  ASSERT_TRUE(
+      base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom));
+  AppendTab();
+  auto* tab = GetTabView(tab_strip_model()->count() - 1);
+  ASSERT_TRUE(tab);
+  auto* controller = tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(controller);
+
+  controller->RequestCollapse(false);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !controller->IsCollapsed() && tab->height() == 36;
+  }));
+  controller->RequestCollapse(true);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return controller->IsCollapsed() &&
+           !BrowserAnimationController::From(browser())->IsAnimating(
+               TabStripAnimations::kVerticalTabStrip) &&
+           tab->height() == 36;
+  }));
 }
 
 IN_PROC_BROWSER_TEST_F(TabViewTest, CloseButtonVisibilityCollapsed) {

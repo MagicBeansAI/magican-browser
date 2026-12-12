@@ -188,7 +188,7 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #endif
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/ui/views/toolbar/magican_theme_picker_button.h"
 #include "chrome/common/magican_features.h"
 #endif
@@ -535,7 +535,7 @@ void ToolbarView::Init() {
     toolbar_divider_ = AddChildView(std::move(toolbar_divider));
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
       browser_->GetProfile()->IsRegularProfile() &&
       !browser_->GetProfile()->IsOffTheRecord() &&
@@ -1258,7 +1258,7 @@ void ToolbarView::AnimationProgressed(const gfx::Animation* animation) {
       /*is_animating=*/true);
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 void ToolbarView::ToggleMagicanThemePicker() {
   if (theme_picker_button_) {
     theme_picker_button_->TogglePicker();
