@@ -90,6 +90,10 @@ struct LaneStatus {
   // Set only while a browser submission card is open. needs_user and
   // browser_handoff do not fill this in.
   std::optional<std::string> submission_request_id;
+  // The attention item (approval or HITL request) this run is waiting on,
+  // scoped to this exact run. Absent means no verified link, so a surface
+  // opens the general attention list rather than guessing an item.
+  std::optional<std::string> pending_item_id;
 };
 
 // Display-only classification of a pointer command's CDP subtype.
