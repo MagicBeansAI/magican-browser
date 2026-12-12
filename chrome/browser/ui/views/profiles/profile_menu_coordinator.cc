@@ -28,6 +28,45 @@
 #include "chrome/browser/ui/views/profiles/profile_menu_view.h"
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
+#if BUILDFLAG(IS_MAC)
+#include "base/memory/ref_counted.h"
+#include "base/strings/utf_string_conversions.h"
+#include "chrome/browser/profiles/profile_window.h"
+#include "chrome/browser/profiles/profiles_state.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
+#include "ui/base/base_window.h"
+#include "ui/base/mojom/ui_base_types.mojom.h"
+#include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/scroll_view.h"
+#include "ui/views/layout/box_layout.h"
+#include "url/gurl.h"
+
+namespace {
+
+enum class WorkspaceMenuPage { kCreate, kYou, kDevices };
+
+void OpenWorkspaceMenuPage(BrowserWindowInterface& browser,
+                           WorkspaceMenuPage page) {
+  const char* target = nullptr;
+  switch (page) {
+    case WorkspaceMenuPage::kCreate:
+      target = "magican://settings#new-workspace";
+      break;
+    case WorkspaceMenuPage::kYou:
+      target = "magican://settings#you";
+      break;
+    case WorkspaceMenuPage::kDevices:
+      target = "magican://settings#devices-sync";
+      break;
+  }
+  chrome::AddSelectedTabWithURL(&browser, GURL(target),
+                                ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+}
+
+}  // namespace
+#endif  // BUILDFLAG(IS_MAC)
+
 ProfileMenuCoordinator::~ProfileMenuCoordinator() {
   // Ensure the ProfileMenuCoordinator does not outlive its associated bubble
   // widget to mitigate the risk of dangling references.
@@ -46,6 +85,133 @@ void ProfileMenuCoordinator::Show(
       IsShowing()) {
     return;
   }
+
+#if BUILDFLAG(IS_MAC)
+  if (!from_avatar_promo && magican::WorkspaceSwitcherEnabled(*GetBrowser())) {
+    if (workspace_menu_loading_) {
+      return;
+    }
+    workspace_menu_loading_ = true;
+    magican::ReadWorkspaceMenu(
+        *GetBrowser(),
+        base::BindOnce(
+            [](base::WeakPtr<ProfileMenuCoordinator> menu,
+               base::ScopedClosureRunner keep_anchor,
+               base::RepeatingCallback<views::BubbleAnchor()> anchor_provider,
+               std::optional<magican::startup::WorkspaceRoster> roster) {
+              if (!menu) {
+                return;
+              }
+              menu->workspace_menu_loading_ = false;
+              const auto anchor = anchor_provider
+                                      ? anchor_provider.Run()
+                                      : menu->GetAvatarToolbarButton();
+              auto* browser = menu->GetBrowser();
+              if (menu->IsShowing() || anchor.IsNull() ||
+                  !browser->GetWindow() || !browser->GetWindow()->IsActive()) {
+                return;
+              }
+              auto bubble = std::make_unique<views::BubbleDialogDelegate>(
+                  anchor, views::BubbleBorder::TOP_RIGHT);
+              bubble->SetTitle(u"You and your workspaces");
+              bubble->SetButtons(
+                  static_cast<int>(ui::mojom::DialogButton::kNone));
+              auto contents = std::make_unique<views::View>();
+              contents->SetLayoutManager(std::make_unique<views::BoxLayout>(
+                  views::BoxLayout::Orientation::kVertical));
+              contents->SetProperty(views::kElementIdentifierKey,
+                                    kToolbarAvatarBubbleElementId);
+              const auto window = browser->GetWeakPtr();
+              auto add_button = [&contents](std::u16string label,
+                                            base::RepeatingClosure press) {
+                return contents->AddChildView(
+                    std::make_unique<views::LabelButton>(std::move(press),
+                                                         std::move(label)));
+              };
+              views::View* initial_focus = nullptr;
+              if (roster) {
+                auto window_session =
+                    magican::startup::WorkspaceSessionForWindow(*browser);
+                const auto current = window_session
+                                         ? window_session->workspace().id
+                                         : roster->login_scope.workspace;
+                auto snapshot = base::MakeRefCounted<
+                    base::RefCountedData<magican::startup::WorkspaceRoster>>(
+                    std::move(*roster));
+                for (const auto& row : snapshot->data.rows) {
+                  const auto label = row.id == current
+                                         ? u"✓ " + base::UTF8ToUTF16(row.label)
+                                         : base::UTF8ToUTF16(row.label);
+                  auto* button = add_button(
+                      label,
+                      base::BindRepeating(
+                          [](base::WeakPtr<BrowserWindowInterface> window,
+                             scoped_refptr<base::RefCountedData<
+                                 magican::startup::WorkspaceRoster>> snapshot,
+                             const std::string& id) {
+                            if (window) {
+                              magican::ActivateWorkspace(*window,
+                                                         snapshot->data, id);
+                            }
+                          },
+                          window, snapshot, row.id));
+                  if (row.id == current) {
+                    initial_focus = button;
+                  }
+                }
+              }
+              auto add_page = [&](std::u16string label,
+                                  WorkspaceMenuPage page) {
+                add_button(std::move(label),
+                           base::BindRepeating(
+                               [](base::WeakPtr<BrowserWindowInterface> window,
+                                  WorkspaceMenuPage page) {
+                                 if (window) {
+                                   OpenWorkspaceMenuPage(*window, page);
+                                 }
+                               },
+                               window, page));
+              };
+              if (roster) {
+                add_page(u"New workspace…", WorkspaceMenuPage::kCreate);
+              }
+              add_page(u"You · settings", WorkspaceMenuPage::kYou);
+              add_page(u"Devices & sync", WorkspaceMenuPage::kDevices);
+              if (profiles::IsGuestModeEnabled(*browser->GetProfile())) {
+                add_button(u"Guest window", base::BindRepeating([] {
+                             profiles::SwitchToGuestProfile();
+                           }));
+              }
+              menu->bubble_tracker_.SetView(contents.get());
+              menu->bubble_tracker_.SetIsDeletingCallback(
+                  base::DoNothingWithBoundArgs(std::move(keep_anchor)));
+              auto scroll = std::make_unique<views::ScrollView>();
+              scroll->ClipHeightTo(0, 400);
+              scroll->SetContents(std::move(contents));
+              bubble->SetContentsView(std::move(scroll));
+              if (initial_focus) {
+                bubble->SetInitiallyFocusedView(initial_focus);
+              }
+              menu->workspace_delegate_ = std::move(bubble);
+              menu->workspace_widget_ =
+                  views::BubbleDialogDelegate::CreateBubble(
+                      menu->workspace_delegate_.get(),
+                      base::BindOnce(
+                          [](base::WeakPtr<ProfileMenuCoordinator> menu,
+                             views::Widget::ClosedReason) {
+                            if (menu) {
+                              menu->workspace_widget_.reset();
+                              menu->workspace_delegate_.reset();
+                            }
+                          },
+                          menu));
+              menu->workspace_widget_->Show();
+            },
+            weak_pointer_factory_.GetWeakPtr(), std::move(keep_anchor_visible),
+            std::move(anchor_provider)));
+    return;
+  }
+#endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
   // Batch upload promos in the profile menu identity header are only shown

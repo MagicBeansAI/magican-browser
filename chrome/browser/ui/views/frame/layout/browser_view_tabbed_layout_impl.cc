@@ -77,7 +77,8 @@ constexpr int kVerticalTabsGrabHandleSize = 40;
 constexpr float kMaxContentsHeightSidePanelFraction = 2.f / 3.f;
 
 // Space between the two independent left rails.
-constexpr int kCompanionRailGap = 8;
+constexpr int kCompanionRailGap =
+    magican::LeftLoomCoordinator::kCompanionRailGap;
 
 // The opacity of the vertical tab strip background when the glass frame is
 // enabled and expand-on-hover is active.
@@ -580,12 +581,12 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
       views().left_loom_coordinator->loom_available() &&
       layout.vertical_tab_strip_collapsed_state ==
           VerticalTabStripCollapsedState::kExpanded &&
-      !is_fullscreen(layout_data_->window_state)) {
+      layout_data_->window_state != WindowState::kFullscreen) {
     using Loom = magican::LeftLoomCoordinator;
     const int remaining_for_tabs =
         params.visual_client_area.width() - preferred_side_panel_width -
         layout.side_panel_padding - Loom::kPreferredPageWidth -
-        Loom::kFoldedWidth;
+        Loom::kFoldedWidth - Loom::kCompanionRailGap;
     preferred_vertical_tab_strip_width = std::max(
         min_vertical_tab_strip_width,
         std::min(preferred_vertical_tab_strip_width, remaining_for_tabs));
@@ -620,7 +621,7 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
 
   if (views().left_loom_coordinator &&
       IsParentedTo(views().left_loom_rail, views().browser_view) &&
-      !is_fullscreen(layout_data_->window_state)) {
+      layout_data_->window_state != WindowState::kFullscreen) {
     const int available = params.visual_client_area.width() -
                           layout.vertical_tab_strip_width -
                           layout.side_panel_width - layout.side_panel_padding;

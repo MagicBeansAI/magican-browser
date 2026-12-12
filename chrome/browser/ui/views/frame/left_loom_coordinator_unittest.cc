@@ -63,17 +63,17 @@ TEST(LeftLoomCoordinatorTest, RailWidthPreservesPageBudgetAndDockChoice) {
   coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
   coordinator.RequestLoomExpansion(true);
 
-  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 262);
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 262);
   coordinator.SetPreferredWidth(540);
-  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 360);
-  EXPECT_EQ(coordinator.ReservedWidth(880, 200), 240);
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 360);
+  EXPECT_EQ(coordinator.ReservedWidth(1159, 200), 58);
   EXPECT_EQ(coordinator.ReservedWidth(859, 200), 58);
   EXPECT_EQ(coordinator.ReservedWidth(257, 200), 0);
   EXPECT_EQ(coordinator.dock(), Dock::kLoom);
-  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 360);
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 360);
 
   coordinator.SetPreferredWidth(100);
-  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 220);
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 220);
 }
 
 TEST(LeftLoomCoordinatorTest, BothRailsRestoreWithoutBypassingPageBudget) {
@@ -85,10 +85,61 @@ TEST(LeftLoomCoordinatorTest, BothRailsRestoreWithoutBypassingPageBudget) {
   EXPECT_STREQ(coordinator.DockForSession(), "both");
   EXPECT_FALSE(coordinator.ShouldFoldTabs());
   EXPECT_EQ(LeftLoomCoordinator::kDefaultWidth,
-            coordinator.ReservedWidth(1024, 200));
+            coordinator.ReservedWidth(1160, 200));
   EXPECT_EQ(LeftLoomCoordinator::kFoldedWidth,
             coordinator.ReservedWidth(800, 200));
   ASSERT_TRUE(coordinator.RestoreDock("loom"));
+  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+}
+
+TEST(LeftLoomCoordinatorTest, MaximumWidthsAndHysteresisKeepLastOpenedRail) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.RequestLoomExpansion(true);
+  constexpr int kTabsFolded = 56;
+  constexpr int kTabsMaximum = 400;
+  constexpr int kBoth = LeftLoomCoordinator::kPreferredPageWidth +
+                        LeftLoomCoordinator::kMaxOpenWidth + kTabsMaximum +
+                        LeftLoomCoordinator::kCompanionRailGap;
+  auto update = [&](int width) {
+    coordinator.UpdatePageBudget(width, kTabsFolded, kTabsMaximum);
+  };
+  update(kBoth);
+  EXPECT_TRUE(coordinator.IsLoomDocked());
+  EXPECT_FALSE(coordinator.ShouldFoldTabs());
+
+  update(kBoth - 1);
+  EXPECT_TRUE(coordinator.IsLoomDocked());
+  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+  EXPECT_EQ(coordinator.dock(), Dock::kBoth);
+  update(kBoth + 23);
+  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+  update(kBoth + 24);
+  EXPECT_FALSE(coordinator.ShouldFoldTabs());
+
+  update(kBoth - 1);
+  coordinator.RequestTabsCollapse(false);
+  update(kBoth - 1);
+  EXPECT_FALSE(coordinator.IsLoomDocked());
+  EXPECT_FALSE(coordinator.ShouldFoldTabs());
+  EXPECT_EQ(coordinator.dock(), Dock::kBoth);
+}
+
+TEST(LeftLoomCoordinatorTest, ExplicitLoomOpenUsesFoldedCompanionBudget) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  constexpr int kFoldedTabs = 56;
+  constexpr int kMaxTabs = 400;
+
+  EXPECT_FALSE(coordinator.CanOpenLoom(1150, kFoldedTabs));
+  EXPECT_FALSE(coordinator.CanOpenLoom(1223, kFoldedTabs));
+  EXPECT_TRUE(coordinator.CanOpenLoom(1224, kFoldedTabs));
+  EXPECT_TRUE(coordinator.CanOpenLoom(1280, kFoldedTabs));
+  coordinator.RequestLoomExpansion(true);
+  coordinator.UpdatePageBudget(1280, kFoldedTabs, kMaxTabs);
+  EXPECT_TRUE(coordinator.IsLoomDocked());
   EXPECT_TRUE(coordinator.ShouldFoldTabs());
 }
 
@@ -133,13 +184,13 @@ TEST(LeftLoomCoordinatorTest, LeftThreadRequiresAnExplicitMoveBeforeOpening) {
   coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
   coordinator.RequestLoomExpansion(true);
   coordinator.SetThreadOnLeft(true);
-  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 58);
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 58);
   EXPECT_FALSE(coordinator.ShouldFoldTabs());
   coordinator.SetPeekProgress(1.0);
   EXPECT_EQ(coordinator.PaintedWidth(58, 1024), 58);
 
   coordinator.SetThreadOnLeft(false);
-  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 262);
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 262);
   EXPECT_FALSE(coordinator.ShouldFoldTabs());
 }
 
@@ -148,10 +199,10 @@ TEST(LeftLoomCoordinatorTest, DockProgressInterpolatesAndClamps) {
   coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
   coordinator.RequestLoomExpansion(true);
   coordinator.SetDockProgress(58, 0.5);
-  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 160);
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 160);
   EXPECT_EQ(coordinator.ReservedWidth(858, 200), 58);
   coordinator.SetDockProgress(58, 1.0);
-  EXPECT_EQ(coordinator.ReservedWidth(1024, 200), 262);
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 262);
 }
 
 TEST(RailHoverDwellTest, NativeDwellAndInsideEdgeDelay) {

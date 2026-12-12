@@ -250,6 +250,9 @@ class ProfileAttributesEntry {
   void SetActiveTimeToNow();
   // Only ephemeral profiles can be set as omitted.
   void SetIsOmitted(bool is_omitted);
+  // Persistently hide sign-in-set profiles in UI without making them ephemeral.
+  bool IsMagicanSignInSet() const;
+  void SetIsMagicanSignInSet();
   void SetSupervisedUserId(const std::string& id);
   void SetBackgroundStatus(bool running_background_apps);
   void SetGAIAName(const std::u16string& name);

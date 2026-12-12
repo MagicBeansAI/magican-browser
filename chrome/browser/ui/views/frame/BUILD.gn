@@ -825,6 +825,11 @@ if (is_mac || is_linux) {
 
 source_set("browser_view") {
   sources = [ "browser_view.cc" ]
+  if (is_mac) {
+    deps = [ "//chrome/browser/ui/views/profiles:magican_workspace_switcher" ]
+  } else {
+    deps = []
+  }
   if (is_mac || is_linux) {
     sources += [
       "composer_bar_view.cc",
@@ -834,7 +839,7 @@ source_set("browser_view") {
     ]
   }
   public_deps = [ ":browser_view_header" ]
-  deps = [
+  deps += [
     "//chrome/browser/magican/theme:palette",
     "//chrome/browser/magican/theme:terminal_look",
     "//chrome/browser/ui/views/tabs/common",

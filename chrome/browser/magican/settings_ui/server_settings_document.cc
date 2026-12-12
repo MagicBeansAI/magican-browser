@@ -41,14 +41,27 @@ class AdmittedSettingsDocument final
     : public content::DocumentUserData<AdmittedSettingsDocument> {
  public:
   SettingsSurface surface() const { return surface_; }
+#if BUILDFLAG(IS_MAC)
+  const auto& workspace_key() const { return workspace_key_; }
+#endif
 
  private:
   friend class content::DocumentUserData<AdmittedSettingsDocument>;
   AdmittedSettingsDocument(content::RenderFrameHost* frame,
                            SettingsSurface surface)
-      : DocumentUserData(frame), surface_(surface) {}
+      : DocumentUserData(frame),
+        surface_(surface)
+#if BUILDFLAG(IS_MAC)
+        ,
+        workspace_key_(WorkspaceDocumentKey(*frame))
+#endif
+  {
+  }
 
   const SettingsSurface surface_;
+#if BUILDFLAG(IS_MAC)
+  const std::optional<base::UnguessableToken> workspace_key_;
+#endif
   DOCUMENT_USER_DATA_KEY_DECL();
 };
 
@@ -75,7 +88,15 @@ bool CanUseServerSettings(content::RenderFrameHost& frame) {
   const auto surface = GetDocumentSurface(frame);
   const auto* document =
       AdmittedSettingsDocument::GetForCurrentDocument(&frame);
-  return surface && document && document->surface() == *surface;
+  if (!surface || !document || document->surface() != *surface) {
+    return false;
+  }
+#if BUILDFLAG(IS_MAC)
+  if (*surface == SettingsSurface::kWorkspace) {
+    return document->workspace_key() == WorkspaceDocumentKey(frame);
+  }
+#endif
+  return true;
 }
 
 class SettingsNavigationObserver final

@@ -703,6 +703,16 @@ void ProfileAttributesEntry::SetIsOmitted(bool is_omitted) {
     profile_attributes_storage_->NotifyProfileIsOmittedChanged(GetPath());
 }
 
+bool ProfileAttributesEntry::IsMagicanSignInSet() const {
+  return GetBool("magican_sign_in_set");
+}
+
+void ProfileAttributesEntry::SetIsMagicanSignInSet() {
+  if (SetBool("magican_sign_in_set", true)) {
+    profile_attributes_storage_->NotifyProfileIsOmittedChanged(GetPath());
+  }
+}
+
 void ProfileAttributesEntry::SetSupervisedUserId(const std::string& id) {
   if (SetString(kSupervisedUserId, id))
     profile_attributes_storage_->NotifyProfileSupervisedUserIdChanged(

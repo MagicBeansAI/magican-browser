@@ -40,11 +40,16 @@ source_set("startup") {
       "startup_custody.h",
       "startup_packaged_exchange.cc",
       "startup_packaged_exchange.h",
+      "workspace_session.cc",
+      "workspace_session.h",
     ]
     deps += [
       "//chrome/browser/magican/apps_owner",
       "//chrome/browser/magican/edge:selected_engine",
       "//chrome/browser/magican/settings",
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/common:magican_features",
     ]
   }
 }

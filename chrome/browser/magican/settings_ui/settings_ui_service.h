@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "base/functional/callback_forward.h"
+#include "base/unguessable_token.h"
 #include "base/values.h"
 
 class GURL;
@@ -31,9 +32,15 @@ enum class SettingsSurface {
   kRunSetup,
   kHud,
   kDropLite,
+  kWorkspace,
 };
 
 std::optional<SettingsSurface> GetSettingsSurface(
+    content::RenderFrameHost& frame);
+
+// Identifies the immutable window that admitted this document. A tab moved
+// between two window authorities may not carry an admitted document across.
+std::optional<base::UnguessableToken> WorkspaceDocumentKey(
     content::RenderFrameHost& frame);
 
 // Structural check only. The document service additionally checks the browser
