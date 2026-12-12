@@ -766,7 +766,11 @@ void BrowserWidget::UpdateFrameTheme(bool allow_fade) {
   const bool committed_changed = theme_frame_fade_->UpdateCommittedPalette(
       magican::theme::FindFramePalette(
           prefs->GetString(magican::theme::kThemeIdPref)));
-  const auto& level = prefs->GetString(magican::theme::kThemeMotionPref);
+  const auto* motion_pref =
+      prefs->FindPreference(magican::theme::kThemeMotionPref);
+  const auto level = magican::motion::ResolveSavedLevel(
+      prefs->GetString(magican::theme::kThemeMotionPref),
+      !motion_pref || motion_pref->IsDefaultValue());
   const auto& old_key = theme_frame_fade_->previous_key();
   auto* frame = GetFrameView();
   auto* top = browser_view_->top_container();
@@ -777,15 +781,15 @@ void BrowserWidget::UpdateFrameTheme(bool allow_fade) {
       old_key && *old_key != key && IsVisible() && frame && top &&
       frame->GetWidget() == this && top->GetWidget() == this &&
       top->IsDrawn() && contents && parent && parent->GetCompositor() &&
-      root_view_ && level != "still" &&
-      gfx::Animation::ShouldRenderRichAnimation() &&
+      root_view_ && level != magican::motion::Level::kStill &&
       key.contrast_mode == ui::ColorProviderKey::ContrastMode::kNormal &&
       key.forced_colors == ui::ColorProviderKey::ForcedColors::kNone;
   if (should_fade) {
-    const auto duration = magican::motion::Dur(
-        level == "calm"
-            ? magican::motion::kDurPress
-            : magican::motion::kDurQuick + magican::motion::kStagger / 2);
+    const auto duration = magican::motion::DurationFor(
+        level, level == magican::motion::Level::kCalm
+                   ? magican::motion::kDurPress
+                   : magican::motion::kDurQuick +
+                         magican::motion::kStagger / 2);
     if (duration.is_positive()) {
       const auto top_bounds = top->ConvertRectToWidget(top->GetLocalBounds());
       const auto contents_bounds =
