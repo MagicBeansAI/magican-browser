@@ -24,6 +24,7 @@ BASE_FEATURE(kMagicanRetireDesktop, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanSelfUpdate, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanLeftLoom, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanComposerBar, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMagicanNotifiers, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanComposerPanel, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsMagicanComposerPanelEnabled() {

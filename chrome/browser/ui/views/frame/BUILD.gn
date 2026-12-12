@@ -797,6 +797,27 @@ source_set("left_loom_web_view") {
   }
 }
 
+if (is_mac || is_linux) {
+  source_set("magican_notifiers_view") {
+    sources = [
+      "magican_notifiers_view.cc",
+      "magican_notifiers_view.h",
+    ]
+    public_deps = [
+      "//base",
+      "//ui/base/metadata",
+      "//ui/gfx/geometry",
+      "//ui/views",
+      "//ui/views/controls/webview",
+    ]
+    deps = [
+      "//content/public/browser",
+      "//skia",
+      "//url",
+    ]
+  }
+}
+
 source_set("browser_view") {
   sources = [ "browser_view.cc" ]
   if (is_mac || is_linux) {
@@ -1094,6 +1115,7 @@ source_set("browser_view") {
       "//cc/paint",
       "//chrome/browser/magican/browser_ui",
       "//chrome/browser/magican/common:no_ai_tab",
+      ":magican_notifiers_view",
       "//chrome/browser/magican/composer",
       "//chrome/browser/magican/everyday_magic",
       "//chrome/browser/magican/menus",
@@ -2330,7 +2352,10 @@ source_set("browser_tests") {
   ]
 
   if (is_mac || is_linux) {
-    sources += [ "left_loom_browsertest.cc" ]
+    sources += [
+      "left_loom_browsertest.cc",
+      "magican_notifiers_view_browsertest.cc",
+    ]
     if (magican_browser_ui_assets_dir != "") {
       defines += [ "MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS" ]
     }
@@ -2379,6 +2404,7 @@ source_set("browser_tests") {
   if (is_mac || is_linux) {
     deps += [
       ":left_loom_web_view",
+      ":magican_notifiers_view",
       "//chrome/browser/ui:browser_element_identifiers",
       "//chrome/browser/ui/tabs:tab_strip",
       "//components/omnibox/browser:location_bar",

@@ -53,6 +53,7 @@
 #include "chrome/browser/magican/browser_ui/browser_ui.h"
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
+#include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 #endif
 #include "chrome/browser/ui/web_applications/navigation_capturing_redirection_throttle.h"
 #include "chrome/common/chrome_features.h"
@@ -678,6 +679,7 @@ void CreateAndAddChromeThrottlesForNavigation(
   // attention window only /attention and /approvals.
   magican::composer::MaybeAddComposerNavigationThrottle(registry);
   magican::MaybeAddLeftLoomNavigationThrottle(registry);
+  magican::MaybeAddNotifiersNavigationThrottle(registry);
 #if BUILDFLAG(IS_MAC)
   magican::theme::MaybeAddThemePickerNavigationThrottle(registry);
 #endif
@@ -722,6 +724,7 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican::composer::MaybeAddComposerNavigationThrottle(registry);
   magican::MaybeAddLeftLoomNavigationThrottle(registry);
+  magican::MaybeAddNotifiersNavigationThrottle(registry);
 #if BUILDFLAG(IS_MAC)
   magican::theme::MaybeAddThemePickerNavigationThrottle(registry);
 #endif

@@ -1,0 +1,202 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
+
+#include <algorithm>
+#include <memory>
+#include <utility>
+#include <vector>
+
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/navigation_throttle.h"
+#include "content/public/browser/navigation_throttle_registry.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "third_party/skia/include/core/SkPath.h"
+#include "third_party/skia/include/core/SkPathBuilder.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/gfx/geometry/insets.h"
+#include "ui/views/view_targeter.h"
+#include "url/gurl.h"
+
+namespace magican {
+
+namespace {
+
+constexpr char kNotifiersUrl[] = "chrome-untrusted://magican-app/notifiers";
+constexpr int kToolbarGap = 10;
+constexpr int kMaxPillRowHeight = 56;
+constexpr int kMaxDropdownWidth = 380;
+constexpr size_t kMaxRegions = 12;
+constexpr int kCoordinateLimit = 32768;
+
+class NotifiersContents
+    : public content::WebContentsUserData<NotifiersContents> {
+ public:
+  ~NotifiersContents() override = default;
+
+ private:
+  friend content::WebContentsUserData<NotifiersContents>;
+
+  explicit NotifiersContents(content::WebContents* contents)
+      : content::WebContentsUserData<NotifiersContents>(*contents) {}
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(NotifiersContents);
+
+class NotifiersNavigationThrottle : public content::NavigationThrottle {
+ public:
+  explicit NotifiersNavigationThrottle(
+      content::NavigationThrottleRegistry& registry)
+      : content::NavigationThrottle(registry) {}
+  ~NotifiersNavigationThrottle() override = default;
+
+ private:
+  ThrottleCheckResult WillStartRequest() override { return Check(); }
+  ThrottleCheckResult WillRedirectRequest() override { return Check(); }
+  ThrottleCheckResult WillCommitWithoutUrlLoader() override { return Check(); }
+  const char* GetNameForLogging() override {
+    return "MagicanNotifiersNavigationThrottle";
+  }
+
+  ThrottleCheckResult Check() {
+    auto* handle = navigation_handle();
+    return handle->IsInPrimaryMainFrame() &&
+                   handle->GetURL().GetWithoutRef() == GURL(kNotifiersUrl)
+               ? PROCEED
+               : CANCEL_AND_IGNORE;
+  }
+};
+
+}  // namespace
+
+void MaybeAddNotifiersNavigationThrottle(
+    content::NavigationThrottleRegistry& registry) {
+  if (NotifiersContents::FromWebContents(
+          registry.GetNavigationHandle().GetWebContents())) {
+    registry.AddThrottle(
+        std::make_unique<NotifiersNavigationThrottle>(registry));
+  }
+}
+
+MagicanNotifiersView::MagicanNotifiersView(content::BrowserContext* context)
+    : views::WebView(context) {
+  SetVisible(false);
+  SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
+}
+
+MagicanNotifiersView::~MagicanNotifiersView() = default;
+
+void MagicanNotifiersView::Load() {
+  const GURL url(kNotifiersUrl);
+  auto* contents = GetWebContents(url);
+  NotifiersContents::CreateForWebContents(contents);
+  contents->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
+  LoadInitialURL(url);
+}
+
+void MagicanNotifiersView::SetPageArea(const gfx::Rect& page_area,
+                                       int window_height,
+                                       bool presentation) {
+  // The region spans the page so the same WebView can also anchor This page
+  // under the address bar. Only its reported subregions receive events.
+  gfx::Rect next = page_area;
+  next.Inset(gfx::Insets::TLBR(std::min(kToolbarGap, next.height()), 0, 0, 0));
+  next.set_height(
+      std::min(next.height(), window_height * 7 / 10 + kMaxPillRowHeight));
+  if (bounds() == next && presentation_ == presentation) {
+    return;
+  }
+  presentation_ = presentation;
+  ResetHitRegions();
+  SetBoundsRect(next);
+}
+
+void MagicanNotifiersView::InvalidatePage() {
+  ResetHitRegions();
+}
+
+bool MagicanNotifiersView::CanBind(
+    const content::RenderFrameHost& frame) const {
+  return !pending_navigation_ && web_contents() &&
+         NotifiersContents::FromWebContents(web_contents()) &&
+         &frame == web_contents()->GetPrimaryMainFrame() && frame.IsActive() &&
+         !frame.IsErrorDocument() && !frame.GetParentOrOuterDocument() &&
+         frame.GetLastCommittedURL().GetWithoutRef() == GURL(kNotifiersUrl);
+}
+
+bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
+                                         uint32_t revision,
+                                         base::span<const gfx::Rect> regions) {
+  if (!CanBind(frame) || revision != revision_ || presentation_ ||
+      regions.size() > kMaxRegions) {
+    return false;
+  }
+  std::vector<gfx::Rect> clipped;
+  clipped.reserve(regions.size());
+  for (const gfx::Rect& region : regions) {
+    if (region.IsEmpty() || region.x() < 0 || region.y() < 0 ||
+        region.x() >= kCoordinateLimit || region.y() >= kCoordinateLimit ||
+        region.width() > kMaxDropdownWidth ||
+        region.height() >= kCoordinateLimit) {
+      return false;
+    }
+    gfx::Rect visible = region;
+    visible.Intersect(GetLocalBounds());
+    if (!visible.IsEmpty()) {
+      clipped.push_back(visible);
+    }
+  }
+  hit_regions_ = std::move(clipped);
+  SetVisible(!hit_regions_.empty());
+  return true;
+}
+
+bool MagicanNotifiersView::GetHitTestMask(SkPath* mask) const {
+  SkPathBuilder path;
+  for (const gfx::Rect& region : hit_regions_) {
+    path.addRect(SkRect::MakeXYWH(region.x(), region.y(), region.width(),
+                                  region.height()));
+  }
+  *mask = path.detach();
+  return true;
+}
+
+void MagicanNotifiersView::DidStartNavigation(
+    content::NavigationHandle* navigation) {
+  if (navigation->IsInPrimaryMainFrame()) {
+    pending_navigation_ = navigation->GetNavigationId();
+    ResetHitRegions();
+  }
+}
+
+void MagicanNotifiersView::DidFinishNavigation(
+    content::NavigationHandle* navigation) {
+  if (navigation->IsInPrimaryMainFrame() &&
+      pending_navigation_ == navigation->GetNavigationId()) {
+    pending_navigation_.reset();
+    ResetHitRegions();
+  }
+}
+
+void MagicanNotifiersView::PrimaryMainFrameRenderProcessGone(
+    base::TerminationStatus status) {
+  pending_navigation_.reset();
+  ResetHitRegions();
+}
+
+void MagicanNotifiersView::ResetHitRegions() {
+  ++revision_;
+  hit_regions_.clear();
+  SetVisible(false);
+}
+
+BEGIN_METADATA(MagicanNotifiersView)
+END_METADATA
+
+}  // namespace magican

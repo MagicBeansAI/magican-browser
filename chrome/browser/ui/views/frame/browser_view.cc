@@ -182,6 +182,7 @@
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/ui/views/frame/composer_bar_view.h"
+#include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 #include "chrome/browser/ui/views/frame/magican_selection_controls.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/magican/composer.mojom.h"
@@ -1259,6 +1260,15 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
   multi_contents_view_ = AddChildView(std::move(multi_contents_view));
 
   set_contents_view(multi_contents_view_);
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (GetIsNormalType() && GetProfile()->IsRegularProfile() &&
+      !GetProfile()->IsOffTheRecord() &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
+    notifiers_ = AddChildView(
+        std::make_unique<magican::MagicanNotifiersView>(GetProfile()));
+  }
+#endif
 
   // InfoBarContainer needs to be added as a child here for drop-shadow, but
   // needs to come after toolbar in focus order (see EnsureFocusOrder()).
@@ -2706,6 +2716,11 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
                                      int reason) {
   CHECK(new_contents, base::NotFatalUntil::M162);
   TRACE_EVENT0("ui", "BrowserView::OnActiveTabChanged");
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (notifiers_) {
+    notifiers_->InvalidatePage();
+  }
+#endif
   views::WebView* active_contents_view = GetActiveContentsWebView();
   bool tab_change_in_split_view =
       IsTabChangeInSplitView(old_contents, new_contents);
@@ -5934,6 +5949,19 @@ void BrowserView::Layout(PassKey) {
   const bool had_left_loom_rail = IsLeftLoomRailReserved();
   LayoutSuperclass<views::View>(this);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (notifiers_) {
+    auto* page = GetActiveContentsWebView();
+    auto* active_contents = GetActiveWebContents();
+    auto* fullscreen =
+        ExclusiveAccessManager::From(browser_)->fullscreen_controller();
+    const bool presentation =
+        fullscreen->IsWindowFullscreenForTabOrPending() ||
+        (active_contents && fullscreen->IsFullscreenWithinTab(active_contents));
+    const gfx::Rect area = page ? views::View::ConvertRectToTarget(
+                                      page, this, page->GetLocalBounds())
+                                : gfx::Rect();
+    notifiers_->SetPageArea(area, height(), presentation);
+  }
   if (composer_bar_ && composer_bar_->GetVisible() && toolbar_ &&
       !composer_bar_->bounds().IsEmpty()) {
     if (auto* location = toolbar_->location_bar_view()) {
@@ -6261,6 +6289,9 @@ void BrowserView::AddedToWidget() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (composer_bar_) {
     composer_bar_->Load();
+  }
+  if (notifiers_) {
+    notifiers_->Load();
   }
 #endif
   if (left_loom_rail_) {
