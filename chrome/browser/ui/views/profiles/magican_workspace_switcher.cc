@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -32,9 +33,12 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/web_contents.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/base/base_window.h"
 #include "ui/events/event_constants.h"
@@ -108,6 +112,98 @@ bool FocusOpenWorkspace(const WorkspaceRoster& roster,
   return true;
 }
 
+using RestoreIdentity = BrowserInitState::MagicanWorkspaceRestoreIdentity;
+
+BrowserWindowCreateParams::MagicanWorkspaceBinding BindingForSession(
+    const startup::WorkspaceWindowSession& session) {
+  const auto& workspace = session.workspace();
+  return {session.roster().login_scope.principal, workspace.id,
+          workspace.sign_in_set, workspace.color_rgb, workspace.generation};
+}
+
+std::optional<base::FilePath> MappedSignInProfile(
+    const base::DictValue& mappings,
+    std::string_view key,
+    const base::FilePath& profile_root) {
+  const auto* directory = mappings.FindString(key);
+  if (!directory || std::ranges::any_of(mappings, [&](const auto& entry) {
+        return entry.first != key && entry.second.is_string() &&
+               entry.second.GetString() == *directory;
+      })) {
+    return std::nullopt;
+  }
+  const auto name = base::FilePath::FromUTF8Unsafe(*directory);
+  if (name.empty() || name != name.BaseName() || name.ReferencesParent() ||
+      name == base::FilePath(FILE_PATH_LITERAL("."))) {
+    return std::nullopt;
+  }
+  return profile_root.Append(name);
+}
+
+std::optional<base::FilePath> RestoreLoginProfileFor(
+    BrowserWindowInterface& browser,
+    const RestoreIdentity& identity) {
+  if (!g_browser_process || !g_browser_process->local_state() ||
+      !g_browser_process->profile_manager()) {
+    return std::nullopt;
+  }
+  auto* manager = g_browser_process->profile_manager();
+  const auto& mappings = g_browser_process->local_state()->GetDict(
+      prefs::kMagicanWorkspaceProfiles);
+  const auto target = MappedSignInProfile(
+      mappings, base::StrCat({identity.principal, "/", identity.sign_in_set_id}),
+      manager->user_data_dir());
+  const auto parent = MappedSignInProfile(
+      mappings, base::StrCat({identity.principal, "/personal"}),
+      manager->user_data_dir());
+  if (!target || *target != browser.GetProfile()->GetPath() || !parent) {
+    return std::nullopt;
+  }
+  auto& storage = manager->GetProfileAttributesStorage();
+  const auto* parent_entry = storage.GetProfileAttributesWithPath(*parent);
+  const auto* target_entry = storage.GetProfileAttributesWithPath(*target);
+  const bool dedicated_set = identity.sign_in_set_id != "personal";
+  if (!parent_entry || parent_entry->IsMagicanSignInSet() ||
+      parent_entry->IsSigninRequired() || !target_entry ||
+      target_entry->IsSigninRequired() ||
+      target_entry->IsMagicanSignInSet() != dedicated_set) {
+    return std::nullopt;
+  }
+  return parent;
+}
+
+void RememberRestoreLoginProfile(const WorkspaceRoster& roster) {
+  if (!g_browser_process || !g_browser_process->local_state() ||
+      !g_browser_process->profile_manager()) {
+    return;
+  }
+  auto* manager = g_browser_process->profile_manager();
+  const auto& parent = roster.login_owner.path;
+  auto* entry = manager->GetProfileAttributesStorage()
+                    .GetProfileAttributesWithPath(parent);
+  const auto row =
+      std::ranges::find(roster.rows, roster.login_scope.workspace,
+                        &WorkspaceRow::id);
+  if (parent.DirName() != manager->user_data_dir() || !entry ||
+      entry->IsMagicanSignInSet() || entry->IsSigninRequired() ||
+      row == roster.rows.end() || row->sign_in_set != "personal") {
+    return;
+  }
+  auto* local_state = g_browser_process->local_state();
+  const auto& mappings = local_state->GetDict(prefs::kMagicanWorkspaceProfiles);
+  const auto key = base::StrCat({roster.login_scope.principal, "/personal"});
+  const auto directory = parent.BaseName().AsUTF8Unsafe();
+  if (mappings.contains(key) ||
+      std::ranges::any_of(mappings, [&](const auto& mapping) {
+        return mapping.second.is_string() &&
+               mapping.second.GetString() == directory;
+      })) {
+    return;
+  }
+  ScopedDictPrefUpdate update(local_state, prefs::kMagicanWorkspaceProfiles);
+  update->Set(key, directory);
+}
+
 void CreateWorkspaceWindow(
     BrowserWindowInterface& source,
     Profile& profile,
@@ -119,14 +215,17 @@ void CreateWorkspaceWindow(
   params.magican_workspace_restore_hint = std::move(workspace_hint);
   base::UnguessableToken key;
   if (session) {
-    const auto& workspace = session->workspace();
-    params.magican_workspace =
-        BrowserWindowCreateParams::MagicanWorkspaceBinding{
-            session->roster().login_scope.principal, workspace.id,
-            workspace.sign_in_set, workspace.color_rgb};
+    RememberRestoreLoginProfile(session->roster());
+    params.magican_workspace = BindingForSession(*session);
     key = startup::RegisterWorkspaceWindowSession(profile.GetPath(),
                                                   std::move(session));
     params.magican_workspace_session_key = key;
+  } else if (const auto* init = BrowserInitState::From(&source);
+             init && source.GetProfile() == &profile &&
+             init->magican_workspace_restore_hint() ==
+                 params.magican_workspace_restore_hint) {
+    params.magican_workspace_restore_reference =
+        init->magican_workspace_restore_reference();
   }
   CreateBrowserWindow(
       std::move(params),
@@ -407,6 +506,100 @@ bool OpenNewWorkspaceWindow(BrowserWindowInterface& source) {
                              std::move(hint), nullptr);
   }
   return true;
+}
+
+void RestoreWorkspaceWindow(BrowserWindowInterface& browser,
+                            base::OnceClosure on_restored) {
+  const auto* init = BrowserInitState::From(&browser);
+  const auto identity = init ? init->magican_workspace_restore_identity()
+                             : std::nullopt;
+  if (!identity || init->magican_workspace() ||
+      !WorkspaceSwitcherEnabled(browser) || browser.IsDeleteScheduled()) {
+    return;
+  }
+  const auto parent = RestoreLoginProfileFor(browser, *identity);
+  if (!parent) {
+    return;
+  }
+  auto owner = startup::MakeCustodyOwner(*parent);
+  auto ticket = startup::ObserveCustody(owner);
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](startup::CustodyOwner owner, startup::CustodyTicket ticket,
+             RestoreIdentity identity)
+              -> scoped_refptr<startup::WorkspaceWindowSession> {
+            auto roster =
+                startup::ReadWorkspaceRoster(std::move(owner), std::move(ticket));
+            if (!roster || roster->login_scope.principal != identity.principal) {
+              return nullptr;
+            }
+            const auto row = std::ranges::find(
+                roster->rows, identity.workspace_id, &WorkspaceRow::id);
+            if (row == roster->rows.end() ||
+                row->sign_in_set != identity.sign_in_set_id ||
+                row->generation != identity.generation) {
+              return nullptr;
+            }
+            return startup::MintWorkspaceWindowSession(std::move(*roster),
+                                                       identity.workspace_id);
+          },
+          std::move(owner), std::move(ticket), *identity),
+      base::BindOnce(
+          [](base::WeakPtr<BrowserWindowInterface> window,
+             base::OnceClosure on_restored,
+             scoped_refptr<startup::WorkspaceWindowSession> session) {
+            if (!window || window->IsDeleteScheduled() || !session ||
+                !session->current() || !WorkspaceSwitcherEnabled(*window)) {
+              return;
+            }
+            auto* init = BrowserInitState::From(window.get());
+            const auto identity =
+                init ? init->magican_workspace_restore_identity() : std::nullopt;
+            if (!identity) {
+              return;
+            }
+            const auto parent = RestoreLoginProfileFor(*window, *identity);
+            if (!parent || *parent != session->roster().login_owner.path) {
+              return;
+            }
+            const auto binding = BindingForSession(*session);
+            const auto key = startup::RegisterWorkspaceWindowSession(
+                window->GetProfile()->GetPath(), std::move(session));
+            if (!init->AdoptRestoredMagicanWorkspace(binding, key)) {
+              startup::ForgetWorkspaceWindowSession(key);
+              return;
+            }
+            WindowCloseSubscriptions().emplace(
+                key, window->RegisterBrowserDidClose(
+                         base::BindRepeating(&DetachWindow, key)));
+            std::vector<base::WeakPtr<content::WebContents>> tabs;
+            auto* strip = window->GetTabStripModel();
+            for (int i = 0; i < strip->count(); ++i) {
+              auto* tab = strip->GetWebContentsAt(i);
+              if (chrome::IsPackagedMagicanUiUrl(tab->GetLastCommittedURL())) {
+                tabs.push_back(tab->GetWeakPtr());
+              }
+            }
+            // Packaged pages may have read their scoped identity before restore
+            // completed. Refresh those documents without navigating web tabs.
+            for (const auto& contents : tabs) {
+              if (!window || window->IsDeleteScheduled() || !contents ||
+                  window->GetTabStripModel()->GetIndexOfWebContents(
+                      contents.get()) == TabStripModel::kNoTab ||
+                  !chrome::IsPackagedMagicanUiUrl(
+                      contents->GetLastCommittedURL()) ||
+                  contents->GetController().GetPendingEntry()) {
+                continue;
+              }
+              contents->GetController().Reload(content::ReloadType::NORMAL,
+                                               /*check_for_repost=*/true);
+            }
+            std::move(on_restored).Run();
+          },
+          browser.GetWeakPtr(), std::move(on_restored)));
 }
 
 void ReadWorkspaceMenu(

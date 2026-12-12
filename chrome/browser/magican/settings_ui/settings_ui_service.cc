@@ -1704,21 +1704,32 @@ void FinishEdgeAction(content::WeakDocumentPtr document,
 
 BrowserWindowInterface* PackagedWorkspaceWindow(
     content::RenderFrameHost& frame) {
-  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) ||
-      !IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
+  if (!IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
       !chrome::IsPackagedMagicanUiUrl(frame.GetLastCommittedURL())) {
     return nullptr;
   }
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
-  if (!contents || contents->GetController().GetPendingEntry()) {
+  if (!contents) {
     return nullptr;
   }
   auto* window =
       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
-  return window && !window->IsDeleteScheduled() &&
-                 startup::RequiresWorkspaceWindowSession(*window)
+  // Keep a tagged document out of the legacy Settings bridge even when the
+  // workspace session has not been issued or its feature is unavailable.
+  return window && startup::RequiresWorkspaceWindowSession(*window)
              ? window
              : nullptr;
+}
+
+BrowserWindowInterface* ReadyPackagedWorkspaceWindow(
+    content::RenderFrameHost& frame) {
+  auto* window = PackagedWorkspaceWindow(frame);
+  if (!window || window->IsDeleteScheduled() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces)) {
+    return nullptr;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  return contents->GetController().GetPendingEntry() ? nullptr : window;
 }
 
 class VibeDevOpenRequest
@@ -1775,7 +1786,8 @@ void VerifyAndOpenVibeDevProject(
                  base::UnguessableToken request, SettingsReply reply,
                  bool verified) {
                 auto* frame = document.AsRenderFrameHostIfValid();
-                auto* window = frame ? PackagedWorkspaceWindow(*frame) : nullptr;
+                auto* window =
+                    frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
                 auto* contents =
                     frame ? content::WebContents::FromRenderFrameHost(frame)
                           : nullptr;
@@ -1810,7 +1822,7 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
                          std::string_view command,
                          base::DictValue args,
                          SettingsReply reply) {
-  auto* window = PackagedWorkspaceWindow(frame);
+  auto* window = ReadyPackagedWorkspaceWindow(frame);
   auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
   if (command == "workspaceIdentity" && args.empty()) {
     auto identity = base::DictValue().Set("ok", true).Set("bound", !!session);
@@ -1867,7 +1879,7 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
                  std::optional<credential::InboundHttp> result) {
                 auto* frame = document.AsRenderFrameHostIfValid();
                 auto* window =
-                    frame ? PackagedWorkspaceWindow(*frame) : nullptr;
+                    frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
                 if (!result || !window ||
                     startup::WorkspaceSessionForWindow(*window) != session) {
                   Finish(false, std::move(reply),
@@ -1892,7 +1904,7 @@ std::optional<base::UnguessableToken> WorkspaceDocumentKey(
     content::RenderFrameHost& frame) {
   if (const auto* window = PackagedWorkspaceWindow(frame)) {
     if (const auto* init = BrowserInitState::From(window)) {
-      return init->create_params().magican_workspace_session_key;
+      return init->magican_workspace_session_key();
     }
   }
   return std::nullopt;

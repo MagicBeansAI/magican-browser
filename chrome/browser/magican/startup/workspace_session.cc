@@ -299,7 +299,7 @@ scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
     return nullptr;
   }
   const auto it = WindowSessions().find(
-      init->create_params().magican_workspace_session_key);
+      init->magican_workspace_session_key());
   if (it == WindowSessions().end() ||
       browser.GetProfile()->GetPath() != it->second.profile_path ||
       !it->second.credential->current()) {
@@ -309,7 +309,8 @@ scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
   const auto& binding = *init->magican_workspace();
   if (binding.principal != session->roster().login_scope.principal ||
       binding.workspace_id != session->workspace().id ||
-      binding.sign_in_set_id != session->workspace().sign_in_set) {
+      binding.sign_in_set_id != session->workspace().sign_in_set ||
+      binding.generation != session->workspace().generation) {
     return nullptr;
   }
   return session;
