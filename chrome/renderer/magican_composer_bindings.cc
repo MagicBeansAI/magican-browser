@@ -93,11 +93,12 @@ constexpr char kInstall[] = R"js(
           invoke('reportExpanded', expanded);
         }
       },
-      reportHeight(height, above) {
+      reportHeight(height, above, quickChatOpen = false) {
         if (!Number.isFinite(height) || height <= 0 || height >= 32768) return;
         if (panel && Number.isFinite(above) && above >= 0 &&
             Math.ceil(above) < Math.ceil(height)) {
-          invoke('reportPanelEnvelope', Math.ceil(height), Math.ceil(above));
+          invoke('reportPanelEnvelope', Math.ceil(height), Math.ceil(above),
+                 quickChatOpen === true);
         } else {
           invoke('reportHeight', Math.ceil(height));
         }
@@ -559,8 +560,10 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
   } else if (method == "reportPanelEnvelope") {
     uint32_t height;
     uint32_t above;
-    if (args->GetNext(&height) && args->GetNext(&above)) {
-      host_->ReportPanelEnvelope(height, above);
+    bool quick_chat_open;
+    if (args->GetNext(&height) && args->GetNext(&above) &&
+        args->GetNext(&quick_chat_open)) {
+      host_->ReportPanelEnvelope(height, above, quick_chat_open);
     }
   } else if (method == "getPanelRoom") {
     v8::Local<v8::Function> callback;

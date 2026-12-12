@@ -218,7 +218,8 @@ interface ComposerHost {
   ReportPanelExpanded(bool expanded);
   ReportAddressAnchor(ComposerDockRegion? anchor);
   // Panel only. The bounding box may extend above the anchored capsule.
-  ReportPanelEnvelope(uint32 height, uint32 above);
+  // quick_chat_open marks Quick/Tall, which fold before the panel dismisses.
+  ReportPanelEnvelope(uint32 height, uint32 above, bool quick_chat_open);
   GetPanelRoom() => (ComposerPanelRoom? room);
   // Panel only. Dragging follows native pointer coordinates until release.
   AdjustPanelPosition(bool reset);

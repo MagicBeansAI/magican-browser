@@ -18,6 +18,7 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "net/base/url_util.h"
 #include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
@@ -76,10 +77,14 @@ bool SharesProjectScope(BrowserWindowInterface& candidate,
 }  // namespace
 
 bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
-                           std::string_view project_id) {
+                           std::string_view project_id,
+                           std::string_view task_id) {
   auto reply = session.Request(
       "GET",
-      base::StrCat({"/api/magician/v2/vibedev/projects/", project_id, "/info"}),
+      task_id.empty() ? base::StrCat({"/api/magician/v2/vibedev/projects/",
+                                      project_id, "/info"})
+                      : base::StrCat({"/api/magician/v2/vibedev/projects/",
+                                      project_id, "/continuation/", task_id}),
       {});
   if (!reply || reply->status != 200 || reply->body.size() > 128 * 1024) {
     return false;
@@ -87,12 +92,15 @@ bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
   const auto data =
       base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
   const auto* verified_id = data ? data->FindString("project_id") : nullptr;
-  return verified_id && *verified_id == project_id;
+  const auto* verified_task = data ? data->FindString("task_id") : nullptr;
+  return verified_id && *verified_id == project_id &&
+         (task_id.empty() || (verified_task && *verified_task == task_id));
 }
 
 bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
                            const startup::WorkspaceWindowSession& session,
-                           std::string_view project_id) {
+                           std::string_view project_id,
+                           std::string_view task_id) {
   if (!SharesProjectScope(source, source, session)) {
     return false;
   }
@@ -112,7 +120,7 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
       },
       BrowserCollection::Order::kCreation);
   if (!owner) {
-    const GURL url = startup::VibeDevProjectUrl(project_id);
+    const GURL url = startup::VibeDevProjectUrl(project_id, task_id);
     auto* contents = chrome::AddSelectedTabWithURL(
         &source, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
     if (!contents) {
@@ -123,13 +131,34 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
     if (index == TabStripModel::kNoTab) {
       return false;
     }
+  } else {
+    auto* contents = owner->GetTabStripModel()->GetWebContentsAt(index);
+    if (startup::IsVibeDevGoExcursion(*contents, session, project_id)) {
+      if (!startup::ReturnToVerifiedVibeDevTab(*contents, session, project_id,
+                                              task_id)) {
+        return false;
+      }
+    } else if (!task_id.empty()) {
+      auto& controller = contents->GetController();
+      const auto* entry = controller.GetPendingEntry();
+      if (!entry) {
+        entry = controller.GetLastCommittedEntry();
+      }
+      if (!entry || !startup::IsVibeDevProjectUrl(entry->GetURL(), project_id)) {
+        return false;
+      }
+      // Keep the Studio variant and other selectors when changing just the run.
+      const GURL target =
+          net::AppendOrReplaceQueryParameter(entry->GetURL(), "task", task_id);
+      if (target != entry->GetURL()) {
+        content::NavigationController::LoadURLParams params(target);
+        params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
+        controller.LoadURLWithParams(params);
+      }
+    }
   }
   auto* tabs = owner->GetTabStripModel();
   auto* contents = tabs->GetWebContentsAt(index);
-  if (startup::IsVibeDevGoExcursion(*contents, session, project_id) &&
-      !startup::ReturnToVerifiedVibeDevTab(*contents, session, project_id)) {
-    return false;
-  }
   startup::BindVerifiedVibeDevTab(*contents, session, project_id);
   index = tabs->SetTabPinned(index, true);
   tabs->ActivateTabAt(index);

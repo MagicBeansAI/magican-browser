@@ -54,6 +54,7 @@ class MagicanNotifiersView : public views::WebView,
                    int window_height,
                    bool presentation);
   void InvalidatePage();
+  void SetEarListening(bool listening);
   void SetOpenReaderCallback(base::RepeatingCallback<bool()> callback);
   void OpenReader(uint32_t revision);
   bool CanBind(const content::RenderFrameHost& frame) const;
@@ -84,6 +85,7 @@ class MagicanNotifiersView : public views::WebView,
 
   uint32_t revision_ = 0;
   bool presentation_ = false;
+  bool ear_listening_ = false;
   bool focus_on_report_ = false;
   int max_dropdown_height_ = 0;
   std::optional<int64_t> pending_navigation_;

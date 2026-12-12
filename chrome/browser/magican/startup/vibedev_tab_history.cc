@@ -181,9 +181,11 @@ bool IsVibeDevProjectUrl(const GURL& url, std::string_view project) {
          selected == project;
 }
 
-GURL VibeDevProjectUrl(std::string_view project) {
+GURL VibeDevProjectUrl(std::string_view project, std::string_view task) {
   const GURL url(base::StrCat({chrome::kPackagedMagicanUiOrigin, "/vibe"}));
-  return net::AppendQueryParameter(url, "project", project);
+  const GURL project_url = net::AppendQueryParameter(url, "project", project);
+  return task.empty() ? project_url
+                      : net::AppendQueryParameter(project_url, "task", task);
 }
 
 void BindVerifiedVibeDevTab(content::WebContents& contents,
@@ -210,7 +212,8 @@ bool IsVibeDevGoExcursion(content::WebContents& contents,
 
 bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
                                 const WorkspaceWindowSession& session,
-                                std::string_view project) {
+                                std::string_view project,
+                                std::string_view task) {
   auto* history = VibeDevTabHistory::FromWebContents(&contents);
   auto& controller = contents.GetController();
   if (!history || !history->Matches(session, project) || !history->IsAway() ||
@@ -218,12 +221,19 @@ bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
     return false;
   }
   const auto index = history->FindStudioEntry();
-  if (index) {
+  if (task.empty() && index) {
     controller.GoToIndex(*index);
     return true;
   }
-  content::NavigationController::LoadURLParams params(
-      VibeDevProjectUrl(project));
+  auto* entry = index ? controller.GetEntryAtIndex(*index) : nullptr;
+  GURL target =
+      entry ? net::AppendOrReplaceQueryParameter(entry->GetURL(), "task", task)
+            : VibeDevProjectUrl(project, task);
+  if (entry && target == entry->GetURL()) {
+    controller.GoToIndex(*index);
+    return true;
+  }
+  content::NavigationController::LoadURLParams params(target);
   params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
   controller.LoadURLWithParams(params);
   return true;

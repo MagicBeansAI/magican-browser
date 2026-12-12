@@ -19,7 +19,7 @@ namespace magican::startup {
 class WorkspaceWindowSession;
 
 bool IsVibeDevProjectUrl(const GURL& url, std::string_view project);
-GURL VibeDevProjectUrl(std::string_view project);
+GURL VibeDevProjectUrl(std::string_view project, std::string_view task);
 
 // Call after the engine has verified the project in this workspace.
 void BindVerifiedVibeDevTab(content::WebContents& contents,
@@ -34,11 +34,12 @@ bool IsVibeDevGoExcursion(content::WebContents& contents,
                           const WorkspaceWindowSession& session,
                           std::string_view project);
 
-// Call after re-verifying the requested project. Return through browser
-// history when its Studio entry survives.
+// Call after re-verifying the requested project and optional task. A
+// project-only return uses normal browser history when its entry survives.
 bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
                                 const WorkspaceWindowSession& session,
-                                std::string_view project);
+                                std::string_view project,
+                                std::string_view task);
 
 }  // namespace magican::startup
 

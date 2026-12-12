@@ -124,7 +124,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<bool()> panel_interactive;
   base::RepeatingClosure panel_dismiss;
   base::RepeatingCallback<void(bool)> panel_expanded;
-  base::RepeatingCallback<void(uint32_t, uint32_t)> panel_envelope;
+  base::RepeatingCallback<void(uint32_t, uint32_t, bool)> panel_envelope;
   base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> panel_room;
   base::RepeatingCallback<void(bool)> adjust_panel_position;
   base::RepeatingCallback<void(bool, bool, bool)> panel_voice;
@@ -412,7 +412,9 @@ class ComposerDocument final
   void ReportDockRegions(
       std::vector<mojom::ComposerDockRegionPtr> regions) override;
   void ReportPanelExpanded(bool expanded) override;
-  void ReportPanelEnvelope(uint32_t height, uint32_t above) override;
+  void ReportPanelEnvelope(uint32_t height,
+                           uint32_t above,
+                           bool quick_chat_open) override;
   void GetPanelRoom(GetPanelRoomCallback reply) override;
   void AdjustPanelPosition(bool reset) override;
   void ReportPanelVoice(bool dictate, bool active, bool speaking) override;
@@ -475,6 +477,7 @@ class ComposerDocument final
   bool mode_seen_ = false;
   uint32_t pending_height_ = 0;
   std::optional<uint32_t> pending_above_;
+  bool pending_quick_chat_open_ = false;
   base::WeakPtrFactory<ComposerDocument> weak_factory_{this};
 };
 
@@ -891,7 +894,6 @@ void ComposerDocument::FinishPageContext(
 
   std::vector<mojom::ComposerContextTabPtr> other_tabs;
   std::map<int, OfferedContextTab> current_offers;
-  const auto split = tabs_->GetSplitForTab(tabs_->active_index());
   auto add_tab = [&](int index) {
     auto* source = tabs_->GetWebContentsAt(index);
     if (source == active || !CanSharePageContext(*source) ||
@@ -919,17 +921,22 @@ void ComposerDocument::FinishPageContext(
         token, url.spec(), base::UTF16ToUTF8(source->GetTitle())));
   };
 
-  if (split) {
-    for (int index = 0; index < tabs_->count(); ++index) {
-      if (tabs_->GetSplitForTab(index) == split) {
-        add_tab(index);
+  // The floating panel has no browser tab strip. Its context menu offers the
+  // front tab and selection without enumerating the rest of the window.
+  if (!session->IsPanel()) {
+    const auto split = tabs_->GetSplitForTab(tabs_->active_index());
+    if (split) {
+      for (int index = 0; index < tabs_->count(); ++index) {
+        if (tabs_->GetSplitForTab(index) == split) {
+          add_tab(index);
+        }
       }
     }
-  }
-  for (int index = 0; index < tabs_->count() && other_tabs.size() < 64;
-       ++index) {
-    if (!split || tabs_->GetSplitForTab(index) != split) {
-      add_tab(index);
+    for (int index = 0; index < tabs_->count() && other_tabs.size() < 64;
+         ++index) {
+      if (!split || tabs_->GetSplitForTab(index) != split) {
+        add_tab(index);
+      }
     }
   }
   offered_context_tabs_ = std::move(current_offers);
@@ -1340,7 +1347,8 @@ void ComposerDocument::SetMode(
   if (first_mode && pending_height_) {
     const uint32_t height = std::exchange(pending_height_, 0);
     if (pending_above_ && session->panel_envelope) {
-      session->panel_envelope.Run(height, *pending_above_);
+      session->panel_envelope.Run(height, *pending_above_,
+                                  pending_quick_chat_open_);
       pending_above_.reset();
     } else {
       session->height.Run(height);
@@ -1451,9 +1459,8 @@ void ComposerDocument::ReportHeight(uint32_t css_pixels) {
   if (auto* session = CurrentSession()) {
     if (mode_seen_) {
       session->height.Run(css_pixels);
-    } else {
+    } else if (!pending_above_) {
       pending_height_ = css_pixels;
-      pending_above_.reset();
     }
   }
 }
@@ -1478,7 +1485,9 @@ void ComposerDocument::ReportPanelExpanded(bool expanded) {
   }
 }
 
-void ComposerDocument::ReportPanelEnvelope(uint32_t height, uint32_t above) {
+void ComposerDocument::ReportPanelEnvelope(uint32_t height,
+                                           uint32_t above,
+                                           bool quick_chat_open) {
   auto* session = CurrentSession();
   if (!session || !session->panel_envelope || !height || above >= height) {
     return;
@@ -1486,9 +1495,10 @@ void ComposerDocument::ReportPanelEnvelope(uint32_t height, uint32_t above) {
   if (!mode_seen_) {
     pending_height_ = height;
     pending_above_ = above;
+    pending_quick_chat_open_ = quick_chat_open;
     return;
   }
-  session->panel_envelope.Run(height, above);
+  session->panel_envelope.Run(height, above, quick_chat_open);
 }
 
 void ComposerDocument::GetPanelRoom(GetPanelRoomCallback reply) {
@@ -1960,7 +1970,7 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(bool)> ready,
     base::RepeatingCallback<void(uint32_t)> height,
     base::RepeatingCallback<void(bool)> expanded,
-    base::RepeatingCallback<void(uint32_t, uint32_t)> envelope,
+    base::RepeatingCallback<void(uint32_t, uint32_t, bool)> envelope,
     base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> room,
     base::RepeatingCallback<void(bool)> adjust_position,
     base::RepeatingCallback<void(bool, bool, bool)> voice,
