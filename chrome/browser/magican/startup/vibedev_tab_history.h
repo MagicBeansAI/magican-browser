@@ -30,6 +30,11 @@ void BindVerifiedVibeDevTab(content::WebContents& contents,
 void TrackVibeDevGo(content::NavigationHandle& navigation,
                     const WorkspaceWindowSession& session);
 
+// A verified marker can survive an in-progress Go navigation.
+bool IsVerifiedVibeDevTab(content::WebContents& contents,
+                          const WorkspaceWindowSession& session,
+                          std::string_view project);
+
 bool IsVibeDevGoExcursion(content::WebContents& contents,
                           const WorkspaceWindowSession& session,
                           std::string_view project);
