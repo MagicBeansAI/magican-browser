@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <string_view>
 
+#include "base/containers/span.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "components/prefs/pref_service.h"
@@ -74,21 +75,21 @@ struct LinearStop {
   double y;
 };
 
-inline double SampleLinear(double t, const LinearStop* stops, size_t count) {
-  if (count == 0) {
+inline double SampleLinear(double t, base::span<const LinearStop> stops) {
+  if (stops.empty()) {
     return 0;
   }
-  if (t <= stops[0].x) {
-    return stops[0].y;
+  if (t <= stops.front().x) {
+    return stops.front().y;
   }
-  for (size_t i = 1; i < count; ++i) {
+  for (size_t i = 1; i < stops.size(); ++i) {
     if (t <= stops[i].x) {
       const double span = stops[i].x - stops[i - 1].x;
       const double u = span == 0 ? 0 : (t - stops[i - 1].x) / span;
       return stops[i - 1].y + (stops[i].y - stops[i - 1].y) * u;
     }
   }
-  return stops[count - 1].y;
+  return stops.back().y;
 }
 
 // --spring-jelly, linear(0, .32 6%, .92 14%, 1.18 22%, 1.08 30%, .95 40%,
@@ -98,7 +99,7 @@ inline double SpringJelly(double t) {
       {0.00, 0.00}, {0.06, 0.32}, {0.14, 0.92}, {0.22, 1.18}, {0.30, 1.08},
       {0.40, 0.95}, {0.52, 1.03}, {0.66, 0.99}, {1.00, 1.00},
   };
-  return SampleLinear(t, kStops, sizeof(kStops) / sizeof(kStops[0]));
+  return SampleLinear(t, kStops);
 }
 
 // --ease-settle, cubic-bezier(0.22, 1, 0.36, 1).

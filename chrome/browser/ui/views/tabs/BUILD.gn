@@ -736,6 +736,7 @@ source_set("browser_tests") {
     "//components/data_sharing/public:features",
     "//components/prefs",
     "//components/saved_tab_groups/public",
+    "//components/sessions",
     "//components/tab_groups",
     "//components/tabs:public",
     "//components/ukm:test_support",

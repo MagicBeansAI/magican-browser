@@ -9,6 +9,7 @@
 #include <string>
 
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "build/build_config.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -63,14 +64,13 @@ class TabOverviewHost : public views::WidgetDelegate,
   void Publish();
   void HandleRequest(const GURL& url);
   void ApplyRest(int32_t session_id);
-  void ApplyFocus(int32_t session_id);
+  bool ApplyFocus(int32_t session_id);
   void ApplyConfirmLoose();
 #if BUILDFLAG(IS_MAC)
   // The filing job can outlive the window. Look it up by session again.
   static void PublishOverviewIfOpen(SessionID session);
 #endif
-  // Posted so a document close does not destroy the WebContents inside
-  // DidFinishNavigation.
+  void ScheduleCloseFromDocument();
   void CloseFromDocument();
   void RestoreFocus();
   void OnClose(views::Widget::ClosedReason reason);
@@ -98,6 +98,7 @@ class TabOverviewHost : public views::WidgetDelegate,
   GURL document_url_;
   std::string last_fragment_;
   bool closing_ = false;
+  base::WeakPtrFactory<TabOverviewHost> weak_factory_{this};
 };
 
 }  // namespace magican

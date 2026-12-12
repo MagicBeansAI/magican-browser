@@ -81,6 +81,10 @@
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/composer/composer_document.h"
+#endif
+
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
@@ -126,6 +130,17 @@ class LeftLoomWebView : public views::WebView,
       base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event);
   ~LeftLoomWebView() override;
 
+#if BUILDFLAG(IS_MAC)
+  void RegisterConversationHost(content::WebContents& contents) {
+    composer::RegisterLoomConversationHost(
+        contents, *browser_,
+        base::BindRepeating(
+            [](base::WeakPtr<LeftLoomWebView> view) {
+              return view && view->IsDrawn();
+            },
+            weak_factory_.GetWeakPtr()));
+  }
+#endif
   void BeginLoading();
   void ResetDocument();
   bool show_loading_skeleton_for_testing() const {
@@ -1059,6 +1074,11 @@ void LoadLeftLoomDocument(views::WebView& view) {
   // Set the tag before the first navigation so both throttle paths see it.
   auto* contents = view.GetWebContents(url);
   LeftLoomTag::CreateForWebContents(contents);
+#if BUILDFLAG(IS_MAC)
+  if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
+    loom->RegisterConversationHost(*contents);
+  }
+#endif
   contents->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
   if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
     loom->BeginLoading();

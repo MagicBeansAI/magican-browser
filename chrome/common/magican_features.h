@@ -49,6 +49,7 @@ BASE_DECLARE_FEATURE(kMagicanLeftLoom);
 // The window-owned address and composer surface.
 BASE_DECLARE_FEATURE(kMagicanComposerBar);
 BASE_DECLARE_FEATURE(kMagicanVibeDevModePolicy);
+BASE_DECLARE_FEATURE(kMagicanVibeDevTerminalKeys);
 // Window-owned packaged notifications overlay.
 BASE_DECLARE_FEATURE(kMagicanNotifiers);
 // Mac quick-box rollout is independent of the docked address bar.

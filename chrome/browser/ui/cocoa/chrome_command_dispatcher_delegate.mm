@@ -7,6 +7,8 @@
 #include "base/apple/owned_objc.h"
 #include "base/check.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/global_keyboard_shortcuts_mac.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
@@ -72,6 +74,25 @@
   NSResponder* responder = [window firstResponder];
   if ([responder respondsToSelector:@selector(isKeyLocked:)]) {
     if ([(id)responder isKeyLocked:event]) {
+      return ui::PerformKeyEquivalentResult::kUnhandled;
+    }
+  }
+
+  constexpr NSEventModifierFlags kKeyboardModifiers =
+      NSEventModifierFlagCommand | NSEventModifierFlagControl |
+      NSEventModifierFlagOption | NSEventModifierFlagShift |
+      NSEventModifierFlagFunction;
+  if ([event type] == NSEventTypeKeyDown &&
+      ([event modifierFlags] & kKeyboardModifiers) == NSEventModifierFlagCommand) {
+    auto* browsers = GlobalBrowserCollection::GetInstance();
+    auto* browser =
+        browsers ? browsers->FindBrowserWithWindow(gfx::NativeWindow(window))
+                 : nullptr;
+    const input::NativeWebKeyboardEvent keyboard_event{
+        base::apple::OwnedNSEvent(event)};
+    if (browser && magican::startup::ShouldYieldVibeDevTerminalShortcut(
+                       *browser, ui::GetAcceleratorFromNativeWebKeyboardEvent(
+                                     keyboard_event))) {
       return ui::PerformKeyEquivalentResult::kUnhandled;
     }
   }

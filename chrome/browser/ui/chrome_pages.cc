@@ -602,6 +602,9 @@ void ShowMagicanWorkspaceSettings(BrowserWindowInterface* browser,
     case MagicanWorkspaceSettingsSection::kDevices:
       ShowMagicanSettingsWithSection(browser, "devices-sync");
       return;
+    case MagicanWorkspaceSettingsSection::kCircle:
+      ShowMagicanSettingsWithSection(browser, "peers");
+      return;
   }
 }
 

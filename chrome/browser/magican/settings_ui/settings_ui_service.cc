@@ -38,6 +38,7 @@
 #include "chrome/browser/magican/apps_owner/macos_pairing_dispatch.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
@@ -70,6 +71,7 @@
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_packaged_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/magican/sync/magican_sync_endpoint.h"
 #include "chrome/browser/magican/sync/magican_sync_passphrase.h"
@@ -2198,6 +2200,10 @@ bool IsServerSettingsUrl(const GURL& url) {
 
 void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
                                base::OnceCallback<void(bool)> reply) {
+  if (composer::IsLoomConversationHost(frame)) {
+    std::move(reply).Run(true);
+    return;
+  }
   const auto surface = GetSettingsSurface(frame);
   if (!surface) {
     std::move(reply).Run(false);
@@ -2275,6 +2281,9 @@ std::optional<SettingsSurface> GetSettingsSurface(
   }
   if (PackagedWorkspaceWindow(frame)) {
     return SettingsSurface::kWorkspace;
+  }
+  if (startup::IsVibeDevTerminalDocument(frame)) {
+    return SettingsSurface::kVibeDevTerminal;
   }
   if (IsLocalSettingsUrl(url) && frame.GetWebUI()) {
     return SettingsSurface::kThisMac;
@@ -2355,6 +2364,13 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     std::move(reply).Run(SettingsUiError(kUnavailable));
     return;
   }
+  if (name == "vibeTerminalFocus") {
+    const auto focused = args.FindBool("focused");
+    const bool accepted = args.size() == 1 && focused &&
+                          startup::ReportVibeDevTerminalFocus(frame, *focused);
+    std::move(reply).Run(base::DictValue().Set("ok", accepted));
+    return;
+  }
   if (*surface == SettingsSurface::kWorkspace) {
     if (name.starts_with("workspaceSync")) {
       RunWorkspaceSyncCommand(frame, name, std::move(args), std::move(reply));
@@ -2365,6 +2381,10 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
   }
   if (name == "workspaceIdentity" && args.empty()) {
     std::move(reply).Run(base::DictValue().Set("ok", true).Set("bound", false));
+    return;
+  }
+  if (*surface == SettingsSurface::kVibeDevTerminal) {
+    std::move(reply).Run(SettingsUiError(kUnavailable));
     return;
   }
   const auto command = ParseCommand(name);

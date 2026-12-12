@@ -58,6 +58,9 @@ constexpr char kInstall[] = R"js(
         return new Promise(resolve => invoke('setThreadTabFollow', id, !!follow, resolve));
       },
       releaseThreadTab(id) { invoke('releaseThreadTab', id); },
+      finishLoomConversation(requestId, accepted) {
+        if (!panel) invoke('finishFeedConversation', requestId, accepted);
+      },
       finishFeedConversation(requestId, accepted) {
         if (!panel) invoke('finishFeedConversation', requestId, accepted);
       },
@@ -855,6 +858,26 @@ void ComposerBindings::OnFeedConversation(const std::string& request_id,
 void ComposerBindings::OnFeedConversationCancelled(
     const std::string& request_id) {
   Call(listener_, "feedConversationCancelled", base::Value(request_id));
+}
+
+void ComposerBindings::OnLoomConversation(
+    const std::string& request_id,
+    const std::string& kind,
+    const std::string& id,
+    const std::string& tab_revision,
+    const std::string& principal,
+    const std::string& workspace,
+    int64_t expires_at_ms) {
+  Call(listener_, "loomConversation",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("kind", kind)
+                       .Set("id", id)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
 }
 
 void ComposerBindings::OnTabState(mojom::ComposerTabStatePtr state) {

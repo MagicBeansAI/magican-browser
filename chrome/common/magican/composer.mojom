@@ -179,6 +179,9 @@ interface ComposerClient {
   OnFeedConversation(string request_id, string session_id, string tab_revision,
                      string principal, string workspace, int64 expires_at_ms);
   OnFeedConversationCancelled(string request_id);
+  OnLoomConversation(string request_id, string kind, string id,
+                     string tab_revision, string principal, string workspace,
+                     int64 expires_at_ms);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged

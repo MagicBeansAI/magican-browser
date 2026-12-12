@@ -33,8 +33,10 @@ enum class SettingsSurface {
   kRunSetup,
   kHud,
   kDropLite,
+  kLoomConversation,
   kWorkspace,
   kWorkspaceMenu,
+  kVibeDevTerminal,
 };
 
 std::optional<SettingsSurface> GetSettingsSurface(
