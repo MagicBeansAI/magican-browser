@@ -10,6 +10,15 @@ enum NotifiersEarLoudness {
   kBold,
 };
 
+// What the Ear is doing on the active tab. The composer's capture strip reads
+// it; the Ear helper owns the state and no one here records anything.
+enum NotifiersCaptureState {
+  kStopped,
+  kRecording,
+  kOwnTab,
+  kPaused,
+};
+
 struct NotifiersGeometry {
   uint32 revision;
   int32 width;
@@ -20,6 +29,7 @@ struct NotifiersGeometry {
   NotifiersEarLoudness ear_loudness = kGraded;
   // Bound or restoring Workspace windows cannot use the shared profile grant.
   bool profile_publishers_allowed;
+  NotifiersCaptureState capture_state = kStopped;
 };
 
 enum NotifiersCommand {

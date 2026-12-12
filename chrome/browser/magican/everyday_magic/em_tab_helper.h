@@ -18,6 +18,7 @@
 #include "base/process/kill.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "chrome/browser/magican/everyday_magic/em_capture_state.h"
 #include "chrome/browser/magican/everyday_magic/em_detectors.h"
 #include "chrome/browser/magican/everyday_magic/em_moment.h"
 #include "chrome/common/magican/em_page.mojom.h"
@@ -59,6 +60,10 @@ class EmTabHelper : public content::WebContentsObserver,
 
   bool IsListening() const;
   void PauseListening();
+  // The Ear's state on this tab for the capture strip. `active_tab` is whether
+  // this is the window's active tab.
+  TabCaptureState CaptureState(bool active_tab) const;
+  bool IsListeningPaused() const;
   base::CallbackListSubscription ObserveListening(base::RepeatingClosure cb);
 
  private:
@@ -101,7 +106,6 @@ class EmTabHelper : public content::WebContentsObserver,
   void RetireFinishSample();
   bool InActivePane() const;
   bool AcceptingReports() const;
-  bool IsListeningPaused() const;
   bool PageStillEligible(int generation, std::string_view document_key) const;
   // WeakPtr cannot bind a method that returns a value. This thunk returns
   // false when the helper is gone.

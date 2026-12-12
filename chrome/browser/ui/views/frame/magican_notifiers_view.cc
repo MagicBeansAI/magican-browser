@@ -395,6 +395,14 @@ void MagicanNotifiersView::SetEarListening(
   }
 }
 
+void MagicanNotifiersView::SetEarCaptureState(
+    mojom::NotifiersCaptureState state) {
+  if (capture_state_ != state) {
+    capture_state_ = state;
+    geometry_observers_.Notify();
+  }
+}
+
 void MagicanNotifiersView::SetEarControls(
     base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_loudness,
     base::RepeatingClosure pause) {
@@ -430,7 +438,8 @@ mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
   return mojom::NotifiersGeometry::New(revision_, width(), height(),
                                        max_dropdown_height_, presentation_,
                                        ear_listening_, ear_loudness_,
-                                       profile_publishers_allowed_);
+                                       profile_publishers_allowed_,
+                                       capture_state_);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(

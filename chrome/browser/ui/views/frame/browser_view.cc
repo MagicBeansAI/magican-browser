@@ -3675,6 +3675,24 @@ void BrowserView::UpdateNotifiersCapture() {
                       ? magican::em::EmProfileService::Get(GetProfile())
                       : nullptr;
   using Dial = magican::mojom::NotifiersEarLoudness;
+  // The helper is the active tab's, so a listening Ear is on the tab the person
+  // is looking at. A scoped window has no helper here and reads as stopped.
+  using Capture = magican::mojom::NotifiersCaptureState;
+  switch (helper ? helper->CaptureState(/*active_tab=*/true)
+                 : magican::em::TabCaptureState::kStopped) {
+    case magican::em::TabCaptureState::kStopped:
+      notifiers_->SetEarCaptureState(Capture::kStopped);
+      break;
+    case magican::em::TabCaptureState::kRecording:
+      notifiers_->SetEarCaptureState(Capture::kRecording);
+      break;
+    case magican::em::TabCaptureState::kOwnTab:
+      notifiers_->SetEarCaptureState(Capture::kOwnTab);
+      break;
+    case magican::em::TabCaptureState::kPaused:
+      notifiers_->SetEarCaptureState(Capture::kPaused);
+      break;
+  }
   if (!service) {
     notifiers_->SetEarListening(false);
     return;
