@@ -17,6 +17,9 @@
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/workspace_menu_document.h"
+#endif
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/magican_settings.mojom.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -70,6 +73,12 @@ DOCUMENT_USER_DATA_KEY_IMPL(AdmittedSettingsDocument);
 std::optional<SettingsSurface> GetDocumentSurface(
     content::RenderFrameHost& frame) {
 #if BUILDFLAG(IS_MAC)
+  const auto& url = frame.GetLastCommittedURL();
+  if (chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/workspace-menu") {
+    return startup::GetWorkspaceMenu(frame)
+               ? std::make_optional(SettingsSurface::kWorkspaceMenu)
+               : std::nullopt;
+  }
   return GetSettingsSurface(frame);
 #else
   // Packaged Home can follow login or setup in the same document. Only
@@ -150,6 +159,11 @@ class ServerSettingsDocument final
       return;
     }
 #if BUILDFLAG(IS_MAC)
+    if (GetDocumentSurface(render_frame_host()) ==
+        SettingsSurface::kWorkspaceMenu) {
+      FinishProbe(std::move(reply), true);
+      return;
+    }
     CheckServerSettingsOrigin(
         render_frame_host(),
         base::BindOnce(&ServerSettingsDocument::FinishProbe,
@@ -200,6 +214,13 @@ class ServerSettingsDocument final
       return;
     }
 #if BUILDFLAG(IS_MAC)
+    if (const auto* menu = startup::GetWorkspaceMenu(render_frame_host())) {
+      // Dispatch can close the bubble and destroy the registered callback.
+      auto invoke = *menu;
+      invoke.Run(render_frame_host(), command, std::move(*args),
+                 std::move(finish));
+      return;
+    }
     RunSettingsUiCommand(render_frame_host(), command, std::move(*args),
                          std::move(finish));
 #else

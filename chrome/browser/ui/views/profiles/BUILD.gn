@@ -86,10 +86,19 @@ if (is_win || is_mac || is_linux || is_chromeos) {
       "//ui/views",
     ]
     if (is_mac) {
+      sources += [
+        "magican_workspace_menu.cc",
+        "magican_workspace_menu.h",
+      ]
       deps += [
         ":magican_workspace_switcher",
+        "//chrome/browser/magican/theme:preview",
         "//chrome/browser/profiles:profile_util",
-        "//chrome/browser/ui:browser_tabstrip",
+        "//chrome/browser/ui:chrome_pages",
+        "//chrome/common:magican_features",
+        "//content/public/browser",
+        "//ui/gfx/geometry",
+        "//ui/views/controls/webview",
         "//url",
       ]
     }
