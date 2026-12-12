@@ -9,6 +9,7 @@ grit("theme_resources") {
   source = "theme_resources.grd"
   defines = chrome_grit_defines
   inputs = [
+    "default_100_percent/chromium/product_logo_16.png",
     "default_100_percent/common/biometric_password_auth_dark.png",
     "default_100_percent/common/biometric_password_auth_light.png",
     "default_100_percent/common/biometric_password_success_dark.png",
@@ -21,6 +22,7 @@ grit("theme_resources") {
     "default_100_percent/common/translate_bubble_icon.png",
     "default_100_percent/notused.png",
     "default_100_percent/screen_capture_notification_grip.png",
+    "default_200_percent/chromium/product_logo_16.png",
     "default_200_percent/common/biometric_password_auth_dark.png",
     "default_200_percent/common/biometric_password_auth_light.png",
     "default_200_percent/common/biometric_password_success_dark.png",

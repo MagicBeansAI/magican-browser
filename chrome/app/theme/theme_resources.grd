@@ -151,6 +151,8 @@
       <structure type="chrome_scaled_image" name="IDR_PRERENDER" file="common/prerender_succeed_icon.png" />
       <structure type="chrome_scaled_image" name="IDR_PRODUCT_LOGO_32" file="${branding_path_component}/product_logo_32.png" />
       <if expr="not is_android">
+          <!-- The approved P1 tile is fixed across browser themes and branding builds. -->
+          <structure type="chrome_scaled_image" name="IDR_MAGICAN_FRAME_MARK_16" file="chromium/product_logo_16.png" />
           <structure type="chrome_scaled_image" name="IDR_PRICE_TRACKING_ON_IOS_ICON" file="common/price_tracking_on_ios.png" />
       </if>
       <if expr="_google_chrome">

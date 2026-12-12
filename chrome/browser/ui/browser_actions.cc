@@ -43,6 +43,7 @@
 #include "chrome/browser/media/router/media_router_feature.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/magican/common/brand_mark.h"
 #include "chrome/browser/search_engines/ai_mode_button_service_factory.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/sharing_hub/sharing_hub_features.h"
@@ -260,7 +261,6 @@
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/color/color_provider.h"
-#include "ui/gfx/color_utils.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/image/image_skia_operations.h"
 #include "ui/gfx/text_utils.h"
@@ -356,25 +356,6 @@ StatefulChromeMenuAction(actions::ActionItem::InvokeActionCallback callback,
       .SetProperty(actions::kActionItemPinnableKey,
                    std::underlying_type_t<actions::ActionPinnableState>(
                        actions::ActionPinnableState::kPinnable));
-}
-
-ui::ImageModel ThreadStarImage() {
-  constexpr int kSize = 20;
-  const gfx::Size size(kSize, kSize);
-  return ui::ImageModel::FromImageGenerator(
-      base::BindRepeating(
-          [](gfx::Size size, const ui::ColorProvider* colors) {
-            const bool dark =
-                colors && color_utils::IsDark(colors->GetColor(kColorToolbar));
-            const int resource_id = dark ? IDR_MAGICAN_THREAD_STAR_DARK
-                                         : IDR_MAGICAN_THREAD_STAR_LIGHT;
-            return gfx::ImageSkiaOperations::CreateResizedImage(
-                *ui::ResourceBundle::GetSharedInstance().GetImageSkiaNamed(
-                    resource_id),
-                skia::ImageOperations::RESIZE_BEST, size);
-          },
-          size),
-      size);
 }
 
 actions::ActionItem::ActionItemBuilder SidePanelAction(
@@ -889,7 +870,7 @@ void BrowserActions::InitializeSidePanelActions() {
     // kMagicanPhase3 (toolbar_pref_names.cc). Use the app's full-color mark.
     root_action_item_->AddChild(
         SidePanelAction(SidePanelEntryId::kMagican, IDS_MAGICAN_THREAD_TITLE,
-                        IDS_MAGICAN_THREAD_TOOLTIP, ThreadStarImage(),
+                        IDS_MAGICAN_THREAD_TOOLTIP, magican::MakeFrameBrandMark(),
                         kActionSidePanelShowMagican, bwi,
                         /*is_pinnable=*/true)
             .Build());
