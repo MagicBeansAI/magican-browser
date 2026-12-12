@@ -10,6 +10,7 @@
 
 #include "base/memory/raw_ptr.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/tabs/tab_types.h"
 #include "chrome/browser/ui/views/tabs/tab.h"
 #include "chrome/browser/ui/views/tabs/tab_group_header.h"
@@ -271,6 +272,9 @@ TabStripLayoutHelper::CalculateIdealBounds(std::optional<int> available_width) {
           ? std::optional<int>(GetSlotIndexForExistingTab(pinned_tab_count - 1))
           : std::nullopt;
 
+  const int tab_overlap =
+      TabStyle::GetForView(slots_.empty() ? nullptr : slots_.front().view.get())
+          ->GetTabOverlap();
   std::vector<TabWidthConstraints> tab_widths;
   for (int i = 0; i < static_cast<int>(slots_.size()); i++) {
     auto active =
@@ -290,11 +294,11 @@ TabStripLayoutHelper::CalculateIdealBounds(std::optional<int> available_width) {
         TabLayoutState(open, pinned, active, slots_[i].view->split());
     TabSizeInfo size_info = slots_[i].view->GetTabSizeInfo();
 
-    tab_widths.emplace_back(state, size_info);
+    tab_widths.emplace_back(state, size_info, tab_overlap);
   }
 
   if (!magican_deck_height_ && !magican_control_width_) {
-    return CalculateTabBounds(tab_widths, available_width);
+    return CalculateTabBounds(tab_widths, available_width, tab_overlap);
   }
 
   std::vector<int> main_slots;
@@ -331,7 +335,7 @@ TabStripLayoutHelper::CalculateIdealBounds(std::optional<int> available_width) {
     *main_width = std::max(
         0, *main_width - (magican_deck_height_ ? 0 : magican_control_width_));
   }
-  auto [main, domain] = CalculateTabBounds(main_tabs, main_width);
+  auto [main, domain] = CalculateTabBounds(main_tabs, main_width, tab_overlap);
   std::vector<gfx::Rect> result(slots_.size());
   for (size_t i = 0; i < main.size(); ++i) {
     main[i].Offset(

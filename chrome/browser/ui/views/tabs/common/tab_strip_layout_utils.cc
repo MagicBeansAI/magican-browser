@@ -23,7 +23,8 @@ std::vector<int> CalculateProportionalChildWidths(
     const std::vector<int>& child_min_widths,
     int total_preferred_width,
     int total_crossover_width,
-    int total_min_width) {
+    int total_min_width,
+    const TabStyle* tab_style) {
   CHECK_EQ(child_preferred_widths.size(), child_crossover_widths.size());
   CHECK_EQ(child_preferred_widths.size(), child_min_widths.size());
 
@@ -64,18 +65,20 @@ std::vector<int> CalculateProportionalChildWidths(
     return target_widths;
   }
 
+  if (!tab_style) {
+    tab_style = TabStyle::Get();
+  }
   int single_tab_capacity = 0;
   if (above_crossover) {
     single_tab_capacity =
         total_crossover_width == total_min_width
-            ? TabStyle::Get()->GetStandardWidth(/*is_split=*/false) -
-                  TabStyle::Get()->GetMinimumInactiveWidth()
-            : TabStyle::Get()->GetStandardWidth(/*is_split=*/false) -
-                  TabStyle::Get()->GetMinimumActiveWidth(/*is_split=*/false);
+            ? tab_style->GetStandardWidth(/*is_split=*/false) -
+                  tab_style->GetMinimumInactiveWidth()
+            : tab_style->GetStandardWidth(/*is_split=*/false) -
+                  tab_style->GetMinimumActiveWidth(/*is_split=*/false);
   } else {
-    single_tab_capacity =
-        TabStyle::Get()->GetMinimumActiveWidth(/*is_split=*/false) -
-        TabStyle::Get()->GetMinimumInactiveWidth();
+    single_tab_capacity = tab_style->GetMinimumActiveWidth(/*is_split=*/false) -
+                          tab_style->GetMinimumInactiveWidth();
   }
 
   // Round down each tab's proportional width above `base_widths`.
@@ -155,7 +158,12 @@ int GetChildCrossoverWidth(const views::View* child) {
 
 int GetChildOverlap(const views::View* prev_child,
                     const views::View* next_child) {
-  const int tab_overlap = TabStyle::Get()->GetTabOverlap();
+  const TabStyle* style =
+      TabStyle::GetForView(next_child ? next_child : prev_child);
+  if (style->is_terminal()) {
+    return 0;
+  }
+  const int tab_overlap = style->GetTabOverlap();
   const int header_overlap = TabGroupStyle::GetTabGroupOverlapAdjustment();
 
   const auto* prev_group = views::AsViewClass<TabGroupView>(prev_child);

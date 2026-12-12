@@ -296,7 +296,7 @@ void TabScrollButtonContainer::BeginScrollAnimation(bool scroll_to_start) {
       scroll_view_->GetScrollIncrement(scroll_bar, /*is_page=*/true,
                                        /*is_positive=*/true);
   const float min_inactive_tab_width =
-      TabStyle::Get()->GetMinimumInactiveWidth();
+      TabStyle::GetForView(this)->GetMinimumInactiveWidth();
 
   // When pagination scrolling, decrease the scroll distance by the minimum
   // tab width so that at least one of the tabs from before the scroll

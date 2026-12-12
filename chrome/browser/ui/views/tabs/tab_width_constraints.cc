@@ -8,8 +8,11 @@
 #include "chrome/browser/ui/tabs/tab_types.h"
 
 TabWidthConstraints::TabWidthConstraints(const TabLayoutState& state,
-                                         const TabSizeInfo& size_info)
-    : state_(state), size_info_(size_info) {}
+                                         const TabSizeInfo& size_info,
+                                         std::optional<int> tab_overlap)
+    : state_(state),
+      size_info_(size_info),
+      tab_overlap_(tab_overlap.value_or(TabStyle::Get()->GetTabOverlap())) {}
 
 float TabWidthConstraints::GetMinimumWidth() const {
   const float min_width = state_.active() == TabActive::kActive
@@ -29,7 +32,7 @@ float TabWidthConstraints::GetPreferredWidth() const {
 float TabWidthConstraints::TransformForPinnednessAndOpenness(
     float width) const {
   if (state_.IsClosed()) {
-    return TabStyle::Get()->GetTabOverlap();
+    return tab_overlap_;
   } else if (state_.pinned() == TabPinned::kPinned) {
     return size_info_.pinned_tab_width;
   } else {

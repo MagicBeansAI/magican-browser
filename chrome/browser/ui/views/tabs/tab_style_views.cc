@@ -79,9 +79,13 @@ std::unique_ptr<TabStyleViews> TabStyleViews::Create(
   return std::make_unique<HorizontalTabStyleViews>(std::move(delegate));
 }
 
-TabStyleViews::TabStyleViews() : tab_style_(TabStyle::Get()) {}
+TabStyleViews::TabStyleViews() = default;
 
 TabStyleViews::~TabStyleViews() = default;
+
+const TabStyle* TabStyleViews::tab_style() const {
+  return TabStyle::GetForView(delegate()->GetView());
+}
 
 bool TabStyleViews::UsesTerminalLook() const {
   return magican::theme::UsesTerminalLook(

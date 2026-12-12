@@ -20,12 +20,11 @@ namespace {
 // to use relative to how much they want to use.
 TabSizer CalculateSpaceFractionAvailable(
     const std::vector<TabWidthConstraints>& tabs,
-    std::optional<int> width) {
+    std::optional<int> width,
+    int tab_overlap) {
   if (!width.has_value()) {
     return TabSizer(LayoutDomain::kInactiveWidthEqualsActiveWidth, 1);
   }
-
-  const int tab_overlap = TabStyle::Get()->GetTabOverlap();
 
   float minimum_width = 0;
   float crossover_width = 0;
@@ -138,13 +137,16 @@ void AllocateExtraSpace(std::vector<gfx::Rect>* bounds,
 
 std::pair<std::vector<gfx::Rect>, LayoutDomain> CalculateTabBounds(
     const std::vector<TabWidthConstraints>& tabs,
-    std::optional<int> width) {
+    std::optional<int> width,
+    std::optional<int> overlap) {
   if (tabs.empty()) {
     return {std::vector<gfx::Rect>(),
             LayoutDomain::kInactiveWidthEqualsActiveWidth};
   }
 
-  TabSizer tab_sizer = CalculateSpaceFractionAvailable(tabs, width);
+  const int tab_overlap = overlap.value_or(TabStyle::Get()->GetTabOverlap());
+  TabSizer tab_sizer =
+      CalculateSpaceFractionAvailable(tabs, width, tab_overlap);
 
   int next_x = 0;
   std::vector<gfx::Rect> bounds;
@@ -152,7 +154,7 @@ std::pair<std::vector<gfx::Rect>, LayoutDomain> CalculateTabBounds(
     const int tab_width = tab_sizer.CalculateTabWidth(tab);
     bounds.emplace_back(next_x, 0, tab_width,
                         TabStyle::Get()->GetStandardHeight());
-    next_x += tab_width - TabStyle::Get()->GetTabOverlap();
+    next_x += tab_width - tab_overlap;
   }
 
   const std::optional<int> calculated_extra_space =

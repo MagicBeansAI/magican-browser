@@ -775,7 +775,9 @@ if (!is_android) {
       "//components/zoom",
       "//net",
       "//printing/buildflags",
+      "//ui/base",
       "//ui/base/unowned_user_data",
+      "//ui/views",
       "//ui/webui",
     ]
 

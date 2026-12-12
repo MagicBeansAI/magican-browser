@@ -41,7 +41,7 @@ gfx::Size PinnedTabContainerViewHorizontalLayout::GetMinimumSize(
     min_width += child->GetMinimumSize().width();
     count++;
   }
-  const int tab_overlap = TabStyle::Get()->GetTabOverlap();
+  const int tab_overlap = TabStyle::GetForView(host_view())->GetTabOverlap();
   if (count > 1) {
     min_width =
         std::max(0, min_width - static_cast<int>(count - 1) * tab_overlap);
@@ -58,7 +58,7 @@ PinnedTabContainerViewHorizontalLayout::CalculateProposedLayout(
           ? PinnedTabContainerView().collection_node_->GetDirectChildren()
           : TabCollectionNode::ChildViews();
 
-  const int tab_overlap = TabStyle::Get()->GetTabOverlap();
+  const int tab_overlap = TabStyle::GetForView(host_view())->GetTabOverlap();
   int x = 0;
   const int container_height = TabStyle::Get()->GetStandardHeight();
   size_t visible_count = 0;

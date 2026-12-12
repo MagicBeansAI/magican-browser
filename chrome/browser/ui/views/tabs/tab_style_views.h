@@ -8,7 +8,6 @@
 #include <memory>
 #include <optional>
 
-#include "base/memory/raw_ptr.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
 #include "components/split_tabs/split_tab_id.h"
@@ -152,10 +151,7 @@ class TabStyleViews {
   virtual TabStyle::SeparatorOpacities GetSeparatorOpacitiesForTesting()
       const = 0;
 
-  const TabStyle* tab_style() const { return tab_style_; }
-
- private:
-  const raw_ptr<const TabStyle> tab_style_;
+  const TabStyle* tab_style() const;
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_TABS_TAB_STYLE_VIEWS_H_

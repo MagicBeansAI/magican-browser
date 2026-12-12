@@ -83,12 +83,13 @@ SkPath HorizontalTabStyleViews::GetPath(TabStyle::PathType path_type,
   float content_corner_radius =
       GetTopCornerRadiusForWidth(delegate_->GetView()->width()) * scale;
   const float extension = tab_style()->GetBottomExtensionWidth() * scale;
-  float extension_corner_radius =
-      tab_style()->GetBottomCornerRadius(UsesTerminalLook()) * scale;
+  float extension_corner_radius = tab_style()->GetBottomCornerRadius() * scale;
 
-  const float separator_overlap = (tab_style()->GetSeparatorMargins().width() +
-                                   tab_style()->GetSeparatorSize().width()) *
-                                  scale;
+  const float separator_overlap =
+      tab_style()->is_terminal() ? 0.0f
+                                 : (tab_style()->GetSeparatorMargins().width() +
+                                    tab_style()->GetSeparatorSize().width()) *
+                                       scale;
 
   // Selected, hover, and inactive tab fills are a detached squarcle tab.
   if (path_type == TabStyle::PathType::kHighlight ||
@@ -505,8 +506,15 @@ TabStyle::SeparatorBounds HorizontalTabStyleViews::GetSeparatorBounds(
       separator_size.width(), separator_size.height());
 
   separator_bounds.trailing = separator_bounds.leading;
-  separator_bounds.trailing.set_x(aligned_bounds.right() - corner_radius +
-                                  separator_margin.left());
+  if (tab_style()->is_terminal()) {
+    // Terminal slots abut, so the separator paints inside the tab edge.
+    separator_bounds.leading.set_x(aligned_bounds.x());
+    separator_bounds.trailing.set_x(aligned_bounds.right() -
+                                    separator_size.width());
+  } else {
+    separator_bounds.trailing.set_x(aligned_bounds.right() - corner_radius +
+                                    separator_margin.left());
+  }
 
   gfx::PointF origin(delegate_->GetView()->bounds().origin());
   origin.Scale(scale);
@@ -891,17 +899,15 @@ void HorizontalTabStyleViews::PaintSeparators(gfx::Canvas* canvas) const {
   flags.setAntiAlias(true);
   if (separator_opacities.left > 0) {
     flags.setColor(separator_color(separator_opacities.left));
-    canvas->DrawRoundRect(
-        separator_bounds.leading,
-        tab_style()->GetSeparatorCornerRadius(UsesTerminalLook()) * scale,
-        flags);
+    canvas->DrawRoundRect(separator_bounds.leading,
+                          tab_style()->GetSeparatorCornerRadius() * scale,
+                          flags);
   }
   if (separator_opacities.right > 0) {
     flags.setColor(separator_color(separator_opacities.right));
-    canvas->DrawRoundRect(
-        separator_bounds.trailing,
-        tab_style()->GetSeparatorCornerRadius(UsesTerminalLook()) * scale,
-        flags);
+    canvas->DrawRoundRect(separator_bounds.trailing,
+                          tab_style()->GetSeparatorCornerRadius() * scale,
+                          flags);
   }
 }
 
@@ -912,7 +918,7 @@ BrowserFrameView* HorizontalTabStyleViews::GetBrowserFrameView() const {
 float HorizontalTabStyleViews::GetTopCornerRadiusForWidth(int width) const {
   // Get the width of the top of the tab by subtracting the width of the outer
   // corners.
-  const int ideal_radius = tab_style()->GetTopCornerRadius(UsesTerminalLook());
+  const int ideal_radius = tab_style()->GetTopCornerRadius();
   const int top_width = width - ideal_radius * 2;
 
   // To maintain a round-rect appearance, ensure at least one third of the top
@@ -934,9 +940,11 @@ gfx::RectF HorizontalTabStyleViews::ScaleAndAlignBounds(
   // LayoutConstant::kTabstripToolbarOverlap from the bottom inset, because we
   // want to pixel-align the bottom of the stroke, not the bottom of the
   // overlap.
+  const int trailing_separator =
+      tab_style()->is_terminal() ? 0 : tab_style()->GetSeparatorSize().width();
   auto layout_insets = gfx::InsetsF::TLBR(
       stroke_thickness, bottom_corner_radius, stroke_thickness,
-      bottom_corner_radius + tab_style()->GetSeparatorSize().width());
+      bottom_corner_radius + trailing_separator);
   aligned_bounds.Inset(layout_insets);
 
   // Scale layout bounds from DIP to px.

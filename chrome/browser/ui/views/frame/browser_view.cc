@@ -140,6 +140,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_api/tab_strip_service_feature.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+#include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/tabs/tab_utils.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_metrics.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
@@ -4586,7 +4587,15 @@ void BrowserView::OnTerminalLookChanged() {
     return;
   }
   terminal_look_ = terminal;
+  TabStyle::SetTerminalLookForView(*this, terminal);
   RefreshTerminalTabs();
+  if (horizontal_tab_strip_region_view_) {
+    if (auto* strip_view =
+            horizontal_tab_strip_region_view_->GetTabStripView()) {
+      strip_view->InvalidateLayout();
+    }
+    horizontal_tab_strip_region_view_->InvalidateLayout();
+  }
   if (toolbar_) {
     toolbar_->RefreshTerminalLook();
   }

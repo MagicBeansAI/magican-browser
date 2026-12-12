@@ -9,11 +9,13 @@
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "ui/base/class_property.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/color/color_provider.h"
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/favicon_size.h"
 #include "ui/views/layout/layout_provider.h"
+#include "ui/views/view.h"
 
 namespace {
 
@@ -23,11 +25,14 @@ constexpr int kSeparatorThickness = 2;
 constexpr int kSeparatorHorizontalMargin = 2;
 constexpr int kSeparatorHeight = 16;
 
+DEFINE_UI_CLASS_PROPERTY_KEY(bool, kTerminalTabGeometry, false)
 
 // The standard tab width is 232 DIP, excluding separators and overlap.
 constexpr int kTabWidth = 232;
 
 }  // namespace
+
+TabStyle::TabStyle(bool terminal) : terminal_(terminal) {}
 
 TabStyle::~TabStyle() = default;
 
@@ -94,12 +99,12 @@ int TabStyle::GetMinimumInactiveWidth() const {
   return min_inactive_width;
 }
 
-int TabStyle::GetTopCornerRadius(bool terminal) const {
-  return terminal ? 0 : 10;
+int TabStyle::GetTopCornerRadius() const {
+  return terminal_ ? 0 : 10;
 }
 
-int TabStyle::GetBottomCornerRadius(bool terminal) const {
-  return terminal ? 0 : 12;
+int TabStyle::GetBottomCornerRadius() const {
+  return terminal_ ? 0 : 12;
 }
 
 int TabStyle::GetBottomExtensionWidth() const {
@@ -107,6 +112,9 @@ int TabStyle::GetBottomExtensionWidth() const {
 }
 
 int TabStyle::GetTabOverlap() const {
+  if (terminal_) {
+    return 0;
+  }
   // The overlap removes the width and the margins of the separator.
   const float total_separator_width =
       GetSeparatorMargins().width() + GetSeparatorSize().width();
@@ -130,8 +138,8 @@ gfx::Insets TabStyle::GetSeparatorMargins() const {
                            kSeparatorHorizontalMargin);
 }
 
-int TabStyle::GetSeparatorCornerRadius(bool terminal) const {
-  return terminal ? 0 : GetSeparatorSize().width() / 2;
+int TabStyle::GetSeparatorCornerRadius() const {
+  return terminal_ ? 0 : GetSeparatorSize().width() / 2;
 }
 
 std::tuple<float, float, float, SkColor> TabStyle::GetContrastRatioValues(
@@ -346,7 +354,23 @@ float TabStyle::GetSelectedTabOpacity() const {
 
 // static
 const TabStyle* TabStyle::Get() {
-  static TabStyle* const tab_style = static_cast<TabStyle*>(new TabStyle());
+  static const auto* const standard = new TabStyle(false);
+  return standard;
+}
 
-  return tab_style;
+// static
+const TabStyle* TabStyle::GetForView(const views::View* view) {
+  for (const views::View* ancestor = view; ancestor;
+       ancestor = ancestor->parent()) {
+    if (ancestor->GetProperty(kTerminalTabGeometry)) {
+      static const auto* const terminal = new TabStyle(true);
+      return terminal;
+    }
+  }
+  return Get();
+}
+
+// static
+void TabStyle::SetTerminalLookForView(views::View& root, bool terminal) {
+  root.SetProperty(kTerminalTabGeometry, terminal);
 }

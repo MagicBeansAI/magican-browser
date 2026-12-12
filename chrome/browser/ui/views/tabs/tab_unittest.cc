@@ -366,6 +366,43 @@ class TabContentsTest : public ChromeViewsTestBase {
   TestingProfile profile_;
 };
 
+TEST_F(TabContentsTest, TerminalGeometryAbutsAndRestoresStandard) {
+  controller_->AddTab(0, TabActive::kActive);
+  controller_->AddTab(1, TabActive::kInactive);
+
+  Tab* first = tab_strip_->tab_at(0);
+  Tab* second = tab_strip_->tab_at(1);
+  auto* root = widget_->GetContentsView();
+
+  TabStyle::SetTerminalLookForView(*root, true);
+  tab_strip_->StopAnimating();
+  EXPECT_EQ(0, first->tab_style()->GetBottomExtensionWidth());
+  EXPECT_EQ(0, first->tab_style()->GetTabOverlap());
+  ASSERT_GT(first->width(), 0);
+  ASSERT_GT(second->width(), 0);
+  EXPECT_EQ(first->bounds().right(), second->bounds().x());
+  const SkRect terminal =
+      first->tab_style_views()
+          ->GetPath(TabStyle::PathType::kHighlight, 1.0f, {})
+          .getBounds();
+  EXPECT_FLOAT_EQ(0.0f, terminal.left());
+  EXPECT_FLOAT_EQ(first->width(), terminal.right());
+
+  TabStyle::SetTerminalLookForView(*root, false);
+  tab_strip_->StopAnimating();
+  const int standard_overlap = TabStyle::Get()->GetTabOverlap();
+  const int standard_extension = TabStyle::Get()->GetBottomExtensionWidth();
+  EXPECT_GT(standard_overlap, 0);
+  EXPECT_GT(standard_extension, 0);
+  EXPECT_EQ(first->bounds().right() - standard_overlap, second->bounds().x());
+  const SkRect standard =
+      first->tab_style_views()
+          ->GetPath(TabStyle::PathType::kHighlight, 1.0f, {})
+          .getBounds();
+  EXPECT_FLOAT_EQ(standard_extension, standard.left());
+  EXPECT_FLOAT_EQ(first->width() - standard_extension, standard.right());
+}
+
 TEST_F(TabTest, HitTest) {
   auto tab_slot_controller = std::make_unique<FakeTabSlotController>();
   std::unique_ptr<views::Widget> widget =

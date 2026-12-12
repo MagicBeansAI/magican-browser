@@ -29,11 +29,11 @@ namespace {
 int CalculatePinnedContainerMainAxisSize(int pinned_preferred_size,
                                          int unpinned_preferred_size,
                                          int available_size,
-                                         int min_pinned_size) {
+                                         int min_pinned_size,
+                                         int tab_overlap) {
   if (pinned_preferred_size == 0) {
     return 0;
   }
-  const int tab_overlap = TabStyle::Get()->GetTabOverlap();
   const int effective_unpinned_size =
       unpinned_preferred_size > 0
           ? std::max(0, unpinned_preferred_size - tab_overlap)
@@ -81,7 +81,7 @@ views::ProposedLayout TabStripViewLayout::CalculateHorizontalLayout(
           ? scroll_button_container->GetPreferredSize(size_bounds).width()
           : 0;
 
-  const int tab_overlap = TabStyle::Get()->GetTabOverlap();
+  const int tab_overlap = TabStyle::GetForView(tab_strip_view)->GetTabOverlap();
   int x = 0;
   const int container_height = TabStyle::Get()->GetStandardHeight();
 
@@ -113,7 +113,7 @@ views::ProposedLayout TabStripViewLayout::CalculateHorizontalLayout(
     // Enforce the 50% cap without a minimum size override.
     pinned_width = CalculatePinnedContainerMainAxisSize(
         pinned_preferred_width, unpinned_preferred_width,
-        available_width.value(), /*min_pinned_size=*/0);
+        available_width.value(), /*min_pinned_size=*/0, tab_overlap);
   }
 
   const bool has_unpinned = unpinned_preferred_width > 0;

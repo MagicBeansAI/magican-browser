@@ -621,7 +621,7 @@ class TabStrip::TabDragContextImpl : public TabDragContext,
     CHECK(!views.empty()) << "The views vector must not be empty.";
 
     std::vector<gfx::Rect> bounds;
-    const int overlap = TabStyle::Get()->GetTabOverlap();
+    const int overlap = TabStyle::GetForView(tab_strip_)->GetTabOverlap();
     int x = 0;
     for (const views::View* view : views) {
       const int width = view->width();
@@ -1107,7 +1107,7 @@ class TabStrip::TabDragContextImpl : public TabDragContext,
       return 0;
     }
 
-    const int tab_overlap = TabStyle::Get()->GetTabOverlap();
+    const int tab_overlap = TabStyle::GetForView(tab_strip_)->GetTabOverlap();
 
     // We'll insert just right of the tab at `candidate_index` - 1.
     int ideal_x =
@@ -1147,7 +1147,7 @@ class TabStrip::TabDragContextImpl : public TabDragContext,
     }
 
     const int header_width = GetTabGroupHeader(*right_group)->bounds().width() -
-                             TabStyle::Get()->GetTabOverlap();
+                             TabStyle::GetForView(tab_strip_)->GetTabOverlap();
     return header_width;
   }
 
@@ -1273,7 +1273,8 @@ int TabStrip::GetSizeNeededForViews(const std::vector<views::View*>& views) {
     width += view->width();
   }
   if (!views.empty()) {
-    width -= TabStyle::Get()->GetTabOverlap() * (views.size() - 1);
+    width -= TabStyle::GetForView(views.front())->GetTabOverlap() *
+             (views.size() - 1);
   }
   return width;
 }
