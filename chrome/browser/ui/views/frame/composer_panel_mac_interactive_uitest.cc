@@ -92,6 +92,13 @@ IN_PROC_BROWSER_TEST_F(ComposerPanelMacInteractiveTest,
       while (!window.magican?.composer?.panel && performance.now() < deadline)
         await new Promise(resolve => setTimeout(resolve, 20));
       if (!window.magican?.composer?.panel) return false;
+      const commands = [
+        'navigate', 'newTab', 'back', 'forward', 'reload', 'stop', 'focusPage',
+        'focusDock', 'showPageInfo', 'activateSuggestion', 'setMode',
+        'setDockAtTop', 'reportGoAnchors', 'activateGoControl',
+      ];
+      if (!commands.every(name =>
+          typeof window.magican.composer[name] === 'function')) return false;
       window.magican.composer.connect((event, state) => {
         if (event === 'tabState') window.panelTab = state;
       });
