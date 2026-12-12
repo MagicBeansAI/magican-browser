@@ -116,6 +116,7 @@ class MagicanNotifiersView;
 class LeftLoomCoordinator;
 enum class LeftLoomDocumentEvent;
 namespace em {
+class EmTabHelper;
 class MagicanSelectionControls;
 }
 }
@@ -983,6 +984,7 @@ class BrowserView : public BrowserWindow,
   void ShowComposerPageInfo();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void UpdateNotifiersLayout();
+  magican::em::EmTabHelper* ActiveNotifiersEar() const;
   void WatchNotifiersCapture();
   void UpdateNotifiersCapture();
 #endif
@@ -1315,6 +1317,7 @@ class BrowserView : public BrowserWindow,
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
   base::CallbackListSubscription notifiers_capture_subscription_;
+  base::CallbackListSubscription notifiers_ear_prefs_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;
   std::unique_ptr<ComposerSplitMotion> composer_split_motion_;

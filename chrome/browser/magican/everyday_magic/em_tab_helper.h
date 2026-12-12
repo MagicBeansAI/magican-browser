@@ -58,6 +58,7 @@ class EmTabHelper : public content::WebContentsObserver,
   ~EmTabHelper() override;
 
   bool IsListening() const;
+  void PauseListening();
   base::CallbackListSubscription ObserveListening(base::RepeatingClosure cb);
 
  private:
@@ -100,6 +101,7 @@ class EmTabHelper : public content::WebContentsObserver,
   void RetireFinishSample();
   bool InActivePane() const;
   bool AcceptingReports() const;
+  bool IsListeningPaused() const;
   bool PageStillEligible(int generation, std::string_view document_key) const;
   // WeakPtr cannot bind a method that returns a value. This thunk returns
   // false when the helper is gone.
@@ -196,6 +198,7 @@ class EmTabHelper : public content::WebContentsObserver,
   content::GlobalRenderFrameHostId select_credit_frame_;
   content::GlobalRenderFrameHostId pending_selection_frame_;
   content::WeakDocumentPtr committed_document_;
+  content::WeakDocumentPtr paused_document_;
   content::WeakDocumentPtr select_credit_document_;
   content::WeakDocumentPtr scroll_credit_document_;
   content::WeakDocumentPtr presented_selection_document_;
