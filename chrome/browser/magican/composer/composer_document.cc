@@ -95,6 +95,11 @@
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/vibedev_tab_history.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
+#endif
+
 namespace magican::composer {
 namespace {
 
@@ -1188,7 +1193,23 @@ bool ComposerDocument::OpenMatch(const AutocompleteMatch& match,
   if (session->IsPanel()) {
     params.window_action = NavigateParams::WindowAction::kShowWindow;
   }
+#if BUILDFLAG(IS_MAC)
+  auto* studio_source =
+      !session->IsPanel() && browser && mode_ == mojom::ComposerMode::kGo &&
+              params.disposition == WindowOpenDisposition::kCurrentTab
+          ? ActiveTab()
+          : nullptr;
+  auto studio_window = studio_source ? browser->GetWeakPtr() : nullptr;
+  auto navigation = ::Navigate(&params);
+  if (studio_window && navigation &&
+      navigation->GetWebContents() == studio_source) {
+    if (auto workspace = startup::WorkspaceSessionForWindow(*studio_window)) {
+      startup::TrackVibeDevGo(*navigation, *workspace);
+    }
+  }
+#else
   ::Navigate(&params);
+#endif
   if (dismiss) {
     dismiss.Run();
   }

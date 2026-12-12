@@ -8,17 +8,16 @@
 
 #include "base/json/json_reader.h"
 #include "base/strings/strcat.h"
+#include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
-#include "net/base/url_util.h"
 #include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
@@ -26,30 +25,29 @@
 namespace magican {
 namespace {
 
-bool MatchesProject(const GURL& url, std::string_view project_id) {
-  std::string target;
-  return chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/vibe" &&
-         net::GetValueForKeyInQuery(url, "project", &target) &&
-         target == project_id;
-}
-
-int FindProject(TabStripModel& tabs, std::string_view project_id) {
+int FindProject(TabStripModel& tabs,
+                const startup::WorkspaceWindowSession& session,
+                std::string_view project_id) {
   for (int index = 0; index < tabs.count(); ++index) {
     auto* contents = tabs.GetWebContentsAt(index);
     if (!contents || contents->IsBeingDestroyed()) {
       continue;
     }
     auto* pending = contents->GetController().GetPendingEntry();
+    if (startup::IsVibeDevGoExcursion(*contents, session, project_id)) {
+      return index;
+    }
     if (pending) {
       // Browser navigation inserts the tab before it commits. Include it in
       // lookup so that the next explicit open can reuse the same tab.
-      if (MatchesProject(pending->GetURL(), project_id)) {
+      if (startup::IsVibeDevProjectUrl(pending->GetURL(), project_id)) {
         return index;
       }
       continue;
     }
     if (!contents->GetPrimaryMainFrame()->IsErrorDocument() &&
-        MatchesProject(contents->GetLastCommittedURL(), project_id)) {
+        startup::IsVibeDevProjectUrl(contents->GetLastCommittedURL(),
+                                     project_id)) {
       return index;
     }
   }
@@ -103,7 +101,8 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
   GlobalBrowserCollection::GetInstance()->ForEach(
       [&](BrowserWindowInterface* candidate) {
         if (SharesProjectScope(*candidate, source, session)) {
-          index = FindProject(*candidate->GetTabStripModel(), project_id);
+          index =
+              FindProject(*candidate->GetTabStripModel(), session, project_id);
           if (index != TabStripModel::kNoTab) {
             owner = candidate;
             return false;
@@ -113,8 +112,7 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
       },
       BrowserCollection::Order::kCreation);
   if (!owner) {
-    const GURL url(base::StrCat(
-        {chrome::kPackagedMagicanUiOrigin, "/vibe?project=", project_id}));
+    const GURL url = startup::VibeDevProjectUrl(project_id);
     auto* contents = chrome::AddSelectedTabWithURL(
         &source, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
     if (!contents) {
@@ -127,6 +125,12 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
     }
   }
   auto* tabs = owner->GetTabStripModel();
+  auto* contents = tabs->GetWebContentsAt(index);
+  if (startup::IsVibeDevGoExcursion(*contents, session, project_id) &&
+      !startup::ReturnToVerifiedVibeDevTab(*contents, session, project_id)) {
+    return false;
+  }
+  startup::BindVerifiedVibeDevTab(*contents, session, project_id);
   index = tabs->SetTabPinned(index, true);
   tabs->ActivateTabAt(index);
   owner->GetWindow()->Show();
