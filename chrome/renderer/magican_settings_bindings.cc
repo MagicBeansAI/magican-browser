@@ -53,6 +53,19 @@ constexpr char kCreateBridge[] = R"js(
       if (workspaceCandidate) {
         host.workspaceIdentity = () => invoke('workspaceIdentity', {});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
+        host.sync = Object.freeze({
+          async currentSet() {
+            const reply = await invoke('workspaceSyncCurrentSet', {});
+            return reply.ok ? reply.set : null;
+          },
+          async status(set) {
+            const reply = await invoke('workspaceSyncStatus', {set});
+            if (!reply.ok) throw new Error(reply.error);
+            return reply;
+          },
+          setType: (set, type, on) => invoke('workspaceSyncSetType', {set, type, on}),
+          openTabs: set => invoke('workspaceSyncOpenTabs', {set}),
+        });
         host.vibeOpenProject = (project, task) =>
           invoke('vibeOpenProject', task === undefined ? {project} : {project, task});
       }
