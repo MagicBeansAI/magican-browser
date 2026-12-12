@@ -394,20 +394,26 @@ class LeftLoomWebView : public views::WebView,
   bool MaybeOpenInBrowser(content::WebContents* source,
                           const GURL& url,
                           bool user_gesture) {
-    if (!user_gesture || !source || source != web_contents() ||
-        !IsLoomDocument(source->GetLastCommittedURL()) ||
+    auto* frame = source ? source->GetPrimaryMainFrame() : nullptr;
+    if (!user_gesture || source != web_contents() || !frame ||
+        !frame->IsActive() || frame->IsErrorDocument() ||
+        !IsLoomDocument(frame->GetLastCommittedURL()) ||
         !CanOpenInBrowser(url)) {
       return false;
     }
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenInBrowser,
-                                  weak_factory_.GetWeakPtr(), url));
+                                  weak_factory_.GetWeakPtr(),
+                                  frame->GetWeakDocumentPtr(), url));
     return true;
   }
 
-  void OpenInBrowser(const GURL& url) {
-    if (!web_contents() ||
-        !IsLoomDocument(web_contents()->GetLastCommittedURL())) {
+  void OpenInBrowser(content::WeakDocumentPtr document, const GURL& url) {
+    auto* frame = document.AsRenderFrameHostIfValid();
+    if (!frame || !web_contents() ||
+        frame != web_contents()->GetPrimaryMainFrame() ||
+        !frame->IsActive() || browser_->IsDeleteScheduled() ||
+        !IsLoomDocument(frame->GetLastCommittedURL())) {
       return;
     }
     const GURL public_url = chrome::PublicMagicanAppUrl(url);

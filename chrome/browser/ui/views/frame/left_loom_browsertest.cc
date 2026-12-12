@@ -1047,6 +1047,32 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       VibeDevOpensInLoomWindowWithoutReplacingTheRail) {
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  auto* loom_contents = loom()->web_contents();
+  ASSERT_TRUE(loom_contents);
+  const GURL source = loom_contents->GetLastCommittedURL();
+  auto* tabs = browser()->GetTabStripModel();
+  const int count = tabs->count();
+
+  ASSERT_TRUE(content::ExecJs(loom_contents, R"js(
+    const studio = document.createElement('a');
+    studio.href = '/vibe';
+    studio.target = '_blank';
+    studio.rel = 'noopener noreferrer';
+    document.body.append(studio);
+    studio.click();
+  )js"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    auto* active = tabs->GetActiveWebContents();
+    return tabs->count() == count + 1 && active &&
+           active->GetLastCommittedURL().path() == "/vibe";
+  }));
+  EXPECT_EQ(loom_contents, loom()->web_contents());
+  EXPECT_EQ(source, loom_contents->GetLastCommittedURL());
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
                        ToolbarDoorsFollowsTheLeftLoomReservation) {
   gfx::ScopedAnimationDurationScaleMode disable(
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
