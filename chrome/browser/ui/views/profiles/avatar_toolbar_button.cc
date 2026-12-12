@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
 
+#include <algorithm>
+
 #include "base/check.h"
 #include "base/check_is_test.h"
 #include "base/feature_list.h"
@@ -42,12 +44,28 @@
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "cc/paint/paint_flags.h"
+#include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
+#include "chrome/common/magican_features.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/geometry/point_f.h"
+#endif
+
 namespace {
 
 constexpr int kChromeRefreshImageLabelPadding = 6;
 
 // Value used to enlarge the AvatarIcon to accommodate for DIP scaling.
 constexpr int kAvatarIconEnlargement = 1;
+
+#if BUILDFLAG(IS_MAC)
+constexpr int kWorkspaceDotSize = 9;
+constexpr int kWorkspaceDotSpacing = 6;
+#endif
 
 }  // namespace
 
@@ -97,7 +115,13 @@ AvatarToolbarButton::AvatarToolbarButton(BrowserWindowInterface* browser)
   slide_animation_.SetSlideDuration(base::Milliseconds(200));
 }
 
-AvatarToolbarButton::~AvatarToolbarButton() = default;
+AvatarToolbarButton::~AvatarToolbarButton() {
+#if BUILDFLAG(IS_MAC)
+  if (startup_listener_) {
+    magican::startup::GetStartupSession().RemoveListener(startup_listener_);
+  }
+#endif
+}
 
 void AvatarToolbarButton::UpdateIcon() {
   // If the widget is not set yet, the button doesn't have access to the theme
@@ -167,6 +191,18 @@ void AvatarToolbarButton::AddedToWidget() {
   // not be processed since the state manager was not initialized yet.
   // This will also end up calling `UpdateIcon()`.
   OnThemeChanged();
+#if BUILDFLAG(IS_MAC)
+  if (!startup_listener_ &&
+      magican::WorkspaceSwitcherEnabled(*state_manager_.browser())) {
+    startup_listener_ = magican::startup::GetStartupSession().AddListener(
+        base::BindRepeating(&AvatarToolbarButton::OnWorkspaceAuthorityChanged,
+                            weak_ptr_factory_.GetWeakPtr()));
+    workspace_metadata_listener_ = magican::startup::ObserveWorkspaceMetadata(
+        base::BindRepeating(&AvatarToolbarButton::OnWorkspaceMetadataChanged,
+                            weak_ptr_factory_.GetWeakPtr()));
+  }
+  RefreshWorkspaceIdentity();
+#endif
 }
 
 void AvatarToolbarButton::OnBoundsChanged(const gfx::Rect& previous_bounds) {
@@ -199,10 +235,174 @@ void AvatarToolbarButton::Layout(PassKey) {
   image->SetSize(image_size);
 }
 
+#if BUILDFLAG(IS_MAC)
+bool AvatarToolbarButton::ShowWorkspaceIdentity() const {
+  const auto state = state_manager_.GetActiveState();
+  return (state == AvatarToolbarButtonState::kNormal ||
+          state == AvatarToolbarButtonState::kShowIdentityName) &&
+         !workspace_name_.empty() && workspace_color_ && workspace_current_ &&
+         workspace_current_.Run();
+}
+
+void AvatarToolbarButton::ClearWorkspaceIdentity() {
+  workspace_name_.clear();
+  workspace_color_.reset();
+  workspace_current_.Reset();
+  UpdateText();
+}
+
+void AvatarToolbarButton::OnWorkspaceAuthorityChanged(uintptr_t profile_key,
+                                                      bool auth_lost) {
+  const auto* browser = state_manager_.browser();
+  const bool own_profile =
+      profile_key == reinterpret_cast<uintptr_t>(browser->GetProfile());
+  if (auth_lost &&
+      (own_profile || (workspace_current_ && !workspace_current_.Run()))) {
+    ++workspace_refresh_generation_;
+    workspace_refresh_pending_ = false;
+    workspace_metadata_dirty_ = false;
+    ClearWorkspaceIdentity();
+  } else if (own_profile && !auth_lost && workspace_name_.empty()) {
+    RefreshWorkspaceIdentity();
+  }
+}
+
+void AvatarToolbarButton::OnWorkspaceMetadataChanged(
+    const base::FilePath& login_profile_path,
+    std::string_view workspace) {
+  auto& browser = *state_manager_.browser();
+  const auto session = magican::startup::WorkspaceSessionForWindow(browser);
+  if (!session && magican::startup::RequiresWorkspaceWindowSession(browser)) {
+    return;
+  }
+  if (login_profile_path != (session ? session->roster().login_owner.path
+                                     : browser.GetProfile()->GetPath()) ||
+      workspace != (session ? std::string_view(session->workspace().id)
+                            : std::string_view("default"))) {
+    return;
+  }
+  workspace_metadata_dirty_ = true;
+  RefreshWorkspaceIdentity();
+}
+
+void AvatarToolbarButton::RefreshWorkspaceIdentity() {
+  auto* browser = state_manager_.browser();
+  if (!GetWidget() || workspace_refresh_pending_ ||
+      browser->IsDeleteScheduled() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaceMenu) ||
+      !magican::WorkspaceSwitcherEnabled(*browser)) {
+    return;
+  }
+  workspace_refresh_pending_ = true;
+  workspace_metadata_dirty_ = false;
+  magican::ReadWorkspaceMenu(
+      *browser,
+      base::BindOnce(
+          [](base::WeakPtr<AvatarToolbarButton> button, uint64_t generation,
+             std::optional<magican::startup::WorkspaceRoster> roster) {
+            if (!button ||
+                generation != button->workspace_refresh_generation_) {
+              return;
+            }
+            button->workspace_refresh_pending_ = false;
+            if (button->workspace_metadata_dirty_) {
+              button->RefreshWorkspaceIdentity();
+              return;
+            }
+            auto* window = button->state_manager_.browser();
+            if (!roster || !roster->ticket.current() ||
+                window->IsDeleteScheduled()) {
+              if (button->workspace_current_ &&
+                  !button->workspace_current_.Run()) {
+                button->ClearWorkspaceIdentity();
+              }
+              return;
+            }
+            auto session = magican::startup::WorkspaceSessionForWindow(*window);
+            if (session) {
+              const auto& admitted = session->roster();
+              if (roster->login_owner.path != admitted.login_owner.path ||
+                  roster->login_scope.principal !=
+                      admitted.login_scope.principal ||
+                  roster->route_revision != admitted.route_revision) {
+                button->ClearWorkspaceIdentity();
+                return;
+              }
+            } else if (
+                magican::startup::RequiresWorkspaceWindowSession(*window) ||
+                roster->login_scope.workspace != "default" ||
+                roster->login_owner.path != window->GetProfile()->GetPath()) {
+              button->ClearWorkspaceIdentity();
+              return;
+            }
+            const auto& id = session ? session->workspace().id
+                                     : roster->login_scope.workspace;
+            const auto row = std::ranges::find(
+                roster->rows, id, &magican::startup::WorkspaceRow::id);
+            if (row == roster->rows.end() ||
+                (session &&
+                 (row->generation != session->workspace().generation ||
+                  row->sign_in_set != session->workspace().sign_in_set))) {
+              button->ClearWorkspaceIdentity();
+              return;
+            }
+            button->workspace_name_ = base::CollapseWhitespace(
+                base::UTF8ToUTF16(row->label),
+                /*trim_sequences_with_line_breaks=*/false);
+            button->workspace_color_ =
+                SkColorSetA(row->color_rgb, SK_AlphaOPAQUE);
+            button->workspace_current_ = base::BindRepeating(
+                [](base::WeakPtr<BrowserWindowInterface> owner,
+                   magican::startup::CustodyTicket ticket,
+                   scoped_refptr<magican::startup::WorkspaceWindowSession>
+                       expected) {
+                  if (!owner || owner->IsDeleteScheduled() ||
+                      !ticket.current()) {
+                    return false;
+                  }
+                  if (expected) {
+                    return magican::startup::WorkspaceSessionForWindow(
+                               *owner) == expected;
+                  }
+                  return !magican::startup::RequiresWorkspaceWindowSession(
+                      *owner);
+                },
+                window->GetWeakPtr(), roster->ticket, std::move(session));
+            button->UpdateText();
+          },
+          weak_ptr_factory_.GetWeakPtr(), ++workspace_refresh_generation_));
+}
+
+void AvatarToolbarButton::PaintButtonContents(gfx::Canvas* canvas) {
+  ToolbarButton::PaintButtonContents(canvas);
+  if (!ShowWorkspaceIdentity()) {
+    return;
+  }
+  const auto image = image_container_view()->GetMirroredBounds();
+  const auto text = label()->GetMirroredBounds();
+  constexpr float radius = kWorkspaceDotSize / 2.0f;
+  float x = image.right() - radius;
+  if (text.x() - image.right() >= kWorkspaceDotSize) {
+    x = (text.x() + image.right()) / 2.0f;
+  } else if (image.x() - text.right() >= kWorkspaceDotSize) {
+    x = (image.x() + text.right()) / 2.0f;
+  }
+  cc::PaintFlags flags;
+  flags.setAntiAlias(true);
+  flags.setColor(*workspace_color_);
+  canvas->DrawCircle(gfx::PointF(x, image.CenterPoint().y()), radius, flags);
+}
+#endif
+
 void AvatarToolbarButton::AnimateTextChange(
     StateProvider* state_provider,
     const ui::ColorProvider* color_provider) {
-  const std::u16string new_text = state_provider->GetText();
+  std::u16string new_text = state_provider->GetText();
+#if BUILDFLAG(IS_MAC)
+  if (ShowWorkspaceIdentity()) {
+    new_text = workspace_name_;
+  }
+#endif
   const std::u16string_view current_text = GetText();
 
   if (new_text == current_text ||
@@ -253,9 +453,18 @@ void AvatarToolbarButton::UpdateText() {
   const auto* const color_provider = GetColorProvider();
   CHECK(color_provider);
 
+#if BUILDFLAG(IS_MAC)
+  const bool show_workspace = ShowWorkspaceIdentity();
+  SetImageLabelSpacing(show_workspace ? kWorkspaceDotSize + kWorkspaceDotSpacing
+                                      : kChromeRefreshImageLabelPadding);
+#endif
   AnimateTextChange(state_provider, color_provider);
-
+#if BUILDFLAG(IS_MAC)
+  SetTooltipText(show_workspace ? workspace_name_
+                                : state_provider->GetAvatarTooltipText());
+#else
   SetTooltipText(state_provider->GetAvatarTooltipText());
+#endif
   UpdateAccessibilityLabel();
   // Update the layout insets after `SetHighlight()` since
   // text might be updated by setting the highlight.
@@ -278,6 +487,9 @@ void AvatarToolbarButton::UpdateText() {
   // take over.
   SizeToPreferredSize();
   InvalidateLayout();
+#if BUILDFLAG(IS_MAC)
+  SchedulePaint();
+#endif
 }
 
 void AvatarToolbarButton::SetAnnounceCallbackForTesting(
@@ -296,6 +508,11 @@ void AvatarToolbarButton::AnnounceInternal(std::u16string text) {
 void AvatarToolbarButton::UpdateAccessibilityLabel() {
   auto [name, description] = state_manager_.GetAccessibilityLabels(GetText());
 
+#if BUILDFLAG(IS_MAC)
+  if (ShowWorkspaceIdentity()) {
+    name = workspace_name_;
+  }
+#endif
   GetViewAccessibility().SetName(name);
   GetViewAccessibility().SetDescription(description);
 }
@@ -447,6 +664,9 @@ void AvatarToolbarButton::OnThemeChanged() {
 }
 
 void AvatarToolbarButton::ButtonPressed(bool is_source_accelerator) {
+#if BUILDFLAG(IS_MAC)
+  RefreshWorkspaceIdentity();
+#endif
   // The Views toolbar pops the button out once the profile menu is shown (see
   // ToolbarController's PopOutHandler), so no token is needed.
   state_manager_.HandleButtonPressed(is_source_accelerator,
