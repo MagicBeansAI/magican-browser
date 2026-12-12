@@ -33,6 +33,7 @@ enum class SettingsSurface {
   kHud,
   kDropLite,
   kWorkspace,
+  kWorkspaceMenu,
 };
 
 std::optional<SettingsSurface> GetSettingsSurface(

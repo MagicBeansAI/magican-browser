@@ -515,15 +515,24 @@ void ShowSettings(BrowserWindowInterface* browser) {
   ShowSettingsSubPage(browser, std::string());
 }
 
-void ShowMagicanSettings(BrowserWindowInterface* browser) {
+namespace {
+
+void ShowMagicanSettingsWithSection(BrowserWindowInterface* browser,
+                                    std::string_view section) {
   FocusWebContents(browser);
   TabStripModel* tabs = browser->GetTabStripModel();
   Profile* profile = browser->GetProfile();
   const GURL local_settings(kChromeUIMagicanSettingsURL);
   const bool has_local_settings =
+      section.empty() &&
       content::WebUIConfigMap::GetInstance().GetConfig(profile, local_settings);
-  const GURL target =
+  GURL target =
       has_local_settings ? local_settings : GURL("magican://settings");
+  if (!section.empty()) {
+    GURL::Replacements with_section;
+    with_section.SetRefStr(section);
+    target = target.ReplaceComponents(with_section);
+  }
   GURL::Replacements ignore_query_and_ref;
   ignore_query_and_ref.ClearQuery();
   ignore_query_and_ref.ClearRef();
@@ -555,9 +564,9 @@ void ShowMagicanSettings(BrowserWindowInterface* browser) {
           i, TabStripUserGestureDetails(
                  TabStripUserGestureDetails::GestureType::kOther));
     }
-    // A query is still the settings root, but the menu opens the bare URL.
-    // A hash stays: it is an in-page location on that same document.
-    if (matched.has_query()) {
+    // The generic Settings command preserves an in-page location unless
+    // clearing a query. A workspace action always applies its named section.
+    if (matched.has_query() || (!section.empty() && matched.ref() != section)) {
       NavigateParams params(browser, target,
                             ui::PAGE_TRANSITION_AUTO_BOOKMARK);
       params.disposition = WindowOpenDisposition::kCurrentTab;
@@ -573,6 +582,27 @@ void ShowMagicanSettings(BrowserWindowInterface* browser) {
   params.window_action = NavigateParams::WindowAction::kShowWindow;
   params.user_gesture = true;
   Navigate(&params);
+}
+
+}  // namespace
+
+void ShowMagicanSettings(BrowserWindowInterface* browser) {
+  ShowMagicanSettingsWithSection(browser, {});
+}
+
+void ShowMagicanWorkspaceSettings(BrowserWindowInterface* browser,
+                                  MagicanWorkspaceSettingsSection section) {
+  switch (section) {
+    case MagicanWorkspaceSettingsSection::kCreate:
+      ShowMagicanSettingsWithSection(browser, "new-workspace");
+      return;
+    case MagicanWorkspaceSettingsSection::kYou:
+      ShowMagicanSettingsWithSection(browser, "you");
+      return;
+    case MagicanWorkspaceSettingsSection::kDevices:
+      ShowMagicanSettingsWithSection(browser, "devices-sync");
+      return;
+  }
 }
 
 void ShowSettingsSubPage(BrowserWindowInterface* browser,

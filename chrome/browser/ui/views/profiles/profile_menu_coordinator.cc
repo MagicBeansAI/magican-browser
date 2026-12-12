@@ -29,42 +29,26 @@
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_MAC)
+#include "base/feature_list.h"
 #include "base/memory/ref_counted.h"
 #include "base/strings/utf_string_conversions.h"
+#include "chrome/browser/magican/startup/workspace_menu_document.h"
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
 #include "chrome/browser/profiles/profile_window.h"
 #include "chrome/browser/profiles/profiles_state.h"
-#include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/views/profiles/magican_workspace_menu.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
+#include "chrome/common/magican_features.h"
+#include "content/public/browser/site_instance.h"
+#include "content/public/browser/web_contents.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/ui_base_types.mojom.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/scroll_view.h"
+#include "ui/views/controls/webview/webview.h"
 #include "ui/views/layout/box_layout.h"
 #include "url/gurl.h"
-
-namespace {
-
-enum class WorkspaceMenuPage { kCreate, kYou, kDevices };
-
-void OpenWorkspaceMenuPage(BrowserWindowInterface& browser,
-                           WorkspaceMenuPage page) {
-  const char* target = nullptr;
-  switch (page) {
-    case WorkspaceMenuPage::kCreate:
-      target = "magican://settings#new-workspace";
-      break;
-    case WorkspaceMenuPage::kYou:
-      target = "magican://settings#you";
-      break;
-    case WorkspaceMenuPage::kDevices:
-      target = "magican://settings#devices-sync";
-      break;
-  }
-  chrome::AddSelectedTabWithURL(&browser, GURL(target),
-                                ui::PAGE_TRANSITION_AUTO_BOOKMARK);
-}
-
-}  // namespace
 #endif  // BUILDFLAG(IS_MAC)
 
 ProfileMenuCoordinator::~ProfileMenuCoordinator() {
@@ -109,6 +93,16 @@ void ProfileMenuCoordinator::Show(
               auto* browser = menu->GetBrowser();
               if (menu->IsShowing() || anchor.IsNull() ||
                   !browser->GetWindow() || !browser->GetWindow()->IsActive()) {
+                return;
+              }
+              if (!anchor_provider && roster &&
+                  base::FeatureList::IsEnabled(
+                      chrome::features::kMagicanWorkspaceMenu) &&
+                  (magican::startup::WorkspaceSessionForWindow(*browser) ||
+                   (!magican::startup::RequiresWorkspaceWindowSession(
+                        *browser) &&
+                    roster->login_scope.workspace == "default"))) {
+                menu->ShowPackagedWorkspaceMenu(anchor, std::move(keep_anchor));
                 return;
               }
               auto bubble = std::make_unique<views::BubbleDialogDelegate>(
@@ -160,23 +154,24 @@ void ProfileMenuCoordinator::Show(
                   }
                 }
               }
-              auto add_page = [&](std::u16string label,
-                                  WorkspaceMenuPage page) {
+              using SettingsSection = chrome::MagicanWorkspaceSettingsSection;
+              auto add_page = [&](std::u16string label, SettingsSection page) {
                 add_button(std::move(label),
                            base::BindRepeating(
                                [](base::WeakPtr<BrowserWindowInterface> window,
-                                  WorkspaceMenuPage page) {
+                                  SettingsSection page) {
                                  if (window) {
-                                   OpenWorkspaceMenuPage(*window, page);
+                                   chrome::ShowMagicanWorkspaceSettings(
+                                       window.get(), page);
                                  }
                                },
                                window, page));
               };
               if (roster) {
-                add_page(u"New workspace…", WorkspaceMenuPage::kCreate);
+                add_page(u"New workspace…", SettingsSection::kCreate);
               }
-              add_page(u"You · settings", WorkspaceMenuPage::kYou);
-              add_page(u"Devices & sync", WorkspaceMenuPage::kDevices);
+              add_page(u"You · settings", SettingsSection::kYou);
+              add_page(u"Devices & sync", SettingsSection::kDevices);
               if (profiles::IsGuestModeEnabled(*browser->GetProfile())) {
                 add_button(u"Guest window", base::BindRepeating([] {
                              profiles::SwitchToGuestProfile();
@@ -306,6 +301,69 @@ void ProfileMenuCoordinator::ShowWithPromoResults(
     bubble_ptr->FocusFirstProfileButton();
   }
 }
+
+#if BUILDFLAG(IS_MAC)
+void ProfileMenuCoordinator::ShowPackagedWorkspaceMenu(
+    views::BubbleAnchor anchor,
+    base::ScopedClosureRunner keep_anchor) {
+  auto bubble = std::make_unique<views::BubbleDialogDelegate>(
+      anchor, views::BubbleBorder::TOP_RIGHT);
+  bubble->SetTitle(u"You and your workspaces");
+  bubble->SetShowTitle(false);
+  bubble->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+  bubble->SetCanActivate(true);
+  bubble->set_close_on_deactivate(true);
+  bubble->set_margins(gfx::Insets());
+
+  auto view = std::make_unique<views::WebView>(GetProfile());
+  auto* web_view = view.get();
+  web_view->SetPreferredSize(gfx::Size(368, 480));
+  web_view->SetProperty(views::kElementIdentifierKey,
+                        kToolbarAvatarBubbleElementId);
+  web_view->SetAcceleratorHandling(
+      views::WebContentsAcceleratorHandling::kEnabled);
+  const GURL url(magican::startup::kWorkspaceMenuUrl);
+  content::WebContents::CreateParams params(GetProfile());
+  params.site_instance = content::SiteInstance::CreateForURL(GetProfile(), url);
+  auto owned = content::WebContents::Create(params);
+  auto* contents = owned.get();
+  magican::theme::AssociateThemeWindow(*contents, *GetBrowser(),
+                                       /*is_picker=*/false);
+  web_view->SetOwnedWebContents(std::move(owned));
+  bubble_tracker_.SetView(web_view);
+  bubble_tracker_.SetIsDeletingCallback(
+      base::DoNothingWithBoundArgs(std::move(keep_anchor)));
+  bubble->SetContentsView(std::move(view));
+  bubble->SetInitiallyFocusedView(web_view);
+  workspace_delegate_ = std::move(bubble);
+  workspace_widget_ = views::BubbleDialogDelegate::CreateBubble(
+      workspace_delegate_.get(),
+      base::BindOnce(
+          [](base::WeakPtr<ProfileMenuCoordinator> menu,
+             views::Widget::ClosedReason) {
+            if (menu) {
+              menu->workspace_widget_.reset();
+              menu->workspace_delegate_.reset();
+            }
+          },
+          weak_pointer_factory_.GetWeakPtr()));
+  web_view->SetOnEscCallback(base::BindRepeating(
+      [](base::WeakPtr<views::Widget> widget) {
+        if (!widget) {
+          return false;
+        }
+        widget->Close();
+        return true;
+      },
+      workspace_widget_->GetWeakPtr()));
+  magican::BindPackagedWorkspaceMenu(*GetBrowser(), *workspace_widget_,
+                                     *contents);
+  web_view->LoadInitialURL(url);
+  workspace_widget_->Show();
+  workspace_widget_->Activate();
+  web_view->RequestFocus();
+}
+#endif
 
 bool ProfileMenuCoordinator::IsShowing() const {
   return bubble_tracker_.view() != nullptr;
