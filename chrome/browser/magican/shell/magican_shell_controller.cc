@@ -78,10 +78,17 @@
 #endif
 
 #if BUILDFLAG(IS_LINUX)
+#include "cc/paint/paint_flags.h"
 #include "chrome/browser/magican/os/linux/notifications_linux.h"
 #include "chrome/browser/magican/os/linux/tray_linux.h"
+#include "chrome/browser/magican/theme/magican_driver_colors.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/font.h"
+#include "ui/gfx/font_list.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/image/canvas_image_source.h"
 #endif
 
 namespace magican::shell {
@@ -107,10 +114,50 @@ constexpr char kHomeUrl[] = "magican://feed";
 // and dark panels. The packaging's symbolic icon (P7-linux L15) replaces it.
 constexpr int kIconDipSize = 22;
 constexpr SkColor kIconColor = SkColorSetRGB(0x88, 0x88, 0x88);
+
+class LinuxTrayBadgeImage final : public gfx::CanvasImageSource {
+ public:
+  LinuxTrayBadgeImage(gfx::ImageSkia icon, int count)
+      : gfx::CanvasImageSource(icon.size()),
+        icon_(std::move(icon)),
+        label_(count > 99 ? u"99+" : base::NumberToString16(count)) {}
+
+ private:
+  void Draw(gfx::Canvas* canvas) override {
+    canvas->DrawImageInt(icon_, 0, 0);
+    constexpr int kBadgeHeight = 12;
+    const int width = 6 + static_cast<int>(label_.size()) * 4;
+    const gfx::Rect badge(size().width() - width,
+                          size().height() - kBadgeHeight, width, kBadgeHeight);
+    cc::PaintFlags background;
+    background.setAntiAlias(true);
+    background.setColor(theme::kDriverNeedsYou.hue);
+    canvas->DrawRoundRect(badge, kBadgeHeight / 2, background);
+    const auto font = gfx::FontList()
+                          .DeriveWithHeightUpperBound(kBadgeHeight - 1)
+                          .DeriveWithWeight(gfx::Font::Weight::BOLD);
+    canvas->DrawStringRectWithFlags(label_, font, SK_ColorBLACK, badge,
+                                    gfx::Canvas::TEXT_ALIGN_CENTER);
+  }
+
+  const gfx::ImageSkia icon_;
+  const std::u16string label_;
+};
 #else
 constexpr int kIconDipSize = 16;
 constexpr SkColor kIconColor = SK_ColorBLACK;
 #endif
+
+gfx::ImageSkia TrayIconImage([[maybe_unused]] int pending_approvals) {
+  auto icon = gfx::CreateVectorIcon(kMagicanStarIcon, kIconDipSize, kIconColor);
+#if BUILDFLAG(IS_LINUX)
+  if (pending_approvals > 0) {
+    return gfx::CanvasImageSource::MakeImageSkia<LinuxTrayBadgeImage>(
+        std::move(icon), pending_approvals);
+  }
+#endif
+  return icon;
+}
 
 TrayItem DisabledLabel(TraySlot slot, std::u16string label) {
   TrayItem item(slot, std::move(label), base::DoNothing());
@@ -844,10 +891,9 @@ void MagicanShellController::ShowStatusIcon() {
   if (!status_tray) {
     return;
   }
-  const gfx::ImageSkia icon = gfx::CreateVectorIcon(
-      kMagicanStarIcon, kIconDipSize, kIconColor);
   status_icon_ = status_tray->CreateStatusIcon(
-      StatusTray::OTHER_ICON, icon, TrayToolTip(pending_approval_count_));
+      StatusTray::OTHER_ICON, TrayIconImage(pending_approval_count_),
+      TrayToolTip(pending_approval_count_));
   if (!status_icon_) {
     return;
   }
@@ -856,9 +902,11 @@ void MagicanShellController::ShowStatusIcon() {
   status_icon_->SetOpenMenuWithSecondaryClick(true);
   status_icon_->SetImageTemplate(true);
   RebuildMenu();
+#if !BUILDFLAG(IS_LINUX)
   if (pending_approval_count_ > 0) {
     ApplyPendingApprovalCount();
   }
+#endif
 }
 
 void MagicanShellController::RebuildMenu() {
@@ -943,9 +991,13 @@ void MagicanShellController::ApplyPendingApprovalCount() {
   if (!status_icon_) {
     return;
   }
-  // The title is a bare number; the tooltip, which VoiceOver reads as the
-  // item's help, spells the count out.
+#if BUILDFLAG(IS_LINUX)
+  // StatusNotifierItem presents the image. Linux StatusIcon does not render
+  // SetTitle as a badge.
+  status_icon_->SetImage(TrayIconImage(pending_approval_count_));
+#else
   status_icon_->SetTitle(PendingApprovalTitle(pending_approval_count_));
+#endif
   status_icon_->SetToolTip(TrayToolTip(pending_approval_count_));
 }
 
