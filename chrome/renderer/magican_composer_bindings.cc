@@ -5,6 +5,7 @@
 #include "chrome/renderer/magican_composer_bindings.h"
 
 #include <array>
+#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -173,6 +174,24 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
   }
 }
 
+std::string_view ModeName(mojom::ComposerMode mode) {
+  using Mode = mojom::ComposerMode;
+  switch (mode) {
+    case Mode::kGo:
+      return "go";
+    case Mode::kDo:
+      return "do";
+    case Mode::kTeach:
+      return "teach";
+    case Mode::kDev:
+      return "dev";
+    case Mode::kCommand:
+      return "command";
+    case Mode::kAnswer:
+      return "answer";
+  }
+}
+
 base::Value TabState(mojom::ComposerTabStatePtr state) {
   if (!state) {
     return base::Value();
@@ -191,6 +210,18 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   value.Set("tabRevision", state->tab_revision);
   value.Set("committedAppUrl", state->committed_app_url.value_or(""));
   value.Set("canBindThreadTab", state->can_bind_thread_tab);
+  if (const auto& policy = state->mode_policy) {
+    base::ListValue allowed;
+    for (const auto mode : policy->allowed) {
+      allowed.Append(ModeName(mode));
+    }
+    value.Set("modePolicy",
+              base::DictValue()
+                  .Set("allowedModes", std::move(allowed))
+                  .Set("defaultMode", ModeName(policy->default_mode))
+                  .Set("currentMode", ModeName(policy->current_mode))
+                  .Set("studio", policy->is_studio));
+  }
   if (state->context_token) {
     value.Set("contextToken", *state->context_token);
   }
@@ -631,7 +662,14 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     const Motion motion = motion_name == "full"   ? Motion::kFull
                           : motion_name == "calm" ? Motion::kCalm
                                                   : Motion::kStill;
-    host_->SetMode(mode, motion);
+    std::string tab_revision;
+    args->GetNext(&tab_revision);
+    if (tab_revision.size() > 64) {
+      return;
+    }
+    host_->SetMode(mode, motion,
+                   tab_revision.empty() ? std::nullopt
+                                        : std::make_optional(tab_revision));
   } else if (method == "setDockAtTop") {
     bool top;
     if (args->GetNext(&top)) {

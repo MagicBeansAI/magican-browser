@@ -256,6 +256,14 @@ mojom::ComposerSecurity SecurityFor(content::WebContents& contents) {
   }
 }
 
+bool ModeAllowed(const mojom::ComposerModePolicy& policy,
+                 mojom::ComposerMode mode) {
+  using Mode = mojom::ComposerMode;
+  return std::ranges::contains(policy.allowed, mode) ||
+         (!policy.is_studio && policy.allowed.size() > 1 &&
+          (mode == Mode::kCommand || mode == Mode::kAnswer));
+}
+
 bool CanSharePageContext(content::WebContents& tab) {
   auto* frame = tab.GetPrimaryMainFrame();
   return frame && frame->IsActive() && !frame->IsErrorDocument() &&
@@ -336,6 +344,8 @@ class ComposerDocument final
   void OnPanelVisibilityChanged();
   void RefreshPanelTarget();
   void PublishState();
+  mojom::ComposerModePolicyPtr ReadModePolicy(content::WebContents& tab);
+  void ApplyModePolicy();
   void InvalidateContext();
   void UpdateGoChrome(bool new_document = false);
   void PublishGoChrome(mojom::ComposerGoChromePtr chrome);
@@ -377,7 +387,9 @@ class ComposerDocument final
   void PasteAndGo(base::UnguessableToken target, std::u16string text);
   void DragGoSite(const std::string& presentation) override;
   void SetDockAtTop(bool at_top) override;
-  void SetMode(mojom::ComposerMode mode, mojom::ComposerMotion motion) override;
+  void SetMode(mojom::ComposerMode mode,
+               mojom::ComposerMotion motion,
+               const std::optional<std::string>& tab_revision) override;
   void ReportGoAnchors(
       const std::string& presentation,
       std::vector<mojom::ComposerGoAnchorPtr> anchors) override;
@@ -432,6 +444,8 @@ class ComposerDocument final
   void OnNoAiChanged(base::WeakPtr<content::WebContents> contents);
 
   mojom::ComposerMode mode_ = mojom::ComposerMode::kGo;
+  content::WeakDocumentPtr studio_mode_document_;
+  std::optional<int64_t> pending_mode_navigation_;
   mojom::ComposerMotion motion_ = mojom::ComposerMotion::kStill;
   uint64_t generation_ = 0;
   base::UnguessableToken context_token_ = base::UnguessableToken::Create();
@@ -598,6 +612,55 @@ bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
   return true;
 }
 
+mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
+    content::WebContents& tab) {
+  auto* session = CurrentSession();
+  if (!BUILDFLAG(IS_MAC) || !session || session->IsPanel() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanVibeDevModePolicy)) {
+    return nullptr;
+  }
+  using Mode = mojom::ComposerMode;
+  auto* frame = tab.GetPrimaryMainFrame();
+  if (pending_mode_navigation_ || tab.GetController().GetPendingEntry() ||
+      !frame || !frame->IsActive() || frame->IsErrorDocument()) {
+    return mojom::ComposerModePolicy::New(
+        std::vector{Mode::kGo}, Mode::kGo, mode_, false);
+  }
+  const auto& url = frame->GetLastCommittedURL();
+  if (frame->GetWebUI() && chrome::IsPackagedMagicanUiUrl(url) &&
+      url.path() == "/vibe") {
+    return mojom::ComposerModePolicy::New(
+        std::vector{Mode::kGo, Mode::kDev}, Mode::kDev, mode_, true);
+  }
+  return mojom::ComposerModePolicy::New(
+      std::vector{Mode::kGo, Mode::kDo, Mode::kTeach, Mode::kDev}, Mode::kGo,
+      mode_, false);
+}
+
+void ComposerDocument::ApplyModePolicy() {
+  auto* tab = ActiveTab();
+  auto policy = tab ? ReadModePolicy(*tab) : nullptr;
+  if (!policy) {
+    studio_mode_document_ = {};
+    return;
+  }
+  bool entered_studio = false;
+  if (policy->is_studio) {
+    auto* frame = tab->GetPrimaryMainFrame();
+    entered_studio =
+        studio_mode_document_.AsRenderFrameHostIfValid() != frame;
+    studio_mode_document_ = frame->GetWeakDocumentPtr();
+  } else {
+    studio_mode_document_ = {};
+  }
+  if (entered_studio || !ModeAllowed(*policy, mode_)) {
+    if (mode_ != policy->default_mode) {
+      EndGoEdit();
+      mode_ = policy->default_mode;
+    }
+  }
+}
+
 mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
   auto* tab = ActiveTab();
   if (!tab) {
@@ -645,7 +708,8 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       chrome::CanReload(session->browser.get()),
       panel_room && panel_room->opens_above, std::move(committed_app_url),
       !session->IsPanel() && CanSharePageContext(*tab) &&
-          CanCaptureThreadBinding(*tab));
+          CanCaptureThreadBinding(*tab),
+      ReadModePolicy(*tab));
 }
 
 void ComposerDocument::CaptureThreadTab(bool follow,
@@ -879,6 +943,7 @@ void ComposerDocument::GetState(GetStateCallback reply) {
 
 void ComposerDocument::PublishState() {
   if (CurrentSession()) {
+    ApplyModePolicy();
     client_->OnTabState(ReadState());
     UpdateGoChrome();
     PublishToolbarMode();
@@ -889,6 +954,8 @@ void ComposerDocument::WatchActiveTab() {
   auto* tab = ActiveTab();
   if (web_contents() != tab) {
     Observe(tab);
+    pending_mode_navigation_.reset();
+    studio_mode_document_ = {};
     InvalidateContext();
   }
   PublishState();
@@ -1217,14 +1284,24 @@ void ComposerDocument::SetDockAtTop(bool at_top) {
   }
 }
 
-void ComposerDocument::SetMode(mojom::ComposerMode mode,
-                               mojom::ComposerMotion motion) {
+void ComposerDocument::SetMode(
+    mojom::ComposerMode mode,
+    mojom::ComposerMotion motion,
+    const std::optional<std::string>& tab_revision) {
   auto* session = CurrentSession();
   if (!session) {
     return;
   }
   if (!session->go_chrome) {
     return;
+  }
+  if (auto* tab = ActiveTab()) {
+    if (const auto policy = ReadModePolicy(*tab)) {
+      if (!tab_revision || *tab_revision != tab_revision_.ToString() ||
+          !ModeAllowed(*policy, mode)) {
+        return;
+      }
+    }
   }
   const bool first_mode = !std::exchange(mode_seen_, true);
   if (first_mode) {
@@ -1728,6 +1805,9 @@ void ComposerDocument::OnTabStripModelDestroyed(TabStripModel* model) {
 void ComposerDocument::DidStartNavigation(
     content::NavigationHandle* navigation) {
   if (navigation->IsInPrimaryMainFrame()) {
+    if (!navigation->IsSameDocument()) {
+      pending_mode_navigation_ = navigation->GetNavigationId();
+    }
     InvalidateContext();
     PublishState();
   }
@@ -1736,6 +1816,9 @@ void ComposerDocument::DidStartNavigation(
 void ComposerDocument::DidFinishNavigation(
     content::NavigationHandle* navigation) {
   if (navigation->IsInPrimaryMainFrame()) {
+    if (pending_mode_navigation_ == navigation->GetNavigationId()) {
+      pending_mode_navigation_.reset();
+    }
     if (navigation->HasCommitted()) {
       InvalidateContext();
     }
