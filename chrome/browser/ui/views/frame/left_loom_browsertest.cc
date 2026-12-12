@@ -317,8 +317,10 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     EXPECT_EQ(toolbar.bottom(), strip.y());
     EXPECT_EQ(window.bottom(), rail.bottom());
     EXPECT_EQ(window.bottom(), strip.bottom());
-    EXPECT_GE(rail.x(), strip.right() + 8);
-    EXPECT_GE(toolbar.x(), rail.right());
+    EXPECT_GE(rail.x(), strip.right() + LeftLoomCoordinator::kCompanionRailGap);
+    EXPECT_GE(toolbar.x(), rail.right() + LeftLoomCoordinator::kCompanionRailGap);
+    EXPECT_GE(browser_view()->GetContentsView()->GetBoundsInScreen().x(),
+              rail.right() + LeftLoomCoordinator::kCompanionRailGap);
   };
 
   controller->RequestCollapse(false);

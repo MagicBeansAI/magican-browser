@@ -112,7 +112,7 @@ bool LeftLoomCoordinator::IsLoomDocked() const {
 }
 
 int LeftLoomCoordinator::PageBudgetForFoldedRails(int folded_tabs_width) const {
-  return kPreferredPageWidth + kFoldedWidth +
+  return kPreferredPageWidth + kFoldedWidth + kCompanionRailGap +
          (tabs_enabled_ ? folded_tabs_width + kCompanionRailGap : 0);
 }
 
