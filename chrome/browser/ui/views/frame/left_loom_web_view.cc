@@ -28,6 +28,7 @@
 #include "base/strings/escape.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
@@ -106,6 +107,15 @@ constexpr char kLoomUrl[] = "chrome-untrusted://magican-app/loom?left-loom=1";
 bool IsLoomDocument(const GURL& url) {
   return chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/loom" &&
          url.query() == "left-loom=1";
+}
+
+// A Loom conversation or room id, as the engine writes them.
+bool IsLoomRoomId(const std::string& id) {
+  return id.size() <= 128 &&
+         std::ranges::all_of(id, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '.' || c == '_' ||
+                  c == ':' || c == '-';
+         });
 }
 
 bool CanOpenInBrowser(const GURL& url) {
@@ -1234,6 +1244,35 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
                                        browser);
 #endif
   return view;
+}
+
+bool FocusLeftLoomRoom(views::WebView& view,
+                       const std::string& session,
+                       const std::string& thread) {
+  auto* contents = view.web_contents();
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!frame || !frame->IsRenderFrameLive() ||
+      !IsLoomDocument(frame->GetLastCommittedURL()) || !IsLoomRoomId(session) ||
+      !IsLoomRoomId(thread)) {
+    return false;
+  }
+  if (session.empty() && thread.empty()) {
+    return true;  // Just the rail, no room to focus.
+  }
+  static int sequence = 0;
+  const auto json = base::WriteJson(base::DictValue()
+                                        .Set("session", session)
+                                        .Set("thread", thread)
+                                        .Set("seq", ++sequence));
+  if (!json) {
+    return false;
+  }
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16(
+          "document.documentElement.dataset.magicanLoomFocusRoom = " +
+          base::GetQuotedJSONString(*json) + ";"),
+      {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  return true;
 }
 
 void LoadLeftLoomDocument(views::WebView& view) {

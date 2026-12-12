@@ -41,6 +41,15 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
     BrowserView& browser_view,
     base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event);
 
+// Tells the hosted Loom document which conversation (`session`) or room
+// (`thread`) to focus; both empty only reveals the rail. Ids are checked here;
+// false when the rail is not the live Loom document or an id is malformed. The page reads
+// `data-magican-loom-focus-room` ({session, thread, seq}); `seq` makes a repeat
+// of the same room a new change.
+bool FocusLeftLoomRoom(views::WebView& view,
+                       const std::string& session,
+                       const std::string& thread);
+
 void LoadLeftLoomDocument(views::WebView& view);
 void ResetLeftLoomDocument(views::WebView& view);
 void SetLeftLoomDocumentDockState(views::WebView& view,

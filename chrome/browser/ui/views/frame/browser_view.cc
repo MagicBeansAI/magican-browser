@@ -2469,6 +2469,14 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
   return LeftLoomFocusResult::kShown;
 }
 
+bool BrowserView::OpenLoomRoom(const std::string& session,
+                               const std::string& thread) {
+  if (FocusLeftLoom() != LeftLoomFocusResult::kShown || !left_loom_rail_) {
+    return false;
+  }
+  return magican::FocusLeftLoomRoom(*left_loom_rail_, session, thread);
+}
+
 // static
 bool BrowserView::ShouldUseLoomFallback(LeftLoomFocusResult result) {
   return result == LeftLoomFocusResult::kHostUnavailable;

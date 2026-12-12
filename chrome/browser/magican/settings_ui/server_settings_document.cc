@@ -21,6 +21,7 @@
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
+#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -173,6 +174,33 @@ bool ResumeWelcomeFromSetupSurface(content::RenderFrameHost& frame) {
   return welcome::ResumePackagedWelcomeWindow(
       *Profile::FromBrowserContext(frame.GetBrowserContext()));
 }
+
+// A packaged app page in the window's active tab asks the native Left Loom rail
+// to open on a conversation or room (the standalone /loom handing over to the
+// rail). No gesture is required, because the page asks as it loads, so the
+// request is limited to the active tab of an active normal window, never the
+// rail itself, and the window decides whether it has a rail to show.
+bool OpenLoomRoomFromPage(content::RenderFrameHost& frame,
+                          const std::string& session,
+                          const std::string& thread) {
+  const GURL& url = frame.GetLastCommittedURL();
+  if (!IsActiveRegularPrimaryFrame(frame) || !chrome::IsPackagedMagicanUiUrl(url) ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(url) ||
+      (url.path() == "/loom" && url.query() == "left-loom=1")) {
+    return false;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* browser =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      browser->IsDeleteScheduled() || !browser->GetWindow() ||
+      !browser->GetWindow()->IsActive() || !browser->GetTabStripModel() ||
+      browser->GetTabStripModel()->GetActiveWebContents() != contents) {
+    return false;
+  }
+  auto* window = BrowserWindow::FindBrowserWindowWithWebContents(contents);
+  return window && window->OpenLoomRoom(session, thread);
+}
 #endif
 
 class ServerSettingsDocument final
@@ -268,6 +296,17 @@ class ServerSettingsDocument final
                 std::move(reply).Run(base::DictValue().Set("ok", accepted));
               },
               std::move(finish)));
+      return;
+    }
+    if (command == "openLoomRoom") {
+      const auto* session = args->FindString("session");
+      const auto* thread = args->FindString("thread");
+      const bool shaped = args->size() == (session ? 1u : 0u) + (thread ? 1u : 0u);
+      const bool opened =
+          shaped && OpenLoomRoomFromPage(render_frame_host(),
+                                         session ? *session : std::string(),
+                                         thread ? *thread : std::string());
+      std::move(finish).Run(base::DictValue().Set("ok", opened));
       return;
     }
     if (command == "feedReplyConversation" || command == "feedQuickStart") {
