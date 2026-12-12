@@ -39,6 +39,10 @@ enum ComposerFocusReason {
   kDictateStop,
   kToggleVoice,
   kTogglePanelMic,
+  // The native panel has closed, but its draft remains available to resume.
+  kPanelHidden,
+  // Fold Quick Chat while keeping the native panel and draft open.
+  kFoldQuickChat,
 };
 
 struct ComposerPanelRoom {
@@ -186,6 +190,10 @@ interface ComposerClient {
   OnLoomConversation(string request_id, string kind, string id,
                      string tab_revision, string principal, string workspace,
                      int64 expires_at_ms);
+  // A fixed draft selected in the owning Feed. FinishFeedConversation
+  // acknowledges the floor handoff.
+  OnFeedQuickStart(string request_id, ComposerMode mode, string tab_revision,
+                  string principal, string workspace, int64 expires_at_ms);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged

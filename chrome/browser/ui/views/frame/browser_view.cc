@@ -188,6 +188,7 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/everyday_magic/em_tab_helper.h"
 #include "chrome/browser/ui/read_anything/read_anything_entry_point_controller.h"
 #include "chrome/browser/ui/views/frame/composer_bar_view.h"
@@ -236,6 +237,7 @@
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
@@ -779,12 +781,13 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
     focus_before_peek_.SetView(view_->GetFocusManager()->GetFocusedView());
   }
 
-  void OpenLoomPeek() {
-    if (!view_->left_loom_rail_->GetVisible() ||
-        view_->left_loom_rail_->width() !=
-            magican::LeftLoomCoordinator::kFoldedWidth ||
+  bool OpenLoomPeek(bool allow_unreserved = false) {
+    const auto& rail = *view_->left_loom_rail_;
+    if ((!rail.GetVisible() && !allow_unreserved) ||
+        (rail.GetVisible() &&
+         rail.width() != magican::LeftLoomCoordinator::kFoldedWidth) ||
         view_->left_loom_coordinator_->IsThreadOnLeft()) {
-      return;
+      return false;
     }
     if (auto* tabs = view_->vertical_tab_strip_region_view_.get();
         tabs && tabs->GetVisible()) {
@@ -795,6 +798,7 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
     }
     RememberPeekFocus();
     SetPeek(true);
+    return true;
   }
 
   bool Dismiss(bool restore_focus, bool for_dock_change = false) {
@@ -1317,8 +1321,51 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
   if (GetIsNormalType() && GetProfile()->IsRegularProfile() &&
       !GetProfile()->IsOffTheRecord() &&
       base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
+    const auto* init = BrowserInitState::From(&*browser_);
+    const bool profile_publishers_allowed =
+        init && !init->RequiresMagicanWorkspaceSession();
     notifiers_ = AddChildView(
-        std::make_unique<magican::MagicanNotifiersView>(GetProfile()));
+        std::make_unique<magican::MagicanNotifiersView>(
+            GetProfile(), profile_publishers_allowed));
+    notifiers_->SetEarControls(
+        base::BindRepeating(
+            [](base::WeakPtr<BrowserView> view,
+               magican::mojom::NotifiersEarLoudness loudness) {
+              auto* contents = view ? view->GetActiveWebContents() : nullptr;
+              auto* helper = view ? view->ActiveNotifiersEar() : nullptr;
+              if (!contents || contents->GetController().GetPendingEntry() ||
+                  !helper || !helper->IsListening()) {
+                return;
+              }
+              auto* service = magican::em::EmProfileService::Get(view->GetProfile());
+              if (!service) {
+                return;
+              }
+              using Dial = magican::mojom::NotifiersEarLoudness;
+              using Loudness = magican::em::Loudness;
+              switch (loudness) {
+                case Dial::kQuiet:
+                  service->SetSelectionLoudness(Loudness::kQuiet);
+                  break;
+                case Dial::kGraded:
+                  service->SetSelectionLoudness(Loudness::kGraded);
+                  break;
+                case Dial::kBold:
+                  service->SetSelectionLoudness(Loudness::kBold);
+                  break;
+              }
+            },
+            weak_ptr_factory_.GetWeakPtr()),
+        base::BindRepeating(
+            [](base::WeakPtr<BrowserView> view) {
+              auto* contents = view ? view->GetActiveWebContents() : nullptr;
+              if (contents && !contents->GetController().GetPendingEntry()) {
+                if (auto* helper = view->ActiveNotifiersEar()) {
+                  helper->PauseListening();
+                }
+              }
+            },
+            weak_ptr_factory_.GetWeakPtr()));
     notifiers_->SetOpenReaderCallback(base::BindRepeating(
         [](base::WeakPtr<BrowserView> view) {
           if (!view || !view->GetWidget() || !view->GetWidget()->IsActive()) {
@@ -1338,14 +1385,6 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
               view->browser()->IsDeleteScheduled()) {
             return false;
           }
-#if BUILDFLAG(IS_MAC)
-          // Detached Notifiers cannot borrow the profile session from a scoped
-          // workspace window. Wait for its document custody to be attached.
-          if (magican::startup::RequiresWorkspaceWindowSession(
-                  *view->browser())) {
-            return false;
-          }
-#endif
           return chrome::AddSelectedTabWithURL(view->browser(), destination,
                                                ui::PAGE_TRANSITION_LINK) !=
                  nullptr;
@@ -1622,6 +1661,12 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
 }
 
 BrowserView::~BrowserView() {
+#if BUILDFLAG(IS_MAC)
+  if (magican_startup_listener_) {
+    magican::startup::GetStartupSession().RemoveListener(
+        magican_startup_listener_);
+  }
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   notifiers_capture_subscription_ = {};
   notifiers_ = nullptr;
@@ -2157,8 +2202,14 @@ void BrowserView::OnVerticalTabStripModeChanged(
 
 void BrowserView::OnLeftLoomDocumentEvent(
     magican::LeftLoomDocumentEvent event) {
+#if BUILDFLAG(IS_MAC)
+  if (magican_account_chrome_hidden_) {
+    return;
+  }
+#endif
   using Event = magican::LeftLoomDocumentEvent;
   using Loom = magican::LeftLoomCoordinator;
+  const bool had_ready_loom = HasReadyLeftLoom();
   auto* controller = tabs::VerticalTabStripStateController::From(browser_);
   switch (event) {
     case Event::kLiteDisplayMode:
@@ -2250,6 +2301,11 @@ void BrowserView::OnLeftLoomDocumentEvent(
     }
   }
   UpdateLeftLoomTabCollapse();
+  if (had_ready_loom != HasReadyLeftLoom()) {
+    if (auto* bar = GetLocationBarView()) {
+      bar->InvalidateLayout();
+    }
+  }
   InvalidateLayout();
 }
 
@@ -2377,7 +2433,25 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
     return LeftLoomFocusResult::kCannotShowNow;
   }
   if (!IsLeftLoomRailReserved()) {
-    return LeftLoomFocusResult::kNoReservedRail;
+    if (left_loom_coordinator_->IsLoomPeeking() &&
+        left_loom_rail_->GetVisible()) {
+      left_loom_rail_->RequestFocus();
+      return LeftLoomFocusResult::kShown;
+    }
+    auto* widget = GetWidget();
+    if (IsFullscreen() || !widget || !left_loom_input_ ||
+        !left_loom_input_->OpenLoomPeek(/*allow_unreserved=*/true)) {
+      return LeftLoomFocusResult::kCannotShowNow;
+    }
+    // Apply the first overlay frame before requesting keyboard focus on a
+    // WebView that was hidden because it had no reservation.
+    widget->LayoutRootViewIfNecessary();
+    if (!left_loom_rail_->GetVisible()) {
+      left_loom_input_->Dismiss(/*restore_focus=*/false);
+      return LeftLoomFocusResult::kCannotShowNow;
+    }
+    left_loom_rail_->RequestFocus();
+    return LeftLoomFocusResult::kShown;
   }
   if (IsMagicanPanelOnLeft() && left_loom_move_panel_->GetVisible()) {
     left_loom_move_panel_->RequestFocus();
@@ -2397,8 +2471,7 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
 
 // static
 bool BrowserView::ShouldUseLoomFallback(LeftLoomFocusResult result) {
-  return result == LeftLoomFocusResult::kHostUnavailable ||
-         result == LeftLoomFocusResult::kNoReservedRail;
+  return result == LeftLoomFocusResult::kHostUnavailable;
 }
 
 bool BrowserView::CanReplyFromComposer(
@@ -2414,8 +2487,13 @@ bool BrowserView::CanReplyFromComposer(
 bool BrowserView::IsLeftLoomRailReserved() const {
   // A loading placeholder reserves geometry only. Callers can still offer
   // their fallback controls until the Loom document is available.
-  return left_loom_rail_ && left_loom_coordinator_->loom_available() &&
+  return HasReadyLeftLoom() && left_loom_coordinator_->has_reserved_width() &&
          left_loom_rail_->GetVisible();
+}
+
+bool BrowserView::HasReadyLeftLoom() const {
+  return left_loom_rail_ && left_loom_coordinator_ &&
+         left_loom_coordinator_->loom_available();
 }
 
 void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
@@ -3604,18 +3682,28 @@ void BrowserView::UpdateComposerDock() {
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-void BrowserView::WatchNotifiersCapture() {
-  notifiers_capture_subscription_ = {};
-  if (!notifiers_) {
-    return;
+magican::em::EmTabHelper* BrowserView::ActiveNotifiersEar() const {
+  if (!notifiers_ || !notifiers_->profile_publishers_allowed()) {
+    return nullptr;
   }
   auto* active = browser_->GetTabStripModel()->GetActiveTab();
   auto* features = active ? active->GetTabFeatures() : nullptr;
-  auto* helper = features ? features->magican_em_tab_helper() : nullptr;
-  if (helper) {
-    notifiers_capture_subscription_ = helper->ObserveListening(
-        base::BindRepeating(&BrowserView::UpdateNotifiersCapture,
-                            weak_ptr_factory_.GetWeakPtr()));
+  return features ? features->magican_em_tab_helper() : nullptr;
+}
+
+void BrowserView::WatchNotifiersCapture() {
+  notifiers_capture_subscription_ = {};
+  notifiers_ear_prefs_subscription_ = {};
+  if (!notifiers_) {
+    return;
+  }
+  if (auto* helper = ActiveNotifiersEar()) {
+    auto update = base::BindRepeating(&BrowserView::UpdateNotifiersCapture,
+                                     weak_ptr_factory_.GetWeakPtr());
+    notifiers_capture_subscription_ = helper->ObserveListening(update);
+    if (auto* service = magican::em::EmProfileService::Get(GetProfile())) {
+      notifiers_ear_prefs_subscription_ = service->AddListener(update);
+    }
   }
   UpdateNotifiersCapture();
 }
@@ -3624,22 +3712,57 @@ void BrowserView::UpdateNotifiersCapture() {
   if (!notifiers_) {
     return;
   }
-#if BUILDFLAG(IS_MAC)
-  if (magican::startup::RequiresWorkspaceWindowSession(*browser_)) {
+  auto* helper = ActiveNotifiersEar();
+  auto* service = helper && helper->IsListening()
+                      ? magican::em::EmProfileService::Get(GetProfile())
+                      : nullptr;
+  using Dial = magican::mojom::NotifiersEarLoudness;
+  // The helper is the active tab's, so a listening Ear is on the tab the person
+  // is looking at. A scoped window has no helper here and reads as stopped.
+  using Capture = magican::mojom::NotifiersCaptureState;
+  switch (helper ? helper->CaptureState(/*active_tab=*/true)
+                 : magican::em::TabCaptureState::kStopped) {
+    case magican::em::TabCaptureState::kStopped:
+      notifiers_->SetEarCaptureState(Capture::kStopped);
+      break;
+    case magican::em::TabCaptureState::kRecording:
+      notifiers_->SetEarCaptureState(Capture::kRecording);
+      break;
+    case magican::em::TabCaptureState::kOwnTab:
+      notifiers_->SetEarCaptureState(Capture::kOwnTab);
+      break;
+    case magican::em::TabCaptureState::kPaused:
+      notifiers_->SetEarCaptureState(Capture::kPaused);
+      break;
+  }
+  if (!service) {
     notifiers_->SetEarListening(false);
     return;
   }
-#endif
-  auto* active = browser_->GetTabStripModel()->GetActiveTab();
-  auto* features = active ? active->GetTabFeatures() : nullptr;
-  auto* helper = features ? features->magican_em_tab_helper() : nullptr;
-  notifiers_->SetEarListening(helper && helper->IsListening());
+  switch (service->selection_loudness()) {
+    case magican::em::Loudness::kQuiet:
+      notifiers_->SetEarListening(true, Dial::kQuiet);
+      break;
+    case magican::em::Loudness::kGraded:
+      notifiers_->SetEarListening(true, Dial::kGraded);
+      break;
+    case magican::em::Loudness::kBold:
+      notifiers_->SetEarListening(true, Dial::kBold);
+      break;
+  }
 }
 
 void BrowserView::UpdateNotifiersLayout() {
   if (!notifiers_ || !initialized_) {
     return;
   }
+#if BUILDFLAG(IS_MAC)
+  if (magican_account_chrome_hidden_) {
+    notifiers_->SetPageArea(gfx::Rect(), height(), /*presentation=*/true);
+    notifiers_->SetVisible(false);
+    return;
+  }
+#endif
   if (!notifiers_capture_subscription_) {
     WatchNotifiersCapture();
   }
@@ -3658,7 +3781,9 @@ void BrowserView::UpdateNotifiersLayout() {
 #endif
 
 bool BrowserView::HasNotifiersOverlay() const {
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_MAC)
+  return notifiers_ && !magican_account_chrome_hidden_;
+#elif BUILDFLAG(IS_LINUX)
   return notifiers_ != nullptr;
 #else
   return false;
@@ -3667,7 +3792,7 @@ bool BrowserView::HasNotifiersOverlay() const {
 
 bool BrowserView::OpenThisPageNotifiers(const gfx::Rect& anchor_in_screen) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (notifiers_ && !anchor_in_screen.IsEmpty()) {
+  if (HasNotifiersOverlay() && !anchor_in_screen.IsEmpty()) {
     const gfx::Point anchor = views::View::ConvertPointFromScreen(
         notifiers_, anchor_in_screen.CenterPoint());
     return notifiers_->SendCommand(
@@ -4354,6 +4479,10 @@ void BrowserView::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (notifiers_ && navigation_handle->IsInPrimaryMainFrame()) {
+    // A pause belongs to the document it was made on. Read the Ear again
+    // first, so the geometry InvalidatePage sends does not carry a pause the
+    // new document never had.
+    UpdateNotifiersCapture();
     notifiers_->InvalidatePage();
   }
 #endif
@@ -6367,13 +6496,15 @@ void BrowserView::Layout(PassKey) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   LayoutComposerSplit();
   UpdateNotifiersLayout();
-  if (composer_bar_ && composer_bar_->GetVisible() && toolbar_ &&
-      !composer_bar_->bounds().IsEmpty()) {
-    if (auto* location = toolbar_->location_bar_view()) {
+  if (auto* location = toolbar_ ? toolbar_->location_bar_view() : nullptr) {
+    std::optional<int> axis;
+    if (composer_bar_ && composer_bar_->GetVisible() &&
+        !composer_split_destination_.IsEmpty()) {
       gfx::Rect destination = composer_split_destination_;
       views::View::ConvertRectToScreen(this, &destination);
-      location->SetComposerPageAxis(destination.CenterPoint().x());
+      axis = destination.CenterPoint().x();
     }
+    location->SetComposerPageAxis(axis);
   }
   if (!composer_address_start_.IsEmpty()) {
     StartComposerAddressTravel();
@@ -6712,9 +6843,76 @@ void BrowserView::AddedToWidget() {
 #endif
   if (left_loom_rail_) {
     left_loom_input_ = std::make_unique<LeftLoomInput>(*this);
+  }
+#if BUILDFLAG(IS_MAC)
+  if ((notifiers_ || left_loom_rail_) && !magican_startup_listener_) {
+    magican_startup_listener_ =
+        magican::startup::GetStartupSession().AddListener(base::BindRepeating(
+            &BrowserView::OnMagicanStartupStateChanged,
+            weak_ptr_factory_.GetWeakPtr()));
+    UpdateMagicanAccountChrome();
+  }
+  if (magican_account_chrome_hidden_) {
+    return;
+  }
+#endif
+  if (left_loom_rail_) {
     magican::LoadLeftLoomDocument(*left_loom_rail_);
   }
 }
+
+#if BUILDFLAG(IS_MAC)
+void BrowserView::OnMagicanStartupStateChanged(uintptr_t profile_key,
+                                              bool /*auth_lost*/) {
+  if (profile_key != reinterpret_cast<uintptr_t>(GetProfile())) {
+    return;
+  }
+  // A credential can be retired by a native command on an embedded document.
+  // Do not destroy that document within its own Mojo dispatch.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&BrowserView::UpdateMagicanAccountChrome,
+                                weak_ptr_factory_.GetWeakPtr()));
+}
+
+void BrowserView::UpdateMagicanAccountChrome() {
+  if (!initialized_ || suppress_layout_for_teardown_) {
+    return;
+  }
+  auto& startup = magican::startup::GetStartupSession();
+  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
+  using State = magican::startup::StartupSession::AcquisitionState;
+  const State state = startup.acquisition_state(key);
+  const bool hidden =
+      !magican::startup::RequiresWorkspaceWindowSession(*browser_) &&
+      startup.RequiresNativeCustody(key) && !startup.VerifiedScope(key) &&
+      (state == State::kSignIn || state == State::kSignInAgain);
+  if (magican_account_chrome_hidden_ == hidden) {
+    return;
+  }
+  magican_account_chrome_hidden_ = hidden;
+  if (left_loom_rail_) {
+    if (hidden) {
+      if (left_loom_input_) {
+        left_loom_input_->Dismiss(/*restore_focus=*/false);
+      }
+      magican::ResetLeftLoomDocument(*left_loom_rail_);
+      auto* controller = tabs::VerticalTabStripStateController::From(browser_);
+      left_loom_coordinator_->SetLoomLoading(false);
+      left_loom_coordinator_->SetLoomAvailable(
+          false, controller && controller->GetPreferredCollapsed());
+      left_loom_dock_chosen_ = false;
+      UpdateLeftLoomTabCollapse();
+    } else {
+      magican::LoadLeftLoomDocument(*left_loom_rail_);
+    }
+  }
+  if (notifiers_) {
+    notifiers_->InvalidatePage();
+    UpdateNotifiersLayout();
+  }
+  InvalidateLayout();
+}
+#endif
 
 void BrowserView::RemovedFromWidget() {
   CHECK(GetFocusManager());

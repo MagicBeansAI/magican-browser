@@ -311,6 +311,10 @@ void EmTabHelper::RetireForeground() {
 
 void EmTabHelper::Recheck() {
   WatchFrame();
+  if (IsListeningPaused()) {
+    Disarm();
+    return;
+  }
   if (!service_ || !service_->CaptureEnabled()) {
     // Off, in flight, and auth loss drop the queue in the service. Keep the
     // tab id so a settings re-read does not mint a new document. A missing
@@ -659,14 +663,33 @@ bool EmTabHelper::IsListening() const {
   return AcceptingReports();
 }
 
+void EmTabHelper::PauseListening() {
+  if (!IsListening()) {
+    return;
+  }
+  paused_document_ =
+      web_contents()->GetPrimaryMainFrame()->GetWeakDocumentPtr();
+  RetireForeground();
+}
+
+TabCaptureState EmTabHelper::CaptureState(bool active_tab) const {
+  return DeriveTabCaptureState(IsListening(), IsListeningPaused(), active_tab);
+}
+
+bool EmTabHelper::IsListeningPaused() const {
+  auto* paused = paused_document_.AsRenderFrameHostIfValid();
+  return paused && web_contents() &&
+         paused == web_contents()->GetPrimaryMainFrame();
+}
+
 base::CallbackListSubscription EmTabHelper::ObserveListening(
     base::RepeatingClosure cb) {
   return listening_observers_.Add(std::move(cb));
 }
 
 bool EmTabHelper::AcceptingReports() const {
-  if (!armed_ || !has_identity_ || !service_ || !service_->CaptureEnabled() ||
-      !InActivePane()) {
+  if (IsListeningPaused() || !armed_ || !has_identity_ || !service_ ||
+      !service_->CaptureEnabled() || !InActivePane()) {
     return false;
   }
   content::WebContents* contents = web_contents();
@@ -840,7 +863,7 @@ void EmTabHelper::OnVisibilityChanged(content::Visibility visibility) {
 void EmTabHelper::OnInputEvent(const content::RenderWidgetHost& host,
                                const blink::WebInputEvent& event,
                                input::InputEventSource source) {
-  if (&host != watched_ || !service_ || !InActivePane()) {
+  if (&host != watched_ || !service_ || !InActivePane() || IsListeningPaused()) {
     return;
   }
   // kBrowser is the process that dispatched the event, not proof a person
@@ -1017,9 +1040,9 @@ bool EmTabHelper::PageStillEligible(int generation,
   // The activated pane, the active window, and visibility are checked again
   // here so a body queued while the page was showing does not upload after
   // it is occluded.
-  if (!has_identity_ || !service_ || generation != generation_ ||
-      document_key.empty() || document_key != document_key_ ||
-      !InActivePane()) {
+  if (IsListeningPaused() || !has_identity_ || !service_ ||
+      generation != generation_ || document_key.empty() ||
+      document_key != document_key_ || !InActivePane()) {
     return false;
   }
   content::WebContents* contents = web_contents();

@@ -96,7 +96,7 @@ class TabTrayButton : public views::LabelButton {
 // kDurHalo and slows after kHaloSlowAfter. A saved Still snaps the hand-off
 // and draws the halo as a solid ring. A saved Full or Calm keeps the
 // hand-off, and a saved Full keeps the pulse, even when the OS asks for
-// reduced motion. Battery saver draws a solid ring. With no saved level,
+// reduced motion. Battery saver does not change the level. With no saved level,
 // OS reduced motion snaps the hand-off and stills the halo. In RTL the dot
 // leads on the right. Only opacity and scale animate, and nothing runs
 // while the chip is settled and not Needs you.
@@ -201,9 +201,8 @@ class WheelChipView : public views::View,
                  const gfx::RectF& shape,
                  float inset) const;
 
-  // Battery saver is always still. A pushed Still is still. A pushed Full
-  // or Calm keeps the pulse. With no pushed level, OS reduced motion is
-  // still.
+  // A pushed Still is still. A pushed Full or Calm keeps the pulse. With no
+  // pushed level, OS reduced motion is still.
   bool HaloIsStill() const;
 
   // kDurHandoff through the saved level, or Dur() when none was pushed.

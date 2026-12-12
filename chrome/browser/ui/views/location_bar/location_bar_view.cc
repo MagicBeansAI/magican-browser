@@ -1086,8 +1086,11 @@ void LocationBarView::SetComposerTopRow(
                 auto* frame =
                     contents ? contents->GetPrimaryMainFrame() : nullptr;
                 if (frame && bar->composer_glance_->IsDrawn() &&
+                    !contents->GetController().GetPendingEntry() &&
                     frame == bar->composer_glance_target_
-                                 .AsRenderFrameHostIfValid()) {
+                                 .AsRenderFrameHostIfValid() &&
+                    frame->GetLastCommittedURL().spec() ==
+                        bar->composer_glance_url_) {
                   activate.Run(index);
                 }
               },
@@ -1129,9 +1132,13 @@ void LocationBarView::SetComposerTopRow(
   }
 }
 
-void LocationBarView::SetComposerPageAxis(int screen_x) {
-  const int axis = GetMirroredXInView(
-      views::View::ConvertPointFromScreen(this, gfx::Point(screen_x, 0)).x());
+void LocationBarView::SetComposerPageAxis(std::optional<int> screen_x) {
+  std::optional<int> axis;
+  if (screen_x) {
+    axis = GetMirroredXInView(views::View::ConvertPointFromScreen(
+                                  this, gfx::Point(*screen_x, 0))
+                                  .x());
+  }
   if (composer_page_axis_ != axis) {
     composer_page_axis_ = axis;
     if (composer_active_) {
@@ -1465,9 +1472,9 @@ void LocationBarView::Layout(PassKey) {
     const auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_);
     doors_button_->SetVisible(
         !ShouldShowKeywordBubble() &&
-        (!browser_view || !browser_view->IsLeftLoomRailReserved()));
+        (!browser_view || !browser_view->HasReadyLeftLoom()));
     if (doors_button_->GetVisible()) {
-      // Doors is the fallback when a narrow window cannot reserve Loom.
+      // Doors remains available when there is no ready Loom document.
       leading_decorations.AddDecoration(
           vertical_padding, location_height, /*auto_collapse=*/false,
           /*max_fraction=*/0, /*intra_item_padding=*/0, icon_left,
@@ -1656,6 +1663,8 @@ void LocationBarView::Layout(PassKey) {
     auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
     composer_glance_target_ =
         frame ? frame->GetWeakDocumentPtr() : content::WeakDocumentPtr();
+    composer_glance_url_ =
+        frame ? frame->GetLastCommittedURL().spec() : std::string();
     const std::u16string title =
         contents ? base::CollapseWhitespace(contents->GetTitle(), false)
                        .substr(0, 100)

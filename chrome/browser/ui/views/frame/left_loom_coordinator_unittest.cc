@@ -187,6 +187,23 @@ TEST(LeftLoomCoordinatorTest, PeekPreservesReservedWidth) {
   EXPECT_EQ(coordinator.PaintedWidth(reserved, 840), reserved);
 }
 
+TEST(LeftLoomCoordinatorTest, ExplicitPeekPaintsWithoutReservingPageWidth) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/true);
+  EXPECT_EQ(coordinator.ReservedWidth(230, 200), 0);
+  EXPECT_EQ(coordinator.PaintedWidth(0, 230), 0);
+
+  coordinator.SetLoomPeeking(true);
+  EXPECT_EQ(coordinator.PaintedWidth(0, 230), 1);
+  coordinator.SetPeekProgress(1.0);
+  EXPECT_EQ(coordinator.PaintedWidth(0, 230), 230);
+  EXPECT_EQ(coordinator.ReservedWidth(230, 200), 0);
+
+  coordinator.SetLoomPeeking(false);
+  coordinator.SetPeekProgress(0.0);
+  EXPECT_EQ(coordinator.PaintedWidth(0, 230), 0);
+}
+
 TEST(LeftLoomCoordinatorTest, RestoresExplicitSelectionOnlyWhenAvailable) {
   LeftLoomCoordinator coordinator;
   EXPECT_FALSE(coordinator.RestoreDock("loom"));

@@ -268,6 +268,14 @@ void PinnedToolbarActionsModel::MaybeMigrateExistingPinnedStates() {
     UpdatePinnedState(kActionSidePanelShowMagican, true);
     pref_service_->SetBoolean(prefs::kMagicanThreadAutoPinnedMigration, true);
   }
+  // Magican: once the floor bar replaces the Thread button, unpin it once for
+  // profiles that already had it. A person who pins it again afterwards keeps
+  // it: the migration runs once.
+  if (toolbar::MagicanThreadButtonRetired() &&
+      !pref_service_->GetBoolean(prefs::kMagicanThreadRetiredMigration)) {
+    UpdatePinnedState(kActionSidePanelShowMagican, false);
+    pref_service_->SetBoolean(prefs::kMagicanThreadRetiredMigration, true);
+  }
 }
 
 const std::vector<actions::ActionId>&

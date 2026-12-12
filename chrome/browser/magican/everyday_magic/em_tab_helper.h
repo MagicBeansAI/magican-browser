@@ -18,6 +18,7 @@
 #include "base/process/kill.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "chrome/browser/magican/everyday_magic/em_capture_state.h"
 #include "chrome/browser/magican/everyday_magic/em_detectors.h"
 #include "chrome/browser/magican/everyday_magic/em_moment.h"
 #include "chrome/common/magican/em_page.mojom.h"
@@ -58,6 +59,11 @@ class EmTabHelper : public content::WebContentsObserver,
   ~EmTabHelper() override;
 
   bool IsListening() const;
+  void PauseListening();
+  // The Ear's state on this tab for the capture strip. `active_tab` is whether
+  // this is the window's active tab.
+  TabCaptureState CaptureState(bool active_tab) const;
+  bool IsListeningPaused() const;
   base::CallbackListSubscription ObserveListening(base::RepeatingClosure cb);
 
  private:
@@ -196,6 +202,7 @@ class EmTabHelper : public content::WebContentsObserver,
   content::GlobalRenderFrameHostId select_credit_frame_;
   content::GlobalRenderFrameHostId pending_selection_frame_;
   content::WeakDocumentPtr committed_document_;
+  content::WeakDocumentPtr paused_document_;
   content::WeakDocumentPtr select_credit_document_;
   content::WeakDocumentPtr scroll_credit_document_;
   content::WeakDocumentPtr presented_selection_document_;

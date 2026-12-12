@@ -1318,10 +1318,12 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     }
     const int available_width = params.visual_client_area.width() +
                                 (loom_beside_toolbar ? loom_page_inset : 0);
-    const int painted_width = views().left_loom_coordinator
-                                  ? views().left_loom_coordinator->PaintedWidth(
-                                        loom_width, available_width)
-                                  : loom_width;
+    const int painted_width =
+        views().left_loom_coordinator &&
+                layout_data_->window_state != WindowState::kFullscreen
+            ? views().left_loom_coordinator->PaintedWidth(loom_width,
+                                                           available_width)
+            : loom_width;
     const bool thread_on_left = views().left_loom_coordinator &&
                                 views().left_loom_coordinator->IsThreadOnLeft();
     const bool loom_ready = views().left_loom_coordinator &&
@@ -1331,7 +1333,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
                            : 0;
     const gfx::Rect bounds(area.x(), area.y(), painted_width,
                            area.height() - footer);
-    layout.AddChild(views().left_loom_rail, bounds, loom_width > 0);
+    layout.AddChild(views().left_loom_rail, bounds, painted_width > 0);
     if (IsParentedTo(views().left_loom_resize, views().browser_view)) {
       constexpr int kResizeHandleWidth = 6;
       const bool show_handle =
@@ -1771,6 +1773,10 @@ void BrowserViewTabbedLayoutImpl::DoPreLayoutComputations(
 
 void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
     const BrowserLayoutParams& params) {
+  if (views().left_loom_coordinator) {
+    views().left_loom_coordinator->SetReservedWidthForLayout(
+        layout_data_->horizontal_layout.left_loom_width);
+  }
   if (IsParentedToAndVisible(views().left_loom_rail, views().browser_view)) {
     const auto& loom = *views().left_loom_coordinator;
     const int visible_width = views().left_loom_rail->width();

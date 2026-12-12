@@ -4,6 +4,21 @@
 
 module magican.mojom;
 
+enum NotifiersEarLoudness {
+  kQuiet,
+  kGraded,
+  kBold,
+};
+
+// What the Ear is doing on the active tab. The composer's capture strip reads
+// it; the Ear helper owns the state and no one here records anything.
+enum NotifiersCaptureState {
+  kStopped,
+  kRecording,
+  kOwnTab,
+  kPaused,
+};
+
 struct NotifiersGeometry {
   uint32 revision;
   int32 width;
@@ -11,6 +26,10 @@ struct NotifiersGeometry {
   int32 max_dropdown_height;
   bool presentation;
   bool ear_listening;
+  NotifiersEarLoudness ear_loudness = kGraded;
+  // Bound or restoring Workspace windows cannot use the shared profile grant.
+  bool profile_publishers_allowed;
+  NotifiersCaptureState capture_state = kStopped;
 };
 
 enum NotifiersCommand {
@@ -31,4 +50,6 @@ interface NotifiersHost {
   OpenReader(uint32 revision);
   OpenPageInfo(uint32 revision);
   OpenAppPath(uint32 revision, string path);
+  SetEarLoudness(uint32 revision, NotifiersEarLoudness loudness);
+  PauseEar(uint32 revision);
 };

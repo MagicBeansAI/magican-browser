@@ -16,7 +16,6 @@
 #include "cc/paint/path_effect.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/window_occlusion_watcher.h"
-#include "chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/tabs/public/tab_interface.h"
@@ -183,11 +182,28 @@ void PaintTabOwnership(gfx::Canvas& canvas,
     paint.setPathEffect(nullptr);
   }
   if (tab.IsMagicanOwned() && !favicon_bounds.IsEmpty()) {
-    paint.setColor(tab.IsMagicanTabFinished()
-                       ? kMint
-                       : colors.GetColor(DriverHueColorId(
-                             driver.value_or(WheelDriver::kMagican))));
-    canvas.DrawCircle(favicon_bounds.CenterPoint(), 10, paint);
+    const bool done = tab.IsMagicanTabFinished() && !driver;
+    paint.setColor(colors.GetColor(
+        done ? kColorMagicanDriverDone
+             : DriverHueColorId(driver.value_or(WheelDriver::kMagican))));
+    const gfx::Point center = favicon_bounds.CenterPoint();
+    canvas.DrawCircle(center, 10, paint);
+    const gfx::Point badge(
+        center.x() + (base::i18n::IsRTL() ? -8 : 8), center.y() + 7);
+    if (done && tab_bounds.Contains(gfx::Rect(badge.x() - 4,
+                                             badge.y() - 4, 8, 8))) {
+      paint.setStyle(cc::PaintFlags::kFill_Style);
+      paint.setColor(colors.GetColor(kColorMagicanDriverDoneBackground));
+      canvas.DrawCircle(gfx::PointF(badge), 4, paint);
+      paint.setStyle(cc::PaintFlags::kStroke_Style);
+      paint.setStrokeWidth(1);
+      paint.setColor(colors.GetColor(kColorMagicanDriverDoneForeground));
+      SkPathBuilder check;
+      check.moveTo(badge.x() - 2, badge.y())
+          .lineTo(badge.x() - 0.5f, badge.y() + 1.5f)
+          .lineTo(badge.x() + 2.5f, badge.y() - 1.5f);
+      canvas.DrawPath(check.detach(), paint);
+    }
   }
 }
 
@@ -263,11 +279,11 @@ void TabTrayButton::PaintButtonContents(gfx::Canvas* canvas) {
   for (int i = 0; i < visible; ++i) {
     const auto mark = marks_[i];
     const bool needs_you = mark == TabTrayMark::kNeedsYou;
-    dot.setColor(
-        mark == TabTrayMark::kDone
-            ? SkColorSetRGB(0x29, 0x91, 0x70)
-            : colors->GetColor(DriverHueColorId(
-                  needs_you ? WheelDriver::kNeedsYou : WheelDriver::kMagican)));
+    const auto hue = mark == TabTrayMark::kDone
+                         ? kColorMagicanDriverDone
+                         : DriverHueColorId(needs_you ? WheelDriver::kNeedsYou
+                                                      : WheelDriver::kMagican);
+    dot.setColor(colors->GetColor(hue));
     const int x = GetMirroredXInView(width() - 10 - 9 * (visible - i - 1));
     canvas->DrawCircle(gfx::Point(x, height() / 2), pulse_ && needs_you ? 4 : 3,
                        dot);
@@ -333,11 +349,6 @@ void WheelChipView::SetMotionLevel(motion::Level level) {
 }
 
 bool WheelChipView::HaloIsStill() const {
-  using performance_manager::user_tuning::BatterySaverModeManager;
-  if (BatterySaverModeManager::HasInstance() &&
-      BatterySaverModeManager::GetInstance()->IsBatterySaverActive()) {
-    return true;
-  }
   if (motion_level_) {
     return *motion_level_ == motion::Level::kStill;
   }
@@ -470,9 +481,8 @@ void WheelChipView::OnWidgetDestroying(views::Widget* widget) {
 
 void WheelChipView::AnimationProgressed(const gfx::Animation* animation) {
   if (animation == &halo_ && (HaloIsStill() || !CanAnimateHalo())) {
-    // Saved Still, OS reduced motion, or battery saver came on, or the halo
-    // went out of sight, mid-pulse: stop now and let the one halo path
-    // decide.
+    // Saved Still or OS reduced motion came on, or the halo went out of
+    // sight mid-pulse: stop now and let the one halo path decide.
     halo_.Stop();
     StartHaloPulse();
     return;
@@ -645,7 +655,7 @@ void WheelChipView::PaintHalo(gfx::Canvas& canvas,
                       height);
     opacity = 0.85f * (1 - p);
   }
-  // Saved Still, OS reduced motion, or battery saver: a solid ring.
+  // Saved Still, or OS reduced motion without a saved level: a solid ring.
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
   flags.setStyle(cc::PaintFlags::kStroke_Style);
@@ -677,7 +687,7 @@ void WheelChipView::StartHaloPulse() {
     return;
   }
   // The one halo path. No loop for a saved Still, for OS reduced motion
-  // when no level was pushed, for battery saver, or while the halo is out
+  // when no level was pushed, or while the halo is out
   // of sight (hidden tab, occluded or minimized window): no frames, only a
   // timer that looks again a few periods later. A saved Full keeps the
   // pulse under OS reduced motion. Visibility and occlusion changes also

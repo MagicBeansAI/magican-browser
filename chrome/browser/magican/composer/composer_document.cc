@@ -154,6 +154,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                const std::string&,
                                const std::string&,
+                               std::optional<mojom::ComposerMode>,
                                base::OnceCallback<void(bool)>)>
       select_conversation;
   base::RepeatingCallback<void(content::RenderFrameHost&,
@@ -536,6 +537,7 @@ class ComposerDocument final
   void BeginFloorConversation(content::RenderFrameHost& source,
                               const std::string& loom_kind,
                               const std::string& id,
+                              std::optional<mojom::ComposerMode> starter_mode,
                               base::OnceCallback<void(bool)> reply);
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
@@ -669,6 +671,7 @@ class ComposerDocument final
     bool loom;
     FeedAuthority authority;
     base::Time deadline;
+    std::optional<mojom::ComposerMode> starter_mode;
     base::OnceCallback<void(bool)> reply;
   };
   std::optional<PendingFeedConversation> pending_feed_;
@@ -811,10 +814,16 @@ void ComposerDocument::DisconnectClient() {
 }
 
 bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
-  if (!CurrentSession()) {
+  auto* session = CurrentSession();
+  if (!session) {
     return false;
   }
-  if (reason == mojom::ComposerFocusReason::kBlur) {
+  const bool panel_only = reason == mojom::ComposerFocusReason::kPanelHidden ||
+                          reason == mojom::ComposerFocusReason::kFoldQuickChat;
+  if (panel_only && !session->IsPanel()) {
+    return false;
+  }
+  if (reason == mojom::ComposerFocusReason::kBlur || panel_only) {
     client_->OnFocusRequest(reason);
     return true;
   }
@@ -1308,6 +1317,7 @@ void ComposerDocument::BeginFloorConversation(
     content::RenderFrameHost& source,
     const std::string& loom_kind,
     const std::string& id,
+    std::optional<mojom::ComposerMode> starter_mode,
     base::OnceCallback<void(bool)> reply) {
   const bool loom = !loom_kind.empty();
   auto* session = CurrentSession();
@@ -1332,7 +1342,7 @@ void ComposerDocument::BeginFloorConversation(
   pending_feed_.emplace(PendingFeedConversation{
       base::UnguessableToken::Create(), tab_revision_,
       source.GetWeakDocumentPtr(), loom, std::move(*authority),
-      base::Time::Now() + kReplyWindow, std::move(reply)});
+      base::Time::Now() + kReplyWindow, starter_mode, std::move(reply)});
   feed_timer_.Start(FROM_HERE, kReplyWindow,
                     base::BindOnce(&ComposerDocument::ResolveFeedConversation,
                                    weak_factory_.GetWeakPtr(), false));
@@ -1344,6 +1354,10 @@ void ComposerDocument::BeginFloorConversation(
   if (loom) {
     client_->OnLoomConversation(
         pending.id.ToString(), loom_kind, id, tab_revision_.ToString(),
+        pending.authority.principal, pending.authority.workspace, expiry);
+  } else if (starter_mode) {
+    client_->OnFeedQuickStart(
+        pending.id.ToString(), *starter_mode, tab_revision_.ToString(),
         pending.authority.principal, pending.authority.workspace, expiry);
   } else {
     client_->OnFeedConversation(
@@ -1362,12 +1376,19 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
   auto* window = !source ? nullptr
                  : pending_feed_->loom ? ForegroundLoomWindow(*source)
                                        : ForegroundFeedWindow(*source);
-  ResolveFeedConversation(
-      accepted && session && !session->IsPanel() && window &&
-      session->browser.get() == window &&
-      pending_feed_->tab_revision == tab_revision_ &&
-      base::Time::Now() < pending_feed_->deadline &&
-      LiveFeedAuthority(*window) == pending_feed_->authority);
+  const bool current = accepted && session && !session->IsPanel() && window &&
+                       session->browser.get() == window &&
+                       pending_feed_->tab_revision == tab_revision_ &&
+                       base::Time::Now() < pending_feed_->deadline &&
+                       LiveFeedAuthority(*window) == pending_feed_->authority;
+  base::RepeatingClosure focus;
+  if (current && pending_feed_->starter_mode) {
+    focus = session->focus_dock;
+  }
+  ResolveFeedConversation(current);
+  if (focus) {
+    focus.Run();
+  }
 }
 
 void ComposerDocument::ResolveFeedConversation(bool accepted) {
@@ -2294,7 +2315,7 @@ void SelectFloorConversation(content::RenderFrameHost& source,
     std::move(reply).Run(false);
     return;
   }
-  owner->second->select_conversation.Run(source, loom_kind, id,
+  owner->second->select_conversation.Run(source, loom_kind, id, std::nullopt,
                                           std::move(reply));
 }
 
@@ -2330,6 +2351,29 @@ void SelectLoomConversation(content::RenderFrameHost& source,
   }
   SelectFloorConversation(source, ForegroundLoomWindow(source), kind, id,
                           std::move(reply));
+}
+
+void OpenFeedQuickStart(content::RenderFrameHost& source,
+                        const std::string& mode,
+                        base::OnceCallback<void(bool)> reply) {
+  std::optional<mojom::ComposerMode> starter;
+  if (mode == "do") {
+    starter = mojom::ComposerMode::kDo;
+  } else if (mode == "teach") {
+    starter = mojom::ComposerMode::kTeach;
+  }
+  auto* window = ForegroundFeedWindow(source);
+  if (!window || !starter) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto owner = FloorOwners().find(window->GetSessionID().id());
+  if (owner == FloorOwners().end() || !owner->second->select_conversation) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->select_conversation.Run(source, std::string(), std::string(),
+                                          starter, std::move(reply));
 }
 
 void RegisterComposerContents(

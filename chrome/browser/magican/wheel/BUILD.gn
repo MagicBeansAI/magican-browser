@@ -53,7 +53,6 @@ source_set("presentation") {
     "//base:i18n",
     "//cc/paint",
     "//chrome/app:generated_resources",
-    "//chrome/browser/performance_manager/public/user_tuning",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/color:color_headers",
     "//content/public/browser",

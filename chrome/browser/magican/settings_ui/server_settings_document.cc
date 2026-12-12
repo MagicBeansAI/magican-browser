@@ -292,19 +292,25 @@ class ServerSettingsDocument final
               std::move(finish)));
       return;
     }
-    if (command == "feedReplyConversation") {
-      const auto* session = args->FindString("sessionId");
-      if (!session || args->size() != 1) {
+    if (command == "feedReplyConversation" || command == "feedQuickStart") {
+      const bool starter = command == "feedQuickStart";
+      const auto* value = args->FindString(starter ? "mode" : "sessionId");
+      if (!value || args->size() != 1) {
         std::move(finish).Run(base::DictValue().Set("ok", false));
         return;
       }
-      composer::ReplyToFeedConversation(
-          render_frame_host(), *session,
-          base::BindOnce(
-              [](SettingsReply reply, bool accepted) {
-                std::move(reply).Run(base::DictValue().Set("ok", accepted));
-              },
-              std::move(finish)));
+      auto complete = base::BindOnce(
+          [](SettingsReply reply, bool accepted) {
+            std::move(reply).Run(base::DictValue().Set("ok", accepted));
+          },
+          std::move(finish));
+      if (starter) {
+        composer::OpenFeedQuickStart(render_frame_host(), *value,
+                                     std::move(complete));
+      } else {
+        composer::ReplyToFeedConversation(render_frame_host(), *value,
+                                          std::move(complete));
+      }
       return;
     }
 #endif

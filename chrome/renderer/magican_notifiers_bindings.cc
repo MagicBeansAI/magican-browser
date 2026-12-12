@@ -53,6 +53,14 @@ constexpr char kInstall[] = R"js(
         if (Number.isSafeInteger(revision) && typeof path === 'string' &&
             path.length <= 4096) invoke('openAppPath', revision, path);
       },
+      setEarLoudness(revision, loudness) {
+        if (Number.isSafeInteger(revision)) {
+          invoke('setEarLoudness', revision, loudness);
+        }
+      },
+      pauseEar(revision) {
+        if (Number.isSafeInteger(revision)) invoke('pauseEar', revision);
+      },
       setHitRegions(revision, rects) {
         if (!Number.isSafeInteger(revision) || !Array.isArray(rects) ||
             rects.length > 12) return;
@@ -190,6 +198,23 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&revision) && args->GetNext(&path)) {
       host_->OpenAppPath(revision, path);
     }
+  } else if (method == "setEarLoudness") {
+    uint32_t revision;
+    std::string loudness;
+    if (args->GetNext(&revision) && args->GetNext(&loudness)) {
+      if (loudness == "quiet") {
+        host_->SetEarLoudness(revision, mojom::NotifiersEarLoudness::kQuiet);
+      } else if (loudness == "graded") {
+        host_->SetEarLoudness(revision, mojom::NotifiersEarLoudness::kGraded);
+      } else if (loudness == "bold") {
+        host_->SetEarLoudness(revision, mojom::NotifiersEarLoudness::kBold);
+      }
+    }
+  } else if (method == "pauseEar") {
+    uint32_t revision;
+    if (args->GetNext(&revision)) {
+      host_->PauseEar(revision);
+    }
   } else if (method == "setHitRegions") {
     uint32_t revision;
     std::vector<int32_t> coordinates;
@@ -211,6 +236,32 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   state.Set("maxDropdownHeight", geometry->max_dropdown_height);
   state.Set("presentation", geometry->presentation);
   state.Set("earListening", geometry->ear_listening);
+  state.Set("profilePublishersAllowed", geometry->profile_publishers_allowed);
+  switch (geometry->capture_state) {
+    case mojom::NotifiersCaptureState::kStopped:
+      state.Set("earCapture", "stopped");
+      break;
+    case mojom::NotifiersCaptureState::kRecording:
+      state.Set("earCapture", "recording");
+      break;
+    case mojom::NotifiersCaptureState::kOwnTab:
+      state.Set("earCapture", "own-tab");
+      break;
+    case mojom::NotifiersCaptureState::kPaused:
+      state.Set("earCapture", "paused");
+      break;
+  }
+  switch (geometry->ear_loudness) {
+    case mojom::NotifiersEarLoudness::kQuiet:
+      state.Set("earLoudness", "quiet");
+      break;
+    case mojom::NotifiersEarLoudness::kGraded:
+      state.Set("earLoudness", "graded");
+      break;
+    case mojom::NotifiersEarLoudness::kBold:
+      state.Set("earLoudness", "bold");
+      break;
+  }
   Emit(base::Value(std::move(state)));
 }
 
