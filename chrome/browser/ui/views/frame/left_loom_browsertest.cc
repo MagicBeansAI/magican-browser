@@ -275,6 +275,11 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     return loom()->web_contents() && browser_view()->HasNotifiersOverlay();
   }));
   EXPECT_FALSE(old_document);
+
+  session.SetAcquisitionState(key, State::kSignInAgain);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !loom()->web_contents() && !browser_view()->HasNotifiersOverlay();
+  }));
 }
 #endif
 

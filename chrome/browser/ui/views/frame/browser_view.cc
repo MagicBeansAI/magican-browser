@@ -6761,11 +6761,12 @@ void BrowserView::UpdateMagicanAccountChrome() {
   }
   auto& startup = magican::startup::GetStartupSession();
   const auto key = reinterpret_cast<uintptr_t>(GetProfile());
+  using State = magican::startup::StartupSession::AcquisitionState;
+  const State state = startup.acquisition_state(key);
   const bool hidden =
       !magican::startup::RequiresWorkspaceWindowSession(*browser_) &&
       startup.RequiresNativeCustody(key) && !startup.VerifiedScope(key) &&
-      startup.acquisition_state(key) ==
-          magican::startup::StartupSession::AcquisitionState::kSignIn;
+      (state == State::kSignIn || state == State::kSignInAgain);
   if (magican_account_chrome_hidden_ == hidden) {
     return;
   }
