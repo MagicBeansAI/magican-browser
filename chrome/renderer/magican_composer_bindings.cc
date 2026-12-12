@@ -959,4 +959,12 @@ void ComposerBindings::OnGlance(const std::string& tab_revision,
   Call(listener_, "glance", base::Value(std::move(payload)));
 }
 
+void ComposerBindings::OnModeRequest(const std::string& tab_revision,
+                                     mojom::ComposerMode mode) {
+  base::DictValue payload;
+  payload.Set("tabRevision", tab_revision);
+  payload.Set("mode", ModeName(mode));
+  Call(listener_, "modeRequest", base::Value(std::move(payload)));
+}
+
 }  // namespace magican

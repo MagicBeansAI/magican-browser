@@ -156,6 +156,10 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                                const std::string&,
                                base::OnceCallback<void(bool)>)>
       select_conversation;
+  base::RepeatingCallback<void(content::RenderFrameHost&,
+                               mojom::ComposerMode,
+                               base::OnceCallback<void(bool)>)>
+      request_mode;
   base::RepeatingCallback<bool(const content::ContextMenuParams&)> go_edit_menu;
   std::unique_ptr<GoChrome> go_chrome;
 
@@ -526,6 +530,9 @@ class ComposerDocument final
   void PublishGoChrome(mojom::ComposerGoChromePtr chrome);
   bool SendFocus(mojom::ComposerFocusReason reason);
   void DisconnectClient();
+  void BeginModeRequest(content::RenderFrameHost& source,
+                        mojom::ComposerMode mode,
+                        base::OnceCallback<void(bool)> reply);
   void BeginFloorConversation(content::RenderFrameHost& source,
                               const std::string& loom_kind,
                               const std::string& id,
@@ -729,6 +736,8 @@ void ComposerDocument::SetClient(
         weak_factory_.GetWeakPtr());
     session->select_conversation = base::BindRepeating(
         &ComposerDocument::BeginFloorConversation, weak_factory_.GetWeakPtr());
+    session->request_mode = base::BindRepeating(
+        &ComposerDocument::BeginModeRequest, weak_factory_.GetWeakPtr());
     if (auto* collection = GlobalBrowserCollection::GetInstance()) {
       browsers_.Observe(collection);
     }
@@ -790,6 +799,7 @@ void ComposerDocument::DisconnectClient() {
     session->focus.Reset();
     session->glance.Reset();
     session->select_conversation.Reset();
+    session->request_mode.Reset();
     session->go_edit_menu.Reset();
     session->panel_visibility_changed.Reset();
     session->publish_panel_room.Reset();
@@ -1260,6 +1270,38 @@ void ComposerDocument::InvalidateContext() {
   if (client_.is_bound()) {
     client_->OnSelection(std::nullopt);
   }
+}
+
+void ComposerDocument::BeginModeRequest(content::RenderFrameHost& source,
+                                        mojom::ComposerMode mode,
+                                        base::OnceCallback<void(bool)> reply) {
+  auto* session = CurrentSession();
+  auto* window = ForegroundFeedWindow(source);
+  auto* active_tab = ActiveTab();
+  auto* source_contents = content::WebContents::FromRenderFrameHost(&source);
+  // Only the window's own active feed page, on a user gesture, and only into a
+  // mode the active tab's policy allows. Nothing but the mode is passed on.
+  if (!session || session->IsPanel() || !window ||
+      session->browser.get() != window || !active_tab || !source_contents ||
+      active_tab != source_contents ||
+      active_tab->GetController().GetPendingEntry() || !client_.is_bound() || !session->go_chrome ||
+      (mode != mojom::ComposerMode::kGo && mode != mojom::ComposerMode::kDo &&
+       mode != mojom::ComposerMode::kTeach)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  if (const auto policy = ReadModePolicy(*active_tab);
+      policy && !ModeAllowed(*policy, mode)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  if (!source.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  PublishState();
+  client_->OnModeRequest(tab_revision_.ToString(), mode);
+  std::move(reply).Run(true);
 }
 
 void ComposerDocument::BeginFloorConversation(
@@ -2257,6 +2299,19 @@ void SelectFloorConversation(content::RenderFrameHost& source,
 }
 
 }  // namespace
+
+void RequestComposerMode(content::RenderFrameHost& source,
+                         mojom::ComposerMode mode,
+                         base::OnceCallback<void(bool)> reply) {
+  auto* window = ForegroundFeedWindow(source);
+  const auto owner = window ? FloorOwners().find(window->GetSessionID().id())
+                            : FloorOwners().end();
+  if (owner == FloorOwners().end() || !owner->second->request_mode) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->request_mode.Run(source, mode, std::move(reply));
+}
 
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
