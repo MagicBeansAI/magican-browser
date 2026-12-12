@@ -326,11 +326,15 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     if (!profile_ || !IsPackaged()) {
       return;
     }
-    // SwitchToTab matches an existing new tab after clearing the ref, so the
-    // finish hash would not load. That URL opens its own foreground tab.
-    // Browse for now still switches to the plain new tab.
+    // SwitchToTab ignores the fragment when matching an existing tab.
+    // Keep the return-to-setup hint and the Finish import offer on a fresh tab.
     const bool finish_import =
         destination == GURL("chrome://newtab/#import-browser");
+    const bool browse_with_resume =
+        destination == GURL("chrome://newtab/#setup-running");
+    if (browse_with_resume) {
+      destination = GURL("magican://feed#setup-running");
+    }
     PrefService& prefs = *profile_->GetPrefs();
     const auto first_days =
         finish_import ? PendingFirstDaysFeed(prefs) : std::nullopt;
@@ -340,16 +344,17 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     NavigateParams params(profile_.get(),
                           chrome::PublicMagicanAppUrl(destination),
                           ui::PAGE_TRANSITION_LINK);
-    params.disposition = closes_welcome && !finish_import
+    params.disposition = closes_welcome && !finish_import && !browse_with_resume
                              ? WindowOpenDisposition::kSwitchToTab
                              : WindowOpenDisposition::kNewForegroundTab;
     params.window_action = NavigateParams::WindowAction::kShowWindow;
     params.user_gesture = true;
     Navigate(&params);
+    if ((first_days || browse_with_resume) &&
+        !params.navigated_or_inserted_contents) {
+      return;
+    }
     if (first_days) {
-      if (!params.navigated_or_inserted_contents) {
-        return;
-      }
       ConsumeNewDesktopLite(prefs);
     }
     if (closes_welcome) {
@@ -472,6 +477,16 @@ void ShowWelcomeWindow(Profile& profile) {
   if (window.Show(dev_url) && !dev_url) {
     first_run_policy.MarkShown(*profile.GetPrefs(), command_line);
   }
+}
+
+bool ResumePackagedWelcomeWindow(Profile& profile) {
+  const auto& command_line = *base::CommandLine::ForCurrentProcess();
+  if (!CanShow(profile, command_line) || !HasWelcomeAssets() ||
+      !GetOrCreateWindow(profile).Show(std::nullopt)) {
+    return false;
+  }
+  first_run_policy.MarkShown(*profile.GetPrefs(), command_line);
+  return true;
 }
 
 void FocusWelcomeWindow(Profile& profile) {

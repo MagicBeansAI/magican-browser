@@ -227,7 +227,7 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
     return args.size() == 2 && IsShortString(args.Find("theme"), 64) &&
            family && family->size() <= 64;
   }
-  if (operation == "getSnapshot") {
+  if (operation == "getSnapshot" || operation == "openStorageSettings") {
     return args.empty();
   }
   if (operation == "voicePreviewEnable" || operation == "voicePreviewDisable") {
@@ -631,6 +631,22 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           base::DictValue()
               .Set("ok", true)
               .Set("value", theme::ProfileAppearanceValue(*profile)));
+      return;
+    }
+    if (operation == "openStorageSettings") {
+      if (!frame->ConsumeTransientUserActivation()) {
+        ReplyError(values[0], "interaction_required",
+                   "Select that action in Welcome to continue.");
+        return;
+      }
+      if (!os::BrowserUrlHandler().Open(
+              GURL("x-apple.systempreferences:com.apple.settings.Storage"))) {
+        ReplyError(values[0], "storage_settings_unavailable",
+                   "Could not open Storage settings.");
+        return;
+      }
+      ResolveJavascriptCallback(values[0],
+                                base::DictValue().Set("ok", true));
       return;
     }
     base::DictValue request_args = values[2].GetDict().Clone();

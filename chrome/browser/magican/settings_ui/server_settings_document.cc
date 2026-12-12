@@ -19,6 +19,12 @@
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
+#include "chrome/browser/magican/welcome/welcome_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/magican_feed_first_url.h"
+#include "ui/base/base_window.h"
 #endif
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/magican_settings.mojom.h"
@@ -136,6 +142,29 @@ class SettingsNavigationObserver final
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(SettingsNavigationObserver);
 
+#if BUILDFLAG(IS_MAC)
+bool ResumeWelcomeForFeed(content::RenderFrameHost& frame) {
+  const GURL& url = frame.GetLastCommittedURL();
+  if (!IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
+      !chrome::IsPackagedMagicanUiUrl(url) || !chrome::IsMagicanFeedPath(url) ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
+    return false;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* browser =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      browser->IsDeleteScheduled() || !browser->GetWindow() ||
+      !browser->GetWindow()->IsActive() || !browser->GetTabStripModel() ||
+      browser->GetTabStripModel()->GetActiveWebContents() != contents ||
+      !frame.ConsumeTransientUserActivation()) {
+    return false;
+  }
+  return welcome::ResumePackagedWelcomeWindow(
+      *Profile::FromBrowserContext(frame.GetBrowserContext()));
+}
+#endif
+
 class ServerSettingsDocument final
     : public content::DocumentService<chrome::mojom::MagicanSettings> {
  public:
@@ -199,6 +228,14 @@ class ServerSettingsDocument final
     }
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
                                  weak_factory_.GetWeakPtr(), std::move(reply));
+#if BUILDFLAG(IS_MAC)
+    if (command == "openSetupWindow") {
+      const bool opened =
+          args->empty() && ResumeWelcomeForFeed(render_frame_host());
+      std::move(finish).Run(base::DictValue().Set("ok", opened));
+      return;
+    }
+#endif
     if (GetDocumentSurface(render_frame_host()) == SettingsSurface::kDropLite) {
       if (!drop_lite::DropLiteDocument::IsCandidate(render_frame_host())) {
         std::move(finish).Run(

@@ -21,6 +21,8 @@ namespace magican::welcome {
 // A profile owns at most one Welcome window. Settings may reopen it after the
 // native first-run sentinel stops automatic display.
 void ShowWelcomeWindow(Profile& profile);
+// Reopens packaged Welcome from a browser-owned setup action.
+bool ResumePackagedWelcomeWindow(Profile& profile);
 // Focus an existing packaged window without opening or restarting Welcome.
 void FocusWelcomeWindow(Profile& profile);
 // Preserve a packaged Welcome continuation across Safari's browser restart.
