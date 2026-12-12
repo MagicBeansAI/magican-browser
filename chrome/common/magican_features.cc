@@ -31,6 +31,8 @@ BASE_FEATURE(kMagicanComposerBar,
              BUILDFLAG(IS_LINUX) ? base::FEATURE_ENABLED_BY_DEFAULT
                                  : base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanNotifiers, base::FEATURE_DISABLED_BY_DEFAULT);
+// Activate after the dedicated packaged Runs tree is available.
+BASE_FEATURE(kMagicanNotchRunsPanel, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanComposerPanel, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsMagicanComposerPanelEnabled() {

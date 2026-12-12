@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "ui/base/window_open_disposition.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
@@ -55,7 +56,7 @@ std::optional<AppDestination> ResolveAppPath(std::string_view path);
 // `item_id` is not empty (Desktop's attention_deep_link_path).
 GURL AttentionWindowUrl(std::string_view item_id);
 
-// The existing notch drawer route with a selected run or work item.
+// The native Runs drawer route with a selected run or work item.
 GURL LiveWorkWindowUrl(std::string_view item_id);
 
 // True for the drawer on the selected UI origin, with both native flags.
@@ -156,6 +157,10 @@ AttentionPopupCheck DecideAttentionPopupCheck(bool popup_blocking_disabled,
 // `frame` (what the window frame adds to the page), centred in `work_area`.
 gfx::Rect ComputeAttentionWindowBounds(const gfx::Rect& work_area,
                                        const gfx::Size& frame);
+// The panel opens to the left of the Runs ear on the same display.
+gfx::Rect ComputeNotchRunsPanelBounds(const gfx::Rect& work_area,
+                                      const gfx::Size& window_size,
+                                      const gfx::Point& ear);
 
 }  // namespace magican::shell
 

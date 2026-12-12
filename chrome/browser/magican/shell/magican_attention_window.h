@@ -16,6 +16,7 @@
 #include "base/timer/timer.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
@@ -75,7 +76,7 @@ class MagicanAttentionWindow : public content::WebContentsDelegate,
 
   // Loads the configured page URL and brings the window forward,
   // creating it if needed.
-  void Open(const GURL& url);
+  void Open(const GURL& url, std::optional<gfx::Point> runs_ear = std::nullopt);
   // Closes the platform window; the page stays loaded.
   void Close();
 

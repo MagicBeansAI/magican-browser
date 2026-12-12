@@ -31,6 +31,7 @@ source_set("app_path") {
     "//base",
     "//chrome/browser:magican_url",
     "//chrome/common",
+    "//chrome/common:magican_features",
     "//net",
   ]
 }
@@ -188,6 +189,7 @@ source_set("shell") {
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/host",
     "//chrome/browser/magican/theme:motion",
+    "//chrome/browser:magican_url",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/prefs",
     "//chrome/browser/profiles:profile_manager",
@@ -270,6 +272,7 @@ source_set("unit_tests") {
     "//base",
     "//chrome/browser:magican_url",
     "//base/test:test_support",
+    "//chrome/common:magican_features",
     "//chrome/common:magican_ui_origin",
     "//chrome/common:mojo_bindings",
     "//testing/gmock",
