@@ -29,6 +29,7 @@
 #include "base/task/cancelable_task_tracker.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "base/types/expected.h"
 #include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
@@ -37,6 +38,7 @@
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
+#include "chrome/browser/magican/menus/visible_tab_capture.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
@@ -110,7 +112,7 @@
 namespace magican::composer {
 namespace {
 
-constexpr size_t kMaxSelectionBytes = 2048;
+constexpr size_t kMaxSelectionBytes = 8192;
 constexpr size_t kMaxInputBytes = 16384;
 constexpr size_t kMaxSuggestions = 12;
 constexpr size_t kMaxRecentPlaces = 3;
@@ -490,8 +492,13 @@ class ComposerDocument final
                           SetThreadTabFollowCallback reply) override;
   void ReleaseThreadTab(const std::string& id) override;
   void ReadPageContext(ReadPageContextCallback reply) override;
+  void CaptureTabView(const std::string& tab_revision,
+                      CaptureTabViewCallback reply) override;
   void SubmitGoSplit(const std::string& text,
                      SubmitGoSplitCallback reply) override;
+  void FinishTabView(CaptureTabViewCallback reply,
+                     std::string revision,
+                     base::expected<menus::VisibleTabJpeg, std::string> jpeg);
   void SamplePageMetadata(ReadPageContextCallback reply,
                           std::string revision,
                           std::unique_ptr<ThreadBindingCapture> capture);
@@ -641,6 +648,8 @@ class ComposerDocument final
   uint64_t generation_ = 0;
   base::UnguessableToken context_token_ = base::UnguessableToken::Create();
   base::UnguessableToken tab_revision_ = base::UnguessableToken::Create();
+  // Cancels a running "+ Context" capture when the tab or context changes.
+  scoped_refptr<menus::VisibleTabCaptureCancellation> tab_view_cancellation_;
   base::UnguessableToken go_edit_session_ = base::UnguessableToken::Create();
   mojo::Remote<mojom::ComposerClient> client_;
   raw_ptr<TabStripModel> tabs_ = nullptr;
@@ -1064,6 +1073,53 @@ void ComposerDocument::ReadPageContext(ReadPageContextCallback reply) {
                               tab_revision_.ToString()));
 }
 
+void ComposerDocument::CaptureTabView(const std::string& tab_revision,
+                                      CaptureTabViewCallback reply) {
+  RefreshPanelTarget();
+  auto* session = CurrentSession();
+  auto* source = ActiveTab();
+  if (!session || !session->IsInteractive() || !source ||
+      !CanSharePageContext(*source) || tab_revision != tab_revision_.ToString()) {
+    std::move(reply).Run(nullptr);
+    return;
+  }
+  if (tab_view_cancellation_) {
+    tab_view_cancellation_->data.Set();
+  }
+  tab_view_cancellation_ =
+      base::MakeRefCounted<menus::VisibleTabCaptureCancellation>();
+  menus::CaptureVisibleTabJpeg(
+      source,
+      base::BindRepeating(
+          [](base::WeakPtr<ComposerDocument> self,
+             base::WeakPtr<content::WebContents> tab, const std::string& revision) {
+            return self && tab && self->ActiveTab() == tab.get() &&
+                   revision == self->tab_revision_.ToString() &&
+                   CanSharePageContext(*tab);
+          },
+          weak_factory_.GetWeakPtr(), source->GetWeakPtr(), tab_revision),
+      tab_view_cancellation_,
+      base::BindOnce(&ComposerDocument::FinishTabView,
+                     weak_factory_.GetWeakPtr(), std::move(reply),
+                     tab_revision));
+}
+
+void ComposerDocument::FinishTabView(
+    CaptureTabViewCallback reply,
+    std::string revision,
+    base::expected<menus::VisibleTabJpeg, std::string> jpeg) {
+  auto* session = CurrentSession();
+  auto* active = ActiveTab();
+  if (!jpeg.has_value() || !session || !session->IsInteractive() || !active ||
+      revision != tab_revision_.ToString() || !CanSharePageContext(*active)) {
+    std::move(reply).Run(nullptr);
+    return;
+  }
+  std::move(reply).Run(mojom::ComposerTabCapture::New(
+      "image/jpeg", std::move(jpeg->base64), static_cast<uint32_t>(jpeg->width),
+      static_cast<uint32_t>(jpeg->height), std::move(revision)));
+}
+
 void ComposerDocument::SamplePageMetadata(
     ReadPageContextCallback reply,
     std::string revision,
@@ -1265,10 +1321,14 @@ void ComposerDocument::InvalidateContext() {
   ResolveFeedConversation(false);
   context_token_ = base::UnguessableToken::Create();
   tab_revision_ = base::UnguessableToken::Create();
+  if (tab_view_cancellation_) {
+    tab_view_cancellation_->data.Set();
+    tab_view_cancellation_.reset();
+  }
   EndGoEdit();
   UpdateGoChrome(true);
   if (client_.is_bound()) {
-    client_->OnSelection(std::nullopt);
+    client_->OnSelection(std::nullopt, false);
   }
 }
 
@@ -2229,7 +2289,7 @@ void ComposerDocument::OnFocusChangedInPage(
     const content::FocusedNodeDetails& details) {
   auto* tab = ActiveTab();
   if (tab && tab->IsFocusedElementEditable()) {
-    client_->OnSelection(std::nullopt);
+    client_->OnSelection(std::nullopt, false);
   }
 }
 
@@ -2240,20 +2300,22 @@ void ComposerDocument::SelectionFor(content::RenderFrameHost* frame,
   }
   auto* tab = ActiveTab();
   std::optional<std::string> result;
+  bool trimmed = false;
   if (tab && frame && frame == tab->GetPrimaryMainFrame() && !text.empty() &&
       (!CurrentSession()->IsPanel() || CurrentSession()->IsInteractive()) &&
       CanSharePageContext(*tab) && !tab->IsFocusedElementEditable() &&
       !frame->IsFocusedElementPasswordLike()) {
     // TruncateUTF8ToByteSize returns a view into its argument; copy it out
     // before the converted temporary is destroyed.
-    std::string capped(base::TruncateUTF8ToByteSize(
-        base::UTF16ToUTF8(text.substr(0, kMaxSelectionBytes)),
-        kMaxSelectionBytes));
+    const std::string full =
+        base::UTF16ToUTF8(text.substr(0, kMaxSelectionBytes));
+    std::string capped(base::TruncateUTF8ToByteSize(full, kMaxSelectionBytes));
+    trimmed = text.size() > kMaxSelectionBytes || capped.size() < full.size();
     if (!capped.empty()) {
       result = std::move(capped);
     }
   }
-  client_->OnSelection(result);
+  client_->OnSelection(result, result.has_value() && trimmed);
 }
 
 void ComposerDocument::OnNoAiChanged(

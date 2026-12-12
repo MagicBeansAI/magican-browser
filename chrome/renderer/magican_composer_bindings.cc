@@ -111,6 +111,9 @@ constexpr char kInstall[] = R"js(
       readPageContext() {
         return new Promise(resolve => invoke('readPageContext', resolve));
       },
+      captureTabView(tabRevision) {
+        return new Promise(resolve => invoke('captureTabView', String(tabRevision), resolve));
+      },
       searchWeb(text) {
         return new Promise(resolve => invoke('searchWeb', text, resolve));
       },
@@ -429,6 +432,18 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerPageContextPtr()));
+    }
+  } else if (method == "captureTabView") {
+    std::string revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->CaptureTabView(
+          revision,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveTabCapture,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              mojom::ComposerTabCapturePtr()));
     }
   } else if (method == "submitGoSplit") {
     std::string text;
@@ -777,6 +792,21 @@ void ComposerBindings::ResolvePageContext(
   Call(reply, {}, base::Value(std::move(value)));
 }
 
+void ComposerBindings::ResolveTabCapture(v8::Global<v8::Function> reply,
+                                         mojom::ComposerTabCapturePtr capture) {
+  if (!capture) {
+    Call(reply, {}, base::Value());
+    return;
+  }
+  base::DictValue value;
+  value.Set("mimeType", capture->mime_type);
+  value.Set("data", capture->data_base64);
+  value.Set("width", static_cast<int>(capture->width));
+  value.Set("height", static_cast<int>(capture->height));
+  value.Set("tabRevision", capture->tab_revision);
+  Call(reply, {}, base::Value(std::move(value)));
+}
+
 void ComposerBindings::ResolveThreadFollow(v8::Global<v8::Function> reply,
                                            bool applied) {
   Call(reply, {}, base::Value(applied));
@@ -943,8 +973,16 @@ void ComposerBindings::OnGoChrome(mojom::ComposerGoChromePtr chrome) {
   Call(listener_, "goChrome", base::Value(std::move(snapshot)));
 }
 
-void ComposerBindings::OnSelection(const std::optional<std::string>& text) {
-  Call(listener_, "selection", text ? base::Value(*text) : base::Value());
+void ComposerBindings::OnSelection(const std::optional<std::string>& text,
+                                   bool trimmed) {
+  if (!text) {
+    Call(listener_, "selection", base::Value());
+    return;
+  }
+  base::DictValue selection;
+  selection.Set("text", *text);
+  selection.Set("trimmed", trimmed);
+  Call(listener_, "selection", base::Value(std::move(selection)));
 }
 
 void ComposerBindings::OnFocusRequest(mojom::ComposerFocusReason reason) {
