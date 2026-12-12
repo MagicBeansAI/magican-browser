@@ -982,7 +982,9 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
-                       NarrowWindowFocusesFoldedLoomWithoutFallback) {
+                       NarrowWindowPeeksWithoutRedockingOrFallback) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
   auto* view = browser_view();
   view->GetWidget()->SetBounds(gfx::Rect(10, 10, 960, 850));
   ASSERT_NO_FATAL_FAILURE(ShowRightThread());
@@ -1006,15 +1008,29 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
       [&] { return !DoorsHost::GetForTesting(browser()); }));
 
   auto* focus_manager = view->GetFocusManager();
-  EXPECT_TRUE(loom()->Contains(focus_manager->GetFocusedView()));
+  const ui::Accelerator escape(ui::VKEY_ESCAPE, ui::EF_NONE);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return loom()->width() > LeftLoomCoordinator::kFoldedWidth &&
+           loom()->Contains(focus_manager->GetFocusedView());
+  }));
+  EXPECT_EQ(PageAndThreadBounds(), bounds);
+  EXPECT_TRUE(focus_manager->ProcessAccelerator(escape));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return loom()->width() == LeftLoomCoordinator::kFoldedWidth; }));
+
   view->SetFocusToLocationBar(/*is_user_initiated=*/true);
+  auto* original_focus = focus_manager->GetFocusedView();
+  ASSERT_TRUE(original_focus);
   EXPECT_TRUE(focus_manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return loom()->width() > LeftLoomCoordinator::kFoldedWidth &&
+           loom()->Contains(focus_manager->GetFocusedView());
+  }));
   EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
-  EXPECT_TRUE(loom()->Contains(focus_manager->GetFocusedView()));
-  RunScheduledLayouts();
-  EXPECT_EQ(loom()->width(), LeftLoomCoordinator::kFoldedWidth);
   EXPECT_EQ(panel->CommittedPanelUrlForTesting(), panel_url);
   EXPECT_EQ(PageAndThreadBounds(), bounds);
+  EXPECT_TRUE(focus_manager->ProcessAccelerator(escape));
+  EXPECT_EQ(focus_manager->GetFocusedView(), original_focus);
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,

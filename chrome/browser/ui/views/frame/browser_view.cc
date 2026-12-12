@@ -2358,7 +2358,14 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
     left_loom_move_panel_->RequestFocus();
     return LeftLoomFocusResult::kShown;
   }
-  OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
+  if (left_loom_coordinator_->CanOpenLoom(
+          LeftLoomPageBudgetWidth(), tabs::kVerticalTabStripCollapsedWidth)) {
+    OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
+  } else if (left_loom_input_ && !left_loom_coordinator_->IsLoomPeeking()) {
+    // The shortcut can still reveal an overlay when only the folded rail
+    // fits. Leave the page width and the saved pin preference in place.
+    left_loom_input_->OpenLoomPeek();
+  }
   left_loom_rail_->RequestFocus();
   return LeftLoomFocusResult::kShown;
 }
