@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.h"
 
+#include <optional>
+
 #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/ui/layout_constants.h"
@@ -70,6 +72,7 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
 
   const bool foreign = TabView().tab_data_.has_foreign_devtools;
   gfx::Rect label_bounds;
+  std::optional<gfx::Rect> wheel_chip_bounds;
   int placed_children = 0;
   for (const auto& child : tab_children_configs_) {
     if (foreign && child.view == TabView().title_ && !is_centered) {
@@ -93,6 +96,19 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
                placed_children < 2);
     const bool is_child_visible = IsChildVisible(child.view, width);
     if (is_child_visible && can_render_child) {
+      if (child.view == TabView().title_ && !is_centered) {
+        // Reserve the whole chip view, including its halo, before laying out
+        // the title. The foreign-automation label was reserved above and
+        // keeps its own space when both indicators are present.
+        constexpr int kHalo = magican::wheel::WheelChipView::kHaloMargin;
+        int title_right = bounds_remaining.right() - kHalo;
+        wheel_chip_bounds = TabView().wheel_chip_->PlaceAfterTitle(
+            width, height, bounds_remaining.x() + kHalo, title_right);
+        if (wheel_chip_bounds) {
+          bounds_remaining.Inset(gfx::Insets().set_right(
+              bounds_remaining.right() - title_right + kHalo));
+        }
+      }
       layouts.child_layouts.emplace_back(
           child.view.get(), is_child_visible,
           GetChildBounds(bounds_remaining, child, is_centered));
@@ -132,9 +148,10 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
                             kForeignMarkerSize, kForeignMarkerSize)
                 : gfx::Rect());
 
-  // Vertical tabs show the wheel driver as the compact dot only.
+  // A folded or narrow row keeps the existing compact driver marker.
   layouts.child_layouts.emplace_back(TabView().wheel_chip_.get(),
-                                     /*visible=*/false, gfx::Rect());
+                                     wheel_chip_bounds.has_value(),
+                                     wheel_chip_bounds.value_or(gfx::Rect()));
 
   if (TabView().glic_tab_underline_view_) {
     const gfx::Rect glic_bounds =
