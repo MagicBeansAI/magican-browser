@@ -251,6 +251,8 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   auto* prefs = profile->GetPrefs();
   prefs->SetBoolean(prefs::kVerticalTabsEnabled, true);
   const GURL home = GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/home");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL web = embedded_test_server()->GetURL("/title1.html");
 
   for (const char* dock : {"", "none", "loom", "tabs", "both"}) {
     SCOPED_TRACE(dock);
@@ -278,8 +280,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     ASSERT_TRUE(content::ExecJs(rail->web_contents(),
                                 "location.replace('#ready/still-again');"));
     const std::string_view choice = dock;
-    const bool tabs_open =
-        choice.empty() || choice == "tabs" || choice == "both";
+    const bool tabs_open = choice == "tabs" || choice == "both";
     const bool loom_open =
         choice.empty() || choice == "loom" || choice == "both";
     ASSERT_TRUE(base::test::RunUntil([&] {
@@ -287,6 +288,16 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
              (tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth) ==
                  tabs_open &&
              (rail->width() >= LeftLoomCoordinator::kMinOpenWidth) == loom_open;
+    }));
+    ASSERT_TRUE(content::NavigateToURL(view->GetActiveWebContents(), web));
+    const bool web_tabs_open = choice.empty() || tabs_open;
+    const bool web_loom_open = !choice.empty() && loom_open;
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return rail->GetVisible() && controller->IsCollapsed() != web_tabs_open &&
+             (tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth) ==
+                 web_tabs_open &&
+             (rail->width() >= LeftLoomCoordinator::kMinOpenWidth) ==
+                 web_loom_open;
     }));
     EXPECT_FALSE(controller->GetPreferredCollapsed());
     widget->CloseNow();

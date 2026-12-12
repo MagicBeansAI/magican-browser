@@ -2294,15 +2294,8 @@ void BrowserView::ApplyLeftLoomDefault(const GURL& active_url) {
       (chrome::IsPackagedMagicanUiUrl(active_url) &&
        (active_url.path() == "/home" || active_url.path() == "/feed"));
   const auto previous = left_loom_coordinator_->dock();
-  const bool expand = home && !left_loom_lite_mode_;
-  left_loom_coordinator_->RequestLoomExpansion(expand);
-  if (!expand) {
-    if (auto* controller =
-            tabs::VerticalTabStripStateController::From(browser_)) {
-      left_loom_coordinator_->RequestTabsCollapse(
-          controller->GetPreferredCollapsed());
-    }
-  }
+  left_loom_coordinator_->RequestLoomExpansion(home && !left_loom_lite_mode_);
+  left_loom_coordinator_->RequestTabsCollapse(home);
   if (left_loom_coordinator_->dock() != previous) {
     UpdateLeftLoomTabCollapse();
     InvalidateLayout();
