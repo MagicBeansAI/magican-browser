@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_BROWSER_WINDOW_PUBLIC_CREATE_BROWSER_WINDOW_H_
 #define CHROME_BROWSER_UI_BROWSER_WINDOW_PUBLIC_CREATE_BROWSER_WINDOW_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -176,6 +177,19 @@ struct BrowserWindowCreateParams {
   std::optional<int> vertical_tab_strip_uncollapsed_width;
   // Last explicit Left Loom dock choice for this restored window.
   std::string left_loom_dock;
+
+  struct MagicanWorkspaceBinding {
+    std::string principal;
+    std::string workspace_id;
+    std::string sign_in_set_id;
+    // Opaque 24-bit RGB swatch from the workspace registry.
+    uint32_t color_rgb = 0;
+  };
+
+  // Only a browser-side caller with a verified workspace and profile mapping
+  // may supply a live binding. Session restore supplies the ID hint alone.
+  std::optional<MagicanWorkspaceBinding> magican_workspace;
+  std::string magican_workspace_restore_hint;
 
   // Specifies the focused tab group ID, if the window should be created in a
   // focused state.

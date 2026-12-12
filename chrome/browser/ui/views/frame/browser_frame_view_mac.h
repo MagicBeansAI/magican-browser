@@ -89,6 +89,8 @@ class BrowserFrameViewMac : public BrowserFrameView,
   BoundsAndMargins GetCaptionButtonBounds() const override;
 
  private:
+  FRIEND_TEST_ALL_PREFIXES(WorkspaceFrameBrowserTest,
+                           SharedProfileWindowsKeepIndependentWorkspaceLines);
   FRIEND_TEST_ALL_PREFIXES(BrowserFrameViewMacTest, GetCenteredTitleBounds);
   FRIEND_TEST_ALL_PREFIXES(BrowserFrameViewMacTest,
                            GetCaptionButtonPlaceholderBounds);
@@ -134,6 +136,9 @@ class BrowserFrameViewMac : public BrowserFrameView,
   // Used to track the current toolbar style.
   std::optional<remote_cocoa::mojom::ToolbarVisibilityStyle>
       current_toolbar_style_;
+
+  // Created only for a verified normal workspace window.
+  raw_ptr<views::View> workspace_line_ = nullptr;
 
   bool is_glass_frame_eligible_ = false;
 

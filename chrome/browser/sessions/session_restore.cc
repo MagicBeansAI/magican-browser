@@ -1370,6 +1370,11 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
         dock != extra_data.end()) {
       params.left_loom_dock = dock->second;
     }
+    if (auto workspace_hint =
+            extra_data.find(BrowserInitState::kMagicanWorkspaceKey);
+        workspace_hint != extra_data.end()) {
+      params.magican_workspace_restore_hint = workspace_hint->second;
+    }
 
     if (extra_data.contains(
             tabs::VerticalTabStripStateController::kCollapsedKey)) {
