@@ -38,6 +38,7 @@
 #include "chrome/browser/magican/apps_owner/macos_pairing_dispatch.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
@@ -2198,6 +2199,10 @@ bool IsServerSettingsUrl(const GURL& url) {
 
 void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
                                base::OnceCallback<void(bool)> reply) {
+  if (composer::IsLoomConversationHost(frame)) {
+    std::move(reply).Run(true);
+    return;
+  }
   const auto surface = GetSettingsSurface(frame);
   if (!surface) {
     std::move(reply).Run(false);

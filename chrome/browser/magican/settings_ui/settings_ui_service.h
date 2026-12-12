@@ -33,6 +33,7 @@ enum class SettingsSurface {
   kRunSetup,
   kHud,
   kDropLite,
+  kLoomConversation,
   kWorkspace,
   kWorkspaceMenu,
 };

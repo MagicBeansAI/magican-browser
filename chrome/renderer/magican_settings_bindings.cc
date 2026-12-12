@@ -57,6 +57,11 @@ constexpr char kCreateBridge[] = R"js(
         host.feedReplyConversation = sessionId =>
           invoke('feedReplyConversation', {sessionId}).then(reply => reply.ok === true);
       }
+      if (workspaceCandidate && globalThis.location.pathname === '/loom' &&
+          globalThis.location.search === '?left-loom=1') {
+        host.loomSelectConversation = (kind, id) =>
+          invoke('loomSelectConversation', {kind, id}).then(reply => reply.ok === true);
+      }
       if (workspaceCandidate) {
         host.workspaceMetadataChanged = workspace =>
           invoke('workspaceMetadataChanged', {workspace});
