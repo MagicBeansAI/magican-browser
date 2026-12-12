@@ -136,6 +136,7 @@
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
 #include "chrome/browser/ui/tabs/public/tab_dialog_manager.h"
+#include "chrome/browser/ui/tabs/public/tab_features.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/collaboration_messaging_tab_data.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
@@ -187,6 +188,7 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/everyday_magic/em_tab_helper.h"
 #include "chrome/browser/ui/read_anything/read_anything_entry_point_controller.h"
 #include "chrome/browser/ui/views/frame/composer_bar_view.h"
 #include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
@@ -1614,6 +1616,8 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
 
 BrowserView::~BrowserView() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  notifiers_capture_subscription_ = {};
+  notifiers_ = nullptr;
   composer_split_motion_.reset();
   composer_floor_slot_ = nullptr;
   composer_split_switch_ = nullptr;
@@ -2845,6 +2849,7 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (notifiers_) {
     notifiers_->InvalidatePage();
+    WatchNotifiersCapture();
   }
 #endif
   views::WebView* active_contents_view = GetActiveContentsWebView();
@@ -3585,9 +3590,44 @@ void BrowserView::UpdateComposerDock() {
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+void BrowserView::WatchNotifiersCapture() {
+  notifiers_capture_subscription_ = {};
+  if (!notifiers_) {
+    return;
+  }
+  auto* active = browser_->GetTabStripModel()->GetActiveTab();
+  auto* features = active ? active->GetTabFeatures() : nullptr;
+  auto* helper = features ? features->magican_em_tab_helper() : nullptr;
+  if (helper) {
+    notifiers_capture_subscription_ = helper->ObserveListening(
+        base::BindRepeating(&BrowserView::UpdateNotifiersCapture,
+                            weak_ptr_factory_.GetWeakPtr()));
+  }
+  UpdateNotifiersCapture();
+}
+
+void BrowserView::UpdateNotifiersCapture() {
+  if (!notifiers_) {
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  if (magican::startup::RequiresWorkspaceWindowSession(*browser_)) {
+    notifiers_->SetEarListening(false);
+    return;
+  }
+#endif
+  auto* active = browser_->GetTabStripModel()->GetActiveTab();
+  auto* features = active ? active->GetTabFeatures() : nullptr;
+  auto* helper = features ? features->magican_em_tab_helper() : nullptr;
+  notifiers_->SetEarListening(helper && helper->IsListening());
+}
+
 void BrowserView::UpdateNotifiersLayout() {
   if (!notifiers_ || !initialized_) {
     return;
+  }
+  if (!notifiers_capture_subscription_) {
+    WatchNotifiersCapture();
   }
   auto* page = GetActiveContentsWebView();
   auto* active_contents = GetActiveWebContents();

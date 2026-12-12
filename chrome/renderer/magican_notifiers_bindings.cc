@@ -210,6 +210,7 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   state.Set("height", geometry->height);
   state.Set("maxDropdownHeight", geometry->max_dropdown_height);
   state.Set("presentation", geometry->presentation);
+  state.Set("earListening", geometry->ear_listening);
   Emit(base::Value(std::move(state)));
 }
 
