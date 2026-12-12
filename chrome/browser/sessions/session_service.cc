@@ -427,6 +427,12 @@ void SessionService::WindowOpened(BrowserWindowInterface* browser) {
                    BrowserInitState::From(browser)->create_params().app_name);
   SetWindowUserTitle(browser->GetSessionID(),
                      WindowMetadataController::From(browser)->user_title());
+  const auto& workspace_hint =
+      BrowserInitState::From(browser)->magican_workspace_restore_hint();
+  if (!workspace_hint.empty()) {
+    AddWindowExtraData(browser->GetSessionID(),
+                       BrowserInitState::kMagicanWorkspaceKey, workspace_hint);
+  }
 
   // Save a browser workspace after window is created in `Browser()`.
   // Bento desks restore feature in ash requires this line to restore correctly

@@ -15,7 +15,9 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/view_ids.h"
 #include "chrome/browser/ui/views/frame/browser_frame_view.h"
@@ -40,6 +42,8 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/hit_test.h"
 #include "ui/base/test/scoped_fake_nswindow_fullscreen.h"
+#include "ui/compositor/layer.h"
+#include "ui/compositor/layer_solid_color.h"
 #include "ui/events/test/cocoa_test_event_utils.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/view.h"
@@ -84,6 +88,67 @@ class TextChangeWaiter {
 };
 
 }  // anonymous namespace
+
+using WorkspaceFrameBrowserTest = InProcessBrowserTest;
+
+IN_PROC_BROWSER_TEST_F(WorkspaceFrameBrowserTest,
+                       SharedProfileWindowsKeepIndependentWorkspaceLines) {
+  auto* profile = browser()->GetProfile();
+  BrowserWindowCreateParams personal(*profile, /*from_user_gesture=*/false);
+  personal.should_trigger_session_restore = false;
+  personal.magican_workspace =
+      BrowserWindowCreateParams::MagicanWorkspaceBinding{
+          .principal = "owner",
+          .workspace_id = "personal",
+          .sign_in_set_id = "shared",
+          .color_rgb = 0xe2655a,
+      };
+  auto project = personal.Clone();
+  project.magican_workspace->workspace_id = "side-project";
+  project.magican_workspace->color_rgb = 0x2b6cb0;
+  auto* personal_window = CreateBrowserWindow(std::move(personal));
+  auto* project_window = CreateBrowserWindow(std::move(project));
+  ASSERT_TRUE(personal_window);
+  ASSERT_TRUE(project_window);
+  EXPECT_EQ(personal_window->GetProfile(), project_window->GetProfile());
+  EXPECT_EQ("personal", BrowserInitState::From(personal_window)
+                            ->magican_workspace_restore_hint());
+  EXPECT_EQ(
+      "side-project",
+      BrowserInitState::From(project_window)->magican_workspace_restore_hint());
+
+  auto frame_for = [](BrowserWindowInterface* window) {
+    auto* widget = BrowserView::GetBrowserViewForBrowser(window)->GetWidget();
+    widget->LayoutRootViewIfNecessary();
+    return static_cast<BrowserFrameViewMac*>(
+        widget->non_client_view()->frame_view());
+  };
+  auto* personal_frame = frame_for(personal_window);
+  auto* project_frame = frame_for(project_window);
+  ASSERT_TRUE(personal_frame->workspace_line_);
+  ASSERT_TRUE(project_frame->workspace_line_);
+  EXPECT_EQ(0xffe2655au, personal_frame->workspace_line_->layer()
+                             ->AsSolidColor()
+                             ->background_color()
+                             .toSkColor());
+  EXPECT_EQ(0xff2b6cb0u, project_frame->workspace_line_->layer()
+                             ->AsSolidColor()
+                             ->background_color()
+                             .toSkColor());
+  EXPECT_EQ(2, personal_frame->workspace_line_->height());
+
+  BrowserWindowCreateParams restore(*profile, /*from_user_gesture=*/false);
+  restore.should_trigger_session_restore = false;
+  restore.creation_source =
+      BrowserWindowCreateParams::CreationSource::kSessionRestore;
+  restore.magican_workspace_restore_hint = "side-project";
+  auto* restored = CreateBrowserWindow(std::move(restore));
+  ASSERT_TRUE(restored);
+  EXPECT_FALSE(BrowserInitState::From(restored)->magican_workspace());
+  EXPECT_EQ("side-project",
+            BrowserInitState::From(restored)->magican_workspace_restore_hint());
+  EXPECT_FALSE(frame_for(restored)->workspace_line_);
+}
 
 enum class PrefixTitles { kEnabled, kDisabled };
 

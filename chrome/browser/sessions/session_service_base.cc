@@ -834,6 +834,14 @@ void SessionServiceBase::BuildCommandsForBrowser(
             init->left_loom_dock()));
   }
 
+  if (const auto* init = BrowserInitState::From(browser);
+      init && !init->magican_workspace_restore_hint().empty()) {
+    command_storage_manager()->AppendRebuildCommand(
+        sessions::CreateAddWindowExtraDataCommand(
+            browser->GetSessionID(), BrowserInitState::kMagicanWorkspaceKey,
+            init->magican_workspace_restore_hint()));
+  }
+
   if (const auto* const controller =
           tabs::VerticalTabStripStateController::From(browser)) {
     command_storage_manager()->AppendRebuildCommand(

@@ -96,6 +96,16 @@ class BrowserInitState {
   const std::string& left_loom_dock() const { return left_loom_dock_; }
   void SetLeftLoomDock(std::string dock);
 
+  static constexpr char kMagicanWorkspaceKey[] = "magican.workspace_id";
+  const std::optional<BrowserWindowCreateParams::MagicanWorkspaceBinding>&
+  magican_workspace() const {
+    return browser_window_create_params_.magican_workspace;
+  }
+  // Safe to persist. A hint alone grants no workspace binding or colour.
+  const std::string& magican_workspace_restore_hint() const {
+    return browser_window_create_params_.magican_workspace_restore_hint;
+  }
+
   bool omit_from_session_restore() const { return omit_from_session_restore_; }
   bool should_trigger_session_restore() const {
     return should_trigger_session_restore_;

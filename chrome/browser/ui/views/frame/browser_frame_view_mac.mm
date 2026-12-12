@@ -21,6 +21,7 @@
 #include "chrome/browser/themes/theme_properties.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/cocoa/fullscreen/fullscreen_menubar_tracker.h"
 #include "chrome/browser/ui/cocoa/fullscreen/fullscreen_toolbar_controller.h"
@@ -49,10 +50,12 @@
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/remote_cocoa/common/native_widget_ns_window.mojom.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/hit_test.h"
 #include "ui/base/theme_provider.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/compositor/layer.h"
+#include "ui/compositor/layer_solid_color.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/geometry/insets.h"
@@ -65,6 +68,7 @@
 #include "ui/views/cocoa/native_widget_mac_ns_window_host.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/layout/layout_types.h"
+#include "ui/views/view_class_properties.h"
 #include "ui/views/widget/widget.h"
 
 namespace {
@@ -531,6 +535,26 @@ void BrowserFrameViewMac::Layout(PassKey) {
     LayoutWindowControlsOverlay();
   }
   LayoutSuperclass<BrowserFrameView>(this);
+
+  const auto* init_state = BrowserInitState::From(GetBrowserView()->browser());
+  if (!init_state || !init_state->magican_workspace()) {
+    return;
+  }
+  if (!workspace_line_) {
+    // Add the stripe after the client view so it paints above the glass or
+    // themed frame. It reserves no space and cannot take pointer input.
+    workspace_line_ = AddChildView(std::make_unique<views::View>());
+    workspace_line_->SetProperty(views::kViewIgnoredByLayoutKey, true);
+    workspace_line_->SetCanProcessEventsWithinSubtree(false);
+    workspace_line_->SetPaintToLayer(ui::LAYER_SOLID_COLOR);
+    workspace_line_->layer()->AsSolidColor()->SetColor(
+        SkColor4f::FromColor(SkColorSetA(
+            init_state->magican_workspace()->color_rgb, SK_AlphaOPAQUE)));
+  }
+  constexpr int kWorkspaceLineHeight = 2;
+  workspace_line_->SetBounds(0, 0, width(),
+                             std::min(height(), kWorkspaceLineHeight));
+  workspace_line_->SetVisible(!GetBrowserView()->IsFullscreen());
 }
 
 ///////////////////////////////////////////////////////////////////////////////

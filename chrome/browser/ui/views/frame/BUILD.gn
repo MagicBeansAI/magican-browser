@@ -2050,6 +2050,7 @@ if (is_mac) {
       "//chrome/browser/picture_in_picture",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/themes",
+      "//chrome/browser/ui:browser_init_state",
       "//chrome/browser/ui:fullscreen_util_mac",
       "//chrome/browser/ui:layout_constants",
       "//chrome/browser/ui:view_ids",
@@ -2068,6 +2069,7 @@ if (is_mac) {
       "//chrome/browser/ui/window_feature_controller",
       "//chrome/common:constants",
       "//components/remote_cocoa/common:mojo",
+      "//skia",
       "//ui/base",
       "//ui/base:features",
       "//ui/compositor",
@@ -2446,6 +2448,7 @@ source_set("browser_tests") {
       ":browser_frame_view_mac",
       "//chrome/browser/ui:browser_commands_mac",
       "//ui/base:test_support",
+      "//ui/compositor",
       "//ui/events:test_support",
     ]
   }

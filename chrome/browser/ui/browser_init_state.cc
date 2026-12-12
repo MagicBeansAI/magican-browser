@@ -4,10 +4,51 @@
 
 #include "chrome/browser/ui/browser_init_state.h"
 
+#include <algorithm>
+#include <string_view>
+
+#include "base/strings/string_util.h"
 #include "build/build_config.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
+
+namespace {
+
+bool IsMagicanScopeId(std::string_view id) {
+  // Match the auth workspace registry's slug grammar.
+  return !id.empty() && id.size() <= 32 && std::ranges::all_of(id, [](char c) {
+    return base::IsAsciiLower(c) || base::IsAsciiDigit(c) || c == '_' ||
+           c == '-';
+  });
+}
+
+BrowserWindowCreateParams ValidateMagicanWorkspace(
+    BrowserWindowCreateParams params) {
+  if (params.type != BrowserWindowInterface::TYPE_NORMAL ||
+      !params.profile->IsRegularProfile() || params.profile->IsOffTheRecord()) {
+    params.magican_workspace.reset();
+    params.magican_workspace_restore_hint.clear();
+    return params;
+  }
+
+  auto& hint = params.magican_workspace_restore_hint;
+  if (!IsMagicanScopeId(hint)) {
+    hint.clear();
+  }
+  auto& binding = params.magican_workspace;
+  if (binding && IsMagicanScopeId(binding->principal) &&
+      IsMagicanScopeId(binding->workspace_id) &&
+      !binding->sign_in_set_id.empty() && binding->color_rgb <= 0xffffff) {
+    hint = binding->workspace_id;
+  } else {
+    binding.reset();
+  }
+  return params;
+}
+
+}  // namespace
 
 DEFINE_USER_DATA(BrowserInitState);
 
@@ -24,7 +65,8 @@ const BrowserInitState* BrowserInitState::From(
 
 BrowserInitState::BrowserInitState(BrowserWindowCreateParams params,
                                    ui::UnownedUserDataHost& host)
-    : browser_window_create_params_(std::move(params)),
+    : browser_window_create_params_(
+          ValidateMagicanWorkspace(std::move(params))),
       omit_from_session_restore_(
           browser_window_create_params_.omit_from_session_restore),
       should_trigger_session_restore_(

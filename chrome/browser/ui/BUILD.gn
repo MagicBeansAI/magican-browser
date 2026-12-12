@@ -1624,6 +1624,7 @@ if (!is_android) {
     ]
     deps = [
       "//build:buildflag_header_h",
+      "//chrome/browser/profiles:profile",
       "//chrome/browser/ui/browser_window",
     ]
   }

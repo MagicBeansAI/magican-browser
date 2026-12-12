@@ -41,6 +41,8 @@ BrowserWindowCreateParams BrowserWindowCreateParams::Clone() const {
   clone.pip_options = pip_options;
   clone.vertical_tab_strip_collapsed = vertical_tab_strip_collapsed;
   clone.left_loom_dock = left_loom_dock;
+  clone.magican_workspace = magican_workspace;
+  clone.magican_workspace_restore_hint = magican_workspace_restore_hint;
   clone.vertical_tab_strip_uncollapsed_width =
       vertical_tab_strip_uncollapsed_width;
   clone.focused_tab_group_id = focused_tab_group_id;
