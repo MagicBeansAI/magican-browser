@@ -27,7 +27,9 @@ BASE_FEATURE(kMagicanLeftLoom, base::FEATURE_ENABLED_BY_DEFAULT);
 #else
 BASE_FEATURE(kMagicanLeftLoom, base::FEATURE_DISABLED_BY_DEFAULT);
 #endif
-BASE_FEATURE(kMagicanComposerBar, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMagicanComposerBar,
+             BUILDFLAG(IS_LINUX) ? base::FEATURE_ENABLED_BY_DEFAULT
+                                 : base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMagicanComposerPanel, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsMagicanComposerPanelEnabled() {
