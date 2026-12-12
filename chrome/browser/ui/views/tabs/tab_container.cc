@@ -1394,7 +1394,7 @@ void TabContainer::StartInsertTabAnimation(int model_index) {
   bounds.set_height(GetLayoutConstant(LayoutConstant::kTabStripHeight));
 
   // Adjust the starting bounds of the new tab.
-  const int tab_overlap = TabStyle::Get()->GetTabOverlap();
+  const int tab_overlap = TabStyle::GetForView(this)->GetTabOverlap();
   if (model_index > 0) {
     // If we have a tab to our left, start at its right edge.
     bounds.set_x(GetTabAtModelIndex(model_index - 1)->bounds().right() -
@@ -1507,7 +1507,7 @@ TabContainer::GetGroupHeaderPrecedingClosingTab(Tab* tab,
 gfx::Rect TabContainer::GetTargetBoundsForClosingTab(
     Tab* tab,
     int former_model_index) const {
-  const int tab_overlap = TabStyle::Get()->GetTabOverlap();
+  const int tab_overlap = TabStyle::GetForView(this)->GetTabOverlap();
 
   // Compute the target bounds for animating this tab closed.
   gfx::Rect target_bounds = tab->bounds();
@@ -1629,7 +1629,7 @@ void TabContainer::UpdateClosingModeOnRemovedTab(int model_index,
   const int current_width =
       override_available_width_for_tabs_.value_or(GetIdealTrailingX());
   override_available_width_for_tabs_ =
-      current_width - size_delta + TabStyle::Get()->GetTabOverlap();
+      current_width - size_delta + TabStyle::GetForView(this)->GetTabOverlap();
 }
 
 bool TabContainer::IsTabVisible(const Tab* tab) const {

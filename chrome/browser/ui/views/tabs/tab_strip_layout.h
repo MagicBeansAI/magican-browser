@@ -55,6 +55,7 @@ struct TabWidthOverride {
 // beyond `width`.
 std::pair<std::vector<gfx::Rect>, LayoutDomain> CalculateTabBounds(
     const std::vector<TabWidthConstraints>& tabs,
-    std::optional<int> width);
+    std::optional<int> width,
+    std::optional<int> tab_overlap = std::nullopt);
 
 #endif  // CHROME_BROWSER_UI_VIEWS_TABS_TAB_STRIP_LAYOUT_H_

@@ -61,7 +61,7 @@ class TabGroupStyleViews {
   virtual float GetAttentionIndicatorWidth() const;
 
   // Overlap between the tab group view and neighbor tab slot
-  virtual int GetTabGroupViewOverlap() const;
+  virtual int GetTabGroupViewOverlap(const TabGroupHeader* header) const;
 
  protected:
   const raw_ref<const TabGroupViews> tab_group_views_;

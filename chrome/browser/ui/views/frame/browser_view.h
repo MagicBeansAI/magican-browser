@@ -1490,6 +1490,9 @@ class BrowserView : public BrowserWindow,
 
   base::CallbackListSubscription paint_as_active_subscription_;
 
+  void OnTerminalLookChanged();
+  void RefreshTerminalTabs(bool refresh_group_geometry = false);
+  bool terminal_look_ = false;
   PrefChangeRegistrar registrar_;
 
   base::CallbackListSubscription vertical_tab_subscription_;

@@ -12,6 +12,7 @@ module chrome.mojom;
 interface MagicanThemeObserver {
   OnPreferenceChanged();
   OnPreviewChanged(string theme_id);
+  OnLookChanged(string look);
 };
 
 interface MagicanTheme {
@@ -29,4 +30,6 @@ interface MagicanTheme {
   ApplyPickerTheme(string theme_id, string auto_family) => (bool saved);
   ClosePicker();
   ReportPickerHeight(int32 height);
+  // Only an admitted Settings document with transient activation can save.
+  SetLook(string look) => (bool saved);
 };

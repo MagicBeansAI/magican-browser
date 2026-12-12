@@ -15,6 +15,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/task/single_thread_task_runner.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/theme/magican_terminal_look.h"
 #include "chrome/browser/themes/theme_properties.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
@@ -53,6 +54,7 @@
 #include "ui/views/border.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/button/label_button_border.h"
+#include "ui/views/controls/focus_ring.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 #include "ui/views/controls/menu/menu_model_adapter.h"
 #include "ui/views/controls/menu/menu_runner.h"
@@ -164,7 +166,30 @@ void ToolbarButton::ClearHighlight() {
   ShrinkDownThenClearText();
 }
 
+void ToolbarButton::SetTerminalLook(bool enabled) {
+  if (enabled == standard_look_font_.has_value()) {
+    return;
+  }
+  if (enabled) {
+    standard_look_font_ = label()->font_list();
+    label()->SetFontList(
+        magican::theme::TerminalFontList(*standard_look_font_));
+  } else {
+    label()->SetFontList(*standard_look_font_);
+    standard_look_font_.reset();
+  }
+  UpdateColorsAndInsets();
+  if (auto* focus_ring = views::FocusRing::Get(this)) {
+    focus_ring->Refresh();
+  }
+  PreferredSizeChanged();
+  SchedulePaint();
+}
+
 int ToolbarButton::GetRoundedCornerRadius() const {
+  if (standard_look_font_) {
+    return 0;
+  }
   return ChromeLayoutProvider::Get()->GetCornerRadiusMetric(
       views::Emphasis::kMaximum, GetTargetSize());
 }

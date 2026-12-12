@@ -21,6 +21,10 @@ namespace ui {
 class ColorProvider;
 }
 
+namespace views {
+class View;
+}
+
 // Holds the basic logic for rendering tabs, including preferred sizes, paths,
 // etc.
 class TabStyle {
@@ -218,9 +222,16 @@ class TabStyle {
 
   static const TabStyle* Get();
 
- protected:
-  // Avoid implicitly-deleted constructor.
-  TabStyle() = default;
+  // A browser window puts its look on the root view so descendant layout and
+  // paint code use the same metrics even when several windows are open.
+  static const TabStyle* GetForView(const views::View* view);
+  static void SetTerminalLookForView(views::View& root, bool terminal);
+
+  bool is_terminal() const { return terminal_; }
+
+ private:
+  explicit TabStyle(bool terminal);
+  const bool terminal_;
 };
 
 #endif  // CHROME_BROWSER_UI_TABS_TAB_STYLE_H_

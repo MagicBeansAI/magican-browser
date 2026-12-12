@@ -22,6 +22,7 @@
 #include "ui/base/ui_base_features.h"
 #include "ui/gfx/animation/animation_delegate.h"
 #include "ui/gfx/animation/slide_animation.h"
+#include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/vector_icon_types.h"
@@ -78,6 +79,7 @@ class ToolbarButton : public views::LabelButton,
   ToolbarButton(const ToolbarButton&) = delete;
   ToolbarButton& operator=(const ToolbarButton&) = delete;
   ~ToolbarButton() override;
+  void SetTerminalLook(bool enabled);
 
   // Highlights the button by setting the label to given |highlight_text|, using
   // tinting it using the |hightlight_color| if set. The highlight is displayed
@@ -356,6 +358,7 @@ class ToolbarButton : public views::LabelButton,
   // hosted inside the toolbar. If not supplied,
   // |GetLayoutInsets(TOOLBAR_BUTTON)| is used instead which is not appropriate
   // outside the toolbar.
+  std::optional<gfx::FontList> standard_look_font_;
   std::optional<gfx::Insets> layout_insets_;
 
   // Delta from regular toolbar-button insets. This is necessary for buttons

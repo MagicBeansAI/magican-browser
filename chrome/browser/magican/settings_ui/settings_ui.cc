@@ -22,6 +22,7 @@
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #include "chrome/browser/magican/settings_ui/sync_settings_handler.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
@@ -278,7 +279,8 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
       return;
     }
     const std::string& command = values[1].GetString();
-    if (command == "appearanceGet" || command == "appearanceSet") {
+    if (command == "appearanceGet" || command == "appearanceSet" ||
+        command == "appearanceSetLook") {
       HandleAppearance(*frame, callback_id, command, values[2].GetDict());
       return;
     }
@@ -310,7 +312,7 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
                         const base::Value& callback_id,
                         std::string_view command,
                         const base::DictValue& args) {
-    if (command == "appearanceSet" &&
+    if (command != "appearanceGet" &&
         frame.GetLastCommittedURL().path() != "/") {
       ResolveJavascriptCallback(
           callback_id, SettingsUiError("Open This Mac to change appearance."));
@@ -329,6 +331,16 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
                 *profile,
                 base::BindRepeating(&SettingsMessageHandler::NotifyAppearance,
                                     base::Unretained(this)));
+      }
+    } else if (command == "appearanceSetLook") {
+      const auto* look = args.FindString("look");
+      if (args.size() != 1 || !look ||
+          (*look != theme::kStandardLook && *look != theme::kTerminalLook) ||
+          !frame.ConsumeTransientUserActivation() ||
+          !theme::SaveLook(*profile->GetPrefs(), *look)) {
+        ResolveJavascriptCallback(callback_id,
+                                  SettingsUiError("Could not save Look."));
+        return;
       }
     } else {
       const auto* variant = args.FindString("theme");

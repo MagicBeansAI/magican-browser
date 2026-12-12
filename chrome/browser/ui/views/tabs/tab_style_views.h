@@ -8,7 +8,6 @@
 #include <memory>
 #include <optional>
 
-#include "base/memory/raw_ptr.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
 #include "components/split_tabs/split_tab_id.h"
@@ -104,6 +103,10 @@ class TabStyleViews {
   TabStyleViews();
   virtual ~TabStyleViews();
 
+  bool UsesTerminalLook() const;
+  std::optional<TabStyle::TabColors> TerminalActiveColors() const;
+  bool PaintTerminalActiveTab(gfx::Canvas* canvas) const;
+
   // Gets the specific `path_type` associated with the specific `tab`.
   // If `force_active` is true, applies an active appearance on the tab (usually
   // involving painting an optional stroke) even if the tab is not the active
@@ -148,10 +151,7 @@ class TabStyleViews {
   virtual TabStyle::SeparatorOpacities GetSeparatorOpacitiesForTesting()
       const = 0;
 
-  const TabStyle* tab_style() const { return tab_style_; }
-
- private:
-  const raw_ptr<const TabStyle> tab_style_;
+  const TabStyle* tab_style() const;
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_TABS_TAB_STYLE_VIEWS_H_

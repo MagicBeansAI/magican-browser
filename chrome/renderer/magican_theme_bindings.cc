@@ -26,7 +26,9 @@
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/public/platform/scheduler/web_agent_group_scheduler.h"
+#include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_document.h"
+#include "third_party/blink/public/web/web_element.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "url/gurl.h"
 #include "v8/include/v8-microtask-queue.h"
@@ -41,7 +43,8 @@ constexpr size_t kMaxThemeIdLength = 64;
 // Adds theme.setTheme on the existing window.magican object when that
 // object is absent or is a plain object without its own theme property.
 constexpr char kInstallTheme[] = R"js(
-  (setTheme, getPreference, setPreference, publishAppearance, picker, isPicker) => {
+  (setTheme, getPreference, setPreference, publishAppearance, picker,
+   setLook, isPicker) => {
     const existing = window.magican;
     let root = existing;
     if (existing == null) {
@@ -63,6 +66,12 @@ constexpr char kInstallTheme[] = R"js(
         if (typeof id === 'string' && typeof autoFamily === 'string') {
           setPreference(id, autoFamily);
         }
+      },
+      setLook(look) {
+        if (look !== 'standard' && look !== 'terminal') {
+          return Promise.resolve(false);
+        }
+        return new Promise(resolve => setLook(resolve, look));
       },
       setTheme(id) {
         if (typeof id === 'string') {
@@ -129,13 +138,19 @@ void ThemeBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   remote_.reset();
   context_.Reset(v8::Isolate::GetCurrent(), context);
   installed_ = false;
+  look_.clear();
   Probe();
+}
+
+void ThemeBindings::DidCreateDocumentElement() {
+  ApplyLook();
 }
 
 void ThemeBindings::DidFinishLoad() {
   if (!installed_ && !context_.IsEmpty()) {
     Probe();
   }
+  ApplyLook();
 }
 
 void ThemeBindings::Probe() {
@@ -158,6 +173,7 @@ void ThemeBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
     remote_.reset();
     context_.Reset();
     installed_ = false;
+    look_.clear();
   }
 }
 
@@ -184,6 +200,7 @@ void ThemeBindings::Install(bool admitted, bool is_picker) {
   v8::Local<v8::Function> set_preference;
   v8::Local<v8::Function> publish_appearance;
   v8::Local<v8::Function> picker;
+  v8::Local<v8::Function> set_look;
   if (!gin::CreateFunctionTemplate(
            isolate, base::BindRepeating(&ThemeBindings::SetTheme,
                                         weak_factory_.GetWeakPtr()))
@@ -208,7 +225,12 @@ void ThemeBindings::Install(bool admitted, bool is_picker) {
            isolate, base::BindRepeating(&ThemeBindings::PickerCommand,
                                         weak_factory_.GetWeakPtr()))
            ->GetFunction(context)
-           .ToLocal(&picker)) {
+           .ToLocal(&picker) ||
+      !gin::CreateFunctionTemplate(
+           isolate, base::BindRepeating(&ThemeBindings::SetLook,
+                                        weak_factory_.GetWeakPtr()))
+           ->GetFunction(context)
+           .ToLocal(&set_look)) {
     return;
   }
   v8::Local<v8::Script> script;
@@ -218,9 +240,14 @@ void ThemeBindings::Install(bool admitted, bool is_picker) {
       !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
     return;
   }
-  std::array<v8::Local<v8::Value>, 6> args = {
-      set_theme,          get_preference, set_preference,
-      publish_appearance, picker,         v8::Boolean::New(isolate, is_picker)};
+  std::array<v8::Local<v8::Value>, 7> args = {
+      set_theme,
+      get_preference,
+      set_preference,
+      publish_appearance,
+      picker,
+      set_look,
+      v8::Boolean::New(isolate, is_picker)};
   v8::Local<v8::Value> installed;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())
@@ -238,6 +265,25 @@ void ThemeBindings::OnPreferenceChanged() {
   if (installed_ && !context_.IsEmpty()) {
     render_frame()->ExecuteJavaScript(
         u"window.dispatchEvent(new Event('magicanthemechange'));");
+  }
+}
+
+void ThemeBindings::OnLookChanged(const std::string& look) {
+  if (!installed_ || context_.IsEmpty()) {
+    return;
+  }
+  look_ = look == "terminal" ? "terminal" : "standard";
+  ApplyLook();
+}
+
+void ThemeBindings::ApplyLook() {
+  if (!installed_ || look_.empty() || context_.IsEmpty()) {
+    return;
+  }
+  auto root = render_frame()->GetWebFrame()->GetDocument().DocumentElement();
+  if (!root.IsNull()) {
+    root.SetAttribute(blink::WebString::FromAscii("data-look"),
+                      blink::WebString::FromAscii(look_));
   }
 }
 
@@ -292,19 +338,19 @@ void ThemeBindings::ApplyPickerTheme(gin::Arguments* arguments) {
   if (!arguments->GetNext(&id) || !arguments->GetNext(&family) ||
       id.size() > kMaxThemeIdLength || family.size() > kMaxThemeIdLength ||
       !remote_.is_connected()) {
-    ReplyWithPickerSave(std::move(persistent), false);
+    ReplyWithSaved(std::move(persistent), false);
     return;
   }
   remote_->ApplyPickerTheme(
       id, family,
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-          base::BindOnce(&ThemeBindings::ReplyWithPickerSave,
+          base::BindOnce(&ThemeBindings::ReplyWithSaved,
                          weak_factory_.GetWeakPtr(), std::move(persistent)),
           false));
 }
 
-void ThemeBindings::ReplyWithPickerSave(v8::Global<v8::Function> callback,
-                                        bool saved) {
+void ThemeBindings::ReplyWithSaved(v8::Global<v8::Function> callback,
+                                   bool saved) {
   if (context_.IsEmpty()) {
     return;
   }
@@ -319,6 +365,25 @@ void ThemeBindings::ReplyWithPickerSave(v8::Global<v8::Function> callback,
   v8::Local<v8::Value> result = v8::Boolean::New(isolate, saved);
   std::ignore =
       callback.Get(isolate)->Call(context, v8::Undefined(isolate), 1, &result);
+}
+
+void ThemeBindings::SetLook(gin::Arguments* arguments) {
+  v8::Local<v8::Function> callback;
+  if (!arguments->GetNext(&callback)) {
+    return;
+  }
+  v8::Global<v8::Function> persistent(v8::Isolate::GetCurrent(), callback);
+  std::string look;
+  if (!arguments->GetNext(&look) ||
+      (look != "standard" && look != "terminal") || !remote_.is_connected()) {
+    ReplyWithSaved(std::move(persistent), false);
+    return;
+  }
+  remote_->SetLook(look, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                             base::BindOnce(&ThemeBindings::ReplyWithSaved,
+                                            weak_factory_.GetWeakPtr(),
+                                            std::move(persistent)),
+                             false));
 }
 
 void ThemeBindings::SetTheme(gin::Arguments* arguments) {

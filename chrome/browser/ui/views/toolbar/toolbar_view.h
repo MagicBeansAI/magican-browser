@@ -130,6 +130,7 @@ class ToolbarView : public views::AccessiblePaneView,
 
   // Create the contents of the Browser Toolbar.
   void Init();
+  void RefreshTerminalLook();
 #if BUILDFLAG(IS_MAC)
   void ToggleMagicanThemePicker();
   magican::theme::ThemePickerButton* theme_picker_button_for_testing() {

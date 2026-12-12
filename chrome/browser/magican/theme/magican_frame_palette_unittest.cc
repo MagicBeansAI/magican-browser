@@ -12,7 +12,10 @@
 #include <vector>
 
 #include "base/strings/string_util.h"
+#include "base/values.h"
 #include "chrome/browser/magican/theme/magican_driver_colors.h"
+#include "components/prefs/pref_registry_simple.h"
+#include "components/prefs/testing_pref_service.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/gfx/color_utils.h"
@@ -28,6 +31,21 @@ bool ExpectDark(std::string_view id) {
     return false;
   }
   return id == "arcane-terminal" || id == "retro-16bit" || id == "jarvis";
+}
+
+TEST(MagicanFramePaletteTest, LookSharesAppearanceWithoutChangingColors) {
+  TestingPrefServiceSimple prefs;
+  prefs.registry()->RegisterDictionaryPref(kAppearancePref);
+  EXPECT_EQ(kStandardLook, ReadLook(prefs));
+  prefs.SetDict(kAppearancePref,
+                base::DictValue().Set("theme", "sorbet").Set("autoFamily", ""));
+  EXPECT_TRUE(SaveLook(prefs, kTerminalLook));
+  EXPECT_EQ(kTerminalLook, ReadLook(prefs));
+  EXPECT_EQ("sorbet", *prefs.GetDict(kAppearancePref).FindString("theme"));
+  EXPECT_FALSE(SaveLook(prefs, "dark"));
+  EXPECT_EQ(kTerminalLook, ReadLook(prefs));
+  EXPECT_TRUE(SaveLook(prefs, kStandardLook));
+  EXPECT_EQ(kStandardLook, ReadLook(prefs));
 }
 
 TEST(MagicanFramePaletteTest, AutoResolvesBothVariantsOfEveryFamily) {

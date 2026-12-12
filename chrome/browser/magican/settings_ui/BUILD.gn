@@ -95,6 +95,7 @@ source_set("settings_ui") {
     "//chrome/browser/magican/shell",
     "//chrome/browser/magican/startup",
     "//chrome/browser/magican/theme",
+    "//chrome/browser/magican/theme:palette",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles:profile_manager_impl",

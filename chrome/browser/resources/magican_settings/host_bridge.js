@@ -45,12 +45,20 @@ async function appearance(command, args) {
   return reply.value;
 }
 
+function applyLook(value) {
+  document.documentElement.dataset.look =
+      value.look === 'terminal' ? 'terminal' : 'standard';
+  return value;
+}
+
 export const profileAppearance = Object.freeze({
-  getAppearance: () => appearance('appearanceGet'),
+  getAppearance: () => appearance('appearanceGet').then(applyLook),
   setAppearance: (theme, autoFamily) =>
       appearance('appearanceSet', {theme, autoFamily}),
+  setLook: look => appearance('appearanceSetLook', {look}).then(applyLook),
   observeAppearance(onChange) {
-    const listener = addWebUiListener('magican-settings-appearance', onChange);
+    const listener = addWebUiListener(
+        'magican-settings-appearance', value => onChange(applyLook(value)));
     return () => removeWebUiListener(listener);
   },
 });

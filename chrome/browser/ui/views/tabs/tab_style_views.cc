@@ -12,10 +12,18 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "cc/paint/paint_flags.h"
+#include "chrome/browser/magican/theme/magican_terminal_look.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.h"
 #include "chrome/browser/ui/views/tabs/common/vertical_tab_style_views.h"
+#include "third_party/skia/include/core/SkPath.h"
+#include "ui/color/color_provider.h"
+#include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
+#include "ui/gfx/scoped_canvas.h"
+#include "ui/views/view.h"
 
 // static
 std::u16string ui::metadata::TypeConverter<TabStyle::TabColors>::ToString(
@@ -71,6 +79,42 @@ std::unique_ptr<TabStyleViews> TabStyleViews::Create(
   return std::make_unique<HorizontalTabStyleViews>(std::move(delegate));
 }
 
-TabStyleViews::TabStyleViews() : tab_style_(TabStyle::Get()) {}
+TabStyleViews::TabStyleViews() = default;
 
 TabStyleViews::~TabStyleViews() = default;
+
+const TabStyle* TabStyleViews::tab_style() const {
+  return TabStyle::GetForView(delegate()->GetView());
+}
+
+bool TabStyleViews::UsesTerminalLook() const {
+  return magican::theme::UsesTerminalLook(
+      delegate()->GetBrowserWindowInterface());
+}
+
+std::optional<TabStyle::TabColors> TabStyleViews::TerminalActiveColors() const {
+  const auto* provider = delegate()->GetView()->GetColorProvider();
+  if (!UsesTerminalLook() || !delegate()->IsActive() || !provider) {
+    return std::nullopt;
+  }
+  const SkColor accent = provider->GetColor(kColorMagicanComposerAccent);
+  return TabStyle::TabColors(
+      color_utils::PickContrastingColor(SK_ColorBLACK, SK_ColorWHITE, accent),
+      accent, kColorTabFocusRingActive, kColorTabCloseButtonFocusRingActive);
+}
+
+bool TabStyleViews::PaintTerminalActiveTab(gfx::Canvas* canvas) const {
+  const auto colors = TerminalActiveColors();
+  if (!colors) {
+    return false;
+  }
+  const auto path =
+      GetPath(TabStyle::PathType::kHighlight, canvas->image_scale(), {});
+  gfx::ScopedCanvas saved(canvas);
+  canvas->UndoDeviceScaleFactor();
+  cc::PaintFlags flags;
+  flags.setColor(colors->background_color);
+  flags.setAntiAlias(true);
+  canvas->DrawPath(path, flags);
+  return true;
+}

@@ -76,6 +76,9 @@ std::optional<SkPath> VerticalTabStyleViews::GetChildClipPath(
 }
 
 void VerticalTabStyleViews::PaintTab(gfx::Canvas* canvas) const {
+  if (PaintTerminalActiveTab(canvas)) {
+    return;
+  }
   std::optional<int> active_tab_fill_id;
   const ui::ThemeProvider* const theme_provider =
       delegate_->GetView()->GetThemeProvider();
@@ -219,6 +222,9 @@ TabStyle::TabSelectionState VerticalTabStyleViews::GetSelectionState() const {
 }
 
 SkScalar VerticalTabStyleViews::GetCornerRadius() const {
+  if (UsesTerminalLook()) {
+    return 0;
+  }
   return SkIntToScalar(
       GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius) +
       (delegate_->IsSplit() ? delegate_->GetView()->GetInsets().height() : 0));
@@ -250,6 +256,9 @@ bool VerticalTabStyleViews::IsApparentlyActive() const {
 }
 
 TabStyle::TabColors VerticalTabStyleViews::CalculateTargetColors() const {
+  if (const auto terminal = TerminalActiveColors()) {
+    return *terminal;
+  }
   return tab_style()->CalculateTargetColors(
       GetSelectionState(), IsApparentlyActive(), delegate_->IsHovering(),
       delegate_->GetView()->GetWidget()

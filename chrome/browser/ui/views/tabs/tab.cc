@@ -35,6 +35,7 @@
 #include "chrome/browser/ui/tabs/tab_change_type.h"
 #include "chrome/browser/ui/tabs/tab_data.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/thumbnails/thumbnail_image.h"
 #include "chrome/browser/ui/ui_features.h"
@@ -617,7 +618,8 @@ void Tab::Layout(PassKey) {
   alert_indicator_button_->SetVisible(showing_alert_indicator_);
 
   // Size the title to fill the remaining width and use all available height.
-  bool show_title = ShouldRenderAsNormalTab();
+  bool show_title =
+      ShouldRenderAsNormalTab() || tab_style_views()->UsesTerminalLook();
   std::optional<gfx::Rect> wheel_chip_bounds;
 
   if (features::IsTabStripDeclutterEnabled() && center_icon_) {
@@ -985,6 +987,25 @@ void Tab::AddedToWidget() {
   if (tab_data_observer_) {
     OnTabDataChanged(TabChangeType::kAll, tab_data_observer_->tab_data());
   }
+  if (tab_style_views()->UsesTerminalLook()) {
+    RefreshTerminalLook();
+  }
+}
+
+void Tab::RefreshTerminalLook() {
+  const bool terminal = tab_style_views()->UsesTerminalLook();
+  const auto* tab = tab_handle_.Get();
+  const auto* browser = controller_->GetBrowserWindowInterface();
+  const auto* model =
+      terminal && browser ? browser->GetTabStripModel() : nullptr;
+  if (!title_->SetTerminalLook(terminal,
+                               model && tab ? model->GetIndexOfTab(tab) : -1)) {
+    return;
+  }
+  if (GetWidget()) {
+    UpdateForegroundColors();
+  }
+  InvalidateLayout();
 }
 
 void Tab::RemovedFromWidget() {
@@ -1360,7 +1381,8 @@ void Tab::UpdateIconVisibility() {
     return;
   }
 
-  const bool has_favicon = data().should_display_favicon;
+  const bool has_favicon =
+      data().should_display_favicon && !tab_style_views()->UsesTerminalLook();
   bool has_alert_icon =
       (alert_indicator_button_ ? alert_indicator_button_->showing_alert_state()
                                : data().alert_state)
@@ -1632,7 +1654,7 @@ void Tab::OnTabDataChanged(TabChangeType tab_change_type,
   std::optional<tabs::TabAlert> previous_alert_state = old.alert_state;
   const bool was_pinned = old.pinned;
   bool did_title_change = false;
-  const std::u16string_view old_title = title_->GetText();
+  const std::u16string_view old_title = title_->tab_text();
   std::u16string title = data_.title;
   if (data_.should_render_loading_title) {
     title = icon_->GetShowingLoadingAnimation()
@@ -1643,7 +1665,7 @@ void Tab::OnTabDataChanged(TabChangeType tab_change_type,
   }
   did_title_change = title != old_title;
   if (did_title_change) {
-    title_->SetText(title);
+    title_->SetTabText(std::move(title));
   }
 
   const bool did_alert_state_change = previous_alert_state != data_.alert_state;

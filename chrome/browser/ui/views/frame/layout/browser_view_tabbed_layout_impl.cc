@@ -382,7 +382,9 @@ BrowserViewTabbedLayoutImpl::CalculateSidePanelContentAnimation() const {
 // and not a tab.
 int BrowserViewTabbedLayoutImpl::GetHorizontalTabStripLeadingMargin(
     const BrowserLayoutParams& params) const {
-  int leading_margin = TabStyle::Get()->GetBottomExtensionWidth();
+  int leading_margin =
+      TabStyle::GetForView(views().horizontal_tab_strip_region_view)
+          ->GetBottomExtensionWidth();
   if (const gfx::Insets* internal_padding =
           views().horizontal_tab_strip_region_view->GetProperty(
               views::kInternalPaddingKey)) {

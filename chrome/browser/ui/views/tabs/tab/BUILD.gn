@@ -49,6 +49,7 @@ source_set("impl") {
   ]
 
   deps = [
+    "//chrome/browser/magican/theme:terminal_look",
     ":tab",
     "//chrome/app/vector_icons",
     "//chrome/browser:browser_process",

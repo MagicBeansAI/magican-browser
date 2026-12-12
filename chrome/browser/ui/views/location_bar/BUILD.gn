@@ -80,6 +80,7 @@ source_set("impl") {
   sources = []
   public = []
   deps = [
+    "//chrome/browser/magican/theme:terminal_look",
     ":icon_label_bubble",
     ":location_bar",
     "//chrome/browser:defaults",

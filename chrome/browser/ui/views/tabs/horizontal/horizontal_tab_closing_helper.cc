@@ -226,7 +226,8 @@ void HorizontalTabClosingHelper::OnChildWillBeRemoved(
     return;
   }
 
-  const int tab_overlap = TabStyle::Get()->GetTabOverlap();
+  const int tab_overlap =
+      TabStyle::GetForView(child_node->view())->GetTabOverlap();
   const TabCollectionNode* tab_node = child_node;
   int extra_removed_width = 0;
   if (child_node->type() == TabCollectionNode::Type::GROUP ||
@@ -237,7 +238,8 @@ void HorizontalTabClosingHelper::OnChildWillBeRemoved(
     }
     tab_node = child_node->children()[0].get();
     if (child_node->type() == TabCollectionNode::Type::GROUP) {
-      const int header_overlap = TabGroupStyle::GetTabGroupOverlapAdjustment();
+      const int header_overlap =
+          TabGroupStyle::GetTabGroupOverlapAdjustment(child_node->view());
       extra_removed_width =
           std::max(0, child_node->view()->width() - tab_node->view()->width() +
                           (tab_overlap - header_overlap));

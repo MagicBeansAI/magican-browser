@@ -30,8 +30,9 @@ constexpr gfx::Insets kFocusedUnfocusChipInsets =
 }  // namespace
 
 // static
-int TabGroupStyle::GetTabGroupOverlapAdjustment() {
-  return kTabGroupOverlapAdjustment;
+int TabGroupStyle::GetTabGroupOverlapAdjustment(const views::View* view) {
+  return TabStyle::GetForView(view)->is_terminal() ? 0
+                                                   : kTabGroupOverlapAdjustment;
 }
 
 // static
@@ -59,12 +60,13 @@ int TabGroupStyle::GetFocusedChipHeight() {
 }
 
 // static
-gfx::Point TabGroupStyle::GetTitleChipOffset(std::optional<int> chip_height) {
+gfx::Point TabGroupStyle::GetTitleChipOffset(std::optional<int> chip_height,
+                                             const views::View* view) {
   const int total_space =
       GetLayoutConstant(LayoutConstant::kTabStripHeight) -
       chip_height.value_or(GetEmptyChipSize()) -
       GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap);
-  return gfx::Point(GetLeadingGroupHeaderPadding(), total_space / 2);
+  return gfx::Point(GetLeadingGroupHeaderPadding(view), total_space / 2);
 }
 
 // static
@@ -86,11 +88,13 @@ gfx::Insets TabGroupStyle::GetInsetsForFocusedUnfocusChip() {
 }
 
 // static
-int TabGroupStyle::GetPaddingBetweenCollapsedHeaders() {
-  return TabStyle::Get()->GetTabOverlap() - 2 * GetTabGroupOverlapAdjustment();
+int TabGroupStyle::GetPaddingBetweenCollapsedHeaders(const views::View* view) {
+  return TabStyle::GetForView(view)->GetTabOverlap() -
+         2 * GetTabGroupOverlapAdjustment(view);
 }
 
 // static
-int TabGroupStyle::GetLeadingGroupHeaderPadding() {
-  return TabStyle::Get()->GetTabOverlap() - GetTabGroupOverlapAdjustment();
+int TabGroupStyle::GetLeadingGroupHeaderPadding(const views::View* view) {
+  return TabStyle::GetForView(view)->GetTabOverlap() -
+         GetTabGroupOverlapAdjustment(view);
 }

@@ -380,7 +380,7 @@ void HorizontalTabStripRegionViewOld::Layout(PassKey) {
     // The y position is measured from the bottom of the tabstrip, and then
     // padding and button height are removed.
     int x = tab_strip_->bounds().right() -
-            TabStyle::Get()->GetBottomExtensionWidth() +
+            TabStyle::GetForView(this)->GetBottomExtensionWidth() +
             GetLayoutConstant(LayoutConstant::kTabStripPadding) +
             GetLayoutConstant(LayoutConstant::kNewTabButtonLeadingMargin);
 
@@ -716,7 +716,8 @@ void HorizontalTabStripRegionViewOld::UpdateTabStripMargin() {
 #endif
 
   if (subtract_radius) {
-    tab_strip_left_margin.value() -= TabStyle::Get()->GetBottomExtensionWidth();
+    tab_strip_left_margin.value() -=
+        TabStyle::GetForView(this)->GetBottomExtensionWidth();
   }
 
   UpdateButtonBorders();
@@ -732,7 +733,8 @@ void HorizontalTabStripRegionViewOld::UpdateTabStripMargin() {
 void HorizontalTabStripRegionViewOld::AdjustViewBoundsRect(View* view,
                                                            int offset) {
   const gfx::Size view_size = view->GetPreferredSize();
-  const int x = tab_strip_->x() + TabStyle::Get()->GetBottomExtensionWidth() -
+  const int x = tab_strip_->x() +
+                TabStyle::GetForView(this)->GetBottomExtensionWidth() -
                 GetLayoutConstant(LayoutConstant::kTabStripPadding) -
                 view_size.width() - offset;
   const gfx::Rect new_bounds =
@@ -1025,7 +1027,7 @@ gfx::Point HorizontalTabStripRegionViewNew::GetLinkDropArrowPosition(
     return GetBoundsInScreen().origin();
   }
 
-  const int overlap = TabStyle::Get()->GetTabOverlap();
+  const int overlap = TabStyle::GetForView(this)->GetTabOverlap();
   const bool is_rtl = base::i18n::IsRTL();
   const bool replace_index =
       drop_index.relative_to_index ==
@@ -1164,7 +1166,7 @@ void HorizontalTabStripRegionViewNew::UpdateTabStripMargin() {
 
   int leading_overlap = 0;
   if (subtract_radius) {
-    leading_overlap = TabStyle::Get()->GetBottomExtensionWidth();
+    leading_overlap = TabStyle::GetForView(this)->GetBottomExtensionWidth();
     tab_strip_left_margin.value() -= leading_overlap;
   }
 
@@ -1190,7 +1192,7 @@ void HorizontalTabStripRegionViewNew::AdjustViewBoundsRect(View* view,
 
   const gfx::Size view_size = view->GetPreferredSize();
   const int x = tab_strip_view()->x() +
-                TabStyle::Get()->GetBottomExtensionWidth() -
+                TabStyle::GetForView(this)->GetBottomExtensionWidth() -
                 GetLayoutConstant(LayoutConstant::kTabStripPadding) -
                 view_size.width() - offset;
   const gfx::Rect new_bounds =

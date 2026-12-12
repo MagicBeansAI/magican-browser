@@ -227,6 +227,7 @@ source_set("impl") {
   }
 
   deps = [
+    "//chrome/browser/magican/theme:terminal_look",
     ":toolbar",
     "//base:i18n",
     "//build:branding_buildflags",

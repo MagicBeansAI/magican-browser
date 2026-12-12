@@ -278,7 +278,8 @@ TabViewHorizontalLayout::CalculateChildVisibilities(int width,
     return icon_visibilities;
   }
 
-  const bool has_favicon = TabView().data().should_display_favicon;
+  const bool terminal = TabView().tab_styling()->UsesTerminalLook();
+  const bool has_favicon = TabView().data().should_display_favicon && !terminal;
   bool has_alert_icon =
       TabView().alert_indicator_->showing_alert_state().has_value();
   std::optional<tabs::TabAlert> current_alert_state =
@@ -300,7 +301,7 @@ TabViewHorizontalLayout::CalculateChildVisibilities(int width,
     showing_icon = has_favicon && !has_alert_icon;
     showing_close_button = false;
 
-    show_title = false;
+    show_title = terminal;
     center_icon = true;
 
     // While animating to or from the pinned state, pinned tabs are rendered as

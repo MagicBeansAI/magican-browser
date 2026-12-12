@@ -29,7 +29,6 @@
 class TabSlotController;
 class TabGroupStyleViews;
 struct TabSizeInfo;
-class TabStyle;
 
 namespace tabs {
 class TabGroupDataObserver;
@@ -178,7 +177,6 @@ class TabGroupHeader : public TabSlotView,
   const raw_ptr<views::ImageView> attention_indicator_;
 
   const raw_ref<const TabGroupStyleViews> group_style_;
-  const raw_ptr<const TabStyle> tab_style_;
 
   // The current title of the group.
   std::u16string group_title_;

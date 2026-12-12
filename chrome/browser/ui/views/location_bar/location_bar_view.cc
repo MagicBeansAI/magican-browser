@@ -30,6 +30,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/command_updater.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/theme/magican_terminal_look.h"
 #include "chrome/browser/page_info/merchant_trust_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
@@ -755,6 +756,9 @@ void LocationBarView::Init() {
   hover_animation_.SetSlideDuration(base::Milliseconds(200));
 
   is_initialized_ = true;
+  if (magican::theme::UsesTerminalLook(browser_)) {
+    RefreshTerminalLook();
+  }
 }
 
 bool LocationBarView::IsInitialized() const {
@@ -762,7 +766,31 @@ bool LocationBarView::IsInitialized() const {
 }
 
 int LocationBarView::GetBorderRadius() const {
-  return ComputeBorderRadius(size());
+  return magican::theme::UsesTerminalLook(browser_)
+             ? 0
+             : ComputeBorderRadius(size());
+}
+
+void LocationBarView::RefreshTerminalLook() {
+  if (!IsInitialized()) {
+    return;
+  }
+  if (!terminal_url_label_ && magican::theme::UsesTerminalLook(browser_)) {
+    terminal_url_label_ = AddChildView(std::make_unique<views::Label>(u"url:"));
+    terminal_url_label_->SetVisible(false);
+    terminal_url_label_->SetCanProcessEventsWithinSubtree(false);
+    terminal_url_label_->GetViewAccessibility().SetIsIgnored(true);
+    terminal_url_label_->SetEnabledColor(kColorOmniboxText);
+  }
+  OnTouchUiChanged();
+  if (GetColorProvider()) {
+    RefreshBackground();
+    if (auto* ring = views::FocusRing::Get(this)) {
+      ring->Refresh();
+    }
+  }
+  InvalidateLayout();
+  SchedulePaint();
 }
 
 // static
@@ -778,8 +806,10 @@ std::unique_ptr<views::Background> LocationBarView::CreateRoundRectBackground(
     gfx::Size size,
     SkBlendMode blend_mode,
     bool antialias,
-    bool should_border_scale) {
-  const int radius = ComputeBorderRadius(size);
+    bool should_border_scale,
+    int radius_override) {
+  const int radius =
+      radius_override >= 0 ? radius_override : ComputeBorderRadius(size);
   auto painter =
       stroke_color == SK_ColorTRANSPARENT
           ? views::Painter::CreateSolidRoundRectPainter(
@@ -1379,6 +1409,18 @@ void LocationBarView::Layout(PassKey) {
                                       location_icon_view_);
   } else {
     location_icon_view_->SetVisible(false);
+  }
+
+  if (terminal_url_label_) {
+    const bool show_url_label = magican::theme::UsesTerminalLook(browser_) &&
+                                !projected_chrome && !ShouldShowKeywordBubble();
+    terminal_url_label_->SetVisible(show_url_label);
+    if (show_url_label) {
+      leading_decorations.AddDecoration(
+          vertical_padding, location_height, /*auto_collapse=*/true,
+          /*max_fraction=*/0, /*intra_item_padding=*/text_left,
+          /*edge_padding=*/0, terminal_url_label_);
+    }
   }
 
   if (magican_verb_chip_) {
@@ -2066,17 +2108,21 @@ void LocationBarView::OnPaintBackground(gfx::Canvas* canvas) {
   const SkColor accent = colors->GetColor(kColorMagicanComposerAccent);
   const SkColor edge = color_utils::AlphaBlend(
       accent, colors->GetColor(kColorLocationBarBorder), 0.32f);
-  const int radius = composer_capsule_bounds_.height() / 2;
-  gfx::Rect halo = composer_capsule_bounds_;
-  halo.Outset(4);
+  const bool terminal = magican::theme::UsesTerminalLook(browser_);
+  const int radius = terminal ? 0 : composer_capsule_bounds_.height() / 2;
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
-  flags.setColor(SkColorSetA(accent, 15));
-  canvas->DrawRoundRect(halo, radius + 4, flags);
+  if (!terminal) {
+    gfx::Rect halo = composer_capsule_bounds_;
+    halo.Outset(4);
+    flags.setColor(SkColorSetA(accent, 15));
+    canvas->DrawRoundRect(halo, radius + 4, flags);
+  }
 
   flags.setColor(colors->GetColor(kColorLocationBarBackground));
   flags.setLooper(gfx::CreateShadowDrawLooper(
-      {gfx::ShadowValue(gfx::Vector2d(0, 6), 20, SkColorSetA(accent, 77))}));
+      {gfx::ShadowValue(gfx::Vector2d(terminal ? 6 : 0, 6), terminal ? 0 : 20,
+                        SkColorSetA(accent, 77))}));
   canvas->DrawRoundRect(composer_capsule_bounds_, radius, flags);
   flags.setLooper(nullptr);
   flags.setColor(edge);
@@ -2084,7 +2130,7 @@ void LocationBarView::OnPaintBackground(gfx::Canvas* canvas) {
   flags.setStrokeWidth(1.0f);
   gfx::RectF stroke(composer_capsule_bounds_);
   stroke.Inset(0.5f);
-  canvas->DrawRoundRect(stroke, radius - 0.5f, flags);
+  canvas->DrawRoundRect(stroke, std::max(0.0f, radius - 0.5f), flags);
 }
 
 void LocationBarView::RefreshBackground() {
@@ -2141,7 +2187,8 @@ void LocationBarView::RefreshBackground() {
     SetBackground(CreateRoundRectBackground(
         background_color_, border_color, size(),
         /*blend_mode=*/SkBlendMode::kSrcOver,
-        /*antialias=*/true, /*should_border_scale=*/true));
+        /*antialias=*/true, /*should_border_scale=*/true,
+        /*radius_override=*/GetBorderRadius()));
   }
 
   // Keep the views::Textfield in sync. It needs an opaque background to
@@ -2986,8 +3033,15 @@ void LocationBarView::OnOmniboxHovered(bool is_hovering) {
 }
 
 void LocationBarView::OnTouchUiChanged() {
-  const gfx::FontList& font_list = views::TypographyProvider::Get().GetFont(
+  const gfx::FontList& standard = views::TypographyProvider::Get().GetFont(
       CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
+  const gfx::FontList font_list =
+      magican::theme::UsesTerminalLook(browser_)
+          ? magican::theme::TerminalFontList(standard)
+          : standard;
+  if (terminal_url_label_) {
+    terminal_url_label_->SetFontList(font_list);
+  }
   location_icon_view_->SetFontList(font_list);
   omnibox_view_->SetFontList(font_list);
   ime_inline_autocomplete_view_->SetFontList(font_list);

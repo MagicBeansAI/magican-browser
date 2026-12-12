@@ -264,7 +264,7 @@ gfx::Size TabGroupHeaderView::CalculatePreferredSize(
 
   int label_width =
       group_header_label_ ? group_header_label_->GetPreferredSize().width() : 0;
-  const TabStyle* tab_style = TabStyle::Get();
+  const TabStyle* tab_style = TabStyle::GetForView(this);
   const int text_max_width = (tab_style->GetStandardWidth(/*is_split*/ false) -
                               tab_style->GetTabOverlap()) /
                                  2 -

@@ -261,7 +261,7 @@ int SplitTabView::ComputeHorizontalWidth(
     width += get_child_width(split_child);
   }
   const int total_overlap = static_cast<int>(split_children.size() - 1) *
-                            TabStyle::Get()->GetTabOverlap();
+                            TabStyle::GetForView(this)->GetTabOverlap();
   return std::max(0, width - total_overlap);
 }
 
@@ -276,7 +276,7 @@ views::ProposedLayout SplitTabView::CalculateHorizontalLayout(
   }
 
   const int height = TabStyle::Get()->GetStandardHeight();
-  const int tab_overlap = TabStyle::Get()->GetTabOverlap();
+  const int tab_overlap = TabStyle::GetForView(this)->GetTabOverlap();
 
   // Layout children horizontally side-by-side in order.
   int x = 0;

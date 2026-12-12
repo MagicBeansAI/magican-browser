@@ -176,7 +176,7 @@ UnpinnedTabContainerViewHorizontalLayout::CalculateProposedLayout(
       available_for_allocation, collection.preferred_widths,
       collection.crossover_widths, collection.min_widths,
       collection.total_preferred_width, collection.total_crossover_width,
-      collection.total_min_width);
+      collection.total_min_width, TabStyle::GetForView(host_view()));
 
   // If a tab is being dragged, expand the host size to accommodate the dragged
   // tab's position, clamped to the available bounded width.

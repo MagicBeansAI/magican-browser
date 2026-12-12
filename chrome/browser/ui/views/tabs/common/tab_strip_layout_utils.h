@@ -41,6 +41,8 @@ struct TabStripCollectionLayoutInfo {
 using ChildVisibilityCallback =
     base::RepeatingCallback<bool(const views::View*)>;
 
+class TabStyle;
+
 // Proportionally distributes `available_width` among child views:
 // - When available width is at least the crossover width, all tabs (active and
 //   inactive) are the same size and shrink at the same rate.
@@ -54,7 +56,8 @@ std::vector<int> CalculateProportionalChildWidths(
     const std::vector<int>& child_min_widths,
     int total_preferred_width,
     int total_crossover_width,
-    int total_min_width);
+    int total_min_width,
+    const TabStyle* tab_style = nullptr);
 
 // Overload that treats crossover_width as min_width for convenience.
 std::vector<int> CalculateProportionalChildWidths(

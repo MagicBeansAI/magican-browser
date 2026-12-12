@@ -416,7 +416,8 @@ void DraggedTabsContainer::AddViewToHorizontalDragLayout(
     const gfx::Rect& view_bounds,
     bool is_source_dragged_view) {
   gfx::Rect bounds = view_bounds;
-  const int tab_overlap = TabStyle::Get()->GetTabOverlap();
+  const int tab_overlap =
+      TabStyle::GetForView(base::to_address(host_view_))->GetTabOverlap();
   const int x = dragging_views_.empty()
                     ? 0
                     : dragging_views_bounds_.width() - tab_overlap;
@@ -702,7 +703,8 @@ void DraggedTabsContainer::HandleTabDragInContainer(
     constexpr int kHorizontalMoveThreshold = 16;
     const int tab_width = dragged_tab_bounds.width();
     const int standard_width =
-        TabStyle::Get()->GetStandardWidth(/*is_split=*/false);
+        TabStyle::GetForView(base::to_address(host_view_))
+            ->GetStandardWidth(/*is_split=*/false);
     const int threshold =
         base::ClampRound(static_cast<double>(tab_width) / standard_width *
                          kHorizontalMoveThreshold);
@@ -799,9 +801,10 @@ const TabCollectionNode* DraggedTabsContainer::GetTargetForTabDragInRow(
         host_view_->GetMirroredXForRect(logical_drag_bounds));
   }
 
-  const int tab_overlap = (drag_axes_ == DragAxes::kHorizontalOnly)
-                              ? TabStyle::Get()->GetTabOverlap()
-                              : 0;
+  const int tab_overlap =
+      (drag_axes_ == DragAxes::kHorizontalOnly)
+          ? TabStyle::GetForView(base::to_address(host_view_))->GetTabOverlap()
+          : 0;
   // The effective step size between adjacent tabs, taking tab overlap into
   // account.
   const int dragged_stride =

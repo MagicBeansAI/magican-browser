@@ -56,8 +56,11 @@ SkPath TabGroupHighlight::GetPath() const {
   // which is a well-scoped interaction. A dragging group doesn't nestle in with
   // the tabs around it, so there are no special cases needed when determining
   // its shape.
-  const int corner_radius = TabStyle::Get()->GetBottomCornerRadius();
+  const int corner_radius = TabStyle::GetForView(this)->GetBottomCornerRadius();
   const int top = GetLayoutConstant(LayoutConstant::kTabStripPadding);
+  if (corner_radius == 0) {
+    return SkPath::Rect(SkRect::MakeLTRB(0, top, width(), height()));
+  }
 
   return SkPathBuilder()
       .moveTo(0, bounds().height())

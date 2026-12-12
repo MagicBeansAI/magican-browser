@@ -90,7 +90,8 @@ void DraggingTabsSession::MoveAttachedImpl(gfx::Point point_in_screen,
   const int threshold = base::ClampRound(
       static_cast<double>(
           drag_position_delegate_->GetTabAt(to_index)->bounds().width()) /
-      TabStyle::Get()->GetStandardWidth(/*is_split=*/false) *
+      TabStyle::GetForView(base::to_address(attached_context_))
+          ->GetStandardWidth(/*is_split=*/false) *
       kHorizontalMoveThreshold);
 
   // Update the model, moving the WebContents from one index to another. Do this
@@ -178,7 +179,8 @@ gfx::Rect DraggingTabsSession::GetDraggedViewTabStripBounds(
   }
 
   return gfx::Rect(tab_strip_point.x(), tab_strip_point.y(),
-                   TabStyle::Get()->GetStandardWidth(/*is_split=*/false),
+                   TabStyle::GetForView(base::to_address(attached_context_))
+                       ->GetStandardWidth(/*is_split=*/false),
                    GetLayoutConstant(LayoutConstant::kTabHeight));
 }
 
@@ -268,7 +270,10 @@ DraggingTabsSession::CalculateGroupForDraggedTabs(int to_index) {
   // space for the rounded feet. Adding {tab_left_inset} to the horizontal
   // bounds of the tab results in the x position that would be drawn when there
   // are no feet showing.
-  const int tab_left_inset = TabStyle::Get()->GetTabOverlap() / 2;
+  const int tab_left_inset =
+      TabStyle::GetForView(base::to_address(attached_context_))
+          ->GetTabOverlap() /
+      2;
 
   const auto tab_bounds_in_drag_context_coords = [this](int model_index) {
     const views::View* const tab =
