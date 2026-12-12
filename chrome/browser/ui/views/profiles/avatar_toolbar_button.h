@@ -123,6 +123,8 @@ class AvatarToolbarButton : public ToolbarButton,
 
 #if BUILDFLAG(IS_MAC)
   void PaintButtonContents(gfx::Canvas* canvas) override;
+  std::u16string MagicanSignInLabel() const;
+  bool OpenMagicanSignIn();
   bool ShowWorkspaceIdentity() const;
   void ClearWorkspaceIdentity();
   void OnWorkspaceAuthorityChanged(uintptr_t profile_key, bool auth_lost);
