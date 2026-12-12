@@ -195,6 +195,11 @@ int LeftLoomCoordinator::ReservedWidth(int width_after_tabs_and_side_panel,
 
 int LeftLoomCoordinator::PaintedWidth(int reserved_width,
                                       int available_width) const {
+  if (loom_available_ && !thread_on_left_ && reserved_width == 0 &&
+      available_width > 0 && (loom_peeking_ || peek_progress_ > 0.0)) {
+    const int maximum = std::min(available_width, preferred_width_);
+    return std::max(1, static_cast<int>(std::lround(maximum * peek_progress_)));
+  }
   if (peek_progress_ > 0.0 && !thread_on_left_ &&
       reserved_width >= kFoldedWidth && reserved_width < preferred_width_) {
     const int end =

@@ -292,7 +292,6 @@ class BrowserView : public BrowserWindow,
   enum class LeftLoomFocusResult {
     kShown,
     kHostUnavailable,
-    kNoReservedRail,
     kCannotShowNow,
   };
   LeftLoomFocusResult FocusLeftLoom();
@@ -300,6 +299,7 @@ class BrowserView : public BrowserWindow,
   bool OpenThisPageNotifiers(const gfx::Rect& anchor_in_screen);
   static bool ShouldUseLoomFallback(LeftLoomFocusResult result);
   bool IsLeftLoomRailReserved() const override;
+  bool HasReadyLeftLoom() const;
   bool CanReplyFromComposer(const content::WebContents& contents) const override;
   bool HasLeftLoomShortcut() const { return left_loom_coordinator_ != nullptr; }
   void OnLeftRailMouseMoved(const ui::MouseEvent& event);
