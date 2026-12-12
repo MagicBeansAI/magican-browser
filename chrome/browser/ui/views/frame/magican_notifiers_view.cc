@@ -363,7 +363,7 @@ void MagicanNotifiersView::SetOpenAppPathCallback(
 void MagicanNotifiersView::OpenAppPath(content::RenderFrameHost& frame,
                                        uint32_t revision,
                                        std::string_view path) {
-  if (!profile_publishers_allowed_ || !CanBind(frame) ||
+  if (!profile_publishers_allowed() || !CanBind(frame) ||
       revision != revision_ || presentation_ || !IsDrawn() || !open_app_path_) {
     return;
   }
@@ -384,6 +384,16 @@ void MagicanNotifiersView::OpenPageUtility(
 }
 
 void MagicanNotifiersView::InvalidatePage() {
+  ResetHitRegions();
+}
+
+void MagicanNotifiersView::SetStartupPublishersSuspended(bool suspended) {
+  const bool was_allowed = profile_publishers_allowed();
+  startup_publishers_suspended_ = suspended;
+  if (was_allowed == profile_publishers_allowed()) {
+    return;
+  }
+  DismissWithoutRestoringFocus();
   ResetHitRegions();
 }
 
@@ -431,7 +441,7 @@ mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
   return mojom::NotifiersGeometry::New(revision_, width(), height(),
                                        max_dropdown_height_, presentation_,
                                        ear_listening_, ear_loudness_,
-                                       profile_publishers_allowed_);
+                                       profile_publishers_allowed());
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(
