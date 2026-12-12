@@ -237,6 +237,7 @@
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
@@ -1660,6 +1661,12 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
 }
 
 BrowserView::~BrowserView() {
+#if BUILDFLAG(IS_MAC)
+  if (magican_startup_listener_) {
+    magican::startup::GetStartupSession().RemoveListener(
+        magican_startup_listener_);
+  }
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   notifiers_capture_subscription_ = {};
   notifiers_ = nullptr;
@@ -2195,6 +2202,11 @@ void BrowserView::OnVerticalTabStripModeChanged(
 
 void BrowserView::OnLeftLoomDocumentEvent(
     magican::LeftLoomDocumentEvent event) {
+#if BUILDFLAG(IS_MAC)
+  if (magican_account_chrome_hidden_) {
+    return;
+  }
+#endif
   using Event = magican::LeftLoomDocumentEvent;
   using Loom = magican::LeftLoomCoordinator;
   const bool had_ready_loom = HasReadyLeftLoom();
@@ -3726,6 +3738,13 @@ void BrowserView::UpdateNotifiersLayout() {
   if (!notifiers_ || !initialized_) {
     return;
   }
+#if BUILDFLAG(IS_MAC)
+  if (magican_account_chrome_hidden_) {
+    notifiers_->SetPageArea(gfx::Rect(), height(), /*presentation=*/true);
+    notifiers_->SetVisible(false);
+    return;
+  }
+#endif
   if (!notifiers_capture_subscription_) {
     WatchNotifiersCapture();
   }
@@ -3744,7 +3763,9 @@ void BrowserView::UpdateNotifiersLayout() {
 #endif
 
 bool BrowserView::HasNotifiersOverlay() const {
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_MAC)
+  return notifiers_ && !magican_account_chrome_hidden_;
+#elif BUILDFLAG(IS_LINUX)
   return notifiers_ != nullptr;
 #else
   return false;
@@ -3753,7 +3774,7 @@ bool BrowserView::HasNotifiersOverlay() const {
 
 bool BrowserView::OpenThisPageNotifiers(const gfx::Rect& anchor_in_screen) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (notifiers_ && !anchor_in_screen.IsEmpty()) {
+  if (HasNotifiersOverlay() && !anchor_in_screen.IsEmpty()) {
     const gfx::Point anchor = views::View::ConvertPointFromScreen(
         notifiers_, anchor_in_screen.CenterPoint());
     return notifiers_->SendCommand(
@@ -6800,9 +6821,76 @@ void BrowserView::AddedToWidget() {
 #endif
   if (left_loom_rail_) {
     left_loom_input_ = std::make_unique<LeftLoomInput>(*this);
+  }
+#if BUILDFLAG(IS_MAC)
+  if ((notifiers_ || left_loom_rail_) && !magican_startup_listener_) {
+    magican_startup_listener_ =
+        magican::startup::GetStartupSession().AddListener(base::BindRepeating(
+            &BrowserView::OnMagicanStartupStateChanged,
+            weak_ptr_factory_.GetWeakPtr()));
+    UpdateMagicanAccountChrome();
+  }
+  if (magican_account_chrome_hidden_) {
+    return;
+  }
+#endif
+  if (left_loom_rail_) {
     magican::LoadLeftLoomDocument(*left_loom_rail_);
   }
 }
+
+#if BUILDFLAG(IS_MAC)
+void BrowserView::OnMagicanStartupStateChanged(uintptr_t profile_key,
+                                              bool /*auth_lost*/) {
+  if (profile_key != reinterpret_cast<uintptr_t>(GetProfile())) {
+    return;
+  }
+  // A credential can be retired by a native command on an embedded document.
+  // Do not destroy that document within its own Mojo dispatch.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&BrowserView::UpdateMagicanAccountChrome,
+                                weak_ptr_factory_.GetWeakPtr()));
+}
+
+void BrowserView::UpdateMagicanAccountChrome() {
+  if (!initialized_ || suppress_layout_for_teardown_) {
+    return;
+  }
+  auto& startup = magican::startup::GetStartupSession();
+  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
+  using State = magican::startup::StartupSession::AcquisitionState;
+  const State state = startup.acquisition_state(key);
+  const bool hidden =
+      !magican::startup::RequiresWorkspaceWindowSession(*browser_) &&
+      startup.RequiresNativeCustody(key) && !startup.VerifiedScope(key) &&
+      (state == State::kSignIn || state == State::kSignInAgain);
+  if (magican_account_chrome_hidden_ == hidden) {
+    return;
+  }
+  magican_account_chrome_hidden_ = hidden;
+  if (left_loom_rail_) {
+    if (hidden) {
+      if (left_loom_input_) {
+        left_loom_input_->Dismiss(/*restore_focus=*/false);
+      }
+      magican::ResetLeftLoomDocument(*left_loom_rail_);
+      auto* controller = tabs::VerticalTabStripStateController::From(browser_);
+      left_loom_coordinator_->SetLoomLoading(false);
+      left_loom_coordinator_->SetLoomAvailable(
+          false, controller && controller->GetPreferredCollapsed());
+      left_loom_dock_chosen_ = false;
+      UpdateLeftLoomTabCollapse();
+    } else {
+      magican::LoadLeftLoomDocument(*left_loom_rail_);
+    }
+  }
+  if (notifiers_) {
+    notifiers_->InvalidatePage();
+    UpdateNotifiersLayout();
+  }
+  InvalidateLayout();
+}
+#endif
 
 void BrowserView::RemovedFromWidget() {
   CHECK(GetFocusManager());

@@ -42,6 +42,7 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
     base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event);
 
 void LoadLeftLoomDocument(views::WebView& view);
+void ResetLeftLoomDocument(views::WebView& view);
 void SetLeftLoomDocumentDockState(views::WebView& view,
                                  bool docked,
                                  std::optional<int> pin_width_shortfall);

@@ -142,6 +142,7 @@ class LeftLoomWebView : public views::WebView,
   }
 #endif
   void BeginLoading();
+  void ResetDocument();
   bool show_loading_skeleton_for_testing() const {
     return show_loading_skeleton_;
   }
@@ -663,6 +664,15 @@ void LeftLoomWebView::BeginLoading() {
   on_event_.Run(LeftLoomDocumentEvent::kLoading);
 }
 
+void LeftLoomWebView::ResetDocument() {
+  CloseLibrary();
+  document_dock_state_.reset();
+  published_presentation_.reset();
+  StopLoading();
+  SetDocumentVisible(false);
+  SetWebContents(nullptr);
+}
+
 void LeftLoomWebView::StopLoading() {
   load_started_ = base::TimeTicks();
   loading_skeleton_timer_.Stop();
@@ -1074,6 +1084,12 @@ void LoadLeftLoomDocument(views::WebView& view) {
     loom->BeginLoading();
   }
   view.LoadInitialURL(url, views::WebView::HttpsUpgradePolicy::kNoUpgrade);
+}
+
+void ResetLeftLoomDocument(views::WebView& view) {
+  if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
+    loom->ResetDocument();
+  }
 }
 
 void SetLeftLoomDocumentDockState(views::WebView& view,

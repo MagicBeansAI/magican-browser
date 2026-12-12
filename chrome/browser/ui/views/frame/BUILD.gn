@@ -2462,6 +2462,7 @@ source_set("browser_tests") {
     sources += [ "browser_frame_view_mac_browsertest.mm" ]
     deps += [
       ":browser_frame_view_mac",
+      "//chrome/browser/magican/startup",
       "//chrome/browser/ui:browser_commands_mac",
       "//ui/base:test_support",
       "//ui/compositor",
