@@ -447,7 +447,30 @@ bool StartupSession::Retry(const StartupDocument& document,
   if (!IsFeedFirstDocument(document, allow_dev)) {
     return false;
   }
-  Profile* profile = Ensure(document.profile_key);
+  return RetryRecovery(document.profile_key, generation);
+}
+
+std::string StartupSession::ComposerRecoveryJson(uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  if (!profile) {
+    return std::string();
+  }
+  base::DictValue result;
+  result.Set("state", RecoveryStateWire(profile->recovery));
+  result.Set("generation", profile->generation);
+  return base::WriteJson(result).value_or(std::string());
+}
+
+bool StartupSession::RetryFromComposer(uintptr_t profile_key,
+                                       std::string_view generation) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return RetryRecovery(profile_key, generation);
+}
+
+bool StartupSession::RetryRecovery(uintptr_t profile_key,
+                                   std::string_view generation) {
+  Profile* profile = Ensure(profile_key);
   if (!profile || profile->recovery != RecoveryState::kExhausted ||
       !SameBytes(profile->generation, generation)) {
     return false;
@@ -460,7 +483,7 @@ bool StartupSession::Retry(const StartupDocument& document,
     next = base::StrCat({"b", base::NumberToString(profile->generation_clock)});
   }
   profile->generation = std::move(next);
-  Notify(document.profile_key, false);
+  Notify(profile_key, false);
   return true;
 }
 

@@ -543,6 +543,9 @@ class ComposerDocument final
   void Probe(ProbeCallback reply) override;
   void SetClient(mojo::PendingRemote<mojom::ComposerClient> client) override;
   void GetState(GetStateCallback reply) override;
+  void ReadRecovery(ReadRecoveryCallback reply) override;
+  void RetryRecovery(const std::string& generation,
+                     RetryRecoveryCallback reply) override;
   void Navigate(const std::string& text) override;
   void NewTab() override;
   void Back() override;
@@ -703,6 +706,34 @@ Profile* ComposerDocument::GetProfile() {
 void ComposerDocument::Probe(ProbeCallback reply) {
   auto* session = AdmittedSession(render_frame_host());
   std::move(reply).Run(session != nullptr, session && session->IsPanel());
+}
+
+void ComposerDocument::ReadRecovery(ReadRecoveryCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  auto* session = CurrentSession();
+  if (session && !session->IsPanel() && session->browser &&
+      !startup::RequiresWorkspaceWindowSession(*session->browser)) {
+    std::move(reply).Run(startup::GetStartupSession().ComposerRecoveryJson(
+        reinterpret_cast<uintptr_t>(GetProfile())));
+    return;
+  }
+#endif
+  std::move(reply).Run(std::string());
+}
+
+void ComposerDocument::RetryRecovery(const std::string& generation,
+                                     RetryRecoveryCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  auto* session = CurrentSession();
+  if (session && !session->IsPanel() && session->browser &&
+      !startup::RequiresWorkspaceWindowSession(*session->browser) &&
+      !generation.empty() && generation.size() <= 128) {
+    std::move(reply).Run(startup::GetStartupSession().RetryFromComposer(
+        reinterpret_cast<uintptr_t>(GetProfile()), generation));
+    return;
+  }
+#endif
+  std::move(reply).Run(false);
 }
 
 void ComposerDocument::SetClient(

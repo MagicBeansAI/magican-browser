@@ -192,6 +192,9 @@ interface ComposerHost {
   // and deliver the first keyboard focus request.
   SetClient(pending_remote<ComposerClient> client);
   GetState() => (ComposerTabState? state);
+  // Status and generation only; no session grant or queue authority.
+  ReadRecovery() => (string recovery_json);
+  RetryRecovery(string generation) => (bool accepted);
   Navigate(string text);
   NewTab();
   Back();

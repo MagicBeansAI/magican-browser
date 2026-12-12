@@ -449,6 +449,19 @@ TEST_F(FeedFirstSessionTest, RetryChecksGenerationAndDocument) {
   EXPECT_FALSE(session_->Retry(Doc(), true, session_->generation_for_testing(kProfile)));
 }
 
+TEST_F(FeedFirstSessionTest, ComposerRecoveryOnlyRetriesCurrentExhaustion) {
+  session_->SetRecovery(kProfile, RecoveryState::kExhausted, "gen-7");
+  auto status = base::JSONReader::ReadDict(
+      session_->ComposerRecoveryJson(kProfile), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(status);
+  EXPECT_EQ(*status->FindString("state"), "exhausted");
+  EXPECT_EQ(*status->FindString("generation"), "gen-7");
+  EXPECT_FALSE(session_->RetryFromComposer(kProfile, "gen-6"));
+  EXPECT_TRUE(session_->RetryFromComposer(kProfile, "gen-7"));
+  EXPECT_FALSE(session_->RetryFromComposer(kProfile, "gen-7"));
+  EXPECT_EQ(session_->recovery_for_testing(kProfile), RecoveryState::kStarting);
+}
+
 TEST_F(FeedFirstSessionTest, ConnectionRetryOnlyForCurrentPackagedAcquisition) {
   session_->RequireNativeCustody(kProfile);
   ASSERT_TRUE(session_->TryStartNativeAcquisition(kProfile));
