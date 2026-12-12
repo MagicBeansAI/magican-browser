@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_UI_VIEWS_FRAME_MAGICAN_NOTIFIERS_VIEW_H_
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -64,6 +65,13 @@ class MagicanNotifiersView : public views::WebView,
                      base::span<const gfx::Rect> regions);
 
  private:
+  friend class MagicanNotifiersViewTestApi;
+  class PointerMonitor;
+
+  void AddedToWidget() override;
+  void RemovedFromWidget() override;
+  void OnMousePressAt(const gfx::Point& local);
+  void DismissWithoutRestoringFocus();
   bool GetHitTestMask(SkPath* mask) const override;
   void DidStartNavigation(content::NavigationHandle* navigation) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
@@ -78,6 +86,7 @@ class MagicanNotifiersView : public views::WebView,
   std::optional<int64_t> pending_navigation_;
   std::vector<gfx::Rect> hit_regions_;
   views::ViewTracker return_focus_;
+  std::unique_ptr<PointerMonitor> pointer_monitor_;
   base::RepeatingClosureList geometry_observers_;
   base::RepeatingCallbackList<void(mojom::NotifiersCommand, int)>
       command_observers_;

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/memory/raw_ref.h"
 #include "base/memory/self_deleting.h"
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "content/public/browser/document_service.h"
@@ -24,9 +25,13 @@
 #include "third_party/skia/include/core/SkPath.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/events/event.h"
+#include "ui/events/event_observer.h"
 #include "ui/gfx/geometry/insets.h"
+#include "ui/views/event_monitor.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/view_targeter.h"
+#include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
 namespace magican {
@@ -178,6 +183,28 @@ void BindNotifiers(content::RenderFrameHost* frame,
   }
 }
 
+class MagicanNotifiersView::PointerMonitor final : public ui::EventObserver {
+ public:
+  explicit PointerMonitor(MagicanNotifiersView& view)
+      : view_(view),
+        monitor_(views::EventMonitor::CreateWindowMonitor(
+            this,
+            view.GetWidget()->GetNativeWindow(),
+            {ui::EventType::kMousePressed})) {}
+  ~PointerMonitor() override = default;
+
+ private:
+  void OnEvent(const ui::Event& event) override {
+    if (event.type() == ui::EventType::kMousePressed && monitor_) {
+      view_->OnMousePressAt(views::View::ConvertPointFromScreen(
+          &*view_, monitor_->GetLastMouseLocation()));
+    }
+  }
+
+  const raw_ref<MagicanNotifiersView> view_;
+  std::unique_ptr<views::EventMonitor> monitor_;
+};
+
 MagicanNotifiersView::MagicanNotifiersView(content::BrowserContext* context)
     : views::WebView(context) {
   SetVisible(false);
@@ -185,6 +212,30 @@ MagicanNotifiersView::MagicanNotifiersView(content::BrowserContext* context)
 }
 
 MagicanNotifiersView::~MagicanNotifiersView() = default;
+
+void MagicanNotifiersView::AddedToWidget() {
+  views::WebView::AddedToWidget();
+  pointer_monitor_ = std::make_unique<PointerMonitor>(*this);
+}
+
+void MagicanNotifiersView::RemovedFromWidget() {
+  pointer_monitor_.reset();
+  views::WebView::RemovedFromWidget();
+}
+
+void MagicanNotifiersView::OnMousePressAt(const gfx::Point& local) {
+  if ((IsDrawn() || focus_on_report_) && !HitTestPoint(local)) {
+    // The window monitor observes before dispatch and cannot consume the
+    // press. In particular, do not restore focus before the page gets it.
+    DismissWithoutRestoringFocus();
+  }
+}
+
+void MagicanNotifiersView::DismissWithoutRestoringFocus() {
+  return_focus_.SetView(nullptr);
+  focus_on_report_ = false;
+  SendCommand(mojom::NotifiersCommand::kDismiss);
+}
 
 void MagicanNotifiersView::Load() {
   const GURL url(kNotifiersUrl);
@@ -207,6 +258,9 @@ void MagicanNotifiersView::SetPageArea(const gfx::Rect& page_area,
   if (bounds() == next && presentation_ == presentation &&
       max_dropdown_height_ == dropdown_height) {
     return;
+  }
+  if (presentation && !presentation_) {
+    DismissWithoutRestoringFocus();
   }
   presentation_ = presentation;
   max_dropdown_height_ = dropdown_height;

@@ -3068,6 +3068,10 @@ void BrowserView::FullscreenStateChanged() {
       ->fullscreen_controller()
       ->WindowFullscreenStateChanged();
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  UpdateNotifiersLayout();
+#endif
+
   if (base::FeatureList::IsEnabled(features::kAsyncFullscreenWindowState)) {
     ToolbarSizeChanged(false);
     GetFrameView()->OnFullscreenStateChanged();
@@ -3340,6 +3344,25 @@ void BrowserView::UpdateComposerDock() {
     InvalidateLayout();
   }
 }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+void BrowserView::UpdateNotifiersLayout() {
+  if (!notifiers_ || !initialized_) {
+    return;
+  }
+  auto* page = GetActiveContentsWebView();
+  auto* active_contents = GetActiveWebContents();
+  const auto* fullscreen =
+      ExclusiveAccessManager::From(browser_)->fullscreen_controller();
+  const bool presentation =
+      IsFullscreen() || fullscreen->IsWindowFullscreenForTabOrPending() ||
+      (active_contents && fullscreen->IsFullscreenWithinTab(active_contents));
+  const gfx::Rect area = page ? views::View::ConvertRectToTarget(
+                                    page, this, page->GetLocalBounds())
+                              : gfx::Rect();
+  notifiers_->SetPageArea(area, height(), presentation);
+}
+#endif
 
 bool BrowserView::HasNotifiersOverlay() const {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -5972,19 +5995,7 @@ void BrowserView::Layout(PassKey) {
   const bool had_left_loom_rail = IsLeftLoomRailReserved();
   LayoutSuperclass<views::View>(this);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (notifiers_) {
-    auto* page = GetActiveContentsWebView();
-    auto* active_contents = GetActiveWebContents();
-    auto* fullscreen =
-        ExclusiveAccessManager::From(browser_)->fullscreen_controller();
-    const bool presentation =
-        fullscreen->IsWindowFullscreenForTabOrPending() ||
-        (active_contents && fullscreen->IsFullscreenWithinTab(active_contents));
-    const gfx::Rect area = page ? views::View::ConvertRectToTarget(
-                                      page, this, page->GetLocalBounds())
-                                : gfx::Rect();
-    notifiers_->SetPageArea(area, height(), presentation);
-  }
+  UpdateNotifiersLayout();
   if (composer_bar_ && composer_bar_->GetVisible() && toolbar_ &&
       !composer_bar_->bounds().IsEmpty()) {
     if (auto* location = toolbar_->location_bar_view()) {

@@ -815,6 +815,7 @@ if (is_mac || is_linux) {
     deps = [
       "//content/public/browser",
       "//skia",
+      "//ui/events",
       "//url",
     ]
   }

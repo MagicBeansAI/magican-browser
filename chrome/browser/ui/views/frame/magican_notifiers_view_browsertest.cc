@@ -5,12 +5,16 @@
 #include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 
 #include <array>
+#include <memory>
+#include <vector>
 
+#include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
@@ -25,14 +29,14 @@ using MagicanNotifiersViewBrowserTest = InProcessBrowserTest;
 
 IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
                        ClipToPageAndRejectOtherDocuments) {
-  magican::MagicanNotifiersView overlay(browser()->profile());
+  magican::MagicanNotifiersView overlay(browser()->GetProfile());
   overlay.SetPageArea(gfx::Rect(210, 90, 650, 640), 800,
                       /*presentation=*/false);
   EXPECT_EQ(gfx::Rect(210, 100, 650, 616), overlay.bounds());
   EXPECT_FALSE(overlay.GetVisible());
   EXPECT_FALSE(overlay.HitTestPoint(gfx::Point(500, 40)));
 
-  auto* page = browser()->tab_strip_model()->GetActiveWebContents();
+  auto* page = browser()->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(page);
   auto* frame = page->GetPrimaryMainFrame();
   ASSERT_TRUE(frame);
@@ -54,6 +58,17 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
 }
 
 #if defined(MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS)
+namespace magican {
+
+class MagicanNotifiersViewTestApi {
+ public:
+  static void Click(MagicanNotifiersView& view, const gfx::Point& point) {
+    view.OnMousePressAt(point);
+  }
+};
+
+}  // namespace magican
+
 class MagicanNotifiersPackagedBrowserTest : public InProcessBrowserTest {
  public:
   MagicanNotifiersPackagedBrowserTest() {
@@ -66,7 +81,9 @@ class MagicanNotifiersPackagedBrowserTest : public InProcessBrowserTest {
 
 IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
                        ReportsRegionsFromPackagedFrame) {
-  magican::MagicanNotifiersView overlay(browser()->profile());
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  auto& overlay = *browser_view->AddChildView(
+      std::make_unique<magican::MagicanNotifiersView>(browser()->GetProfile()));
   overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650,
                       /*presentation=*/false);
   overlay.Load();
@@ -107,5 +124,20 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
       magican::mojom::NotifiersCommand::kOpenThisPage, 600));
   EXPECT_EQ("openThisPage:600",
             content::EvalJs(contents, "window.notifiersCommand"));
+
+  using Command = magican::mojom::NotifiersCommand;
+  std::vector<Command> commands;
+  auto subscription = overlay.ObserveCommands(base::BindLambdaForTesting(
+      [&](Command command, int) { commands.push_back(command); }));
+  magican::MagicanNotifiersViewTestApi::Click(overlay, gfx::Point(510, 10));
+  EXPECT_TRUE(commands.empty());
+  magican::MagicanNotifiersViewTestApi::Click(overlay, gfx::Point(540, 10));
+  EXPECT_EQ((std::vector{Command::kDismiss}), commands);
+
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650, /*presentation=*/true);
+  EXPECT_EQ((std::vector{Command::kDismiss, Command::kDismiss}), commands);
+  EXPECT_TRUE(overlay.GetGeometry()->presentation);
+  EXPECT_FALSE(overlay.SendCommand(Command::kOpenUrgent));
+  EXPECT_FALSE(overlay.GetVisible());
 }
 #endif

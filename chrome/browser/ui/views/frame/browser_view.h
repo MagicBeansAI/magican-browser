@@ -968,6 +968,9 @@ class BrowserView : public BrowserWindow,
   void CancelComposerAddressTravel();
   void UpdateComposerDock();
   void ShowComposerPageInfo();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  void UpdateNotifiersLayout();
+#endif
 #endif
   void OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent event);
   bool DismissLeftRailPeekForEscape();
