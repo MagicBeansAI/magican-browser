@@ -38,7 +38,14 @@ constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate) => {
+  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu) => {
+    if (workspaceMenu) {
+      return Object.freeze({
+        workspaceMenuSnapshot: () => invoke('workspaceMenuSnapshot', {}),
+        workspaceMenuAction: request => invoke('workspaceMenuAction', request),
+        workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),
+      });
+    }
     function withStartup(host) {
       if (authRetirement) host.authRetirement = authRetirement;
       if (feedFirst) host.feedFirst = feedFirst;
@@ -262,6 +269,8 @@ void SettingsBindings::Install(bool admitted) {
 #if BUILDFLAG(IS_MAC)
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
   const bool drop_only = chrome::IsMagicanDropBridgeUrl(url);
+  const bool workspace_menu =
+      chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/workspace-menu";
   const bool workspace_candidate =
       base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
       chrome::IsPackagedMagicanUiUrl(url);
@@ -270,10 +279,15 @@ void SettingsBindings::Install(bool admitted) {
   // routes must never turn that admission into the Settings API.
   const bool drop_only = true;
   const bool workspace_candidate = false;
+  const bool workspace_menu = false;
 #endif
-  std::array<v8::Local<v8::Value>, 5> args = {
-      native, v8::Boolean::New(isolate, drop_only), feed_first, auth_retirement,
-      v8::Boolean::New(isolate, workspace_candidate)};
+  std::array<v8::Local<v8::Value>, 6> args = {
+      native,
+      v8::Boolean::New(isolate, drop_only),
+      feed_first,
+      auth_retirement,
+      v8::Boolean::New(isolate, workspace_candidate),
+      v8::Boolean::New(isolate, workspace_menu)};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())

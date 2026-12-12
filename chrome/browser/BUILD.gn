@@ -14,6 +14,7 @@ import("//build/config/ui.gni")
 import("//chrome/browser/buildflags.gni")
 import("//chrome/browser/downgrade/buildflags.gni")
 import("//chrome/common/features.gni")
+import("//chrome/common/magican_browser_ui.gni")
 import("//chrome/common/request_header_integrity/buildflags.gni")
 import("//chrome/services/speech/buildflags/buildflags.gni")
 import("//components/allocation_recorder/testing/testing.gni")
@@ -5432,6 +5433,9 @@ if (!is_android) {
     }
 
     if (is_mac) {
+      if (magican_browser_ui_assets_dir != "") {
+        defines += [ "MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS" ]
+      }
       sources += [
         "app_controller_mac_browsertest.mm",
         "app_controller_mac_google_chrome_scheme_browsertest.mm",

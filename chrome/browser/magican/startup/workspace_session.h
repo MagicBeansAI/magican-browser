@@ -45,6 +45,15 @@ struct WorkspaceRoster {
 std::optional<WorkspaceRoster> ReadWorkspaceRoster(CustodyOwner login_owner,
                                                    CustodyTicket ticket);
 bool IsWorkspaceRosterCurrent(const WorkspaceRoster& roster);
+struct WorkspaceMenuCreation {
+  int status = 0;
+  std::string generation;
+};
+
+// Only the packaged avatar uses this fixed endpoint. The generation pins the
+// later activation to the row the engine actually created.
+WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
+                                              std::string body);
 
 class WorkspaceWindowSession
     : public base::RefCountedThreadSafe<WorkspaceWindowSession> {

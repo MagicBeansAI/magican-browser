@@ -158,6 +158,37 @@ bool IsWorkspaceRosterCurrent(const WorkspaceRoster& roster) {
          route->revision == roster.route_revision;
 }
 
+WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
+                                              std::string body) {
+  if (!IsWorkspaceRosterCurrent(roster) || body.empty() || body.size() > 4096) {
+    return {};
+  }
+  auto login = ReadCustody(roster.login_owner, roster.engine);
+  if (!login.has_value()) {
+    return {};
+  }
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  auto scope = VerifyCustodySession(*login, *transport);
+  if (!scope || scope->principal != roster.login_scope.principal ||
+      scope->workspace != roster.login_scope.workspace ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return {};
+  }
+  auto reply =
+      Send(*login, "POST", roster.engine.Resolve("/api/magician/v2/workspaces"),
+           std::move(body));
+  if (!reply || !IsWorkspaceRosterCurrent(roster)) {
+    return {};
+  }
+  auto created = reply->status == 201 ? base::JSONReader::ReadDict(
+                                            reply->body, base::JSON_PARSE_RFC)
+                                      : std::nullopt;
+  const auto* generation =
+      created ? created->FindString("generation") : nullptr;
+  return WorkspaceMenuCreation{reply->status, generation ? *generation : ""};
+}
+
 WorkspaceWindowSession::WorkspaceWindowSession(WorkspaceRoster roster,
                                                WorkspaceRow workspace,
                                                CustodySession session)

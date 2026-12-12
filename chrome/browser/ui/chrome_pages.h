@@ -111,6 +111,10 @@ void ShowSettings(BrowserWindowInterface* browser);
 // packaged origin, or a dev origin), ignoring query and hash. Feed and every
 // other Magican page stay put, and a new tab opens.
 void ShowMagicanSettings(BrowserWindowInterface* browser);
+
+enum class MagicanWorkspaceSettingsSection { kCreate, kYou, kDevices };
+void ShowMagicanWorkspaceSettings(BrowserWindowInterface* browser,
+                                  MagicanWorkspaceSettingsSection section);
 void ShowSettingsSubPage(BrowserWindowInterface* browser,
                          std::string_view sub_page);
 void ShowSettingsSubPageForProfile(Profile* profile, std::string_view sub_page);

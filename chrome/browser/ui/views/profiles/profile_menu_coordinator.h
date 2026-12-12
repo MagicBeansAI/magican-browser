@@ -90,6 +90,8 @@ class ProfileMenuCoordinator {
   const raw_ref<Profile> profile_;
   views::ViewTracker bubble_tracker_;
 #if BUILDFLAG(IS_MAC)
+  void ShowPackagedWorkspaceMenu(views::BubbleAnchor anchor,
+                                 base::ScopedClosureRunner keep_anchor);
   bool workspace_menu_loading_ = false;
   std::unique_ptr<views::BubbleDialogDelegate> workspace_delegate_;
   std::unique_ptr<views::Widget> workspace_widget_;

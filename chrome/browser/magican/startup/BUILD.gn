@@ -40,6 +40,8 @@ source_set("startup") {
       "startup_custody.h",
       "startup_packaged_exchange.cc",
       "startup_packaged_exchange.h",
+      "workspace_menu_document.cc",
+      "workspace_menu_document.h",
       "workspace_session.cc",
       "workspace_session.h",
     ]

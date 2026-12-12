@@ -13,8 +13,10 @@
 #include <vector>
 
 #include "base/feature_list.h"
+#include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
 #include "base/values.h"
 #include "build/branding_buildflags.h"
 #include "build/build_config.h"
@@ -227,7 +229,115 @@
 #include "device/vr/public/cpp/features.h"
 #endif
 
+#if BUILDFLAG(IS_MAC)
+#include "base/task/thread_pool.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/common/magican_features.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/weak_document_ptr.h"
+#endif
+
 namespace settings {
+
+#if BUILDFLAG(IS_MAC)
+namespace {
+
+bool WorkspaceSettingsRedirectEnabled(Profile* profile) {
+  return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
+         !profile->IsEnterpriseIsolatedModeProfile() &&
+         !profile->ShutdownStarted() && base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
+         base::FeatureList::IsEnabled(
+             chrome::features::kMagicanWorkspaceSettingsRoutes);
+}
+
+void ReplaceWorkspaceSettingsRoute(content::WebContents& contents,
+                                   const GURL& destination) {
+  // Replace the legacy route so Back returns to the previous page.
+  content::NavigationController::LoadURLParams params(destination);
+  params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
+  params.should_replace_current_entry = true;
+  contents.GetController().LoadURLWithParams(params);
+}
+
+void ForwardPersonalWorkspaceSettings(
+    base::WeakPtr<BrowserWindowInterface> window,
+    content::WeakDocumentPtr document,
+    GURL source,
+    GURL destination,
+    std::optional<magican::startup::WorkspaceRoster> roster) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* contents = frame ? content::WebContents::FromRenderFrameHost(frame)
+                         : nullptr;
+  auto* browsers = GlobalBrowserCollection::GetInstance();
+  if (!window || window->IsDeleteScheduled() || !contents || !browsers ||
+      browsers->FindBrowserWithTab(contents) != window.get() ||
+      contents->GetPrimaryMainFrame() != frame ||
+      contents->GetController().GetPendingEntry() ||
+      contents->GetLastCommittedURL() != source ||
+      !WorkspaceSettingsRedirectEnabled(window->GetProfile()) ||
+      magican::startup::RequiresWorkspaceWindowSession(*window) || !roster ||
+      roster->login_scope.workspace != "default" ||
+      !roster->ticket.current()) {
+    return;
+  }
+  ReplaceWorkspaceSettingsRoute(*contents, destination);
+}
+
+void ForwardWorkspaceSettings(content::WebUI* ui, const base::ListValue& args) {
+  auto* contents = ui->GetWebContents();
+  if (!WorkspaceSettingsRedirectEnabled(Profile::FromWebUI(ui)) || !contents ||
+      contents->GetController().GetPendingEntry() || args.size() != 1 ||
+      !args[0].is_string()) {
+    return;
+  }
+  const auto& current = contents->GetLastCommittedURL();
+  if (!current.SchemeIs(content::kChromeUIScheme) ||
+      current.host() != chrome::kChromeUISettingsHost) {
+    return;
+  }
+  auto* browsers = GlobalBrowserCollection::GetInstance();
+  auto* window = browsers ? browsers->FindBrowserWithTab(contents) : nullptr;
+  if (!window || window->IsDeleteScheduled() ||
+      window->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
+    return;
+  }
+  const std::string_view path =
+      base::TrimString(args[0].GetString(), "/", base::TRIM_TRAILING);
+  const char* section = nullptr;
+  if (path == "/people" || path == "/manageProfile" || path == "/account") {
+    section = "#you";
+  } else if (path == "/syncSetup" || path == "/syncSetup/advanced") {
+    section = "#devices-sync";
+  } else {
+    return;
+  }
+  const GURL destination(base::StrCat({"magican://settings", section}));
+  if (magican::startup::WorkspaceSessionForWindow(*window)) {
+    ReplaceWorkspaceSettingsRoute(*contents, destination);
+    return;
+  }
+  if (!magican::startup::RequiresWorkspaceWindowSession(*window)) {
+    auto owner =
+        magican::startup::MakeCustodyOwner(window->GetProfile()->GetPath());
+    auto ticket = magican::startup::ObserveCustody(owner);
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&magican::startup::ReadWorkspaceRoster, std::move(owner),
+                       std::move(ticket)),
+        base::BindOnce(&ForwardPersonalWorkspaceSettings, window->GetWeakPtr(),
+                       contents->GetPrimaryMainFrame()->GetWeakDocumentPtr(),
+                       current, destination));
+  }
+}
+
+}  // namespace
+#endif
 
 using optimization_guide::UserVisibleFeatureKey;
 
@@ -279,6 +389,17 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
                          has_magican_settings
                              ? chrome::kChromeUIMagicanSettingsURL
                              : "");
+#if BUILDFLAG(IS_MAC)
+  const bool workspace_redirects = WorkspaceSettingsRedirectEnabled(profile);
+  html_source->AddBoolean("magicanWorkspaceSettingsRoutes",
+                          workspace_redirects);
+  if (workspace_redirects) {
+    web_ui->RegisterMessageCallback(
+        "forwardMagicanWorkspaceSettings",
+        base::BindRepeating(&ForwardWorkspaceSettings,
+                            base::Unretained(web_ui)));
+  }
+#endif
   html_source->AddLocalizedString("magicanSettingsLink",
                                   IDS_MAGICAN_BROWSER_SETTINGS_LINK);
 
