@@ -51,6 +51,8 @@ constexpr char kCreateBridge[] = R"js(
       if (feedFirst) host.feedFirst = feedFirst;
       if (welcomeCandidate) host.openSetupWindow = () => invoke('openSetupWindow', {});
       if (workspaceCandidate) {
+        host.workspaceMetadataChanged = workspace =>
+          invoke('workspaceMetadataChanged', {workspace});
         host.workspaceIdentity = () => invoke('workspaceIdentity', {});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
         host.vibeOpenProject = (project, task) =>

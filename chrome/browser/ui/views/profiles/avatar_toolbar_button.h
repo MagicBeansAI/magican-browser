@@ -7,7 +7,11 @@
 
 #include <stdint.h>
 
+#include <string>
+#include <string_view>
+
 #include "base/callback_list.h"
+#include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/weak_ptr.h"
@@ -122,12 +126,16 @@ class AvatarToolbarButton : public ToolbarButton,
   bool ShowWorkspaceIdentity() const;
   void ClearWorkspaceIdentity();
   void OnWorkspaceAuthorityChanged(uintptr_t profile_key, bool auth_lost);
+  void OnWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
+                                  std::string_view workspace);
+  base::CallbackListSubscription workspace_metadata_listener_;
   std::u16string workspace_name_;
   std::optional<SkColor> workspace_color_;
   base::RepeatingCallback<bool()> workspace_current_;
   uint64_t startup_listener_ = 0;
   uint64_t workspace_refresh_generation_ = 0;
   bool workspace_refresh_pending_ = false;
+  bool workspace_metadata_dirty_ = false;
 #endif
 
   // views::View:

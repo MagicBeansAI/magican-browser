@@ -197,6 +197,9 @@ void AvatarToolbarButton::AddedToWidget() {
     startup_listener_ = magican::startup::GetStartupSession().AddListener(
         base::BindRepeating(&AvatarToolbarButton::OnWorkspaceAuthorityChanged,
                             weak_ptr_factory_.GetWeakPtr()));
+    workspace_metadata_listener_ = magican::startup::ObserveWorkspaceMetadata(
+        base::BindRepeating(&AvatarToolbarButton::OnWorkspaceMetadataChanged,
+                            weak_ptr_factory_.GetWeakPtr()));
   }
   RefreshWorkspaceIdentity();
 #endif
@@ -257,10 +260,29 @@ void AvatarToolbarButton::OnWorkspaceAuthorityChanged(uintptr_t profile_key,
       (own_profile || (workspace_current_ && !workspace_current_.Run()))) {
     ++workspace_refresh_generation_;
     workspace_refresh_pending_ = false;
+    workspace_metadata_dirty_ = false;
     ClearWorkspaceIdentity();
   } else if (own_profile && !auth_lost && workspace_name_.empty()) {
     RefreshWorkspaceIdentity();
   }
+}
+
+void AvatarToolbarButton::OnWorkspaceMetadataChanged(
+    const base::FilePath& login_profile_path,
+    std::string_view workspace) {
+  auto& browser = *state_manager_.browser();
+  const auto session = magican::startup::WorkspaceSessionForWindow(browser);
+  if (!session && magican::startup::RequiresWorkspaceWindowSession(browser)) {
+    return;
+  }
+  if (login_profile_path != (session ? session->roster().login_owner.path
+                                     : browser.GetProfile()->GetPath()) ||
+      workspace != (session ? std::string_view(session->workspace().id)
+                            : std::string_view("default"))) {
+    return;
+  }
+  workspace_metadata_dirty_ = true;
+  RefreshWorkspaceIdentity();
 }
 
 void AvatarToolbarButton::RefreshWorkspaceIdentity() {
@@ -272,6 +294,7 @@ void AvatarToolbarButton::RefreshWorkspaceIdentity() {
     return;
   }
   workspace_refresh_pending_ = true;
+  workspace_metadata_dirty_ = false;
   magican::ReadWorkspaceMenu(
       *browser,
       base::BindOnce(
@@ -282,6 +305,10 @@ void AvatarToolbarButton::RefreshWorkspaceIdentity() {
               return;
             }
             button->workspace_refresh_pending_ = false;
+            if (button->workspace_metadata_dirty_) {
+              button->RefreshWorkspaceIdentity();
+              return;
+            }
             auto* window = button->state_manager_.browser();
             if (!roster || !roster->ticket.current() ||
                 window->IsDeleteScheduled()) {
