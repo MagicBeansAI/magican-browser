@@ -12,7 +12,6 @@
 
 #include "base/check.h"
 #include "base/command_line.h"
-#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
@@ -65,7 +64,6 @@
 #include "ui/base/window_open_disposition.h"
 #include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
-#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/paint_vector_icon.h"
 #include "url/gurl.h"
@@ -1512,20 +1510,7 @@ bool MagicanShellController::OpenLiveWork(std::string_view item_id) {
     live_work_window_ = std::make_unique<MagicanAttentionWindow>(
         profile_, MagicanAttentionWindow::Page::kLiveWork);
   }
-  std::optional<gfx::Point> runs_ear;
-#if BUILDFLAG(IS_MAC)
-  if (base::FeatureList::IsEnabled(chrome::features::kMagicanNotchRunsPanel)) {
-    if (auto orb = helpers::GetOrbTrayStatus(); orb && orb->composer_anchor) {
-      // The compact Runs stack is inset with the 40 DIP orb and starts
-      // below its header. This anchor comes from the signed native helper.
-      constexpr int kOrbWidth = 40;
-      constexpr int kStackTop = 40;
-      runs_ear.emplace(orb->composer_anchor->x - kOrbWidth,
-                       orb->composer_anchor->y + kStackTop);
-    }
-  }
-#endif
-  live_work_window_->Open(LiveWorkWindowUrl(item_id), runs_ear);
+  live_work_window_->Open(LiveWorkWindowUrl(item_id));
   return true;
 }
 

@@ -8,8 +8,6 @@
 #include <string>
 #include <string_view>
 
-#include "base/test/scoped_feature_list.h"
-#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/window_open_disposition.h"
@@ -183,27 +181,6 @@ TEST(MagicanAppPathTest, LiveWorkRestoresTheDrawerAndSelectedWorkItem) {
       "tab");
 }
 
-TEST(MagicanAppPathTest, DedicatedRunsPanelKeepsRouteAndSelectionBound) {
-  base::test::ScopedFeatureList feature;
-  feature.InitAndEnableFeature(chrome::features::kMagicanNotchRunsPanel);
-
-  const GURL packaged(chrome::kPackagedMagicanUiOrigin);
-  constexpr char kQuery[] = "?native_attention=1&notch_attention=1";
-  EXPECT_EQ(
-      "magican://notch-runs?native_attention=1&notch_attention=1"
-      "&item=task%3Aday%26one",
-      LiveWorkWindowUrl("task:day&one").spec());
-  EXPECT_TRUE(IsLiveWorkWindowUrl(
-      packaged.Resolve(std::string("/notch-runs") + kQuery), packaged));
-  EXPECT_FALSE(IsLiveWorkWindowUrl(
-      packaged.Resolve(std::string("/coding-runs") + kQuery), packaged));
-  EXPECT_FALSE(IsLiveWorkWindowUrl(packaged.Resolve("/notch-runs"), packaged));
-  EXPECT_FALSE(IsLiveWorkWindowUrl(
-      GURL("http://127.0.0.1:5173/"
-           "notch-runs?native_attention=1&notch_attention=1"),
-      packaged));
-}
-
 TEST(MagicanAppPathTest, LiveWorkDrawerStaysOnItsOwnOriginAndRoute) {
   const GURL packaged(chrome::kPackagedMagicanUiOrigin);
   const GURL preview("http://127.0.0.1:5173");
@@ -251,15 +228,6 @@ TEST(MagicanAppPathTest, AppPathFromDeepLink) {
   EXPECT_EQ(destination->kind, Kind::kAttentionWindow);
   EXPECT_EQ(destination->url.spec(),
             "magican://attention?native_attention=1&attention_item=a");
-}
-
-TEST(MagicanAppPathTest, NotchRunsPanelPositionsBesideEarOnItsDisplay) {
-  const gfx::Rect work_area(-1200, 40, 1200, 800);
-  const gfx::Size size(680, 620);
-  EXPECT_EQ(gfx::Rect(-728, 110, 680, 620),
-            ComputeNotchRunsPanelBounds(work_area, size, gfx::Point(-40, 110)));
-  EXPECT_EQ(gfx::Rect(-728, 220, 680, 620),
-            ComputeNotchRunsPanelBounds(work_area, size, gfx::Point(-40, 760)));
 }
 
 TEST(MagicanAppPathTest, ComputeAttentionWindowBounds) {

@@ -50,7 +50,6 @@ BASE_DECLARE_FEATURE(kMagicanLeftLoom);
 BASE_DECLARE_FEATURE(kMagicanComposerBar);
 // Window-owned packaged notifications overlay.
 BASE_DECLARE_FEATURE(kMagicanNotifiers);
-BASE_DECLARE_FEATURE(kMagicanNotchRunsPanel);
 // Mac quick-box rollout is independent of the docked address bar.
 BASE_DECLARE_FEATURE(kMagicanComposerPanel);
 bool IsMagicanComposerPanelEnabled();
