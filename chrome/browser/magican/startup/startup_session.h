@@ -150,10 +150,6 @@ class StartupSession {
   bool Retry(const StartupDocument& document,
              bool allow_dev,
              std::string_view generation);
-  // Caller first verifies the active native Composer host. No credential,
-  // grant or queue authority is exposed by this recovery-only projection.
-  std::string ComposerRecoveryJson(uintptr_t profile_key) const;
-  bool RetryFromComposer(uintptr_t profile_key, std::string_view generation);
   bool SignOut(const StartupDocument& document, bool allow_dev);
   bool RetireCredential(const StartupDocument& document,
                         bool allow_dev,
@@ -343,7 +339,6 @@ class StartupSession {
 
   Profile* Find(uintptr_t profile_key);
   const Profile* Find(uintptr_t profile_key) const;
-  bool RetryRecovery(uintptr_t profile_key, std::string_view generation);
   Profile* Ensure(uintptr_t profile_key);
   void Load(Profile* profile);
   bool Persist(Profile* profile);

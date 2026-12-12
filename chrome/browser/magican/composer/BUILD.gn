@@ -44,7 +44,10 @@ source_set("composer") {
     "//url",
   ]
   if (is_mac) {
-    deps += [ "//chrome/browser/magican/startup" ]
+    deps += [
+      "//chrome/browser/magican/runtime",
+      "//chrome/browser/magican/startup",
+    ]
   }
   if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]

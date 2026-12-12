@@ -101,6 +101,11 @@ class RuntimeLifecycleService {
   using ReplyCallback = base::OnceCallback<void(Reply)>;
 
   static RuntimeLifecycleService& GetInstance();
+  // Read or retry the installed supervisor's private, PID-checked feed state.
+  // Empty JSON / false means unknown or refused, never a synthetic success.
+  void ReadFeedRecovery(base::OnceCallback<void(std::string)> callback);
+  void RetryFeedRecovery(std::string generation,
+                         base::OnceCallback<void(bool)> callback);
 
   RuntimeLifecycleService(const RuntimeLifecycleService&) = delete;
   RuntimeLifecycleService& operator=(const RuntimeLifecycleService&) = delete;
@@ -343,6 +348,7 @@ class RuntimeLifecycleService {
   SEQUENCE_CHECKER(sequence_checker_);
   const scoped_refptr<base::SequencedTaskRunner> task_runner_;
   bool busy_ = false;
+  bool feed_recovery_busy_ = false;
   // The runtime-lifecycle lease, held while a mutation runs.
   base::ScopedFD lease_;
   ReadCoalescer<Reply> status_reads_;

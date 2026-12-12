@@ -102,6 +102,7 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
@@ -713,8 +714,19 @@ void ComposerDocument::ReadRecovery(ReadRecoveryCallback reply) {
   auto* session = CurrentSession();
   if (session && !session->IsPanel() && session->browser &&
       !startup::RequiresWorkspaceWindowSession(*session->browser)) {
-    std::move(reply).Run(startup::GetStartupSession().ComposerRecoveryJson(
-        reinterpret_cast<uintptr_t>(GetProfile())));
+    runtime::RuntimeLifecycleService::GetInstance().ReadFeedRecovery(
+        base::BindOnce(
+            [](base::WeakPtr<ComposerDocument> self, uint64_t generation,
+               ReadRecoveryCallback reply, std::string result) {
+              auto* current = self ? self->CurrentSession() : nullptr;
+              if (!current || self->generation_ != generation ||
+                  current->IsPanel() || !current->browser ||
+                  startup::RequiresWorkspaceWindowSession(*current->browser)) {
+                std::move(reply).Run(std::string());
+                return;
+              }
+              std::move(reply).Run(std::move(result));
+            }, weak_factory_.GetWeakPtr(), generation_, std::move(reply)));
     return;
   }
 #endif
@@ -727,9 +739,18 @@ void ComposerDocument::RetryRecovery(const std::string& generation,
   auto* session = CurrentSession();
   if (session && !session->IsPanel() && session->browser &&
       !startup::RequiresWorkspaceWindowSession(*session->browser) &&
-      !generation.empty() && generation.size() <= 128) {
-    std::move(reply).Run(startup::GetStartupSession().RetryFromComposer(
-        reinterpret_cast<uintptr_t>(GetProfile()), generation));
+      HasUserAction() && !generation.empty() && generation.size() <= 128) {
+    runtime::RuntimeLifecycleService::GetInstance().RetryFeedRecovery(
+        generation,
+        base::BindOnce(
+            [](base::WeakPtr<ComposerDocument> self, uint64_t document_generation,
+               RetryRecoveryCallback reply, bool accepted) {
+              auto* current = self ? self->CurrentSession() : nullptr;
+              const bool valid = current && self->generation_ == document_generation &&
+                  !current->IsPanel() && current->browser &&
+                  !startup::RequiresWorkspaceWindowSession(*current->browser);
+              std::move(reply).Run(valid && accepted);
+            }, weak_factory_.GetWeakPtr(), generation_, std::move(reply)));
     return;
   }
 #endif
