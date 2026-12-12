@@ -203,6 +203,9 @@ class LocationBarView
   OmniboxView* GetOmniboxView() override;
   bool CanUseComposer() const;
   void SetComposerActive(bool active);
+  void SetComposerLinkNavigation(views::View* back,
+                                 views::View* forward,
+                                 views::View* reload);
   void SetComposerPageControls(bool visible);
   void SetComposerTopRow(bool identity,
                          bool glance,
@@ -687,6 +690,9 @@ class LocationBarView
   bool composer_page_controls_ = false;
   class ComposerIdentityButton;
   raw_ptr<ComposerIdentityButton> composer_identity_ = nullptr;
+  raw_ptr<views::View> composer_back_ = nullptr;
+  raw_ptr<views::View> composer_forward_ = nullptr;
+  raw_ptr<views::View> composer_reload_ = nullptr;
   raw_ptr<views::View> composer_glance_ = nullptr;
   raw_ptr<views::LabelButton> composer_glance_title_ = nullptr;
   raw_ptr<views::Label> composer_page_title_ = nullptr;

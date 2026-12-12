@@ -3150,6 +3150,7 @@ void BrowserView::UpdateComposerTopRow() {
       composer_bar_->GetVisible() &&
       !GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanComposerAtTop);
   const bool identity = floor && composer_bar_->shows_identity_above();
+  toolbar_->SetComposerLinkNavigation(identity);
   const bool glance =
       floor && composer_bar_->is_go() && composer_bar_->can_glance();
   const bool title = floor && composer_bar_->is_go() && !glance;
