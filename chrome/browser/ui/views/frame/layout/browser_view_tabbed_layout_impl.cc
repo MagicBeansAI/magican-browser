@@ -1040,7 +1040,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     layout.AddChild(
         views().vertical_tab_strip_background_blur_backdrop,
         vertical_tab_strip_bounds,
-        in_glass_mode() && !layout_data_->has_companion_loom() &&
+        in_glass_mode() && !views().left_loom_coordinator &&
             features::kGlassExpandOnHoverEnabled.Get() &&
             layout_data_->vertical_tab_strip_animation.expand_on_hover_width >
                 0.0f);
@@ -1822,8 +1822,11 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
         << "Expected vertical tab strip to have a CustomCornersBackground.";
 
     const bool companion = layout_data_->has_companion_card();
-    const bool opaque_peek = layout_data_->has_companion_loom() &&
-                             animation.expand_on_hover_width > 0.0;
+    // A Magican rail peek covers the page even while the companion Loom is
+    // unavailable or has no layout room. Keep the overlay opaque for the
+    // entire outward and return motion without changing its resting colour.
+    const bool opaque_peek =
+        views().left_loom_coordinator && animation.expand_on_hover_width > 0.0;
     if (in_glass_mode()) {
       if (!is_fullscreen(layout_data_->window_state)) {
         frame_color.opacity = 0.0f;
@@ -1916,9 +1919,10 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
         // Vertical tabs outline fades partially during expand-on-hover to be
         // replaced with shadow. Note that the glass alpha will affect the
         // entire paint operation, so no need to re-multiply it in here.
-        .opacity = ShadowFrameView::ExpandOnHoverOutlineOpacity(
-                       vertical_tabs_bottom_corner_amount) *
-                   (companion ? 1.0f : frame_color.opacity),
+        .opacity =
+            ShadowFrameView::ExpandOnHoverOutlineOpacity(
+                vertical_tabs_bottom_corner_amount) *
+            ((companion || opaque_peek) ? 1.0f : frame_color.opacity),
     };
     // Vertical tab strip always draws trailing edge.
     vertical_tabs_outline.trailing = true;
