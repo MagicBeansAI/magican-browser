@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/json/string_escape.h"
@@ -638,6 +639,9 @@ class LeftLoomWebView : public views::WebView,
   std::string published_finished_tabs_;
   bool finished_tabs_publish_pending_ = false;
   std::string published_needs_you_tabs_;
+  // Held while a browser automation host exists, so a lane's pending item
+  // changing on its own republishes the list.
+  base::CallbackListSubscription pending_item_subscription_;
   bool needs_you_publish_pending_ = false;
   bool show_loading_skeleton_ = false;
   ActiveTabObserver active_tab_observer_{*this};
@@ -1033,6 +1037,14 @@ void LeftLoomWebView::PublishNeedsYouTabs() {
   if (!frame || !frame->IsRenderFrameLive() ||
       !IsLoomDocument(frame->GetLastCommittedURL()) || !model) {
     return;
+  }
+  if (!pending_item_subscription_) {
+    if (auto* host = magican::automation::GetBrowserAutomationHost()) {
+      pending_item_subscription_ =
+          host->registry().observers().AddPendingItemObserver(
+              base::BindRepeating(&LeftLoomWebView::PublishNeedsYouTabsSoon,
+                                  weak_factory_.GetWeakPtr()));
+    }
   }
   std::set<magican::automation::TabKey> watched;
   for (const auto* tab : *model) {
