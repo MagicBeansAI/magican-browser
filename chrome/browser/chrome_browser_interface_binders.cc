@@ -173,18 +173,18 @@
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/settings_ui/server_settings_document.h"
 #include "chrome/browser/magican/startup/startup_document.h"
+#include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "chrome/common/magican_feed_first.mojom.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_settings.mojom.h"
+#include "chrome/common/magican_theme.mojom.h"
 #endif
 #if BUILDFLAG(IS_MAC)
-#include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
-#include "chrome/common/magican_features.h"
-#include "chrome/common/magican_theme.mojom.h"
 #include "chrome/common/magican_thread_binding.mojom.h"
 #endif
 #if BUILDFLAG(IS_LINUX)
@@ -532,12 +532,15 @@ void PopulateChromeFrameBinders(
 #endif
 #if BUILDFLAG(IS_LINUX)
   // Welcome preview is Mac-only, so this registration does not call it.
-  // Only the Drop document is admitted by the Linux Settings binder.
+  // The Linux Settings binder admits Drop. Theme has its own document gate.
   if (content::WebContents::FromRenderFrameHost(render_frame_host)) {
     map->Add<chrome::mojom::MagicanSettings>(
         &magican::settings_ui::BindServerSettings);
     map->Add<chrome::mojom::MagicanThreadBinding>(
         &MagicanSidePanelCoordinator::BindThreadBinding);
+    if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
+      map->Add<chrome::mojom::MagicanTheme>(&magican::theme::BindTheme);
+    }
   }
 #endif
   map->Add<glic::mojom::WebClientHandler>(&glic::BindGlicWebClientHandler);

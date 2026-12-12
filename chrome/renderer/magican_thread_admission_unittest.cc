@@ -84,7 +84,7 @@ TEST(MagicanThreadAdmissionTest, InstallFlagsMatchThePlatformGuards) {
   EXPECT_FALSE(kInstallThreadBindings);
   EXPECT_FALSE(kInstallSettingsBindings);
 #endif
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   EXPECT_TRUE(kInstallThemeBindings);
 #else
   EXPECT_FALSE(kInstallThemeBindings);

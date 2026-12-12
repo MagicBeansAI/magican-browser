@@ -33,7 +33,7 @@
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/fill_layout.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
 
@@ -186,7 +186,7 @@ void DoorsHost::LoadDocument() {
         content::SiteInstance::CreateForURL(profile, document_url_);
     create.main_frame_name = kFrameName;
     auto contents = content::WebContents::Create(create);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     magican::theme::AssociateThemeWindow(*contents, *browser_);
 #endif
     Observe(contents.get());

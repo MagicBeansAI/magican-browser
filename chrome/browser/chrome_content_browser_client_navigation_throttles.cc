@@ -217,6 +217,9 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
+#endif
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
 
@@ -681,8 +684,8 @@ void CreateAndAddChromeThrottlesForNavigation(
   magican::composer::MaybeAddComposerNavigationThrottle(registry);
   magican::MaybeAddLeftLoomNavigationThrottle(registry);
   magican::MaybeAddNotifiersNavigationThrottle(registry);
-#if BUILDFLAG(IS_MAC)
   magican::theme::MaybeAddThemePickerNavigationThrottle(registry);
+#if BUILDFLAG(IS_MAC)
   magican::startup::MaybeAddWorkspaceMenuThrottle(registry);
 #endif
   magican::shell::MaybeAddQuickBoxNavigationThrottle(registry);
@@ -727,8 +730,8 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
   magican::composer::MaybeAddComposerNavigationThrottle(registry);
   magican::MaybeAddLeftLoomNavigationThrottle(registry);
   magican::MaybeAddNotifiersNavigationThrottle(registry);
-#if BUILDFLAG(IS_MAC)
   magican::theme::MaybeAddThemePickerNavigationThrottle(registry);
+#if BUILDFLAG(IS_MAC)
   magican::startup::MaybeAddWorkspaceMenuThrottle(registry);
 #endif
   magican::shell::MaybeAddQuickBoxNavigationThrottle(registry);

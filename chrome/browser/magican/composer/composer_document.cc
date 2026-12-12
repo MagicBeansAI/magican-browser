@@ -91,7 +91,7 @@
 #include "url/gurl.h"
 #include "url/url_constants.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
 
@@ -1838,7 +1838,7 @@ void RegisterComposerContents(
     base::RepeatingCallback<uint32_t()> dock_room,
     base::RepeatingClosure focus_dock,
     base::RepeatingClosure show_page_info) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   theme::AssociateComposerTheme(contents, &browser);
 #endif
   ComposerSession::CreateForWebContents(&contents, &browser, std::move(ready),

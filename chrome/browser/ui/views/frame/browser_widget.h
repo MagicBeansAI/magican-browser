@@ -30,7 +30,7 @@ namespace input {
 struct NativeWebKeyboardEvent;
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 namespace magican::theme {
 struct FramePalette;
 }  // namespace magican::theme
@@ -110,7 +110,7 @@ class BrowserWidget : public views::Widget,
   // views::Widget:
   views::internal::RootView* CreateRootView() override;
   std::unique_ptr<views::FrameView> CreateFrameView() override;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   const ui::ColorProvider* GetColorProvider() const override;
 #endif
   bool GetAccelerator(int command_id,
@@ -150,7 +150,7 @@ class BrowserWidget : public views::Widget,
  private:
   const ui::ThemeProvider* GetBaseThemeProvider() const;
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   class ThemeFrameCrossFade;
   const magican::theme::FramePalette* GetThemePreviewPalette() const;
   ui::ColorProviderKey GetColorProviderKeyForPalette(

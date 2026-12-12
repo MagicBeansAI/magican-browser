@@ -64,7 +64,7 @@
 #include "ui/wm/core/window_properties.h"
 #endif
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include <algorithm>
 #include <cstdint>
 #include <optional>
@@ -133,7 +133,7 @@ bool IsUsingLinuxSystemTheme(Profile* profile) {
 
 }  // namespace
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 namespace {
 
 constexpr char kThemeFrameSnapshotLayer[] = "MagicanThemeFrameSnapshot";
@@ -326,7 +326,7 @@ BrowserWidget::BrowserWidget(BrowserView* browser_view)
 
 BrowserWidget::~BrowserWidget() {
   set_widget_closed();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   picker_preview_subscription_ = {};
 #endif
 
@@ -445,7 +445,7 @@ void BrowserWidget::InitBrowserWidget() {
     CHECK(non_client_view(), base::NotFatalUntil::M162);
     non_client_view()->set_context_menu_controller(this);
   }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
       browser->GetProfile()->IsRegularProfile() &&
       !browser->GetProfile()->IsOffTheRecord() &&
@@ -491,7 +491,7 @@ bool BrowserWidget::HandleKeyboardEvent(
 }
 
 void BrowserWidget::UserChangedTheme(BrowserThemeChangeType theme_change_type) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   UpdateFrameTheme(theme_change_type == BrowserThemeChangeType::kBrowserTheme);
 #endif
   if (base::FeatureList::IsEnabled(features::kThemeChangeOptimization)) {
@@ -606,10 +606,12 @@ ui::ColorProviderKey::ThemeInitializerSupplier* BrowserWidget::GetCustomTheme()
       ThemeServiceFactory::GetForProfile(browser->GetProfile());
   // Apps, focus mode, incognito and isolated already returned. A normal
   // window paints the baked frame while that supplier is active.
-  if (theme_service->UsingDeviceTheme()) {
+  auto* paint_theme = theme_service->GetPaintThemeSupplier();
+  if (theme_service->UsingDeviceTheme() &&
+      paint_theme == theme_service->GetThemeSupplier()) {
     return nullptr;
   }
-  return theme_service->GetPaintThemeSupplier();
+  return paint_theme;
 }
 
 void BrowserWidget::OnNativeWidgetWorkspaceChanged() {
@@ -712,7 +714,7 @@ void BrowserWidget::OnNativeThemeUpdated(ui::NativeTheme* observed_theme) {
   UserChangedTheme(BrowserThemeChangeType::kNativeTheme);
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 const ui::ColorProvider* BrowserWidget::GetColorProvider() const {
   if (snapshot_color_key_) {
     return ui::ColorProviderManager::Get().GetColorProviderFor(

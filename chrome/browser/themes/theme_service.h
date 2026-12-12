@@ -204,7 +204,7 @@ class ThemeService : public KeyedService,
   // Sets the browser color scheme preference.
   virtual void SetBrowserColorScheme(BrowserColorScheme color_scheme);
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Stores a baked Magican frame id and applies its mode. Unknown ids,
   // incognito, isolated profiles, and policy themes leave the stored id
   // unchanged. Requires chrome::features::kMagicanPhase3.
@@ -447,7 +447,7 @@ class ThemeService : public KeyedService,
   // `theme_supplier_`. The user's theme supplier stays installed.
   bool UseMagicanFrameTheme(bool is_incognito, bool is_isolated) const;
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // When `write_pref` is set, stores the id. Replaces the cached supplier
   // when the id changes. The color-scheme pref is not written.
   bool InstallMagicanFrameTheme(std::string_view theme_id, bool write_pref);
@@ -461,7 +461,7 @@ class ThemeService : public KeyedService,
   const raw_ref<const ThemeHelper> theme_helper_;
   scoped_refptr<CustomThemeSupplier> theme_supplier_;
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Pointer identity is the color-cache key. One instance per applied id.
   scoped_refptr<CustomThemeSupplier> magican_frame_supplier_;
   std::string magican_frame_theme_id_;
