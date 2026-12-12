@@ -278,6 +278,7 @@
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_native_platform.h"
 #include "chrome/browser/magican/os/url_handler_linux.h"
+#include "chrome/browser/magican/settings/settings_service.h"
 #include "chrome/browser/magican/setup/setup_linux_os.h"
 #include "chrome/browser/magican/shell/magican_os_url.h"
 #include "chrome/browser/platform_util.h"
@@ -1866,6 +1867,11 @@ void ChromeBrowserMainParts::PostBrowserStart() {
 #endif
 
 #if BUILDFLAG(IS_LINUX)
+  const bool skip_default_sockets =
+      magican::automation::ShouldSkipDefaultSockets();
+  if (!skip_default_sockets) {
+    magican::settings::MaybeStartSettingsBridge();
+  }
 #if BUILDFLAG(USE_DBUS)
   // Magican on the Linux desktop (P7-linux L5): the credential socket, under
   // the same skip rules as on macOS, so a headless, test, scratch-profile or
@@ -1875,7 +1881,7 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   // run/host-gateway.owner names the browser. A build without D-Bus has
   // neither the Linux credential store nor the gateway's adapters, and
   // omits both.
-  if (!magican::automation::ShouldSkipDefaultSockets()) {
+  if (!skip_default_sockets) {
     magican::credential::MaybeStartCredentialBridge();
     magican::host::MaybeStartHostGateway();
   }
