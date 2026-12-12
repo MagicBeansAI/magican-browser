@@ -32,6 +32,7 @@ if (is_mac) {
     ]
     deps = [
       "//chrome/browser:browser_process",
+      "//chrome/browser/magican/settings:core",
       "//chrome/browser/profiles",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/profiles:profile_manager",

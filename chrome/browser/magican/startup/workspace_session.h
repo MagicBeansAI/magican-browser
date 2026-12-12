@@ -14,6 +14,7 @@
 
 #include "base/files/file_path.h"
 #include "base/memory/ref_counted.h"
+#include "base/types/expected.h"
 #include "base/unguessable_token.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
@@ -45,6 +46,18 @@ struct WorkspaceRoster {
 std::optional<WorkspaceRoster> ReadWorkspaceRoster(CustodyOwner login_owner,
                                                    CustodyTicket ticket);
 bool IsWorkspaceRosterCurrent(const WorkspaceRoster& roster);
+
+enum class WorkspaceRestoreReadError {
+  kRefused,
+  kEngineUnreachable,
+};
+
+// Blocking. A restore can retry only a read that reached the transport with
+// valid local custody, on the same engine route it originally observed.
+base::expected<WorkspaceRoster, WorkspaceRestoreReadError>
+ReadWorkspaceRosterForRestore(CustodyOwner login_owner,
+                              CustodyTicket ticket,
+                              std::optional<uint64_t> route_revision);
 struct WorkspaceMenuCreation {
   int status = 0;
   std::string generation;

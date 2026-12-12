@@ -5,7 +5,9 @@
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 
 #include <algorithm>
+#include <array>
 #include <map>
+#include <memory>
 #include <set>
 #include <string_view>
 #include <utility>
@@ -18,9 +20,12 @@
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -519,6 +524,135 @@ void ResolveSignInProfile(BrowserWindowInterface& source,
   manager->LoadProfileByPath(path, /*incognito=*/false, std::move(callback));
 }
 
+using RestoreOutcome =
+    base::expected<scoped_refptr<startup::WorkspaceWindowSession>,
+                   startup::WorkspaceRestoreReadError>;
+
+struct PendingWorkspaceRestore {
+  base::WeakPtr<BrowserWindowInterface> window;
+  RestoreIdentity identity;
+  startup::CustodyOwner owner;
+  startup::CustodyTicket ticket;
+  uint64_t route_revision;
+  base::OnceClosure on_restored;
+  size_t next_retry = 0;
+};
+
+bool CanRestoreWorkspace(const PendingWorkspaceRestore& request) {
+  auto* window = request.window.get();
+  if (!window || window->IsDeleteScheduled() ||
+      !WorkspaceSwitcherEnabled(*window) || !request.ticket.current() ||
+      settings::EngineRouteRevision() != request.route_revision) {
+    return false;
+  }
+  const auto* init = BrowserInitState::From(window);
+  return init && !init->magican_workspace() &&
+         init->magican_workspace_restore_identity() == request.identity &&
+         RestoreLoginProfileFor(*window, request.identity) ==
+             request.owner.path;
+}
+
+RestoreOutcome ReadRestoreSession(startup::CustodyOwner owner,
+                                  startup::CustodyTicket ticket,
+                                  uint64_t route_revision,
+                                  RestoreIdentity identity) {
+  auto roster = startup::ReadWorkspaceRosterForRestore(
+      std::move(owner), std::move(ticket), route_revision);
+  if (!roster) {
+    return base::unexpected(roster.error());
+  }
+  const auto row =
+      std::ranges::find(roster->rows, identity.workspace_id, &WorkspaceRow::id);
+  if (roster->login_scope.principal != identity.principal ||
+      row == roster->rows.end() || row->sign_in_set != identity.sign_in_set_id ||
+      row->generation != identity.generation) {
+    return base::unexpected(startup::WorkspaceRestoreReadError::kRefused);
+  }
+  // Retry only the read. A failed mint might already have created a child
+  // session, so an uncertain mutation does not loop.
+  auto session = startup::MintWorkspaceWindowSession(std::move(*roster),
+                                                       identity.workspace_id);
+  if (!session) {
+    return base::unexpected(startup::WorkspaceRestoreReadError::kRefused);
+  }
+  return session;
+}
+
+void TryRestoreWorkspace(std::unique_ptr<PendingWorkspaceRestore> request);
+
+void FinishRestoreWorkspace(std::unique_ptr<PendingWorkspaceRestore> request,
+                            RestoreOutcome outcome) {
+  if (!CanRestoreWorkspace(*request)) {
+    return;
+  }
+  if (!outcome) {
+    constexpr std::array kRetryDelays = {
+        base::Seconds(1), base::Seconds(2), base::Seconds(4), base::Seconds(8)};
+    if (outcome.error() ==
+            startup::WorkspaceRestoreReadError::kEngineUnreachable &&
+        request->next_retry < kRetryDelays.size()) {
+      const auto delay = kRetryDelays[request->next_retry++];
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE, base::BindOnce(&TryRestoreWorkspace, std::move(request)),
+          delay);
+    }
+    return;
+  }
+  auto session = std::move(*outcome);
+  if (!session->current()) {
+    return;
+  }
+  auto& window = request->window;
+  auto* init = BrowserInitState::From(window.get());
+  const auto binding = BindingForSession(*session);
+  const auto key = startup::RegisterWorkspaceWindowSession(
+      window->GetProfile()->GetPath(), std::move(session));
+  if (!init->AdoptRestoredMagicanWorkspace(binding, key)) {
+    startup::ForgetWorkspaceWindowSession(key);
+    return;
+  }
+  WindowCloseSubscriptions().emplace(
+      key, window->RegisterBrowserDidClose(
+               base::BindRepeating(&DetachWindow, key)));
+  std::vector<base::WeakPtr<content::WebContents>> tabs;
+  auto* strip = window->GetTabStripModel();
+  for (int i = 0; i < strip->count(); ++i) {
+    auto* tab = strip->GetWebContentsAt(i);
+    if (chrome::IsPackagedMagicanUiUrl(tab->GetLastCommittedURL())) {
+      tabs.push_back(tab->GetWeakPtr());
+    }
+  }
+  // Refresh the current packaged documents after their new native session is
+  // attached. Leave pending navigation and ordinary website tabs alone.
+  for (const auto& contents : tabs) {
+    if (!window || window->IsDeleteScheduled() || !contents ||
+        window->GetTabStripModel()->GetIndexOfWebContents(contents.get()) ==
+            TabStripModel::kNoTab ||
+        !chrome::IsPackagedMagicanUiUrl(contents->GetLastCommittedURL()) ||
+        contents->GetController().GetPendingEntry()) {
+      continue;
+    }
+    contents->GetController().Reload(content::ReloadType::NORMAL,
+                                     /*check_for_repost=*/true);
+  }
+  std::move(request->on_restored).Run();
+}
+
+void TryRestoreWorkspace(std::unique_ptr<PendingWorkspaceRestore> request) {
+  if (!CanRestoreWorkspace(*request)) {
+    return;
+  }
+  auto read = base::BindOnce(&ReadRestoreSession, request->owner,
+                             request->ticket, request->route_revision,
+                             request->identity);
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
+      std::move(read),
+      base::BindOnce(&FinishRestoreWorkspace, std::move(request)));
+}
+
 }  // namespace
 
 bool WorkspaceSwitcherEnabled(BrowserWindowInterface& browser) {
@@ -585,83 +719,11 @@ void RestoreWorkspaceWindow(BrowserWindowInterface& browser,
   }
   auto owner = startup::MakeCustodyOwner(*parent);
   auto ticket = startup::ObserveCustody(owner);
-  base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE,
-      {base::MayBlock(), base::WithBaseSyncPrimitives(),
-       base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(
-          [](startup::CustodyOwner owner, startup::CustodyTicket ticket,
-             RestoreIdentity identity)
-              -> scoped_refptr<startup::WorkspaceWindowSession> {
-            auto roster =
-                startup::ReadWorkspaceRoster(std::move(owner), std::move(ticket));
-            if (!roster || roster->login_scope.principal != identity.principal) {
-              return nullptr;
-            }
-            const auto row = std::ranges::find(
-                roster->rows, identity.workspace_id, &WorkspaceRow::id);
-            if (row == roster->rows.end() ||
-                row->sign_in_set != identity.sign_in_set_id ||
-                row->generation != identity.generation) {
-              return nullptr;
-            }
-            return startup::MintWorkspaceWindowSession(std::move(*roster),
-                                                       identity.workspace_id);
-          },
-          std::move(owner), std::move(ticket), *identity),
-      base::BindOnce(
-          [](base::WeakPtr<BrowserWindowInterface> window,
-             base::OnceClosure on_restored,
-             scoped_refptr<startup::WorkspaceWindowSession> session) {
-            if (!window || window->IsDeleteScheduled() || !session ||
-                !session->current() || !WorkspaceSwitcherEnabled(*window)) {
-              return;
-            }
-            auto* init = BrowserInitState::From(window.get());
-            const auto identity =
-                init ? init->magican_workspace_restore_identity() : std::nullopt;
-            if (!identity) {
-              return;
-            }
-            const auto parent = RestoreLoginProfileFor(*window, *identity);
-            if (!parent || *parent != session->roster().login_owner.path) {
-              return;
-            }
-            const auto binding = BindingForSession(*session);
-            const auto key = startup::RegisterWorkspaceWindowSession(
-                window->GetProfile()->GetPath(), std::move(session));
-            if (!init->AdoptRestoredMagicanWorkspace(binding, key)) {
-              startup::ForgetWorkspaceWindowSession(key);
-              return;
-            }
-            WindowCloseSubscriptions().emplace(
-                key, window->RegisterBrowserDidClose(
-                         base::BindRepeating(&DetachWindow, key)));
-            std::vector<base::WeakPtr<content::WebContents>> tabs;
-            auto* strip = window->GetTabStripModel();
-            for (int i = 0; i < strip->count(); ++i) {
-              auto* tab = strip->GetWebContentsAt(i);
-              if (chrome::IsPackagedMagicanUiUrl(tab->GetLastCommittedURL())) {
-                tabs.push_back(tab->GetWeakPtr());
-              }
-            }
-            // Packaged pages may have read their scoped identity before restore
-            // completed. Refresh those documents without navigating web tabs.
-            for (const auto& contents : tabs) {
-              if (!window || window->IsDeleteScheduled() || !contents ||
-                  window->GetTabStripModel()->GetIndexOfWebContents(
-                      contents.get()) == TabStripModel::kNoTab ||
-                  !chrome::IsPackagedMagicanUiUrl(
-                      contents->GetLastCommittedURL()) ||
-                  contents->GetController().GetPendingEntry()) {
-                continue;
-              }
-              contents->GetController().Reload(content::ReloadType::NORMAL,
-                                               /*check_for_repost=*/true);
-            }
-            std::move(on_restored).Run();
-          },
-          browser.GetWeakPtr(), std::move(on_restored)));
+  TryRestoreWorkspace(std::make_unique<PendingWorkspaceRestore>(
+      PendingWorkspaceRestore{browser.GetWeakPtr(), *identity,
+                              std::move(owner), std::move(ticket),
+                              settings::EngineRouteRevision(),
+                              std::move(on_restored)}));
 }
 
 void ReadWorkspaceMenu(
