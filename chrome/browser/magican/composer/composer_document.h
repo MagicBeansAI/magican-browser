@@ -99,6 +99,9 @@ void SetComposerToolbarCallbacks(
 bool RequestComposerGlance(content::WebContents& contents, uint32_t idea);
 bool RequestComposerFocus(content::WebContents& contents,
                           mojom::ComposerFocusReason reason);
+void ReplyToFeedConversation(content::RenderFrameHost& source,
+                             const std::string& session_id,
+                             base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
 void BindComposer(content::RenderFrameHost* frame,

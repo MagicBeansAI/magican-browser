@@ -18,6 +18,7 @@
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -229,6 +230,21 @@ class ServerSettingsDocument final
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
                                  weak_factory_.GetWeakPtr(), std::move(reply));
 #if BUILDFLAG(IS_MAC)
+    if (command == "feedReplyConversation") {
+      const auto* session = args->FindString("sessionId");
+      if (!session || args->size() != 1) {
+        std::move(finish).Run(base::DictValue().Set("ok", false));
+        return;
+      }
+      composer::ReplyToFeedConversation(
+          render_frame_host(), *session,
+          base::BindOnce(
+              [](SettingsReply reply, bool accepted) {
+                std::move(reply).Run(base::DictValue().Set("ok", accepted));
+              },
+              std::move(finish)));
+      return;
+    }
     if (command == "openSetupWindow") {
       const bool opened =
           args->empty() && ResumeWelcomeForFeed(render_frame_host());
