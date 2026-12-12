@@ -111,6 +111,9 @@ constexpr char kInstall[] = R"js(
       readPageContext() {
         return new Promise(resolve => invoke('readPageContext', resolve));
       },
+      armSelection(tabRevision) {
+        return new Promise(resolve => invoke('armSelection', String(tabRevision), resolve));
+      },
       captureTabView(tabRevision) {
         return new Promise(resolve => invoke('captureTabView', String(tabRevision), resolve));
       },
@@ -436,6 +439,18 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerPageContextPtr()));
+    }
+  } else if (method == "armSelection") {
+    std::string revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ArmSelection(
+          revision,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
     }
   } else if (method == "captureTabView") {
     std::string revision;

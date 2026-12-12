@@ -185,7 +185,8 @@ interface ComposerClient {
   OnTabState(ComposerTabState? state);
   // Plain text of the active primary page's selection, up to 8 KiB.
   // `trimmed` is true when the selection was longer and was cut at the cap.
-  // A null selection also clears the earlier value when the tab changes.
+  // Sent only after ArmSelection for the current tab revision. A null
+  // selection also clears the earlier value when the tab changes.
   OnSelection(string? text, bool trimmed);
   OnGoChrome(ComposerGoChrome? chrome);
   OnFocusRequest(ComposerFocusReason reason);
@@ -266,6 +267,10 @@ interface ComposerHost {
   // no-AI tab, screenshots are disabled by policy, the revision is stale, or
   // the tab changes while the capture runs.
   CaptureTabView(string tab_revision) => (ComposerTabCapture? capture);
+  // Starts, and for this tab revision only, keeps selection events flowing.
+  // Needs a real gesture in the composer (one activation is consumed) and
+  // answers whether it was armed. The current selection is sent at once.
+  ArmSelection(string tab_revision) => (bool armed);
   SubmitGoSplit(string text) => (bool opened);
   FinishFeedConversation(string request_id, bool accepted);
 };

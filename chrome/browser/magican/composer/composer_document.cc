@@ -495,6 +495,8 @@ class ComposerDocument final
   void ReadPageContext(ReadPageContextCallback reply) override;
   void CaptureTabView(const std::string& tab_revision,
                       CaptureTabViewCallback reply) override;
+  void ArmSelection(const std::string& tab_revision,
+                    ArmSelectionCallback reply) override;
   void SubmitGoSplit(const std::string& text,
                      SubmitGoSplitCallback reply) override;
   void FinishTabView(CaptureTabViewCallback reply,
@@ -652,6 +654,9 @@ class ComposerDocument final
   base::UnguessableToken tab_revision_ = base::UnguessableToken::Create();
   // Cancels a running "+ Context" capture when the tab or context changes.
   scoped_refptr<menus::VisibleTabCaptureCancellation> tab_view_cancellation_;
+  // The tab revision whose selection the person asked to share. Empty until
+  // a gesture arms it; any context change clears it.
+  std::string selection_armed_revision_;
   base::UnguessableToken go_edit_session_ = base::UnguessableToken::Create();
   mojo::Remote<mojom::ComposerClient> client_;
   raw_ptr<TabStripModel> tabs_ = nullptr;
@@ -1082,13 +1087,33 @@ void ComposerDocument::ReadPageContext(ReadPageContextCallback reply) {
                               tab_revision_.ToString()));
 }
 
+void ComposerDocument::ArmSelection(const std::string& tab_revision,
+                                    ArmSelectionCallback reply) {
+  RefreshPanelTarget();
+  auto* tab = ActiveTab();
+  if (!CurrentSession() || !HasUserAction() || !tab || !CanSharePageContext(*tab) ||
+      tab_revision != tab_revision_.ToString() ||
+      !render_frame_host().ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  selection_armed_revision_ = tab_revision;
+  auto* frame = tab->GetPrimaryMainFrame();
+  auto* view =
+      frame && tab->GetFocusedFrame() == frame ? frame->GetView() : nullptr;
+  SelectionFor(frame, view ? view->GetSelectedText() : std::u16string());
+  std::move(reply).Run(true);
+}
+
 void ComposerDocument::CaptureTabView(const std::string& tab_revision,
                                       CaptureTabViewCallback reply) {
   RefreshPanelTarget();
   auto* session = CurrentSession();
   auto* source = ActiveTab();
-  if (!session || !session->IsInteractive() || !source ||
-      !CanSharePageContext(*source) || tab_revision != tab_revision_.ToString()) {
+  // A screen capture needs a real gesture in the composer, spent here.
+  if (!session || !HasUserAction() || !source || !CanSharePageContext(*source) ||
+      tab_revision != tab_revision_.ToString() ||
+      !render_frame_host().ConsumeTransientUserActivation()) {
     std::move(reply).Run(nullptr);
     return;
   }
@@ -1330,6 +1355,7 @@ void ComposerDocument::InvalidateContext() {
   ResolveFeedConversation(false);
   context_token_ = base::UnguessableToken::Create();
   tab_revision_ = base::UnguessableToken::Create();
+  selection_armed_revision_.clear();
   if (tab_view_cancellation_) {
     tab_view_cancellation_->data.Set();
     tab_view_cancellation_.reset();
@@ -2323,6 +2349,7 @@ void ComposerDocument::SelectionFor(content::RenderFrameHost* frame,
   std::optional<std::string> result;
   bool trimmed = false;
   if (tab && frame && frame == tab->GetPrimaryMainFrame() && !text.empty() &&
+      selection_armed_revision_ == tab_revision_.ToString() &&
       (!CurrentSession()->IsPanel() || CurrentSession()->IsInteractive()) &&
       CanSharePageContext(*tab) && !tab->IsFocusedElementEditable() &&
       !frame->IsFocusedElementPasswordLike()) {
