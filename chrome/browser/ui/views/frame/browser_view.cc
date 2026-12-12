@@ -237,7 +237,6 @@
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
 #if BUILDFLAG(IS_MAC)
-#include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #endif
 #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
@@ -1316,12 +1315,9 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
   if (GetIsNormalType() && GetProfile()->IsRegularProfile() &&
       !GetProfile()->IsOffTheRecord() &&
       base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
-#if BUILDFLAG(IS_MAC)
+    const auto* init = BrowserInitState::From(&*browser_);
     const bool profile_publishers_allowed =
-        !magican::startup::RequiresWorkspaceWindowSession(*browser_);
-#else
-    const bool profile_publishers_allowed = true;
-#endif
+        init && !init->RequiresMagicanWorkspaceSession();
     notifiers_ = AddChildView(
         std::make_unique<magican::MagicanNotifiersView>(
             GetProfile(), profile_publishers_allowed));
@@ -1383,14 +1379,6 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
               view->browser()->IsDeleteScheduled()) {
             return false;
           }
-#if BUILDFLAG(IS_MAC)
-          // Detached Notifiers cannot borrow the profile session from a scoped
-          // workspace window. Wait for its document custody to be attached.
-          if (magican::startup::RequiresWorkspaceWindowSession(
-                  *view->browser())) {
-            return false;
-          }
-#endif
           return chrome::AddSelectedTabWithURL(view->browser(), destination,
                                                ui::PAGE_TRANSITION_LINK) !=
                  nullptr;
@@ -3638,11 +3626,9 @@ void BrowserView::UpdateComposerDock() {
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 magican::em::EmTabHelper* BrowserView::ActiveNotifiersEar() const {
-#if BUILDFLAG(IS_MAC)
-  if (magican::startup::RequiresWorkspaceWindowSession(*browser_)) {
+  if (!notifiers_ || !notifiers_->profile_publishers_allowed()) {
     return nullptr;
   }
-#endif
   auto* active = browser_->GetTabStripModel()->GetActiveTab();
   auto* features = active ? active->GetTabFeatures() : nullptr;
   return features ? features->magican_em_tab_helper() : nullptr;

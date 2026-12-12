@@ -195,14 +195,14 @@ class NotifiersDocument
 
   void SetEarLoudness(uint32_t revision,
                       mojom::NotifiersEarLoudness loudness) override {
-    if (IsCurrent() && render_frame_host().ConsumeTransientUserActivation()) {
-      view_->SetEarLoudness(revision, loudness);
+    if (view_) {
+      view_->SetEarLoudness(render_frame_host(), revision, loudness);
     }
   }
 
   void PauseEar(uint32_t revision) override {
-    if (IsCurrent() && render_frame_host().ConsumeTransientUserActivation()) {
-      view_->PauseEar(revision);
+    if (view_) {
+      view_->PauseEar(render_frame_host(), revision);
     }
   }
 
@@ -362,8 +362,8 @@ void MagicanNotifiersView::SetOpenAppPathCallback(
 void MagicanNotifiersView::OpenAppPath(content::RenderFrameHost& frame,
                                        uint32_t revision,
                                        std::string_view path) {
-  if (!CanBind(frame) || revision != revision_ || presentation_ || !IsDrawn() ||
-      !open_app_path_) {
+  if (!profile_publishers_allowed_ || !CanBind(frame) ||
+      revision != revision_ || presentation_ || !IsDrawn() || !open_app_path_) {
     return;
   }
   const GURL destination = NotifierDestination(path);
@@ -402,20 +402,26 @@ void MagicanNotifiersView::SetEarControls(
   pause_ear_ = std::move(pause);
 }
 
-bool MagicanNotifiersView::CanControlEar(uint32_t revision) const {
-  return revision == revision_ && ear_listening_ && !presentation_ &&
-         IsDrawn();
+bool MagicanNotifiersView::CanControlEar(const content::RenderFrameHost& frame,
+                                        uint32_t revision) const {
+  return profile_publishers_allowed_ && CanBind(frame) &&
+         revision == revision_ && ear_listening_ && !presentation_ && IsDrawn();
 }
 
 void MagicanNotifiersView::SetEarLoudness(
-    uint32_t revision, mojom::NotifiersEarLoudness loudness) {
-  if (CanControlEar(revision) && set_ear_loudness_) {
+    content::RenderFrameHost& frame,
+    uint32_t revision,
+    mojom::NotifiersEarLoudness loudness) {
+  if (CanControlEar(frame, revision) && set_ear_loudness_ &&
+      frame.ConsumeTransientUserActivation()) {
     set_ear_loudness_.Run(loudness);
   }
 }
 
-void MagicanNotifiersView::PauseEar(uint32_t revision) {
-  if (CanControlEar(revision) && pause_ear_) {
+void MagicanNotifiersView::PauseEar(content::RenderFrameHost& frame,
+                                    uint32_t revision) {
+  if (CanControlEar(frame, revision) && pause_ear_ &&
+      frame.ConsumeTransientUserActivation()) {
     pause_ear_.Run();
   }
 }

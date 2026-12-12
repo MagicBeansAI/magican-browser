@@ -317,8 +317,7 @@ scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
 
 bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser) {
   const auto* init = BrowserInitState::From(&browser);
-  return init && (init->magican_workspace() ||
-                  !init->magican_workspace_restore_hint().empty());
+  return init && init->RequiresMagicanWorkspaceSession();
 }
 
 }  // namespace magican::startup

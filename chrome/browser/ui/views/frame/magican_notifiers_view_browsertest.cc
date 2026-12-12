@@ -19,6 +19,7 @@
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -126,7 +127,7 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
         });
         return true;
       })()
-    )js"));
+    )js", content::EXECUTE_SCRIPT_NO_USER_GESTURE));
   ASSERT_TRUE(base::test::RunUntil([&] { return overlay.GetVisible(); }));
   EXPECT_TRUE(overlay.HitTestPoint(gfx::Point(510, 10)));
   EXPECT_FALSE(overlay.HitTestPoint(gfx::Point(540, 10)));
@@ -135,7 +136,8 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   ASSERT_TRUE(overlay.SendCommand(
       magican::mojom::NotifiersCommand::kOpenThisPage, 600));
   EXPECT_EQ("openThisPage:600",
-            content::EvalJs(contents, "window.notifiersCommand"));
+            content::EvalJs(contents, "window.notifiersCommand",
+                            content::EXECUTE_SCRIPT_NO_USER_GESTURE));
 
   using Command = magican::mojom::NotifiersCommand;
   std::vector<Command> commands;
@@ -162,16 +164,29 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
           [&](Loudness choice) { selected_loudness.push_back(choice); }),
       base::BindLambdaForTesting([&] { ++pauses; }));
   overlay.SetEarListening(true, Loudness::kGraded);
-  overlay.SetEarLoudness(stale, Loudness::kQuiet);
-  overlay.PauseEar(stale);
+  auto& notifiers_frame = *contents->GetPrimaryMainFrame();
+  ASSERT_FALSE(notifiers_frame.HasTransientUserActivation());
+  overlay.SetEarLoudness(notifiers_frame, overlay.revision(), Loudness::kQuiet);
+  overlay.PauseEar(notifiers_frame, overlay.revision());
   EXPECT_TRUE(selected_loudness.empty());
   EXPECT_EQ(0, pauses);
-  overlay.SetEarLoudness(overlay.revision(), Loudness::kBold);
-  overlay.PauseEar(overlay.revision());
+
+  ASSERT_TRUE(content::ExecJs(contents, "true"));
+  ASSERT_TRUE(notifiers_frame.HasTransientUserActivation());
+  overlay.SetEarLoudness(notifiers_frame, stale, Loudness::kQuiet);
+  overlay.PauseEar(notifiers_frame, stale);
+  overlay.SetEarLoudness(notifiers_frame, overlay.revision(), Loudness::kBold);
+  EXPECT_FALSE(notifiers_frame.HasTransientUserActivation());
+  overlay.PauseEar(notifiers_frame, overlay.revision());
   EXPECT_EQ((std::vector{Loudness::kBold}), selected_loudness);
+  EXPECT_EQ(0, pauses);
+
+  ASSERT_TRUE(content::ExecJs(contents, "true"));
+  overlay.PauseEar(notifiers_frame, overlay.revision());
   EXPECT_EQ(1, pauses);
   overlay.SetEarListening(false);
-  overlay.PauseEar(overlay.revision());
+  ASSERT_TRUE(content::ExecJs(contents, "true"));
+  overlay.PauseEar(notifiers_frame, overlay.revision());
   EXPECT_EQ(1, pauses);
 
   overlay.OpenPageInfo(stale);

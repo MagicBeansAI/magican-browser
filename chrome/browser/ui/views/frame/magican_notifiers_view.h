@@ -63,8 +63,10 @@ class MagicanNotifiersView : public views::WebView,
   void SetEarControls(
       base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_loudness,
       base::RepeatingClosure pause);
-  void SetEarLoudness(uint32_t revision, mojom::NotifiersEarLoudness loudness);
-  void PauseEar(uint32_t revision);
+  void SetEarLoudness(content::RenderFrameHost& frame,
+                      uint32_t revision,
+                      mojom::NotifiersEarLoudness loudness);
+  void PauseEar(content::RenderFrameHost& frame, uint32_t revision);
   void SetOpenReaderCallback(base::RepeatingCallback<bool()> callback);
   void OpenReader(uint32_t revision);
   void SetOpenPageInfoCallback(base::RepeatingCallback<bool()> callback);
@@ -74,6 +76,7 @@ class MagicanNotifiersView : public views::WebView,
                    uint32_t revision,
                    std::string_view path);
   bool CanBind(const content::RenderFrameHost& frame) const;
+  bool profile_publishers_allowed() const { return profile_publishers_allowed_; }
   uint32_t revision() const { return revision_; }
   mojom::NotifiersGeometryPtr GetGeometry() const;
   base::CallbackListSubscription ObserveGeometry(base::RepeatingClosure cb);
@@ -98,7 +101,8 @@ class MagicanNotifiersView : public views::WebView,
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
   void ResetHitRegions();
-  bool CanControlEar(uint32_t revision) const;
+  bool CanControlEar(const content::RenderFrameHost& frame,
+                     uint32_t revision) const;
   void OpenPageUtility(uint32_t revision,
                        const base::RepeatingCallback<bool()>& open);
 
