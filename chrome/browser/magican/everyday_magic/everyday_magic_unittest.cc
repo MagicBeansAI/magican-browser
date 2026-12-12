@@ -697,4 +697,25 @@ TEST(EverydayMagicSelectionResultTest, KeepsHoldSeparateFromNoResult) {
   EXPECT_EQ(empty->stage, SelectionStage::kEmpty);
 }
 
+TEST(EverydayMagicSelectionResultTest, ProjectsOneVerifiedSavedConnection) {
+  constexpr std::string_view kOffer = R"({
+    "offer": {"id":"o_2","moment_id":"m_1","thread_id":"t_1","family":"connect","line":"Compare the examples",
+      "placement":"chip","scores":{"surprise":0.95,"relevance":0.9,"confidence":0.8},
+      "memory_used":[" ","Saved example","Other detail"]}
+  })";
+  const auto result = ParseSelectionResult("offer", kOffer);
+  ASSERT_TRUE(result && result->offer);
+  EXPECT_EQ(result->offer->saved_context, "Saved example");
+  EXPECT_TRUE(result->offer->connection_extra);
+
+  std::string private_offer(kOffer);
+  private_offer.insert(private_offer.find("\"memory_used\""),
+                       "\"private_comms\":true,");
+  const auto hidden = ParseSelectionResult("offer", private_offer);
+  ASSERT_TRUE(hidden && hidden->offer);
+  EXPECT_TRUE(hidden->offer->private_offer);
+  EXPECT_TRUE(hidden->offer->saved_context.empty());
+  EXPECT_FALSE(hidden->offer->connection_extra);
+}
+
 }  // namespace magican::em
