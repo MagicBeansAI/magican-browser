@@ -1460,8 +1460,8 @@ bool MagicanQuickBox::FileChooserBlocksHide() const {
 bool MagicanQuickBox::FoldComposerQuickChat() {
   return composer_mode_ && IsShowing() && !composer_dismiss_timer_.IsRunning() &&
          composer_quick_chat_open_ && web_contents_ &&
-         composer::RequestComposerFocus(*web_contents_,
-                                        mojom::ComposerFocusReason::kBlur);
+         composer::RequestComposerFocus(
+             *web_contents_, mojom::ComposerFocusReason::kFoldQuickChat);
 }
 
 void MagicanQuickBox::HideIfInactive() {

@@ -41,6 +41,8 @@ enum ComposerFocusReason {
   kTogglePanelMic,
   // The native panel has closed, but its draft remains available to resume.
   kPanelHidden,
+  // Fold Quick Chat while keeping the native panel and draft open.
+  kFoldQuickChat,
 };
 
 struct ComposerPanelRoom {

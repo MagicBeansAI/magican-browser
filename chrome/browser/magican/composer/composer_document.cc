@@ -724,12 +724,12 @@ bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
   if (!session) {
     return false;
   }
-  if (reason == mojom::ComposerFocusReason::kPanelHidden &&
-      !session->IsPanel()) {
+  const bool panel_only = reason == mojom::ComposerFocusReason::kPanelHidden ||
+                          reason == mojom::ComposerFocusReason::kFoldQuickChat;
+  if (panel_only && !session->IsPanel()) {
     return false;
   }
-  if (reason == mojom::ComposerFocusReason::kBlur ||
-      reason == mojom::ComposerFocusReason::kPanelHidden) {
+  if (reason == mojom::ComposerFocusReason::kBlur || panel_only) {
     client_->OnFocusRequest(reason);
     return true;
   }
