@@ -141,6 +141,12 @@ class NotifiersDocument
     view_->SetHitRegions(render_frame_host(), revision, regions);
   }
 
+  void OpenReader(uint32_t revision) override {
+    if (IsCurrent() && render_frame_host().HasTransientUserActivation()) {
+      view_->OpenReader(revision);
+    }
+  }
+
   bool IsCurrent() { return view_ && view_->CanBind(render_frame_host()); }
 
   void NotifyGeometry() {
@@ -266,6 +272,18 @@ void MagicanNotifiersView::SetPageArea(const gfx::Rect& page_area,
   max_dropdown_height_ = dropdown_height;
   SetBoundsRect(next);
   ResetHitRegions();
+}
+
+void MagicanNotifiersView::SetOpenReaderCallback(
+    base::RepeatingCallback<bool()> callback) {
+  open_reader_ = std::move(callback);
+}
+
+void MagicanNotifiersView::OpenReader(uint32_t revision) {
+  if (revision == revision_ && !presentation_ && IsDrawn() && open_reader_ &&
+      open_reader_.Run()) {
+    DismissWithoutRestoringFocus();
+  }
 }
 
 void MagicanNotifiersView::InvalidatePage() {

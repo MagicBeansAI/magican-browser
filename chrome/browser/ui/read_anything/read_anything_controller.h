@@ -160,6 +160,9 @@ class ReadAnythingController : public tabs::ContentsObservingTabFeature {
       base::PassKey<read_anything::ReadAnythingEntryPointController>,
       ReadAnythingOpenTrigger trigger);
 
+  bool ShowInTab(
+      base::PassKey<read_anything::ReadAnythingEntryPointController>);
+
   // Toggles the Reading Mode UI.
   void ToggleUI(base::PassKey<read_anything::ReadAnythingEntryPointController>,
                 ReadAnythingOpenTrigger trigger);
@@ -354,6 +357,7 @@ class ReadAnythingController : public tabs::ContentsObservingTabFeature {
   // Holds subscription for TabInterface callbacks.
   base::CallbackListSubscription tab_did_activate_subscription_;
 
+  bool allow_empty_side_panel_fallback_ = true;
   PresentationState presentation_state_ = PresentationState::kUndefined;
   // When a tab becomes inactive and hides IRM, this is set to true to let us
   // know we should show IRM again when the tab becomes active again.

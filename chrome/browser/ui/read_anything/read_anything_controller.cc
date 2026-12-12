@@ -458,7 +458,8 @@ void ReadAnythingController::MaybeUpdateFindBarController() {
 void ReadAnythingController::ShowImmersiveUI(ReadAnythingOpenTrigger trigger) {
   // Show Reading Mode in side panel mode if the distillation is empty and
   // Reading Mode was inactive.
-  if (distillation_state_ == DistillationState::kDistillationEmpty &&
+  if (allow_empty_side_panel_fallback_ &&
+      distillation_state_ == DistillationState::kDistillationEmpty &&
       GetPresentationState() == PresentationState::kInactive) {
     base::UmaHistogramEnumeration(
         "Accessibility.ReadAnything.SidePanelTriggeredByEmptyState", trigger);
@@ -572,8 +573,19 @@ void ReadAnythingController::ShowInPreferredUI(
   ShowInPreferredUI(trigger);
 }
 
+bool ReadAnythingController::ShowInTab(
+    base::PassKey<read_anything::ReadAnythingEntryPointController>) {
+  if (immersive_activation_observers_.empty()) {
+    return false;
+  }
+  allow_empty_side_panel_fallback_ = false;
+  ShowImmersiveUI(ReadAnythingOpenTrigger::kUnknown);
+  return true;
+}
+
 void ReadAnythingController::ShowInPreferredUI(
     ReadAnythingOpenTrigger trigger) {
+  allow_empty_side_panel_fallback_ = true;
   if (!tab_ || !tab_->GetBrowserWindowInterface()) {
     // This is not likely to happen, but if it ever does, default to showing
     // the UI via ShowImmersiveUI and using any of its error handling.
@@ -800,7 +812,8 @@ void ReadAnythingController::OnDistillationStateChanged(
 
   distillation_state_ = new_state;
 
-  if (new_state == DistillationState::kDistillationEmpty &&
+  if (allow_empty_side_panel_fallback_ &&
+      new_state == DistillationState::kDistillationEmpty &&
       GetPresentationState() == PresentationState::kInImmersiveOverlay) {
     base::UmaHistogramEnumeration(
         "Accessibility.ReadAnything.SidePanelTriggeredByEmptyState",

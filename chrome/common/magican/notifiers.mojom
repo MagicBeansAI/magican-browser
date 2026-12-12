@@ -27,4 +27,5 @@ interface NotifiersHost {
   Probe() => (bool admitted);
   Subscribe(pending_remote<NotifiersClient> client);
   SetHitRegions(uint32 revision, array<int32> coordinates);
+  OpenReader(uint32 revision);
 };
