@@ -101,6 +101,11 @@ std::optional<base::DictValue> BuildAskPayload(
 // 163-179). std::nullopt when the URL is not http, https or file.
 std::optional<base::DictValue> BuildAskPagePayload(const MenuClick& click);
 
+// Menu body for an Ask that could not be admitted. No field text. nullopt
+// when the click has no tab id, because the menu probe requires one.
+std::optional<base::DictValue> BuildAdmissionFailurePayload(
+    const MenuClick& click);
+
 // The params of Magican.saveSelectionToNotes: the extension's capture
 // payload (notes_capture_menu.js:71-85). std::nullopt when the trimmed
 // selection is empty.
