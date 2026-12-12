@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/browser_commands.h"
 
+#include <utility>
+
 #include "base/path_service.h"
 #include "base/task/current_thread.h"
 #include "base/test/metrics/histogram_tester.h"
@@ -58,6 +60,7 @@
 #include "chrome/browser/magican/welcome/welcome_policy.h"
 #include "chrome/browser/magican/welcome/welcome_ui.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/common/chrome_switches.h"
 #include "content/public/common/content_switches.h"
 #endif
@@ -345,6 +348,33 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, CloseAllTabsInSelectionModel) {
   EXPECT_FALSE(browser()->tab_strip_model()->GetActiveTab()->IsSplit());
   EXPECT_EQ(1, browser()->tab_strip_model()->count());
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, MoveTabsRetainsWorkspaceHint) {
+  auto* profile = browser()->GetProfile();
+  BrowserWindowCreateParams params(*profile, /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  params.magican_workspace_restore_hint = "review";
+  auto* source = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(source);
+  chrome::AddTabAt(source, GURL("about:blank"), -1, /*foreground=*/true);
+  chrome::AddTabAt(source, GURL("about:blank"), -1, /*foreground=*/true);
+  auto* moved = source->GetTabStripModel()->GetWebContentsAt(0);
+
+  ui_test_utils::BrowserCreatedObserver observer;
+  chrome::MoveTabsToNewWindow(source, {0});
+  const auto* created = observer.Wait();
+  ASSERT_TRUE(created);
+  ASSERT_NE(created, source);
+  EXPECT_EQ(created->GetProfile(), profile);
+  EXPECT_EQ(created->GetTabStripModel()->GetActiveWebContents(), moved);
+  const auto* state = BrowserInitState::From(created);
+  ASSERT_TRUE(state);
+  EXPECT_EQ(state->magican_workspace_restore_hint(), "review");
+  EXPECT_FALSE(state->magican_workspace());
+  EXPECT_TRUE(state->create_params().magican_workspace_session_key.is_empty());
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, MoveTabsToNewWindow) {
   // Single Tab Move to New Window.

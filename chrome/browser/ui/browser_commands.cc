@@ -542,6 +542,16 @@ BrowserWindowInterface* CreateNewBrowser(BrowserWindowInterface* browser,
                                          bool user_gesture) {
   base::TimeTicks now = base::TimeTicks::Now();
   auto params = BrowserWindowCreateParams(browser->GetProfile(), user_gesture);
+#if BUILDFLAG(IS_MAC)
+  const auto* source_init = BrowserInitState::From(browser);
+  if (source_init && !source_init->magican_workspace_restore_hint().empty()) {
+    // A synchronous tab transfer can carry the workspace hint. Only a fresh
+    // workspace session can authorize packaged documents in the new window.
+    params.magican_workspace_restore_hint =
+        source_init->magican_workspace_restore_hint();
+    params.should_trigger_session_restore = false;
+  }
+#endif
   BrowserWindowInterface* new_browser = CreateBrowserWindow(std::move(params));
   if (auto* manager = InitialWebUIWindowMetricsManager::From(new_browser)) {
     manager->SetWindowCreationInfo(

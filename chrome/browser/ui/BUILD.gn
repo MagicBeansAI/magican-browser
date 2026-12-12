@@ -1933,6 +1933,7 @@ if (!is_android) {
     if (is_mac) {
       sources += [ "fullscreen_util_mac_browsertest.cc" ]
       deps += [
+        ":browser_init_state",
         ":fullscreen_util_mac",
         "//chrome/browser/magican/welcome",
         "//chrome/browser/magican/welcome:policy",
