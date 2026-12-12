@@ -805,6 +805,8 @@ if (is_mac || is_linux) {
     ]
     public_deps = [
       "//base",
+      "//chrome/common:mojo_bindings",
+      "//mojo/public/cpp/bindings",
       "//ui/base/metadata",
       "//ui/gfx/geometry",
       "//ui/views",

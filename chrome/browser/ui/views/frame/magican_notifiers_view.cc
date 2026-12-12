@@ -9,12 +9,17 @@
 #include <utility>
 #include <vector>
 
+#include "base/functional/bind.h"
+#include "base/memory/self_deleting.h"
+#include "chrome/common/magican/notifiers.mojom.h"
+#include "content/public/browser/document_service.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "mojo/public/cpp/bindings/remote.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "third_party/skia/include/core/SkPath.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
@@ -31,6 +36,8 @@ constexpr char kNotifiersUrl[] = "chrome-untrusted://magican-app/notifiers";
 constexpr int kToolbarGap = 10;
 constexpr int kMaxPillRowHeight = 56;
 constexpr int kMaxDropdownWidth = 380;
+constexpr int kPresentationDotSize = 20;
+constexpr int kPresentationDotCorner = 40;
 constexpr size_t kMaxRegions = 12;
 constexpr int kCoordinateLimit = 32768;
 
@@ -38,12 +45,16 @@ class NotifiersContents
     : public content::WebContentsUserData<NotifiersContents> {
  public:
   ~NotifiersContents() override = default;
+  const base::WeakPtr<MagicanNotifiersView>& view() const { return view_; }
 
  private:
   friend content::WebContentsUserData<NotifiersContents>;
 
-  explicit NotifiersContents(content::WebContents* contents)
-      : content::WebContentsUserData<NotifiersContents>(*contents) {}
+  NotifiersContents(content::WebContents* contents,
+                    base::WeakPtr<MagicanNotifiersView> view)
+      : content::WebContentsUserData<NotifiersContents>(*contents),
+        view_(std::move(view)) {}
+  const base::WeakPtr<MagicanNotifiersView> view_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
@@ -73,6 +84,68 @@ class NotifiersNavigationThrottle : public content::NavigationThrottle {
   }
 };
 
+class NotifiersDocument
+    : public content::DocumentService<mojom::NotifiersHost> {
+ public:
+  NotifiersDocument(content::RenderFrameHost& frame,
+                    base::WeakPtr<MagicanNotifiersView> view,
+                    mojo::PendingReceiver<mojom::NotifiersHost> receiver,
+                    base::SelfDeletingPassKey key)
+      : DocumentService(frame, std::move(receiver), key),
+        view_(std::move(view)) {}
+
+ private:
+  ~NotifiersDocument() override = default;
+
+  void Probe(ProbeCallback reply) override {
+    std::move(reply).Run(IsCurrent());
+  }
+
+  void Subscribe(mojo::PendingRemote<mojom::NotifiersClient> client) override {
+    if (!client.is_valid() || !IsCurrent()) {
+      return;
+    }
+    client_.reset();
+    client_.Bind(std::move(client));
+    geometry_subscription_ = view_->ObserveGeometry(base::BindRepeating(
+        &NotifiersDocument::NotifyGeometry, base::Unretained(this)));
+    NotifyGeometry();
+  }
+
+  void SetHitRegions(uint32_t revision,
+                     const std::vector<int32_t>& coordinates) override {
+    if (!IsCurrent() || coordinates.size() % 4 != 0 ||
+        coordinates.size() > 4 * kMaxRegions) {
+      return;
+    }
+    std::vector<gfx::Rect> regions;
+    regions.reserve(coordinates.size() / 4);
+    for (size_t i = 0; i < coordinates.size(); i += 4) {
+      if (coordinates[i] < 0 || coordinates[i] >= kCoordinateLimit ||
+          coordinates[i + 1] < 0 || coordinates[i + 1] >= kCoordinateLimit ||
+          coordinates[i + 2] <= 0 || coordinates[i + 2] > kMaxDropdownWidth ||
+          coordinates[i + 3] <= 0 || coordinates[i + 3] >= kCoordinateLimit) {
+        return;
+      }
+      regions.emplace_back(coordinates[i], coordinates[i + 1],
+                           coordinates[i + 2], coordinates[i + 3]);
+    }
+    view_->SetHitRegions(render_frame_host(), revision, regions);
+  }
+
+  bool IsCurrent() { return view_ && view_->CanBind(render_frame_host()); }
+
+  void NotifyGeometry() {
+    if (client_.is_bound() && IsCurrent()) {
+      client_->OnGeometry(view_->GetGeometry());
+    }
+  }
+
+  const base::WeakPtr<MagicanNotifiersView> view_;
+  mojo::Remote<mojom::NotifiersClient> client_;
+  base::CallbackListSubscription geometry_subscription_;
+};
+
 }  // namespace
 
 void MaybeAddNotifiersNavigationThrottle(
@@ -81,6 +154,17 @@ void MaybeAddNotifiersNavigationThrottle(
           registry.GetNavigationHandle().GetWebContents())) {
     registry.AddThrottle(
         std::make_unique<NotifiersNavigationThrottle>(registry));
+  }
+}
+
+void BindNotifiers(content::RenderFrameHost* frame,
+                   mojo::PendingReceiver<mojom::NotifiersHost> receiver) {
+  auto* contents =
+      frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
+  auto* tag = contents ? NotifiersContents::FromWebContents(contents) : nullptr;
+  if (tag && tag->view() && tag->view()->CanBind(*frame)) {
+    base::MakeSelfDeleting<NotifiersDocument>(*frame, tag->view(),
+                                              std::move(receiver));
   }
 }
 
@@ -95,7 +179,7 @@ MagicanNotifiersView::~MagicanNotifiersView() = default;
 void MagicanNotifiersView::Load() {
   const GURL url(kNotifiersUrl);
   auto* contents = GetWebContents(url);
-  NotifiersContents::CreateForWebContents(contents);
+  NotifiersContents::CreateForWebContents(contents, weak_factory_.GetWeakPtr());
   contents->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
   LoadInitialURL(url);
 }
@@ -107,18 +191,31 @@ void MagicanNotifiersView::SetPageArea(const gfx::Rect& page_area,
   // under the address bar. Only its reported subregions receive events.
   gfx::Rect next = page_area;
   next.Inset(gfx::Insets::TLBR(std::min(kToolbarGap, next.height()), 0, 0, 0));
-  next.set_height(
-      std::min(next.height(), window_height * 7 / 10 + kMaxPillRowHeight));
-  if (bounds() == next && presentation_ == presentation) {
+  const int dropdown_cap = window_height * 7 / 10;
+  next.set_height(std::min(next.height(), dropdown_cap + kMaxPillRowHeight));
+  const int dropdown_height = std::min(next.height(), dropdown_cap);
+  if (bounds() == next && presentation_ == presentation &&
+      max_dropdown_height_ == dropdown_height) {
     return;
   }
   presentation_ = presentation;
-  ResetHitRegions();
+  max_dropdown_height_ = dropdown_height;
   SetBoundsRect(next);
+  ResetHitRegions();
 }
 
 void MagicanNotifiersView::InvalidatePage() {
   ResetHitRegions();
+}
+
+mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
+  return mojom::NotifiersGeometry::New(revision_, width(), height(),
+                                       max_dropdown_height_, presentation_);
+}
+
+base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(
+    base::RepeatingClosure cb) {
+  return geometry_observers_.Add(std::move(cb));
 }
 
 bool MagicanNotifiersView::CanBind(
@@ -133,8 +230,8 @@ bool MagicanNotifiersView::CanBind(
 bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
                                          uint32_t revision,
                                          base::span<const gfx::Rect> regions) {
-  if (!CanBind(frame) || revision != revision_ || presentation_ ||
-      regions.size() > kMaxRegions) {
+  if (!CanBind(frame) || revision != revision_ ||
+      regions.size() > (presentation_ ? 1u : kMaxRegions)) {
     return false;
   }
   std::vector<gfx::Rect> clipped;
@@ -144,6 +241,12 @@ bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
         region.x() >= kCoordinateLimit || region.y() >= kCoordinateLimit ||
         region.width() > kMaxDropdownWidth ||
         region.height() >= kCoordinateLimit) {
+      return false;
+    }
+    if (presentation_ && (region.width() > kPresentationDotSize ||
+                          region.height() > kPresentationDotSize ||
+                          region.x() < width() - kPresentationDotCorner ||
+                          region.y() >= kPresentationDotCorner)) {
       return false;
     }
     gfx::Rect visible = region;
@@ -194,6 +297,7 @@ void MagicanNotifiersView::ResetHitRegions() {
   ++revision_;
   hit_regions_.clear();
   SetVisible(false);
+  geometry_observers_.Notify();
 }
 
 BEGIN_METADATA(MagicanNotifiersView)

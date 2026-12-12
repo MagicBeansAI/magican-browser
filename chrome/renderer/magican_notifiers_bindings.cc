@@ -1,0 +1,201 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/renderer/magican_notifiers_bindings.h"
+
+#include <cstdint>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "base/values.h"
+#include "chrome/common/magican_features.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "content/public/renderer/render_frame.h"
+#include "content/public/renderer/v8_value_converter.h"
+#include "gin/arguments.h"
+#include "gin/converter.h"
+#include "gin/function_template.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
+#include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+#include "third_party/blink/public/platform/scheduler/web_agent_group_scheduler.h"
+#include "third_party/blink/public/web/web_document.h"
+#include "third_party/blink/public/web/web_local_frame.h"
+#include "v8/include/v8-microtask-queue.h"
+#include "v8/include/v8.h"
+
+namespace magican {
+
+namespace {
+
+constexpr char kInstall[] = R"js(
+  (invoke) => {
+    const root = window.magican ?? {};
+    if (window.magican == null) {
+      Object.defineProperty(window, 'magican', { value: root });
+    }
+    if (typeof root !== 'object' || root.notifiers) return false;
+    Object.defineProperty(root, 'notifiers', { value: Object.freeze({
+      subscribe(listener) {
+        if (typeof listener === 'function') invoke('subscribe', listener);
+      },
+      setHitRegions(revision, rects) {
+        if (!Number.isSafeInteger(revision) || !Array.isArray(rects) ||
+            rects.length > 12) return;
+        const coords = rects.flatMap(
+            rect => [rect.x, rect.y, rect.width, rect.height]);
+        if (coords.every(Number.isSafeInteger)) {
+          invoke('setHitRegions', revision, coords);
+        }
+      }
+    }) });
+    window.dispatchEvent(new Event('magican-notifiers-ready'));
+    return true;
+  }
+)js";
+
+}  // namespace
+
+NotifiersBindings::NotifiersBindings(content::RenderFrame* frame)
+    : RenderFrameObserver(frame) {}
+
+NotifiersBindings::~NotifiersBindings() = default;
+
+void NotifiersBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
+                                               int32_t world_id) {
+  if (world_id != 0 || !render_frame()->IsMainFrame() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
+    return;
+  }
+  const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
+  if (!chrome::IsPackagedMagicanUiUrl(url) || url.path() != "/notifiers" ||
+      url.has_query()) {
+    return;
+  }
+  Reset();
+  context_.Reset(v8::Isolate::GetCurrent(), context);
+  Probe();
+}
+
+void NotifiersBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
+                                                 int32_t world_id) {
+  if (world_id == 0 && !context_.IsEmpty() &&
+      context_.Get(v8::Isolate::GetCurrent()) == context) {
+    Reset();
+  }
+}
+
+void NotifiersBindings::DidFinishLoad() {
+  if (!context_.IsEmpty() && !installed_) {
+    Probe();
+  }
+}
+
+void NotifiersBindings::OnDestruct() {
+  delete this;
+}
+
+void NotifiersBindings::Reset() {
+  weak_factory_.InvalidateWeakPtrs();
+  listener_.Reset();
+  client_.reset();
+  host_.reset();
+  context_.Reset();
+  installed_ = false;
+}
+
+void NotifiersBindings::Probe() {
+  if (!host_.is_bound() || !host_.is_connected()) {
+    host_.reset();
+    render_frame()->GetBrowserInterfaceBroker().GetInterface(
+        host_.BindNewPipeAndPassReceiver());
+  }
+  host_->Probe(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&NotifiersBindings::Install, weak_factory_.GetWeakPtr()),
+      false));
+}
+
+void NotifiersBindings::Install(bool admitted) {
+  if (!admitted || installed_ || context_.IsEmpty()) {
+    return;
+  }
+  auto* isolate =
+      render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
+  v8::HandleScope handles(isolate);
+  auto context = context_.Get(isolate);
+  v8::Context::Scope entered(context);
+  v8::MicrotasksScope microtasks(context,
+                                 v8::MicrotasksScope::kDoNotRunMicrotasks);
+  v8::TryCatch try_catch(isolate);
+  v8::Local<v8::Function> native;
+  v8::Local<v8::Script> script;
+  v8::Local<v8::Value> factory;
+  if (!gin::CreateFunctionTemplate(
+           isolate, base::BindRepeating(&NotifiersBindings::Invoke,
+                                        weak_factory_.GetWeakPtr()))
+           ->GetFunction(context)
+           .ToLocal(&native) ||
+      !v8::Script::Compile(context, gin::StringToV8(isolate, kInstall))
+           .ToLocal(&script) ||
+      !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
+    return;
+  }
+  v8::Local<v8::Value> args[] = {native};
+  v8::Local<v8::Value> result;
+  installed_ = factory.As<v8::Function>()
+                   ->Call(context, v8::Undefined(isolate), 1, args)
+                   .ToLocal(&result) &&
+               result->IsTrue();
+}
+
+void NotifiersBindings::Invoke(gin::Arguments* args) {
+  std::string method;
+  if (!host_.is_bound() || !args->GetNext(&method)) {
+    return;
+  }
+  if (method == "subscribe") {
+    v8::Local<v8::Function> listener;
+    if (args->GetNext(&listener)) {
+      listener_.Reset(args->isolate(), listener);
+      client_.reset();
+      host_->Subscribe(client_.BindNewPipeAndPassRemote());
+    }
+  } else if (method == "setHitRegions") {
+    uint32_t revision;
+    std::vector<int32_t> coordinates;
+    if (args->GetNext(&revision) && args->GetNext(&coordinates)) {
+      host_->SetHitRegions(revision, coordinates);
+    }
+  }
+}
+
+void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
+  if (listener_.IsEmpty() || context_.IsEmpty() || !geometry) {
+    return;
+  }
+  base::DictValue state;
+  state.Set("revision", static_cast<double>(geometry->revision));
+  state.Set("width", geometry->width);
+  state.Set("height", geometry->height);
+  state.Set("maxDropdownHeight", geometry->max_dropdown_height);
+  state.Set("presentation", geometry->presentation);
+  auto* isolate =
+      render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
+  v8::HandleScope handles(isolate);
+  auto context = context_.Get(isolate);
+  v8::Context::Scope entered(context);
+  v8::MicrotasksScope microtasks(context,
+                                 v8::MicrotasksScope::kDoNotRunMicrotasks);
+  v8::TryCatch try_catch(isolate);
+  auto converter = content::V8ValueConverter::Create();
+  v8::Local<v8::Value> value =
+      converter->ToV8Value(base::Value(std::move(state)), context);
+  std::ignore =
+      listener_.Get(isolate)->Call(context, v8::Undefined(isolate), 1, &value);
+}
+
+}  // namespace magican

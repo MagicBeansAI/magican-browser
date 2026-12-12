@@ -739,6 +739,7 @@ mojom("mojo_bindings") {
   if (is_mac || is_linux) {
     sources += [
       "magican/composer.mojom",
+      "magican/notifiers.mojom",
       "magican_feed_first.mojom",
     ]
   }

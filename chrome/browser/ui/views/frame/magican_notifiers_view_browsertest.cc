@@ -6,12 +6,16 @@
 
 #include <array>
 
+#include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
+#include "content/public/test/browser_test_utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
@@ -47,3 +51,48 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
   EXPECT_NE(revision_before_presentation, overlay.revision());
   EXPECT_FALSE(overlay.GetVisible());
 }
+
+#if defined(MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS)
+class MagicanNotifiersPackagedBrowserTest : public InProcessBrowserTest {
+ public:
+  MagicanNotifiersPackagedBrowserTest() {
+    features_.InitAndEnableFeature(chrome::features::kMagicanNotifiers);
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
+                       ReportsRegionsFromPackagedFrame) {
+  magican::MagicanNotifiersView overlay(browser()->profile());
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650,
+                      /*presentation=*/false);
+  overlay.Load();
+  auto* contents = overlay.GetWebContents();
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  ASSERT_TRUE(overlay.CanBind(*contents->GetPrimaryMainFrame()));
+  EXPECT_EQ(true, content::EvalJs(contents, R"js(
+      (async () => {
+        if (!window.magican?.notifiers) {
+          await new Promise(resolve => {
+            window.addEventListener('magican-notifiers-ready', resolve, {once: true});
+            setTimeout(resolve, 3000);
+          });
+        }
+        if (!window.magican?.notifiers) return false;
+        window.magican.notifiers.subscribe(state => {
+          window.magican.notifiers.setHitRegions(state.revision, [
+            {x: 500, y: 0, width: 36, height: 36},
+            {x: 550, y: 0, width: 36, height: 36},
+          ]);
+        });
+        return true;
+      })()
+    )js"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return overlay.GetVisible(); }));
+  EXPECT_TRUE(overlay.HitTestPoint(gfx::Point(510, 10)));
+  EXPECT_FALSE(overlay.HitTestPoint(gfx::Point(540, 10)));
+  EXPECT_TRUE(overlay.HitTestPoint(gfx::Point(560, 10)));
+}
+#endif

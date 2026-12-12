@@ -60,6 +60,7 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/renderer/magican_composer_bindings.h"
 #include "chrome/renderer/magican_feed_first_bindings.h"
+#include "chrome/renderer/magican_notifiers_bindings.h"
 #include "chrome/renderer/magican_settings_bindings.h"
 #endif
 #include "chrome/renderer/magican_thread_admission.h"
@@ -678,6 +679,7 @@ void ChromeContentRendererClient::RenderFrameCreated(
   if (render_frame->IsMainFrame()) {
     new magican::FeedFirstBindings(render_frame);
     new magican::ComposerBindings(render_frame);
+    new magican::NotifiersBindings(render_frame);
   }
 #endif
 

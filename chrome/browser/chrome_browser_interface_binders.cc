@@ -173,7 +173,9 @@
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/settings_ui/server_settings_document.h"
 #include "chrome/browser/magican/startup/startup_document.h"
+#include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 #include "chrome/common/magican/composer.mojom.h"
+#include "chrome/common/magican/notifiers.mojom.h"
 #include "chrome/common/magican_feed_first.mojom.h"
 #include "chrome/common/magican_settings.mojom.h"
 #endif
@@ -522,6 +524,9 @@ void PopulateChromeFrameBinders(
       map->Add<chrome::mojom::MagicanFeedFirst>(
           &magican::startup::BindFeedFirst);
       map->Add<magican::mojom::ComposerHost>(&magican::composer::BindComposer);
+      if (base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
+        map->Add<magican::mojom::NotifiersHost>(&magican::BindNotifiers);
+      }
     }
   }
 #endif
