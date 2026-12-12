@@ -977,6 +977,8 @@ class BrowserView : public BrowserWindow,
   void ShowComposerPageInfo();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void UpdateNotifiersLayout();
+  void WatchNotifiersCapture();
+  void UpdateNotifiersCapture();
 #endif
 #endif
   void OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent event);
@@ -1306,6 +1308,7 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
+  base::CallbackListSubscription notifiers_capture_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;
   std::unique_ptr<ComposerSplitMotion> composer_split_motion_;

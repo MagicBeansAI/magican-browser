@@ -153,6 +153,7 @@ if (is_mac) {
       "//chrome/browser/magican/credential:credential",
       "//chrome/browser/magican/edge:edge",
       "//chrome/browser/magican/host:host",
+      "//chrome/browser/magican/settings_ui:cua_driver_setup",
     ]
     sources = [
       "browser_accessibility_control_mac.h",

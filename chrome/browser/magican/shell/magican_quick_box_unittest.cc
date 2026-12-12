@@ -121,6 +121,42 @@ TEST(MagicanQuickBoxTest, CentersAndClampsComposer) {
   EXPECT_EQ(gfx::Rect(32, 244, 368, 56), box.ComputeBounds());
 }
 
+TEST(MagicanQuickBoxTest, ComposerQuickChatKeepsInputAtAnchor) {
+  MagicanQuickBox box(nullptr);
+  box.composer_mode_ = true;
+  box.composer_ready_ = true;
+  box.composer_pending_ = true;
+  box.composer_work_area_ = gfx::Rect(-1000, 40, 1000, 800);
+  box.composer_anchor_ = box.CenteredComposerAnchor();
+  box.OnComposerMode(mojom::ComposerMode::kDev, mojom::ComposerMotion::kStill);
+
+  box.OnComposerHeight(56);
+  const int input_y = box.ComputeBounds().y();
+  box.OnComposerEnvelope(256, 200, /*quick_chat_open=*/true);
+  EXPECT_TRUE(box.composer_quick_chat_open_);
+  EXPECT_EQ(input_y, box.ComputeBounds().y() + 200);
+  EXPECT_EQ(256, box.ComputeBounds().height());
+
+  // A legacy height report has no capsule offset. A delayed report must
+  // not overwrite the modern envelope or the Quick Chat face.
+  box.OnComposerHeight(56);
+  EXPECT_TRUE(box.composer_quick_chat_open_);
+  EXPECT_EQ(input_y, box.ComputeBounds().y() + 200);
+
+  // A tall transcript is clipped to the available area above the input.
+  box.OnComposerEnvelope(556, 500, /*quick_chat_open=*/true);
+  EXPECT_EQ(box.composer_work_area_.y(), box.ComputeBounds().y());
+  EXPECT_EQ(input_y + 56, box.ComputeBounds().bottom());
+
+  box.OnComposerEnvelope(56, 0, /*quick_chat_open=*/false);
+  EXPECT_FALSE(box.composer_quick_chat_open_);
+  EXPECT_EQ(input_y, box.ComputeBounds().y());
+
+  box.OnComposerEnvelope(56, 56, /*quick_chat_open=*/true);
+  EXPECT_FALSE(box.composer_quick_chat_open_);
+  EXPECT_EQ(input_y, box.ComputeBounds().y());
+}
+
 TEST(MagicanQuickBoxTest, ComposerSheetOpensAboveWhenLow) {
   MagicanQuickBox box(nullptr);
   box.composer_work_area_ = gfx::Rect(100, 40, 1200, 800);

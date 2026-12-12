@@ -10,6 +10,7 @@ struct NotifiersGeometry {
   int32 height;
   int32 max_dropdown_height;
   bool presentation;
+  bool ear_listening;
 };
 
 enum NotifiersCommand {

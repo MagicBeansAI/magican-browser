@@ -57,6 +57,9 @@ class EmTabHelper : public content::WebContentsObserver,
   EmTabHelper& operator=(const EmTabHelper&) = delete;
   ~EmTabHelper() override;
 
+  bool IsListening() const;
+  base::CallbackListSubscription ObserveListening(base::RepeatingClosure cb);
+
  private:
   void WillDiscardContents(tabs::TabInterface* tab,
                            content::WebContents* old_contents,
@@ -168,6 +171,7 @@ class EmTabHelper : public content::WebContentsObserver,
   int generation_ = 0;
   bool has_identity_ = false;
   bool armed_ = false;
+  base::RepeatingClosureList listening_observers_;
   bool gesture_since_nav_ = false;
   bool have_sample_ = false;
   bool committed_public_network_ = false;

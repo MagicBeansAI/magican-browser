@@ -454,32 +454,39 @@ void EmTabHelper::Arm() {
   }
   receiver_.reset();
   agent_->Arm(receiver_.BindNewEndpointAndPassRemote());
-  armed_ = true;
+  if (!std::exchange(armed_, true)) {
+    listening_observers_.Notify();
+  }
 }
 
 void EmTabHelper::OnAgentDisconnected() {
-  armed_ = false;
+  const bool was_listening = std::exchange(armed_, false);
   CloseSelectCredit();
   CloseScrollCredit();
   receiver_.reset();
   agent_.reset();
+  if (was_listening) {
+    listening_observers_.Notify();
+  }
 }
 
 void EmTabHelper::Disarm() {
   // Capture off, a hide, or leaving the pane lands here. The gap until the
   // next admitted tick does not count.
   dwell_clock_.Break();
-  armed_ = false;
+  const bool was_listening = std::exchange(armed_, false);
   CloseSelectCredit();
   CloseScrollCredit();
   receiver_.reset();
-  if (!agent_.is_bound()) {
-    return;
+  if (agent_.is_bound()) {
+    // Drop the handler first so resetting the pipe does not re-enter.
+    agent_.set_disconnect_handler(base::DoNothing());
+    agent_->Disarm();
+    agent_.reset();
   }
-  // Drop the handler first so resetting the pipe does not re-enter.
-  agent_.set_disconnect_handler(base::DoNothing());
-  agent_->Disarm();
-  agent_.reset();
+  if (was_listening) {
+    listening_observers_.Notify();
+  }
 }
 
 void EmTabHelper::ClearIdentity() {
@@ -646,6 +653,15 @@ void EmTabHelper::Revoke(const char* reason) {
   }
   Disarm();
   ClearIdentity();
+}
+
+bool EmTabHelper::IsListening() const {
+  return AcceptingReports();
+}
+
+base::CallbackListSubscription EmTabHelper::ObserveListening(
+    base::RepeatingClosure cb) {
+  return listening_observers_.Add(std::move(cb));
 }
 
 bool EmTabHelper::AcceptingReports() const {
