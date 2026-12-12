@@ -617,7 +617,7 @@ void MagicanSidePanelCoordinator::OnTabStripModelChanged(
     }
     if (selection.active_tab_changed()) {
       ++thread_capture_request_;
-      ask_purpose_tab_id_.reset();
+      pending_ask_capture_.reset();
       CancelOmniboxThreadEdit();
       // Switching tabs drops the binding, including an in-flight sample,
       // while preserving the user's submitted prompt.
@@ -715,7 +715,7 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   if (!navigation_handle->IsSameDocument() &&
       (!navigation_handle->HasCommitted() ||
        navigation_handle->IsErrorPage())) {
-    ask_purpose_tab_id_.reset();
+    pending_ask_capture_.reset();
   }
   const bool committed_thread =
       navigation_handle->HasCommitted() && !navigation_handle->IsErrorPage() &&
@@ -1573,20 +1573,16 @@ chrome::mojom::ThreadActionPtr MagicanSidePanelCoordinator::TakeThreadAction(
 
 chrome::mojom::ThreadActionPtr MagicanSidePanelCoordinator::ClaimAskPurpose(
     content::RenderFrameHost& panel_frame) {
-  if (!ask_purpose_tab_id_) {
-    return nullptr;
-  }
-  const auto tab_id = std::exchange(ask_purpose_tab_id_, std::nullopt);
-  const auto found = thread_bindings_.find(*tab_id);
-  if (found == thread_bindings_.end() || !found->second->data->IsActive()) {
+  auto capture = std::move(pending_ask_capture_);
+  if (!capture || !capture->data->IsActive()) {
     return nullptr;
   }
   const uint64_t generation = ++thread_action_;
-  auto binding = found->second->data->snapshot()->Clone();
+  auto binding = capture->data->snapshot()->Clone();
   binding->purpose.reset();
   RememberDeliveredThreadAction(panel_frame, generation,
                                 chrome::mojom::ThreadActionKind::kThread,
-                                found->second);
+                                std::move(capture));
   return chrome::mojom::ThreadAction::New(
       base::NumberToString(generation),
       chrome::mojom::ThreadActionKind::kThread, std::string(),
@@ -1734,7 +1730,7 @@ void MagicanSidePanelCoordinator::ClearThreadBindings() {
   ++thread_capture_request_;
   CancelOmniboxThreadEdit();
   pending_thread_action_.reset();
-  ask_purpose_tab_id_.reset();
+  pending_ask_capture_.reset();
   delivered_thread_actions_.clear();
   thread_bindings_.clear();
   NotifyThreadBindingChanged();
@@ -1787,7 +1783,7 @@ void MagicanSidePanelCoordinator::DidStartNavigation(
     if (thread_document_.AsRenderFrameHostIfValid() ||
         navigation->GetURL().path() != kThreadPath ||
         !IsAllowedNavigationUrl(GetUiOrigin(), navigation->GetURL())) {
-      ask_purpose_tab_id_.reset();
+      pending_ask_capture_.reset();
     }
     delivered_thread_actions_.clear();
     const bool opening_thread =
@@ -1836,7 +1832,7 @@ void MagicanSidePanelCoordinator::UpdateThreadDocument(
 }
 
 void MagicanSidePanelCoordinator::CaptureActiveThreadTab() {
-  ask_purpose_tab_id_.reset();
+  pending_ask_capture_.reset();
   const uint64_t action = ++thread_capture_request_;
   auto* source = browser_->GetTabStripModel()->GetActiveWebContents();
   if (source) {
@@ -1861,7 +1857,7 @@ bool MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk(
       !magican::CanCaptureThreadBinding(source)) {
     return false;
   }
-  ask_purpose_tab_id_.reset();
+  pending_ask_capture_.reset();
   const uint64_t action = ++thread_capture_request_;
   magican::CaptureThreadBinding(
       source, selection_frame, require_selection,
@@ -1884,11 +1880,12 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
       &MagicanSidePanelCoordinator::NotifyThreadBindingChanged,
       weak_factory_.GetWeakPtr()));
   const int id = capture->snapshot()->tab_id;
-  thread_bindings_.insert_or_assign(
-      id, base::MakeRefCounted<RetainedThreadCapture>(std::move(capture)));
+  auto retained =
+      base::MakeRefCounted<RetainedThreadCapture>(std::move(capture));
+  thread_bindings_.insert_or_assign(id, retained);
 
   if (ask_navigation) {
-    ask_purpose_tab_id_ = id;
+    pending_ask_capture_ = std::move(retained);
     if (auto* panel = SidePanelUI::From(browser_)) {
       // No user-open trigger. This Ask already supplied the capture.
       panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
