@@ -12,6 +12,11 @@
 #include "base/run_loop.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/startup_session.h"
+#endif
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_init_state.h"
@@ -242,6 +247,36 @@ class LeftLoomBrowserTest : public InProcessBrowserTest {
  private:
   base::test::ScopedFeatureList feature_list_;
 };
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       ConfirmedSignOutUnmountsAccountChrome) {
+  auto* profile = browser()->GetProfile();
+  const auto key = reinterpret_cast<uintptr_t>(profile);
+  auto& session = startup::GetStartupSession();
+  session.Touch(key, startup::MakeCustodyOwner(profile->GetPath()).stable_id);
+  session.RequireNativeCustody(key);
+  using State = startup::StartupSession::AcquisitionState;
+  ASSERT_TRUE(loom());
+  ASSERT_TRUE(loom()->web_contents());
+  ASSERT_TRUE(browser_view()->HasNotifiersOverlay());
+  const auto old_document = loom()->web_contents()->GetWeakPtr();
+
+  session.SetAcquisitionState(key, State::kSignIn);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !loom()->web_contents() && !browser_view()->HasNotifiersOverlay();
+  }));
+  EXPECT_FALSE(old_document);
+  EXPECT_FALSE(browser_view()->IsLeftLoomRailReserved());
+  EXPECT_TRUE(browser_view()->IsLocationBarVisible());
+
+  session.SetAcquisitionState(key, State::kConnecting);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return loom()->web_contents() && browser_view()->HasNotifiersOverlay();
+  }));
+  EXPECT_FALSE(old_document);
+}
+#endif
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
                        StartupAndRestoreKeepBothRailChoices) {
