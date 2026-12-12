@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -22,6 +23,7 @@
 #include "ui/views/masked_targeter_delegate.h"
 #include "ui/views/view_tracker.h"
 
+class GURL;
 class SkPath;
 
 namespace content {
@@ -59,6 +61,10 @@ class MagicanNotifiersView : public views::WebView,
   void OpenReader(uint32_t revision);
   void SetOpenPageInfoCallback(base::RepeatingCallback<bool()> callback);
   void OpenPageInfo(uint32_t revision);
+  void SetOpenAppPathCallback(base::RepeatingCallback<bool(const GURL&)> callback);
+  void OpenAppPath(content::RenderFrameHost& frame,
+                   uint32_t revision,
+                   std::string_view path);
   bool CanBind(const content::RenderFrameHost& frame) const;
   uint32_t revision() const { return revision_; }
   mojom::NotifiersGeometryPtr GetGeometry() const;
@@ -98,6 +104,7 @@ class MagicanNotifiersView : public views::WebView,
   std::unique_ptr<PointerMonitor> pointer_monitor_;
   base::RepeatingCallback<bool()> open_reader_;
   base::RepeatingCallback<bool()> open_page_info_;
+  base::RepeatingCallback<bool(const GURL&)> open_app_path_;
   base::RepeatingClosureList geometry_observers_;
   base::RepeatingCallbackList<void(mojom::NotifiersCommand, int)>
       command_observers_;

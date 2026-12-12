@@ -30,4 +30,5 @@ interface NotifiersHost {
   SetHitRegions(uint32 revision, array<int32> coordinates);
   OpenReader(uint32 revision);
   OpenPageInfo(uint32 revision);
+  OpenAppPath(uint32 revision, string path);
 };
