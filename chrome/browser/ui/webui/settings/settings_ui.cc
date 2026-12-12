@@ -281,7 +281,7 @@ void ForwardPersonalWorkspaceSettings(
       !WorkspaceSettingsRedirectEnabled(window->GetProfile()) ||
       magican::startup::RequiresWorkspaceWindowSession(*window) || !roster ||
       roster->login_scope.workspace != "default" ||
-      !roster->ticket.current()) {
+      !magican::startup::IsWorkspaceRosterEpochCurrent(*roster)) {
     return;
   }
   ReplaceWorkspaceSettingsRoute(*contents, destination);

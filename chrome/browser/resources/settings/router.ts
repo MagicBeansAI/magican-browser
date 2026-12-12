@@ -318,6 +318,10 @@ export class Router {
     });
 
     this.updateTitle_();
+    if (isPopstate) {
+      // An older Settings entry may predate the Workspace route aliases.
+      forwardMagicanWorkspaceSettings(window.location.pathname);
+    }
   }
 
   /**
