@@ -13,6 +13,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
+#include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
@@ -190,6 +191,8 @@ struct BrowserWindowCreateParams {
   // may supply a live binding. Session restore supplies the ID hint alone.
   std::optional<MagicanWorkspaceBinding> magican_workspace;
   std::string magican_workspace_restore_hint;
+  // Native-only key. Clone and session restore deliberately do not copy it.
+  base::UnguessableToken magican_workspace_session_key;
 
   // Specifies the focused tab group ID, if the window should be created in a
   // focused state.

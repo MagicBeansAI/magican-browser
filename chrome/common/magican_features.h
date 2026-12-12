@@ -54,6 +54,8 @@ BASE_DECLARE_FEATURE(kMagicanNotifiers);
 BASE_DECLARE_FEATURE(kMagicanComposerPanel);
 bool IsMagicanComposerPanelEnabled();
 BASE_DECLARE_FEATURE(kMagicanThemePicker);
+// The workspace-aware packaged API client ships before enabling this cutover.
+BASE_DECLARE_FEATURE(kMagicanWorkspaces);
 
 }  // namespace chrome::features
 

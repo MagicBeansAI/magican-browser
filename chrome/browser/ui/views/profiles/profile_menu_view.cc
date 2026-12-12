@@ -1274,7 +1274,7 @@ void ProfileMenuView::GetProfilesForOtherProfilesSection(
     if (profile_entry->GetPath() == profile().GetPath()) {
       continue;
     }
-    if (profile_entry->IsOmitted()) {
+    if (profile_entry->IsOmitted() || profile_entry->IsMagicanSignInSet()) {
       continue;
     }
 
