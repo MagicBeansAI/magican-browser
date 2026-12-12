@@ -85,4 +85,8 @@ interface MagicanFeedFirst {
 
   [Sync]
   QueueFinish(string lease, string stage, string receipt_id) => ();
+
+  // Focus the native Go/address field for this foreground Feed tab after a
+  // user gesture. The renderer supplies no URL or browser command.
+  FocusAddressBar() => (bool focused);
 };

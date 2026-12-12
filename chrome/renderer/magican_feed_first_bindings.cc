@@ -335,6 +335,9 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
       base::BindRepeating(&FeedFirstBindings::ClaimLaunch, weak));
   v8::Local<v8::Function> retry = NativeFunction(
       isolate, context, base::BindRepeating(&FeedFirstBindings::Retry, weak));
+  v8::Local<v8::Function> focus_address_bar = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::FocusAddressBar, weak));
   v8::Local<v8::Function> sign_out = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::SignOut, weak, true));
@@ -369,6 +372,7 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::QueueFinish, weak));
   if (read.IsEmpty() || allows.IsEmpty() || claim.IsEmpty() ||
+      focus_address_bar.IsEmpty() ||
       retry.IsEmpty() || sign_out.IsEmpty() || retire_for_workspace.IsEmpty() ||
       retire.IsEmpty() || queue_read.IsEmpty() || queue_enqueue.IsEmpty() ||
       queue_inspect.IsEmpty() || queue_cancel.IsEmpty() ||
@@ -414,6 +418,7 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
         !SetProperty(context, feed, "allowsSaved", allows) ||
         !SetProperty(context, feed, "claimLaunch", claim) ||
         !SetProperty(context, feed, "retry", retry) ||
+        !SetProperty(context, feed, "focusAddressBar", focus_address_bar) ||
         !SetProperty(context, feed, "requestQueue", queue) ||
         !feed->SetIntegrityLevel(context, v8::IntegrityLevel::kFrozen)
              .FromMaybe(false) ||
@@ -508,7 +513,7 @@ void FeedFirstBindings::SignOutDone(
     chrome::mojom::StartupRetirementResult result) {
   using Result = chrome::mojom::StartupRetirementResult;
   if (result != Result::kStale) {
-    RetryDone(std::move(resolver), result == Result::kRetired);
+    ResolveBoolean(std::move(resolver), result == Result::kRetired);
     return;
   }
   if (context_.IsEmpty() || !render_frame() || !render_frame()->GetWebFrame()) {
@@ -550,14 +555,34 @@ void FeedFirstBindings::Retry(gin::Arguments* arguments) {
   remote_->Retry(
       generation,
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-          base::BindOnce(&FeedFirstBindings::RetryDone,
+          base::BindOnce(&FeedFirstBindings::ResolveBoolean,
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Promise::Resolver>(isolate, resolver)),
           false));
 }
 
-void FeedFirstBindings::RetryDone(v8::Global<v8::Promise::Resolver> resolver,
-                                  bool accepted) {
+void FeedFirstBindings::FocusAddressBar(gin::Arguments* arguments) {
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  if (!remote_.is_connected()) {
+    (void)resolver->Resolve(context, v8::Boolean::New(isolate, false));
+    return;
+  }
+  remote_->FocusAddressBar(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                     weak_factory_.GetWeakPtr(),
+                     v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+      false));
+}
+
+void FeedFirstBindings::ResolveBoolean(
+    v8::Global<v8::Promise::Resolver> resolver,
+    bool accepted) {
   if (context_.IsEmpty() || !render_frame() || !render_frame()->GetWebFrame()) {
     return;
   }
