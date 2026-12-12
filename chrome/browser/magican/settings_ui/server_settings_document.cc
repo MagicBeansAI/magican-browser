@@ -81,6 +81,11 @@ std::optional<SettingsSurface> GetDocumentSurface(
     content::RenderFrameHost& frame) {
 #if BUILDFLAG(IS_MAC)
   const auto& url = frame.GetLastCommittedURL();
+  if (chrome::IsPackagedWelcomeResumeUrl(url) &&
+      IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+      frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
+    return SettingsSurface::kWelcomeResume;
+  }
   if (chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/workspace-menu") {
     return startup::GetWorkspaceMenu(frame)
                ? std::make_optional(SettingsSurface::kWorkspaceMenu)
@@ -147,10 +152,11 @@ class SettingsNavigationObserver final
 WEB_CONTENTS_USER_DATA_KEY_IMPL(SettingsNavigationObserver);
 
 #if BUILDFLAG(IS_MAC)
-bool ResumeWelcomeForFeed(content::RenderFrameHost& frame) {
+bool ResumeWelcomeFromSetupSurface(content::RenderFrameHost& frame) {
   const GURL& url = frame.GetLastCommittedURL();
   if (!IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
-      !chrome::IsPackagedMagicanUiUrl(url) || !chrome::IsMagicanFeedPath(url) ||
+      (!chrome::IsPackagedWelcomeResumeUrl(url) &&
+       !(chrome::IsPackagedMagicanUiUrl(url) && chrome::IsMagicanFeedPath(url))) ||
       !frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
     return false;
   }
@@ -192,8 +198,9 @@ class ServerSettingsDocument final
       return;
     }
 #if BUILDFLAG(IS_MAC)
-    if (GetDocumentSurface(render_frame_host()) ==
-        SettingsSurface::kWorkspaceMenu) {
+    const auto surface = GetDocumentSurface(render_frame_host());
+    if (surface == SettingsSurface::kWorkspaceMenu ||
+        surface == SettingsSurface::kWelcomeResume) {
       FinishProbe(std::move(reply), true);
       return;
     }
@@ -233,6 +240,17 @@ class ServerSettingsDocument final
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
                                  weak_factory_.GetWeakPtr(), std::move(reply));
 #if BUILDFLAG(IS_MAC)
+    if (command == "openSetupWindow") {
+      const bool opened = args->empty() &&
+                          ResumeWelcomeFromSetupSurface(render_frame_host());
+      std::move(finish).Run(base::DictValue().Set("ok", opened));
+      return;
+    }
+    if (GetDocumentSurface(render_frame_host()) ==
+        SettingsSurface::kWelcomeResume) {
+      std::move(finish).Run(base::DictValue().Set("ok", false));
+      return;
+    }
     if (GetDocumentSurface(render_frame_host()) ==
         SettingsSurface::kLoomConversation) {
       const auto* kind = args->FindString("kind");
@@ -264,12 +282,6 @@ class ServerSettingsDocument final
                 std::move(reply).Run(base::DictValue().Set("ok", accepted));
               },
               std::move(finish)));
-      return;
-    }
-    if (command == "openSetupWindow") {
-      const bool opened =
-          args->empty() && ResumeWelcomeForFeed(render_frame_host());
-      std::move(finish).Run(base::DictValue().Set("ok", opened));
       return;
     }
 #endif

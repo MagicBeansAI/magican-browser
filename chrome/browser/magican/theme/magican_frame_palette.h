@@ -58,6 +58,10 @@ struct FrameToolbarColors {
   SkColor divider;
 };
 
+// Reserve driver hues in the interactive native frame roles. The baked
+// palette remains available for its original appearance and paper roles.
+FramePalette GetNativeFramePalette(const FramePalette& palette);
+
 FrameToolbarColors GetFrameToolbarColors(const FramePalette& palette);
 
 // Null when `id` is not one of the 24 baked ids. Retired aliases are not

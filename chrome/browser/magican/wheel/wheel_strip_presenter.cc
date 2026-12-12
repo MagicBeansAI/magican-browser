@@ -8,6 +8,8 @@
 
 #include "base/functional/bind.h"
 #include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/wheel/foreign_devtools_state.h"
 #include "chrome/browser/magican/wheel/wheel_controller.h"
@@ -239,6 +241,9 @@ void WheelStripPresenter::Refresh() {
     EnsureWidget();
   }
   if (widget_ && strip_) {
+    const Profile* profile = browser_ ? browser_->GetProfile() : nullptr;
+    strip_->SetMotionLevel(
+        motion::MotionLevelFor(profile ? profile->GetPrefs() : nullptr));
     strip_->SetDecision(decision_);
     const gfx::Rect bounds = StripBounds();
     if (!bounds.IsEmpty()) {

@@ -86,6 +86,28 @@ constexpr char kInstall[] = R"js(
       submitGoSplit(text) {
         return new Promise(resolve => invoke('submitGoSplit', text, resolve));
       },
+      navigate(text) { invoke('navigate', text); },
+      newTab() { invoke('newTab'); },
+      back() { invoke('back'); },
+      forward() { invoke('forward'); },
+      reload() { invoke('reload'); },
+      stop() { invoke('stop'); },
+      focusPage() { invoke('focusPage'); },
+      focusDock() { invoke('focusDock'); },
+      showPageInfo() { invoke('showPageInfo'); },
+      activateSuggestion(url) { invoke('activateSuggestion', url); },
+      setMode(mode, motion, tabRevision = '') {
+        invoke('setMode', mode, motion, tabRevision);
+      },
+      setDockAtTop(top) { invoke('setDockAtTop', top); },
+      reportGoAnchors(presentation, anchors) {
+        if (!Array.isArray(anchors) || anchors.length > 96) return;
+        invoke('reportGoAnchors', presentation,
+               anchors.flatMap(a => [a.id, a.x, a.y, a.width, a.height]));
+      },
+      activateGoControl(presentation, id, trigger) {
+        invoke('activateGoControl', presentation, id, trigger);
+      },
       readPageContext() {
         return new Promise(resolve => invoke('readPageContext', resolve));
       },

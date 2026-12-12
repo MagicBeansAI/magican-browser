@@ -188,6 +188,7 @@ struct VoiceArming {
   bool right_option = false;
   bool gesture = false;
   bool armed_on_battery = true;
+  std::string orb_shortcut = "Alt+O";
 
   bool operator==(const VoiceArming&) const = default;
 };

@@ -45,6 +45,13 @@ inline bool IsMagicanFeedPath(const GURL& url) {
   return path == "/home" || path == "/feed";
 }
 
+inline bool IsPackagedWelcomeResumeUrl(const GURL& url) {
+  return IsPackagedMagicanUiUrl(url) &&
+         (url.path() == "/setup" || url.path() == "/setup/") &&
+         (!url.has_query() || url.query() == "mode=managed" ||
+          url.query() == "mode=mine");
+}
+
 inline bool IsMagicanDropBridgeUrl(const GURL& url) {
 #if BUILDFLAG(IS_LINUX)
   if (IsPackagedMagicanUiUrl(url)) {

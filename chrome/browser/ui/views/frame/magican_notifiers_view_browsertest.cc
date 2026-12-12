@@ -24,6 +24,7 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
+#include "url/gurl.h"
 
 using MagicanNotifiersViewBrowserTest = InProcessBrowserTest;
 
@@ -140,10 +141,77 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   magican::MagicanNotifiersViewTestApi::Click(overlay, gfx::Point(540, 10));
   EXPECT_EQ((std::vector{Command::kDismiss}), commands);
 
-  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650, /*presentation=*/true);
+  int page_info_opens = 0;
+  overlay.SetOpenPageInfoCallback(base::BindLambdaForTesting([&] {
+    ++page_info_opens;
+    return true;
+  }));
+  const uint32_t stale = overlay.revision();
+  overlay.InvalidatePage();
+  ASSERT_TRUE(base::test::RunUntil([&] { return overlay.GetVisible(); }));
+  overlay.OpenPageInfo(stale);
+  EXPECT_EQ(0, page_info_opens);
+  overlay.OpenPageInfo(overlay.revision());
+  EXPECT_EQ(1, page_info_opens);
   EXPECT_EQ((std::vector{Command::kDismiss, Command::kDismiss}), commands);
+
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650, /*presentation=*/true);
+  EXPECT_EQ(
+      (std::vector{Command::kDismiss, Command::kDismiss, Command::kDismiss}),
+      commands);
+  overlay.OpenPageInfo(overlay.revision());
+  EXPECT_EQ(1, page_info_opens);
   EXPECT_TRUE(overlay.GetGeometry()->presentation);
   EXPECT_FALSE(overlay.SendCommand(Command::kOpenUrgent));
   EXPECT_FALSE(overlay.GetVisible());
+}
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
+                       AppDestinationRequiresCurrentGestureAndAllowedRoute) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  auto& overlay = *browser_view->AddChildView(
+      std::make_unique<magican::MagicanNotifiersView>(browser()->GetProfile()));
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650, /*presentation=*/false);
+  overlay.Load();
+  auto* contents = overlay.GetWebContents();
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  ASSERT_EQ(true, content::EvalJs(contents, R"js(
+      (async () => {
+        if (!window.magican?.notifiers) {
+          await new Promise(resolve => {
+            window.addEventListener('magican-notifiers-ready', resolve, {once: true});
+            setTimeout(resolve, 3000);
+          });
+        }
+        if (!window.magican?.notifiers) return false;
+        magican.notifiers.subscribe(state => {
+          if (state.type === 'geometry') {
+            window.appPathRevision = state.revision;
+            magican.notifiers.setHitRegions(state.revision, [
+              {x: 500, y: 0, width: 36, height: 36},
+            ]);
+          }
+        });
+        return true;
+      })()
+    )js", content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(base::test::RunUntil([&] { return overlay.GetVisible(); }));
+
+  std::vector<GURL> destinations;
+  overlay.SetOpenAppPathCallback(base::BindLambdaForTesting(
+      [&](const GURL& url) {
+        destinations.push_back(url);
+        return true;
+      }));
+  ASSERT_TRUE(content::ExecJs(
+      contents, "magican.notifiers.openAppPath(appPathRevision, '/feed')",
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(content::ExecJs(contents, R"js(
+    magican.notifiers.openAppPath(appPathRevision + 1, '/feed');
+    magican.notifiers.openAppPath(appPathRevision, '/settings');
+    magican.notifiers.openAppPath(appPathRevision, '/work?selected=run-1');
+  )js"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return !destinations.empty(); }));
+  EXPECT_EQ((std::vector{GURL("chrome-untrusted://magican-app/work?selected=run-1")}),
+            destinations);
 }
 #endif

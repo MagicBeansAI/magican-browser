@@ -543,6 +543,20 @@ BrowserWindowInterface* CreateNewBrowser(BrowserWindowInterface* browser,
                                          bool user_gesture) {
   base::TimeTicks now = base::TimeTicks::Now();
   auto params = BrowserWindowCreateParams(browser->GetProfile(), user_gesture);
+#if BUILDFLAG(IS_MAC)
+  const auto* source_init = BrowserInitState::From(browser);
+  if (source_init && !source_init->magican_workspace_restore_hint().empty()) {
+    // Copy the inert identity, never the source window's live session.
+    // Restore checks the destination profile and mints its own session.
+    params.magican_workspace_restore_hint =
+        source_init->magican_workspace_restore_hint();
+    if (source_init->magican_workspace_restore_identity()) {
+      params.magican_workspace_restore_reference =
+          source_init->magican_workspace_restore_reference();
+    }
+    params.should_trigger_session_restore = false;
+  }
+#endif
   BrowserWindowInterface* new_browser = CreateBrowserWindow(std::move(params));
   if (auto* manager = InitialWebUIWindowMetricsManager::From(new_browser)) {
     manager->SetWindowCreationInfo(

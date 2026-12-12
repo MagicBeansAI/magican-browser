@@ -2938,6 +2938,14 @@ BrowserWindowInterface* TabDragController::CreateBrowserForDrag(
                       : BrowserInitState::From(from_browser)
                             ->browser_window_create_params()
                             .Clone();
+#if BUILDFLAG(IS_MAC)
+  if (!create_params.magican_workspace_restore_hint.empty()) {
+    // Clone deliberately drops the native key. Treat this new window as
+    // unresolved until it acquires its own workspace session.
+    create_params.magican_workspace.reset();
+    create_params.should_trigger_session_restore = false;
+  }
+#endif
   // Web app windows have their own initial size independent of the source
   // browser window.
   if (!open_as_web_app) {

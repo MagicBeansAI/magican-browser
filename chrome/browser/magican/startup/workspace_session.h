@@ -12,8 +12,10 @@
 #include <string_view>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/memory/ref_counted.h"
+#include "base/types/expected.h"
 #include "base/unguessable_token.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
@@ -44,7 +46,22 @@ struct WorkspaceRoster {
 // Blocking, native-only. Neither result exposes a bearer to the caller's UI.
 std::optional<WorkspaceRoster> ReadWorkspaceRoster(CustodyOwner login_owner,
                                                    CustodyTicket ticket);
+// Checks the in-process custody and engine route epochs without reading disk.
+bool IsWorkspaceRosterEpochCurrent(const WorkspaceRoster& roster);
+// Also re-reads the configured engine route. Blocking.
 bool IsWorkspaceRosterCurrent(const WorkspaceRoster& roster);
+
+enum class WorkspaceRestoreReadError {
+  kRefused,
+  kEngineUnreachable,
+};
+
+// Blocking. A restore can retry only a read that reached the transport with
+// valid local custody, on the same engine route it originally observed.
+base::expected<WorkspaceRoster, WorkspaceRestoreReadError>
+ReadWorkspaceRosterForRestore(CustodyOwner login_owner,
+                              CustodyTicket ticket,
+                              std::optional<uint64_t> route_revision);
 struct WorkspaceMenuCreation {
   int status = 0;
   std::string generation;
@@ -54,6 +71,15 @@ struct WorkspaceMenuCreation {
 // later activation to the row the engine actually created.
 WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
                                               std::string body);
+
+// UI sequence. This is an invalidation only. Observers re-read their own
+// authenticated roster and never apply metadata from the notifying document.
+using WorkspaceMetadataObserver =
+    base::RepeatingCallback<void(const base::FilePath&, std::string_view)>;
+base::CallbackListSubscription ObserveWorkspaceMetadata(
+    WorkspaceMetadataObserver observer);
+void NotifyWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
+                                    std::string_view workspace);
 
 class WorkspaceWindowSession
     : public base::RefCountedThreadSafe<WorkspaceWindowSession> {
@@ -84,8 +110,8 @@ scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
     WorkspaceRoster roster,
     std::string_view workspace_id);
 
-// UI sequence. The key is copied into create params before the window attaches
-// its WebContents. It is never cloned or stored with session restore hints.
+// UI sequence. A native window stores its own key after issuing a session.
+// The key is never cloned or stored with session restore hints.
 base::UnguessableToken RegisterWorkspaceWindowSession(
     const base::FilePath& profile_path,
     scoped_refptr<WorkspaceWindowSession> credential);

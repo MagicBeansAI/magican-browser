@@ -91,6 +91,7 @@
 #include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
@@ -235,6 +236,7 @@
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #endif
 #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
@@ -263,6 +265,7 @@
 #include "chrome/browser/ui/views/tabs/tab_group_header.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
+#include "chrome/browser/ui/views/tabs/tab_overview_host.h"
 #include "chrome/browser/ui/views/theme_copying_widget.h"
 #include "chrome/browser/ui/views/toolbar/app_menu_control.h"
 #include "chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.h"
@@ -1328,6 +1331,43 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
                      view->browser());
         },
         weak_ptr_factory_.GetWeakPtr()));
+    notifiers_->SetOpenAppPathCallback(base::BindRepeating(
+        [](base::WeakPtr<BrowserView> view, const GURL& destination) {
+          if (!view || !view->GetWidget() || !view->GetWidget()->IsActive() ||
+              view->browser()->IsDeleteScheduled()) {
+            return false;
+          }
+#if BUILDFLAG(IS_MAC)
+          // Detached Notifiers cannot borrow the profile session from a scoped
+          // workspace window. Wait for its document custody to be attached.
+          if (magican::startup::RequiresWorkspaceWindowSession(
+                  *view->browser())) {
+            return false;
+          }
+#endif
+          return chrome::AddSelectedTabWithURL(view->browser(), destination,
+                                               ui::PAGE_TRANSITION_LINK) !=
+                 nullptr;
+        },
+        weak_ptr_factory_.GetWeakPtr()));
+    notifiers_->SetOpenPageInfoCallback(base::BindRepeating(
+        [](base::WeakPtr<BrowserView> view) {
+          if (!view || !view->GetWidget() || !view->GetWidget()->IsActive()) {
+            return false;
+          }
+          auto* contents = view->GetActiveWebContents();
+          auto* location = view->GetLocationBarView();
+          if (!contents || !location ||
+              !contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
+              contents->GetController().GetPendingEntry()) {
+            return false;
+          }
+          auto* composer = view->composer_bar_.get();
+          return composer && composer->IsDrawn()
+                     ? location->ShowPageInfoDialogFrom(composer)
+                     : location->ShowPageInfoDialog();
+        },
+        weak_ptr_factory_.GetWeakPtr()));
   }
 #endif
 
@@ -1435,6 +1475,11 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
     }
     vertical_tab_strip_region_view_ =
         AddChildView(std::move(vertical_tab_strip_container));
+    if (left_loom_coordinator_) {
+      vertical_tab_strip_region_view_->SetMagicanTabOverviewAction(
+          base::BindRepeating(&BrowserView::OpenMagicanTabOverview,
+                              weak_ptr_factory_.GetWeakPtr()));
+    }
 
     vertical_tab_strip_top_corner_ =
         AddChildView(std::make_unique<CustomFloatingCorner>(
@@ -2118,6 +2163,10 @@ void BrowserView::OnLeftLoomDocumentEvent(
     case Event::kLiteDisplayMode:
     case Event::kWorkDisplayMode:
       left_loom_lite_mode_ = event == Event::kLiteDisplayMode;
+      if (vertical_tab_strip_region_view_) {
+        vertical_tab_strip_region_view_->SetMagicanTabOverviewVisible(
+            !left_loom_lite_mode_);
+      }
       return;
     case Event::kFullMotion:
     case Event::kCalmMotion:
@@ -2245,15 +2294,8 @@ void BrowserView::ApplyLeftLoomDefault(const GURL& active_url) {
       (chrome::IsPackagedMagicanUiUrl(active_url) &&
        (active_url.path() == "/home" || active_url.path() == "/feed"));
   const auto previous = left_loom_coordinator_->dock();
-  const bool expand = home && !left_loom_lite_mode_;
-  left_loom_coordinator_->RequestLoomExpansion(expand);
-  if (!expand) {
-    if (auto* controller =
-            tabs::VerticalTabStripStateController::From(browser_)) {
-      left_loom_coordinator_->RequestTabsCollapse(
-          controller->GetPreferredCollapsed());
-    }
-  }
+  left_loom_coordinator_->RequestLoomExpansion(home && !left_loom_lite_mode_);
+  left_loom_coordinator_->RequestTabsCollapse(home);
   if (left_loom_coordinator_->dock() != previous) {
     UpdateLeftLoomTabCollapse();
     InvalidateLayout();
@@ -2340,7 +2382,14 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
     left_loom_move_panel_->RequestFocus();
     return LeftLoomFocusResult::kShown;
   }
-  OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
+  if (left_loom_coordinator_->CanOpenLoom(
+          LeftLoomPageBudgetWidth(), tabs::kVerticalTabStripCollapsedWidth)) {
+    OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
+  } else if (left_loom_input_ && !left_loom_coordinator_->IsLoomPeeking()) {
+    // The shortcut can still reveal an overlay when only the folded rail
+    // fits. Leave the page width and the saved pin preference in place.
+    left_loom_input_->OpenLoomPeek();
+  }
   left_loom_rail_->RequestFocus();
   return LeftLoomFocusResult::kShown;
 }
@@ -2397,12 +2446,15 @@ void BrowserView::UpdateLeftLoomTabCollapse() {
         controller->ShouldDisplayVerticalTabs(),
         controller->GetPreferredCollapsed());
   }
+  const int page_budget_width = LeftLoomPageBudgetWidth();
   left_loom_coordinator_->UpdatePageBudget(
-      LeftLoomPageBudgetWidth(), tabs::kVerticalTabStripCollapsedWidth,
+      page_budget_width, tabs::kVerticalTabStripCollapsedWidth,
       tabs::kVerticalTabStripUncollapsedMaxWidth);
   if (left_loom_rail_) {
-    magican::SetLeftLoomDocumentDocked(*left_loom_rail_,
-                                       left_loom_coordinator_->IsLoomDocked());
+    magican::SetLeftLoomDocumentDockState(
+        *left_loom_rail_, left_loom_coordinator_->IsLoomDocked(),
+        left_loom_coordinator_->LoomPinWidthShortfall(
+            page_budget_width, tabs::kVerticalTabStripCollapsedWidth));
   }
   if (controller) {
     controller->SetCompanionRailCollapsed(
@@ -4288,8 +4340,22 @@ void BrowserView::TitleWasSet(content::NavigationEntry* entry) {
   UpdateAccessibleNameForRootView();
 }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+void BrowserView::DidStartNavigation(
+    content::NavigationHandle* navigation_handle) {
+  if (notifiers_ && navigation_handle->IsInPrimaryMainFrame()) {
+    notifiers_->InvalidatePage();
+  }
+}
+#endif
+
 void BrowserView::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (notifiers_ && navigation_handle->IsInPrimaryMainFrame()) {
+    notifiers_->InvalidatePage();
+  }
+#endif
   if (!navigation_handle->IsInPrimaryMainFrame() ||
       !navigation_handle->HasCommitted()) {
     return;
@@ -5550,6 +5616,11 @@ void BrowserView::OnWidgetDestroying(views::Widget* widget) {
 
 void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                             bool active) {
+#if BUILDFLAG(IS_MAC)
+  if (active && toolbar_ && toolbar_->avatar_toolbar_button()) {
+    toolbar_->avatar_toolbar_button()->RefreshWorkspaceIdentity();
+  }
+#endif
   if (!active && left_loom_input_) {
     left_loom_input_->Dismiss(/*restore_focus=*/false);
   }
@@ -6612,6 +6683,16 @@ void BrowserView::AddedToWidget() {
       kFallbackPopupAnchorElementId, *this);
 
   initialized_ = true;
+#if BUILDFLAG(IS_MAC)
+  magican::RestoreWorkspaceWindow(
+      *browser_, base::BindOnce(
+                     [](base::WeakPtr<BrowserView> view) {
+                       if (view && view->GetWidget() && view->GetFrameView()) {
+                         view->GetFrameView()->InvalidateLayout();
+                       }
+                     },
+                     weak_ptr_factory_.GetWeakPtr()));
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (composer_bar_) {
     composer_bar_->Load();
@@ -6694,6 +6775,18 @@ const views::View* BrowserView::GetViewByElementId(
 ///////////////////////////////////////////////////////////////////////////////
 // BrowserView, ui::AcceleratorTarget overrides:
 
+bool BrowserView::CanOpenMagicanTabOverview() const {
+  return left_loom_coordinator_ && !left_loom_lite_mode_ &&
+         vertical_tab_strip_region_view_ &&
+         vertical_tab_strip_region_view_->IsDrawn();
+}
+
+void BrowserView::OpenMagicanTabOverview() {
+  if (CanOpenMagicanTabOverview()) {
+    magican::TabOverviewHost::Show(browser_);
+  }
+}
+
 bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
 #if BUILDFLAG(IS_MAC)
   // Forward accelerators to ExclusiveAccessManager to handle Esc press-and-hold
@@ -6706,6 +6799,14 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
 #endif
 
 #if BUILDFLAG(IS_MAC)
+  if (CanOpenMagicanTabOverview() &&
+      accelerator == ui::Accelerator(ui::VKEY_OEM_5,
+                                     ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN)) {
+    if (!accelerator.IsRepeat()) {
+      OpenMagicanTabOverview();
+    }
+    return true;
+  }
   constexpr int kComposerSplitModifiers = ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN;
   if (composer_bar_ &&
       (accelerator == ui::Accelerator(ui::VKEY_LEFT, kComposerSplitModifiers) ||
@@ -7198,6 +7299,12 @@ void BrowserView::LoadAccelerators() {
 #endif
 
 #if BUILDFLAG(IS_MAC)
+  if (left_loom_coordinator_ && vertical_tab_strip_region_view_) {
+    focus_manager->RegisterAccelerator(
+        ui::Accelerator(ui::VKEY_OEM_5,
+                        ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN),
+        ui::AcceleratorManager::kNormalPriority, this);
+  }
   if (magican::WorkspaceSwitcherEnabled(*browser_)) {
     for (int key = ui::VKEY_1; key <= ui::VKEY_9; ++key) {
       focus_manager->RegisterAccelerator(

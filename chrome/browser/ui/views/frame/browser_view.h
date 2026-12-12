@@ -757,6 +757,10 @@ class BrowserView : public BrowserWindow,
 
   // content::WebContentsObserver:
   void TitleWasSet(content::NavigationEntry* entry) override;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  void DidStartNavigation(
+      content::NavigationHandle* navigation_handle) override;
+#endif
   void DidFinishNavigation(
       content::NavigationHandle* navigation_handle) override;
 
@@ -940,6 +944,8 @@ class BrowserView : public BrowserWindow,
   // as to what tabs are affected.
   void RevealTopContainerIfNeeded();
 
+  bool CanOpenMagicanTabOverview() const;
+  void OpenMagicanTabOverview();
   void OnVerticalTabStripModeChanged(
       tabs::VerticalTabStripStateController* controller);
 

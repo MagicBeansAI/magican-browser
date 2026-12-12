@@ -818,6 +818,7 @@ if (is_mac || is_linux) {
       "//ui/views/controls/webview",
     ]
     deps = [
+      "//chrome/common:magican_ui_origin",
       "//content/public/browser",
       "//skia",
       "//ui/events",
@@ -829,7 +830,10 @@ if (is_mac || is_linux) {
 source_set("browser_view") {
   sources = [ "browser_view.cc" ]
   if (is_mac) {
-    deps = [ "//chrome/browser/ui/views/profiles:magican_workspace_switcher" ]
+    deps = [
+      "//chrome/browser/magican/startup",
+      "//chrome/browser/ui/views/profiles:magican_workspace_switcher",
+    ]
   } else {
     deps = []
   }
