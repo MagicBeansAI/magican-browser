@@ -720,10 +720,16 @@ void ComposerDocument::DisconnectClient() {
 }
 
 bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
-  if (!CurrentSession()) {
+  auto* session = CurrentSession();
+  if (!session) {
     return false;
   }
-  if (reason == mojom::ComposerFocusReason::kBlur) {
+  if (reason == mojom::ComposerFocusReason::kPanelHidden &&
+      !session->IsPanel()) {
+    return false;
+  }
+  if (reason == mojom::ComposerFocusReason::kBlur ||
+      reason == mojom::ComposerFocusReason::kPanelHidden) {
     client_->OnFocusRequest(reason);
     return true;
   }
