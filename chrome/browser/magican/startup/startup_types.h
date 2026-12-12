@@ -111,6 +111,8 @@ struct StartupDocument {
   std::string path;
   std::string query;
   bool native_left_loom = false;
+  // The window's composer replies to this page's asks, so the page hides its own input.
+  bool native_composer = false;
 };
 
 // Envelope E2 binds. `projection_json` is the exact byte string whose

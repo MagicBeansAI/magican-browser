@@ -603,6 +603,9 @@ std::string StartupSession::ContextJson(const StartupDocument& document,
                .Set("state", RecoveryStateWire(profile->recovery)));
   root.Set("mode", DisplayModeWire(profile->mode));
   root.Set("nativeLeftLoom", document.native_left_loom);
+  if (document.native_composer) {
+    root.Set("nativeComposer", true);
+  }
   if (profile->acquisition == AcquisitionState::kSignIn ||
       profile->acquisition == AcquisitionState::kSignInAgain) {
     root.Set("acquisition", "sign-in");
