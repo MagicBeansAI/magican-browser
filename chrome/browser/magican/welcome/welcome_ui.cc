@@ -149,8 +149,12 @@ bool IsPlan(const base::Value* value) {
   const auto& choices = value->GetDict();
   const auto* models = choices.FindList("models");
   const auto* harnesses = choices.FindList("harnesses");
-  if (choices.size() != 5 || !models || models->size() > 3 || !harnesses ||
-      harnesses->size() > 32 ||
+  const auto* infra = choices.Find("infra");
+  const auto* reach = choices.Find("reach");
+  if (choices.size() != 5u + (infra ? 1u : 0u) + (reach ? 1u : 0u) ||
+      (infra && !IsOneOf(infra, {"magican", "own"})) ||
+      (reach && !IsOneOf(reach, {"magican", "plus", "own", "off"})) ||
+      !models || models->size() > 3 || !harnesses || harnesses->size() > 32 ||
       !IsOneOf(choices.Find("source"),
                {"credits", "local", "byok", "linked"}) ||
       !choices.FindBool("remote_embeddings").has_value() ||
