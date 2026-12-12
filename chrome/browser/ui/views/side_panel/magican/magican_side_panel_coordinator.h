@@ -235,10 +235,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void RenderFrameDeleted(content::RenderFrameHost* render_frame_host) override;
   void WebContentsDestroyed() override;
 
-  // Doors, trusted Work or Power only. When this window's Left Loom can
-  // show, expands that rail and does not load /loom here. Otherwise shows
-  // this panel on /loom. A Doors document that has not reached that response
-  // does not call it.
+  // Focus the shared Loom destination list. When this window's Left Loom can
+  // show, expands that rail and does not load /loom here. Otherwise shows this
+  // panel on /loom, including when the old toolbar fallback calls it.
   void FocusLoom();
 
   // The Left Loom's "Search conversation history" opens this panel on

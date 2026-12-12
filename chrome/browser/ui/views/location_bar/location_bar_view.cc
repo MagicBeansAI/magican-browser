@@ -73,7 +73,6 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/location_bar/content_setting_image_view.h"
 #include "chrome/browser/ui/views/location_bar/doors_button.h"
-#include "chrome/browser/ui/views/location_bar/doors_host.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_layout.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_util.h"
 #include "chrome/browser/ui/views/location_bar/location_icon_state_helper.h"
@@ -97,6 +96,7 @@
 #include "chrome/browser/ui/views/page_info/page_info_bubble_view.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_chip_view.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions_container.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/browser/ui/views/user_education/browser_help_bubble.h"
@@ -2980,7 +2980,9 @@ views::LabelButton* LocationBarView::doors_button_for_testing() const {
 }
 
 void LocationBarView::OnDoorsPressed() {
-  magican::DoorsHost::Show(browser_);
+  if (auto* coordinator = magican::MagicanSidePanelCoordinator::From(browser_)) {
+    coordinator->FocusLoom();
+  }
 }
 
 void LocationBarView::OnThisPagePressed() {

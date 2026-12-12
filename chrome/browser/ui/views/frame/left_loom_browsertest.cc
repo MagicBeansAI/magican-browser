@@ -1189,10 +1189,22 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] {
     return !view->IsLeftLoomRailReserved() && doors_button->GetVisible();
   }));
+
+  // The old toolbar fallback now opens the shared Loom destination list, not
+  // the obsolete separate Doors document.
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  views::test::ButtonTestApi(doors_button).NotifyDefaultMouseClick();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return coordinator->CommittedPanelUrlForTesting().path() == "/loom";
+  }));
+  EXPECT_TRUE(chrome::IsPackagedMagicanUiUrl(
+      coordinator->CommittedPanelUrlForTesting()));
+  EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
-                       ShortcutTogglesDoorsWithoutLeftLoom) {
+                       ShortcutOpensLoomPanelWithoutLeftLoom) {
   auto* view = browser_view();
   ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
   ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
@@ -1201,24 +1213,22 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
 
   view->SetFocusToLocationBar(/*is_user_initiated=*/true);
   auto* manager = view->GetFocusManager();
-  auto* origin_focus = manager->GetFocusedView();
-  ASSERT_TRUE(origin_focus);
+  ASSERT_TRUE(manager->GetFocusedView());
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
   EXPECT_TRUE(manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
-  auto* doors = DoorsHost::GetForTesting(browser());
-  ASSERT_TRUE(doors);
-  auto* contents = doors->web_contents_for_testing();
-  ASSERT_TRUE(contents);
-  ASSERT_TRUE(content::WaitForLoadStop(contents));
-  EXPECT_EQ(contents->GetLastCommittedURL().path(), "/doors");
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return coordinator->CommittedPanelUrlForTesting().path() == "/loom";
+  }));
+  EXPECT_TRUE(chrome::IsPackagedMagicanUiUrl(
+      coordinator->CommittedPanelUrlForTesting()));
+  EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
 
-  auto* popup = doors->GetWidget();
-  ASSERT_TRUE(popup);
-  EXPECT_TRUE(
-      popup->GetFocusManager()->ProcessAccelerator(DoorsHost::LoomShortcut()));
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return !DoorsHost::GetForTesting(browser()); }));
-  EXPECT_EQ(origin_focus, manager->GetFocusedView());
-  EXPECT_FALSE(loom()->GetVisible());
+  // Repeating the shortcut keeps the replacement panel rather than reviving
+  // the old popup.
+  EXPECT_TRUE(manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
+  EXPECT_EQ(coordinator->CommittedPanelUrlForTesting().path(), "/loom");
+  EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
 }
 
 }  // namespace
