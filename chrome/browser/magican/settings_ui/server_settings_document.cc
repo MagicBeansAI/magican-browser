@@ -200,7 +200,8 @@ class ServerSettingsDocument final
 #if BUILDFLAG(IS_MAC)
     const auto surface = GetDocumentSurface(render_frame_host());
     if (surface == SettingsSurface::kWorkspaceMenu ||
-        surface == SettingsSurface::kWelcomeResume) {
+        surface == SettingsSurface::kWelcomeResume ||
+        surface == SettingsSurface::kVibeDevTerminal) {
       FinishProbe(std::move(reply), true);
       return;
     }

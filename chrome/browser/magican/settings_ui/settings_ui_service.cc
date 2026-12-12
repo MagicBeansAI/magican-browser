@@ -71,6 +71,7 @@
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_packaged_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/magican/sync/magican_sync_endpoint.h"
 #include "chrome/browser/magican/sync/magican_sync_passphrase.h"
@@ -2281,6 +2282,9 @@ std::optional<SettingsSurface> GetSettingsSurface(
   if (PackagedWorkspaceWindow(frame)) {
     return SettingsSurface::kWorkspace;
   }
+  if (startup::IsVibeDevTerminalDocument(frame)) {
+    return SettingsSurface::kVibeDevTerminal;
+  }
   if (IsLocalSettingsUrl(url) && frame.GetWebUI()) {
     return SettingsSurface::kThisMac;
   }
@@ -2360,6 +2364,13 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     std::move(reply).Run(SettingsUiError(kUnavailable));
     return;
   }
+  if (name == "vibeTerminalFocus") {
+    const auto focused = args.FindBool("focused");
+    const bool accepted = args.size() == 1 && focused &&
+                          startup::ReportVibeDevTerminalFocus(frame, *focused);
+    std::move(reply).Run(base::DictValue().Set("ok", accepted));
+    return;
+  }
   if (*surface == SettingsSurface::kWorkspace) {
     if (name.starts_with("workspaceSync")) {
       RunWorkspaceSyncCommand(frame, name, std::move(args), std::move(reply));
@@ -2370,6 +2381,10 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
   }
   if (name == "workspaceIdentity" && args.empty()) {
     std::move(reply).Run(base::DictValue().Set("ok", true).Set("bound", false));
+    return;
+  }
+  if (*surface == SettingsSurface::kVibeDevTerminal) {
+    std::move(reply).Run(SettingsUiError(kUnavailable));
     return;
   }
   const auto command = ParseCommand(name);
