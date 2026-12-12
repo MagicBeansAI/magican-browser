@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -27,6 +28,7 @@
 #include "chrome/browser/magican/helpers/helper_permissions.h"
 #include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/settings_ui/cua_driver_setup.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
@@ -323,14 +325,19 @@ GURL WelcomePermissionPane(std::string_view permission) {
   return GURL(std::string(kPrivacy) + "Privacy_AllFiles");
 }
 
-base::DictValue FetchSetup(std::string operation, base::DictValue args) {
-  const auto selected = edge::ReadSelectedSettingsEngine();
+base::DictValue FetchSetup(std::string operation,
+                           base::DictValue args,
+                           uint64_t route_revision) {
+  const auto selected = edge::ReadSelectedSettingsEngineRoute();
   const auto origin =
-      selected ? credential::ParseApiOrigin(selected->spec()) : std::nullopt;
+      selected ? credential::ParseApiOrigin(selected->url.spec()) : std::nullopt;
   if (!origin || (origin->host != "127.0.0.1" && origin->host != "[::1]" &&
                   origin->host != "::1" && origin->host != "localhost")) {
     return SetupError("setup_target_not_admitted",
                       "Choose a local engine in browser Settings.");
+  }
+  if (selected->revision != route_revision) {
+    return SetupError("wrong_engine", "Setup changed. Review the current plan.");
   }
 
   std::string path = "/api/magician/v2/server/setup";
@@ -345,7 +352,7 @@ base::DictValue FetchSetup(std::string operation, base::DictValue args) {
   }
 
   base::DictValue request = base::DictValue()
-                                .Set("url", selected->Resolve(path).spec())
+                                .Set("url", selected->url.Resolve(path).spec())
                                 .Set("method", write ? "POST" : "GET")
                                 .Set("read_session", true);
   if (write) {
@@ -364,8 +371,12 @@ base::DictValue FetchSetup(std::string operation, base::DictValue args) {
       base::JSONReader::ReadDict(credential::HandlePageBrokerFetch(
                                      request, *origin, *sessions, *transport),
                                  base::JSON_PARSE_RFC);
-  if (!reply || !reply->FindBool("ok").value_or(false) ||
-      edge::ReadSelectedSettingsEngine() != selected) {
+  const auto current = edge::ReadSelectedSettingsEngineRoute();
+  if (!current || current->revision != route_revision ||
+      current->url != selected->url) {
+    return SetupError("wrong_engine", "Setup changed. Review the current plan.");
+  }
+  if (!reply || !reply->FindBool("ok").value_or(false)) {
     return SetupError("setup_outcome_unknown",
                       "Couldn’t confirm setup on the current engine.");
   }
@@ -687,16 +698,18 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     const auto* step = request_args.FindString("step_id");
     const bool open_credit_approval =
         operation == "continueStep" && step && *step == "account";
+    const uint64_t route_revision = settings::EngineRouteRevision();
     pending = true;
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
         {base::MayBlock(), base::WithBaseSyncPrimitives(),
          base::TaskPriority::USER_VISIBLE},
-        base::BindOnce(&FetchSetup, operation, std::move(request_args)),
+        base::BindOnce(&FetchSetup, operation, std::move(request_args),
+                       route_revision),
         base::BindOnce(&WelcomeMessageHandler::FinishSetup,
                        weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
                        values[0].Clone(), write, open_credit_approval,
-                       std::move(account_intent)));
+                       std::move(account_intent), route_revision));
   }
 
   void FinishPermissionRead(content::WeakDocumentPtr document,
@@ -737,6 +750,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                    bool write,
                    bool open_credit_approval,
                    std::optional<AccountIntent> account_intent,
+                   uint64_t route_revision,
                    base::DictValue result) {
     auto* frame = document.AsRenderFrameHostIfValid();
     auto* contents = web_ui()->GetWebContents();
@@ -749,6 +763,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         welcome_document &&
         (frame->GetLastCommittedURL() == GURL(kWelcomeUrl) ||
          frame->GetLastCommittedURL() == GURL(kWelcomeImportResumeUrl));
+    if (settings::EngineRouteRevision() != route_revision) {
+      result = SetupError("wrong_engine", "Setup changed. Review the current plan.");
+    }
     if (welcome_url && account_intent &&
         PlanAdmitsAccount(result, account_intent->engine_id)) {
       const auto& value = *result.FindDict("value");
@@ -765,11 +782,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
            base::TaskPriority::USER_VISIBLE},
           base::BindOnce(&FetchSetup, std::string("continueStep"),
-                         std::move(account)),
+                         std::move(account), route_revision),
           base::BindOnce(&WelcomeMessageHandler::FinishSetup,
                          weak_factory_.GetWeakPtr(), std::move(document),
                          std::move(callback_id), write, true,
-                         std::optional<AccountIntent>()));
+                         std::optional<AccountIntent>(), route_revision));
       return;
     }
     (write ? setup_write_pending_ : setup_read_pending_) = false;
@@ -796,15 +813,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
       if (auto* value = result.FindDict("value");
           value && value->FindBool("credit_restart_required").value_or(false)) {
-        if (!credit_restart_requested_ ||
+        if (credit_restart_route_ != route_revision ||
             (open_credit_approval && credit_restart_failed_)) {
-          credit_restart_requested_ = true;
+          credit_restart_route_ = route_revision;
           credit_restart_failed_ = false;
           using Service = runtime::RuntimeLifecycleService;
           Service::GetInstance().RunBackendService(
               Service::BackendServiceAction::kRestart,
               base::BindOnce(&WelcomeMessageHandler::OnCreditRestart,
-                             weak_factory_.GetWeakPtr()));
+                             weak_factory_.GetWeakPtr(), route_revision));
         }
         if (credit_restart_failed_) {
           value->Set("credit_restart_failed", true);
@@ -819,8 +836,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
   }
 
-  void OnCreditRestart(runtime::RuntimeLifecycleService::Reply result) {
-    credit_restart_failed_ = !result.result.has_value();
+  void OnCreditRestart(uint64_t route_revision,
+                       runtime::RuntimeLifecycleService::Reply result) {
+    if (credit_restart_route_ == route_revision &&
+        settings::EngineRouteRevision() == route_revision) {
+      credit_restart_failed_ = !result.result.has_value();
+    }
   }
 
   void HandleSpeech(const base::Value& callback_id,
@@ -895,7 +916,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   }
 
   bool setup_read_pending_ = false;
-  bool credit_restart_requested_ = false;
+  std::optional<uint64_t> credit_restart_route_;
   bool credit_restart_failed_ = false;
   bool setup_write_pending_ = false;
   bool permission_read_pending_ = false;
