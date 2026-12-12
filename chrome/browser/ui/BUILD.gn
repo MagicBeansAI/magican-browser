@@ -1543,6 +1543,7 @@ source_set("layout_constants") {
     "//base",
     "//chrome/browser/ui:ui_features",
     "//chrome/common:chrome_features",
+    "//chrome/common:magican_features",
     "//components/omnibox/common",
     "//ui/base",
     "//ui/base:features",
