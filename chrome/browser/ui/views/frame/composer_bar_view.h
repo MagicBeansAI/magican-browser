@@ -40,7 +40,8 @@ class ComposerBarView : public views::WebView,
   bool is_go() const { return mode_ == mojom::ComposerMode::kGo; }
   bool shows_identity_above() const {
     return mode_ == mojom::ComposerMode::kDo ||
-           mode_ == mojom::ComposerMode::kTeach;
+           mode_ == mojom::ComposerMode::kTeach ||
+           mode_ == mojom::ComposerMode::kDev;
   }
   bool can_glance() const { return can_glance_; }
   mojom::ComposerMotion motion() const { return motion_; }

@@ -18,6 +18,8 @@ enum class AssistScript {
   kContext,
   // The action's selection only. Never reads an unselected draft.
   kSelection,
+  // Same-origin page metadata hints. No body text or form values.
+  kPageMetadata,
 };
 
 // The page side of the extension's contextual assist

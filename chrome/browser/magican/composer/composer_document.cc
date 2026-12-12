@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/composer/composer_document.h"
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -32,6 +33,8 @@
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/menus/contextual_assist_dom.h"
+#include "chrome/browser/magican/thread_binding/binding_capture.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
@@ -64,6 +67,8 @@
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/security_state/core/security_state.h"
+#include "components/sessions/content/session_tab_helper.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/navigation_controller.h"
@@ -72,6 +77,7 @@
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -287,6 +293,43 @@ class ComposerDocument final
   content::WebContents* ActiveTab();
   content::WebContents* NavigationTarget();
   mojom::ComposerTabStatePtr ReadState();
+  void CaptureThreadTab(bool follow, CaptureThreadTabCallback reply) override;
+  void ReadThreadTab(const std::string& id,
+                     bool for_send,
+                     ReadThreadTabCallback reply) override;
+  void SetThreadTabFollow(const std::string& id,
+                          bool follow,
+                          SetThreadTabFollowCallback reply) override;
+  void ReleaseThreadTab(const std::string& id) override;
+  void ReadPageContext(ReadPageContextCallback reply) override;
+  void SubmitGoSplit(const std::string& text,
+                     SubmitGoSplitCallback reply) override;
+  void SamplePageMetadata(ReadPageContextCallback reply,
+                          std::string revision,
+                          std::unique_ptr<ThreadBindingCapture> capture);
+  void FinishPageContext(ReadPageContextCallback reply,
+                         std::string revision,
+                         std::unique_ptr<ThreadBindingCapture> capture,
+                         std::optional<base::DictValue> metadata);
+  struct OfferedContextTab {
+    std::string token;
+    content::WeakDocumentPtr document;
+    GURL url;
+  };
+  std::map<int, OfferedContextTab> offered_context_tabs_;
+  struct BoundTab {
+    std::unique_ptr<ThreadBindingCapture> capture;
+    bool follow;
+    uint64_t revision;
+  };
+  void FinishThreadCapture(std::string id,
+                           uint64_t revision,
+                           bool follow,
+                           bool create,
+                           CaptureThreadTabCallback reply,
+                           std::unique_ptr<ThreadBindingCapture> capture);
+  std::map<std::string, BoundTab> bound_tabs_;
+  uint64_t next_binding_revision_ = 0;
   Profile* GetProfile();
   void WatchActiveTab();
   void OnPanelVisibilityChanged();
@@ -299,7 +342,9 @@ class ComposerDocument final
   void DisconnectClient();
   void SelectionFor(content::RenderFrameHost* frame, std::u16string_view text);
   bool HasUserAction();
-  bool OpenMatch(const AutocompleteMatch& match, bool switch_tabs);
+  bool OpenMatch(const AutocompleteMatch& match,
+                 bool switch_tabs,
+                 bool split = false);
   bool OpenWebSearch(const std::string& text);
 
   void Probe(ProbeCallback reply) override;
@@ -596,7 +641,233 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
           ? std::optional<std::string>(context_token_.ToString())
           : std::nullopt,
       chrome::CanReload(session->browser.get()),
-      panel_room && panel_room->opens_above, std::move(committed_app_url));
+      panel_room && panel_room->opens_above, std::move(committed_app_url),
+      !session->IsPanel() && CanSharePageContext(*tab) &&
+          CanCaptureThreadBinding(*tab));
+}
+
+void ComposerDocument::CaptureThreadTab(bool follow,
+                                        CaptureThreadTabCallback reply) {
+  auto* session = CurrentSession();
+  auto* tab = ActiveTab();
+  if (!session || session->IsPanel() || !HasUserAction() || !tab ||
+      !CanSharePageContext(*tab) || !CanCaptureThreadBinding(*tab) ||
+      bound_tabs_.size() >= 256) {
+    std::move(reply).Run(nullptr);
+    return;
+  }
+  CaptureBindingForAction(
+      *tab,
+      base::BindOnce(&ComposerDocument::FinishThreadCapture,
+                     weak_factory_.GetWeakPtr(),
+                     base::UnguessableToken::Create().ToString(),
+                     ++next_binding_revision_, follow, true, std::move(reply)));
+}
+
+void ComposerDocument::ReadThreadTab(const std::string& id,
+                                     bool for_send,
+                                     ReadThreadTabCallback reply) {
+  auto* session = CurrentSession();
+  auto pos = bound_tabs_.find(id);
+  if (!session || session->IsPanel() || pos == bound_tabs_.end() ||
+      (for_send && !session->IsInteractive())) {
+    std::move(reply).Run(nullptr);
+    return;
+  }
+  BoundTab& bound = pos->second;
+  auto* tab = ActiveTab();
+  auto* source = bound.capture->SourceIfCurrent();
+  if (bound.follow && tab != source) {
+    if (!tab || !CanSharePageContext(*tab) || !CanCaptureThreadBinding(*tab) ||
+        !session->IsInteractive()) {
+      std::move(reply).Run(nullptr);
+      return;
+    }
+    CaptureBindingForAction(
+        *tab, base::BindOnce(&ComposerDocument::FinishThreadCapture,
+                             weak_factory_.GetWeakPtr(), id, bound.revision,
+                             true, false, std::move(reply)));
+    return;
+  }
+  if (!source || !CanSharePageContext(*source)) {
+    std::move(reply).Run(nullptr);
+    return;
+  }
+  std::move(reply).Run(mojom::ComposerThreadBinding::New(
+      id, bound.capture->snapshot()->Clone()));
+}
+
+void ComposerDocument::FinishThreadCapture(
+    std::string id,
+    uint64_t revision,
+    bool follow,
+    bool create,
+    CaptureThreadTabCallback reply,
+    std::unique_ptr<ThreadBindingCapture> capture) {
+  auto* session = CurrentSession();
+  auto pos = bound_tabs_.find(id);
+  if (!session || !session->IsInteractive() || !capture ||
+      !capture->IsActive() ||
+      (create ? bound_tabs_.size() >= 256
+              : pos == bound_tabs_.end() || pos->second.revision != revision)) {
+    std::move(reply).Run(nullptr);
+    return;
+  }
+  auto snapshot = capture->snapshot()->Clone();
+  bound_tabs_.insert_or_assign(id,
+                               BoundTab{std::move(capture), follow, revision});
+  std::move(reply).Run(
+      mojom::ComposerThreadBinding::New(id, std::move(snapshot)));
+}
+
+void ComposerDocument::SetThreadTabFollow(const std::string& id,
+                                          bool follow,
+                                          SetThreadTabFollowCallback reply) {
+  auto pos = bound_tabs_.find(id);
+  const bool applied = HasUserAction() && pos != bound_tabs_.end();
+  if (applied) {
+    pos->second.follow = follow;
+    pos->second.revision = ++next_binding_revision_;
+  }
+  std::move(reply).Run(applied);
+}
+
+void ComposerDocument::ReleaseThreadTab(const std::string& id) {
+  if (CurrentSession()) {
+    bound_tabs_.erase(id);
+  }
+}
+
+void ComposerDocument::SubmitGoSplit(const std::string& text,
+                                     SubmitGoSplitCallback reply) {
+  auto* session = CurrentSession();
+  auto* tab = ActiveTab();
+  if (!session || session->IsPanel() || !tab || !tabs_ ||
+      !session->browser->GetWindow() ||
+      session->browser->GetWindow()->GetBounds().width() <
+          chrome::features::kMagicanMinimumSplitWidth ||
+      tabs_->GetSplitForTab(tabs_->active_index()) ||
+      mode_ != mojom::ComposerMode::kGo || composing_ || !HasUserAction() ||
+      text.empty() || text.size() > kMaxInputBytes) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const AutocompleteInput input(
+      base::UTF8ToUTF16(text), metrics::OmniboxEventProto::OTHER,
+      ChromeAutocompleteSchemeClassifier(GetProfile()));
+  const GURL url = input.canonicalized_url();
+  if (input.type() != metrics::OmniboxInputType::URL ||
+      !url.SchemeIsHTTPOrHTTPS() || !CanNavigate(url)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  AutocompleteMatch match;
+  match.destination_url = url;
+  match.transition = ui::PAGE_TRANSITION_TYPED;
+  std::move(reply).Run(OpenMatch(match, false, true));
+}
+
+void ComposerDocument::ReadPageContext(ReadPageContextCallback reply) {
+  RefreshPanelTarget();
+  auto* session = CurrentSession();
+  auto* source = ActiveTab();
+  if (!session || !session->IsInteractive() || !source ||
+      !CanSharePageContext(*source) || !CanCaptureThreadBinding(*source)) {
+    std::move(reply).Run(nullptr);
+    return;
+  }
+  CaptureBindingForAction(
+      *source, base::BindOnce(&ComposerDocument::SamplePageMetadata,
+                              weak_factory_.GetWeakPtr(), std::move(reply),
+                              tab_revision_.ToString()));
+}
+
+void ComposerDocument::SamplePageMetadata(
+    ReadPageContextCallback reply,
+    std::string revision,
+    std::unique_ptr<ThreadBindingCapture> capture) {
+  if (!capture || !capture->IsActive() ||
+      revision != tab_revision_.ToString()) {
+    std::move(reply).Run(nullptr);
+    return;
+  }
+  auto* source = capture->SourceIfCurrent();
+  if (!source || !CanSharePageContext(*source)) {
+    std::move(reply).Run(nullptr);
+    return;
+  }
+  menus::RunAssistScriptInFrame(
+      source->GetPrimaryMainFrame(), menus::AssistScript::kPageMetadata,
+      menus::kFrameAnswerTimeout,
+      base::BindOnce(&ComposerDocument::FinishPageContext,
+                     weak_factory_.GetWeakPtr(), std::move(reply),
+                     std::move(revision), std::move(capture)));
+}
+
+void ComposerDocument::FinishPageContext(
+    ReadPageContextCallback reply,
+    std::string revision,
+    std::unique_ptr<ThreadBindingCapture> capture,
+    std::optional<base::DictValue> metadata) {
+  auto* active = ActiveTab();
+  auto* session = CurrentSession();
+  if (!session || !session->IsInteractive() || !active || !tabs_ ||
+      !capture->IsActive() || revision != tab_revision_.ToString() ||
+      !CanSharePageContext(*active)) {
+    std::move(reply).Run(nullptr);
+    return;
+  }
+
+  std::vector<mojom::ComposerContextTabPtr> other_tabs;
+  std::map<int, OfferedContextTab> current_offers;
+  const auto split = tabs_->GetSplitForTab(tabs_->active_index());
+  auto add_tab = [&](int index) {
+    auto* source = tabs_->GetWebContentsAt(index);
+    if (source == active || !CanSharePageContext(*source) ||
+        !CanCaptureThreadBinding(*source) || other_tabs.size() >= 64) {
+      return;
+    }
+    const int id = sessions::SessionTabHelper::IdForTab(source).id();
+    if (id <= 0) {
+      return;
+    }
+    auto* frame = source->GetPrimaryMainFrame();
+    const GURL& url = frame->GetLastCommittedURL();
+    const auto found = offered_context_tabs_.find(id);
+    std::string token;
+    if (found != offered_context_tabs_.end() &&
+        found->second.document.AsRenderFrameHostIfValid() == frame &&
+        found->second.url == url) {
+      token = found->second.token;
+    } else {
+      token = base::UnguessableToken::Create().ToString();
+    }
+    current_offers.emplace(
+        id, OfferedContextTab{token, frame->GetWeakDocumentPtr(), url});
+    other_tabs.push_back(mojom::ComposerContextTab::New(
+        token, url.spec(), base::UTF16ToUTF8(source->GetTitle())));
+  };
+
+  if (split) {
+    for (int index = 0; index < tabs_->count(); ++index) {
+      if (tabs_->GetSplitForTab(index) == split) {
+        add_tab(index);
+      }
+    }
+  }
+  for (int index = 0; index < tabs_->count() && other_tabs.size() < 64;
+       ++index) {
+    if (!split || tabs_->GetSplitForTab(index) != split) {
+      add_tab(index);
+    }
+  }
+  offered_context_tabs_ = std::move(current_offers);
+  const auto* canonical =
+      metadata ? metadata->FindString("canonicalUrl") : nullptr;
+  const auto* og = metadata ? metadata->FindString("ogUrl") : nullptr;
+  std::move(reply).Run(mojom::ComposerPageContext::New(
+      std::move(revision), capture->snapshot()->Clone(),
+      canonical ? *canonical : "", og ? *og : "", std::move(other_tabs)));
 }
 
 void ComposerDocument::GetState(GetStateCallback reply) {
@@ -806,7 +1077,8 @@ void ComposerDocument::OpenTypedInput(const std::string& text,
 }
 
 bool ComposerDocument::OpenMatch(const AutocompleteMatch& match,
-                                 bool switch_tabs) {
+                                 bool switch_tabs,
+                                 bool split) {
   auto* session = CurrentSession();
   if (!session) {
     return false;
@@ -820,7 +1092,10 @@ bool ComposerDocument::OpenMatch(const AutocompleteMatch& match,
       browser ? NavigateParams(browser, url, match.transition)
               : NavigateParams(GetProfile(), url, match.transition);
   params.user_gesture = true;
-  if (switch_tabs) {
+  if (split) {
+    params.source_contents = ActiveTab();
+    params.disposition = WindowOpenDisposition::kNewSplitView;
+  } else if (switch_tabs) {
     params.disposition = WindowOpenDisposition::kSwitchToTab;
   } else if (chrome::IsPlainMagicanFeedTabUrl(url)) {
     params.disposition = WindowOpenDisposition::kSingletonTab;

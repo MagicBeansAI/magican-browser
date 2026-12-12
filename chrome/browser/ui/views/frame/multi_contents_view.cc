@@ -336,10 +336,21 @@ void MultiContentsView::SetActiveIndex(int index) {
   CHECK(index >= 0 && index < 2);
   // We will only activate a visible contents view.
   CHECK(contents_container_views_[index]->GetVisible());
+  const bool changed = active_index_ != index;
   active_index_ = index;
+  if (changed) {
+    InvalidateLayout();
+  }
   GetActiveContentsView()->set_is_primary_web_contents_for_window(true);
   GetInactiveContentsView()->set_is_primary_web_contents_for_window(false);
   UpdateContentsBorderAndOverlay();
+}
+
+void MultiContentsView::SetPresentSingleSplitPane(bool single) {
+  if (present_single_split_pane_ != single) {
+    present_single_split_pane_ = single;
+    InvalidateLayout();
+  }
 }
 
 void MultiContentsView::UpdateSplitVisualData(
@@ -525,8 +536,11 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
   }
   ViewSizes sizes = GetViewSizes(available_space);
 
+  const bool single = present_single_split_pane_ && IsInSplitView();
   gfx::Rect start_rect, resize_rect, end_rect;
-  if (GetSplitLayout() == split_tabs::SplitTabLayout::kSideBySide) {
+  if (single) {
+    (active_index_ == 0 ? start_rect : end_rect) = available_space;
+  } else if (GetSplitLayout() == split_tabs::SplitTabLayout::kSideBySide) {
     start_rect = gfx::Rect(available_space.origin(),
                            gfx::Size(sizes.start, available_space.height()));
     resize_rect = gfx::Rect(start_rect.top_right(),
@@ -546,7 +560,7 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
                                      contents_container_views_[0]->GetVisible(),
                                      start_rect);
   layouts.child_layouts.emplace_back(resize_area_.get(),
-                                     resize_area_->GetVisible(), resize_rect);
+                                     !single && IsInSplitView(), resize_rect);
   layouts.child_layouts.emplace_back(contents_container_views_[1].get(),
                                      contents_container_views_[1]->GetVisible(),
                                      end_rect);
@@ -816,7 +830,8 @@ MultiContentsView::drop_target_controller() const {
 
 bool MultiContentsView::IsDragAndDropEnabled() const {
   // Split view drag and drop is only supported on normal browser types.
-  if (!browser_view_->GetIsNormalType() || !is_drag_drop_pref_enabled_) {
+  if (!browser_view_->GetIsNormalType() || !is_drag_drop_pref_enabled_ ||
+      present_single_split_pane_) {
     return false;
   }
 

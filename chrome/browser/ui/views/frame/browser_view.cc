@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <optional>
@@ -372,11 +373,13 @@
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/animation/animation_delegate.h"
 #include "ui/gfx/animation/animation_runner.h"
+#include "ui/gfx/animation/linear_animation.h"
 #include "ui/gfx/animation/slide_animation.h"
 #include "ui/gfx/animation/tween.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/font_list.h"
+#include "ui/gfx/geometry/cubic_bezier.h"
 #include "ui/gfx/geometry/outsets.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
@@ -388,6 +391,7 @@
 #include "ui/views/accessibility/view_accessibility_utils.h"
 #include "ui/views/animation/animation_builder.h"
 #include "ui/views/animation/compositor_animation_runner.h"
+#include "ui/views/background.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/button/menu_button.h"
 #include "ui/views/controls/label.h"
@@ -1190,6 +1194,35 @@ class BrowserView::PipExclusionObserverImpl
 ///////////////////////////////////////////////////////////////////////////////
 // BrowserView, public:
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+class BrowserView::ComposerSplitMotion : public gfx::AnimationDelegate {
+ public:
+  explicit ComposerSplitMotion(BrowserView& view) : view_(view) {}
+
+  void Start() {
+    animation_.Stop();
+    animation_.SetDuration(base::Milliseconds(280));
+    animation_.Start();
+  }
+  void Stop() { animation_.Stop(); }
+
+  bool is_animating() const { return animation_.is_animating(); }
+  double progress() const { return animation_.GetCurrentValue(); }
+
+ private:
+  void AnimationProgressed(const gfx::Animation*) override {
+    view_->PlaceComposerInFocusedPane();
+  }
+
+  void AnimationEnded(const gfx::Animation*) override {
+    view_->PlaceComposerInFocusedPane();
+  }
+
+  const raw_ref<BrowserView> view_;
+  gfx::LinearAnimation animation_{this};
+};
+#endif
+
 BrowserView::BrowserView(BrowserWindowInterface* browser)
     : views::ClientView(nullptr, nullptr),
       exclusive_access_context_(
@@ -1285,6 +1318,9 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
   if (GetIsNormalType() && GetProfile()->IsRegularProfile() &&
       !GetProfile()->IsOffTheRecord() &&
       base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar)) {
+    composer_floor_slot_ = AddChildView(std::make_unique<views::View>());
+    composer_floor_slot_->SetVisible(false);
+    composer_floor_slot_->SetCanProcessEventsWithinSubtree(false);
     composer_bar_ = AddChildView(std::make_unique<magican::ComposerBarView>(
         *browser_,
         base::BindRepeating(&BrowserView::OnComposerDocumentReady,
@@ -1299,6 +1335,13 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
                             weak_ptr_factory_.GetWeakPtr()),
         base::BindRepeating(&BrowserView::UpdateComposerTopRow,
                             weak_ptr_factory_.GetWeakPtr())));
+    composer_split_switch_ = AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&BrowserView::SwitchComposerSplitSide,
+                            weak_ptr_factory_.GetWeakPtr()),
+        u"Switch split side"));
+    composer_split_switch_->SetBackground(
+        views::CreateRoundedRectBackground(ui::kColorSysSurfaceVariant, 16));
+    composer_split_switch_->SetVisible(false);
   }
   if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
       GetProfile()->IsRegularProfile() && !GetProfile()->IsOffTheRecord() &&
@@ -1486,6 +1529,12 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
 }
 
 BrowserView::~BrowserView() {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  composer_split_motion_.reset();
+  composer_floor_slot_ = nullptr;
+  composer_split_switch_ = nullptr;
+  composer_bar_ = nullptr;
+#endif
   left_loom_input_.reset();
   // Remove the layout manager to avoid dangling. This needs to be earlier than
   // other cleanups that destroy views referenced in the layout manager.
@@ -3146,6 +3195,7 @@ void BrowserView::UpdateComposerVisibility() {
       composer_ready_ && !IsFullscreen() && toolbar_->CanUseComposer();
   if (composer_bar_->GetVisible() != visible) {
     composer_bar_->SetVisible(visible);
+    composer_floor_slot_->SetVisible(visible);
     toolbar_->SetComposerActive(visible);
     UpdateComposerTopRow();
   }
@@ -3323,6 +3373,117 @@ void BrowserView::ActivateComposerGlance(uint32_t idea) {
   if (composer_bar_->is_go() && composer_bar_->can_glance()) {
     composer_bar_->SendGlance(idea);
   }
+}
+
+bool BrowserView::FocusComposerSplitSide(bool left) {
+  auto* model = browser_->GetTabStripModel();
+  if (!model->ContainsIndex(model->active_index())) {
+    return false;
+  }
+  const auto split = model->GetSplitForTab(model->active_index());
+  if (!split) {
+    return false;
+  }
+  int first = -1;
+  int last = -1;
+  for (int index = 0; index < model->count(); ++index) {
+    if (model->GetSplitForTab(index) == split) {
+      first = first == -1 ? index : first;
+      last = index;
+    }
+  }
+  const int target = left != base::i18n::IsRTL() ? first : last;
+  if (target < 0) {
+    return false;
+  }
+  model->ActivateTabAt(target);
+  if (auto* active = model->GetActiveWebContents()) {
+    active->Focus();
+  }
+  return true;
+}
+
+void BrowserView::SwitchComposerSplitSide() {
+  if (multi_contents_view_->IsInSplitView()) {
+    FocusComposerSplitSide((multi_contents_view_->GetActiveIndex() == 1) !=
+                           base::i18n::IsRTL());
+  }
+}
+
+void BrowserView::UpdateComposerSplitPlacement() {
+  if (!composer_bar_) {
+    return;
+  }
+  composer_floor_slot_->SetPreferredSize(composer_bar_->GetPreferredSize());
+  if (multi_contents_view_) {
+    multi_contents_view_->SetPresentSingleSplitPane(
+        width() < chrome::features::kMagicanMinimumSplitWidth);
+  }
+}
+
+void BrowserView::LayoutComposerSplit() {
+  if (!composer_bar_ || !composer_bar_->GetVisible()) {
+    if (composer_split_switch_) {
+      composer_split_switch_->SetVisible(false);
+    }
+    if (composer_split_motion_) {
+      composer_split_motion_->Stop();
+    }
+    composer_split_side_.reset();
+    return;
+  }
+  gfx::Rect floor = composer_floor_slot_->bounds();
+  std::optional<int> split_side;
+  const bool split =
+      multi_contents_view_ && multi_contents_view_->IsInSplitView();
+  const bool narrow = width() < chrome::features::kMagicanMinimumSplitWidth;
+  composer_split_switch_->SetVisible(split && narrow);
+  if (split) {
+    auto* active = GetActiveContentsWebView();
+    if (active) {
+      const gfx::Rect pane =
+          views::View::ConvertRectFromScreen(this, active->GetBoundsInScreen());
+      if (narrow) {
+        const auto size = composer_split_switch_->GetPreferredSize();
+        composer_split_switch_->SetBoundsRect(gfx::Rect(
+            gfx::Point(pane.right() - size.width() - 12, pane.y() + 8), size));
+      } else if (multi_contents_view_->GetSplitLayout() ==
+                 split_tabs::SplitTabLayout::kSideBySide) {
+        floor.set_x(pane.x());
+        floor.set_width(pane.width());
+        split_side = multi_contents_view_->GetActiveIndex();
+      }
+    }
+  }
+  const bool animate =
+      composer_bar_->motion() == magican::mojom::ComposerMotion::kFull &&
+      !gfx::Animation::PrefersReducedMotion();
+  if ((!split_side || !animate) && composer_split_motion_) {
+    composer_split_motion_->Stop();
+  }
+  if (animate && split_side && composer_split_side_ &&
+      split_side != composer_split_side_ &&
+      !composer_bar_->bounds().IsEmpty()) {
+    composer_split_source_ = composer_bar_->bounds();
+    if (!composer_split_motion_) {
+      composer_split_motion_ = std::make_unique<ComposerSplitMotion>(*this);
+    }
+    composer_split_motion_->Start();
+  }
+  composer_split_side_ = split_side;
+  composer_split_destination_ = floor;
+  PlaceComposerInFocusedPane();
+}
+
+void BrowserView::PlaceComposerInFocusedPane() {
+  const auto* motion = composer_split_motion_.get();
+  gfx::Rect bounds = composer_split_destination_;
+  if (motion && motion->is_animating()) {
+    const gfx::CubicBezier curve(.22, 1, .36, 1);
+    bounds = gfx::Tween::RectValueBetween(curve.Solve(motion->progress()),
+                                          composer_split_source_, bounds);
+  }
+  composer_bar_->SetBoundsRect(bounds);
 }
 
 void BrowserView::UpdateComposerDock() {
@@ -5943,13 +6104,18 @@ void BrowserView::Layout(PassKey) {
     UpdateLeftLoomTabCollapse();
   }
   const bool had_left_loom_rail = IsLeftLoomRailReserved();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  UpdateComposerSplitPlacement();
+#endif
   LayoutSuperclass<views::View>(this);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  LayoutComposerSplit();
   if (composer_bar_ && composer_bar_->GetVisible() && toolbar_ &&
       !composer_bar_->bounds().IsEmpty()) {
     if (auto* location = toolbar_->location_bar_view()) {
-      location->SetComposerPageAxis(
-          composer_bar_->GetBoundsInScreen().CenterPoint().x());
+      gfx::Rect destination = composer_split_destination_;
+      views::View::ConvertRectToScreen(this, &destination);
+      location->SetComposerPageAxis(destination.CenterPoint().x());
     }
   }
   if (!composer_address_start_.IsEmpty()) {
@@ -6203,7 +6369,7 @@ void BrowserView::AddedToWidget() {
   layout_views.organizer_tray = organizer_tray_;
   layout_views.toolbar = toolbar_;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  layout_views.composer = composer_bar_;
+  layout_views.composer = composer_floor_slot_;
   layout_views.composer_at_top =
       GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanComposerAtTop);
 #endif
@@ -6355,6 +6521,17 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
   NativeWebKeyboardEvent native_event(accelerator.ToKeyEvent());
   if (ExclusiveAccessManager::From(browser_)->HandleUserKeyEvent(
           native_event)) {
+    return true;
+  }
+#endif
+
+#if BUILDFLAG(IS_MAC)
+  constexpr int kComposerSplitModifiers = ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN;
+  if (composer_bar_ &&
+      (accelerator == ui::Accelerator(ui::VKEY_LEFT, kComposerSplitModifiers) ||
+       accelerator ==
+           ui::Accelerator(ui::VKEY_RIGHT, kComposerSplitModifiers)) &&
+      FocusComposerSplitSide(accelerator.key_code() == ui::VKEY_LEFT)) {
     return true;
   }
 #endif
@@ -6806,6 +6983,11 @@ void BrowserView::LoadAccelerators() {
     focus_manager->RegisterAccelerator(
         ui::Accelerator(ui::VKEY_K, ui::EF_COMMAND_DOWN),
         ui::AcceleratorManager::kNormalPriority, this);
+    for (auto key : {ui::VKEY_LEFT, ui::VKEY_RIGHT}) {
+      focus_manager->RegisterAccelerator(
+          ui::Accelerator(key, ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN),
+          ui::AcceleratorManager::kNormalPriority, this);
+    }
   }
 #endif
 

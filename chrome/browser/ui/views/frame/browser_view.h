@@ -66,6 +66,7 @@
 #include "ui/views/widget/widget_delegate.h"
 #include "ui/views/widget/widget_observer.h"
 #include "ui/views/window/client_view.h"
+#include "url/gurl.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ui/compositor/compositor_metrics_tracker.h"
@@ -965,6 +966,11 @@ class BrowserView : public BrowserWindow,
   void SetComposerAddressTravelBounds(const gfx::Rect& bounds);
   void CancelComposerAddressTravel();
   void UpdateComposerDock();
+  void UpdateComposerSplitPlacement();
+  void LayoutComposerSplit();
+  void PlaceComposerInFocusedPane();
+  bool FocusComposerSplitSide(bool left);
+  void SwitchComposerSplitSide();
   void ShowComposerPageInfo();
 #endif
   void OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent event);
@@ -1293,6 +1299,13 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
+  class ComposerSplitMotion;
+  std::unique_ptr<ComposerSplitMotion> composer_split_motion_;
+  raw_ptr<views::View> composer_floor_slot_ = nullptr;
+  raw_ptr<views::LabelButton> composer_split_switch_ = nullptr;
+  std::optional<int> composer_split_side_;
+  gfx::Rect composer_split_source_;
+  gfx::Rect composer_split_destination_;
   bool composer_ready_ = false;
   bool composer_identity_at_top_ = false;
   bool composer_glance_visible_ = false;

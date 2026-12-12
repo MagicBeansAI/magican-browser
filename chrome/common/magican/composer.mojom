@@ -4,6 +4,8 @@
 
 module magican.mojom;
 
+import "chrome/common/magican_thread_binding.mojom";
+
 enum ComposerSecurity {
   kNeutral,
   kSecure,
@@ -17,6 +19,7 @@ enum ComposerMode {
   kTeach,
   kCommand,
   kAnswer,
+  kDev,
 };
 
 enum ComposerMotion {
@@ -112,6 +115,26 @@ struct ComposerTabState {
   bool panel_opens_above;
   // The last committed packaged app address, separate from pending Go text.
   string? committed_app_url;
+  bool can_bind_thread_tab;
+};
+
+struct ComposerThreadBinding {
+  string id;
+  chrome.mojom.ThreadBindingSnapshot snapshot;
+};
+
+struct ComposerContextTab {
+  string id;
+  string url;
+  string title;
+};
+
+struct ComposerPageContext {
+  string revision;
+  chrome.mojom.ThreadBindingSnapshot page;
+  string canonical_url;
+  string og_url;
+  array<ComposerContextTab> other_tabs;
 };
 
 struct ComposerSuggestion {
@@ -190,4 +213,10 @@ interface ComposerHost {
   AdjustPanelPosition(bool reset);
   // Panel only. Projection for the signed helper ear.
   ReportPanelVoice(bool dictate, bool active, bool speaking);
+  CaptureThreadTab(bool follow) => (ComposerThreadBinding? binding);
+  ReadThreadTab(string id, bool for_send) => (ComposerThreadBinding? binding);
+  SetThreadTabFollow(string id, bool follow) => (bool applied);
+  ReleaseThreadTab(string id);
+  ReadPageContext() => (ComposerPageContext? context);
+  SubmitGoSplit(string text) => (bool opened);
 };

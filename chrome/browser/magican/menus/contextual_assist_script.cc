@@ -419,6 +419,16 @@ std::u16string BuildContextualAssistScript(AssistScript which) {
     case AssistScript::kSelection:
       call = "return selectionForBinding();\n";
       break;
+    case AssistScript::kPageMetadata:
+      call = R"JS(
+        const canonical = document.querySelector('link[rel~="canonical"]');
+        const ogUrl = document.querySelector('meta[property="og:url"]');
+        return {
+          canonicalUrl: (canonical?.getAttribute('href') || '').slice(0, 4096),
+          ogUrl: (ogUrl?.getAttribute('content') || '').slice(0, 4096)
+        };
+      )JS";
+      break;
   }
   return base::UTF8ToUTF16(
       base::StrCat({"(() => {\n'use strict';\n", kHelpers, call, "})()"}));
