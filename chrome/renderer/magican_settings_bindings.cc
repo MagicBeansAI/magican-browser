@@ -50,6 +50,10 @@ constexpr char kCreateBridge[] = R"js(
       if (authRetirement) host.authRetirement = authRetirement;
       if (feedFirst) host.feedFirst = feedFirst;
       if (welcomeCandidate) host.openSetupWindow = () => invoke('openSetupWindow', {});
+      if (welcomeCandidate || workspaceCandidate) {
+        host.feedReplyConversation = sessionId =>
+          invoke('feedReplyConversation', {sessionId}).then(reply => reply.ok === true);
+      }
       if (workspaceCandidate) {
         host.workspaceIdentity = () => invoke('workspaceIdentity', {});
         host.workspaceFetch = request => invoke('workspaceFetch', request);

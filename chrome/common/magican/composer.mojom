@@ -176,6 +176,9 @@ interface ComposerClient {
   OnPanelRoom(ComposerPanelRoom room);
   // Direct pointer or scroll gesture on the active page. No page content.
   OnPageInteraction(string tab_revision, bool is_scroll);
+  OnFeedConversation(string request_id, string session_id, string tab_revision,
+                     string principal, string workspace, int64 expires_at_ms);
+  OnFeedConversationCancelled(string request_id);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -231,4 +234,5 @@ interface ComposerHost {
   ReleaseThreadTab(string id);
   ReadPageContext() => (ComposerPageContext? context);
   SubmitGoSplit(string text) => (bool opened);
+  FinishFeedConversation(string request_id, bool accepted);
 };
