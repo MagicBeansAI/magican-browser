@@ -35,6 +35,7 @@
 #include "base/logging.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/process/process.h"
 #include "base/strings/strcat.h"
@@ -87,6 +88,31 @@ constexpr base::TimeDelta kMaxBackoff = base::Seconds(30);
 constexpr base::TimeDelta kRecordingTestTimeout = base::Seconds(8);
 
 Supervisor* g_ui_supervisor = nullptr;
+
+struct ComposerShortcutState {
+  Supervisor::ComposerShortcutObserver observer;
+  std::optional<ui::Accelerator> accelerator =
+      ui::Accelerator(ui::VKEY_SPACE, ui::EF_ALT_DOWN);
+  bool recording = false;
+};
+
+ComposerShortcutState& GetComposerShortcutState() {
+  static base::NoDestructor<ComposerShortcutState> state;
+  return *state;
+}
+
+void PublishComposerShortcut(std::optional<ui::Accelerator> accelerator,
+                             bool recording) {
+  auto& state = GetComposerShortcutState();
+  if (state.accelerator == accelerator && state.recording == recording) {
+    return;
+  }
+  state.accelerator = accelerator;
+  state.recording = recording;
+  if (state.observer) {
+    state.observer.Run(state.accelerator, state.recording);
+  }
+}
 
 constexpr base::TimeDelta kStopGrace = base::Milliseconds(750);
 constexpr base::TimeDelta kLaunchPoll = base::Milliseconds(100);
@@ -1468,6 +1494,8 @@ class SupervisorMac final : public Supervisor {
 
   ~SupervisorMac() override {
     g_ui_supervisor = nullptr;
+    PublishComposerShortcut(GetComposerShortcutState().accelerator,
+                            /*recording=*/false);
     test_timer_.Stop();
     refresh_.Stop();
     watch_refresh_.Stop();
@@ -1571,6 +1599,7 @@ class SupervisorMac final : public Supervisor {
       return;
     }
     recording_ = shortcut_suspensions_.suspended();
+    PublishComposerShortcut(GetComposerShortcutState().accelerator, recording_);
     screen_shortcut_recording_ = recording_;
     if (recording_) {
       screen_shortcuts_.Update({});
@@ -1692,6 +1721,18 @@ class SupervisorMac final : public Supervisor {
                                     signed_helper_identity_ && GetOrbTrayStatus();
     orb_shortcut_.Update(allow_orb_shortcut ? saved.arming.orb_shortcut
                                             : std::string_view());
+    // Restore the other saved registrations before attempting a Composer
+    // replacement so a conflict cannot take an existing Orb or screen key.
+    if (!saved.malformed) {
+      std::optional<ui::Accelerator> accelerator;
+      if (const auto& chord = saved.arming.composer_shortcut) {
+        auto parsed = SavedAccelerator(*chord);
+        if (chord->empty() || !parsed.IsEmpty()) {
+          accelerator = parsed;
+        }
+      }
+      PublishComposerShortcut(accelerator, recording_);
+    }
     if (!from_preferences_) {
       return;
     }
@@ -1947,6 +1988,15 @@ class SupervisorMac final : public Supervisor {
 
 Supervisor* Supervisor::Get() {
   return g_ui_supervisor;
+}
+
+void Supervisor::SetComposerShortcutObserver(
+    ComposerShortcutObserver observer) {
+  auto& state = GetComposerShortcutState();
+  state.observer = std::move(observer);
+  if (state.observer) {
+    state.observer.Run(state.accelerator, state.recording);
+  }
 }
 
 std::unique_ptr<Supervisor> Supervisor::MaybeStart() {

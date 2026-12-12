@@ -241,6 +241,9 @@ class MagicanShellController::HotkeyRegistrar
   HotkeyRegistrar& operator=(const HotkeyRegistrar&) = delete;
 
   ~HotkeyRegistrar() override {
+#if BUILDFLAG(IS_MAC)
+    FinishDictation();
+#endif
     if (!registered_) {
       return;
     }
@@ -255,8 +258,7 @@ class MagicanShellController::HotkeyRegistrar
   // ui::GlobalAcceleratorListener::Observer:
   void OnKeyPressed(const ui::Accelerator& accelerator) override {
 #if BUILDFLAG(IS_MAC)
-    if (accelerator.key_code() == ui::VKEY_SPACE &&
-        accelerator.modifiers() == ui::EF_ALT_DOWN && controller_->quick_box_ &&
+    if (controller_->quick_box_ &&
         controller_->quick_box_->IsComposerAvailable()) {
       if (!pressed_) {
         pressed_ = true;
@@ -299,6 +301,7 @@ class MagicanShellController::HotkeyRegistrar
     if (auto* box = controller_->quick_box_.get();
         box &&
         box->SendComposerGesture(mojom::ComposerFocusReason::kDictateStart)) {
+      dictating_ = true;
       // Losing the physical release cannot leave a capture held indefinitely.
       release_watchdog_.Start(FROM_HERE, base::Seconds(30), this,
                               &HotkeyRegistrar::FinishDictation);
@@ -307,6 +310,9 @@ class MagicanShellController::HotkeyRegistrar
 
   void FinishDictation() {
     release_watchdog_.Stop();
+    if (!std::exchange(dictating_, false)) {
+      return;
+    }
     if (auto* box = controller_->quick_box_.get()) {
       box->SendComposerGesture(mojom::ComposerFocusReason::kDictateStop);
     }
@@ -314,6 +320,7 @@ class MagicanShellController::HotkeyRegistrar
 
   bool pressed_ = false;
   bool held_ = false;
+  bool dictating_ = false;
   base::OneShotTimer hold_;
   base::OneShotTimer release_watchdog_;
 #endif
@@ -606,13 +613,15 @@ void MagicanShellController::Start(Profile* profile) {
   if (!hotkey_.IsEmpty()) {
     hotkey_registrar_ = std::make_unique<HotkeyRegistrar>(this, hotkey_);
   }
+#if BUILDFLAG(IS_MAC)
+  helpers::Supervisor::SetComposerShortcutObserver(
+      base::BindRepeating(&MagicanShellController::ApplySavedComposerShortcut,
+                          weak_factory_.GetWeakPtr()));
+#endif
   TrayItem quick_automate(
       TraySlot::kQuickAutomate, kQuickAutomateLabel,
       base::BindRepeating(&MagicanShellController::ShowQuickBox,
                           base::Unretained(this)));
-  if (hotkey_registrar_ && hotkey_registrar_->registered()) {
-    quick_automate.accelerator = hotkey_;
-  }
   std::vector<TrayItem> shell_items;
   shell_items.push_back(std::move(quick_automate));
   shell_items.emplace_back(
@@ -803,9 +812,13 @@ void MagicanShellController::Stop() {
   surface_duty_ = TrayMenu::DutyId();
   status_command_id_ = 0;
   runtime_command_id_ = 0;
+#if BUILDFLAG(IS_MAC)
+  helpers::Supervisor::SetComposerShortcutObserver({});
+  helpers::RegisterDesktopComposer({});
+#endif
   hotkey_registrar_.reset();
 #if BUILDFLAG(IS_MAC)
-  helpers::RegisterDesktopComposer({});
+  composer_shortcut_note_ = nullptr;
 #endif
   if (quick_box_) {
     quick_box_->Hide();
@@ -861,6 +874,72 @@ void MagicanShellController::ShowStatusIcon() {
   }
 }
 
+#if BUILDFLAG(IS_MAC)
+void MagicanShellController::ApplySavedComposerShortcut(
+    std::optional<ui::Accelerator> accelerator,
+    bool recording) {
+  composer_shortcut_note_ = nullptr;
+  if (recording) {
+    hotkey_registrar_.reset();
+    composer_shortcut_note_ = "Finish editing the shortcut to resume it.";
+    RebuildMenu();
+    return;
+  }
+
+  const bool launch_override =
+      base::CommandLine::ForCurrentProcess()->HasSwitch(kQuickHotkeySwitch);
+  if (!launch_override && !chrome::features::IsMagicanComposerPanelEnabled()) {
+    return;
+  }
+  if (launch_override) {
+    accelerator = HotkeyFromCommandLine();
+    composer_shortcut_note_ = "The launch switch sets this shortcut.";
+  }
+  if (!accelerator ||
+      (!accelerator->IsEmpty() && !accelerator->IsAltDown() &&
+       !accelerator->IsCtrlDown() && !accelerator->IsCmdDown())) {
+    composer_shortcut_note_ = "Use a shortcut with Control, Option or Command.";
+  } else if (accelerator->IsEmpty()) {
+    hotkey_ = *accelerator;
+    hotkey_registrar_.reset();
+  } else if (*accelerator != hotkey_ || !hotkey_registrar_ ||
+             !hotkey_registrar_->registered()) {
+    auto next = std::make_unique<HotkeyRegistrar>(this, *accelerator);
+    if (next->registered()) {
+      hotkey_ = *accelerator;
+      hotkey_registrar_ = std::move(next);
+    } else {
+      composer_shortcut_note_ = "That shortcut is unavailable or in use.";
+    }
+  }
+  if (!hotkey_registrar_ && !hotkey_.IsEmpty()) {
+    // Ending shortcut recording first restores the previous registration
+    // if the replacement could not be acquired.
+    hotkey_registrar_ = std::make_unique<HotkeyRegistrar>(this, hotkey_);
+  }
+  RebuildMenu();
+}
+#endif
+
+void MagicanShellController::AddComposerShortcutMapping(
+    base::DictValue& mapping) const {
+  const bool active = hotkey_registrar_ && hotkey_registrar_->registered();
+  mapping.Set("composer_shortcut_active", active);
+#if BUILDFLAG(IS_MAC)
+  mapping.Set("composer_shortcut_hold",
+              active && quick_box_ && quick_box_->IsComposerAvailable());
+#endif
+  if (active) {
+    mapping.Set("composer_shortcut_binding",
+                base::UTF16ToUTF8(hotkey_.GetShortcutText()));
+  }
+#if BUILDFLAG(IS_MAC)
+  if (composer_shortcut_note_) {
+    mapping.Set("composer_shortcut_note", composer_shortcut_note_);
+  }
+#endif
+}
+
 void MagicanShellController::RebuildMenu() {
   if (!status_icon_) {
     return;
@@ -903,9 +982,14 @@ void MagicanShellController::RebuildMenu() {
     }
 #endif
     section->AddItem(command_id, item->label);
-    if (item->accelerator) {
-      section->SetAcceleratorForCommandId(command_id,
-                                          &item->accelerator.value());
+    const auto accelerator =
+        item->slot == TraySlot::kQuickAutomate
+            ? hotkey_registrar_ && hotkey_registrar_->registered()
+                  ? std::optional(hotkey_)
+                  : std::nullopt
+            : item->accelerator;
+    if (accelerator) {
+      section->SetAcceleratorForCommandId(command_id, &*accelerator);
       section->SetForceShowAcceleratorForItemAt(section->GetItemCount() - 1,
                                                 true);
     }
@@ -1619,6 +1703,12 @@ void MagicanShellController::OpenInTab(const GURL& url) {
           : WindowOpenDisposition::kNewForegroundTab;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
   ::Navigate(&params);
+}
+
+void AddComposerShortcutMapping(base::DictValue& mapping) {
+  if (auto* controller = GetShellController()) {
+    controller->AddComposerShortcutMapping(mapping);
+  }
 }
 
 bool OpenAppPath(std::string_view path) {

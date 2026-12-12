@@ -6,10 +6,12 @@
 #define CHROME_BROWSER_MAGICAN_HELPERS_SUPERVISOR_H_
 
 #include <memory>
+#include <optional>
 
 #include "base/functional/callback.h"
 #include "base/values.h"
 #include "chrome/browser/magican/helpers/shortcut_suspension.h"
+#include "ui/base/accelerators/accelerator.h"
 
 namespace magican::helpers {
 
@@ -19,6 +21,11 @@ class Supervisor {
   static std::unique_ptr<Supervisor> MaybeStart();
   // The UI sequence's live supervisor. Null when no helper attempt exists.
   static Supervisor* Get();
+  // macOS only. An empty accelerator clears the binding, while nullopt
+  // reports a malformed saved chord. Recording suspends every composer chord.
+  using ComposerShortcutObserver =
+      base::RepeatingCallback<void(std::optional<ui::Accelerator>, bool)>;
+  static void SetComposerShortcutObserver(ComposerShortcutObserver observer);
   virtual ~Supervisor() = default;
 
   // UI-sequence surface for the trusted This Mac hotkey settings.
