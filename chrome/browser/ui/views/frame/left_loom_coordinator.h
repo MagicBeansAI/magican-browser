@@ -60,6 +60,7 @@ class LeftLoomCoordinator {
   int preferred_width() const { return preferred_width_; }
   bool ShouldFoldTabs() const;
   bool IsLoomDocked() const;
+  bool CanOpenLoom(int available_width, int folded_tabs_width) const;
   void RecordRailFocus(bool loom) { prefer_loom_for_space_ = loom; }
   void UpdatePageBudget(int available_width,
                         int folded_tabs_width,
@@ -72,6 +73,8 @@ class LeftLoomCoordinator {
   int PaintedWidth(int reserved_width, int available_width) const;
 
  private:
+  int PageBudgetForFoldedRails(int folded_tabs_width) const;
+
   bool loom_open_ = false;
   bool tabs_open_ = false;
   bool loom_available_ = false;

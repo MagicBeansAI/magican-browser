@@ -987,6 +987,7 @@ class BrowserView : public BrowserWindow,
   bool IsMagicanPanelOnLeft() const;
   void MoveMagicanPanelRight();
   void OnLeftLoomTabCollapseRequested(bool collapse);
+  int LeftLoomPageBudgetWidth() const;
   void UpdateLeftLoomTabCollapse();
   void OnResize(int resize_amount, bool done_resizing) override;
 

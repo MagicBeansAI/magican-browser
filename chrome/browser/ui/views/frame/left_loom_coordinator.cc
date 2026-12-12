@@ -111,6 +111,18 @@ bool LeftLoomCoordinator::IsLoomDocked() const {
          (effective == Dock::kLoom || effective == Dock::kBoth);
 }
 
+int LeftLoomCoordinator::PageBudgetForFoldedRails(int folded_tabs_width) const {
+  return kPreferredPageWidth + kFoldedWidth +
+         (tabs_enabled_ ? folded_tabs_width + kCompanionRailGap : 0);
+}
+
+bool LeftLoomCoordinator::CanOpenLoom(int available_width,
+                                      int folded_tabs_width) const {
+  return loom_available_ && !thread_on_left_ &&
+         available_width >= PageBudgetForFoldedRails(folded_tabs_width) +
+                                kMaxOpenWidth - kFoldedWidth;
+}
+
 void LeftLoomCoordinator::UpdatePageBudget(int available_width,
                                            int folded_tabs_width,
                                            int maximum_tabs_width) {
@@ -119,10 +131,7 @@ void LeftLoomCoordinator::UpdatePageBudget(int available_width,
   }
   const bool wants_loom = loom_open_ && !thread_on_left_;
   const bool wants_tabs = tabs_open_ && tabs_enabled_;
-  const int folded_rails =
-      kFoldedWidth +
-      (tabs_enabled_ ? folded_tabs_width + kCompanionRailGap : 0);
-  const int base_width = kPreferredPageWidth + folded_rails;
+  const int base_width = PageBudgetForFoldedRails(folded_tabs_width);
   const int loom_delta = kMaxOpenWidth - kFoldedWidth;
   const int tabs_delta = maximum_tabs_width - folded_tabs_width;
   const Dock previous = budget_dock_.value_or(dock());

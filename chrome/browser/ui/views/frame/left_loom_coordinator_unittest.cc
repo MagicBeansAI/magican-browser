@@ -126,6 +126,23 @@ TEST(LeftLoomCoordinatorTest, MaximumWidthsAndHysteresisKeepLastOpenedRail) {
   EXPECT_EQ(coordinator.dock(), Dock::kBoth);
 }
 
+TEST(LeftLoomCoordinatorTest, ExplicitLoomOpenUsesFoldedCompanionBudget) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  constexpr int kFoldedTabs = 56;
+  constexpr int kMaxTabs = 400;
+
+  EXPECT_FALSE(coordinator.CanOpenLoom(1150, kFoldedTabs));
+  EXPECT_FALSE(coordinator.CanOpenLoom(1223, kFoldedTabs));
+  EXPECT_TRUE(coordinator.CanOpenLoom(1224, kFoldedTabs));
+  EXPECT_TRUE(coordinator.CanOpenLoom(1280, kFoldedTabs));
+  coordinator.RequestLoomExpansion(true);
+  coordinator.UpdatePageBudget(1280, kFoldedTabs, kMaxTabs);
+  EXPECT_TRUE(coordinator.IsLoomDocked());
+  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+}
+
 TEST(LeftLoomCoordinatorTest, PeekPreservesReservedWidth) {
   LeftLoomCoordinator coordinator;
   coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
