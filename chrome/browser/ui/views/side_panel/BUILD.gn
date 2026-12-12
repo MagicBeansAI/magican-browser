@@ -217,7 +217,10 @@ source_set("side_panel") {
   allow_circular_includes_from = [ "//chrome/browser/glic" ]
 
   if (is_mac) {
-    deps += [ "//chrome/browser/magican/theme:preview" ]
+    deps += [
+      "//chrome/browser/magican/composer",
+      "//chrome/browser/magican/theme:preview",
+    ]
   }
 }
 

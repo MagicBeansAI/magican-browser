@@ -2200,7 +2200,8 @@ bool IsServerSettingsUrl(const GURL& url) {
 
 void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
                                base::OnceCallback<void(bool)> reply) {
-  if (composer::IsLoomConversationHost(frame)) {
+  if (composer::IsLoomConversationHost(frame) ||
+      composer::IsPanelSearchConversationHost(frame)) {
     std::move(reply).Run(true);
     return;
   }

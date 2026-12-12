@@ -29,6 +29,9 @@
 #include "build/build_config.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/composer/composer_document.h"
+#endif
 #include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -821,6 +824,20 @@ MagicanSidePanelCoordinator::CreateMagicanWebView(
   content::WebContents* contents = web_view->GetWebContents(initial_url);
 #if BUILDFLAG(IS_MAC)
   magican::theme::AssociateThemeWindow(*contents, *browser_);
+  magican::composer::RegisterPanelSearchConversationHost(
+      *contents, *browser_,
+      base::BindRepeating(
+          [](base::WeakPtr<MagicanSidePanelCoordinator> coordinator,
+             base::WeakPtr<content::WebContents> registered_contents) {
+            if (!coordinator || !registered_contents ||
+                coordinator->web_contents() != registered_contents.get()) {
+              return false;
+            }
+            auto* panel = SidePanelUI::From(coordinator->browser_);
+            return panel && panel->IsSidePanelEntryShowing(
+                                SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
+          },
+          weak_factory_.GetWeakPtr(), contents->GetWeakPtr()));
 #endif
   MagicanSidePanelTag::CreateForWebContents(contents,
                                             weak_factory_.GetWeakPtr());
