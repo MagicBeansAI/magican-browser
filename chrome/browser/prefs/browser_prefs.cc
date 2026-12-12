@@ -1738,6 +1738,9 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
   accessibility::AccessibilityPrefsController::RegisterLocalStatePrefs(
       registry);
 #endif
+#if BUILDFLAG(IS_MAC)
+  registry->RegisterDictionaryPref(prefs::kMagicanWorkspaceProfiles);
+#endif
   autofill::prefs::RegisterLocalStatePrefs(registry);
   breadcrumbs::RegisterPrefs(registry);
   browser_shutdown::RegisterPrefs(registry);

@@ -1,0 +1,91 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_STARTUP_WORKSPACE_SESSION_H_
+#define CHROME_BROWSER_MAGICAN_STARTUP_WORKSPACE_SESSION_H_
+
+#include <stdint.h>
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "base/memory/ref_counted.h"
+#include "base/unguessable_token.h"
+#include "chrome/browser/magican/credential/credential_policy.h"
+#include "chrome/browser/magican/startup/startup_custody.h"
+
+class BrowserWindowInterface;
+
+namespace magican::startup {
+
+struct WorkspaceRow {
+  std::string id;
+  std::string label;
+  std::string sign_in_set;
+  uint32_t color_rgb;
+  std::string generation;
+
+  bool operator==(const WorkspaceRow&) const = default;
+};
+
+struct WorkspaceRoster {
+  CustodyOwner login_owner;
+  CustodyTicket ticket;
+  GURL engine;
+  uint64_t route_revision;
+  Scope login_scope;
+  std::vector<WorkspaceRow> rows;
+};
+
+// Blocking, native-only. Neither result exposes a bearer to the caller's UI.
+std::optional<WorkspaceRoster> ReadWorkspaceRoster(CustodyOwner login_owner,
+                                                   CustodyTicket ticket);
+bool IsWorkspaceRosterCurrent(const WorkspaceRoster& roster);
+
+class WorkspaceWindowSession
+    : public base::RefCountedThreadSafe<WorkspaceWindowSession> {
+ public:
+  WorkspaceWindowSession(WorkspaceRoster roster,
+                         WorkspaceRow workspace,
+                         CustodySession session);
+
+  const WorkspaceRoster& roster() const { return roster_; }
+  const WorkspaceRow& workspace() const { return workspace_; }
+  bool current() const;
+
+  // Blocking. The native owns the target and replaces all caller credentials.
+  std::optional<credential::InboundHttp> Request(std::string_view method,
+                                                 std::string_view path,
+                                                 std::string body) const;
+
+ private:
+  friend class base::RefCountedThreadSafe<WorkspaceWindowSession>;
+  ~WorkspaceWindowSession();
+
+  const WorkspaceRoster roster_;
+  const WorkspaceRow workspace_;
+  CustodySession session_;
+};
+
+scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
+    WorkspaceRoster roster,
+    std::string_view workspace_id);
+
+// UI sequence. The key is copied into create params before the window attaches
+// its WebContents. It is never cloned or stored with session restore hints.
+base::UnguessableToken RegisterWorkspaceWindowSession(
+    const base::FilePath& profile_path,
+    scoped_refptr<WorkspaceWindowSession> credential);
+void ForgetWorkspaceWindowSession(const base::UnguessableToken& key);
+
+scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
+    const BrowserWindowInterface& browser);
+bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser);
+
+}  // namespace magican::startup
+
+#endif  // CHROME_BROWSER_MAGICAN_STARTUP_WORKSPACE_SESSION_H_

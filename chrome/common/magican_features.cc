@@ -38,5 +38,6 @@ bool IsMagicanComposerPanelEnabled() {
          base::FeatureList::IsEnabled(kMagicanComposerPanel);
 }
 BASE_FEATURE(kMagicanThemePicker, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kMagicanWorkspaces, base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace chrome::features

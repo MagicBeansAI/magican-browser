@@ -809,7 +809,7 @@ ProfilePickerHandler::GetProfilesAttributesForDisplay() {
           ->GetProfileAttributesStorage()
           .GetAllProfilesAttributesSortedByLocalProfileNameWithCheck();
   std::erase_if(ordered_entries, [](const ProfileAttributesEntry* entry) {
-    return entry->IsOmitted();
+    return entry->IsOmitted() || entry->IsMagicanSignInSet();
   });
 
   // In Glic version, only allow profile entries that are eligible. This may
@@ -906,7 +906,7 @@ void ProfilePickerHandler::OnProfileAdded(const base::FilePath& profile_path) {
           ->GetProfileAttributesStorage()
           .GetProfileAttributesWithPath(profile_path);
   CHECK(entry);
-  if (entry->IsOmitted()) {
+  if (entry->IsOmitted() || entry->IsMagicanSignInSet()) {
     return;
   }
   if (is_glic_version_ && !entry->IsGlicEligible()) {
@@ -930,7 +930,8 @@ void ProfilePickerHandler::OnProfileIsOmittedChanged(
           ->GetProfileAttributesStorage()
           .GetProfileAttributesWithPath(profile_path);
   CHECK(entry);
-  if (entry->IsOmitted() || (is_glic_version_ && !entry->IsGlicEligible())) {
+  if ((entry->IsOmitted() || entry->IsMagicanSignInSet()) ||
+      (is_glic_version_ && !entry->IsGlicEligible())) {
     RemoveProfileFromListAndPushUpdates(profile_path);
   } else {
     AddProfileToListAndPushUpdates(profile_path);
@@ -975,7 +976,7 @@ void ProfilePickerHandler::OnProfileIsGlicEligibleChanged(
           ->GetProfileAttributesStorage()
           .GetProfileAttributesWithPath(profile_path);
   CHECK(entry);
-  if (entry->IsOmitted()) {
+  if (entry->IsOmitted() || entry->IsMagicanSignInSet()) {
     return;
   }
 

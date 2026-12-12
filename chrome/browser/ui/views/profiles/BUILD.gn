@@ -22,6 +22,33 @@ if (is_chromeos) {
   }
 }
 
+if (is_mac) {
+  source_set("magican_workspace_switcher") {
+    public = [ "magican_workspace_switcher.h" ]
+    sources = [ "magican_workspace_switcher.cc" ]
+    public_deps = [
+      "//base",
+      "//chrome/browser/magican/startup",
+    ]
+    deps = [
+      "//chrome/browser:browser_process",
+      "//chrome/browser/profiles",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/profiles:profile_util",
+      "//chrome/browser/ui:browser_tabstrip",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/browser_window:create_browser_window",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/common:magican_features",
+      "//components/prefs",
+      "//ui/base",
+      "//ui/events",
+      "//url",
+    ]
+  }
+}
+
 if (is_win || is_mac || is_linux || is_chromeos) {
   source_set("profile_menu_coordinator") {
     public = [ "profile_menu_coordinator.h" ]
@@ -58,6 +85,14 @@ if (is_win || is_mac || is_linux || is_chromeos) {
       "//components/signin/public/base:signin_buildflags",
       "//ui/views",
     ]
+    if (is_mac) {
+      deps += [
+        ":magican_workspace_switcher",
+        "//chrome/browser/profiles:profile_util",
+        "//chrome/browser/ui:browser_tabstrip",
+        "//url",
+      ]
+    }
     if (!is_chromeos) {
       deps += [ ":profile_menu_view" ]
     }

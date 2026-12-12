@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_PROFILES_PROFILE_MENU_COORDINATOR_H_
 #define CHROME_BROWSER_UI_VIEWS_PROFILES_PROFILE_MENU_COORDINATOR_H_
 
+#include <memory>
 #include <optional>
 
 #include "base/functional/callback.h"
@@ -15,6 +16,11 @@
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "ui/views/bubble/bubble_anchor.h"
 #include "ui/views/view_tracker.h"
+
+namespace views {
+class BubbleDialogDelegate;
+class Widget;
+}  // namespace views
 
 class BrowserWindowInterface;
 class Profile;
@@ -83,6 +89,11 @@ class ProfileMenuCoordinator {
 
   const raw_ref<Profile> profile_;
   views::ViewTracker bubble_tracker_;
+#if BUILDFLAG(IS_MAC)
+  bool workspace_menu_loading_ = false;
+  std::unique_ptr<views::BubbleDialogDelegate> workspace_delegate_;
+  std::unique_ptr<views::Widget> workspace_widget_;
+#endif
 
   base::WeakPtrFactory<ProfileMenuCoordinator> weak_pointer_factory_{this};
 };

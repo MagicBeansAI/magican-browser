@@ -232,6 +232,9 @@
 #include "chrome/browser/ui/views/page_action/page_action_view.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
+#endif
 #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
 #include "chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_bubble_view.h"
 #include "chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_device_picker_bubble_view.h"
@@ -6671,6 +6674,9 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
       FocusComposerSplitSide(accelerator.key_code() == ui::VKEY_LEFT)) {
     return true;
   }
+  if (magican::HandleWorkspaceAccelerator(*browser_, accelerator)) {
+    return true;
+  }
   if (notifiers_ &&
       accelerator == ui::Accelerator(ui::VKEY_DOWN,
                                      ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN)) {
@@ -7152,6 +7158,14 @@ void BrowserView::LoadAccelerators() {
 #endif
 
 #if BUILDFLAG(IS_MAC)
+  if (magican::WorkspaceSwitcherEnabled(*browser_)) {
+    for (int key = ui::VKEY_1; key <= ui::VKEY_9; ++key) {
+      focus_manager->RegisterAccelerator(
+          ui::Accelerator(static_cast<ui::KeyboardCode>(key),
+                          ui::EF_CONTROL_DOWN),
+          ui::AcceleratorManager::kNormalPriority, this);
+    }
+  }
   if (notifiers_) {
     focus_manager->RegisterAccelerator(
         ui::Accelerator(ui::VKEY_DOWN, ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN),

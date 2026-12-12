@@ -31,7 +31,11 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC)
+#include "base/feature_list.h"
 #include "chrome/browser/magican/startup/startup_packaged_exchange.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/common/magican_features.h"
 #endif
 
 namespace magican::startup {
@@ -62,6 +66,16 @@ StartupDocument Describe(content::RenderFrameHost& frame) {
   if (content::WebContents* contents =
           content::WebContents::FromRenderFrameHost(&frame)) {
     document.visible = contents->GetVisibility() == content::Visibility::VISIBLE;
+#if BUILDFLAG(IS_MAC)
+    if (base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces)) {
+      const auto* browser =
+          GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+      // The legacy Feed bridge is profile-keyed. Workspace documents use
+      // their own admission so a shared profile cannot supply another scope.
+      document.off_the_record |=
+          browser && RequiresWorkspaceWindowSession(*browser);
+    }
+#endif
   }
   document.navigation_id = frame.GetNavigationId();
   document.origin = frame.GetLastCommittedOrigin().Serialize();

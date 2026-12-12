@@ -66,9 +66,14 @@
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_packaged_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/document_user_data.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -1693,7 +1698,97 @@ void FinishEdgeAction(content::WeakDocumentPtr document,
                        expected_device, allowed));
 }
 
+BrowserWindowInterface* PackagedWorkspaceWindow(
+    content::RenderFrameHost& frame) {
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) ||
+      !IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
+      !chrome::IsPackagedMagicanUiUrl(frame.GetLastCommittedURL())) {
+    return nullptr;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  if (!contents || contents->GetController().GetPendingEntry()) {
+    return nullptr;
+  }
+  auto* window =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+  return window && !window->IsDeleteScheduled() &&
+                 startup::RequiresWorkspaceWindowSession(*window)
+             ? window
+             : nullptr;
+}
+
+void RunWorkspaceCommand(content::RenderFrameHost& frame,
+                         std::string_view command,
+                         base::DictValue args,
+                         SettingsReply reply) {
+  auto* window = PackagedWorkspaceWindow(frame);
+  auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
+  if (command == "workspaceIdentity" && args.empty()) {
+    auto identity = base::DictValue().Set("ok", true).Set("bound", !!session);
+    if (session) {
+      identity.Set("principal", session->roster().login_scope.principal);
+      identity.Set("workspace", session->workspace().id);
+      identity.Set("displayName", session->workspace().label);
+    }
+    std::move(reply).Run(std::move(identity));
+    return;
+  }
+  const auto* method = args.FindString("method");
+  const auto* path = args.FindString("path");
+  const auto* body = args.FindString("body");
+  if (command != "workspaceFetch" || !session || !method || !path ||
+      args.size() != (body ? 3u : 2u) ||
+      Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(
+        SettingsUiError("Workspace authorization is unavailable"));
+    return;
+  }
+  ++Pending().normal;
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&startup::WorkspaceWindowSession::Request, session,
+                         std::string(*method), std::string(*path),
+                         body ? std::string(*body) : std::string()),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document,
+                 scoped_refptr<startup::WorkspaceWindowSession> session,
+                 SettingsReply reply,
+                 std::optional<credential::InboundHttp> result) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                auto* window =
+                    frame ? PackagedWorkspaceWindow(*frame) : nullptr;
+                if (!result || !window ||
+                    startup::WorkspaceSessionForWindow(*window) != session) {
+                  Finish(false, std::move(reply),
+                         SettingsUiError("Workspace authorization changed"));
+                  return;
+                }
+                Finish(false, std::move(reply),
+                       base::DictValue()
+                           .Set("ok", true)
+                           .Set("status", result->status)
+                           .Set("body", std::move(result->body)));
+              },
+              frame.GetWeakDocumentPtr(), session, std::move(replies.first)))) {
+    Finish(false, std::move(replies.second),
+           SettingsUiError("Workspace request is unavailable"));
+  }
+}
+
 }  // namespace
+
+std::optional<base::UnguessableToken> WorkspaceDocumentKey(
+    content::RenderFrameHost& frame) {
+  if (const auto* window = PackagedWorkspaceWindow(frame)) {
+    if (const auto* init = BrowserInitState::From(window)) {
+      return init->create_params().magican_workspace_session_key;
+    }
+  }
+  return std::nullopt;
+}
 
 bool IsServerSettingsUrl(const GURL& url) {
   return url.is_valid() &&
@@ -1780,6 +1875,9 @@ std::optional<SettingsSurface> GetSettingsSurface(
   if (!frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
     return std::nullopt;
   }
+  if (PackagedWorkspaceWindow(frame)) {
+    return SettingsSurface::kWorkspace;
+  }
   if (IsLocalSettingsUrl(url) && frame.GetWebUI()) {
     return SettingsSurface::kThisMac;
   }
@@ -1821,6 +1919,14 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
   const auto surface = GetSettingsSurface(frame);
   if (!surface) {
     std::move(reply).Run(SettingsUiError(kUnavailable));
+    return;
+  }
+  if (*surface == SettingsSurface::kWorkspace) {
+    RunWorkspaceCommand(frame, name, std::move(args), std::move(reply));
+    return;
+  }
+  if (name == "workspaceIdentity" && args.empty()) {
+    std::move(reply).Run(base::DictValue().Set("ok", true).Set("bound", false));
     return;
   }
   const auto command = ParseCommand(name);
