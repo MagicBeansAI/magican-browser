@@ -73,12 +73,18 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
   registry->RegisterBooleanPref(prefs::kMagicanThreadAutoPinnedMigration,
                                 false);
+  registry->RegisterBooleanPref(prefs::kMagicanThreadRetiredMigration, false);
 }
 
 bool MagicanThreadPinnedByDefault() {
-  return base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+  return !MagicanThreadButtonRetired() &&
+         base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
          base::FeatureList::IsEnabled(
              chrome::features::kMagicanNativeAutomation);
+}
+
+bool MagicanThreadButtonRetired() {
+  return base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar);
 }
 
 }  // namespace toolbar

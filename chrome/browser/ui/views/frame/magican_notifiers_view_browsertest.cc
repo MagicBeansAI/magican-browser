@@ -56,6 +56,13 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
   EXPECT_EQ(initial_revision, overlay.revision());
   overlay.SetEarListening(false);
   EXPECT_FALSE(overlay.GetGeometry()->ear_listening);
+  EXPECT_EQ(overlay.GetGeometry()->capture_state,
+            magican::mojom::NotifiersCaptureState::kStopped);
+  overlay.SetEarCaptureState(magican::mojom::NotifiersCaptureState::kPaused);
+  EXPECT_EQ(overlay.GetGeometry()->capture_state,
+            magican::mojom::NotifiersCaptureState::kPaused);
+  EXPECT_EQ(initial_revision, overlay.revision());
+  overlay.SetEarCaptureState(magican::mojom::NotifiersCaptureState::kStopped);
   overlay.SetPageArea(gfx::Rect(210, 90, 650, 200), 800,
                       /*presentation=*/false);
   EXPECT_EQ(gfx::Rect(210, 100, 650, 190), overlay.bounds());
