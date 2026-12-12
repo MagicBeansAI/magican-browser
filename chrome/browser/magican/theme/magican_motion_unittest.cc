@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/testing_pref_service.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
