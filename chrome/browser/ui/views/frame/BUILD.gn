@@ -771,6 +771,7 @@ source_set("left_loom_web_view") {
     "//base",
     "//chrome/browser:magican_url",
     "//chrome/browser/magican/common:no_ai_tab",
+    "//chrome/browser/magican/wheel",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/reading_list",
     "//chrome/browser/ui:chrome_pages",

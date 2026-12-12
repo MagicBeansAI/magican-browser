@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -31,7 +33,9 @@
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/automation/tab_key.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/reading_list/reading_list_model_factory.h"
@@ -616,8 +620,21 @@ class LeftLoomWebView : public views::WebView,
   void PublishFinishedTaskTabs();
   void PublishFinishedTaskTabsSoon();
   void OpenFinishedTaskTab(int id);
+  void PublishNeedsYouTabs();
+  void PublishNeedsYouTabsSoon();
+  void OpenNeedsYouTab(int id);
+  void OnWheelChanged(magican::wheel::WheelSnapshot) {
+    PublishNeedsYouTabsSoon();
+  }
+  // One observation per Magican-owned tab, so a Wheel change republishes
+  // without waiting for a tab strip event.
+  std::map<magican::automation::TabKey,
+           std::unique_ptr<magican::wheel::WheelStateObservation>>
+      wheel_watches_;
   std::string published_finished_tabs_;
   bool finished_tabs_publish_pending_ = false;
+  std::string published_needs_you_tabs_;
+  bool needs_you_publish_pending_ = false;
   bool show_loading_skeleton_ = false;
   ActiveTabObserver active_tab_observer_{*this};
   base::WeakPtrFactory<LeftLoomWebView> weak_factory_{this};
@@ -790,6 +807,21 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
     }
     return;
   }
+  if (fragment.starts_with("needs-you-tab/")) {
+    fragment.remove_prefix(sizeof("needs-you-tab/") - 1);
+    if (fragment.ends_with("-again")) {
+      fragment.remove_suffix(6);
+    }
+    int id = 0;
+    if (base::StringToInt(fragment, &id) && id > 0 &&
+        (handle->HasUserGesture() ||
+         handle->GetRenderFrameHost()->HasTransientUserActivation())) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenNeedsYouTab,
+                                    weak_factory_.GetWeakPtr(), id));
+    }
+    return;
+  }
   // #open/<path> shows that app page in the current app tab. A repeat uses
   // #open-again/ so the same path is a new same-document navigation.
   if (fragment.starts_with("open/") || fragment.starts_with("open-again/")) {
@@ -836,6 +868,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   if (fragment == "ready") {
     RevealDocument();
     PublishFinishedTaskTabsSoon();
+    PublishNeedsYouTabsSoon();
     on_event_.Run(LeftLoomDocumentEvent::kReady);
   } else if (fragment == "expand") {
     on_event_.Run(LeftLoomDocumentEvent::kExpand);
@@ -869,6 +902,7 @@ void LeftLoomWebView::OnTabStripModelChanged(
     const TabStripModelChange&,
     const TabStripSelectionChange& selection) {
   PublishFinishedTaskTabsSoon();
+  PublishNeedsYouTabsSoon();
   if (!selection.active_tab_changed()) {
     return;
   }
@@ -878,6 +912,7 @@ void LeftLoomWebView::OnTabStripModelChanged(
 
 void LeftLoomWebView::OnTabGroupChanged(const TabGroupChange&) {
   PublishFinishedTaskTabsSoon();
+  PublishNeedsYouTabsSoon();
 }
 
 void LeftLoomWebView::PublishFinishedTaskTabsSoon() {
@@ -947,10 +982,96 @@ void LeftLoomWebView::OpenFinishedTaskTab(int id) {
   }
 }
 
+void LeftLoomWebView::PublishNeedsYouTabsSoon() {
+  if (needs_you_publish_pending_) {
+    return;
+  }
+  needs_you_publish_pending_ = true;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&LeftLoomWebView::PublishNeedsYouTabs,
+                                weak_factory_.GetWeakPtr()));
+}
+
+// Publishes the Magican-owned tabs whose Wheel is waiting on the person, so
+// the Loom shows the same amber needs-you state the tab strip shows. The page
+// reads data-magican-loom-needs-you-tabs and opens one with #needs-you-tab/id.
+void LeftLoomWebView::PublishNeedsYouTabs() {
+  needs_you_publish_pending_ = false;
+  auto* frame =
+      web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+  auto* model = browser_->GetTabStripModel();
+  if (!frame || !frame->IsRenderFrameLive() ||
+      !IsLoomDocument(frame->GetLastCommittedURL()) || !model) {
+    return;
+  }
+  std::set<magican::automation::TabKey> watched;
+  for (const auto* tab : *model) {
+    if (!tab->IsMagicanOwned()) {
+      continue;
+    }
+    const magican::automation::TabKey key = tab->GetHandle().raw_value();
+    watched.insert(key);
+    if (!wheel_watches_.contains(key)) {
+      wheel_watches_[key] =
+          std::make_unique<magican::wheel::WheelStateObservation>(
+              key, base::BindRepeating(&LeftLoomWebView::OnWheelChanged,
+                                       weak_factory_.GetWeakPtr()));
+    }
+  }
+  std::erase_if(wheel_watches_, [&watched](const auto& entry) {
+    return !watched.contains(entry.first);
+  });
+  base::ListValue waiting;
+  for (const auto* tab : *model) {
+    if (!tab->IsMagicanOwned() || magican::NoAiTab(tab->GetContents()) ||
+        magican::wheel::ReadWheelState(tab->GetHandle().raw_value()).driver !=
+            magican::wheel::WheelDriver::kNeedsYou) {
+      continue;
+    }
+    const auto id = sessions::SessionTabHelper::IdForTab(tab->GetContents());
+    waiting.Append(
+        base::DictValue()
+            .Set("id", id.id())
+            .Set("title", base::UTF16ToUTF8(tab->GetContents()->GetTitle())));
+    if (waiting.size() == 20u) {
+      break;
+    }
+  }
+  auto json = base::WriteJson(waiting);
+  if (!json || *json == published_needs_you_tabs_) {
+    return;
+  }
+  published_needs_you_tabs_ = std::move(*json);
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16(
+          "document.documentElement.dataset.magicanLoomNeedsYouTabs = " +
+          base::GetQuotedJSONString(published_needs_you_tabs_) + ";"),
+      {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
+
+void LeftLoomWebView::OpenNeedsYouTab(int id) {
+  auto* model = browser_->GetTabStripModel();
+  if (!model || !web_contents() ||
+      !IsLoomDocument(web_contents()->GetLastCommittedURL())) {
+    return;
+  }
+  for (int i = 0; i < model->count(); ++i) {
+    const auto* tab = model->GetTabAtIndex(i);
+    if (tab->IsMagicanOwned() && !magican::NoAiTab(tab->GetContents()) &&
+        magican::wheel::ReadWheelState(tab->GetHandle().raw_value()).driver ==
+            magican::wheel::WheelDriver::kNeedsYou &&
+        sessions::SessionTabHelper::IdForTab(tab->GetContents()).id() == id) {
+      model->ActivateTabAt(i);
+      return;
+    }
+  }
+}
+
 // A loading or title update does not always follow a selection change.
 // Read the active tab again. Do not call through the changed tab.
 void LeftLoomWebView::OnTabChangedAt(tabs::TabInterface*, TabChangeType) {
   PublishActiveAppSoon();
+  PublishNeedsYouTabsSoon();
 }
 
 content::WebContents* LeftLoomWebView::OpenURLFromTab(
