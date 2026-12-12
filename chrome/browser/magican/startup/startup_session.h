@@ -172,7 +172,13 @@ class StartupSession {
 
   // Native packaged session acquisition is independent of supervisor
   // recovery. Expose only these safe UI states.
-  enum class AcquisitionState { kIdle, kConnecting, kSignIn, kRetry };
+  enum class AcquisitionState {
+    kIdle,
+    kConnecting,
+    kSignIn,
+    kSignInAgain,
+    kRetry
+  };
   AcquisitionState acquisition_state(uintptr_t profile_key) const;
   void SetAcquisitionState(uintptr_t profile_key, AcquisitionState state);
   void SetConnectionRetry(uintptr_t profile_key,

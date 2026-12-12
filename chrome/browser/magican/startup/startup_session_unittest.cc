@@ -507,6 +507,20 @@ TEST_F(FeedFirstSessionTest, KeyRotationLeavesIdleAndSignInUntouched) {
   EXPECT_GT(session_->exchange_attempt_id(kProfile), sign_in_attempt);
 }
 
+TEST_F(FeedFirstSessionTest, ExpiredAcquisitionKeepsTheExistingWebSignInCue) {
+  using State = StartupSession::AcquisitionState;
+  session_->RequireNativeCustody(kProfile);
+  session_->SetAcquisitionState(kProfile, State::kSignInAgain);
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kSignInAgain);
+  EXPECT_EQ(session_->acquisition_state(kOtherProfile), State::kIdle);
+  const auto context = base::JSONReader::ReadDict(Context(), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(context);
+  ASSERT_TRUE(context->FindString("acquisition"));
+  EXPECT_EQ(*context->FindString("acquisition"), "sign-in");
+  session_->SetAcquisitionState(kProfile, State::kIdle);
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kIdle);
+}
+
 TEST_F(FeedFirstSessionTest, FirstQualifyingKeyDoesNotRetireALiveAttempt) {
   using State = StartupSession::AcquisitionState;
   cipher_.key = {KeyKind::kMissing, ""};
