@@ -34,15 +34,19 @@ class ThemeBindings final : public content::RenderFrameObserver,
                               int32_t world_id) override;
   void WillReleaseScriptContext(v8::Local<v8::Context> context,
                                 int32_t world_id) override;
+  void DidCreateDocumentElement() override;
   void DidFinishLoad() override;
   void OnDestruct() override;
 
   void OnPreferenceChanged() override;
+  void OnLookChanged(const std::string& look) override;
   void OnPreviewChanged(const std::string& theme_id) override;
 
   void Probe();
   void Install(bool admitted, bool is_picker);
   void SetTheme(gin::Arguments* arguments);
+  void SetLook(gin::Arguments* arguments);
+  void ApplyLook();
   void PublishAppearance(gin::Arguments* arguments);
   void GetPreference(gin::Arguments* arguments);
   void ReplyWithPreference(v8::Global<v8::Function> callback,
@@ -51,9 +55,10 @@ class ThemeBindings final : public content::RenderFrameObserver,
   void SetPreference(gin::Arguments* arguments);
   void PickerCommand(gin::Arguments* arguments);
   void ApplyPickerTheme(gin::Arguments* arguments);
-  void ReplyWithPickerSave(v8::Global<v8::Function> callback, bool saved);
+  void ReplyWithSaved(v8::Global<v8::Function> callback, bool saved);
 
   bool installed_ = false;
+  std::string look_;
   mojo::Remote<chrome::mojom::MagicanTheme> remote_;
   mojo::Receiver<chrome::mojom::MagicanThemeObserver> preference_observer_{this};
   v8::Global<v8::Context> context_;

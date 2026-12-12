@@ -34,6 +34,7 @@
 #include "chrome/common/magican_ui_origin.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
@@ -257,6 +258,21 @@ class ThemeDocument final
     }
   }
 
+  void SetLook(const std::string& look, SetLookCallback reply) override {
+    auto& frame = render_frame_host();
+    const auto path = frame.GetLastCommittedURL().path_piece();
+    if (!IsAdmittedThemeDocument(frame) ||
+        (path != "/settings" && path != "/settings/") ||
+        (look != kStandardLook && look != kTerminalLook) || !limiter_.Allow() ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(false);
+      return;
+    }
+    auto* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
+    const bool saved = SaveLook(*profile->GetPrefs(), look);
+    std::move(reply).Run(saved);
+  }
+
   void ObservePreference(
       mojo::PendingRemote<chrome::mojom::MagicanThemeObserver> observer)
       override {
@@ -284,6 +300,8 @@ class ThemeDocument final
             &ThemeDocument::TabDidInsert, base::Unretained(this)));
       }
     }
+    last_look_.clear();
+    NotifyLook();
     NotifyPreview();
   }
 
@@ -353,7 +371,21 @@ class ThemeDocument final
     NotifyPreview();
   }
 
+  void NotifyLook() {
+    auto& frame = render_frame_host();
+    if (!observer_ || !IsAdmittedThemeDocument(frame)) {
+      return;
+    }
+    auto* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
+    const std::string_view look = ReadLook(*profile->GetPrefs());
+    if (look != last_look_) {
+      last_look_ = look;
+      observer_->OnLookChanged(last_look_);
+    }
+  }
+
   void NotifyPreference() {
+    NotifyLook();
     if (observer_ && IsAdmittedThemeDocument(render_frame_host())) {
       observer_->OnPreferenceChanged();
     }
@@ -366,6 +398,7 @@ class ThemeDocument final
   base::CallbackListSubscription tab_detach_;
   base::CallbackListSubscription tab_insert_;
   std::string last_preview_;
+  std::string last_look_;
   bool tab_detached_ = false;
 };
 
@@ -396,7 +429,8 @@ base::DictValue ProfileAppearanceValue(Profile& profile) {
       .Set("theme", preference.theme)
       .Set("autoFamily", preference.auto_family)
       .Set("committed", preference.committed)
-      .Set("systemDark", dark);
+      .Set("systemDark", dark)
+      .Set("look", ReadLook(*profile.GetPrefs()));
 }
 
 class ProfileAppearanceObservation::Subscription
@@ -444,9 +478,9 @@ bool SaveAppearance(Profile& profile,
   if (!service || !service->SetMagicanTheme(theme_id)) {
     return false;
   }
-  profile.GetPrefs()->SetDict(
-      kAppearancePref,
-      base::DictValue().Set("theme", theme_id).Set("autoFamily", auto_family));
+  ScopedDictPrefUpdate update(profile.GetPrefs(), kAppearancePref);
+  update->Set("theme", theme_id);
+  update->Set("autoFamily", auto_family);
   return true;
 }
 

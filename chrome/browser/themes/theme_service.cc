@@ -63,6 +63,7 @@
 #include "components/infobars/content/content_infobar_manager.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/themes/pref_names.h"
 #include "extensions/buildflags/buildflags.h"
@@ -812,10 +813,9 @@ void ThemeService::ApplyStoredMagicanTheme() {
       InstallMagicanFrameTheme(palette->id,
                                /*write_pref=*/stored != palette->id);
       if (variant_changed) {
-        prefs->SetDict(magican::theme::kAppearancePref,
-                       base::DictValue()
-                           .Set("theme", palette->id)
-                           .Set("autoFamily", family));
+        ScopedDictPrefUpdate update(prefs, magican::theme::kAppearancePref);
+        update->Set("theme", palette->id);
+        update->Set("autoFamily", family);
       }
       return;
     }

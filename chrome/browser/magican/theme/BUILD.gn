@@ -107,6 +107,7 @@ source_set("unit_tests") {
     ":driver_colors",
     ":palette",
     "//base",
+    "//components/prefs:test_support",
     "//skia",
     "//testing/gtest",
     "//ui/gfx:color_utils",

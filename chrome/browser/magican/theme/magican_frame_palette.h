@@ -12,6 +12,8 @@
 #include "base/containers/span.h"
 #include "third_party/skia/include/core/SkColor.h"
 
+class PrefService;
+
 namespace user_prefs {
 class PrefRegistrySyncable;
 }
@@ -21,6 +23,9 @@ namespace magican::theme {
 // Profile pref. The default is the shared store's default theme.
 inline constexpr char kThemeIdPref[] = "magican.theme_id";
 inline constexpr char kAppearancePref[] = "magican.appearance";
+inline constexpr char kAppearanceLookKey[] = "look";
+inline constexpr char kStandardLook[] = "standard";
+inline constexpr char kTerminalLook[] = "terminal";
 inline constexpr char kThemePickerSeenPref[] = "magican.theme_picker_seen";
 inline constexpr char kThemeMotionPref[] = "magican.theme_motion";
 inline constexpr char kDefaultThemeId[] = "sorbet";
@@ -63,6 +68,9 @@ const FramePalette* FindFramePalette(std::string_view id);
 const FramePalette* ResolveFramePalette(std::string_view family, bool dark);
 
 base::span<const FramePalette> AllFramePalettes();
+
+std::string_view ReadLook(const PrefService& prefs);
+bool SaveLook(PrefService& prefs, std::string_view look);
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 

@@ -8,6 +8,8 @@
 
 #include "base/containers/span.h"
 #include "components/pref_registry/pref_registry_syncable.h"
+#include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "ui/gfx/color_utils.h"
 
 namespace magican::theme {
@@ -392,6 +394,21 @@ const FramePalette* ResolveFramePalette(std::string_view family, bool dark) {
 
 base::span<const FramePalette> AllFramePalettes() {
   return kPalettes;
+}
+
+std::string_view ReadLook(const PrefService& prefs) {
+  const auto* look =
+      prefs.GetDict(kAppearancePref).FindString(kAppearanceLookKey);
+  return look && *look == kTerminalLook ? kTerminalLook : kStandardLook;
+}
+
+bool SaveLook(PrefService& prefs, std::string_view look) {
+  if (look != kStandardLook && look != kTerminalLook) {
+    return false;
+  }
+  ScopedDictPrefUpdate update(&prefs, kAppearancePref);
+  update->Set(kAppearanceLookKey, look);
+  return true;
 }
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
