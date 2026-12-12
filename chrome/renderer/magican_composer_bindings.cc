@@ -751,8 +751,12 @@ void ComposerBindings::ResolveAccept(v8::Global<v8::Function> reply,
   Call(reply, {}, base::Value(accepted));
 }
 
-void ComposerBindings::OnPageInteraction(const std::string& tab_revision) {
-  Call(listener_, "pageInteraction", base::Value(tab_revision));
+void ComposerBindings::OnPageInteraction(const std::string& tab_revision,
+                                         bool is_scroll) {
+  base::DictValue event;
+  event.Set("tabRevision", tab_revision);
+  event.Set("kind", is_scroll ? "scroll" : "pointer");
+  Call(listener_, "pageInteraction", base::Value(std::move(event)));
 }
 
 void ComposerBindings::OnPanelRoom(mojom::ComposerPanelRoomPtr room) {

@@ -1778,7 +1778,8 @@ void ComposerDocument::DidGetUserInteraction(
     case Type::kMouseDown:
     case Type::kTouchStart:
     case Type::kGestureScrollBegin:
-      client_->OnPageInteraction(tab_revision_.ToString());
+      client_->OnPageInteraction(tab_revision_.ToString(),
+                                 event.GetType() == Type::kGestureScrollBegin);
       break;
     default:
       break;
