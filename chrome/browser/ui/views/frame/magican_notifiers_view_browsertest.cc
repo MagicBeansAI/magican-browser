@@ -208,10 +208,12 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   ASSERT_TRUE(content::ExecJs(contents, R"js(
     magican.notifiers.openAppPath(appPathRevision + 1, '/feed');
     magican.notifiers.openAppPath(appPathRevision, '/settings');
-    magican.notifiers.openAppPath(appPathRevision, '/work?selected=run-1');
+    magican.notifiers.openAppPath(appPathRevision, '/live-work/other');
+    magican.notifiers.openAppPath(appPathRevision, '/live-work?selected=run-1');
   )js"));
   ASSERT_TRUE(base::test::RunUntil([&] { return !destinations.empty(); }));
-  EXPECT_EQ((std::vector{GURL("chrome-untrusted://magican-app/work?selected=run-1")}),
+  EXPECT_EQ((std::vector{
+                GURL("chrome-untrusted://magican-app/live-work?selected=run-1")}),
             destinations);
 }
 #endif

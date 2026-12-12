@@ -59,7 +59,8 @@ GURL NotifierDestination(std::string_view path) {
   }
   const std::string_view route = path.substr(0, path.find_first_of("?#"));
   constexpr std::string_view kDestinations[] = {
-      "/attention", "/coding-runs", "/feed", "/home", "/notes", "/vibe", "/work",
+      "/attention", "/coding-runs", "/feed", "/home", "/live-work", "/notes",
+      "/vibe", "/work",
   };
   if (!std::ranges::contains(kDestinations, route)) {
     return GURL();
