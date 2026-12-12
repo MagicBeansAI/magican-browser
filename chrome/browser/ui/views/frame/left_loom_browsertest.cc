@@ -1190,8 +1190,31 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     return !view->IsLeftLoomRailReserved() && doors_button->GetVisible();
   }));
 
-  // The old toolbar fallback now opens the shared Loom destination list, not
-  // the obsolete separate Doors document.
+  // A live non-Loom panel keeps custody: the old popup is the fallback rather
+  // than navigating that panel and retiring its pending Thread work.
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  const GURL panel_before = coordinator->CommittedPanelUrlForTesting();
+  views::test::ButtonTestApi(doors_button).NotifyDefaultMouseClick();
+  auto* doors = DoorsHost::GetForTesting(browser());
+  ASSERT_TRUE(doors);
+  EXPECT_EQ(coordinator->CommittedPanelUrlForTesting(), panel_before);
+  doors->CloseForTesting();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !DoorsHost::GetForTesting(browser()); }));
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       ToolbarOpensLoomPanelWithoutExistingPanel) {
+  auto* view = browser_view();
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                              "location.replace('#unavailable');"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return !loom()->GetVisible(); }));
+  auto* doors_button = view->GetLocationBarView()->doors_button_for_testing();
+  ASSERT_TRUE(doors_button);
+  ASSERT_TRUE(doors_button->GetVisible());
+
   auto* coordinator = MagicanSidePanelCoordinator::From(browser());
   ASSERT_TRUE(coordinator);
   views::test::ButtonTestApi(doors_button).NotifyDefaultMouseClick();
@@ -1204,7 +1227,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
-                       ShortcutOpensLoomPanelWithoutLeftLoom) {
+                       ShortcutTogglesLoomPanelWithoutLeftLoom) {
   auto* view = browser_view();
   ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
   ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
@@ -1213,7 +1236,8 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
 
   view->SetFocusToLocationBar(/*is_user_initiated=*/true);
   auto* manager = view->GetFocusManager();
-  ASSERT_TRUE(manager->GetFocusedView());
+  auto* origin_focus = manager->GetFocusedView();
+  ASSERT_TRUE(origin_focus);
   auto* coordinator = MagicanSidePanelCoordinator::From(browser());
   ASSERT_TRUE(coordinator);
   EXPECT_TRUE(manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
@@ -1224,11 +1248,39 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
       coordinator->CommittedPanelUrlForTesting()));
   EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
 
-  // Repeating the shortcut keeps the replacement panel rather than reviving
-  // the old popup.
   EXPECT_TRUE(manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
-  EXPECT_EQ(coordinator->CommittedPanelUrlForTesting().path(), "/loom");
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !SidePanelUI::From(browser())->IsSidePanelShowing(); }));
+  EXPECT_EQ(origin_focus, manager->GetFocusedView());
   EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
+}
+
+class DoorsFallbackWithoutCoordinatorBrowserTest : public InProcessBrowserTest {
+ public:
+  DoorsFallbackWithoutCoordinatorBrowserTest() {
+    feature_list_.InitAndDisableFeature(
+        chrome::features::kMagicanNativeAutomation);
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(DoorsFallbackWithoutCoordinatorBrowserTest,
+                       ToolbarKeepsDoorsWhenTheCoordinatorIsUnavailable) {
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser());
+  ASSERT_TRUE(view);
+  auto* button = view->GetLocationBarView()->doors_button_for_testing();
+  ASSERT_TRUE(button);
+  ASSERT_TRUE(button->GetVisible());
+  ASSERT_FALSE(MagicanSidePanelCoordinator::From(browser()));
+
+  views::test::ButtonTestApi(button).NotifyDefaultMouseClick();
+  auto* doors = DoorsHost::GetForTesting(browser());
+  ASSERT_TRUE(doors);
+  doors->CloseForTesting();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !DoorsHost::GetForTesting(browser()); }));
 }
 
 }  // namespace

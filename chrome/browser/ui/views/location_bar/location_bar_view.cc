@@ -2980,9 +2980,11 @@ views::LabelButton* LocationBarView::doors_button_for_testing() const {
 }
 
 void LocationBarView::OnDoorsPressed() {
-  if (auto* coordinator = magican::MagicanSidePanelCoordinator::From(browser_)) {
-    coordinator->FocusLoom();
+  auto* coordinator = magican::MagicanSidePanelCoordinator::From(browser_);
+  if (coordinator && coordinator->FocusLoom()) {
+    return;
   }
+  magican::DoorsHost::Show(browser_);
 }
 
 void LocationBarView::OnThisPagePressed() {

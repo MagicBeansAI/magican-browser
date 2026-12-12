@@ -7053,9 +7053,14 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
       if (auto* page = GetActiveContentsWebView()) {
         page->RequestFocus();
       }
-    } else if (ShouldUseLoomFallback(FocusLeftLoom())) {
-      if (auto* coordinator = MagicanSidePanelCoordinator::From(browser_)) {
-        coordinator->FocusLoom();
+    } else {
+      auto* coordinator = MagicanSidePanelCoordinator::From(browser_);
+      if (coordinator && coordinator->CloseLoom()) {
+        return true;
+      }
+      if (ShouldUseLoomFallback(FocusLeftLoom()) &&
+          (!coordinator || !coordinator->FocusLoom())) {
+        magican::DoorsHost::Show(browser_);
       }
     }
     return true;
