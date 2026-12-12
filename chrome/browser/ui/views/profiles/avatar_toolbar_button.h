@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_PROFILES_AVATAR_TOOLBAR_BUTTON_H_
 #define CHROME_BROWSER_UI_VIEWS_PROFILES_AVATAR_TOOLBAR_BUTTON_H_
 
+#include <stdint.h>
+
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/gtest_prod_util.h"
@@ -84,6 +86,9 @@ class AvatarToolbarButton : public ToolbarButton,
   bool ShouldBlendHighlightColor() const override;
   void AddedToWidget() override;
   void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
+#if BUILDFLAG(IS_MAC)
+  void RefreshWorkspaceIdentity();
+#endif
 
  private:
   // Used by tests to access the private state_manager_ for verification.
@@ -111,6 +116,19 @@ class AvatarToolbarButton : public ToolbarButton,
                          const ui::ColorProvider* color_provider);
   void UpdateAccessibilityLabel();
   void AnnounceInternal(std::u16string text);
+
+#if BUILDFLAG(IS_MAC)
+  void PaintButtonContents(gfx::Canvas* canvas) override;
+  bool ShowWorkspaceIdentity() const;
+  void ClearWorkspaceIdentity();
+  void OnWorkspaceAuthorityChanged(uintptr_t profile_key, bool auth_lost);
+  std::u16string workspace_name_;
+  std::optional<SkColor> workspace_color_;
+  base::RepeatingCallback<bool()> workspace_current_;
+  uint64_t startup_listener_ = 0;
+  uint64_t workspace_refresh_generation_ = 0;
+  bool workspace_refresh_pending_ = false;
+#endif
 
   // views::View:
   gfx::Size CalculatePreferredSize(

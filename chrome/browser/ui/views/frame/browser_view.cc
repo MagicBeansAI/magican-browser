@@ -5550,6 +5550,11 @@ void BrowserView::OnWidgetDestroying(views::Widget* widget) {
 
 void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                             bool active) {
+#if BUILDFLAG(IS_MAC)
+  if (active && toolbar_ && toolbar_->avatar_toolbar_button()) {
+    toolbar_->avatar_toolbar_button()->RefreshWorkspaceIdentity();
+  }
+#endif
   if (!active && left_loom_input_) {
     left_loom_input_->Dismiss(/*restore_focus=*/false);
   }
