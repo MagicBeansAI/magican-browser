@@ -36,6 +36,9 @@ class ReadAnythingEntryPointController {
   static void ShowUI(BrowserWindowInterface* bwi,
                      ReadAnythingOpenTrigger open_trigger);
 
+  // Opens Reading Mode in the active tab without a side-panel fallback.
+  static bool ShowInTab(BrowserWindowInterface* bwi);
+
   // Shows or hides the omnibox entry point. When showing, also tries to show
   // the IPH if show_promo_callback is set, then runs it with the IPH result.
   static void UpdatePageActionVisibility(

@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
@@ -20,8 +21,10 @@
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/scoped_observation.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
@@ -31,7 +34,9 @@
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/reading_list/reading_list_model_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -43,14 +48,19 @@
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "components/reading_list/core/reading_list_entry.h"
+#include "components/reading_list/core/reading_list_model.h"
+#include "components/reading_list/core/reading_list_model_observer.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/vector_icons/vector_icons.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -104,7 +114,9 @@ LeftLoomTag::LeftLoomTag(content::WebContents* contents)
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(LeftLoomTag);
 
-class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
+class LeftLoomWebView : public views::WebView,
+                        public TabStripModelObserver,
+                        public ReadingListModelObserver {
   METADATA_HEADER(LeftLoomWebView, views::WebView)
 
  public:
@@ -398,6 +410,166 @@ class LeftLoomWebView : public views::WebView, public TabStripModelObserver {
     ::Navigate(&params);
   }
 
+  void RunLibraryAction(content::WeakDocumentPtr document, std::string action) {
+    auto* frame = document.AsRenderFrameHostIfValid();
+    if (!frame || !web_contents() ||
+        frame != web_contents()->GetPrimaryMainFrame() ||
+        !IsLoomDocument(frame->GetLastCommittedURL()) ||
+        !browser_->GetProfile()->IsRegularProfile() ||
+        browser_->GetProfile()->IsOffTheRecord()) {
+      return;
+    }
+    if (action == "bookmarks") {
+      chrome::ShowBookmarkManager(&*browser_);
+      return;
+    }
+    if (action == "history") {
+      chrome::ShowHistory(&*browser_);
+      return;
+    }
+
+    auto* model =
+        ReadingListModelFactory::GetForBrowserContext(browser_->GetProfile());
+    if (action == "close-reading-list") {
+      CloseLibrary();
+      return;
+    }
+    if (action == "reading-list") {
+      reading_list_document_ = document;
+      if (model && !reading_list_observation_.IsObserving()) {
+        reading_list_observation_.Observe(model);
+      }
+      PublishReadingList(*frame, model);
+      return;
+    }
+    if (!model || !model->loaded() ||
+        reading_list_document_.AsRenderFrameHostIfValid() != frame) {
+      return;
+    }
+    if (action == "add-current") {
+      auto* contents = browser_->GetTabStripModel()->GetActiveWebContents();
+      if (!contents || contents->GetController().GetPendingEntry()) {
+        return;
+      }
+      const GURL& url = contents->GetLastCommittedURL();
+      if (!url.SchemeIsHTTPOrHTTPS() || !model->IsUrlSupported(url)) {
+        return;
+      }
+      if (!model->GetEntryByURL(url)) {
+        model->AddOrReplaceEntry(
+            url, base::UTF16ToUTF8(contents->GetTitle()),
+            reading_list::EntrySource::ADDED_VIA_CURRENT_APP, std::nullopt,
+            std::nullopt);
+      }
+    } else {
+      const auto command = base::SplitStringPiece(
+          action, "/", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
+      unsigned generation = 0;
+      size_t item = 0;
+      if (command.size() != 3 || !base::StringToUint(command[1], &generation) ||
+          generation != reading_list_revision_ ||
+          !base::StringToSizeT(command[2], &item) ||
+          item >= reading_list_urls_.size()) {
+        return;
+      }
+      const GURL url = reading_list_urls_[item];
+      if (!model->GetEntryByURL(url)) {
+        PublishReadingList(*frame, model);
+        return;
+      }
+      if (command[0] == "read" || command[0] == "unread") {
+        model->SetReadStatusIfExists(url, command[0] == "read");
+      } else if (command[0] == "remove") {
+        model->RemoveEntryByURL(url, FROM_HERE);
+      } else if (command[0] == "open") {
+        content::OpenURLParams params =
+            content::OpenURLParams::CreateBrowserInitiated(
+                url, WindowOpenDisposition::kNewForegroundTab,
+                ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+        browser_->OpenURL(params, {});
+        return;
+      } else {
+        return;
+      }
+    }
+  }
+
+  void CloseLibrary() {
+    reading_list_observation_.Reset();
+    reading_list_document_ = {};
+    reading_list_urls_.clear();
+    ++reading_list_revision_;
+  }
+
+  void RefreshReadingList(const ReadingListModel* model) {
+    if (auto* frame = reading_list_document_.AsRenderFrameHostIfValid();
+        frame && frame->IsActive() && web_contents() &&
+        frame == web_contents()->GetPrimaryMainFrame()) {
+      PublishReadingList(*frame, model);
+    }
+  }
+
+  void ReadingListModelLoaded(const ReadingListModel* model) override {
+    RefreshReadingList(model);
+  }
+
+  void ReadingListDidApplyChanges(ReadingListModel* model) override {
+    if (!model->IsPerformingBatchUpdates()) {
+      RefreshReadingList(model);
+    }
+  }
+
+  void ReadingListModelCompletedBatchUpdates(
+      const ReadingListModel* model) override {
+    RefreshReadingList(model);
+  }
+
+  void ReadingListModelBeingShutdown(const ReadingListModel* model) override {
+    CloseLibrary();
+  }
+
+  void PublishReadingList(content::RenderFrameHost& frame,
+                          const ReadingListModel* model) {
+    reading_list_urls_.clear();
+    ++reading_list_revision_;
+    const bool ready = model && model->loaded();
+    base::ListValue rows;
+    if (ready) {
+      for (const auto& url : model->GetKeys()) {
+        auto entry = model->GetEntryByURL(url);
+        if (!entry || !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
+            url.has_password()) {
+          continue;
+        }
+        rows.Append(
+            base::DictValue()
+                .Set("index", static_cast<int>(reading_list_urls_.size()))
+                .Set("title", entry->Title())
+                .Set("read", entry->IsRead()));
+        reading_list_urls_.push_back(url);
+      }
+    }
+    auto json = base::WriteJson(
+        base::DictValue()
+            .Set("revision", static_cast<double>(reading_list_revision_))
+            .Set("ready", ready)
+            .Set("items", std::move(rows)));
+    if (!json) {
+      return;
+    }
+    const std::u16string source =
+        u"document.documentElement.dataset.magicanReadingList=" +
+        base::UTF8ToUTF16(base::GetQuotedJSONString(*json)) +
+        u";window.dispatchEvent(new Event('magican-loom-reading-list'));";
+    frame.ExecuteJavaScriptInIsolatedWorld(source, {},
+                                           ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  }
+
+  uint32_t reading_list_revision_ = 0;
+  content::WeakDocumentPtr reading_list_document_;
+  std::vector<GURL> reading_list_urls_;
+  base::ScopedObservation<ReadingListModel, ReadingListModelObserver>
+      reading_list_observation_{this};
   const raw_ref<BrowserWindowInterface> browser_;
   base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event_;
   std::optional<bool> document_docked_;
@@ -538,6 +710,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
     return;
   }
   if (handle->IsErrorPage() || !IsLoomDocument(handle->GetURL())) {
+    CloseLibrary();
     document_docked_.reset();
     published_presentation_.reset();
     StopLoading();
@@ -547,6 +720,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   }
   PublishActiveAppSoon();
   if (!handle->IsSameDocument()) {
+    CloseLibrary();
     published_finished_tabs_.clear();
     document_docked_.reset();
     published_presentation_.reset();
@@ -554,6 +728,22 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
     return;
   }
   std::string_view fragment = handle->GetURL().ref();
+  if (fragment.starts_with("library/")) {
+    fragment.remove_prefix(sizeof("library/") - 1);
+    if (fragment.ends_with("-again")) {
+      fragment.remove_suffix(6);
+    }
+    auto* frame = handle->GetRenderFrameHost();
+    if (fragment.size() <= 96 && frame &&
+        (handle->HasUserGesture() || frame->HasTransientUserActivation())) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(&LeftLoomWebView::RunLibraryAction,
+                         weak_factory_.GetWeakPtr(),
+                         frame->GetWeakDocumentPtr(), std::string(fragment)));
+    }
+    return;
+  }
   if (fragment.starts_with("finished-tab/")) {
     fragment.remove_prefix(sizeof("finished-tab/") - 1);
     if (fragment.ends_with("-again")) {

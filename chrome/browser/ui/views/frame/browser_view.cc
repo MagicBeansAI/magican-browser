@@ -185,6 +185,7 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/ui/read_anything/read_anything_entry_point_controller.h"
 #include "chrome/browser/ui/views/frame/composer_bar_view.h"
 #include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 #include "chrome/browser/ui/views/frame/magican_selection_controls.h"
@@ -1308,6 +1309,19 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
       base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
     notifiers_ = AddChildView(
         std::make_unique<magican::MagicanNotifiersView>(GetProfile()));
+    notifiers_->SetOpenReaderCallback(base::BindRepeating(
+        [](base::WeakPtr<BrowserView> view) {
+          if (!view || !view->GetWidget() || !view->GetWidget()->IsActive()) {
+            return false;
+          }
+          auto* contents = view->GetActiveWebContents();
+          return contents &&
+                 contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+                 !contents->GetController().GetPendingEntry() &&
+                 read_anything::ReadAnythingEntryPointController::ShowInTab(
+                     view->browser());
+        },
+        weak_ptr_factory_.GetWeakPtr()));
   }
 #endif
 

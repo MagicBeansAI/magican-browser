@@ -277,6 +277,14 @@ void ReadAnythingEntryPointController::ShowUI(
 }
 
 // static
+bool ReadAnythingEntryPointController::ShowInTab(BrowserWindowInterface* bwi) {
+  auto* tab = bwi ? bwi->GetActiveTabInterface() : nullptr;
+  auto* controller = tab ? ReadAnythingController::From(tab) : nullptr;
+  return controller && controller->ShowInTab(
+                           base::PassKey<ReadAnythingEntryPointController>());
+}
+
+// static
 void ReadAnythingEntryPointController::ToggleUI(
     BrowserWindowInterface* bwi,
     ReadAnythingOpenTrigger open_trigger) {
