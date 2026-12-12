@@ -33,38 +33,13 @@
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/profiles/profile_window.h"
 #include "chrome/browser/profiles/profiles_state.h"
-#include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/ui_base_types.mojom.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/layout/box_layout.h"
-#include "url/gurl.h"
-
-namespace {
-
-enum class WorkspaceMenuPage { kCreate, kYou, kDevices };
-
-void OpenWorkspaceMenuPage(BrowserWindowInterface& browser,
-                           WorkspaceMenuPage page) {
-  const char* target = nullptr;
-  switch (page) {
-    case WorkspaceMenuPage::kCreate:
-      target = "magican://settings#new-workspace";
-      break;
-    case WorkspaceMenuPage::kYou:
-      target = "magican://settings#you";
-      break;
-    case WorkspaceMenuPage::kDevices:
-      target = "magican://settings#devices-sync";
-      break;
-  }
-  chrome::AddSelectedTabWithURL(&browser, GURL(target),
-                                ui::PAGE_TRANSITION_AUTO_BOOKMARK);
-}
-
-}  // namespace
 #endif  // BUILDFLAG(IS_MAC)
 
 ProfileMenuCoordinator::~ProfileMenuCoordinator() {
@@ -160,23 +135,24 @@ void ProfileMenuCoordinator::Show(
                   }
                 }
               }
-              auto add_page = [&](std::u16string label,
-                                  WorkspaceMenuPage page) {
+              using SettingsSection = chrome::MagicanWorkspaceSettingsSection;
+              auto add_page = [&](std::u16string label, SettingsSection page) {
                 add_button(std::move(label),
                            base::BindRepeating(
                                [](base::WeakPtr<BrowserWindowInterface> window,
-                                  WorkspaceMenuPage page) {
+                                  SettingsSection page) {
                                  if (window) {
-                                   OpenWorkspaceMenuPage(*window, page);
+                                   chrome::ShowMagicanWorkspaceSettings(
+                                       window.get(), page);
                                  }
                                },
                                window, page));
               };
               if (roster) {
-                add_page(u"New workspace…", WorkspaceMenuPage::kCreate);
+                add_page(u"New workspace…", SettingsSection::kCreate);
               }
-              add_page(u"You · settings", WorkspaceMenuPage::kYou);
-              add_page(u"Devices & sync", WorkspaceMenuPage::kDevices);
+              add_page(u"You · settings", SettingsSection::kYou);
+              add_page(u"Devices & sync", SettingsSection::kDevices);
               if (profiles::IsGuestModeEnabled(*browser->GetProfile())) {
                 add_button(u"Guest window", base::BindRepeating([] {
                              profiles::SwitchToGuestProfile();

@@ -89,8 +89,7 @@ if (is_win || is_mac || is_linux || is_chromeos) {
       deps += [
         ":magican_workspace_switcher",
         "//chrome/browser/profiles:profile_util",
-        "//chrome/browser/ui:browser_tabstrip",
-        "//url",
+        "//chrome/browser/ui:chrome_pages",
       ]
     }
     if (!is_chromeos) {

@@ -276,6 +276,39 @@ IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
   )"));
 }
 
+IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
+                       WorkspaceSectionsReuseTheInvokingWindowsSettings) {
+  UseUiOverride();
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/settings?old=1#other")));
+  auto* tabs = browser()->tab_strip_model();
+  auto* settings = Tab();
+  const int count = tabs->count();
+
+  content::TestNavigationObserver devices_nav(settings);
+  devices_nav.set_wait_event(
+      content::TestNavigationObserver::WaitEvent::kNavigationFinished);
+  chrome::ShowMagicanWorkspaceSettings(
+      browser(), chrome::MagicanWorkspaceSettingsSection::kDevices);
+  devices_nav.Wait();
+  ASSERT_TRUE(devices_nav.last_navigation_succeeded());
+  EXPECT_EQ(count, tabs->count());
+  EXPECT_EQ(settings, Tab());
+  EXPECT_EQ("#devices-sync", content::EvalJs(settings, "location.hash"));
+  EXPECT_EQ("", content::EvalJs(settings, "location.search"));
+
+  content::TestNavigationObserver you_nav(settings);
+  you_nav.set_wait_event(
+      content::TestNavigationObserver::WaitEvent::kNavigationFinished);
+  chrome::ShowMagicanWorkspaceSettings(
+      browser(), chrome::MagicanWorkspaceSettingsSection::kYou);
+  you_nav.Wait();
+  ASSERT_TRUE(you_nav.last_navigation_succeeded());
+  EXPECT_EQ(count, tabs->count());
+  EXPECT_EQ(settings, Tab());
+  EXPECT_EQ("#you", content::EvalJs(settings, "location.hash"));
+}
+
 // Settings must open beside Feed. A later call must reuse the settings tab
 // even when that tab carries a query.
 // GetLastCommittedURL() is the virtual URL (magican://feed). The loaded
