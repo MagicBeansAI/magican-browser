@@ -9,12 +9,12 @@
 #include "base/check.h"
 #include "base/json/json_reader.h"
 #include "base/strings/strcat.h"
+#include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
@@ -27,30 +27,29 @@
 namespace magican {
 namespace {
 
-bool MatchesProject(const GURL& url, std::string_view project_id) {
-  std::string target;
-  return chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/vibe" &&
-         net::GetValueForKeyInQuery(url, "project", &target) &&
-         target == project_id;
-}
-
-int FindProject(TabStripModel& tabs, std::string_view project_id) {
+int FindProject(TabStripModel& tabs,
+                const startup::WorkspaceWindowSession& session,
+                std::string_view project_id) {
   for (int index = 0; index < tabs.count(); ++index) {
     auto* contents = tabs.GetWebContentsAt(index);
     if (!contents || contents->IsBeingDestroyed()) {
       continue;
     }
     auto* pending = contents->GetController().GetPendingEntry();
+    if (startup::IsVibeDevGoExcursion(*contents, session, project_id)) {
+      return index;
+    }
     if (pending) {
       // Browser navigation inserts the tab before it commits. Include it in
       // lookup so that the next explicit open can reuse the same tab.
-      if (MatchesProject(pending->GetURL(), project_id)) {
+      if (startup::IsVibeDevProjectUrl(pending->GetURL(), project_id)) {
         return index;
       }
       continue;
     }
     if (!contents->GetPrimaryMainFrame()->IsErrorDocument() &&
-        MatchesProject(contents->GetLastCommittedURL(), project_id)) {
+        startup::IsVibeDevProjectUrl(contents->GetLastCommittedURL(),
+                                     project_id)) {
       return index;
     }
   }
@@ -111,7 +110,8 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
   GlobalBrowserCollection::GetInstance()->ForEach(
       [&](BrowserWindowInterface* candidate) {
         if (SharesProjectScope(*candidate, source, session)) {
-          index = FindProject(*candidate->GetTabStripModel(), project_id);
+          index =
+              FindProject(*candidate->GetTabStripModel(), session, project_id);
           if (index != TabStripModel::kNoTab) {
             owner = candidate;
             return false;
@@ -121,11 +121,7 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
       },
       BrowserCollection::Order::kCreation);
   if (!owner) {
-    GURL url(base::StrCat(
-        {chrome::kPackagedMagicanUiOrigin, "/vibe?project=", project_id}));
-    if (!task_id.empty()) {
-      url = net::AppendQueryParameter(url, "task", task_id);
-    }
+    const GURL url = startup::VibeDevProjectUrl(project_id, task_id);
     auto* contents = chrome::AddSelectedTabWithURL(
         &source, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
     if (!contents) {
@@ -136,14 +132,23 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
     if (index == TabStripModel::kNoTab) {
       return false;
     }
+  }
+  auto* tabs = owner->GetTabStripModel();
+  auto* contents = tabs->GetWebContentsAt(index);
+  const bool away =
+      startup::IsVibeDevGoExcursion(*contents, session, project_id);
+  if (away) {
+    if (!startup::ReturnToVerifiedVibeDevTab(*contents, session, project_id,
+                                             task_id)) {
+      return false;
+    }
   } else if (!task_id.empty()) {
-    auto& controller =
-        owner->GetTabStripModel()->GetWebContentsAt(index)->GetController();
+    auto& controller = contents->GetController();
     const auto* entry = controller.GetPendingEntry();
     if (!entry) {
       entry = controller.GetLastCommittedEntry();
     }
-    DCHECK(entry && MatchesProject(entry->GetURL(), project_id));
+    DCHECK(entry && startup::IsVibeDevProjectUrl(entry->GetURL(), project_id));
     // Keep the Studio variant and other selectors when changing just the run.
     const GURL target =
         net::AppendOrReplaceQueryParameter(entry->GetURL(), "task", task_id);
@@ -153,7 +158,7 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
       controller.LoadURLWithParams(params);
     }
   }
-  auto* tabs = owner->GetTabStripModel();
+  startup::BindVerifiedVibeDevTab(*contents, session, project_id);
   index = tabs->SetTabPinned(index, true);
   tabs->ActivateTabAt(index);
   owner->GetWindow()->Show();

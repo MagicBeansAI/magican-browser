@@ -43,6 +43,9 @@ source_set("composer") {
     "//url",
   ]
   if (is_mac) {
-    deps += [ "//chrome/browser/magican/theme:preview" ]
+    deps += [
+      "//chrome/browser/magican/startup",
+      "//chrome/browser/magican/theme:preview",
+    ]
   }
 }
