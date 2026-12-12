@@ -203,6 +203,13 @@ void TrackVibeDevGo(content::NavigationHandle& navigation,
   }
 }
 
+bool IsVerifiedVibeDevTab(content::WebContents& contents,
+                          const WorkspaceWindowSession& session,
+                          std::string_view project) {
+  const auto* history = VibeDevTabHistory::FromWebContents(&contents);
+  return history && history->Matches(session, project);
+}
+
 bool IsVibeDevGoExcursion(content::WebContents& contents,
                           const WorkspaceWindowSession& session,
                           std::string_view project) {
