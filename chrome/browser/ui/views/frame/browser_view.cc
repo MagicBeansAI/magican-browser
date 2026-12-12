@@ -91,6 +91,7 @@
 #include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
@@ -233,6 +234,7 @@
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #endif
 #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
@@ -1324,6 +1326,25 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
                  !contents->GetController().GetPendingEntry() &&
                  read_anything::ReadAnythingEntryPointController::ShowInTab(
                      view->browser());
+        },
+        weak_ptr_factory_.GetWeakPtr()));
+    notifiers_->SetOpenAppPathCallback(base::BindRepeating(
+        [](base::WeakPtr<BrowserView> view, const GURL& destination) {
+          if (!view || !view->GetWidget() || !view->GetWidget()->IsActive() ||
+              view->browser()->IsDeleteScheduled()) {
+            return false;
+          }
+#if BUILDFLAG(IS_MAC)
+          // Detached Notifiers cannot borrow the profile session from a scoped
+          // workspace window. Wait for its document custody to be attached.
+          if (magican::startup::RequiresWorkspaceWindowSession(
+                  *view->browser())) {
+            return false;
+          }
+#endif
+          return chrome::AddSelectedTabWithURL(view->browser(), destination,
+                                               ui::PAGE_TRANSITION_LINK) !=
+                 nullptr;
         },
         weak_ptr_factory_.GetWeakPtr()));
     notifiers_->SetOpenPageInfoCallback(base::BindRepeating(
