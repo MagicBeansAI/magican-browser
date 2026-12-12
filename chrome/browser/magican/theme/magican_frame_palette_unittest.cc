@@ -120,19 +120,25 @@ TEST(MagicanFramePalette, ChromeRolesReachContrastInEveryAppearance) {
 }
 
 TEST(MagicanFramePalette, NativeInteractiveAccentsReserveDriverHues) {
-  for (const auto* id : {"retro-16bit", "mario-8bit-dark", "mixtape-dark"}) {
-    SCOPED_TRACE(id);
-    const auto* baked = FindFramePalette(id);
-    ASSERT_TRUE(baked);
-    const FramePalette native = GetNativeFramePalette(*baked);
-    EXPECT_NE(native.accent, baked->accent);
-    EXPECT_EQ(native.accent, native.accent_ink);
-    EXPECT_EQ(native.text, baked->text);
-    EXPECT_EQ(native.surface, baked->surface);
+  ASSERT_EQ(AllFramePalettes().size(), 24u);
+  for (const FramePalette& baked : AllFramePalettes()) {
+    SCOPED_TRACE(baked.id);
+    const FramePalette native = GetNativeFramePalette(baked);
+    for (const auto color : {native.accent, native.accent_ink}) {
+      SCOPED_TRACE(color);
+      color_utils::HSL role;
+      color_utils::SkColorToHSL(color, &role);
+      if (role.s < 0.2) {
+        continue;
+      }
+      for (const auto& driver : kDriverSwatches) {
+        color_utils::HSL swatch;
+        color_utils::SkColorToHSL(driver.hue, &swatch);
+        const double degrees = 360.0 * std::abs(role.h - swatch.h);
+        EXPECT_GT(std::min(degrees, 360.0 - degrees), 18.0);
+      }
+    }
   }
-  const auto* sorbet = FindFramePalette("sorbet");
-  ASSERT_TRUE(sorbet);
-  EXPECT_EQ(GetNativeFramePalette(*sorbet).accent, sorbet->accent);
 }
 
 TEST(MagicanFramePalette, StrongThemesKeepTheirPaperAndAccent) {
