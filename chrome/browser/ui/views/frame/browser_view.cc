@@ -235,6 +235,7 @@
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #endif
 #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
@@ -4573,6 +4574,14 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
 
   ui::Accelerator accelerator =
       ui::GetAcceleratorFromNativeWebKeyboardEvent(event);
+
+#if BUILDFLAG(IS_MAC)
+  if (event.GetType() == blink::WebInputEvent::Type::kRawKeyDown &&
+      magican::startup::ShouldYieldVibeDevTerminalShortcut(*browser_,
+                                                           accelerator)) {
+    return content::KeyboardEventProcessingResult::NOT_HANDLED_IS_SHORTCUT;
+  }
+#endif
 
   // What we have to do here is as follows:
   // - If the |browser_| is for an app, do nothing.

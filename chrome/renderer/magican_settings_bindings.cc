@@ -38,7 +38,7 @@ constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate) => {
+  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, terminalHost, terminalOnly) => {
     if (workspaceMenu) {
       return Object.freeze({
         workspaceMenuSnapshot: () => invoke('workspaceMenuSnapshot', {}),
@@ -46,7 +46,10 @@ constexpr char kCreateBridge[] = R"js(
         workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),
       });
     }
+    const vibeTerminalFocus = focused => invoke('vibeTerminalFocus', {focused});
+    if (terminalOnly) return Object.freeze({vibeTerminalFocus});
     function withStartup(host) {
+      if (terminalHost) host.vibeTerminalFocus = vibeTerminalFocus;
       if (authRetirement) host.authRetirement = authRetirement;
       if (feedFirst) host.feedFirst = feedFirst;
       if (welcomeCandidate) host.openSetupWindow = () => invoke('openSetupWindow', {});
@@ -185,8 +188,11 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   const bool workspace_candidate =
       base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
       chrome::IsPackagedMagicanUiUrl(url);
+  const bool terminal_candidate =
+      base::FeatureList::IsEnabled(chrome::features::kMagicanVibeDevTerminalKeys) &&
+      chrome::IsPackagedMagicanUiUrl(url) && path == "/vibe";
   if (!server_candidate && !setup_candidate && !workspace_candidate &&
-      !chrome::IsMagicanDropBridgeUrl(url)) {
+      !terminal_candidate && !chrome::IsMagicanDropBridgeUrl(url)) {
     return;
   }
 #else
@@ -279,6 +285,11 @@ void SettingsBindings::Install(bool admitted) {
   const bool workspace_candidate =
       base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
       chrome::IsPackagedMagicanUiUrl(url);
+  const bool terminal_host =
+      base::FeatureList::IsEnabled(chrome::features::kMagicanVibeDevTerminalKeys) &&
+      chrome::IsPackagedMagicanUiUrl(url);
+  const bool terminal_only =
+      terminal_host && url.path() == "/vibe" && !workspace_candidate;
 #else
   // The Linux Mojo endpoint only admits Drop. Moving through packaged
   // routes must never turn that admission into the Settings API.
@@ -286,15 +297,19 @@ void SettingsBindings::Install(bool admitted) {
   const bool workspace_candidate = false;
   const bool workspace_menu = false;
   const bool welcome_candidate = false;
+  const bool terminal_host = false;
+  const bool terminal_only = false;
 #endif
-  std::array<v8::Local<v8::Value>, 7> args = {
+  std::array<v8::Local<v8::Value>, 9> args = {
       native,
       v8::Boolean::New(isolate, drop_only),
       feed_first,
       auth_retirement,
       v8::Boolean::New(isolate, workspace_candidate),
       v8::Boolean::New(isolate, workspace_menu),
-      v8::Boolean::New(isolate, welcome_candidate)};
+      v8::Boolean::New(isolate, welcome_candidate),
+      v8::Boolean::New(isolate, terminal_host),
+      v8::Boolean::New(isolate, terminal_only)};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())

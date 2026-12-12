@@ -188,8 +188,9 @@ class ServerSettingsDocument final
       return;
     }
 #if BUILDFLAG(IS_MAC)
-    if (GetDocumentSurface(render_frame_host()) ==
-        SettingsSurface::kWorkspaceMenu) {
+    const auto surface = GetDocumentSurface(render_frame_host());
+    if (surface == SettingsSurface::kWorkspaceMenu ||
+        surface == SettingsSurface::kVibeDevTerminal) {
       FinishProbe(std::move(reply), true);
       return;
     }
