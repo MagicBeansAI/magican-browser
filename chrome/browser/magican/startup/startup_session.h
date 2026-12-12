@@ -175,6 +175,10 @@ class StartupSession {
   enum class AcquisitionState { kIdle, kConnecting, kSignIn, kRetry };
   AcquisitionState acquisition_state(uintptr_t profile_key) const;
   void SetAcquisitionState(uintptr_t profile_key, AcquisitionState state);
+  void SetConnectionRetry(uintptr_t profile_key,
+                          uint64_t attempt_id,
+                          int number,
+                          int limit);
   void FenceNativeCredentials(uintptr_t profile_key);
   bool MatchesProfile(uintptr_t profile_key, std::string_view stable_id) const;
   void RequireNativeCustody(uintptr_t profile_key);
@@ -305,6 +309,8 @@ class StartupSession {
     bool saw_key = false;
     bool local_error = false;
     AcquisitionState acquisition = AcquisitionState::kIdle;
+    int connection_retry_number = 0;
+    int connection_retry_limit = 0;
     bool requires_native_custody = false;
     std::optional<uint64_t> native_route_revision;
     bool exchange_in_flight = false;

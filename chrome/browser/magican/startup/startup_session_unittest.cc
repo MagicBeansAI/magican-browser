@@ -449,6 +449,27 @@ TEST_F(FeedFirstSessionTest, RetryChecksGenerationAndDocument) {
   EXPECT_FALSE(session_->Retry(Doc(), true, session_->generation_for_testing(kProfile)));
 }
 
+TEST_F(FeedFirstSessionTest, ConnectionRetryOnlyForCurrentPackagedAcquisition) {
+  session_->RequireNativeCustody(kProfile);
+  ASSERT_TRUE(session_->TryStartNativeAcquisition(kProfile));
+  const uint64_t attempt = session_->exchange_attempt_id(kProfile);
+  session_->SetConnectionRetry(kProfile, attempt - 1, 1, 5);
+  EXPECT_EQ(Context().find("connectionRetry"), std::string::npos);
+  session_->SetConnectionRetry(kProfile, attempt, 2, 5);
+  auto context = base::JSONReader::ReadDict(Context(), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(context);
+  const auto* retry = context->FindDict("connectionRetry");
+  ASSERT_TRUE(retry);
+  EXPECT_EQ(retry->FindInt("number"), 2);
+  EXPECT_EQ(retry->FindInt("limit"), 5);
+  EXPECT_EQ(Context(Doc("/home", "http://localhost:3002"))
+                .find("connectionRetry"),
+            std::string::npos);
+  session_->SetAcquisitionState(kProfile,
+                                StartupSession::AcquisitionState::kRetry);
+  EXPECT_EQ(Context().find("connectionRetry"), std::string::npos);
+}
+
 TEST_F(FeedFirstSessionTest, KeyRotationSettlesConnectingBeforeTheAttemptMoves) {
   using State = StartupSession::AcquisitionState;
   session_->RequireNativeCustody(kProfile);
