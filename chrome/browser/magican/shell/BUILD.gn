@@ -187,6 +187,7 @@ source_set("shell") {
     "//chrome/browser/magican/composer",
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/host",
+    "//chrome/browser/magican/theme:motion",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/prefs",
     "//chrome/browser/profiles:profile_manager",

@@ -886,6 +886,7 @@ source_set("browser_view") {
     "//chrome/browser/feature_engagement",
     "//chrome/browser/glic/public:features",
     "//chrome/browser/headless",
+    "//chrome/browser/magican/theme:motion",
     "//chrome/browser/profiles",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
