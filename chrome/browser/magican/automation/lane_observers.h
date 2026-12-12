@@ -243,6 +243,11 @@ class LaneObservers {
   // subscription just stops.
   base::CallbackListSubscription AddPendingItemObserver(
       base::RepeatingClosure callback);
+  // What a "needs you" surface shows of a status: its attention item, only
+  // while the run waits on the user (waiting_user) or sits on a paused
+  // escalation. Both rows carry the engine's current id; any other status, or a
+  // missing id, shows nothing.
+  static std::optional<std::string> ShownPendingItem(const LaneStatus* status);
 
   void NotifyLaneRevoked(const std::string& lane);
   void NotifyLaneRunOpened(const std::string& lane);

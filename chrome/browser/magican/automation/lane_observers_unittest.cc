@@ -130,6 +130,14 @@ TEST(MagicanLaneObserversTest, PendingItemObserverHearsOnlyShownChanges) {
   observers.SetStatus(status(LaneRunStatus::kRunning, std::nullopt));
   observers.SetStatus(status(LaneRunStatus::kRunning, "item-1"));
   EXPECT_EQ(heard, 0);
+  // A paused escalation carries the engine's current id and is shown too.
+  observers.SetStatus(status(LaneRunStatus::kPaused, "item-p"));
+  EXPECT_EQ(heard, 1);
+  EXPECT_EQ(LaneObservers::ShownPendingItem(observers.GetStatus("a")),
+            std::optional<std::string>("item-p"));
+  observers.ClearStatus("a");
+  EXPECT_EQ(heard, 2);
+  heard = 0;
   // Waiting with an item appears, a new item replaces it, the same one is quiet.
   observers.SetStatus(status(LaneRunStatus::kWaitingUser, "item-1"));
   EXPECT_EQ(heard, 1);
