@@ -761,6 +761,9 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
     CloseLibrary();
     document_dock_state_.reset();
     published_presentation_.reset();
+    // The next Loom document starts without the attribute, so what was
+    // written to this one must be written again.
+    published_needs_you_tabs_.clear();
     StopLoading();
     SetDocumentVisible(false);
     on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
@@ -770,6 +773,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   if (!handle->IsSameDocument()) {
     CloseLibrary();
     published_finished_tabs_.clear();
+    published_needs_you_tabs_.clear();
     document_dock_state_.reset();
     published_presentation_.reset();
     BeginLoading();
@@ -892,6 +896,7 @@ void LeftLoomWebView::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
   document_dock_state_.reset();
   published_presentation_.reset();
+  published_needs_you_tabs_.clear();
   StopLoading();
   SetDocumentVisible(false);
   on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
