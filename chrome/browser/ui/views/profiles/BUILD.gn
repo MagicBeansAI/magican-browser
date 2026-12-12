@@ -357,6 +357,14 @@ if (toolkit_views) {
       "//ui/native_theme",
       "//ui/views",
     ]
+    if (is_mac) {
+      deps += [
+        ":magican_workspace_switcher",
+        "//cc/paint",
+        "//chrome/browser/magican/startup",
+        "//chrome/common:magican_features",
+      ]
+    }
   }
 
   source_set("avatar_toolbar_button_browser_tests") {

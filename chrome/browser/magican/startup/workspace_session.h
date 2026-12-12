@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/memory/ref_counted.h"
 #include "base/types/expected.h"
@@ -70,6 +71,15 @@ struct WorkspaceMenuCreation {
 // later activation to the row the engine actually created.
 WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
                                               std::string body);
+
+// UI sequence. This is an invalidation only. Observers re-read their own
+// authenticated roster and never apply metadata from the notifying document.
+using WorkspaceMetadataObserver =
+    base::RepeatingCallback<void(const base::FilePath&, std::string_view)>;
+base::CallbackListSubscription ObserveWorkspaceMetadata(
+    WorkspaceMetadataObserver observer);
+void NotifyWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
+                                    std::string_view workspace);
 
 class WorkspaceWindowSession
     : public base::RefCountedThreadSafe<WorkspaceWindowSession> {

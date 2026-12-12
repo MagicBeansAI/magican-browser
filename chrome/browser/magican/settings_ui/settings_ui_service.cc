@@ -2314,6 +2314,42 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
                           std::string_view name,
                           base::DictValue args,
                           SettingsReply reply) {
+  if (name == "workspaceMetadataChanged") {
+    const auto& url = frame.GetLastCommittedURL();
+    const auto* workspace = args.FindString("workspace");
+    if (!GetSettingsSurface(frame) ||
+        !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) ||
+        !chrome::IsPackagedMagicanUiUrl(url) || !frame.GetWebUI() ||
+        (url.path() != "/settings" && url.path() != "/settings/") ||
+        args.size() != 1 || !workspace || workspace->empty() ||
+        workspace->size() > 32 ||
+        !std::ranges::all_of(*workspace, [](char c) {
+          return base::IsAsciiLower(c) || base::IsAsciiDigit(c) || c == '_' ||
+                 c == '-';
+        })) {
+      std::move(reply).Run(SettingsUiError(kUnavailable));
+      return;
+    }
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    auto* window =
+        GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+    if (!window || window->IsDeleteScheduled() ||
+        window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+        contents->GetController().GetPendingEntry()) {
+      std::move(reply).Run(SettingsUiError(kUnavailable));
+      return;
+    }
+    const auto session = startup::WorkspaceSessionForWindow(*window);
+    if (!session && startup::RequiresWorkspaceWindowSession(*window)) {
+      std::move(reply).Run(SettingsUiError(kUnavailable));
+      return;
+    }
+    const auto& path = session ? session->roster().login_owner.path
+                               : window->GetProfile()->GetPath();
+    startup::NotifyWorkspaceMetadataChanged(path, *workspace);
+    std::move(reply).Run(base::DictValue().Set("ok", true));
+    return;
+  }
   const auto surface = GetSettingsSurface(frame);
   if (!surface) {
     std::move(reply).Run(SettingsUiError(kUnavailable));

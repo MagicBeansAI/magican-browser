@@ -58,6 +58,8 @@ constexpr char kCreateBridge[] = R"js(
           invoke('feedReplyConversation', {sessionId}).then(reply => reply.ok === true);
       }
       if (workspaceCandidate) {
+        host.workspaceMetadataChanged = workspace =>
+          invoke('workspaceMetadataChanged', {workspace});
         host.workspaceIdentity = () => invoke('workspaceIdentity', {});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
         host.sync = Object.freeze({

@@ -95,6 +95,14 @@ auto& WindowSessions() {
   return *map;
 }
 
+auto& WorkspaceMetadataObservers() {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  static base::NoDestructor<
+      base::RepeatingCallbackList<void(const base::FilePath&, std::string_view)>>
+      observers;
+  return *observers;
+}
+
 void RevokeOnWorker(CustodySession session) {
   auto transport =
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
@@ -102,6 +110,16 @@ void RevokeOnWorker(CustodySession session) {
 }
 
 }  // namespace
+
+base::CallbackListSubscription ObserveWorkspaceMetadata(
+    WorkspaceMetadataObserver observer) {
+  return WorkspaceMetadataObservers().Add(std::move(observer));
+}
+
+void NotifyWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
+                                    std::string_view workspace) {
+  WorkspaceMetadataObservers().Notify(login_profile_path, workspace);
+}
 
 std::optional<WorkspaceRoster> ReadWorkspaceRoster(CustodyOwner login_owner,
                                                    CustodyTicket ticket) {
