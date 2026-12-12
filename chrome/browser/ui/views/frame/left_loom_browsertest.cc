@@ -305,6 +305,28 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       TabsStayBelowToolbarWhenLoomBecomesUnavailable) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  auto* view = browser_view();
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  auto* controller = tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(controller);
+  controller->SetVerticalTabsEnabled(true);
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  auto* strip = view->vertical_tab_strip_region_view_for_testing();
+  ASSERT_TRUE(strip);
+  ASSERT_TRUE(strip->GetVisible());
+
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                              "location.replace('#unavailable');"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return !loom()->GetVisible(); }));
+  EXPECT_TRUE(strip->GetVisible());
+  EXPECT_EQ(view->toolbar()->GetBoundsInScreen().bottom(),
+            strip->GetBoundsInScreen().y());
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
                        LoomAlignsWithVerticalTabsAndInsetsToolbar) {
   gfx::ScopedAnimationDurationScaleMode disable(
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);

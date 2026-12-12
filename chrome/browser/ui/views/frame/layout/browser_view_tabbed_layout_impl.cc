@@ -1270,37 +1270,51 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     params.SetTop(top_container_layout.bounds.bottom());
   }
 
+  const auto* top_container = layout.GetLayoutFor(views().top_container);
+  const auto* toolbar =
+      top_container ? top_container->GetLayoutFor(views().toolbar) : nullptr;
+  const std::optional<int> toolbar_bottom =
+      toolbar && !toolbar->bounds.IsEmpty()
+          ? std::make_optional(top_container->bounds.y() +
+                               toolbar->bounds.bottom())
+          : std::nullopt;
+  const bool companion = layout_data_->has_companion_loom();
+  const bool align_tabs =
+      toolbar_bottom && !vertical_tab_strip_bounds.IsEmpty() &&
+      (companion ||
+       (views().left_loom_coordinator &&
+        layout_data_->window_state != WindowState::kFullscreen &&
+        !layout_data_->organizer_panel_animation.blend_with_vertical_tabs));
+  if (align_tabs) {
+    // This uses the toolbar in the same layout pass, even when the Loom
+    // has no reservation. The tabs no longer rise when the Loom disappears.
+    const int top =
+        std::clamp(*toolbar_bottom, browser_params.visual_client_area.y(),
+                   vertical_tab_strip_bounds.bottom());
+    vertical_tab_strip_bounds.set_height(vertical_tab_strip_bounds.bottom() -
+                                         top);
+    vertical_tab_strip_bounds.set_y(top);
+    layout.children.at(views().vertical_tab_strip_region_view.get()).bounds =
+        vertical_tab_strip_bounds;
+    if (!companion &&
+        IsParentedTo(views().vertical_tab_strip_top_corner,
+                     views().browser_view)) {
+      // This corner joins a rail that touches the top of the frame.
+      layout.children.at(views().vertical_tab_strip_top_corner.get()).visible =
+          false;
+    }
+  }
+
   // Keep the resize target and optional footer on the same rail bounds.
   if (IsParentedTo(views().left_loom_rail, views().browser_view)) {
     gfx::Rect area =
         loom_beside_toolbar ? loom_column : params.visual_client_area;
-    const auto* top_container = layout.GetLayoutFor(views().top_container);
-    const auto* toolbar =
-        top_container ? top_container->GetLayoutFor(views().toolbar) : nullptr;
-    if (toolbar && !toolbar->bounds.IsEmpty()) {
-      // Both rectangles are from this layout pass. Widget bounds still hold
-      // the last frame, which may have used a different toolbar position.
-      const int toolbar_bottom =
-          top_container->bounds.y() + toolbar->bounds.bottom();
-      if (layout_data_->has_companion_loom() &&
-          !vertical_tab_strip_bounds.IsEmpty()) {
-        // The final toolbar bounds account for side panels and caption
-        // exclusions. Use their bottom for both rails.
-        const int top =
-            std::clamp(toolbar_bottom, browser_params.visual_client_area.y(),
-                       vertical_tab_strip_bounds.bottom());
-        vertical_tab_strip_bounds.set_height(
-            vertical_tab_strip_bounds.bottom() - top);
-        vertical_tab_strip_bounds.set_y(top);
-        layout.children.at(views().vertical_tab_strip_region_view.get())
-            .bounds = vertical_tab_strip_bounds;
-        area.set_y(top);
-        area.set_height(vertical_tab_strip_bounds.height());
-      } else {
-        area.Inset(gfx::Insets::TLBR(
-            std::clamp(toolbar_bottom - area.y(), 0, area.height()), 0, 0,
-            0));
-      }
+    if (companion && align_tabs) {
+      area.set_y(vertical_tab_strip_bounds.y());
+      area.set_height(vertical_tab_strip_bounds.height());
+    } else if (toolbar_bottom) {
+      area.Inset(gfx::Insets::TLBR(
+          std::clamp(*toolbar_bottom - area.y(), 0, area.height()), 0, 0, 0));
     }
     const int available_width = params.visual_client_area.width() +
                                 (loom_beside_toolbar ? loom_page_inset : 0);
