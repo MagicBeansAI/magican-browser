@@ -27,6 +27,7 @@
 #include "chrome/browser/magican/helpers/helper_permissions.h"
 #include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
+#include "chrome/browser/magican/settings_ui/cua_driver_setup.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_resources.h"
@@ -242,7 +243,7 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
            text->find_first_of("\r\n") == std::string::npos &&
            text->find('\0') == std::string::npos;
   }
-  if (operation == "getPermissionStatus") {
+  if (operation == "getPermissionStatus" || operation == "restartCuaDriver") {
     return args.empty();
   }
   if (operation == "openPermissionSettings" || operation == "checkPermission") {
@@ -287,7 +288,7 @@ base::DictValue SetupError(std::string_view code, std::string_view message) {
 }
 
 base::DictValue ReadWelcomePermissions() {
-  base::DictValue states;
+  auto states = base::DictValue().Set("mic", "idle").Set("disk", "idle");
   const auto helper = helpers::ReadHelperPermissions();
   const auto* mic = helper.FindString("microphone");
   const auto* speech = helper.FindString("speech_recognition");
@@ -431,6 +432,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     setup_read_pending_ = false;
     setup_write_pending_ = false;
     permission_read_pending_ = false;
+    permission_document_->data.store(false);
+    permission_document_ =
+        base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
     appearance_observation_.reset();
     speech_.reset();
   }
@@ -535,16 +539,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       ResolveJavascriptCallback(values[0], base::DictValue().Set("ok", true));
       return;
     }
-    if (operation == "getPermissionStatus" || operation == "checkPermission") {
+    const bool restart_driver = operation == "restartCuaDriver";
+    if (operation == "getPermissionStatus" || operation == "checkPermission" ||
+        restart_driver) {
       std::string permission;
-      if (operation == "checkPermission") {
+      if (operation == "checkPermission" || restart_driver) {
         if (!frame->ConsumeTransientUserActivation()) {
           ReplyError(values[0], "interaction_required",
                      "Select that action in Welcome to continue.");
           return;
         }
-        permission = *values[2].GetDict().FindString("permission");
-        if (permission != "mic" && permission != "disk") {
+        permission = restart_driver
+                         ? "screen"
+                         : *values[2].GetDict().FindString("permission");
+        if (permission == "control") {
           ReplyError(values[0], "permission_check_unavailable",
                      "Open the permission checklist to verify this grant.");
           return;
@@ -555,10 +563,31 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                    "Wait for the current permission check.");
         return;
       }
+      base::OnceCallback<base::DictValue()> read =
+          base::BindOnce(&ReadWelcomePermissions);
+      if (permission == "screen") {
+        auto owner = startup::MakeCustodyOwner(profile->GetPath());
+        auto ticket = startup::ObserveCustody(owner);
+        ticket.document = permission_document_;
+        read = base::BindOnce(
+            [](startup::CustodyOwner owner, startup::CustodyTicket ticket,
+               bool restart) {
+              const auto permissions =
+                  settings_ui::CheckPackagedCuaDriverPermissions(
+                      owner, ticket, restart);
+              base::DictValue states;
+              if (permissions) {
+                states.Set("screen",
+                           permissions->screen_recording ? "allowed" : "guide");
+              }
+              return states;
+            },
+            std::move(owner), std::move(ticket), restart_driver);
+      }
       permission_read_pending_ = true;
       if (!base::ThreadPool::PostTaskAndReplyWithResult(
-              FROM_HERE, {base::MayBlock()},
-              base::BindOnce(&ReadWelcomePermissions),
+              FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+              std::move(read),
               base::BindOnce(&WelcomeMessageHandler::FinishPermissionRead,
                              weak_factory_.GetWeakPtr(),
                              frame->GetWeakDocumentPtr(), values[0].Clone(),
@@ -674,7 +703,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     const auto* state = states.FindString(permission);
-    if (!state) {
+    if (!state || *state == "idle") {
       ReplyError(callback_id, "permission_check_unavailable",
                  "Could not verify this permission.");
       return;
@@ -850,13 +879,17 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool credit_restart_failed_ = false;
   bool setup_write_pending_ = false;
   bool permission_read_pending_ = false;
+  scoped_refptr<startup::CustodyLiveness> permission_document_ =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
   std::unique_ptr<WelcomeSpeech> speech_;
   std::unique_ptr<theme::ProfileAppearanceObservation> appearance_observation_;
   base::WeakPtrFactory<WelcomeMessageHandler> weak_factory_{this};
 };
 
 WelcomeMessageHandler::WelcomeMessageHandler() = default;
-WelcomeMessageHandler::~WelcomeMessageHandler() = default;
+WelcomeMessageHandler::~WelcomeMessageHandler() {
+  permission_document_->data.store(false);
+}
 
 }  // namespace
 

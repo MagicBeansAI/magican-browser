@@ -149,6 +149,8 @@ Object.defineProperty(window, 'magicanWelcome', {
     beginSignIn: request => setup.continueStep({...request, step_id: 'account'}),
     requestPermission: request => invoke('requestPermission', request),
     getPermissionStatus: () => invoke('getPermissionStatus'),
+    autoCheckPermissions: Object.freeze(['mic', 'disk']),
+    restartCuaDriver: () => invoke('restartCuaDriver'),
     openPermissionSettings: permission => invoke('openPermissionSettings', {permission}),
     checkPermission: permission => invoke('checkPermission', {permission}),
   }),

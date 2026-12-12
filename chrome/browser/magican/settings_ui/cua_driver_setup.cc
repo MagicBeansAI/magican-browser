@@ -6,6 +6,7 @@
 
 #include <stdio.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -22,11 +23,14 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/apps_owner/cua_daemon_channel.h"
 #include "chrome/browser/magican/apps_owner/desktop_cua_fence.h"
 #include "chrome/browser/magican/apps_owner/owner_store.h"
+#include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/os/browser_accessibility_control_mac.h"
 #include "chrome/browser/magican/runtime/tool_runner.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "crypto/hash.h"
@@ -113,30 +117,45 @@ bool RegisterDriver(const base::FilePath& app,
       .success();
 }
 
-base::expected<base::ScopedFD, std::string> AcquireSetupLease() {
-  auto directory = apps_owner::OpenDesktopCuaCoordination();
-  if (!directory) {
-    return base::unexpected("Desktop computer-use coordination is unavailable.");
-  }
-  auto lease = directory->AcquireCuaIoLease(
+base::expected<base::ScopedFD, std::string> AcquireSetupLease(
+    const apps_owner::StateDirectory& directory) {
+  auto lease = directory.AcquireCuaIoLease(
       base::TimeTicks::Now() + base::Seconds(1), /*wake_fd=*/-1);
   if (!lease) {
     return base::unexpected("Computer use is busy. Try again once it finishes.");
   }
-  const auto fence = apps_owner::ReadCuaFence(*directory);
+  const auto fence = apps_owner::ReadCuaFence(directory);
   if (!fence.has_value() ||
       (*fence && (!apps_owner::CuaDaemonExited(**fence) ||
-                  !apps_owner::ClearCuaFence(*directory)))) {
+                  !apps_owner::ClearCuaFence(directory)))) {
     return base::unexpected("Prior computer-use work is still settling.");
   }
   return std::move(*lease);
 }
 
-std::optional<base::DictValue> ReadDriverPermissions(
+base::expected<base::ScopedFD, std::string> AcquireSetupLease() {
+  auto directory = apps_owner::OpenDesktopCuaCoordination();
+  if (!directory) {
+    return base::unexpected("Desktop computer-use coordination is unavailable.");
+  }
+  return AcquireSetupLease(*directory);
+}
+
+struct DriverConnection {
+  base::ScopedFD socket;
+  apps_owner::CuaDaemonGeneration generation;
+};
+
+std::optional<DriverConnection> ConnectRunningDriver(
     const base::FilePath& executable,
-    const runtime::ToolOptions& tools) {
+    const runtime::ToolOptions& tools,
+    base::TimeTicks deadline) {
+  const auto remaining = deadline - base::TimeTicks::Now();
+  if (!remaining.is_positive()) {
+    return std::nullopt;
+  }
   const auto status = runtime::RunToolWith(
-      executable, {"status"}, base::Seconds(5), tools);
+      executable, {"status"}, std::min(remaining, base::Seconds(5)), tools);
   if (!status.success()) {
     return std::nullopt;
   }
@@ -150,8 +169,7 @@ std::optional<base::DictValue> ReadDriverPermissions(
     if (!path.IsAbsolute() || path.ReferencesParent()) {
       return std::nullopt;
     }
-    const auto deadline = base::TimeTicks::Now() + base::Seconds(5);
-    const auto socket = apps_owner::ConnectCuaDaemon(path, deadline, -1);
+    auto socket = apps_owner::ConnectCuaDaemon(path, deadline, -1);
     const auto generation =
         socket.is_valid() ? apps_owner::IdentifyCuaDaemon(socket.get(), path)
                           : std::nullopt;
@@ -159,21 +177,92 @@ std::optional<base::DictValue> ReadDriverPermissions(
         base::GetProcessExecutablePath(generation->pid) != executable) {
       return std::nullopt;
     }
-    const auto reply = apps_owner::ExchangeCuaRequest(
-        socket.get(),
-        base::DictValue()
-            .Set("method", "call")
-            .Set("name", "check_permissions")
-            .Set("args", base::DictValue().Set("prompt", false)),
-        16 * 1024, deadline, -1);
-    const auto* result = reply && reply->FindBool("ok").value_or(false)
-                             ? reply->FindDict("result")
-                             : nullptr;
-    const auto* content = result ? result->FindDict("structuredContent")
-                                 : nullptr;
-    return content ? std::optional(content->Clone()) : std::nullopt;
+    return DriverConnection{std::move(socket), *generation};
   }
   return std::nullopt;
+}
+
+base::expected<CuaDriverPermissions, std::string> ReadDriverPermissions(
+    const DriverConnection& driver) {
+  const auto reply = apps_owner::ExchangeCuaRequest(
+      driver.socket.get(),
+      base::DictValue()
+          .Set("method", "call")
+          .Set("name", "check_permissions")
+          .Set("args", base::DictValue().Set("prompt", false)),
+      16 * 1024, base::TimeTicks::Now() + base::Seconds(5), -1);
+  const auto* result = reply && reply->FindBool("ok").value_or(false)
+                           ? reply->FindDict("result")
+                           : nullptr;
+  const auto* report = result ? result->FindDict("structuredContent") : nullptr;
+  const auto* source = report ? report->FindDict("source") : nullptr;
+  const auto* attribution = source ? source->FindString("attribution") : nullptr;
+  if (!attribution || *attribution != "driver-daemon") {
+    return base::unexpected(
+        "Could not verify access from the signed CuaDriver app.");
+  }
+  const auto accessibility = report->FindBool("accessibility");
+  const auto screen = report->FindBool("screen_recording");
+  if (!accessibility || !screen) {
+    return base::unexpected("CuaDriver did not report both macOS permissions.");
+  }
+  return CuaDriverPermissions{*accessibility, *screen};
+}
+
+base::expected<CuaDriverPermissions, std::string> RestartPinnedDriver(
+    base::FunctionRef<bool()> session_current) {
+  auto directory = apps_owner::OpenDesktopCuaCoordination();
+  if (!directory) {
+    return base::unexpected("Desktop computer-use coordination is unavailable.");
+  }
+  auto lease = AcquireSetupLease(*directory);
+  if (!lease) {
+    return base::unexpected(lease.error());
+  }
+  const base::FilePath app("/Applications/CuaDriver.app");
+  const auto executable = app.AppendASCII(kExecutable);
+  const auto tools = LocalTools();
+  if (!IsPinnedDriver(app, tools)) {
+    return base::unexpected("Install the pinned CuaDriver before restarting.");
+  }
+  auto old = ConnectRunningDriver(executable, tools,
+                                  base::TimeTicks::Now() + base::Seconds(5));
+  if (!old || !session_current()) {
+    return base::unexpected("Could not authenticate the running CuaDriver.");
+  }
+  old->socket.reset();
+  const auto& generation = old->generation;
+  if (!apps_owner::RecordCuaFence(*directory, generation) ||
+      !apps_owner::StopFencedCuaDaemon(
+          generation, base::TimeTicks::Now() + base::Seconds(5), -1) ||
+      !apps_owner::ClearCuaFence(*directory)) {
+    return base::unexpected("CuaDriver has not finished stopping.");
+  }
+  const auto launch = os::BrowserAccessibilityControl().SharedDriverCommand();
+  if (!launch || !IsPinnedDriver(app, tools) || !session_current()) {
+    return base::unexpected("Could not reopen the pinned CuaDriver.");
+  }
+  const auto started = runtime::RunToolWith(
+      launch->argv.GetProgram(), launch->argv.GetArgs(), launch->timeout, tools);
+  if (!started.success()) {
+    return base::unexpected("Could not reopen the pinned CuaDriver.");
+  }
+  const auto deadline = base::TimeTicks::Now() + base::Seconds(8);
+  while (base::TimeTicks::Now() < deadline) {
+    const auto current = ConnectRunningDriver(executable, tools, deadline);
+    if (current && current->generation != generation) {
+      if (!IsPinnedDriver(app, tools) || !session_current()) {
+        return base::unexpected(kChangedSession);
+      }
+      auto result = ReadDriverPermissions(*current);
+      if (!session_current()) {
+        return base::unexpected(kChangedSession);
+      }
+      return result;
+    }
+    base::PlatformThread::Sleep(base::Milliseconds(100));
+  }
+  return base::unexpected("Could not verify the restarted CuaDriver.");
 }
 
 }  // namespace
@@ -343,21 +432,49 @@ base::expected<CuaDriverPermissions, std::string> CheckCuaDriverPermissions(
   if (!session_current() || !IsPinnedDriver(app, tools)) {
     return base::unexpected("The selected session or installed CuaDriver changed.");
   }
-  const auto report = ReadDriverPermissions(executable, tools);
-  const auto* source = report ? report->FindDict("source") : nullptr;
-  const auto* attribution = source ? source->FindString("attribution") : nullptr;
-  if (!report || !attribution || *attribution != "driver-daemon") {
-    return base::unexpected("Could not verify access from the signed CuaDriver app.");
+  const auto driver = ConnectRunningDriver(
+      executable, tools, base::TimeTicks::Now() + base::Seconds(5));
+  if (!driver) {
+    return base::unexpected(
+        "Could not verify access from the signed CuaDriver app.");
   }
-  const auto accessibility = report->FindBool("accessibility");
-  const auto screen = report->FindBool("screen_recording");
-  if (!accessibility || !screen) {
-    return base::unexpected("CuaDriver did not report both macOS permissions.");
-  }
+  auto permissions = ReadDriverPermissions(*driver);
   if (!session_current()) {
     return base::unexpected(kChangedSession);
   }
-  return CuaDriverPermissions{*accessibility, *screen};
+  return permissions;
+}
+
+base::expected<CuaDriverPermissions, std::string>
+CheckPackagedCuaDriverPermissions(
+    const startup::CustodyOwner& owner,
+    const startup::CustodyTicket& ticket,
+    bool restart) {
+  const auto selected = edge::ReadSelectedSettingsEngine();
+  const auto session = selected
+                           ? ReadPackagedCuaDriverSession(owner, ticket, *selected)
+                           : std::nullopt;
+  if (!session) {
+    return base::unexpected("Sign in to the selected server in Magican Browser.");
+  }
+  const auto same_session = [&] {
+    const auto current = ReadPackagedCuaDriverSession(owner, ticket, *selected);
+    return current && session->Matches(*current);
+  };
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
+  const auto scope = startup::VerifyCustodySession(session->custody, *transport);
+  if (!scope || !same_session()) {
+    return base::unexpected("The selected server did not confirm your session.");
+  }
+  const auto session_current = [&] {
+    return same_session() &&
+           startup::VerifyCustodySession(session->custody, *transport) == scope &&
+           same_session();
+  };
+  return restart ? RestartPinnedDriver(session_current)
+                 : CheckCuaDriverPermissions(/*request_grant=*/false,
+                                              session_current);
 }
 
 }  // namespace magican::settings_ui
