@@ -1830,7 +1830,7 @@ void ChromeBrowserMainParts::PostBrowserStart() {
         },
         skip_default_sockets, test_browser);
     // One Magican.app: retiring the Tauri Desktop (behind
-    // kMagicanRetireDesktop, off until the cutover) may first write those
+    // kMagicanRetireDesktop) may first write those
     // owner markers, so the services start after its first pass. It never
     // runs where the default sockets are skipped (a test binary, a scratch
     // or second profile, a third-party-driven or headless launch), nor for a
