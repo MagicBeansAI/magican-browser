@@ -302,6 +302,7 @@ class PackagedSignInBrowserTest : public InProcessBrowserTest {
     ASSERT_TRUE(base::test::RunUntil([&] {
       return snapshot.has_received_request() ||
              acquisition_state() == AcquisitionState::kSignIn ||
+             acquisition_state() == AcquisitionState::kSignInAgain ||
              acquisition_state() == AcquisitionState::kRetry;
     }));
     ASSERT_TRUE(snapshot.has_received_request())

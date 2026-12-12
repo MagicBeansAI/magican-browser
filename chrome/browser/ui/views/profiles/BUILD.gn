@@ -358,8 +358,13 @@ if (toolkit_views) {
       deps += [
         ":magican_workspace_switcher",
         "//cc/paint",
+        "//chrome/browser:magican_url",
         "//chrome/browser/magican/startup",
+        "//chrome/browser/ui/navigator",
+        "//chrome/browser/ui/tabs:tab_strip",
         "//chrome/common:magican_features",
+        "//content/public/browser",
+        "//url",
       ]
     }
   }

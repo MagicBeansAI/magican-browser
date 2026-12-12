@@ -49,10 +49,18 @@
 #include "base/strings/utf_string_conversions.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican_url.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "chrome/common/magican_features.h"
+#include "content/public/browser/web_contents.h"
+#include "ui/base/base_window.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/point_f.h"
+#include "url/gurl.h"
 #endif
 
 namespace {
@@ -192,11 +200,16 @@ void AvatarToolbarButton::AddedToWidget() {
   // This will also end up calling `UpdateIcon()`.
   OnThemeChanged();
 #if BUILDFLAG(IS_MAC)
+  auto& browser = *state_manager_.browser();
   if (!startup_listener_ &&
-      magican::WorkspaceSwitcherEnabled(*state_manager_.browser())) {
+      browser.GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+      browser.GetProfile()->IsRegularProfile()) {
     startup_listener_ = magican::startup::GetStartupSession().AddListener(
         base::BindRepeating(&AvatarToolbarButton::OnWorkspaceAuthorityChanged,
                             weak_ptr_factory_.GetWeakPtr()));
+  }
+  if (!workspace_metadata_listener_ &&
+      magican::WorkspaceSwitcherEnabled(browser)) {
     workspace_metadata_listener_ = magican::startup::ObserveWorkspaceMetadata(
         base::BindRepeating(&AvatarToolbarButton::OnWorkspaceMetadataChanged,
                             weak_ptr_factory_.GetWeakPtr()));
@@ -236,11 +249,64 @@ void AvatarToolbarButton::Layout(PassKey) {
 }
 
 #if BUILDFLAG(IS_MAC)
+std::u16string AvatarToolbarButton::MagicanSignInLabel() const {
+  auto* browser = state_manager_.browser();
+  const auto* profile = browser->GetProfile();
+  if (HasExplicitButtonState() ||
+      browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      !profile->IsRegularProfile() || profile->IsOffTheRecord() ||
+      magican::startup::RequiresWorkspaceWindowSession(*browser)) {
+    return {};
+  }
+  const auto& startup = magican::startup::GetStartupSession();
+  const auto profile_key = reinterpret_cast<uintptr_t>(profile);
+  if (!startup.RequiresNativeCustody(profile_key) ||
+      startup.VerifiedScope(profile_key)) {
+    return {};
+  }
+  using State = magican::startup::StartupSession::AcquisitionState;
+  switch (startup.acquisition_state(profile_key)) {
+    case State::kSignIn:
+      return u"Sign in";
+    case State::kSignInAgain:
+      return u"Sign in again";
+    case State::kIdle:
+    case State::kConnecting:
+    case State::kRetry:
+      return {};
+  }
+}
+
+bool AvatarToolbarButton::OpenMagicanSignIn() {
+  if (MagicanSignInLabel().empty()) {
+    return false;
+  }
+  auto* browser = state_manager_.browser();
+  auto* tabs = browser->GetTabStripModel();
+  if (!tabs || browser->IsDeleteScheduled() || !browser->GetWindow() ||
+      !browser->GetWindow()->IsActive()) {
+    return false;
+  }
+  const GURL destination("magican://feed#sign-in");
+  for (int i = 0; i < tabs->count(); ++i) {
+    auto* tab = tabs->GetWebContentsAt(i);
+    if (chrome::PublicMagicanAppUrl(tab->GetLastCommittedURL()) == destination) {
+      tabs->ActivateTabAt(i);
+      return true;
+    }
+  }
+  NavigateParams params(browser, destination, ui::PAGE_TRANSITION_LINK);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  Navigate(&params);
+  return true;
+}
+
 bool AvatarToolbarButton::ShowWorkspaceIdentity() const {
   const auto state = state_manager_.GetActiveState();
   return (state == AvatarToolbarButtonState::kNormal ||
           state == AvatarToolbarButtonState::kShowIdentityName) &&
-         !workspace_name_.empty() && workspace_color_ && workspace_current_ &&
+         MagicanSignInLabel().empty() && !workspace_name_.empty() &&
+         workspace_color_ && workspace_current_ &&
          workspace_current_.Run();
 }
 
@@ -262,8 +328,13 @@ void AvatarToolbarButton::OnWorkspaceAuthorityChanged(uintptr_t profile_key,
     workspace_refresh_pending_ = false;
     workspace_metadata_dirty_ = false;
     ClearWorkspaceIdentity();
-  } else if (own_profile && !auth_lost && workspace_name_.empty()) {
-    RefreshWorkspaceIdentity();
+    return;
+  }
+  if (own_profile) {
+    UpdateText();
+    if (workspace_name_.empty()) {
+      RefreshWorkspaceIdentity();
+    }
   }
 }
 
@@ -399,7 +470,10 @@ void AvatarToolbarButton::AnimateTextChange(
     const ui::ColorProvider* color_provider) {
   std::u16string new_text = state_provider->GetText();
 #if BUILDFLAG(IS_MAC)
-  if (ShowWorkspaceIdentity()) {
+  const auto sign_in = MagicanSignInLabel();
+  if (!sign_in.empty()) {
+    new_text = sign_in;
+  } else if (ShowWorkspaceIdentity()) {
     new_text = workspace_name_;
   }
 #endif
@@ -460,8 +534,10 @@ void AvatarToolbarButton::UpdateText() {
 #endif
   AnimateTextChange(state_provider, color_provider);
 #if BUILDFLAG(IS_MAC)
-  SetTooltipText(show_workspace ? workspace_name_
-                                : state_provider->GetAvatarTooltipText());
+  const auto sign_in = MagicanSignInLabel();
+  SetTooltipText(!sign_in.empty() ? sign_in
+                 : show_workspace ? workspace_name_
+                                  : state_provider->GetAvatarTooltipText());
 #else
   SetTooltipText(state_provider->GetAvatarTooltipText());
 #endif
@@ -509,7 +585,13 @@ void AvatarToolbarButton::UpdateAccessibilityLabel() {
   auto [name, description] = state_manager_.GetAccessibilityLabels(GetText());
 
 #if BUILDFLAG(IS_MAC)
-  if (ShowWorkspaceIdentity()) {
+  auto sign_in = MagicanSignInLabel();
+  GetViewAccessibility().SetHasPopup(
+      sign_in.empty() ? ax::mojom::HasPopup::kMenu : ax::mojom::HasPopup::kFalse);
+  if (!sign_in.empty()) {
+    name = std::move(sign_in);
+    description.clear();
+  } else if (ShowWorkspaceIdentity()) {
     name = workspace_name_;
   }
 #endif
@@ -665,6 +747,9 @@ void AvatarToolbarButton::OnThemeChanged() {
 
 void AvatarToolbarButton::ButtonPressed(bool is_source_accelerator) {
 #if BUILDFLAG(IS_MAC)
+  if (OpenMagicanSignIn()) {
+    return;
+  }
   RefreshWorkspaceIdentity();
 #endif
   // The Views toolbar pops the button out once the profile menu is shown (see
