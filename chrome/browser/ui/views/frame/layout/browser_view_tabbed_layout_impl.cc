@@ -586,7 +586,7 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
     const int remaining_for_tabs =
         params.visual_client_area.width() - preferred_side_panel_width -
         layout.side_panel_padding - Loom::kPreferredPageWidth -
-        Loom::kFoldedWidth - Loom::kCompanionRailGap;
+        Loom::kFoldedWidth - 2 * Loom::kCompanionRailGap;
     preferred_vertical_tab_strip_width = std::max(
         min_vertical_tab_strip_width,
         std::min(preferred_vertical_tab_strip_width, remaining_for_tabs));
@@ -625,11 +625,11 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
     const int available = params.visual_client_area.width() -
                           layout.vertical_tab_strip_width -
                           layout.side_panel_width - layout.side_panel_padding;
-    const int gap = layout_data_->tab_strip_type == TabStripType::kVertical
-                        ? kCompanionRailGap
-                        : 0;
+    const int gaps = layout_data_->tab_strip_type == TabStripType::kVertical
+                         ? 2 * kCompanionRailGap
+                         : kCompanionRailGap;
     layout.left_loom_width = views().left_loom_coordinator->ReservedWidth(
-        available - gap, layout.min_content_width);
+        available - gaps, layout.min_content_width);
   }
 
   return layout;
@@ -1101,7 +1101,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
       (!vertical_tab_strip_bounds.IsEmpty() ||
        !horizontal_tab_strip_bounds.IsEmpty());
   gfx::Rect loom_column = params.visual_client_area;
-  int loom_inset = loom_width;
+  const int loom_page_inset = loom_width ? loom_width + kCompanionRailGap : 0;
+  int loom_inset = loom_page_inset;
   if (loom_beside_toolbar) {
     if (!vertical_tab_strip_bounds.IsEmpty()) {
       // Use the reserved strip width. Hover expansion is an overlay.
@@ -1302,7 +1303,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
       }
     }
     const int available_width = params.visual_client_area.width() +
-                                (loom_beside_toolbar ? loom_width : 0);
+                                (loom_beside_toolbar ? loom_page_inset : 0);
     const int painted_width = views().left_loom_coordinator
                                   ? views().left_loom_coordinator->PaintedWidth(
                                         loom_width, available_width)
@@ -1334,8 +1335,9 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
           footer > 0);
     }
     if (!loom_beside_toolbar) {
-      params.InsetHorizontal(loom_width, /*leading=*/true);
-      InsetHorizontal(unclipped_contents_region, loom_width, /*leading=*/true);
+      params.InsetHorizontal(loom_page_inset, /*leading=*/true);
+      InsetHorizontal(unclipped_contents_region, loom_page_inset,
+                      /*leading=*/true);
     }
   }
 

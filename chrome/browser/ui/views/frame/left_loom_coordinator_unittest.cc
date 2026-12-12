@@ -101,7 +101,7 @@ TEST(LeftLoomCoordinatorTest, MaximumWidthsAndHysteresisKeepLastOpenedRail) {
   constexpr int kTabsMaximum = 400;
   constexpr int kBoth = LeftLoomCoordinator::kPreferredPageWidth +
                         LeftLoomCoordinator::kMaxOpenWidth + kTabsMaximum +
-                        LeftLoomCoordinator::kCompanionRailGap;
+                        2 * LeftLoomCoordinator::kCompanionRailGap;
   auto update = [&](int width) {
     coordinator.UpdatePageBudget(width, kTabsFolded, kTabsMaximum);
   };
@@ -134,8 +134,8 @@ TEST(LeftLoomCoordinatorTest, ExplicitLoomOpenUsesFoldedCompanionBudget) {
   constexpr int kMaxTabs = 400;
 
   EXPECT_FALSE(coordinator.CanOpenLoom(1150, kFoldedTabs));
-  EXPECT_FALSE(coordinator.CanOpenLoom(1223, kFoldedTabs));
-  EXPECT_TRUE(coordinator.CanOpenLoom(1224, kFoldedTabs));
+  EXPECT_FALSE(coordinator.CanOpenLoom(1231, kFoldedTabs));
+  EXPECT_TRUE(coordinator.CanOpenLoom(1232, kFoldedTabs));
   EXPECT_TRUE(coordinator.CanOpenLoom(1280, kFoldedTabs));
   coordinator.RequestLoomExpansion(true);
   coordinator.UpdatePageBudget(1280, kFoldedTabs, kMaxTabs);
