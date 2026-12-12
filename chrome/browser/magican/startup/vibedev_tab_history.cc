@@ -1,0 +1,242 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/startup/vibedev_tab_history.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+#include "base/callback_list.h"
+#include "base/functional/bind.h"
+#include "base/strings/strcat.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "net/base/url_util.h"
+#include "ui/base/page_transition_types.h"
+#include "url/gurl.h"
+
+namespace magican::startup {
+
+namespace {
+
+struct WorkspaceKey {
+  GURL engine;
+  uint64_t route_revision;
+  std::string principal;
+  std::string workspace;
+  std::string sign_in_set;
+  std::string generation;
+
+  bool operator==(const WorkspaceKey&) const = default;
+};
+
+WorkspaceKey KeyFor(const WorkspaceWindowSession& session) {
+  const auto& roster = session.roster();
+  const auto& workspace = session.workspace();
+  return {roster.engine, roster.route_revision, roster.login_scope.principal,
+          workspace.id,  workspace.sign_in_set, workspace.generation};
+}
+
+class VibeDevTabHistory
+    : public content::WebContentsObserver,
+      public content::WebContentsUserData<VibeDevTabHistory> {
+ public:
+  ~VibeDevTabHistory() override = default;
+
+  bool Matches(const WorkspaceWindowSession& session,
+               std::string_view project) const {
+    return scope_ && *scope_ == KeyFor(session) && project_ == project;
+  }
+
+  void Bind(const WorkspaceWindowSession& session, std::string_view project) {
+    if (!Matches(session, project)) {
+      Clear();
+      scope_ = KeyFor(session);
+      project_ = project;
+    }
+    const auto* entry = web_contents()->GetController().GetLastCommittedEntry();
+    if (entry && IsVibeDevProjectUrl(entry->GetURL(), project_)) {
+      studio_entry_ = entry->GetUniqueID();
+    }
+  }
+
+  void Track(content::NavigationHandle& navigation,
+             const WorkspaceWindowSession& session) {
+    const auto* entry = web_contents()->GetController().GetLastCommittedEntry();
+    if (Matches(session, project_) && entry && studio_entry_ &&
+        entry->GetUniqueID() == *studio_entry_ &&
+        IsVibeDevProjectUrl(entry->GetURL(), project_) &&
+        navigation.IsInPrimaryMainFrame() && !navigation.IsSameDocument()) {
+      go_navigation_ = navigation.GetNavigationId();
+    }
+  }
+
+  bool IsAway() const { return away_; }
+
+  std::optional<int> FindStudioEntry() const {
+    if (!studio_entry_) {
+      return std::nullopt;
+    }
+    auto& controller = web_contents()->GetController();
+    for (int index = 0; index < controller.GetEntryCount(); ++index) {
+      const auto* entry = controller.GetEntryAtIndex(index);
+      if (entry && entry->GetUniqueID() == *studio_entry_ &&
+          IsVibeDevProjectUrl(entry->GetURL(), project_)) {
+        return index;
+      }
+    }
+    return std::nullopt;
+  }
+
+ private:
+  friend class content::WebContentsUserData<VibeDevTabHistory>;
+
+  explicit VibeDevTabHistory(content::WebContents* contents)
+      : WebContentsObserver(contents), WebContentsUserData(*contents) {
+    if (auto* tab = tabs::TabInterface::MaybeGetFromContents(contents)) {
+      insertion_ = tab->RegisterDidInsert(base::BindRepeating(
+          &VibeDevTabHistory::DidInsert, base::Unretained(this)));
+    }
+  }
+
+  void DidInsert(tabs::TabInterface* tab) {
+    auto* window = tab->GetBrowserWindowInterface();
+    const auto session = window ? WorkspaceSessionForWindow(*window) : nullptr;
+    if (!session || !Matches(*session, project_)) {
+      Clear();
+    }
+  }
+
+  void DidFinishNavigation(content::NavigationHandle* navigation) override {
+    if (!scope_ || !navigation->IsInPrimaryMainFrame()) {
+      return;
+    }
+    const bool tracked_go = go_navigation_ == navigation->GetNavigationId();
+    if (tracked_go) {
+      go_navigation_.reset();
+    }
+    if (!navigation->HasCommitted()) {
+      return;
+    }
+    const auto* entry = web_contents()->GetController().GetLastCommittedEntry();
+    if (!entry || navigation->IsErrorPage()) {
+      Clear();
+      return;
+    }
+    const int entry_id = entry->GetUniqueID();
+    if (IsVibeDevProjectUrl(entry->GetURL(), project_)) {
+      if (studio_entry_ != entry_id) {
+        go_entry_.reset();
+      }
+      studio_entry_ = entry_id;
+      away_ = false;
+    } else if (tracked_go) {
+      go_entry_ = entry_id;
+      away_ = true;
+    } else if (go_entry_ == entry_id && (navigation->GetPageTransition() &
+                                         ui::PAGE_TRANSITION_FORWARD_BACK)) {
+      away_ = true;
+    } else {
+      Clear();
+    }
+  }
+
+  void Clear() {
+    scope_.reset();
+    project_.clear();
+    studio_entry_.reset();
+    go_navigation_.reset();
+    go_entry_.reset();
+    away_ = false;
+  }
+
+  std::optional<WorkspaceKey> scope_;
+  std::string project_;
+  std::optional<int> studio_entry_;
+  std::optional<int64_t> go_navigation_;
+  std::optional<int> go_entry_;
+  bool away_ = false;
+  base::CallbackListSubscription insertion_;
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(VibeDevTabHistory);
+
+}  // namespace
+
+bool IsVibeDevProjectUrl(const GURL& url, std::string_view project) {
+  std::string selected;
+  return chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/vibe" &&
+         net::GetValueForKeyInQuery(url, "project", &selected) &&
+         selected == project;
+}
+
+GURL VibeDevProjectUrl(std::string_view project, std::string_view task) {
+  const GURL url(base::StrCat({chrome::kPackagedMagicanUiOrigin, "/vibe"}));
+  const GURL project_url = net::AppendQueryParameter(url, "project", project);
+  return task.empty() ? project_url
+                      : net::AppendQueryParameter(project_url, "task", task);
+}
+
+void BindVerifiedVibeDevTab(content::WebContents& contents,
+                            const WorkspaceWindowSession& session,
+                            std::string_view project) {
+  VibeDevTabHistory::GetOrCreateForWebContents(&contents)->Bind(session,
+                                                                project);
+}
+
+void TrackVibeDevGo(content::NavigationHandle& navigation,
+                    const WorkspaceWindowSession& session) {
+  if (auto* history =
+          VibeDevTabHistory::FromWebContents(navigation.GetWebContents())) {
+    history->Track(navigation, session);
+  }
+}
+
+bool IsVibeDevGoExcursion(content::WebContents& contents,
+                          const WorkspaceWindowSession& session,
+                          std::string_view project) {
+  const auto* history = VibeDevTabHistory::FromWebContents(&contents);
+  return history && history->Matches(session, project) && history->IsAway();
+}
+
+bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
+                                const WorkspaceWindowSession& session,
+                                std::string_view project,
+                                std::string_view task) {
+  auto* history = VibeDevTabHistory::FromWebContents(&contents);
+  auto& controller = contents.GetController();
+  if (!history || !history->Matches(session, project) || !history->IsAway() ||
+      controller.GetPendingEntry()) {
+    return false;
+  }
+  const auto index = history->FindStudioEntry();
+  if (task.empty() && index) {
+    controller.GoToIndex(*index);
+    return true;
+  }
+  auto* entry = index ? controller.GetEntryAtIndex(*index) : nullptr;
+  GURL target =
+      entry ? net::AppendOrReplaceQueryParameter(entry->GetURL(), "task", task)
+            : VibeDevProjectUrl(project, task);
+  if (entry && target == entry->GetURL()) {
+    controller.GoToIndex(*index);
+    return true;
+  }
+  content::NavigationController::LoadURLParams params(target);
+  params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
+  controller.LoadURLWithParams(params);
+  return true;
+}
+
+}  // namespace magican::startup
