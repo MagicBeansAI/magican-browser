@@ -143,6 +143,29 @@ TEST(LeftLoomCoordinatorTest, ExplicitLoomOpenUsesFoldedCompanionBudget) {
   EXPECT_TRUE(coordinator.ShouldFoldTabs());
 }
 
+TEST(LeftLoomCoordinatorTest, PinWidthShortfallMatchesExplicitAdmission) {
+  LeftLoomCoordinator coordinator;
+  constexpr int kFoldedTabs = 56;
+  constexpr int kNarrow = 1150;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  EXPECT_EQ(coordinator.LoomPinWidthShortfall(kNarrow, kFoldedTabs),
+            std::nullopt);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+
+  const auto shortfall = coordinator.LoomPinWidthShortfall(kNarrow, kFoldedTabs);
+  ASSERT_TRUE(shortfall.has_value());
+  ASSERT_GT(*shortfall, 0);
+  EXPECT_EQ(
+      coordinator.LoomPinWidthShortfall(kNarrow + *shortfall - 1, kFoldedTabs),
+      1);
+  EXPECT_FALSE(coordinator.CanOpenLoom(kNarrow + *shortfall - 1, kFoldedTabs));
+  EXPECT_TRUE(coordinator.CanOpenLoom(kNarrow + *shortfall, kFoldedTabs));
+
+  coordinator.SetThreadOnLeft(true);
+  EXPECT_EQ(coordinator.LoomPinWidthShortfall(2000, kFoldedTabs), std::nullopt);
+  EXPECT_FALSE(coordinator.CanOpenLoom(2000, kFoldedTabs));
+}
+
 TEST(LeftLoomCoordinatorTest, PeekPreservesReservedWidth) {
   LeftLoomCoordinator coordinator;
   coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
