@@ -259,6 +259,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/welcome/welcome_window.h"
+#include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "chrome/browser/web_applications/extensions/launch.h"
 #endif
 
@@ -1346,6 +1347,13 @@ void NewWindow(BrowserWindowInterface* browser) {
     return;
   }
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+  if (!IncognitoModePrefs::ShouldOpenSubsequentBrowsersInIncognito(
+          *base::CommandLine::ForCurrentProcess(),
+          profile->GetOriginalProfile()) &&
+      magican::OpenNewWorkspaceWindow(*browser)) {
+    base::RecordAction(UserMetricsAction("NewWindow"));
+    return;
+  }
 #endif  // BUILDFLAG(IS_MAC)
   if (!OpenNewEmptyWindow(profile->GetOriginalProfile(),
                           /*should_trigger_session_restore=*/true)) {
