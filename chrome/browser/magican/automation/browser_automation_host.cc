@@ -40,6 +40,7 @@
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
+#include "chrome/browser/magican/menus/visible_tab_capture.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
 #include "chrome/browser/magican/signals/whatsapp_ring.h"
@@ -1080,6 +1081,65 @@ void BrowserAutomationHost::HandleTabManagementRequest(
 
 void BrowserAutomationHost::ProbeContextualAssist(ControlReply reply) {
   magican::menus::ProbeContextualAssist(AutomationProfile(), std::move(reply));
+}
+
+void BrowserAutomationHost::CaptureTapeFrame(const std::string& lane,
+                                             const std::string& execution_id,
+                                             ControlReply reply) {
+  auto unavailable = [&reply] {
+    std::move(reply).Run(
+        base::unexpected(std::string("tape frame unavailable")));
+  };
+  const auto tabs = registry_.OwnedTabs(lane);
+  // Without a recorded target, do not guess among several tabs.
+  if (tabs.size() != 1 || !wheel_controller_) {
+    unavailable();
+    return;
+  }
+  const TabKey tab = *tabs.begin();
+  auto* contents = ContentsFor(tab);
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!InLanePartition(tab) || !frame ||
+      NativeInputTargetError(lane, tab, frame)) {
+    unavailable();
+    return;
+  }
+  const auto revision =
+      wheel_controller_->TapeCaptureRevision(tab, execution_id);
+  if (!revision) {
+    unavailable();
+    return;
+  }
+  const NativeInputDocumentPin document{frame->GetWeakDocumentPtr(),
+                                        frame->GetNavigationId()};
+  auto still_valid = base::BindRepeating(
+      [](base::WeakPtr<BrowserAutomationHost> host, const std::string& lane,
+         const std::string& execution_id, TabKey tab,
+         NativeInputDocumentPin document, uint64_t revision) {
+        auto* frame = document.Resolve();
+        return host && host->wheel_controller_ && frame &&
+               host->InLanePartition(tab) &&
+               !host->NativeInputTargetError(lane, tab, frame) &&
+               host->wheel_controller_->TapeCaptureRevision(
+                   tab, execution_id) == revision;
+      },
+      weak_factory_.GetWeakPtr(), lane, execution_id, tab, document, *revision);
+  menus::CaptureVisibleTabPng(
+      contents, std::move(still_valid),
+      base::MakeRefCounted<menus::VisibleTabCaptureCancellation>(),
+      base::BindOnce(
+          [](ControlReply reply, base::expected<std::string, std::string> png) {
+            constexpr size_t kMaxEncodedTapePng = 3 * 1024 * 1024;
+            if (!png || png->empty() || png->size() > kMaxEncodedTapePng) {
+              std::move(reply).Run(
+                  base::unexpected(std::string("tape frame unavailable")));
+              return;
+            }
+            base::DictValue result;
+            result.Set("png", std::move(*png));
+            std::move(reply).Run(std::move(result));
+          },
+          std::move(reply)));
 }
 
 void BrowserAutomationHost::CaptureContextualAssistTab(

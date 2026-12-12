@@ -1730,6 +1730,24 @@ TEST_F(MagicanAutomationSessionTest, TablessLaneCannotBindATab) {
                                    R"("params":{"lane":"t1","tabId":3}})")));
 }
 
+TEST_F(MagicanAutomationSessionTest, TapeCaptureRequiresVerifiedControl) {
+  constexpr char kRequest[] =
+      R"({"id":1,"method":"Magican.captureTapeFrame",)"
+      R"("params":{"lane":"t1","executionId":"execution"}})";
+  Hello("agent-browser", R"("t1")");
+  EXPECT_EQ(-32601, ErrorCode(Call(kRequest)));
+
+  CreateSession();
+  Hello("magician", "null");
+  EXPECT_EQ(-32601, ErrorCode(Call(kRequest)));
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  // The default host has no viewport. The signed caller reaches the host
+  // while the same request on either of the other connections is refused.
+  EXPECT_EQ(kErrorGeneric, ErrorCode(Call(kRequest)));
+}
+
 TEST_F(MagicanAutomationSessionTest, PromoteTargetIsVerifiedControlOnly) {
   host_.tabless_available = true;
   TabTarget promoted;

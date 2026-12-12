@@ -246,6 +246,12 @@ void AutomationHost::ProbeContextualAssist(ControlReply reply) {
       base::unexpected(std::string("contextual assist is unavailable")));
 }
 
+void AutomationHost::CaptureTapeFrame(const std::string& lane,
+                                      const std::string& execution_id,
+                                      ControlReply reply) {
+  std::move(reply).Run(base::unexpected(std::string("tape frame unavailable")));
+}
+
 void AutomationHost::CaptureContextualAssistTab(
     std::optional<ContextualAssistCaptureTarget> target,
     ControlReply reply) {
@@ -785,6 +791,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kBindTab:
       case BrowserLevelAction::kObserveLane:
       case BrowserLevelAction::kProbeContextualAssist:
+      case BrowserLevelAction::kCaptureTapeFrame:
       case BrowserLevelAction::kCaptureContextualAssistTab:
       case BrowserLevelAction::kListTabs:
       case BrowserLevelAction::kFindDuplicateTabs:
@@ -900,6 +907,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kProbeContextualAssist:
       HandleProbeContextualAssist(id);
+      return;
+    case BrowserLevelAction::kCaptureTapeFrame:
+      HandleCaptureTapeFrame(id, params);
       return;
     case BrowserLevelAction::kCaptureContextualAssistTab:
       HandleCaptureContextualAssistTab(id, params);
@@ -2865,6 +2875,32 @@ void AutomationSession::HandleProbeContextualAssist(int id) {
   host_->ProbeContextualAssist(base::BindOnce(
       &AutomationSession::ReplyPrivacySensitiveControl,
       weak_factory_.GetWeakPtr(), id, host_->GetSnapshotOutputCancellation()));
+}
+
+void AutomationSession::HandleCaptureTapeFrame(int id,
+                                               const base::DictValue& params) {
+  if (client_ != kClientMagician || !control_only_ || !peer_.verified) {
+    SendError(id, kErrorMethodNotAllowed, "tape capture requires control");
+    return;
+  }
+  const auto* lane = params.FindString("lane");
+  const auto* execution = params.FindString("executionId");
+  if (params.size() != 2 || !lane || lane->empty() || lane->size() > 128 ||
+      !execution || execution->empty() || execution->size() > 256) {
+    SendError(id, kErrorInvalidParams, "invalid tape capture identity");
+    return;
+  }
+  if (pending_control_replies_.contains(id)) {
+    SendError(id, kErrorInvalidRequest,
+              "a control request already uses that id");
+    return;
+  }
+  pending_control_replies_.insert(id);
+  host_->CaptureTapeFrame(
+      *lane, *execution,
+      base::BindOnce(&AutomationSession::ReplyPrivacySensitiveControl,
+                     weak_factory_.GetWeakPtr(), id,
+                     host_->GetSnapshotOutputCancellation()));
 }
 
 void AutomationSession::HandleCaptureContextualAssistTab(

@@ -72,6 +72,11 @@ class WheelController final : public WheelStateProvider,
   bool AcceptsStatus(const automation::LaneStatus& status) const;
   // An agent can mutate only while the current owned tab has this revision.
   std::optional<uint64_t> AgentRevision(automation::TabKey tab) const;
+  // A recorded frame requires a current agent driver and excludes a lane
+  // that ever handed over to the person.
+  std::optional<uint64_t> TapeCaptureRevision(
+      automation::TabKey tab,
+      std::string_view execution_id) const;
   bool HasUserHold(automation::TabKey tab) const;
   bool IsSignInHandoffTab(automation::TabKey tab) const;
 
@@ -110,6 +115,7 @@ class WheelController final : public WheelStateProvider,
     bool resume_required = false;
     bool needs_user = false;
     bool handoff = false;
+    bool tape_private = false;
     std::optional<automation::TabKey> handoff_tab;
     bool paused = false;
     bool terminal = false;
