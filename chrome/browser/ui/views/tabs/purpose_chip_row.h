@@ -31,10 +31,12 @@ class PurposeChipRow : public views::View, public TabStripModelObserver {
   METADATA_HEADER(PurposeChipRow, views::View)
 
  public:
-  explicit PurposeChipRow(BrowserView* browser_view);
+  explicit PurposeChipRow(BrowserView* browser_view, bool vertical = false);
   PurposeChipRow(const PurposeChipRow&) = delete;
   PurposeChipRow& operator=(const PurposeChipRow&) = delete;
   ~PurposeChipRow() override;
+
+  void SetPlacementAvailable(bool available);
 
   // TabStripModelObserver:
   void OnTabStripModelChanged(
@@ -48,6 +50,8 @@ class PurposeChipRow : public views::View, public TabStripModelObserver {
 
   raw_ptr<BrowserView> browser_view_ = nullptr;
   raw_ptr<TabStripModel> model_ = nullptr;
+  const bool vertical_;
+  bool placement_available_ = true;
   bool updating_ = false;
 };
 
