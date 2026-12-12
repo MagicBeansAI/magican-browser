@@ -16,7 +16,9 @@ source_set("motion") {
     "magican_motion.h",
   ]
   public_deps = [
+    ":palette",
     "//base",
+    "//components/prefs",
     "//ui/gfx/animation",
     "//ui/gfx/geometry",
   ]

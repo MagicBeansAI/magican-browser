@@ -6,6 +6,8 @@
 
 #include <string_view>
 
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "components/prefs/testing_pref_service.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::motion {
@@ -80,6 +82,18 @@ TEST(MagicanMotionTest, DefaultPrefYieldsToSystemStill) {
   EXPECT_EQ(ResolveLevel("", true, false), Level::kFull);
   EXPECT_EQ(ResolveLevel("snappy", false, true), Level::kStill);
   EXPECT_EQ(ResolveLevel("snappy", false, false), Level::kFull);
+}
+
+TEST(MagicanMotionTest, MotionLevelForReadsTheSavedPref) {
+  TestingPrefServiceSimple prefs;
+  prefs.registry()->RegisterStringPref(theme::kThemeMotionPref, "full");
+  EXPECT_EQ(MotionLevelFor(&prefs), ResolveSavedLevel("full", true));
+  prefs.SetString(theme::kThemeMotionPref, "still");
+  EXPECT_EQ(MotionLevelFor(&prefs), Level::kStill);
+  prefs.SetString(theme::kThemeMotionPref, "full");
+  EXPECT_EQ(MotionLevelFor(&prefs), Level::kFull);
+  EXPECT_EQ(MotionLevelFor(nullptr),
+            ResolveSavedLevel(std::string_view(), true));
 }
 
 TEST(MagicanMotionTest, StillHasNoTravelAndNamedLevelsKeepTheirDuration) {

@@ -9,6 +9,8 @@
 #include <string_view>
 
 #include "base/time/time.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "components/prefs/pref_service.h"
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/geometry/cubic_bezier.h"
 
@@ -169,6 +171,18 @@ inline bool SystemRequestsStill() {
 
 inline Level ResolveSavedLevel(std::string_view pref, bool pref_is_default) {
   return ResolveLevel(pref, pref_is_default, SystemRequestsStill());
+}
+
+// Reads magican.theme_motion. A missing service or an unregistered pref is
+// the default and yields to the system. An explicit saved Full, Calm, or
+// Still wins, including when the OS asks for reduced motion.
+inline Level MotionLevelFor(const PrefService* prefs) {
+  const PrefService::Preference* pref =
+      prefs ? prefs->FindPreference(theme::kThemeMotionPref) : nullptr;
+  const std::string_view value =
+      pref ? std::string_view(prefs->GetString(theme::kThemeMotionPref))
+           : std::string_view();
+  return ResolveSavedLevel(value, !pref || pref->IsDefaultValue());
 }
 
 // A one-shot duration for a host that has not read the saved level.
