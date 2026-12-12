@@ -1006,7 +1006,10 @@ if (!is_android) {
       "//ui/gfx/geometry",
     ]
     if (is_mac) {
-      deps += [ "//chrome/browser/magican/welcome" ]
+      deps += [
+        "//chrome/browser/magican/welcome",
+        "//chrome/browser/ui/views/profiles:magican_workspace_switcher",
+      ]
     }
     if (is_win || is_mac || is_linux) {
       deps += [ "//chrome/browser/ui/views/scheduled_restart" ]
@@ -1933,6 +1936,7 @@ if (!is_android) {
     if (is_mac) {
       sources += [ "fullscreen_util_mac_browsertest.cc" ]
       deps += [
+        ":browser_init_state",
         ":fullscreen_util_mac",
         "//chrome/browser/magican/welcome",
         "//chrome/browser/magican/welcome:policy",

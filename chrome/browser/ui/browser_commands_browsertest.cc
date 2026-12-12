@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/browser_commands.h"
 
+#include <utility>
+
 #include "base/path_service.h"
 #include "base/task/current_thread.h"
 #include "base/test/metrics/histogram_tester.h"
@@ -58,6 +60,7 @@
 #include "chrome/browser/magican/welcome/welcome_policy.h"
 #include "chrome/browser/magican/welcome/welcome_ui.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/common/chrome_switches.h"
 #include "content/public/common/content_switches.h"
 #endif
@@ -95,6 +98,28 @@ IN_PROC_BROWSER_TEST_F(PendingWelcomeBrowserTest,
 
   ASSERT_TRUE(chrome::ExecuteCommand(browser(), IDC_NEW_WINDOW));
   EXPECT_FALSE(policy.ShouldShow(*profile.GetPrefs(), ordinary));
+}
+
+IN_PROC_BROWSER_TEST_F(PendingWelcomeBrowserTest,
+                       NewWindowRetainsUnresolvedWorkspaceHint) {
+  auto* profile = browser()->GetProfile();
+  BrowserWindowCreateParams params(*profile, /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  params.magican_workspace_restore_hint = "review";
+  auto* source = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(source);
+
+  ui_test_utils::BrowserCreatedObserver observer;
+  chrome::NewWindow(source);
+  const auto* created = observer.Wait();
+  ASSERT_TRUE(created);
+  ASSERT_NE(created, source);
+  EXPECT_EQ(created->GetProfile(), profile);
+  const auto* state = BrowserInitState::From(created);
+  ASSERT_TRUE(state);
+  EXPECT_EQ(state->magican_workspace_restore_hint(), "review");
+  EXPECT_FALSE(state->magican_workspace());
+  EXPECT_TRUE(state->create_params().magican_workspace_session_key.is_empty());
 }
 #endif
 
