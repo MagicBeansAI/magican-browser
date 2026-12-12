@@ -1510,7 +1510,12 @@ bool MagicanShellController::OpenLiveWork(std::string_view item_id) {
     live_work_window_ = std::make_unique<MagicanAttentionWindow>(
         profile_, MagicanAttentionWindow::Page::kLiveWork);
   }
-  live_work_window_->Open(LiveWorkWindowUrl(item_id));
+  std::optional<gfx::Point> ear_anchor;
+  if (const auto orb = helpers::GetOrbTrayStatus();
+      orb && orb->visible && orb->composer_anchor) {
+    ear_anchor.emplace(orb->composer_anchor->x, orb->composer_anchor->y);
+  }
+  live_work_window_->Open(LiveWorkWindowUrl(item_id), ear_anchor);
   return true;
 }
 

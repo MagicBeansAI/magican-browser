@@ -16,7 +16,9 @@
 #include "base/timer/timer.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
 #include "url/gurl.h"
@@ -48,7 +50,7 @@ namespace magican::shell {
 // One window: a new request points it at the new item and brings it forward.
 // Closing it (the red button, Command+W) destroys the platform window but
 // keeps the page; the window is rebuilt where it was on the next request.
-// Its Live Work instance hosts the existing /coding-runs notch drawer
+// Its Live Work instance hosts the dedicated /notch-runs panel
 // independently. Any other web page opens in a regular browser tab.
 //
 // The page can ask to be closed by opening kDismissUrl; it detects the window
@@ -75,8 +77,8 @@ class MagicanAttentionWindow : public content::WebContentsDelegate,
 
   // Loads the configured page URL and brings the window forward,
   // creating it if needed.
-  void Open(const GURL& url);
-  // Closes the platform window; the page stays loaded.
+  void Open(const GURL& url, std::optional<gfx::Point> ear_anchor = std::nullopt);
+  // Closes the platform window. The notch panel also retires its page.
   void Close();
 
   // Called by the window's navigation throttle for every main-frame document
@@ -166,6 +168,8 @@ class MagicanAttentionWindow : public content::WebContentsDelegate,
   // Where a rebuilt window goes: where the user left it, else centred on the
   // display under the cursor.
   gfx::Rect ComputeBounds() const;
+  gfx::Rect ComputeInitialBounds(const gfx::Rect& work_area,
+                                 const gfx::Size& frame) const;
 
   const raw_ptr<Profile> profile_;
   const Page page_;

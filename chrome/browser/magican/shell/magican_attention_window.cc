@@ -143,14 +143,18 @@ class AttentionWebView : public views::WebView {
   METADATA_HEADER(AttentionWebView, views::WebView)
 
  public:
-  explicit AttentionWebView(Profile* profile) : views::WebView(profile) {}
+  AttentionWebView(Profile* profile, gfx::Size minimum)
+      : views::WebView(profile), minimum_(minimum) {}
   AttentionWebView(const AttentionWebView&) = delete;
   AttentionWebView& operator=(const AttentionWebView&) = delete;
   ~AttentionWebView() override = default;
 
   // views::View:
-  gfx::Size GetMinimumSize() const override { return kAttentionPageMinSize; }
+  gfx::Size GetMinimumSize() const override { return minimum_; }
   gfx::Size GetMaximumSize() const override { return kAttentionPageMaxSize; }
+
+ private:
+  const gfx::Size minimum_;
 };
 
 BEGIN_METADATA(AttentionWebView)
@@ -207,13 +211,23 @@ MagicanAttentionWindow* MagicanAttentionWindow::FromWebContents(
   return tag ? tag->window() : nullptr;
 }
 
-void MagicanAttentionWindow::Open(const GURL& url) {
+void MagicanAttentionWindow::Open(const GURL& url,
+                                  std::optional<gfx::Point> ear_anchor) {
   EnsureWebContents();
   // Every request loads its item, as Desktop navigates its reused window.
   const std::optional<int64_t> navigation_id = Load(url);
   EnsureWidget();
   if (widget_->IsMinimized()) {
     widget_->Restore();
+  }
+  if (display::Screen* screen = display::Screen::Get();
+      page_ == Page::kLiveWork && screen && ear_anchor) {
+    const gfx::Point ear_pixel(ear_anchor->x() - 1, ear_anchor->y());
+    const auto display = screen->GetDisplayNearestPoint(ear_pixel);
+    if (display.bounds().Contains(ear_pixel)) {
+      widget_->SetBounds(AnchorNotchRunsWindow(
+          widget_->GetWindowBoundsInScreen(), display.work_area(), *ear_anchor));
+    }
   }
   widget_->Show();
   widget_->Activate();
@@ -462,6 +476,19 @@ void MagicanAttentionWindow::OnWidgetActivationChanged(views::Widget* widget,
   // The user moved away from a window they had: the request is done with.
   if (!active) {
     ClearFreshOpen();
+    if (page_ == Page::kLiveWork) {
+      // A click outside dismisses only the notch panel. The platform window
+      // can reactivate or go away before this activation callback unwinds.
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(
+                         [](base::WeakPtr<views::Widget> panel) {
+                           if (panel && !panel->IsClosed() &&
+                               !panel->IsActive()) {
+                             panel->Close();
+                           }
+                         },
+                         widget->GetWeakPtr()));
+    }
   }
 }
 
@@ -527,7 +554,9 @@ void MagicanAttentionWindow::EnsureWidget() {
   // The page has a maximum size, so no full screen.
   delegate->SetCanMaximize(false);
   delegate->SetCanFullscreen(false);
-  auto web_view = std::make_unique<AttentionWebView>(profile_.get());
+  auto web_view = std::make_unique<AttentionWebView>(
+      profile_.get(), page_ == Page::kLiveWork ? kNotchRunsPageMinSize
+                                              : kAttentionPageMinSize);
   web_view->SetWebContents(web_contents_.get());
   web_view_ = delegate->SetContentsView(std::move(web_view));
   widget_delegate_ = std::move(delegate);
@@ -555,7 +584,7 @@ void MagicanAttentionWindow::EnsureWidget() {
                           window.height() - client.height());
     if (frame.width() > 0 || frame.height() > 0) {
       display::Screen* screen = display::Screen::Get();
-      widget_->SetBounds(ComputeAttentionWindowBounds(
+      widget_->SetBounds(ComputeInitialBounds(
           screen ? screen->GetDisplayMatching(window).work_area() : window,
           frame));
     }
@@ -644,7 +673,16 @@ gfx::Rect MagicanAttentionWindow::ComputeBounds() const {
       screen ? screen->GetDisplayNearestPoint(screen->GetCursorScreenPoint())
                    .work_area()
              : gfx::Rect(kAttentionPageSize);
-  return ComputeAttentionWindowBounds(work_area, gfx::Size());
+  return ComputeInitialBounds(work_area, gfx::Size());
+}
+
+gfx::Rect MagicanAttentionWindow::ComputeInitialBounds(
+    const gfx::Rect& work_area,
+    const gfx::Size& frame) const {
+  return page_ == Page::kLiveWork
+             ? ComputeAttentionWindowBounds(work_area, frame, kNotchRunsPageSize,
+                                            kNotchRunsPageMinSize)
+             : ComputeAttentionWindowBounds(work_area, frame);
 }
 
 }  // namespace magican::shell
