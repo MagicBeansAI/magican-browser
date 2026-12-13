@@ -220,6 +220,17 @@ TabDataObserver::TabDataObserver(TabInterface* tab_interface)
   ownership_changed_subscription_ =
       tab_interface_->RegisterMagicanOwnershipChanged(base::BindRepeating(
           &TabDataObserver::UpdatePurposeLabelSoon, base::Unretained(this)));
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  teach_stage_purpose_subscription_ =
+      magican::purposes::ObserveTeachStagePurpose(base::BindRepeating(
+          [](TabDataObserver* self, content::WebContents& changed) {
+            if (self->tab_interface_ &&
+                self->tab_interface_->GetContents() == &changed) {
+              self->UpdatePurposeLabel();
+            }
+          },
+          base::Unretained(this)));
+#endif
   // Initialize the tab data.
   OnTabUIChange();
 }
@@ -262,8 +273,14 @@ void TabDataObserver::OnAlertsChanged(std::optional<TabAlert> alert_to_show) {
 }
 
 void TabDataObserver::OnWheelChanged(magican::wheel::WheelSnapshot snapshot) {
-  if (tab_data_.wheel_driver != snapshot.driver) {
+  // A presenter publishes its lesson purpose when the native lane takes
+  // custody. The same update also removes the label on lane retirement.
+  const auto purpose_label =
+      tab_interface_ ? PurposeLabelFor(*tab_interface_) : std::nullopt;
+  if (tab_data_.wheel_driver != snapshot.driver ||
+      tab_data_.purpose_label != purpose_label) {
     tab_data_.wheel_driver = snapshot.driver;
+    tab_data_.purpose_label = purpose_label;
     NotifyTabDataChanged(TabChangeType::kAll);
   }
 }
@@ -329,6 +346,7 @@ void TabDataObserver::OnPinnedStateChanged(tabs::TabInterface* tab_interface,
                                            bool new_pinned_state) {
   if (tab_data_.pinned != new_pinned_state) {
     tab_data_.pinned = new_pinned_state;
+    UpdatePurposeLabelSoon();
     NotifyTabDataChanged(TabChangeType::kAll);
   }
 }
@@ -379,6 +397,7 @@ void TabDataObserver::OnTabDetached(tabs::TabInterface* tab_interface,
     ear_listening_subscription_ = {};
     group_changed_subscription_ = {};
     ownership_changed_subscription_ = {};
+    teach_stage_purpose_subscription_ = {};
     weak_factory_.InvalidateWeakPtrs();
     tab_interface_ = nullptr;
   }

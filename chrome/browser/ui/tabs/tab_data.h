@@ -72,7 +72,7 @@ struct TabData {
   // Alert properties:
   std::optional<TabAlert> alert_state;
   std::optional<magican::wheel::WheelDriver> wheel_driver;
-  // Teach or Thread on a Magican tab in that purpose's group. The vertical
+  // Teach or Thread on a Magican tab with that purpose. The vertical
   // row's chip names it; the horizontal strip keeps only Needs you.
   std::optional<magican::wheel::TabPurposeLabel> purpose_label;
   bool has_foreign_devtools = false;
@@ -152,6 +152,7 @@ class TabDataObserver {
   base::CallbackListSubscription ear_listening_subscription_;
   base::CallbackListSubscription group_changed_subscription_;
   base::CallbackListSubscription ownership_changed_subscription_;
+  base::CallbackListSubscription teach_stage_purpose_subscription_;
   base::WeakPtrFactory<TabDataObserver> weak_factory_{this};
 };
 

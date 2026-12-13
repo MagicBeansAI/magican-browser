@@ -26,6 +26,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/types/expected.h"
+#include "base/unguessable_token.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/closed_tab_log.h"
@@ -70,6 +71,13 @@ struct TabTarget {
   std::string title;
 };
 
+struct TeachStagePurpose {
+  std::string lesson_id;
+  std::string storage_scope;
+  base::UnguessableToken presentation;
+  bool operator==(const TeachStagePurpose&) const = default;
+};
+
 // How Magician presents a lane (Magican.grantLane, contract v1 §4.1). A
 // repeat grant replaces the fields it sets and keeps the others.
 struct LanePresentation {
@@ -82,6 +90,9 @@ struct LanePresentation {
   std::optional<std::string> label;
   std::optional<SurfaceKind> surface;
   std::optional<bool> focus;
+  // Names the lesson of a presenter session started by the verified engine.
+  // Applies to tabs created in that lane's window.
+  std::optional<TeachStagePurpose> teach_stage;
 };
 
 // Why Magican.bindTab refused a tab (contract v1 §4.6).

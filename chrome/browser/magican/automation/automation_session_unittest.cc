@@ -185,6 +185,9 @@ class FakeHost : public AutomationHost {
     if (presentation.focus) {
       stored.focus = presentation.focus;
     }
+    if (presentation.teach_stage && !stored.teach_stage) {
+      stored.teach_stage = presentation.teach_stage;
+    }
   }
   void EndLanePresentation(const std::string& lane) override {
     presentations.erase(lane);
@@ -1621,6 +1624,28 @@ TEST_F(MagicanAutomationSessionTest, GrantLaneCarriesThePresentation) {
                    R"("params":{"lane":"thread-1"}})")
                   .FindDict("result"));
   EXPECT_FALSE(host_.presentations.contains("thread-1"));
+}
+
+TEST_F(MagicanAutomationSessionTest, TeachPurposeRequiresASeparateStageWindow) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  constexpr std::string_view lane = "stage-00112233445566778899aabbccddeeff";
+  constexpr std::string_view scope =
+      "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+  auto grant = [&](std::string_view surface) {
+    return Call(base::StrCat(
+        {R"({"id":1,"method":"Magican.grantLane","params":{"lane":")", lane,
+         R"(","surface":")", surface,
+         R"(","teachStage":{"lessonId":"pkg-guide","scopeKey":")", scope,
+         R"("}}})"}));
+  };
+  EXPECT_EQ(-32602, ErrorCode(grant("auto")));
+  EXPECT_FALSE(host_.registry().IsGranted(std::string(lane)));
+  ASSERT_TRUE(grant("own_window").FindDict("result"));
+  const auto& purpose = host_.presentations[std::string(lane)].teach_stage;
+  ASSERT_TRUE(purpose);
+  EXPECT_EQ("pkg-guide", purpose->lesson_id);
+  EXPECT_EQ(scope, purpose->storage_scope);
 }
 
 // Contract v1.3: the control hello advertises tab-less lanes only to a
