@@ -80,6 +80,10 @@ constexpr char kInstall[] = R"js(
       finishFeedConversation(requestId, accepted) {
         if (!panel) invoke('finishFeedConversation', requestId, accepted);
       },
+      finishStudioDraft(requestId, accepted) {
+        if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
+        return new Promise(resolve => invoke('finishStudioDraft', requestId, !!accepted, resolve));
+      },
       suggest(text) {
         if (typeof text !== 'string') return Promise.resolve([]);
         return new Promise(resolve => invoke('suggest', text, resolve))
@@ -519,6 +523,20 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     bool accepted;
     if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&accepted)) {
       host_->FinishFeedConversation(id, accepted);
+    }
+  } else if (method == "finishStudioDraft") {
+    std::string id;
+    bool accepted;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&accepted) &&
+        args->GetNext(&callback)) {
+      host_->FinishStudioDraft(
+          id, accepted,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
     }
   } else if (method == "readPageContext") {
     v8::Local<v8::Function> callback;
@@ -1209,6 +1227,25 @@ void ComposerBindings::OnFeedDraft(const std::string& request_id,
                        .Set("requestId", request_id)
                        .Set("mode", ModeName(mode))
                        .Set("text", text)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnStudioDraft(const std::string& request_id,
+                                     const std::string& text,
+                                     const std::string& studio_url,
+                                     const std::string& tab_revision,
+                                     const std::string& principal,
+                                     const std::string& workspace,
+                                     int64_t expires_at_ms) {
+  Call(listener_, "studioDraft",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("text", text)
+                       .Set("studioUrl", studio_url)
                        .Set("tabRevision", tab_revision)
                        .Set("scope", base::DictValue()
                                          .Set("principal", principal)

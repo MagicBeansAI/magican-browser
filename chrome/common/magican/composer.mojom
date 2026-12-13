@@ -235,6 +235,11 @@ interface ComposerClient {
   OnFeedDraft(string request_id, ComposerMode mode, string text,
               string tab_revision, string principal, string workspace,
               int64 expires_at_ms);
+  // An existing draft from the exact Studio tab in this window. It cannot
+  // start a run. FinishStudioDraft acknowledges custody.
+  OnStudioDraft(string request_id, string text, string studio_url,
+                string tab_revision, string principal, string workspace,
+                int64 expires_at_ms);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -353,13 +358,14 @@ interface ComposerHost {
   // Opens an exact change set in the verified pinned Studio tab.
   OpenDevStudioDiff(string project, string task, string request_id)
       => (bool opened);
+  FinishStudioDraft(string request_id, bool accepted) => (bool committed);
 };
 
-// Presentation and gesture-only focus for the admitted Studio tab. This
-// capability does not use the profile Feed session or carry drafts.
+// Presentation and gesture-bound handoff for the admitted Studio tab.
 interface StudioReplyHost {
   [Sync] Read() => (bool available);
   Focus() => (bool accepted);
+  TransferDraft(string text) => (bool accepted);
 };
 
 // Browser-owned relay for the current isolated app document. The renderer

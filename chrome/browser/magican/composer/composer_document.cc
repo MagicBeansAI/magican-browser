@@ -200,6 +200,10 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
 #if BUILDFLAG(IS_MAC)
   base::RepeatingCallback<bool(content::RenderFrameHost&)> studio_reply_ready;
   base::RepeatingCallback<bool(content::RenderFrameHost&)> focus_studio_reply;
+  base::RepeatingCallback<void(content::RenderFrameHost&,
+                               const std::string&,
+                               base::OnceCallback<void(bool)>)>
+      offer_studio_draft;
 #endif
   base::RepeatingCallback<bool(const content::ContextMenuParams&)> go_edit_menu;
   std::unique_ptr<GoChrome> go_chrome;
@@ -754,6 +758,9 @@ class ComposerDocument final
 #if BUILDFLAG(IS_MAC)
   bool StudioReplyReady(content::RenderFrameHost& source);
   bool FocusStudioReply(content::RenderFrameHost& source);
+  void BeginStudioDraft(content::RenderFrameHost& source,
+                        const std::string& text,
+                        base::OnceCallback<void(bool)> reply);
 #endif
   void BeginModeRequest(content::RenderFrameHost& source,
                         mojom::ComposerMode mode,
@@ -766,6 +773,9 @@ class ComposerDocument final
                               base::OnceCallback<void(bool)> reply);
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
+  void FinishStudioDraft(const std::string& request_id,
+                         bool accepted,
+                         FinishStudioDraftCallback reply) override;
   void ResolveFeedConversation(bool accepted);
   void SelectionFor(content::RenderFrameHost* frame, std::u16string_view text);
   bool HasUserAction();
@@ -973,6 +983,7 @@ class ComposerDocument final
     bool blank_starter;
     base::OnceCallback<void(bool)> reply;
     std::optional<uint64_t> ask_capture_request;
+    std::optional<GURL> studio_draft_url = std::nullopt;
   };
   struct CapturedAsk {
     std::string id;
@@ -1192,6 +1203,17 @@ void ComposerDocument::SetClient(
           return document && document->FocusStudioReply(source);
         },
         weak_factory_.GetWeakPtr());
+    session->offer_studio_draft = base::BindRepeating(
+        [](base::WeakPtr<ComposerDocument> document,
+           content::RenderFrameHost& source, const std::string& text,
+           base::OnceCallback<void(bool)> reply) {
+          if (!document) {
+            std::move(reply).Run(false);
+            return;
+          }
+          document->BeginStudioDraft(source, text, std::move(reply));
+        },
+        weak_factory_.GetWeakPtr());
 #endif
     if (auto* collection = GlobalBrowserCollection::GetInstance()) {
       browsers_.Observe(collection);
@@ -1281,6 +1303,7 @@ void ComposerDocument::DisconnectClient() {
 #if BUILDFLAG(IS_MAC)
     session->studio_reply_ready.Reset();
     session->focus_studio_reply.Reset();
+    session->offer_studio_draft.Reset();
 #endif
     session->go_edit_menu.Reset();
     session->panel_visibility_changed.Reset();
@@ -2451,6 +2474,49 @@ bool ComposerDocument::FocusStudioReply(content::RenderFrameHost& source) {
   client_->OnFocusRequest(mojom::ComposerFocusReason::kSummon);
   return true;
 }
+
+void ComposerDocument::BeginStudioDraft(content::RenderFrameHost& source,
+                                        const std::string& text,
+                                        base::OnceCallback<void(bool)> reply) {
+  if (pending_feed_ || !client_.is_bound() || !StudioReplyReady(source) ||
+      text.size() > kMaxInputBytes || text.find('\0') != std::string::npos ||
+      !base::IsStringUTF8(text) ||
+      base::TrimWhitespaceASCII(text, base::TRIM_ALL).empty()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto authority = LiveFeedAuthority(*CurrentSession()->browser);
+  if (!authority || !source.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+
+  constexpr auto kReplyWindow = base::Seconds(5);
+  const auto& studio_url = source.GetLastCommittedURL();
+  PublishState();
+  pending_feed_.emplace(
+      PendingFeedConversation{.id = base::UnguessableToken::Create(),
+                              .tab_revision = tab_revision_,
+                              .source = source.GetWeakDocumentPtr(),
+                              .loom = false,
+                              .authority = std::move(*authority),
+                              .deadline = base::Time::Now() + kReplyWindow,
+                              .is_starter = true,
+                              .blank_starter = false,
+                              .reply = std::move(reply),
+                              .ask_capture_request = std::nullopt,
+                              .studio_draft_url = studio_url});
+  feed_timer_.Start(FROM_HERE, kReplyWindow,
+                    base::BindOnce(&ComposerDocument::ResolveFeedConversation,
+                                   weak_factory_.GetWeakPtr(), false));
+  const auto& pending = *pending_feed_;
+  client_->OnStudioDraft(pending.id.ToString(), text,
+                         chrome::PublicMagicanAppUrl(studio_url).spec(),
+                         pending.tab_revision.ToString(),
+                         pending.authority.principal,
+                         pending.authority.workspace,
+                         pending.deadline.InMillisecondsSinceUnixEpoch());
+}
 #endif
 
 void ComposerDocument::BeginFloorConversation(
@@ -2679,7 +2745,8 @@ void ComposerDocument::ReleaseCapturedAsk() {
 
 void ComposerDocument::FinishFeedConversation(const std::string& request_id,
                                               bool accepted) {
-  if (!pending_feed_ || request_id != pending_feed_->id.ToString()) {
+  if (!pending_feed_ || pending_feed_->studio_draft_url ||
+      request_id != pending_feed_->id.ToString()) {
     return;
   }
   if (pending_feed_->ask_capture_request) {
@@ -2710,6 +2777,33 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
   if (focus) {
     focus.Run();
   }
+}
+
+void ComposerDocument::FinishStudioDraft(const std::string& request_id,
+                                         bool accepted,
+                                         FinishStudioDraftCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  if (pending_feed_ && pending_feed_->studio_draft_url &&
+      request_id == pending_feed_->id.ToString()) {
+    auto* source = pending_feed_->source.AsRenderFrameHostIfValid();
+    const bool current =
+        accepted && source && StudioReplyReady(*source) &&
+        source->GetLastCommittedURL() == *pending_feed_->studio_draft_url &&
+        pending_feed_->tab_revision == tab_revision_ &&
+        base::Time::Now() < pending_feed_->deadline &&
+        LiveFeedAuthority(*CurrentSession()->browser) ==
+            pending_feed_->authority;
+    auto focus = current ? CurrentSession()->focus_dock
+                         : base::RepeatingCallback<bool()>();
+    ResolveFeedConversation(current);
+    std::move(reply).Run(current);
+    if (focus) {
+      focus.Run();
+    }
+    return;
+  }
+#endif
+  std::move(reply).Run(false);
 }
 
 void ComposerDocument::ResolveFeedConversation(bool accepted) {
@@ -4532,6 +4626,18 @@ class StudioReplyDocument final
     }
     auto focus = owner->focus_studio_reply;
     std::move(reply).Run(focus.Run(source));
+  }
+
+  void TransferDraft(const std::string& text,
+                     TransferDraftCallback reply) override {
+    auto& source = render_frame_host();
+    auto* owner = StudioReplyOwner(source);
+    if (!owner || !owner->offer_studio_draft) {
+      std::move(reply).Run(false);
+      return;
+    }
+    auto offer = owner->offer_studio_draft;
+    offer.Run(source, text, std::move(reply));
   }
 };
 

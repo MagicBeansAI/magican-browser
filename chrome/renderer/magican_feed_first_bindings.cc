@@ -402,8 +402,12 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
     auto focus = NativeFunction(
         isolate, context,
         base::BindRepeating(&FeedFirstBindings::FocusStudioReply, weak));
-    if (focus.IsEmpty() ||
-        !SetProperty(context, host_object, "focusBar", focus)) {
+    auto transfer = NativeFunction(
+        isolate, context,
+        base::BindRepeating(&FeedFirstBindings::TransferStudioDraft, weak));
+    if (focus.IsEmpty() || transfer.IsEmpty() ||
+        !SetProperty(context, host_object, "focusBar", focus) ||
+        !SetProperty(context, host_object, "transferStudioDraft", transfer)) {
       return false;
     }
   }
@@ -628,6 +632,29 @@ void FeedFirstBindings::FocusStudioReply(gin::Arguments* arguments) {
                      weak_factory_.GetWeakPtr(),
                      v8::Global<v8::Promise::Resolver>(isolate, resolver)),
       false));
+}
+
+void FeedFirstBindings::TransferStudioDraft(gin::Arguments* arguments) {
+  auto* isolate = arguments->isolate();
+  auto context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  std::string text;
+  if (!arguments->GetNext(&text) || text.size() > 16384 ||
+      !EnsureStudioReplyRemote()) {
+    (void)resolver->Resolve(context, v8::False(isolate));
+    return;
+  }
+  studio_reply_->TransferDraft(
+      text,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+          false));
 }
 
 void FeedFirstBindings::FocusAddressBar(gin::Arguments* arguments) {
