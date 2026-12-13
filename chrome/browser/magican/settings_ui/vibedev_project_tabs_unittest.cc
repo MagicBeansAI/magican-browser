@@ -20,39 +20,77 @@ TEST(VibeDevProjectTabsTest, PanelStudioPrefersTheWindowHoldingTheProject) {
   // Most recently active first. The front window is a different workspace
   // window; the project's verified tab lives in a later one.
   const std::vector<Rank> windows = {
-      {.project = 0, .on_screen = true},
-      {.project = 1, .on_screen = true},
-      {.project = 3, .on_screen = false},
-      {.project = 2, .on_screen = true},
+      {.in_scope = true, .project = 0, .on_screen = true},
+      {.in_scope = true, .project = 1, .on_screen = true},
+      {.in_scope = true, .project = 3, .on_screen = false},
+      {.in_scope = true, .project = 2, .on_screen = true},
   };
   EXPECT_EQ(std::optional<size_t>(2), PickVibeDevStudioWindow(windows));
 }
 
 TEST(VibeDevProjectTabsTest, PanelStudioKeepsActivationOrderForEqualMatches) {
   const std::vector<Rank> windows = {
-      {.project = 0, .on_screen = true},
-      {.project = 2, .on_screen = false},
-      {.project = 2, .on_screen = true},
+      {.in_scope = true, .project = 0, .on_screen = true},
+      {.in_scope = true, .project = 2, .on_screen = false},
+      {.in_scope = true, .project = 2, .on_screen = true},
   };
   EXPECT_EQ(std::optional<size_t>(1), PickVibeDevStudioWindow(windows));
 }
 
 TEST(VibeDevProjectTabsTest, PanelStudioFallsBackToTheFrontWindow) {
   const std::vector<Rank> windows = {
-      {.project = 0, .on_screen = false},
-      {.project = 0, .on_screen = true},
-      {.project = 0, .on_screen = true},
+      {.in_scope = true, .project = 0, .on_screen = false},
+      {.in_scope = true, .project = 0, .on_screen = true},
+      {.in_scope = true, .project = 0, .on_screen = true},
   };
   EXPECT_EQ(std::optional<size_t>(1), PickVibeDevStudioWindow(windows));
 }
 
 TEST(VibeDevProjectTabsTest, PanelStudioRestoresAMinimizedWindow) {
   const std::vector<Rank> windows = {
-      {.project = 0, .on_screen = false},
-      {.project = 0, .on_screen = false},
+      {.in_scope = true, .project = 0, .on_screen = false},
+      {.in_scope = true, .project = 0, .on_screen = false},
   };
   EXPECT_EQ(std::optional<size_t>(0), PickVibeDevStudioWindow(windows));
   EXPECT_EQ(std::nullopt, PickVibeDevStudioWindow(base::span<const Rank>()));
+}
+
+TEST(VibeDevProjectTabsTest, PanelStudioNeverPicksAnotherWorkspace) {
+  // Workspace B is in front and even holds a verified tab of the same
+  // project ID. The panel is scoped to A, whose only window is behind.
+  const std::vector<Rank> windows = {
+      {.in_scope = false, .project = 3, .on_screen = true},
+      {.in_scope = true, .project = 1, .on_screen = false},
+  };
+  EXPECT_EQ(std::optional<size_t>(1), PickVibeDevStudioWindow(windows));
+}
+
+TEST(VibeDevProjectTabsTest, PanelStudioOpensAnUnopenedProjectInItsScope) {
+  // B is in front, A holds the project, and neither window has opened that
+  // project's tab. A's on-screen window beats its minimized one; B is
+  // never the fallback front window.
+  const std::vector<Rank> windows = {
+      {.in_scope = false, .project = 0, .on_screen = true},
+      {.in_scope = true, .project = 0, .on_screen = false},
+      {.in_scope = true, .project = 0, .on_screen = true},
+  };
+  EXPECT_EQ(std::optional<size_t>(2), PickVibeDevStudioWindow(windows));
+
+  const std::vector<Rank> minimized = {
+      {.in_scope = false, .project = 0, .on_screen = true},
+      {.in_scope = true, .project = 0, .on_screen = false},
+  };
+  EXPECT_EQ(std::optional<size_t>(1), PickVibeDevStudioWindow(minimized));
+}
+
+TEST(VibeDevProjectTabsTest, PanelStudioFailsWithNoWindowInScope) {
+  // Only other workspaces are open. The panel fails honestly instead of
+  // opening the project through the front window of another workspace.
+  const std::vector<Rank> windows = {
+      {.in_scope = false, .project = 0, .on_screen = true},
+      {.in_scope = false, .project = 3, .on_screen = false},
+  };
+  EXPECT_EQ(std::nullopt, PickVibeDevStudioWindow(windows));
 }
 
 TEST(VibeDevProjectTabsTest, SelectorsAreBoundedIdentifiers) {

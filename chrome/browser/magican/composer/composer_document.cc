@@ -484,6 +484,28 @@ std::optional<FeedAuthority> LiveFeedAuthority(
   return std::nullopt;
 }
 
+#if BUILDFLAG(IS_MAC)
+// The floating panel is signed in with its profile's grant. That grant's
+// verified scope is the panel's own identity, whatever window is in front.
+struct PanelGrant {
+  std::string authority;
+  startup::Scope scope;
+
+  bool operator==(const PanelGrant&) const = default;
+};
+
+std::optional<PanelGrant> LivePanelGrant(Profile& profile) {
+  const auto key = reinterpret_cast<uintptr_t>(&profile);
+  auto authority = startup::GetStartupSession().SessionAuthority(key);
+  auto scope = startup::GetStartupSession().VerifiedScope(key);
+  if (!authority || !scope) {
+    return std::nullopt;
+  }
+  return PanelGrant{.authority = std::move(*authority),
+                    .scope = std::move(*scope)};
+}
+#endif
+
 class FloorConversationSourceObserver : public content::WebContentsObserver {
  public:
   explicit FloorConversationSourceObserver(base::RepeatingClosure cancel)
@@ -2023,16 +2045,28 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
   RefreshPanelTarget();
   auto* session = CurrentSession();
   const bool panel = session && session->IsPanel();
-  // The Mac panel has no tab of its own. Its studio owner is the workspace
-  // window that already holds the project, else the front one, else a
-  // minimized one, which the handoff shows and activates again.
-  auto* window = !session ? nullptr
-                 : panel  ? FindVibeDevStudioWindow(*GetProfile(), project)
-                          : session->browser.get();
+  // The Mac panel has no tab of its own. Its scope is its profile grant's
+  // verified principal and workspace, bound here before any window is
+  // ranked. The studio owner is a window of exactly that scope: the one
+  // already holding the project, else the front one, else a minimized one,
+  // which the handoff shows and activates again. With no window of that
+  // scope open this fails; it never borrows another workspace's window.
+  std::optional<PanelGrant> panel_grant;
+  if (panel) {
+    panel_grant = LivePanelGrant(*GetProfile());
+  }
+  auto* window =
+      !session ? nullptr
+      : !panel ? session->browser.get()
+      : panel_grant
+          ? FindVibeDevStudioWindow(*GetProfile(), panel_grant->scope, project)
+          : nullptr;
   auto* tab = panel ? nullptr : ActiveTab();
   auto workspace = window ? startup::WorkspaceSessionForWindow(*window)
                           : nullptr;
   if (!workspace ||
+      (panel && (!panel_grant ||
+                 !IsInVibeDevStudioScope(*workspace, panel_grant->scope))) ||
       (!panel && (!tab || tab->GetController().GetPendingEntry())) ||
       mode_ != mojom::ComposerMode::kDev || opening_dev_studio_ ||
       !IsVibeDevSelector(project) || (task && !IsVibeDevSelector(*task)) ||
@@ -2058,6 +2092,7 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
               [](base::WeakPtr<ComposerDocument> document,
                  base::WeakPtr<BrowserWindowInterface> owner,
                  scoped_refptr<startup::WorkspaceWindowSession> workspace,
+                 std::optional<PanelGrant> panel_grant,
                  base::UnguessableToken revision, uint64_t mode_revision,
                  const std::string& project,
                  const std::string& task_id, OpenDevStudioCallback reply,
@@ -2081,7 +2116,16 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
                                 document->tab_revision_ != revision)) ||
                     document->dev_studio_mode_revision_ != mode_revision ||
                     document->mode_ != mojom::ComposerMode::kDev ||
-                    startup::WorkspaceSessionForWindow(*window) != workspace) {
+                    startup::WorkspaceSessionForWindow(*window) != workspace ||
+                    panel != panel_grant.has_value()) {
+                  std::move(reply).Run(false);
+                  return;
+                }
+                // Re-verify the panel's scope immediately before opening:
+                // the same live grant, and the verified owner still in it.
+                if (panel &&
+                    (LivePanelGrant(*document->GetProfile()) != panel_grant ||
+                     !IsInVibeDevStudioScope(*workspace, panel_grant->scope))) {
                   std::move(reply).Run(false);
                   return;
                 }
@@ -2094,8 +2138,8 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
                 std::move(reply).Run(opened);
               },
               weak_factory_.GetWeakPtr(), window->GetWeakPtr(), workspace,
-              tab_revision_, dev_studio_mode_revision_, project, task_id,
-              std::move(replies.first)))) {
+              panel_grant, tab_revision_, dev_studio_mode_revision_, project,
+              task_id, std::move(replies.first)))) {
     return;
   }
   opening_dev_studio_ = false;

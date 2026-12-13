@@ -99,18 +99,32 @@ bool IsVibeDevSelector(std::string_view value) {
          });
 }
 
+bool IsInVibeDevStudioScope(const startup::WorkspaceWindowSession& session,
+                            const startup::Scope& scope) {
+  return !scope.principal.empty() && !scope.workspace.empty() &&
+         session.roster().login_scope.principal == scope.principal &&
+         session.workspace().id == scope.workspace;
+}
+
 std::optional<size_t> PickVibeDevStudioWindow(
     base::span<const VibeDevStudioWindowRank> windows) {
   std::optional<size_t> holder;
   std::optional<size_t> front;
+  std::optional<size_t> hidden;
   for (size_t index = 0; index < windows.size(); ++index) {
     const auto& window = windows[index];
+    if (!window.in_scope) {
+      continue;
+    }
     if (window.project > 0 &&
         (!holder || window.project > windows[*holder].project)) {
       holder = index;
     }
     if (window.on_screen && !front) {
       front = index;
+    }
+    if (!hidden) {
+      hidden = index;
     }
   }
   if (holder) {
@@ -119,10 +133,11 @@ std::optional<size_t> PickVibeDevStudioWindow(
   if (front) {
     return front;
   }
-  return windows.empty() ? std::nullopt : std::make_optional<size_t>(0);
+  return hidden;
 }
 
 BrowserWindowInterface* FindVibeDevStudioWindow(Profile& profile,
+                                                const startup::Scope& scope,
                                                 std::string_view project_id) {
   std::vector<BrowserWindowInterface*> windows;
   std::vector<VibeDevStudioWindowRank> ranks;
@@ -139,11 +154,18 @@ BrowserWindowInterface* FindVibeDevStudioWindow(Profile& profile,
         if (!session) {
           return true;
         }
+        // Bind the scope before ranking. Another workspace's window is not
+        // even searched for the project, so it cannot outrank this scope.
+        const bool in_scope = IsInVibeDevStudioScope(*session, scope);
         const auto match =
-            FindProject(*candidate->GetTabStripModel(), *session, project_id);
+            in_scope ? FindProject(*candidate->GetTabStripModel(), *session,
+                                   project_id)
+                     : ProjectTabCandidate();
         windows.push_back(candidate);
-        ranks.push_back({static_cast<int>(match.match),
-                         window->IsVisible() && !window->IsMinimized()});
+        ranks.push_back({.in_scope = in_scope,
+                         .project = static_cast<int>(match.match),
+                         .on_screen =
+                             window->IsVisible() && !window->IsMinimized()});
         return true;
       },
       BrowserCollection::Order::kActivation);
