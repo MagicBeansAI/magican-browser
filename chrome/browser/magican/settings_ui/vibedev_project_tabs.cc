@@ -310,8 +310,10 @@ std::optional<CommittedVibeDevPreviewProof> LookupCommittedVibeDevPreview(
 bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
                            const startup::WorkspaceWindowSession& session,
                            std::string_view project_id,
-                           std::string_view task_id) {
-  if (!SharesProjectScope(source, source, session)) {
+                           std::string_view task_id,
+                           bool show_preview) {
+  if ((show_preview && task_id.empty()) ||
+      !SharesProjectScope(source, source, session)) {
     return false;
   }
   BrowserWindowInterface* owner = nullptr;
@@ -333,7 +335,8 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
   const auto owner_ref = owner ? owner->GetWeakPtr() : source_ref;
   base::WeakPtr<content::WebContents> target_contents;
   if (!owner) {
-    const GURL url = startup::VibeDevProjectUrl(project_id, task_id);
+    const GURL url = startup::VibeDevStudioDestination(
+        startup::VibeDevProjectUrl(project_id, {}), task_id, show_preview);
     auto* contents = chrome::AddSelectedTabWithURL(
         &source, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
     if (!contents) {
@@ -352,7 +355,7 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
     }
     if (startup::IsVibeDevGoExcursion(*contents, session, project_id)) {
       if (!startup::ReturnToVerifiedVibeDevTab(*contents, session, project_id,
-                                              task_id)) {
+                                               task_id, show_preview)) {
         return false;
       }
     } else {
@@ -362,8 +365,8 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
       }
       if (!task_id.empty()) {
         // Keep the Studio variant and other selectors when changing the run.
-        const GURL target =
-            net::AppendOrReplaceQueryParameter(entry->GetURL(), "task", task_id);
+        const GURL target = startup::VibeDevStudioDestination(
+            entry->GetURL(), task_id, show_preview);
         if (target != entry->GetURL()) {
           content::NavigationController::LoadURLParams params(target);
           params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
