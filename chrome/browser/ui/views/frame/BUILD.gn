@@ -821,6 +821,7 @@ if (is_mac || is_linux) {
       "//ui/views/controls/webview",
     ]
     deps = [
+      "//chrome/browser/magican/thread_binding",
       "//chrome/common:magican_ui_origin",
       "//content/public/browser",
       "//skia",
