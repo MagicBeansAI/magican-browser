@@ -98,7 +98,8 @@ std::optional<CommittedVibeDevPreviewProof> LookupCommittedVibeDevPreview(
 bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
                            const startup::WorkspaceWindowSession& session,
                            std::string_view project_id,
-                           std::string_view task_id);
+                           std::string_view task_id,
+                           bool show_preview = false);
 
 }  // namespace magican
 

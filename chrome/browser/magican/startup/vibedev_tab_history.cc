@@ -11,6 +11,7 @@
 #include "base/callback_list.h"
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/magican/startup/vibedev_navigation_transition.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -254,8 +255,34 @@ bool IsVibeDevProjectUrl(const GURL& url, std::string_view project) {
 GURL VibeDevProjectUrl(std::string_view project, std::string_view task) {
   const GURL url(base::StrCat({chrome::kPackagedMagicanUiOrigin, "/vibe"}));
   const GURL project_url = net::AppendQueryParameter(url, "project", project);
-  return task.empty() ? project_url
-                      : net::AppendQueryParameter(project_url, "task", task);
+  return VibeDevStudioDestination(project_url, task, /*show_preview=*/false);
+}
+
+GURL VibeDevStudioDestination(const GURL& studio,
+                              std::string_view task,
+                              bool show_preview) {
+  if (task.empty()) {
+    return studio;
+  }
+  const GURL run_url =
+      net::AppendOrReplaceQueryParameter(studio, "task", task);
+  if (show_preview) {
+    // An explicit Preview takes precedence over a previous Diff landing.
+    const GURL without_diff =
+        net::AppendOrReplaceQueryParameter(run_url, "diff", std::nullopt);
+    const GURL preview =
+        net::AppendOrReplaceQueryParameter(without_diff, "stage", "preview");
+    return net::AppendOrReplaceQueryParameter(
+        preview, "n", base::UnguessableToken::Create().ToString());
+  }
+  std::string stage;
+  if (!net::GetValueForKeyInQuery(run_url, "stage", &stage) ||
+      stage != "preview") {
+    return run_url;
+  }
+  const GURL without_stage =
+      net::AppendOrReplaceQueryParameter(run_url, "stage", std::nullopt);
+  return net::AppendOrReplaceQueryParameter(without_stage, "n", std::nullopt);
 }
 
 void BindVerifiedVibeDevTab(content::WebContents& contents,
@@ -291,7 +318,8 @@ bool IsVibeDevGoExcursion(content::WebContents& contents,
 bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
                                 const WorkspaceWindowSession& session,
                                 std::string_view project,
-                                std::string_view task) {
+                                std::string_view task,
+                                bool show_preview) {
   auto* history = VibeDevTabHistory::FromWebContents(&contents);
   auto& controller = contents.GetController();
   if (!history || !history->Matches(session, project) || !history->IsAway() ||
@@ -304,9 +332,9 @@ bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
     return true;
   }
   auto* entry = index ? controller.GetEntryAtIndex(*index) : nullptr;
-  GURL target =
-      entry ? net::AppendOrReplaceQueryParameter(entry->GetURL(), "task", task)
-            : VibeDevProjectUrl(project, task);
+  GURL target = VibeDevStudioDestination(
+      entry ? entry->GetURL() : VibeDevProjectUrl(project, {}), task,
+      show_preview);
   if (entry && target == entry->GetURL()) {
     controller.GoToIndex(*index);
     return true;

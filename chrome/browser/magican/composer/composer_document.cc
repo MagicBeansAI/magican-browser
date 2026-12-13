@@ -793,6 +793,13 @@ class ComposerDocument final
   void OpenDevStudio(const std::string& project,
                      const std::optional<std::string>& task,
                      OpenDevStudioCallback reply) override;
+  void OpenDevStudioPreview(const std::string& project,
+                            const std::string& task,
+                            OpenDevStudioPreviewCallback reply) override;
+  void OpenDevStudioAt(const std::string& project,
+                       const std::optional<std::string>& task,
+                       bool show_preview,
+                       OpenDevStudioCallback reply);
   void SetGoKeyword(const std::string& keyword) override;
   void OpenTypedInput(const std::string& text, const std::string& keyword);
   bool ShowGoEditMenu(const content::ContextMenuParams& params);
@@ -2694,6 +2701,24 @@ void ComposerDocument::SearchWeb(const std::string& text,
 void ComposerDocument::OpenDevStudio(const std::string& project,
                                      const std::optional<std::string>& task,
                                      OpenDevStudioCallback reply) {
+  OpenDevStudioAt(project, task, /*show_preview=*/false, std::move(reply));
+}
+
+void ComposerDocument::OpenDevStudioPreview(const std::string& project,
+                                         const std::string& task,
+                                         OpenDevStudioPreviewCallback reply) {
+  if (task.empty()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  OpenDevStudioAt(project, std::make_optional(task), /*show_preview=*/true,
+                  std::move(reply));
+}
+
+void ComposerDocument::OpenDevStudioAt(const std::string& project,
+                                       const std::optional<std::string>& task,
+                                       bool show_preview,
+                                       OpenDevStudioCallback reply) {
 #if BUILDFLAG(IS_MAC)
   RefreshPanelTarget();
   auto* session = CurrentSession();
@@ -2747,8 +2772,8 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
                  scoped_refptr<startup::WorkspaceWindowSession> workspace,
                  std::optional<PanelGrant> panel_grant,
                  base::UnguessableToken revision, uint64_t mode_revision,
-                 const std::string& project,
-                 const std::string& task_id, OpenDevStudioCallback reply,
+                 const std::string& project, const std::string& task_id,
+                 bool show_preview, OpenDevStudioCallback reply,
                  bool verified) {
                 if (!document) {
                   std::move(reply).Run(false);
@@ -2783,8 +2808,8 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
                   return;
                 }
                 auto dismiss = session->panel_dismiss;
-                const bool opened =
-                    OpenVibeDevProjectTab(*window, *workspace, project, task_id);
+                const bool opened = OpenVibeDevProjectTab(
+                    *window, *workspace, project, task_id, show_preview);
                 if (opened && dismiss) {
                   dismiss.Run();
                 }
@@ -2792,7 +2817,7 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
               },
               weak_factory_.GetWeakPtr(), window->GetWeakPtr(), workspace,
               panel_grant, tab_revision_, dev_studio_mode_revision_, project,
-              task_id, std::move(replies.first)))) {
+              task_id, show_preview, std::move(replies.first)))) {
     return;
   }
   opening_dev_studio_ = false;

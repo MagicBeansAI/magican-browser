@@ -345,6 +345,9 @@ interface ComposerHost {
   // false. A stale, unknown or another read's permit is false.
   ConfirmPageTextRoute(string permit, string engine_origin)
       => (bool current);
+
+  // Opens the Preview stage in the canonical tab for this verified run.
+  OpenDevStudioPreview(string project, string task) => (bool opened);
 };
 
 // Presentation and gesture-only focus for the admitted Studio tab. This
