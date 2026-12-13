@@ -281,9 +281,18 @@ void BrowserNativeWidgetMac::GetWindowFrameTitlebarHeight(
     *override_titlebar_height = true;
     const auto top_element_info = browser_view_->GetFrameElementInfo();
 
+    // With Magican's upper deck the traffic lights stay in the deck's row,
+    // centred on its compact tabs, rather than across both tab rows
+    // (tabs-two-kinds.html, "Horizontal"). Fullscreen keeps the usual height
+    // for the immersive reveal.
+    const int row_height =
+        top_element_info.magican_upper_deck_height &&
+                !browser_view_->IsFullscreen()
+            ? top_element_info.magican_upper_deck_height
+            : std::max(top_element_info.tabstrip_preferred_height,
+                       top_element_info.toolbar_minimum_height);
     *titlebar_height =
-        std::max(top_element_info.tabstrip_preferred_height,
-                 top_element_info.toolbar_minimum_height) +
+        row_height +
         browser_view_->browser_widget()->GetFrameView()->GetTopInset(true);
     if (!browser_view_->ShouldDrawTabStrip()) {
       *titlebar_height += kWebAppMenuMargin * 2;
@@ -313,6 +322,8 @@ std::optional<int> BrowserNativeWidgetMac::GetGlassFrameHeight() const {
   // to prevent glass frame artifacts when one of the dimensions is too small.
   const auto top_element_info = browser_view_->GetFrameElementInfo();
   height += top_element_info.top_area_height();
+  // The upper deck sits above the tab row, inside the same frame region.
+  height += top_element_info.magican_upper_deck_height;
   height += top_element_info.toolbar_preferred_height;
   return height;
 }

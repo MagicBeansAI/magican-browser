@@ -155,6 +155,24 @@ std::unique_ptr<TabStrip> CreateTabStrip(
   return tab_strip;
 }
 
+// The Mac traffic lights centre in the titlebar height that the frame reports,
+// which follows the upper deck (BrowserNativeWidgetMac). The deck toggles
+// inside a layout pass, so re-place the caption buttons after it.
+void ReplaceCaptionButtonsSoon(BrowserView* browser_view) {
+  if (!browser_view) {
+    return;
+  }
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<BrowserView> view) {
+                       if (view && !view->IsFullscreen() &&
+                           view->GetFrameView()) {
+                         view->GetFrameView()->OnTabStripStateChanged();
+                       }
+                     },
+                     browser_view->GetAsWeakPtr()));
+}
+
 }  // namespace
 
 HorizontalTabStripRegionViewOld::HorizontalTabStripRegionViewOld(
@@ -457,6 +475,10 @@ views::View* HorizontalTabStripRegionViewOld::GetDefaultFocusableChild() {
   auto* focusable_child = tab_strip_->GetDefaultFocusableChild();
   return focusable_child ? focusable_child
                          : AccessiblePaneView::GetDefaultFocusableChild();
+}
+
+void HorizontalTabStripRegionViewOld::OnMagicanDeckToggled() {
+  ReplaceCaptionButtonsSoon(browser_view_);
 }
 
 int HorizontalTabStripRegionViewOld::MagicanUpperDeckHeight(
@@ -907,6 +929,10 @@ bool HorizontalTabStripRegionViewNew::HasLeadingButtons() const {
     return true;
   }
   return false;
+}
+
+void HorizontalTabStripRegionViewNew::OnMagicanDeckToggled() {
+  ReplaceCaptionButtonsSoon(browser_view());
 }
 
 int HorizontalTabStripRegionViewNew::MagicanUpperDeckHeight(

@@ -137,6 +137,11 @@ struct ClientFrameElementInfo {
   // The preferred height of any toolbar. Zero if not present.
   int toolbar_preferred_height = 0;
 
+  // The settled height of Magican's upper tab deck above the horizontal
+  // tabstrip's row. Zero without one. The caption buttons (Mac traffic lights)
+  // sit in this row (tabs-two-kinds.html, "Horizontal").
+  int magican_upper_deck_height = 0;
+
   // Get the full top area height.
   int top_area_height() const {
     return tabstrip_preferred_height + toolbar_minimum_height;
