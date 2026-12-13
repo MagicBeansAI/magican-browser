@@ -139,12 +139,12 @@ Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
     join: Object.freeze({findEngine: () => invoke('findJoinEngine')}),
+    speech,
+    voicePreview,
     pairedSyncBinding: Object.freeze({
       read: () => invoke('readPairedSyncOffer'),
       confirm: offerId => invoke('confirmPairedSyncOffer', {offerId}),
     }),
-    speech,
-    voicePreview,
     getAppearance: () => invoke('getAppearance'),
     observeAppearance(onChange) {
       const listener = addWebUiListener(
