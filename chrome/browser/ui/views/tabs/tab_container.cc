@@ -59,7 +59,7 @@ namespace {
 constexpr int kDragHandleExtension = 6;
 
 magican::motion::Level GetTabMotionLevel(
-    const TabSlotController& tab_slot_controller) {
+    TabSlotController& tab_slot_controller) {
   auto* window = tab_slot_controller.GetBrowserWindowInterface();
   auto* profile = window ? window->GetProfile() : nullptr;
   return magican::motion::MotionLevelFor(profile ? profile->GetPrefs()
