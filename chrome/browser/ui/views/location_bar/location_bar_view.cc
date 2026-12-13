@@ -50,6 +50,8 @@
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/content_settings/content_setting_bubble_model.h"
 #include "chrome/browser/ui/layout_constants.h"
@@ -77,7 +79,6 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/location_bar/content_setting_image_view.h"
 #include "chrome/browser/ui/views/location_bar/doors_button.h"
-#include "chrome/browser/ui/views/location_bar/doors_host.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_layout.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_util.h"
 #include "chrome/browser/ui/views/location_bar/location_icon_state_helper.h"
@@ -93,6 +94,7 @@
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_view_browser_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_view_full_webui.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_view_views.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_view_webui.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_webui_base_content.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_webui_content.h"
@@ -698,14 +700,14 @@ void LocationBarView::Init() {
   doors_context.full_webui_omnibox = is_full_webui_omnibox_;
   if (magican::ShouldShowDoorsButton(doors_context)) {
     doors_button_ = AddChildView(std::make_unique<views::LabelButton>(
-        base::BindRepeating(&LocationBarView::OnDoorsPressed,
+        base::BindRepeating(&LocationBarView::OnHomePressed,
                             base::Unretained(this)),
-        u"Doors"));
+        u"Home"));
     // This fallback can paint before Loom is ready, while Composer leaves
     // the native location-bar layer transparent.
     doors_button_->SetTextSubpixelRenderingEnabled(false);
     doors_button_->SetID(magican::kDoorsButtonViewId);
-    doors_button_->GetViewAccessibility().SetName(u"Doors");
+    doors_button_->GetViewAccessibility().SetName(u"Home");
   }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -3446,12 +3448,15 @@ views::LabelButton* LocationBarView::doors_button_for_testing() const {
   return doors_button_;
 }
 
-void LocationBarView::OnDoorsPressed() {
-  auto* coordinator = magican::MagicanSidePanelCoordinator::From(browser_);
-  if (coordinator && coordinator->FocusLoom()) {
+void LocationBarView::OnHomePressed() {
+  if (!browser_) {
     return;
   }
-  magican::DoorsHost::Show(browser_);
+  const GURL home_url(std::string(chrome::kPackagedMagicanUiOrigin) + "/home");
+  NavigateParams params(browser_, home_url, ui::PAGE_TRANSITION_LINK);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.user_gesture = true;
+  ::Navigate(&params);
 }
 
 void LocationBarView::OnThisPagePressed() {

@@ -47,7 +47,7 @@ class DoorsButtonBrowserTest : public InProcessBrowserTest {
 };
 
 // The verb feature is off, so CanUseMagicanVerbs is false on Mac and Linux.
-// The Doors button is still on a normal window, and a popup does not get it.
+// The Home entry is still on a normal window, and a popup does not get it.
 IN_PROC_BROWSER_TEST_F(DoorsButtonBrowserTest, ButtonWithoutVerbFeature) {
   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
   ASSERT_TRUE(browser_view);
@@ -57,7 +57,7 @@ IN_PROC_BROWSER_TEST_F(DoorsButtonBrowserTest, ButtonWithoutVerbFeature) {
   ASSERT_TRUE(button);
   EXPECT_TRUE(button->GetVisible());
   EXPECT_EQ(button->GetID(), magican::kDoorsButtonViewId);
-  EXPECT_EQ(button->GetText(), u"Doors");
+  EXPECT_EQ(button->GetText(), u"Home");
   EXPECT_FALSE(bar->has_magican_verb_chip_for_testing());
 
   BrowserWindowCreateParams params(BrowserWindowInterface::Type::TYPE_POPUP,
