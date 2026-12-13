@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/menus/magican_menu_observer.h"
 
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -39,12 +40,14 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
+#include "chrome/browser/magican/menus/visible_tab_capture.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "content/public/browser/navigation_controller.h"
 #endif
@@ -297,9 +300,10 @@ struct MagicanMenuObserver::PageDrop {
       return nullptr;
     }
     auto* contents = content::WebContents::FromRenderFrameHost(frame);
+    const std::string capture_id =
+        base::Uuid::GenerateRandomV4().AsLowercaseString();
     const auto payload = BuildPageDropPayload(
-        params.frame_url, contents->GetTitle(),
-        base::Uuid::GenerateRandomV4().AsLowercaseString());
+        params.frame_url, contents->GetTitle(), capture_id);
     auto body = payload ? base::WriteJson(*payload) : std::nullopt;
     if (!body) {
       return nullptr;
@@ -310,34 +314,75 @@ struct MagicanMenuObserver::PageDrop {
         .url = params.frame_url,
         .window = window->GetWeakPtr(),
         .session = std::move(session),
+        .capture_id = capture_id,
         .body = std::move(*body),
     });
   }
 
-  void Save() {
+  bool IsCurrent() const {
     auto* frame = document.AsRenderFrameHostIfValid();
     auto* source_window = SourceWindow(frame, url);
-    if (!source_window || source_window != window.get() ||
-        frame->GetNavigationId() != navigation_id ||
-        startup::WorkspaceSessionForWindow(*source_window) != session ||
-        !session->current() || body.empty()) {
+    return source_window && source_window == window.get() &&
+           frame->GetNavigationId() == navigation_id &&
+           startup::WorkspaceSessionForWindow(*source_window) == session &&
+           session->current();
+  }
+
+  void Save() {
+    if (!IsCurrent() || body.empty()) {
       return;
     }
-    base::ThreadPool::PostTask(
-        FROM_HERE,
-        {base::MayBlock(), base::WithBaseSyncPrimitives(),
-         base::TaskPriority::USER_VISIBLE},
+    // The menu closes before capture returns, so pin only the exact document,
+    // window and scoped session, never the menu observer.
+    auto attempt = std::make_shared<PageDrop>(*this);
+    body.clear();
+    auto* frame = attempt->document.AsRenderFrameHostIfValid();
+    auto cancellation = base::MakeRefCounted<VisibleTabCaptureCancellation>();
+    CaptureVisibleTabJpeg(
+        content::WebContents::FromRenderFrameHost(frame),
+        base::BindRepeating([](std::shared_ptr<PageDrop> attempt) {
+          return attempt->IsCurrent();
+        }, attempt),
+        cancellation,
         base::BindOnce(
-            [](scoped_refptr<startup::WorkspaceWindowSession> session,
-               std::string body) {
-              auto reply = session->Request(
-                  "POST", "/api/magician/v2/notes/capture-selection",
-                  std::move(body));
-              if (!reply || reply->status != 200) {
-                LOG(WARNING) << "Magican did not confirm the page Drop";
+            [](std::shared_ptr<PageDrop> attempt,
+               base::expected<VisibleTabJpeg, std::string> image) {
+              if (!attempt->IsCurrent()) {
+                return;
               }
-            },
-            session, std::exchange(body, std::string())));
+              auto payload = base::JSONReader::ReadDict(
+                  attempt->body, base::JSON_PARSE_RFC);
+              if (!payload) {
+                return;
+              }
+              if (image.has_value()) {
+                payload->Set("page_snapshot_jpeg", image->base64);
+              }
+              auto body = base::WriteJson(*payload);
+              if (!body) {
+                return;
+              }
+              base::ThreadPool::PostTask(
+                  FROM_HERE,
+                  {base::MayBlock(), base::WithBaseSyncPrimitives(),
+                   base::TaskPriority::USER_VISIBLE},
+                  base::BindOnce(
+                      [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                         std::string capture_id, std::string body) {
+                        auto reply = session->Request(
+                            "POST", "/api/magician/v2/notes/capture-selection",
+                            std::move(body));
+                        auto receipt = reply && reply->status == 200
+                            ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
+                            : std::nullopt;
+                        const auto* id = receipt ? receipt->FindString("capture_id") : nullptr;
+                        const auto* drop = receipt ? receipt->FindString("drop_id") : nullptr;
+                        if (!id || *id != capture_id || !drop ||
+                            *drop != "excerpt:" + capture_id) {
+                          LOG(WARNING) << "Magican did not confirm the page Drop";
+                        }
+                      }, attempt->session, attempt->capture_id, std::move(*body)));
+            }, attempt));
   }
 
   content::WeakDocumentPtr document;
@@ -345,6 +390,7 @@ struct MagicanMenuObserver::PageDrop {
   GURL url;
   base::WeakPtr<BrowserWindowInterface> window;
   scoped_refptr<startup::WorkspaceWindowSession> session;
+  std::string capture_id;
   std::string body;
 };
 #endif
