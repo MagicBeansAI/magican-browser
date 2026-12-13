@@ -80,6 +80,7 @@
 #include "chrome/browser/ui/views/location_bar/location_icon_view.h"
 #include "chrome/browser/ui/views/location_bar/omnibox_popup_file_selector.h"
 #include "chrome/browser/ui/views/location_bar/selected_keyword_view.h"
+#include "chrome/browser/ui/views/page_action/page_action_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_context_menu.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_aim_presenter.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_closer.h"
@@ -1037,6 +1038,8 @@ void LocationBarView::SetComposerTopRow(
     bool title,
     base::RepeatingClosure open_address,
     base::RepeatingCallback<void(uint32_t)> open_glance) {
+  const bool had_identity =
+      composer_identity_ && composer_identity_->GetVisible();
   if (identity && !composer_identity_) {
     composer_identity_ = AddChildView(
         std::make_unique<ComposerIdentityButton>(std::move(open_address)));
@@ -1123,6 +1126,14 @@ void LocationBarView::SetComposerTopRow(
   }
   if (composer_identity_) {
     composer_identity_->SetVisible(identity);
+  }
+  if (had_identity != identity && page_action_container_) {
+    if (auto* star =
+            page_action_container_->GetPageActionView(kActionBookmarkThisTab)) {
+      star->SetIconAccentOverride(
+          identity ? std::optional<ui::ColorId>(kColorMagicanDriverNeedsYou)
+                   : std::nullopt);
+    }
   }
   if (composer_share_) {
     composer_share_->SetVisible(identity);

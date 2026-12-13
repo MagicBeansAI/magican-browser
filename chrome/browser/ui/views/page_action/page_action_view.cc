@@ -39,6 +39,7 @@
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/animation/ink_drop.h"
 #include "ui/views/background.h"
+#include "ui/views/cascading_property.h"
 #include "ui/views/controls/button/single_animated_image_container.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/widget/widget_delegate.h"
@@ -317,6 +318,16 @@ bool PageActionView::GetDeclaredVisible() const {
 
 actions::ActionId PageActionView::GetActionId() const {
   return action_item_->GetActionId().value();
+}
+
+void PageActionView::SetIconAccentOverride(std::optional<ui::ColorId> color) {
+  if (color) {
+    views::SetCascadingColorProviderColor(this, views::kCascadingAccentColor,
+                                         *color);
+  } else {
+    ClearProperty(views::kCascadingAccentColor);
+  }
+  UpdateIconImage();
 }
 
 void PageActionView::OnThemeChanged() {
