@@ -41,7 +41,7 @@ ui::ColorId ContentsContainerOutline::GetColor(bool is_active,
                                                bool is_highlighted) {
   if (is_active) {
     return is_highlighted ? kColorMultiContentsViewHighlightContentOutline
-                          : kColorMultiContentsViewActiveContentOutline;
+                          : kColorMagicanComposerAccent;
   }
   return kColorMultiContentsViewInactiveContentOutline;
 }
