@@ -67,6 +67,11 @@ constexpr char kInstallTheme[] = R"js(
           setPreference(id, autoFamily);
         }
       },
+      get look() {
+        const value = document.documentElement &&
+            document.documentElement.dataset.look;
+        return value === 'terminal' ? 'terminal' : 'standard';
+      },
       setLook(look) {
         if (look !== 'standard' && look !== 'terminal') {
           return Promise.resolve(false);
@@ -274,6 +279,9 @@ void ThemeBindings::OnLookChanged(const std::string& look) {
   }
   look_ = look == "terminal" ? "terminal" : "standard";
   ApplyLook();
+  render_frame()->ExecuteJavaScript(base::UTF8ToUTF16(base::StrCat(
+      {"window.dispatchEvent(new CustomEvent('magicanlookchange', {detail: ",
+       base::GetQuotedJSONString(look_), "}));"})));
 }
 
 void ThemeBindings::ApplyLook() {
