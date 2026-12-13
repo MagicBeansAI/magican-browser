@@ -1241,6 +1241,11 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
   return view;
 }
 
+bool IsValidLeftLoomRoom(const std::string& session,
+                         const std::string& thread) {
+  return IsLoomRoomId(session) && IsLoomRoomId(thread);
+}
+
 bool FocusLeftLoomRoom(views::WebView& view,
                        const std::string& session,
                        const std::string& thread) {

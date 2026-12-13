@@ -2471,7 +2471,8 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
 
 bool BrowserView::OpenLoomRoom(const std::string& session,
                                const std::string& thread) {
-  if (FocusLeftLoom() != LeftLoomFocusResult::kShown || !left_loom_rail_) {
+  if (!magican::IsValidLeftLoomRoom(session, thread) ||
+      FocusLeftLoom() != LeftLoomFocusResult::kShown || !left_loom_rail_) {
     return false;
   }
   return magican::FocusLeftLoomRoom(*left_loom_rail_, session, thread);

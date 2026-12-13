@@ -47,6 +47,10 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
 // false when the rail is not the live Loom document or an id is malformed. The page reads
 // `data-magican-loom-focus-room` ({session, thread, seq}); `seq` makes a repeat
 // of the same room a new change.
+// True when both ids are well formed (either may be empty). Checked before the
+// rail is shown, so a bad request does not reveal it.
+bool IsValidLeftLoomRoom(const std::string& session, const std::string& thread);
+
 bool FocusLeftLoomRoom(views::WebView& view,
                        const std::string& session,
                        const std::string& thread);
