@@ -43,6 +43,18 @@ class FetchTransport {
       const OutboundHttp& request) = 0;
 };
 
+// Streaming counterpart for callers that need to consume a response while it
+// arrives. Return false from the chunk callback to cancel the request.
+using ResponseChunkHandler =
+    base::RepeatingCallback<bool(std::string_view chunk)>;
+class StreamingFetchTransport {
+ public:
+  virtual ~StreamingFetchTransport() = default;
+  virtual base::expected<InboundHttp, std::string> SendStreaming(
+      const OutboundHttp& request,
+      ResponseChunkHandler on_chunk) = 0;
+};
+
 // Status words are "granted", "missing", or "unknown". This read does not
 // prompt. Input Monitoring and Automation stay on Tauri because those probes
 // can prompt. Speech stays with the helper.

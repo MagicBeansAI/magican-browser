@@ -335,6 +335,7 @@ TEST(DesktopDutiesTest, AssistRetryReplacesProbeOnlyAfterCurrentHelperAck) {
         *retry,
         base::BindOnce([](base::DictValue probe, std::string action,
                           std::string, std::string, AssistValidity current,
+                          AssistDraftDelta,
                           AssistGenerateReply reply) {
           const auto* state = probe.FindString("state");
           ASSERT_TRUE(state);

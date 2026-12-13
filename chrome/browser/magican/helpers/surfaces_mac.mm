@@ -342,7 +342,8 @@ NSArray<NSString*>* EventNames(Kind kind) {
     case Kind::kAssist:
       return @[
         @"contextual-assist-target", @"contextual-assist-display",
-        @"contextual-assist-dismiss-request"
+        @"contextual-assist-dismiss-request",
+        @"contextual-assist-draft-delta"
       ];
     case Kind::kNotify:
       return @[

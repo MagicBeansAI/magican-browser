@@ -39,12 +39,21 @@ void NotifyBrowserAssistExcerptSaved(const base::DictValue& probe,
 using AssistFetch = base::RepeatingCallback<std::optional<base::DictValue>(
     std::string_view,
     std::optional<base::DictValue>)>;
+using AssistStream = base::RepeatingCallback<std::optional<base::DictValue>(
+    std::string_view,
+    base::DictValue,
+    AssistDraftDelta)>;
+struct AssistConnection {
+  AssistFetch fetch;
+  AssistStream stream;
+};
 
 struct AssistGenerateServices {
   // Connect and fetch run on a blocking worker.
-  base::OnceCallback<AssistFetch()> connect;
+  base::OnceCallback<AssistConnection()> connect;
   base::OnceCallback<bool(const ContextualAssistCaptureTarget&)> is_current;
   base::OnceCallback<void(ContextualAssistCaptureTarget, AssistReply)> capture;
+  AssistDraftDelta emit_draft_delta;
 };
 
 // Runs on the browser UI sequence. The helper never supplies the probe,
@@ -54,6 +63,7 @@ void RunBrowserAssistGenerate(base::DictValue probe,
                               std::string personality,
                               std::string prompt,
                               AssistValidity still_current,
+                              AssistDraftDelta emit_draft_delta,
                               AssistGenerateReply reply);
 
 // Browser action pipeline. Its engine and capture boundaries are replaceable
@@ -64,6 +74,7 @@ void RunAssistGenerate(AssistGenerateServices services,
                        std::string personality,
                        std::string prompt,
                        AssistValidity still_current,
+                       AssistDraftDelta emit_draft_delta,
                        AssistGenerateReply reply);
 
 }  // namespace magican::helpers

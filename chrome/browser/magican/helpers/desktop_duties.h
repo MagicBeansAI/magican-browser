@@ -218,6 +218,10 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::optional<base::DictValue> CurrentAssistProbe(
       std::string_view presentation);
   std::optional<base::DictValue> TakeAssistRequest(const Message& event);
+  // Coalesces pending native draft deltas and refuses stale presentations.
+  bool PublishAssistDraftDelta(std::string_view presentation,
+                               std::string_view chat_turn_id,
+                               std::string_view delta);
   void FinishAssistRequest(std::string_view presentation);
   void DismissAssist(std::string_view presentation);
 
@@ -238,6 +242,7 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::string assist_presentation_ GUARDED_BY(lock_);
   std::optional<base::DictValue> assist_probe_ GUARDED_BY(lock_);
   bool assist_busy_ GUARDED_BY(lock_) = false;
+  size_t assist_delta_bytes_ GUARDED_BY(lock_) = 0;
   std::optional<OrbTrayStatus> orb_tray_status_ GUARDED_BY(lock_);
   bool screen_busy_ GUARDED_BY(lock_) = false;
   bool local_screen_capture_ready_ GUARDED_BY(lock_) = false;
