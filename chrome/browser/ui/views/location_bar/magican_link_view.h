@@ -11,6 +11,8 @@
 #include <string_view>
 #include <vector>
 
+#include "ui/gfx/geometry/rect.h"
+
 namespace magican {
 
 // The Link view contract (tabs-two-kinds.html, "Where the link view goes" and
@@ -182,6 +184,30 @@ inline LinkViewRow PlanLinkViewRow(int space_x,
     x += wanted + kLinkViewGap;
   }
   return row;
+}
+
+// The capsule's paint (tabs-two-kinds.html `.lcap`, build rule 7), always in
+// the window theme's accent: a 1px edge of the accent at 32% over the line
+// colour, a 4px halo at 6%, and a `0 6px 20px -10px` glow at 30%.
+inline constexpr float kLinkViewEdgeAccent = 0.32f;
+inline constexpr int kLinkViewHaloWidth = 4;
+inline constexpr int kLinkViewHaloAlpha = 15;  // 6% of 255.
+inline constexpr int kLinkViewGlowAlpha = 77;  // 30% of 255.
+inline constexpr int kLinkViewGlowOffsetY = 6;
+inline constexpr int kLinkViewGlowBlur = 20;
+inline constexpr int kLinkViewGlowSpread = -10;
+
+// gfx::ShadowValue has no spread. A negative CSS spread shrinks the shape
+// before it is blurred, so the location bar blurs this smaller shape, and the
+// capsule's own fill then covers the shape itself.
+inline gfx::Rect LinkViewGlowShape(const gfx::Rect& capsule) {
+  gfx::Rect shape = capsule;
+  shape.Inset(-kLinkViewGlowSpread);
+  return shape;
+}
+
+inline int LinkViewGlowRadius(int capsule_radius) {
+  return std::max(0, capsule_radius + kLinkViewGlowSpread);
 }
 
 }  // namespace magican

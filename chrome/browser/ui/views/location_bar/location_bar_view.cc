@@ -1204,11 +1204,13 @@ void LocationBarView::SetComposerTopRow(
 }
 
 void LocationBarView::SetComposerPageAxis(std::optional<int> screen_x) {
+  // Kept in the root view's coordinates. The window can move, and the toolbar
+  // can lay the location bar out again, while the page stays where it is.
   std::optional<int> axis;
-  if (screen_x) {
-    axis = GetMirroredXInView(views::View::ConvertPointFromScreen(
-                                  this, gfx::Point(*screen_x, 0))
-                                  .x());
+  const views::View* root = GetWidget() ? GetWidget()->GetRootView() : nullptr;
+  if (screen_x && root) {
+    axis =
+        views::View::ConvertPointFromScreen(root, gfx::Point(*screen_x, 0)).x();
   }
   if (composer_page_axis_ != axis) {
     composer_page_axis_ = axis;
@@ -1217,6 +1219,16 @@ void LocationBarView::SetComposerPageAxis(std::optional<int> screen_x) {
       DeprecatedLayoutImmediately();
     }
   }
+}
+
+std::optional<int> LocationBarView::ComposerPageAxisInView() const {
+  const views::View* root = GetWidget() ? GetWidget()->GetRootView() : nullptr;
+  if (!composer_page_axis_ || !root) {
+    return std::nullopt;
+  }
+  return GetMirroredXInView(views::View::ConvertPointToTarget(
+                                root, this, gfx::Point(*composer_page_axis_, 0))
+                                .x());
 }
 
 views::Button* LocationBarView::composer_identity_button() {
@@ -1691,7 +1703,7 @@ void LocationBarView::Layout(PassKey) {
   capsule_space.Inset(gfx::Insets::VH(
       0, std::min(kComposerCapsuleEdge, capsule_space.width() / 2)));
   const int page_axis =
-      composer_page_axis_.value_or(capsule_space.CenterPoint().x());
+      ComposerPageAxisInView().value_or(capsule_space.CenterPoint().x());
   const int capsule_height = std::min(34, capsule_space.height());
   const int capsule_y = capsule_space.CenterPoint().y() - capsule_height / 2;
   const auto set_capsule = [&](const magican::LinkViewSpan& span) {
@@ -2197,42 +2209,58 @@ void LocationBarView::OnPaintBackground(gfx::Canvas* canvas) {
   if (!colors) {
     return;
   }
+  // Layout places the capsule in logical coordinates, like its controls.
+  const gfx::Rect capsule = GetMirroredRect(composer_capsule_bounds_);
   const SkColor accent = colors->GetColor(kColorMagicanComposerAccent);
-  const SkColor edge = color_utils::AlphaBlend(
-      accent, colors->GetColor(kColorLocationBarBorder), 0.32f);
+  const SkColor edge =
+      color_utils::AlphaBlend(accent, colors->GetColor(kColorLocationBarBorder),
+                              magican::kLinkViewEdgeAccent);
   const bool terminal = magican::theme::UsesTerminalLook(browser_);
-  const int radius = terminal ? 0 : composer_capsule_bounds_.height() / 2;
+  const int radius = terminal ? 0 : capsule.height() / 2;
+  const SkColor fill = colors->GetColor(kColorLocationBarBackground);
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
   if (!terminal) {
-    gfx::Rect halo = composer_capsule_bounds_;
-    halo.Outset(4);
-    flags.setColor(SkColorSetA(accent, 15));
-    canvas->DrawRoundRect(halo, radius + 4, flags);
+    gfx::Rect halo = capsule;
+    halo.Outset(magican::kLinkViewHaloWidth);
+    flags.setColor(SkColorSetA(accent, magican::kLinkViewHaloAlpha));
+    canvas->DrawRoundRect(halo, radius + magican::kLinkViewHaloWidth, flags);
+
+    // The glow blurs a shape shrunk by the design's negative spread. The
+    // capsule's fill below covers the shape itself.
+    flags.setColor(fill);
+    flags.setLooper(gfx::CreateShadowDrawLooper(
+        {gfx::ShadowValue(gfx::Vector2d(0, magican::kLinkViewGlowOffsetY),
+                          magican::kLinkViewGlowBlur,
+                          SkColorSetA(accent, magican::kLinkViewGlowAlpha))}));
+    canvas->DrawRoundRect(magican::LinkViewGlowShape(capsule),
+                          magican::LinkViewGlowRadius(radius), flags);
+    flags.setLooper(nullptr);
+  } else {
+    // The terminal look keeps its hard offset shadow.
+    flags.setLooper(gfx::CreateShadowDrawLooper(
+        {gfx::ShadowValue(gfx::Vector2d(6, 6), 0,
+                          SkColorSetA(accent, magican::kLinkViewGlowAlpha))}));
   }
 
-  flags.setColor(colors->GetColor(kColorLocationBarBackground));
-  flags.setLooper(gfx::CreateShadowDrawLooper(
-      {gfx::ShadowValue(gfx::Vector2d(terminal ? 6 : 0, 6), terminal ? 0 : 20,
-                        SkColorSetA(accent, 77))}));
-  canvas->DrawRoundRect(composer_capsule_bounds_, radius, flags);
+  flags.setColor(fill);
+  canvas->DrawRoundRect(capsule, radius, flags);
   flags.setLooper(nullptr);
   flags.setColor(edge);
   flags.setStyle(cc::PaintFlags::kStroke_Style);
   flags.setStrokeWidth(1.0f);
-  gfx::RectF stroke(composer_capsule_bounds_);
+  gfx::RectF stroke(capsule);
   stroke.Inset(0.5f);
   canvas->DrawRoundRect(stroke, std::max(0.0f, radius - 0.5f), flags);
 
   // The Link view's 1px rules between its groups (composer-bar.css .mc-sep),
   // mirrored like the controls they separate.
-  const int rule_inset = std::min(11, composer_capsule_bounds_.height() / 2);
+  const int rule_inset = std::min(11, capsule.height() / 2);
   const SkColor rule = colors->GetColor(kColorLocationBarBorder);
   for (const int x : composer_link_rules_) {
     canvas->FillRect(
-        gfx::Rect(GetMirroredXWithWidthInView(x, 1),
-                  composer_capsule_bounds_.y() + rule_inset, 1,
-                  composer_capsule_bounds_.height() - 2 * rule_inset),
+        gfx::Rect(GetMirroredXWithWidthInView(x, 1), capsule.y() + rule_inset,
+                  1, capsule.height() - 2 * rule_inset),
         rule);
   }
 }
@@ -2527,6 +2555,11 @@ bool LocationBarView::IsContentSettingImageVisible(size_t index) {
 }
 
 void LocationBarView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
+  if (composer_active_ && composer_page_axis_ &&
+      previous_bounds.origin() != origin()) {
+    // A move alone does not lay out; the capsule must stay on the page axis.
+    InvalidateLayout();
+  }
   RefreshBackground();
   NotifyBoundsChanged();
 }

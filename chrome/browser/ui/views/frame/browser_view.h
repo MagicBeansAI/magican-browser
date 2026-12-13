@@ -988,6 +988,7 @@ class BrowserView : public BrowserWindow,
   void UpdateComposerSplitPlacement();
   void LayoutComposerSplit();
   void PlaceComposerInFocusedPane();
+  void UpdateComposerPageAxis();
   bool FocusComposerSplitSide(bool left);
   void SwitchComposerSplitSide();
   void ShowComposerPageInfo();
