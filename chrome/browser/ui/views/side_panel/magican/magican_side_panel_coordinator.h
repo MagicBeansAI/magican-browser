@@ -322,6 +322,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
       content::RenderFrameHost& panel_frame,
       bool floor = false);
   void ShowCapturedAskFallback(uint64_t capture_request, bool accepted);
+  void ClearPendingCapturedAsk();
   bool MatchesFloorAskSource() const;
   void ApplyThreadPurpose(content::RenderFrameHost& frame,
                           const std::string& generation,
@@ -381,6 +382,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // The one-shot Ask belongs to its captured document, independently of the
   // binding currently shown for that tab.
   scoped_refptr<RetainedThreadCapture> pending_ask_capture_;
+  std::optional<uint64_t> pending_ask_request_;
   std::optional<uint64_t> offered_floor_ask_;
   base::RepeatingClosureList thread_binding_observers_;
   bool thread_panel_open_ = false;
