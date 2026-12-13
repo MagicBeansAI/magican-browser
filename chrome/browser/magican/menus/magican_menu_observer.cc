@@ -373,6 +373,13 @@ struct MagicanMenuObserver::PageDrop {
            session->current();
   }
 
+  bool IsBoundDocument() const {
+    auto* frame = document.AsRenderFrameHostIfValid();
+    return frame && frame->IsActive() && frame->GetNavigationId() == navigation_id &&
+           frame->GetLastCommittedURL() == url && window && session &&
+           startup::WorkspaceSessionForWindow(*window) == session && session->current();
+  }
+
   void FinishCapture(base::expected<VisibleTabJpeg, std::string> image) {
     if (completed) {
       return;
@@ -404,6 +411,9 @@ struct MagicanMenuObserver::PageDrop {
     const gfx::Rect source_bounds = image.has_value() && view
                                         ? view->GetViewBounds()
                                         : gfx::Rect();
+    const gfx::Rect window_bounds = window && window->GetWindow()
+                                        ? window->GetWindow()->GetBounds()
+                                        : gfx::Rect();
     auto attempt = std::make_shared<PageDrop>(*this);
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
@@ -424,21 +434,22 @@ struct MagicanMenuObserver::PageDrop {
                      *drop == "excerpt:" + capture_id;
             }, session, capture_id, std::move(*request_body)),
         base::BindOnce(
-            [](std::shared_ptr<PageDrop> attempt, gfx::Rect bounds, bool confirmed) {
+            [](std::shared_ptr<PageDrop> attempt, gfx::Rect bounds,
+               gfx::Rect window_bounds, bool confirmed) {
               if (!confirmed) {
                 LOG(WARNING) << "Magican did not confirm the page Drop";
                 return;
               }
-              if (bounds.IsEmpty() || !attempt->IsCurrent() ||
-                  !attempt->window->GetWindow()) return;
+              if (bounds.IsEmpty() || window_bounds.IsEmpty() ||
+                  !attempt->IsBoundDocument() || !attempt->window->GetWindow() ||
+                  attempt->window->GetWindow()->GetBounds() != window_bounds) return;
               PrunePageDropOrigins();
               auto& origins = PageDropOrigins();
               if (origins.size() >= 32) origins.erase(origins.begin());
               origins.push_back({attempt->capture_id, attempt->window,
-                                 attempt->session, bounds,
-                                 attempt->window->GetWindow()->GetBounds(),
+                                 attempt->session, bounds, window_bounds,
                                  base::TimeTicks::Now() + base::Seconds(30)});
-            }, attempt, source_bounds));
+            }, attempt, source_bounds, window_bounds));
   }
 
   void Save() {
