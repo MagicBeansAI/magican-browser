@@ -54,6 +54,8 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   void OnThemeChanged() override;
 
  private:
+  class PositionView;
+
   void OnAction();
   void ApplyColors();
   std::u16string ActionLabel() const;
@@ -66,6 +68,7 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   raw_ptr<views::Label> foreign_notice_ = nullptr;
   raw_ptr<views::View> wheel_row_ = nullptr;
   raw_ptr<views::Label> message_ = nullptr;
+  raw_ptr<PositionView> position_ = nullptr;
   raw_ptr<views::LabelButton> button_ = nullptr;
   gfx::LinearAnimation handover_;
 };
