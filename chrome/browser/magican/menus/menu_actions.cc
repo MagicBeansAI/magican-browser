@@ -89,7 +89,8 @@ void OnAskContext(MenuClick click,
   // and the page and frame locations stay out. A frame that no longer
   // matches sends nothing. Every other failure still posts admission-failed.
   if (secure == true) {
-    if (!same_document || !same_navigation || !url_still_matches) {
+    if (!MayReadMenuSource(frame) || !same_document || !same_navigation ||
+        !url_still_matches) {
       return;
     }
     auto refusal = BuildAdmissionFailurePayload(click);
