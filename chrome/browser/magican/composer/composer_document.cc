@@ -640,7 +640,7 @@ class ComposerDocument final
   void OnPanelVisibilityChanged();
   void RefreshPanelTarget();
   void PublishState();
-  mojom::ComposerModePolicyPtr ReadModePolicy(content::WebContents& tab);
+  mojom::ComposerModePolicyPtr ReadModePolicy(content::WebContents* tab);
   void ApplyModePolicy();
   void InvalidateContext();
   void UpdateGoChrome(bool new_document = false);
@@ -1121,15 +1121,29 @@ bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
 }
 
 mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
-    content::WebContents& tab) {
+    content::WebContents* tab) {
+#if BUILDFLAG(IS_MAC)
   auto* session = CurrentSession();
-  if (!BUILDFLAG(IS_MAC) || !session || session->IsPanel() ||
-      !base::FeatureList::IsEnabled(chrome::features::kMagicanVibeDevModePolicy)) {
+  if (!session || !base::FeatureList::IsEnabled(
+                      chrome::features::kMagicanVibeDevModePolicy)) {
     return nullptr;
   }
   using Mode = mojom::ComposerMode;
-  auto* frame = tab.GetPrimaryMainFrame();
-  if (pending_mode_navigation_ || tab.GetController().GetPendingEntry() ||
+  if (session->IsPanel()) {
+    // The panel follows its profile grant even when there is no front tab.
+    // A front Studio tab does not lock the floating Composer to Studio modes.
+    std::vector allowed{Mode::kGo, Mode::kDo, Mode::kTeach};
+    if (LivePanelGrant(*GetProfile())) {
+      allowed.push_back(Mode::kDev);
+    }
+    return mojom::ComposerModePolicy::New(std::move(allowed), Mode::kGo, mode_,
+                                          false);
+  }
+  if (!tab) {
+    return nullptr;
+  }
+  auto* frame = tab->GetPrimaryMainFrame();
+  if (pending_mode_navigation_ || tab->GetController().GetPendingEntry() ||
       !frame || !frame->IsActive() || frame->IsErrorDocument()) {
     return mojom::ComposerModePolicy::New(
         std::vector{Mode::kGo}, Mode::kGo, mode_, false);
@@ -1143,17 +1157,20 @@ mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
   return mojom::ComposerModePolicy::New(
       std::vector{Mode::kGo, Mode::kDo, Mode::kTeach, Mode::kDev}, Mode::kGo,
       mode_, false);
+#else
+  return nullptr;
+#endif
 }
 
 void ComposerDocument::ApplyModePolicy() {
   auto* tab = ActiveTab();
-  auto policy = tab ? ReadModePolicy(*tab) : nullptr;
+  auto policy = ReadModePolicy(tab);
   if (!policy) {
     studio_mode_document_ = {};
     return;
   }
   bool entered_studio = false;
-  if (policy->is_studio) {
+  if (policy->is_studio && tab) {
     auto* frame = tab->GetPrimaryMainFrame();
     entered_studio =
         studio_mode_document_.AsRenderFrameHostIfValid() != frame;
@@ -1173,9 +1190,28 @@ void ComposerDocument::ApplyModePolicy() {
 }
 
 mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
-  auto* tab = ActiveTab();
-  if (!tab) {
+  auto* session = CurrentSession();
+  if (!session) {
     return nullptr;
+  }
+  auto* tab = ActiveTab();
+  auto policy = ReadModePolicy(tab);
+  const auto panel_room =
+      session->panel_room ? session->panel_room.Run() : nullptr;
+  if (!tab) {
+    if (!session->IsPanel() || !policy) {
+      return nullptr;
+    }
+    auto state = mojom::ComposerTabState::New();
+    state->security = mojom::ComposerSecurity::kNeutral;
+    state->tab_revision = tab_revision_.ToString();
+    state->mode_policy = std::move(policy);
+    if (panel_room) {
+      state->dock_room =
+          panel_room->opens_above ? panel_room->above : panel_room->below;
+      state->panel_opens_above = panel_room->opens_above;
+    }
+    return state;
   }
   GURL displayed = chrome::PublicMagicanAppUrl(tab->GetVisibleURL());
   if (displayed.has_username() || displayed.has_password()) {
@@ -1184,12 +1220,10 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
     replacements.ClearPassword();
     displayed = displayed.ReplaceComponents(replacements);
   }
-  auto* session = CurrentSession();
-  const auto panel_room =
-      session->panel_room ? session->panel_room.Run() : nullptr;
   std::optional<std::string> committed_app_url;
   if (const auto* frame = tab->GetPrimaryMainFrame();
-      frame && frame->IsActive() && !frame->IsErrorDocument() &&
+      !session->IsPanel() && frame && frame->IsActive() &&
+      !frame->IsErrorDocument() &&
       chrome::IsPackagedMagicanUiUrl(frame->GetLastCommittedURL())) {
     committed_app_url =
         chrome::PublicMagicanAppUrl(frame->GetLastCommittedURL()).spec();
@@ -1228,7 +1262,7 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       panel_room && panel_room->opens_above, std::move(committed_app_url),
       !session->IsPanel() && CanSharePageContext(*tab) &&
           CanCaptureThreadBinding(*tab),
-      ReadModePolicy(*tab), drop_mic_available, drop_mic_recording);
+      std::move(policy), drop_mic_available, drop_mic_recording);
 }
 
 void ComposerDocument::CaptureThreadTab(bool follow,
@@ -1631,6 +1665,9 @@ void ComposerDocument::FinishPageContext(
 
 void ComposerDocument::GetState(GetStateCallback reply) {
   RefreshPanelTarget();
+  if (auto* session = CurrentSession(); session && session->IsPanel()) {
+    ApplyModePolicy();
+  }
   std::move(reply).Run(ReadState());
 }
 
@@ -1671,6 +1708,9 @@ void ComposerDocument::OnPanelVisibilityChanged() {
     browsers_.Observe(collection);
   }
   RefreshPanelTarget();
+  if (session->panel_visible) {
+    PublishState();
+  }
 }
 
 void ComposerDocument::RefreshPanelTarget() {
@@ -1778,7 +1818,7 @@ void ComposerDocument::BeginModeRequest(content::RenderFrameHost& source,
     std::move(reply).Run(false);
     return;
   }
-  if (const auto policy = ReadModePolicy(*active_tab);
+  if (const auto policy = ReadModePolicy(active_tab);
       policy && !ModeAllowed(*policy, mode)) {
     std::move(reply).Run(false);
     return;
@@ -1800,7 +1840,7 @@ bool ComposerDocument::FocusHostedStart(content::RenderFrameHost& source) {
       NoAiTab(tab)) {
     return false;
   }
-  if (const auto policy = ReadModePolicy(*tab);
+  if (const auto policy = ReadModePolicy(tab);
       policy && !ModeAllowed(*policy, mojom::ComposerMode::kDo)) {
     return false;
   }
@@ -1840,7 +1880,7 @@ void ComposerDocument::BeginFloorConversation(
     return;
   }
   if (starter && starter->draft) {
-    const auto policy = ReadModePolicy(*active_tab);
+    const auto policy = ReadModePolicy(active_tab);
     if (policy && !ModeAllowed(*policy, starter->mode)) {
       std::move(reply).Run(false);
       return;
@@ -2466,13 +2506,18 @@ void ComposerDocument::SetMode(
   if (!session->go_chrome) {
     return;
   }
-  if (auto* tab = ActiveTab()) {
-    if (const auto policy = ReadModePolicy(*tab)) {
-      if (!tab_revision || *tab_revision != tab_revision_.ToString() ||
-          !ModeAllowed(*policy, mode)) {
-        return;
-      }
+  if (const auto policy = ReadModePolicy(ActiveTab())) {
+    // Older panel pages can still report their original three modes without a
+    // revision. Dev always needs the revision of a published panel policy.
+    const bool legacy_panel_mode = session->IsPanel() && !tab_revision &&
+                                   mode != mojom::ComposerMode::kDev;
+    if (!ModeAllowed(*policy, mode) ||
+        (!legacy_panel_mode &&
+         (!tab_revision || *tab_revision != tab_revision_.ToString()))) {
+      return;
     }
+  } else if (session->IsPanel() && mode == mojom::ComposerMode::kDev) {
+    return;
   }
   const bool first_mode = !std::exchange(mode_seen_, true);
   if (first_mode) {
@@ -2986,7 +3031,7 @@ void ComposerDocument::OnTabStripModelDestroyed(TabStripModel* model) {
   Observe(nullptr);
   InvalidateContext();
   if (client_.is_bound()) {
-    client_->OnTabState(nullptr);
+    client_->OnTabState(ReadState());
   }
 }
 
