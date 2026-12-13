@@ -205,6 +205,9 @@ class StartupSession {
   std::string NativeRetireBody(uintptr_t profile_key) const;
 
   std::string ReadStartupQueue(const StartupDocument& document, bool allow_dev);
+  // Metadata only, for the same verified profile floor that can enqueue Dev.
+  std::string ReadStartupFloorDevQueue(uintptr_t profile_key,
+                                       const Scope& scope) const;
   bool EnqueueStartupRequest(const StartupDocument& document,
                              bool allow_dev,
                              std::string_view kind,

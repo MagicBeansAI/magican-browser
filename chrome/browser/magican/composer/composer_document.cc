@@ -1567,8 +1567,14 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       (!session->IsPanel() ||
        (session->IsInteractive() && PanelContextAuthority().has_value()));
   bool startup_dev_queue_available = false;
+  std::string startup_dev_queue_json;
 #if BUILDFLAG(IS_MAC)
-  startup_dev_queue_available = StartupDevScope().has_value();
+  if (const auto scope = StartupDevScope()) {
+    startup_dev_queue_available = true;
+    startup_dev_queue_json =
+        startup::GetStartupSession().ReadStartupFloorDevQueue(
+            reinterpret_cast<uintptr_t>(GetProfile()), *scope);
+  }
 #endif
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
@@ -1595,7 +1601,8 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       chrome::CanReload(session->browser.get()),
       panel_room && panel_room->opens_above, std::move(committed_app_url),
       can_bind_tab, std::move(policy), drop_mic_available, drop_mic_recording,
-      std::move(preview_project), runs_attention, startup_dev_queue_available);
+      std::move(preview_project), runs_attention, startup_dev_queue_available,
+      std::move(startup_dev_queue_json));
 }
 
 void ComposerDocument::SetRunsAttention(bool active) {

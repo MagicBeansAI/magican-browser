@@ -1879,6 +1879,12 @@ TEST_F(FeedFirstSessionTest, FloorDevCanWaitForAnExactScopedFeed) {
   ASSERT_TRUE(session_->EnqueueStartupFloorDev(floor, scope, "project-2",
                                                "Build the summary card"));
   EXPECT_TRUE(SeenRows(session_.get(), floor).empty());
+  const std::string local = session_->ReadStartupFloorDevQueue(kProfile, scope);
+  EXPECT_NE(local.find("queued"), std::string::npos);
+  EXPECT_EQ(local.find("Build the status card"), std::string::npos);
+  EXPECT_EQ(local.find("project-1"), std::string::npos);
+  EXPECT_EQ(session_->ReadStartupFloorDevQueue(kProfile, Scope{"ada", "other"}),
+            "[]");
 
   auto feed = Doc();
   ++feed.navigation_id;
