@@ -220,6 +220,21 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
                            const std::string& workspace,
                            bool live);
 
+  // Called only by the registered Composer document service after its
+  // browser-issued floor offer has been acknowledged.
+  chrome::mojom::ThreadActionPtr ClaimFloorAsk(
+      content::RenderFrameHost& frame,
+      uint64_t capture_request);
+  void ReportFloorAskPurpose(content::RenderFrameHost& frame,
+                             const std::string& generation,
+                             const std::string& purpose_id,
+                             const std::string& principal,
+                             const std::string& workspace,
+                             bool live);
+  chrome::mojom::ThreadBindingSnapshotPtr ReadFloorAsk(
+      content::RenderFrameHost& frame,
+      const std::string& generation);
+
   void OnEntryShown(SidePanelEntry* entry) override;
   void OnEntryWillHide(SidePanelEntry* entry,
                        SidePanelEntryHideReason reason) override;
@@ -301,9 +316,20 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
       content::RenderFrameHost& panel_frame,
       uint64_t generation,
       chrome::mojom::ThreadActionKind kind,
-      scoped_refptr<RetainedThreadCapture> capture);
+      scoped_refptr<RetainedThreadCapture> capture,
+      bool floor = false);
   chrome::mojom::ThreadActionPtr ClaimAskPurpose(
-      content::RenderFrameHost& panel_frame);
+      content::RenderFrameHost& panel_frame,
+      bool floor = false);
+  void ShowCapturedAskFallback(uint64_t capture_request, bool accepted);
+  void ClearPendingCapturedAsk();
+  bool MatchesFloorAskSource() const;
+  void ApplyThreadPurpose(content::RenderFrameHost& frame,
+                          const std::string& generation,
+                          const std::string& purpose_id,
+                          const std::string& principal,
+                          const std::string& workspace,
+                          bool live);
   void RemoveDeliveredThreadAction(uint64_t generation);
   bool IsThreadDocument(content::RenderFrameHost& frame) const;
   bool HasAvailableThreadAction() const;
@@ -356,6 +382,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // The one-shot Ask belongs to its captured document, independently of the
   // binding currently shown for that tab.
   scoped_refptr<RetainedThreadCapture> pending_ask_capture_;
+  std::optional<uint64_t> pending_ask_request_;
+  std::optional<uint64_t> offered_floor_ask_;
   base::RepeatingClosureList thread_binding_observers_;
   bool thread_panel_open_ = false;
   uint64_t thread_action_ = 0;
