@@ -446,6 +446,12 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   EXPECT_EQ("", content::EvalJs(contents, kCaptureFirstPage,
                                content::EXECUTE_SCRIPT_NO_USER_GESTURE));
   ASSERT_EQ(first.spec(), content::EvalJs(contents, kCaptureFirstPage));
+  // The scoped reader must not fall back to the profile-owned publisher.
+  EXPECT_EQ(true, content::EvalJs(contents, R"js(
+    (async () =>
+      await magican.notifiers.readWorkspacePageMemory(pageRevision) === null
+    )()
+  )js"));
   constexpr char kValidateFirstPage[] =
       "magican.notifiers.validatePageContext(firstPage.revision, "
       "firstPage.lease)";
