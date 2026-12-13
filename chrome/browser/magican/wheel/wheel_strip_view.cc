@@ -34,6 +34,7 @@
 #include "ui/views/controls/label.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/layout/fill_layout.h"
+#include "ui/views/widget/widget.h"
 
 namespace magican::wheel {
 namespace {
@@ -410,6 +411,9 @@ void WheelStripView::SetMotionLevel(motion::Level level) {
 }
 
 base::TimeDelta WheelStripView::HandoffDuration() const {
+  if (!CanAnimate()) {
+    return {};
+  }
   return motion_level_
              ? motion::DurationFor(*motion_level_, motion::kDurHandoff)
              : motion::Dur(motion::kDurHandoff);
@@ -476,7 +480,25 @@ void WheelStripView::OnThemeChanged() {
   ApplyColors();
 }
 
+bool WheelStripView::CanAnimate() const {
+  const auto* widget = GetWidget();
+  return IsDrawn() && widget && widget->IsVisible() && !widget->IsMinimized();
+}
+
+void WheelStripView::VisibilityChanged(views::View* starting_from,
+                                       bool is_visible) {
+  views::View::VisibilityChanged(starting_from, is_visible);
+  if (!is_visible) {
+    StopMotion();
+  }
+}
+
 void WheelStripView::AnimationProgressed(const gfx::Animation* animation) {
+  // Widget minimization may not change the view flags immediately.
+  if (!CanAnimate()) {
+    StopMotion();
+    return;
+  }
   if (animation == &settle_) {
     SetSettleOffset(
         -8.f * (1.f - motion::EaseSettle(animation->GetCurrentValue())));
@@ -492,6 +514,12 @@ void WheelStripView::AnimationEnded(const gfx::Animation* animation) {
   } else if (animation == &handover_) {
     FinishHandoff();
   }
+}
+
+void WheelStripView::StopMotion() {
+  settle_.Stop();
+  SetSettleOffset(0.f);
+  FinishHandoff();
 }
 
 void WheelStripView::FinishHandoff() {

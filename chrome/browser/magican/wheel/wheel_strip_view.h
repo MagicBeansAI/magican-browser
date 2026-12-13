@@ -57,6 +57,7 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
 
   // views::View:
   void OnThemeChanged() override;
+  void VisibilityChanged(views::View* starting_from, bool is_visible) override;
 
  private:
   class PositionView;
@@ -67,6 +68,8 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   void OnCaptureToggle();
   void OnCaptureStop();
   void ApplyColors();
+  bool CanAnimate() const;
+  void StopMotion();
   void FinishHandoff();
   void SetSettleOffset(float y);
   std::u16string ActionLabel() const;
