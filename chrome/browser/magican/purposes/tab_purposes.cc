@@ -202,8 +202,15 @@ bool AssignPurposeToTab(tabs::TabInterface& tab,
     return !is_task && SavedPurposeForGroup(*strip, *group) == purpose;
   }
   const int index = strip->GetIndexOfTab(&tab);
-  if (index == TabStripModel::kNoTab || !IsLooseTabEligible(tab) ||
-      (is_task && !strip->delegate()->IsTabStripEditable())) {
+  // Label a confirmed Teach stage even when its native lane is already live.
+  // A borrowed page still needs the original loose-tab admission.
+  const bool is_owned_teach_stage =
+      purpose.kind == TabGroupPurposeKind::kLesson && tab.IsMagicanOwned() &&
+      !tab.IsPinned() && !tab.GetSplit();
+  if (index == TabStripModel::kNoTab ||
+      (!is_owned_teach_stage && !IsLooseTabEligible(tab)) ||
+      ((is_task || is_owned_teach_stage) &&
+       !strip->delegate()->IsTabStripEditable())) {
     return false;
   }
 

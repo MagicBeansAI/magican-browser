@@ -513,6 +513,7 @@ struct MagicanSidePanelCoordinator::DeliveredThreadAction {
   content::WeakDocumentPtr panel_document;
   scoped_refptr<RetainedThreadCapture> capture;
   std::optional<tab_groups::TabGroupPurpose> purpose;
+  bool purpose_applied = false;
   base::ScopedClosureRunner live_work;
   bool floor = false;
 };
@@ -1901,9 +1902,7 @@ void MagicanSidePanelCoordinator::ApplyThreadPurpose(
     return;
   }
   if (!delivered.purpose) {
-    magican::purposes::AssignPurposeToTab(
-        *tab, delivered.capture->data->source_navigation_id(), purpose);
-    delivered.purpose = std::move(purpose);
+    delivered.purpose = purpose;
   }
   if (live && !delivered.live_work) {
     delivered.live_work =
@@ -1911,6 +1910,18 @@ void MagicanSidePanelCoordinator::ApplyThreadPurpose(
   } else if (!live) {
     delivered.live_work.RunAndReset();
   }
+  if (!delivered.purpose_applied) {
+    // Keep the authenticated purpose ID pinned even if group storage or
+    // editability declined this update. A later report can retry that ID.
+    const bool applied = magican::purposes::AssignPurposeToTab(
+        *tab, delivered.capture->data->source_navigation_id(), purpose);
+    // Assigning a group may notify observers synchronously.
+    const auto updated = delivered_thread_actions_.find(action_generation);
+    if (updated != delivered_thread_actions_.end()) {
+      updated->second->purpose_applied = applied;
+    }
+  }
+
 }
 
 chrome::mojom::ThreadBindingUpdatePtr
