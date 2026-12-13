@@ -15,6 +15,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
@@ -24,8 +25,8 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/unguessable_token.h"
-#include "base/values.h"
 #include "base/uuid.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/thread_binding/page_context_lease.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
@@ -153,6 +154,50 @@ class NotifiersNavigationThrottle : public content::NavigationThrottle {
                : CANCEL_AND_IGNORE;
   }
 };
+
+#if BUILDFLAG(IS_MAC)
+std::string ReadWorkspacePageMemoryForAddress(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    PageContextLease::Address page) {
+  base::DictValue address;
+  address.Set("url", page.url);
+  if (!page.canonical_url.empty()) {
+    address.Set("canonicalUrl", page.canonical_url);
+  }
+  if (!page.og_url.empty()) {
+    address.Set("ogUrl", page.og_url);
+  }
+  const auto read =
+      [&session](
+          std::string_view path,
+          const base::DictValue& body) -> std::optional<base::DictValue> {
+    auto encoded = base::WriteJson(body);
+    if (!encoded) {
+      return std::nullopt;
+    }
+    auto response = session->Request("POST", path, std::move(*encoded));
+    constexpr size_t kMaxProjectionBytes = 512 * 1024;
+    if (!response || response->status != 200 ||
+        response->body.size() > kMaxProjectionBytes) {
+      return std::nullopt;
+    }
+    return base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+  };
+  base::DictValue projection;
+  if (auto notes = read("/api/magician/v2/notes/page", address)) {
+    projection.Set("notes", std::move(*notes));
+  }
+  if (auto threads = read("/api/magician/v2/chat/page-thread",
+                          base::DictValue()
+                              .Set("address", std::move(address))
+                              .Set("start", false))) {
+    projection.Set("threads", std::move(*threads));
+  }
+  return projection.empty()
+             ? std::string()
+             : base::WriteJson(projection).value_or(std::string());
+}
+#endif
 
 class NotifiersDocument
     : public content::DocumentService<mojom::NotifiersHost> {
@@ -325,7 +370,90 @@ class NotifiersDocument
 #endif
   }
 
+  void ReadWorkspacePageMemory(uint32_t revision,
+                               ReadWorkspacePageMemoryCallback reply) override {
 #if BUILDFLAG(IS_MAC)
+    auto session = CurrentWorkspacePageSession(revision);
+    if (!session || workspace_page_memory_pending_ ||
+        !render_frame_host().ConsumeTransientUserActivation()) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    auto* source = view_->PageContextSource();
+    if (!source) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    workspace_page_memory_pending_ = true;
+    PageContextLease::Capture(
+        *source, base::BindOnce(&NotifiersDocument::ReadCapturedWorkspacePage,
+                                weak_factory_.GetWeakPtr(), revision,
+                                source->GetWeakPtr(), session,
+                                base::TimeTicks::Now() + base::Seconds(30),
+                                std::move(reply)));
+#else
+    std::move(reply).Run(std::string());
+#endif
+  }
+
+#if BUILDFLAG(IS_MAC)
+  scoped_refptr<startup::WorkspaceWindowSession> CurrentWorkspacePageSession(
+      uint32_t revision) {
+    if (!IsCurrent() || view_->profile_publishers_allowed() ||
+        !view_->IsDrawn()) {
+      return nullptr;
+    }
+    return CurrentRunsSession(revision);
+  }
+
+  void ReadCapturedWorkspacePage(
+      uint32_t revision,
+      base::WeakPtr<content::WebContents> source,
+      scoped_refptr<startup::WorkspaceWindowSession> session,
+      base::TimeTicks expiry,
+      ReadWorkspacePageMemoryCallback reply,
+      std::unique_ptr<PageContextLease> lease) {
+    auto address = lease ? lease->ReadCurrent() : std::nullopt;
+    if (!address || !source || base::TimeTicks::Now() >= expiry ||
+        CurrentWorkspacePageSession(revision) != session ||
+        view_->PageContextSource() != source.get()) {
+      workspace_page_memory_pending_ = false;
+      std::move(reply).Run(std::string());
+      return;
+    }
+    auto [posted, rejected] = base::SplitOnceCallback(std::move(reply));
+    if (base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(&ReadWorkspacePageMemoryForAddress, session,
+                           std::move(*address)),
+            base::BindOnce(&NotifiersDocument::FinishWorkspacePageMemory,
+                           weak_factory_.GetWeakPtr(), revision, source,
+                           session, expiry, std::move(lease),
+                           std::move(posted)))) {
+      return;
+    }
+    workspace_page_memory_pending_ = false;
+    std::move(rejected).Run(std::string());
+  }
+
+  void FinishWorkspacePageMemory(
+      uint32_t revision,
+      base::WeakPtr<content::WebContents> source,
+      scoped_refptr<startup::WorkspaceWindowSession> session,
+      base::TimeTicks expiry,
+      std::unique_ptr<PageContextLease> lease,
+      ReadWorkspacePageMemoryCallback reply,
+      std::string json) {
+    workspace_page_memory_pending_ = false;
+    if (!source || base::TimeTicks::Now() >= expiry ||
+        CurrentWorkspacePageSession(revision) != session ||
+        view_->PageContextSource() != source.get() || !lease->ReadCurrent()) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    std::move(reply).Run(std::move(json));
+  }
+
   scoped_refptr<startup::WorkspaceWindowSession> CurrentRunsSession(
       uint32_t revision) {
     if (!IsCurrent() || revision != view_->revision() ||
@@ -456,6 +584,7 @@ class NotifiersDocument
   std::string page_token_;
 #if BUILDFLAG(IS_MAC)
   bool runs_read_pending_ = false;
+  bool workspace_page_memory_pending_ = false;
   base::TimeTicks next_runs_read_;
 #endif
   base::WeakPtrFactory<NotifiersDocument> weak_factory_{this};

@@ -64,6 +64,14 @@ constexpr char kInstall[] = R"js(
         });
         try { return json ? JSON.parse(json) : null; } catch { return null; }
       },
+      async readWorkspacePageMemory(revision) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff) return null;
+        const json = await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(''), 8000);
+          invoke('readWorkspacePageMemory', revision, value => { clearTimeout(timer); resolve(value); });
+        });
+        try { return json ? JSON.parse(json) : null; } catch { return null; }
+      },
       validatePageContext(revision, lease) {
         if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff ||
             typeof lease !== 'string' || lease.length > 64) return Promise.resolve(false);
@@ -235,17 +243,21 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
                                                                 callback)),
                         mojom::NotifiersPageContextPtr()));
     }
-  } else if (method == "readWorkspaceRuns") {
+  } else if (method == "readWorkspaceRuns" ||
+             method == "readWorkspacePageMemory") {
     uint32_t revision;
     v8::Local<v8::Function> callback;
     if (args->GetNext(&revision) && args->GetNext(&callback)) {
-      host_->ReadWorkspaceRuns(
-          revision, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-                        base::BindOnce(&NotifiersBindings::ResolveWorkspaceRuns,
-                                       weak_factory_.GetWeakPtr(),
-                                       v8::Global<v8::Function>(args->isolate(),
-                                                                callback)),
-                        std::string()));
+      auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&NotifiersBindings::ResolveJson,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(args->isolate(), callback)),
+          std::string());
+      if (method == "readWorkspaceRuns") {
+        host_->ReadWorkspaceRuns(revision, std::move(reply));
+      } else {
+        host_->ReadWorkspacePageMemory(revision, std::move(reply));
+      }
     }
   } else if (method == "validatePageContext") {
     uint32_t revision;
@@ -302,8 +314,8 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
   }
 }
 
-void NotifiersBindings::ResolveWorkspaceRuns(v8::Global<v8::Function> reply,
-                                             const std::string& json) {
+void NotifiersBindings::ResolveJson(v8::Global<v8::Function> reply,
+                                    const std::string& json) {
   Call(reply, base::Value(json));
 }
 

@@ -85,6 +85,10 @@ interface NotifiersHost {
   // Fixed read of Work for the native window's bound workspace session.
   // An empty result means the publisher has no current scoped snapshot.
   ReadWorkspaceRuns(uint32 revision) => (string json);
+  // Click-bound read of the active page in the native window's workspace.
+  // The JSON has a notes and/or threads projection. An empty result means
+  // neither was available. The read does not create a thread.
+  ReadWorkspacePageMemory(uint32 revision) => (string json);
   // Presentation-only signal for the Composer in the same admitted window.
   SetRunsAttention(uint32 revision, bool active);
 };
