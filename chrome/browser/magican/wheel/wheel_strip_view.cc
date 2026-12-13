@@ -244,7 +244,7 @@ WheelStripView::WheelStripView(ActionCallback action)
   wheel_row_->SetPreferredSize(gfx::Size(0, kWheelStripRowHeight));
   auto* layout =
       wheel_row_->SetLayoutManager(std::make_unique<views::BoxLayout>(
-          views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(6, 10),
+          views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(2, 10),
           8));
   foreign_notice_ = wheel_row_->AddChildView(std::make_unique<views::Label>(
       l10n_util::GetStringUTF16(IDS_MAGICAN_FOREIGN_DEVTOOLS_ATTACHED)));
@@ -261,10 +261,21 @@ WheelStripView::WheelStripView(ActionCallback action)
   wheel_row_->SetVisible(false);
   position_ = wheel_row_->AddChildView(std::make_unique<PositionView>(
       base::BindRepeating(&WheelStripView::OnAction, base::Unretained(this))));
-  message_ = wheel_row_->AddChildView(std::make_unique<views::Label>());
+  auto* copy = wheel_row_->AddChildView(std::make_unique<views::View>());
+  layout->SetFlexForView(copy, 1);
+  auto* wheel_copy_layout =
+      copy->SetLayoutManager(std::make_unique<views::BoxLayout>(
+          views::BoxLayout::Orientation::kVertical));
+  wheel_copy_layout->set_main_axis_alignment(
+      views::BoxLayout::MainAxisAlignment::kCenter);
+  message_ = copy->AddChildView(std::make_unique<views::Label>());
+  message_->SetTextStyle(views::style::STYLE_EMPHASIZED);
   message_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   message_->SetSubpixelRenderingEnabled(false);
-  layout->SetFlexForView(message_, 1);
+  detail_ = copy->AddChildView(std::make_unique<views::Label>());
+  detail_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  detail_->SetSubpixelRenderingEnabled(false);
+  detail_->SetVisible(false);
   button_ = wheel_row_->AddChildView(std::make_unique<views::LabelButton>(
       base::BindRepeating(&WheelStripView::OnAction, base::Unretained(this)),
       std::u16string()));
@@ -360,6 +371,9 @@ void WheelStripView::SetDecision(const WheelStripDecision& decision) {
   message_->SetVisible(!decision_.message.empty());
   const std::u16string next = base::UTF8ToUTF16(decision_.message);
   message_->SetText(next);
+  const std::u16string detail = base::UTF8ToUTF16(decision_.detail);
+  detail_->SetText(detail);
+  detail_->SetVisible(!detail.empty());
   const auto driver =
       decision_.guard || decision_.foreign_control || !wheel_row_->GetVisible()
           ? std::nullopt
@@ -477,6 +491,7 @@ void WheelStripView::ApplyColors() {
       outgoing_driver_ ? ui::kColorLabelForeground
                        : DriverForegroundColorId(hue));
   message_->SetEnabledColor(foreground);
+  detail_->SetEnabledColor(foreground);
   button_->SetEnabledTextColors(foreground);
   position_->SetEnabledTextColors(foreground);
   const SkColor capture_background =
