@@ -575,6 +575,7 @@
 #define IDC_ASK_GOOGLE_ABOUT_THIS_PAGE 54035
 
 #define IDC_MAGICAN_TOGGLE_NO_AI 54036
+#define IDC_MAGICAN_NOTCH_RUNS 54040
 
 // Opens magican://settings. Distinct from IDC_OPTIONS, which stays on
 // Chrome settings.
