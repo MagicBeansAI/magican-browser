@@ -137,6 +137,12 @@ std::optional<int> ReadGlancePageNoteCount(
     std::string_view canonical_url,
     std::string_view og_url);
 
+// Fixed, read-only preview lookup for an untagged Personal window. The native
+// login must still own this exact roster and engine.
+std::optional<credential::InboundHttp> ReadPersonalPreviewListener(
+    const WorkspaceRoster& roster,
+    const GURL& endpoint);
+
 // Fixed read-only Circle endpoints for this workspace menu.
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,

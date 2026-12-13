@@ -859,10 +859,26 @@ class ComposerDocument final
   uint64_t generation_ = 0;
 #if BUILDFLAG(IS_MAC)
   void ResolveCommittedPreview(content::NavigationHandle& navigation);
+  struct PreviewLookup {
+    std::string project;
+    std::optional<startup::WorkspaceRoster> personal_roster;
+  };
   struct CommittedPreview {
     content::WeakDocumentPtr document;
-    scoped_refptr<startup::WorkspaceWindowSession> workspace;
-    std::string project;
+    FeedAuthority authority;
+    PreviewLookup lookup;
+
+    bool IsCurrent(BrowserWindowInterface& window) const {
+      if (LiveFeedAuthority(window) != authority) {
+        return false;
+      }
+      if (authority.workspace_session) {
+        return authority.workspace_session->current();
+      }
+      return lookup.personal_roster &&
+             startup::IsWorkspaceRosterEpochCurrent(*lookup.personal_roster) &&
+             lookup.personal_roster->login_expiry > base::Time::Now();
+    }
   };
   std::optional<CommittedPreview> committed_preview_;
   struct RecoveryTicket {
@@ -1359,10 +1375,8 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       !pending_mode_navigation_ && CanSharePageContext(*tab) &&
       committed_preview_->document.AsRenderFrameHostIfValid() ==
           tab->GetPrimaryMainFrame() &&
-      startup::WorkspaceSessionForWindow(*session->browser) ==
-          committed_preview_->workspace &&
-      committed_preview_->workspace->current()) {
-    preview_project = committed_preview_->project;
+      committed_preview_->IsCurrent(*session->browser)) {
+    preview_project = committed_preview_->lookup.project;
   }
 #endif
   return mojom::ComposerTabState::New(
@@ -3553,29 +3567,49 @@ void ComposerDocument::ResolveCommittedPreview(
       peer.port() != preview_url.EffectiveIntPort()) {
     return;
   }
-  auto workspace = startup::WorkspaceSessionForWindow(*session->browser);
+  auto authority = LiveFeedAuthority(*session->browser);
   auto* frame = navigation.GetRenderFrameHost();
   auto* tab = ActiveTab();
-  if (!workspace || !frame || !tab || frame != tab->GetPrimaryMainFrame() ||
+  if (!authority ||
+      (!authority->workspace_session && authority->workspace != "default") ||
+      !frame || !tab || frame != tab->GetPrimaryMainFrame() ||
       !CanSharePageContext(*tab)) {
     return;
   }
   const auto origin = url::Origin::Create(preview_url).GetURL();
   const auto started =
       base::Time::Now() - (base::TimeTicks::Now() - navigation.NavigationStart());
+  auto owner = startup::MakeCustodyOwner(GetProfile()->GetPath());
+  auto ticket = startup::ObserveCustody(owner);
   auto lookup = base::BindOnce(
-      [](scoped_refptr<startup::WorkspaceWindowSession> workspace,
-         GURL origin, base::Time started) {
-        return LookupCommittedVibeDevPreview(*workspace, origin, started);
+      [](FeedAuthority authority, startup::CustodyOwner owner,
+         startup::CustodyTicket ticket, GURL origin,
+         base::Time started) -> std::optional<PreviewLookup> {
+        auto* workspace = authority.workspace_session.get();
+        std::optional<startup::WorkspaceRoster> personal_roster;
+        if (!workspace) {
+          personal_roster =
+              startup::ReadWorkspaceRoster(std::move(owner), std::move(ticket));
+          if (!personal_roster ||
+              personal_roster->login_scope.principal != authority.principal ||
+              personal_roster->login_scope.workspace != authority.workspace) {
+            return std::nullopt;
+          }
+        }
+        const auto& roster = workspace ? workspace->roster() : *personal_roster;
+        auto project =
+            LookupCommittedVibeDevPreview(roster, workspace, origin, started);
+        if (!project) {
+          return std::nullopt;
+        }
+        return PreviewLookup{std::move(*project), std::move(personal_roster)};
       },
-      workspace, origin, started);
+      *authority, std::move(owner), std::move(ticket), origin, started);
   auto apply = base::BindOnce(
-      [](base::WeakPtr<ComposerDocument> self,
-         scoped_refptr<startup::WorkspaceWindowSession> workspace,
+      [](base::WeakPtr<ComposerDocument> self, FeedAuthority authority,
          content::WeakDocumentPtr document, base::UnguessableToken revision,
-         std::optional<std::string> project) {
-        if (!self || !project || self->tab_revision_ != revision ||
-            !workspace->current()) {
+         std::optional<PreviewLookup> lookup) {
+        if (!self || !lookup || self->tab_revision_ != revision) {
           return;
         }
         auto* session = self->CurrentSession();
@@ -3583,15 +3617,18 @@ void ComposerDocument::ResolveCommittedPreview(
         auto* tab = self->ActiveTab();
         if (!session || !session->browser || !frame || !frame->IsActive() ||
             !tab || tab->GetPrimaryMainFrame() != frame ||
-            !CanSharePageContext(*tab) ||
-            startup::WorkspaceSessionForWindow(*session->browser) != workspace) {
+            !CanSharePageContext(*tab)) {
           return;
         }
-        self->committed_preview_ = CommittedPreview{
-            std::move(document), std::move(workspace), std::move(*project)};
+        CommittedPreview proof{std::move(document), std::move(authority),
+                               std::move(*lookup)};
+        if (!proof.IsCurrent(*session->browser)) {
+          return;
+        }
+        self->committed_preview_ = std::move(proof);
         self->PublishState();
       },
-      weak_factory_.GetWeakPtr(), std::move(workspace),
+      weak_factory_.GetWeakPtr(), std::move(*authority),
       frame->GetWeakDocumentPtr(), tab_revision_);
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives(),
