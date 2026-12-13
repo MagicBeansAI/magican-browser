@@ -617,13 +617,15 @@ std::optional<std::string> PrepareContextualAssistMenuProbe(
     return std::nullopt;
   }
   const auto& tab = (*target)->snapshot();
-  if (!menu_context.FindString("state") ||
-      menu_context.FindInt("tabId") != tab.identity.tab_id) {
+  const auto* state = menu_context.FindString("state");
+  if (!state || menu_context.FindInt("tabId") != tab.identity.tab_id) {
     return std::nullopt;
   }
   (*target)->RecordSelectionSource(menu_context);
   auto pinned_context = menu_context.Clone();
-  pinned_context.Set("frameUrl", frame.GetLastCommittedURL().spec());
+  if (*state != "secure") {
+    pinned_context.Set("frameUrl", frame.GetLastCommittedURL().spec());
+  }
   std::string token = base::UnguessableToken::Create().ToString();
   constexpr auto kMenuProbeLifetime = base::Seconds(20);
   pending.emplace(PendingMenuProbe{std::move(*target),
@@ -672,25 +674,32 @@ bool AdmitContextualAssistMenuProbe(
   request.target->SealProbe(nullptr);
   const auto& tab = request.target->snapshot();
   base::DictValue probe;
-  SetCaptureIdentityFields(probe, tab);
-  probe.Set("tabId", tab.identity.tab_id);
-  probe.Set("tabUrl", tab.url.spec());
-  probe.Set("tabTitle", tab.title);
-  probe.Set("frameUrl", *request.menu_context.FindString("frameUrl"));
-  probe.Set("state", *request.menu_context.FindString("state"));
-  if (const auto* state = request.menu_context.FindString("state");
-      state && *state == "admission-failed") {
+  const auto& state = *request.menu_context.FindString("state");
+  probe.Set("state", state);
+  if (state != "secure") {
+    SetCaptureIdentityFields(probe, tab);
+    probe.Set("tabId", tab.identity.tab_id);
+    probe.Set("tabUrl", tab.url.spec());
+    probe.Set("tabTitle", tab.title);
+    probe.Set("frameUrl", *request.menu_context.FindString("frameUrl"));
+  }
+  if (state == "admission-failed" || state == "secure") {
     request.menu_context.Remove("contextText");
     request.menu_context.Set("hasSelection", false);
     request.menu_context.Set("selectedTextLength", 0);
   } else if (const auto* text = request.menu_context.FindString("contextText")) {
     probe.Set("contextText", *text);
   }
-  if (const auto retry = request.menu_context.FindBool("retryEditable")) {
-    if (const auto* action = request.menu_context.FindString("retryAction")) {
-      probe.Set("retryAction", *action);
-      probe.Set("retryEditable", *retry);
-      request.menu_context.Set("retryable", true);
+  if (state == "secure") {
+    // A rendered refusal is never a capture or action lease.
+    request.target.reset();
+  } else if (state == "admission-failed") {
+    if (const auto retry = request.menu_context.FindBool("retryEditable")) {
+      if (const auto* action = request.menu_context.FindString("retryAction")) {
+        probe.Set("retryAction", *action);
+        probe.Set("retryEditable", *retry);
+        request.menu_context.Set("retryable", true);
+      }
     }
   }
   request.menu_context.Remove("retryAction");

@@ -85,11 +85,19 @@ void OnAskContext(MenuClick click,
                 click.frame_url == frame->GetLastCommittedURL());
   const std::optional<bool> secure =
       context ? context->FindBool("secure") : std::nullopt;
-  // An explicit secure answer stays silent. A separate slice posts the
-  // signed refusal. This path must not send field text either way.
-  if (secure.has_value() && *secure) {
-    LOG(WARNING) << "magican menus: could not confirm the field is not "
-                    "secure, so Ask sent nothing";
+  if (secure == true) {
+    if (!same_document || !same_navigation || !url_still_matches) {
+      return;
+    }
+    auto refusal = BuildAdmissionFailurePayload(click);
+    if (refusal) {
+      refusal->Set("state", "secure");
+      refusal->Set("display", "menu");
+      refusal->Remove("windowTitle");
+      refusal->Remove("url");
+      refusal->Remove("frameUrl");
+      PostMenuOpen(std::move(*refusal), *frame);
+    }
     return;
   }
   if (frame && context &&

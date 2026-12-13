@@ -413,6 +413,10 @@ std::optional<base::DictValue> DesktopDutyQueue::TakeAssistRequest(
       assist_busy_) {
     return std::nullopt;
   }
+  if (const auto* state = assist_probe_->FindString("state");
+      state && *state == "secure") {
+    return std::nullopt;
+  }
   assist_busy_ = true;
   return assist_probe_->Clone();
 }
@@ -1386,6 +1390,8 @@ void DispatchDesktopAssistData(const base::DictValue& payload) {
              std::string label, std::string lease, std::string presentation,
              std::optional<base::DictValue> selection) {
             auto probe = queue->CurrentAssistProbe(presentation);
+            const auto* probe_state = probe ? probe->FindString("state") : nullptr;
+            const bool secure = probe_state && *probe_state == "secure";
             auto scope = queue->PinNotchDelivery();
             auto current = base::BindRepeating(
                 [](scoped_refptr<DesktopDutyQueue> queue,
@@ -1396,7 +1402,7 @@ void DispatchDesktopAssistData(const base::DictValue& payload) {
                 },
                 queue, lease, scope);
             std::optional<base::DictValue> data;
-            if (current.Run()) {
+            if (current.Run() && !(selection && secure)) {
               data = selection
                          ? SaveAssistSelection(std::move(*selection), current)
                          : FetchAssistPersonalities(current);
