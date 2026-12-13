@@ -143,6 +143,8 @@ struct ComposerTabState {
   // The scoped project proven for a direct, committed localhost document.
   string? verified_preview_project;
   bool runs_attention = false;
+  // The current floor has a verified native scope for a queued Dev draft.
+  bool startup_dev_queue_available = false;
 };
 
 struct ComposerThreadBinding {
@@ -254,6 +256,13 @@ interface ComposerHost {
   // recovery reply conveys session, page, or queue authority.
   ReadRecovery() => (string recovery_json);
   RetryRecovery(string ticket) => (bool accepted);
+
+  // Queue an explicit Work Dev draft for the current project and scope.
+  QueueStartupDev(string tab_revision,
+                  string principal,
+                  string workspace,
+                  string project_id,
+                  string text) => (bool accepted);
   Navigate(string text);
   NewTab();
   Back();

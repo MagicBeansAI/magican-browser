@@ -212,6 +212,11 @@ class StartupSession {
                              std::string_view authority,
                              std::optional<Scope> scope,
                              std::string_view dev_project_id = {});
+  // Only the registered, interactive Composer floor can authorize this call.
+  bool EnqueueStartupFloorDev(const StartupDocument& document,
+                              const Scope& scope,
+                              std::string_view project_id,
+                              std::string_view text);
   std::optional<std::string> InspectStartupRequest(
       const StartupDocument& document,
       bool allow_dev,

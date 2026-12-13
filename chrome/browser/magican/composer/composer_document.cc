@@ -587,6 +587,7 @@ class ComposerDocument final
   ComposerSession* CurrentSession();
 #if BUILDFLAG(IS_MAC)
   bool IsCurrentRecoveryFloor();
+  std::optional<startup::Scope> StartupDevScope();
   void RevokeRecoveryTicket();
   void OnRecoveryStatus(uint64_t document_generation,
                         uint64_t recovery_epoch,
@@ -797,6 +798,12 @@ class ComposerDocument final
   void Probe(ProbeCallback reply) override;
   void SetClient(mojo::PendingRemote<mojom::ComposerClient> client) override;
   void GetState(GetStateCallback reply) override;
+  void QueueStartupDev(const std::string& revision,
+                       const std::string& principal,
+                       const std::string& workspace,
+                       const std::string& project_id,
+                       const std::string& text,
+                       QueueStartupDevCallback reply) override;
   void ReadRecovery(ReadRecoveryCallback reply) override;
   void RetryRecovery(const std::string& ticket,
                      RetryRecoveryCallback reply) override;
@@ -954,6 +961,8 @@ class ComposerDocument final
   gfx::Rect studio_mode_anchor_;
   uint64_t recovery_epoch_ = 0;
   std::optional<RecoveryTicket> recovery_ticket_;
+  // One registration per navigation ID accepted by this document service.
+  std::vector<int64_t> startup_dev_sources_;
 #endif
   base::UnguessableToken context_token_ = base::UnguessableToken::Create();
   base::UnguessableToken tab_revision_ = base::UnguessableToken::Create();
@@ -1042,6 +1051,13 @@ ComposerDocument::ComposerDocument(
 
 ComposerDocument::~ComposerDocument() {
 #if BUILDFLAG(IS_MAC)
+  if (!startup_dev_sources_.empty()) {
+    const auto profile_key = reinterpret_cast<uintptr_t>(GetProfile());
+    for (const int64_t navigation : startup_dev_sources_) {
+      startup::GetStartupSession().RetireQueuedDevSource(profile_key,
+                                                         navigation);
+    }
+  }
   tape_control_subscription_ = {};
   if (observing_tape_runs_) {
     if (auto* host = automation::GetBrowserAutomationHost()) {
@@ -1091,6 +1107,21 @@ bool ComposerDocument::IsCurrentRecoveryFloor() {
          !contents->GetController().GetPendingEntry();
 }
 
+std::optional<startup::Scope> ComposerDocument::StartupDevScope() {
+  auto* contents =
+      content::WebContents::FromRenderFrameHost(&render_frame_host());
+  if (!IsCurrentRecoveryFloor() || !contents ||
+      contents->GetVisibility() != content::Visibility::VISIBLE) {
+    return std::nullopt;
+  }
+  const auto policy = ReadModePolicy(ActiveTab());
+  if (!policy || !ModeAllowed(*policy, mojom::ComposerMode::kDev)) {
+    return std::nullopt;
+  }
+  return startup::GetStartupSession().VerifiedScope(
+      reinterpret_cast<uintptr_t>(GetProfile()));
+}
+
 void ComposerDocument::RevokeRecoveryTicket() {
   ++recovery_epoch_;
   recovery_ticket_.reset();
@@ -1125,6 +1156,39 @@ void ComposerDocument::OnRecoveryStatus(uint64_t document_generation,
   std::move(reply).Run(base::WriteJson(*parsed).value_or(std::string()));
 }
 #endif
+
+void ComposerDocument::QueueStartupDev(const std::string& revision,
+                                       const std::string& principal,
+                                       const std::string& workspace,
+                                       const std::string& project_id,
+                                       const std::string& text,
+                                       QueueStartupDevCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  auto& frame = render_frame_host();
+  const auto scope = StartupDevScope();
+  if (scope && scope->principal == principal && scope->workspace == workspace &&
+      revision == tab_revision_.ToString() &&
+      frame.ConsumeTransientUserActivation()) {
+    startup::StartupDocument document;
+    document.profile_key = reinterpret_cast<uintptr_t>(GetProfile());
+    document.navigation_id = frame.GetNavigationId();
+    document.primary_main_frame = frame.IsInPrimaryMainFrame();
+    document.visible = true;
+    document.origin = frame.GetLastCommittedOrigin().Serialize();
+    document.path = std::string(frame.GetLastCommittedURL().path());
+    if (startup::GetStartupSession().EnqueueStartupFloorDev(document, *scope,
+                                                            project_id, text)) {
+      if (!std::ranges::contains(startup_dev_sources_,
+                                 document.navigation_id)) {
+        startup_dev_sources_.push_back(document.navigation_id);
+      }
+      std::move(reply).Run(true);
+      return;
+    }
+  }
+#endif
+  std::move(reply).Run(false);
+}
 
 void ComposerDocument::ReadRecovery(ReadRecoveryCallback reply) {
 #if BUILDFLAG(IS_MAC)
@@ -1502,6 +1566,10 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       CanSharePageContext(*tab) && CanCaptureThreadBinding(*tab) &&
       (!session->IsPanel() ||
        (session->IsInteractive() && PanelContextAuthority().has_value()));
+  bool startup_dev_queue_available = false;
+#if BUILDFLAG(IS_MAC)
+  startup_dev_queue_available = StartupDevScope().has_value();
+#endif
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
       SecurityFor(*tab),
@@ -1527,7 +1595,7 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       chrome::CanReload(session->browser.get()),
       panel_room && panel_room->opens_above, std::move(committed_app_url),
       can_bind_tab, std::move(policy), drop_mic_available, drop_mic_recording,
-      std::move(preview_project), runs_attention);
+      std::move(preview_project), runs_attention, startup_dev_queue_available);
 }
 
 void ComposerDocument::SetRunsAttention(bool active) {

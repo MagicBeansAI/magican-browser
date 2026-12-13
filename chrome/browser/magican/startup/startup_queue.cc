@@ -25,6 +25,13 @@ bool KnownKind(std::string_view kind) {
   return kind == "do" || kind == "teach" || kind == "drop" || kind == "dev";
 }
 
+bool ValidDevProjectId(std::string_view id) {
+  return !id.empty() && id.size() <= 256 && id != "." && id != ".." &&
+         base::ContainsOnlyChars(id,
+                                 "abcdefghijklmnopqrstuvwxyz"
+                                 "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-");
+}
+
 bool SameBytes(std::string_view left, std::string_view right) {
   return left.size() == right.size() &&
          crypto::SecureMemEqual(base::as_byte_span(left),
@@ -99,6 +106,14 @@ std::string StartupSession::ReadStartupQueue(const StartupDocument& document,
     return base::WriteJson(rows).value_or("[]");
   }
   for (const StartupQueueRow& row : profile->queue) {
+    if (row.from_floor) {
+      const auto scope = VerifiedScope(document.profile_key);
+      if (!scope || !SameScope(row.scope, *scope) ||
+          !SameBytes(row.authority, profile->display_handle) ||
+          !IsFeedFirstDocument(document, /*allow_dev=*/false)) {
+        continue;
+      }
+    }
     const bool draft_here =
         row.stage == "draft" &&
         row.created_navigation == document.navigation_id;
@@ -113,7 +128,10 @@ std::string StartupSession::ReadStartupQueue(const StartupDocument& document,
                            SameScope(row.scope, *profile->scope) &&
                            SameBytes(row.authority, profile->display_handle) &&
                            IsFeedFirstDocument(document, /*allow_dev=*/false);
-    if (!draft_here && !bound_here && !needs_source && !dev_check) {
+    const bool awaiting_feed = row.from_floor && row.stage == "queued" &&
+                               row.navigation_id == row.created_navigation;
+    if (!awaiting_feed && !draft_here && !bound_here && !needs_source &&
+        !dev_check) {
       continue;
     }
     base::DictValue item;
@@ -158,11 +176,7 @@ bool StartupSession::EnqueueStartupRequest(const StartupDocument& document,
     if (!scope || !SameScope(profile->scope, *scope) ||
         document.navigation_id <= 0 ||
         !IsFeedFirstDocument(document, /*allow_dev=*/false) ||
-        dev_project_id.empty() || dev_project_id.size() > 256 ||
-        dev_project_id == "." || dev_project_id == ".." ||
-        !base::ContainsOnlyChars(dev_project_id,
-                                 "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS"
-                                 "TUVWXYZ0123456789._-")) {
+        !ValidDevProjectId(dev_project_id)) {
       return false;
     }
   } else if (!dev_project_id.empty()) {
@@ -183,6 +197,36 @@ bool StartupSession::EnqueueStartupRequest(const StartupDocument& document,
   } else {
     row.stage = "draft";
   }
+  profile->queue.push_back(std::move(row));
+  return true;
+}
+
+bool StartupSession::EnqueueStartupFloorDev(const StartupDocument& document,
+                                            const Scope& scope,
+                                            std::string_view project_id,
+                                            std::string_view text) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(document.profile_key);
+  if (!profile || !IsStartupSurface(document, /*allow_dev=*/false) ||
+      document.path != "/composer" || !document.visible ||
+      document.navigation_id <= 0 ||
+      !SameScope(VerifiedScope(document.profile_key), scope) ||
+      profile->display_handle.empty() || !ValidDevProjectId(project_id) ||
+      text.empty() || text.size() > kMaxRequestChars) {
+    return false;
+  }
+  StartupQueueRow row;
+  row.id = OpaqueToken("q1-");
+  row.kind = "dev";
+  row.dev_project_id = std::string(project_id);
+  row.from_floor = true;
+  row.text = std::string(text);
+  row.authority = profile->display_handle;
+  row.scope = scope;
+  row.sequence = ++profile->next_queue_sequence;
+  row.stage = "queued";
+  row.created_navigation = document.navigation_id;
+  row.navigation_id = document.navigation_id;
   profile->queue.push_back(std::move(row));
   return true;
 }
@@ -367,8 +411,14 @@ QueueClaimDecision StartupSession::BeginQueueClaim(
       !row->navigation_id || document.navigation_id <= 0) {
     return decision;
   }
-  if (*row->navigation_id != document.navigation_id) {
-    row->stage = "needs-source";
+  // A floor intent is already authorized for this exact project and scope.
+  // Its first current packaged Feed claim takes over the document custody.
+  const bool first_floor_claim =
+      row->from_floor && *row->navigation_id == row->created_navigation;
+  if (!first_floor_claim && *row->navigation_id != document.navigation_id) {
+    if (!row->from_floor) {
+      row->stage = "needs-source";
+    }
     return decision;
   }
   StartupQueueRow* head = nullptr;
@@ -385,6 +435,9 @@ QueueClaimDecision StartupSession::BeginQueueClaim(
     return decision;
   }
   if (is_dev) {
+    if (first_floor_claim) {
+      row->navigation_id = document.navigation_id;
+    }
     row->source = base::StrCat({document.origin, document.path});
     row->lease = OpaqueToken("l1-");
     row->dev_lease_navigation_id = document.navigation_id;
