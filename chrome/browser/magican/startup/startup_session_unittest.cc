@@ -532,12 +532,15 @@ TEST_F(FeedFirstSessionTest, ExpiredGrantSwitchesToSignInAgainWithoutRetire) {
   EXPECT_EQ(session_->acquisition_state(kProfile), State::kIdle);
   ASSERT_TRUE(session_->GrantExpiry(kProfile));
   EXPECT_EQ(*session_->GrantExpiry(kProfile), grant.expiry);
-  EXPECT_FALSE(
-      session_->NoteGrantClock(kProfile, grant.expiry - base::Seconds(1)));
+  const auto before = grant.expiry - base::Seconds(1);
+  EXPECT_FALSE(session_->NoteGrantClock(kProfile, before));
   EXPECT_EQ(session_->acquisition_state(kProfile), State::kIdle);
+  ASSERT_TRUE(session_->GrantExpiry(kProfile));
+  EXPECT_GT(*session_->GrantExpiry(kProfile), before);
 
   EXPECT_TRUE(session_->NoteGrantClock(kProfile, grant.expiry));
   EXPECT_EQ(session_->acquisition_state(kProfile), State::kSignInAgain);
+  EXPECT_FALSE(session_->GrantExpiry(kProfile));
   EXPECT_FALSE(
       session_->NoteGrantClock(kProfile, grant.expiry + base::Hours(1)));
   EXPECT_FALSE(session_->GrantExpiry(kProfile));

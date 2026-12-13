@@ -346,9 +346,13 @@ void AvatarToolbarButton::ArmGrantClock() {
   }
   const auto key = reinterpret_cast<uintptr_t>(browser->GetProfile());
   auto& startup = magican::startup::GetStartupSession();
-  const bool changed = startup.NoteGrantClock(key, base::Time::Now());
+  // One sample decides both the sign-in transition and the next timer.
+  // A second read can fall past the deadline after the first read still
+  // saw a valid grant, which stops the old timer and starts none.
+  const auto now = base::Time::Now();
+  const bool changed = startup.NoteGrantClock(key, now);
   if (const auto expiry = startup.GrantExpiry(key)) {
-    const auto delay = *expiry - base::Time::Now();
+    const auto delay = *expiry - now;
     if (delay.is_positive()) {
       grant_clock_.Start(FROM_HERE, delay, this,
                           &AvatarToolbarButton::OnGrantClock);
