@@ -1053,6 +1053,46 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       BelowNarrowBudgetBothRailsKeepTheirPeekTargets) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  auto* view = browser_view();
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 913, 850));
+  auto* controller = tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(controller);
+  controller->SetVerticalTabsEnabled(true);
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  auto* tabs_view = view->vertical_tab_strip_region_view_for_testing();
+  ASSERT_TRUE(tabs_view);
+  ASSERT_LT(view->width(), 914);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return tabs_view->width() == tabs::kVerticalTabStripCollapsedWidth &&
+           loom()->width() == LeftLoomCoordinator::kFoldedWidth;
+  }));
+
+  const auto page = view->GetContentsView()->GetBoundsInScreen();
+  view->OpenLeftLoomPeekForTesting();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return loom()->width() > LeftLoomCoordinator::kFoldedWidth;
+  }));
+  EXPECT_EQ(page, view->GetContentsView()->GetBoundsInScreen());
+  loom()->RequestFocus();
+  EXPECT_TRUE(view->GetFocusManager()->ProcessAccelerator(
+      ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE)));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return loom()->width() == LeftLoomCoordinator::kFoldedWidth;
+  }));
+
+  auto tabs_peek =
+      tabs_view->GetExpandOnHoverLock(ExpandOnHoverLockType::kKeepExpanded);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return tabs_view->IsExpandedOnHover() &&
+           tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth;
+  }));
+  EXPECT_EQ(page, view->GetContentsView()->GetBoundsInScreen());
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
                        WorkDoorsHandsFocusToLeftLoomAndShortcutFoldsIt) {
   gfx::ScopedAnimationDurationScaleMode disable(
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
