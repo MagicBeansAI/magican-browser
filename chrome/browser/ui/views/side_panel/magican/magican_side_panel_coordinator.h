@@ -353,7 +353,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   std::map<uint64_t, std::unique_ptr<DeliveredThreadAction>>
       delivered_thread_actions_;
   std::map<int, scoped_refptr<RetainedThreadCapture>> thread_bindings_;
-  std::optional<int> ask_purpose_tab_id_;
+  // The one-shot Ask belongs to its captured document, independently of the
+  // binding currently shown for that tab.
+  scoped_refptr<RetainedThreadCapture> pending_ask_capture_;
   base::RepeatingClosureList thread_binding_observers_;
   bool thread_panel_open_ = false;
   uint64_t thread_action_ = 0;
