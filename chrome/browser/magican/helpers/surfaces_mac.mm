@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -581,6 +582,74 @@ void NoteAssistMenuOpen(bool open);
 }
 @end
 
+// AppKit's default window easing is not the design's --spring-gentle.
+// Drive the real child window with the same piecewise-linear stops as the
+// web token. The right edge stays attached to the ear, even on overshoot.
+@interface MagicanNotchGentleAnimation : NSAnimation
+- (instancetype)initWithPanel:(NSWindow*)panel
+                   fromFrame:(NSRect)start
+                     toFrame:(NSRect)target
+                    maxWidth:(CGFloat)maxWidth;
+- (void)finishImmediately;
+@end
+
+@implementation MagicanNotchGentleAnimation {
+  __weak NSWindow* _window;
+  NSRect _start;
+  NSRect _target;
+  CGFloat _maxWidth;
+}
+
+- (instancetype)initWithPanel:(NSWindow*)panel
+                   fromFrame:(NSRect)start
+                     toFrame:(NSRect)target
+                    maxWidth:(CGFloat)maxWidth {
+  if ((self = [super initWithDuration:0.56 animationCurve:NSAnimationLinear])) {
+    _window = panel;
+    _start = start;
+    _target = target;
+    _maxWidth = maxWidth;
+    self.animationBlockingMode = NSAnimationNonblocking;
+  }
+  return self;
+}
+
+- (void)setCurrentProgress:(NSAnimationProgress)progress {
+  NSWindow* window = _window;
+  if (!window) return;
+  struct Stop { double x; double y; };
+  static constexpr Stop kStops[] = {{0, 0}, {.08, .12}, {.20, .45},
+                                     {.34, .80}, {.48, .97}, {.62, 1.01},
+                                     {1, 1}};
+  const double t = std::clamp(static_cast<double>(progress), 0.0, 1.0);
+  double value = 1;
+  for (size_t i = 1; i < std::size(kStops); ++i) {
+    if (t <= kStops[i].x) {
+      const Stop& a = kStops[i - 1];
+      const Stop& b = kStops[i];
+      value = a.y + (b.y - a.y) * (t - a.x) / (b.x - a.x);
+      break;
+    }
+  }
+  const CGFloat width = std::min(_maxWidth, NSWidth(_start) +
+      (NSWidth(_target) - NSWidth(_start)) * value);
+  NSRect frame = _target;
+  frame.origin.x = NSMaxX(_target) - width;
+  frame.size.width = width;
+  [window setFrame:frame display:YES];
+  window.alphaValue = std::min(1.0, t * 4.0);
+}
+
+- (void)finishImmediately {
+  [self stopAnimation];
+  NSWindow* window = _window;
+  if (window) {
+    [window setFrame:_target display:YES];
+    window.alphaValue = 1;
+  }
+}
+@end
+
 @interface MagicanDesktopSurface : NSObject <NSWindowDelegate,
                                              WKNavigationDelegate,
                                              WKScriptMessageHandlerWithReply,
@@ -711,6 +780,7 @@ void NoteAssistMenuOpen(bool open);
   uint64_t _notchRunsExpiryRevision;
   uint64_t _notchRunsOwnerRevision;
   MagicanSurfacePanel* _notchCompletionPanel;
+  MagicanNotchGentleAnimation* _notchCompletionAnimation;
   NSDictionary* _notchCompletionRun;
   base::TimeTicks _notchCompletionStarted;
   NSSet<NSString*>* _notchWorkingRuns;
@@ -1383,19 +1453,22 @@ void NoteAssistMenuOpen(bool open);
     panel.alphaValue = 0;
   }
   [_panel addChildWindow:panel ordered:NSWindowAbove];
-  if (!still) {
+  if (!still && calm) {
     [NSAnimationContext
         runAnimationGroup:^(NSAnimationContext* context) {
-          context.duration = calm ? 0.32 : 0.56;
-          if (calm) {
-            // --ease-settle: Calm has no spring overshoot.
-            context.timingFunction = [CAMediaTimingFunction
-                functionWithControlPoints:0.22 :1.0 :0.36 :1.0];
-          }
+          context.duration = 0.32;
+          // --ease-settle: Calm has no spring overshoot.
+          context.timingFunction = [CAMediaTimingFunction
+              functionWithControlPoints:0.22 :1.0 :0.36 :1.0];
           [panel.animator setFrame:frame display:YES];
           panel.animator.alphaValue = 1;
         }
         completionHandler:nil];
+  } else if (!still) {
+    _notchCompletionAnimation = [[MagicanNotchGentleAnimation alloc]
+        initWithPanel:panel fromFrame:panel.frame toFrame:frame
+             maxWidth:right - NSMinX(work)];
+    [_notchCompletionAnimation startAnimation];
   }
 
   __weak MagicanDesktopSurface* weak = self;
@@ -1446,6 +1519,8 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)closeNotchCompletion {
+  [_notchCompletionAnimation stopAnimation];
+  _notchCompletionAnimation = nil;
   if (_notchCompletionPanel) {
     [_panel removeChildWindow:_notchCompletionPanel];
     [_notchCompletionPanel close];
@@ -2950,6 +3025,10 @@ void NoteAssistMenuOpen(bool open);
         _notchCompletionMotion = [completion_motion copy];
         if (!was_still && [self notchCompletionUsesStill]) {
           [self closeNotchCompletion];
+        } else if ([_notchCompletionMotion isEqualToString:@"calm"] &&
+                   _notchCompletionAnimation) {
+          [_notchCompletionAnimation finishImmediately];
+          _notchCompletionAnimation = nil;
         }
         return NSNull.null;
       }
