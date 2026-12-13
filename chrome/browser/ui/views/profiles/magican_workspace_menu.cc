@@ -37,6 +37,7 @@ struct MenuOwner {
   base::WeakPtr<BrowserWindowInterface> window;
   base::WeakPtr<views::Widget> widget;
   scoped_refptr<WorkspaceWindowSession> session;
+  base::RepeatingCallback<void(bool)> set_sheet;
 
   bool IsCurrent(content::RenderFrameHost* frame) const {
     return frame && startup::GetWorkspaceMenu(*frame) && window && widget &&
@@ -234,11 +235,24 @@ void InvokeMenu(MenuOwner owner,
     return;
   }
 
+  if (command == "workspaceMenuSheet") {
+    const auto visible = args.FindBool("visible");
+    if (!visible || args.size() != 1 ||
+        (*visible && !frame.ConsumeTransientUserActivation())) {
+      std::move(reply).Run(Failed("Select a sheet in the workspace menu."));
+      return;
+    }
+    owner.set_sheet.Run(*visible);
+    std::move(reply).Run(Success());
+    return;
+  }
+
   if (!frame.ConsumeTransientUserActivation()) {
     std::move(reply).Run(Failed("Select an action in the workspace menu."));
     return;
   }
   if (command == "workspaceMenuCircle" && args.empty()) {
+    owner.set_sheet.Run(true);
     auto window = owner.window;
     ReadWorkspaceMenu(*window,
                       base::BindOnce(&ReadCircle, std::move(owner), document,
@@ -342,12 +356,14 @@ void InvokeMenu(MenuOwner owner,
 
 void BindPackagedWorkspaceMenu(BrowserWindowInterface& browser,
                                views::Widget& widget,
-                               content::WebContents& contents) {
+                               content::WebContents& contents,
+                               base::RepeatingCallback<void(bool)> set_sheet) {
   startup::RegisterWorkspaceMenu(
       contents,
       base::BindRepeating(
           &InvokeMenu, MenuOwner{browser.GetWeakPtr(), widget.GetWeakPtr(),
-                                 startup::WorkspaceSessionForWindow(browser)}));
+                                 startup::WorkspaceSessionForWindow(browser),
+                                 std::move(set_sheet)}));
 }
 
 }  // namespace magican

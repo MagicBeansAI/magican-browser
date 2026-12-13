@@ -4678,6 +4678,14 @@ void BrowserView::OnWidgetWindowModalVisibilityChanged(views::Widget* widget,
 #endif
 }
 
+#if BUILDFLAG(IS_MAC)
+void BrowserView::SetMagicanWorkspaceSheetVisible(bool visible) {
+  if (window_scrim_view_) {
+    window_scrim_view_->SetVisible(visible);
+  }
+}
+#endif
+
 void BrowserView::TitleWasSet(content::NavigationEntry* entry) {
   UpdateAccessibleNameForRootView();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)

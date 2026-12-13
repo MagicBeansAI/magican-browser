@@ -37,6 +37,7 @@
 #include "chrome/browser/profiles/profile_window.h"
 #include "chrome/browser/profiles/profiles_state.h"
 #include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_menu.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "chrome/common/magican_features.h"
@@ -340,17 +341,27 @@ void ProfileMenuCoordinator::ShowPackagedWorkspaceMenu(
   bubble->SetContentsView(std::move(view));
   bubble->SetInitiallyFocusedView(web_view);
   workspace_delegate_ = std::move(bubble);
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(GetBrowser());
+  auto set_sheet = base::BindRepeating(
+      [](base::WeakPtr<BrowserView> view, bool visible) {
+        if (view) {
+          view->SetMagicanWorkspaceSheetVisible(visible);
+        }
+      },
+      browser_view ? browser_view->GetAsWeakPtr() : base::WeakPtr<BrowserView>());
   workspace_widget_ = views::BubbleDialogDelegate::CreateBubble(
       workspace_delegate_.get(),
       base::BindOnce(
           [](base::WeakPtr<ProfileMenuCoordinator> menu,
+             base::RepeatingCallback<void(bool)> set_sheet,
              views::Widget::ClosedReason) {
+            set_sheet.Run(false);
             if (menu) {
               menu->workspace_widget_.reset();
               menu->workspace_delegate_.reset();
             }
           },
-          weak_pointer_factory_.GetWeakPtr()));
+          weak_pointer_factory_.GetWeakPtr(), set_sheet));
   web_view->SetOnEscCallback(base::BindRepeating(
       [](base::WeakPtr<views::Widget> widget) {
         if (!widget) {
@@ -361,7 +372,7 @@ void ProfileMenuCoordinator::ShowPackagedWorkspaceMenu(
       },
       workspace_widget_->GetWeakPtr()));
   magican::BindPackagedWorkspaceMenu(*GetBrowser(), *workspace_widget_,
-                                     *contents);
+                                     *contents, std::move(set_sheet));
   web_view->LoadInitialURL(url);
   workspace_widget_->Show();
   workspace_widget_->Activate();
