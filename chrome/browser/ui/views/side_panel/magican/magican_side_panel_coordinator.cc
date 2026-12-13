@@ -116,6 +116,10 @@ bool ThreadBindingEnabled() {
 #endif
 }
 
+bool IsPanelSearchRoute(const GURL& url) {
+  return url.path() == "/search" || url.path() == "/search/";
+}
+
 bool PackagedFloorOwnsChat(const GURL& ui_origin) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   return chrome::IsPackagedMagicanUiUrl(ui_origin) &&
@@ -351,6 +355,9 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       (url.path() == kThreadPath || url.path() == "/thread/")) {
     return false;
   }
+  if (PackagedFloorOwnsChat(ui_origin) && IsPanelSearchRoute(url)) {
+    return false;
+  }
   if (IsAllowedNavigationUrl(ui_origin, url)) {
     return true;
   }
@@ -563,6 +570,12 @@ MagicanSidePanelCoordinator::~MagicanSidePanelCoordinator() {
 bool MagicanSidePanelCoordinator::AllowNavigation(
     content::NavigationHandle& handle,
     bool is_start) {
+  if (handle.IsInPrimaryMainFrame() &&
+      HandleRetiredPanelSearch(handle.GetWebContents(), handle.GetURL(),
+                               handle.IsRendererInitiated() &&
+                                   handle.HasUserGesture())) {
+    return false;
+  }
   const GURL& url = handle.GetURL();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   const bool from_ear =
@@ -704,6 +717,9 @@ void MagicanSidePanelCoordinator::OnTabChangedAt(tabs::TabInterface* tab,
 content::WebContents* MagicanSidePanelCoordinator::HandleOpenURLFromTab(
     content::WebContents* source,
     const content::OpenURLParams& params) {
+  if (HandleRetiredPanelSearch(source, params.url, params.user_gesture)) {
+    return nullptr;
+  }
   if (params.disposition == WindowOpenDisposition::kCurrentTab &&
       IsAllowedPanelNavigationUrl(
           GetUiOrigin(), params.url,
@@ -1007,6 +1023,38 @@ bool MagicanSidePanelCoordinator::CloseLoom() {
   }
   loom_fallback_focus_.SetView(nullptr);
   return true;
+}
+
+bool MagicanSidePanelCoordinator::HandleRetiredPanelSearch(
+    content::WebContents* source, const GURL& target, bool user_gesture) {
+  if (!UsesFloorChat() || !IsPanelSearchRoute(target) ||
+      !IsAllowedNavigationUrl(GetUiOrigin(), target)) {
+    return false;
+  }
+  auto* frame = source ? source->GetPrimaryMainFrame() : nullptr;
+  if (user_gesture && source == web_contents() && frame && frame->IsActive() &&
+      !frame->IsErrorDocument() &&
+      IsAllowedNavigationUrl(GetUiOrigin(), frame->GetLastCommittedURL())) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            &MagicanSidePanelCoordinator::OpenSearchFromCurrentPanel,
+            weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr()));
+  }
+  return true;
+}
+
+void MagicanSidePanelCoordinator::OpenSearchFromCurrentPanel(
+    content::WeakDocumentPtr document) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* panel = SidePanelUI::From(browser_);
+  if (!frame || !frame->IsActive() || !web_contents() ||
+      frame != web_contents()->GetPrimaryMainFrame() ||
+      !panel || !panel->IsSidePanelEntryShowing(
+                    SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
+    return;
+  }
+  ShowConversationSearch();
 }
 
 void MagicanSidePanelCoordinator::ShowConversationSearch() {

@@ -284,6 +284,10 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   GURL LoomUrl() const;
   GURL SearchUrl() const;
   void LoadLoom();
+  bool HandleRetiredPanelSearch(content::WebContents* source,
+                                const GURL& target,
+                                bool user_gesture);
+  void OpenSearchFromCurrentPanel(content::WeakDocumentPtr document);
   void LoadSearch();
   // A committed /loom, or a #focus-left-loom request, opens the Left Loom
   // when that rail is reserved. Posted, never called from inside
