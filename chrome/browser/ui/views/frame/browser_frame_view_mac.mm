@@ -40,6 +40,7 @@
 #include "chrome/browser/ui/views/frame/caption_button_placeholder_container.h"
 #include "chrome/browser/ui/views/frame/glass_frame_service.h"
 #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
+#include "chrome/browser/ui/views/frame/top_container_view.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/browser/ui/views/web_apps/frame_toolbar/web_app_frame_toolbar_utils.h"
@@ -190,6 +191,7 @@ void BrowserFrameViewMac::OnFullscreenStateChanged() {
     [fullscreen_toolbar_controller_ exitFullscreenMode];
   }
   GetBrowserView()->DeprecatedLayoutImmediately();
+  UpdateWorkspaceLine();
 }
 
 void BrowserFrameViewMac::OnTabStripStateChanged() {
@@ -295,6 +297,7 @@ void BrowserFrameViewMac::UpdateFullscreenTopUI() {
           ->OnContentFullscreenChanged(false);
     }
 
+    UpdateWorkspaceLine();
     // The layout changes further down are not needed in immersive fullscreen.
     return;
   }
@@ -302,6 +305,7 @@ void BrowserFrameViewMac::UpdateFullscreenTopUI() {
   FullscreenToolbarStyle old_style =
       [fullscreen_toolbar_controller_ toolbarStyle];
   [fullscreen_toolbar_controller_ setToolbarStyle:new_style];
+  UpdateWorkspaceLine();
   if (![fullscreen_toolbar_controller_ isInFullscreen] ||
       old_style == new_style) {
     return;
@@ -536,25 +540,49 @@ void BrowserFrameViewMac::Layout(PassKey) {
   }
   LayoutSuperclass<BrowserFrameView>(this);
 
-  const auto* init_state = BrowserInitState::From(GetBrowserView()->browser());
+  UpdateWorkspaceLine();
+}
+
+void BrowserFrameViewMac::UpdateWorkspaceLine() {
+  BrowserView* browser_view = GetBrowserView();
+  auto* browser = browser_view->browser();
+  const auto* init_state = BrowserInitState::From(browser);
   if (!init_state || !init_state->magican_workspace()) {
     return;
   }
-  if (!workspace_line_) {
-    // Add the stripe after the client view so it paints above the glass or
-    // themed frame. It reserves no space and cannot take pointer input.
-    workspace_line_ = AddChildView(std::make_unique<views::View>());
-    workspace_line_->SetProperty(views::kViewIgnoredByLayoutKey, true);
-    workspace_line_->SetCanProcessEventsWithinSubtree(false);
-    workspace_line_->SetPaintToLayer(ui::LAYER_SOLID_COLOR);
-    workspace_line_->layer()->AsSolidColor()->SetColor(
-        SkColor4f::FromColor(SkColorSetA(
-            init_state->magican_workspace()->color_rgb, SK_AlphaOPAQUE)));
+
+  const bool fullscreen = browser_view->IsFullscreen();
+  const bool immersive =
+      fullscreen &&
+      WindowFeatureController::From(browser)->UsesImmersiveFullscreenMode();
+  views::View* line_parent = this;
+  if (immersive) {
+    // Immersive fullscreen moves the browser chrome to another widget. The
+    // line follows that widget's reveal and never overlays hidden chrome.
+    line_parent = browser_view->top_container();
   }
+  views::View* line = workspace_line_.view();
+  if (!line) {
+    line = line_parent->AddChildView(std::make_unique<views::View>());
+    workspace_line_.SetView(line);
+    line->SetProperty(views::kViewIgnoredByLayoutKey, true);
+    line->SetCanProcessEventsWithinSubtree(false);
+    line->SetPaintToLayer(ui::LAYER_SOLID_COLOR);
+    line->layer()->AsSolidColor()->SetColor(SkColor4f::FromColor(SkColorSetA(
+        init_state->magican_workspace()->color_rgb, SK_AlphaOPAQUE)));
+  } else if (line->parent() != line_parent) {
+    line_parent->AddChildViewRaw(line);
+  }
+
+  const int y = immersive ? 0 : TopUIFullscreenYOffset();
   constexpr int kWorkspaceLineHeight = 2;
-  workspace_line_->SetBounds(0, 0, width(),
-                             std::min(height(), kWorkspaceLineHeight));
-  workspace_line_->SetVisible(!GetBrowserView()->IsFullscreen());
+  line->SetBounds(
+      0, y, width(),
+      std::clamp(line_parent->height() - y, 0, kWorkspaceLineHeight));
+  const bool chrome_visible =
+      !fullscreen || (!fullscreen_utils::IsInContentFullscreen(browser) &&
+                      (immersive || !ShouldHideTopUIInFullscreen()));
+  line->SetVisible(chrome_visible);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
