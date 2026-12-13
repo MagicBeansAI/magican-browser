@@ -97,6 +97,9 @@ class StatusIcon {
 
   // Magican: a native completion dot, duration in seconds (zero is Still).
   virtual void SetCompletionBadge(bool visible, double duration, bool spring);
+
+  // Magican: a live needs-you marker. Motion may be disabled by preference.
+  virtual void SetAttentionBadge(bool visible, bool animated);
 #endif
 
   StatusIconMenuModel* GetContextMenuForTesting();
