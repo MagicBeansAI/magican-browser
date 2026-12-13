@@ -56,6 +56,7 @@ class MagicanFrameSupplier : public CustomThemeSupplier {
     mixer[kColorMagicanComposerAccent] = {palette_.accent};
     // The guarded accent ink the hosted web surfaces read as one value.
     mixer[kColorMagicanComposerAccentInk] = {palette_.accent_ink};
+    mixer[kColorMagicanFrameLine] = {palette_.border};
     // The page card's edge is the same 1 px hairline in the frame line
     // colour, with no shadow, whether or not the card is the active one.
     mixer[kColorMultiContentsViewActiveContentOutline] = {palette_.border};

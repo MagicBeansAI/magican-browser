@@ -92,6 +92,7 @@ class MultiContentsView
   // displays on the upper left regardless of text direction).
   void SetBackgroundRadii(const gfx::RoundedCornersF& radii);
   const gfx::RoundedCornersF& GetBackgroundRadii() const;
+  void SetPageCardLineVisible(bool visible);
 
   // Returns true if more than one WebContents is displayed.
   bool IsInSplitView() const;
@@ -308,6 +309,7 @@ class MultiContentsView
   // same bounds as the contents_web_view_, but also be above the
   // contents_web_view_.
   raw_ptr<views::View> lens_overlay_view_ = nullptr;
+  raw_ptr<views::View> page_card_line_ = nullptr;
 
   // The handle responsible for resizing the two contents views as relative to
   // each other.

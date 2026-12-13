@@ -9,6 +9,7 @@
 
 #include "base/check_deref.h"
 #include "base/notreached.h"
+#include "cc/paint/paint_flags.h"
 #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
@@ -43,10 +44,14 @@
 #include "content/public/common/url_constants.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/ozone_buildflags.h"
+#include "ui/color/color_provider.h"
 #include "ui/compositor/layer.h"
+#include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/outsets.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/gfx/geometry/rrect_f.h"
+#include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/layout/flex_layout_types.h"
 #include "ui/views/layout/layout_types.h"
 #include "ui/views/layout/proposed_layout.h"
@@ -54,6 +59,43 @@
 
 namespace {
 constexpr int kSnapDistance = 15;
+
+// Draw above the page's own layer without adding an inset to the page layout.
+class PageCardLine : public views::View {
+ public:
+  explicit PageCardLine(const MultiContentsView& page) : page_(page) {
+    SetPaintToLayer();
+    layer()->SetFillsBoundsOpaquely(false);
+    SetCanProcessEventsWithinSubtree(false);
+    GetViewAccessibility().SetIsInvisible(true);
+    SetVisible(false);
+  }
+
+ private:
+  void OnThemeChanged() override {
+    views::View::OnThemeChanged();
+    SchedulePaint();
+  }
+
+  void OnPaint(gfx::Canvas* canvas) override {
+    const auto* colors = GetColorProvider();
+    if (!colors || width() <= 1 || height() <= 1) {
+      return;
+    }
+    constexpr float kLineWidth = 1.0f;
+    gfx::RRectF outline(gfx::RectF(GetLocalBounds()),
+                        page_->GetBackgroundRadii());
+    outline.Inset(kLineWidth / 2);
+    cc::PaintFlags paint;
+    paint.setStyle(cc::PaintFlags::kStroke_Style);
+    paint.setStrokeWidth(kLineWidth);
+    paint.setAntiAlias(true);
+    paint.setColor(colors->GetColor(kColorMagicanFrameLine));
+    canvas->sk_canvas()->drawRRect(static_cast<SkRRect>(outline), paint);
+  }
+
+  const raw_ref<const MultiContentsView> page_;
+};
 }
 
 void MultiContentsView::ContentsSeparators::Reset() {
@@ -134,6 +176,7 @@ MultiContentsView::MultiContentsView(
   lens_overlay_view->SetVisible(false);
   lens_overlay_view->SetLayoutManager(std::make_unique<views::FillLayout>());
   lens_overlay_view_ = AddChildView(std::move(lens_overlay_view));
+  page_card_line_ = AddChildView(std::make_unique<PageCardLine>(*this));
 
   for (auto& contents_container_view : contents_container_views_) {
     auto& view_map = container_focusable_map_[contents_container_view];
@@ -195,6 +238,7 @@ MultiContentsView::~MultiContentsView() {
   resize_area_ = nullptr;
   contents_separators_.Reset();
   background_view_ = nullptr;
+  page_card_line_ = nullptr;
   RemoveAllChildViews();
 }
 
@@ -226,12 +270,17 @@ void MultiContentsView::SetBackgroundRadii(const gfx::RoundedCornersF& radii) {
   }
 
   background_view_->SetRoundedCorners(radii);
+  page_card_line_->SchedulePaint();
 
   if (!IsInSplitView()) {
     GetActiveContentsContainerView()->SetRoundedCorners(radii);
     GetInactiveContentsContainerView()->SetRoundedCorners(
         gfx::RoundedCornersF());
   }
+}
+
+void MultiContentsView::SetPageCardLineVisible(bool visible) {
+  page_card_line_->SetVisible(visible);
 }
 
 ContentsContainerView* MultiContentsView::GetContentsContainerViewFor(
@@ -572,6 +621,10 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
                                      end_rect);
   layouts.child_layouts.emplace_back(lens_overlay_view_.get(),
                                      lens_overlay_view_->GetVisible(),
+                                     gfx::Rect(width, height));
+
+  layouts.child_layouts.emplace_back(page_card_line_.get(),
+                                     page_card_line_->GetVisible(),
                                      gfx::Rect(width, height));
 
   layouts.host_size = gfx::Size(width, height);

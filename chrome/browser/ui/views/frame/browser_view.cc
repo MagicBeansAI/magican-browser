@@ -1455,8 +1455,17 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
   // This frames some/all of the top container plus infobars, contents, and
   // contents-height side panel when the toolbar-height side panel is visible.
   // It must render after those elements.
-  main_shadow_overlay_ =
-      AddChildView(std::make_unique<ShadowOverlayView>(*this));
+  const bool page_card_uses_hairline =
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+      GetIsNormalType() && GetProfile()->IsRegularProfile() &&
+      !GetProfile()->IsOffTheRecord() &&
+      (base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar) ||
+       base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom));
+#else
+      false;
+#endif
+  main_shadow_overlay_ = AddChildView(
+      std::make_unique<ShadowOverlayView>(*this, page_card_uses_hairline));
   main_shadow_overlay_->SetProperty(
       views::kElementIdentifierKey,
       BrowserViewLayoutViews::kShadowOverlayElementId);
