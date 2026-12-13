@@ -15,6 +15,8 @@
 #include "content/public/browser/browser_thread.h"
 #include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
+#include "net/http/http_response_headers.h"
+#include "net/http/http_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "net/url_request/redirect_info.h"
 #include "services/network/public/cpp/resource_request.h"
@@ -78,9 +80,10 @@ class HubCall : public base::RefCounted<HubCall> {
     resource->credentials_mode = network::mojom::CredentialsMode::kOmit;
     resource->load_flags = net::LOAD_DISABLE_CACHE;
     resource->headers = request_.headers;
-    factory_ = network::SharedURLLoaderFactory::Create(
-        std::move(request_.factory));
-    loader_ = network::SimpleURLLoader::Create(std::move(resource), kHubTraffic);
+    factory_ =
+        network::SharedURLLoaderFactory::Create(std::move(request_.factory));
+    loader_ =
+        network::SimpleURLLoader::Create(std::move(resource), kHubTraffic);
     loader_->SetAllowHttpErrorResults(true);
     loader_->SetTimeoutDuration(timeout_);
     // Any redirect would carry the bearer off the origin. Drop the load.
@@ -148,6 +151,13 @@ class HubCall : public base::RefCounted<HubCall> {
       }
       Finish(std::move(response));
       return;
+    }
+    if (info && info->headers) {
+      if (auto retry_after =
+              info->headers->GetNormalizedHeader("Retry-After")) {
+        net::HttpUtil::ParseRetryAfterHeader(*retry_after, base::Time::Now(),
+                                             &response.retry_after);
+      }
     }
     if (response.net_error != net::OK) {
       if (update_route_status_) {

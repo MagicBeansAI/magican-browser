@@ -29,6 +29,7 @@ class MagicanSyncRoutes;
 struct HubResponse {
   int net_error = -1;
   int http_status = 0;
+  base::TimeDelta retry_after;
   // A redirect, a final URL off the origin, a dead pipe lease, or a body that
   // is not a JSON object. `json` is then empty.
   bool rejected = false;
