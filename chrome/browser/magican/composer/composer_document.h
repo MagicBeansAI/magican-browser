@@ -127,6 +127,7 @@ void OfferCapturedAsk(BrowserWindowInterface& window,
                       base::OnceCallback<void(bool)> reply);
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
+                        bool blank,
                         base::OnceCallback<void(bool)> reply);
 // Hand an exact typed draft to the active Feed window's floor composer. This
 // only fills the draft, and shares the lease and consumed acknowledgement.

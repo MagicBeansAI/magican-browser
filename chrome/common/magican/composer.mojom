@@ -211,10 +211,11 @@ interface ComposerClient {
   OnLoomConversation(string request_id, string kind, string id,
                      string tab_revision, string principal, string workspace,
                      int64 expires_at_ms);
-  // A fixed draft selected in the owning Feed. FinishFeedConversation
+  // An empty or fixed draft selected in the owning Feed. FinishFeedConversation
   // acknowledges the floor handoff.
   OnFeedQuickStart(string request_id, ComposerMode mode, string tab_revision,
-                  string principal, string workspace, int64 expires_at_ms);
+                  string principal, string workspace, int64 expires_at_ms,
+                  bool blank);
   // The exact First Days draft. An older UI can ignore this event and the
   // originating Feed then retains custody. This event never submits the draft.
   OnFeedDraft(string request_id, ComposerMode mode, string text,
