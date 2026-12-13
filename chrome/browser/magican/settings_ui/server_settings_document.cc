@@ -284,14 +284,13 @@ class ServerSettingsDocument final
   }
 
   void Probe(ProbeCallback reply) override {
-    if (!CanBindSettingsDocument(render_frame_host())) {
-      std::move(reply).Run(false);
+    if (!CanUseServerSettings(render_frame_host())) {
+      FinishProbe(std::move(reply), false);
       return;
     }
 #if BUILDFLAG(IS_MAC)
     const auto surface = GetDocumentSurface(render_frame_host());
-    if (CanReadWakeInventory(render_frame_host()) ||
-        surface == SettingsSurface::kWorkspaceMenu ||
+    if (surface == SettingsSurface::kWorkspaceMenu ||
         surface == SettingsSurface::kWelcomeResume ||
         surface == SettingsSurface::kLoomHandoff ||
         surface == SettingsSurface::kVibeDevTerminal) {
@@ -308,16 +307,24 @@ class ServerSettingsDocument final
   }
 
   void FinishProbe(ProbeCallback reply, bool allowed) {
-    const bool current = allowed && CanBindSettingsDocument(render_frame_host());
-    admitted_ |= current;
-    std::move(reply).Run(current);
+    const bool settings = allowed && CanUseServerSettings(render_frame_host());
+#if BUILDFLAG(IS_MAC)
+    const bool wake_inventory = CanReadWakeInventory(render_frame_host());
+#else
+    const bool wake_inventory = false;
+#endif
+    settings_admitted_ |= settings;
+    wake_inventory_admitted_ |= wake_inventory;
+    std::move(reply).Run(settings, wake_inventory);
   }
 
   void Invoke(const std::string& command,
               const std::string& arguments_json,
               InvokeCallback reply) override {
     const bool wake_inventory = command == "getWakeModelInventory";
-    if (!admitted_ ||
+    const bool admitted = settings_admitted_ ||
+                          (wake_inventory && wake_inventory_admitted_);
+    if (!admitted ||
         !CanInvokeSettingsCommand(render_frame_host(), wake_inventory)) {
       std::move(reply).Run(kUnavailable);
       return;
@@ -509,7 +516,8 @@ class ServerSettingsDocument final
     std::move(reply).Run(base::WriteJson(result).value_or(kUnavailable));
   }
 
-  bool admitted_ = false;
+  bool settings_admitted_ = false;
+  bool wake_inventory_admitted_ = false;
   base::WeakPtr<drop_lite::DropLiteDocument> drop_document_;
   base::WeakPtrFactory<ServerSettingsDocument> weak_factory_{this};
 };

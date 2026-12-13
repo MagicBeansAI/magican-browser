@@ -39,6 +39,10 @@ constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
   (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory) => {
+    const getWakeModelInventory = () => invoke('getWakeModelInventory', {});
+    if (voiceOnly) {
+      return Object.freeze({getWakeModelInventory});
+    }
     if (welcomeResumeOnly) {
       return Object.freeze({openSetupWindow: () => invoke('openSetupWindow', {})});
     }
@@ -62,10 +66,6 @@ constexpr char kCreateBridge[] = R"js(
         project => invoke('readVibeDevLocalPreview', {project});
     if (terminalOnly) {
       return Object.freeze({vibeTerminalFocus, readVibeDevLocalPreview});
-    }
-    const getWakeModelInventory = () => invoke('getWakeModelInventory', {});
-    if (voiceOnly) {
-      return Object.freeze({getWakeModelInventory});
     }
     function withStartup(host) {
       if (hasVoiceInventory) host.getWakeModelInventory = getWakeModelInventory;
@@ -305,7 +305,7 @@ void SettingsBindings::Probe() {
   }
   remote_->Probe(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
       base::BindOnce(&SettingsBindings::Install, weak_factory_.GetWeakPtr()),
-      false));
+      false, false));
 }
 
 void SettingsBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
@@ -322,8 +322,10 @@ void SettingsBindings::OnDestruct() {
   delete this;
 }
 
-void SettingsBindings::Install(bool admitted) {
-  if (!admitted || installed_ || context_.IsEmpty()) {
+void SettingsBindings::Install(bool settings_admitted,
+                               bool wake_inventory_admitted) {
+  if ((!settings_admitted && !wake_inventory_admitted) || installed_ ||
+      context_.IsEmpty()) {
     return;
   }
   v8::Isolate* isolate =
@@ -372,12 +374,8 @@ void SettingsBindings::Install(bool admitted) {
       chrome::IsPackagedMagicanUiUrl(url);
   const bool terminal_only =
       terminal_host && url.path() == "/vibe" && !workspace_candidate;
-  const bool voice_page = chrome::IsPackagedMagicanUiUrl(url) &&
-                          (url.path() == "/settings/voice" ||
-                           url.path() == "/settings/voice/");
-  const bool voice_only = voice_page && !workspace_candidate;
   const bool has_voice_inventory =
-      workspace_candidate || voice_page ||
+      wake_inventory_admitted || workspace_candidate ||
       (chrome::IsPackagedMagicanUiUrl(url) &&
        (url.path() == "/settings" || url.path() == "/settings/"));
 #else
@@ -390,9 +388,9 @@ void SettingsBindings::Install(bool admitted) {
   const bool welcome_resume_only = false;
   const bool terminal_host = false;
   const bool terminal_only = false;
-  const bool voice_only = false;
   const bool has_voice_inventory = false;
 #endif
+  const bool voice_only = !settings_admitted && wake_inventory_admitted;
   std::array<v8::Local<v8::Value>, 12> args = {
       native,
       v8::Boolean::New(isolate, drop_only),
