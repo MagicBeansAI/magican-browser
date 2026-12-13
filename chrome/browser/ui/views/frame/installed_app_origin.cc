@@ -27,6 +27,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
 #include "base/values.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
@@ -35,6 +36,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican/composer.mojom.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
@@ -318,6 +320,7 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(AppTab);
 constexpr std::string_view kScriptedPath = "/custom-surface-v1";
 constexpr size_t kMaxBridgeBody = 256 * 1024;
 constexpr size_t kMaxLinkLength = 8192;
+constexpr size_t kMaxAssistantDraftChars = 4000;
 
 struct ScriptedPlan {
   GURL entry;
@@ -582,22 +585,43 @@ class ScriptedHost final
       return;
     }
 
-    // Authorization happens before opening any navigation, with the existing
-    // session and the exact package/surface/grant tuple from this document.
-    auto callbacks = base::SplitOnceCallback(std::move(reply));
-    if (!base::ThreadPool::PostTaskAndReplyWithResult(
-            FROM_HERE, Traits(),
-            base::BindOnce(
-                [](scoped_refptr<WorkspaceWindowSession> session,
-                   InstallationLaunch launch) {
-                  return ReadLaunch(*session, launch.installation_id,
-                                    launch.app_route, /*scripted=*/true);
-                },
-                session_, launch_),
-            base::BindOnce(&ScriptedHost::OnOpenLink, weak_.GetWeakPtr(), url,
-                           std::move(callbacks.first)))) {
-      std::move(callbacks.second).Run(std::nullopt);
+    OpenAfterGrantCheck(url, url.spec(), std::move(reply));
+  }
+
+  void AssistantDraft(const std::string& text,
+                      bool confirm,
+                      AssistantDraftCallback reply) override {
+    auto& frame = render_frame_host();
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    auto* tab = contents ? AppTab::FromWebContents(contents) : nullptr;
+    if (!plan_ || !Current() || !tab || !tab->ActiveOwner() ||
+        text.size() > 4 * kMaxAssistantDraftChars ||
+        text.find('\0') != std::string::npos || !base::IsStringUTF8(text)) {
+      std::move(reply).Run(std::nullopt);
+      return;
     }
+    const auto decoded = base::UTF8ToUTF16(text);
+    const auto trimmed = base::TrimWhitespace(decoded, base::TRIM_ALL);
+    if (trimmed.empty() || trimmed.size() > kMaxAssistantDraftChars) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+    std::string draft = base::UTF16ToUTF8(trimmed);
+    if (!confirm) {
+      std::move(reply).Run(std::move(draft));
+      return;
+    }
+    if (!frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+
+    // The packaged chat route knows this is an editable draft. In
+    // particular, it receives no auto-send query parameter.
+    const GURL chat = GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/chat");
+    const GURL destination = net::AppendQueryParameter(
+        net::AppendQueryParameter(chat, "new", "1"), "draft", draft);
+    OpenAfterGrantCheck(destination, "opened", std::move(reply));
   }
 
   void NoteReload(NoteReloadCallback reply) override {
@@ -632,6 +656,27 @@ class ScriptedHost final
 
  private:
   ~ScriptedHost() override { Close(); }
+
+  void OpenAfterGrantCheck(const GURL& url,
+                           std::string accepted_value,
+                           LinkCallback reply) {
+    // Both prompts retain the exact live package, surface and grant.
+    auto callbacks = base::SplitOnceCallback(std::move(reply));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, Traits(),
+            base::BindOnce(
+                [](scoped_refptr<WorkspaceWindowSession> session,
+                   InstallationLaunch launch) {
+                  return ReadLaunch(*session, launch.installation_id,
+                                    launch.app_route, /*scripted=*/true);
+                },
+                session_, launch_),
+            base::BindOnce(&ScriptedHost::OnOpenDestination, weak_.GetWeakPtr(),
+                           url, std::move(accepted_value),
+                           std::move(callbacks.first)))) {
+      std::move(callbacks.second).Run(std::nullopt);
+    }
+  }
 
   static base::TaskTraits Traits() {
     return {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -674,9 +719,10 @@ class ScriptedHost final
                                : std::nullopt);
   }
 
-  void OnOpenLink(const GURL& url,
-                  LinkCallback reply,
-                  std::optional<InstallationLaunch> launch) {
+  void OnOpenDestination(const GURL& url,
+                         std::string accepted_value,
+                         LinkCallback reply,
+                         std::optional<InstallationLaunch> launch) {
     auto* contents =
         content::WebContents::FromRenderFrameHost(&render_frame_host());
     auto* tab = contents ? AppTab::FromWebContents(contents) : nullptr;
@@ -696,7 +742,7 @@ class ScriptedHost final
     }
     weak_destination->GetController().LoadURL(
         url, content::Referrer(), ui::PAGE_TRANSITION_LINK, std::string());
-    std::move(reply).Run(url.spec());
+    std::move(reply).Run(std::move(accepted_value));
   }
 
   void OnRelay(RelayCallback reply,
