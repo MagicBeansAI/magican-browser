@@ -798,7 +798,17 @@ source_set("left_loom_web_view") {
   ]
 
   if (is_mac) {
-    deps += [ "//chrome/browser/magican/composer" ]
+    sources += [
+      "installed_app_origin.cc",
+      "installed_app_origin.h",
+    ]
+    deps += [
+      "//chrome/browser/magican/composer",
+      "//chrome/browser/magican/startup",
+      "//content/public/common",
+      "//services/network/public/mojom:mojom_content_security_policy",
+      "//ui/webui",
+    ]
   }
   if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
