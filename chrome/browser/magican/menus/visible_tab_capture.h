@@ -40,6 +40,29 @@ void CaptureVisibleTabPng(
     scoped_refptr<VisibleTabCaptureCancellation> cancellation,
     VisibleTabCaptureCallback callback);
 
+// The front tab's visible surface for the composer's "+ Context" capture chip
+// (AU1.shell.SC27): the same refusals as CaptureVisibleTabPng (no-AI tab,
+// screenshots disabled by policy, no view), then downscaled so the long edge
+// is at most kVisibleTabJpegMaxEdge and encoded as JPEG no larger than
+// kVisibleTabJpegMaxBytes. Only this tab's surface; never an OS screen
+// capture, so no screen-recording permission is involved.
+inline constexpr int kVisibleTabJpegMaxEdge = 1600;
+inline constexpr size_t kVisibleTabJpegMaxBytes = 1'000'000;
+
+struct VisibleTabJpeg {
+  std::string base64;
+  int width = 0;
+  int height = 0;
+};
+using VisibleTabJpegCallback =
+    base::OnceCallback<void(base::expected<VisibleTabJpeg, std::string>)>;
+
+void CaptureVisibleTabJpeg(
+    content::WebContents* contents,
+    base::RepeatingCallback<bool()> still_valid,
+    scoped_refptr<VisibleTabCaptureCancellation> cancellation,
+    VisibleTabJpegCallback callback);
+
 }  // namespace magican::menus
 
 #endif  // CHROME_BROWSER_MAGICAN_MENUS_VISIBLE_TAB_CAPTURE_H_
