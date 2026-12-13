@@ -236,7 +236,7 @@ interface ComposerClient {
               string tab_revision, string principal, string workspace,
               int64 expires_at_ms);
   // An existing draft from the exact Studio tab in this window. It cannot
-  // start a run. FinishStudioDraft acknowledges custody.
+  // start a run. The receiver reserves it before acknowledging custody.
   OnStudioDraft(string request_id, string text, string studio_url,
                 string tab_revision, string principal, string workspace,
                 int64 expires_at_ms, string context_json);
@@ -358,7 +358,12 @@ interface ComposerHost {
   // Opens an exact change set in the verified pinned Studio tab.
   OpenDevStudioDiff(string project, string task, string request_id)
       => (bool opened);
-  FinishStudioDraft(string request_id, bool accepted) => (bool committed);
+  // Finishes a reserved transfer after the floor installs the draft. A final
+  // refusal discards the offer and leaves the draft with Studio.
+  FinishStudioDraft(string request_id, bool delivered) => (bool committed);
+
+  // Reserves the offer while Studio retains its source draft.
+  PrepareStudioDraft(string request_id) => (bool reserved);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.
