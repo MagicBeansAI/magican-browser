@@ -87,9 +87,12 @@ class MagicanNotifiersView : public views::WebView,
                    std::string_view path);
   bool CanBind(const content::RenderFrameHost& frame) const;
   void SetRunsAttentionCallback(base::RepeatingCallback<void(bool)> callback);
-  bool SetRunsAttention(const content::RenderFrameHost& frame,
-                        uint32_t revision,
-                        bool active);
+  enum class RunsAttentionSource { kProfile, kVerifiedWorkspace };
+  bool SetRunsAttention(
+      const content::RenderFrameHost& frame,
+      uint32_t revision,
+      bool active,
+      RunsAttentionSource source = RunsAttentionSource::kProfile);
   bool profile_publishers_allowed() const {
     return profile_publishers_allowed_ && !startup_publishers_suspended_;
   }
