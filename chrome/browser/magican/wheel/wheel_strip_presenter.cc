@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/strings/escape.h"
 #include "chrome/browser/magican/automation/automation_service.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/profiles/profile.h"
@@ -16,9 +17,15 @@
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/magican/wheel/wheel_strip_view.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/views/view.h"
+#include "url/gurl.h"
 
 namespace magican::wheel {
 
@@ -169,7 +176,8 @@ void WheelStripPresenter::Refresh() {
       }
       if (std::optional<std::string> lane = host->registry().LaneOf(key);
           lane && host->registry().RunIsOpen(*lane)) {
-        target_ = WheelStripTarget{key, snapshot.revision, *lane, {}};
+        target_ =
+            WheelStripTarget{key, snapshot.revision, *lane, {}, std::nullopt};
         if (const automation::LaneStatus* status =
                 host->registry().observers().GetStatus(*lane)) {
           target_->execution_id = status->execution_id;
@@ -179,6 +187,15 @@ void WheelStripPresenter::Refresh() {
           if (status->submission_request_id &&
               !status->submission_request_id->empty()) {
             input.submission_request_id = status->submission_request_id;
+            target_->submission_request_id = status->submission_request_id;
+            auto* contents = tab->GetContents();
+            const auto* profile = browser_->GetProfile();
+            input.review_available =
+                !browser_->IsDeleteScheduled() && contents &&
+                !contents->IsBeingDestroyed() &&
+                !contents->GetController().GetPendingEntry() && profile &&
+                profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
+                target_->submission_request_id->size() <= 512;
           }
         }
       }
@@ -203,6 +220,21 @@ void WheelStripPresenter::OnStripCall(WheelStripCall requested) {
   Refresh();
   if (!clicked_target || clicked_target != target_ ||
       CallFor(decision_) != requested) {
+    return;
+  }
+  if (requested == WheelStripCall::kReview) {
+    if (clicked_target->submission_request_id) {
+      // Keep the review in the invoking workspace window, using the engine's
+      // exact correlation ID. Only the existing Attention surface answers it.
+      NavigateParams params(
+          browser_,
+          GURL("magican://attention?attention_item=" +
+               base::EscapeQueryParamValue(
+                   *clicked_target->submission_request_id, false)),
+          ui::PAGE_TRANSITION_LINK);
+      params.disposition = WindowOpenDisposition::kNewForegroundTab;
+      Navigate(&params);
+    }
     return;
   }
   automation::BrowserAutomationHost* host =

@@ -133,6 +133,8 @@ std::u16string WheelStripView::ActionLabel() const {
       return u"Hand back";
     case WheelStripAction::kResume:
       return u"Resume";
+    case WheelStripAction::kReview:
+      return u"Review";
     case WheelStripAction::kNone:
       return std::u16string();
   }
