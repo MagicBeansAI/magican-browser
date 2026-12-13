@@ -176,6 +176,10 @@ interface ComposerClient {
   OnSelection(string? text);
   OnGoChrome(ComposerGoChrome? chrome);
   OnFocusRequest(ComposerFocusReason reason);
+  // An admitted page in this window asked the floor bar to open in `mode`
+  // (a quick start). The Composer applies it through SetMode, which checks the
+  // tab's mode policy and revision again; this is a request, not a command.
+  OnModeRequest(string tab_revision, ComposerMode mode);
   OnGlance(string tab_revision, uint32 idea);
   OnPanelRoom(ComposerPanelRoom room);
   // Direct pointer or scroll gesture on the active page. No page content.
