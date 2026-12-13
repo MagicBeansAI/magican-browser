@@ -67,7 +67,7 @@ interface NotifiersClient {
 interface NotifiersHost {
   Probe() => (bool admitted);
   Subscribe(pending_remote<NotifiersClient> client);
-  SetHitRegions(uint32 revision, array<int32> coordinates);
+  SetHitRegions(uint32 revision, array<int32> coordinates, bool sheet_backdrop);
   OpenReader(uint32 revision);
   OpenPageInfo(uint32 revision);
   OpenAppPath(uint32 revision, string path);

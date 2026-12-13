@@ -76,13 +76,14 @@ constexpr char kInstall[] = R"js(
       pauseEar(revision) {
         if (Number.isSafeInteger(revision)) invoke('pauseEar', revision);
       },
-      setHitRegions(revision, rects) {
+      supportsSheetBackdrop: true,
+      setHitRegions(revision, rects, sheetBackdrop = false) {
         if (!Number.isSafeInteger(revision) || !Array.isArray(rects) ||
             rects.length > 12) return;
         const coords = rects.flatMap(
             rect => [rect.x, rect.y, rect.width, rect.height]);
         if (coords.every(Number.isSafeInteger)) {
-          invoke('setHitRegions', revision, coords);
+          invoke('setHitRegions', revision, coords, sheetBackdrop === true);
         }
       }
     }) });
@@ -260,8 +261,10 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
   } else if (method == "setHitRegions") {
     uint32_t revision;
     std::vector<int32_t> coordinates;
-    if (args->GetNext(&revision) && args->GetNext(&coordinates)) {
-      host_->SetHitRegions(revision, coordinates);
+    bool sheet_backdrop;
+    if (args->GetNext(&revision) && args->GetNext(&coordinates) &&
+        args->GetNext(&sheet_backdrop)) {
+      host_->SetHitRegions(revision, coordinates, sheet_backdrop);
     }
   }
 }

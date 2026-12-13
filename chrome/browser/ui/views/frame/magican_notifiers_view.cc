@@ -53,7 +53,6 @@ namespace {
 
 constexpr char kNotifiersUrl[] = "chrome-untrusted://magican-app/notifiers";
 constexpr int kToolbarGap = 10;
-constexpr int kMaxPillRowHeight = 56;
 constexpr int kMaxDropdownWidth = 380;
 constexpr int kPresentationDotSize = 20;
 constexpr int kPresentationDotCorner = 40;
@@ -169,7 +168,8 @@ class NotifiersDocument
   }
 
   void SetHitRegions(uint32_t revision,
-                     const std::vector<int32_t>& coordinates) override {
+                     const std::vector<int32_t>& coordinates,
+                     bool sheet_backdrop) override {
     if (!IsCurrent() || coordinates.size() % 4 != 0 ||
         coordinates.size() > 4 * kMaxRegions) {
       return;
@@ -186,7 +186,8 @@ class NotifiersDocument
       regions.emplace_back(coordinates[i], coordinates[i + 1],
                            coordinates[i + 2], coordinates[i + 3]);
     }
-    view_->SetHitRegions(render_frame_host(), revision, regions);
+    view_->SetHitRegions(render_frame_host(), revision, regions,
+                         sheet_backdrop);
   }
 
   void OpenReader(uint32_t revision) override {
@@ -442,11 +443,11 @@ void MagicanNotifiersView::SetPageArea(const gfx::Rect& page_area,
                                        int window_height,
                                        bool presentation) {
   // The region spans the page so the same WebView can also anchor This page
-  // under the address bar. Only its reported subregions receive events.
+  // under the address bar. The sheet backdrop may cover the page area,
+  // while the dropdown remains capped independently.
   gfx::Rect next = page_area;
   next.Inset(gfx::Insets::TLBR(std::min(kToolbarGap, next.height()), 0, 0, 0));
   const int dropdown_cap = window_height * 7 / 10;
-  next.set_height(std::min(next.height(), dropdown_cap + kMaxPillRowHeight));
   const int dropdown_height = std::min(next.height(), dropdown_cap);
   if (bounds() == next && presentation_ == presentation &&
       max_dropdown_height_ == dropdown_height) {
@@ -663,7 +664,8 @@ bool MagicanNotifiersView::CanBind(
 
 bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
                                          uint32_t revision,
-                                         base::span<const gfx::Rect> regions) {
+                                         base::span<const gfx::Rect> regions,
+                                         bool sheet_backdrop) {
   if (!CanBind(frame) || revision != revision_ ||
       regions.size() > (presentation_ ? 1u : kMaxRegions)) {
     return false;
@@ -690,6 +692,7 @@ bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
     }
   }
   hit_regions_ = std::move(clipped);
+  sheet_backdrop_ = sheet_backdrop && !presentation_ && !hit_regions_.empty();
   SetVisible(!hit_regions_.empty());
   if (std::exchange(focus_on_report_, false) && GetVisible()) {
     RequestFocus();
@@ -699,6 +702,11 @@ bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
 
 bool MagicanNotifiersView::GetHitTestMask(SkPath* mask) const {
   SkPathBuilder path;
+  if (sheet_backdrop_) {
+    path.addRect(SkRect::MakeWH(width(), height()));
+    *mask = path.detach();
+    return true;
+  }
   for (const gfx::Rect& region : hit_regions_) {
     path.addRect(SkRect::MakeXYWH(region.x(), region.y(), region.width(),
                                   region.height()));
@@ -735,6 +743,7 @@ void MagicanNotifiersView::ResetHitRegions() {
   focus_on_report_ = false;
   return_focus_.SetView(nullptr);
   hit_regions_.clear();
+  sheet_backdrop_ = false;
   SetVisible(false);
   geometry_observers_.Notify();
 }
