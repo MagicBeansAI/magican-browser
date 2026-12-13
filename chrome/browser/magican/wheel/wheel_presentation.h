@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/functional/function_ref.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -91,15 +92,16 @@ class TabTrayButton : public views::LabelButton {
 // tab's accessible name and hover card already carry the state, so the chip
 // is ignored by accessibility and does not take events.
 //
-// Motion (motion-and-delight.html): a hand-off cross-fades the old chip into
-// the new one over kDurHandoff. Needs you has a halo that pulses every
+// Motion (design-language.html): the current driver wipes in over
+// kDurHandoff. An interruption keeps the visible bands until the new wipe
+// reaches them. Needs you has a halo that pulses every
 // kDurHalo and slows after kHaloSlowAfter. A saved Still snaps the hand-off
 // and draws the halo as a solid ring. A saved Full or Calm keeps the
 // hand-off, and a saved Full keeps the pulse, even when the OS asks for
 // reduced motion. Battery saver does not change the level. With no saved level,
 // OS reduced motion snaps the hand-off and stills the halo. In RTL the dot
-// leads on the right. Only opacity and scale animate, and nothing runs
-// while the chip is settled and not Needs you.
+// leads on the right. Nothing runs while the chip is settled and not Needs
+// you.
 class WheelChipView : public views::View,
                       public gfx::AnimationDelegate,
                       public views::WidgetObserver {
@@ -175,7 +177,7 @@ class WheelChipView : public views::View,
   // A chip's rect in this view's coordinates, on the side away from the title.
   gfx::RectF ChipRect(int chip_width) const;
 
-  // The width layout reserves: both chips' during a hand-off.
+  // Reserve room for the current chip and the remaining outgoing bands.
   int ReservedChipWidth() const;
 
   // Whether a halo frame could be seen: the host is drawn, and its window is
@@ -183,17 +185,19 @@ class WheelChipView : public views::View,
   // other windows on the same Space.
   bool CanAnimateHalo() const;
 
-  // The hand-off's eased progress, 1 when settled.
-  float HandoverProgress() const;
+  // The eased wipe progress, in steps from 0 to kHandoffSteps.
+  int HandoverProgress() const;
+  void FinishHandover();
+  void PaintDriverWipe(gfx::Canvas& canvas,
+                       const gfx::RectF& area,
+                       base::FunctionRef<void(WheelDriver, int)> paint) const;
 
   void PaintChip(gfx::Canvas& canvas,
                  WheelDriver driver,
-                 const gfx::RectF& chip,
-                 float opacity) const;
+                 const gfx::RectF& chip) const;
   void PaintDot(gfx::Canvas& canvas,
                 WheelDriver driver,
-                const gfx::PointF& center,
-                float opacity) const;
+                const gfx::PointF& center) const;
 
   // Paints the Needs-you ring `inset` outside `shape`, a pill or a circle.
   // Paints nothing between slowed pulses.
@@ -220,9 +224,19 @@ class WheelChipView : public views::View,
   std::optional<motion::Level> motion_level_;
   // Measured once per driver change; layout asks for it often.
   int chip_width_ = 0;
-  // The driver being cross-faded out during a hand-off, and its chip width.
-  std::optional<WheelDriver> previous_driver_;
-  int previous_chip_width_ = 0;
+  struct DriverBand {
+    WheelDriver driver;
+    int chip_width;
+    // The trailing edge of this band, in reading order.
+    int end;
+  };
+  // Subpixel steps avoid retaining an unbounded number of bands when driver
+  // changes arrive faster than the wipe can finish.
+  static constexpr int kHandoffSteps = 256;
+  std::vector<DriverBand> outgoing_bands_;
+  // The wipe's span stays constant across retargets. The chips in those
+  // bands keep their individual widths, aligned away from the title.
+  int wipe_width_ = 0;
   gfx::LinearAnimation handover_{this};
 
   // One pulse per run. Restarted from AnimationEnded, or after a pause once

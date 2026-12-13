@@ -29,6 +29,7 @@
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect_conversions.h"
+#include "ui/gfx/scoped_canvas.h"
 #include "ui/gfx/text_utils.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/border.h"
@@ -172,20 +173,24 @@ void PaintTabOwnership(gfx::Canvas& canvas,
   }
   paint.setStyle(cc::PaintFlags::kStroke_Style);
   paint.setStrokeWidth(1.5f);
-  if (driver == WheelDriver::kMagican && tab_bounds.width() > 10) {
+  const bool owned = tab.IsMagicanOwned();
+  const bool done = owned && tab.IsMagicanTabFinished() && !driver;
+  const ui::ColorId hue =
+      done ? kColorMagicanDriverDone
+           : DriverHueColorId(driver.value_or(WheelDriver::kMagican));
+  if ((owned || driver == WheelDriver::kMagican) && tab_bounds.width() > 10) {
     gfx::Rect outline = tab_bounds;
     outline.Inset(gfx::Insets::TLBR(3, 4, 2, 4));
-    paint.setColor(colors.GetColor(DriverHueColorId(*driver)));
-    constexpr float kDash[] = {3.f, 3.f};
-    paint.setPathEffect(cc::PathEffect::MakeDash(kDash, 2, 0.f));
+    paint.setColor(colors.GetColor(hue));
+    if (!tab.IsActivated()) {
+      constexpr float kDash[] = {3.f, 3.f};
+      paint.setPathEffect(cc::PathEffect::MakeDash(kDash, 2, 0.f));
+    }
     canvas.DrawRoundRect(outline, 9, paint);
     paint.setPathEffect(nullptr);
   }
-  if (tab.IsMagicanOwned() && !favicon_bounds.IsEmpty()) {
-    const bool done = tab.IsMagicanTabFinished() && !driver;
-    paint.setColor(colors.GetColor(
-        done ? kColorMagicanDriverDone
-             : DriverHueColorId(driver.value_or(WheelDriver::kMagican))));
+  if (owned && !favicon_bounds.IsEmpty()) {
+    paint.setColor(colors.GetColor(hue));
     const gfx::Point center = favicon_bounds.CenterPoint();
     canvas.DrawCircle(center, 10, paint);
     const gfx::Point badge(
@@ -318,20 +323,34 @@ void WheelChipView::SetDriver(std::optional<WheelDriver> driver) {
   if (driver == driver_) {
     return;
   }
-  const std::optional<WheelDriver> old = driver_;
-  const int old_width = chip_width_;
+  const int progress = HandoverProgress();
+  handover_.Stop();
+  const base::TimeDelta duration = HandoffDuration();
+  if (driver_ && driver && duration.is_positive()) {
+    if (progress == kHandoffSteps || outgoing_bands_.empty()) {
+      outgoing_bands_.assign(1, {*driver_, chip_width_, kHandoffSteps});
+      wipe_width_ = std::max({ChipWidthFor(WheelDriver::kYou),
+                              ChipWidthFor(WheelDriver::kMagican),
+                              ChipWidthFor(WheelDriver::kNeedsYou)});
+    } else if (progress > 0) {
+      // Freeze the pixels already revealed by the interrupted wipe. On the
+      // next frame the new driver starts at the leading edge of this mix.
+      const auto remaining = std::find_if(
+          outgoing_bands_.begin(), outgoing_bands_.end(),
+          [progress](const DriverBand& band) { return band.end > progress; });
+      outgoing_bands_.erase(outgoing_bands_.begin(), remaining);
+      if (outgoing_bands_.front().driver != *driver_) {
+        outgoing_bands_.insert(outgoing_bands_.begin(),
+                               {*driver_, chip_width_, progress});
+      }
+    }
+  } else {
+    outgoing_bands_.clear();
+  }
   driver_ = driver;
   chip_width_ = driver_ ? ChipWidthFor(*driver_) : 0;
-  handover_.Stop();
-  previous_driver_.reset();
-  // A cleared chip leaves at once; the host reclaims its space. Otherwise the
-  // new driver fades in over the old one, or snaps when the hand-off has no
-  // travel (saved Still, or OS reduced motion when no level was pushed).
-  const base::TimeDelta duration = HandoffDuration();
-  handover_.SetDuration(duration);
-  if (driver_ && duration.is_positive()) {
-    previous_driver_ = old;
-    previous_chip_width_ = old_width;
+  if (!outgoing_bands_.empty()) {
+    handover_.SetDuration(duration);
     handover_.Start();
   }
   UpdateHalo();
@@ -343,6 +362,10 @@ void WheelChipView::SetMotionLevel(motion::Level level) {
     return;
   }
   motion_level_ = level;
+  if (level == motion::Level::kStill && handover_.is_animating()) {
+    handover_.Stop();
+    FinishHandover();
+  }
   if (driver_ == WheelDriver::kNeedsYou) {
     UpdateHalo();
   }
@@ -369,8 +392,7 @@ std::optional<gfx::Rect> WheelChipView::PlaceAfterTitle(
   if (!driver_ || host_width < kMinTabWidth || host_height < kChipHeight) {
     return std::nullopt;
   }
-  // During a hand-off the view holds the wider of the two chips, so the
-  // outgoing one is not clipped while it fades.
+  // Keep room for every chip still visible during the wipe.
   const int chip_width = ReservedChipWidth();
   const int chip_left = title_right - chip_width;
   if (chip_left - kTitleGap - title_left < kMinTitleWidth) {
@@ -398,11 +420,12 @@ void WheelChipView::PaintCompactBadge(gfx::Canvas& canvas,
     const float lead = base::i18n::IsRTL() ? 3.5f : -3.5f;
     const gfx::PointF center(show_both ? center_x + lead : center_x,
                              kCompactY);
-    const float t = HandoverProgress();
-    if (previous_driver_ && t < 1) {
-      PaintDot(canvas, *previous_driver_, center, 1 - t);
-    }
-    PaintDot(canvas, *driver_, center, t);
+    const gfx::RectF dot_area(center.x() - kCompactDiamondHalf,
+                              center.y() - kCompactDiamondHalf,
+                              2 * kCompactDiamondHalf, 2 * kCompactDiamondHalf);
+    PaintDriverWipe(canvas, dot_area, [&](WheelDriver driver, int) {
+      PaintDot(canvas, driver, center);
+    });
     if (*driver_ == WheelDriver::kNeedsYou) {
       PaintHalo(canvas,
                 gfx::RectF(center.x() - kCompactRadius,
@@ -427,16 +450,12 @@ void WheelChipView::OnPaint(gfx::Canvas* canvas) {
   if (!driver_) {
     return;
   }
-  const gfx::RectF chip = ChipRect(GetChipWidth());
-  const float t = HandoverProgress();
-  if (previous_driver_ && t < 1) {
-    // The old chip keeps its own width, aligned with the new one.
-    PaintChip(*canvas, *previous_driver_, ChipRect(previous_chip_width_),
-              1 - t);
-  }
-  PaintChip(*canvas, *driver_, chip, t);
+  PaintDriverWipe(*canvas, ChipRect(wipe_width_),
+                  [&](WheelDriver driver, int chip_width) {
+                    PaintChip(*canvas, driver, ChipRect(chip_width));
+                  });
   if (*driver_ == WheelDriver::kNeedsYou) {
-    PaintHalo(*canvas, chip, kHaloInset);
+    PaintHalo(*canvas, ChipRect(chip_width_), kHaloInset);
   }
 }
 
@@ -480,6 +499,11 @@ void WheelChipView::OnWidgetDestroying(views::Widget* widget) {
 }
 
 void WheelChipView::AnimationProgressed(const gfx::Animation* animation) {
+  if (animation == &handover_ && !HandoffDuration().is_positive()) {
+    handover_.Stop();
+    FinishHandover();
+    return;
+  }
   if (animation == &halo_ && (HaloIsStill() || !CanAnimateHalo())) {
     // Saved Still or OS reduced motion came on, or the halo went out of
     // sight mid-pulse: stop now and let the one halo path decide.
@@ -497,15 +521,11 @@ void WheelChipView::AnimationProgressed(const gfx::Animation* animation) {
 }
 
 void WheelChipView::AnimationEnded(const gfx::Animation* animation) {
-  RepaintHost();
   if (animation == &handover_) {
-    previous_driver_.reset();
-    // Give back the room held for the outgoing chip.
-    if (parent()) {
-      parent()->InvalidateLayout();
-    }
+    FinishHandover();
     return;
   }
+  RepaintHost();
   if (animation != &halo_ || driver_ != WheelDriver::kNeedsYou ||
       !GetWidget()) {
     return;
@@ -533,8 +553,11 @@ gfx::RectF WheelChipView::ChipRect(int chip_width) const {
 }
 
 int WheelChipView::ReservedChipWidth() const {
-  return previous_driver_ ? std::max(chip_width_, previous_chip_width_)
-                          : chip_width_;
+  int reserved = chip_width_;
+  for (const auto& band : outgoing_bands_) {
+    reserved = std::max(reserved, band.chip_width);
+  }
+  return reserved;
 }
 
 bool WheelChipView::CanAnimateHalo() const {
@@ -549,29 +572,68 @@ bool WheelChipView::CanAnimateHalo() const {
          !widget->IsMinimized() && !(occlusion_ && occlusion_->IsOccluded());
 }
 
-float WheelChipView::HandoverProgress() const {
+int WheelChipView::HandoverProgress() const {
   return handover_.is_animating()
-             ? static_cast<float>(
-                   motion::EaseSettle(handover_.GetCurrentValue()))
-             : 1.0f;
+             ? static_cast<int>(kHandoffSteps *
+                                motion::EaseSettle(handover_.GetCurrentValue()))
+             : kHandoffSteps;
+}
+
+void WheelChipView::FinishHandover() {
+  outgoing_bands_.clear();
+  if (parent()) {
+    parent()->InvalidateLayout();
+  }
+  RepaintHost();
+}
+
+void WheelChipView::PaintDriverWipe(
+    gfx::Canvas& canvas,
+    const gfx::RectF& area,
+    base::FunctionRef<void(WheelDriver, int)> paint) const {
+  const int progress = HandoverProgress();
+  if (outgoing_bands_.empty() || progress == kHandoffSteps) {
+    paint(*driver_, chip_width_);
+    return;
+  }
+
+  const bool rtl = base::i18n::IsRTL();
+  auto paint_band = [&](WheelDriver driver, int width, int start, int end) {
+    if (end <= start) {
+      return;
+    }
+    const float offset =
+        area.width() * (rtl ? kHandoffSteps - end : start) / kHandoffSteps;
+    const float span = area.width() * (end - start) / kHandoffSteps;
+    gfx::ScopedCanvas saved(&canvas);
+    canvas.ClipRect(
+        gfx::RectF(area.x() + offset, area.y(), span, area.height()));
+    paint(driver, width);
+  };
+
+  paint_band(*driver_, chip_width_, 0, progress);
+  int start = progress;
+  for (const auto& band : outgoing_bands_) {
+    if (band.end > start) {
+      paint_band(band.driver, band.chip_width, start, band.end);
+      start = band.end;
+    }
+  }
 }
 
 void WheelChipView::PaintChip(gfx::Canvas& canvas,
                               WheelDriver driver,
-                              const gfx::RectF& chip,
-                              float opacity) const {
+                              const gfx::RectF& chip) const {
   const ui::ColorProvider* colors = GetColorProvider();
-  if (!colors || opacity <= 0) {
+  if (!colors) {
     return;
   }
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
-  flags.setColor(
-      WithOpacity(colors->GetColor(DriverBackgroundColorId(driver)), opacity));
+  flags.setColor(colors->GetColor(DriverBackgroundColorId(driver)));
   canvas.DrawRoundRect(chip, chip.height() / 2, flags);
 
-  const SkColor label_color =
-      WithOpacity(colors->GetColor(DriverForegroundColorId(driver)), opacity);
+  const SkColor label_color = colors->GetColor(DriverForegroundColorId(driver));
   flags.setColor(label_color);
   // The dot leads the label: on the left, or on the right in RTL.
   const bool rtl = base::i18n::IsRTL();
@@ -596,16 +658,14 @@ void WheelChipView::PaintChip(gfx::Canvas& canvas,
 
 void WheelChipView::PaintDot(gfx::Canvas& canvas,
                              WheelDriver driver,
-                             const gfx::PointF& center,
-                             float opacity) const {
+                             const gfx::PointF& center) const {
   const ui::ColorProvider* colors = GetColorProvider();
-  if (!colors || opacity <= 0) {
+  if (!colors) {
     return;
   }
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
-  flags.setColor(
-      WithOpacity(colors->GetColor(DriverForegroundColorId(driver)), opacity));
+  flags.setColor(colors->GetColor(DriverForegroundColorId(driver)));
   // Each driver has its own shape, so the mark is not told apart by colour
   // alone: You a ring, Magican a dot, Needs you a diamond.
   switch (driver) {
