@@ -8,8 +8,10 @@
 #include <string_view>
 
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "build/build_config.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 #include "url/gurl.h"
 
 namespace chrome {
@@ -24,6 +26,17 @@ inline bool IsPackagedMagicanUiUrl(const GURL& url) {
   return url.is_valid() && url.SchemeIs("chrome-untrusted") &&
          url.host() == kPackagedMagicanUiHost && !url.has_port() &&
          !url.has_username() && !url.has_password();
+}
+
+// Packaged chat belongs to the Composer floor, leaving the side panel
+// available for tools. The development host keeps the legacy chat panel.
+inline bool PackagedMagicanFloorOwnsChat(const GURL& origin) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return IsPackagedMagicanUiUrl(origin) &&
+         base::FeatureList::IsEnabled(features::kMagicanComposerBar);
+#else
+  return false;
+#endif
 }
 
 // The Magican display alias and UI policy accept an explicit HTTP(S) origin

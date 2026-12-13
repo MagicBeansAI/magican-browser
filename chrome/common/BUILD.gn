@@ -122,6 +122,7 @@ source_set("magican_ui_origin") {
     "magican_ui_origin.h",
   ]
   public_deps = [
+    ":magican_features",
     ":non_code_constants",
     "//base",
     "//url",

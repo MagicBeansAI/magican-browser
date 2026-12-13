@@ -296,6 +296,7 @@ if (!is_android) {
     sources = [ "browser_actions.cc" ]
     public_deps = [ "//base" ]
     deps = [
+      "//chrome/common:magican_ui_origin",
       ":browser_actions",
       ":browser_command_controller",
       ":browser_commands",
