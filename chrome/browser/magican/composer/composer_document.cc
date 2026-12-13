@@ -2022,11 +2022,18 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
 #if BUILDFLAG(IS_MAC)
   RefreshPanelTarget();
   auto* session = CurrentSession();
-  auto* window = session ? session->browser.get() : nullptr;
-  auto* tab = ActiveTab();
+  const bool panel = session && session->IsPanel();
+  // The Mac panel has no tab of its own. Its studio owner is the workspace
+  // window that already holds the project, else the front one, else a
+  // minimized one, which the handoff shows and activates again.
+  auto* window = !session ? nullptr
+                 : panel  ? FindVibeDevStudioWindow(*GetProfile(), project)
+                          : session->browser.get();
+  auto* tab = panel ? nullptr : ActiveTab();
   auto workspace = window ? startup::WorkspaceSessionForWindow(*window)
                           : nullptr;
-  if (!workspace || !tab || tab->GetController().GetPendingEntry() ||
+  if (!workspace ||
+      (!panel && (!tab || tab->GetController().GetPendingEntry())) ||
       mode_ != mojom::ComposerMode::kDev || opening_dev_studio_ ||
       !IsVibeDevSelector(project) || (task && !IsVibeDevSelector(*task)) ||
       !HasUserAction() || !render_frame_host().ConsumeTransientUserActivation()) {
@@ -2064,11 +2071,14 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
                 auto* session = document->CurrentSession();
                 auto* window = owner.get();
                 auto* tab = document->ActiveTab();
+                // The panel's owner need not be the front browser, and
+                // the front tab is not the panel's identity.
+                const bool panel = session && session->IsPanel();
                 if (!verified || !window || !session ||
-                    session->browser.get() != window ||
-                    !session->IsInteractive() || !tab ||
-                    tab->GetController().GetPendingEntry() ||
-                    document->tab_revision_ != revision ||
+                    !session->IsInteractive() ||
+                    (!panel && (session->browser.get() != window || !tab ||
+                                tab->GetController().GetPendingEntry() ||
+                                document->tab_revision_ != revision)) ||
                     document->dev_studio_mode_revision_ != mode_revision ||
                     document->mode_ != mojom::ComposerMode::kDev ||
                     startup::WorkspaceSessionForWindow(*window) != workspace) {

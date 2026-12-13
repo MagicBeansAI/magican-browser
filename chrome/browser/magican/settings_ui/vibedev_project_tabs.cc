@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 #include "base/json/json_reader.h"
 #include "base/memory/weak_ptr.h"
@@ -96,6 +97,58 @@ bool IsVibeDevSelector(std::string_view value) {
          std::ranges::all_of(value, [](char c) {
            return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
          });
+}
+
+std::optional<size_t> PickVibeDevStudioWindow(
+    base::span<const VibeDevStudioWindowRank> windows) {
+  std::optional<size_t> holder;
+  std::optional<size_t> front;
+  for (size_t index = 0; index < windows.size(); ++index) {
+    const auto& window = windows[index];
+    if (window.project > 0 &&
+        (!holder || window.project > windows[*holder].project)) {
+      holder = index;
+    }
+    if (window.on_screen && !front) {
+      front = index;
+    }
+  }
+  if (holder) {
+    return holder;
+  }
+  if (front) {
+    return front;
+  }
+  return windows.empty() ? std::nullopt : std::make_optional<size_t>(0);
+}
+
+BrowserWindowInterface* FindVibeDevStudioWindow(Profile& profile,
+                                                std::string_view project_id) {
+  std::vector<BrowserWindowInterface*> windows;
+  std::vector<VibeDevStudioWindowRank> ranks;
+  GlobalBrowserCollection::GetInstance()->ForEach(
+      [&](BrowserWindowInterface* candidate) {
+        const ui::BaseWindow* window = candidate->GetWindow();
+        if (candidate->GetProfile() != &profile ||
+            candidate->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+            candidate->IsDeleteScheduled() || !window ||
+            !candidate->GetTabStripModel()) {
+          return true;
+        }
+        const auto session = startup::WorkspaceSessionForWindow(*candidate);
+        if (!session) {
+          return true;
+        }
+        const auto match =
+            FindProject(*candidate->GetTabStripModel(), *session, project_id);
+        windows.push_back(candidate);
+        ranks.push_back({static_cast<int>(match.match),
+                         window->IsVisible() && !window->IsMinimized()});
+        return true;
+      },
+      BrowserCollection::Order::kActivation);
+  const auto index = PickVibeDevStudioWindow(ranks);
+  return index ? windows[*index] : nullptr;
 }
 
 bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
