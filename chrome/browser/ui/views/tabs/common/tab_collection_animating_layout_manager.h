@@ -56,6 +56,8 @@ class TabCollectionAnimatingLayoutManager : public views::LayoutManagerBase {
     double GetCurrentProgress() const;
     // Only an explicit host policy opts out of the animation transaction.
     bool ShouldSnap() const;
+    bool SupportsMagicanArrival() const;
+    float MagicanArrivalOffset(double progress) const;
 
     // views::AnimationDelegateViews:
     void AnimationProgressed(const gfx::Animation* animation) override;
@@ -135,6 +137,9 @@ class TabCollectionAnimatingLayoutManager : public views::LayoutManagerBase {
   int GetPreferredHeightForWidth(const views::View* host,
                                  int width) const override;
   void OnLayoutChanged() override;
+
+  // Marks a genuinely new Magican tab before it is attached to its view.
+  static void MarkMagicanArrival(views::View& child);
 
   // Used by clients to directly set `SourceLayoutInfo` on `view_to_reparent`
   // before it is added to its destination container.

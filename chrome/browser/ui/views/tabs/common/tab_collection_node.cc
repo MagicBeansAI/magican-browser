@@ -10,10 +10,12 @@
 #include "base/notreached.h"
 #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
 #include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
 #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+#include "chrome/browser/ui/views/tabs/tab_style_views.h"
 #include "components/tabs/public/tab_collection.h"
 #include "components/tabs/public/tab_collection_types.h"
 #include "components/tabs/public/tab_interface.h"
@@ -255,6 +257,14 @@ void TabCollectionNode::AddNewChild(base::PassKey<TabCollectionNode> pass_key,
     child_node_view = child_node_ptr->CreateAndSetView();
   }
 
+  if (!perform_initialization && child_node_ptr->type() == Type::TAB &&
+      (type_ == Type::UNPINNED || type_ == Type::GROUP)) {
+    auto* tab = static_cast<TabView*>(child_node_view.get());
+    if (tab->GetTabInterface()->IsMagicanOwned() &&
+        !tab->tab_styling()->UsesTerminalLook()) {
+      TabCollectionAnimatingLayoutManager::MarkMagicanArrival(*tab);
+    }
+  }
   if (add_child_to_node_) {
     add_child_to_node_.Run(std::move(child_node_view));
   } else {
