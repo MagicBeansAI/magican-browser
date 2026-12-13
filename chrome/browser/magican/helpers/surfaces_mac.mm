@@ -665,6 +665,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)updateNotchCompletions:(NSDictionary*)rows
                  scopeRevision:(NSNumber*)scopeRevision;
 - (void)showNotchCompletion:(NSDictionary*)run;
+- (void)publishNotchCompletionBadge:(BOOL)visible;
 - (void)closeNotchCompletion;
 - (BOOL)notchCompletionUsesStill;
 - (void)resetNotchRuns;
@@ -1270,6 +1271,7 @@ void NoteAssistMenuOpen(bool open);
                  scopeRevision:(NSNumber*)scopeRevision {
   if (!scopeRevision ||
       ![_notchCompletionScopeRevision isEqual:scopeRevision]) {
+    [self publishNotchCompletionBadge:NO];
     [self closeNotchCompletion];
     _notchWorkingRuns = nil;
     _notchSeenCompletions = [[NSMutableOrderedSet alloc] init];
@@ -1384,6 +1386,7 @@ void NoteAssistMenuOpen(bool open);
       return;
     }
     if ([surface notchCompletionUsesStill]) {
+      [surface publishNotchCompletionBadge:YES];
       [surface closeNotchCompletion];
       return;
     }
@@ -1395,10 +1398,21 @@ void NoteAssistMenuOpen(bool open);
         completionHandler:^{
           MagicanDesktopSurface* current = weak;
           if (current && current->_notchCompletionPanel == shown) {
+            [current publishNotchCompletionBadge:YES];
             [current closeNotchCompletion];
           }
         }];
   });
+}
+
+- (void)publishNotchCompletionBadge:(BOOL)visible {
+  if (!_emitEvent || _spec->kind != Kind::kOrb || !_browserPresented ||
+      !_committed || _disposed || !_lease.length) return;
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                  "desktop.notch.badge",
+                  base::DictValue()
+                      .Set("lease", base::SysNSStringToUTF8(_lease))
+                      .Set("visible", visible == YES)});
 }
 
 - (void)closeNotchCompletion {
@@ -3116,6 +3130,7 @@ void NoteAssistMenuOpen(bool open);
         surface->_notchRunsViewedAt =
             std::max(surface->_notchRunsViewedAt, clicked_at);
         [surface updateNotchRuns:surface->_notchRuns];
+        [surface publishNotchCompletionBadge:NO];
       }
       reply(result, error);
     } copy];

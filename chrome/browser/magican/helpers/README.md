@@ -388,3 +388,5 @@ Open is missing, the Orb asks the person to check the browser.
 Attention owns approval and form submission. Dismiss applies to the
 notch display, and the run drawer opens the selected item in Live work.
 The signed Orb bounds the drawer height and widens for a hovered run label.
+
+The Orb publishes a completion badge only after its existing scoped, observed run completion has finished the notch presentation. The browser checks the live notch lease and pinned scope again before updating its menu-bar item. The badge clears after a successful Runs open, a scope reset, helper teardown, or a menu-bar click; pending approvals keep their existing priority.
