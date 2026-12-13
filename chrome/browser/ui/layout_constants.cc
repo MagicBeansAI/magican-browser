@@ -167,7 +167,9 @@ int GetLayoutConstant(LayoutConstant constant) {
                  ? 36
                  : 30;
     case LayoutConstant::kVerticalTabPinnedHeight:
-      return 32;
+      return base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom)
+                 ? GetLayoutConstant(LayoutConstant::kVerticalTabHeight)
+                 : 32;
     case LayoutConstant::kVerticalTabMinWidth:
       return 32;
     case LayoutConstant::kVerticalTabStripHorizontalPadding:
