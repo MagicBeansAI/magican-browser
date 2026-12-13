@@ -92,6 +92,8 @@ void DesktopDutyQueue::SetOrbTrayStatus(const base::DictValue* snapshot,
       .lease = orb_lease_,
       .status = *status,
       .visible = snapshot->FindBool("visible").value_or(false),
+      .visibility_locked =
+          snapshot->FindBool("visibility_locked").value_or(false),
       .paused = snapshot->FindBool("paused").value_or(false),
       .armed = snapshot->FindBool("armed").value_or(false),
       .can_talk = talk_ready && snapshot->FindBool("can_talk").value_or(false),
@@ -683,7 +685,9 @@ bool TriggerOrbTrayAction(OrbTrayAction action,
   const char* command = nullptr;
   switch (action) {
     case OrbTrayAction::kToggleVisibility:
-      command = status->visible == expected ? "toggle" : nullptr;
+      command = !status->visibility_locked && status->visible == expected
+                    ? "toggle"
+                    : nullptr;
       break;
     case OrbTrayAction::kTalk:
       command = status->can_talk ? "talk" : nullptr;
