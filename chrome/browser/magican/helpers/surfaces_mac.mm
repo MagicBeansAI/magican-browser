@@ -615,6 +615,7 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)setCurrentProgress:(NSAnimationProgress)progress {
+  [super setCurrentProgress:progress];
   NSWindow* window = _window;
   if (!window) return;
   struct Stop { double x; double y; };
@@ -1485,6 +1486,9 @@ void NoteAssistMenuOpen(bool open);
       [surface closeNotchCompletion];
       return;
     }
+    // A delayed main loop must not leave the entrance live during the exit.
+    [surface->_notchCompletionAnimation stopAnimation];
+    surface->_notchCompletionAnimation = nil;
     [NSAnimationContext
         runAnimationGroup:^(NSAnimationContext* context) {
           context.duration = 0.22;
@@ -3027,7 +3031,9 @@ void NoteAssistMenuOpen(bool open);
           [self closeNotchCompletion];
         } else if ([_notchCompletionMotion isEqualToString:@"calm"] &&
                    _notchCompletionAnimation) {
-          [_notchCompletionAnimation finishImmediately];
+          if (_notchCompletionAnimation.isAnimating) {
+            [_notchCompletionAnimation finishImmediately];
+          }
           _notchCompletionAnimation = nil;
         }
         return NSNull.null;
