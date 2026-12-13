@@ -57,6 +57,7 @@
 #include "ui/webui/untrusted_web_ui_controller.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+#include "url/url_constants.h"
 
 namespace magican {
 namespace {
@@ -251,6 +252,14 @@ class AppTab final : public content::WebContentsObserver,
   const InstallationLaunch& launch() const { return launch_; }
   scoped_refptr<WorkspaceWindowSession> session() const { return session_; }
 
+  BrowserWindowInterface* ActiveOwner() const {
+    return Current(launch_.url) && owner_->IsActive() &&
+                   owner_->GetTabStripModel()->GetActiveWebContents() ==
+                       web_contents()
+               ? owner_.get()
+               : nullptr;
+  }
+
   bool ClaimScriptedDocument(content::RenderFrameHost& frame) {
     if (scripted_document_.AsRenderFrameHostIfValid() == &frame) {
       return false;
@@ -308,6 +317,7 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(AppTab);
 
 constexpr std::string_view kScriptedPath = "/custom-surface-v1";
 constexpr size_t kMaxBridgeBody = 256 * 1024;
+constexpr size_t kMaxLinkLength = 8192;
 
 struct ScriptedPlan {
   GURL entry;
@@ -315,6 +325,8 @@ struct ScriptedPlan {
   std::string nonce;
   int surface_revision;
   int grant_revision;
+  bool open_any_public_host;
+  std::set<std::string, std::less<>> open_link_hosts;
   base::ScopedClosureRunner end_session;
 };
 
@@ -414,8 +426,27 @@ std::optional<ScriptedPlan> ReadScriptedPlan(
                  /*scripted=*/true) != launch) {
     return std::nullopt;
   }
-  return ScriptedPlan{asset,    *session_ref, *nonce,
-                      *surface, *grant,       std::move(end_session)};
+  bool open_any_public_host = false;
+  std::set<std::string, std::less<>> open_link_hosts;
+  if (const auto* open_links = plan->FindDict("open_links")) {
+    open_any_public_host =
+        open_links->FindBool("any_public_host").value_or(false);
+    if (const auto* hosts = open_links->FindList("hosts")) {
+      for (const auto& host : *hosts) {
+        if (host.is_string()) {
+          open_link_hosts.insert(host.GetString());
+        }
+      }
+    }
+  }
+  return ScriptedPlan{asset,
+                      *session_ref,
+                      *nonce,
+                      *surface,
+                      *grant,
+                      open_any_public_host,
+                      std::move(open_link_hosts),
+                      std::move(end_session)};
 }
 
 bool AllowedBridgeMethod(std::string_view method) {
@@ -523,6 +554,52 @@ class ScriptedHost final
     }
   }
 
+  void Link(const std::string& address,
+            bool confirm,
+            LinkCallback reply) override {
+    auto& frame = render_frame_host();
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    auto* tab = contents ? AppTab::FromWebContents(contents) : nullptr;
+    const GURL url(address.size() <= kMaxLinkLength ? address : std::string());
+    const std::string_view host = url.host_piece();
+    if (!plan_ || !Current() || !tab || !tab->ActiveOwner() ||
+        !url.SchemeIs(url::kHttpsScheme) || !url.is_valid() ||
+        url.has_username() || url.has_password() || url.has_port() ||
+        url.HostIsIPAddress() || host.size() > 253 ||
+        host.find('.') == std::string_view::npos || host.ends_with('.') ||
+        net::IsHostnameNonUnique(host) ||
+        (!plan_->open_any_public_host &&
+         !plan_->open_link_hosts.contains(host))) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+    if (!confirm) {
+      std::move(reply).Run(url.spec());
+      return;
+    }
+    if (!frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+
+    // Authorization happens before opening any navigation, with the existing
+    // session and the exact package/surface/grant tuple from this document.
+    auto callbacks = base::SplitOnceCallback(std::move(reply));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, Traits(),
+            base::BindOnce(
+                [](scoped_refptr<WorkspaceWindowSession> session,
+                   InstallationLaunch launch) {
+                  return ReadLaunch(*session, launch.installation_id,
+                                    launch.app_route, /*scripted=*/true);
+                },
+                session_, launch_),
+            base::BindOnce(&ScriptedHost::OnOpenLink, weak_.GetWeakPtr(), url,
+                           std::move(callbacks.first)))) {
+      std::move(callbacks.second).Run(std::nullopt);
+    }
+  }
+
   void NoteReload(NoteReloadCallback reply) override {
     if (!plan_ || !Current()) {
       std::move(reply).Run(false);
@@ -595,6 +672,31 @@ class ScriptedHost final
     }
     std::move(reply).Run(plan_ ? std::make_optional(plan_->entry.spec())
                                : std::nullopt);
+  }
+
+  void OnOpenLink(const GURL& url,
+                  LinkCallback reply,
+                  std::optional<InstallationLaunch> launch) {
+    auto* contents =
+        content::WebContents::FromRenderFrameHost(&render_frame_host());
+    auto* tab = contents ? AppTab::FromWebContents(contents) : nullptr;
+    auto* owner = tab ? tab->ActiveOwner() : nullptr;
+    if (!owner || !Current() || !plan_ || launch != launch_) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+    auto destination = content::WebContents::Create(
+        content::WebContents::CreateParams(owner->GetProfile()));
+    auto weak_destination = destination->GetWeakPtr();
+    owner->GetTabStripModel()->AppendWebContents(std::move(destination),
+                                                 /*foreground=*/true);
+    if (!weak_destination) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+    weak_destination->GetController().LoadURL(
+        url, content::Referrer(), ui::PAGE_TRANSITION_LINK, std::string());
+    std::move(reply).Run(url.spec());
   }
 
   void OnRelay(RelayCallback reply,

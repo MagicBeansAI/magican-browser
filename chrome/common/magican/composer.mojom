@@ -378,4 +378,7 @@ interface InstalledAppScriptedHost {
         string payload_json) => (int32 status, string response_json);
   NoteReload() => (bool live);
   Close();
+  // Inspect a destination for the outer document's prompt. Confirming it
+  // requires fresh activation and rechecks the live installation grant.
+  Link(string address, bool confirm) => (string? admitted_address);
 };

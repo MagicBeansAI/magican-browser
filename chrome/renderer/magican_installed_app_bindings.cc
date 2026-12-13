@@ -45,10 +45,13 @@ constexpr char kMount[] = R"js(
     let loaded = false;
     let sequence = 0;
     let tail = Promise.resolve();
+    let linkDialog;
+    let linkPending = false;
     const channel = 'magician-surface-bridge';
     const close = () => {
       if (dead) return;
       dead = true;
+      linkDialog?.close();
       frame.remove();
       status.hidden = false;
       status.textContent = 'This installed app was closed. Reload to try again.';
@@ -60,13 +63,74 @@ constexpr char kMount[] = R"js(
           { channel, kind: 'reply', request_id: id, ...result }, '*');
       }
     };
+    const askToOpenLink = (id, address) => {
+      const finish = (opened, reason) => {
+        linkPending = false;
+        respond(id, { result: { opened, ...(reason ? { reason } : {}) } });
+      };
+      if (linkPending) {
+        respond(id, { result: { opened: false, reason: 'link_prompt_open' } });
+        return;
+      }
+      if (typeof address !== 'string' || address.length > 8192) {
+        finish(false, 'link_not_granted');
+        return;
+      }
+      linkPending = true;
+      native('checkLink', address, admitted => {
+        if (dead) return;
+        if (!admitted) {
+          finish(false, 'link_not_granted');
+          return;
+        }
+        confirmLink(admitted, finish);
+      });
+    };
+    const confirmLink = (address, finish) => {
+      const dialog = document.createElement('dialog');
+      const heading = document.createElement('h2');
+      heading.id = 'installed-app-open-link';
+      heading.textContent = 'Open this link?';
+      dialog.setAttribute('aria-labelledby', heading.id);
+      const target = document.createElement('p');
+      target.textContent = address;
+      target.style.overflowWrap = 'anywhere';
+      const cancel = document.createElement('button');
+      cancel.textContent = 'Cancel';
+      const open = document.createElement('button');
+      open.textContent = 'Open link';
+      dialog.append(heading, target, cancel, open);
+      document.body.append(dialog);
+      linkDialog = dialog;
+      let opening = false;
+      open.addEventListener('click', event => {
+        if (!event.isTrusted || opening || dead) return;
+        opening = true;
+        dialog.close();
+        native('openLink', address, opened => finish(!!opened));
+      });
+      cancel.addEventListener('click', () => dialog.close());
+      dialog.addEventListener('close', () => {
+        dialog.remove();
+        if (linkDialog === dialog) linkDialog = undefined;
+        if (!opening) finish(false);
+        if (!dead) frame.focus();
+      }, { once: true });
+      dialog.showModal();
+      cancel.focus();
+    };
     window.addEventListener('message', event => {
       if (dead || event.source !== frame.contentWindow || event.origin !== 'null' ||
           event.data?.channel !== channel) return;
       const request = event.data.request;
       const id = request?.request_id;
       if (typeof id !== 'string' || !id || id.length > 256) return;
-      if (request.method === 'open_link' || request.method === 'ask_assistant') {
+      if (request.method === 'open_link') {
+        if (!/^[a-zA-Z0-9:._-]+$/.test(id)) return;
+        askToOpenLink(id, request.payload?.url);
+        return;
+      }
+      if (request.method === 'ask_assistant') {
         respond(id, { error: 'Open this app from Apps for that action.' });
         return;
       }
@@ -206,6 +270,19 @@ void InstalledAppBindings::Invoke(gin::Arguments* args) {
     host_->NoteReload(base::DoNothingAs<void(bool)>());
     return;
   }
+  if (command == "checkLink" || command == "openLink") {
+    std::string address;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&address) && args->GetNext(&callback)) {
+      host_->Link(address, command == "openLink",
+                  mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                      base::BindOnce(
+                          &InstalledAppBindings::LinkReply, weak_.GetWeakPtr(),
+                          v8::Global<v8::Function>(args->isolate(), callback)),
+                      std::optional<std::string>()));
+    }
+    return;
+  }
   std::string method;
   uint32_t sequence;
   std::string id;
@@ -225,6 +302,28 @@ void InstalledAppBindings::Invoke(gin::Arguments* args) {
                          v8::Global<v8::Function>(args->isolate(), callback)),
                      503, std::string()));
   }
+}
+
+void InstalledAppBindings::LinkReply(
+    v8::Global<v8::Function> callback,
+    const std::optional<std::string>& address) {
+  if (context_.IsEmpty()) {
+    return;
+  }
+  auto* isolate =
+      render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
+  v8::HandleScope handles(isolate);
+  auto context = context_.Get(isolate);
+  v8::Context::Scope entered(context);
+  v8::MicrotasksScope microtasks(context, v8::MicrotasksScope::kRunMicrotasks);
+  v8::TryCatch try_catch(isolate);
+  v8::Local<v8::Value> args[] = {v8::Null(isolate)};
+  if (address) {
+    args[0] = gin::StringToV8(isolate, *address);
+  }
+  auto ignored =
+      callback.Get(isolate)->Call(context, v8::Undefined(isolate), 1, args);
+  (void)ignored;
 }
 
 void InstalledAppBindings::RelayReply(v8::Global<v8::Function> callback,
