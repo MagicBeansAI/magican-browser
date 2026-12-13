@@ -54,14 +54,32 @@ struct PurposeChip {
   int count = 0;
 };
 
+// One named purpose in the tabs rail, in strip order. Discarded tabs are
+// counted only in the Resting group, which is last. `id` is the saved purpose
+// id, or "resting". `label` is that record's label, or "Resting".
+struct PurposeGroup {
+  std::string id;
+  std::string label;
+  PurposeChipKind kind = PurposeChipKind::kLoose;
+  int count = 0;
+  bool current = false;
+  std::vector<int32_t> session_ids;
+};
+
 struct PurposeStripLayout {
   tab_groups::TabGroupPurposeKind expanded =
       tab_groups::TabGroupPurposeKind::kLoose;
-  // Session ids that stay in the strip: pinned tabs, and tabs of the expanded
-  // purpose, that are not discarded.
+  // The active tab's purpose id. "loose" when no active tab has an id.
+  std::string expanded_purpose_id;
+  // "resting" when the active tab is discarded. Otherwise the purpose id.
+  std::string current_group_id;
+  // Pinned tabs, plus the current working set. That set is the expanded
+  // purpose's live tabs, or the discarded tabs when Resting is current.
   std::vector<int32_t> visible_session_ids;
-  // Background purposes, then Resting. The expanded purpose is not a chip.
+  // Live tabs outside that working set, rolled up by kind, then Resting.
   std::vector<PurposeChip> chips;
+  // Every named group, including the current one, Loose, and Resting.
+  std::vector<PurposeGroup> groups;
 };
 
 // The active tab's purpose stays expanded. With no active id, Loose does.
@@ -72,11 +90,13 @@ PurposeStripLayout LayoutPurposeStrip(base::span<const PurposeTab> tabs);
 bool CanRestTab(const PurposeTab& tab);
 bool MarkRested(PurposeTab& tab);
 
-// Grouped purposes use Chromium's group collapse. The expanded purpose stays
-// open. Ungrouped Loose tabs have no group to collapse; the strip does not
-// hide their views.
+// Kind-level check. Two groups of one kind are not one purpose. The rail folds
+// with BackgroundPurposeCollapsed. Ungrouped Loose tabs have no group to
+// collapse; the strip does not hide their views.
 bool BackgroundGroupCollapsed(tab_groups::TabGroupPurposeKind expanded,
                               tab_groups::TabGroupPurposeKind group);
+bool BackgroundPurposeCollapsed(std::string_view expanded_purpose_id,
+                                std::string_view group_purpose_id);
 
 enum class OverviewRequestKind {
   // The document opened, or the fragment is only a snapshot. Not a confirm.

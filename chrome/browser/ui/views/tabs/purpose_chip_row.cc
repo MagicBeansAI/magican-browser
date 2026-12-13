@@ -12,6 +12,7 @@
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/tabs/tab_overview_host.h"
@@ -20,8 +21,14 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/gfx/text_constants.h"
+#include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/label.h"
 #include "ui/views/layout/flex_layout.h"
+#include "ui/views/layout/flex_layout_types.h"
+#include "ui/views/layout/flex_layout_view.h"
+#include "ui/views/view_class_properties.h"
 
 namespace magican {
 namespace {
@@ -79,28 +86,6 @@ void FillPurposeIdentity(TabStripModel& model,
   }
 }
 
-std::u16string ChipText(const purposes::PurposeChip& chip) {
-  std::u16string name;
-  switch (chip.kind) {
-    case purposes::PurposeChipKind::kThread:
-      name = u"Thread";
-      break;
-    case purposes::PurposeChipKind::kTask:
-      name = u"Task";
-      break;
-    case purposes::PurposeChipKind::kLesson:
-      name = u"Lesson";
-      break;
-    case purposes::PurposeChipKind::kLoose:
-      name = u"Loose";
-      break;
-    case purposes::PurposeChipKind::kResting:
-      name = u"Resting";
-      break;
-  }
-  return name + u" · " + base::NumberToString16(chip.count);
-}
-
 }  // namespace
 
 std::vector<purposes::PurposeTab> CollectPurposeTabs(TabStripModel& model) {
@@ -132,21 +117,25 @@ void FoldBackgroundPurposeGroups(TabStripModel& model) {
   }
   const purposes::PurposeStripLayout layout =
       purposes::LayoutPurposeStrip(CollectPurposeTabs(model));
-  for (const tab_groups::TabGroupId& id : model.group_model()->ListTabGroups()) {
-    const std::optional<tab_groups::TabGroupPurpose> purpose =
-        purposes::SavedPurposeForGroup(model, id);
-    if (!purpose) {
+  for (const tab_groups::TabGroupId& id :
+       model.group_model()->ListTabGroups()) {
+    if (!purposes::SavedPurposeForGroup(model, id)) {
       continue;
     }
-    const bool collapse =
-        purposes::BackgroundGroupCollapsed(layout.expanded, purpose->kind);
     TabGroup* group = model.group_model()->GetTabGroup(id);
-    if (group && group->GetFirstTab() &&
+    if (!group || !group->GetFirstTab() ||
         group->GetFirstTab()->IsMagicanOwned()) {
       continue;
     }
-    const tab_groups::TabGroupVisualData* visual =
-        group ? group->visual_data() : nullptr;
+    purposes::PurposeTab record;
+    if (content::WebContents* contents = group->GetFirstTab()->GetContents()) {
+      record.session_id =
+          sessions::SessionTabHelper::IdForTab(contents).id();
+    }
+    FillPurposeIdentity(model, *group->GetFirstTab(), record);
+    const bool collapse = purposes::BackgroundPurposeCollapsed(
+        layout.expanded_purpose_id, record.purpose_id);
+    const tab_groups::TabGroupVisualData* visual = group->visual_data();
     if (!visual || visual->is_collapsed() == collapse) {
       continue;
     }
@@ -212,16 +201,107 @@ void PurposeChipRow::Rebuild() {
   const purposes::PurposeStripLayout layout =
       purposes::LayoutPurposeStrip(CollectPurposeTabs(*model_));
   RemoveAllChildViews();
-  for (const purposes::PurposeChip& chip : layout.chips) {
-    auto* button = AddChildView(std::make_unique<views::LabelButton>(
-        base::BindRepeating(&PurposeChipRow::OpenOverview,
-                            base::Unretained(this)),
-        ChipText(chip)));
-    button->SetAccessibleName(ChipText(chip));
+  if (vertical_ && !layout.groups.empty()) {
+    int total = 0;
+    for (const purposes::PurposeGroup& group : layout.groups) {
+      total += group.count;
+    }
+    AddSectionHeader(u"Purposes", base::NumberToString16(total) + u" tabs");
   }
-  SetVisible(placement_available_ && !layout.chips.empty());
+  for (const purposes::PurposeGroup& group : layout.groups) {
+    AddGroupRow(group);
+  }
+  if (vertical_) {
+    for (const purposes::PurposeGroup& group : layout.groups) {
+      if (!group.current) {
+        continue;
+      }
+      auto* header = AddChildView(
+          std::make_unique<views::Label>(base::UTF8ToUTF16(group.label)));
+      header->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+      break;
+    }
+  }
+  SetVisible(placement_available_ && !layout.groups.empty());
   updating_ = false;
   PreferredSizeChanged();
+}
+
+void PurposeChipRow::AddSectionHeader(const std::u16string& title,
+                                       const std::u16string& tail) {
+  auto row = std::make_unique<views::FlexLayoutView>();
+  row->SetOrientation(views::LayoutOrientation::kHorizontal);
+  row->SetCrossAxisAlignment(views::LayoutAlignment::kCenter);
+  auto* heading = row->AddChildView(std::make_unique<views::Label>(title));
+  heading->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  heading->SetProperty(
+      views::kFlexBehaviorKey,
+      views::FlexSpecification(views::LayoutOrientation::kHorizontal,
+                               views::MinimumFlexSizeRule::kScaleToZero,
+                               views::MaximumFlexSizeRule::kUnbounded)
+          .WithWeight(1));
+  auto* count = row->AddChildView(std::make_unique<views::Label>(tail));
+  count->SetHorizontalAlignment(gfx::ALIGN_RIGHT);
+  AddChildView(std::move(row));
+}
+
+void PurposeChipRow::AddGroupRow(const purposes::PurposeGroup& group) {
+  auto row = std::make_unique<views::FlexLayoutView>();
+  row->SetOrientation(views::LayoutOrientation::kHorizontal);
+  row->SetCrossAxisAlignment(views::LayoutAlignment::kCenter);
+  const std::u16string label = base::UTF8ToUTF16(group.label);
+  const std::u16string count = base::NumberToString16(group.count);
+  auto* button = row->AddChildView(std::make_unique<views::LabelButton>(
+      base::BindRepeating(&PurposeChipRow::SelectGroup, base::Unretained(this),
+                          group.id),
+      label));
+  button->SetAccessibleName(label + u" " + count);
+  button->SetProperty(
+      views::kFlexBehaviorKey,
+      views::FlexSpecification(views::LayoutOrientation::kHorizontal,
+                               views::MinimumFlexSizeRule::kScaleToZero,
+                               views::MaximumFlexSizeRule::kUnbounded)
+          .WithWeight(1));
+  auto* tail = row->AddChildView(std::make_unique<views::Label>(count));
+  tail->SetHorizontalAlignment(gfx::ALIGN_RIGHT);
+  tail->GetViewAccessibility().SetIsIgnored(true);
+  AddChildView(std::move(row));
+}
+
+void PurposeChipRow::SelectGroup(const std::string& group_id) {
+  if (!model_ || updating_) {
+    return;
+  }
+  const std::vector<purposes::PurposeTab> tabs = CollectPurposeTabs(*model_);
+  const purposes::PurposeStripLayout layout =
+      purposes::LayoutPurposeStrip(tabs);
+  const purposes::PurposeGroup* selected = nullptr;
+  for (const purposes::PurposeGroup& group : layout.groups) {
+    if (group.id == group_id) {
+      selected = &group;
+      break;
+    }
+  }
+  if (!selected || selected->current || selected->session_ids.empty()) {
+    OpenOverview();
+    return;
+  }
+  const int32_t session_id = selected->session_ids.front();
+  for (int i = 0; i < model_->count(); ++i) {
+    tabs::TabInterface* tab = model_->GetTabAtIndex(i);
+    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+    if (!contents) {
+      continue;
+    }
+    if (sessions::SessionTabHelper::IdForTab(contents).id() != session_id) {
+      continue;
+    }
+    model_->ActivateTabAt(
+        i, TabStripUserGestureDetails(
+               TabStripUserGestureDetails::GestureType::kMouse));
+    return;
+  }
+  OpenOverview();
 }
 
 void PurposeChipRow::OpenOverview() {
