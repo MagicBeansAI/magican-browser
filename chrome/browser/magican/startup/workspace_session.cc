@@ -355,29 +355,50 @@ bool IsDetachRecoveryRow(const AuthorizedWorkspaceDetach& authorized,
 WorkspaceDetachLedger::WorkspaceDetachLedger() = default;
 WorkspaceDetachLedger::~WorkspaceDetachLedger() = default;
 
-void WorkspaceDetachLedger::Authorize(const base::UnguessableToken& window,
-                                      AuthorizedWorkspaceDetach request) {
+std::optional<AuthorizedWorkspaceDetach> WorkspaceDetachLedger::Authorize(
+    const base::UnguessableToken& window,
+    AuthorizedWorkspaceDetach request) {
   if (window.is_empty() || request.request_id.empty()) {
-    return;
+    return std::nullopt;
   }
-  requests_.insert_or_assign(window, std::move(request));
+  const auto it = requests_.find(window);
+  if (it == requests_.end()) {
+    AuthorizedWorkspaceDetach recorded = request;
+    requests_.emplace(window, Entry{std::move(request), true});
+    return recorded;
+  }
+  // Never overwrite an unresolved request: refuse while it runs (or if the
+  // window somehow holds one for another binding), otherwise replay it.
+  if (it->second.running || it->second.request.binding != request.binding) {
+    return std::nullopt;
+  }
+  it->second.running = true;
+  return it->second.request;
 }
 
 std::optional<AuthorizedWorkspaceDetach> WorkspaceDetachLedger::Find(
     const base::UnguessableToken& window,
     const WorkspaceRow& binding) const {
   const auto it = requests_.find(window);
-  if (it == requests_.end() || it->second.binding != binding) {
+  if (it == requests_.end() || it->second.request.binding != binding) {
     return std::nullopt;
   }
-  return it->second;
+  return it->second.request;
 }
 
 bool WorkspaceDetachLedger::Settle(const base::UnguessableToken& window,
+                                   std::string_view request_id,
                                    WorkspaceDetachOutcome outcome) {
+  const auto it = requests_.find(window);
+  if (it == requests_.end() || request_id.empty() ||
+      it->second.request.request_id != request_id) {
+    return false;
+  }
   if (outcome == WorkspaceDetachOutcome::kRefused ||
       outcome == WorkspaceDetachOutcome::kReopened) {
-    requests_.erase(window);
+    requests_.erase(it);
+  } else {
+    it->second.running = false;
   }
   return outcome == WorkspaceDetachOutcome::kReopened;
 }

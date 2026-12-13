@@ -1100,13 +1100,14 @@ void ActivateWorkspace(BrowserWindowInterface& source,
           [](TargetKey key) { PendingTargets().erase(key); }, key)));
 }
 
-void AuthorizeWorkspaceDetach(BrowserWindowInterface& source,
-                              std::string request_id) {
+std::optional<startup::AuthorizedWorkspaceDetach> AuthorizeWorkspaceDetach(
+    BrowserWindowInterface& source,
+    std::string request_id) {
   const auto session = startup::WorkspaceSessionForWindow(source);
   if (!session) {
-    return;
+    return std::nullopt;
   }
-  DetachLedger().Authorize(
+  return DetachLedger().Authorize(
       WindowSessionKey(source),
       startup::AuthorizedWorkspaceDetach{std::move(request_id),
                                          session->workspace()});
@@ -1122,8 +1123,9 @@ std::optional<startup::AuthorizedWorkspaceDetach> AuthorizedDetachForWindow(
 }
 
 void SettleWorkspaceDetach(BrowserWindowInterface& source,
+                           std::string_view request_id,
                            startup::WorkspaceDetachOutcome outcome) {
-  DetachLedger().Settle(WindowSessionKey(source), outcome);
+  DetachLedger().Settle(WindowSessionKey(source), request_id, outcome);
 }
 
 void ReadWorkspaceRosterForDetach(
@@ -1183,21 +1185,17 @@ void ReadWorkspaceRosterForDetach(
 
 namespace {
 
-// Runs once the launch of the detached row finished or was abandoned. The menu
-// hears the outcome first; the stale window closes only when a window on the
-// new set is open, and otherwise keeps its confirmed request for a retry.
+// Runs once the launch of the detached row finished or was abandoned. `done`
+// settles the request and the menu hears the outcome first; the stale window
+// closes only when a window on the new set is open, and otherwise keeps its
+// confirmed request for a retry.
 void FinishReopenAfterDetach(base::WeakPtr<BrowserWindowInterface> stale,
                              const WorkspaceRoster& roster,
                              const WorkspaceRow& target,
                              base::OnceCallback<void(bool)> done) {
   const bool reopened = FocusOpenWorkspace(roster, target);
-  const bool close =
-      stale && DetachLedger().Settle(
-                   WindowSessionKey(*stale),
-                   reopened ? startup::WorkspaceDetachOutcome::kReopened
-                            : startup::WorkspaceDetachOutcome::kReopenFailed);
   std::move(done).Run(reopened);
-  if (close && stale && !stale->IsDeleteScheduled() && stale->GetWindow()) {
+  if (reopened && stale && !stale->IsDeleteScheduled() && stale->GetWindow()) {
     stale->GetWindow()->Close();
   }
 }
@@ -1249,8 +1247,23 @@ void ReopenOnDetachedRow(base::WeakPtr<BrowserWindowInterface> window,
 }  // namespace
 
 void ReopenWorkspaceAfterDetach(BrowserWindowInterface& source,
+                                std::string request_id,
                                 startup::DetachedSignInSet receipt,
                                 base::OnceCallback<void(bool)> done) {
+  // `done` runs exactly once on every path below, so this ends the round trip
+  // of exactly this request id: kReopened forgets it, kReopenFailed keeps it
+  // (no longer running) for an exact retry. A window closed meanwhile already
+  // dropped its entry, so settling by key and id is a no-op then.
+  done = base::BindOnce(
+      [](base::UnguessableToken key, std::string request_id,
+         base::OnceCallback<void(bool)> done, bool reopened) {
+        DetachLedger().Settle(
+            key, request_id,
+            reopened ? startup::WorkspaceDetachOutcome::kReopened
+                     : startup::WorkspaceDetachOutcome::kReopenFailed);
+        std::move(done).Run(reopened);
+      },
+      WindowSessionKey(source), std::move(request_id), std::move(done));
   auto session = startup::WorkspaceSessionForWindow(source);
   if (!session || !WorkspaceSwitcherEnabled(source) ||
       source.IsDeleteScheduled() ||

@@ -291,8 +291,11 @@ void FinishDetachReopen(MenuOwner owner,
   }
 }
 
+// Settles exactly `request_id`, the request this round trip sent, never
+// whatever the window holds by then.
 void FinishDetach(MenuOwner owner,
                   content::WeakDocumentPtr document,
+                  std::string request_id,
                   WorkspaceMenuReply reply,
                   startup::WorkspaceMenuDetach detached) {
   const bool receipt_ok =
@@ -305,9 +308,10 @@ void FinishDetach(MenuOwner owner,
     // Without a receipt the engine may still have committed, so the window
     // keeps the confirmed request for an exact retry.
     if (owner.window) {
-      SettleWorkspaceDetach(
-          *owner.window, refused ? startup::WorkspaceDetachOutcome::kRefused
-                                 : startup::WorkspaceDetachOutcome::kNoReceipt);
+      SettleWorkspaceDetach(*owner.window, request_id,
+                            refused
+                                ? startup::WorkspaceDetachOutcome::kRefused
+                                : startup::WorkspaceDetachOutcome::kNoReceipt);
     }
     std::move(reply).Run(Failed(
         detached.status == 409
@@ -327,7 +331,7 @@ void FinishDetach(MenuOwner owner,
     return;
   }
   ReopenWorkspaceAfterDetach(
-      *window, std::move(*detached.receipt),
+      *window, std::move(request_id), std::move(*detached.receipt),
       base::BindOnce(&FinishDetachReopen, std::move(owner), document,
                      std::move(reply)));
 }
@@ -353,20 +357,48 @@ void StartDetach(MenuOwner owner,
         "try again."));
     return;
   }
+  // Only the window's own binding is ever sent, so replaying the recorded
+  // request below is exactly what this confirmation asked for.
+  if (!owner.session || owner.session->workspace().id != id ||
+      owner.session->workspace().generation != expected_generation ||
+      owner.session->workspace().sign_in_set != expected_sign_in_set) {
+    std::move(reply).Run(Failed(
+        "This workspace's sign-ins changed. Close the menu, reopen it and "
+        "try again."));
+    return;
+  }
   // Recorded before the engine call, against the window's own binding, so a
-  // lost response or a failed reopen can still be recovered with this id.
-  AuthorizeWorkspaceDetach(*owner.window, request_id);
+  // lost response or a failed reopen can still be recovered with that id. One
+  // unresolved request per window: while it runs nothing else is sent, and
+  // afterwards a later confirmation replays it (same workspace, generation and
+  // previous set, which the caller already checked against the binding)
+  // instead of replacing it, so its receipt is never lost.
+  auto window = owner.window;
+  auto authorized = AuthorizeWorkspaceDetach(*window, std::move(request_id));
+  if (!authorized) {
+    std::move(reply).Run(
+        Failed("A sign-in change from this window is still running. Wait for "
+               "it to finish, then try again."));
+    return;
+  }
+  auto sent_id = authorized->request_id;
   auto [task_reply, refused_reply] = base::SplitOnceCallback(std::move(reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE,
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
            base::TaskPriority::USER_VISIBLE},
           base::BindOnce(&startup::DetachWorkspaceSignInsFromMenu,
-                         std::move(*roster), std::move(id),
-                         std::move(request_id), std::move(expected_generation),
-                         std::move(expected_sign_in_set)),
-          base::BindOnce(&FinishDetach, std::move(owner), document,
+                         std::move(*roster), std::move(authorized->binding.id),
+                         authorized->request_id,
+                         std::move(authorized->binding.generation),
+                         std::move(authorized->binding.sign_in_set)),
+          base::BindOnce(&FinishDetach, std::move(owner), document, sent_id,
                          std::move(task_reply)))) {
+    // Nothing reached the engine: end this round trip, keep the request.
+    if (window) {
+      SettleWorkspaceDetach(*window, sent_id,
+                            startup::WorkspaceDetachOutcome::kNoReceipt);
+    }
     std::move(refused_reply)
         .Run(Failed("The sign-in change could not start. Try again."));
   }

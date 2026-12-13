@@ -86,8 +86,9 @@ AuthorizedWorkspaceDetach Authorized() {
 TEST(WorkspaceDetachTest, CommittedDetachWithDroppedResponseIsRecovered) {
   WorkspaceDetachLedger ledger;
   const auto window = base::UnguessableToken::Create();
-  ledger.Authorize(window, Authorized());
-  EXPECT_FALSE(ledger.Settle(window, WorkspaceDetachOutcome::kNoReceipt));
+  EXPECT_EQ(ledger.Authorize(window, Authorized()), Authorized());
+  EXPECT_FALSE(
+      ledger.Settle(window, kRequest, WorkspaceDetachOutcome::kNoReceipt));
 
   const auto kept = ledger.Find(window, Row(kOldSet));
   ASSERT_TRUE(kept);
@@ -102,7 +103,8 @@ TEST(WorkspaceDetachTest, CommittedDetachWithDroppedResponseIsRecovered) {
   EXPECT_TRUE(IsReceiptForDetach(kept->binding, *replayed));
   EXPECT_TRUE(IsDetachedWorkspaceRow(kept->binding, moved, *replayed));
 
-  EXPECT_TRUE(ledger.Settle(window, WorkspaceDetachOutcome::kReopened));
+  EXPECT_TRUE(
+      ledger.Settle(window, kRequest, WorkspaceDetachOutcome::kReopened));
   EXPECT_FALSE(ledger.Find(window, Row(kOldSet)));
 }
 
@@ -111,24 +113,29 @@ TEST(WorkspaceDetachTest, CommittedDetachWithDroppedResponseIsRecovered) {
 TEST(WorkspaceDetachTest, FailedReopenKeepsTheOldWindowAndTheRequest) {
   WorkspaceDetachLedger ledger;
   const auto window = base::UnguessableToken::Create();
-  ledger.Authorize(window, Authorized());
+  EXPECT_EQ(ledger.Authorize(window, Authorized()), Authorized());
   EXPECT_TRUE(IsReceiptForDetach(Row(kOldSet), Receipt()));
 
-  EXPECT_FALSE(ledger.Settle(window, WorkspaceDetachOutcome::kReopenFailed));
+  EXPECT_FALSE(
+      ledger.Settle(window, kRequest, WorkspaceDetachOutcome::kReopenFailed));
   const auto kept = ledger.Find(window, Row(kOldSet));
   ASSERT_TRUE(kept);
   EXPECT_EQ(*kept, Authorized());
   EXPECT_TRUE(IsDetachRecoveryRow(*kept, Row(kNewSet)));
+  // The retry starts a new round trip with the same request.
+  EXPECT_EQ(ledger.Authorize(window, Authorized()), Authorized());
 
-  EXPECT_TRUE(ledger.Settle(window, WorkspaceDetachOutcome::kReopened));
+  EXPECT_TRUE(
+      ledger.Settle(window, kRequest, WorkspaceDetachOutcome::kReopened));
   EXPECT_FALSE(ledger.Find(window, Row(kOldSet)));
 }
 
 TEST(WorkspaceDetachTest, EngineRefusalForgetsTheRequest) {
   WorkspaceDetachLedger ledger;
   const auto window = base::UnguessableToken::Create();
-  ledger.Authorize(window, Authorized());
-  EXPECT_FALSE(ledger.Settle(window, WorkspaceDetachOutcome::kRefused));
+  EXPECT_EQ(ledger.Authorize(window, Authorized()), Authorized());
+  EXPECT_FALSE(
+      ledger.Settle(window, kRequest, WorkspaceDetachOutcome::kRefused));
   EXPECT_FALSE(ledger.Find(window, Row(kOldSet)));
 }
 
@@ -162,18 +169,86 @@ TEST(WorkspaceDetachTest, StaleWindowRefusesAnyOtherRequest) {
 TEST(WorkspaceDetachTest, LedgerIsPerWindowAndPerBinding) {
   WorkspaceDetachLedger ledger;
   const auto window = base::UnguessableToken::Create();
-  ledger.Authorize(window, Authorized());
+  EXPECT_EQ(ledger.Authorize(window, Authorized()), Authorized());
   EXPECT_FALSE(ledger.Find(base::UnguessableToken::Create(), Row(kOldSet)));
   EXPECT_FALSE(ledger.Find(window, Row("other")));
-  // A new confirmed gesture replaces the earlier request.
-  ledger.Authorize(window,
-                   AuthorizedWorkspaceDetach{kOtherRequest, Row(kOldSet)});
-  EXPECT_EQ(ledger.Find(window, Row(kOldSet))->request_id, kOtherRequest);
+  // Another window has its own request.
+  const auto other_window = base::UnguessableToken::Create();
+  const AuthorizedWorkspaceDetach other{kOtherRequest, Row(kOldSet)};
+  EXPECT_EQ(ledger.Authorize(other_window, other), other);
+  EXPECT_EQ(ledger.Find(window, Row(kOldSet))->request_id, kRequest);
+  // A request recorded for another binding is never overwritten or replayed.
+  EXPECT_TRUE(ledger.Settle(other_window, kOtherRequest,
+                            WorkspaceDetachOutcome::kReopened));
+  EXPECT_FALSE(
+      ledger.Settle(window, kRequest, WorkspaceDetachOutcome::kNoReceipt));
+  EXPECT_FALSE(ledger.Authorize(
+      window, AuthorizedWorkspaceDetach{kOtherRequest, Row("other")}));
+  EXPECT_EQ(ledger.Find(window, Row(kOldSet))->request_id, kRequest);
   // An untagged window or an empty id is never recorded.
-  ledger.Authorize(base::UnguessableToken(), Authorized());
+  EXPECT_FALSE(ledger.Authorize(base::UnguessableToken(), Authorized()));
   EXPECT_FALSE(ledger.Find(base::UnguessableToken(), Row(kOldSet)));
+  EXPECT_FALSE(ledger.Authorize(base::UnguessableToken::Create(),
+                                AuthorizedWorkspaceDetach{"", Row(kOldSet)}));
   ledger.Forget(window);
   EXPECT_FALSE(ledger.Find(window, Row(kOldSet)));
+}
+
+// X2 r2: two confirmations from the same window. A is recorded and sent; B
+// read the same old roster and tries to start while A runs, and again after
+// A's reply was lost. The engine committed A, so B's own id would get 409 for
+// the old set. B must never replace A, and no outcome for B's id may clear A:
+// A's receipt stays recoverable with A's id.
+TEST(WorkspaceDetachTest, LaterConfirmationNeverDiscardsAnUnresolvedReceipt) {
+  WorkspaceDetachLedger ledger;
+  const auto window = base::UnguessableToken::Create();
+  const AuthorizedWorkspaceDetach b{kOtherRequest, Row(kOldSet)};
+
+  // A starts.
+  EXPECT_EQ(ledger.Authorize(window, Authorized()), Authorized());
+  // B tries to start while A runs: refused, nothing is sent, A is kept.
+  EXPECT_FALSE(ledger.Authorize(window, b));
+  EXPECT_EQ(ledger.Find(window, Row(kOldSet)), Authorized());
+
+  // The engine commits A; A's reply is lost.
+  EXPECT_FALSE(
+      ledger.Settle(window, kRequest, WorkspaceDetachOutcome::kNoReceipt));
+
+  // A 409 (or any outcome) reported for B's id changes nothing.
+  EXPECT_FALSE(
+      ledger.Settle(window, kOtherRequest, WorkspaceDetachOutcome::kRefused));
+  EXPECT_FALSE(
+      ledger.Settle(window, kOtherRequest, WorkspaceDetachOutcome::kReopened));
+  EXPECT_EQ(ledger.Find(window, Row(kOldSet)), Authorized());
+
+  // B tries to start again: it replays A, never its own id.
+  const auto sent = ledger.Authorize(window, b);
+  ASSERT_TRUE(sent);
+  EXPECT_EQ(sent->request_id, kRequest);
+  EXPECT_EQ(ledger.Find(window, Row(kOldSet)), Authorized());
+  // ...and while that replay runs, nothing else starts.
+  EXPECT_FALSE(ledger.Authorize(window, b));
+  EXPECT_FALSE(ledger.Authorize(window, Authorized()));
+
+  // A's receipt is recoverable: the exact retry of A reads the moved row and
+  // the replayed receipt answers this window's binding.
+  const auto kept = ledger.Find(window, Row(kOldSet));
+  ASSERT_TRUE(kept);
+  EXPECT_TRUE(
+      IsAuthorizedDetachRetry(*kept, kRequest, "side", kGeneration, kOldSet));
+  EXPECT_FALSE(IsAuthorizedDetachRetry(*kept, kOtherRequest, "side",
+                                       kGeneration, kOldSet));
+  EXPECT_TRUE(IsDetachRecoveryRow(*kept, Row(kNewSet)));
+  const auto replayed = ParseDetachedSignInSet(ReceiptJson());
+  ASSERT_TRUE(replayed);
+  EXPECT_TRUE(IsReceiptForDetach(kept->binding, *replayed));
+
+  // Only A's own id settles it.
+  EXPECT_TRUE(
+      ledger.Settle(window, kRequest, WorkspaceDetachOutcome::kReopened));
+  EXPECT_FALSE(ledger.Find(window, Row(kOldSet)));
+  // Once settled, a fresh confirmation is recorded normally.
+  EXPECT_EQ(ledger.Authorize(window, b), b);
 }
 
 TEST(WorkspaceDetachTest, ReceiptMustMoveTheBindingsOwnRow) {

@@ -156,9 +156,11 @@ enum class WorkspaceDetachOutcome {
   kReopened,
 };
 
-// UI sequence. One confirmed detach per workspace window session key, kept
-// until a replacement window on the new set is confirmed, so an exact retry
-// after a lost response or a failed reopen can still fetch the receipt.
+// UI sequence. At most one unresolved confirmed detach per workspace window
+// session key (and so per live binding), kept until a replacement window on
+// the new set is confirmed or the engine refuses that exact request, so an
+// exact retry after a lost response or a failed reopen can still fetch the
+// receipt. A later confirmation never replaces it.
 class WorkspaceDetachLedger {
  public:
   WorkspaceDetachLedger();
@@ -166,21 +168,35 @@ class WorkspaceDetachLedger {
   WorkspaceDetachLedger& operator=(const WorkspaceDetachLedger&) = delete;
   ~WorkspaceDetachLedger();
 
-  // A new confirmed gesture replaces an earlier request for the same window.
-  void Authorize(const base::UnguessableToken& window,
-                 AuthorizedWorkspaceDetach request);
+  // Starts an engine round trip for `window` and returns the request to send.
+  // With nothing recorded, `request` is recorded and returned. While the
+  // recorded request is still running, or was recorded for another binding,
+  // returns nullopt: the caller must not send anything. Otherwise the
+  // recorded (unresolved) request is returned unchanged, whatever id
+  // `request` carries, so a later confirmation replays the earlier one and
+  // can never discard its receipt.
+  std::optional<AuthorizedWorkspaceDetach> Authorize(
+      const base::UnguessableToken& window,
+      AuthorizedWorkspaceDetach request);
   // The request for `window`, only while it is still bound to `binding`.
   std::optional<AuthorizedWorkspaceDetach> Find(
       const base::UnguessableToken& window,
       const WorkspaceRow& binding) const;
-  // Returns true only when the old window may close (kReopened). The request
-  // is forgotten on kReopened or kRefused and kept otherwise.
+  // Ends the round trip of exactly `request_id`; an outcome for any other id
+  // changes nothing. The request is forgotten on kReopened or kRefused and
+  // kept (no longer running) otherwise. Returns true only for kReopened of
+  // the recorded request.
   bool Settle(const base::UnguessableToken& window,
+              std::string_view request_id,
               WorkspaceDetachOutcome outcome);
   void Forget(const base::UnguessableToken& window);
 
  private:
-  std::map<base::UnguessableToken, AuthorizedWorkspaceDetach> requests_;
+  struct Entry {
+    AuthorizedWorkspaceDetach request;
+    bool running = false;
+  };
+  std::map<base::UnguessableToken, Entry> requests_;
 };
 
 // Only the packaged avatar uses these fixed endpoints. The generation pins the
