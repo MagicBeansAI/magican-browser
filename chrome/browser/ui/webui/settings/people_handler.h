@@ -188,6 +188,9 @@ class PeopleHandler : public SettingsPageUIHandler,
   syncer::SyncService* GetSyncService() const;
 
   // Callbacks from the page.
+#if BUILDFLAG(IS_MAC)
+  void HandleOpenMagicanProfileRecovery(const base::ListValue& args);
+#endif
   void HandleGetProfileInfo(const base::ListValue& args);
   void OnDidClosePage(const base::ListValue& args);
   void HandleSetDatatypes(const base::ListValue& args);

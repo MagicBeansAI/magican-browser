@@ -16,13 +16,16 @@
 #include "base/callback_list.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/json/json_writer.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -42,6 +45,7 @@
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
+#include "components/signin/public/identity_manager/tribool.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/accelerators/accelerator.h"
@@ -129,6 +133,14 @@ bool ProfileDirectoryAvailable(const base::DictValue& mappings,
   });
 }
 
+bool IsMigratedProfile(const base::FilePath& path, std::string_view key) {
+  const auto& imports = g_browser_process->local_state()->GetDict(
+      prefs::kMagicanLegacyWorkspaceImports);
+  const auto* record = imports.FindDict(path.BaseName().AsUTF8Unsafe());
+  const auto* mapping_key = record ? record->FindString("mapping_key") : nullptr;
+  return mapping_key && *mapping_key == key;
+}
+
 bool MatchesCurrentWorkspaceProfile(Profile* profile,
                                     const WorkspaceRoster& roster,
                                     const WorkspaceRow& workspace) {
@@ -140,22 +152,22 @@ bool MatchesCurrentWorkspaceProfile(Profile* profile,
   auto* manager = g_browser_process->profile_manager();
   const auto& path = profile->GetPath();
   const bool personal = workspace.sign_in_set == "personal";
-  const bool dedicated_set = !personal;
   if (path.DirName() != manager->user_data_dir() ||
       (personal && path != roster.login_owner.path)) {
     return false;
   }
   const auto* attributes =
       manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path);
-  if (!attributes || attributes->IsSigninRequired() ||
-      attributes->IsMagicanSignInSet() != dedicated_set) {
+  if (!attributes || attributes->IsSigninRequired()) {
     return false;
   }
   const auto& mappings = g_browser_process->local_state()->GetDict(
       prefs::kMagicanWorkspaceProfiles);
   const auto key =
       base::StrCat({roster.login_scope.principal, "/", workspace.sign_in_set});
-  return mappings.contains(key) &&
+  const bool dedicated = attributes->IsMagicanSignInSet() ||
+                         IsMigratedProfile(path, key);
+  return dedicated != personal && mappings.contains(key) &&
          ProfileDirectoryAvailable(mappings, key,
                                    path.BaseName().AsUTF8Unsafe());
 }
@@ -241,11 +253,15 @@ std::optional<base::FilePath> RestoreLoginProfileFor(
   auto& storage = manager->GetProfileAttributesStorage();
   const auto* parent_entry = storage.GetProfileAttributesWithPath(*parent);
   const auto* target_entry = storage.GetProfileAttributesWithPath(*target);
+  const auto key =
+      base::StrCat({identity.principal, "/", identity.sign_in_set_id});
   const bool dedicated_set = identity.sign_in_set_id != "personal";
   if (!parent_entry || parent_entry->IsMagicanSignInSet() ||
       parent_entry->IsSigninRequired() || !target_entry ||
       target_entry->IsSigninRequired() ||
-      target_entry->IsMagicanSignInSet() != dedicated_set) {
+      (target_entry->IsMagicanSignInSet() ||
+       IsMigratedProfile(*target, key)) !=
+          dedicated_set) {
     return std::nullopt;
   }
   return parent;
@@ -281,6 +297,212 @@ void RememberRestoreLoginProfile(const WorkspaceRoster& roster) {
   }
   ScopedDictPrefUpdate update(local_state, prefs::kMagicanWorkspaceProfiles);
   update->Set(key, directory);
+}
+
+// Import only profiles with no mapping and no custody of their own. A profile
+// signed in to Magician already has Personal under its own credential.
+bool IsLegacyImportCandidate(const ProfileAttributesEntry* entry) {
+  return entry &&
+         entry->GetPath() != ProfileManager::GetGuestProfilePath() &&
+         entry->GetPath() != ProfileManager::GetSystemProfilePath() &&
+         !entry->IsOmitted() && !entry->IsEphemeral() &&
+         !entry->IsSigninRequired() && !entry->IsMagicanSignInSet() &&
+         !entry->IsSupervised() &&
+         entry->GetIsManaged() != signin::Tribool::kTrue;
+}
+
+struct LegacyImport {
+  base::FilePath path;
+  std::string slug;
+  std::string body;
+  startup::CustodyTicket ticket;
+};
+
+std::optional<WorkspaceRow> ImportLegacyWorkspace(WorkspaceRoster roster,
+                                                 LegacyImport request) {
+  const auto owner = startup::MakeCustodyOwner(request.path);
+  if (!request.ticket.current() ||
+      !startup::IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  const auto custody = startup::ReadCustody(owner, roster.engine);
+  if (custody.has_value() || custody.error() != startup::CustodyResult::kMissing ||
+      !request.ticket.current()) {
+    return std::nullopt;
+  }
+  const auto created =
+      startup::CreateWorkspaceFromMenu(roster, std::move(request.body));
+  if (created.generation.empty() || !request.ticket.current()) {
+    return std::nullopt;
+  }
+  auto updated = startup::ReadWorkspaceRoster(roster.login_owner, roster.ticket);
+  if (!updated || updated->login_scope != roster.login_scope ||
+      updated->route_revision != roster.route_revision) {
+    return std::nullopt;
+  }
+  const auto row =
+      std::ranges::find(updated->rows, request.slug, &WorkspaceRow::id);
+  if (row == updated->rows.end() || row->generation != created.generation ||
+      row->sign_in_set == "personal") {
+    return std::nullopt;
+  }
+  return *row;
+}
+
+void StoreImportedProfile(WorkspaceRoster roster,
+                          base::FilePath path,
+                          startup::CustodyTicket ticket,
+                          std::optional<WorkspaceRow> row) {
+  if (!row || !ticket.current() ||
+      !startup::IsWorkspaceRosterEpochCurrent(roster) ||
+      !g_browser_process || !g_browser_process->profile_manager() ||
+      !g_browser_process->local_state()) {
+    return;
+  }
+  auto* manager = g_browser_process->profile_manager();
+  if (!IsLegacyImportCandidate(
+          manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(
+              path))) {
+    return;
+  }
+  const auto directory = path.BaseName().AsUTF8Unsafe();
+  auto* local = g_browser_process->local_state();
+  const auto key =
+      base::StrCat({roster.login_scope.principal, "/", row->sign_in_set});
+  if (!ProfileDirectoryAvailable(
+          local->GetDict(prefs::kMagicanWorkspaceProfiles), key, directory)) {
+    return;
+  }
+  {
+    ScopedDictPrefUpdate imports(local, prefs::kMagicanLegacyWorkspaceImports);
+    auto* record = imports->FindDict(directory);
+    const auto* slug = record ? record->FindString("slug") : nullptr;
+    if (!slug || *slug != row->id) {
+      return;
+    }
+    record->Set("mapping_key", key);
+      record->Set("sign_in_set", row->sign_in_set);
+    record->Set("generation", row->generation);
+    ScopedDictPrefUpdate mappings(local, prefs::kMagicanWorkspaceProfiles);
+    mappings->Set(key, directory);
+  }
+  startup::NotifyWorkspaceMetadataChanged(roster.login_owner.path, row->id);
+}
+
+void ImportUnmappedProfiles(std::optional<WorkspaceRoster> roster) {
+  if (!roster || roster->login_scope.workspace != "default" ||
+      !g_browser_process || !g_browser_process->profile_manager() ||
+      !g_browser_process->local_state()) {
+    return;
+  }
+  RememberRestoreLoginProfile(*roster);
+  auto* manager = g_browser_process->profile_manager();
+  auto* local = g_browser_process->local_state();
+  const auto& mappings = local->GetDict(prefs::kMagicanWorkspaceProfiles);
+  const auto personal = MappedSignInProfile(
+      mappings, base::StrCat({roster->login_scope.principal, "/personal"}),
+      manager->user_data_dir());
+  if (personal != roster->login_owner.path) {
+    return;
+  }
+  std::vector<LegacyImport> requests;
+  {
+    ScopedDictPrefUpdate imports(local, prefs::kMagicanLegacyWorkspaceImports);
+    for (const auto* entry :
+         manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+      if (!IsLegacyImportCandidate(entry) ||
+          entry->GetPath().DirName() != manager->user_data_dir()) {
+        continue;
+      }
+      const auto& path = entry->GetPath();
+      const auto directory = path.BaseName().AsUTF8Unsafe();
+      if (std::ranges::any_of(mappings, [&](const auto& mapping) {
+            return mapping.second.is_string() &&
+                   mapping.second.GetString() == directory;
+          })) {
+        continue;
+      }
+      auto* record = imports->FindDict(directory);
+      if (!record) {
+        const auto id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+        record = imports->Set(
+            directory,
+            base::DictValue()
+                .Set("slug", base::StrCat({"legacy-", id.substr(0, 23)}))
+                .Set("request_id", id)
+                .Set("label", base::UTF16ToUTF8(entry->GetLocalProfileName()))
+                .Set("principal", roster->login_scope.principal))
+                     ->GetIfDict();
+      }
+      const auto* slug = record->FindString("slug");
+      const auto* request_id = record->FindString("request_id");
+      const auto* label = record->FindString("label");
+      const auto* principal = record->FindString("principal");
+      if (!slug || !request_id || !label || !principal ||
+          *principal != roster->login_scope.principal ||
+          record->contains("mapping_key")) {
+        continue;
+      }
+      auto body = base::WriteJson(base::DictValue()
+                                      .Set("slug", *slug)
+                                      .Set("display_name", *label)
+                                      .Set("request_id", *request_id)
+                                      .Set("sign_ins", "own"));
+      if (body) {
+        requests.push_back(
+            {path, *slug, std::move(*body),
+             startup::ObserveCustody(startup::MakeCustodyOwner(path))});
+      }
+    }
+  }
+  if (requests.empty()) {
+    return;
+  }
+  // Ensure a crash between create and reply can replay the exact same receipt.
+  local->CommitPendingWrite(base::BindOnce(
+      [](WorkspaceRoster roster, std::vector<LegacyImport> requests) {
+        auto worker = base::ThreadPool::CreateSequencedTaskRunner(
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE});
+        for (auto& request : requests) {
+          auto reply = base::BindOnce(&StoreImportedProfile, roster,
+                                      request.path, request.ticket);
+          worker->PostTaskAndReplyWithResult(
+              FROM_HERE,
+              base::BindOnce(&ImportLegacyWorkspace, roster, std::move(request)),
+              std::move(reply));
+        }
+      },
+      std::move(*roster), std::move(requests)));
+}
+
+void TryImportLegacyProfiles(base::WeakPtr<BrowserWindowInterface> window,
+                             size_t retry) {
+  if (!window || window->IsDeleteScheduled() ||
+      startup::RequiresWorkspaceWindowSession(*window)) {
+    return;
+  }
+  ReadWorkspaceMenu(
+      *window, base::BindOnce(
+                   [](base::WeakPtr<BrowserWindowInterface> window, size_t retry,
+                      std::optional<WorkspaceRoster> roster) {
+                     if (roster) {
+                       ImportUnmappedProfiles(std::move(roster));
+                       return;
+                     }
+                     constexpr std::array kRetryDelays = {
+                         base::Seconds(1), base::Seconds(2), base::Seconds(4),
+                         base::Seconds(8)};
+                     if (window && retry < kRetryDelays.size()) {
+                       base::SequencedTaskRunner::GetCurrentDefault()
+                           ->PostDelayedTask(
+                               FROM_HERE,
+                               base::BindOnce(&TryImportLegacyProfiles, window,
+                                              retry + 1),
+                               kRetryDelays[retry]);
+                     }
+                   },
+                   window, retry));
 }
 
 void CreateWorkspaceWindow(
@@ -515,7 +737,8 @@ void ResolveSignInProfile(BrowserWindowInterface& source,
     }
     path = manager->user_data_dir().Append(name);
     auto* entry = attributes.GetProfileAttributesWithPath(path);
-    if (!entry || !entry->IsMagicanSignInSet() || entry->IsSigninRequired()) {
+    if (!entry || entry->IsSigninRequired() ||
+        (!entry->IsMagicanSignInSet() && !IsMigratedProfile(path, key))) {
       return;
     }
   } else {
@@ -731,13 +954,45 @@ bool OpenNewWorkspaceWindow(BrowserWindowInterface& source) {
   return true;
 }
 
+std::optional<RestoreIdentity> ImportedWorkspaceIdentity(
+    const base::FilePath& profile_path) {
+  if (!g_browser_process || !g_browser_process->local_state()) {
+    return std::nullopt;
+  }
+  const auto& imports = g_browser_process->local_state()->GetDict(
+      prefs::kMagicanLegacyWorkspaceImports);
+  const auto* record =
+      imports.FindDict(profile_path.BaseName().AsUTF8Unsafe());
+  if (!record || !record->contains("mapping_key")) {
+    return std::nullopt;
+  }
+  const auto* principal = record->FindString("principal");
+  const auto* slug = record->FindString("slug");
+  const auto* sign_in_set = record->FindString("sign_in_set");
+  const auto* generation = record->FindString("generation");
+  if (!principal || !slug || !sign_in_set || !generation) {
+    return std::nullopt;
+  }
+  return RestoreIdentity{*principal, *slug, *sign_in_set, *generation};
+}
+
 void RestoreWorkspaceWindow(BrowserWindowInterface& browser,
                             base::OnceClosure on_restored) {
-  const auto* init = BrowserInitState::From(&browser);
-  const auto identity = init ? init->magican_workspace_restore_identity()
-                             : std::nullopt;
-  if (!identity || init->magican_workspace() ||
-      !WorkspaceSwitcherEnabled(browser) || browser.IsDeleteScheduled()) {
+  auto* init = BrowserInitState::From(&browser);
+  if (!init || init->magican_workspace() || !WorkspaceSwitcherEnabled(browser) ||
+      browser.IsDeleteScheduled()) {
+    return;
+  }
+  auto identity = init->magican_workspace_restore_identity();
+  if (!identity && !init->RequiresMagicanWorkspaceSession()) {
+    auto imported = ImportedWorkspaceIdentity(browser.GetProfile()->GetPath());
+    if (imported && init->RestoreImportedMagicanWorkspace(*imported)) {
+      identity = std::move(imported);
+    } else if (!imported) {
+      TryImportLegacyProfiles(browser.GetWeakPtr(), 0);
+    }
+  }
+  if (!identity) {
     return;
   }
   const auto parent = RestoreLoginProfileFor(browser, *identity);

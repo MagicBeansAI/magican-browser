@@ -327,6 +327,14 @@ export class SettingsPeoplePageElement extends SettingsPeoplePageElementBase {
     Router.getInstance().navigateTo(routes.SYNC);
   }
 
+  protected showMagicanProfileRecovery_(): boolean {
+    return loadTimeData.getBoolean('magicanProfileRecovery');
+  }
+
+  protected onMagicanProfileRecoveryClick_() {
+    chrome.send('openMagicanProfileRecovery');
+  }
+
   protected onMagicanSyncClick_() {
     OpenWindowProxyImpl.getInstance().openUrl('chrome://magican-settings/sync');
   }

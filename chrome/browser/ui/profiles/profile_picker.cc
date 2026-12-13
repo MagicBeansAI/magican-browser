@@ -13,6 +13,7 @@
 #include "base/feature_list.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -28,6 +29,10 @@
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/base/signin_pref_names.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/common/magican_features.h"
+#endif
 
 namespace {
 
@@ -221,6 +226,12 @@ StartupProfileMode ProfilePicker::GetStartupMode() {
       }
     }
   }
+
+#if BUILDFLAG(IS_MAC)
+  if (base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces)) {
+    return StartupProfileMode::kBrowserWindow;
+  }
+#endif
 
   size_t number_of_profiles = profile_manager->GetNumberOfProfiles();
   // Need to consider 0 profiles as this is what happens in some browser-tests.

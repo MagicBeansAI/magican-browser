@@ -11,6 +11,7 @@
 
 #include "base/check_op.h"
 #include "base/compiler_specific.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/i18n/time_formatting.h"
@@ -97,6 +98,13 @@ using content::WebContents;
 using l10n_util::GetStringFUTF16;
 using l10n_util::GetStringUTF16;
 using signin::ConsentLevel;
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/profiles/profile_picker.h"
+#include "chrome/common/magican_features.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_frame_host.h"
+#endif
 
 namespace {
 
@@ -330,7 +338,32 @@ PeopleHandler::~PeopleHandler() {
   CloseSyncSetup();
 }
 
+#if BUILDFLAG(IS_MAC)
+void PeopleHandler::HandleOpenMagicanProfileRecovery(
+    const base::ListValue& args) {
+  if (!args.empty() || !profile_->IsRegularProfile() ||
+      profile_->IsOffTheRecord() || profile_->IsEnterpriseIsolatedModeProfile() ||
+      profile_->ShutdownStarted() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces)) {
+    return;
+  }
+  auto* contents = web_ui()->GetWebContents();
+  if (!contents || contents->GetController().GetPendingEntry() ||
+      !contents->GetPrimaryMainFrame()->ConsumeTransientUserActivation()) {
+    return;
+  }
+  ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
+      ProfilePicker::EntryPoint::kProfileMenuManageProfiles));
+}
+#endif
+
 void PeopleHandler::RegisterMessages() {
+#if BUILDFLAG(IS_MAC)
+  web_ui()->RegisterMessageCallback(
+      "openMagicanProfileRecovery",
+      base::BindRepeating(&PeopleHandler::HandleOpenMagicanProfileRecovery,
+                          base::Unretained(this)));
+#endif
   InitializeSyncBlocker();
   web_ui()->RegisterMessageCallback(
       "SyncSetupDidClosePage",
