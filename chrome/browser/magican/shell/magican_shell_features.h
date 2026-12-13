@@ -19,9 +19,10 @@ BASE_DECLARE_FEATURE(kMagicanMenuBarItem);
 // Optional global chord that toggles the quick box, in extension-command
 // syntax (for example "Command+Shift+Space" on macOS, "Ctrl+Shift+Space" on
 // Linux). No hotkey is registered when it is absent: Desktop keeps the
-// double-Option gesture until P2-helpers. On Linux the chord works under X11;
-// under Wayland it needs the GlobalShortcuts portal, and is "taken or
-// unavailable" without it.
+// double-Option gesture until P2-helpers. On Linux this uses the native X11
+// shortcut where supported, or offers an Open Magican command via the
+// GlobalShortcuts portal. The portal command brings the in-browser surface
+// back to the foreground.
 inline constexpr char kQuickHotkeySwitch[] = "magican-quick-hotkey";
 
 }  // namespace magican::shell
