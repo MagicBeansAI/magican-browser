@@ -66,6 +66,7 @@
 #include "chrome/browser/magican/settings_ui/settings_local_state.h"
 #include "chrome/browser/magican/settings_ui/shared_settings_page.h"
 #include "chrome/browser/magican/settings_ui/sync_settings_handler.h"
+#include "chrome/browser/magican/settings_ui/sync_settings_state.h"
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
@@ -1993,8 +1994,8 @@ constexpr WorkspaceSyncType kWorkspaceSyncTypes[] = {
     {"history", syncer::prefs::kMagicanSyncHistory, "history"},
 };
 
-bool WorkspaceSyncUnlocked(Profile& profile) {
-  auto* service = SyncServiceFactory::GetForProfile(&profile);
+bool WorkspaceSyncUnlocked(Profile& profile,
+                           const syncer::SyncService* service) {
   const auto* settings = service ? service->GetUserSettings() : nullptr;
   return service && service->IsEngineInitialized() && settings &&
          settings->GetPassphraseType() ==
@@ -2017,7 +2018,9 @@ void FinishWorkspaceSyncCode(
       startup::WorkspaceSessionForWindow(*window) != session ||
       sync::GetLocalSyncEndpointGeneration() != endpoint_generation ||
       ActiveLocalSyncProfile(*window->GetProfile(), *session) != profile_id ||
-      !WorkspaceSyncUnlocked(*window->GetProfile())) {
+      !WorkspaceSyncUnlocked(
+          *window->GetProfile(),
+          SyncServiceFactory::GetForProfile(window->GetProfile()))) {
     std::ranges::fill(code, '\0');
     Finish(false, std::move(reply),
            SettingsUiError("This sign-in set's sync profile changed."));
@@ -2129,7 +2132,8 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   }
   const uint64_t endpoint_generation = sync::GetLocalSyncEndpointGeneration();
   if (show_code) {
-    if (!WorkspaceSyncUnlocked(profile)) {
+    if (!WorkspaceSyncUnlocked(profile,
+                               SyncServiceFactory::GetForProfile(&profile))) {
       std::move(reply).Run(SettingsUiError(
           "This sync code is unavailable while sync is locked or off."));
       return;
@@ -2164,14 +2168,28 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                   return;
                 }
                 auto& profile = *window->GetProfile();
-                const bool unlocked = WorkspaceSyncUnlocked(profile);
                 const auto& prefs = *profile.GetPrefs();
+                const auto* sync_service =
+                    SyncServiceFactory::GetForProfile(&profile);
+                const bool unlocked =
+                    WorkspaceSyncUnlocked(profile, sync_service);
+                const auto* sync_settings =
+                    sync_service ? sync_service->GetUserSettings() : nullptr;
+                const auto history = GetWorkspaceSyncHistoryState(
+                    sync_settings ? sync_settings->GetAllEncryptedDataTypes()
+                                  : syncer::DataTypeSet(),
+                    unlocked,
+                    prefs.GetBoolean(syncer::prefs::kMagicanSyncHistory));
                 if (read) {
                   base::ListValue supported;
                   base::ListValue enabled;
                   for (const auto& type : kWorkspaceSyncTypes) {
-                    supported.Append(type.name);
-                    if (unlocked && prefs.GetBoolean(type.pref)) {
+                    const bool is_history = type.name == "history";
+                    if (!is_history || history.supported) {
+                      supported.Append(type.name);
+                    }
+                    if (is_history ? history.enabled
+                                   : unlocked && prefs.GetBoolean(type.pref)) {
                       enabled.Append(type.name);
                     }
                   }
@@ -2186,6 +2204,17 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                                            .Set("historyIntoMemorySupported", false));
                   return;
                 }
+                if (const auto history_enabled = change.FindBool("history")) {
+                  if (*history_enabled && !history.can_enable) {
+                    std::move(reply).Run(SettingsUiError(
+                        "Encrypted History sync is unavailable."));
+                    return;
+                  }
+                  profile.GetPrefs()->SetBoolean(
+                      syncer::prefs::kMagicanSyncHistory, *history_enabled);
+                  std::move(reply).Run(base::DictValue().Set("ok", true));
+                  return;
+                }
                 if (!unlocked || (open_tabs && !prefs.GetBoolean(sync::kSyncTabsPref))) {
                   std::move(reply).Run(SettingsUiError(
                       "This sync control is unavailable while sync is locked or off."));
@@ -2195,12 +2224,6 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                   std::move(reply).Run(base::DictValue().Set("ok", true));
                   chrome::ShowHistorySubPage(
                       window, chrome::kChromeUIHistorySyncedTabs);
-                  return;
-                }
-                if (const auto history = change.FindBool("history")) {
-                  profile.GetPrefs()->SetBoolean(
-                      syncer::prefs::kMagicanSyncHistory, *history);
-                  std::move(reply).Run(base::DictValue().Set("ok", true));
                   return;
                 }
                 HandleSyncSettingsCommand(*frame, "syncSetTypes",
