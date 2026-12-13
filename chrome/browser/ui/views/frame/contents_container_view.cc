@@ -165,6 +165,8 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
     if (!source || source != page_->web_contents()) {
       return;
     }
+    // A tab may have gained its native handle after the WebView attached.
+    if (!wheel_watch_) BindWheel();
     if ((wheel_driver_ && *wheel_driver_ != magican::wheel::WheelDriver::kMagican) ||
         !mark || !mark->rect || !IsDrawn() ||
         source->GetVisibility() != content::Visibility::VISIBLE) {
