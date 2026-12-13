@@ -487,13 +487,22 @@ void LocationBarView::Init() {
           this, this, permission_dashboard_view_);
 
   const auto& typography_provider = views::TypographyProvider::Get();
+  const bool frame_typography = UsesMagicanFrameTypography();
   const gfx::FontList& font_list = typography_provider.GetFont(
-      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
+      frame_typography ? CONTEXT_MAGICAN_FRAME_TEXT : CONTEXT_OMNIBOX_PRIMARY,
+      views::style::STYLE_PRIMARY);
 
-  const gfx::FontList& omnibox_chip_font_list = typography_provider.GetFont(
-      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_BODY_4_EMPHASIS);
-  const gfx::FontList& page_action_font_list = typography_provider.GetFont(
-      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_BODY_3_EMPHASIS);
+  const gfx::FontList& omnibox_chip_font_list =
+      frame_typography
+          ? typography_provider.GetFont(CONTEXT_MAGICAN_FRAME_CHIP,
+                                        views::style::STYLE_PRIMARY)
+          : typography_provider.GetFont(CONTEXT_OMNIBOX_PRIMARY,
+                                        views::style::STYLE_BODY_4_EMPHASIS);
+  const gfx::FontList& page_action_font_list =
+      frame_typography
+          ? omnibox_chip_font_list
+          : typography_provider.GetFont(CONTEXT_OMNIBOX_PRIMARY,
+                                        views::style::STYLE_BODY_3_EMPHASIS);
 
   auto location_icon_view =
       std::make_unique<LocationIconView>(omnibox_chip_font_list, this, this);
@@ -1209,6 +1218,10 @@ void LocationBarView::SetComposerTopRow(
     glance_note_count_->SetMaxSize(gfx::Size(154, 28));
     glance_note_count_->SetVisible(false);
 #endif
+    const int chip_context =
+        UsesMagicanFrameTypography()
+            ? static_cast<int>(CONTEXT_MAGICAN_FRAME_CHIP)
+            : static_cast<int>(views::style::CONTEXT_BUTTON);
     const auto chips = std::to_array<std::u16string_view>(
         {u"Summarize this page", u"Key details", u"Next step",
          u"Ask about this page →"});
@@ -1231,7 +1244,7 @@ void LocationBarView::SetComposerTopRow(
                 }
               },
               base::Unretained(this), open_glance, index),
-          chips[index]));
+          chips[index], chip_context));
       chip->SetTextSubpixelRenderingEnabled(false);
       chip->SetEnabledTextColors(kColorOmniboxText);
       chip->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 10)));
@@ -3568,23 +3581,34 @@ void LocationBarView::OnOmniboxHovered(bool is_hovering) {
   }
 }
 
+bool LocationBarView::UsesMagicanFrameTypography() const {
+  return BUILDFLAG(IS_MAC) && !is_popup_mode_ && !is_full_webui_omnibox_ &&
+         browser_ && browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL;
+}
+
 void LocationBarView::OnTouchUiChanged() {
-  const gfx::FontList& standard = views::TypographyProvider::Get().GetFont(
-      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
+  const bool terminal = magican::theme::UsesTerminalLook(browser_);
+  const bool frame_typography = !terminal && UsesMagicanFrameTypography();
+  const auto& typography = views::TypographyProvider::Get();
+  const gfx::FontList& standard = typography.GetFont(
+      frame_typography ? CONTEXT_MAGICAN_FRAME_TEXT : CONTEXT_OMNIBOX_PRIMARY,
+      views::style::STYLE_PRIMARY);
   const gfx::FontList font_list =
-      magican::theme::UsesTerminalLook(browser_)
-          ? magican::theme::TerminalFontList(standard)
-          : standard;
+      terminal ? magican::theme::TerminalFontList(standard) : standard;
+  const gfx::FontList& chip_font =
+      frame_typography ? typography.GetFont(CONTEXT_MAGICAN_FRAME_CHIP,
+                                            views::style::STYLE_PRIMARY)
+                       : font_list;
   if (terminal_url_label_) {
     terminal_url_label_->SetFontList(font_list);
   }
-  location_icon_view_->SetFontList(font_list);
+  location_icon_view_->SetFontList(chip_font);
   omnibox_view_->SetFontList(font_list);
   ime_inline_autocomplete_view_->SetFontList(font_list);
   omnibox_additional_text_view_->SetFontList(font_list);
   selected_keyword_view_->SetFontList(font_list);
   for (ContentSettingImageView* view : content_setting_views_) {
-    view->SetFontList(font_list);
+    view->SetFontList(chip_font);
   }
   location_icon_view_->Update(/*suppress_animations=*/false,
                               ShouldUsePopupOpenAppearance());

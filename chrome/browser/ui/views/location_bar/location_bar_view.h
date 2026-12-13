@@ -564,6 +564,7 @@ class LocationBarView
   void AnimationCanceled(const gfx::Animation* animation) override;
   void OnChildViewRemoved(View* observed_view, View* child) override;
 
+  bool UsesMagicanFrameTypography() const;
   void OnTouchUiChanged();
 
   // Determines whether the location icon should be overridden while a chip is
