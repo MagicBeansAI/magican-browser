@@ -1350,7 +1350,10 @@ class BrowserView : public BrowserWindow,
   raw_ptr<views::View> left_loom_move_panel_ = nullptr;
   std::optional<int> left_loom_resize_start_;
   bool left_loom_dock_chosen_ = false;
-  bool left_loom_lite_mode_ = false;
+  // The display switch. Pending keeps the Work page policy until a document
+  // names Lite, Work, or Power.
+  enum class LeftLoomRailPolicy { kPending, kLite, kWork, kPower };
+  LeftLoomRailPolicy left_loom_rail_policy_ = LeftLoomRailPolicy::kPending;
 #if BUILDFLAG(IS_MAC)
   uint64_t magican_startup_listener_ = 0;
   bool magican_account_chrome_hidden_ = false;

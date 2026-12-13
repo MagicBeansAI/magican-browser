@@ -799,7 +799,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, LiteHomeDoesNotExpandTheLoom) {
   ASSERT_TRUE(content::NavigateToURL(
       feed, GURL("chrome-untrusted://magican-app/home")));
 
-  // Even a Lite host which offers a folded native rail cannot auto-open it.
+  // Lite leaves a folded rail folded. It does not open the Loom on a new tab.
   ASSERT_TRUE(content::ExecJs(loom, "location.replace('#ready/still/lite');"));
   ASSERT_TRUE(base::test::RunUntil([&] {
     return view->IsLeftLoomRailReserved() && rail->holder()->GetVisible();
@@ -809,6 +809,118 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, LiteHomeDoesNotExpandTheLoom) {
   ASSERT_TRUE(content::ExecJs(loom, "location.replace('#ready/still/work');"));
   EXPECT_TRUE(base::test::RunUntil(
       [&] { return rail->width() >= LeftLoomCoordinator::kMinOpenWidth; }));
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, LiteLeavesAnOpenLoomOpen) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser());
+  ASSERT_TRUE(view);
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  auto* rail = view->left_loom_rail_for_testing();
+  ASSERT_TRUE(rail);
+  auto* loom = rail->web_contents();
+  ASSERT_TRUE(loom);
+  ASSERT_TRUE(content::NavigateToURL(
+      loom, GURL("chrome-untrusted://magican-app/loom?left-loom=1")));
+  ASSERT_TRUE(content::NavigateToURL(
+      browser()->GetTabStripModel()->GetActiveWebContents(),
+      GURL("chrome-untrusted://magican-app/home")));
+
+  ASSERT_TRUE(content::ExecJs(loom, "location.replace('#ready/still/work');"));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return rail->width() >= LeftLoomCoordinator::kMinOpenWidth; }));
+
+  // A saved folded dock must not fold the Loom when the switch moves to Lite.
+  auto* init = BrowserInitState::From(browser());
+  ASSERT_TRUE(init);
+  init->SetLeftLoomDock("tabs");
+  ASSERT_TRUE(content::ExecJs(loom, "location.replace('#ready/still/lite');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return view->IsLeftLoomRailReserved() && rail->holder()->GetVisible();
+  }));
+  EXPECT_GE(rail->width(), LeftLoomCoordinator::kMinOpenWidth);
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, WorkSwapsHomeAndWebRails) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  auto* profile = browser()->GetProfile();
+  profile->GetPrefs()->SetBoolean(prefs::kVerticalTabsEnabled, true);
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* window = CreateBrowser(profile);
+  auto* view = BrowserView::GetBrowserViewForBrowser(window);
+  ASSERT_TRUE(view);
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  auto* controller = tabs::VerticalTabStripStateController::From(window);
+  ASSERT_TRUE(controller);
+  ASSERT_TRUE(controller->ShouldDisplayVerticalTabs());
+  auto* tabs_view = view->vertical_tab_strip_region_view_for_testing();
+  auto* rail = view->left_loom_rail_for_testing();
+  ASSERT_TRUE(tabs_view);
+  ASSERT_TRUE(rail);
+  const GURL home = GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/home");
+  ASSERT_TRUE(content::NavigateToURL(view->GetActiveWebContents(), home));
+  ASSERT_TRUE(content::WaitForLoadStop(rail->web_contents()));
+  ASSERT_TRUE(content::ExecJs(rail->web_contents(),
+                              "location.replace('#ready/still/work');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return rail->width() >= LeftLoomCoordinator::kMinOpenWidth &&
+           controller->IsCollapsed() &&
+           tabs_view->width() == tabs::kVerticalTabStripCollapsedWidth;
+  }));
+
+  ASSERT_TRUE(content::NavigateToURL(
+      view->GetActiveWebContents(),
+      embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return rail->width() == LeftLoomCoordinator::kFoldedWidth &&
+           !controller->IsCollapsed() &&
+           tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth;
+  }));
+  view->GetWidget()->CloseNow();
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, PowerKeepsBothRailsOpen) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  auto* profile = browser()->GetProfile();
+  profile->GetPrefs()->SetBoolean(prefs::kVerticalTabsEnabled, true);
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* window = CreateBrowser(profile);
+  auto* view = BrowserView::GetBrowserViewForBrowser(window);
+  ASSERT_TRUE(view);
+  // Wide enough that the 800 px page budget can hold both open rails.
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 2000, 1000));
+  auto* controller = tabs::VerticalTabStripStateController::From(window);
+  ASSERT_TRUE(controller);
+  ASSERT_TRUE(controller->ShouldDisplayVerticalTabs());
+  auto* tabs_view = view->vertical_tab_strip_region_view_for_testing();
+  auto* rail = view->left_loom_rail_for_testing();
+  ASSERT_TRUE(tabs_view);
+  ASSERT_TRUE(rail);
+  ASSERT_TRUE(content::WaitForLoadStop(rail->web_contents()));
+  ASSERT_TRUE(content::NavigateToURL(
+      view->GetActiveWebContents(),
+      embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(content::ExecJs(rail->web_contents(),
+                              "location.replace('#ready/still/power');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return rail->width() >= LeftLoomCoordinator::kMinOpenWidth &&
+           !controller->IsCollapsed() &&
+           tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth;
+  }));
+
+  const GURL home = GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/home");
+  ASSERT_TRUE(content::NavigateToURL(view->GetActiveWebContents(), home));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return rail->width() >= LeftLoomCoordinator::kMinOpenWidth &&
+           !controller->IsCollapsed() &&
+           tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth;
+  }));
+  view->GetWidget()->CloseNow();
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, DedicatedViewConfinesItsDocument) {

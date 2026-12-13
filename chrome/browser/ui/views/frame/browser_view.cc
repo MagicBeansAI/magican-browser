@@ -2238,10 +2238,15 @@ void BrowserView::OnLeftLoomDocumentEvent(
   switch (event) {
     case Event::kLiteDisplayMode:
     case Event::kWorkDisplayMode:
-      left_loom_lite_mode_ = event == Event::kLiteDisplayMode;
+    case Event::kPowerDisplayMode:
+      left_loom_rail_policy_ =
+          event == Event::kLiteDisplayMode ? LeftLoomRailPolicy::kLite
+          : event == Event::kPowerDisplayMode
+              ? LeftLoomRailPolicy::kPower
+              : LeftLoomRailPolicy::kWork;
       if (vertical_tab_strip_region_view_) {
         vertical_tab_strip_region_view_->SetMagicanTabOverviewVisible(
-            !left_loom_lite_mode_);
+            left_loom_rail_policy_ != LeftLoomRailPolicy::kLite);
       }
       return;
     case Event::kFullMotion:
@@ -2256,11 +2261,21 @@ void BrowserView::OnLeftLoomDocumentEvent(
       }
       return;
     case Event::kReady: {
+      // A later ready report must not fold a Loom the person is already
+      // looking at when the switch moves to Lite.
+      const bool keep_open_loom =
+          left_loom_rail_policy_ == LeftLoomRailPolicy::kLite &&
+          left_loom_coordinator_->loom_available() &&
+          left_loom_coordinator_->loom_open();
       left_loom_coordinator_->SetLoomLoading(false);
       left_loom_coordinator_->SetLoomAvailable(
           true, controller && controller->GetPreferredCollapsed());
       left_loom_dock_chosen_ = RestoreLeftLoomDock();
-      if (!left_loom_dock_chosen_) {
+      if (keep_open_loom && !left_loom_coordinator_->loom_open()) {
+        left_loom_coordinator_->RequestLoomExpansion(true);
+      }
+      if (!left_loom_dock_chosen_ ||
+          left_loom_rail_policy_ == LeftLoomRailPolicy::kPower) {
         if (auto* active = GetActiveWebContents()) {
           ApplyLeftLoomDefault(active->GetLastCommittedURL());
         }
@@ -2365,7 +2380,15 @@ void BrowserView::RememberLeftLoomDock() {
 }
 
 void BrowserView::ApplyLeftLoomDefault(const GURL& active_url) {
-  if (!left_loom_coordinator_ || !left_loom_coordinator_->loom_available() ||
+  if (!left_loom_coordinator_ || !left_loom_coordinator_->loom_available()) {
+    return;
+  }
+  // Lite never hides or folds the Loom, and it does not swap the rails.
+  if (left_loom_rail_policy_ == LeftLoomRailPolicy::kLite) {
+    return;
+  }
+  // A chosen dock sticks for Work. Power keeps asking for both rails.
+  if (left_loom_rail_policy_ != LeftLoomRailPolicy::kPower &&
       left_loom_dock_chosen_) {
     return;
   }
@@ -2375,8 +2398,13 @@ void BrowserView::ApplyLeftLoomDefault(const GURL& active_url) {
       (chrome::IsPackagedMagicanUiUrl(active_url) &&
        (active_url.path() == "/home" || active_url.path() == "/feed"));
   const auto previous = left_loom_coordinator_->dock();
-  left_loom_coordinator_->RequestLoomExpansion(home && !left_loom_lite_mode_);
-  left_loom_coordinator_->RequestTabsCollapse(home);
+  if (left_loom_rail_policy_ == LeftLoomRailPolicy::kPower) {
+    left_loom_coordinator_->RequestLoomExpansion(true);
+    left_loom_coordinator_->RequestTabsCollapse(false);
+  } else {
+    left_loom_coordinator_->RequestLoomExpansion(home);
+    left_loom_coordinator_->RequestTabsCollapse(home);
+  }
   if (left_loom_coordinator_->dock() != previous) {
     UpdateLeftLoomTabCollapse();
     InvalidateLayout();
@@ -7087,7 +7115,8 @@ const views::View* BrowserView::GetViewByElementId(
 // BrowserView, ui::AcceleratorTarget overrides:
 
 bool BrowserView::CanOpenMagicanTabOverview() const {
-  return left_loom_coordinator_ && !left_loom_lite_mode_ &&
+  return left_loom_coordinator_ &&
+         left_loom_rail_policy_ != LeftLoomRailPolicy::kLite &&
          vertical_tab_strip_region_view_ &&
          vertical_tab_strip_region_view_->IsDrawn();
 }
