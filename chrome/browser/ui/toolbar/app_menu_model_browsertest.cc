@@ -27,6 +27,7 @@
 #include "chrome/browser/glic/test_support/glic_test_environment.h"
 #include "chrome/browser/password_manager/password_manager_test_util.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profiles_state.h"
 #include "chrome/browser/sharing_hub/sharing_hub_features.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/signin_browser_test_base.h"
@@ -50,6 +51,7 @@
 #include "chrome/browser/upgrade_detector/build_state.h"
 #include "chrome/browser/upgrade_detector/upgrade_detector.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/in_process_browser_test.h"
@@ -146,7 +148,14 @@ class FakeIconDelegate : public AppMenuIconController::Delegate {
 class AppMenuModelTest : public InProcessBrowserTest,
                          public ui::AcceleratorProvider {
  public:
-  AppMenuModelTest() = default;
+  explicit AppMenuModelTest(bool stock_profile_menu = false) {
+#if BUILDFLAG(IS_MAC)
+    if (stock_profile_menu) {
+      workspace_features_.InitAndDisableFeature(
+          chrome::features::kMagicanWorkspaces);
+    }
+#endif
+  }
 
   void SetUpOnMainThread() override {
     InProcessBrowserTest::SetUpOnMainThread();
@@ -168,6 +177,7 @@ class AppMenuModelTest : public InProcessBrowserTest,
   }
 
  protected:
+  base::test::ScopedFeatureList workspace_features_;
   base::test::ScopedFeatureList feature_list_;
 };
 
@@ -920,7 +930,25 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelTest, YourSavedInfoSubmenusShown) {
       your_saved_info_menu->GetIndexOfCommandId(IDC_SHOW_TRAVEL).has_value());
 }
 
-IN_PROC_BROWSER_TEST_F(AppMenuModelTest, ProfileSyncOnTest) {
+class AppMenuStockProfileTest : public AppMenuModelTest {
+ public:
+  AppMenuStockProfileTest() : AppMenuModelTest(/*stock_profile_menu=*/true) {}
+};
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(AppMenuModelTest, MagicanWorkspacesReplaceStockProfiles) {
+  AppMenuModel model(this, browser());
+  model.Init();
+  const auto index = model.GetIndexOfCommandId(IDC_SHOW_AVATAR_MENU);
+  ASSERT_TRUE(index);
+  EXPECT_TRUE(model.IsEnabledAt(*index));
+  EXPECT_FALSE(model.GetIndexOfCommandId(AppMenuModel::kProfileMenuPlaceholder));
+  EXPECT_EQ(model.GetIndexOfCommandId(IDC_OPEN_GUEST_PROFILE).has_value(),
+            profiles::IsGuestModeEnabled(*profile()));
+}
+#endif
+
+IN_PROC_BROWSER_TEST_F(AppMenuStockProfileTest, ProfileSyncOnTest) {
   signin::IdentityManager* identity_manager =
       IdentityManagerFactory::GetForProfile(browser()->GetProfile());
   signin::MakePrimaryAccountAvailable(identity_manager, "user@example.com",
@@ -1040,7 +1068,7 @@ IN_PROC_BROWSER_TEST_F(AppMenuReportUnsafeSiteTest,
 
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
 
-using AppMenuModelSigninPromoTest = SigninBrowserTestBaseT<AppMenuModelTest>;
+using AppMenuModelSigninPromoTest = SigninBrowserTestBaseT<AppMenuStockProfileTest>;
 
 IN_PROC_BROWSER_TEST_F(AppMenuModelSigninPromoTest, SignedIn) {
   base::HistogramTester histogram_tester;
@@ -1137,7 +1165,8 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelSigninPromoTest,
 }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
-class AppMenuModelBookmarkLimitExceededSyncingTest : public AppMenuModelTest {
+class AppMenuModelBookmarkLimitExceededSyncingTest
+    : public AppMenuStockProfileTest {
  public:
   void SetUpBrowserContextKeyedServices(
       content::BrowserContext* context) override {
@@ -1177,7 +1206,7 @@ IN_PROC_BROWSER_TEST_F(
 }
 
 class AppMenuModelBookmarkLimitExceededSignedInNonSyncingTest
-    : public AppMenuModelTest {
+    : public AppMenuStockProfileTest {
  public:
   AppMenuModelBookmarkLimitExceededSignedInNonSyncingTest() {
     feature_list_.InitAndEnableFeature(

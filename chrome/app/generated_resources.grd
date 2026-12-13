@@ -644,6 +644,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_ABILITIES" desc="Browser menu item that opens the catalog of tasks Magican can help with.">
           What I can do
         </message>
+        <message name="IDS_MAGICAN_WORKSPACES_MENU" desc="Browser menu item that opens the Magican workspace avatar menu.">
+          Workspaces
+        </message>
         <message name="IDS_MAGICAN_ROUTINES" desc="Browser menu item that opens the Routines page in Projects.">
           Routines
         </message>
