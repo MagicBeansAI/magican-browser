@@ -60,13 +60,18 @@ constexpr char kCreateBridge[] = R"js(
     const vibeTerminalFocus = focused => invoke('vibeTerminalFocus', {focused});
     const readVibeDevLocalPreview =
         project => invoke('readVibeDevLocalPreview', {project});
+    const readVibeDevPreviewFrame =
+        project => invoke('readVibeDevPreviewFrame', {project});
     if (terminalOnly) {
-      return Object.freeze({vibeTerminalFocus, readVibeDevLocalPreview});
+      return Object.freeze({
+        vibeTerminalFocus, readVibeDevLocalPreview, readVibeDevPreviewFrame,
+      });
     }
     function withStartup(host) {
       if (terminalHost) {
         host.vibeTerminalFocus = vibeTerminalFocus;
         host.readVibeDevLocalPreview = readVibeDevLocalPreview;
+        host.readVibeDevPreviewFrame = readVibeDevPreviewFrame;
       }
       if (authRetirement) host.authRetirement = authRetirement;
       if (feedFirst) host.feedFirst = feedFirst;

@@ -120,6 +120,7 @@ source_set("settings_ui") {
     "//chrome/browser:resources",
     "//chrome/browser/lifetime",
     "//chrome/browser/magican/apps_owner",
+    "//chrome/browser/magican/browser_ui:vibedev_preview_frame",
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/composer",
     "//chrome/browser/magican/credential",
