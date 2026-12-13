@@ -1371,6 +1371,16 @@ void BrowserCommandController::HandleCommandWithDisposition(
       Navigate(&params);
       break;
     }
+    case IDC_MAGICAN_ROUTINES: {
+      // Keep the collection and its existing actions in the invoking
+      // workspace. Only navigation is performed by this browser command.
+      NavigateParams params(browser_, GURL("magican://work/routines"),
+                            ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+      params.disposition = WindowOpenDisposition::kSingletonTab;
+      params.user_gesture = true;
+      Navigate(&params);
+      break;
+    }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     case IDC_MAGICAN_THEME_PICKER:
       if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
@@ -2227,11 +2237,14 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
 
   UpdateSharedCommandsForIncognitoAvailability(command_updater_.get(),
                                                profile());
-  command_updater_->UpdateCommandEnabled(
-      IDC_MAGICAN_ABILITIES,
+  const bool show_magican_workflows =
       IsShowingMainUI() &&
-          browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
-          profile()->IsRegularProfile() && !profile()->IsOffTheRecord());
+      browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+      profile()->IsRegularProfile() && !profile()->IsOffTheRecord();
+  command_updater_->UpdateCommandEnabled(IDC_MAGICAN_ABILITIES,
+                                         show_magican_workflows);
+  command_updater_->UpdateCommandEnabled(IDC_MAGICAN_ROUTINES,
+                                         show_magican_workflows);
   // Update the new incognito window ActionItem enabled state. Note, this cannot
   // be done in UpdateSharedCommandsForIncognitoAvailability as the method is
   // static to also handle states for NSApplication where no browser window are
