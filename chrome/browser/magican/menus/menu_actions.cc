@@ -89,12 +89,12 @@ void OnAskContext(MenuClick click,
   // and the page and frame locations stay out. A frame that no longer
   // matches sends nothing. Every other failure still posts admission-failed.
   if (secure == true) {
-    if (!MayReadMenuSource(frame) || !same_document || !same_navigation ||
-        !url_still_matches) {
+    if (!same_document || !same_navigation || !url_still_matches) {
       return;
     }
-    std::optional<base::DictValue> refusal = BuildSecureRefusalPayload(click);
+    auto refusal = BuildAdmissionFailurePayload(click);
     if (refusal) {
+      refusal->Set("state", "secure");
       refusal->Set("display", "menu");
       refusal->Remove("windowTitle");
       refusal->Remove("url");

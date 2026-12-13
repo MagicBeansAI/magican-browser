@@ -97,11 +97,6 @@ std::optional<base::DictValue> BuildAskPayload(
     const MenuClick& click,
     const base::DictValue* page_context);
 
-// Visible refusal for an explicit secure answer. State is "secure".
-// The selection and any page-script text are left out. nullopt when the
-// click has no tab id, because the menu probe cannot be pinned.
-std::optional<base::DictValue> BuildSecureRefusalPayload(const MenuClick& click);
-
 // The body for "Ask Magican about this page" (contextual_assist_menu.js:
 // 163-179). std::nullopt when the URL is not http, https or file.
 std::optional<base::DictValue> BuildAskPagePayload(const MenuClick& click);
