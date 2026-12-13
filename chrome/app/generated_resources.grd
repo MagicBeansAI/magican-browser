@@ -648,6 +648,10 @@ are declared in tools/grit/grit_args.gni.
           <ph name="TITLE">$1<ex>example.com</ex></ph> (No AI)
         </message>
 
+        <message name="IDS_MAGICAN_NOTCH_RUNS" desc="View menu item that opens the compact Live work panel beside the notch.">
+          Notch Runs
+        </message>
+
        <!-- content area context menus. Android does not use it -->
       <if expr="not is_android">
         <message name="IDS_CONTENT_CONTEXT_INSPECTELEMENT" desc="The name of the Inspect Element command in the content area context menu">
