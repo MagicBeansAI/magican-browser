@@ -521,6 +521,55 @@ TEST_F(FeedFirstSessionTest, ExpiredAcquisitionKeepsTheExistingWebSignInCue) {
   EXPECT_EQ(session_->acquisition_state(kProfile), State::kIdle);
 }
 
+TEST_F(FeedFirstSessionTest, ExpiredGrantSwitchesToSignInAgainWithoutRetire) {
+  using State = StartupSession::AcquisitionState;
+  session_->RequireNativeCustody(kProfile);
+  auto grant = Envelope();
+  grant.expiry = base::Time::Now() + base::Hours(1);
+  ASSERT_TRUE(Accept(grant));
+  const auto generation = session_->publish_generation_for_testing(kProfile);
+  const auto epoch = session_->epoch_for_testing(kProfile);
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kIdle);
+  ASSERT_TRUE(session_->GrantExpiry(kProfile));
+  EXPECT_EQ(*session_->GrantExpiry(kProfile), grant.expiry);
+  EXPECT_FALSE(
+      session_->NoteGrantClock(kProfile, grant.expiry - base::Seconds(1)));
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kIdle);
+
+  EXPECT_TRUE(session_->NoteGrantClock(kProfile, grant.expiry));
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kSignInAgain);
+  EXPECT_FALSE(
+      session_->NoteGrantClock(kProfile, grant.expiry + base::Hours(1)));
+  EXPECT_FALSE(session_->GrantExpiry(kProfile));
+  EXPECT_EQ(session_->publish_generation_for_testing(kProfile), generation);
+  EXPECT_EQ(session_->epoch_for_testing(kProfile), epoch);
+  EXPECT_EQ(session_->acquisition_state(kOtherProfile), State::kIdle);
+  const auto context =
+      base::JSONReader::ReadDict(Context(), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(context);
+  ASSERT_TRUE(context->FindString("acquisition"));
+  EXPECT_EQ(*context->FindString("acquisition"), "sign-in");
+}
+
+TEST_F(FeedFirstSessionTest, GrantClockLeavesConnectingAndUnsignedProfiles) {
+  using State = StartupSession::AcquisitionState;
+  auto grant = Envelope();
+  grant.expiry = Now() + base::Minutes(30);
+  ASSERT_TRUE(Accept(grant));
+  EXPECT_FALSE(session_->NoteGrantClock(
+      kProfile, base::Time::Now() + base::Days(4000)));
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kIdle);
+  EXPECT_FALSE(session_->GrantExpiry(kProfile));
+
+  session_->RequireNativeCustody(kProfile);
+  ASSERT_TRUE(session_->TryStartNativeAcquisition(kProfile));
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kConnecting);
+  EXPECT_FALSE(session_->NoteGrantClock(
+      kProfile, base::Time::Now() + base::Days(4000)));
+  EXPECT_EQ(session_->acquisition_state(kProfile), State::kConnecting);
+  EXPECT_FALSE(session_->GrantExpiry(kProfile));
+}
+
 TEST_F(FeedFirstSessionTest, FirstQualifyingKeyDoesNotRetireALiveAttempt) {
   using State = StartupSession::AcquisitionState;
   cipher_.key = {KeyKind::kMissing, ""};

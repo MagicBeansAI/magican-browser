@@ -217,6 +217,7 @@ void AvatarToolbarButton::AddedToWidget() {
                             weak_ptr_factory_.GetWeakPtr()));
   }
   RefreshWorkspaceIdentity();
+  ArmGrantClock();
 #endif
 }
 
@@ -337,8 +338,34 @@ void AvatarToolbarButton::ClearWorkspaceIdentity() {
   UpdateText();
 }
 
+void AvatarToolbarButton::ArmGrantClock() {
+  grant_clock_.Stop();
+  auto* browser = state_manager_.browser();
+  if (!browser || browser->IsDeleteScheduled() || !browser->GetProfile()) {
+    return;
+  }
+  const auto key = reinterpret_cast<uintptr_t>(browser->GetProfile());
+  auto& startup = magican::startup::GetStartupSession();
+  const bool changed = startup.NoteGrantClock(key, base::Time::Now());
+  if (const auto expiry = startup.GrantExpiry(key)) {
+    const auto delay = *expiry - base::Time::Now();
+    if (delay.is_positive()) {
+      grant_clock_.Start(FROM_HERE, delay, this,
+                          &AvatarToolbarButton::OnGrantClock);
+    }
+  }
+  if (changed) {
+    UpdateText();
+  }
+}
+
+void AvatarToolbarButton::OnGrantClock() {
+  ArmGrantClock();
+}
+
 void AvatarToolbarButton::OnWorkspaceAuthorityChanged(uintptr_t profile_key,
                                                       bool auth_lost) {
+  ArmGrantClock();
   const auto* browser = state_manager_.browser();
   const bool own_profile =
       profile_key == reinterpret_cast<uintptr_t>(browser->GetProfile());
