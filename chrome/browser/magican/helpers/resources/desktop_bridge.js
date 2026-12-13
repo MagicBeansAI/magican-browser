@@ -11,6 +11,27 @@
   let nextId = 0;
 
   const invoke = async (cmd, args = {}) => {
+    if (label === "draw-overlay" && cmd === "set_draw_overlay_control_regions") {
+      const rect = args.testMeRect;
+      const installId = args.testMeInstallId;
+      const matrix = document.querySelector("svg.draw-layer")?.getScreenCTM();
+      if (!rect || !matrix || typeof installId !== "string" || !installId) {
+        return native.postMessage({cmd: "set_tutor_test_me_control", args: {}});
+      }
+      // The overlay publishes SVG units. AppKit hit-tests in view points.
+      const start = matrix.transformPoint({x: rect.x, y: rect.y});
+      const end = matrix.transformPoint({
+        x: rect.x + rect.width,
+        y: rect.y + rect.height,
+      });
+      return native.postMessage({
+        cmd: "set_tutor_test_me_control",
+        args: {
+          installId,
+          rect: {x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y},
+        },
+      });
+    }
     if (cmd !== "plugin:event|listen") {
       return native.postMessage({cmd, args});
     }
