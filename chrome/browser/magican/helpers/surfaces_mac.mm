@@ -585,6 +585,7 @@ void NoteAssistMenuOpen(bool open);
                        lease:(NSString*)lease
                    emitState:
                        (const magican::helpers::SurfaceStateCallback&)emitState;
+- (BOOL)canPresentNotchInbox;
 - (void)show;
 - (void)hide;
 - (void)hideWithState:(NSString*)state;
@@ -1475,6 +1476,10 @@ void NoteAssistMenuOpen(bool open);
   const bool inside = magican::helpers::CoachCardContainsPoint(
       _coachPageRect, view_point.x, view_point.y);
   _panel.ignoresMouseEvents = !inside;
+}
+
+- (BOOL)canPresentNotchInbox {
+  return _browserPresented && _committed && !_disposed;
 }
 
 - (void)show {
@@ -3569,6 +3574,11 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     }
     NotchAnswers().Publish(std::move(inbox));
     PublishedNotchCount() = count;
+    // Retain the snapshot until an Orb can actually present it. The caller
+    // needs an explicit refusal so its notification fallback does not disappear.
+    if (!orb || ![orb canPresentNotchInbox]) {
+      return false;
+    }
     [orb updateNotchInbox:JSONValue(NotchAnswers().VisibleInbox()) ?: @[]
                     count:PublishedNotchCount()];
   }
