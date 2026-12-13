@@ -10,6 +10,7 @@
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
 #include "base/location.h"
+#include "base/memory/ref_counted.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "cc/paint/paint_flags.h"
@@ -24,6 +25,7 @@
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/color/color_provider.h"
 #include "ui/gfx/animation/animation.h"
+#include "ui/gfx/animation/animation_container.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/font.h"
 #include "ui/gfx/font_list.h"
@@ -95,6 +97,14 @@ SkColor WithOpacity(SkColor color, float opacity) {
 }
 
 }  // namespace
+
+void UseWheelHandoffClock(gfx::Animation& animation) {
+  // Views on the browser UI sequence share the clock. Each still owns its
+  // duration, driver state and interruption behavior.
+  static const base::NoDestructor<scoped_refptr<gfx::AnimationContainer>> clock(
+      base::MakeRefCounted<gfx::AnimationContainer>());
+  animation.SetContainer(clock->get());
+}
 
 int DriverLabelId(WheelDriver driver) {
   switch (driver) {
@@ -331,6 +341,7 @@ WheelChipView::WheelChipView() {
   SetCanProcessEventsWithinSubtree(false);
   GetViewAccessibility().SetIsIgnored(true);
   SetVisible(false);
+  UseWheelHandoffClock(handover_);
   handover_.SetDuration(HandoffDuration());
   // The halo keep token stays kDurHalo. Still is a pose, not a shorter loop.
   halo_.SetDuration(motion::kDurHalo);
