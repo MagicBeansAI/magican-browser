@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -16,7 +18,11 @@
 #include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/environment.h"
+#include "base/feature_list.h"
+#include "base/files/file.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/functional/function_ref.h"
@@ -31,6 +37,7 @@
 #include "base/types/expected.h"
 #include "base/unguessable_token.h"
 #include "chrome/browser/magican/apps_owner/android_authority_control.h"
+#include "chrome/browser/magican/browser_ui/vibedev_preview_frame.h"
 #include "chrome/browser/magican/apps_owner/android_bootstrap_state.h"
 #include "chrome/browser/magican/apps_owner/android_enrollment_control.h"
 #include "chrome/browser/magican/apps_owner/android_owner_status.h"
@@ -84,6 +91,7 @@
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/profiles/profile_picker.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican_features.h"
@@ -1778,8 +1786,28 @@ class VibeDevDocumentRequests
 
 DOCUMENT_USER_DATA_KEY_IMPL(VibeDevDocumentRequests);
 
+bool IsCurrentPreviewDocument(
+    content::WeakDocumentPtr document,
+    base::WeakPtr<BrowserWindowInterface> owner,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& project,
+    const GURL& source_url) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* window = frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
+  auto* contents = frame ? content::WebContents::FromRenderFrameHost(frame)
+                         : nullptr;
+  return window && contents && session && window == owner.get() &&
+         window->GetWindow() &&
+         window->GetWindow()->IsActive() &&
+         frame->GetLastCommittedURL() == source_url &&
+         window->GetTabStripModel()->GetActiveWebContents() == contents &&
+         startup::WorkspaceSessionForWindow(*window) == session &&
+         startup::IsVerifiedVibeDevTab(*contents, *session, project);
+}
+
 void ReadVerifiedVibeDevPreview(content::RenderFrameHost& frame,
                                 const base::DictValue& args,
+                                bool for_frame,
                                 SettingsReply reply) {
   auto* window = ReadyPackagedWorkspaceWindow(frame);
   auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
@@ -1816,40 +1844,58 @@ void ReadVerifiedVibeDevPreview(content::RenderFrameHost& frame,
               [](content::WeakDocumentPtr document,
                  base::WeakPtr<BrowserWindowInterface> original_window,
                  scoped_refptr<startup::WorkspaceWindowSession> session,
-                 std::string project, GURL source_url,
-                 SettingsReply reply, GURL preview) {
+                 std::string project, GURL source_url, bool for_frame,
+                 SettingsReply reply,
+                 std::optional<VerifiedVibeDevPreview> preview) {
                 auto* frame = document.AsRenderFrameHostIfValid();
-                auto* window = frame ? ReadyPackagedWorkspaceWindow(*frame)
-                                     : nullptr;
-                auto* contents =
-                    frame ? content::WebContents::FromRenderFrameHost(frame)
-                          : nullptr;
                 auto* requests =
                     frame ? VibeDevDocumentRequests::GetForCurrentDocument(frame)
                           : nullptr;
                 if (requests) {
                   requests->preview_in_flight = false;
                 }
-                if (!preview.is_valid() || !window || !contents ||
-                    window != original_window.get() || !window->GetWindow() ||
-                    !window->GetWindow()->IsActive() ||
-                    frame->GetLastCommittedURL() != source_url ||
-                    window->GetTabStripModel()->GetActiveWebContents() !=
-                        contents ||
-                    startup::WorkspaceSessionForWindow(*window) != session ||
-                    !startup::IsVerifiedVibeDevTab(*contents, *session,
-                                                      project)) {
+                if (!preview || !IsCurrentPreviewDocument(
+                                    document, original_window, session,
+                                    project, source_url)) {
                   Finish(false, std::move(reply),
                          SettingsUiError("A live preview is unavailable here"));
                   return;
                 }
-                Finish(false, std::move(reply),
-                       base::DictValue()
-                           .Set("ok", true)
-                           .Set("url", preview.spec()));
+                GURL target = preview->url;
+                if (for_frame) {
+                  auto scope_current = base::BindRepeating(
+                      &IsCurrentPreviewDocument, document, original_window,
+                      session, project, source_url);
+                  auto listener_current = base::BindRepeating(
+                      [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                         const std::string& project,
+                         const VerifiedVibeDevPreview& expected) {
+                        const auto current =
+                            ReadVibeDevLocalPreview(*session, project);
+                        return current && *current == expected;
+                      },
+                      session, project, *preview);
+                  target = browser_ui::IssueVibeDevPreviewFrame(
+                      *frame, preview->url,
+                      base::StrCat({project, "/",
+                                    preview->generation.AsLowercaseString(),
+                                    "/", base::NumberToString(preview->engine_pid)}),
+                      std::move(scope_current), std::move(listener_current));
+                }
+                if (!target.is_valid()) {
+                  Finish(false, std::move(reply),
+                         SettingsUiError("A live preview is unavailable here"));
+                  return;
+                }
+                auto result =
+                    base::DictValue().Set("ok", true).Set("url", target.spec());
+                if (for_frame) {
+                  result.Set("openUrl", preview->url.spec());
+                }
+                Finish(false, std::move(reply), std::move(result));
               },
               frame.GetWeakDocumentPtr(), window->GetWeakPtr(), session,
-              *project, source_url, std::move(reply_on_ui)))) {
+              *project, source_url, for_frame, std::move(reply_on_ui)))) {
     requests->preview_in_flight = false;
     Finish(false, std::move(unavailable),
            SettingsUiError("Preview status could not be checked"));
@@ -1954,31 +2000,86 @@ std::optional<std::string> ActiveLocalSyncProfile(
   return active->sync_profile_id;
 }
 
-bool VerifyLocalSyncMembership(
+std::optional<base::DictValue> ReadLocalSyncProfile(
     scoped_refptr<startup::WorkspaceWindowSession> session,
     const std::string& profile_id) {
   const auto reply = session->Request(
       "GET", "/api/magician/v2/settings/browser-sync", {});
   if (!reply || reply->status != 200) {
-    return false;
+    return std::nullopt;
   }
   const auto result =
       base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
   const auto* local = result ? result->FindDict("local") : nullptr;
   const auto* profiles = result ? result->FindList("profiles") : nullptr;
-  return local && local->FindBool("enabled").value_or(false) && profiles &&
-         std::ranges::any_of(*profiles, [&](const base::Value& value) {
-           const auto* profile = value.GetIfDict();
-           const auto* id = profile ? profile->FindString("id") : nullptr;
-           const auto* members = profile ? profile->FindList("members") : nullptr;
-           return id && *id == profile_id && members &&
-                  std::ranges::any_of(*members, [](const base::Value& entry) {
-                    const auto* member = entry.GetIfDict();
-                    const auto* name =
-                        member ? member->FindString("member") : nullptr;
-                    return name && *name == "local";
-                  });
-         });
+  if (!local || !local->FindBool("enabled").value_or(false) || !profiles) {
+    return std::nullopt;
+  }
+  const auto selected =
+      std::ranges::find_if(*profiles, [&](const base::Value& value) {
+        const auto* profile = value.GetIfDict();
+        const auto* id = profile ? profile->FindString("id") : nullptr;
+        const auto* members = profile ? profile->FindList("members") : nullptr;
+        return id && *id == profile_id && members &&
+               std::ranges::any_of(*members, [](const base::Value& entry) {
+                 const auto* member = entry.GetIfDict();
+                 const auto* name =
+                     member ? member->FindString("member") : nullptr;
+                 return name && *name == "local";
+               });
+      });
+  return selected == profiles->end()
+             ? std::nullopt
+             : std::optional(selected->GetDict().Clone());
+}
+
+bool VerifyLocalSyncMembership(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& profile_id) {
+  return ReadLocalSyncProfile(std::move(session), profile_id).has_value();
+}
+
+bool SetWorkspaceHistoryMemory(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& profile_id,
+    base::DictValue binding,
+    bool enabled) {
+  auto body = base::WriteJson(base::DictValue()
+                                  .Set("binding", std::move(binding))
+                                  .Set("enabled", enabled));
+  if (!body) {
+    return false;
+  }
+  auto reply = session->Request(
+      "PUT",
+      base::StrCat({"/api/magician/v2/settings/browser-sync/profiles/",
+                    profile_id, "/history-memory"}),
+      std::move(*body));
+  auto result =
+      reply && reply->status == 200
+          ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
+          : std::nullopt;
+  return result && result->FindBool("enabled") == enabled;
+}
+
+void FinishWorkspaceHistoryMemory(
+    content::WeakDocumentPtr document,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& profile_id,
+    uint64_t endpoint_generation,
+    SettingsReply reply,
+    bool applied) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
+  const bool current =
+      window && startup::WorkspaceSessionForWindow(*window) == session &&
+      sync::GetLocalSyncEndpointGeneration() == endpoint_generation &&
+      ActiveLocalSyncProfile(*window->GetProfile(), *session) == profile_id;
+  Finish(false, std::move(reply),
+         applied && current
+             ? base::DictValue().Set("ok", true)
+             : SettingsUiError(
+                   "Could not change this sign-in set's History permission."));
 }
 
 struct WorkspaceSyncType {
@@ -2104,6 +2205,7 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   const auto* type = args.FindString("type");
   const bool read = command == "workspaceSyncStatus";
   const bool write = command == "workspaceSyncSetType";
+  const bool memory_write = command == "workspaceSyncSetHistoryMemory";
   const bool open_tabs = command == "workspaceSyncOpenTabs";
   const bool show_code = command == "workspaceSyncShowCode";
   const auto enabled = args.FindBool("on");
@@ -2111,10 +2213,12 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
       kWorkspaceSyncTypes, type ? std::string_view(*type) : std::string_view(),
       &WorkspaceSyncType::name);
   if (!session || !set || *set != session->workspace().sign_in_set ||
-      (!read && !write && !open_tabs && !show_code) ||
-      args.size() != (write ? 3u : 1u) ||
+      (!read && !write && !memory_write && !open_tabs && !show_code) ||
+      args.size() != (write          ? 3u
+                      : memory_write ? 2u
+                                     : 1u) ||
       (write && (selection == std::end(kWorkspaceSyncTypes) || !enabled)) ||
-      Pending().normal >= kMaxPendingOperations) {
+      (memory_write && !enabled) || Pending().normal >= kMaxPendingOperations) {
     std::move(reply).Run(
         SettingsUiError("Open Settings in this sign-in set's workspace."));
     return;
@@ -2149,20 +2253,23 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   auto replies = base::SplitOnceCallback(std::move(reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
-          base::BindOnce(&VerifyLocalSyncMembership, session, *id),
+          base::BindOnce(&ReadLocalSyncProfile, session, *id),
           base::BindOnce(
               [](content::WeakDocumentPtr document,
                  scoped_refptr<startup::WorkspaceWindowSession> session,
                  std::string id, uint64_t endpoint_generation, bool read,
-                 bool open_tabs,
-                 base::DictValue change, SettingsReply reply, bool authorized) {
+                 bool open_tabs, std::optional<bool> memory_choice,
+                 base::DictValue change, SettingsReply reply,
+                 std::optional<base::DictValue> profile_row) {
                 --Pending().normal;
                 auto* frame = document.AsRenderFrameHostIfValid();
                 auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
-                if (!authorized || !window ||
+                if (!profile_row || !window ||
                     startup::WorkspaceSessionForWindow(*window) != session ||
-                    sync::GetLocalSyncEndpointGeneration() != endpoint_generation ||
-                    ActiveLocalSyncProfile(*window->GetProfile(), *session) != id) {
+                    sync::GetLocalSyncEndpointGeneration() !=
+                        endpoint_generation ||
+                    ActiveLocalSyncProfile(*window->GetProfile(), *session) !=
+                        id) {
                   std::move(reply).Run(SettingsUiError(
                       "This sign-in set's sync profile could not be verified."));
                   return;
@@ -2180,6 +2287,40 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                                   : syncer::DataTypeSet(),
                     unlocked,
                     prefs.GetBoolean(syncer::prefs::kMagicanSyncHistory));
+                const bool memory_supported =
+                    profile_row->FindBool("history_memory_supported")
+                        .value_or(false);
+                if (memory_choice) {
+                  const auto* binding =
+                      profile_row->FindDict("sign_in_binding");
+                  const auto* binding_set =
+                      binding ? binding->FindString("sign_in_set") : nullptr;
+                  if (!memory_supported || !binding_set ||
+                      *binding_set != session->workspace().sign_in_set ||
+                      (*memory_choice && !history.enabled)) {
+                    std::move(reply).Run(
+                        SettingsUiError("Encrypted History memory is "
+                                        "unavailable for this sign-in set."));
+                    return;
+                  }
+                  auto [task_reply, refused_reply] =
+                      base::SplitOnceCallback(std::move(reply));
+                  ++Pending().normal;
+                  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+                          FROM_HERE,
+                          {base::MayBlock(), base::WithBaseSyncPrimitives()},
+                          base::BindOnce(&SetWorkspaceHistoryMemory, session,
+                                         id, binding->Clone(), *memory_choice),
+                          base::BindOnce(&FinishWorkspaceHistoryMemory,
+                                         document, session, id,
+                                         endpoint_generation,
+                                         std::move(task_reply)))) {
+                    Finish(false, std::move(refused_reply),
+                           SettingsUiError("Could not change this sign-in "
+                                           "set's History permission."));
+                  }
+                  return;
+                }
                 if (read) {
                   base::ListValue supported;
                   base::ListValue enabled;
@@ -2193,15 +2334,19 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                       enabled.Append(type.name);
                     }
                   }
-                  std::move(reply).Run(base::DictValue()
-                                           .Set("ok", true)
-                                           .Set("set", session->workspace().sign_in_set)
-                                           .Set("supported", std::move(supported))
-                                           .Set("enabled", std::move(enabled))
-                                           .Set("locked", !unlocked)
-                                           .Set("preferencesOnly", true)
-                                           .Set("historyIntoMemory", false)
-                                           .Set("historyIntoMemorySupported", false));
+                  std::move(reply).Run(
+                      base::DictValue()
+                          .Set("ok", true)
+                          .Set("set", session->workspace().sign_in_set)
+                          .Set("supported", std::move(supported))
+                          .Set("enabled", std::move(enabled))
+                          .Set("locked", !unlocked)
+                          .Set("preferencesOnly", true)
+                          .Set("historyIntoMemory",
+                               memory_supported &&
+                                   profile_row->FindBool("history_into_memory")
+                                       .value_or(false))
+                          .Set("historyIntoMemorySupported", memory_supported));
                   return;
                 }
                 if (const auto history_enabled = change.FindBool("history")) {
@@ -2230,7 +2375,8 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                                           std::move(change), std::move(reply));
               },
               frame.GetWeakDocumentPtr(), session, *id, endpoint_generation,
-              read, open_tabs, std::move(change), std::move(replies.first)))) {
+              read, open_tabs, memory_write ? enabled : std::nullopt,
+              std::move(change), std::move(replies.first)))) {
     --Pending().normal;
     std::move(replies.second)
         .Run(SettingsUiError("Local sync status could not be checked. Refresh "
@@ -2338,6 +2484,105 @@ bool IsServerSettingsUrl(const GURL& url) {
          (url.path() == "/settings" || url.path() == "/settings/");
 }
 
+bool IsPackagedVoiceSettingsFrame(content::RenderFrameHost& frame) {
+  const GURL& url = frame.GetLastCommittedURL();
+  return IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+         chrome::IsPackagedMagicanUiUrl(url) &&
+         frame.GetLastCommittedOrigin().IsSameOriginWith(url) &&
+         (url.path() == "/settings/voice" || url.path() == "/settings/voice/");
+}
+
+namespace {
+
+base::DictValue ReadWakeModelInventory() {
+  const base::FilePath model = helpers::Supervisor::PackagedWakeModelDirectory();
+  if (model.empty()) {
+    return SettingsUiError("Wake model inventory unavailable");
+  }
+  // The directory and its browser-owned ancestors are from the packaged
+  // helper path. Refuse linked assets instead of counting another directory.
+  for (base::FilePath parent = model; parent != parent.DirName();
+       parent = parent.DirName()) {
+    if (base::IsLink(parent)) {
+      return SettingsUiError("Wake model inventory unavailable");
+    }
+  }
+  if (!base::PathExists(model)) {
+    return base::DictValue().Set("ok", true).Set("installed", false);
+  }
+
+  const base::FilePath acoustic_model = model.Append("am").Append("final.mdl");
+  const base::FilePath model_config = model.Append("conf").Append("model.conf");
+  bool has_acoustic_model = false;
+  bool has_model_config = false;
+  constexpr size_t kMaxEntries = 2048;
+  constexpr int64_t kMaxBytes = 1024 * 1024 * 1024;
+  base::FileEnumerator entries(
+      model, true,
+      base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES |
+          base::FileEnumerator::SHOW_SYM_LINKS,
+      base::FilePath::StringType(), base::FileEnumerator::FolderSearchPolicy::ALL,
+      base::FileEnumerator::ErrorPolicy::STOP_ENUMERATION);
+  size_t count = 0;
+  int64_t bytes = 0;
+  for (base::FilePath item = entries.Next(); !item.empty();
+       item = entries.Next()) {
+    const auto info = entries.GetInfo();
+    if (++count > kMaxEntries || S_ISLNK(info.stat().st_mode)) {
+      return SettingsUiError("Wake model inventory unavailable");
+    }
+    if (info.IsDirectory()) {
+      continue;
+    }
+    const int64_t size = info.GetSize();
+    if (!S_ISREG(info.stat().st_mode) || size < 0 || size > kMaxBytes - bytes) {
+      return SettingsUiError("Wake model inventory unavailable");
+    }
+    bytes += size;
+    has_acoustic_model |= item == acoustic_model && size > 0;
+    has_model_config |= item == model_config && size > 0;
+  }
+  if (entries.GetError() != base::File::FILE_OK) {
+    return SettingsUiError("Wake model inventory unavailable");
+  }
+  if (!has_acoustic_model || !has_model_config) {
+    return base::DictValue().Set("ok", true).Set("installed", false);
+  }
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("installed", true)
+      .Set("bytes", static_cast<double>(bytes));
+}
+
+void ReadVoiceSettingsInventory(content::RenderFrameHost& frame,
+                                base::DictValue args,
+                                SettingsReply reply) {
+  if (!IsPackagedVoiceSettingsFrame(frame) || !args.empty() ||
+      Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(SettingsUiError(kUnavailable));
+    return;
+  }
+  ++Pending().normal;
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&ReadWakeModelInventory),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document, SettingsReply reply,
+                 base::DictValue result) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                if (!frame || !IsPackagedVoiceSettingsFrame(*frame)) {
+                  result = SettingsUiError(kUnavailable);
+                }
+                Finish(false, std::move(reply), std::move(result));
+              },
+              frame.GetWeakDocumentPtr(), std::move(replies.first)))) {
+    Finish(false, std::move(replies.second), SettingsUiError(kUnavailable));
+  }
+}
+
+}  // namespace
+
 void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
                                base::OnceCallback<void(bool)> reply) {
   if (composer::IsLoomConversationHost(frame) ||
@@ -2423,6 +2668,9 @@ std::optional<SettingsSurface> GetSettingsSurface(
   if (PackagedWorkspaceWindow(frame)) {
     return SettingsSurface::kWorkspace;
   }
+  if (IsPackagedVoiceSettingsFrame(frame)) {
+    return SettingsSurface::kVoiceSettings;
+  }
   if (startup::IsVibeDevTerminalDocument(frame)) {
     return SettingsSurface::kVibeDevTerminal;
   }
@@ -2456,6 +2704,33 @@ std::optional<SettingsSurface> GetSettingsSurface(
              : std::nullopt;
 }
 
+bool CanRecoverChromiumProfile(content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) ||
+      !frame.GetWebUI() || frame.IsErrorDocument() ||
+      frame.GetParentOrOuterDocument() ||
+      !chrome::IsPackagedMagicanUiUrl(url) ||
+      (url.path() != "/settings" && url.path() != "/settings/")) {
+    return false;
+  }
+  auto* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
+  if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord() ||
+      profile->IsEnterpriseIsolatedModeProfile() || profile->ShutdownStarted()) {
+    return false;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* collection = GlobalBrowserCollection::GetInstance();
+  auto* window = collection && contents
+                     ? collection->FindBrowserWithTab(contents)
+                     : nullptr;
+  return window && !window->IsDeleteScheduled() &&
+         window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+         window->GetProfile() == profile && window->GetTabStripModel() &&
+         window->GetTabStripModel()->GetActiveWebContents() == contents &&
+         window->GetWindow() && window->GetWindow()->IsActive() &&
+         !contents->GetController().GetPendingEntry();
+}
+
 base::DictValue SettingsUiError(std::string_view error) {
   return base::DictValue().Set("ok", false).Set("error", error);
 }
@@ -2464,6 +2739,10 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
                           std::string_view name,
                           base::DictValue args,
                           SettingsReply reply) {
+  if (name == "getWakeModelInventory") {
+    ReadVoiceSettingsInventory(frame, std::move(args), std::move(reply));
+    return;
+  }
   if (name == "workspaceMetadataChanged") {
     const auto& url = frame.GetLastCommittedURL();
     const auto* workspace = args.FindString("workspace");
@@ -2501,12 +2780,33 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     return;
   }
   const auto surface = GetSettingsSurface(frame);
-  if (!surface) {
+  if (!surface || *surface == SettingsSurface::kVoiceSettings) {
     std::move(reply).Run(SettingsUiError(kUnavailable));
     return;
   }
-  if (name == "readVibeDevLocalPreview") {
-    ReadVerifiedVibeDevPreview(frame, args, std::move(reply));
+  if (name == "profileRecoveryAvailable" || name == "openProfileRecovery") {
+    if (!args.empty()) {
+      std::move(reply).Run(SettingsUiError(kBadArguments));
+      return;
+    }
+    const bool available = CanRecoverChromiumProfile(frame);
+    if (name == "profileRecoveryAvailable") {
+      std::move(reply).Run(
+          base::DictValue().Set("ok", true).Set("available", available));
+      return;
+    }
+    if (!available || !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(SettingsUiError("Profile recovery is unavailable"));
+      return;
+    }
+    ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
+        ProfilePicker::EntryPoint::kProfileMenuManageProfiles));
+    std::move(reply).Run(base::DictValue().Set("ok", true));
+    return;
+  }
+  if (name == "readVibeDevLocalPreview" || name == "readVibeDevPreviewFrame") {
+    ReadVerifiedVibeDevPreview(frame, args, name == "readVibeDevPreviewFrame",
+                               std::move(reply));
     return;
   }
   if (name == "vibeTerminalFocus") {

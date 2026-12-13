@@ -617,7 +617,14 @@ HistorySyncBridge::ApplyIncrementalSyncChanges(
           // Nothing further to be done here.
         } else {
           // Updating didn't work, so actually add the data instead.
-          if (!AddEntityInBackend(&id_remapper, specifics)) {
+          const syncer::EntityData& data = entity_change->data();
+          std::optional<EncryptedHistoryVersion> version;
+          if (data.encrypted_history_version) {
+            version = EncryptedHistoryVersion{data.id,
+                                              *data.encrypted_history_version};
+          }
+          if (!AddEntityInBackend(&id_remapper, specifics,
+                                  std::move(version))) {
             // Something went wrong.
             RecordDatabaseError(SyncHistoryDatabaseError::
                                     kApplyIncrementalSyncChangesAddSyncedVisit);
@@ -1127,7 +1134,8 @@ GURL HistorySyncBridge::GetURLForVisit(VisitID visit_id) {
 
 bool HistorySyncBridge::AddEntityInBackend(
     VisitIDRemapper* id_remapper,
-    const sync_pb::HistorySpecifics& specifics) {
+    const sync_pb::HistorySpecifics& specifics,
+    std::optional<EncryptedHistoryVersion> version) {
   // Add all the visits in the redirect chain.
   VisitID referring_visit_id = 0;
   for (int i = 0; i < specifics.redirect_entries_size(); i++) {
@@ -1148,7 +1156,9 @@ bool HistorySyncBridge::AddEntityInBackend(
         GURL(specifics.redirect_entries(i).url()),
         base::UTF8ToUTF16(specifics.redirect_entries(i).title()),
         specifics.redirect_entries(i).hidden(), visit_row, context_annotations,
-        content_annotations);
+        content_annotations,
+        i == specifics.redirect_entries_size() - 1 ? std::move(version)
+                                                   : std::nullopt);
     if (added_visit_id == 0) {
       // Visit failed to be added to the DB - unclear if/how this can happen.
       return false;

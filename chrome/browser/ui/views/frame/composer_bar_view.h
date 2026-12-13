@@ -45,6 +45,7 @@ class ComposerBarView : public views::WebView,
   void Load();
   bool SendFocus(mojom::ComposerFocusReason reason);
   bool SendGlance(uint32_t idea);
+  void SetRunsAttention(bool active);
   bool is_go() const { return mode_ == mojom::ComposerMode::kGo; }
   bool shows_identity_above() const {
     return mode_ == mojom::ComposerMode::kDo ||

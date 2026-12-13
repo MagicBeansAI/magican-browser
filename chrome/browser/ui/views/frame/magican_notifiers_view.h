@@ -87,6 +87,10 @@ class MagicanNotifiersView : public views::WebView,
                    uint32_t revision,
                    std::string_view path);
   bool CanBind(const content::RenderFrameHost& frame) const;
+  void SetRunsAttentionCallback(base::RepeatingCallback<void(bool)> callback);
+  bool SetRunsAttention(const content::RenderFrameHost& frame,
+                        uint32_t revision,
+                        bool active);
   bool profile_publishers_allowed() const {
     return profile_publishers_allowed_ && !startup_publishers_suspended_;
   }
@@ -153,6 +157,7 @@ class MagicanNotifiersView : public views::WebView,
   base::RepeatingCallback<bool()> open_page_info_;
   base::RepeatingCallback<content::WebContents*()> page_context_source_;
   base::RepeatingCallback<bool(const GURL&)> open_app_path_;
+  base::RepeatingCallback<void(bool)> runs_attention_;
   base::RepeatingClosureList geometry_observers_;
   base::RepeatingCallbackList<void(mojom::NotifiersCommand, int, uint32_t,
                                    const std::string&)>

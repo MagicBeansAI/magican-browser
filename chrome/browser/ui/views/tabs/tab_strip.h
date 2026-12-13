@@ -133,6 +133,7 @@ class TabStrip : public views::View,
     int index;
     tabs::TabHandle handle;
     bool is_pinned;
+    bool magican_arrival = false;
   };
   void AddTabsAt(const std::vector<AddTabData>& tabs_data);
 

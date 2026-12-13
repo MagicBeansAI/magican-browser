@@ -1330,6 +1330,11 @@ enum class VisitContextEphemerality {
 // Information associated with a new visit that is added to History.
 // VisitedURLInfo
 // ----------------------------------------------------------------
+struct EncryptedHistoryVersion {
+  std::string entity_id;
+  int64_t version;
+};
+
 struct VisitedURLInfo {
   VisitedURLInfo();
   VisitedURLInfo(URLRow url_row,
@@ -1349,6 +1354,9 @@ struct VisitedURLInfo {
   // Contains the unique navigation id from `content::NavigationHandle` and is
   // populated only during local visits.
   std::optional<int64_t> local_navigation_id;
+  // Present on the new landing visit from a decrypted sync record. Used to
+  // check its exact version with the hub; it does not identify the sender.
+  std::optional<EncryptedHistoryVersion> encrypted_sync_version;
 };
 
 // Marshalling structure for AddPage.

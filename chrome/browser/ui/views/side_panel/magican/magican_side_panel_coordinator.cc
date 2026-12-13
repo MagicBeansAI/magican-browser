@@ -806,11 +806,11 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
       }
       if (!ear_status_subscription_) {
         ear_status_subscription_ = service->AddListener(base::BindRepeating(
-            &MagicanSidePanelCoordinator::PublishEverydayMagicEarStatus,
+            &MagicanSidePanelCoordinator::PublishPackagedPanelState,
             weak_factory_.GetWeakPtr()));
       }
-      PublishEverydayMagicEarStatus();
     }
+    PublishPackagedPanelState();
   }
   if (ThreadBindingEnabled() && navigation_handle->HasCommitted()) {
     UpdateThreadDocument(*navigation_handle);
@@ -1036,15 +1036,11 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
       view && view->FocusComposerCommand()) {
     return;
   }
-  if (chrome::IsPackagedMagicanUiUrl(GetUiOrigin()) &&
-      base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar)) {
-    // Keep search reachable while the floor is loading or hidden without
-    // reopening the old right-panel workspace palette.
-    NavigateParams params(browser_, chrome::PublicMagicanAppUrl(SearchUrl()),
-                          ui::PAGE_TRANSITION_LINK);
-    params.disposition = WindowOpenDisposition::kNewForegroundTab;
-    params.user_gesture = true;
-    ::Navigate(&params);
+  if (UsesFloorChat()) {
+    if (auto* toasts = ToastController::From(browser_)) {
+      toasts->MaybeShowToast(
+          ToastParams(ToastId::kMagicanCommandSearchUnavailable));
+    }
     return;
   }
 #endif
@@ -1057,7 +1053,7 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-void MagicanSidePanelCoordinator::PublishEverydayMagicEarStatus() {
+void MagicanSidePanelCoordinator::PublishPackagedPanelState() {
   auto* contents = web_contents();
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
   auto* profile = browser_->GetProfile();
@@ -1075,9 +1071,14 @@ void MagicanSidePanelCoordinator::PublishEverydayMagicEarStatus() {
   const bool enabled = service && magican::everyday_magic::IsEnabled(profile);
   const std::string count =
       base::NumberToString(enabled ? service->EarUnread() : 0);
-  std::string attributes = "root.dataset.emEarAvailable = '" +
-                           std::string(enabled ? "true" : "false") +
-                           "'; root.dataset.emEarUnread = '" + count + "';";
+  // Use the same policy as the panel navigation throttle. Chat routes
+  // remain available to the legacy panel when the floor is switched off.
+  std::string attributes =
+      "root.dataset.floorOwnsChat = '" +
+      std::string(UsesFloorChat() ? "true" : "false") +
+      "'; root.dataset.emEarAvailable = '" +
+      std::string(enabled ? "true" : "false") +
+      "'; root.dataset.emEarUnread = '" + count + "';";
   if (ear && service) {
     attributes +=
         "root.dataset.emSelectionLoudness = '" +

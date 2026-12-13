@@ -99,4 +99,13 @@ interface MagicanFeedFirst {
   // Return to the signed-out stage in this same welcome tab. No navigation.
   // The page shows the stage again even when this returns false.
   ReturnToWelcomeStage() => (bool returned);
+
+  // A separate enqueue so an ordinary or pre-sign-in request cannot gain a
+  // Dev project. The browser consumes activation in the current Feed.
+  [Sync]
+  QueueEnqueueDev(string text,
+                  string project_id,
+                  string authority,
+                  string principal,
+                  string workspace) => (bool accepted);
 };

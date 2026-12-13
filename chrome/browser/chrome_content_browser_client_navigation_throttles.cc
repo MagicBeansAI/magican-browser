@@ -679,6 +679,7 @@ void CreateAndAddChromeThrottlesForNavigation(
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican::browser_ui::MaybeAddEverydayMagicSelectionThrottle(registry);
+  magican::browser_ui::MaybeAddVibeDevPreviewFrameThrottle(registry);
   // Magican: a window a tab-less lane page opened into another jar never
   // loads (P5-tabless X1 C-2).
   magican::automation::MaybeAddLanePopupNavigationThrottle(registry);
@@ -732,6 +733,7 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican::browser_ui::MaybeAddEverydayMagicSelectionThrottle(registry);
+  magican::browser_ui::MaybeAddVibeDevPreviewFrameThrottle(registry);
   magican::automation::MaybeAddLanePopupNavigationThrottle(registry);
 #endif
 

@@ -972,6 +972,23 @@ bool BrowserAutomationHost::KeepWheelHeldTab(TabKey tab) const {
   return wheel_controller_ && wheel_controller_->HasUserHold(tab);
 }
 
+bool BrowserAutomationHost::IsUserDrivingLane(
+    const std::string& lane,
+    std::string_view execution_id) const {
+  if (!wheel_controller_ || !HasControlConnection() || IsTablessLane(lane)) {
+    return false;
+  }
+  const auto tabs = registry_.OwnedTabs(lane);
+  if (tabs.size() != 1) {
+    return false;
+  }
+  const TabKey tab = tabs.front();
+  // An actual hold on the visible tab, in the exact running Wheel epoch.
+  // A generic paused status, sign-in handoff, or pending Resume is not a hold.
+  return IsTabVisible(tab) && wheel_controller_->HasUserHold(tab) &&
+         wheel_controller_->CanRequestResume(tab, lane, execution_id);
+}
+
 bool BrowserAutomationHost::AcceptsLaneStatus(const LaneStatus& status) const {
   return !wheel_controller_ || wheel_controller_->AcceptsStatus(status);
 }

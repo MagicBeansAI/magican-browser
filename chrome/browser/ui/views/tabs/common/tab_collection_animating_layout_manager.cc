@@ -5,17 +5,20 @@
 #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 #include "base/auto_reset.h"
 #include "base/check_deref.h"
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "third_party/abseil-cpp/absl/container/inlined_vector.h"
 #include "ui/base/class_property.h"
 #include "ui/compositor/layer.h"
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/animation/tween.h"
+#include "ui/gfx/geometry/transform.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
@@ -37,6 +40,18 @@ namespace {
 // to allow them to animate-out. This property is used to ensure these views
 // are removed from the View tree once they are no longer required.
 DEFINE_UI_CLASS_PROPERTY_KEY(bool, kPendingDeletion, false)
+
+DEFINE_UI_CLASS_PROPERTY_KEY(bool, kMagicanArrival, false)
+
+void CancelMagicanArrival(views::View& child) {
+  if (!child.GetProperty(kMagicanArrival)) {
+    return;
+  }
+  child.ClearProperty(kMagicanArrival);
+  if (child.layer()) {
+    child.layer()->SetTransform(gfx::Transform());
+  }
+}
 
 // Stores the bounds in screen coordinates of the associated View prior to being
 // removed from its host TabCollectionNode. Used for collection move animations.
@@ -95,11 +110,40 @@ bool TabCollectionAnimatingLayoutManager::Delegate::ShouldAnimateLayout() {
 }
 
 TabCollectionAnimatingLayoutManager::AnimationCoordinator::AnimationCoordinator(
-    views::View& view)
-    : views::AnimationDelegateViews(&view) {
-  animation_.SetSlideDuration(
-      gfx::Animation::RichAnimationDuration(base::Milliseconds(200)));
+    views::View& view,
+    base::RepeatingCallback<base::TimeDelta()> duration)
+    : views::AnimationDelegateViews(&view), duration_(std::move(duration)) {
   animation_.SetTweenType(gfx::Tween::EASE_IN_OUT);
+}
+
+bool TabCollectionAnimatingLayoutManager::AnimationCoordinator::ShouldSnap()
+    const {
+  return duration_ && GetDuration().is_zero();
+}
+
+bool TabCollectionAnimatingLayoutManager::AnimationCoordinator::
+    SupportsMagicanArrival() const {
+  return duration_ && !ShouldSnap();
+}
+
+float TabCollectionAnimatingLayoutManager::AnimationCoordinator::
+    MagicanArrivalOffset(double progress) const {
+  const auto duration = GetDuration();
+  if (duration.is_zero()) {
+    return 0.0f;
+  }
+  // The host supplies kDurBase for Full and kDurQuick for Calm.
+  const double settled = duration == magican::motion::kDurBase
+                             ? magican::motion::SpringPop(progress)
+                             : progress;
+  return static_cast<float>(magican::motion::kRisePremium * (1.0 - settled));
+}
+
+base::TimeDelta
+TabCollectionAnimatingLayoutManager::AnimationCoordinator::GetDuration() const {
+  return duration_ ? duration_.Run()
+                   : gfx::Animation::RichAnimationDuration(
+                         base::Milliseconds(200));
 }
 
 TabCollectionAnimatingLayoutManager::AnimationCoordinator::
@@ -153,8 +197,7 @@ void TabCollectionAnimatingLayoutManager::AnimationCoordinator::
       }
     }
     animation_.Reset(0.0);
-    animation_.SetSlideDuration(
-        gfx::Animation::RichAnimationDuration(base::Milliseconds(200)));
+    animation_.SetSlideDuration(GetDuration());
     animation_.Show();
   } else {
     // We are still early in the animation. Simply update the starting offset
@@ -197,6 +240,12 @@ TabCollectionAnimatingLayoutManager::AnimationCoordinator::GetCurrentProgress()
 
 void TabCollectionAnimatingLayoutManager::AnimationCoordinator::
     AnimationProgressed(const gfx::Animation* animation) {
+  // The saved motion preference may change while a shared layout is moving.
+  // End through the normal completion path so every manager settles together.
+  if (ShouldSnap()) {
+    animation_.End();
+    return;
+  }
   if (current_offset_ == animation->GetCurrentValue()) {
     return;
   }
@@ -254,9 +303,21 @@ TabCollectionAnimatingLayoutManager::~TabCollectionAnimatingLayoutManager() {
 
 bool TabCollectionAnimatingLayoutManager::OnViewAdded(views::View* host,
                                                       views::View* view) {
+  if (view->GetProperty(kMagicanArrival) &&
+      animation_coordinator_->SupportsMagicanArrival() && !view->layer() &&
+      host->GetWidget() && host->GetWidget()->IsVisible() &&
+      !delegate_->IsViewDragging(*view)) {
+    view->SetPaintToLayer();
+    view->layer()->SetFillsBoundsOpaquely(false);
+    view->layer()->SetTransform(gfx::Transform::MakeTranslation(
+        0.0f, magican::motion::kRisePremium));
+    return LayoutManagerBase::OnViewAdded(host, view);
+  }
+  view->ClearProperty(kMagicanArrival);
   // Do not attempt to animate opacity for views reparented from another
   // collection.
-  if (!view->GetProperty(kPreviousCollectionBounds) &&
+  if (!animation_coordinator_->ShouldSnap() &&
+      !view->GetProperty(kPreviousCollectionBounds) &&
       !delegate_->IsViewDragging(*view) &&
       delegate_->ShouldAnimateOpacityForAddAndRemove(*view)) {
     // Added views should animate opacity from invisible to fully opaque.
@@ -378,6 +439,12 @@ void TabCollectionAnimatingLayoutManager::InvalidateHostForAnimation() {
       &GetTopLevelAnimatingLayoutManager(this)->suppress_recalculate_target_,
       true);
   InvalidateHost(/*mark_layouts_changed=*/false);
+}
+
+// static.
+void TabCollectionAnimatingLayoutManager::MarkMagicanArrival(
+    views::View& child) {
+  child.SetProperty(kMagicanArrival, true);
 }
 
 // static.
@@ -600,7 +667,7 @@ bool TabCollectionAnimatingLayoutManager::RecalculateTarget() {
       is_animating_ && animation_coordinator_->current_offset() ==
                            animation_coordinator_->starting_offset();
   if ((!delegate_->ShouldAnimateLayout() && !started_in_current_turn) ||
-      cross_axis_changed) {
+      animation_coordinator_->ShouldSnap() || cross_axis_changed) {
     current_layout_ = new_target;
     SetStartingLayout(new_target);
     SetTargetLayout(new_target);
@@ -638,8 +705,10 @@ void TabCollectionAnimatingLayoutManager::AnimateAndDestroyChildView(
   child_view->SetCanProcessEventsWithinSubtree(false);
   child_view->SetFocusBehavior(views::View::FocusBehavior::NEVER);
   child_view->SetProperty(kPendingDeletion, true);
+  CancelMagicanArrival(*child_view);
 
-  if (delegate_->ShouldAnimateOpacityForAddAndRemove(*child_view)) {
+  if (!animation_coordinator_->ShouldSnap() &&
+      delegate_->ShouldAnimateOpacityForAddAndRemove(*child_view)) {
     // Removed views should animate opacity from fully opaque to invisible.
     child_view->SetPaintToLayer();
     child_view->layer()->SetFillsBoundsOpaquely(false);
@@ -762,7 +831,20 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
     if (target_it != target_view_layout_map_.end()) {
       views::ChildLayout interpolated_child = target_it->second;
 
-      if (delegate_->IsViewDragging(*child_view)) {
+      const bool dragging = delegate_->IsViewDragging(*child_view);
+      bool arriving = child_view->GetProperty(kMagicanArrival);
+      if (arriving && (dragging || start_view_layout_map_.contains(child_view))) {
+        CancelMagicanArrival(*child_view);
+        arriving = false;
+      }
+      if (arriving) {
+        // Keep the tab at full opacity and move only its layer. Logical
+        // bounds and neighbouring tabs still use the ordinary layout.
+        if (child_view->layer()) {
+          child_view->layer()->SetTransform(gfx::Transform::MakeTranslation(
+              0.0f, animation_coordinator_->MagicanArrivalOffset(value)));
+        }
+      } else if (dragging) {
         // Always use the target bounds for dragging views. The drag target
         // should handle layout and animations as needed.
         // In the case a drag starts on a view mid-animation ensure it snaps to
@@ -1094,6 +1176,7 @@ void TabCollectionAnimatingLayoutManager::ClearViewAnimationMetadataForView(
   }
   view->ClearProperty(kPreviousCollectionBounds);
   view->ClearProperty(kSourceLayoutInfo);
+  view->ClearProperty(kMagicanArrival);
 }
 
 bool TabCollectionAnimatingLayoutManager::IsVerticalOrWrappingVertically()

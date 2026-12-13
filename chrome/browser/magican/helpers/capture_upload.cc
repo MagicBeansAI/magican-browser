@@ -8,9 +8,16 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/location.h"
+#include "base/numerics/byte_conversions.h"
 #include "base/uuid.h"
+#include "chrome/browser/magican/menus/visible_tab_capture.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/gfx/codec/jpeg_codec.h"
+#include "ui/gfx/codec/png_codec.h"
 
 namespace magican::helpers {
 namespace {
@@ -30,6 +37,47 @@ void PostScreenCaptureResult(DesktopDutyQueue& queue, std::string id,
   }
   queue.Push({"desktop.screen_capture_present", std::move(body),
               base::TimeTicks::Now() + base::Seconds(3), {}});
+}
+
+DesktopRouteReply RegionPreviewUnavailable() {
+  return {503, base::DictValue().Set("error", "screen_preview_unavailable")};
+}
+
+void CompleteRegionPreview(scoped_refptr<DesktopDutyQueue> queue,
+                           std::string encoded,
+                           DesktopRouteCallback reply) {
+  std::string bytes;
+  if (!queue->connected() || !base::Base64Decode(encoded, &bytes) ||
+      bytes.size() < 24 || bytes.size() > kCaptureMaxBytes ||
+      bytes.compare(0, 8, "\x89PNG\r\n\x1a\n", 8) != 0 ||
+      bytes.compare(12, 4, "IHDR") != 0) {
+    std::move(reply).Run(RegionPreviewUnavailable());
+    return;
+  }
+  // The signed helper bounds its capture to a 900 px long edge. Check the
+  // declared PNG size before allocating a bitmap, even on the trusted pipe.
+  const auto png = base::as_byte_span(bytes);
+  const uint32_t width = base::U32FromBigEndian(png.subspan<16, 4>());
+  const uint32_t height = base::U32FromBigEndian(png.subspan<20, 4>());
+  if (!width || !height || width > 900 || height > 900) {
+    std::move(reply).Run(RegionPreviewUnavailable());
+    return;
+  }
+  const SkBitmap bitmap = gfx::PNGCodec::Decode(png);
+  if (bitmap.drawsNothing()) {
+    std::move(reply).Run(RegionPreviewUnavailable());
+    return;
+  }
+  const auto jpeg = gfx::JPEGCodec::Encode(bitmap, 75);
+  if (!jpeg || jpeg->empty() || jpeg->size() > menus::kVisibleTabJpegMaxBytes ||
+      !queue->connected()) {
+    std::move(reply).Run(RegionPreviewUnavailable());
+    return;
+  }
+  std::move(reply).Run({200, base::DictValue()
+                                 .Set("data", base::Base64Encode(*jpeg))
+                                 .Set("width", bitmap.width())
+                                 .Set("height", bitmap.height())});
 }
 
 void Complete(scoped_refptr<DesktopDutyQueue> queue,
@@ -76,9 +124,26 @@ CaptureUpload::CaptureUpload(scoped_refptr<DesktopDutyQueue> queue,
       lease_(std::move(lease)),
       staging_runner_(std::move(staging_runner)) {}
 
-CaptureUpload::~CaptureUpload() = default;
+CaptureUpload::~CaptureUpload() {
+  RefuseRegionPreview();
+}
 
-void CaptureUpload::ArmScreenCapture(std::string id) {
+void CaptureUpload::RefuseRegionPreview() {
+  authorize_region_.Reset();
+  region_selected_ = false;
+  region_admitted_ = false;
+  if (region_preview_) {
+    std::move(region_preview_).Run(RegionPreviewUnavailable());
+  }
+}
+
+void CaptureUpload::ArmScreenCapture(
+    std::string id,
+    DesktopRouteCallback region_preview,
+    base::RepeatingCallback<bool()> authorize_region) {
+  RefuseRegionPreview();
+  region_preview_ = std::move(region_preview);
+  authorize_region_ = std::move(authorize_region);
   screen_id_ = std::move(id);
   screen_deadline_ = base::TimeTicks::Now() + base::Minutes(2);
   screen_settled_ = false;
@@ -89,12 +154,44 @@ void CaptureUpload::ArmScreenCapture(std::string id) {
   }
 }
 
+std::optional<CaptureUpload::RegionDecision>
+CaptureUpload::NextRegionDecision() {
+  if (!region_preview_) {
+    return std::nullopt;
+  }
+  if (!authorize_region_ || !authorize_region_.Run() ||
+      base::TimeTicks::Now() >= screen_deadline_) {
+    RegionDecision decision{std::exchange(screen_id_, {}), false};
+    if (presenting_) {
+      id_.clear();
+      base64_.clear();
+      metadata_.clear();
+    }
+    RefuseRegionPreview();
+    return decision;
+  }
+  if (region_selected_ && !region_admitted_) {
+    region_admitted_ = true;
+    return RegionDecision{screen_id_, true};
+  }
+  return std::nullopt;
+}
+
+void CaptureUpload::OnRegionSelected(const base::DictValue& payload) {
+  const auto* id = payload.FindString("capture_id");
+  const auto* lease = payload.FindString("lease");
+  if (region_preview_ && id && *id == screen_id_ && lease && *lease == lease_) {
+    region_selected_ = true;
+  }
+}
+
 bool CaptureUpload::TakeScreenCaptureResult(std::string_view id) {
   if (id.empty() || id != screen_id_ ||
       base::TimeTicks::Now() >= screen_deadline_) {
     return false;
   }
   screen_id_.clear();
+  RefuseRegionPreview();
   return true;
 }
 
@@ -108,11 +205,21 @@ void CaptureUpload::OnScreenCaptureFailure(const base::DictValue& payload) {
     return;
   }
   screen_settled_ = true;
+  if (region_preview_) {
+    screen_id_.clear();
+    if (presenting_) {
+      id_.clear();
+      base64_.clear();
+      metadata_.clear();
+    }
+    RefuseRegionPreview();
+    return;
+  }
   PostScreenCaptureResult(*queue_, *id, lease_, std::nullopt, *error);
 }
 
 void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
-  if (!queue_ || !stage_) {
+  if (!queue_ || (!stage_ && !(present && region_preview_))) {
     return;
   }
   const auto* lease = payload.FindString("lease");
@@ -131,7 +238,9 @@ void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
 
   const auto now = base::TimeTicks::Now();
   if (present &&
-      (*id != screen_id_ || screen_settled_ || now >= screen_deadline_)) {
+      (*id != screen_id_ || screen_settled_ || now >= screen_deadline_ ||
+       (region_preview_ && (!region_admitted_ || !authorize_region_ ||
+                            !authorize_region_.Run())))) {
     return;
   }
   if (!id_.empty() && now >= expires_) {
@@ -167,6 +276,20 @@ void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
   completed_id_ = id_;
   if (present) {
     screen_settled_ = true;
+  }
+  if (present && region_preview_) {
+    screen_id_.clear();
+    id_.clear();
+    metadata_.clear();
+    auto [render, refuse] = base::SplitOnceCallback(std::move(region_preview_));
+    RefuseRegionPreview();
+    if (!staging_runner_->PostTask(
+            FROM_HERE,
+            base::BindOnce(&CompleteRegionPreview, queue_,
+                           std::exchange(base64_, {}), std::move(render)))) {
+      std::move(refuse).Run(RegionPreviewUnavailable());
+    }
+    return;
   }
   // The engine round trip must not hold up helper heartbeats and voice.
   staging_runner_->PostTask(

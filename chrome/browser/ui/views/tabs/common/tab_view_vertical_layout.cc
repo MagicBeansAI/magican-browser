@@ -6,6 +6,7 @@
 
 #include <optional>
 
+#include "base/feature_list.h"
 #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/ui/layout_constants.h"
@@ -17,6 +18,7 @@
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
+#include "chrome/common/magican_features.h"
 #include "components/tabs/public/tab_interface.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
@@ -24,11 +26,8 @@
 
 namespace {
 constexpr int kIconDesignWidth = 16;
-// Ungrouped rows are inset 12 DIP from the strip edge. The design's 40-DIP
-// track begins 8 DIP from that edge, so 28 DIP remains to reserve after the
-// row's own 8-DIP content inset. Its icon center is 16 DIP into the row.
-constexpr int kIconTrackReservation = 28;
-constexpr int kCollapsedRowWidth = 32;
+// The text follows the icon track ending 48 DIP from the rail edge.
+constexpr int kIconTrackEnd = 48;
 constexpr int kTitleMinWidth = 10;
 constexpr int kHorizontalInset = 8;
 constexpr int kDefaultPadding = 4;
@@ -69,8 +68,12 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
   layouts.host_size = gfx::Size(width, height);
 
   const auto* tab = TabView().GetTabInterface();
+  const int collapsed_row_width = TabView::CollapsedWidth();
+  const bool group_peek =
+      TabView().collapsed_ &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom);
   const bool compact_pair_side =
-      tab && tab->IsSplit() && width <= kCollapsedRowWidth &&
+      tab && tab->IsSplit() && width <= collapsed_row_width &&
       !TabView().tab_styling()->UsesTerminalLook();
   if (compact_pair_side) {
     // Each half of a folded pair keeps its favicon, even on hover. The two
@@ -91,7 +94,12 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
   }
 
   gfx::Rect bounds_remaining = gfx::Rect(layouts.host_size);
-  bounds_remaining.Inset(TabView().tab_styling()->GetContentsInsets());
+  const gfx::Insets content_insets = TabView().tab_styling()->GetContentsInsets();
+  bounds_remaining.Inset(content_insets);
+  const int icon_track_reservation =
+      kIconTrackEnd -
+      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding) -
+      content_insets.left();
 
   // If the tab is collapsed but animating with a wider width then we shouldn't
   // center the contents.
@@ -105,13 +113,14 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
   int placed_children = 0;
   for (const auto& original_child : tab_children_configs_) {
     auto child = original_child;
-    if (child.view == TabView().icon_ && tab && !tab->GetGroup() &&
-        !TabView().pinned_ &&
+    if (child.view == TabView().icon_ && tab &&
+        (!tab->GetGroup() || group_peek) && !TabView().pinned_ &&
         !TabView().tab_styling()->UsesTerminalLook() &&
-        width >= kCollapsedRowWidth &&
-        (is_centered || bounds_remaining.width() > kIconTrackReservation)) {
-      // Pinned, grouped, terminal and constrained rows retain their geometry.
-      child.min_width = kIconTrackReservation;
+        width >= collapsed_row_width &&
+        (is_centered || bounds_remaining.width() > icon_track_reservation)) {
+      // A tab keeps its folded icon axis during a peek, also inside a
+      // group. Expanded groups keep their normal indent.
+      child.min_width = icon_track_reservation;
       child.padding = 0;
       fixed_track = true;
     }
@@ -152,9 +161,7 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
       gfx::Rect child_bounds =
           GetChildBounds(bounds_remaining, child, is_centered);
       if (child.view == TabView().icon_ && fixed_track) {
-        // Keep the actual icon centered at strip x=28, including during fold.
-        child_bounds.set_x(TabView().tab_styling()->GetContentsInsets().left() +
-                           (kIconDesignWidth - child_bounds.width()) / 2);
+        child_bounds.set_x((collapsed_row_width - child_bounds.width()) / 2);
       }
       layouts.child_layouts.emplace_back(child.view.get(), is_child_visible,
                                          child_bounds);

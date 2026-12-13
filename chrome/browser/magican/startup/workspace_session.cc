@@ -541,6 +541,29 @@ std::optional<int> ReadGlancePageNoteCount(
   return count && *count >= 0 ? count : std::nullopt;
 }
 
+std::optional<credential::InboundHttp> ReadPersonalPreviewListener(
+    const WorkspaceRoster& roster,
+    const GURL& endpoint) {
+  if (roster.login_scope.workspace != "default" ||
+      endpoint.path() != "/api/magician/v2/vibedev/preview/listener" ||
+      !endpoint.has_query() || endpoint.has_ref() || endpoint.has_username() ||
+      endpoint.has_password() ||
+      !url::Origin::Create(roster.engine).IsSameOriginWith(endpoint) ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto login = ReadCustody(roster.login_owner, roster.engine);
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
+  if (!login || !transport ||
+      VerifyCustodySession(*login, *transport) != roster.login_scope ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto reply = Send(*login, "GET", endpoint, {});
+  return IsWorkspaceRosterCurrent(roster) ? std::move(reply) : std::nullopt;
+}
+
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session) {

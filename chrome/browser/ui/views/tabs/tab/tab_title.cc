@@ -13,6 +13,7 @@
 #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
 #include "chrome/browser/ui/views/chrome_typography.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/gfx/canvas.h"
 #include "ui/views/accessibility/view_accessibility.h"
 
 TabTitle::TabTitle()
@@ -59,6 +60,27 @@ bool TabTitle::SetTerminalLook(bool terminal, int model_index) {
     UpdateDisplayedText();
   }
   return changed;
+}
+
+void TabTitle::SetVerticalRailTextAlpha(uint8_t alpha) {
+  if (vertical_rail_text_alpha_ != alpha) {
+    vertical_rail_text_alpha_ = alpha;
+    SchedulePaint();
+  }
+}
+
+void TabTitle::OnPaint(gfx::Canvas* canvas) {
+  if (vertical_rail_text_alpha_ == 0) {
+    return;
+  }
+  const bool fading = vertical_rail_text_alpha_ != 255;
+  if (fading) {
+    canvas->SaveLayerAlpha(vertical_rail_text_alpha_, GetLocalBounds());
+  }
+  views::Label::OnPaint(canvas);
+  if (fading) {
+    canvas->Restore();
+  }
 }
 
 void TabTitle::UpdateDisplayedText() {
