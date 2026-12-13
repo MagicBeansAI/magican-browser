@@ -886,7 +886,11 @@ TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeard
   tasks.RunUntilIdle();
   EXPECT_TRUE(values.empty());
 
+  // A same-scope periodic check may be in flight when the signal arrives.
+  // The pinned authority survives that check without crossing a scope change.
+  queue->SetNotchScopeSettled(false);
   DispatchNotchCompletionBadge(request);
+  queue->SetNotchScopeSettled(true);
   tasks.RunUntilIdle();
   ASSERT_EQ(values.size(), 1u);
   EXPECT_TRUE(values[0]);
