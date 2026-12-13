@@ -22,6 +22,7 @@
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
+#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -78,6 +79,20 @@ class AdmittedSettingsDocument final
 
 DOCUMENT_USER_DATA_KEY_IMPL(AdmittedSettingsDocument);
 
+#if BUILDFLAG(IS_MAC)
+// The standalone /loom page (not the rail document, which carries
+// `left-loom=1`) in a normal window. Checked after the workspace surfaces, so a
+// workspace window keeps its own admission.
+bool IsLoomHandoffPage(content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  return IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+         chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/loom" &&
+         url.query() != "left-loom=1" && !url.has_username() &&
+         !url.has_password() &&
+         frame.GetLastCommittedOrigin().IsSameOriginWith(url);
+}
+#endif
+
 std::optional<SettingsSurface> GetDocumentSurface(
     content::RenderFrameHost& frame) {
 #if BUILDFLAG(IS_MAC)
@@ -98,7 +113,13 @@ std::optional<SettingsSurface> GetDocumentSurface(
   if (composer::IsPanelSearchConversationHost(frame)) {
     return SettingsSurface::kPanelSearchConversation;
   }
-  return GetSettingsSurface(frame);
+  if (const auto surface = GetSettingsSurface(frame)) {
+    return surface;
+  }
+  if (IsLoomHandoffPage(frame)) {
+    return SettingsSurface::kLoomHandoff;
+  }
+  return std::nullopt;
 #else
   // Packaged Home can follow login or setup in the same document. Only
   // the drop-only object is admitted here. Its commands still recheck
@@ -177,6 +198,33 @@ bool ResumeWelcomeFromSetupSurface(content::RenderFrameHost& frame) {
   return welcome::ResumePackagedWelcomeWindow(
       *Profile::FromBrowserContext(frame.GetBrowserContext()));
 }
+
+// A packaged app page in the window's active tab asks the native Left Loom rail
+// to open on a conversation or room (the standalone /loom handing over to the
+// rail). No gesture is required, because the page asks as it loads, so the
+// request is limited to the active tab of an active normal window, never the
+// rail itself, and the window decides whether it has a rail to show.
+bool OpenLoomRoomFromPage(content::RenderFrameHost& frame,
+                          const std::string& session,
+                          const std::string& thread) {
+  const GURL& url = frame.GetLastCommittedURL();
+  if (!IsActiveRegularPrimaryFrame(frame) || !chrome::IsPackagedMagicanUiUrl(url) ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(url) ||
+      (url.path() == "/loom" && url.query() == "left-loom=1")) {
+    return false;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* browser =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      browser->IsDeleteScheduled() || !browser->GetWindow() ||
+      !browser->GetWindow()->IsActive() || !browser->GetTabStripModel() ||
+      browser->GetTabStripModel()->GetActiveWebContents() != contents) {
+    return false;
+  }
+  auto* window = BrowserWindow::FindBrowserWindowWithWebContents(contents);
+  return window && window->OpenLoomRoom(session, thread);
+}
 #endif
 
 class ServerSettingsDocument final
@@ -205,6 +253,7 @@ class ServerSettingsDocument final
     const auto surface = GetDocumentSurface(render_frame_host());
     if (surface == SettingsSurface::kWorkspaceMenu ||
         surface == SettingsSurface::kWelcomeResume ||
+        surface == SettingsSurface::kLoomHandoff ||
         surface == SettingsSurface::kVibeDevTerminal) {
       FinishProbe(std::move(reply), true);
       return;
@@ -246,6 +295,11 @@ class ServerSettingsDocument final
                                  weak_factory_.GetWeakPtr(), std::move(reply));
 #if BUILDFLAG(IS_MAC)
     const auto source = GetDocumentSurface(render_frame_host());
+    if (source == SettingsSurface::kLoomHandoff &&
+        command != "openLoomRoom") {
+      std::move(finish).Run(base::DictValue().Set("ok", false));
+      return;
+    }
     if (source == SettingsSurface::kLoomConversation ||
         source == SettingsSurface::kPanelSearchConversation) {
       const std::string_view allowed_command =
@@ -276,6 +330,17 @@ class ServerSettingsDocument final
     }
     if (source == SettingsSurface::kWelcomeResume) {
       std::move(finish).Run(base::DictValue().Set("ok", false));
+      return;
+    }
+    if (command == "openLoomRoom") {
+      const auto* session = args->FindString("session");
+      const auto* thread = args->FindString("thread");
+      const bool shaped = args->size() == (session ? 1u : 0u) + (thread ? 1u : 0u);
+      const bool opened =
+          shaped && OpenLoomRoomFromPage(render_frame_host(),
+                                         session ? *session : std::string(),
+                                         thread ? *thread : std::string());
+      std::move(finish).Run(base::DictValue().Set("ok", opened));
       return;
     }
     if (command == "feedOpenComposerMode") {
