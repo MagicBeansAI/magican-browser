@@ -218,6 +218,7 @@ mac_app_bundle("helper_app") {
     "AVFoundation.framework",
     "CoreGraphics.framework",
     "ImageIO.framework",
+    "QuartzCore.framework",
     "WebKit.framework",
   ]
   weak_frameworks = [ "ScreenCaptureKit.framework" ]  # macOS 12.3
