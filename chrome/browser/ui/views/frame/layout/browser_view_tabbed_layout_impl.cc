@@ -1418,15 +1418,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
   const auto& separator_info = layout_data_->separator_info;
   views().multi_contents_view->SetShouldShowTopSeparator(
       separator_info.multi_contents_separator);
-  const bool composer_expanded =
-      IsParentedToAndVisible(views().composer, views().browser_view) &&
-      views().composer->GetPreferredSize().height() >
-          magican::ComposerBarView::kCollapsedHeight;
   views().multi_contents_view->SetPageCardLineVisible(
-      (views().left_loom_coordinator || views().composer) &&
-      (horizontal_layout.vertical_tab_strip_width > 0 ||
-       horizontal_layout.left_loom_width > 0 ||
-       horizontal_layout.has_side_panel() || composer_expanded));
+      views().left_loom_coordinator || views().composer);
 
   // Updating the top, left and right insets for contents container view when
   // in split view. This is dependent on a number of other browser states.
@@ -1981,9 +1974,8 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
 
     CustomCornersBackground::Outline vertical_tabs_outline;
     vertical_tabs_outline.color = {
-        .color = use_page_card_line
-                     ? kColorMultiContentsViewInactiveContentOutline
-                     : kColorVerticalTabStripShadow,
+        .color = use_page_card_line ? kColorMagicanFrameLine
+                                    : kColorVerticalTabStripShadow,
         // Stock tabs fade their outline as the hover shadow takes over.
         .opacity = use_page_card_line
                        ? 1.0f

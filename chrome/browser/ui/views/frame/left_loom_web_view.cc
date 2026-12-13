@@ -253,7 +253,7 @@ class LeftLoomWebView : public views::WebView,
         glass && peek_progress == 0.0 ? 0.0f : 1.0f));
 
     chrome->SetOutline({
-        .color = {.color = kColorMultiContentsViewInactiveContentOutline,
+        .color = {.color = kColorMagicanFrameLine,
                   .opacity = 1.0f},
         .top = true,
         .leading = true,

@@ -90,8 +90,7 @@ class PageCardLine : public views::View {
     paint.setStyle(cc::PaintFlags::kStroke_Style);
     paint.setStrokeWidth(kLineWidth);
     paint.setAntiAlias(true);
-    paint.setColor(
-        colors->GetColor(kColorMultiContentsViewInactiveContentOutline));
+    paint.setColor(colors->GetColor(kColorMagicanFrameLine));
     canvas->sk_canvas()->drawRRect(static_cast<SkRRect>(outline), paint);
   }
 

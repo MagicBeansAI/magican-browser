@@ -312,6 +312,7 @@
   /* Magican toolbar colors. */ \
   E_CPONLY(kColorMagicanComposerAccent) \
   E_CPONLY(kColorMagicanComposerAccentInk) \
+  E_CPONLY(kColorMagicanFrameLine) \
   E_CPONLY(kColorMagicanThreadInkDrop) \
   E_CPONLY(kColorMagicanToolbarButtonHover) \
   E_CPONLY(kColorMagicanToolbarButtonPressed) \
