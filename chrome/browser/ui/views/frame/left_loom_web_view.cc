@@ -450,9 +450,11 @@ class LeftLoomWebView : public views::WebView,
     ::Navigate(&params);
   }
 
-  void OpenConversationSearch() {
-    if (!web_contents() ||
-        !IsLoomDocument(web_contents()->GetLastCommittedURL())) {
+  void OpenConversationSearch(content::WeakDocumentPtr document) {
+    auto* frame = document.AsRenderFrameHostIfValid();
+    if (!web_contents() || !frame || !frame->IsActive() ||
+        web_contents()->GetPrimaryMainFrame() != frame ||
+        !IsLoomDocument(frame->GetLastCommittedURL())) {
       return;
     }
     if (auto* panel = MagicanSidePanelCoordinator::From(&*browser_)) {
@@ -977,10 +979,16 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
     SetDocumentVisible(false);
     on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
   } else if (fragment == "search") {
-    // Posted so the side panel load is not nested in this navigation.
+    auto* frame = handle->GetRenderFrameHost();
+    if (!frame ||
+        (!handle->HasUserGesture() && !frame->HasTransientUserActivation())) {
+      return;
+    }
+    // Focus or navigation must run after the committed Loom fragment update.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenConversationSearch,
-                                  weak_factory_.GetWeakPtr()));
+                                  weak_factory_.GetWeakPtr(),
+                                  frame->GetWeakDocumentPtr()));
   }
 }
 

@@ -29,6 +29,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
+#include "chrome/browser/magican_url.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/composer/composer_document.h"
 #endif
@@ -974,6 +975,17 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
       view && view->FocusComposerCommand()) {
+    return;
+  }
+  if (chrome::IsPackagedMagicanUiUrl(GetUiOrigin()) &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar)) {
+    // Keep search reachable while the floor is loading or hidden without
+    // reopening the old right-panel workspace palette.
+    NavigateParams params(browser_, chrome::PublicMagicanAppUrl(SearchUrl()),
+                          ui::PAGE_TRANSITION_LINK);
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    params.user_gesture = true;
+    ::Navigate(&params);
     return;
   }
 #endif
