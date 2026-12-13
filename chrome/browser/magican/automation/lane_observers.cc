@@ -184,18 +184,19 @@ bool LaneObservers::HasCommandObservers() const {
 }
 
 namespace {
-// What a "needs you" surface shows of a status: the item, and only while the
-// run waits on the user.
-std::optional<std::string> ShownPendingItem(const LaneStatus* status) {
-  return status && status->status == LaneRunStatus::kWaitingUser
-             ? status->pending_item_id
-             : std::nullopt;
-}
 }  // namespace
 
 base::CallbackListSubscription LaneObservers::AddPendingItemObserver(
     base::RepeatingClosure callback) {
   return pending_item_callbacks_.Add(std::move(callback));
+}
+
+std::optional<std::string> LaneObservers::ShownPendingItem(
+    const LaneStatus* status) {
+  return status && (status->status == LaneRunStatus::kWaitingUser ||
+                    status->status == LaneRunStatus::kPaused)
+             ? status->pending_item_id
+             : std::nullopt;
 }
 
 void LaneObservers::SetStatus(LaneStatus status) {
