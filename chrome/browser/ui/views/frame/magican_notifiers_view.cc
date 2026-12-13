@@ -21,6 +21,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/unguessable_token.h"
+#include "base/uuid.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/thread_binding/page_context_lease.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
@@ -83,8 +84,17 @@ GURL NotifierDestination(std::string_view path) {
       "/attention", "/coding-runs", "/feed", "/home", "/live-work", "/notes",
       "/vibe", "/work",
   };
-  if (path != kLeftLoomRunsPath &&
-      !std::ranges::contains(kDestinations, route)) {
+  if (route == "/chat") {
+    constexpr std::string_view kExcerptDraft = "/chat?excerpt_draft=";
+    // Admit only the opaque draft handoff. General chat query strings can
+    // carry an auto-send or select a different conversation.
+    if (!path.starts_with(kExcerptDraft) ||
+        !base::Uuid::ParseLowercase(path.substr(kExcerptDraft.size()))
+             .is_valid()) {
+      return GURL();
+    }
+  } else if (path != kLeftLoomRunsPath &&
+             !std::ranges::contains(kDestinations, route)) {
     return GURL();
   }
   const GURL url(base::StrCat({chrome::kPackagedMagicanUiOrigin, path}));
