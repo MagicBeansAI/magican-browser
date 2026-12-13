@@ -333,6 +333,12 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   v8::Local<v8::Function> focus_address_bar = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::FocusAddressBar, weak));
+  v8::Local<v8::Function> browse_welcome_tab = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::BrowseWelcomeTab, weak));
+  v8::Local<v8::Function> return_to_welcome_stage = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::ReturnToWelcomeStage, weak));
   v8::Local<v8::Function> sign_out = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::SignOut, weak, true));
@@ -367,7 +373,8 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::QueueFinish, weak));
   if (read.IsEmpty() || allows.IsEmpty() || claim.IsEmpty() ||
-      focus_address_bar.IsEmpty() ||
+      focus_address_bar.IsEmpty() || browse_welcome_tab.IsEmpty() ||
+      return_to_welcome_stage.IsEmpty() ||
       retry.IsEmpty() || sign_out.IsEmpty() || retire_for_workspace.IsEmpty() ||
       retire.IsEmpty() || queue_read.IsEmpty() || queue_enqueue.IsEmpty() ||
       queue_inspect.IsEmpty() || queue_cancel.IsEmpty() ||
@@ -414,6 +421,9 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
         !SetProperty(context, feed, "claimLaunch", claim) ||
         !SetProperty(context, feed, "retry", retry) ||
         !SetProperty(context, feed, "focusAddressBar", focus_address_bar) ||
+        !SetProperty(context, feed, "browseWelcomeTab", browse_welcome_tab) ||
+        !SetProperty(context, feed, "returnToWelcomeStage",
+                     return_to_welcome_stage) ||
         !SetProperty(context, feed, "requestQueue", queue) ||
         !feed->SetIntegrityLevel(context, v8::IntegrityLevel::kFrozen)
              .FromMaybe(false) ||
@@ -569,6 +579,44 @@ void FeedFirstBindings::FocusAddressBar(gin::Arguments* arguments) {
     return;
   }
   remote_->FocusAddressBar(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                     weak_factory_.GetWeakPtr(),
+                     v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+      false));
+}
+
+void FeedFirstBindings::BrowseWelcomeTab(gin::Arguments* arguments) {
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  if (!remote_.is_connected()) {
+    (void)resolver->Resolve(context, v8::Boolean::New(isolate, false));
+    return;
+  }
+  remote_->BrowseWelcomeTab(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                     weak_factory_.GetWeakPtr(),
+                     v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+      false));
+}
+
+void FeedFirstBindings::ReturnToWelcomeStage(gin::Arguments* arguments) {
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  if (!remote_.is_connected()) {
+    (void)resolver->Resolve(context, v8::Boolean::New(isolate, false));
+    return;
+  }
+  remote_->ReturnToWelcomeStage(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
       base::BindOnce(&FeedFirstBindings::ResolveBoolean,
                      weak_factory_.GetWeakPtr(),
                      v8::Global<v8::Promise::Resolver>(isolate, resolver)),
