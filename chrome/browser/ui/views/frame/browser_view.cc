@@ -5842,6 +5842,12 @@ void BrowserView::OnWidgetDestroying(views::Widget* widget) {
 
 void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                             bool active) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (!active && notifiers_) {
+    // A page lease must not become current again on returning to this window.
+    notifiers_->InvalidatePage();
+  }
+#endif
 #if BUILDFLAG(IS_MAC)
   if (active && toolbar_ && toolbar_->avatar_toolbar_button()) {
     toolbar_->avatar_toolbar_button()->RefreshWorkspaceIdentity();
