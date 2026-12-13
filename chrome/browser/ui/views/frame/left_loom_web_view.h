@@ -20,6 +20,8 @@ class NavigationThrottleRegistry;
 
 namespace magican {
 
+inline constexpr char kLeftLoomRunsPath[] = "/loom#loom-running-heading";
+
 enum class LeftLoomDocumentEvent {
   kLoading,
   kUnavailable,
@@ -43,6 +45,7 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
 
 void LoadLeftLoomDocument(views::WebView& view);
 void ResetLeftLoomDocument(views::WebView& view);
+bool ShowLeftLoomRuns(views::WebView& view);
 void SetLeftLoomDocumentDockState(views::WebView& view,
                                  bool docked,
                                  std::optional<int> pin_width_shortfall);

@@ -582,11 +582,10 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
       layout.vertical_tab_strip_collapsed_state ==
           VerticalTabStripCollapsedState::kExpanded &&
       layout_data_->window_state != WindowState::kFullscreen) {
-    using Loom = magican::LeftLoomCoordinator;
     const int remaining_for_tabs =
-        params.visual_client_area.width() - preferred_side_panel_width -
-        layout.side_panel_padding - Loom::kPreferredPageWidth -
-        Loom::kFoldedWidth - 2 * Loom::kCompanionRailGap;
+        views().left_loom_coordinator->MaxTabsWidthForPage(
+            params.visual_client_area.width() - preferred_side_panel_width -
+            layout.side_panel_padding);
     preferred_vertical_tab_strip_width = std::max(
         min_vertical_tab_strip_width,
         std::min(preferred_vertical_tab_strip_width, remaining_for_tabs));
@@ -1669,6 +1668,17 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
     params.SetTop(bookmarks_bounds.bottom());
   }
 
+  if (IsParentedTo(views().status_strips, views().top_container)) {
+    const int height = toolbar_visible
+                           ? views().status_strips->GetPreferredSize().height()
+                           : 0;
+    const gfx::Rect strip_bounds(params.visual_client_area.x(),
+                                 params.visual_client_area.y(),
+                                 params.visual_client_area.width(), height);
+    layout.AddChild(views().status_strips, strip_bounds, height > 0);
+    params.SetTop(strip_bounds.bottom());
+  }
+
   // Maybe show the separator in the top container.
   if (IsParentedTo(views().top_container_separator, views().top_container)) {
     gfx::Rect separator_bounds;
@@ -1796,10 +1806,22 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
         reveal_labels, peek_progress, in_glass_mode());
   }
 
-  // If the window goes out of glass mode, these changes won't hurt anything.
-  if (in_glass_mode()) {
+  // Use the rail's own radius for the inset page card whenever both native
+  // rails reserve space. A peek does not change the page's paint or bounds.
+  const auto* loom_chrome =
+      layout_data_->has_companion_loom() &&
+              views().left_loom_rail->background() &&
+              !is_fullscreen(layout_data_->window_state) &&
+              !views().multi_contents_view->IsInSplitView()
+          ? views().left_loom_rail->background()->AsA<CustomCornersBackground>()
+          : nullptr;
+  if (loom_chrome) {
+    views().multi_contents_view->SetBackgroundRadii(
+        gfx::RoundedCornersF(loom_chrome->default_radius()));
+  } else if (in_glass_mode() || views().left_loom_coordinator) {
     gfx::RoundedCornersF content_corners;
-    if (layout_data_->tab_strip_type == TabStripType::kVertical &&
+    if (in_glass_mode() &&
+        layout_data_->tab_strip_type == TabStripType::kVertical &&
         !is_fullscreen(layout_data_->window_state)) {
       // Note that this will set a lower leading corner on the multi contents
       // view even if there's a shadow box, but since the curve is effectively

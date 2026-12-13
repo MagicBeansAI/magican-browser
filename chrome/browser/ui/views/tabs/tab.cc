@@ -988,6 +988,10 @@ void Tab::OnPaint(gfx::Canvas* canvas) {
         *canvas, width(), data_.has_foreign_devtools,
         tab_style_views()->CalculateTargetColors().foreground_color);
   }
+  if (data_.ear_listening && icon_->GetVisible() && GetColorProvider()) {
+    magican::wheel::PaintTabCaptureMark(*canvas, icon_->GetMirroredBounds(),
+                                        *GetColorProvider());
+  }
 }
 
 void Tab::AddedToWidget() {

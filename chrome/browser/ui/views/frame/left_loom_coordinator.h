@@ -67,6 +67,17 @@ class LeftLoomCoordinator {
   std::optional<int> LoomPinWidthShortfall(int available_width,
                                            int folded_tabs_width) const;
   bool CanOpenLoom(int available_width, int folded_tabs_width) const;
+  // The narrowest width (after the side panel) at which anything may dock: the
+  // page keeps kPreferredPageWidth beside the folded rails. Below it the rails
+  // stay folded with hover peeks and the panel floats (panels.html, "Very
+  // narrow windows").
+  int MinDockableWidth(int folded_tabs_width) const;
+  bool CanDockAnything(int available_width, int folded_tabs_width) const;
+  // The most the expanded vertical tab strip may take so that the page, the
+  // folded Loom rail and both companion gaps still fit. The layout uses this
+  // instead of its own copy of the arithmetic, so the pin buttons, the dock
+  // decision and the layout read one budget.
+  int MaxTabsWidthForPage(int width_after_side_panel) const;
   int TabsPinWidthShortfall(int available_width,
                             int folded_tabs_width,
                             int maximum_tabs_width) const;

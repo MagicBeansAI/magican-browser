@@ -10,6 +10,8 @@ source_set("thread_binding") {
   sources = [
     "binding_capture.cc",
     "binding_capture.h",
+    "page_context_lease.cc",
+    "page_context_lease.h",
   ]
   public_deps = [
     "//base",
