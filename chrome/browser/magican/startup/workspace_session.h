@@ -18,6 +18,7 @@
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/unguessable_token.h"
+#include "base/values.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
 
@@ -108,6 +109,11 @@ class WorkspaceWindowSession
   const WorkspaceRow workspace_;
   CustodySession session_;
 };
+
+// Fixed read-only Circle endpoints for this workspace menu.
+std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session);
 
 scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
     WorkspaceRoster roster,

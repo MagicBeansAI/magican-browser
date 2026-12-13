@@ -362,6 +362,11 @@ class BrowserView : public BrowserWindow,
 
   ScrimView* window_scrim_view() { return window_scrim_view_; }
 
+#if BUILDFLAG(IS_MAC)
+  // Dims this window while its avatar bubble shows a workspace sheet.
+  void SetMagicanWorkspaceSheetVisible(bool visible);
+#endif
+
   base::WeakPtr<BrowserView> GetAsWeakPtr() {
     return weak_ptr_factory_.GetWeakPtr();
   }

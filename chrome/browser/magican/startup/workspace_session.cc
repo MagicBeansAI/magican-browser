@@ -213,6 +213,62 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
                                                         : std::nullopt;
 }
 
+std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session) {
+  if (!IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  std::optional<CustodySession> login;
+  if (!session) {
+    if (roster.login_scope.workspace != "default") {
+      return std::nullopt;
+    }
+    auto custody = ReadCustody(roster.login_owner, roster.engine);
+    if (!custody.has_value()) {
+      return std::nullopt;
+    }
+    auto transport =
+        credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+    if (VerifyCustodySession(*custody, *transport) != roster.login_scope) {
+      return std::nullopt;
+    }
+    login.emplace(std::move(*custody));
+  }
+
+  constexpr struct {
+    const char* path;
+    const char* key;
+  } kLists[] = {
+      {"/api/magician/v2/peers", "peers"},
+      {"/api/magician/v2/peers/invites", "invites"},
+      {"/api/magician/v2/remote-machines", "machines"},
+      {"/api/magician/v2/devices", "devices"},
+  };
+  base::DictValue snapshot;
+  for (const auto& list : kLists) {
+    if (!IsWorkspaceRosterCurrent(roster)) {
+      return std::nullopt;
+    }
+    auto reply = session ? session->Request("GET", list.path, {})
+                         : Send(*login, "GET", roster.engine.Resolve(list.path),
+                                {});
+    auto body = reply && reply->status == 200
+                    ? base::JSONReader::ReadDict(reply->body,
+                                                 base::JSON_PARSE_RFC)
+                    : std::nullopt;
+    auto* rows = body ? body->FindList(list.key) : nullptr;
+    if (!rows) {
+      return std::nullopt;
+    }
+    snapshot.Set(list.key, std::move(*rows));
+  }
+  if (!IsWorkspaceRosterCurrent(roster) || (session && !session->current())) {
+    return std::nullopt;
+  }
+  return snapshot;
+}
+
 scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
     WorkspaceRoster roster,
     std::string_view workspace_id) {
