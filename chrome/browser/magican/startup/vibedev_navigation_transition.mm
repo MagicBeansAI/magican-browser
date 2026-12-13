@@ -28,6 +28,8 @@
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
@@ -64,11 +66,15 @@ constexpr auto kPaintTimeout = base::Milliseconds(400);
 constexpr auto kRevealDuration = base::Milliseconds(450);
 constexpr int kMaxSnapshotSide = 2048;
 
-base::apple::ScopedCFTypeRef<CGMutablePathRef> RevealMaskPath(CGRect bounds,
-                                                              CGPoint center,
-                                                              CGFloat radius) {
+base::apple::ScopedCFTypeRef<CGMutablePathRef> RevealMaskPath(
+    CGRect bounds,
+    CGPoint center,
+    CGFloat radius,
+    bool reveal_destination) {
   base::apple::ScopedCFTypeRef<CGMutablePathRef> path(CGPathCreateMutable());
-  CGPathAddRect(path.get(), nullptr, bounds);
+  if (reveal_destination) {
+    CGPathAddRect(path.get(), nullptr, bounds);
+  }
   CGPathAddEllipseInRect(
       path.get(), nullptr,
       CGRectMake(center.x - radius, center.y - radius, radius * 2, radius * 2));
@@ -83,13 +89,15 @@ class VibeDevNavigationTransition
 
   void Start(content::NavigationHandle& navigation,
              const WorkspaceWindowSession& session,
-             std::optional<gfx::Point> mode_pill) {
+             std::optional<gfx::Point> mode_pill,
+             std::optional<int> return_entry = std::nullopt) {
     Reset();
     reduced_motion_ = gfx::Animation::PrefersReducedMotion();
     if (!reduced_motion_ && !mode_pill) {
       return;
     }
     mode_pill_ = mode_pill;
+    return_entry_ = return_entry;
 
     auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
     auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
@@ -187,7 +195,7 @@ class VibeDevNavigationTransition
     navigation_.reset();
     weak_factory_.InvalidateWeakPtrs();
     if (!navigation->HasCommitted() || navigation->IsErrorPage() ||
-        !snapshot_ || !HasCurrentOwner()) {
+        !snapshot_ || !HasCurrentOwner() || !MatchesReturnEntry()) {
       Reset();
       return;
     }
@@ -218,6 +226,14 @@ class VibeDevNavigationTransition
     // A blank or delayed destination has no first nonempty paint to wait for.
     timeout_.Start(FROM_HERE, kPaintTimeout, this,
                    &VibeDevNavigationTransition::AnimateToDestination);
+  }
+
+  bool MatchesReturnEntry() const {
+    if (!return_entry_) {
+      return true;
+    }
+    const auto* entry = web_contents()->GetController().GetLastCommittedEntry();
+    return entry && entry->GetUniqueID() == *return_entry_;
   }
 
   void DidFirstVisuallyNonEmptyPaint() override {
@@ -262,27 +278,34 @@ class VibeDevNavigationTransition
                                    std::abs(center.x - CGRectGetMaxX(bounds)));
     const CGFloat far_y = std::max(std::abs(center.y - CGRectGetMinY(bounds)),
                                    std::abs(center.y - CGRectGetMaxY(bounds)));
-    const auto start = RevealMaskPath(bounds, center, 0.01);
-    const auto end =
-        RevealMaskPath(bounds, center, std::hypot(far_x, far_y) + 1);
+    const CGFloat full_radius = std::hypot(far_x, far_y) + 1;
+    const bool reveal_destination = !return_entry_;
+    const auto contracted =
+        RevealMaskPath(bounds, center, 0.01, reveal_destination);
+    const auto expanded =
+        RevealMaskPath(bounds, center, full_radius, reveal_destination);
+    const CGPathRef start =
+        reveal_destination ? contracted.get() : expanded.get();
+    const CGPathRef end =
+        reveal_destination ? expanded.get() : contracted.get();
 
-    // The outgoing image covers the committed page. Cutting an expanding
-    // circle out of that image reveals the live destination underneath.
+    // On Go the expanding hole reveals the new page. On Back the outgoing
+    // page itself contracts over Studio.
     CAShapeLayer* mask = [CAShapeLayer layer];
     mask.frame = bounds;
     mask.bounds = bounds;
     mask.fillRule = kCAFillRuleEvenOdd;
-    mask.path = end.get();
+    mask.path = end;
     CABasicAnimation* reveal = [CABasicAnimation animationWithKeyPath:@"path"];
-    reveal.fromValue = (__bridge id)start.get();
-    reveal.toValue = (__bridge id)end.get();
+    reveal.fromValue = (__bridge id)start;
+    reveal.toValue = (__bridge id)end;
     reveal.timingFunction = [CAMediaTimingFunction
         functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     reveal.duration = kRevealDuration.InSecondsF();
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     layer.mask = mask;
-    [mask addAnimation:reveal forKey:@"studioGoReveal"];
+    [mask addAnimation:reveal forKey:@"studioNavigationReveal"];
     [CATransaction commit];
     timeout_.Start(FROM_HERE, kRevealDuration, this,
                    &VibeDevNavigationTransition::Reset);
@@ -310,6 +333,7 @@ class VibeDevNavigationTransition
     input_block_.reset();
     snapshot_ = nil;
     mode_pill_.reset();
+    return_entry_.reset();
     reduced_motion_ = false;
     animating_ = false;
     source_document_ = content::WeakDocumentPtr();
@@ -326,6 +350,7 @@ class VibeDevNavigationTransition
   content::WeakDocumentPtr source_document_;
   std::optional<int64_t> navigation_;
   std::optional<gfx::Point> mode_pill_;
+  std::optional<int> return_entry_;
   std::optional<content::WebContents::ScopedIgnoreInputEvents> input_block_;
   base::CallbackListSubscription inactive_;
   base::CallbackListSubscription deactivate_;
@@ -351,6 +376,15 @@ void MaybeStartVibeDevNavigationTransition(
   VibeDevNavigationTransition::GetOrCreateForWebContents(
       navigation.GetWebContents())
       ->Start(navigation, session, mode_pill);
+}
+
+void MaybeStartVibeDevReturnTransition(content::NavigationHandle& navigation,
+                                       const WorkspaceWindowSession& session,
+                                       std::optional<gfx::Point> mode_pill,
+                                       int studio_entry) {
+  VibeDevNavigationTransition::GetOrCreateForWebContents(
+      navigation.GetWebContents())
+      ->Start(navigation, session, mode_pill, studio_entry);
 }
 
 }  // namespace magican::startup

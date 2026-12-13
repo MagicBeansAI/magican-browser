@@ -23,6 +23,13 @@ void MaybeStartVibeDevNavigationTransition(
     const WorkspaceWindowSession& session,
     std::optional<gfx::Point> mode_pill);
 
+// Restore the exact saved Studio entry after a browser Back. The source
+// snapshot contracts into the original mode control.
+void MaybeStartVibeDevReturnTransition(content::NavigationHandle& navigation,
+                                       const WorkspaceWindowSession& session,
+                                       std::optional<gfx::Point> mode_pill,
+                                       int studio_entry);
+
 }  // namespace magican::startup
 
 #endif  // CHROME_BROWSER_MAGICAN_STARTUP_VIBEDEV_NAVIGATION_TRANSITION_H_
