@@ -161,6 +161,7 @@ class LeftLoomWebView : public views::WebView,
 #endif
   void BeginLoading();
   void ResetDocument();
+  bool ShowRuns();
   bool show_loading_skeleton_for_testing() const {
     return show_loading_skeleton_;
   }
@@ -678,6 +679,7 @@ class LeftLoomWebView : public views::WebView,
   base::CallbackListSubscription pending_item_subscription_;
   bool needs_you_publish_pending_ = false;
   bool show_loading_skeleton_ = false;
+  bool show_runs_when_ready_ = false;
   ActiveTabObserver active_tab_observer_{*this};
   base::WeakPtrFactory<LeftLoomWebView> weak_factory_{this};
 };
@@ -732,6 +734,7 @@ void LeftLoomWebView::ResetDocument() {
 }
 
 void LeftLoomWebView::StopLoading() {
+  show_runs_when_ready_ = false;
   load_started_ = base::TimeTicks();
   loading_skeleton_timer_.Stop();
   if (show_loading_skeleton_) {
@@ -799,9 +802,35 @@ void LeftLoomWebView::RevealDocument() {
     base::UmaHistogramMediumTimes("Magican.LeftLoom.LoadToReady",
                                   base::TimeTicks::Now() - load_started_);
   }
+  const bool show_runs = show_runs_when_ready_;
   StopLoading();
   PublishPresentation();
   SetDocumentVisible(true);
+  if (show_runs) {
+    ShowRuns();
+  }
+}
+
+bool LeftLoomWebView::ShowRuns() {
+  if (!IsDrawn() || !web_contents()) {
+    return false;
+  }
+  if (!holder()->GetVisible()) {
+    show_runs_when_ready_ = !load_started_.is_null();
+    return show_runs_when_ready_;
+  }
+  auto* frame = web_contents()->GetPrimaryMainFrame();
+  if (!frame || !frame->IsActive() || !frame->IsRenderFrameLive() ||
+      !IsLoomDocument(frame->GetLastCommittedURL())) {
+    return false;
+  }
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      u"(()=>{const heading=document.getElementById('loom-running-heading');"
+      u"if(!heading)return;heading.scrollIntoView({block:'start'});"
+      u"if(document.hasFocus()){heading.tabIndex=-1;"
+      u"heading.focus({preventScroll:true});}})()",
+      {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  return true;
 }
 
 void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
@@ -1285,6 +1314,11 @@ void ResetLeftLoomDocument(views::WebView& view) {
   if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
     loom->ResetDocument();
   }
+}
+
+bool ShowLeftLoomRuns(views::WebView& view) {
+  auto* loom = views::AsViewClass<LeftLoomWebView>(&view);
+  return loom && loom->ShowRuns();
 }
 
 void SetLeftLoomDocumentDockState(views::WebView& view,
