@@ -77,7 +77,10 @@ source_set("startup") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "startup_session_unittest.cc" ]
+  sources = [
+    "startup_session_unittest.cc",
+    "workspace_session_unittest.cc",
+  ]
   deps = [
     ":startup",
     "//base",

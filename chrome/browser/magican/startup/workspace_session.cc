@@ -170,6 +170,129 @@ WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
   return WorkspaceMenuCreation{reply->status, generation ? *generation : ""};
 }
 
+bool WorkspaceSignInConfirmationMatchesRows(const WorkspaceRoster& roster,
+                                            std::string_view workspace_id,
+                                            std::string_view share_with,
+                                            std::string_view body) {
+  const auto source = std::ranges::find(roster.rows, workspace_id,
+                                        &WorkspaceRow::id);
+  const auto target = std::ranges::find(roster.rows, share_with,
+                                        &WorkspaceRow::id);
+  auto confirmation = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+  const auto* source_generation =
+      confirmation ? confirmation->FindString("expected_source_generation")
+                   : nullptr;
+  const auto* source_set =
+      confirmation ? confirmation->FindString("expected_source_set") : nullptr;
+  const auto* destination_generation =
+      confirmation ? confirmation->FindString("expected_destination_generation")
+                   : nullptr;
+  const auto* destination_set =
+      confirmation ? confirmation->FindString("expected_destination_set")
+                   : nullptr;
+  const bool confirmed =
+      confirmation && confirmation->FindBool("confirm_retire_own_set") == true;
+  return source != roster.rows.end() && target != roster.rows.end() &&
+         source != target && confirmed && source_generation && source_set &&
+         destination_generation && destination_set &&
+         source->generation == *source_generation &&
+         source->sign_in_set == *source_set &&
+         target->generation == *destination_generation &&
+         target->sign_in_set == *destination_set;
+}
+
+WorkspaceSignInMigration ShareWorkspaceSignIns(
+    const WorkspaceRoster& roster,
+    std::string_view workspace_id,
+    std::string_view share_with,
+    std::string body) {
+  if (!IsWorkspaceRosterCurrent(roster) ||
+      !WorkspaceSignInConfirmationMatchesRows(roster, workspace_id, share_with,
+                                              body)) {
+    return {};
+  }
+  const auto source = std::ranges::find(roster.rows, workspace_id,
+                                        &WorkspaceRow::id);
+  const auto target = std::ranges::find(roster.rows, share_with,
+                                        &WorkspaceRow::id);
+  auto login = ReadCustody(roster.login_owner, roster.engine);
+  if (!login.has_value()) {
+    return {};
+  }
+  auto transport = credential::CreateDirectLoopbackUrlSessionTransport(
+      base::Seconds(5));
+  if (VerifyCustodySession(*login, *transport) != roster.login_scope) {
+    return {};
+  }
+  auto reply = Send(*login, "POST",
+                    roster.engine.Resolve(base::StrCat(
+                        {"/api/magician/v2/workspaces/", workspace_id,
+                         "/sign-in-set"})),
+                    std::move(body));
+  if (!reply || reply->status != 200 || !IsWorkspaceRosterCurrent(roster)) {
+    return WorkspaceSignInMigration{reply ? reply->status : 0, "", "", "", "", ""};
+  }
+  auto object = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  auto migration = object ? object->FindDict("migration") : nullptr;
+  const auto* workspace = migration ? migration->FindString("workspace") : nullptr;
+  const auto* generation =
+      migration ? migration->FindString("workspace_generation") : nullptr;
+  const auto* previous = migration ? migration->FindString("previous_set") : nullptr;
+  const auto* current = migration ? migration->FindString("current_set") : nullptr;
+  const auto* share = migration ? migration->FindString("share_with") : nullptr;
+  const auto* purge = migration ? migration->FindString("purge_after") : nullptr;
+  if (!workspace || *workspace != source->id || !generation ||
+      *generation != source->generation || !previous ||
+      *previous != source->sign_in_set || !current ||
+      *current != target->sign_in_set || !share || *share != target->id ||
+      !purge || purge->empty()) {
+    return WorkspaceSignInMigration{reply->status, "", "", "", "", ""};
+  }
+  return WorkspaceSignInMigration{reply->status, *workspace, *share, *previous,
+                                  *current, *purge};
+}
+
+std::vector<WorkspaceSignInMigration> ReadWorkspaceSignInMigrations(
+    const WorkspaceRoster& roster) {
+  if (!IsWorkspaceRosterCurrent(roster)) {
+    return {};
+  }
+  auto login = ReadCustody(roster.login_owner, roster.engine);
+  if (!login.has_value()) {
+    return {};
+  }
+  auto transport = credential::CreateDirectLoopbackUrlSessionTransport(
+      base::Seconds(5));
+  if (VerifyCustodySession(*login, *transport) != roster.login_scope) {
+    return {};
+  }
+  auto reply = Send(*login, "GET",
+                    roster.engine.Resolve("/api/magician/v2/sign-in-migrations"),
+                    {});
+  auto rows = reply && reply->status == 200
+                  ? base::JSONReader::Read(reply->body, base::JSON_PARSE_RFC)
+                  : std::nullopt;
+  if (!rows || !rows->is_list()) {
+    return {};
+  }
+  std::vector<WorkspaceSignInMigration> migrations;
+  for (const auto& row : rows->GetList()) {
+    const auto* migration = row.GetIfDict();
+    const auto* workspace = migration ? migration->FindString("workspace") : nullptr;
+    const auto* generation =
+        migration ? migration->FindString("workspace_generation") : nullptr;
+    const auto* previous = migration ? migration->FindString("previous_set") : nullptr;
+    const auto* current = migration ? migration->FindString("current_set") : nullptr;
+    const auto* share = migration ? migration->FindString("share_with") : nullptr;
+    const auto* purge = migration ? migration->FindString("purge_after") : nullptr;
+    if (workspace && generation && previous && current && share && purge) {
+      migrations.push_back(WorkspaceSignInMigration{
+          200, *workspace, *share, *previous, *current, *purge});
+    }
+  }
+  return migrations;
+}
+
 WorkspaceWindowSession::WorkspaceWindowSession(WorkspaceRoster roster,
                                                WorkspaceRow workspace,
                                                CustodySession session)

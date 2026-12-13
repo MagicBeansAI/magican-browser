@@ -33,6 +33,11 @@ void ReadWorkspaceMenu(
 void ActivateWorkspace(BrowserWindowInterface& source,
                        startup::WorkspaceRoster roster,
                        std::string workspace_id);
+void MigrateWorkspaceSignIns(
+    BrowserWindowInterface& source,
+    startup::WorkspaceRoster roster,
+    startup::WorkspaceSignInMigration migration,
+    base::OnceCallback<void(bool)> on_migrated);
 bool HandleWorkspaceAccelerator(BrowserWindowInterface& browser,
                                 const ui::Accelerator& accelerator);
 

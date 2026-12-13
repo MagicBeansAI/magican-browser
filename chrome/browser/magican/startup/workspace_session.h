@@ -75,6 +75,28 @@ struct WorkspaceMenuCreation {
 WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
                                               std::string body);
 
+struct WorkspaceSignInMigration {
+  int status = 0;
+  std::string workspace;
+  std::string share_with;
+  std::string previous_set;
+  std::string current_set;
+  std::string purge_after;
+};
+
+bool WorkspaceSignInConfirmationMatchesRows(const WorkspaceRoster& roster,
+                                            std::string_view workspace_id,
+                                            std::string_view share_with,
+                                            std::string_view body);
+
+// Confirms the exact source/destination rows and returns their durable migration.
+WorkspaceSignInMigration ShareWorkspaceSignIns(const WorkspaceRoster& roster,
+                                               std::string_view workspace_id,
+                                               std::string_view share_with,
+                                               std::string body);
+std::vector<WorkspaceSignInMigration> ReadWorkspaceSignInMigrations(
+    const WorkspaceRoster& roster);
+
 // UI sequence. This is an invalidation only. Observers re-read their own
 // authenticated roster and never apply metadata from the notifying document.
 using WorkspaceMetadataObserver =

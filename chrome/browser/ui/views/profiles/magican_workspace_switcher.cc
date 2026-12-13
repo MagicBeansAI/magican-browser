@@ -28,7 +28,10 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/importer/external_process_importer_host.h"
+#include "chrome/browser/importer/profile_writer.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/profiles/delete_profile_helper.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -1008,6 +1011,202 @@ void RestoreWorkspaceWindow(BrowserWindowInterface& browser,
                               std::move(on_restored)}));
 }
 
+class SignInImportObserver : public importer::ImporterProgressObserver {
+ public:
+  SignInImportObserver(base::WeakPtr<BrowserWindowInterface> source,
+                       WorkspaceRoster roster,
+                       std::string workspace_id,
+                       base::OnceCallback<void(bool)> on_migrated)
+      : source_(std::move(source)),
+        roster_(std::move(roster)),
+        workspace_id_(std::move(workspace_id)),
+        on_migrated_(std::move(on_migrated)) {}
+
+  void ImportStarted() override {}
+  void ImportItemStarted(user_data_importer::ImportItem item) override {}
+  void ImportItemEnded(user_data_importer::ImportItem item) override {}
+  void ImportItemFailed(user_data_importer::ImportItem item,
+                        importer::ImportItemError error) override {
+    failed_ = true;
+  }
+  void Fail() {
+    failed_ = true;
+    ImportEnded();
+  }
+  void ImportEnded() override {
+    if (!failed_ && source_ && !source_->IsDeleteScheduled()) {
+      ActivateWorkspace(*source_, std::move(roster_), std::move(workspace_id_));
+      std::move(on_migrated_).Run(true);
+    } else {
+      std::move(on_migrated_).Run(false);
+    }
+    auto& observers = PendingImports();
+    const auto it = std::ranges::find(observers, this, &SignInImportObserver*);
+    if (it != observers.end()) {
+      observers.erase(it);
+    }
+  }
+
+ public:
+  static auto& PendingImports() {
+    static base::NoDestructor<std::vector<std::unique_ptr<SignInImportObserver>>>
+        imports;
+    return *imports;
+  }
+
+ private:
+  base::WeakPtr<BrowserWindowInterface> source_;
+  WorkspaceRoster roster_;
+  std::string workspace_id_;
+  base::OnceCallback<void(bool)> on_migrated_;
+  bool failed_ = false;
+};
+
+void MigrateWorkspaceSignIns(
+    BrowserWindowInterface& source,
+    startup::WorkspaceRoster roster,
+    startup::WorkspaceSignInMigration migration,
+    base::OnceCallback<void(bool)> on_migrated) {
+  const auto row = std::ranges::find(roster.rows, migration.workspace,
+                                     &WorkspaceRow::id);
+  const auto target = std::ranges::find(roster.rows, migration.share_with,
+                                        &WorkspaceRow::id);
+  auto* manager = g_browser_process ? g_browser_process->profile_manager()
+                                    : nullptr;
+  const auto source_session = startup::WorkspaceSessionForWindow(source);
+  const bool source_is_current =
+      source.GetProfile()->GetPath() == roster.login_owner.path ||
+      (source_session && source_session->workspace().id == migration.workspace);
+  if (migration.status != 200 || row == roster.rows.end() ||
+      target == roster.rows.end() || row->sign_in_set != migration.previous_set ||
+      target->sign_in_set != migration.current_set || !manager ||
+      !source_is_current) {
+    std::move(on_migrated).Run(false);
+    return;
+  }
+  const auto target_path = MappedSignInProfile(
+      manager->user_data_dir().empty()
+          ? base::DictValue()
+          : g_browser_process->local_state()->GetDict(
+                prefs::kMagicanWorkspaceProfiles),
+      base::StrCat({roster.login_scope.principal, "/", migration.current_set}),
+      manager->user_data_dir());
+  if (!target_path || *target_path == source.GetProfile()->GetPath()) {
+    std::move(on_migrated).Run(false);
+    return;
+  }
+  const auto source_path = source.GetProfile()->GetPath();
+  const auto principal = roster.login_scope.principal;
+  row->sign_in_set = migration.current_set;
+  auto observer = std::make_unique<SignInImportObserver>(
+      source.GetWeakPtr(), std::move(roster), migration.workspace,
+      std::move(on_migrated));
+  auto* observer_ptr = observer.get();
+  SignInImportObserver::PendingImports().push_back(std::move(observer));
+  manager->LoadProfileByPath(
+      *target_path, /*incognito=*/false,
+      base::BindOnce(
+          [](base::FilePath source_path, std::string principal,
+             base::WeakPtr<BrowserWindowInterface> source,
+             startup::WorkspaceSignInMigration migration,
+             SignInImportObserver* observer, Profile* target_profile) {
+            if (!target_profile) {
+              observer->Fail();
+              return;
+            }
+            auto* manager = g_browser_process->profile_manager();
+            auto* entry = manager->GetProfileAttributesStorage()
+                              .GetProfileAttributesWithPath(target_profile->GetPath());
+            const auto key = base::StrCat({principal, "/", migration.current_set});
+            if (!entry || entry->IsSigninRequired() ||
+                (!entry->IsMagicanSignInSet() &&
+                 !IsMigratedProfile(target_profile->GetPath(), key))) {
+              observer->Fail();
+              return;
+            }
+            user_data_importer::SourceProfile source_profile;
+            source_profile.importer_type = user_data_importer::TYPE_CHROMIUM;
+            source_profile.source_path = source_path;
+            source_profile.services_supported =
+                user_data_importer::HISTORY | user_data_importer::FAVORITES;
+            source_profile.browser_id = "magican";
+            source_profile.profile_dir = source_path.BaseName().AsUTF8Unsafe();
+            auto importer = std::make_unique<ExternalProcessImporterHost>();
+            importer->set_headless();
+            importer->set_observer(observer);
+            importer->StartImportSettings(
+                source_profile, target_profile,
+                user_data_importer::HISTORY | user_data_importer::FAVORITES,
+                base::MakeRefCounted<ProfileWriter>(target_profile));
+            importer.release();
+          },
+          source_path, std::move(principal), source.GetWeakPtr(),
+          std::move(migration), observer_ptr));
+}
+
+void PurgeExpiredSignInProfiles(WorkspaceRoster roster) {
+  auto worker_roster = roster;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&startup::ReadWorkspaceSignInMigrations,
+                     std::move(worker_roster)),
+      base::BindOnce(
+          [](WorkspaceRoster roster,
+             const std::vector<startup::WorkspaceSignInMigration>& migrations) {
+            auto* manager = g_browser_process
+                                ? g_browser_process->profile_manager()
+                                : nullptr;
+            if (!manager) {
+              return;
+            }
+            const auto now = base::Time::Now();
+            for (const auto& migration : migrations) {
+              base::Time purge_after;
+              if (!base::Time::FromUTCString(migration.purge_after.c_str(),
+                                             &purge_after) ||
+                  purge_after > now) {
+                continue;
+              }
+              const auto target = std::ranges::find_if(roster.rows, [&](const WorkspaceRow& row) {
+                return row.id == migration.share_with &&
+                       row.sign_in_set == migration.current_set;
+              });
+              if (target == roster.rows.end() ||
+                  std::ranges::any_of(roster.rows, [&](const WorkspaceRow& row) {
+                    return row.sign_in_set == migration.previous_set;
+                  })) {
+                continue;
+              }
+              const auto path = MappedSignInProfile(
+                  g_browser_process->local_state()->GetDict(
+                      prefs::kMagicanWorkspaceProfiles),
+                  base::StrCat({roster.login_scope.principal, "/",
+                                migration.previous_set}),
+                  manager->user_data_dir());
+              if (!path || *path == roster.login_owner.path) {
+                continue;
+              }
+              bool in_use = false;
+              GlobalBrowserCollection::GetInstance()->ForEach(
+                  [&](BrowserWindowInterface* browser) {
+                    if (browser->GetProfile()->GetPath() == path) {
+                      in_use = true;
+                      return false;
+                    }
+                    return true;
+                  },
+                  BrowserCollection::Order::kActivation);
+              if (!in_use) {
+                manager->GetDeleteProfileHelper().MaybeScheduleProfileForDeletion(
+                    *path, base::DoNothing(), ProfileMetrics::DELETE_PROFILE_SETTINGS);
+              }
+            }
+          },
+          std::move(roster)));
+}
+
 void ReadWorkspaceMenu(
     BrowserWindowInterface& browser,
     base::OnceCallback<void(std::optional<WorkspaceRoster>)> callback) {
@@ -1044,6 +1243,7 @@ void ReadWorkspaceMenu(
                   std::move(reply).Run(std::nullopt);
                   return;
                 }
+                PurgeExpiredSignInProfiles(*roster);
                 std::move(reply).Run(std::move(roster));
               },
               browser.GetWeakPtr(), std::move(session),
