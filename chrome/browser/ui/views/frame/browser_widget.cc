@@ -66,34 +66,35 @@
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 
 #include "base/auto_reset.h"
 #include "base/feature_list.h"
-#include "base/memory/weak_ptr.h"
-#include "base/task/bind_post_task.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
+#include "chrome/browser/ui/views/toolbar/magican_theme_picker_button.h"
+#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/common/magican_features.h"
 #include "components/prefs/pref_service.h"
 #include "third_party/skia/include/core/SkRRect.h"
+#include "third_party/skia/include/core/SkPath.h"
 #include "ui/color/color_provider_manager.h"
 #include "ui/compositor/canvas_painter.h"
 #include "ui/compositor/layer.h"
-#include "ui/compositor/layer_animator.h"
 #include "ui/compositor/layer_delegate.h"
 #include "ui/compositor/layer_solid_color.h"
 #include "ui/compositor/paint_recorder.h"
 #include "ui/compositor/transform_recorder.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/animation/animation_delegate.h"
+#include "ui/gfx/animation/linear_animation.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/geometry/transform.h"
 #include "ui/gfx/image/image_skia.h"
-#include "ui/views/animation/animation_builder.h"
-#include "ui/views/animation/animation_sequence_block.h"
 #include "ui/views/paint_info.h"
 #include "ui/views/widget/widget_observer.h"
 #endif
@@ -193,9 +194,10 @@ void PaintSnapshotLayers(const ui::PaintContext& context,
 }  // namespace
 
 class BrowserWidget::ThemeFrameCrossFade final : private ui::LayerDelegate,
-                                                 private views::WidgetObserver {
+                                                 private views::WidgetObserver,
+                                                 private gfx::AnimationDelegate {
  public:
-  explicit ThemeFrameCrossFade(BrowserWidget& widget) {
+  explicit ThemeFrameCrossFade(BrowserWidget& widget) : reveal_(this) {
     observation_.Observe(&widget);
   }
   ~ThemeFrameCrossFade() override { Clear(); }
@@ -215,15 +217,15 @@ class BrowserWidget::ThemeFrameCrossFade final : private ui::LayerDelegate,
                       views::View& frame,
                       views::View& top,
                       const gfx::Rect& bounds,
-                      base::TimeDelta duration) {
+                      base::TimeDelta duration,
+                      std::optional<gfx::Point> origin) {
     if (bounds.IsEmpty()) {
       Clear();
       return;
     }
     const bool blend_previous = layer_ && layer_->bounds() == bounds;
     if (blend_previous) {
-      weak_factory_.InvalidateWeakPtrs();
-      layer_->GetAnimator()->AbortAllAnimations();
+      StopReveal();
     }
     SkBitmap bitmap;
     const float scale = parent.device_scale_factor();
@@ -240,8 +242,16 @@ class BrowserWidget::ThemeFrameCrossFade final : private ui::LayerDelegate,
         // A fast second hover begins with the old snapshot composited over
         // the currently applied native artwork, as on the screen.
         ui::PaintRecorder recorder(context, bounds.size());
-        recorder.canvas()->DrawImageInt(
-            image_, 0, 0, static_cast<uint8_t>(layer_->opacity() * 255.0f));
+        if (origin_) {
+          recorder.canvas()->Save();
+          recorder.canvas()->ClipPath(RevealedCircle(), true,
+                                      SkClipOp::kDifference);
+          recorder.canvas()->DrawImageInt(image_, 0, 0);
+          recorder.canvas()->Restore();
+        } else {
+          recorder.canvas()->DrawImageInt(
+              image_, 0, 0, static_cast<uint8_t>((1.0 - progress_) * 255.0));
+        }
       }
     }
     Clear();
@@ -260,28 +270,56 @@ class BrowserWidget::ThemeFrameCrossFade final : private ui::LayerDelegate,
     parent.StackAtTop(layer_.get());
     layer_->SchedulePaint(gfx::Rect(bounds.size()));
 
-    // Remove the layer after animator callbacks unwind. Replacing a snapshot
-    // cancels its queued callbacks before creating the next one.
-    views::AnimationBuilder()
-        .OnEnded(base::BindPostTaskToCurrentDefault(base::BindOnce(
-            &ThemeFrameCrossFade::Clear, weak_factory_.GetWeakPtr())))
-        .OnAborted(base::BindPostTaskToCurrentDefault(base::BindOnce(
-            &ThemeFrameCrossFade::Clear, weak_factory_.GetWeakPtr())))
-        .Once()
-        .SetDuration(duration)
-        .SetOpacity(layer_.get(), 0.0f);
+    origin_ = origin;
+    progress_ = 0.0;
+    reveal_.SetDuration(duration);
+    reveal_.Start();
   }
 
   void Clear() {
-    weak_factory_.InvalidateWeakPtrs();
+    StopReveal();
     layer_.reset();
+    origin_.reset();
     image_ = {};
   }
 
  private:
   void OnPaintLayer(const ui::PaintContext& context) override {
     ui::PaintRecorder recorder(context, layer_->size());
-    recorder.canvas()->DrawImageInt(image_, 0, 0);
+    if (origin_) {
+      recorder.canvas()->ClipPath(RevealedCircle(), true, SkClipOp::kDifference);
+      recorder.canvas()->DrawImageInt(image_, 0, 0);
+    } else {
+      recorder.canvas()->DrawImageInt(
+          image_, 0, 0, static_cast<uint8_t>((1.0 - progress_) * 255.0));
+    }
+  }
+
+  SkPath RevealedCircle() const {
+    const float dx = std::max(std::abs(origin_->x()),
+                              std::abs(layer_->bounds().width() - origin_->x()));
+    const float dy = std::max(std::abs(origin_->y()),
+                              std::abs(layer_->bounds().height() - origin_->y()));
+    return SkPath::Circle(origin_->x(), origin_->y(),
+                          std::hypot(dx, dy) * progress_);
+  }
+
+  void AnimationProgressed(const gfx::Animation*) override {
+    progress_ = magican::motion::EaseSettle(reveal_.GetCurrentValue());
+    if (layer_) {
+      layer_->SchedulePaint(gfx::Rect(layer_->size()));
+    }
+  }
+
+  void AnimationEnded(const gfx::Animation*) override {
+    if (!stopping_) {
+      Clear();
+    }
+  }
+
+  void StopReveal() {
+    base::AutoReset stopping(&stopping_, true);
+    reveal_.Stop();
   }
 
   void OnDeviceScaleFactorChanged(float, float) override {}
@@ -301,13 +339,16 @@ class BrowserWidget::ThemeFrameCrossFade final : private ui::LayerDelegate,
     Clear();
   }
 
+  gfx::LinearAnimation reveal_;
+  std::optional<gfx::Point> origin_;
+  double progress_ = 0.0;
+  bool stopping_ = false;
   std::optional<ui::ColorProviderKey> previous_key_;
   raw_ptr<const magican::theme::FramePalette> committed_palette_ = nullptr;
   gfx::ImageSkia image_;
   std::unique_ptr<ui::Layer> layer_;
   base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{
       this};
-  base::WeakPtrFactory<ThemeFrameCrossFade> weak_factory_{this};
 };
 #endif
 
@@ -786,10 +827,13 @@ void BrowserWidget::UpdateFrameTheme(bool allow_fade) {
       key.forced_colors == ui::ColorProviderKey::ForcedColors::kNone;
   if (should_fade) {
     const auto duration = magican::motion::DurationFor(
-        level, level == magican::motion::Level::kCalm
-                   ? magican::motion::kDurPress
-                   : magican::motion::kDurQuick +
-                         magican::motion::kStagger / 2);
+        level, preview ? (level == magican::motion::Level::kCalm
+                              ? magican::motion::kDurBase
+                              : magican::motion::kDurSlow)
+                       : (level == magican::motion::Level::kCalm
+                              ? magican::motion::kDurPress
+                              : magican::motion::kDurQuick +
+                                    magican::motion::kStagger / 2));
     if (duration.is_positive()) {
       const auto top_bounds = top->ConvertRectToWidget(top->GetLocalBounds());
       const auto contents_bounds =
@@ -801,8 +845,18 @@ void BrowserWidget::UpdateFrameTheme(bool allow_fade) {
           std::max(0, std::min({bounds.height(), top_bounds.bottom(),
                                 contents_bounds.y()})));
       base::AutoReset color_key(&snapshot_color_key_, &*old_key);
+      std::optional<gfx::Point> origin;
+      if (preview && browser_view_->toolbar()) {
+        if (auto* button = browser_view_->toolbar()->theme_picker_button();
+            button && button->IsDrawn()) {
+          auto point = button->GetBoundsInScreen().CenterPoint();
+          views::View::ConvertPointFromScreen(root_view_, &point);
+          point.Offset(-bounds.x(), -bounds.y());
+          origin = point;
+        }
+      }
       theme_frame_fade_->CaptureAndFade(*parent, *root_view_, *frame, *top,
-                                        bounds, duration);
+                                        bounds, duration, origin);
     } else {
       theme_frame_fade_->Clear();
     }

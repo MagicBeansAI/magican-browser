@@ -140,6 +140,9 @@ class ToolbarView : public views::AccessiblePaneView,
                                base::RepeatingClosure stop);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void ToggleMagicanThemePicker();
+  magican::theme::ThemePickerButton* theme_picker_button() {
+    return theme_picker_button_;
+  }
   magican::theme::ThemePickerButton* theme_picker_button_for_testing() {
     return theme_picker_button_;
   }
