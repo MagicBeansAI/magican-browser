@@ -7,6 +7,7 @@
 #include <array>
 
 #include "base/json/json_writer.h"
+#include "base/notreached.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/values.h"
@@ -127,6 +128,18 @@ std::string ExpandedPurposeId(base::span<const PurposeTab> tabs) {
   return "loose";
 }
 
+std::string_view DriverToken(wheel::WheelDriver driver) {
+  switch (driver) {
+    case wheel::WheelDriver::kYou:
+      return "you";
+    case wheel::WheelDriver::kMagican:
+      return "magican";
+    case wheel::WheelDriver::kNeedsYou:
+      return "needs_you";
+  }
+  NOTREACHED();
+}
+
 std::string SnapshotJson(base::span<const PurposeTab> tabs,
                          const LooseFilingOffer& filing) {
   base::DictValue root;
@@ -146,6 +159,10 @@ std::string SnapshotJson(base::span<const PurposeTab> tabs,
     item.Set("title", tab.title);
     item.Set("pinned", tab.pinned);
     item.Set("discarded", tab.discarded);
+    if (tab.driver) {
+      item.Set("driver", DriverToken(*tab.driver));
+    }
+    item.Set("liveMediaCapture", tab.live_media_capture);
     list.Append(std::move(item));
   }
   root.Set("tabs", std::move(list));

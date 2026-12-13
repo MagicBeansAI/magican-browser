@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "base/containers/span.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "components/saved_tab_groups/public/saved_tab_group.h"
 #include "url/gurl.h"
 
@@ -32,6 +33,9 @@ struct PurposeTab {
   bool pinned = false;
   bool discarded = false;
   bool active = false;
+  // Display only. Neither field authorizes work on this tab.
+  std::optional<wheel::WheelDriver> driver;
+  bool live_media_capture = false;
 };
 
 // Whether "File the matches" can run. `reason` is shown when it cannot.

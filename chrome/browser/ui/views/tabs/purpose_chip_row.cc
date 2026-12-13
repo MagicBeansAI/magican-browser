@@ -10,6 +10,8 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
+#include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
@@ -104,6 +106,11 @@ std::vector<purposes::PurposeTab> CollectPurposeTabs(TabStripModel& model) {
     record.pinned = tab->IsPinned();
     record.discarded = contents->WasDiscarded();
     record.active = model.active_index() == i;
+    record.driver =
+        wheel::ReadWheelState(tab->GetHandle().raw_value()).driver;
+    if (const auto* alerts = tabs::TabAlertController::From(tab)) {
+      record.live_media_capture = alerts->HasLiveMediaCapture();
+    }
     record.title = base::UTF16ToUTF8(tab->GetTitle());
     FillPurposeIdentity(model, *tab, record);
     tabs.push_back(std::move(record));

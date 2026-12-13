@@ -9,7 +9,6 @@
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
-#include "build/build_config.h"
 #include "chrome/browser/collaboration/messaging/messaging_backend_service_factory.h"
 #include "chrome/browser/magican/wheel/foreign_devtools_state.h"
 #include "chrome/browser/ui/performance_controls/tab_resource_usage_tab_helper.h"
@@ -27,25 +26,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-#include "chrome/browser/magican/everyday_magic/em_tab_helper.h"
-#endif
-
 namespace tabs {
-
-namespace {
-
-bool IsEarListening(TabInterface* tab) {
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  auto* features = tab ? tab->GetTabFeatures() : nullptr;
-  auto* ear = features ? features->magican_em_tab_helper() : nullptr;
-  return ear && ear->IsListening();
-#else
-  return false;
-#endif
-}
-
-}  // namespace
 
 TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
   TabUIHelper* const tab_ui_helper = TabUIHelper::From(tab_interface);
@@ -83,7 +64,7 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
         ForeignDevToolsState::FromWebContents(tab_interface->GetContents());
     tab_data.has_foreign_devtools = state && state->attached();
   }
-  tab_data.ear_listening = IsEarListening(tab_interface);
+  tab_data.live_media_capture = tab_alert_controller->HasLiveMediaCapture();
   tab_data.pinned = tab_interface->IsPinned();
   tab_data.blocked = tab_interface->IsBlocked();
 
@@ -131,7 +112,7 @@ bool TabData::operator==(const TabData& other) const {
          alert_state == other.alert_state &&
          wheel_driver == other.wheel_driver &&
          has_foreign_devtools == other.has_foreign_devtools &&
-         ear_listening == other.ear_listening &&
+         live_media_capture == other.live_media_capture &&
          pinned == other.pinned && blocked == other.blocked &&
          thumbnail == other.thumbnail &&
          tab_resource_usage == other.tab_resource_usage;
@@ -176,7 +157,9 @@ TabDataObserver::TabDataObserver(TabInterface* tab_interface)
                                 base::Unretained(this)));
     ObserveForeignDevTools(tab_interface->GetContents());
   }
-  ObserveEarListening();
+  live_media_capture_subscription_ =
+      tab_alert_controller->ObserveLiveMediaCapture(base::BindRepeating(
+          &TabDataObserver::OnLiveMediaCaptureChanged, base::Unretained(this)));
   // Initialize the tab data.
   OnTabUIChange();
 }
@@ -200,7 +183,7 @@ void TabDataObserver::OnTabUIChange() {
                 tab_data_.wheel_driver == updated_tab_data.wheel_driver &&
                 tab_data_.has_foreign_devtools ==
                     updated_tab_data.has_foreign_devtools &&
-                tab_data_.ear_listening == updated_tab_data.ear_listening
+                tab_data_.live_media_capture == updated_tab_data.live_media_capture
             ? TabChangeType::kAttentionOnly
             : TabChangeType::kAll;
     tab_data_ = updated_tab_data;
@@ -239,21 +222,9 @@ void TabDataObserver::OnForeignDevToolsChanged(
   }
 }
 
-void TabDataObserver::ObserveEarListening() {
-  ear_listening_subscription_ = {};
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  auto* features = tab_interface_->GetTabFeatures();
-  if (auto* ear = features ? features->magican_em_tab_helper() : nullptr) {
-    ear_listening_subscription_ = ear->ObserveListening(base::BindRepeating(
-        &TabDataObserver::OnEarListeningChanged, base::Unretained(this)));
-  }
-#endif
-}
-
-void TabDataObserver::OnEarListeningChanged() {
-  const bool listening = IsEarListening(tab_interface_);
-  if (tab_data_.ear_listening != listening) {
-    tab_data_.ear_listening = listening;
+void TabDataObserver::OnLiveMediaCaptureChanged(bool live) {
+  if (tab_data_.live_media_capture != live) {
+    tab_data_.live_media_capture = live;
     NotifyTabDataChanged(TabChangeType::kAll);
   }
 }
@@ -281,9 +252,7 @@ void TabDataObserver::OnTabDiscarded(tabs::TabInterface* tab_interface,
   if (magican::wheel::IsWheelUiEnabled()) {
     ObserveForeignDevTools(new_web_contents);
   }
-  ObserveEarListening();
-  const bool was_listening = tab_data_.ear_listening;
-  tab_data_.ear_listening = false;
+
 
   // Update the thumbnail because the thumbnail's delegate has changed after a
   // discard. TabFeatures has already recreated the helper for the new
@@ -293,7 +262,7 @@ void TabDataObserver::OnTabDiscarded(tabs::TabInterface* tab_interface,
   scoped_refptr<ThumbnailImage> updated_thumbnail =
       thumbnail_tab_helper ? thumbnail_tab_helper->thumbnail() : nullptr;
   if (tab_data_.thumbnail != updated_thumbnail ||
-      had_foreign_devtools != tab_data_.has_foreign_devtools || was_listening) {
+      had_foreign_devtools != tab_data_.has_foreign_devtools) {
     tab_data_.thumbnail = updated_thumbnail;
     NotifyTabDataChanged(TabChangeType::kAll);
   }
@@ -310,7 +279,7 @@ void TabDataObserver::OnTabDetached(tabs::TabInterface* tab_interface,
     tab_resource_usage_subscription_ = base::CallbackListSubscription();
     wheel_observation_.reset();
     foreign_devtools_subscription_ = {};
-    ear_listening_subscription_ = {};
+    live_media_capture_subscription_ = {};
     tab_interface_ = nullptr;
   }
 }

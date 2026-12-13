@@ -72,7 +72,7 @@ struct TabData {
   std::optional<TabAlert> alert_state;
   std::optional<magican::wheel::WheelDriver> wheel_driver;
   bool has_foreign_devtools = false;
-  bool ear_listening = false;
+  bool live_media_capture = false;
 
   // TabInterface properties:
   bool pinned = false;
@@ -103,8 +103,7 @@ class TabDataObserver {
   void OnWheelChanged(magican::wheel::WheelSnapshot snapshot);
   void ObserveForeignDevTools(content::WebContents* contents);
   void OnForeignDevToolsChanged(magican::wheel::ForeignDevToolsState* state);
-  void ObserveEarListening();
-  void OnEarListeningChanged();
+  void OnLiveMediaCaptureChanged(bool live);
   void OnPinnedStateChanged(tabs::TabInterface* tab_interface,
                             bool new_pinned_state);
   void OnBlockedStateChanged(tabs::TabInterface* tab_interface,
@@ -130,7 +129,7 @@ class TabDataObserver {
       tab_data_changed_callback_list_;
   std::unique_ptr<magican::wheel::WheelStateObservation> wheel_observation_;
   base::CallbackListSubscription foreign_devtools_subscription_;
-  base::CallbackListSubscription ear_listening_subscription_;
+  base::CallbackListSubscription live_media_capture_subscription_;
 };
 
 }  // namespace tabs

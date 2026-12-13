@@ -84,11 +84,16 @@ class TabAlertController::ScopedAlertNotifier {
  public:
   explicit ScopedAlertNotifier(TabAlertController* tab_alert_controller)
       : tab_alert_controller_(tab_alert_controller),
-        previous_alert_(tab_alert_controller->GetAlertToShow()) {}
+        previous_alert_(tab_alert_controller->GetAlertToShow()),
+        previous_live_capture_(tab_alert_controller->HasLiveMediaCapture()) {}
 
   ~ScopedAlertNotifier() {
     std::optional<TabAlert> updated_alert =
         tab_alert_controller_->GetAlertToShow();
+    const bool live_capture = tab_alert_controller_->HasLiveMediaCapture();
+    if (previous_live_capture_ != live_capture) {
+      tab_alert_controller_->live_media_capture_callbacks_.Notify(live_capture);
+    }
     if (previous_alert_ != updated_alert) {
       tab_alert_controller_->alert_to_show_changed_callbacks_.Notify(
           updated_alert);
@@ -98,6 +103,7 @@ class TabAlertController::ScopedAlertNotifier {
  private:
   const raw_ptr<TabAlertController> tab_alert_controller_;
   std::optional<TabAlert> previous_alert_;
+  const bool previous_live_capture_;
 };
 
 TabAlertController::TabAlertController(TabInterface& tab)
@@ -337,6 +343,19 @@ std::optional<TabAlert> TabAlertController::GetAlertToShow() const {
 
 std::vector<TabAlert> TabAlertController::GetAllActiveAlerts() const {
   return base::ToVector(active_alerts_);
+}
+
+bool TabAlertController::HasLiveMediaCapture() const {
+  return IsAlertActive(TabAlert::kMediaRecording) ||
+         IsAlertActive(TabAlert::kTabCapturing) ||
+         IsAlertActive(TabAlert::kDesktopCapturing) ||
+         IsAlertActive(TabAlert::kAudioRecording) ||
+         IsAlertActive(TabAlert::kVideoRecording);
+}
+
+base::CallbackListSubscription TabAlertController::ObserveLiveMediaCapture(
+    base::RepeatingCallback<void(bool)> callback) {
+  return live_media_capture_callbacks_.Add(std::move(callback));
 }
 
 bool TabAlertController::IsAlertActive(TabAlert alert) const {

@@ -72,6 +72,11 @@ class TabAlertController
       AlertToShowChangedCallback callback);
 
   std::optional<TabAlert> GetAlertToShow() const;
+
+  // Live browser media capture, independent of the highest-priority alert.
+  bool HasLiveMediaCapture() const;
+  base::CallbackListSubscription ObserveLiveMediaCapture(
+      base::RepeatingCallback<void(bool)> callback);
   // Gets all active tab alerts that is sorted from highest priority
   // to lowest priority to be shown.
   std::vector<TabAlert> GetAllActiveAlerts() const;
@@ -137,6 +142,7 @@ class TabAlertController
   using AlertToShowChangedCallbackList =
       base::RepeatingCallbackList<void(std::optional<TabAlert>)>;
   AlertToShowChangedCallbackList alert_to_show_changed_callbacks_;
+  base::RepeatingCallbackList<void(bool)> live_media_capture_callbacks_;
 
   // Maintains a sorted collection of all active tab alerts from highest
   // priority to lowest priority to be shown.

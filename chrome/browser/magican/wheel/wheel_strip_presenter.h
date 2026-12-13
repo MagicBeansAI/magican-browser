@@ -62,8 +62,13 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
 
   const raw_ptr<BrowserWindowInterface> browser_;
   views::ViewTracker strip_;
+  std::optional<automation::TabKey> capture_tab_;
   std::u16string capture_status_;
   std::u16string capture_scope_;
+  bool capture_paused_ = false;
+  base::RepeatingClosure capture_toggle_;
+  base::RepeatingClosure capture_stop_;
+  base::CallbackListSubscription live_media_capture_;
   std::optional<automation::TabKey> tab_key_;
   std::optional<WheelStripTarget> target_;
   WheelStripDecision decision_;

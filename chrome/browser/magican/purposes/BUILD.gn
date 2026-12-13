@@ -21,6 +21,7 @@ source_set("purposes") {
 
   public_deps = [
     "//base",
+    "//chrome/browser/magican/wheel",
     "//components/saved_tab_groups/public",
   ]
 

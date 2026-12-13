@@ -325,7 +325,9 @@ std::u16string WheelStripView::ActionLabel() const {
 
 void WheelStripView::SetBands(const WheelStripDecision& decision,
                               const std::u16string& capture_status,
-                              const std::u16string& capture_scope) {
+                              const std::u16string& capture_scope,
+                              bool live_capture) {
+  live_capture_ = live_capture;
   SetDecision(decision);
   capture_->SetText(capture_status);
   capture_scope_->SetText(capture_scope);
@@ -479,15 +481,18 @@ void WheelStripView::ApplyColors() {
   message_->SetEnabledColor(foreground);
   button_->SetEnabledTextColors(foreground);
   position_->SetEnabledTextColors(foreground);
-  const SkColor capture_background =
-      colors->GetColor(kColorMagicanDriverRecBackground);
+  const SkColor capture_background = colors->GetColor(
+      live_capture_ ? kColorMagicanDriverRecBackground
+                    : ui::kColorWindowBackground);
+  const SkColor capture_ink = colors->GetColor(
+      live_capture_ ? kColorMagicanDriverRecForeground
+                    : ui::kColorLabelForeground);
   capture_row_->SetBackground(
       views::CreateSolidBackground(capture_background));
   capture_->SetBackgroundColor(capture_background);
-  capture_->SetEnabledColor(kColorMagicanDriverRecForeground);
+  capture_->SetEnabledColor(capture_ink);
   capture_scope_->SetBackgroundColor(capture_background);
-  capture_scope_->SetEnabledColor(kColorMagicanDriverRecForeground);
-  const auto capture_ink = colors->GetColor(kColorMagicanDriverRecForeground);
+  capture_scope_->SetEnabledColor(capture_ink);
   capture_toggle_->SetEnabledTextColors(capture_ink);
   capture_stop_->SetEnabledTextColors(capture_ink);
 }

@@ -76,7 +76,7 @@ bool ShouldUpdateAccessibleName(const TabData& old_data,
           old_data.alert_state != new_data.alert_state ||
           old_data.wheel_driver != new_data.wheel_driver ||
           old_data.has_foreign_devtools != new_data.has_foreign_devtools ||
-          old_data.ear_listening != new_data.ear_listening ||
+          old_data.live_media_capture != new_data.live_media_capture ||
           old_data.should_show_discard_status !=
               new_data.should_show_discard_status ||
           old_data.discarded_memory_savings !=
@@ -169,9 +169,9 @@ std::u16string GetAccessibleTabLabel(const TabInterface* tab,
         l10n_util::GetStringUTF16(IDS_MAGICAN_FOREIGN_DEVTOOLS_ATTACHED));
   }
 
-  if (tab_data->ear_listening) {
+  if (tab_data->live_media_capture) {
     title = l10n_util::GetStringFUTF16(IDS_MAGICAN_WHEEL_STATUS_AND_TITLE,
-                                      title, u"Everyday Magic listening");
+                                      title, u"Live media capture");
   }
 
   // Tab has crashed.
