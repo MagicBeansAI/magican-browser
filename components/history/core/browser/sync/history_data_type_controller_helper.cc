@@ -9,6 +9,7 @@
 #include "components/prefs/pref_service.h"
 #include "components/signin/public/identity_manager/account_managed_status_finder.h"
 #include "components/sync/service/sync_service.h"
+#include "components/sync/service/sync_user_settings.h"
 
 namespace history {
 
@@ -66,6 +67,14 @@ HistoryDataTypeControllerHelper::GetPreconditionState(
     const syncer::DataTypeController::PreconditionContext& context) const {
   if (pref_service_->GetBoolean(prefs::kSavingBrowserHistoryDisabled)) {
     return syncer::DataTypeController::PreconditionState::kMustStopAndClearData;
+  }
+
+  // The encrypted Magican transport has no Google account to classify.
+  // Keep the local history policy above for every transport.
+  if (sync_service_->IsLocalSyncEnabled() &&
+      sync_service_->GetUserSettings()->GetAllEncryptedDataTypes().Has(
+          data_type_)) {
+    return syncer::DataTypeController::PreconditionState::kPreconditionsMet;
   }
 
   switch (account_managed_status_policy_) {

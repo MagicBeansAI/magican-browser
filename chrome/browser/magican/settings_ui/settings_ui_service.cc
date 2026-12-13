@@ -1990,6 +1990,7 @@ constexpr WorkspaceSyncType kWorkspaceSyncTypes[] = {
     {"bookmarks", sync::kSyncBookmarksPref, "bookmarks"},
     {"tabs", sync::kSyncTabsPref, "tabs"},
     {"settings", sync::kSyncPreferencesPref, "preferences"},
+    {"history", syncer::prefs::kMagicanSyncHistory, "history"},
 };
 
 bool WorkspaceSyncUnlocked(Profile& profile) {
@@ -2194,6 +2195,12 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                   std::move(reply).Run(base::DictValue().Set("ok", true));
                   chrome::ShowHistorySubPage(
                       window, chrome::kChromeUIHistorySyncedTabs);
+                  return;
+                }
+                if (const auto history = change.FindBool("history")) {
+                  profile.GetPrefs()->SetBoolean(
+                      syncer::prefs::kMagicanSyncHistory, *history);
+                  std::move(reply).Run(base::DictValue().Set("ok", true));
                   return;
                 }
                 HandleSyncSettingsCommand(*frame, "syncSetTypes",

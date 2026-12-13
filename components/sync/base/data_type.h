@@ -411,6 +411,11 @@ DataTypeSet TypesRequiringUnsyncedDataCheckOnSignout();
 // superset of AlwaysEncryptedUserTypes();
 DataTypeSet EncryptableUserTypes();
 
+// The two History types supported by the Magican hub with a custom key.
+// The History selectable group also includes types the hub cannot accept.
+inline constexpr DataTypeSet kMagicanEncryptedHistoryTypes = {
+    HISTORY, HISTORY_DELETE_DIRECTIVES};
+
 // Returns the set of data types that support local sync.
 DataTypeSet LocalSyncSupportedTypes();
 
