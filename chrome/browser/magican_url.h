@@ -6,8 +6,9 @@
 #define CHROME_BROWSER_MAGICAN_URL_H_
 
 #include <string>
+#include <string_view>
 
-class GURL;
+#include "url/gurl.h"
 
 namespace chrome {
 
@@ -25,6 +26,15 @@ GURL PublicMagicanAppUrl(const GURL& url);
 // Matches both old packaged documents and public Feed aliases.
 bool IsMagicanFeedTabUrl(const GURL& url);
 bool IsPlainMagicanFeedTabUrl(const GURL& url);
+
+// A Loom Conversations row the engine lists for a kept Drop has the id
+// "drop:" plus the Drop id; it is not a chat session id. Returns the Drop id,
+// or an empty string when `conversation_id` is not that form (or names no Drop).
+std::string KeptDropIdFromConversationId(std::string_view conversation_id);
+
+// The Feed's own deep link for a Drop, the same route the web "Back to the
+// Drop" link uses (/home?view=drops&feed_item=<Drop id>), as the public alias.
+GURL MagicanFeedDropUrl(std::string_view drop_id);
 
 }  // namespace chrome
 

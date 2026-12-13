@@ -3280,12 +3280,42 @@ void ReplyToFeedConversation(content::RenderFrameHost& source,
                           session_id, std::move(reply));
 }
 
+namespace {
+
+void OpenKeptDropInFeed(content::RenderFrameHost& source,
+                        const std::string& drop_id,
+                        base::OnceCallback<void(bool)> reply) {
+  auto* window = ForegroundConversationWindow(source);
+  const GURL url = chrome::MagicanFeedDropUrl(drop_id);
+  if (!window || drop_id.size() > 512 || !url.is_valid() ||
+      !std::ranges::all_of(drop_id,
+                           [](char c) { return c > ' ' && c < 127; }) ||
+      !source.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  NavigateParams params(window, url, ui::PAGE_TRANSITION_LINK);
+  params.user_gesture = true;
+  params.disposition = WindowOpenDisposition::kCurrentTab;
+  std::move(reply).Run(static_cast<bool>(::Navigate(&params)));
+}
+
+}  // namespace
+
 void SelectHostedConversation(content::RenderFrameHost& source,
                               const std::string& kind,
                               const std::string& id,
                               base::OnceCallback<void(bool)> reply) {
   if (kind != "session" && kind != "thread") {
     std::move(reply).Run(false);
+    return;
+  }
+  // A kept-Drop row's id is "drop:<Drop id>", not a chat session id. It opens
+  // the Drop in the Feed, as the web Back-to-the-Drop link does, and is never
+  // handed to the Composer as a conversation.
+  const std::string drop_id = chrome::KeptDropIdFromConversationId(id);
+  if (!drop_id.empty()) {
+    OpenKeptDropInFeed(source, drop_id, std::move(reply));
     return;
   }
   SelectFloorConversation(source, ForegroundConversationWindow(source), kind,
