@@ -1036,15 +1036,11 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
       view && view->FocusComposerCommand()) {
     return;
   }
-  if (chrome::IsPackagedMagicanUiUrl(GetUiOrigin()) &&
-      base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar)) {
-    // Keep search reachable while the floor is loading or hidden without
-    // reopening the old right-panel workspace palette.
-    NavigateParams params(browser_, chrome::PublicMagicanAppUrl(SearchUrl()),
-                          ui::PAGE_TRANSITION_LINK);
-    params.disposition = WindowOpenDisposition::kNewForegroundTab;
-    params.user_gesture = true;
-    ::Navigate(&params);
+  if (UsesFloorChat()) {
+    if (auto* toasts = ToastController::From(browser_)) {
+      toasts->MaybeShowToast(
+          ToastParams(ToastId::kMagicanCommandSearchUnavailable));
+    }
     return;
   }
 #endif

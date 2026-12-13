@@ -49,6 +49,8 @@ std::string_view GetToastName(ToastId toast_id) {
       return "MagicanTabsUndoUnavailable";
     case ToastId::kMagicanAskUnavailable:
       return "MagicanAskUnavailable";
+    case ToastId::kMagicanCommandSearchUnavailable:
+      return "MagicanCommandSearchUnavailable";
     case ToastId::kMagicanFreshWorkspaceSignIns:
       return "MagicanFreshWorkspaceSignIns";
     case ToastId::kClosePinnedTab:
