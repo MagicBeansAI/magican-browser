@@ -304,6 +304,11 @@ void AutomationHost::ProbeContextualAssist(ControlReply reply) {
       base::unexpected(std::string("contextual assist is unavailable")));
 }
 
+bool AutomationHost::IsUserDrivingLane(const std::string& lane,
+                                       std::string_view execution_id) const {
+  return false;
+}
+
 void AutomationHost::CaptureTapeFrame(
     const std::string& lane,
     const std::string& execution_id,
@@ -868,6 +873,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kRevokeLane:
       case BrowserLevelAction::kGrantFill:
       case BrowserLevelAction::kSetLaneStatus:
+      case BrowserLevelAction::kReadWheelDriver:
       case BrowserLevelAction::kBindTab:
       case BrowserLevelAction::kObserveLane:
       case BrowserLevelAction::kProbeContextualAssist:
@@ -959,6 +965,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kSetLaneStatus:
       SetLaneStatus(id, params);
+      return;
+    case BrowserLevelAction::kReadWheelDriver:
+      ReadWheelDriver(id, params);
       return;
     case BrowserLevelAction::kBindTab:
       BindTab(id, params);
@@ -2369,6 +2378,26 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
     }
   }
   SendResult(id, base::DictValue());
+}
+
+void AutomationSession::ReadWheelDriver(int id, const base::DictValue& params) {
+  if (client_ != kClientMagician || !control_only_ || !peer_.verified ||
+      edge_control_ || observe_only_) {
+    SendError(id, kErrorMethodNotAllowed, "wheel status requires control");
+    return;
+  }
+  const auto* lane = params.FindString("lane");
+  const auto* execution = params.FindString("executionId");
+  if (params.size() != 2 || !lane || lane->empty() || lane->size() > 128 ||
+      !execution || execution->empty() || execution->size() > 256) {
+    SendError(id, kErrorInvalidParams, "invalid wheel identity");
+    return;
+  }
+  base::DictValue result;
+  if (host_->IsUserDrivingLane(*lane, *execution)) {
+    result.Set("driver", "you");
+  }
+  SendResult(id, std::move(result));
 }
 
 void AutomationSession::BindTab(int id, const base::DictValue& params) {

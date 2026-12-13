@@ -304,6 +304,11 @@ class FakeHost : public AutomationHost {
   }
   std::vector<std::optional<std::string>> tape_capture_targets;
 
+  bool IsUserDrivingLane(const std::string& lane,
+                         std::string_view execution_id) const override {
+    return lane == "t1" && execution_id == "current-execution";
+  }
+
   void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,
       ControlReply reply) override {
@@ -1773,6 +1778,31 @@ TEST_F(MagicanAutomationSessionTest, TablessLaneCannotBindATab) {
   Hello("magician", "null");
   EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":1,"method":"Magican.bindTab",)"
                                    R"("params":{"lane":"t1","tabId":3}})")));
+}
+
+TEST_F(MagicanAutomationSessionTest, ReadWheelDriverRequiresVerifiedControl) {
+  constexpr char kRequest[] =
+      R"({"id":1,"method":"Magican.readWheelDriver",)"
+      R"("params":{"lane":"t1","executionId":"current-execution"}})";
+  Hello("agent-browser", R"("t1")");
+  EXPECT_EQ(-32601, ErrorCode(Call(kRequest)));
+
+  CreateSession();
+  Hello("magician", "null");
+  EXPECT_EQ(-32601, ErrorCode(Call(kRequest)));
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  auto current = Call(kRequest);
+  const auto* driver = current.FindStringByDottedPath("result.driver");
+  ASSERT_TRUE(driver);
+  EXPECT_EQ(*driver, "you");
+
+  auto stale = Call(
+      R"({"id":2,"method":"Magican.readWheelDriver",)"
+      R"("params":{"lane":"t1","executionId":"previous-execution"}})");
+  ASSERT_TRUE(stale.FindDict("result"));
+  EXPECT_FALSE(stale.FindStringByDottedPath("result.driver"));
 }
 
 TEST_F(MagicanAutomationSessionTest, TapeCaptureRequiresVerifiedControl) {
