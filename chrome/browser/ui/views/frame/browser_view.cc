@@ -3773,7 +3773,7 @@ void BrowserView::UpdateNotifiersCapture() {
           capture_status += u" · " + title;
         }
       }
-      capture_status += u" · this tab’s audio only";
+      capture_status += u" · this tab’s page activity";
       break;
     }
     case magican::em::TabCaptureState::kPaused:
