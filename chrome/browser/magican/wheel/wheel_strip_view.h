@@ -42,6 +42,9 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
 
   void SetBands(const WheelStripDecision& decision,
                 const std::u16string& capture_status);
+  void SetCaptureControls(bool paused,
+                          base::RepeatingClosure toggle,
+                          base::RepeatingClosure stop);
   const WheelStripDecision& decision() const { return decision_; }
 
   // The saved Full, Calm, or Still. Full and Calm keep kDurHandoff. Still
@@ -56,10 +59,13 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   void OnThemeChanged() override;
 
  private:
+  class PositionView;
   class WheelRow;
 
   void SetDecision(const WheelStripDecision& decision);
   void OnAction();
+  void OnCaptureToggle();
+  void OnCaptureStop();
   void ApplyColors();
   void FinishHandoff();
   void SetSettleOffset(float y);
@@ -71,10 +77,16 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   std::optional<motion::Level> motion_level_;
   ActionCallback action_;
   raw_ptr<views::View> bands_ = nullptr;
+  raw_ptr<views::View> capture_row_ = nullptr;
   raw_ptr<views::Label> capture_ = nullptr;
+  raw_ptr<views::LabelButton> capture_toggle_ = nullptr;
+  raw_ptr<views::LabelButton> capture_stop_ = nullptr;
+  base::RepeatingClosure toggle_capture_;
+  base::RepeatingClosure stop_capture_;
   int row_count_ = 0;
   raw_ptr<views::Label> foreign_notice_ = nullptr;
   raw_ptr<WheelRow> wheel_row_ = nullptr;
+  raw_ptr<PositionView> position_ = nullptr;
   std::optional<WheelDriver> outgoing_driver_;
   raw_ptr<views::Label> message_ = nullptr;
   raw_ptr<views::LabelButton> button_ = nullptr;

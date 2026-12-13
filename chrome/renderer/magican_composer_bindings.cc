@@ -13,6 +13,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_thread_binding.mojom.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -34,7 +35,7 @@ namespace magican {
 namespace {
 
 constexpr char kInstall[] = R"js(
-  (invoke, panel) => {
+  (invoke, panel, verifiedStudio) => {
     const root = window.magican ?? {};
     if (window.magican == null) {
       Object.defineProperty(window, 'magican', { value: root });
@@ -129,6 +130,12 @@ constexpr char kInstall[] = R"js(
       searchWeb(text) {
         return new Promise(resolve => invoke('searchWeb', text, resolve));
       },
+      ...(verifiedStudio ? {
+        openDevStudio(project, task) {
+          return new Promise(resolve =>
+            invoke('openDevStudio', project, task ?? '', resolve));
+        },
+      } : {}),
       setGoKeyword(keyword) { invoke('setGoKeyword', keyword); },
       dragGoSite(presentation) { invoke('dragGoSite', presentation); },
       reportExpanded(expanded) {
@@ -403,10 +410,12 @@ void ComposerBindings::Install(bool admitted, bool panel) {
       !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
     return;
   }
-  v8::Local<v8::Value> args[] = {native, v8::Boolean::New(isolate, panel)};
+  v8::Local<v8::Value> args[] = {
+      native, v8::Boolean::New(isolate, panel),
+      v8::Boolean::New(isolate, BUILDFLAG(IS_MAC))};
   v8::Local<v8::Value> result;
   installed_ = factory.As<v8::Function>()
-                   ->Call(context, v8::Undefined(isolate), 2, args)
+                   ->Call(context, v8::Undefined(isolate), 3, args)
                    .ToLocal(&result) &&
                result->IsTrue();
 }
@@ -613,6 +622,21 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                    weak_factory_.GetWeakPtr(),
                                    v8::Global<v8::Function>(isolate, callback)),
                     false));
+    }
+  } else if (method == "openDevStudio") {
+    std::string project;
+    std::string task;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&project) && args->GetNext(&task) &&
+        args->GetNext(&callback)) {
+      host_->OpenDevStudio(
+          project, task.empty() ? std::nullopt
+                                : std::make_optional(std::move(task)),
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
     }
   } else if (method == "setGoKeyword") {
     std::string keyword;
@@ -970,6 +994,25 @@ void ComposerBindings::OnFeedQuickStart(const std::string& request_id,
                        .Set("requestId", request_id)
                        .Set("mode", ModeName(mode))
                        .Set("blank", blank)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnFeedDraft(const std::string& request_id,
+                                   mojom::ComposerMode mode,
+                                   const std::string& text,
+                                   const std::string& tab_revision,
+                                   const std::string& principal,
+                                   const std::string& workspace,
+                                   int64_t expires_at_ms) {
+  Call(listener_, "feedDraft",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("mode", ModeName(mode))
+                       .Set("text", text)
                        .Set("tabRevision", tab_revision)
                        .Set("scope", base::DictValue()
                                          .Set("principal", principal)

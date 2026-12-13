@@ -15,6 +15,8 @@ class WorkspaceWindowSession;
 
 namespace magican {
 
+bool IsVibeDevSelector(std::string_view value);
+
 // Blocking. The caller supplies verified native custody and a canonical
 // project ID. Approval is scoped to this session and the ID in the response.
 bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,

@@ -304,6 +304,8 @@ class BrowserView : public BrowserWindow,
   bool IsLeftLoomRailReserved() const override;
   bool HasReadyLeftLoom() const;
   bool CanReplyFromComposer(const content::WebContents& contents) const override;
+  bool OpenLoomRoom(const std::string& session,
+                    const std::string& thread) override;
   bool HasLeftLoomShortcut() const { return left_loom_coordinator_ != nullptr; }
   void OnLeftRailMouseMoved(const ui::MouseEvent& event);
   void OnVerticalTabsPeekOpened();

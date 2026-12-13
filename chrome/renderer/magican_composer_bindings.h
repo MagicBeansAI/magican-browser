@@ -80,6 +80,14 @@ class ComposerBindings final : public content::RenderFrameObserver,
                         int64_t expires_at_ms,
                         bool blank) override;
 
+  void OnFeedDraft(const std::string& request_id,
+                   mojom::ComposerMode mode,
+                   const std::string& text,
+                   const std::string& tab_revision,
+                   const std::string& principal,
+                   const std::string& workspace,
+                   int64_t expires_at_ms) override;
+
   void Reset();
   void Probe();
   void Install(bool admitted, bool panel);

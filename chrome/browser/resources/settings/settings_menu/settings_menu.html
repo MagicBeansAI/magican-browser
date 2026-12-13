@@ -4,7 +4,8 @@
           @click="${this.onLinkClick_}" selected-attribute="selected">
         <a role="menuitem"
             id="people" href="/people"
-            ?hidden="${this.shouldHideMenuItem_(this.pageVisibility_?.people)}"
+            ?hidden="${this.workspaceSettingsReady_ ||
+                this.shouldHideMenuItem_(this.pageVisibility_?.people)}"
             class="cr-nav-menu-item">
 <if expr="not _google_chrome">
           <cr-icon icon="settings:person"></cr-icon>
@@ -23,10 +24,11 @@
           <span class="menu-label">$i18n{autofillPageTitle}</span>
           <cr-ripple></cr-ripple>
         </a>
-        ${this.magicanSettingsUrl_ ? html`
+        ${this.workspaceSettingsReady_ || this.magicanSettingsUrl_ ? html`
           <a role="menuitem" id="magicanSettingsLink"
               class="cr-nav-menu-item direct-link"
-              href="${this.magicanSettingsUrl_}">
+              href="${this.workspaceSettingsReady_ ?
+                  'magican://settings' : this.magicanSettingsUrl_}">
             <img class="magican-menu-icon" alt=""
                 srcset="chrome://theme/current-channel-logo@1x 1x,
                         chrome://theme/current-channel-logo@2x 2x">

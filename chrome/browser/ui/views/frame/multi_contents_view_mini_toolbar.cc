@@ -6,6 +6,7 @@
 
 #include <optional>
 
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/metrics/user_metrics.h"
 #include "base/metrics/user_metrics_action.h"
@@ -23,8 +24,10 @@
 #include "chrome/browser/ui/views/frame/contents_container_outline.h"
 #include "chrome/browser/ui/views/frame/contents_web_view.h"
 #include "chrome/browser/ui/views/frame/themed_background.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_alert.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/url_formatter/url_formatter.h"
@@ -32,7 +35,10 @@
 #include "content/public/common/url_constants.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/models/dialog_model.h"
+#include "ui/base/models/dialog_model_menu_model_adapter.h"
 #include "ui/base/models/image_model.h"
+#include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/color/color_provider.h"
 #include "ui/compositor/layer.h"
@@ -44,6 +50,7 @@
 #include "ui/views/controls/highlight_path_generator.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
+#include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/layout/flex_layout.h"
 #include "ui/views/view.h"
 #include "ui/views/view_utils.h"
@@ -52,6 +59,8 @@
 namespace {
 constexpr int kMiniToolbarContentPadding = 4;
 constexpr int kMiniToolbarDomainMaxWidth = 140;
+
+enum class PaneAction { kSwap, kClose, kSeparate, kEqual, kWiden };
 
 tabs::TabInterface* GetTabInterface(content::WebContents* web_contents) {
   return web_contents ? tabs::TabInterface::MaybeGetFromContents(web_contents)
@@ -125,6 +134,18 @@ MultiContentsViewMiniToolbar::MultiContentsViewMiniToolbar(
           .WithOrder(1));
   views::InstallCircleHighlightPathGenerator(close_button_);
 
+  more_button_ = AddChildView(views::CreateVectorImageButtonWithNativeTheme(
+      base::BindRepeating(&MultiContentsViewMiniToolbar::ShowPaneMenu,
+                          base::Unretained(this)),
+      features::IsRoundedIconsEnabled() ? kMoreVertIcon : kBrowserToolsOldIcon,
+      16, kColorMultiContentsViewMiniToolbarForeground));
+  SetAccessibleNameAndTooltip(more_button_,
+                              IDS_ACCNAME_SPLIT_VIEW_MINI_TOOLBAR_MENU_BUTTON);
+  more_button_->SetProperty(views::kFlexBehaviorKey,
+                           close_button_->GetProperty(views::kFlexBehaviorKey));
+  views::InstallCircleHighlightPathGenerator(more_button_);
+  more_button_->SetVisible(false);
+
   web_contents_attached_subscription_ =
       web_view->AddWebContentsAttachedCallback(
           base::BindRepeating(&MultiContentsViewMiniToolbar::UpdateWebContents,
@@ -139,8 +160,24 @@ MultiContentsViewMiniToolbar::MultiContentsViewMiniToolbar(
 
 MultiContentsViewMiniToolbar::~MultiContentsViewMiniToolbar() = default;
 
+bool MultiContentsViewMiniToolbar::UsesPaneHeader() const {
+  return base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar);
+}
+
 void MultiContentsViewMiniToolbar::UpdateState(bool is_active,
                                                bool is_highlighted) {
+  if (UsesPaneHeader()) {
+    auto* layout = static_cast<views::FlexLayout*>(GetLayoutManager());
+    layout->SetMainAxisAlignment(views::LayoutAlignment::kStart)
+        .SetInteriorMargin(gfx::Insets::VH(3, 10));
+    favicon_->SetVisible(true);
+    domain_label_->SetVisible(true);
+    alert_state_indicator_->SetVisible(true);
+    close_button_->SetVisible(false);
+    more_button_->SetVisible(true);
+    SetVisible(true);
+    return;
+  }
   const int contents_container_outline_thickness =
       ContentsContainerOutline::GetThickness(is_highlighted);
 
@@ -295,6 +332,82 @@ void MultiContentsViewMiniToolbar::UpdateFavicon(TabUIHelper* tab_ui_helper) {
     }
   }
   favicon_->SetImage(favicon);
+}
+
+void MultiContentsViewMiniToolbar::ShowPaneMenu() {
+  auto* pane = GetTabInterface(web_contents_);
+  auto* model = browser_view_->browser()->GetTabStripModel();
+  if (!pane || !pane->GetSplit() ||
+      model->GetIndexOfWebContents(web_contents_) == TabStripModel::kNoTab ||
+      (pane_menu_runner_ && pane_menu_runner_->IsRunning())) {
+    return;
+  }
+
+  // Commands identify the pane and pair at open. The active tab can change
+  // while the menu is displayed.
+  const auto split_id = *pane->GetSplit();
+  const auto source = web_contents_->GetWeakPtr();
+  auto builder = ui::DialogModel::Builder();
+  auto add_item = [&](int label, PaneAction action) {
+    builder.AddMenuItem(
+        ui::ImageModel(), l10n_util::GetStringUTF16(label),
+        base::BindRepeating(
+            [](base::WeakPtr<MultiContentsViewMiniToolbar> toolbar,
+               base::WeakPtr<content::WebContents> contents,
+               split_tabs::SplitTabId split_id, PaneAction action, int) {
+              if (!toolbar || !contents ||
+                  toolbar->web_contents_ != contents.get()) {
+                return;
+              }
+              auto* model = toolbar->browser_view_->browser()->GetTabStripModel();
+              auto* pane = GetTabInterface(contents.get());
+              if (!pane || pane->GetSplit() != split_id ||
+                  model->GetIndexOfWebContents(contents.get()) ==
+                      TabStripModel::kNoTab) {
+                return;
+              }
+              switch (action) {
+                case PaneAction::kSwap:
+                  model->ReverseTabsInSplit(split_id);
+                  return;
+                case PaneAction::kClose:
+                  toolbar->CloseCurrentView();
+                  return;
+                case PaneAction::kSeparate:
+                  model->RemoveSplit(split_id);
+                  return;
+                case PaneAction::kEqual:
+                  model->UpdateSplitRatio(split_id, 0.5);
+                  return;
+                case PaneAction::kWiden: {
+                  auto* pair = model->GetSplitData(split_id);
+                  if (pair) {
+                    const auto panes = pair->ListTabs();
+                    if (panes.size() == 2) {
+                      model->UpdateSplitRatio(
+                          split_id, panes.front() == pane ? 0.7 : 0.3);
+                    }
+                  }
+                  return;
+                }
+              }
+            },
+            weak_factory_.GetWeakPtr(), source, split_id, action));
+  };
+  add_item(IDS_MAGICAN_SPLIT_SWAP_SIDES, PaneAction::kSwap);
+  add_item(IDS_MAGICAN_SPLIT_CLOSE_SIDE, PaneAction::kClose);
+  add_item(IDS_MAGICAN_SPLIT_SEPARATE_TABS, PaneAction::kSeparate);
+  builder.AddSeparator();
+  add_item(IDS_MAGICAN_SPLIT_EQUAL_LAYOUT, PaneAction::kEqual);
+  add_item(IDS_MAGICAN_SPLIT_WIDER_LAYOUT, PaneAction::kWiden);
+
+  pane_menu_runner_.reset();
+  pane_menu_ = std::make_unique<ui::DialogModelMenuModelAdapter>(builder.Build());
+  pane_menu_runner_ = std::make_unique<views::MenuRunner>(
+      pane_menu_.get(), views::MenuRunner::HAS_MNEMONICS);
+  pane_menu_runner_->RunMenuAt(
+      GetWidget(), nullptr, more_button_->GetBoundsInScreen(),
+      views::MenuAnchorPosition::kTopRight, ui::mojom::MenuSourceType::kNone);
 }
 
 void MultiContentsViewMiniToolbar::CloseCurrentView() {

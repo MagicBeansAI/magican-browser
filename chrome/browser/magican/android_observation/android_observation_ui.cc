@@ -374,7 +374,9 @@ void AndroidObservationUI::HandleAction(Action action,
               }),
               base::BindOnce(&FinishApproval, state.request))) {
         state.phase = Phase::kFailed;
-        state.message = "The approval could not start.";
+        state.message =
+            "Android approval on this Mac could not start. Review the request, "
+            "then try again.";
       }
       break;
   }

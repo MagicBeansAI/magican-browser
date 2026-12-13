@@ -207,6 +207,24 @@ void PaintTabOwnership(gfx::Canvas& canvas,
   }
 }
 
+void PaintTabCaptureMark(gfx::Canvas& canvas,
+                         const gfx::Rect& favicon_bounds,
+                         const ui::ColorProvider& colors) {
+  if (favicon_bounds.IsEmpty()) {
+    return;
+  }
+  // The top leading edge is separate from the bottom trailing Done check.
+  const int x = base::i18n::IsRTL() ? favicon_bounds.right()
+                                  : favicon_bounds.x();
+  const gfx::PointF mark(x, favicon_bounds.y() + 2);
+  cc::PaintFlags paint;
+  paint.setAntiAlias(true);
+  paint.setColor(colors.GetColor(kColorMagicanDriverRecBackground));
+  canvas.DrawCircle(mark, 4, paint);
+  paint.setColor(colors.GetColor(kColorMagicanDriverRecForeground));
+  canvas.DrawCircle(mark, 2, paint);
+}
+
 TabTrayButton::TabTrayButton(PressedCallback callback,
                              const std::u16string& text)
     : LabelButton(std::move(callback), text) {

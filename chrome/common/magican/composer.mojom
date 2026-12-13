@@ -216,6 +216,11 @@ interface ComposerClient {
   OnFeedQuickStart(string request_id, ComposerMode mode, string tab_revision,
                   string principal, string workspace, int64 expires_at_ms,
                   bool blank);
+  // The exact First Days draft. An older UI can ignore this event and the
+  // originating Feed then retains custody. This event never submits the draft.
+  OnFeedDraft(string request_id, ComposerMode mode, string text,
+              string tab_revision, string principal, string workspace,
+              int64 expires_at_ms);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -240,6 +245,8 @@ interface ComposerHost {
   EndGoEdit();
   SubmitGo(string text, string keyword);
   SearchWeb(string text) => (bool opened);
+  // Opens a verified project in its pinned tab after a Dev drawer gesture.
+  OpenDevStudio(string project, string? task) => (bool opened);
   SetGoKeyword(string keyword);
   DragGoSite(string presentation_id);
   SetDockAtTop(bool at_top);
