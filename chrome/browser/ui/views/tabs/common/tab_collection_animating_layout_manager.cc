@@ -208,6 +208,12 @@ TabCollectionAnimatingLayoutManager::AnimationCoordinator::GetCurrentProgress()
 
 void TabCollectionAnimatingLayoutManager::AnimationCoordinator::
     AnimationProgressed(const gfx::Animation* animation) {
+  // The saved motion preference may change while a shared layout is moving.
+  // End through the normal completion path so every manager settles together.
+  if (ShouldSnap()) {
+    animation_.End();
+    return;
+  }
   if (current_offset_ == animation->GetCurrentValue()) {
     return;
   }
