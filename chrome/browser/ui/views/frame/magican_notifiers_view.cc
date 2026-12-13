@@ -422,10 +422,21 @@ class NotifiersDocument
                     const auto* row = item.GetIfDict();
                     const auto* state =
                         row ? row->FindString("state") : nullptr;
-                    const auto* id =
-                        row ? row->FindString("pending_item_id") : nullptr;
-                    if (id && IsWorkspaceRunsPendingItemId(*id) && state &&
-                        (*state == "needs_you" || *state == "paused")) {
+                    if (!state ||
+                        (*state != "needs_you" && *state != "paused")) {
+                      continue;
+                    }
+                    const auto* id = row->FindString("pending_item_id");
+                    if (!id || !IsWorkspaceRunsPendingItemId(*id)) {
+                      const auto* action = row->FindDict("action");
+                      const auto* kind =
+                          action ? action->FindString("kind") : nullptr;
+                      id =
+                          kind && (*kind == "answer" || *kind == "approve_diff")
+                              ? action->FindString("id")
+                              : nullptr;
+                    }
+                    if (id && IsWorkspaceRunsPendingItemId(*id)) {
                       result.pending_item_ids.insert(*id);
                     }
                   }
