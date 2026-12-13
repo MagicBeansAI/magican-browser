@@ -1874,6 +1874,10 @@ ClientFrameElementInfo BrowserView::GetFrameElementInfo() const {
                 ->GetPreferredSize()
                 .height()
           : 0;
+  if (info.tabstrip_preferred_height) {
+    info.magican_upper_deck_height =
+        horizontal_tab_strip_region_view_->magican_deck_target();
+  }
   if (toolbar_ && ShouldDrawVerticalTabStrip()) {
     info.toolbar_minimum_height = toolbar_->GetMinimumSize().height();
   } else if (web_app_frame_toolbar_ && ShouldDrawWebAppFrameToolbar()) {
