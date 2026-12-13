@@ -70,6 +70,14 @@ TEST(DesktopDutiesTest, OrbTrayUsesTheSignedWindowAndItsCapabilities) {
   EXPECT_EQ(*request->body.FindString("lease"), "orb-lease");
   EXPECT_EQ(request->body.FindBool("expected"), true);
 
+  auto composer_snapshot = snapshot.Clone();
+  composer_snapshot.Set("visibility_locked", true);
+  queue->SetOrbTrayStatus(&composer_snapshot, /*talk_ready=*/false,
+                          /*wake_owned=*/true,
+                          /*can_change_wake_preference=*/true);
+  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility,
+                                    "orb-lease", true));
+
   queue->Disconnect();
   EXPECT_FALSE(GetOrbTrayStatus());
   EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility,
