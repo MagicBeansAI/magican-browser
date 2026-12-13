@@ -1965,7 +1965,8 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
     std::unique_ptr<magican::ThreadBindingCapture> capture) {
   if (action != thread_capture_request_ ||
       (ask_navigation && *ask_navigation != thread_panel_navigation_) ||
-      !capture || !capture->IsActive()) {
+      !capture ||
+      (ask_navigation ? !capture->SourceIfCurrent() : !capture->IsActive())) {
     return;
   }
   capture->SetInvalidatedCallback(base::BindRepeating(
@@ -1978,14 +1979,16 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
 
   if (ask_navigation) {
     pending_ask_capture_ = std::move(retained);
-    if (MatchesFloorAskSource()) {
-      offered_floor_ask_ = action;
-      auto* source = pending_ask_capture_->data->SourceIfCurrent();
-      magican::composer::OfferCapturedAsk(
-          *browser_, *source, action,
-          base::BindOnce(&MagicanSidePanelCoordinator::ShowCapturedAskFallback,
-                         weak_factory_.GetWeakPtr(), action));
+    offered_floor_ask_ = action;
+    if (!MatchesFloorAskSource()) {
+      ShowCapturedAskFallback(action, false);
+      return;
     }
+    auto* source = pending_ask_capture_->data->SourceIfCurrent();
+    magican::composer::OfferCapturedAsk(
+        *browser_, *source, action,
+        base::BindOnce(&MagicanSidePanelCoordinator::ShowCapturedAskFallback,
+                       weak_factory_.GetWeakPtr(), action));
   }
   NotifyThreadBindingChanged();
 }
@@ -1997,8 +2000,11 @@ void MagicanSidePanelCoordinator::ShowCapturedAskFallback(
     return;
   }
   offered_floor_ask_.reset();
+  // Floor admission also requires the active tab and no provisional
+  // navigation. Thread can still open for a current committed capture.
   if (accepted || capture_request != thread_capture_request_ ||
-      !MatchesFloorAskSource()) {
+      !pending_ask_capture_ ||
+      !pending_ask_capture_->data->SourceIfCurrent()) {
     return;
   }
   if (auto* panel = SidePanelUI::From(browser_)) {
