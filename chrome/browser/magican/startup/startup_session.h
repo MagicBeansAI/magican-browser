@@ -210,7 +210,8 @@ class StartupSession {
                              std::string_view kind,
                              std::string_view text,
                              std::string_view authority,
-                             std::optional<Scope> scope);
+                             std::optional<Scope> scope,
+                             std::string_view dev_project_id = {});
   std::optional<std::string> InspectStartupRequest(
       const StartupDocument& document,
       bool allow_dev,

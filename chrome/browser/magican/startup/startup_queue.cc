@@ -11,6 +11,7 @@
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/values.h"
 #include "crypto/random.h"
 #include "crypto/secure_util.h"
@@ -21,7 +22,7 @@ namespace {
 constexpr size_t kMaxRequestChars = 4096;
 
 bool KnownKind(std::string_view kind) {
-  return kind == "do" || kind == "teach" || kind == "drop";
+  return kind == "do" || kind == "teach" || kind == "drop" || kind == "dev";
 }
 
 bool SameBytes(std::string_view left, std::string_view right) {
@@ -43,6 +44,9 @@ std::string PageClaimJson(const StartupQueueRow& row, bool with_work) {
   root.Set("lease", row.lease);
   root.Set("requestId", row.id);
   root.Set("kind", row.kind);
+  if (!row.dev_project_id.empty()) {
+    root.Set("devProjectId", row.dev_project_id);
+  }
   if (!with_work) {
     root.Set("work", base::Value());
   } else {
@@ -100,8 +104,16 @@ std::string StartupSession::ReadStartupQueue(const StartupDocument& document,
         row.created_navigation == document.navigation_id;
     const bool bound_here = row.navigation_id &&
                             *row.navigation_id == document.navigation_id;
-    const bool needs_source = row.stage == "needs-source";
-    if (!draft_here && !bound_here && !needs_source) {
+    const bool needs_source =
+        row.stage == "needs-source" &&
+        (row.kind != "dev" ||
+         (profile->scope && SameScope(row.scope, *profile->scope)));
+    const bool dev_check = row.kind == "dev" && row.stage == "checking" &&
+                           profile->scope &&
+                           SameScope(row.scope, *profile->scope) &&
+                           SameBytes(row.authority, profile->display_handle) &&
+                           IsFeedFirstDocument(document, /*allow_dev=*/false);
+    if (!draft_here && !bound_here && !needs_source && !dev_check) {
       continue;
     }
     base::DictValue item;
@@ -122,11 +134,12 @@ std::string StartupSession::ReadStartupQueue(const StartupDocument& document,
 }
 
 bool StartupSession::EnqueueStartupRequest(const StartupDocument& document,
-                                          bool allow_dev,
-                                          std::string_view kind,
-                                          std::string_view text,
-                                          std::string_view authority,
-                                          std::optional<Scope> scope) {
+                                           bool allow_dev,
+                                           std::string_view kind,
+                                           std::string_view text,
+                                           std::string_view authority,
+                                           std::optional<Scope> scope,
+                                           std::string_view dev_project_id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(document.profile_key);
   if (!profile || !QueueDocumentOk(document, allow_dev) || !KnownKind(kind) ||
@@ -139,9 +152,26 @@ bool StartupSession::EnqueueStartupRequest(const StartupDocument& document,
                 (profile->scope && *profile->scope != *scope))) {
     return false;
   }
+  // Dev requests already name one project in one signed-in workspace.
+  // The generic draft path cannot create an unassigned Dev request.
+  if (kind == "dev") {
+    if (!scope || !SameScope(profile->scope, *scope) ||
+        document.navigation_id <= 0 ||
+        !IsFeedFirstDocument(document, /*allow_dev=*/false) ||
+        dev_project_id.empty() || dev_project_id.size() > 256 ||
+        dev_project_id == "." || dev_project_id == ".." ||
+        !base::ContainsOnlyChars(dev_project_id,
+                                 "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS"
+                                 "TUVWXYZ0123456789._-")) {
+      return false;
+    }
+  } else if (!dev_project_id.empty()) {
+    return false;
+  }
   StartupQueueRow row;
   row.id = OpaqueToken("q1-");
   row.kind = std::string(kind);
+  row.dev_project_id = std::string(dev_project_id);
   row.text = std::string(text);
   row.authority = std::string(authority);
   row.sequence = ++profile->next_queue_sequence;
@@ -167,7 +197,9 @@ std::optional<std::string> StartupSession::InspectStartupRequest(
   StartupQueueRow* row = FindQueueRow(profile, id);
   if (!profile || !row || !QueueDocumentOk(document, allow_dev) ||
       !SameBytes(authority, row->authority) ||
-      !SameBytes(authority, profile->display_handle)) {
+      !SameBytes(authority, profile->display_handle) ||
+      (row->kind == "dev" &&
+       (!profile->scope || !SameScope(row->scope, *profile->scope)))) {
     return std::nullopt;
   }
   return row->text;
@@ -205,6 +237,7 @@ bool StartupSession::BindStartupRequest(const StartupDocument& document,
       !SameBytes(authority, row->authority) ||
       !SameBytes(authority, profile->display_handle) ||
       (row->stage != "draft" && row->stage != "needs-source") ||
+      (row->kind == "dev" && !SameScope(row->scope, scope)) ||
       !IsValidScope(scope) || (profile->scope && *profile->scope != scope) ||
       document.navigation_id <= 0) {
     return false;
@@ -255,9 +288,16 @@ void StartupSession::FinishStartupRequest(uintptr_t profile_key,
     return;
   }
   row->lease.clear();
+  const auto dev_navigation =
+      std::exchange(row->dev_lease_navigation_id, std::nullopt);
   if (!SameBytes(row->authority, profile->display_handle) || !row->scope ||
       !IsValidScope(*row->scope)) {
     row->stage = "checking";
+    return;
+  }
+  if (row->kind == "dev" && stage == "queued" &&
+      dev_navigation != row->navigation_id) {
+    row->stage = "needs-source";
     return;
   }
   if (stage == "queued" || stage == "checking" || stage == "needs-source" ||
@@ -300,10 +340,26 @@ QueueClaimDecision StartupSession::BeginQueueClaim(
                                   std::string(workspace)})) {
     return decision;
   }
+  const bool is_dev = row->kind == "dev";
+  if (is_dev && (!IsFeedFirstDocument(document, /*allow_dev=*/false) ||
+                 !SameScope(VerifiedScope(document.profile_key), *row->scope) ||
+                 navigation_at_send != document.navigation_id ||
+                 document.navigation_id <= 0)) {
+    return decision;
+  }
   if (stage == "checking") {
+    if (is_dev) {
+      if (row->stage != "checking") {
+        return decision;
+      }
+      row->stage = "sending";
+      row->dev_lease_navigation_id = document.navigation_id;
+      decision.navigation_id = document.navigation_id;
+    }
     row->lease = OpaqueToken("l1-");
     row->page_json = PageClaimJson(*row, false);
-    decision.send = QueueClaimSend::kReady;
+    decision.send =
+        is_dev ? QueueClaimSend::kDirectDev : QueueClaimSend::kReady;
     decision.page_json = row->page_json;
     return decision;
   }
@@ -326,6 +382,17 @@ QueueClaimDecision StartupSession::BeginQueueClaim(
     }
   }
   if (head != row) {
+    return decision;
+  }
+  if (is_dev) {
+    row->source = base::StrCat({document.origin, document.path});
+    row->lease = OpaqueToken("l1-");
+    row->dev_lease_navigation_id = document.navigation_id;
+    row->page_json = PageClaimJson(*row, true);
+    row->stage = "sending";
+    decision.send = QueueClaimSend::kDirectDev;
+    decision.page_json = row->page_json;
+    decision.navigation_id = document.navigation_id;
     return decision;
   }
   std::optional<DocumentClaim> claim = MintDocumentClaim(
@@ -408,11 +475,13 @@ void StartupSession::DemoteSendingQueueClaims(uintptr_t profile_key,
     return;
   }
   for (StartupQueueRow& row : profile->queue) {
-    if (row.stage == "sending" && row.navigation_id &&
-        *row.navigation_id == navigation_id) {
+    const auto lease_navigation =
+        row.kind == "dev" ? row.dev_lease_navigation_id : row.navigation_id;
+    if (row.stage == "sending" && lease_navigation == navigation_id) {
       row.stage = "checking";
       row.lease.clear();
       row.page_json.clear();
+      row.dev_lease_navigation_id.reset();
     }
   }
 }

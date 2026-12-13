@@ -1804,6 +1804,57 @@ TEST_F(FeedFirstSessionTest, LateReplyAfterFailedSignOutDoesNotPublish) {
   EXPECT_EQ(cipher.decrypts, 0);
 }
 
+TEST_F(FeedFirstSessionTest, DevClaimPinsProjectAndOriginalSource) {
+  session_->SetOfflineGrantsForTesting(true);
+  session_->NoteBearer(kProfile, std::string("sekret-token"));
+  auto grant = Envelope();
+  const base::Time now = base::Time::Now();
+  grant.expiry = now + base::Hours(2);
+  ASSERT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, grant,
+                session_->publish_generation_for_testing(kProfile), now),
+            StartupSession::GrantConsumeResult::kPublished);
+  const Scope scope{"ada", "studio"};
+  const std::string handle = Handle();
+  const StartupDocument home = Doc();
+  EXPECT_FALSE(session_->EnqueueStartupRequest(
+      home, false, "dev", "Build the status card", handle, scope));
+  EXPECT_FALSE(session_->EnqueueStartupRequest(home, false, "dev",
+                                               "Build the status card", handle,
+                                               std::nullopt, "project-1"));
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      home, false, "dev", "Build the status card", handle, scope, "project-1"));
+
+  const auto rows = SeenRows(session_.get(), home);
+  ASSERT_EQ(rows.size(), 1u);
+  const auto sent = ClaimRow(session_.get(), home, rows[0].id, "queued", handle,
+                             home.navigation_id);
+  ASSERT_EQ(sent.send, QueueClaimSend::kDirectDev);
+  EXPECT_TRUE(sent.wire_json.empty());
+  EXPECT_NE(sent.page_json.find("project-1"), std::string::npos);
+  EXPECT_NE(sent.page_json.find("Build the status card"), std::string::npos);
+  session_->DemoteSendingQueueClaims(kProfile, home.navigation_id);
+
+  auto restored = home;
+  restored.navigation_id += 1;
+  ASSERT_EQ(SeenRows(session_.get(), restored).size(), 1u);
+  const auto checking = ClaimRow(session_.get(), restored, rows[0].id,
+                                 "checking", handle, restored.navigation_id);
+  ASSERT_EQ(checking.send, QueueClaimSend::kDirectDev);
+  EXPECT_NE(checking.page_json.find("project-1"), std::string::npos);
+  EXPECT_EQ(checking.page_json.find("Build the status card"),
+            std::string::npos);
+  const auto json =
+      base::JSONReader::ReadDict(checking.page_json, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(json);
+  const auto* lease = json->FindString("lease");
+  ASSERT_TRUE(lease);
+  session_->FinishStartupRequest(kProfile, *lease, "queued", "");
+  const auto needs_source = SeenRows(session_.get(), restored);
+  ASSERT_EQ(needs_source.size(), 1u);
+  EXPECT_EQ(needs_source[0].stage, "needs-source");
+}
+
 TEST_F(FeedFirstSessionTest, QueueClaimUsesTheRowAndNotARendererVerb) {
   StartupDocument home = Doc();
   home.query = "view=goals";

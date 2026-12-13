@@ -358,6 +358,24 @@ class FeedFirstDocument final
         Current(), AllowDevOrigin(), kind, text, authority, std::move(scope)));
   }
 
+  void QueueEnqueueDev(const std::string& text,
+                       const std::string& project_id,
+                       const std::string& authority,
+                       const std::string& principal,
+                       const std::string& workspace,
+                       QueueEnqueueDevCallback reply) override {
+    auto& frame = render_frame_host();
+    const auto document = Current();
+    const bool accepted =
+        IsFeedFirstDocument(document, /*allow_dev=*/false) &&
+        document.visible && frame.IsActive() &&
+        frame.ConsumeTransientUserActivation() &&
+        GetStartupSession().EnqueueStartupRequest(
+            document, /*allow_dev=*/false, "dev", text, authority,
+            Scope{principal, workspace}, project_id);
+    std::move(reply).Run(accepted);
+  }
+
   void QueueInspect(const std::string& id,
                     const std::string& authority,
                     QueueInspectCallback reply) override {
@@ -408,6 +426,10 @@ class FeedFirstDocument final
         document, AllowDevOrigin(), id, stage, authority, principal, workspace,
         document.navigation_id);
     if (decision.send != QueueClaimSend::kPost) {
+      if (decision.send == QueueClaimSend::kDirectDev) {
+        inflight_claim_navigation_ = decision.navigation_id;
+        claim_post_started_ = false;
+      }
       std::move(reply).Run(std::move(decision.page_json));
       return;
     }
