@@ -69,8 +69,8 @@ constexpr char kCreateBridge[] = R"js(
           invoke('focusBar', context).then(reply => reply.ok === true);
         host.feedQuickStart = mode =>
           invoke('feedQuickStart', {mode}).then(reply => reply.ok === true);
-        host.feedOpenDraft = text =>
-          invoke('feedOpenDraft', {text}).then(reply => reply.ok === true);
+        host.feedOpenDraft = (text, mode = 'do') =>
+          invoke('feedOpenDraft', {text, mode}).then(reply => reply.ok === true);
         host.feedComposeRequest = () =>
           invoke('feedComposeRequest', {}).then(reply => reply.ok === true);
       }

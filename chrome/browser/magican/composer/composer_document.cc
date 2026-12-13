@@ -3087,15 +3087,22 @@ void OpenFeedQuickStart(content::RenderFrameHost& source,
 
 void OpenFeedDraft(content::RenderFrameHost& source,
                    const std::string& text,
+                   const std::string& mode,
                    base::OnceCallback<void(bool)> reply) {
   constexpr size_t kMaxDraftBytes = 8 * 1024;
-  if (text.empty() || text.size() > kMaxDraftBytes ||
+  std::optional<mojom::ComposerMode> starter;
+  if (mode == "do") {
+    starter = mojom::ComposerMode::kDo;
+  } else if (mode == "teach") {
+    starter = mojom::ComposerMode::kTeach;
+  }
+  if (!starter || text.empty() || text.size() > kMaxDraftBytes ||
       text.find('\0') != std::string::npos || !base::IsStringUTF8(text) ||
       base::TrimWhitespace(base::UTF8ToUTF16(text), base::TRIM_ALL).empty()) {
     std::move(reply).Run(false);
     return;
   }
-  RequestFeedStarter(source, {mojom::ComposerMode::kDo, text}, /*blank=*/false,
+  RequestFeedStarter(source, {*starter, text}, /*blank=*/false,
                      std::move(reply));
 }
 

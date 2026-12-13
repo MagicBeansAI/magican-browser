@@ -132,10 +132,12 @@ void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,
                         base::OnceCallback<void(bool)> reply);
-// Hand an exact typed draft to the active Feed window's floor composer. This
-// only fills the draft, and shares the lease and consumed acknowledgement.
+// Hand an exact typed Do or Teach draft to the active Feed window's floor
+// composer. This only fills the draft, and shares the lease and consumed
+// acknowledgement.
 void OpenFeedDraft(content::RenderFrameHost& source,
                    const std::string& text,
+                   const std::string& mode,
                    base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
