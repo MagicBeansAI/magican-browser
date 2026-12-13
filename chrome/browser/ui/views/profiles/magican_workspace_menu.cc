@@ -165,6 +165,44 @@ void StartCreate(MenuOwner owner,
   }
 }
 
+void FinishCircleRead(MenuOwner owner,
+                      content::WeakDocumentPtr document,
+                      const WorkspaceRoster& roster,
+                      WorkspaceMenuReply reply,
+                      std::optional<base::DictValue> snapshot) {
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      (owner.session && !owner.session->current()) || !snapshot ||
+      !startup::IsWorkspaceRosterEpochCurrent(roster)) {
+    std::move(reply).Run(Failed("Circle could not be loaded."));
+    return;
+  }
+  std::move(reply).Run(Success().Set("circle", std::move(*snapshot)));
+}
+
+void ReadCircle(MenuOwner owner,
+                content::WeakDocumentPtr document,
+                WorkspaceMenuReply reply,
+                std::optional<WorkspaceRoster> roster) {
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      (owner.session && !owner.session->current()) || !roster ||
+      !CanUseRoster(owner, *roster)) {
+    std::move(reply).Run(Failed("Circle authorization is unavailable."));
+    return;
+  }
+  auto [task_reply, refused_reply] = base::SplitOnceCallback(std::move(reply));
+  auto task = base::BindOnce(&startup::ReadCircleFromWorkspaceMenu, *roster,
+                             owner.session);
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          std::move(task),
+          base::BindOnce(&FinishCircleRead, std::move(owner), document,
+                         std::move(*roster), std::move(task_reply)))) {
+    std::move(refused_reply).Run(Failed("Circle could not be loaded."));
+  }
+}
+
 void InvokeMenu(MenuOwner owner,
                 content::RenderFrameHost& frame,
                 std::string_view command,
@@ -198,6 +236,13 @@ void InvokeMenu(MenuOwner owner,
 
   if (!frame.ConsumeTransientUserActivation()) {
     std::move(reply).Run(Failed("Select an action in the workspace menu."));
+    return;
+  }
+  if (command == "workspaceMenuCircle" && args.empty()) {
+    auto window = owner.window;
+    ReadWorkspaceMenu(*window,
+                      base::BindOnce(&ReadCircle, std::move(owner), document,
+                                     std::move(reply)));
     return;
   }
   if (command == "workspaceMenuCreate") {

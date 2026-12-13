@@ -45,6 +45,7 @@ constexpr char kCreateBridge[] = R"js(
     if (workspaceMenu) {
       return Object.freeze({
         workspaceMenuSnapshot: () => invoke('workspaceMenuSnapshot', {}),
+        workspaceMenuCircle: () => invoke('workspaceMenuCircle', {}),
         workspaceMenuAction: request => invoke('workspaceMenuAction', request),
         workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),
       });
