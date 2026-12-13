@@ -673,7 +673,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       const auto& permission = *values[2].GetDict().FindString("permission");
       if (!os::BrowserUrlHandler().Open(WelcomePermissionPane(permission))) {
         ReplyError(values[0], "permission_settings_unavailable",
-                   "Could not open System Settings.");
+                   "System Settings did not open. Open it from the Dock and "
+                   "choose the requested permission.");
         return;
       }
       ResolveJavascriptCallback(values[0], base::DictValue().Set("ok", true));
@@ -734,7 +735,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                              std::move(permission)))) {
         permission_read_pending_ = false;
         ReplyError(values[0], "permission_check_unavailable",
-                   "Could not check permissions.");
+                   "Permission status could not be checked. Open System "
+                   "Settings to review it, then check again.");
       }
       return;
     }
@@ -759,7 +761,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           !theme::SaveAppearance(*profile, *args.FindString("theme"),
                                  *args.FindString("autoFamily"))) {
         ReplyError(values[0], "appearance_unavailable",
-                   "Could not save browser appearance.");
+                   "Browser appearance was not saved. Choose the appearance "
+                   "again and select Save.");
         return;
       }
       ResolveJavascriptCallback(
@@ -778,7 +781,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       if (!os::BrowserUrlHandler().Open(
               GURL("x-apple.systempreferences:com.apple.settings.Storage"))) {
         ReplyError(values[0], "storage_settings_unavailable",
-                   "Could not open Storage settings.");
+                   "Storage settings did not open. Open System Settings and "
+                   "review Storage.");
         return;
       }
       ResolveJavascriptCallback(values[0],
@@ -864,7 +868,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     const auto* state = states.FindString(permission);
     if (!state || *state == "idle") {
       ReplyError(callback_id, "permission_check_unavailable",
-                 "Could not verify this permission.");
+                 "This permission could not be verified. Open System Settings "
+                 "to review it, then check again.");
       return;
     }
     ResolveJavascriptCallback(

@@ -309,12 +309,16 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
 
 void NotifiersBindings::OnExcerptSaved(const std::string& excerpt_id,
                                        int32_t source_tab,
-                                       uint32_t revision) {
+                                       uint32_t revision,
+                                       mojom::NotifiersExcerptOriginPtr origin) {
   auto event = base::DictValue()
                    .Set("type", "excerptSaved")
                    .Set("excerptId", excerpt_id)
                    .Set("sourceTab", source_tab)
                    .Set("revision", static_cast<double>(revision));
+  if (origin) {
+    event.Set("sourceX", origin->x).Set("sourceY", origin->y);
+  }
   Emit(base::Value(std::move(event)));
 }
 

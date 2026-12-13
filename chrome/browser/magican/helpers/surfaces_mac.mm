@@ -2594,6 +2594,13 @@ void NoteAssistMenuOpen(bool open);
   _assistReply = nil;
   _assistRequest = nil;
   const auto* result = payload.FindDict("result");
+  if (const auto* target =
+          result ? result->FindDict("retry_target") : nullptr) {
+    auto current = target->Clone();
+    current.Set("presentation_id", *presentation);
+    [self acceptBrowserEvent:@"contextual-assist-target"
+                     payload:JSONValue(base::Value(std::move(current)))];
+  }
   id value = result ? JSONValue(*result) : nil;
   reply(value, value ? nil : @"Assist could not generate from this page.");
   return value != nil;
@@ -4002,7 +4009,7 @@ Message HandleSurfaceRequest(
       return Failure(request, "desktop_body_or_display_unavailable");
     }
     const bool assist = request.name == "desktop.assist_open";
-    base::DictValue hotkey_body;
+    base::DictValue resolved_body;
     const base::DictValue* open_body = body;
     NSString* label = assist ? @"contextual-assist" : @"draw-overlay";
     MagicanDesktopSurface* surface = Surfaces()[label];
@@ -4035,7 +4042,14 @@ Message HandleSurfaceRequest(
           return Failure(request, "invalid_assist_payload");
         }
       }
-      if (UntargetedHotkey(params, *body)) {
+      if (params.FindBool("excluded_app_handoff").value_or(false)) {
+        if (!body->empty()) {
+          return Failure(request, "invalid_assist_payload");
+        }
+        excluded_handoff = true;
+        resolved_body.Set("state", "excluded");
+        open_body = &resolved_body;
+      } else if (UntargetedHotkey(params, *body)) {
         auto front = ReadFrontIdentity();
         if (!front || front->pid <= 0 || front->app.empty() ||
             front->pid == getpid() || front->bundle_id == kHelperBundleId) {
@@ -4045,7 +4059,7 @@ Message HandleSurfaceRequest(
           // This is the explicit hotkey. Show only the handoff and never
           // collect the excluded app's text, window details or selection.
           excluded_handoff = true;
-          hotkey_body.Set("state", "excluded");
+          resolved_body.Set("state", "excluded");
         } else {
           // Finder Automation is not approved on this helper yet.
           if (front->bundle_id == kFinderBundleId) {
@@ -4082,9 +4096,9 @@ Message HandleSurfaceRequest(
             return refusal("ineligible");
           }
           AttachInsertionFields(open.body, *front);
-          hotkey_body = std::move(open.body);
+          resolved_body = std::move(open.body);
         }
-        open_body = &hotkey_body;
+        open_body = &resolved_body;
       } else if (ClaimsBrowserAdmission(*open_body)) {
         // The queued body is a copy. A same-window document change cannot
         // revoke it, so BrowserAdmissionHolds does not open this.
@@ -4092,7 +4106,7 @@ Message HandleSurfaceRequest(
           return refusal("target_changed");
         }
       }
-      if (AppExcluded(params, Text(*open_body, "app"))) {
+      if (!excluded_handoff && AppExcluded(params, Text(*open_body, "app"))) {
         return refusal("excluded_app");
       }
       state = excluded_handoff ? "excluded" : AssistState(*open_body);
@@ -4117,6 +4131,10 @@ Message HandleSurfaceRequest(
         if (const auto* value = open_body->Find(from)) {
           event.Set(to, value->Clone());
         }
+      }
+      if (state == "admission-failed" &&
+          open_body->FindBool("retryable").value_or(false)) {
+        event.Set("retryable", true);
       }
       const auto context = Text(*open_body, "contextText");
       if (context.empty() || state == "admission-failed") {

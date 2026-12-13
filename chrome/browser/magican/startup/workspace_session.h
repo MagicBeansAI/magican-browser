@@ -15,6 +15,7 @@
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/memory/ref_counted.h"
+#include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/unguessable_token.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
@@ -41,6 +42,7 @@ struct WorkspaceRoster {
   uint64_t route_revision;
   Scope login_scope;
   std::vector<WorkspaceRow> rows;
+  base::Time login_expiry;
 };
 
 // Blocking, native-only. Neither result exposes a bearer to the caller's UI.
@@ -91,6 +93,7 @@ class WorkspaceWindowSession
   const WorkspaceRoster& roster() const { return roster_; }
   const WorkspaceRow& workspace() const { return workspace_; }
   bool current() const;
+  base::Time expiry() const { return session_.expiry(); }
 
   // Blocking. The native owns the target and replaces all caller credentials.
   std::optional<credential::InboundHttp> Request(std::string_view method,

@@ -128,7 +128,10 @@ source_set("strip") {
     "//chrome/browser/magican/theme:motion",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/navigator",
     "//components/tabs:public",
     "//content/public/browser",
+    "//ui/base",
+    "//url",
   ]
 }

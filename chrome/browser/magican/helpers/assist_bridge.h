@@ -20,6 +20,8 @@ using AssistReply = base::OnceCallback<void(std::optional<base::DictValue>)>;
 struct AssistOutcome {
   base::DictValue result;
   base::OnceClosure acknowledge_delivery;
+  std::optional<base::DictValue> refreshed_probe = std::nullopt;
+  base::RepeatingCallback<bool()> authorize_delivery = {};
 };
 using AssistGenerateReply =
     base::OnceCallback<void(std::optional<AssistOutcome>)>;
@@ -31,6 +33,7 @@ using AssistRun = base::OnceCallback<void(base::DictValue,
                                           AssistValidity,
                                           AssistGenerateReply)>;
 
+inline constexpr char kAssistRetryAction[] = "retry_admission";
 inline constexpr char kAssistGenerate[] = "desktop.assist.generate";
 inline constexpr char kAssistComplete[] = "desktop.assist.complete";
 inline constexpr char kAssistDismiss[] = "desktop.assist.dismiss";

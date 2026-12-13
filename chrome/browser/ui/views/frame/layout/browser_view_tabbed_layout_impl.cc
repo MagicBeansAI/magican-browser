@@ -1806,10 +1806,22 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
         reveal_labels, peek_progress, in_glass_mode());
   }
 
-  // If the window goes out of glass mode, these changes won't hurt anything.
-  if (in_glass_mode()) {
+  // Use the rail's own radius for the inset page card whenever both native
+  // rails reserve space. A peek does not change the page's paint or bounds.
+  const auto* loom_chrome =
+      layout_data_->has_companion_loom() &&
+              views().left_loom_rail->background() &&
+              !is_fullscreen(layout_data_->window_state) &&
+              !views().multi_contents_view->IsInSplitView()
+          ? views().left_loom_rail->background()->AsA<CustomCornersBackground>()
+          : nullptr;
+  if (loom_chrome) {
+    views().multi_contents_view->SetBackgroundRadii(
+        gfx::RoundedCornersF(loom_chrome->default_radius()));
+  } else if (in_glass_mode() || views().left_loom_coordinator) {
     gfx::RoundedCornersF content_corners;
-    if (layout_data_->tab_strip_type == TabStripType::kVertical &&
+    if (in_glass_mode() &&
+        layout_data_->tab_strip_type == TabStripType::kVertical &&
         !is_fullscreen(layout_data_->window_state)) {
       // Note that this will set a lower leading corner on the multi contents
       // view even if there's a shadow box, but since the curve is effectively

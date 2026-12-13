@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 
+#include <algorithm>
 #include <limits>
 #include <utility>
 
@@ -264,6 +265,22 @@ bool DesktopDutyQueue::PushBrowserAssist(base::DictValue params,
   if (!connected_ || requests_.size() >= kDesktopRequestLimit ||
       base::TimeTicks::Now() >= deadline) {
     return false;
+  }
+  const auto* menu = params.FindDict("body");
+  const auto* app = menu ? menu->FindString("app") : nullptr;
+  const auto* state = menu ? menu->FindString("state") : nullptr;
+  const auto* excluded_apps = params.FindList("excluded_apps");
+  if (!probe.empty() && app && state && *state != "secure" && excluded_apps &&
+      std::ranges::any_of(*excluded_apps, [&](const base::Value& entry) {
+        return entry.is_string() &&
+               base::EqualsCaseInsensitiveASCII(entry.GetString(), *app);
+      })) {
+    // The explicit menu can summon the Composer without giving the helper or
+    // the acknowledged presentation access to the excluded browser context.
+    params.Set("body", base::DictValue());
+    params.Set("excluded_app_handoff", true);
+    probe = base::DictValue();
+    publish_document = base::DoNothing();
   }
   StagedBrowserAssist candidate{
       base::Uuid::GenerateRandomV4().AsLowercaseString(), std::move(probe),
@@ -910,25 +927,48 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
                                     std::string presentation, std::string id,
                                     bool started,
                                     std::optional<AssistOutcome> outcome) {
-    if (started) {
-      queue->FinishAssistRequest(presentation);
-    }
     auto payload = base::DictValue()
                        .Set("lease", queue->SurfaceLease(true))
                        .Set("presentation", presentation)
                        .Set("id", std::move(id));
     base::OnceClosure acknowledge;
+    std::optional<base::DictValue> refreshed_probe;
+    AssistValidity authorize;
     if (outcome && queue->IsAssistCurrent(presentation)) {
       payload.Set("result", std::move(outcome->result));
       acknowledge = std::move(outcome->acknowledge_delivery);
+      refreshed_probe = std::move(outcome->refreshed_probe);
+      authorize = std::move(outcome->authorize_delivery);
     }
     Message check{Message::Kind::kRequest, 1, kAssistComplete, payload.Clone()};
     if (!Encode(check)) {
       payload.Remove("result");
       acknowledge.Reset();
+      refreshed_probe.reset();
+      authorize.Reset();
+    }
+    const bool awaiting_retry_ack = refreshed_probe.has_value();
+    if (started && !awaiting_retry_ack) {
+      queue->FinishAssistRequest(presentation);
     }
     DesktopRouteCallback reply;
-    if (acknowledge) {
+    if (awaiting_retry_ack) {
+      // Continue on the old probe unless the signed surface accepted the
+      // refreshed target. The supervisor handles this reply before later
+      // Generate events from that surface.
+      reply = base::BindOnce(
+          [](scoped_refptr<DesktopDutyQueue> queue, std::string presentation,
+             std::optional<base::DictValue> refreshed_probe,
+             DesktopRouteReply accepted) {
+            if (accepted.status == 200 &&
+                accepted.body.FindBool("accepted").value_or(false)) {
+              queue->InstallAssistProbe(presentation,
+                                        std::move(refreshed_probe));
+            }
+            queue->FinishAssistRequest(presentation);
+          },
+          queue, presentation, std::move(refreshed_probe));
+    } else if (acknowledge) {
       reply = base::BindOnce(
           [](base::OnceClosure acknowledge, DesktopRouteReply accepted) {
             if (accepted.status == 200 &&
@@ -940,8 +980,12 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
           },
           std::move(acknowledge));
     }
-    queue->Push({kAssistComplete, std::move(payload),
-                 base::TimeTicks::Now() + base::Seconds(2), std::move(reply)});
+    if (!queue->Push({kAssistComplete, std::move(payload),
+                      base::TimeTicks::Now() + base::Seconds(2),
+                      std::move(reply), std::nullopt, std::move(authorize)}) &&
+        awaiting_retry_ack) {
+      queue->FinishAssistRequest(presentation);
+    }
   });
   auto probe = queue->TakeAssistRequest(event);
   if (!probe) {

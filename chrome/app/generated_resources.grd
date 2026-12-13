@@ -641,11 +641,18 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_SETTINGS" desc="Menu item that opens Magican settings. Magican is the product name and is not translated.">
           Magican Settings…
         </message>
+        <message name="IDS_MAGICAN_ABILITIES" desc="Browser menu item that opens the catalog of tasks Magican can help with.">
+          What I can do
+        </message>
         <message name="IDS_MAGICAN_BROWSER_SETTINGS_LINK" desc="Link in browser settings that opens the browser-owned Magican settings page. Magican is the product name and is not translated.">
           Magican Settings
         </message>
         <message name="IDS_MAGICAN_NO_AI_TAB_AX_LABEL" desc="Accessible tab title when Magican AI cannot access the tab.">
           <ph name="TITLE">$1<ex>example.com</ex></ph> (No AI)
+        </message>
+
+        <message name="IDS_MAGICAN_NOTCH_RUNS" desc="View menu item that opens the compact Live work panel beside the notch.">
+          Notch Runs
         </message>
 
        <!-- content area context menus. Android does not use it -->
@@ -10880,6 +10887,21 @@ Keep your key file in a safe place. You will need it to create new versions of y
       </message>
       <message name="IDS_ACCNAME_SPLIT_VIEW_MINI_TOOLBAR_MENU_BUTTON" desc="The accessible name and tooltip for the menu button of the minitoolbar in a split view.">
         Arrange split view
+      </message>
+      <message name="IDS_MAGICAN_SPLIT_SWAP_SIDES" desc="Menu action to swap the positions of the two tabs in a split.">
+        Swap sides
+      </message>
+      <message name="IDS_MAGICAN_SPLIT_CLOSE_SIDE" desc="Menu action to close this tab of a split.">
+        Close this side
+      </message>
+      <message name="IDS_MAGICAN_SPLIT_SEPARATE_TABS" desc="Menu action to leave the split with both tabs open.">
+        Separate into two tabs
+      </message>
+      <message name="IDS_MAGICAN_SPLIT_EQUAL_LAYOUT" desc="Menu action to set both sides of a split to the same size.">
+        Half and half
+      </message>
+      <message name="IDS_MAGICAN_SPLIT_WIDER_LAYOUT" desc="Menu action to give this split side 70 percent of the space.">
+        70 / 30
       </message>
       <message name="IDS_SPLIT_VIEW_NTP_CLOSE_BUTTON_ARIA_LABEL" desc="The screen reader text describing the split view new tab page close button.">
         Close this view

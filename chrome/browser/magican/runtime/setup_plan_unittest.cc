@@ -580,11 +580,11 @@ TEST(MagicanSetupPlan, HardwareGateLeavesTheContainerAvailable) {
 }
 
 TEST(MagicanSetupPlan, ProgressIsSerdesExternallyTaggedStep) {
-  const base::DictValue ready =
-      SetupProgressValue(SetupStep::kReady, 1.0, "Magican is ready!");
+  const base::DictValue ready = SetupProgressValue(
+      SetupStep::kReady, 1.0, "Magican on this Mac is ready.");
   EXPECT_EQ(*ready.FindString("step"), "Ready");
   EXPECT_EQ(*ready.FindDouble("progress"), 1.0);
-  EXPECT_EQ(*ready.FindString("message"), "Magican is ready!");
+  EXPECT_EQ(*ready.FindString("message"), "Magican on this Mac is ready.");
   const base::DictValue failed = SetupFailedValue("broke");
   EXPECT_EQ(*failed.FindDict("step")->FindString("Failed"), "broke");
   EXPECT_EQ(*failed.FindDouble("progress"), 0.0);

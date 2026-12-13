@@ -307,6 +307,54 @@ TEST(DesktopDutiesTest, RefusedBrowserAssistPreservesPreviousGenerate) {
   EXPECT_EQ("previous context", *probe->FindString("contextText"));
 }
 
+TEST(DesktopDutiesTest, AssistRetryReplacesProbeOnlyAfterCurrentHelperAck) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  PublishDesktopDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(
+      base::BindOnce(&PublishDesktopDutyQueue, nullptr));
+  const std::string presentation = queue->BeginAssistPresentation();
+  ASSERT_TRUE(queue->InstallAssistProbe(
+      presentation, base::DictValue().Set("state", "admission-failed")));
+
+  for (bool accepted : {false, true}) {
+    const auto retry = MakeAssistGenerateEvent(
+        "invoke_contextual_assist_action", queue->SurfaceLease(true),
+        presentation, base::Uuid::GenerateRandomV4().AsLowercaseString(),
+        kAssistRetryAction, "active", "");
+    ASSERT_TRUE(retry);
+    DispatchDesktopAssistEvent(
+        *retry,
+        base::BindOnce([](base::DictValue probe, std::string action,
+                          std::string, std::string, AssistValidity current,
+                          AssistGenerateReply reply) {
+          const auto* state = probe.FindString("state");
+          ASSERT_TRUE(state);
+          EXPECT_EQ(*state, "admission-failed");
+          EXPECT_EQ(action, kAssistRetryAction);
+          ASSERT_TRUE(current.Run());
+          std::move(reply).Run(AssistOutcome{
+              base::DictValue().Set("retry_target", base::DictValue()),
+              {},
+              base::DictValue().Set("state", "selection"),
+              std::move(current)});
+        }));
+    tasks.RunUntilIdle();
+
+    auto complete = queue->Take();
+    ASSERT_TRUE(complete);
+    EXPECT_EQ(complete->method, kAssistComplete);
+    ASSERT_TRUE(complete->authorize_data_reply.Run());
+    EXPECT_FALSE(queue->TakeAssistRequest(*retry));
+    std::move(complete->reply)
+        .Run({200, base::DictValue().Set("accepted", accepted)});
+    auto current = queue->CurrentAssistProbe(presentation);
+    ASSERT_TRUE(current && current->FindString("state"));
+    EXPECT_EQ(*current->FindString("state"),
+              accepted ? "selection" : "admission-failed");
+  }
+}
+
 TEST(DesktopDutiesTest, DeferredAssistDoesNotReplacePresentedMenu) {
   content::BrowserTaskEnvironment tasks;
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
@@ -322,6 +370,40 @@ TEST(DesktopDutiesTest, DeferredAssistDoesNotReplacePresentedMenu) {
       .Run({200, base::DictValue().Set("ok", true).Set("deferred", true)});
 
   EXPECT_TRUE(queue->IsAssistCurrent(visible));
+}
+
+TEST(DesktopDutiesTest, ExcludedBrowserMenuDoesNotPublishContext) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  bool published_document = false;
+  ASSERT_TRUE(queue->PushBrowserAssist(
+      base::DictValue()
+          .Set("excluded_apps", base::ListValue().Append("magican"))
+          .Set("body", base::DictValue()
+                           .Set("app", "Magican")
+                           .Set("state", "selection")
+                           .Set("contextText", "selection")),
+      base::DictValue().Set("contextText", "selection"),
+      base::BindLambdaForTesting([&] { published_document = true; }),
+      base::TimeTicks::Now() + base::Seconds(3),
+      base::BindOnce([](DesktopRouteReply result) {
+        EXPECT_EQ(true, result.body.FindBool("ok"));
+      })));
+  auto request = queue->Take();
+  ASSERT_TRUE(request);
+  ASSERT_TRUE(request->body.FindBool("excluded_app_handoff").value_or(false));
+  const auto* body = request->body.FindDict("body");
+  ASSERT_TRUE(body);
+  EXPECT_TRUE(body->empty());
+  const auto* presentation = request->body.FindString("assist_presentation");
+  ASSERT_TRUE(presentation);
+  EXPECT_FALSE(queue->IsAssistCurrent(*presentation));
+  std::move(request->reply).Run({200, base::DictValue().Set("ok", true)});
+
+  const auto probe = queue->CurrentAssistProbe(*presentation);
+  ASSERT_TRUE(probe);
+  EXPECT_TRUE(probe->empty());
+  EXPECT_FALSE(published_document);
 }
 
 TEST(DesktopDutiesTest, BrowserAssistCanSucceedAfterItsQueueDeadline) {

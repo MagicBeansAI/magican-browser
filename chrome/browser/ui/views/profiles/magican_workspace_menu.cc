@@ -126,9 +126,10 @@ void FinishCreate(MenuOwner owner,
                   startup::WorkspaceMenuCreation created) {
   if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
       created.status != 201 || created.generation.empty()) {
-    std::move(reply).Run(Failed(created.status == 409
-                                    ? "That workspace name is unavailable."
-                                    : "Could not create the workspace."));
+    std::move(reply).Run(Failed(
+        created.status == 409
+            ? "That workspace name is unavailable."
+            : "Workspace creation failed. Check the name and try again."));
     return;
   }
   auto window = owner.window;
@@ -158,7 +159,9 @@ void StartCreate(MenuOwner owner,
                          std::move(body)),
           base::BindOnce(&FinishCreate, std::move(owner), document,
                          std::move(id), std::move(task_reply)))) {
-    std::move(refused_reply).Run(Failed("Could not queue workspace creation."));
+    std::move(refused_reply)
+        .Run(Failed("Workspace creation could not start. Try creating the "
+                    "workspace again."));
   }
 }
 
@@ -182,7 +185,9 @@ void InvokeMenu(MenuOwner owner,
                std::optional<WorkspaceRoster> roster) {
               if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
                   !roster || !CanUseRoster(owner, *roster)) {
-                std::move(reply).Run(Failed("Could not load workspaces."));
+                std::move(reply).Run(
+                    Failed("Workspaces could not load. Refresh the menu to try "
+                           "again."));
                 return;
               }
               std::move(reply).Run(Snapshot(owner, *roster));

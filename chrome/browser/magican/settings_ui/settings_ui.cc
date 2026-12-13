@@ -338,8 +338,10 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
           (*look != theme::kStandardLook && *look != theme::kTerminalLook) ||
           !frame.ConsumeTransientUserActivation() ||
           !theme::SaveLook(*profile->GetPrefs(), *look)) {
-        ResolveJavascriptCallback(callback_id,
-                                  SettingsUiError("Could not save Look."));
+        ResolveJavascriptCallback(
+            callback_id,
+            SettingsUiError(
+                "Look was not saved. Choose it again in This Mac and retry."));
         return;
       }
     } else {
@@ -349,7 +351,9 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
           !frame.ConsumeTransientUserActivation() ||
           !theme::SaveAppearance(*profile, *variant, *auto_family)) {
         ResolveJavascriptCallback(
-            callback_id, SettingsUiError("Could not save appearance."));
+            callback_id,
+            SettingsUiError(
+                "Appearance was not saved. Choose it again and retry."));
         return;
       }
     }
@@ -373,7 +377,9 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
     if (command == "everydayMagicSet" &&
         !frame.ConsumeTransientUserActivation()) {
       ResolveJavascriptCallback(
-          callback_id, SettingsUiError("Could not save Everyday Magic."));
+          callback_id,
+          SettingsUiError("Everyday Magic settings were not saved. Restore "
+                          "your choice and retry."));
       return;
     }
     ResolveJavascriptCallback(

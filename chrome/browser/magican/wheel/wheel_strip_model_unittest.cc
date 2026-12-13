@@ -150,9 +150,17 @@ TEST(WheelStripModelTest, SubmissionGuardHidesTheWheelControls) {
   const WheelStripDecision guard = DecideWheelStrip(input);
   EXPECT_TRUE(guard.visible);
   EXPECT_TRUE(guard.guard);
-  EXPECT_EQ(guard.action, WheelStripAction::kNone);
+  EXPECT_EQ(guard.action, WheelStripAction::kReview);
   EXPECT_EQ(CallFor(guard), WheelStripCall::kNone);
   EXPECT_EQ(guard.message, "Submission guard · Agent stopped at Submit");
+
+  input.control_connected = true;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
+  input.review_available = true;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kReview);
+  input.window_active = false;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
+  input.window_active = true;
 
   input.submission_request_id = "";
   EXPECT_FALSE(DecideWheelStrip(input).guard);
