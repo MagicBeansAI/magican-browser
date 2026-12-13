@@ -406,6 +406,8 @@ std::u16string WheelStripView::ActionLabel() const {
       return u"Resume";
     case WheelStripAction::kReview:
       return u"Review";
+    case WheelStripAction::kOpenReview:
+      return u"Open approval";
     case WheelStripAction::kNone:
       return std::u16string();
   }

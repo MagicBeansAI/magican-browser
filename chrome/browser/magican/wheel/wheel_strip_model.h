@@ -13,12 +13,19 @@
 
 namespace magican::wheel {
 
-// Review opens the existing approval surface. It does not release a hold.
-enum class WheelStripAction { kNone, kTakeOver, kHandBack, kResume, kReview };
+// Review reveals the handoff in this strip. Open review enters Attention.
+enum class WheelStripAction {
+  kNone,
+  kTakeOver,
+  kHandBack,
+  kResume,
+  kReview,
+  kOpenReview,
+};
 
 // Which existing controller call an enabled action makes. A disabled action
 // makes none: Take over is not invoked when its preconditions fail.
-enum class WheelStripCall { kNone, kTakeOver, kResume, kReview };
+enum class WheelStripCall { kNone, kTakeOver, kResume, kReview, kOpenReview };
 
 struct WheelStripTarget {
   automation::TabKey tab;
@@ -43,6 +50,7 @@ struct WheelStripInput {
   bool resume_pending = false;
   bool sign_in_handoff = false;
   bool review_available = false;
+  bool review_revealed = false;
   // Set only when the current lane status carries a submission request id.
   // needs_user and browser_handoff do not set this.
   std::optional<std::string> submission_request_id;
@@ -77,6 +85,8 @@ inline WheelStripCall CallFor(const WheelStripDecision& decision) {
       return WheelStripCall::kResume;
     case WheelStripAction::kReview:
       return WheelStripCall::kReview;
+    case WheelStripAction::kOpenReview:
+      return WheelStripCall::kOpenReview;
     case WheelStripAction::kNone:
       return WheelStripCall::kNone;
   }

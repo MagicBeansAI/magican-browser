@@ -161,6 +161,12 @@ TEST(WheelStripModelTest, SubmissionGuardHidesTheWheelControls) {
   EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
   input.review_available = true;
   EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kReview);
+  input.review_revealed = true;
+  const auto revealed = DecideWheelStrip(input);
+  EXPECT_TRUE(revealed.guard);
+  EXPECT_EQ(CallFor(revealed), WheelStripCall::kOpenReview);
+  EXPECT_EQ(revealed.detail,
+            "The tab stays paused while you review in Attention.");
   input.window_active = false;
   EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
   input.window_active = true;
