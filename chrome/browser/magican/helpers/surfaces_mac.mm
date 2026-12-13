@@ -32,7 +32,6 @@
 #include "base/apple/foundation_util.h"
 #include "base/base64.h"
 #include "base/check.h"
-#include "base/time/time.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
@@ -44,7 +43,9 @@
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
+#include "base/synchronization/atomic_flag.h"
 #include "base/synchronization/lock.h"
+#include "base/time/time.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/helpers/assist_bridge.h"
 #include "chrome/browser/magican/helpers/assist_target_mac.h"
@@ -528,45 +529,78 @@ void EmitScreenCaptureFailure(
                 .Set("error", error)});
 }
 
+using LocalScreenCancellation = base::RefCountedData<base::AtomicFlag>;
+
+void EmitScreenCapture(const std::string& lease,
+                       const std::string& id,
+                       const base::RepeatingCallback<void(Message)>& emit,
+                       os::OsResult<os::WindowCapture> capture) {
+  if (!capture) {
+    EmitScreenCaptureFailure(emit, lease, id,
+                             HasScreenRecordingGrant()
+                                 ? "screen_capture_failed"
+                                 : "screen_recording_unavailable");
+    return;
+  }
+  const auto& encoded = capture->base64;
+  for (size_t offset = 0; offset < encoded.size();
+       offset += kCaptureChunkBytes) {
+    auto part = encoded.substr(offset, kCaptureChunkBytes);
+    auto params = base::DictValue()
+                      .Set("capture_id", id)
+                      .Set("lease", lease)
+                      .Set("offset", static_cast<int>(offset))
+                      .Set("done", offset + part.size() == encoded.size())
+                      .Set("base64", std::move(part));
+    if (offset == 0) {
+      params.Set("metadata", std::move(capture->metadata));
+    }
+    emit.Run(
+        {Message::Kind::kEvent, 0, "screen.capture.chunk", std::move(params)});
+  }
+}
+
 void CaptureScreenForHud(
     NSScreen* screen,
     CGRect source,
     const std::string& lease,
     const std::string& id,
-    const base::RepeatingCallback<void(Message)>& emit) {
+    const base::RepeatingCallback<void(Message)>& emit,
+    scoped_refptr<LocalScreenCancellation> cancellation = nullptr) {
   const auto display = DisplayId(screen);
+  auto may_capture =
+      cancellation
+          ? base::BindRepeating(
+                [](const scoped_refptr<LocalScreenCancellation>& state) {
+                  return !state->data.IsSet();
+                },
+                cancellation)
+          : base::RepeatingCallback<bool()>();
   CaptureHelperDisplay(
       display, CGDisplayBounds(display), source, screen.backingScaleFactor,
       base::BindOnce(
           [](std::string lease, std::string id,
              base::RepeatingCallback<void(Message)> emit,
+             scoped_refptr<LocalScreenCancellation> cancellation,
              os::OsResult<os::WindowCapture> capture) {
-            if (!capture) {
-              EmitScreenCaptureFailure(
-                  emit, lease, id,
-                  HasScreenRecordingGrant() ? "screen_capture_failed"
-                                            : "screen_recording_unavailable");
+            if (!cancellation) {
+              EmitScreenCapture(lease, id, emit, std::move(capture));
               return;
             }
-            const auto& encoded = capture->base64;
-            for (size_t offset = 0; offset < encoded.size();
-                 offset += kCaptureChunkBytes) {
-              auto part = encoded.substr(offset, kCaptureChunkBytes);
-              auto params = base::DictValue()
-                                .Set("capture_id", id)
-                                .Set("lease", lease)
-                                .Set("offset", static_cast<int>(offset))
-                                .Set("done", offset + part.size() == encoded.size())
-                                .Set("base64", std::move(part));
-              if (offset == 0) {
-                params.Set("metadata", std::move(capture->metadata));
+            auto result = base::MakeRefCounted<
+                base::RefCountedData<os::OsResult<os::WindowCapture>>>(
+                std::move(capture));
+            dispatch_async(dispatch_get_main_queue(), ^{
+              if (!cancellation->data.IsSet() &&
+                  PendingScreenPresentation().Take(id, lease)) {
+                EmitScreenCapture(lease, id, emit, std::move(result->data));
               }
-              emit.Run({Message::Kind::kEvent, 0, "screen.capture.chunk",
-                        std::move(params)});
-            }
+            });
           },
-          lease, id, emit));
+          lease, id, emit, cancellation),
+      std::move(may_capture));
 }
+
 }  // namespace
 
 void NoteAssistMenuOpen(bool open);
@@ -678,6 +712,9 @@ void NoteAssistMenuOpen(bool open);
 - (void)armPickerCapture:(const std::string&)captureId
                    lease:(const std::string&)lease
             localPreview:(BOOL)localPreview;
+- (BOOL)settleLocalPicker:(const std::string&)captureId
+                    lease:(const std::string&)lease
+                    allow:(BOOL)allow;
 - (void)stopTakingKeys;
 - (void)failNavigation;
 - (void)dispose;
@@ -799,6 +836,10 @@ void NoteAssistMenuOpen(bool open);
   std::string _pickerCaptureId;
   std::string _pickerCaptureLease;
   BOOL _pickerLocalPreview;
+  std::optional<CGRect> _pickerLocalRegion;
+  scoped_refptr<magican::helpers::LocalScreenCancellation>
+      _pickerLocalCancellation;
+  CGRect _pickerLocalDisplayBounds;
   uint64_t _drawGeneration;
   NSURL* _document;
   WKWebView* _view;
@@ -2024,9 +2065,61 @@ void NoteAssistMenuOpen(bool open);
   _pickerCaptureId = captureId;
   _pickerCaptureLease = lease;
   _pickerLocalPreview = localPreview;
+  _pickerLocalRegion.reset();
+  if (_pickerLocalCancellation) {
+    _pickerLocalCancellation->data.Set();
+    _pickerLocalCancellation.reset();
+  }
+}
+
+- (BOOL)settleLocalPicker:(const std::string&)captureId
+                    lease:(const std::string&)lease
+                    allow:(BOOL)allow {
+  auto& pending = magican::helpers::PendingScreenPresentation();
+  if (_disposed || !pending.Matches(captureId, lease)) {
+    return NO;
+  }
+  if (!allow) {
+    pending.Take(captureId, lease);
+    _pickerLocalRegion.reset();
+    if (_pickerLocalCancellation) {
+      _pickerLocalCancellation->data.Set();
+      _pickerLocalCancellation.reset();
+    }
+    if (_pickerLocalPreview && _pickerCaptureId == captureId) {
+      _pickerCaptureId.clear();
+      _pickerCaptureLease.clear();
+      _pickerLocalPreview = NO;
+      [self hide];
+    }
+    return YES;
+  }
+  const auto region = std::exchange(_pickerLocalRegion, std::nullopt);
+  if (!region) {
+    return NO;
+  }
+  NSScreen* screen = FindScreen(DisplayId(_screen), false);
+  if (!screen ||
+      !CGRectEqualToRect(CGDisplayBounds(DisplayId(screen)),
+                         _pickerLocalDisplayBounds) ||
+      !NSEqualRects(screen.frame, _initialScreenFrame) ||
+      screen.backingScaleFactor != _initialScreenScale ||
+      !HasScreenRecordingGrant()) {
+    pending.Take(captureId, lease);
+    return NO;
+  }
+  _pickerLocalCancellation =
+      base::MakeRefCounted<magican::helpers::LocalScreenCancellation>();
+  magican::helpers::CaptureScreenForHud(screen, *region, lease, captureId,
+                                        _emitEvent, _pickerLocalCancellation);
+  return YES;
 }
 
 - (void)dispose {
+  if (_pickerLocalCancellation) {
+    _pickerLocalCancellation->data.Set();
+    _pickerLocalCancellation.reset();
+  }
   [self closeNotchCompletion];
   if (_notchRunsExpiry) {
     dispatch_source_cancel(_notchRunsExpiry);
@@ -2653,6 +2746,10 @@ void NoteAssistMenuOpen(bool open);
                    y1 / vh.doubleValue * bounds.size.height,
                    (x2 - x1) / vw.doubleValue * bounds.size.width,
                    (y2 - y1) / vh.doubleValue * bounds.size.height));
+    if (local_preview) {
+      _pickerLocalRegion = source;
+      _pickerLocalDisplayBounds = bounds;
+    }
     __weak MagicanDesktopSurface* weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 140 * NSEC_PER_MSEC),
                    dispatch_get_main_queue(), ^{
@@ -2661,8 +2758,14 @@ void NoteAssistMenuOpen(bool open);
           !magican::helpers::PendingScreenPresentation().Matches(id, lease)) {
         return;
       }
+      // A local selection carries no pixels. Only the browser's subsequent
+      // approval authorizes the helper to read this region.
       if (local_preview) {
-        magican::helpers::PendingScreenPresentation().Take(id, lease);
+        surface->_emitEvent.Run(
+            {magican::helpers::Message::Kind::kEvent, 0,
+             "screen.capture.selected",
+             base::DictValue().Set("capture_id", id).Set("lease", lease)});
+        return;
       }
       if (CGRectEqualToRect(CGDisplayBounds(display), bounds) &&
           screen.backingScaleFactor == surface->_initialScreenScale) {
@@ -4566,6 +4669,19 @@ Message HandleSurfaceRequest(
     return FinishAssistBrowserReply(request);
   }
 
+  if (request.name == "desktop.screen_picker_settle") {
+    const auto* lease = params.FindString("lease");
+    const auto* id = params.FindString("capture_id");
+    const auto allow = params.FindBool("allow");
+    if (!lease || !id || !allow ||
+        ![Surfaces()[@"screen-region-picker"] settleLocalPicker:*id
+                                                          lease:*lease
+                                                          allow:*allow]) {
+      return Failure(request, "screen_capture_superseded");
+    }
+    return {Message::Kind::kResult, request.id, {}, {}};
+  }
+
   const bool picker = request.name == "desktop.screen_picker_open";
   const bool ask = request.name == "desktop.screen_capture_ask";
   if (picker || ask || request.name == "desktop.screen_capture_present") {
@@ -4592,8 +4708,11 @@ Message HandleSurfaceRequest(
     }
     if (ask || picker) {
       if (PendingScreenPresentation().hud_lease == *capture_lease) {
+        MagicanDesktopSurface* previous = Surfaces()[@"screen-region-picker"];
+        const auto retired = PendingScreenPresentation();
+        [previous settleLocalPicker:retired.id lease:retired.hud_lease allow:NO];
         PendingScreenPresentation() = {};
-        [Surfaces()[@"screen-region-picker"] hide];
+        [previous hide];
       }
       if (!HelperDisplayCaptureSupported()) {
         return capture_refusal("screen_capture_unsupported");

@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_HELPERS_CAPTURE_UPLOAD_H_
 #define CHROME_BROWSER_MAGICAN_HELPERS_CAPTURE_UPLOAD_H_
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -23,8 +24,14 @@ class CaptureUpload {
   ~CaptureUpload();
 
   void ArmScreenCapture(std::string id,
-                        DesktopRouteCallback region_preview = {});
-  void ExpireScreenCapture();
+                        DesktopRouteCallback region_preview = {},
+                        base::RepeatingCallback<bool()> authorize_region = {});
+  struct RegionDecision {
+    std::string id;
+    bool allow;
+  };
+  std::optional<RegionDecision> NextRegionDecision();
+  void OnRegionSelected(const base::DictValue& payload);
   bool TakeScreenCaptureResult(std::string_view id);
   void OnScreenCaptureFailure(const base::DictValue& payload);
   void OnChunk(const base::DictValue& payload, bool present = false);
@@ -39,6 +46,9 @@ class CaptureUpload {
   base::TimeTicks screen_deadline_;
   bool screen_settled_ = false;
   DesktopRouteCallback region_preview_;
+  base::RepeatingCallback<bool()> authorize_region_;
+  bool region_selected_ = false;
+  bool region_admitted_ = false;
   bool presenting_ = false;
   base::TimeTicks expires_;
   std::string id_;

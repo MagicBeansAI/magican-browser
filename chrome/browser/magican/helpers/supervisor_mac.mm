@@ -215,6 +215,10 @@ void DispatchEvent(const Message& message,
     capture->OnChunk(message.payload, message.name == "screen.capture.chunk");
     return;
   }
+  if (capture && message.name == "screen.capture.selected") {
+    capture->OnRegionSelected(message.payload);
+    return;
+  }
   if (capture && message.name == "screen.capture.failed") {
     capture->OnScreenCaptureFailure(message.payload);
     return;
@@ -809,7 +813,9 @@ bool Supervise(Channel& channel,
   auto next_ping = base::TimeTicks::Now() + kPingInterval;
   bool assist_watch_down = false;
   const auto dispatch_screen_action = [&](base::DictValue body,
-                                          DesktopRouteCallback preview = {}) {
+                                          DesktopRouteCallback preview = {},
+                                          base::RepeatingCallback<bool()>
+                                              authorize_region = {}) {
     const auto choice =
         preview ? std::make_optional(static_cast<int>(ScreenAction::kRegion))
                 : body.FindInt("action");
@@ -834,7 +840,8 @@ bool Supervise(Channel& channel,
       }
       const auto capture_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
       const bool local_preview = !preview.is_null();
-      capture.ArmScreenCapture(capture_id, std::move(preview));
+      capture.ArmScreenCapture(capture_id, std::move(preview),
+                               std::move(authorize_region));
       const auto reply = request_voice.Run(
           action == ScreenAction::kRegion ? "desktop.screen_picker_open"
                                           : "desktop.screen_capture_ask",
@@ -978,7 +985,19 @@ bool Supervise(Channel& channel,
     return result;
   };
   while (connected && !ControlClosed(control_fd)) {
-    capture.ExpireScreenCapture();
+    if (auto decision = capture.NextRegionDecision()) {
+      auto reply = request_voice.Run("desktop.screen_picker_settle",
+                                     base::DictValue()
+                                         .Set("capture_id", decision->id)
+                                         .Set("lease", capture_lease)
+                                         .Set("allow", decision->allow));
+      if (!reply) {
+        break;
+      }
+      if (decision->allow && reply->kind != Message::Kind::kResult) {
+        capture.TakeScreenCaptureResult(decision->id);
+      }
+    }
     if (!deliver_appearance()) {
       break;
     }
@@ -1059,8 +1078,9 @@ bool Supervise(Channel& channel,
             std::move(request->reply)
                 .Run({503, base::DictValue().Set("error",
                                                  "screen_preview_cancelled")});
-          } else if (!dispatch_screen_action(std::move(request->body),
-                                             std::move(request->reply))) {
+          } else if (!dispatch_screen_action(
+                         std::move(request->body), std::move(request->reply),
+                         std::move(request->authorize_screen_capture))) {
             break;
           }
         } else if (request->method == "screen.capture.action") {

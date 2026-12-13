@@ -129,15 +129,21 @@ CaptureUpload::~CaptureUpload() {
 }
 
 void CaptureUpload::RefuseRegionPreview() {
+  authorize_region_.Reset();
+  region_selected_ = false;
+  region_admitted_ = false;
   if (region_preview_) {
     std::move(region_preview_).Run(RegionPreviewUnavailable());
   }
 }
 
-void CaptureUpload::ArmScreenCapture(std::string id,
-                                     DesktopRouteCallback region_preview) {
+void CaptureUpload::ArmScreenCapture(
+    std::string id,
+    DesktopRouteCallback region_preview,
+    base::RepeatingCallback<bool()> authorize_region) {
   RefuseRegionPreview();
   region_preview_ = std::move(region_preview);
+  authorize_region_ = std::move(authorize_region);
   screen_id_ = std::move(id);
   screen_deadline_ = base::TimeTicks::Now() + base::Minutes(2);
   screen_settled_ = false;
@@ -148,17 +154,35 @@ void CaptureUpload::ArmScreenCapture(std::string id,
   }
 }
 
-void CaptureUpload::ExpireScreenCapture() {
-  if (!region_preview_ || base::TimeTicks::Now() < screen_deadline_) {
-    return;
+std::optional<CaptureUpload::RegionDecision>
+CaptureUpload::NextRegionDecision() {
+  if (!region_preview_) {
+    return std::nullopt;
   }
-  screen_id_.clear();
-  if (presenting_) {
-    id_.clear();
-    base64_.clear();
-    metadata_.clear();
+  if (!authorize_region_ || !authorize_region_.Run() ||
+      base::TimeTicks::Now() >= screen_deadline_) {
+    RegionDecision decision{std::exchange(screen_id_, {}), false};
+    if (presenting_) {
+      id_.clear();
+      base64_.clear();
+      metadata_.clear();
+    }
+    RefuseRegionPreview();
+    return decision;
   }
-  RefuseRegionPreview();
+  if (region_selected_ && !region_admitted_) {
+    region_admitted_ = true;
+    return RegionDecision{screen_id_, true};
+  }
+  return std::nullopt;
+}
+
+void CaptureUpload::OnRegionSelected(const base::DictValue& payload) {
+  const auto* id = payload.FindString("capture_id");
+  const auto* lease = payload.FindString("lease");
+  if (region_preview_ && id && *id == screen_id_ && lease && *lease == lease_) {
+    region_selected_ = true;
+  }
 }
 
 bool CaptureUpload::TakeScreenCaptureResult(std::string_view id) {
@@ -214,7 +238,9 @@ void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
 
   const auto now = base::TimeTicks::Now();
   if (present &&
-      (*id != screen_id_ || screen_settled_ || now >= screen_deadline_)) {
+      (*id != screen_id_ || screen_settled_ || now >= screen_deadline_ ||
+       (region_preview_ && (!region_admitted_ || !authorize_region_ ||
+                            !authorize_region_.Run())))) {
     return;
   }
   if (!id_.empty() && now >= expires_) {
@@ -256,6 +282,7 @@ void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
     id_.clear();
     metadata_.clear();
     auto [render, refuse] = base::SplitOnceCallback(std::move(region_preview_));
+    RefuseRegionPreview();
     if (!staging_runner_->PostTask(
             FROM_HERE,
             base::BindOnce(&CompleteRegionPreview, queue_,

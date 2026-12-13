@@ -1260,6 +1260,16 @@ void ComposerDocument::SetClient(
   dock_pref_.Add(prefs::kMagicanComposerAtTop,
                  base::BindRepeating(&ComposerDocument::PublishState,
                                      weak_factory_.GetWeakPtr()));
+#if BUILDFLAG(IS_MAC)
+  dock_pref_.Add(prefs::kDisableScreenshots,
+                 base::BindRepeating(
+                     [](base::WeakPtr<ComposerDocument> document) {
+                       if (document && document->tab_view_cancellation_) {
+                         document->tab_view_cancellation_->data.Set();
+                       }
+                     },
+                     weak_factory_.GetWeakPtr()));
+#endif
   WatchActiveTab();
   if (session->IsPanel() && session->panel_visible) {
     OnPanelVisibilityChanged();
