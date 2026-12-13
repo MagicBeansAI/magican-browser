@@ -166,6 +166,10 @@ constexpr char kInstall[] = R"js(
           return new Promise(resolve =>
             invoke('openDevStudio', project, task ?? '', resolve));
         },
+        openDevStudioDiff(project, task) {
+          return new Promise(resolve =>
+            invoke('openDevStudioDiff', project, task ?? '', resolve));
+        },
       } : {}),
       setGoKeyword(keyword) { invoke('setGoKeyword', keyword); },
       dragGoSite(presentation) { invoke('dragGoSite', presentation); },
@@ -761,20 +765,25 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                    v8::Global<v8::Function>(isolate, callback)),
                     false));
     }
-  } else if (method == "openDevStudio") {
+  } else if (method == "openDevStudio" || method == "openDevStudioDiff") {
     std::string project;
     std::string task;
     v8::Local<v8::Function> callback;
     if (args->GetNext(&project) && args->GetNext(&task) &&
         args->GetNext(&callback)) {
-      host_->OpenDevStudio(
-          project, task.empty() ? std::nullopt
-                                : std::make_optional(std::move(task)),
-          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-              base::BindOnce(&ComposerBindings::ResolveAccept,
-                             weak_factory_.GetWeakPtr(),
-                             v8::Global<v8::Function>(isolate, callback)),
-              false));
+      auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ComposerBindings::ResolveAccept,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(isolate, callback)),
+          false);
+      if (method == "openDevStudioDiff") {
+        host_->OpenDevStudioDiff(project, task, std::move(reply));
+      } else {
+        host_->OpenDevStudio(
+            project,
+            task.empty() ? std::nullopt : std::make_optional(std::move(task)),
+            std::move(reply));
+      }
     }
   } else if (method == "setGoKeyword") {
     std::string keyword;

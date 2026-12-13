@@ -345,6 +345,9 @@ interface ComposerHost {
   // false. A stale, unknown or another read's permit is false.
   ConfirmPageTextRoute(string permit, string engine_origin)
       => (bool current);
+
+  // Opens Diff in the canonical Studio tab for this verified project/run.
+  OpenDevStudioDiff(string project, string task) => (bool opened);
 };
 
 // Browser-owned relay for the current isolated app document. The renderer

@@ -254,8 +254,17 @@ bool IsVibeDevProjectUrl(const GURL& url, std::string_view project) {
 GURL VibeDevProjectUrl(std::string_view project, std::string_view task) {
   const GURL url(base::StrCat({chrome::kPackagedMagicanUiOrigin, "/vibe"}));
   const GURL project_url = net::AppendQueryParameter(url, "project", project);
-  return task.empty() ? project_url
-                      : net::AppendQueryParameter(project_url, "task", task);
+  return VibeDevStudioDestination(project_url, task, /*open_diff=*/false);
+}
+
+GURL VibeDevStudioDestination(const GURL& studio,
+                              std::string_view task,
+                              bool open_diff) {
+  auto target = task.empty()
+                    ? studio
+                    : net::AppendOrReplaceQueryParameter(studio, "task", task);
+  return open_diff ? net::AppendOrReplaceQueryParameter(target, "stage", "diff")
+                   : target;
 }
 
 void BindVerifiedVibeDevTab(content::WebContents& contents,
@@ -291,7 +300,8 @@ bool IsVibeDevGoExcursion(content::WebContents& contents,
 bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
                                 const WorkspaceWindowSession& session,
                                 std::string_view project,
-                                std::string_view task) {
+                                std::string_view task,
+                                bool open_diff) {
   auto* history = VibeDevTabHistory::FromWebContents(&contents);
   auto& controller = contents.GetController();
   if (!history || !history->Matches(session, project) || !history->IsAway() ||
@@ -299,14 +309,14 @@ bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
     return false;
   }
   const auto index = history->FindStudioEntry();
-  if (task.empty() && index) {
+  if (task.empty() && !open_diff && index) {
     controller.GoToIndex(*index);
     return true;
   }
   auto* entry = index ? controller.GetEntryAtIndex(*index) : nullptr;
-  GURL target =
-      entry ? net::AppendOrReplaceQueryParameter(entry->GetURL(), "task", task)
-            : VibeDevProjectUrl(project, task);
+  GURL target = VibeDevStudioDestination(
+      entry ? entry->GetURL() : VibeDevProjectUrl(project, {}), task,
+      open_diff);
   if (entry && target == entry->GetURL()) {
     controller.GoToIndex(*index);
     return true;
