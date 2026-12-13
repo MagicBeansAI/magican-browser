@@ -50,6 +50,37 @@ TEST(ConnectRouteTest, OnlyRewritesTheTwoManagedRules) {
   }
 }
 
+TEST(ConnectRouteTest, FollowsTheInstalledGoogleCallback) {
+  auto ingress = Ingress();
+  ingress.Insert(ingress.begin() + 3,
+                 base::Value(Rule(kConnectHost, "^/oauth/google/callback$",
+                                  kOldService)));
+  const auto before = ingress.Clone();
+  ASSERT_TRUE(ConfigureConnectIngress(ingress, kConnectHost, kRemoteService,
+                                      true));
+  EXPECT_TRUE(ConfigureConnectIngress(ingress, kConnectHost, kRemoteService,
+                                      false));
+  EXPECT_EQ(before[0], ingress[0]);
+  EXPECT_EQ(before[4], ingress[4]);
+  EXPECT_EQ(before[5], ingress[5]);
+  ingress[3].GetDict().Set("service", kOldService);
+  EXPECT_FALSE(ConfigureConnectIngress(ingress, kConnectHost, kRemoteService,
+                                       false));
+}
+
+TEST(ConnectRouteTest, ShadowedGoogleCallbackRefusesBeforeRewrite) {
+  auto ingress = Ingress();
+  ingress.Insert(ingress.begin() + 3,
+                 base::Value(Rule(kConnectHost, "^/oauth(/.*)?$", kOldService)));
+  ingress.Insert(ingress.begin() + 4,
+                 base::Value(Rule(kConnectHost, "^/oauth/google/callback$",
+                                  kOldService)));
+  const auto before = ingress.Clone();
+  EXPECT_FALSE(ConfigureConnectIngress(ingress, kConnectHost, kRemoteService,
+                                       true));
+  EXPECT_EQ(before, ingress);
+}
+
 TEST(ConnectRouteTest, WrongGatewayAndDuplicateRulesRefuseBeforeRewrite) {
   auto wrong_gateway = Ingress();
   wrong_gateway[0].GetDict().Set("service", "http://localhost:1999");
