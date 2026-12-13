@@ -83,10 +83,18 @@ void NotifyContextualAssistExcerptSaved(
     Profile* profile,
     const ContextualAssistCaptureTarget& source,
     const std::string& excerpt_id);
+// Generic context menu and selection toolbar share this proof. The matching
+// verified control notification only completes a still-current foreground
+// document; the Notifiers reader also verifies its own scoped Feed item.
+bool TrackSelectionSaveReceipt(content::RenderFrameHost& frame,
+                               const std::string& capture_id,
+                               const std::string& text);
+void CompleteSelectionSaveReceipt(const std::string& capture_id);
 base::CallbackListSubscription ObserveContextualAssistExcerptSaves(
     base::RepeatingCallback<void(content::WebContents*, int32_t,
                                  const std::string&,
-                                 const std::optional<gfx::Rect>&)> observer);
+                                 const std::optional<gfx::Rect>&,
+                                 bool require_scoped_drop)> observer);
 
 // Captures the verified foreground tab. An explicit target never falls back
 // to a different tab. UI thread.

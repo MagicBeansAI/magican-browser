@@ -193,6 +193,7 @@ class BrowserAutomationHost : public AutomationHost,
                        std::string_view token) override;
   void OnControlSessionOpened(AutomationSession* session) override;
   void OnControlSessionClosed(AutomationSession* session) override;
+  void OnSelectionSaveReceipt(const std::string& capture_id) override;
   void NoteLaneEnd(const std::string& lane,
                    bool keep_tabs,
                    const std::vector<TabKey>& to_close) override;

@@ -41,7 +41,8 @@ class NotifiersBindings final : public content::RenderFrameObserver,
   void OnExcerptSaved(const std::string& excerpt_id,
                       int32_t source_tab,
                       uint32_t revision,
-                      mojom::NotifiersExcerptOriginPtr origin) override;
+                      mojom::NotifiersExcerptOriginPtr origin,
+                      bool require_scoped_drop) override;
 
   void Reset();
   void Probe();

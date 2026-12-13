@@ -61,7 +61,8 @@ interface NotifiersClient {
   OnExcerptSaved(string excerpt_id,
                  int32 source_tab,
                  uint32 revision,
-                 NotifiersExcerptOrigin? origin);
+                 NotifiersExcerptOrigin? origin,
+                 bool require_scoped_drop);
 };
 
 interface NotifiersHost {
