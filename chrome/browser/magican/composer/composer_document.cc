@@ -1971,7 +1971,7 @@ void ComposerDocument::CaptureTabView(const std::string& tab_revision,
             // A window can hide or minimize while the capture encodes,
             // without the floating panel itself losing focus.
             self->RefreshPanelTarget();
-            return self->ActiveTab() == tab.get() &&
+            return tab && self->ActiveTab() == tab.get() &&
                    revision == self->tab_revision_.ToString() &&
                    self->MatchesPanelContextAuthority(authority) &&
                    CanSharePageContext(*tab);
