@@ -40,6 +40,7 @@ const setup = Object.freeze({
   continueStep: request => invoke('continueStep', request),
   enableReach: request => invoke('enableReach', request),
   readRegistrarZone: request => invoke('readRegistrarZone', request),
+  verifySecondaryProviderKey: request => invoke('verifySecondaryProviderKey', request),
   watch(setupId, after, onSnapshot, onReset) {
     let active = true;
     let timer;
