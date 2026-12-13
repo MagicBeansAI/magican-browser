@@ -414,6 +414,10 @@ TEST_F(BookmarkDataTypeProcessorTest, ReplaceJoinRejectsEmptyRemoteSnapshot) {
   ASSERT_TRUE(processor()->PrepareInitialBookmarkJoin(
       Decision::kReplace, base::BindRepeating([] { return true; }),
       outcome.GetCallback()));
+  base::test::TestFuture<Result> duplicate;
+  EXPECT_FALSE(processor()->PrepareInitialBookmarkJoin(
+      Decision::kKeep, base::BindRepeating([] { return true; }),
+      duplicate.GetCallback()));
   SimulateOnSyncStarting();
   SimulateConnectSync();
   processor()->OnUpdateReceived(
@@ -421,6 +425,7 @@ TEST_F(BookmarkDataTypeProcessorTest, ReplaceJoinRejectsEmptyRemoteSnapshot) {
       /*gc_directive=*/std::nullopt);
 
   EXPECT_EQ(outcome.Get(), Result::kUnreadable);
+  EXPECT_FALSE(duplicate.IsReady());
   EXPECT_FALSE(processor()->IsTrackingMetadata());
   const auto& children = bookmark_model()->bookmark_bar_node()->children();
   ASSERT_THAT(children, SizeIs(1));

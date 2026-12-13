@@ -499,6 +499,7 @@ bool BookmarkDataTypeProcessor::PrepareInitialBookmarkJoin(
     base::OnceCallback<void(JoinResult)> result) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!bookmark_model_ || bookmark_tracker_ || worker_ || start_callback_ ||
+      (initial_bookmark_join_ && initial_bookmark_join_->result) ||
       !is_current || !result) {
     return false;
   }

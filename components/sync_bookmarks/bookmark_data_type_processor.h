@@ -103,7 +103,8 @@ class BookmarkDataTypeProcessor : public syncer::DataTypeProcessor,
   // Arm a single explicit join before syncing an untracked model. The
   // browser-owned guard checks the same verified sign-in set and, for Replace,
   // that its durable local backup still matches this model. Callbacks run on
-  // this sequence. A failed attempt stays fenced until explicitly rearmed.
+  // this sequence. A live attempt cannot be replaced. A failed attempt stays
+  // fenced until explicitly rearmed.
   bool PrepareInitialBookmarkJoin(
       JoinDisposition disposition,
       base::RepeatingCallback<bool()> is_current,
