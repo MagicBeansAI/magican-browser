@@ -129,6 +129,7 @@ NSNumber* ReadBoolean(id value) {
 }
 
 constexpr double kNotchRunGlowMs = 5 * 60 * 1000;
+constexpr NSUInteger kNotchCompletionLimit = 128;
 constexpr NSUInteger kNotchRunAgentLimit = 4;
 constexpr NSUInteger kNotchRunRowLimit = kNotchRunAgentLimit + 1;
 
@@ -660,6 +661,8 @@ void NoteAssistMenuOpen(bool open);
 - (void)showAssistChip:(const base::DictValue&)body;
 - (void)hideAssistChip;
 - (void)updateNotchRuns:(NSArray*)runs;
+- (void)updateNotchCompletions:(NSDictionary*)rows
+                 scopeRevision:(NSNumber*)scopeRevision;
 - (void)showNotchCompletion:(NSDictionary*)run;
 - (void)closeNotchCompletion;
 - (BOOL)notchCompletionUsesStill;
@@ -693,6 +696,9 @@ void NoteAssistMenuOpen(bool open);
   uint64_t _notchRunsOwnerRevision;
   MagicanSurfacePanel* _notchCompletionPanel;
   NSDictionary* _notchCompletionRun;
+  NSSet<NSString*>* _notchWorkingRuns;
+  NSMutableOrderedSet<NSString*>* _notchSeenCompletions;
+  NSNumber* _notchCompletionScopeRevision;
   NSNumber* _notchCount;
   BOOL _reducedMotion;
   NSString* _notchCompletionMotion;
@@ -1204,13 +1210,15 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)resetNotchRuns {
   [self closeNotchCompletion];
+  _notchWorkingRuns = nil;
+  _notchSeenCompletions = nil;
+  _notchCompletionScopeRevision = nil;
   ++_notchRunsOwnerRevision;
   _notchRunsViewedAt = 0;
   [self updateNotchRuns:@[]];
 }
 
 - (void)updateNotchRuns:(NSArray*)runs {
-  NSArray* previous = _notchRuns;
   const uint64_t revision = ++_notchRunsExpiryRevision;
   if (_notchRunsExpiry) {
     dispatch_source_cancel(_notchRunsExpiry);
@@ -1230,32 +1238,6 @@ void NoteAssistMenuOpen(bool open);
     }
   }
   _notchRuns = [live copy];
-  // A replayed snapshot can contain recently finished work. Only a run we
-  // saw working in the same publisher session gets the one-line arrival.
-  NSDictionary* newest_completion = nil;
-  bool completion_still_live = false;
-  for (NSDictionary* item in _notchRuns) {
-    if (![item[@"state"] isEqualToString:@"done"]) {
-      continue;
-    }
-    completion_still_live |=
-        [item[@"id"] isEqual:_notchCompletionRun[@"id"]] &&
-        [item[@"finishedAtMs"] isEqual:_notchCompletionRun[@"finishedAtMs"]];
-    if ([item[@"finishedAtMs"] doubleValue] <=
-        [newest_completion[@"finishedAtMs"] doubleValue]) {
-      continue;
-    }
-    for (NSDictionary* old in previous) {
-      if ([old[@"id"] isEqual:item[@"id"]] &&
-          [old[@"state"] isEqualToString:@"working"]) {
-        newest_completion = item;
-        break;
-      }
-    }
-  }
-  if (!completion_still_live) {
-    [self closeNotchCompletion];
-  }
   if (next_expiry <= kNotchRunGlowMs) {
     const int64_t delay = std::max<int64_t>(1, std::ceil(next_expiry));
     __weak MagicanDesktopSurface* weak = self;
@@ -1280,8 +1262,51 @@ void NoteAssistMenuOpen(bool open);
   NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
   [self presentOrb:mode];
   [self updateNotchOrbVisibility];
-  if (newest_completion && [mode isEqualToString:@"resting"]) {
-    [self showNotchCompletion:newest_completion];
+}
+
+- (void)updateNotchCompletions:(NSDictionary*)rows
+                 scopeRevision:(NSNumber*)scopeRevision {
+  if (!scopeRevision ||
+      ![_notchCompletionScopeRevision isEqual:scopeRevision]) {
+    [self closeNotchCompletion];
+    _notchWorkingRuns = nil;
+    _notchSeenCompletions = [[NSMutableOrderedSet alloc] init];
+    _notchCompletionScopeRevision = scopeRevision;
+  }
+  NSString* shown_id = _notchCompletionRun[@"id"];
+  if (shown_id && ![rows[shown_id] isEqual:_notchCompletionRun]) {
+    [self closeNotchCompletion];
+  }
+  const double now = NotchRunNowMs();
+  NSMutableSet<NSString*>* working = [[NSMutableSet alloc] init];
+  NSDictionary* newest = nil;
+  for (NSString* run_id in rows) {
+    NSDictionary* row = rows[run_id];
+    NSNumber* finished_at = row[@"finishedAtMs"];
+    if (!finished_at) {
+      [working addObject:run_id];
+      continue;
+    }
+    if (![_notchWorkingRuns containsObject:run_id] ||
+        [_notchSeenCompletions containsObject:run_id] ||
+        finished_at.doubleValue > now ||
+        finished_at.doubleValue <= _notchRunsViewedAt ||
+        now - finished_at.doubleValue >= kNotchRunGlowMs) {
+      continue;
+    }
+    [_notchSeenCompletions addObject:run_id];
+    if (_notchSeenCompletions.count > kNotchCompletionLimit) {
+      [_notchSeenCompletions removeObjectAtIndex:0];
+    }
+    if (finished_at.doubleValue > [newest[@"finishedAtMs"] doubleValue]) {
+      newest = row;
+    }
+  }
+  // An initial or replayed snapshot cannot establish a working-to-done edge.
+  _notchWorkingRuns = [working copy];
+  NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
+  if (newest && [mode isEqualToString:@"resting"]) {
+    [self showNotchCompletion:newest];
   }
 }
 
@@ -3624,6 +3649,40 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     return false;
   }
   if (runs) {
+    NSMutableDictionary<NSString*, NSDictionary*>* completion_rows = nil;
+    NSNumber* completion_scope_revision = nil;
+    if (args[@"completions"] || args[@"completionScopeRevision"]) {
+      NSArray* completions = base::apple::ObjCCast<NSArray>(args[@"completions"]);
+      completion_scope_revision = FiniteNumber(args[@"completionScopeRevision"]);
+      const double scope_revision = completion_scope_revision.doubleValue;
+      if (!completions || completions.count > kNotchCompletionLimit ||
+          scope_revision < 1 ||
+          scope_revision != std::floor(scope_revision)) {
+        return false;
+      }
+      completion_rows = [[NSMutableDictionary alloc] init];
+      for (id raw_row in completions) {
+        NSDictionary* row = base::apple::ObjCCast<NSDictionary>(raw_row);
+        NSString* run_id = base::apple::ObjCCast<NSString>(row[@"id"]);
+        if (!run_id.length || run_id.length > 512 || completion_rows[run_id]) {
+          return false;
+        }
+        if (!row[@"finishedAtMs"] && row.count == 1) {
+          completion_rows[run_id] = @{@"id" : run_id};
+          continue;
+        }
+        NSNumber* finished = FiniteNumber(row[@"finishedAtMs"]);
+        NSString* title = base::apple::ObjCCast<NSString>(row[@"title"]);
+        if (!finished || finished.doubleValue <= 0 ||
+            finished.doubleValue != std::floor(finished.doubleValue) ||
+            !title || title.length > 240 || row.count != 3) {
+          return false;
+        }
+        completion_rows[run_id] = @{
+          @"id" : run_id, @"finishedAtMs" : finished, @"title" : title
+        };
+      }
+    }
     NSMutableArray<NSDictionary*>* waiting = [[NSMutableArray alloc] init];
     NSMutableArray<NSDictionary*>* other = [[NSMutableArray alloc] init];
     NSDictionary* overflow = nil;
@@ -3695,6 +3754,8 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     }
     PublishedNotchRuns() = [waiting copy];
     [orb updateNotchRuns:PublishedNotchRuns()];
+    [orb updateNotchCompletions:completion_rows
+                  scopeRevision:completion_scope_revision];
   } else {
     NSNumber* count = FiniteNumber(args[@"totalCount"]);
     if (args[@"totalCount"] && !count) {
