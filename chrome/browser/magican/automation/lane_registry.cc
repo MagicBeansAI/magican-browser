@@ -369,6 +369,7 @@ std::string LaneRegistry::BindWorkActionReceipts(
     const std::string& lane,
     const std::string& execution_id,
     bool fresh_grant,
+    bool tape_enabled,
     base::RepeatingCallback<void(const base::DictValue&)> send) {
   const auto current = work_action_receipt_sinks_.find(lane);
   if (!fresh_grant &&
@@ -383,7 +384,8 @@ std::string LaneRegistry::BindWorkActionReceipts(
 
   std::string epoch = MintToken();
   work_action_receipt_sinks_.insert_or_assign(
-      lane, WorkActionReceiptSink{execution_id, epoch, std::move(send)});
+      lane, WorkActionReceiptSink{execution_id, epoch, std::move(send),
+                                  tape_enabled, std::nullopt});
   return epoch;
 }
 
@@ -411,8 +413,63 @@ void LaneRegistry::SendWorkActionReceipt(const LaneCommand& command) {
   params.Set("epoch", binding->second.epoch);
   params.Set("receiptId", base::NumberToString(command.command_id));
   params.Set("action", command.work_action);
+  if (auto& tape_action = binding->second.tape_action;
+      tape_action && tape_action->receipt_id == command.command_id &&
+      tape_action->tab == command.tab && IsOwned(command.lane, command.tab) &&
+      GetControl(command.tab) == Control::kAgent) {
+    tape_action->completed = true;
+    params.Set("tapeTargetId", tape_action->target_id);
+  }
   auto send = binding->second.send;
   send.Run(params);
+}
+
+bool LaneRegistry::BeginTapeWorkAction(const LaneCommand& command,
+                                       const std::string& target_id) {
+  auto binding = work_action_receipt_sinks_.find(command.lane);
+  if (binding != work_action_receipt_sinks_.end() &&
+      binding->second.tape_enabled &&
+      binding->second.epoch == command.work_receipt_epoch &&
+      !target_id.empty() && target_id.size() <= 128) {
+    binding->second.tape_action =
+        TapeWorkAction{command.command_id, command.tab, target_id};
+    return true;
+  }
+  return false;
+}
+
+void LaneRegistry::InvalidateTapeWorkAction(const std::string& lane) {
+  auto binding = work_action_receipt_sinks_.find(lane);
+  if (binding != work_action_receipt_sinks_.end()) {
+    binding->second.tape_action.reset();
+  }
+}
+
+void LaneRegistry::InvalidateTapeWorkActionForTab(TabKey tab) {
+  const auto lane = LaneOf(tab);
+  if (!lane) {
+    return;
+  }
+  auto binding = work_action_receipt_sinks_.find(*lane);
+  if (binding != work_action_receipt_sinks_.end() &&
+      binding->second.tape_action && binding->second.tape_action->tab == tab) {
+    binding->second.tape_action.reset();
+  }
+}
+
+bool LaneRegistry::IsTapeWorkActionCurrent(const std::string& lane,
+                                           std::string_view execution_id,
+                                           TabKey tab,
+                                           std::string_view target_id,
+                                           int64_t receipt_id) const {
+  const auto binding = work_action_receipt_sinks_.find(lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      binding->second.execution_id != execution_id) {
+    return false;
+  }
+  const auto& action = binding->second.tape_action;
+  return action && action->completed && action->receipt_id == receipt_id &&
+         action->tab == tab && action->target_id == target_id;
 }
 
 bool LaneRegistry::RevokeLane(const std::string& lane) {

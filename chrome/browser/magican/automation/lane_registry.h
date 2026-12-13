@@ -161,10 +161,20 @@ class LaneRegistry {
       const std::string& lane,
       const std::string& execution_id,
       bool fresh_grant,
+      bool tape_enabled,
       base::RepeatingCallback<void(const base::DictValue&)> send);
   void ClearWorkActionReceipts(const std::string& lane);
   std::string WorkActionReceiptEpoch(const std::string& lane) const;
   void SendWorkActionReceipt(const LaneCommand& command);
+  bool BeginTapeWorkAction(const LaneCommand& command,
+                           const std::string& target_id);
+  void InvalidateTapeWorkAction(const std::string& lane);
+  void InvalidateTapeWorkActionForTab(TabKey tab);
+  bool IsTapeWorkActionCurrent(const std::string& lane,
+                               std::string_view execution_id,
+                               TabKey tab,
+                               std::string_view target_id,
+                               int64_t receipt_id) const;
 
   // Drops the lane's token and moves the grant generation. Until the lane
   // is granted again, no hello for it is admitted. A fill or viewer of this
@@ -299,10 +309,18 @@ class LaneRegistry {
   // Kept apart from lanes_: a grant outlives the lane's tabs and
   // connections, and a revocation must outlive the grant.
   std::map<std::string, std::string> lane_tokens_;
+  struct TapeWorkAction {
+    int64_t receipt_id;
+    TabKey tab;
+    std::string target_id;
+    bool completed = false;
+  };
   struct WorkActionReceiptSink {
     std::string execution_id;
     std::string epoch;
     base::RepeatingCallback<void(const base::DictValue&)> send;
+    bool tape_enabled;
+    std::optional<TapeWorkAction> tape_action;
   };
   std::map<std::string, WorkActionReceiptSink> work_action_receipt_sinks_;
   // Beside the token. CloseLane erases an empty lane and must not reset
