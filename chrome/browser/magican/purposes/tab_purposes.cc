@@ -181,7 +181,8 @@ bool AssignPurposeToTab(tabs::TabInterface& tab,
     case TabGroupPurposeKind::kTask:
       break;
     case TabGroupPurposeKind::kLesson:
-      title_id = IDS_MAGICAN_PURPOSE_LESSON;
+      title_id = tab.IsMagicanOwned() ? IDS_MAGICAN_OMNIBOX_TEACH
+                                      : IDS_MAGICAN_PURPOSE_LESSON;
       color = tab_groups::TabGroupColorId::kPink;
       break;
     case TabGroupPurposeKind::kLoose:
@@ -226,7 +227,9 @@ bool AssignPurposeToTab(tabs::TabInterface& tab,
   }
   const auto group = strip->AddToNewGroup({index});
   if (!service->SetLocalMagicanPurpose(group, purpose)) {
-    if (is_task && tab.GetGroup() == group) {
+    // Roll back the temporary group when purpose storage rejects the write.
+    // A rejected Teach or Thread assignment must not leave the page grouped.
+    if (tab.GetGroup() == group) {
       const int current_index = strip->GetIndexOfTab(&tab);
       if (current_index != TabStripModel::kNoTab) {
         strip->RemoveFromGroup({current_index});

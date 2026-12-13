@@ -104,10 +104,15 @@ void RegisterLoomConversationHost(content::WebContents& contents,
                                   BrowserWindowInterface& browser,
                                   base::RepeatingCallback<bool()> is_drawn);
 bool IsLoomConversationHost(content::RenderFrameHost& source);
-void SelectLoomConversation(content::RenderFrameHost& source,
-                            const std::string& kind,
-                            const std::string& id,
-                            base::OnceCallback<void(bool)> reply);
+void RegisterPanelSearchConversationHost(
+    content::WebContents& contents,
+    BrowserWindowInterface& browser,
+    base::RepeatingCallback<bool()> is_drawn);
+bool IsPanelSearchConversationHost(content::RenderFrameHost& source);
+void SelectHostedConversation(content::RenderFrameHost& source,
+                              const std::string& kind,
+                              const std::string& id,
+                              base::OnceCallback<void(bool)> reply);
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply);
