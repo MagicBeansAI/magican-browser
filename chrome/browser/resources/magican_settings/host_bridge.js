@@ -168,6 +168,7 @@ export const magicanHost = Object.freeze({
   syncRelaunch: () => invoke('syncRelaunch'),
   openSharedSettings: section => openSettings('openSharedSettings', section),
   openThisMacSettings: section => openSettings('openThisMacSettings', section),
+  openSkillsEnvironment: () => openSettings('openSkillsEnvironment'),
 });
 
 Object.defineProperty(window, 'magicanHost', {value: magicanHost});

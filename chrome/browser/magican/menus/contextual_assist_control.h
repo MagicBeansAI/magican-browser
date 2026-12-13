@@ -16,6 +16,7 @@
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/common/contextual_assist_target.h"
+#include "ui/gfx/geometry/rect.h"
 
 class Profile;
 
@@ -60,6 +61,18 @@ bool AdmitContextualAssistMenuProbe(
     base::FunctionRef<bool(base::DictValue, base::DictValue,
                            base::OnceClosure)> admit);
 
+// Retry from the admitted foreground document without retaining the earlier
+// selection. Delivery must still be fenced after the UI-sequence sample.
+using MenuRetryCallback =
+    base::OnceCallback<void(std::optional<base::DictValue>,
+                            base::RepeatingCallback<bool()>)>;
+void RetryContextualAssistMenuProbe(
+    Profile* profile,
+    const ContextualAssistCaptureTarget& requested,
+    bool editable,
+    base::RepeatingCallback<bool()> is_current,
+    MenuRetryCallback callback);
+
 // Recheck the same Gap 7 admission for a writing action that needs only text.
 bool HasCurrentContextualAssistProbe(
     Profile* profile,
@@ -72,7 +85,8 @@ void NotifyContextualAssistExcerptSaved(
     const std::string& excerpt_id);
 base::CallbackListSubscription ObserveContextualAssistExcerptSaves(
     base::RepeatingCallback<void(content::WebContents*, int32_t,
-                                 const std::string&)> observer);
+                                 const std::string&,
+                                 const std::optional<gfx::Rect>&)> observer);
 
 // Captures the verified foreground tab. An explicit target never falls back
 // to a different tab. UI thread.

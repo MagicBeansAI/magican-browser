@@ -1637,6 +1637,12 @@ bool MagicanShellController::OpenAppPath(std::string_view path) {
   NOTREACHED();
 }
 
+bool MagicanShellController::CanOpenNotchRuns(
+    const Profile* launch_profile) const {
+  return launch_profile && profile_.get() == launch_profile &&
+         profile_->IsRegularProfile() && !profile_->IsOffTheRecord();
+}
+
 bool MagicanShellController::OpenLiveWork(std::string_view item_id) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   if (!profile_) {
@@ -1771,6 +1777,17 @@ bool OpenAppPath(std::string_view path) {
 bool OpenLiveWork(std::string_view item_id) {
   MagicanShellController* controller = GetShellController();
   return controller && controller->OpenLiveWork(item_id);
+}
+
+bool CanOpenNotchRuns(const Profile* launch_profile) {
+  auto* controller = GetShellController();
+  return controller && controller->CanOpenNotchRuns(launch_profile);
+}
+
+bool OpenNotchRuns(const Profile* launch_profile) {
+  auto* controller = GetShellController();
+  return controller && controller->CanOpenNotchRuns(launch_profile) &&
+         controller->OpenLiveWork({});
 }
 
 bool SetPendingApprovalCount(uint32_t count) {

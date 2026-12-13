@@ -904,19 +904,70 @@ GURL MagicanSidePanelCoordinator::LoomUrl() const {
   return GetUiOrigin().ReplaceComponents(replacements);
 }
 
-void MagicanSidePanelCoordinator::FocusLoom() {
+bool MagicanSidePanelCoordinator::FocusLoom() {
   if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
     if (!BrowserView::ShouldUseLoomFallback(view->FocusLeftLoom())) {
       focus_loom_ = false;
-      return;
+      return true;
+    }
+  }
+  content::WebContents* contents = web_contents();
+  if (contents) {
+    const GURL& visible = contents->GetVisibleURL();
+    if (visible.is_valid() &&
+        (visible.path() != "/loom" ||
+         !IsAllowedNavigationUrl(GetUiOrigin(), visible))) {
+      return false;
+    }
+  }
+  SidePanelUI* panel = SidePanelUI::From(browser_);
+  if (!panel) {
+    return false;
+  }
+  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
+    if (auto* widget = view->GetWidget()) {
+      if (auto* focus = widget->GetFocusManager()) {
+        loom_fallback_focus_.SetView(focus->GetFocusedView());
+      }
     }
   }
   focus_loom_ = true;
   focus_search_ = false;
-  if (SidePanelUI* panel = SidePanelUI::From(browser_)) {
-    panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
-  }
+  panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
   LoadLoom();
+  return true;
+}
+
+bool MagicanSidePanelCoordinator::CloseLoom() {
+  SidePanelUI* panel = SidePanelUI::From(browser_);
+  if (!panel || !panel->IsSidePanelEntryShowing(
+                     SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
+    return false;
+  }
+  content::WebContents* contents = web_contents();
+  if (!contents) {
+    return false;
+  }
+  const GURL& visible = contents->GetVisibleURL();
+  if (visible.path() != "/loom" ||
+      !IsAllowedNavigationUrl(GetUiOrigin(), visible)) {
+    return false;
+  }
+  panel->Close();
+  focus_loom_ = false;
+  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
+    if (auto* widget = view->GetWidget()) {
+      widget->Activate();
+    }
+    views::View* focused = loom_fallback_focus_.view();
+    if (focused && focused->IsDrawn()) {
+      focused->RequestFocus();
+    } else {
+      view->SetFocusToLocationBar(/*is_user_initiated=*/false);
+    }
+  }
+  loom_fallback_focus_.SetView(nullptr);
+  return true;
 }
 
 void MagicanSidePanelCoordinator::ShowConversationSearch() {

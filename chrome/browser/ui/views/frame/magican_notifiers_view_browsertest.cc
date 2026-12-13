@@ -19,13 +19,18 @@
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "chrome/test/base/ui_test_utils.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "net/test/embedded_test_server/embedded_test_server.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/views/view_utils.h"
+#include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
 using MagicanNotifiersViewBrowserTest = InProcessBrowserTest;
@@ -304,5 +309,101 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   EXPECT_EQ(GURL("chrome-untrusted://magican-app/everyday-magic"),
             destinations.back());
 #endif
+
+  ASSERT_TRUE(content::ExecJs(contents, R"js(
+    magican.notifiers.openAppPath(appPathRevision, '/loom');
+    magican.notifiers.openAppPath(appPathRevision, '/loom?left-loom=1#loom-running-heading');
+    magican.notifiers.openAppPath(appPathRevision, '/loom#loom-running-heading');
+  )js"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return destinations.size() >= 3; }));
+  EXPECT_EQ(3u, destinations.size());
+  EXPECT_EQ(GURL("chrome-untrusted://magican-app/loom#loom-running-heading"),
+            destinations.back());
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
+                       PageContextOnlyValidForTheActivePageRevision) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL first = embedded_test_server()->GetURL("/title1.html");
+  const GURL second = embedded_test_server()->GetURL("/title2.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), first));
+
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  magican::MagicanNotifiersView* overlay = nullptr;
+  for (views::View* child : browser_view->children()) {
+    if (auto* candidate =
+            views::AsViewClass<magican::MagicanNotifiersView>(child)) {
+      overlay = candidate;
+      break;
+    }
+  }
+  ASSERT_TRUE(overlay);
+  auto* contents = overlay->GetWebContents();
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  ASSERT_EQ(true, content::EvalJs(contents, R"js(
+      (async () => {
+        if (!window.magican?.notifiers) {
+          await new Promise(resolve => {
+            window.addEventListener('magican-notifiers-ready', resolve, {once: true});
+            setTimeout(resolve, 3000);
+          });
+        }
+        if (!window.magican?.notifiers) return false;
+        magican.notifiers.subscribe(state => {
+          if (state.type !== 'geometry') return;
+          window.pageRevision = state.revision;
+          magican.notifiers.setHitRegions(state.revision, [
+            {x: 10, y: 0, width: 36, height: 36},
+          ]);
+        });
+        return true;
+      })()
+    )js", content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(base::test::RunUntil([&] { return overlay->IsDrawn(); }));
+
+  constexpr char kCaptureFirstPage[] = R"js(
+    (async () => {
+      window.firstPage = await magican.notifiers.readPageContext(pageRevision);
+      return firstPage?.url ?? '';
+    })()
+  )js";
+  EXPECT_EQ("", content::EvalJs(contents, kCaptureFirstPage,
+                               content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_EQ(first.spec(), content::EvalJs(contents, kCaptureFirstPage));
+  constexpr char kValidateFirstPage[] =
+      "magican.notifiers.validatePageContext(firstPage.revision, "
+      "firstPage.lease)";
+  ASSERT_EQ(true, content::EvalJs(contents, kValidateFirstPage,
+                                 content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), second, WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  ASSERT_TRUE(base::test::RunUntil([&] { return overlay->IsDrawn(); }));
+  EXPECT_EQ(false, content::EvalJs(contents, kValidateFirstPage,
+                                  content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_EQ(second.spec(), content::EvalJs(contents, R"js(
+      (async () => {
+        window.secondPage = await magican.notifiers.readPageContext(pageRevision);
+        return secondPage && secondPage.revision !== firstPage.revision &&
+            secondPage.lease !== firstPage.lease ? secondPage.url : '';
+      })()
+    )js"));
+
+  auto* other_browser = CreateBrowser(browser()->GetProfile());
+  auto* other_view = BrowserView::GetBrowserViewForBrowser(other_browser);
+  ASSERT_TRUE(other_view);
+  other_view->GetWidget()->Activate();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !browser_view->GetWidget()->IsActive(); }));
+  browser_view->GetWidget()->Activate();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return browser_view->GetWidget()->IsActive(); }));
+  EXPECT_EQ(false, content::EvalJs(
+      contents,
+      "magican.notifiers.validatePageContext(secondPage.revision, "
+      "secondPage.lease)",
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
 }
 #endif

@@ -71,6 +71,25 @@ source_set("cua_driver_setup") {
   ]
 }
 
+source_set("vibedev_project_tabs") {
+  assert(is_mac)
+  sources = [
+    "vibedev_project_tabs.cc",
+    "vibedev_project_tabs.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/magican/startup",
+    "//chrome/browser/ui:browser_tabstrip",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//content/public/browser",
+    "//net",
+    "//ui/base",
+    "//url",
+  ]
+}
+
 source_set("settings_ui") {
   assert(is_mac)
   sources = [
@@ -82,8 +101,6 @@ source_set("settings_ui") {
     "sync_settings_handler.h",
     "sync_settings_state.cc",
     "sync_settings_state.h",
-    "vibedev_project_tabs.cc",
-    "vibedev_project_tabs.h",
     "settings_ui.cc",
     "settings_ui.h",
     "settings_ui_service.cc",
@@ -98,6 +115,7 @@ source_set("settings_ui") {
   deps = [
     "//base",
     ":cua_driver_setup",
+    ":vibedev_project_tabs",
     "//chrome/browser:resources",
     "//chrome/browser/lifetime",
     "//chrome/browser/magican/apps_owner",

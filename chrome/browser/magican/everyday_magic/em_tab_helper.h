@@ -60,6 +60,8 @@ class EmTabHelper : public content::WebContentsObserver,
 
   bool IsListening() const;
   void PauseListening();
+  void ResumeListening();
+  void StopListening();
   // The Ear's state on this tab for the capture strip. `active_tab` is whether
   // this is the window's active tab.
   TabCaptureState CaptureState(bool active_tab) const;
@@ -67,6 +69,7 @@ class EmTabHelper : public content::WebContentsObserver,
   base::CallbackListSubscription ObserveListening(base::RepeatingClosure cb);
 
  private:
+  bool IsListeningStopped() const;
   void WillDiscardContents(tabs::TabInterface* tab,
                            content::WebContents* old_contents,
                            content::WebContents* new_contents);
@@ -203,6 +206,7 @@ class EmTabHelper : public content::WebContentsObserver,
   content::GlobalRenderFrameHostId pending_selection_frame_;
   content::WeakDocumentPtr committed_document_;
   content::WeakDocumentPtr paused_document_;
+  content::WeakDocumentPtr stopped_document_;
   content::WeakDocumentPtr select_credit_document_;
   content::WeakDocumentPtr scroll_credit_document_;
   content::WeakDocumentPtr presented_selection_document_;

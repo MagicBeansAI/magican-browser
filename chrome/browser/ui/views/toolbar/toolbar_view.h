@@ -10,6 +10,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/functional/callback_forward.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -134,6 +135,9 @@ class ToolbarView : public views::AccessiblePaneView,
   void InitWheelStrip(views::View* parent);
   views::View* wheel_strip_view() const;
   void SetWheelCaptureStatus(std::u16string status);
+  void SetWheelCaptureControls(bool paused,
+                               base::RepeatingClosure toggle,
+                               base::RepeatingClosure stop);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void ToggleMagicanThemePicker();
   magican::theme::ThemePickerButton* theme_picker_button_for_testing() {
