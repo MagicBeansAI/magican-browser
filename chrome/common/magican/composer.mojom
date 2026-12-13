@@ -231,6 +231,10 @@ interface ComposerHost {
   // and deliver the first keyboard focus request.
   SetClient(pending_remote<ComposerClient> client);
   GetState() => (ComposerTabState? state);
+  // An exhausted current floor can obtain a one-use restart ticket. No
+  // recovery reply conveys session, page, or queue authority.
+  ReadRecovery() => (string recovery_json);
+  RetryRecovery(string ticket) => (bool accepted);
   Navigate(string text);
   NewTab();
   Back();

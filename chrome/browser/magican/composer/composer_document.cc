@@ -19,6 +19,8 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
@@ -108,6 +110,7 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
@@ -528,6 +531,14 @@ class ComposerDocument final
   ~ComposerDocument() override;
 
   ComposerSession* CurrentSession();
+#if BUILDFLAG(IS_MAC)
+  bool IsCurrentRecoveryFloor();
+  void RevokeRecoveryTicket();
+  void OnRecoveryStatus(uint64_t document_generation,
+                        uint64_t recovery_epoch,
+                        ReadRecoveryCallback reply,
+                        std::string status);
+#endif
   content::WebContents* ActiveTab();
   std::optional<FeedAuthority> PanelContextAuthority();
   bool MatchesPanelContextAuthority(
@@ -627,6 +638,9 @@ class ComposerDocument final
   void Probe(ProbeCallback reply) override;
   void SetClient(mojo::PendingRemote<mojom::ComposerClient> client) override;
   void GetState(GetStateCallback reply) override;
+  void ReadRecovery(ReadRecoveryCallback reply) override;
+  void RetryRecovery(const std::string& ticket,
+                     RetryRecoveryCallback reply) override;
   void Navigate(const std::string& text) override;
   void NewTab() override;
   void Back() override;
@@ -719,6 +733,14 @@ class ComposerDocument final
   std::optional<int64_t> pending_mode_navigation_;
   mojom::ComposerMotion motion_ = mojom::ComposerMotion::kStill;
   uint64_t generation_ = 0;
+#if BUILDFLAG(IS_MAC)
+  struct RecoveryTicket {
+    std::string supervisor_generation;
+    std::string token;
+  };
+  uint64_t recovery_epoch_ = 0;
+  std::optional<RecoveryTicket> recovery_ticket_;
+#endif
   base::UnguessableToken context_token_ = base::UnguessableToken::Create();
   base::UnguessableToken tab_revision_ = base::UnguessableToken::Create();
   // Cancels a running "+ Context" capture when the tab or context changes.
@@ -813,6 +835,101 @@ void ComposerDocument::Probe(ProbeCallback reply) {
   std::move(reply).Run(session != nullptr, session && session->IsPanel());
 }
 
+#if BUILDFLAG(IS_MAC)
+bool ComposerDocument::IsCurrentRecoveryFloor() {
+  auto* session = CurrentSession();
+  if (!session || session->IsPanel() || !session->browser ||
+      !session->IsInteractive() || session->browser->IsDeleteScheduled() ||
+      startup::RequiresWorkspaceWindowSession(*session->browser)) {
+    return false;
+  }
+  const auto owner = FloorOwners().find(session->browser->GetSessionID().id());
+  auto* contents =
+      content::WebContents::FromRenderFrameHost(&render_frame_host());
+  return owner != FloorOwners().end() && owner->second == session && contents &&
+         !contents->GetController().GetPendingEntry();
+}
+
+void ComposerDocument::RevokeRecoveryTicket() {
+  ++recovery_epoch_;
+  recovery_ticket_.reset();
+}
+
+void ComposerDocument::OnRecoveryStatus(uint64_t document_generation,
+                                        uint64_t recovery_epoch,
+                                        ReadRecoveryCallback reply,
+                                        std::string status) {
+  if (generation_ != document_generation || recovery_epoch_ != recovery_epoch ||
+      !IsCurrentRecoveryFloor()) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  auto parsed = base::JSONReader::ReadDict(status, base::JSON_PARSE_RFC);
+  if (!parsed) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  const auto* state = parsed->FindString("state");
+  const auto* supervisor_generation = parsed->FindString("generation");
+  if (state && *state == "exhausted" && supervisor_generation) {
+    if (!recovery_ticket_ ||
+        recovery_ticket_->supervisor_generation != *supervisor_generation) {
+      recovery_ticket_ = RecoveryTicket{
+          *supervisor_generation, base::UnguessableToken::Create().ToString()};
+    }
+    parsed->Set("retryTicket", recovery_ticket_->token);
+  } else {
+    RevokeRecoveryTicket();
+  }
+  std::move(reply).Run(base::WriteJson(*parsed).value_or(std::string()));
+}
+#endif
+
+void ComposerDocument::ReadRecovery(ReadRecoveryCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  if (IsCurrentRecoveryFloor()) {
+    runtime::RuntimeLifecycleService::GetInstance().ReadFeedRecovery(
+        base::BindOnce(&ComposerDocument::OnRecoveryStatus,
+                       weak_factory_.GetWeakPtr(), generation_, recovery_epoch_,
+                       std::move(reply)));
+    return;
+  }
+  RevokeRecoveryTicket();
+#endif
+  std::move(reply).Run(std::string());
+}
+
+void ComposerDocument::RetryRecovery(const std::string& ticket,
+                                     RetryRecoveryCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  if (!IsCurrentRecoveryFloor()) {
+    RevokeRecoveryTicket();
+  } else if (recovery_ticket_ && recovery_ticket_->token == ticket &&
+             render_frame_host().ConsumeTransientUserActivation()) {
+    // Consume before dispatch. This call conveys only one restart, with the
+    // supervisor making the final exhausted-and-generation check.
+    auto supervisor_generation =
+        std::move(recovery_ticket_->supervisor_generation);
+    RevokeRecoveryTicket();
+    runtime::RuntimeLifecycleService::GetInstance().RetryFeedRecovery(
+        std::move(supervisor_generation),
+        base::BindOnce(
+            [](base::WeakPtr<ComposerDocument> self,
+               uint64_t document_generation, uint64_t recovery_epoch,
+               RetryRecoveryCallback reply, bool accepted) {
+              std::move(reply).Run(accepted && self &&
+                                   self->generation_ == document_generation &&
+                                   self->recovery_epoch_ == recovery_epoch &&
+                                   self->IsCurrentRecoveryFloor());
+            },
+            weak_factory_.GetWeakPtr(), generation_, recovery_epoch_,
+            std::move(reply)));
+    return;
+  }
+#endif
+  std::move(reply).Run(false);
+}
+
 void ComposerDocument::SetClient(
     mojo::PendingRemote<mojom::ComposerClient> client) {
   auto* session = AdmittedSession(render_frame_host());
@@ -883,6 +1000,9 @@ void ComposerDocument::SetClient(
 }
 
 void ComposerDocument::DisconnectClient() {
+#if BUILDFLAG(IS_MAC)
+  RevokeRecoveryTicket();
+#endif
   ResolveFeedConversation(false);
   ReleaseCapturedAsk();
   auto* contents =
@@ -1494,6 +1614,9 @@ void ComposerDocument::OnBrowserActivated(BrowserWindowInterface* browser) {
 void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
   if (auto* session = CurrentSession();
       session && session->browser.get() == browser) {
+#if BUILDFLAG(IS_MAC)
+    RevokeRecoveryTicket();
+#endif
     ResolveFeedConversation(false);
   }
   RefreshPanelTarget();

@@ -49,6 +49,12 @@ constexpr char kInstall[] = R"js(
       getState() {
         return new Promise(resolve => invoke('getState', resolve));
       },
+      readRecovery() {
+        return new Promise(resolve => invoke('readRecovery', resolve));
+      },
+      retryRecovery(ticket) {
+        return new Promise(resolve => invoke('retryRecovery', ticket, resolve));
+      },
       claimCapturedAsk(id) {
         return new Promise(resolve => invoke('claimCapturedAsk', id, resolve));
       },
@@ -442,6 +448,27 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerTabStatePtr()));
+    }
+  } else if (method == "readRecovery") {
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&callback)) {
+      host_->ReadRecovery(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ComposerBindings::ResolveRecovery,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(isolate, callback)),
+          std::string()));
+    }
+  } else if (method == "retryRecovery") {
+    std::string ticket;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&ticket) && args->GetNext(&callback)) {
+      host_->RetryRecovery(
+          ticket,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
     }
   } else if (method == "finishFeedConversation") {
     std::string id;
@@ -907,6 +934,11 @@ void ComposerBindings::ResolveTabCapture(v8::Global<v8::Function> reply,
 void ComposerBindings::ResolveThreadFollow(v8::Global<v8::Function> reply,
                                            bool applied) {
   Call(reply, {}, base::Value(applied));
+}
+
+void ComposerBindings::ResolveRecovery(v8::Global<v8::Function> reply,
+                                       const std::string& json) {
+  Call(reply, {}, base::Value(json));
 }
 
 void ComposerBindings::ResolveState(v8::Global<v8::Function> reply,
