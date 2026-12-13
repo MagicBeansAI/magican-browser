@@ -131,11 +131,13 @@
 #include "components/security_state/core/security_state.h"
 #include "components/startup_metric_utils/common/startup_metric_utils.h"
 #include "components/vector_icons/vector_icons.h"
+#include "components/url_formatter/elide_url.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "services/device/public/cpp/device_features.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
@@ -956,24 +958,37 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
     views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(), 14);
     host_ = AddAddressLabel(gfx::Font::Weight::BOLD, kColorOmniboxText);
     path_ = AddAddressLabel(gfx::Font::Weight::MEDIUM, kColorOmniboxTextDimmed);
-    // The path gives up its room first. Only a location bar narrower than the
-    // Link view's minimum reaches the host, which then keeps its registrable
-    // end in view.
-    host_->SetElideBehavior(gfx::ELIDE_HEAD);
   }
 
-  void SetAddress(std::u16string_view host, std::u16string_view path) {
-    host_->SetText(host.empty() ? u"Search or enter address" : host);
+  void SetAddress(std::u16string_view host,
+                  std::u16string_view path,
+                  const GURL& url) {
+    full_host_ = host.empty() ? u"Search or enter address" : std::u16string(host);
+    full_host_width_ = gfx::GetStringWidth(full_host_, host_->font_list());
+    compact_host_.clear();
+    if (url.SchemeIsHTTPOrHTTPS()) {
+      using net::registry_controlled_domains::GetDomainAndRegistry;
+      using net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES;
+      const std::string domain =
+          GetDomainAndRegistry(url, INCLUDE_PRIVATE_REGISTRIES);
+      if (!domain.empty() && domain != url.host()) {
+        GURL::Replacements replacements;
+        replacements.SetHostStr(domain);
+        compact_host_ = u"…." + url_formatter::FormatUrlForSecurityDisplay(
+            url.ReplaceComponents(replacements),
+            url_formatter::SchemeDisplay::OMIT_HTTP_AND_HTTPS);
+      }
+    }
     path_->SetText(path);
+    const std::u16string display = std::u16string(host) + std::u16string(path);
+    SetTooltipText(display.empty() ? full_host_ : display);
     GetViewAccessibility().SetName(
-        host.empty()
-            ? u"Edit address"
-            : u"Edit address, " + std::u16string(host) + std::u16string(path));
+        display.empty() ? u"Edit address" : u"Edit address, " + display);
   }
 
-  int HostWidth() const {
-    return 2 * kSidePadding + host_->GetPreferredSize().width();
-  }
+  int PreferredHostWidth() const { return 2 * kSidePadding + full_host_width_; }
+
+  std::u16string_view DisplayedHost() const { return host_->GetText(); }
 
   gfx::Rect HostBounds() const {
     return IsDrawn() ? host_->GetBoundsInScreen() : gfx::Rect();
@@ -981,18 +996,29 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
 
   gfx::Size CalculatePreferredSize(
       const views::SizeBounds& available_size) const override {
-    return gfx::Size(2 * kSidePadding + host_->GetPreferredSize().width() +
-                         path_->GetPreferredSize().width(),
+    return gfx::Size(PreferredHostWidth() + path_->GetPreferredSize().width(),
                      28);
   }
 
   void Layout(PassKey) override {
     const int available = std::max(0, width() - 2 * kSidePadding);
-    const int host_width = magican::LinkViewHostWidth(
-        available, host_->GetPreferredSize().width());
+    const bool full = full_host_width_ <= available;
+    std::u16string_view visible_host = full_host_;
+    if (!full) {
+      const bool compact_fits =
+          !compact_host_.empty() &&
+          gfx::GetStringWidth(compact_host_, host_->font_list()) <= available;
+      visible_host = compact_fits ? std::u16string_view(compact_host_)
+                                 : std::u16string_view(u"Address");
+      if (gfx::GetStringWidth(visible_host, host_->font_list()) > available) {
+        visible_host = {};
+      }
+    }
+    host_->SetText(visible_host);
+    const int host_width = gfx::GetStringWidth(visible_host, host_->font_list());
     host_->SetBounds(kSidePadding, 0, host_width, height());
-    path_->SetBounds(kSidePadding + host_width, 0, available - host_width,
-                     height());
+    path_->SetBounds(kSidePadding + host_width, 0,
+                     full ? available - host_width : 0, height());
   }
 
  private:
@@ -1013,6 +1039,9 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
 
   raw_ptr<views::Label> host_;
   raw_ptr<views::Label> path_;
+  std::u16string full_host_;
+  std::u16string compact_host_;
+  int full_host_width_ = 0;
 };
 
 BEGIN_METADATA(LocationBarView, ComposerIdentityButton)
@@ -1203,6 +1232,9 @@ gfx::Rect LocationBarView::ComposerTopRowHostBounds() const {
 }
 
 std::u16string LocationBarView::ComposerTopRowHost() const {
+  if (composer_identity_ && composer_identity_->GetVisible()) {
+    return std::u16string(composer_identity_->DisplayedHost());
+  }
   const auto address = GetLocationBarModel()->GetURLForDisplay();
   return std::u16string(magican::SplitLinkViewAddress(address).host);
 }
@@ -1486,7 +1518,8 @@ void LocationBarView::Layout(PassKey) {
 
   if (terminal_url_label_) {
     const bool show_url_label = magican::theme::UsesTerminalLook(browser_) &&
-                                !projected_chrome && !ShouldShowKeywordBubble();
+                                !showing_identity && !projected_chrome &&
+                                !ShouldShowKeywordBubble();
     terminal_url_label_->SetVisible(show_url_label);
     if (show_url_label) {
       leading_decorations.AddDecoration(
@@ -1649,8 +1682,14 @@ void LocationBarView::Layout(PassKey) {
   // The native omnibox reserves trailing decorations separately. In the
   // Composer identity row those same views are inside the capsule.
   gfx::Rect capsule_space = GetLocalBounds();
-  capsule_space.Inset(
-      gfx::Insets::VH(0, std::min(kComposerCapsuleEdge, width() / 2)));
+  if (showing_identity) {
+    // The capsule owns the page controls above, but toolbar affordances
+    // outside it (such as Doors and No AI) have already reserved these edges.
+    capsule_space.set_x(location_bounds.x());
+    capsule_space.set_width(location_bounds.width());
+  }
+  capsule_space.Inset(gfx::Insets::VH(
+      0, std::min(kComposerCapsuleEdge, capsule_space.width() / 2)));
   const int page_axis =
       composer_page_axis_.value_or(capsule_space.CenterPoint().x());
   const int capsule_height = std::min(34, capsule_space.height());
@@ -1673,13 +1712,15 @@ void LocationBarView::Layout(PassKey) {
   if (showing_identity) {
     const auto address = GetLocationBarModel()->GetURLForDisplay();
     const auto [host, path] = magican::SplitLinkViewAddress(address);
-    composer_identity_->SetAddress(host, path);
+    composer_identity_->SetAddress(host, path,
+                                   GetLocationBarModel()->GetURL());
     const auto controls = ComposerLinkViewControls();
-    const int host_width = composer_identity_->HostWidth();
+    const int host_width = composer_identity_->PreferredHostWidth();
     const magican::LinkViewRow row = magican::PlanLinkViewRow(
         capsule_space.x(), capsule_space.width(), page_axis,
         ComposerLinkViewWidths(controls), host_width,
-        composer_identity_->GetPreferredSize().width() - host_width);
+        composer_identity_->GetPreferredSize().width() - host_width,
+        /*minimum_host_width=*/154);
     const gfx::Rect content = set_capsule(row.capsule);
     for (size_t i = 0; i < controls.size(); ++i) {
       controls[i].first->SetBounds(row.controls[i].x, content.y(),

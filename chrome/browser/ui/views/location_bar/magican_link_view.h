@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -140,21 +141,26 @@ struct LinkViewRow {
 // Lays the Link view row out. The address gets what the other controls leave:
 // the path elides first, then the host (from its head). The other controls
 // keep their preferred width; only a space narrower than the location bar's
-// minimum can clip the last of them.
+// minimum can clip the last of them. A caller that can show a compact host
+// may offer a smaller minimum width while still preferring the full host.
 inline LinkViewRow PlanLinkViewRow(int space_x,
                                    int space_width,
                                    int axis,
                                    const std::vector<LinkViewControl>& controls,
                                    int host_width,
-                                   int path_width) {
+                                   int path_width,
+                                   std::optional<int> minimum_host_width =
+                                       std::nullopt) {
   host_width = std::max(0, host_width);
   path_width = std::max(0, path_width);
   const int adornments = LinkViewAdornmentWidth(controls);
   const int insets = 2 * kLinkViewInset;
+  const int host_floor =
+      std::clamp(minimum_host_width.value_or(host_width), 0, host_width);
   LinkViewRow row;
   row.capsule = PlaceLinkViewCapsule(
       space_x, space_width, axis, adornments + host_width + path_width + insets,
-      adornments + host_width + insets);
+      adornments + host_floor + insets);
   const int content_x =
       row.capsule.x + std::min(kLinkViewInset, row.capsule.width / 2);
   const int content_right =

@@ -83,6 +83,15 @@
 #include "ui/views/controls/focus_ring.h"
 #include "ui/views/test/views_test_utils.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "base/functional/callback_helpers.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_terminal_look.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
+#include "components/split_tabs/split_tab_visual_data.h"
+#include "ui/views/controls/button/button.h"
+#endif
+
 #if BUILDFLAG(IS_OZONE)
 #include "ui/ozone/public/ozone_platform.h"
 #endif
@@ -313,6 +322,42 @@ IN_PROC_BROWSER_TEST_F(LocationBarViewBrowserTest, BoundsObserver) {
       gfx::Size(browser_view->width() - 100, browser_view->height()));
   run_loop.Run();
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(LocationBarViewBrowserTest,
+                       ComposerCapsulePreservesDomainInTerminalSplit) {
+  host_resolver()->AddRule("*", "127.0.0.1");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL address = embedded_test_server()->GetURL(
+      "a-very-long-subdomain.for-a-narrow-composer-capsule.example.com",
+      "/title1.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), address));
+  auto* tabs = browser()->GetTabStripModel();
+  chrome::AddTabAt(browser(), GURL("about:blank"), -1, /*foreground=*/false);
+  tabs->AddToNewSplit({1}, split_tabs::SplitTabVisualData(),
+                      split_tabs::SplitTabCreatedSource::kToolbarButton);
+  tabs->ActivateTabAt(0);
+  ASSERT_TRUE(tabs->GetActiveTab()->GetSplit());
+  ASSERT_TRUE(magican::theme::SaveLook(*browser()->GetProfile()->GetPrefs(),
+                                      magican::theme::kTerminalLook));
+  ASSERT_TRUE(magican::theme::UsesTerminalLook(browser()));
+
+  auto* bar = GetLocationBarView();
+  ASSERT_TRUE(bar);
+  views::test::RunScheduledLayout(bar);
+  bar->SetComposerActive(true);
+  bar->SetComposerTopRow(true, false, false, base::DoNothing(), {});
+  bar->SetComposerPageAxis(bar->GetBoundsInScreen().x() + 60);
+
+  ASSERT_TRUE(bar->composer_identity_button());
+  EXPECT_NE(bar->ComposerTopRowHost().find(u"example.com"), std::u16string::npos);
+  EXPECT_EQ(bar->ComposerTopRowHost().find(u"a-very-long-subdomain"),
+            std::u16string::npos);
+  EXPECT_NE(bar->composer_identity_button()->GetTooltipText().find(
+                u"a-very-long-subdomain"),
+            std::u16string::npos);
+}
+#endif
 
 class TouchLocationBarViewBrowserTest : public LocationBarViewBrowserTest {
  public:
