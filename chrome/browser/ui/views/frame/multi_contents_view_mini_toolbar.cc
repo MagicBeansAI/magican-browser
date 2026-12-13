@@ -5,9 +5,11 @@
 #include "chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.h"
 
 #include <optional>
+#include <utility>
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/metrics/user_metrics.h"
 #include "base/metrics/user_metrics_action.h"
 #include "base/strings/utf_string_conversions.h"
@@ -35,8 +37,6 @@
 #include "content/public/common/url_constants.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
-#include "ui/base/models/dialog_model.h"
-#include "ui/base/models/dialog_model_menu_model_adapter.h"
 #include "ui/base/models/image_model.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/base/ui_base_features.h"
@@ -44,6 +44,7 @@
 #include "ui/compositor/layer.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/image/image_skia_operations.h"
+#include "ui/menus/simple_menu_model.h"
 #include "ui/views/background.h"
 #include "ui/views/controls/button/image_button.h"
 #include "ui/views/controls/button/image_button_factory.h"
@@ -61,6 +62,7 @@ constexpr int kMiniToolbarContentPadding = 4;
 constexpr int kMiniToolbarDomainMaxWidth = 140;
 
 enum class PaneAction { kSwap, kClose, kSeparate, kEqual, kWiden };
+constexpr int kLayoutSubmenu = static_cast<int>(PaneAction::kWiden) + 1;
 
 tabs::TabInterface* GetTabInterface(content::WebContents* web_contents) {
   return web_contents ? tabs::TabInterface::MaybeGetFromContents(web_contents)
@@ -79,6 +81,39 @@ void SetAccessibleNameAndTooltip(views::View* view, int string_id) {
   view->SetTooltipText(string);
 }
 }  // namespace
+
+class MultiContentsViewMiniToolbar::PaneMenu
+    : public ui::SimpleMenuModel::Delegate {
+ public:
+  explicit PaneMenu(base::RepeatingCallback<void(PaneAction)> run)
+      : run_(std::move(run)), layout_(this), menu_(this) {
+    menu_.AddItemWithStringId(static_cast<int>(PaneAction::kSwap),
+                              IDS_MAGICAN_SPLIT_SWAP_SIDES);
+    menu_.AddItemWithStringId(static_cast<int>(PaneAction::kClose),
+                              IDS_MAGICAN_SPLIT_CLOSE_SIDE);
+    menu_.AddItemWithStringId(static_cast<int>(PaneAction::kSeparate),
+                              IDS_MAGICAN_SPLIT_SEPARATE_TABS);
+    layout_.AddItemWithStringId(static_cast<int>(PaneAction::kEqual),
+                                IDS_MAGICAN_SPLIT_EQUAL_LAYOUT);
+    layout_.AddItemWithStringId(static_cast<int>(PaneAction::kWiden),
+                                IDS_MAGICAN_SPLIT_WIDER_LAYOUT);
+    menu_.AddSubMenuWithStringId(kLayoutSubmenu, IDS_MAGICAN_SPLIT_LAYOUT,
+                                 &layout_);
+  }
+
+  ui::MenuModel* model() { return &menu_; }
+
+  void ExecuteCommand(int command_id, int event_flags) override {
+    // Closing or separating the pane can destroy this menu during dispatch.
+    auto run = run_;
+    run.Run(static_cast<PaneAction>(command_id));
+  }
+
+ private:
+  base::RepeatingCallback<void(PaneAction)> run_;
+  ui::SimpleMenuModel layout_;
+  ui::SimpleMenuModel menu_;
+};
 
 MultiContentsViewMiniToolbar::MultiContentsViewMiniToolbar(
     BrowserView* browser_view,
@@ -347,64 +382,53 @@ void MultiContentsViewMiniToolbar::ShowPaneMenu() {
   // while the menu is displayed.
   const auto split_id = *pane->GetSplit();
   const auto source = web_contents_->GetWeakPtr();
-  auto builder = ui::DialogModel::Builder();
-  auto add_item = [&](int label, PaneAction action) {
-    builder.AddMenuItem(
-        ui::ImageModel(), l10n_util::GetStringUTF16(label),
-        base::BindRepeating(
-            [](base::WeakPtr<MultiContentsViewMiniToolbar> toolbar,
-               base::WeakPtr<content::WebContents> contents,
-               split_tabs::SplitTabId split_id, PaneAction action, int) {
-              if (!toolbar || !contents ||
-                  toolbar->web_contents_ != contents.get()) {
-                return;
+  auto run = base::BindRepeating(
+      [](base::WeakPtr<MultiContentsViewMiniToolbar> toolbar,
+         base::WeakPtr<content::WebContents> contents,
+         split_tabs::SplitTabId split_id, PaneAction action) {
+        if (!toolbar || !contents ||
+            toolbar->web_contents_ != contents.get()) {
+          return;
+        }
+        auto* model = toolbar->browser_view_->browser()->GetTabStripModel();
+        auto* pane = GetTabInterface(contents.get());
+        if (!pane || pane->GetSplit() != split_id ||
+            model->GetIndexOfWebContents(contents.get()) ==
+                TabStripModel::kNoTab) {
+          return;
+        }
+        switch (action) {
+          case PaneAction::kSwap:
+            model->ReverseTabsInSplit(split_id);
+            return;
+          case PaneAction::kClose:
+            toolbar->CloseCurrentView();
+            return;
+          case PaneAction::kSeparate:
+            model->RemoveSplit(split_id);
+            return;
+          case PaneAction::kEqual:
+            model->UpdateSplitRatio(split_id, 0.5);
+            return;
+          case PaneAction::kWiden: {
+            auto* pair = model->GetSplitData(split_id);
+            if (pair) {
+              const auto panes = pair->ListTabs();
+              if (panes.size() == 2) {
+                model->UpdateSplitRatio(split_id,
+                                        panes.front() == pane ? 0.7 : 0.3);
               }
-              auto* model = toolbar->browser_view_->browser()->GetTabStripModel();
-              auto* pane = GetTabInterface(contents.get());
-              if (!pane || pane->GetSplit() != split_id ||
-                  model->GetIndexOfWebContents(contents.get()) ==
-                      TabStripModel::kNoTab) {
-                return;
-              }
-              switch (action) {
-                case PaneAction::kSwap:
-                  model->ReverseTabsInSplit(split_id);
-                  return;
-                case PaneAction::kClose:
-                  toolbar->CloseCurrentView();
-                  return;
-                case PaneAction::kSeparate:
-                  model->RemoveSplit(split_id);
-                  return;
-                case PaneAction::kEqual:
-                  model->UpdateSplitRatio(split_id, 0.5);
-                  return;
-                case PaneAction::kWiden: {
-                  auto* pair = model->GetSplitData(split_id);
-                  if (pair) {
-                    const auto panes = pair->ListTabs();
-                    if (panes.size() == 2) {
-                      model->UpdateSplitRatio(
-                          split_id, panes.front() == pane ? 0.7 : 0.3);
-                    }
-                  }
-                  return;
-                }
-              }
-            },
-            weak_factory_.GetWeakPtr(), source, split_id, action));
-  };
-  add_item(IDS_MAGICAN_SPLIT_SWAP_SIDES, PaneAction::kSwap);
-  add_item(IDS_MAGICAN_SPLIT_CLOSE_SIDE, PaneAction::kClose);
-  add_item(IDS_MAGICAN_SPLIT_SEPARATE_TABS, PaneAction::kSeparate);
-  builder.AddSeparator();
-  add_item(IDS_MAGICAN_SPLIT_EQUAL_LAYOUT, PaneAction::kEqual);
-  add_item(IDS_MAGICAN_SPLIT_WIDER_LAYOUT, PaneAction::kWiden);
+            }
+            return;
+          }
+        }
+      },
+      weak_factory_.GetWeakPtr(), source, split_id);
 
   pane_menu_runner_.reset();
-  pane_menu_ = std::make_unique<ui::DialogModelMenuModelAdapter>(builder.Build());
+  pane_menu_ = std::make_unique<PaneMenu>(std::move(run));
   pane_menu_runner_ = std::make_unique<views::MenuRunner>(
-      pane_menu_.get(), views::MenuRunner::HAS_MNEMONICS);
+      pane_menu_->model(), views::MenuRunner::HAS_MNEMONICS);
   pane_menu_runner_->RunMenuAt(
       GetWidget(), nullptr, more_button_->GetBoundsInScreen(),
       views::MenuAnchorPosition::kTopRight, ui::mojom::MenuSourceType::kNone);
