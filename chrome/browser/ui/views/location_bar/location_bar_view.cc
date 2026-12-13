@@ -2081,7 +2081,7 @@ void LocationBarView::Layout(PassKey) {
         capsule_space.x(), capsule_space.width(), page_axis,
         ComposerLinkViewWidths(controls), host_width,
         composer_identity_->GetPreferredSize().width() - host_width,
-        /*minimum_host_width=*/154);
+        magican::kLinkViewHostFloor);
     const gfx::Rect content = set_capsule(row.capsule);
     for (size_t i = 0; i < controls.size(); ++i) {
       controls[i].first->SetBounds(row.controls[i].x, content.y(),
