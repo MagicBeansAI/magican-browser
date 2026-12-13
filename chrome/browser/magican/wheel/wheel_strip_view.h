@@ -45,7 +45,7 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   const WheelStripDecision& decision() const { return decision_; }
 
   // The saved Full, Calm, or Still. Full and Calm keep kDurHandoff. Still
-  // snaps the message fade. Without a call, the fade uses Dur().
+  // snaps the hue wipe. Without a call, the wipe uses Dur().
   void SetMotionLevel(motion::Level level);
 
   // gfx::AnimationDelegate:
@@ -56,9 +56,12 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   void OnThemeChanged() override;
 
  private:
+  class WheelRow;
+
   void SetDecision(const WheelStripDecision& decision);
   void OnAction();
   void ApplyColors();
+  void FinishHandoff();
   void SetSettleOffset(float y);
   std::u16string ActionLabel() const;
   base::TimeDelta HandoffDuration() const;
@@ -71,7 +74,8 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   raw_ptr<views::Label> capture_ = nullptr;
   int row_count_ = 0;
   raw_ptr<views::Label> foreign_notice_ = nullptr;
-  raw_ptr<views::View> wheel_row_ = nullptr;
+  raw_ptr<WheelRow> wheel_row_ = nullptr;
+  std::optional<WheelDriver> outgoing_driver_;
   raw_ptr<views::Label> message_ = nullptr;
   raw_ptr<views::LabelButton> button_ = nullptr;
   gfx::LinearAnimation handover_;

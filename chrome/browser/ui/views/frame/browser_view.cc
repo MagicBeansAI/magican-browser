@@ -36,6 +36,7 @@
 #include "base/notreached.h"
 #include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
@@ -409,6 +410,7 @@
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/scoped_canvas.h"
 #include "ui/gfx/scrollbar_size.h"
+#include "ui/gfx/text_elider.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/accessibility/view_accessibility_utils.h"
 #include "ui/views/animation/animation_builder.h"
@@ -3737,10 +3739,21 @@ void BrowserView::UpdateNotifiersCapture() {
       notifiers_->SetEarCaptureState(Capture::kRecording);
       capture_status = u"Listening";
       break;
-    case magican::em::TabCaptureState::kOwnTab:
+    case magican::em::TabCaptureState::kOwnTab: {
       notifiers_->SetEarCaptureState(Capture::kOwnTab);
-      capture_status = u"Listening · this tab’s audio only";
+      capture_status = u"Listening";
+      if (auto* contents = GetActiveWebContents()) {
+        std::u16string title = gfx::TruncateString(
+            base::CollapseWhitespace(contents->GetTitle(), false), 60,
+            gfx::CHARACTER_BREAK);
+        if (!title.empty()) {
+          base::i18n::SanitizeUserSuppliedString(&title);
+          capture_status += u" · " + title;
+        }
+      }
+      capture_status += u" · this tab’s audio only";
       break;
+    }
     case magican::em::TabCaptureState::kPaused:
       notifiers_->SetEarCaptureState(Capture::kPaused);
       break;
@@ -4477,6 +4490,11 @@ void BrowserView::OnWidgetWindowModalVisibilityChanged(views::Widget* widget,
 
 void BrowserView::TitleWasSet(content::NavigationEntry* entry) {
   UpdateAccessibleNameForRootView();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (notifiers_ && web_contents() == GetActiveWebContents()) {
+    UpdateNotifiersCapture();
+  }
+#endif
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
