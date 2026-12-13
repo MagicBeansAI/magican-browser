@@ -256,6 +256,22 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
                     c == '-' || c == '.';
            });
   }
+  if (operation == "verifySecondaryProviderKey") {
+    const auto* key = args.FindString("key");
+    return args.size() == 5 &&
+           IsSetupIdentifier(args.Find("engine_id")) &&
+           args.Find("setup_id") &&
+           (args.Find("setup_id")->is_none() ||
+            IsSetupIdentifier(args.Find("setup_id"))) &&
+           IsSequence(args.Find("expected_revision")) &&
+           IsOneOf(args.Find("provider"),
+                   {"openai", "anthropic", "google", "openrouter", "xai",
+                    "deepseek"}) &&
+           key && key->size() >= 8 && key->size() <= 1024 &&
+           std::ranges::all_of(*key, [](unsigned char c) {
+             return c > 0x20 && c < 0x7f;
+           });
+  }
   if (operation == "speechAttach" || operation == "speechDetach" ||
       operation == "speechStart") {
     return args.size() == 1 && IsSpeechId(args.FindString("targetId"));
@@ -454,6 +470,8 @@ base::DictValue FetchSetup(std::string operation,
     path += "/remote-access";
   } else if (operation == "readRegistrarZone") {
     path = "/api/magician/v2/server/reach/cloudflare/verify-token";
+  } else if (operation == "verifySecondaryProviderKey") {
+    path = "/api/magician/v2/server/setup/secondary-provider/verify-key";
   } else if (operation == "plan") {
     path += "/plans";
   } else if (operation == "command") {
@@ -512,6 +530,25 @@ base::DictValue FetchSetup(std::string operation,
     }
     return SetupError("registrar_zone_unavailable",
                       "Couldn’t read this domain from Cloudflare.");
+  }
+  if (operation == "verifySecondaryProviderKey") {
+    if (status == 200 && payload &&
+        payload->FindBool("credential_verified") == true &&
+        payload->FindString("provider") &&
+        *payload->FindString("provider") == *args.FindString("provider")) {
+      return base::DictValue().Set("ok", true).Set("value", std::move(*payload));
+    }
+    const auto* code = payload ? payload->Find("error") : nullptr;
+    if (IsOneOf(code, {"invalid_api_key", "provider_request_refused",
+                       "provider_access_denied", "insufficient_quota",
+                       "provider_rate_limited", "provider_probe_busy",
+                       "provider_unreachable", "stale_revision",
+                       "setup_unavailable", "unauthorized", "invalid_request"})) {
+      return SetupError(code->GetString(),
+                        "Couldn’t verify the secondary provider key.");
+    }
+    return SetupError("provider_unreachable",
+                      "Couldn’t verify the secondary provider key.");
   }
   if (status == 200 && payload &&
       IsSetupIdentifier(payload->Find("engine_id")) &&
