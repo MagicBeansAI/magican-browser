@@ -172,7 +172,8 @@ bool ShowsNotesItem(const content::ContextMenuParams& params) {
 }
 
 ContextMenuLayout LayoutContextMenu(const content::ContextMenuParams& params,
-                                    bool show_everyday_magic) {
+                                    bool show_everyday_magic,
+                                    bool show_page_drop) {
   ContextMenuLayout layout;
   const bool ask_about_page = ShowsAskPageItem(params);
   layout.top_level_ask = ShowsAskItem(params) || ask_about_page;
@@ -184,6 +185,9 @@ ContextMenuLayout LayoutContextMenu(const content::ContextMenuParams& params,
                       ContextMenuRow::kSaveToNotes};
   } else if (ask_about_page) {
     layout.submenu = {ContextMenuRow::kSummarizePage, ContextMenuRow::kAskPage};
+    if (show_page_drop && params.frame_url.SchemeIsHTTPOrHTTPS()) {
+      layout.submenu.push_back(ContextMenuRow::kSavePageDrop);
+    }
   }
   if (!layout.submenu.empty()) {
     layout.submenu.push_back(ContextMenuRow::kSeparator);
@@ -302,6 +306,33 @@ std::optional<base::DictValue> BuildNotesPayload(
   payload.Set("source_app", kApp);
   payload.Set("capture_id", capture_id);
   return payload;
+}
+
+std::optional<base::DictValue> BuildPageDropPayload(
+    const GURL& url,
+    std::u16string_view title,
+    const std::string& capture_id) {
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || capture_id.empty()) {
+    return std::nullopt;
+  }
+  GURL::Replacements replacements;
+  replacements.ClearUsername();
+  replacements.ClearPassword();
+  replacements.ClearQuery();
+  replacements.ClearRef();
+  const GURL clean_url = url.ReplaceComponents(replacements);
+  if (!clean_url.is_valid() || clean_url.spec().size() > 2048) {
+    return std::nullopt;
+  }
+  const auto title_utf8 =
+      base::UTF16ToUTF8(base::CollapseWhitespace(title, false));
+  const std::string clean_title(base::TruncateUTF8ToByteSize(title_utf8, 512));
+  return base::DictValue()
+      .Set("text", clean_title.empty() ? clean_url.spec() : clean_title)
+      .Set("source_url", clean_url.spec())
+      .Set("source_title", clean_title)
+      .Set("source_app", kApp)
+      .Set("capture_id", capture_id);
 }
 
 }  // namespace magican::menus

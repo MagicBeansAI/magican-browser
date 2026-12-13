@@ -76,6 +76,7 @@ source_set("menus") {
   ]
 
   if (is_mac) {
+    deps += [ "//chrome/browser/magican/startup" ]
     sources += [
       "contextual_assist_focus_mac.h",
       "contextual_assist_focus_mac.mm",
