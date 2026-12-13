@@ -800,14 +800,17 @@ source_set("left_loom_web_view") {
   ]
 
   if (is_mac) {
-    sources += [
-      "installed_app_origin.cc",
-      "installed_app_origin.h",
+    public += [ "installed_app_origin.h" ]
+    sources += [ "installed_app_origin.cc" ]
+    public_deps += [
+      "//chrome/common:mojo_bindings",
+      "//mojo/public/cpp/bindings",
     ]
     deps += [
       "//chrome/browser/magican/composer",
       "//chrome/browser/magican/startup",
       "//content/public/common",
+      "//net",
       "//services/network/public/mojom:mojom_content_security_policy",
       "//ui/webui",
     ]

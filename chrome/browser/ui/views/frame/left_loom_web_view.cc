@@ -428,7 +428,9 @@ class LeftLoomWebView : public views::WebView,
 #if BUILDFLAG(IS_MAC)
     script += magican::startup::WorkspaceSessionForWindow(*browser_)
                   ? u"root.dataset.magicanIsolatedApps='true';"
-                  : u"delete root.dataset.magicanIsolatedApps;";
+                    u"root.dataset.magicanIsolatedScriptedApps='true';"
+                  : u"delete root.dataset.magicanIsolatedApps;"
+                    u"delete root.dataset.magicanIsolatedScriptedApps;";
 #endif
     script +=
         u"if((root.dataset.magicanActiveApp??'')===next)return;"
@@ -458,7 +460,8 @@ class LeftLoomWebView : public views::WebView,
     }
     const bool installed_app = IsInstalledAppSurfaceUrl(url);
 #if BUILDFLAG(IS_MAC)
-    if (installed_app && url.query() == "open=isolated" && !url.has_ref()) {
+    if (installed_app && !url.has_ref() &&
+        (url.query() == "open=isolated" || url.query() == "open=scripted")) {
       const auto path = url.path().substr(std::string_view("/apps/").size());
       const auto slash = path.find('/');
       const auto route = slash == std::string_view::npos
@@ -466,7 +469,8 @@ class LeftLoomWebView : public views::WebView,
                              : path.substr(slash);
       magican::OpenIsolatedInstalledApp(*browser_, document,
                                        std::string(path.substr(0, slash)),
-                                       std::string(route));
+                                       std::string(route),
+                                       url.query() == "open=scripted");
       return;
     }
 #endif

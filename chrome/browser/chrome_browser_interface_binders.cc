@@ -169,6 +169,10 @@
 #include "components/spellcheck/common/spellcheck.mojom.h"
 #endif
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/views/frame/installed_app_origin.h"
+#endif
+
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/settings_ui/server_settings_document.h"
@@ -524,6 +528,10 @@ void PopulateChromeFrameBinders(
       map->Add<chrome::mojom::MagicanFeedFirst>(
           &magican::startup::BindFeedFirst);
       map->Add<magican::mojom::ComposerHost>(&magican::composer::BindComposer);
+#if BUILDFLAG(IS_MAC)
+      map->Add<magican::mojom::InstalledAppScriptedHost>(
+          &magican::BindInstalledAppScriptedHost);
+#endif
       if (base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
         map->Add<magican::mojom::NotifiersHost>(&magican::BindNotifiers);
       }
