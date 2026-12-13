@@ -803,6 +803,9 @@ void BrowserWidget::UpdateFrameTheme(bool allow_fade) {
     return;
   }
   const auto* preview = GetThemePreviewPalette();
+  const auto* picker = magican::theme::ThemePickerSession::Get(
+      browser_view_->browser()->GetUnownedUserDataHost());
+  const bool picker_change = preview || (picker && picker->is_applying());
   auto key = GetColorProviderKeyForPalette(preview);
   const auto* prefs = browser_view_->browser()->GetProfile()->GetPrefs();
   const bool committed_changed = theme_frame_fade_->UpdateCommittedPalette(
@@ -828,7 +831,7 @@ void BrowserWidget::UpdateFrameTheme(bool allow_fade) {
       key.forced_colors == ui::ColorProviderKey::ForcedColors::kNone;
   if (should_fade) {
     const auto duration = magican::motion::DurationFor(
-        level, preview ? (level == magican::motion::Level::kCalm
+        level, picker_change ? (level == magican::motion::Level::kCalm
                               ? magican::motion::kDurBase
                               : magican::motion::kDurSlow)
                        : (level == magican::motion::Level::kCalm
@@ -847,7 +850,7 @@ void BrowserWidget::UpdateFrameTheme(bool allow_fade) {
                                 contents_bounds.y()})));
       base::AutoReset color_key(&snapshot_color_key_, &*old_key);
       std::optional<gfx::Point> origin;
-      if (preview && browser_view_->toolbar()) {
+      if (picker_change && browser_view_->toolbar()) {
         if (auto* button = browser_view_->toolbar()->theme_picker_button();
             button && button->IsDrawn()) {
           auto point = button->GetBoundsInScreen().CenterPoint();
@@ -861,7 +864,12 @@ void BrowserWidget::UpdateFrameTheme(bool allow_fade) {
     } else {
       theme_frame_fade_->Clear();
     }
-  } else {
+  } else if (!(allow_fade && picker && picker->is_applying() && old_key &&
+               *old_key == key && IsVisible() &&
+               level != magican::motion::Level::kStill &&
+               key.contrast_mode == ui::ColorProviderKey::ContrastMode::kNormal &&
+               key.forced_colors == ui::ColorProviderKey::ForcedColors::kNone)) {
+    // Committing an already-previewed palette must not cut short its reveal.
     theme_frame_fade_->Clear();
   }
   frame_preview_palette_ = preview;
