@@ -1334,10 +1334,12 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
         magican::menus::ObserveContextualAssistExcerptSaves(
             base::BindRepeating(
                 [](base::WeakPtr<BrowserView> view, content::WebContents* source,
-                   int32_t tab_id, const std::string& excerpt_id) {
+                   int32_t tab_id, const std::string& excerpt_id,
+                   const std::optional<gfx::Rect>& selection_screen_bounds) {
                   if (view && view->notifiers_ && source &&
                       view->GetActiveWebContents() == source) {
-                    view->notifiers_->NotifyExcerptSaved(excerpt_id, tab_id);
+                    view->notifiers_->NotifyExcerptSaved(
+                        excerpt_id, tab_id, selection_screen_bounds);
                   }
                 },
                 weak_ptr_factory_.GetWeakPtr()));
