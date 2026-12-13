@@ -61,7 +61,7 @@ inline constexpr int kLinkViewGap = 4;
 inline constexpr int kLinkViewInset = 3;
 // The least room the address keeps in the location bar's minimum width. Hosts
 // up to this width never truncate; the toolbar shrinks other items first.
-inline constexpr int kLinkViewHostFloor = 120;
+inline constexpr int kLinkViewHostFloor = 154;
 
 // Splits LocationBarModel::GetURLForDisplay() into the host, which the Link
 // view never truncates while there is room for it, and the rest (path, query
@@ -142,9 +142,9 @@ struct LinkViewRow {
 
 // Lays the Link view row out. The address gets what the other controls leave:
 // the path elides first, then the host (from its head). The other controls
-// keep their preferred width; only a space narrower than the location bar's
-// minimum can clip the last of them. A caller that can show a compact host
-// may offer a smaller minimum width while still preferring the full host.
+// keep their preferred width. Below the minimum, the gaps shrink first,
+// then the host, and only then can the last controls clip. A caller that can
+// show a compact host may reserve less space than the full host needs.
 inline LinkViewRow PlanLinkViewRow(int space_x,
                                    int space_width,
                                    int axis,
@@ -167,7 +167,18 @@ inline LinkViewRow PlanLinkViewRow(int space_x,
       row.capsule.x + std::min(kLinkViewInset, row.capsule.width / 2);
   const int content_right =
       std::max(content_x, row.capsule.right() - kLinkViewInset);
-  const int address_width = std::max(0, content_right - content_x - adornments);
+  const int content_width = content_right - content_x;
+  const int gap_count =
+      controls.empty() ? 0 : static_cast<int>(controls.size()) - 1;
+  const int control_width = adornments - gap_count * kLinkViewGap;
+  const int gap = gap_count == 0
+                      ? 0
+                      : std::clamp(
+                            (content_width - control_width - host_floor) /
+                                gap_count,
+                            0, kLinkViewGap);
+  const int address_width =
+      std::max(0, content_width - control_width - gap_count * gap);
   row.host_width = LinkViewHostWidth(address_width, host_width);
   row.path_width = std::min(path_width, address_width - row.host_width);
 
@@ -176,12 +187,13 @@ inline LinkViewRow PlanLinkViewRow(int space_x,
     const int wanted =
         controls[i].is_address ? address_width : std::max(0, controls[i].width);
     const int width = std::min(wanted, std::max(0, content_right - x));
-    row.controls.push_back({x, width});
-    if (i + 1 < controls.size() && controls[i + 1].group != controls[i].group &&
-        x + wanted + kLinkViewGap / 2 < content_right) {
-      row.rules.push_back(x + wanted + kLinkViewGap / 2);
+    row.controls.push_back({std::min(x, content_right), width});
+    if (gap > 1 && i + 1 < controls.size() &&
+        controls[i + 1].group != controls[i].group &&
+        x + wanted + gap < content_right) {
+      row.rules.push_back(x + wanted + gap / 2);
     }
-    x += wanted + kLinkViewGap;
+    x += wanted + gap;
   }
   return row;
 }
