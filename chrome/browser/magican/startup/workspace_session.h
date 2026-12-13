@@ -110,6 +110,15 @@ class WorkspaceWindowSession
   CustodySession session_;
 };
 
+// Fixed count-only Notes read. Untagged windows pass the authenticated
+// default roster. Workspace windows use only their own bound session.
+std::optional<int> ReadGlancePageNoteCount(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string_view url,
+    std::string_view canonical_url,
+    std::string_view og_url);
+
 // Fixed read-only Circle endpoints for this workspace menu.
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,

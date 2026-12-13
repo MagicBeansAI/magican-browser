@@ -20,6 +20,8 @@ enum class AssistScript {
   kSelection,
   // Same-origin page metadata hints. No body text or form values.
   kPageMetadata,
+  // Only the stop count from an explicit, bounded itinerary.
+  kGlanceRouteEvidence,
 };
 
 // The page side of the extension's contextual assist

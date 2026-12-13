@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_LOCATION_BAR_VIEW_H_
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include <array>
 #include <memory>
@@ -21,6 +22,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/omnibox/omnibox_popup_state_manager.h"
@@ -73,6 +75,12 @@ class PermissionDashboardView;
 class Profile;
 class SelectedKeywordView;
 class PrefChangeRegistrar;
+
+#if BUILDFLAG(IS_MAC)
+namespace magican {
+class PageContextLease;
+}  // namespace magican
+#endif
 
 namespace page_actions {
 class PageActionContainerView;
@@ -384,6 +392,20 @@ class LocationBarView
       base::RepeatingCallback<void(OmniboxContextMenu*, gfx::Point)> callback) {
     run_omnibox_context_menu_callback_ = std::move(callback);
   }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  bool CanReadGlanceEvidence() const;
+  void RefreshGlanceRouteEvidence();
+#endif
+#if BUILDFLAG(IS_MAC)
+  void ReadGlanceNoteCount();
+  void OnGlancePageCaptured(
+      uint64_t generation,
+      std::unique_ptr<magican::PageContextLease> lease);
+  bool IsGlanceNoteCountCurrent() const;
+  void UpdateGlanceNoteCount();
+  void RemoveGlanceNoteCount();
+#endif
 
   // Returns the amount of space required to the left of the omnibox text.
   int GetMinimumLeadingWidth() const;
@@ -709,6 +731,20 @@ class LocationBarView
   raw_ptr<views::View> composer_forward_ = nullptr;
   raw_ptr<views::View> composer_reload_ = nullptr;
   raw_ptr<views::View> composer_glance_ = nullptr;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  raw_ptr<views::Label> glance_route_label_ = nullptr;
+  content::WeakDocumentPtr glance_route_document_;
+  std::string glance_route_url_;
+  int64_t glance_route_navigation_ = 0;
+  uint64_t glance_route_generation_ = 0;
+#endif
+#if BUILDFLAG(IS_MAC)
+  raw_ptr<views::LabelButton> glance_note_count_ = nullptr;
+  struct GlanceNoteRead;
+  std::unique_ptr<GlanceNoteRead> glance_note_read_;
+  uint64_t glance_note_generation_ = 0;
+  base::RepeatingTimer glance_note_watch_;
+#endif
   raw_ptr<views::Label> composer_page_title_ = nullptr;
   std::optional<int> composer_page_axis_;
   gfx::Rect composer_capsule_bounds_;

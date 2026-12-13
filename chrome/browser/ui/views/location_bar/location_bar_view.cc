@@ -18,7 +18,10 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/field_trial_params.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "cc/paint/paint_flags.h"
@@ -198,8 +201,11 @@
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
+#include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #endif
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/magican/thread_binding/page_context_lease.h"
 #include "chrome/browser/web_applications/os_integration/mac/app_shim_registry.h"
 #include "chrome/browser/web_applications/web_app_tab_helper.h"
 #include "chrome/common/chrome_switches.h"
@@ -345,6 +351,22 @@ using views::View;
 
 // LocationBarView -----------------------------------------------------------
 
+#if BUILDFLAG(IS_MAC)
+struct LocationBarView::GlanceNoteRead {
+  content::WeakDocumentPtr document;
+  std::string url;
+  int64_t navigation = 0;
+  base::TimeTicks expiry;
+  scoped_refptr<magican::startup::WorkspaceWindowSession> session;
+  std::optional<magican::startup::CustodyOwner> owner;
+  std::optional<magican::startup::CustodyTicket> ticket;
+  scoped_refptr<magican::startup::CustodyLiveness> current =
+      base::MakeRefCounted<magican::startup::CustodyLiveness>(std::in_place,
+                                                           true);
+  std::unique_ptr<magican::PageContextLease> lease;
+};
+#endif
+
 LocationBarView::LocationBarView(BrowserWindowInterface* browser,
                                  Profile* profile,
                                  CommandUpdater* command_updater,
@@ -413,6 +435,11 @@ LocationBarView::LocationBarView(BrowserWindowInterface* browser,
 }
 
 LocationBarView::~LocationBarView() {
+#if BUILDFLAG(IS_MAC)
+  if (glance_note_read_) {
+    glance_note_read_->current->data.store(false);
+  }
+#endif
   // Remove selected keyword view since it has a raw_ptr to the omnibox
   // controller.
   auto selected_keyword_view = RemoveChildViewT(selected_keyword_view_.get());
@@ -745,6 +772,12 @@ void LocationBarView::Init() {
             [](LocationBarView* view,
                base::WeakPtr<content::WebContents> contents) {
               if (contents && contents.get() == view->GetWebContents()) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+                view->RefreshGlanceRouteEvidence();
+#endif
+#if BUILDFLAG(IS_MAC)
+                view->UpdateGlanceNoteCount();
+#endif
                 view->InvalidateLayout();
                 view->SchedulePaint();
               }
@@ -1135,6 +1168,22 @@ void LocationBarView::SetComposerTopRow(
     const gfx::FontList font = label->font_list();
     label->SetFontList(font.Derive(11 - font.GetFontSize(), gfx::Font::NORMAL,
                                    gfx::Font::Weight::BOLD));
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    glance_route_label_ = row->AddChildView(std::make_unique<views::Label>());
+    glance_route_label_->SetSubpixelRenderingEnabled(false);
+    glance_route_label_->SetEnabledColor(kColorOmniboxText);
+    glance_route_label_->SetVisible(false);
+#endif
+#if BUILDFLAG(IS_MAC)
+    glance_note_count_ = row->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&LocationBarView::ReadGlanceNoteCount,
+                            base::Unretained(this)),
+        u"Notes on this page"));
+    glance_note_count_->SetTextSubpixelRenderingEnabled(false);
+    glance_note_count_->SetEnabledTextColors(kColorOmniboxText);
+    glance_note_count_->SetMaxSize(gfx::Size(154, 28));
+    glance_note_count_->SetVisible(false);
+#endif
     const auto chips = std::to_array<std::u16string_view>(
         {u"Summarize this page", u"Key details", u"Next step",
          u"Ask about this page →"});
@@ -1196,12 +1245,238 @@ void LocationBarView::SetComposerTopRow(
   }
   if (composer_glance_) {
     composer_glance_->SetVisible(glance);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    RefreshGlanceRouteEvidence();
+#endif
+#if BUILDFLAG(IS_MAC)
+    UpdateGlanceNoteCount();
+#endif
   }
   if (had_identity != identity) {
     // GetMinimumSize() reserves the Link view only while it shows.
     PreferredSizeChanged();
   }
 }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+bool LocationBarView::CanReadGlanceEvidence() const {
+  auto* contents = delegate_->GetWebContents();
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  return composer_glance_ && composer_glance_->GetVisible() && profile_ &&
+         profile_->IsRegularProfile() && !profile_->IsOffTheRecord() &&
+         frame && frame->IsActive() && !frame->IsErrorDocument() &&
+         !contents->IsLoading() && !contents->GetController().GetPendingEntry() &&
+         !magican::NoAiTab(contents) &&
+         frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+         contents->GetVisibleURL() == frame->GetLastCommittedURL() &&
+         magican::menus::IsScriptableFrame(*frame);
+}
+
+void LocationBarView::RefreshGlanceRouteEvidence() {
+  if (!glance_route_label_) {
+    return;
+  }
+  auto* frame = CanReadGlanceEvidence()
+                    ? GetWebContents()->GetPrimaryMainFrame()
+                    : nullptr;
+  const std::string url =
+      frame ? frame->GetLastCommittedURL().spec() : std::string();
+  const int64_t navigation = frame ? frame->GetNavigationId() : 0;
+  if (glance_route_document_.AsRenderFrameHostIfValid() == frame &&
+      glance_route_url_ == url && glance_route_navigation_ == navigation) {
+    return;
+  }
+  glance_route_label_->SetVisible(false);
+  glance_route_document_ =
+      frame ? frame->GetWeakDocumentPtr() : content::WeakDocumentPtr();
+  glance_route_url_ = url;
+  glance_route_navigation_ = navigation;
+  const uint64_t generation = ++glance_route_generation_;
+  if (!frame) {
+    return;
+  }
+  auto current = base::BindRepeating(
+      [](base::WeakPtr<LocationBarView> bar, uint64_t expected) {
+        if (!bar || bar->glance_route_generation_ != expected ||
+            !bar->CanReadGlanceEvidence()) {
+          return false;
+        }
+        auto* source = bar->GetWebContents()->GetPrimaryMainFrame();
+        return source == bar->glance_route_document_.AsRenderFrameHostIfValid() &&
+               source->GetLastCommittedURL().spec() == bar->glance_route_url_ &&
+               source->GetNavigationId() == bar->glance_route_navigation_;
+      },
+      weak_factory_.GetWeakPtr(), generation);
+  auto still_current = current;
+  magican::menus::RunAssistScriptInFrame(
+      frame, magican::menus::AssistScript::kGlanceRouteEvidence,
+      magican::menus::kFrameAnswerTimeout,
+      base::BindOnce(
+          [](base::WeakPtr<LocationBarView> bar,
+             base::RepeatingCallback<bool()> current,
+             std::optional<base::DictValue> answer) {
+            if (!current.Run()) {
+              return;
+            }
+            const int stops = answer ? answer->FindInt("routeStops").value_or(0)
+                                     : 0;
+            if (stops >= 2 && stops <= 100) {
+              bar->glance_route_label_->SetText(
+                  u"Route · " + base::NumberToString16(stops) + u" stops");
+              bar->glance_route_label_->SetVisible(true);
+              bar->InvalidateLayout();
+            }
+          },
+          weak_factory_.GetWeakPtr(), std::move(current)),
+      std::move(still_current));
+}
+#endif
+
+#if BUILDFLAG(IS_MAC)
+bool LocationBarView::IsGlanceNoteCountCurrent() const {
+  if (!glance_note_read_ || !browser_ || !browser_->IsActive() ||
+      !CanReadGlanceEvidence() || !composer_glance_->IsDrawn() ||
+      base::TimeTicks::Now() >= glance_note_read_->expiry ||
+      !glance_note_read_->current->data.load()) {
+    return false;
+  }
+  auto* frame = delegate_->GetWebContents()->GetPrimaryMainFrame();
+  const auto& read = *glance_note_read_;
+  return frame == read.document.AsRenderFrameHostIfValid() &&
+         frame->GetNavigationId() == read.navigation &&
+         frame->GetLastCommittedURL().spec() == read.url &&
+         magican::startup::WorkspaceSessionForWindow(*browser_) == read.session &&
+         (!read.ticket ||
+          (read.ticket->current() &&
+           !magican::startup::RequiresWorkspaceWindowSession(*browser_)));
+}
+
+void LocationBarView::RemoveGlanceNoteCount() {
+  if (!glance_note_read_) {
+    return;
+  }
+  glance_note_read_->current->data.store(false);
+  glance_note_read_.reset();
+  glance_note_watch_.Stop();
+  glance_note_count_->SetText(u"Notes on this page");
+}
+
+void LocationBarView::UpdateGlanceNoteCount() {
+  if (!glance_note_count_) {
+    return;
+  }
+  if (glance_note_read_ && !IsGlanceNoteCountCurrent()) {
+    RemoveGlanceNoteCount();
+  }
+  glance_note_count_->SetVisible(
+      browser_ && CanReadGlanceEvidence() &&
+      (!magican::startup::RequiresWorkspaceWindowSession(*browser_) ||
+       magican::startup::WorkspaceSessionForWindow(*browser_)));
+}
+
+void LocationBarView::ReadGlanceNoteCount() {
+  if (!browser_ || !browser_->IsActive() || !CanReadGlanceEvidence() ||
+      !glance_note_count_->IsDrawn()) {
+    return;
+  }
+  RemoveGlanceNoteCount();
+  auto read = std::make_unique<GlanceNoteRead>();
+  read->session = magican::startup::WorkspaceSessionForWindow(*browser_);
+  if (!read->session) {
+    if (magican::startup::RequiresWorkspaceWindowSession(*browser_)) {
+      return;
+    }
+    read->owner = magican::startup::MakeCustodyOwner(profile_->GetPath());
+    read->ticket = magican::startup::ObserveCustody(*read->owner);
+    read->ticket->document = read->current;
+  }
+  auto* contents = GetWebContents();
+  auto* frame = contents->GetPrimaryMainFrame();
+  read->document = frame->GetWeakDocumentPtr();
+  read->url = frame->GetLastCommittedURL().spec();
+  read->navigation = frame->GetNavigationId();
+  read->expiry = base::TimeTicks::Now() + base::Seconds(30);
+  glance_note_read_ = std::move(read);
+  glance_note_count_->SetText(u"Checking notes…");
+  const auto generation = ++glance_note_generation_;
+  glance_note_watch_.Start(
+      FROM_HERE, base::Milliseconds(250),
+      base::BindRepeating(&LocationBarView::UpdateGlanceNoteCount,
+                          base::Unretained(this)));
+  magican::PageContextLease::Capture(
+      *contents, base::BindOnce(&LocationBarView::OnGlancePageCaptured,
+                                weak_factory_.GetWeakPtr(), generation));
+}
+
+void LocationBarView::OnGlancePageCaptured(
+    uint64_t generation,
+    std::unique_ptr<magican::PageContextLease> lease) {
+  if (generation != glance_note_generation_ || !IsGlanceNoteCountCurrent()) {
+    return;
+  }
+  auto address = lease ? lease->ReadCurrent() : std::nullopt;
+  if (!address || address->url.size() > 8192) {
+    glance_note_count_->SetText(u"Notes unavailable");
+    return;
+  }
+  auto& read = *glance_note_read_;
+  lease->SetRetiredCallback(base::BindRepeating(
+      [](scoped_refptr<magican::startup::CustodyLiveness> current) {
+        current->data.store(false);
+      },
+      read.current));
+  read.lease = std::move(lease);
+  const bool queued = base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](scoped_refptr<magican::startup::CustodyLiveness> current,
+             scoped_refptr<magican::startup::WorkspaceWindowSession> session,
+             std::optional<magican::startup::CustodyOwner> owner,
+             std::optional<magican::startup::CustodyTicket> ticket,
+             magican::PageContextLease::Address address) -> std::optional<int> {
+            if (!current->data.load()) {
+              return std::nullopt;
+            }
+            if (session) {
+              return magican::startup::ReadGlancePageNoteCount(
+                  session->roster(), session, address.url,
+                  address.canonical_url, address.og_url);
+            }
+            if (!owner || !ticket) {
+              return std::nullopt;
+            }
+            auto roster = magican::startup::ReadWorkspaceRoster(*owner, *ticket);
+            if (!roster || !current->data.load()) {
+              return std::nullopt;
+            }
+            return magican::startup::ReadGlancePageNoteCount(
+                *roster, nullptr, address.url, address.canonical_url,
+                address.og_url);
+          },
+          read.current, read.session, read.owner, read.ticket,
+          std::move(*address)),
+      base::BindOnce(
+          [](base::WeakPtr<LocationBarView> bar, uint64_t expected,
+             std::optional<int> count) {
+            if (!bar || bar->glance_note_generation_ != expected ||
+                !bar->IsGlanceNoteCountCurrent()) {
+              return;
+            }
+            bar->glance_note_count_->SetText(
+                count ? (*count == 1
+                             ? u"1 of your notes"
+                             : base::NumberToString16(*count) + u" of your notes")
+                      : u"Notes unavailable");
+          },
+          weak_factory_.GetWeakPtr(), generation));
+  if (!queued) {
+    glance_note_count_->SetText(u"Notes unavailable");
+  }
+}
+#endif
+
 
 void LocationBarView::SetComposerPageAxis(std::optional<int> screen_x) {
   std::optional<int> axis;
@@ -1728,6 +2003,12 @@ void LocationBarView::Layout(PassKey) {
     }
     composer_link_rules_ = row.rules;
   }
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  RefreshGlanceRouteEvidence();
+#endif
+#if BUILDFLAG(IS_MAC)
+  UpdateGlanceNoteCount();
+#endif
   if (composer_glance_ && composer_glance_->GetVisible()) {
     auto* contents = GetWebContents();
     auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
