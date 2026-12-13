@@ -723,6 +723,8 @@ class ComposerDocument final
   std::map<int, OfferedContextTab> offered_context_tabs_;
   struct BoundTab {
     std::unique_ptr<ThreadBindingCapture> capture;
+    base::WeakPtr<BrowserWindowInterface> window;
+    std::optional<FeedAuthority> authority;
     bool follow;
     uint64_t revision;
   };
@@ -730,6 +732,8 @@ class ComposerDocument final
                            uint64_t revision,
                            bool follow,
                            bool create,
+                           base::WeakPtr<BrowserWindowInterface> window,
+                           std::optional<FeedAuthority> authority,
                            CaptureThreadTabCallback reply,
                            std::unique_ptr<ThreadBindingCapture> capture);
   std::map<std::string, BoundTab> bound_tabs_;
@@ -1439,6 +1443,10 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
   const bool runs_attention =
       runs_attention_authority_ && !session->IsPanel() && session->browser &&
       runs_attention_authority_ == LiveFeedAuthority(*session->browser);
+  const bool can_bind_tab =
+      CanSharePageContext(*tab) && CanCaptureThreadBinding(*tab) &&
+      (!session->IsPanel() ||
+       (session->IsInteractive() && PanelContextAuthority().has_value()));
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
       SecurityFor(*tab),
@@ -1463,9 +1471,7 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
           : std::nullopt,
       chrome::CanReload(session->browser.get()),
       panel_room && panel_room->opens_above, std::move(committed_app_url),
-      !session->IsPanel() && CanSharePageContext(*tab) &&
-          CanCaptureThreadBinding(*tab),
-      std::move(policy), drop_mic_available, drop_mic_recording,
+      can_bind_tab, std::move(policy), drop_mic_available, drop_mic_recording,
       std::move(preview_project), runs_attention);
 }
 
@@ -1488,11 +1494,13 @@ void ComposerDocument::SetRunsAttention(bool active) {
 
 void ComposerDocument::CaptureThreadTab(bool follow,
                                         CaptureThreadTabCallback reply) {
+  RefreshPanelTarget();
   auto* session = CurrentSession();
   auto* tab = ActiveTab();
-  if (!session || session->IsPanel() || !HasUserAction() || !tab ||
-      !CanSharePageContext(*tab) || !CanCaptureThreadBinding(*tab) ||
-      bound_tabs_.size() >= 256) {
+  auto authority = PanelContextAuthority();
+  if (!session || !HasUserAction() || !tab ||
+      !MatchesPanelContextAuthority(authority) || !CanSharePageContext(*tab) ||
+      !CanCaptureThreadBinding(*tab) || bound_tabs_.size() >= 256) {
     std::move(reply).Run(nullptr);
     return;
   }
@@ -1501,16 +1509,20 @@ void ComposerDocument::CaptureThreadTab(bool follow,
       base::BindOnce(&ComposerDocument::FinishThreadCapture,
                      weak_factory_.GetWeakPtr(),
                      base::UnguessableToken::Create().ToString(),
-                     ++next_binding_revision_, follow, true, std::move(reply)));
+                     ++next_binding_revision_, follow, true, session->browser,
+                     std::move(authority), std::move(reply)));
 }
 
 void ComposerDocument::ReadThreadTab(const std::string& id,
                                      bool for_send,
                                      ReadThreadTabCallback reply) {
+  RefreshPanelTarget();
   auto* session = CurrentSession();
   auto pos = bound_tabs_.find(id);
-  if (!session || session->IsPanel() || pos == bound_tabs_.end() ||
-      (for_send && !session->IsInteractive())) {
+  if (!session || pos == bound_tabs_.end() || !pos->second.window ||
+      pos->second.window.get() != session->browser.get() ||
+      !MatchesPanelContextAuthority(pos->second.authority) ||
+      ((for_send || session->IsPanel()) && !session->IsInteractive())) {
     std::move(reply).Run(nullptr);
     return;
   }
@@ -1524,9 +1536,10 @@ void ComposerDocument::ReadThreadTab(const std::string& id,
       return;
     }
     CaptureBindingForKeptPage(
-        *tab, base::BindOnce(&ComposerDocument::FinishThreadCapture,
-                             weak_factory_.GetWeakPtr(), id, bound.revision,
-                             true, false, std::move(reply)));
+        *tab,
+        base::BindOnce(&ComposerDocument::FinishThreadCapture,
+                       weak_factory_.GetWeakPtr(), id, bound.revision, true,
+                       false, bound.window, bound.authority, std::move(reply)));
     return;
   }
   if (!source || !CanSharePageContext(*source)) {
@@ -1542,20 +1555,24 @@ void ComposerDocument::FinishThreadCapture(
     uint64_t revision,
     bool follow,
     bool create,
+    base::WeakPtr<BrowserWindowInterface> window,
+    std::optional<FeedAuthority> authority,
     CaptureThreadTabCallback reply,
     std::unique_ptr<ThreadBindingCapture> capture) {
   auto* session = CurrentSession();
   auto pos = bound_tabs_.find(id);
-  if (!session || !session->IsInteractive() || !capture ||
-      !capture->IsActive() ||
+  if (!session || !window || window.get() != session->browser.get() ||
+      !MatchesPanelContextAuthority(authority) || !session->IsInteractive() ||
+      !capture || !capture->IsActive() ||
       (create ? bound_tabs_.size() >= 256
               : pos == bound_tabs_.end() || pos->second.revision != revision)) {
     std::move(reply).Run(nullptr);
     return;
   }
   auto snapshot = capture->snapshot()->Clone();
-  bound_tabs_.insert_or_assign(id,
-                               BoundTab{std::move(capture), follow, revision});
+  bound_tabs_.insert_or_assign(
+      id, BoundTab{std::move(capture), std::move(window), std::move(authority),
+                   follow, revision});
   std::move(reply).Run(
       mojom::ComposerThreadBinding::New(id, std::move(snapshot)));
 }
@@ -1563,8 +1580,13 @@ void ComposerDocument::FinishThreadCapture(
 void ComposerDocument::SetThreadTabFollow(const std::string& id,
                                           bool follow,
                                           SetThreadTabFollowCallback reply) {
+  RefreshPanelTarget();
+  auto* session = CurrentSession();
   auto pos = bound_tabs_.find(id);
-  const bool applied = HasUserAction() && pos != bound_tabs_.end();
+  const bool applied = session && HasUserAction() && pos != bound_tabs_.end() &&
+                       pos->second.window &&
+                       pos->second.window.get() == session->browser.get() &&
+                       MatchesPanelContextAuthority(pos->second.authority);
   if (applied) {
     pos->second.follow = follow;
     pos->second.revision = ++next_binding_revision_;
