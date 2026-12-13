@@ -532,12 +532,13 @@ void TryImportLegacyProfiles(base::WeakPtr<BrowserWindowInterface> window,
 }
 
 void CreateWorkspaceWindow(
-    BrowserWindowInterface& source,
+    BrowserWindowInterface* source,
     Profile& profile,
     std::string workspace_hint,
     scoped_refptr<startup::WorkspaceWindowSession> session,
     base::ScopedClosureRunner finish,
-    bool new_sign_in_set = false) {
+    bool new_sign_in_set = false,
+    base::OnceCallback<bool(BrowserWindowInterface*)> prepare = {}) {
   BrowserWindowCreateParams params(profile, /*from_user_gesture=*/true);
   params.should_trigger_session_restore = false;
   params.magican_workspace_restore_hint = std::move(workspace_hint);
@@ -548,8 +549,9 @@ void CreateWorkspaceWindow(
     key = startup::RegisterWorkspaceWindowSession(profile.GetPath(),
                                                   std::move(session));
     params.magican_workspace_session_key = key;
-  } else if (const auto* init = BrowserInitState::From(&source);
-             init && source.GetProfile() == &profile &&
+  } else if (const auto* init =
+                 source ? BrowserInitState::From(source) : nullptr;
+             init && source->GetProfile() == &profile &&
              init->magican_workspace_restore_hint() ==
                  params.magican_workspace_restore_hint) {
     params.magican_workspace_restore_reference =
@@ -558,14 +560,18 @@ void CreateWorkspaceWindow(
   CreateBrowserWindow(
       std::move(params),
       base::BindOnce(
-          [](base::WeakPtr<BrowserWindowInterface> source,
+          [](base::WeakPtr<BrowserWindowInterface> source, bool detached,
              base::UnguessableToken key, base::ScopedClosureRunner finish,
-             bool new_sign_in_set, BrowserWindowInterface* browser) {
+             bool new_sign_in_set,
+             base::OnceCallback<bool(BrowserWindowInterface*)> prepare,
+             BrowserWindowInterface* browser) {
             const bool has_session = !key.is_empty();
             auto issued = has_session && browser
                               ? startup::WorkspaceSessionForWindow(*browser)
                               : nullptr;
-            if (!browser || !source || source->IsDeleteScheduled() ||
+            if (!browser ||
+                (detached ? !has_session || !prepare
+                          : !source || source->IsDeleteScheduled()) ||
                 (has_session &&
                  (!issued || !MatchesCurrentWorkspaceProfile(
                                  browser->GetProfile(), issued->roster(),
@@ -576,12 +582,28 @@ void CreateWorkspaceWindow(
               if (browser && browser->GetWindow()) {
                 browser->GetWindow()->Close();
               }
+              if (prepare) {
+                std::move(prepare).Run(nullptr);
+              }
               return;
             }
             if (has_session) {
               WindowCloseSubscriptions().emplace(
                   key, browser->RegisterBrowserDidClose(
                            base::BindRepeating(&DetachWindow, key)));
+            }
+            if (prepare) {
+              auto created = browser->GetWeakPtr();
+              const bool opened = std::move(prepare).Run(browser);
+              if (!created) {
+                return;
+              }
+              // The handoff may reuse a pinned tab in a window that appeared
+              // during creation. Keep that window focused and drop this one.
+              if (!opened || created->GetTabStripModel()->empty()) {
+                created->GetWindow()->Close();
+                return;
+              }
             }
             if (browser->GetTabStripModel()->empty()) {
               chrome::AddTabAt(browser, GURL("about:blank"), -1,
@@ -596,7 +618,10 @@ void CreateWorkspaceWindow(
               }
             }
           },
-          source.GetWeakPtr(), key, std::move(finish), new_sign_in_set));
+          source ? source->GetWeakPtr()
+                 : base::WeakPtr<BrowserWindowInterface>(),
+          !source, key, std::move(finish), new_sign_in_set,
+          std::move(prepare)));
 }
 
 void FinishWorkspaceLaunch(
@@ -617,8 +642,8 @@ void FinishWorkspaceLaunch(
       FocusOpenWorkspace(session->roster(), session->workspace())) {
     return;
   }
-  CreateWorkspaceWindow(*source, *profile, std::string(), std::move(session),
-                        std::move(finish), new_sign_in_set);
+  CreateWorkspaceWindow(source.get(), *profile, std::string(),
+                        std::move(session), std::move(finish), new_sign_in_set);
 }
 
 void FinishNewWorkspaceWindow(
@@ -638,7 +663,7 @@ void FinishNewWorkspaceWindow(
                                         issued_session->workspace())))) {
     issued_session.reset();
   }
-  CreateWorkspaceWindow(*source, *source->GetProfile(),
+  CreateWorkspaceWindow(source.get(), *source->GetProfile(),
                         std::move(workspace_hint), std::move(issued_session),
                         base::ScopedClosureRunner());
 }
@@ -947,6 +972,45 @@ bool WorkspaceSwitcherEnabled(BrowserWindowInterface& browser) {
          IsEligibleProfile(browser.GetProfile());
 }
 
+void OpenDetachedWorkspaceWindow(
+    Profile& profile,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    base::OnceCallback<bool(BrowserWindowInterface*)> prepare) {
+  if (!session || !session->current() || !IsEligibleProfile(&profile) ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) ||
+      !g_browser_process || !g_browser_process->local_state() ||
+      !g_browser_process->profile_manager()) {
+    std::move(prepare).Run(nullptr);
+    return;
+  }
+  const auto& roster = session->roster();
+  const auto& row = session->workspace();
+  auto* manager = g_browser_process->profile_manager();
+  auto* local = g_browser_process->local_state();
+  const auto key =
+      base::StrCat({roster.login_scope.principal, "/", row.sign_in_set});
+  const auto& path = profile.GetPath();
+  const auto directory = path.BaseName().AsUTF8Unsafe();
+  const auto& mappings = local->GetDict(prefs::kMagicanWorkspaceProfiles);
+  const auto* attributes =
+      manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path);
+  if (row.sign_in_set == "personal" && roster.login_owner.path == path &&
+      path.DirName() == manager->user_data_dir() && !mappings.contains(key) &&
+      attributes && !attributes->IsSigninRequired() &&
+      !attributes->IsMagicanSignInSet() &&
+      ProfileDirectoryAvailable(mappings, key, directory)) {
+    ScopedDictPrefUpdate update(local, prefs::kMagicanWorkspaceProfiles);
+    update->Set(key, directory);
+  }
+  if (!MatchesCurrentWorkspaceProfile(&profile, roster, row)) {
+    std::move(prepare).Run(nullptr);
+    return;
+  }
+  CreateWorkspaceWindow(nullptr, profile, std::string(), std::move(session),
+                        base::ScopedClosureRunner(), /*new_sign_in_set=*/false,
+                        std::move(prepare));
+}
+
 bool OpenNewWorkspaceWindow(BrowserWindowInterface& source) {
   if (source.GetType() != BrowserWindowInterface::TYPE_NORMAL ||
       !startup::RequiresWorkspaceWindowSession(source)) {
@@ -963,7 +1027,7 @@ bool OpenNewWorkspaceWindow(BrowserWindowInterface& source) {
   if (!session) {
     // Keep browsing in the same sign-in profile. The hint does not grant
     // an app document permission to use the profile's fallback session.
-    CreateWorkspaceWindow(source, *source.GetProfile(), std::move(hint),
+    CreateWorkspaceWindow(&source, *source.GetProfile(), std::move(hint),
                           nullptr, base::ScopedClosureRunner());
     return true;
   }
