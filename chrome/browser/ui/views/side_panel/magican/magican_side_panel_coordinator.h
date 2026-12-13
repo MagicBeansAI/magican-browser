@@ -115,11 +115,10 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
 
   // True iff `IsAllowedNavigationUrl(ui_origin, url)` holds, or
   // `allow_offline_ui` is true and `url` is chrome://magican-offline/.
-  // The packaged floor restricts /thread to a browser-owned Ask fallback.
+  // The packaged floor owns Thread and excludes it from the side panel.
   static bool IsAllowedPanelNavigationUrl(const GURL& ui_origin,
                                           const GURL& url,
-                                          bool allow_offline_ui,
-                                          bool allow_captured_thread = false);
+                                          bool allow_offline_ui);
 
   // A bind request names the tab and the document generation the page
   // displayed, and a non-secret correlation nonce the reply echoes:
@@ -330,7 +329,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
       bool floor = false);
   void ShowCapturedAskFallback(uint64_t capture_request, bool accepted);
   void ClearPendingCapturedAsk();
-  void ResetCachedThreadToTools();
   bool MatchesFloorAskSource() const;
   bool CanOpenCapturedAskFallback() const;
   void ApplyThreadPurpose(content::RenderFrameHost& frame,
@@ -393,9 +391,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   scoped_refptr<RetainedThreadCapture> pending_ask_capture_;
   std::optional<uint64_t> pending_ask_request_;
   std::optional<uint64_t> offered_floor_ask_;
-  // Only this browser-owned Thread load can fail an opening recovery. A
-  // superseded tools load can finish after this recovery was requested.
-  std::optional<int64_t> ask_fallback_navigation_;
   base::RepeatingClosureList thread_binding_observers_;
   bool thread_panel_open_ = false;
   uint64_t thread_action_ = 0;

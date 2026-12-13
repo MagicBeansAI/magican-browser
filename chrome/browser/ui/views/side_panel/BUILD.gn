@@ -66,6 +66,7 @@ source_set("side_panel") {
     "//chrome/browser/ui/actions:actions_headers",
     "//chrome/browser/ui/color:color_headers",
     "//chrome/browser/ui/side_panel",
+    "//chrome/browser/ui/toasts",
     "//chrome/browser/ui/tabs:tab_model",
     "//chrome/browser/ui/toolbar/pinned_toolbar",
     "//chrome/browser/ui/webui/new_tab_footer",
