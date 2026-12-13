@@ -1408,6 +1408,16 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
               view->browser()->IsDeleteScheduled()) {
             return false;
           }
+          if (destination.path() == "/loom" && !view->IsMagicanPanelOnLeft()) {
+            const auto result = view->FocusLeftLoom();
+            if (result == LeftLoomFocusResult::kShown) {
+              return view->left_loom_rail_ &&
+                     magican::ShowLeftLoomRuns(*view->left_loom_rail_);
+            }
+            if (!ShouldUseLoomFallback(result)) {
+              return false;
+            }
+          }
           return chrome::AddSelectedTabWithURL(view->browser(), destination,
                                                ui::PAGE_TRANSITION_LINK) !=
                  nullptr;

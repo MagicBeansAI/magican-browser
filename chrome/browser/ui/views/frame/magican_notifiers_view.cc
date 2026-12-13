@@ -22,6 +22,7 @@
 #include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/thread_binding/page_context_lease.h"
+#include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/webui_url_constants.h"
@@ -82,7 +83,8 @@ GURL NotifierDestination(std::string_view path) {
       "/attention", "/coding-runs", "/feed", "/home", "/live-work", "/notes",
       "/vibe", "/work",
   };
-  if (!std::ranges::contains(kDestinations, route)) {
+  if (path != kLeftLoomRunsPath &&
+      !std::ranges::contains(kDestinations, route)) {
     return GURL();
   }
   const GURL url(base::StrCat({chrome::kPackagedMagicanUiOrigin, path}));
