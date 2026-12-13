@@ -769,6 +769,7 @@ source_set("left_loom_web_view") {
   sources = [ "left_loom_web_view.cc" ]
   public_deps = [ "//ui/views/controls/webview" ]
   deps = [
+    ":shadow",
     "//base",
     "//chrome/browser:magican_url",
     "//chrome/browser/magican/automation",

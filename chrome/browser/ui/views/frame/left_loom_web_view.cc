@@ -89,6 +89,7 @@
 #include "ui/views/border.h"
 #include "ui/views/controls/native/native_view_host.h"
 #include "ui/views/controls/separator.h"
+#include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
 
