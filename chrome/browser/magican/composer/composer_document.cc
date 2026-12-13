@@ -117,6 +117,11 @@ constexpr size_t kMaxInputBytes = 16384;
 constexpr size_t kMaxSuggestions = 12;
 constexpr size_t kMaxRecentPlaces = 3;
 
+struct FeedStarter {
+  mojom::ComposerMode mode;
+  std::optional<std::string> draft;
+};
+
 class ComposerSession;
 
 auto& FloorOwners() {
@@ -156,7 +161,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                const std::string&,
                                const std::string&,
-                               std::optional<mojom::ComposerMode>,
+                               std::optional<FeedStarter>,
                                base::OnceCallback<void(bool)>)>
       select_conversation;
   base::RepeatingCallback<void(content::RenderFrameHost&,
@@ -571,7 +576,7 @@ class ComposerDocument final
   void BeginFloorConversation(content::RenderFrameHost& source,
                               const std::string& loom_kind,
                               const std::string& id,
-                              std::optional<mojom::ComposerMode> starter_mode,
+                              std::optional<FeedStarter> starter,
                               base::OnceCallback<void(bool)> reply);
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
@@ -710,7 +715,7 @@ class ComposerDocument final
     bool loom;
     FeedAuthority authority;
     base::Time deadline;
-    std::optional<mojom::ComposerMode> starter_mode;
+    bool is_starter;
     base::OnceCallback<void(bool)> reply;
   };
   std::optional<PendingFeedConversation> pending_feed_;
@@ -1428,7 +1433,7 @@ void ComposerDocument::BeginFloorConversation(
     content::RenderFrameHost& source,
     const std::string& loom_kind,
     const std::string& id,
-    std::optional<mojom::ComposerMode> starter_mode,
+    std::optional<FeedStarter> starter,
     base::OnceCallback<void(bool)> reply) {
   const bool loom = !loom_kind.empty();
   auto* session = CurrentSession();
@@ -1443,6 +1448,13 @@ void ComposerDocument::BeginFloorConversation(
     std::move(reply).Run(false);
     return;
   }
+  if (starter && starter->draft) {
+    const auto policy = ReadModePolicy(*active_tab);
+    if (policy && !ModeAllowed(*policy, starter->mode)) {
+      std::move(reply).Run(false);
+      return;
+    }
+  }
   auto authority = LiveFeedAuthority(*window);
   if (!authority || !source.ConsumeTransientUserActivation()) {
     std::move(reply).Run(false);
@@ -1453,7 +1465,7 @@ void ComposerDocument::BeginFloorConversation(
   pending_feed_.emplace(PendingFeedConversation{
       base::UnguessableToken::Create(), tab_revision_,
       source.GetWeakDocumentPtr(), loom, std::move(*authority),
-      base::Time::Now() + kReplyWindow, starter_mode, std::move(reply)});
+      base::Time::Now() + kReplyWindow, starter.has_value(), std::move(reply)});
   feed_timer_.Start(FROM_HERE, kReplyWindow,
                     base::BindOnce(&ComposerDocument::ResolveFeedConversation,
                                    weak_factory_.GetWeakPtr(), false));
@@ -1466,9 +1478,14 @@ void ComposerDocument::BeginFloorConversation(
     client_->OnLoomConversation(
         pending.id.ToString(), loom_kind, id, tab_revision_.ToString(),
         pending.authority.principal, pending.authority.workspace, expiry);
-  } else if (starter_mode) {
+  } else if (starter && starter->draft) {
+    client_->OnFeedDraft(
+        pending.id.ToString(), starter->mode, *starter->draft,
+        tab_revision_.ToString(), pending.authority.principal,
+        pending.authority.workspace, expiry);
+  } else if (starter) {
     client_->OnFeedQuickStart(
-        pending.id.ToString(), *starter_mode, tab_revision_.ToString(),
+        pending.id.ToString(), starter->mode, tab_revision_.ToString(),
         pending.authority.principal, pending.authority.workspace, expiry);
   } else {
     client_->OnFeedConversation(
@@ -1494,7 +1511,7 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
                        LiveFeedAuthority(*window) == pending_feed_->authority;
   base::RepeatingClosure focus;
   if (current &&
-      (pending_feed_->starter_mode || IsPanelSearchConversationHost(*source))) {
+      (pending_feed_->is_starter || IsPanelSearchConversationHost(*source))) {
     focus = session->focus_dock;
   }
   ResolveFeedConversation(current);
@@ -2449,6 +2466,20 @@ void SelectFloorConversation(content::RenderFrameHost& source,
                                           std::move(reply));
 }
 
+void RequestFeedStarter(content::RenderFrameHost& source,
+                        FeedStarter starter,
+                        base::OnceCallback<void(bool)> reply) {
+  auto* window = ForegroundFeedWindow(source);
+  const auto owner = window ? FloorOwners().find(window->GetSessionID().id())
+                            : FloorOwners().end();
+  if (owner == FloorOwners().end() || !owner->second->select_conversation) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->select_conversation.Run(source, std::string(), std::string(),
+                                          std::move(starter), std::move(reply));
+}
+
 }  // namespace
 
 void RequestComposerMode(content::RenderFrameHost& source,
@@ -2492,18 +2523,24 @@ void OpenFeedQuickStart(content::RenderFrameHost& source,
   } else if (mode == "teach") {
     starter = mojom::ComposerMode::kTeach;
   }
-  auto* window = ForegroundFeedWindow(source);
-  if (!window || !starter) {
+  if (!starter) {
     std::move(reply).Run(false);
     return;
   }
-  const auto owner = FloorOwners().find(window->GetSessionID().id());
-  if (owner == FloorOwners().end() || !owner->second->select_conversation) {
+  RequestFeedStarter(source, {*starter, std::nullopt}, std::move(reply));
+}
+
+void OpenFeedDraft(content::RenderFrameHost& source,
+                   const std::string& text,
+                   base::OnceCallback<void(bool)> reply) {
+  constexpr size_t kMaxDraftBytes = 8 * 1024;
+  if (text.empty() || text.size() > kMaxDraftBytes ||
+      text.find('\0') != std::string::npos || !base::IsStringUTF8(text) ||
+      base::TrimWhitespace(base::UTF8ToUTF16(text), base::TRIM_ALL).empty()) {
     std::move(reply).Run(false);
     return;
   }
-  owner->second->select_conversation.Run(source, std::string(), std::string(),
-                                          starter, std::move(reply));
+  RequestFeedStarter(source, {mojom::ComposerMode::kDo, text}, std::move(reply));
 }
 
 void RegisterComposerContents(
