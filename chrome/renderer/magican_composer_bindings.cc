@@ -127,6 +127,15 @@ constexpr char kInstall[] = R"js(
       readPageContext() {
         return new Promise(resolve => invoke('readPageContext', resolve));
       },
+      readPageTextOptIn() {
+        return new Promise(resolve => invoke('readPageTextOptIn', resolve));
+      },
+      setPageTextOptIn(enabled) {
+        return new Promise(resolve => invoke('setPageTextOptIn', !!enabled, resolve));
+      },
+      readPageText(tabRevision) {
+        return new Promise(resolve => invoke('readPageText', String(tabRevision), resolve));
+      },
       ...(!panel ? {
         readTapeExecution(tabRevision) {
           return new Promise(resolve =>
@@ -499,6 +508,37 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerPageContextPtr()));
+    }
+  } else if (method == "readPageTextOptIn") {
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&callback)) {
+      host_->ReadPageTextOptIn(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ComposerBindings::ResolveAccept,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(isolate, callback)),
+          false));
+    }
+  } else if (method == "setPageTextOptIn") {
+    bool enabled;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&enabled) && args->GetNext(&callback)) {
+      host_->SetPageTextOptIn(
+          enabled, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                       base::BindOnce(&ComposerBindings::ResolveAccept,
+                                      weak_factory_.GetWeakPtr(),
+                                      v8::Global<v8::Function>(isolate, callback)),
+                       false));
+    }
+  } else if (method == "readPageText") {
+    std::string revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ReadPageText(
+          revision, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                        base::BindOnce(&ComposerBindings::ResolveString,
+                                       weak_factory_.GetWeakPtr(),
+                                       v8::Global<v8::Function>(isolate, callback)),
+                        std::string()));
     }
   } else if (method == "readTapeExecution") {
     std::string revision;

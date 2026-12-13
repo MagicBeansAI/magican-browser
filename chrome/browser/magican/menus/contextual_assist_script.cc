@@ -424,8 +424,58 @@ std::u16string BuildContextualAssistScript(AssistScript which) {
         const canonical = document.querySelector('link[rel~="canonical"]');
         const ogUrl = document.querySelector('meta[property="og:url"]');
         return {
+          ok: true,
           canonicalUrl: (canonical?.getAttribute('href') || '').slice(0, 4096),
           ogUrl: (ogUrl?.getAttribute('content') || '').slice(0, 4096)
+        };
+      )JS";
+      break;
+    case AssistScript::kPageText:
+      call = R"JS(
+        const MAX_PAGE_TEXT_CHARS = 40000;
+        const MAX_PAGE_TEXT_NODES = 20000;
+        const SKIPPED_TAGS = new Set([
+            'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'INPUT',
+            'SELECT', 'OPTION', 'BUTTON', 'IFRAME', 'OBJECT', 'EMBED',
+            'CANVAS', 'SVG', 'MATH'
+        ]);
+        function skipsSubtree(element) {
+            if (SKIPPED_TAGS.has(element.tagName.toUpperCase())) return true;
+            if (element.hidden || element.getAttribute('aria-hidden') === 'true') return true;
+            if (element.isContentEditable) return true;
+            if (element.matches(SENSITIVE_CONTAINER_SELECTOR)) return true;
+            const style = getComputedStyle(element);
+            return style.display === 'none' || style.visibility === 'hidden';
+        }
+        const root = document.body;
+        if (!root || skipsSubtree(root)
+            || root.closest(SENSITIVE_CONTAINER_SELECTOR)) {
+            return { ok: true, pageText: '' };
+        }
+        const pieces = [];
+        let used = 0;
+        let visited = 0;
+        const walker = document.createTreeWalker(
+            root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+                acceptNode(node) {
+                    if (node.nodeType === Node.ELEMENT_NODE) {
+                        return skipsSubtree(node)
+                            ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+                    }
+                    return NodeFilter.FILTER_ACCEPT;
+                }
+            });
+        while (walker.nextNode() && used < MAX_PAGE_TEXT_CHARS
+               && ++visited < MAX_PAGE_TEXT_NODES) {
+            const text = (walker.currentNode.nodeValue || '').replace(/\s+/g, ' ').trim();
+            if (text) {
+                pieces.push(text);
+                used += text.length + 1;
+            }
+        }
+        return {
+            ok: true,
+            pageText: pieces.join(' ').slice(0, MAX_PAGE_TEXT_CHARS)
         };
       )JS";
       break;

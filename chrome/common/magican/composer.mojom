@@ -311,4 +311,13 @@ interface ComposerHost {
   // Live execution owned by this exact active tab and open browser lane.
   // Empty when this floor has no live Tape source. This grants no access to it.
   ReadTapeExecution(string tab_revision) => (string execution_id);
+  // The device-local page-text opt-in. Setting needs a user gesture in the
+  // composer, and the answer is the stored value afterwards.
+  ReadPageTextOptIn() => (bool enabled);
+  SetPageTextOptIn(bool enabled) => (bool enabled_now);
+  // The front tab's visible plain text, at most 64 KiB, for the engine's
+  // page-key fingerprint. Empty unless the opt-in is on, the revision is
+  // current, and the tab is shareable (http(s), not a no-AI tab, regular
+  // profile). It is returned to this composer page only and never stored here.
+  ReadPageText(string tab_revision) => (string text);
 };

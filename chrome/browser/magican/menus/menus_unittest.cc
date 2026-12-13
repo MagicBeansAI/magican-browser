@@ -10,6 +10,8 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -19,6 +21,7 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/magican/menus/assist_payloads.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
+#include "chrome/browser/magican/menus/contextual_assist_script.h"
 #include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "chrome/browser/magican/menus/magican_menu_observer.h"
 #include "chrome/browser/magican/menus/menu_actions.h"
@@ -304,6 +307,64 @@ TEST(MagicanMenusTest, WebstorePagesAreOffLimits) {
   EXPECT_FALSE(IsWebstorePage(GURL("https://example.com/")));
 }
 #endif
+
+TEST(MagicanMenusTest, PageTextIsBoundedOnACharacterBoundary) {
+  base::DictValue answer;
+  answer.Set("ok", true);
+  // Two-byte characters fit the limit exactly; three-byte ones straddle it.
+  // The cut never splits a character.
+  std::string text;
+  while (text.size() < kMaxPageTextBytes + 16) {
+    text += "\xC3\xA9";  // U+00E9
+  }
+  answer.Set("pageText", text);
+  const std::string bounded = BoundedPageText(answer);
+  EXPECT_LE(bounded.size(), kMaxPageTextBytes);
+  EXPECT_GT(bounded.size(), kMaxPageTextBytes - 4);
+  EXPECT_TRUE(base::IsStringUTF8(bounded));
+
+  std::string wide;
+  while (wide.size() < kMaxPageTextBytes + 16) {
+    wide += "\xE2\x82\xAC";  // U+20AC
+  }
+  answer.Set("pageText", wide);
+  EXPECT_TRUE(base::IsStringUTF8(BoundedPageText(answer)));
+  EXPECT_LE(BoundedPageText(answer).size(), kMaxPageTextBytes);
+}
+
+TEST(MagicanMenusTest, PageTextIsEmptyWithoutAnAnswerOrText) {
+  EXPECT_TRUE(BoundedPageText(std::nullopt).empty());
+  base::DictValue no_text;
+  no_text.Set("ok", true);
+  EXPECT_TRUE(BoundedPageText(no_text).empty());
+  base::DictValue not_a_string;
+  not_a_string.Set("pageText", 7);
+  EXPECT_TRUE(BoundedPageText(not_a_string).empty());
+  base::DictValue plain;
+  plain.Set("pageText", "one two three");
+  EXPECT_EQ(BoundedPageText(plain), "one two three");
+}
+
+TEST(MagicanMenusTest, PageTextScriptReadsNoFormValuesOrPrivateRegions) {
+  const std::string script = base::UTF16ToUTF8(
+      BuildContextualAssistScript(AssistScript::kPageText));
+  // It walks text nodes, so no field's value property is read.
+  EXPECT_NE(script.find("NodeFilter.SHOW_TEXT"), std::string::npos);
+  EXPECT_NE(script.find("nodeValue"), std::string::npos);
+  // Whole subtrees are refused for fields, editable regions, hidden nodes
+  // and the extension's private-container selector.
+  for (const char* guard : {"'TEXTAREA'", "'INPUT'", "isContentEditable",
+                            "aria-hidden", "SENSITIVE_CONTAINER_SELECTOR",
+                            "FILTER_REJECT", "MAX_PAGE_TEXT_CHARS"}) {
+    EXPECT_NE(script.find(guard), std::string::npos) << guard;
+  }
+  // The frame answer is kept only with `ok: true`, for both page scripts.
+  EXPECT_NE(script.find("ok: true"), std::string::npos);
+  EXPECT_NE(base::UTF16ToUTF8(
+                BuildContextualAssistScript(AssistScript::kPageMetadata))
+                .find("ok: true"),
+            std::string::npos);
+}
 
 TEST(MagicanMenusTest, HostTokenPathIsTheGatewayRunFile) {
   EXPECT_TRUE(HostGatewayTokenPath(base::FilePath()).empty());

@@ -595,6 +595,10 @@ class ComposerDocument final
   void ReadPageContext(ReadPageContextCallback reply) override;
   void ReadTapeExecution(const std::string& tab_revision,
                          ReadTapeExecutionCallback reply) override;
+  void ReadPageTextOptIn(ReadPageTextOptInCallback reply) override;
+  void SetPageTextOptIn(bool enabled, SetPageTextOptInCallback reply) override;
+  void ReadPageText(const std::string& tab_revision,
+                    ReadPageTextCallback reply) override;
   void ReportDropMicMounted(const std::string& tab_revision,
                             bool mounted) override;
   void ToggleDropMic(const std::string& tab_revision,
@@ -622,6 +626,15 @@ class ComposerDocument final
                          std::optional<FeedAuthority> authority,
                          std::unique_ptr<ThreadBindingCapture> capture,
                          std::optional<base::DictValue> metadata);
+  // Whether `tab` may hand its visible text to the engine's fingerprint now:
+  // the opt-in is on, this is a regular profile (never private or guest), and
+  // the tab is shareable and not a no-AI tab.
+  bool PageTextAdmitted(content::WebContents& tab);
+  void FinishPageText(ReadPageTextCallback reply,
+                      std::string revision,
+                      std::optional<FeedAuthority> authority,
+                      base::WeakPtr<content::WebContents> tab,
+                      std::optional<base::DictValue> answer);
   struct OfferedContextTab {
     std::string token;
     content::WeakDocumentPtr document;
@@ -1490,6 +1503,82 @@ void ComposerDocument::ReadPageContext(ReadPageContextCallback reply) {
       *source, base::BindOnce(&ComposerDocument::SamplePageMetadata,
                               weak_factory_.GetWeakPtr(), std::move(reply),
                               tab_revision_.ToString(), std::move(authority)));
+}
+
+bool ComposerDocument::PageTextAdmitted(content::WebContents& tab) {
+  auto* profile = GetProfile();
+  return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
+         profile->GetPrefs()->GetBoolean(prefs::kMagicanPageTextOptIn) &&
+         CanSharePageContext(tab) && CanCaptureThreadBinding(tab);
+}
+
+void ComposerDocument::ReadPageTextOptIn(ReadPageTextOptInCallback reply) {
+  auto* session = CurrentSession();
+  std::move(reply).Run(
+      session && session->IsInteractive() &&
+      GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanPageTextOptIn));
+}
+
+void ComposerDocument::SetPageTextOptIn(bool enabled,
+                                        SetPageTextOptInCallback reply) {
+  auto* session = CurrentSession();
+  if (session && HasUserAction()) {
+    GetProfile()->GetPrefs()->SetBoolean(prefs::kMagicanPageTextOptIn, enabled);
+  }
+  std::move(reply).Run(
+      session && session->IsInteractive() &&
+      GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanPageTextOptIn));
+}
+
+void ComposerDocument::ReadPageText(const std::string& tab_revision,
+                                    ReadPageTextCallback reply) {
+  RefreshPanelTarget();
+  auto* session = CurrentSession();
+  auto* source = ActiveTab();
+  auto authority = PanelContextAuthority();
+  // An empty answer means "no text": the opt-in is off, the page is not
+  // shareable, or the revision moved on. Nothing here tells the page which.
+  if (!session || !session->IsInteractive() || !source ||
+      tab_revision != tab_revision_.ToString() ||
+      !MatchesPanelContextAuthority(authority) || !PageTextAdmitted(*source)) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  menus::RunAssistScriptInFrame(
+      source->GetPrimaryMainFrame(), menus::AssistScript::kPageText,
+      menus::kPageTextTimeout,
+      base::BindOnce(&ComposerDocument::FinishPageText,
+                     weak_factory_.GetWeakPtr(), std::move(reply), tab_revision,
+                     authority, source->GetWeakPtr()),
+      base::BindRepeating(
+          [](base::WeakPtr<ComposerDocument> self,
+             base::WeakPtr<content::WebContents> tab,
+             const std::string& revision,
+             const std::optional<FeedAuthority>& authority) {
+            return self && tab && self->ActiveTab() == tab.get() &&
+                   revision == self->tab_revision_.ToString() &&
+                   self->MatchesPanelContextAuthority(authority) &&
+                   self->PageTextAdmitted(*tab);
+          },
+          weak_factory_.GetWeakPtr(), source->GetWeakPtr(), tab_revision,
+          authority));
+}
+
+void ComposerDocument::FinishPageText(ReadPageTextCallback reply,
+                                      std::string revision,
+                                      std::optional<FeedAuthority> authority,
+                                      base::WeakPtr<content::WebContents> tab,
+                                      std::optional<base::DictValue> answer) {
+  // Check again after the script ran: the tab, the revision, the opt-in and
+  // the privacy state must all still hold before any text is released.
+  auto* session = CurrentSession();
+  if (!answer || !session || !session->IsInteractive() || !tab ||
+      ActiveTab() != tab.get() || revision != tab_revision_.ToString() ||
+      !MatchesPanelContextAuthority(authority) || !PageTextAdmitted(*tab)) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  std::move(reply).Run(menus::BoundedPageText(answer));
 }
 
 void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,
