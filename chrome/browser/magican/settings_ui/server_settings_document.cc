@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/settings_ui/server_settings_document.h"
 
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -93,6 +94,9 @@ std::optional<SettingsSurface> GetDocumentSurface(
   }
   if (composer::IsLoomConversationHost(frame)) {
     return SettingsSurface::kLoomConversation;
+  }
+  if (composer::IsPanelSearchConversationHost(frame)) {
+    return SettingsSurface::kPanelSearchConversation;
   }
   return GetSettingsSurface(frame);
 #else
@@ -241,33 +245,37 @@ class ServerSettingsDocument final
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
                                  weak_factory_.GetWeakPtr(), std::move(reply));
 #if BUILDFLAG(IS_MAC)
-    if (command == "openSetupWindow") {
-      const bool opened = args->empty() &&
-                          ResumeWelcomeFromSetupSurface(render_frame_host());
-      std::move(finish).Run(base::DictValue().Set("ok", opened));
-      return;
-    }
-    if (GetDocumentSurface(render_frame_host()) ==
-        SettingsSurface::kWelcomeResume) {
-      std::move(finish).Run(base::DictValue().Set("ok", false));
-      return;
-    }
-    if (GetDocumentSurface(render_frame_host()) ==
-        SettingsSurface::kLoomConversation) {
+    const auto source = GetDocumentSurface(render_frame_host());
+    if (source == SettingsSurface::kLoomConversation ||
+        source == SettingsSurface::kPanelSearchConversation) {
+      const std::string_view allowed_command =
+          source == SettingsSurface::kLoomConversation
+              ? "loomSelectConversation"
+              : "searchSelectConversation";
       const auto* kind = args->FindString("kind");
       const auto* id = args->FindString("id");
-      if (command != "loomSelectConversation" || !kind || !id ||
+      if (command != allowed_command || !kind || !id ||
           args->size() != 2) {
         std::move(finish).Run(base::DictValue().Set("ok", false));
         return;
       }
-      composer::SelectLoomConversation(
+      composer::SelectHostedConversation(
           render_frame_host(), *kind, *id,
           base::BindOnce(
               [](SettingsReply reply, bool accepted) {
                 std::move(reply).Run(base::DictValue().Set("ok", accepted));
               },
               std::move(finish)));
+      return;
+    }
+    if (command == "openSetupWindow") {
+      const bool opened = args->empty() &&
+                          ResumeWelcomeFromSetupSurface(render_frame_host());
+      std::move(finish).Run(base::DictValue().Set("ok", opened));
+      return;
+    }
+    if (source == SettingsSurface::kWelcomeResume) {
+      std::move(finish).Run(base::DictValue().Set("ok", false));
       return;
     }
     if (command == "feedOpenComposerMode") {

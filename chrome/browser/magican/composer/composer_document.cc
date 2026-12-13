@@ -326,40 +326,50 @@ bool IsGoAddress(const AutocompleteInput& input, const GURL& public_url) {
           !chrome::MagicanAppPathForAlias(public_url).empty());
 }
 
-class LoomConversationHost
-    : public content::WebContentsUserData<LoomConversationHost> {
+enum class ConversationSource { kLoom, kPanelSearch };
+
+class FloorConversationHost
+    : public content::WebContentsUserData<FloorConversationHost> {
  public:
   const base::WeakPtr<BrowserWindowInterface> browser;
   const base::RepeatingCallback<bool()> is_drawn;
+  const ConversationSource source;
 
  private:
-  friend class content::WebContentsUserData<LoomConversationHost>;
-  LoomConversationHost(content::WebContents* contents,
-                       BrowserWindowInterface* owner,
-                       base::RepeatingCallback<bool()> drawn)
-      : content::WebContentsUserData<LoomConversationHost>(*contents),
+  friend class content::WebContentsUserData<FloorConversationHost>;
+  FloorConversationHost(content::WebContents* contents,
+                        BrowserWindowInterface* owner,
+                        base::RepeatingCallback<bool()> drawn,
+                        ConversationSource source)
+      : content::WebContentsUserData<FloorConversationHost>(*contents),
         browser(owner->GetWeakPtr()),
-        is_drawn(std::move(drawn)) {}
+        is_drawn(std::move(drawn)),
+        source(source) {}
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
-WEB_CONTENTS_USER_DATA_KEY_IMPL(LoomConversationHost);
+WEB_CONTENTS_USER_DATA_KEY_IMPL(FloorConversationHost);
 
-LoomConversationHost* GetLoomConversationHost(content::RenderFrameHost& frame) {
+FloorConversationHost* GetFloorConversationHost(content::RenderFrameHost& frame) {
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
   const auto& url = frame.GetLastCommittedURL();
   if (!contents || contents->GetPrimaryMainFrame() != &frame ||
       !frame.IsActive() || frame.GetParentOrOuterDocument() ||
       frame.IsErrorDocument() || !frame.GetWebUI() ||
-      !chrome::IsPackagedMagicanUiUrl(url) || url.path() != "/loom" ||
-      url.query() != "left-loom=1" ||
+      !chrome::IsPackagedMagicanUiUrl(url) ||
       !frame.GetLastCommittedOrigin().IsSameOriginWith(url) ||
       contents->GetController().GetPendingEntry()) {
     return nullptr;
   }
-  auto* host = LoomConversationHost::FromWebContents(contents);
-  auto* window = host ? host->browser.get() : nullptr;
+  auto* host = FloorConversationHost::FromWebContents(contents);
+  if (!host ||
+      (host->source == ConversationSource::kLoom
+           ? url.path() != "/loom" || url.query() != "left-loom=1"
+           : url.path() != "/search")) {
+    return nullptr;
+  }
+  auto* window = host->browser.get();
   return window && !window->IsDeleteScheduled() &&
                  window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
                  window->GetProfile()->IsRegularProfile() &&
@@ -369,11 +379,18 @@ LoomConversationHost* GetLoomConversationHost(content::RenderFrameHost& frame) {
              : nullptr;
 }
 
-BrowserWindowInterface* ForegroundLoomWindow(content::RenderFrameHost& frame) {
-  auto* host = GetLoomConversationHost(frame);
-  return host && host->browser->IsActive() && host->is_drawn.Run()
-             ? host->browser.get()
-             : nullptr;
+BrowserWindowInterface* ForegroundConversationWindow(
+    content::RenderFrameHost& frame) {
+  auto* host = GetFloorConversationHost(frame);
+  if (!host || !host->browser->IsActive() || !host->is_drawn.Run()) {
+    return nullptr;
+  }
+  if (host->source == ConversationSource::kPanelSearch &&
+      content::WebContents::FromRenderFrameHost(&frame)->GetVisibility() !=
+          content::Visibility::VISIBLE) {
+    return nullptr;
+  }
+  return host->browser.get();
 }
 
 BrowserWindowInterface* ForegroundFeedWindow(content::RenderFrameHost& frame) {
@@ -449,6 +466,14 @@ class FloorConversationSourceObserver : public content::WebContentsObserver {
  private:
   void DidStartNavigation(content::NavigationHandle* handle) override {
     if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
+      cancel_.Run();
+    }
+  }
+
+  void DidFinishNavigation(content::NavigationHandle* handle) override {
+    // The Loom keeps the same document across hash and history changes.
+    if (handle->IsInPrimaryMainFrame() && handle->IsSameDocument() &&
+        handle->HasCommitted()) {
       cancel_.Run();
     }
   }
@@ -1321,7 +1346,7 @@ void ComposerDocument::BeginFloorConversation(
     base::OnceCallback<void(bool)> reply) {
   const bool loom = !loom_kind.empty();
   auto* session = CurrentSession();
-  auto* window = loom ? ForegroundLoomWindow(source)
+  auto* window = loom ? ForegroundConversationWindow(source)
                       : ForegroundFeedWindow(source);
   auto* active_tab = ActiveTab();
   auto* source_contents = content::WebContents::FromRenderFrameHost(&source);
@@ -1374,7 +1399,7 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
   auto* session = CurrentSession();
   auto* source = pending_feed_->source.AsRenderFrameHostIfValid();
   auto* window = !source ? nullptr
-                 : pending_feed_->loom ? ForegroundLoomWindow(*source)
+                 : pending_feed_->loom ? ForegroundConversationWindow(*source)
                                        : ForegroundFeedWindow(*source);
   const bool current = accepted && session && !session->IsPanel() && window &&
                        session->browser.get() == window &&
@@ -1382,7 +1407,8 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
                        base::Time::Now() < pending_feed_->deadline &&
                        LiveFeedAuthority(*window) == pending_feed_->authority;
   base::RepeatingClosure focus;
-  if (current && pending_feed_->starter_mode) {
+  if (current &&
+      (pending_feed_->starter_mode || IsPanelSearchConversationHost(*source))) {
     focus = session->focus_dock;
   }
   ResolveFeedConversation(current);
@@ -2290,12 +2316,27 @@ void ComposerDocument::OnNoAiChanged(
 void RegisterLoomConversationHost(content::WebContents& contents,
                                   BrowserWindowInterface& browser,
                                   base::RepeatingCallback<bool()> is_drawn) {
-  LoomConversationHost::CreateForWebContents(&contents, &browser,
-                                            std::move(is_drawn));
+  FloorConversationHost::CreateForWebContents(
+      &contents, &browser, std::move(is_drawn), ConversationSource::kLoom);
+}
+
+void RegisterPanelSearchConversationHost(
+    content::WebContents& contents,
+    BrowserWindowInterface& browser,
+    base::RepeatingCallback<bool()> is_drawn) {
+  FloorConversationHost::CreateForWebContents(
+      &contents, &browser, std::move(is_drawn),
+      ConversationSource::kPanelSearch);
 }
 
 bool IsLoomConversationHost(content::RenderFrameHost& source) {
-  return GetLoomConversationHost(source) != nullptr;
+  auto* host = GetFloorConversationHost(source);
+  return host && host->source == ConversationSource::kLoom;
+}
+
+bool IsPanelSearchConversationHost(content::RenderFrameHost& source) {
+  auto* host = GetFloorConversationHost(source);
+  return host && host->source == ConversationSource::kPanelSearch;
 }
 
 namespace {
@@ -2341,16 +2382,16 @@ void ReplyToFeedConversation(content::RenderFrameHost& source,
                           session_id, std::move(reply));
 }
 
-void SelectLoomConversation(content::RenderFrameHost& source,
-                            const std::string& kind,
-                            const std::string& id,
-                            base::OnceCallback<void(bool)> reply) {
+void SelectHostedConversation(content::RenderFrameHost& source,
+                              const std::string& kind,
+                              const std::string& id,
+                              base::OnceCallback<void(bool)> reply) {
   if (kind != "session" && kind != "thread") {
     std::move(reply).Run(false);
     return;
   }
-  SelectFloorConversation(source, ForegroundLoomWindow(source), kind, id,
-                          std::move(reply));
+  SelectFloorConversation(source, ForegroundConversationWindow(source), kind,
+                          id, std::move(reply));
 }
 
 void OpenFeedQuickStart(content::RenderFrameHost& source,

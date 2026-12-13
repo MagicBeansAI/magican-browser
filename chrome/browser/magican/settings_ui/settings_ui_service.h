@@ -34,6 +34,7 @@ enum class SettingsSurface {
   kHud,
   kDropLite,
   kLoomConversation,
+  kPanelSearchConversation,
   kWorkspace,
   kWorkspaceMenu,
   kVibeDevTerminal,

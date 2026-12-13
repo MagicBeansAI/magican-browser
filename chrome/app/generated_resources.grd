@@ -701,6 +701,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_ATTENTION_WINDOW_TITLE" desc="Title of the window that asks the user to take over an automation step.">
           Magican — Needs You
         </message>
+        <message name="IDS_MAGICAN_PANEL_PIN_WIDTH_SHORTFALL" desc="Tooltip and accessibility description for a disabled control to pin a panel. The number is the extra window width needed in pixels.">
+          Needs a wider window: <ph name="WIDTH">$1<ex>64</ex></ph> px more
+        </message>
         <message name="IDS_MAGICAN_OMNIBOX_DO" desc="The Do mode in the Magican address bar for handing Magican a task. Magican is the product name.">
           Do
         </message>

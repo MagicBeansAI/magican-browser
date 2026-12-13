@@ -8,6 +8,7 @@
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_ink_drop_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/color/color_id.h"
 #include "ui/compositor/layer.h"
 #include "ui/views/actions/action_view_interface.h"
 #include "ui/views/widget/widget.h"
@@ -64,7 +65,11 @@ void TopContainerButton::UpdateIcon(const ui::ImageModel& icon_image) {
   SetImageModel(views::Button::STATE_NORMAL, image_model);
   SetImageModel(views::Button::STATE_HOVERED, image_model);
   SetImageModel(views::Button::STATE_PRESSED, image_model);
-  SetImageModel(views::Button::STATE_DISABLED, image_model);
+  SetImageModel(
+      views::Button::STATE_DISABLED,
+      ui::ImageModel::FromVectorIcon(
+          *icon_image.GetVectorIcon().vector_icon(), ui::kColorSysStateDisabled,
+          GetLayoutConstant(LayoutConstant::kVerticalTabStripButtonIconSize)));
 }
 
 void TopContainerButton::SetDelayIconUpdates(bool delay) {

@@ -49,6 +49,12 @@ constexpr char kCreateBridge[] = R"js(
         workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),
       });
     }
+    if (workspaceCandidate && globalThis.location.pathname === '/search') {
+      return Object.freeze({
+        selectSearchConversation: (kind, id) =>
+          invoke('searchSelectConversation', {kind, id}).then(reply => reply.ok === true),
+      });
+    }
     const vibeTerminalFocus = focused => invoke('vibeTerminalFocus', {focused});
     if (terminalOnly) return Object.freeze({vibeTerminalFocus});
     function withStartup(host) {
