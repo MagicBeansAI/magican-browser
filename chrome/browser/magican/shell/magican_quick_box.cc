@@ -1090,6 +1090,7 @@ void MagicanQuickBox::PublishComposerVoice(
   using Face = mojom::ComposerPanelFace;
   const char* face = resting_face == Face::kGlobe   ? "globe"
                      : resting_face == Face::kTutor ? "tutor"
+                     : resting_face == Face::kOrb   ? "orb"
                                                     : "chat";
   helpers::SetOrbComposerVoice(dictate, active, speaking, face);
 #endif

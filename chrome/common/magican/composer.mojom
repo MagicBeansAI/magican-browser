@@ -32,6 +32,7 @@ enum ComposerPanelFace {
   kChat,
   kGlobe,
   kTutor,
+  kOrb,
 };
 
 enum ComposerFocusReason {

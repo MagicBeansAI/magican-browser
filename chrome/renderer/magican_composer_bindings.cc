@@ -166,8 +166,8 @@ constexpr char kInstall[] = R"js(
       adjustPanelPosition(reset) {
         if (panel && typeof reset === 'boolean') invoke('adjustPanelPosition', reset);
       },
-      reportPanelVoice(dictate, active, speaking, mode = 'do') {
-        if (panel) invoke('reportPanelVoice', dictate, active, speaking, mode);
+      reportPanelVoice(dictate, active, speaking, mode = 'do', rememberOrb = false) {
+        if (panel) invoke('reportPanelVoice', dictate, active, speaking, mode, rememberOrb);
       },
       reportDockWidth(width) {
         if (Number.isFinite(width) && width > 0 && width < 32768) {
@@ -744,10 +744,15 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
         args->GetNext(&speaking) && args->GetNext(&mode)) {
       using Face = mojom::ComposerPanelFace;
       if (mode == "go" || mode == "do" || mode == "teach") {
-        const Face face = mode == "go"      ? Face::kGlobe
+        bool remember_orb = false;
+        const bool resting_orb =
+            !active && args->GetNext(&remember_orb) && remember_orb;
+        const Face face = resting_orb       ? Face::kOrb
+                          : mode == "go"    ? Face::kGlobe
                           : mode == "teach" ? Face::kTutor
                                             : Face::kChat;
-        host_->ReportPanelVoice(dictate, active, speaking, face);
+        host_->ReportPanelVoice(dictate && !resting_orb, active, speaking,
+                                face);
       }
     }
   } else if (method == "reportExpanded") {
