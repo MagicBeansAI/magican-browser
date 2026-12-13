@@ -123,10 +123,9 @@ bool PackagedFloorOwnsChat(const GURL& ui_origin) {
 #endif
 }
 
-bool IsBindTicketPath(const GURL& ui_origin, std::string_view path) {
+bool IsBindTicketPath(std::string_view path) {
   return path == kSidePanelPath || path == "/side-panel/" ||
-         (ThreadBindingEnabled() && !PackagedFloorOwnsChat(ui_origin) &&
-          path == kThreadPath);
+         (ThreadBindingEnabled() && path == kThreadPath);
 }
 
 class MagicanSidePanelTag
@@ -344,8 +343,9 @@ bool MagicanSidePanelCoordinator::IsAllowedNavigationUrl(const GURL& ui_origin,
 bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
     const GURL& ui_origin,
     const GURL& url,
-    bool allow_offline_ui) {
-  if (PackagedFloorOwnsChat(ui_origin) &&
+    bool allow_offline_ui,
+    bool allow_captured_thread) {
+  if (!allow_captured_thread && PackagedFloorOwnsChat(ui_origin) &&
       (url.path() == kThreadPath || url.path() == "/thread/")) {
     return false;
   }
@@ -363,7 +363,7 @@ std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
     std::optional<std::string_view> pending_ref,
     std::string_view fragment) {
   if (!IsAllowedNavigationUrl(ui_origin, committed) ||
-      !IsBindTicketPath(ui_origin, committed.path()) ||
+      !IsBindTicketPath(committed.path()) ||
       pending_ref.value_or(committed.ref()) == fragment) {
     return std::nullopt;
   }
@@ -380,7 +380,7 @@ MagicanSidePanelCoordinator::ParseBindTicketRequest(const GURL& ui_origin,
   constexpr std::string_view kGeneration = "&gen=";
   constexpr std::string_view kNonce = "&nonce=";
   if (!IsAllowedNavigationUrl(ui_origin, committed) ||
-      !IsBindTicketPath(ui_origin, committed.path())) {
+      !IsBindTicketPath(committed.path())) {
     return std::nullopt;
   }
   const std::string_view ref = committed.ref();
@@ -593,9 +593,23 @@ bool MagicanSidePanelCoordinator::AllowNavigation(
     return false;
   }
 #endif
+  bool allow_captured_thread = false;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (UsesFloorChat() && handle.IsInPrimaryMainFrame() &&
+      url.path() == kThreadPath) {
+    // Only a browser-initiated navigation can spend the pending fallback.
+    // Once committed, allow the same document to update its fragment.
+    auto* frame = handle.GetWebContents()->GetPrimaryMainFrame();
+    allow_captured_thread =
+        handle.IsSameDocument()
+            ? frame && IsThreadDocument(*frame)
+            : !handle.IsRendererInitiated() && CanOpenCapturedAskFallback();
+  }
+#endif
   if (IsAllowedPanelNavigationUrl(
           GetUiOrigin(), url,
-          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3))) {
+          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3),
+          allow_captured_thread)) {
     return true;
   }
   if ((handle.IsInPrimaryMainFrame() || handle.IsInPrerenderedMainFrame()) &&
@@ -1188,9 +1202,11 @@ GURL MagicanSidePanelCoordinator::CommittedPanelUrlForTesting() const {
 GURL MagicanSidePanelCoordinator::BuildSidePanelUrl(
     std::string_view fragment) const {
   GURL::Replacements replacements;
-  replacements.SetPathStr(
-      magican::MagicanPanelDocumentPath(ThreadBindingEnabled() &&
-                                        !UsesFloorChat()));
+  bool use_thread = ThreadBindingEnabled() && !UsesFloorChat();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  use_thread = use_thread || CanOpenCapturedAskFallback();
+#endif
+  replacements.SetPathStr(magican::MagicanPanelDocumentPath(use_thread));
   replacements.SetRefStr(fragment);
   return GetUiOrigin().ReplaceComponents(replacements);
 }
@@ -1555,8 +1571,8 @@ bool MagicanSidePanelCoordinator::IsThreadPanelShowing() const {
 bool MagicanSidePanelCoordinator::IsThreadDocument(
     content::RenderFrameHost& frame) const {
   const GURL& url = frame.GetLastCommittedURL();
-  return ThreadBindingEnabled() && !UsesFloorChat() &&
-         IsSupported(browser_->GetProfile()) && frame.IsActive() &&
+  return ThreadBindingEnabled() && IsSupported(browser_->GetProfile()) &&
+         frame.IsActive() &&
          frame.IsInPrimaryMainFrame() && !frame.GetParentOrOuterDocument() &&
          thread_document_.AsRenderFrameHostIfValid() == &frame &&
          web_contents() == content::WebContents::FromRenderFrameHost(&frame) &&
@@ -2117,15 +2133,17 @@ void MagicanSidePanelCoordinator::ShowCapturedAskFallback(
     return;
   }
   offered_floor_ask_.reset();
-  // A packaged floor refusal ends this offer. The older panel configuration
-  // can still take a current committed capture.
-  if (accepted || UsesFloorChat() || !pending_ask_capture_ ||
-      !pending_ask_capture_->data->SourceIfCurrent()) {
+  // A still-current capture can go to the existing recovery panel until the
+  // floor can preserve it on refusal. A floor claim already spends the record.
+  if (accepted || !CanOpenCapturedAskFallback()) {
     ClearPendingCapturedAsk();
     return;
   }
   thread_bindings_.insert_or_assign(
       pending_ask_capture_->data->snapshot()->tab_id, pending_ask_capture_);
+  focus_loom_ = false;
+  focus_search_ = false;
+  explicit_ear_open_ = false;
   if (auto* panel = SidePanelUI::From(browser_)) {
     // No user-open trigger. This Ask already supplied the capture.
     panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
@@ -2140,6 +2158,11 @@ void MagicanSidePanelCoordinator::ShowCapturedAskFallback(
     contents->GetController().LoadURLWithParams(params);
   }
   NotifyThreadBindingChanged();
+}
+
+bool MagicanSidePanelCoordinator::CanOpenCapturedAskFallback() const {
+  return !offered_floor_ask_ && pending_ask_request_ && pending_ask_capture_ &&
+         pending_ask_capture_->data->SourceIfCurrent();
 }
 
 void MagicanSidePanelCoordinator::ClearPendingCapturedAsk() {

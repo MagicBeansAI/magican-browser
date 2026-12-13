@@ -364,10 +364,12 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresThreadPanelRoute) {
       origin, origin.Resolve("/thread/"), /*allow_offline_ui=*/true));
   EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
-  EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
-      origin, thread, std::nullopt, "tab=42&gen=9"));
-  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-      origin, origin.Resolve("/thread#bind=42&gen=9&nonce=thread_9")));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, thread, /*allow_offline_ui=*/false,
+      /*allow_captured_thread=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, GURL("chrome-untrusted://other/thread"),
+      /*allow_offline_ui=*/false, /*allow_captured_thread=*/true));
 }
 
 TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {

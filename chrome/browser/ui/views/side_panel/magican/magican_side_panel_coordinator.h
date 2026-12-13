@@ -115,9 +115,11 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
 
   // True iff `IsAllowedNavigationUrl(ui_origin, url)` holds, or
   // `allow_offline_ui` is true and `url` is chrome://magican-offline/.
+  // The packaged floor restricts /thread to a browser-owned Ask fallback.
   static bool IsAllowedPanelNavigationUrl(const GURL& ui_origin,
                                           const GURL& url,
-                                          bool allow_offline_ui);
+                                          bool allow_offline_ui,
+                                          bool allow_captured_thread = false);
 
   // A bind request names the tab and the document generation the page
   // displayed, and a non-secret correlation nonce the reply echoes:
@@ -329,6 +331,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void ShowCapturedAskFallback(uint64_t capture_request, bool accepted);
   void ClearPendingCapturedAsk();
   bool MatchesFloorAskSource() const;
+  bool CanOpenCapturedAskFallback() const;
   void ApplyThreadPurpose(content::RenderFrameHost& frame,
                           const std::string& generation,
                           const std::string& purpose_id,
