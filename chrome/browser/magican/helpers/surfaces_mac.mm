@@ -677,7 +677,6 @@ void NoteAssistMenuOpen(bool open);
   std::optional<CGFloat> _orbPressY;
   std::optional<CGFloat> _orbDragOriginY;
   BOOL _orbDragMoved;
-  BOOL _voiceDrawer;
   BOOL _composerEnabled;
   BOOL _inboxOpen;
   BOOL _runsOpen;
@@ -1052,11 +1051,11 @@ void NoteAssistMenuOpen(bool open);
                                      std::min<CGFloat>(580, NSHeight(work))),
                           work);
   }
-  const bool drawer = _voiceDrawer || _inboxOpen || _runsOpen;
+  const bool drawer = _inboxOpen || _runsOpen;
   if (expanded || drawer) {
     const CGFloat width = expanded ? 604 : kOrbDrawerWidth;
     const CGFloat drawer_height =
-        _inboxOpen ? _inboxHeight : _runsOpen ? 312 : 264;
+        _inboxOpen ? _inboxHeight : 312;
     const CGFloat height = expanded ? 364 : drawer_height;
     return AnchorTopRight(ear, NSMakeSize(width, height), work);
   }
@@ -1108,7 +1107,6 @@ void NoteAssistMenuOpen(bool open);
                      @"notch_width_points" : @0,
                      @"notch_height_points" : @0,
                      @"voice_visible" : @(!_attentionOnly),
-                     @"voice_drawer_open" : @(_voiceDrawer),
                      @"inbox_open" : @(_inboxOpen || _runsOpen),
                      @"runs_panel_open" : @(_runsOpen),
                      @"attention_count" : _notchCount ?: @0,
@@ -1362,7 +1360,6 @@ void NoteAssistMenuOpen(bool open);
     if (*_trayVoiceVisible || _notchCount.intValue > 0 || _notchRuns.count) {
       [self show];
     } else {
-      _voiceDrawer = NO;
       [self hide];
     }
     [self presentOrb:@"resting"];
@@ -2560,8 +2557,8 @@ void NoteAssistMenuOpen(bool open);
         if (!open) {
           return nil;
         }
-        _runLabelOpen = open.boolValue && !_inboxOpen && !_voiceDrawer &&
-                        !_runsOpen && _notchRuns.count != 0;
+        _runLabelOpen = open.boolValue && !_inboxOpen && !_runsOpen &&
+                        _notchRuns.count != 0;
         [self presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
         return NSNull.null;
       }
@@ -2606,33 +2603,26 @@ void NoteAssistMenuOpen(bool open);
                         "desktop.composer.open", std::move(payload)});
         return NSNull.null;
       }
-      if ([command isEqualToString:@"orb_toggle_voice_drawer"] ||
-          [command isEqualToString:@"notch_show_runs"] ||
+      if ([command isEqualToString:@"notch_show_runs"] ||
           [command isEqualToString:@"notch_set_inbox_open"]) {
         _runLabelOpen = NO;
-        if ([command isEqualToString:@"orb_toggle_voice_drawer"]) {
-          if (_composerEnabled) {
-            return nil;
-          }
-          _voiceDrawer = !_voiceDrawer;
-          _inboxOpen = _runsOpen = NO;
-        } else if ([command isEqualToString:@"notch_show_runs"]) {
+        if ([command isEqualToString:@"notch_show_runs"]) {
           _runsOpen = _notchRuns.count > 0;
-          _inboxOpen = _voiceDrawer = NO;
+          _inboxOpen = NO;
         } else {
           NSNumber* open = ReadBoolean(args[@"open"]);
           if (!open) {
             return nil;
           }
           _inboxOpen = open.boolValue;
-          _runsOpen = _voiceDrawer = NO;
+          _runsOpen = NO;
         }
         [self presentOrb:@"resting"];
         return NSNull.null;
       }
       if ([command isEqualToString:@"orb_spotlight"] ||
           [command isEqualToString:@"orb_collapse"]) {
-        _voiceDrawer = _inboxOpen = _runsOpen = _runLabelOpen = NO;
+        _inboxOpen = _runsOpen = _runLabelOpen = NO;
         const BOOL spotlight = [command isEqualToString:@"orb_spotlight"];
         // Stay on the ear's display. A panel must not carry the ear to the
         // display under the pointer.
