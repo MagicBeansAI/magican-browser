@@ -78,6 +78,8 @@ constexpr char kClientAgentBrowser[] = "agent-browser";
 constexpr char kClientMagicVault[] = "magicvault";
 constexpr char kClientMagician[] = "magician";
 constexpr char kWorkActionReceiptEvent[] = "Magican.workActionReceipt";
+constexpr char kSaveSelectionToNotesEvent[] = "Magican.saveSelectionToNotes";
+constexpr char kSelectionSavedToNotesEvent[] = "Magican.selectionSavedToNotes";
 
 bool ValidWorkActionExecutionId(std::string_view execution) {
   return !execution.empty() && execution.size() <= 256 &&
@@ -339,6 +341,7 @@ void AutomationHost::HandleTabManagementRequest(AutomationSession* session,
 }
 
 void AutomationHost::OnControlSessionClosed(AutomationSession* session) {}
+void AutomationHost::OnSelectionSaveReceipt(const std::string& capture_id) {}
 
 bool AutomationHost::CloseTabUnlessUserKeepsIt(TabKey tab) {
   return CloseTab(tab);
@@ -533,6 +536,24 @@ void AutomationSession::OnClientMessage(std::string_view message) {
     base::DictValue response;
     response.Set("error", std::move(error));
     SendToClient(std::move(response));
+    return;
+  }
+  if (!parsed->Find("id") && method &&
+      *method == kSelectionSavedToNotesEvent) {
+    if (control_only_ && !edge_control_ && !observe_only_ && !observed_lane_ &&
+        client_ == kClientMagician && peer_.verified) {
+      const auto* params = parsed->FindDict("params");
+      const auto* capture_id =
+          params ? params->FindString("capture_id") : nullptr;
+      if (capture_id) {
+        const auto it =
+            std::ranges::find(pending_selection_save_receipts_, *capture_id);
+        if (it != pending_selection_save_receipts_.end()) {
+          pending_selection_save_receipts_.erase(it);
+          host_->OnSelectionSaveReceipt(*capture_id);
+        }
+      }
+    }
     return;
   }
   if (!id || !method) {
@@ -3196,7 +3217,21 @@ bool AutomationSession::SendControlEvent(
     return false;
   }
   base::AutoReset output_scope(&output_cancellation_, std::move(cancellation));
-  return SendEvent(method, params.Clone());
+  if (!SendEvent(method, params.Clone())) {
+    return false;
+  }
+  if (peer_.verified && client_ == kClientMagician &&
+      method == kSaveSelectionToNotesEvent &&
+      params.FindBool("receipt_requested").value_or(false)) {
+    if (const auto* capture_id = params.FindString("capture_id")) {
+      constexpr size_t kMaxPendingSaveReceipts = 16;
+      if (pending_selection_save_receipts_.size() >= kMaxPendingSaveReceipts) {
+        pending_selection_save_receipts_.pop_front();
+      }
+      pending_selection_save_receipts_.push_back(*capture_id);
+    }
+  }
+  return true;
 }
 
 bool AutomationSession::LaneAuthorityHolds() const {

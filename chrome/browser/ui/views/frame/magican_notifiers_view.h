@@ -99,11 +99,12 @@ class MagicanNotifiersView : public views::WebView,
                    const std::string& pending_item_id = {});
   base::CallbackListSubscription ObserveExcerptSaves(
       base::RepeatingCallback<void(const std::string&, int32_t, uint32_t,
-                                   const std::optional<gfx::Point>&)> cb);
+                                   const std::optional<gfx::Point>&, bool)> cb);
   void NotifyExcerptSaved(
       const std::string& excerpt_id,
       int32_t source_tab,
-      const std::optional<gfx::Rect>& selection_screen_bounds);
+      const std::optional<gfx::Rect>& selection_screen_bounds,
+      bool require_scoped_drop);
   bool SetHitRegions(const content::RenderFrameHost& frame,
                      uint32_t revision,
                      base::span<const gfx::Rect> regions,
@@ -153,7 +154,7 @@ class MagicanNotifiersView : public views::WebView,
                                    const std::string&)>
       command_observers_;
   base::RepeatingCallbackList<void(const std::string&, int32_t, uint32_t,
-                                   const std::optional<gfx::Point>&)>
+                                   const std::optional<gfx::Point>&, bool)>
       excerpt_save_observers_;
   base::circular_deque<std::string> recent_excerpt_saves_;
   base::WeakPtrFactory<MagicanNotifiersView> weak_factory_{this};

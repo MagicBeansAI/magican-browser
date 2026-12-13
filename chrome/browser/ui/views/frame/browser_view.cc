@@ -1337,11 +1337,13 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
             base::BindRepeating(
                 [](base::WeakPtr<BrowserView> view, content::WebContents* source,
                    int32_t tab_id, const std::string& excerpt_id,
-                   const std::optional<gfx::Rect>& selection_screen_bounds) {
+                   const std::optional<gfx::Rect>& selection_screen_bounds,
+                   bool require_scoped_drop) {
                   if (view && view->notifiers_ && source &&
                       view->GetActiveWebContents() == source) {
                     view->notifiers_->NotifyExcerptSaved(
-                        excerpt_id, tab_id, selection_screen_bounds);
+                        excerpt_id, tab_id, selection_screen_bounds,
+                        require_scoped_drop);
                   }
                 },
                 weak_ptr_factory_.GetWeakPtr()));

@@ -1195,6 +1195,11 @@ base::CallbackListSubscription BrowserAutomationHost::AddControlConnectionObserv
   return control_connection_observers_.Add(std::move(callback));
 }
 
+void BrowserAutomationHost::OnSelectionSaveReceipt(
+    const std::string& capture_id) {
+  menus::CompleteSelectionSaveReceipt(capture_id);
+}
+
 void BrowserAutomationHost::OnControlSessionOpened(
     AutomationSession* session) {
   const bool already_connected = HasControlConnection();

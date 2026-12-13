@@ -313,9 +313,11 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
 void NotifiersBindings::OnExcerptSaved(const std::string& excerpt_id,
                                        int32_t source_tab,
                                        uint32_t revision,
-                                       mojom::NotifiersExcerptOriginPtr origin) {
+                                       mojom::NotifiersExcerptOriginPtr origin,
+                                       bool require_scoped_drop) {
   auto event = base::DictValue()
-                   .Set("type", "excerptSaved")
+                   .Set("type", require_scoped_drop ? "excerptSaveReceipt"
+                                                   : "excerptSaved")
                    .Set("excerptId", excerpt_id)
                    .Set("sourceTab", source_tab)
                    .Set("revision", static_cast<double>(revision));

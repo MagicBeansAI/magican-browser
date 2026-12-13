@@ -251,6 +251,7 @@ class AutomationHost {
   // Magician events (Magican.saveSelectionToNotes) go to the open ones.
   virtual void OnControlSessionOpened(AutomationSession* session);
   virtual void OnControlSessionClosed(AutomationSession* session);
+  virtual void OnSelectionSaveReceipt(const std::string& capture_id);
 
   // Gap 4's late-popup boundary. A control closeLane calls this after the
   // registry classifies tabs and before any detach, session teardown or
@@ -719,6 +720,8 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // tabs. Also set on an observe-only connection (observe_only_), which the
   // dispatch gate limits to Magican.observeLane before any handler runs.
   bool control_only_ = false;
+  // Capture IDs actually sent with receipt opt-in on this connection.
+  std::deque<std::string> pending_selection_save_receipts_;
   // MagicVault presented a grantFill token with no target (contract v1
   // §4.3b). Scoped to the lane, and it cannot closeLane.
   bool fill_ = false;

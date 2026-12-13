@@ -332,12 +332,14 @@ class NotifiersDocument
   void NotifyExcerptSaved(const std::string& excerpt_id,
                           int32_t source_tab,
                           uint32_t revision,
-                          const std::optional<gfx::Point>& origin) {
+                          const std::optional<gfx::Point>& origin,
+                          bool require_scoped_drop) {
     if (client_.is_bound() && IsCurrent()) {
       client_->OnExcerptSaved(
           excerpt_id, source_tab, revision,
           origin ? mojom::NotifiersExcerptOrigin::New(origin->x(), origin->y())
-                 : nullptr);
+                 : nullptr,
+          require_scoped_drop);
     }
   }
 
@@ -634,15 +636,20 @@ bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveExcerptSaves(
     base::RepeatingCallback<void(const std::string&, int32_t, uint32_t,
-                                 const std::optional<gfx::Point>&)> cb) {
+                                 const std::optional<gfx::Point>&, bool)> cb) {
   return excerpt_save_observers_.Add(std::move(cb));
 }
 
 void MagicanNotifiersView::NotifyExcerptSaved(
     const std::string& excerpt_id,
     int32_t source_tab,
-    const std::optional<gfx::Rect>& selection_screen_bounds) {
-  if (!IsDrawn() || presentation_ || !profile_publishers_allowed() ||
+    const std::optional<gfx::Rect>& selection_screen_bounds,
+    bool require_scoped_drop) {
+  // An empty strip has no hit regions and is hidden until the first receipt.
+  // The owner widget and parent still have to be visible.
+  if (!GetWidget() || !GetWidget()->IsVisible() || !parent() ||
+      !parent()->IsDrawn() || pending_navigation_ || bounds().IsEmpty() ||
+      presentation_ || !profile_publishers_allowed() ||
       excerpt_save_observers_.empty() ||
       std::ranges::find(recent_excerpt_saves_, excerpt_id) !=
           recent_excerpt_saves_.end()) {
@@ -664,7 +671,8 @@ void MagicanNotifiersView::NotifyExcerptSaved(
       origin = point;
     }
   }
-  excerpt_save_observers_.Notify(excerpt_id, source_tab, revision_, origin);
+  excerpt_save_observers_.Notify(excerpt_id, source_tab, revision_, origin,
+                                 require_scoped_drop);
 }
 
 bool MagicanNotifiersView::CanBind(

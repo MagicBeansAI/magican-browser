@@ -220,6 +220,11 @@ class FakeHost : public AutomationHost {
     }
     return it->second;
   }
+  void OnSelectionSaveReceipt(const std::string& capture_id) override {
+    confirmed_selection_saves.push_back(capture_id);
+  }
+  std::vector<std::string> confirmed_selection_saves;
+
   bool TabManagementAvailable() override { return tab_management_available; }
   void HandleTabManagementRequest(AutomationSession* session,
                                   BrowserLevelAction action,
@@ -1414,6 +1419,31 @@ TEST_F(MagicanAutomationSessionTest, ControlEventsGoToControlConnections) {
   EXPECT_FALSE(received_[0].Find("id"));
   session_.reset();
   EXPECT_TRUE(host_.control_sessions.empty());
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       SelectionSaveReceiptMatchesAnOptedInCaptureOnceOnTheSameConnection) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  constexpr char kCaptureId[] = "6f4f930e-3fd1-451b-b2eb-1f39545d8150";
+  constexpr char kReceipt[] =
+      R"({"method":"Magican.selectionSavedToNotes",)"
+      R"("params":{"capture_id":"6f4f930e-3fd1-451b-b2eb-1f39545d8150"}})";
+  session_->OnClientMessage(kReceipt);
+  EXPECT_TRUE(host_.confirmed_selection_saves.empty());
+
+  const auto params =
+      base::DictValue().Set("capture_id", kCaptureId).Set("receipt_requested", true);
+  ASSERT_TRUE(session_->SendControlEvent("Magican.saveSelectionToNotes", params));
+  session_->OnClientMessage(kReceipt);
+  session_->OnClientMessage(kReceipt);
+  EXPECT_EQ(host_.confirmed_selection_saves, std::vector<std::string>{kCaptureId});
+
+  ASSERT_TRUE(session_->SendControlEvent("Magican.saveSelectionToNotes", params));
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  session_->OnClientMessage(kReceipt);
+  EXPECT_EQ(host_.confirmed_selection_saves, std::vector<std::string>{kCaptureId});
 }
 
 // Codex fix round 1, I-1: a control client that closed its write side is
