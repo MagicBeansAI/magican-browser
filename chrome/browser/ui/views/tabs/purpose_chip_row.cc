@@ -117,25 +117,33 @@ void FoldBackgroundPurposeGroups(TabStripModel& model) {
   }
   const purposes::PurposeStripLayout layout =
       purposes::LayoutPurposeStrip(CollectPurposeTabs(model));
+  const tabs::TabInterface* active_tab = model.GetActiveTab();
   for (const tab_groups::TabGroupId& id :
        model.group_model()->ListTabGroups()) {
-    if (!purposes::SavedPurposeForGroup(model, id)) {
+    const std::optional<tab_groups::TabGroupPurpose> purpose =
+        purposes::SavedPurposeForGroup(model, id);
+    if (!purpose) {
       continue;
     }
     TabGroup* group = model.group_model()->GetTabGroup(id);
-    if (!group || !group->GetFirstTab() ||
+    if (group && group->GetFirstTab() &&
         group->GetFirstTab()->IsMagicanOwned()) {
       continue;
     }
-    purposes::PurposeTab record;
-    if (content::WebContents* contents = group->GetFirstTab()->GetContents()) {
-      record.session_id =
-          sessions::SessionTabHelper::IdForTab(contents).id();
+    std::string purpose_id = purpose->id.value_or(std::string());
+    if (purpose_id.empty()) {
+      purpose_id = purpose->kind == tab_groups::TabGroupPurposeKind::kLoose
+                       ? "loose"
+                       : id.ToString();
     }
-    FillPurposeIdentity(model, *group->GetFirstTab(), record);
-    const bool collapse = purposes::BackgroundPurposeCollapsed(
-        layout.expanded_purpose_id, record.purpose_id);
-    const tab_groups::TabGroupVisualData* visual = group->visual_data();
+    // The selected group stays open when its active page is ineligible.
+    // Folding uses the saved kind and id, not that page.
+    const bool active_group = active_tab && active_tab->GetGroup() == id;
+    const bool expanded = purpose->kind == layout.expanded &&
+                          purpose_id == layout.expanded_purpose_id;
+    const bool collapse = !active_group && !expanded;
+    const tab_groups::TabGroupVisualData* visual =
+        group ? group->visual_data() : nullptr;
     if (!visual || visual->is_collapsed() == collapse) {
       continue;
     }
