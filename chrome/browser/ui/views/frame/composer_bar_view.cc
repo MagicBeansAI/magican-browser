@@ -152,9 +152,9 @@ void ComposerBarView::SetAddressAnchor(mojom::ComposerDockRegionPtr anchor) {
   }
 }
 
-void ComposerBarView::FocusEditor() {
+bool ComposerBarView::FocusEditor() {
   if (!IsDrawn() || !web_contents()) {
-    return;
+    return false;
   }
   // The DOM can have an active element while the native first responder is
   // still another WebView. Synchronize both the Views and native focus paths.
@@ -163,6 +163,7 @@ void ComposerBarView::FocusEditor() {
       view && !view->HasFocus()) {
     web_contents()->Focus();
   }
+  return true;
 }
 
 void ComposerBarView::OnWebContentsLostFocus(content::RenderWidgetHost*) {

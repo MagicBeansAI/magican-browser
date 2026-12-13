@@ -63,7 +63,7 @@ class ComposerBarView : public views::WebView,
   void ResizeForContent(uint32_t height);
   void SetContentWidth(uint32_t width);
   void SetContentRegions(std::vector<mojom::ComposerDockRegionPtr> regions);
-  void FocusEditor();
+  bool FocusEditor();
   void ReportBlurIfUnfocused();
   void SetToolbarMode(mojom::ComposerMode mode,
                       mojom::ComposerMotion motion,

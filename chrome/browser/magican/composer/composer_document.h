@@ -66,7 +66,7 @@ void RegisterComposerContents(
     base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
         dock_regions,
     base::RepeatingCallback<uint32_t()> dock_room,
-    base::RepeatingClosure focus_dock,
+    base::RepeatingCallback<bool()> focus_dock,
     base::RepeatingClosure show_page_info);
 // The browser-owned quick box can run with no regular tab target. It still
 // uses its regular profile for typed navigation and the existing engine UI.
@@ -118,6 +118,8 @@ void SelectHostedConversation(content::RenderFrameHost& source,
 void RequestComposerMode(content::RenderFrameHost& source,
                          mojom::ComposerMode mode,
                          base::OnceCallback<void(bool)> reply);
+// Focus the matched window's floor bar from a current Feed or Loom click.
+bool FocusComposerBarFromHost(content::RenderFrameHost& source);
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply);
