@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/auto_reset.h"
+#include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/strcat.h"
 #include "base/time/time.h"
@@ -255,6 +256,49 @@ TEST_P(TabCollectionAnimatingLayoutManagerTest, AddChild) {
   const auto* child2 = add_child_and_animate_to_target();
   EXPECT_EQ(child2->bounds(), is_vertical ? gfx::Rect(0, 20, 100, 20)
                                           : gfx::Rect(20, 0, 20, 100));
+}
+
+TEST_P(TabCollectionAnimatingLayoutManagerTest, StillSettlesInFlightTravel) {
+  gfx::ScopedAnimationDurationScaleMode normal_duration_mode(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+
+  base::TimeDelta duration = base::Milliseconds(320);
+  // The coordinator must outlive the widget's layout manager.
+  std::unique_ptr<TabCollectionAnimatingLayoutManager::AnimationCoordinator>
+      coordinator;
+  auto test_widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  auto* host = test_widget->SetContentsView(std::make_unique<views::View>());
+  coordinator = std::make_unique<
+      TabCollectionAnimatingLayoutManager::AnimationCoordinator>(
+      *host, base::BindRepeating(
+                 [](const base::TimeDelta* duration) { return *duration; },
+                 &duration));
+  coordinator->SetView(nullptr);
+  auto* manager = host->SetLayoutManager(
+      std::make_unique<TabCollectionAnimatingLayoutManager>(
+          std::make_unique<TestLayoutManager>(animation_axis()),
+          *layout_manager_delegate(), *coordinator, animation_axis()));
+  test_widget->SetBounds(gfx::Rect(0, 0, 100, 100));
+  test_widget->Show();
+  host->AddChildView(std::make_unique<views::View>());
+  auto* child = host->AddChildView(std::make_unique<views::View>());
+  test_widget->LayoutRootViewIfNecessary();
+  task_environment()->FastForwardBy(base::Milliseconds(400));
+
+  host->ReorderChildView(child, 0);
+  test_widget->LayoutRootViewIfNecessary();
+  task_environment()->FastForwardBy(base::Milliseconds(50));
+  ASSERT_TRUE(manager->is_animating());
+
+  duration = base::TimeDelta();
+  task_environment()->FastForwardBy(base::Milliseconds(50));
+  test_widget->LayoutRootViewIfNecessary();
+
+  EXPECT_FALSE(manager->is_animating());
+  const auto* target = manager->target_layout().GetLayoutFor(child);
+  ASSERT_TRUE(target);
+  EXPECT_EQ(child->bounds(), target->bounds);
 }
 
 TEST_P(TabCollectionAnimatingLayoutManagerTest,
