@@ -30,6 +30,8 @@ void MarkEverydayMagicSelection(content::WebContents& contents);
 bool IsEverydayMagicSelectionDocument(const content::WebContents& contents);
 void MaybeAddEverydayMagicSelectionThrottle(
     content::NavigationThrottleRegistry& registry);
+void MaybeAddVibeDevPreviewFrameThrottle(
+    content::NavigationThrottleRegistry& registry);
 
 // Resolve packaged assets and SPA routes. API and generated asset misses
 // fail. Standalone Everyday Magic frame routes bypass the asset index.

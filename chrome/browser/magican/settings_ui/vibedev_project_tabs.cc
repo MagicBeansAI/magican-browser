@@ -238,7 +238,8 @@ bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
 }
 
 GURL internal::ParseVerifiedVibeDevPreviewUrl(std::string_view response,
-                                            int engine_port) {
+                                            int engine_port,
+                                            base::Uuid* verified_generation) {
   const auto body = base::JSONReader::ReadDict(response, base::JSON_PARSE_RFC);
   if (!body || !body->FindBool("ready").value_or(false)) {
     return GURL();
@@ -254,41 +255,47 @@ GURL internal::ParseVerifiedVibeDevPreviewUrl(std::string_view response,
   const GURL preview(*local_url);
   const auto* origin = listener->FindString("origin");
   const auto* generation = listener->FindString("generation");
+  const auto generation_id =
+      generation ? base::Uuid::ParseLowercase(*generation) : base::Uuid();
   if (!preview.is_valid() || !preview.SchemeIsHTTPOrHTTPS() ||
       preview.host() != "localhost" || preview.EffectiveIntPort() != *port ||
       preview.path() != "/" || preview.has_query() || preview.has_ref() ||
       preview.has_username() || preview.has_password() || !origin ||
-      GURL(*origin) != preview || !generation ||
-      !base::Uuid::ParseLowercase(*generation).is_valid()) {
+      GURL(*origin) != preview || !generation_id.is_valid()) {
     return GURL();
+  }
+  if (verified_generation) {
+    *verified_generation = generation_id;
   }
   return preview;
 }
 
-GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
-                            std::string_view project_id) {
+std::optional<VerifiedVibeDevPreview> ReadVibeDevLocalPreview(
+    const startup::WorkspaceWindowSession& session,
+    std::string_view project_id) {
   if (!IsVibeDevSelector(project_id) || !session.current()) {
-    return GURL();
+    return std::nullopt;
   }
   const GURL& engine = session.roster().engine;
   const auto process = NativeEngineListener(engine);
   if (!process) {
-    return GURL();
+    return std::nullopt;
   }
   const auto reply = session.Request(
       "GET", base::StrCat({"/api/magician/v2/vibedev/projects/", project_id,
                           "/preview?verify_listener=true"}),
       {});
   if (!reply || reply->status != 200 || reply->body.size() > 128 * 1024) {
-    return GURL();
+    return std::nullopt;
   }
+  base::Uuid generation;
   GURL preview = internal::ParseVerifiedVibeDevPreviewUrl(
-      reply->body, engine.EffectiveIntPort());
+      reply->body, engine.EffectiveIntPort(), &generation);
   if (!preview.is_valid() || NativeEngineListener(engine) != process ||
       !session.current()) {
-    return GURL();
+    return std::nullopt;
   }
-  return preview;
+  return VerifiedVibeDevPreview{std::move(preview), generation, *process};
 }
 
 std::optional<CommittedVibeDevPreviewProof> LookupCommittedVibeDevPreview(

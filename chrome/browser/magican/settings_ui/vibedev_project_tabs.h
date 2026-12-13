@@ -15,9 +15,9 @@
 #include "base/containers/span.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
+#include "url/gurl.h"
 
 class BrowserWindowInterface;
-class GURL;
 class Profile;
 
 namespace magican::startup {
@@ -73,13 +73,23 @@ bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
 namespace internal {
 // Parses the registered preview URL only when the engine's listener proof
 // agrees with the advertised endpoint.
-GURL ParseVerifiedVibeDevPreviewUrl(std::string_view response, int engine_port);
+GURL ParseVerifiedVibeDevPreviewUrl(std::string_view response,
+                                    int engine_port,
+                                    base::Uuid* verified_generation = nullptr);
 }  // namespace internal
+
+struct VerifiedVibeDevPreview {
+  GURL url;
+  base::Uuid generation;
+  uint32_t engine_pid;
+  bool operator==(const VerifiedVibeDevPreview&) const = default;
+};
 
 // Blocking. Returns a ready, verified localhost endpoint only while the
 // original workspace session and the installed native engine are current.
-GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
-                            std::string_view project_id);
+std::optional<VerifiedVibeDevPreview> ReadVibeDevLocalPreview(
+    const startup::WorkspaceWindowSession& session,
+    std::string_view project_id);
 
 struct CommittedVibeDevPreviewProof {
   std::string project;

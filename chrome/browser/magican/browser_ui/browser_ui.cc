@@ -22,6 +22,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/browser_ui/everyday_magic_frames.h"
+#include "chrome/browser/magican/browser_ui/vibedev_preview_frame.h"
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
 #include "chrome/browser/profiles/profile.h"
@@ -48,7 +49,7 @@
 namespace magican::browser_ui {
 
 std::string_view ResolveAssetPath(std::string_view path, bool asset_exists) {
-  if (IsEverydayMagicFrameRoute(path)) {
+  if (IsEverydayMagicFrameRoute(path) || IsVibeDevPreviewFramePath(path)) {
     return {};
   }
   if (asset_exists) {
@@ -301,6 +302,9 @@ class BrowserAppSource final : public content::URLDataSource {
   }
 
   std::optional<HtmlDocument> GetHtmlDocument(const GURL& url) override {
+    if (IsVibeDevPreviewFramePath(url.path())) {
+      return ReadVibeDevPreviewFrame(url, context_.get());
+    }
     return ReadEverydayMagicFrameDocument(url, context_.get());
   }
 
