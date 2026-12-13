@@ -80,9 +80,13 @@ constexpr char kInstall[] = R"js(
       finishFeedConversation(requestId, accepted) {
         if (!panel) invoke('finishFeedConversation', requestId, accepted);
       },
-      finishStudioDraft(requestId, accepted) {
+      prepareStudioDraft(requestId) {
         if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
-        return new Promise(resolve => invoke('finishStudioDraft', requestId, !!accepted, resolve));
+        return new Promise(resolve => invoke('prepareStudioDraft', requestId, resolve));
+      },
+      finishStudioDraft(requestId, delivered) {
+        if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
+        return new Promise(resolve => invoke('finishStudioDraft', requestId, !!delivered, resolve));
       },
       suggest(text) {
         if (typeof text !== 'string') return Promise.resolve([]);
@@ -524,14 +528,25 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&accepted)) {
       host_->FinishFeedConversation(id, accepted);
     }
+  } else if (method == "prepareStudioDraft") {
+    std::string id;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&callback)) {
+      host_->PrepareStudioDraft(
+          id, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                  base::BindOnce(&ComposerBindings::ResolveAccept,
+                                 weak_factory_.GetWeakPtr(),
+                                 v8::Global<v8::Function>(isolate, callback)),
+                  false));
+    }
   } else if (method == "finishStudioDraft") {
     std::string id;
-    bool accepted;
+    bool delivered;
     v8::Local<v8::Function> callback;
-    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&accepted) &&
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&delivered) &&
         args->GetNext(&callback)) {
       host_->FinishStudioDraft(
-          id, accepted,
+          id, delivered,
           mojo::WrapCallbackWithDefaultInvokeIfNotRun(
               base::BindOnce(&ComposerBindings::ResolveAccept,
                              weak_factory_.GetWeakPtr(),

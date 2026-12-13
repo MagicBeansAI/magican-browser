@@ -758,6 +758,7 @@ class ComposerDocument final
   bool FocusHostedStart(content::RenderFrameHost& source);
 #if BUILDFLAG(IS_MAC)
   bool StudioReplyReady(content::RenderFrameHost& source);
+  bool StudioDraftOfferIsCurrent();
   bool FocusStudioReply(content::RenderFrameHost& source);
   void BeginStudioDraft(content::RenderFrameHost& source,
                         const std::string& text,
@@ -775,8 +776,10 @@ class ComposerDocument final
                               base::OnceCallback<void(bool)> reply);
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
+  void PrepareStudioDraft(const std::string& request_id,
+                          PrepareStudioDraftCallback reply) override;
   void FinishStudioDraft(const std::string& request_id,
-                         bool accepted,
+                         bool delivered,
                          FinishStudioDraftCallback reply) override;
   void ResolveFeedConversation(bool accepted);
   void SelectionFor(content::RenderFrameHost* frame, std::u16string_view text);
@@ -986,6 +989,7 @@ class ComposerDocument final
     base::OnceCallback<void(bool)> reply;
     std::optional<uint64_t> ask_capture_request;
     std::optional<GURL> studio_draft_url = std::nullopt;
+    bool studio_draft_reserved = false;
   };
   struct CapturedAsk {
     std::string id;
@@ -2520,6 +2524,20 @@ bool ComposerDocument::StudioReplyReady(content::RenderFrameHost& source) {
          ModeAllowed(*policy, mojom::ComposerMode::kDev);
 }
 
+bool ComposerDocument::StudioDraftOfferIsCurrent() {
+  if (!pending_feed_ || !pending_feed_->studio_draft_url ||
+      !client_.is_bound()) {
+    return false;
+  }
+  auto* source = pending_feed_->source.AsRenderFrameHostIfValid();
+  return source && StudioReplyReady(*source) &&
+         source->GetLastCommittedURL() == *pending_feed_->studio_draft_url &&
+         pending_feed_->tab_revision == tab_revision_ &&
+         base::Time::Now() < pending_feed_->deadline &&
+         LiveFeedAuthority(*CurrentSession()->browser) ==
+             pending_feed_->authority;
+}
+
 bool ComposerDocument::FocusStudioReply(content::RenderFrameHost& source) {
   if (!StudioReplyReady(source) || !source.ConsumeTransientUserActivation()) {
     return false;
@@ -2845,20 +2863,31 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
   }
 }
 
+void ComposerDocument::PrepareStudioDraft(const std::string& request_id,
+                                          PrepareStudioDraftCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  if (pending_feed_ && pending_feed_->studio_draft_url &&
+      request_id == pending_feed_->id.ToString() &&
+      !pending_feed_->studio_draft_reserved) {
+    if (StudioDraftOfferIsCurrent()) {
+      pending_feed_->studio_draft_reserved = true;
+      std::move(reply).Run(true);
+      return;
+    }
+    ResolveFeedConversation(false);
+  }
+#endif
+  std::move(reply).Run(false);
+}
+
 void ComposerDocument::FinishStudioDraft(const std::string& request_id,
-                                         bool accepted,
+                                         bool delivered,
                                          FinishStudioDraftCallback reply) {
 #if BUILDFLAG(IS_MAC)
   if (pending_feed_ && pending_feed_->studio_draft_url &&
       request_id == pending_feed_->id.ToString()) {
-    auto* source = pending_feed_->source.AsRenderFrameHostIfValid();
-    const bool current =
-        accepted && source && StudioReplyReady(*source) &&
-        source->GetLastCommittedURL() == *pending_feed_->studio_draft_url &&
-        pending_feed_->tab_revision == tab_revision_ &&
-        base::Time::Now() < pending_feed_->deadline &&
-        LiveFeedAuthority(*CurrentSession()->browser) ==
-            pending_feed_->authority;
+    const bool current = delivered && pending_feed_->studio_draft_reserved &&
+                         StudioDraftOfferIsCurrent();
     auto focus = current ? CurrentSession()->focus_dock
                          : base::RepeatingCallback<bool()>();
     ResolveFeedConversation(current);
