@@ -237,6 +237,22 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   if (operation == "enableReach") {
     return IsReachRequest(args);
   }
+  if (operation == "readRegistrarZone") {
+    const auto* token = args.FindString("token");
+    const auto* domain = args.FindString("zone_name");
+    return args.size() == 2 && token && token->size() >= 16 &&
+           token->size() <= 512 &&
+           std::ranges::all_of(*token, [](char c) {
+             return base::IsAsciiAlpha(c) || base::IsAsciiDigit(c) ||
+                    c == '_' || c == '-' || c == '.';
+           }) &&
+           domain && domain->size() <= 253 &&
+           domain->find('.') != std::string::npos &&
+           std::ranges::all_of(*domain, [](char c) {
+             return base::IsAsciiLower(c) || base::IsAsciiDigit(c) ||
+                    c == '-' || c == '.';
+           });
+  }
   if (operation == "speechAttach" || operation == "speechDetach" ||
       operation == "speechStart") {
     return args.size() == 1 && IsSpeechId(args.FindString("targetId"));
@@ -433,6 +449,8 @@ base::DictValue FetchSetup(std::string operation,
   const bool write = operation != "getSnapshot";
   if (operation == "enableReach") {
     path += "/remote-access";
+  } else if (operation == "readRegistrarZone") {
+    path = "/api/magician/v2/server/reach/cloudflare/verify-token";
   } else if (operation == "plan") {
     path += "/plans";
   } else if (operation == "command") {
@@ -478,6 +496,19 @@ base::DictValue FetchSetup(std::string operation,
                      : std::nullopt;
   if (operation == "enableReach") {
     return ReachReply(status, payload ? &*payload : nullptr, args);
+  }
+  if (operation == "readRegistrarZone") {
+    if (status == 200 && payload && payload->FindList("zones") &&
+        payload->FindList("checked_permissions")) {
+      return base::DictValue().Set("ok", true).Set("value", std::move(*payload));
+    }
+    const std::string* code = payload ? payload->FindString("code") : nullptr;
+    if (code && (*code == "cloudflare_token_rejected" ||
+                 *code == "cloudflare_zone_read_required")) {
+      return SetupError(*code, "Couldn’t read this domain with that token.");
+    }
+    return SetupError("registrar_zone_unavailable",
+                      "Couldn’t read this domain from Cloudflare.");
   }
   if (status == 200 && payload &&
       IsSetupIdentifier(payload->Find("engine_id")) &&
@@ -771,7 +802,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       account_intent = std::move(intent);
     }
     if ((operation == "requestPermission" || operation == "continueStep" ||
-         operation == "command" || operation == "enableReach") &&
+         operation == "command" || operation == "enableReach" ||
+         operation == "readRegistrarZone") &&
         !frame->ConsumeTransientUserActivation()) {
       ReplyError(values[0], "interaction_required",
                  "Select that action in Welcome to continue.");
