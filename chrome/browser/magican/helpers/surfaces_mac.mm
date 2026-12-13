@@ -129,6 +129,7 @@ NSNumber* ReadBoolean(id value) {
 }
 
 constexpr double kNotchRunGlowMs = 5 * 60 * 1000;
+constexpr NSUInteger kNotchCompletionLimit = 128;
 constexpr NSUInteger kNotchRunAgentLimit = 4;
 constexpr NSUInteger kNotchRunRowLimit = kNotchRunAgentLimit + 1;
 
@@ -599,6 +600,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)dispose;
 - (void)setBlackboard:(BOOL)blackboard;
 - (void)setCoachCardRect:(NSDictionary*)args;
+- (void)setTutorDepthRects:(NSArray*)rects;
 - (void)updateCoachHit;
 - (void)startCoachHitTimer;
 - (void)stopCoachHitTimer;
@@ -660,6 +662,11 @@ void NoteAssistMenuOpen(bool open);
 - (void)showAssistChip:(const base::DictValue&)body;
 - (void)hideAssistChip;
 - (void)updateNotchRuns:(NSArray*)runs;
+- (void)updateNotchCompletions:(NSDictionary*)rows
+                 scopeRevision:(NSNumber*)scopeRevision;
+- (void)showNotchCompletion:(NSDictionary*)run;
+- (void)closeNotchCompletion;
+- (BOOL)notchCompletionUsesStill;
 - (void)resetNotchRuns;
 - (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count;
 - (void)updateNotchOrbVisibility;
@@ -688,8 +695,14 @@ void NoteAssistMenuOpen(bool open);
   dispatch_source_t _notchRunsExpiry;
   uint64_t _notchRunsExpiryRevision;
   uint64_t _notchRunsOwnerRevision;
+  MagicanSurfacePanel* _notchCompletionPanel;
+  NSDictionary* _notchCompletionRun;
+  NSSet<NSString*>* _notchWorkingRuns;
+  NSMutableOrderedSet<NSString*>* _notchSeenCompletions;
+  NSNumber* _notchCompletionScopeRevision;
   NSNumber* _notchCount;
   BOOL _reducedMotion;
+  NSString* _notchCompletionMotion;
   raw_ptr<const SurfaceSpec> _spec;
   base::RepeatingCallback<void(magican::helpers::Message)> _emitEvent;
   std::string _captureId;
@@ -735,6 +748,7 @@ void NoteAssistMenuOpen(bool open);
   NSUInteger _blackboardGeneration;
   BOOL _coachCardActive;
   magican::helpers::CoachPageRect _coachPageRect;
+  std::vector<magican::helpers::CoachPageRect> _tutorDepthRects;
   dispatch_source_t _coachHitTimer;
 }
 
@@ -1083,6 +1097,15 @@ void NoteAssistMenuOpen(bool open);
     _orbDragOriginY.reset();
   }
   const NSRect frame = [self orbFrameForMode:mode];
+  bool runs_waiting = false;
+  for (NSDictionary* item in _notchRuns) {
+    runs_waiting |= NotchRunWaiting(item);
+  }
+  if (expanded || _voiceDrawer || _inboxOpen || _runsOpen || _runLabelOpen ||
+      runs_waiting || _notchCount.intValue > 0 ||
+      !NSEqualRects(frame, _panel.frame)) {
+    [self closeNotchCompletion];
+  }
   if (!NSEqualRects(frame, _panel.frame)) {
     // AppKit animates a window from its origin. A panel open then slides
     // the ear across the screen before the frame settles. The ear's corner
@@ -1091,10 +1114,6 @@ void NoteAssistMenuOpen(bool open);
     NSAnimationContext.currentContext.duration = 0;
     [_panel setFrame:frame display:YES animate:NO];
     [NSAnimationContext endGrouping];
-  }
-  bool runs_waiting = false;
-  for (NSDictionary* item in _notchRuns) {
-    runs_waiting |= NotchRunWaiting(item);
   }
   [self acceptBrowserEvent:@"orb://presentation"
                    payload:@{
@@ -1192,6 +1211,10 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)resetNotchRuns {
+  [self closeNotchCompletion];
+  _notchWorkingRuns = nil;
+  _notchSeenCompletions = nil;
+  _notchCompletionScopeRevision = nil;
   ++_notchRunsOwnerRevision;
   _notchRunsViewedAt = 0;
   [self updateNotchRuns:@[]];
@@ -1241,6 +1264,155 @@ void NoteAssistMenuOpen(bool open);
   NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
   [self presentOrb:mode];
   [self updateNotchOrbVisibility];
+}
+
+- (void)updateNotchCompletions:(NSDictionary*)rows
+                 scopeRevision:(NSNumber*)scopeRevision {
+  if (!scopeRevision ||
+      ![_notchCompletionScopeRevision isEqual:scopeRevision]) {
+    [self closeNotchCompletion];
+    _notchWorkingRuns = nil;
+    _notchSeenCompletions = [[NSMutableOrderedSet alloc] init];
+    _notchCompletionScopeRevision = scopeRevision;
+  }
+  NSString* shown_id = _notchCompletionRun[@"id"];
+  if (shown_id && ![rows[shown_id] isEqual:_notchCompletionRun]) {
+    [self closeNotchCompletion];
+  }
+  const double now = NotchRunNowMs();
+  NSMutableSet<NSString*>* working = [[NSMutableSet alloc] init];
+  NSDictionary* newest = nil;
+  for (NSString* run_id in rows) {
+    NSDictionary* row = rows[run_id];
+    NSNumber* finished_at = row[@"finishedAtMs"];
+    if (!finished_at) {
+      [working addObject:run_id];
+      continue;
+    }
+    if (![_notchWorkingRuns containsObject:run_id] ||
+        [_notchSeenCompletions containsObject:run_id] ||
+        finished_at.doubleValue > now ||
+        finished_at.doubleValue <= _notchRunsViewedAt ||
+        now - finished_at.doubleValue >= kNotchRunGlowMs) {
+      continue;
+    }
+    [_notchSeenCompletions addObject:run_id];
+    if (_notchSeenCompletions.count > kNotchCompletionLimit) {
+      [_notchSeenCompletions removeObjectAtIndex:0];
+    }
+    if (finished_at.doubleValue > [newest[@"finishedAtMs"] doubleValue]) {
+      newest = row;
+    }
+  }
+  // An initial or replayed snapshot cannot establish a working-to-done edge.
+  _notchWorkingRuns = [working copy];
+  NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
+  if (newest && [mode isEqualToString:@"resting"]) {
+    [self showNotchCompletion:newest];
+  }
+}
+
+- (void)showNotchCompletion:(NSDictionary*)run {
+  if (!_browserPresented || !_committed || _disposed || !_panel.visible ||
+      _voiceDrawer || _inboxOpen || _runsOpen || _runLabelOpen || _orbPressY ||
+      _notchCount.intValue > 0) {
+    return;
+  }
+  for (NSDictionary* item in _notchRuns) {
+    if (NotchRunWaiting(item)) {
+      return;
+    }
+  }
+  NSString* title =
+      [run[@"title"] stringByTrimmingCharactersInSet:
+                         NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  const NSRect work = _screen.visibleFrame;
+  const CGFloat right = NSMinX(_panel.frame) - 4;
+  const CGFloat width = std::min<CGFloat>(250, right - NSMinX(work));
+  constexpr CGFloat kHeight = 34;
+  if (!title.length || width < 96 || NSHeight(work) < kHeight) {
+    return;
+  }
+
+  [self closeNotchCompletion];
+  const CGFloat top = std::clamp(NSMaxY(_panel.frame), NSMinY(work) + kHeight,
+                                 NSMaxY(work));
+  const NSRect frame = NSMakeRect(right - width, top - kHeight, width, kHeight);
+  auto* panel = [MagicanSurfacePanel nonactivatingPanelWithContentRect:frame];
+  panel.level = _panel.level;
+  panel.collectionBehavior = _panel.collectionBehavior;
+  panel.backgroundColor = NSColor.windowBackgroundColor;
+  panel.hasShadow = YES;
+  panel.ignoresMouseEvents = YES;
+  NSTextField* label = [NSTextField
+      labelWithString:[NSString stringWithFormat:@"Run finished · %@", title]];
+  label.maximumNumberOfLines = 1;
+  label.lineBreakMode = NSLineBreakByTruncatingTail;
+  label.frame = NSInsetRect(NSMakeRect(0, 0, width, kHeight), 10, 8);
+  label.autoresizingMask = NSViewWidthSizable;
+  [panel.contentView addSubview:label];
+  _notchCompletionPanel = panel;
+  _notchCompletionRun = run;
+
+  const bool still = [self notchCompletionUsesStill];
+  const bool calm = [_notchCompletionMotion isEqualToString:@"calm"];
+  if (!still) {
+    const CGFloat start_width = calm ? width - 8 : 40;
+    const NSRect start =
+        NSMakeRect(right - start_width, top - kHeight, start_width, kHeight);
+    [panel setFrame:start display:NO];
+    panel.alphaValue = 0;
+  }
+  [_panel addChildWindow:panel ordered:NSWindowAbove];
+  if (!still) {
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext* context) {
+          context.duration = calm ? 0.32 : 0.56;
+          [panel.animator setFrame:frame display:YES];
+          panel.animator.alphaValue = 1;
+        }
+        completionHandler:nil];
+  }
+
+  __weak MagicanDesktopSurface* weak = self;
+  __weak MagicanSurfacePanel* weak_panel = panel;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2600 * NSEC_PER_MSEC),
+                 dispatch_get_main_queue(), ^{
+    MagicanDesktopSurface* surface = weak;
+    MagicanSurfacePanel* shown = weak_panel;
+    if (!surface || !shown || surface->_notchCompletionPanel != shown) {
+      return;
+    }
+    if ([surface notchCompletionUsesStill]) {
+      [surface closeNotchCompletion];
+      return;
+    }
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext* context) {
+          context.duration = 0.22;
+          shown.animator.alphaValue = 0;
+        }
+        completionHandler:^{
+          MagicanDesktopSurface* current = weak;
+          if (current && current->_notchCompletionPanel == shown) {
+            [current closeNotchCompletion];
+          }
+        }];
+  });
+}
+
+- (void)closeNotchCompletion {
+  if (_notchCompletionPanel) {
+    [_panel removeChildWindow:_notchCompletionPanel];
+    [_notchCompletionPanel close];
+    _notchCompletionPanel = nil;
+  }
+  _notchCompletionRun = nil;
+}
+
+- (BOOL)notchCompletionUsesStill {
+  return _reducedMotion || [_notchCompletionMotion isEqualToString:@"still"] ||
+         NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
 - (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count {
@@ -1448,13 +1620,43 @@ void NoteAssistMenuOpen(bool open);
   }
   if (!magican::helpers::CoachPageRectUsable(page)) {
     _coachCardActive = NO;
-    [self stopCoachHitTimer];
+    if (_tutorDepthRects.empty()) {
+      [self stopCoachHitTimer];
+    }
     [self updateCoachHit];
     return;
   }
   _coachPageRect = page;
   _coachCardActive = YES;
   [self startCoachHitTimer];
+  [self updateCoachHit];
+}
+
+- (void)setTutorDepthRects:(NSArray*)rects {
+  _tutorDepthRects.clear();
+  if (rects.count <= 2) {
+    for (id item in rects) {
+      NSDictionary* rect = base::apple::ObjCCast<NSDictionary>(item);
+      NSNumber* x = FiniteNumber(rect[@"x"]);
+      NSNumber* y = FiniteNumber(rect[@"y"]);
+      NSNumber* width = FiniteNumber(rect[@"width"]);
+      NSNumber* height = FiniteNumber(rect[@"height"]);
+      if (!x || !y || !width || !height) {
+        continue;
+      }
+      const magican::helpers::CoachPageRect page{
+          x.doubleValue, y.doubleValue, width.doubleValue, height.doubleValue};
+      if (magican::helpers::CoachPageRectUsable(page) && page.width <= 180 &&
+          page.height <= 48) {
+        _tutorDepthRects.push_back(page);
+      }
+    }
+  }
+  if (_coachCardActive || !_tutorDepthRects.empty()) {
+    [self startCoachHitTimer];
+  } else {
+    [self stopCoachHitTimer];
+  }
   [self updateCoachHit];
 }
 
@@ -1466,16 +1668,20 @@ void NoteAssistMenuOpen(bool open);
     _panel.ignoresMouseEvents = NO;
     return;
   }
-  if (!_coachCardActive || !_wantsVisible) {
+  if ((!_coachCardActive && _tutorDepthRects.empty()) || !_wantsVisible) {
     _panel.ignoresMouseEvents = YES;
     return;
   }
   const NSPoint screen = NSEvent.mouseLocation;
   const NSPoint window_point = [_panel convertPointFromScreen:screen];
   const NSPoint view_point = [_view convertPoint:window_point fromView:nil];
-  const bool inside = magican::helpers::CoachCardContainsPoint(
-      _coachPageRect, view_point.x, view_point.y);
-  _panel.ignoresMouseEvents = !inside;
+  const auto contains =
+      [view_point](const magican::helpers::CoachPageRect& rect) {
+        return magican::helpers::CoachCardContainsPoint(rect, view_point.x,
+                                                        view_point.y);
+      };
+  _panel.ignoresMouseEvents = !(_coachCardActive && contains(_coachPageRect)) &&
+                              !std::ranges::any_of(_tutorDepthRects, contains);
 }
 
 - (BOOL)canPresentNotchInbox {
@@ -1545,6 +1751,7 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)hideWithState:(NSString*)state {
+  [self closeNotchCompletion];
   _orbPressY.reset();
   _orbDragOriginY.reset();
   [self releaseTutorAudioFocus];
@@ -1558,6 +1765,9 @@ void NoteAssistMenuOpen(bool open);
   }
   const bool was_visible = _wantsVisible;
   _wantsVisible = NO;
+  if (_spec->kind == Kind::kDraw) {
+    [self setTutorDepthRects:nil];
+  }
   if (_spec->kind == Kind::kHud) {
     _pendingScreenCapture = nil;
     auto& pending = magican::helpers::PendingScreenPresentation();
@@ -1611,6 +1821,7 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)dispose {
+  [self closeNotchCompletion];
   if (_notchRunsExpiry) {
     dispatch_source_cancel(_notchRunsExpiry);
     _notchRunsExpiry = nil;
@@ -2415,6 +2626,17 @@ void NoteAssistMenuOpen(bool open);
         [self setCoachCardRect:args];
         return NSNull.null;
       }
+      if ([command isEqualToString:@"set_tutor_depth_rects"]) {
+        NSString* owner = self.drawOwner;
+        NSArray* rects = base::apple::ObjCCast<NSArray>(args[@"rects"]);
+        if (!rects || args.count != 1 ||
+            (![owner isEqualToString:@"tutor"] &&
+             ![owner isEqualToString:@"stage"])) {
+          return nil;
+        }
+        [self setTutorDepthRects:rects];
+        return NSNull.null;
+      }
       if ([command isEqualToString:@"set_tutor_audio_focus"]) {
         NSNumber* active = ReadBoolean(args[@"active"]);
         NSString* owner = self.drawOwner;
@@ -2586,10 +2808,21 @@ void NoteAssistMenuOpen(bool open);
       }
       if ([command isEqualToString:@"orb_set_reduced_motion"]) {
         NSNumber* reduced = ReadBoolean(args[@"reduced"]);
-        if (!reduced) {
+        NSString* completion_motion =
+            base::apple::ObjCCast<NSString>(args[@"completion_motion"]);
+        if (!reduced ||
+            (args[@"completion_motion"] &&
+             (!completion_motion ||
+              ![@[@"full", @"calm", @"still"]
+                  containsObject:completion_motion]))) {
           return nil;
         }
+        const bool was_still = [self notchCompletionUsesStill];
         _reducedMotion = reduced.boolValue;
+        _notchCompletionMotion = [completion_motion copy];
+        if (!was_still && [self notchCompletionUsesStill]) {
+          [self closeNotchCompletion];
+        }
         return NSNull.null;
       }
       if ([command isEqualToString:@"composer_toggle_voice"]) {
@@ -3466,6 +3699,40 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     return false;
   }
   if (runs) {
+    NSMutableDictionary<NSString*, NSDictionary*>* completion_rows = nil;
+    NSNumber* completion_scope_revision = nil;
+    if (args[@"completions"] || args[@"completionScopeRevision"]) {
+      NSArray* completions = base::apple::ObjCCast<NSArray>(args[@"completions"]);
+      completion_scope_revision = FiniteNumber(args[@"completionScopeRevision"]);
+      const double scope_revision = completion_scope_revision.doubleValue;
+      if (!completions || completions.count > kNotchCompletionLimit ||
+          scope_revision < 1 ||
+          scope_revision != std::floor(scope_revision)) {
+        return false;
+      }
+      completion_rows = [[NSMutableDictionary alloc] init];
+      for (id raw_row in completions) {
+        NSDictionary* row = base::apple::ObjCCast<NSDictionary>(raw_row);
+        NSString* run_id = base::apple::ObjCCast<NSString>(row[@"id"]);
+        if (!run_id.length || run_id.length > 512 || completion_rows[run_id]) {
+          return false;
+        }
+        if (!row[@"finishedAtMs"] && row.count == 1) {
+          completion_rows[run_id] = @{@"id" : run_id};
+          continue;
+        }
+        NSNumber* finished = FiniteNumber(row[@"finishedAtMs"]);
+        NSString* title = base::apple::ObjCCast<NSString>(row[@"title"]);
+        if (!finished || finished.doubleValue <= 0 ||
+            finished.doubleValue != std::floor(finished.doubleValue) ||
+            !title || title.length > 240 || row.count != 3) {
+          return false;
+        }
+        completion_rows[run_id] = @{
+          @"id" : run_id, @"finishedAtMs" : finished, @"title" : title
+        };
+      }
+    }
     NSMutableArray<NSDictionary*>* waiting = [[NSMutableArray alloc] init];
     NSMutableArray<NSDictionary*>* other = [[NSMutableArray alloc] init];
     NSDictionary* overflow = nil;
@@ -3537,6 +3804,8 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     }
     PublishedNotchRuns() = [waiting copy];
     [orb updateNotchRuns:PublishedNotchRuns()];
+    [orb updateNotchCompletions:completion_rows
+                  scopeRevision:completion_scope_revision];
   } else {
     NSNumber* count = FiniteNumber(args[@"totalCount"]);
     if (args[@"totalCount"] && !count) {

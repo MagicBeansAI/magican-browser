@@ -771,6 +771,7 @@ source_set("left_loom_web_view") {
   sources = [ "left_loom_web_view.cc" ]
   public_deps = [ "//ui/views/controls/webview" ]
   deps = [
+    ":shadow",
     "//base",
     "//chrome/browser:magican_url",
     "//chrome/browser/magican/automation",
@@ -800,14 +801,17 @@ source_set("left_loom_web_view") {
   ]
 
   if (is_mac) {
-    sources += [
-      "installed_app_origin.cc",
-      "installed_app_origin.h",
+    public += [ "installed_app_origin.h" ]
+    sources += [ "installed_app_origin.cc" ]
+    public_deps += [
+      "//chrome/common:mojo_bindings",
+      "//mojo/public/cpp/bindings",
     ]
     deps += [
       "//chrome/browser/magican/composer",
       "//chrome/browser/magican/startup",
       "//content/public/common",
+      "//net",
       "//services/network/public/mojom:mojom_content_security_policy",
       "//ui/webui",
     ]

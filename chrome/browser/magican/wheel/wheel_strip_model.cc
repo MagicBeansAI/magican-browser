@@ -60,7 +60,11 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
   if (guard) {
     decision.guard = true;
     decision.message = kGuardMessage;
-    decision.action = WheelStripAction::kReview;
+    decision.action = input.review_revealed ? WheelStripAction::kOpenReview
+                                            : WheelStripAction::kReview;
+    if (input.review_revealed) {
+      decision.detail = "The tab stays paused while you review in Attention.";
+    }
     decision.disabled_reason = InactiveReason(input);
     if (decision.disabled_reason.empty() && !input.control_connected) {
       decision.disabled_reason = kDisconnected;

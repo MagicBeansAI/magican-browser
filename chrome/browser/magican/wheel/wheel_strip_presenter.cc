@@ -22,6 +22,7 @@
 #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
@@ -240,6 +241,18 @@ void WheelStripPresenter::Refresh() {
     tab_key_.reset();
   }
 
+  auto* page = tab && tab->GetContents()
+                   ? tab->GetContents()->GetPrimaryMainFrame()
+                   : nullptr;
+  input.review_revealed = revealed_review_ && revealed_review_ == target_ &&
+                          page && page->IsActive() &&
+                          review_document_.AsRenderFrameHostIfValid() == page &&
+                          input.review_available && input.window_active &&
+                          input.tab_visible && input.control_connected;
+  if (!input.review_revealed) {
+    revealed_review_.reset();
+    review_document_ = {};
+  }
   decision_ = DecideWheelStrip(input);
   if (auto* strip = static_cast<WheelStripView*>(strip_.view())) {
     const Profile* profile = browser_ ? browser_->GetProfile() : nullptr;
@@ -268,6 +281,21 @@ void WheelStripPresenter::OnStripCall(WheelStripCall requested) {
     return;
   }
   if (requested == WheelStripCall::kReview) {
+    auto* tab = browser_->GetActiveTabInterface();
+    auto* page = tab && tab->GetContents()
+                     ? tab->GetContents()->GetPrimaryMainFrame()
+                     : nullptr;
+    if (page && page->IsActive()) {
+      revealed_review_ = clicked_target;
+      review_document_ = page->GetWeakDocumentPtr();
+      Refresh();
+    }
+    return;
+  }
+  if (requested == WheelStripCall::kOpenReview) {
+    revealed_review_.reset();
+    review_document_ = {};
+    Refresh();
     if (clicked_target->submission_request_id) {
       // Keep the review in the invoking workspace window, using the engine's
       // exact correlation ID. Only the existing Attention surface answers it.

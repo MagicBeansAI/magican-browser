@@ -698,14 +698,14 @@ void LocationBarView::Init() {
   doors_context.full_webui_omnibox = is_full_webui_omnibox_;
   if (magican::ShouldShowDoorsButton(doors_context)) {
     doors_button_ = AddChildView(std::make_unique<views::LabelButton>(
-        base::BindRepeating(&LocationBarView::OnDoorsPressed,
+        base::BindRepeating(&LocationBarView::OnHomePressed,
                             base::Unretained(this)),
-        u"Doors"));
+        u"Home"));
     // This fallback can paint before Loom is ready, while Composer leaves
     // the native location-bar layer transparent.
     doors_button_->SetTextSubpixelRenderingEnabled(false);
     doors_button_->SetID(magican::kDoorsButtonViewId);
-    doors_button_->GetViewAccessibility().SetName(u"Doors");
+    doors_button_->GetViewAccessibility().SetName(u"Home");
   }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -2081,7 +2081,7 @@ void LocationBarView::Layout(PassKey) {
         capsule_space.x(), capsule_space.width(), page_axis,
         ComposerLinkViewWidths(controls), host_width,
         composer_identity_->GetPreferredSize().width() - host_width,
-        /*minimum_host_width=*/154);
+        magican::kLinkViewHostFloor);
     const gfx::Rect content = set_capsule(row.capsule);
     for (size_t i = 0; i < controls.size(); ++i) {
       controls[i].first->SetBounds(row.controls[i].x, content.y(),
@@ -3446,11 +3446,7 @@ views::LabelButton* LocationBarView::doors_button_for_testing() const {
   return doors_button_;
 }
 
-void LocationBarView::OnDoorsPressed() {
-  auto* coordinator = magican::MagicanSidePanelCoordinator::From(browser_);
-  if (coordinator && coordinator->FocusLoom()) {
-    return;
-  }
+void LocationBarView::OnHomePressed() {
   magican::DoorsHost::Show(browser_);
 }
 

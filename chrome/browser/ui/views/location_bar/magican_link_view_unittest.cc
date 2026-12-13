@@ -115,13 +115,43 @@ TEST(MagicanLinkView, NarrowRowKeepsEveryControlAndElidesTheHostLast) {
   const int space = kAdornments + 50 + 2 * kLinkViewInset;
   const LinkViewRow row = PlanLinkViewRow(0, space, space / 2, DesignRow(),
                                           /*host_width=*/100,
-                                          /*path_width=*/300);
+                                          /*path_width=*/300,
+                                          /*minimum_host_width=*/50);
   EXPECT_EQ(row.host_width, 50);
   EXPECT_EQ(row.path_width, 0);
   for (size_t i = 0; i < row.controls.size(); ++i) {
     EXPECT_EQ(row.controls[i].width, i == 4 ? 50 : kIcon) << i;
   }
   EXPECT_EQ(row.controls.back().right(), space - kLinkViewInset);
+}
+
+TEST(MagicanLinkView, ToolbarMinimumMatchesTheCapsuleReservation) {
+  const auto controls = DesignRow();
+  const int space = LinkViewMinimumWidth(controls);
+  const LinkViewRow row = PlanLinkViewRow(0, space, space / 2, controls,
+                                          /*host_width=*/200,
+                                          /*path_width=*/300,
+                                          kLinkViewHostFloor);
+  EXPECT_EQ(row.host_width, kLinkViewHostFloor);
+  EXPECT_EQ(row.path_width, 0);
+  EXPECT_EQ(row.controls.back().width, kIcon);
+  EXPECT_EQ(row.controls.back().right(), space - kLinkViewInset);
+  EXPECT_EQ(row.rules.size(), 2u);
+}
+
+TEST(MagicanLinkView, ShortfallUsesGapsBeforeLosingHostOrActions) {
+  const auto controls = DesignRow();
+  const int shortfall = 6 * kLinkViewGap;
+  const int space = LinkViewMinimumWidth(controls) - shortfall;
+  const LinkViewRow row = PlanLinkViewRow(0, space, space / 2, controls,
+                                          /*host_width=*/200,
+                                          /*path_width=*/300,
+                                          kLinkViewHostFloor);
+  EXPECT_EQ(row.host_width, kLinkViewHostFloor);
+  EXPECT_EQ(row.path_width, 0);
+  EXPECT_EQ(row.controls.back().width, kIcon);
+  EXPECT_EQ(row.controls.back().right(), space - kLinkViewInset);
+  EXPECT_TRUE(row.rules.empty());
 }
 
 TEST(MagicanLinkView, RulesOnlyBetweenGroupsThatAreShown) {

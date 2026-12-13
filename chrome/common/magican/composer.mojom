@@ -332,3 +332,14 @@ interface ComposerHost {
   // sends the text, and drops the text on false.
   ConfirmPageTextRoute(string engine_origin) => (bool current);
 };
+
+// Browser-owned relay for the current isolated app document. The renderer
+// supplies only operation arguments. The browser owns the engine route and
+// compiled session envelope.
+interface InstalledAppScriptedHost {
+  Open() => (string? entry_url);
+  Relay(string method, uint32 sequence, string request_id, string? target,
+        string payload_json) => (int32 status, string response_json);
+  NoteReload() => (bool live);
+  Close();
+};

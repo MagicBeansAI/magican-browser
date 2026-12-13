@@ -203,6 +203,13 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
       *this, *browser_view,
       /*primary_color=*/CustomCornersBackground::FrameTheme(),
       /*corner_color=*/CustomCornersBackground::ToolbarTheme()));
+  background()->AsA<CustomCornersBackground>()->SetOutline({
+      .color = {.color = kColorMagicanFrameLine, .opacity = 1.0f},
+      .top = true,
+      .leading = true,
+      .bottom = true,
+      .trailing = true,
+  });
 
   shadow_frame_ = AddChildView(ShadowFrameView::CreateForExpandOnHover());
   shadow_frame_->SetProperty(views::kViewIgnoredByLayoutKey, true);
@@ -317,26 +324,31 @@ void VerticalTabStripRegionView::SetMagicanTabOverviewAction(
 
 void VerticalTabStripRegionView::SetMagicanTabOverviewVisible(bool visible) {
   auto* button = magican_tab_overview_button_.get();
-  if (!button || button->GetVisible() == visible) {
+  if (!button || magican_tab_overview_requested_ == visible) {
     return;
   }
 
-  button->SetVisible(visible);
-  if (!visible) {
-    if (auto* layer = button->layer()) {
-      layer->GetAnimator()->StopAnimating();
-      layer->SetTransform(gfx::Transform());
-      layer->SetOpacity(1.f);
-    }
-    return;
+  const bool reversing_exit = visible && button->IsDrawn();
+  magican_tab_overview_requested_ = visible;
+  if (button->layer()) {
+    button->layer()->GetAnimator()->AbortAllAnimations();
   }
 
-  // The Overview control is the part of the native strip added by Work or
-  // Power. The tabs themselves stay available in Lite.
+  // The Overview control is added by Work or Power. Keep the tabs available
+  // in Lite and stop accepting Overview input as soon as its exit starts.
   namespace motion = magican::motion;
   const auto level =
       motion::MotionLevelFor(browser_view()->GetProfile()->GetPrefs());
-  if (level == motion::Level::kStill || !content_area_view_->IsDrawn()) {
+  const bool animate =
+      level != motion::Level::kStill &&
+      (visible ? content_area_view_->IsDrawn() : button->IsDrawn());
+  if (!animate) {
+    button->SetVisible(visible);
+    button->SetEnabled(visible);
+    if (auto* layer = button->layer()) {
+      layer->SetTransform(gfx::Transform());
+      layer->SetOpacity(1.f);
+    }
     return;
   }
 
@@ -346,13 +358,43 @@ void VerticalTabStripRegionView::SetMagicanTabOverviewVisible(bool visible) {
   }
   const bool calm = level == motion::Level::kCalm;
   const int distance = calm ? motion::kRisePremium : motion::kRise;
-  gfx::Transform start;
-  start.Translate(0, -distance);
-  button->layer()->SetTransform(start);
-  button->layer()->SetOpacity(0.f);
+  if (!visible) {
+    const bool had_focus = button->HasFocus();
+    button->SetEnabled(false);
+    if (had_focus) {
+      if (auto* focus_manager = button->GetFocusManager();
+          focus_manager && button->HasFocus()) {
+        focus_manager->AdvanceFocus(/*reverse=*/false);
+      }
+    }
+    auto finish = [](base::WeakPtr<VerticalTabStripRegionView> view) {
+      if (view && !view->magican_tab_overview_requested_) {
+        view->magican_tab_overview_button_->SetVisible(false);
+      }
+    };
+    gfx::Transform exit;
+    exit.Translate(0, -distance);
+    views::AnimationBuilder builder;
+    builder.OnEnded(base::BindOnce(finish, weak_factory_.GetWeakPtr()))
+        .OnAborted(base::BindOnce(finish, weak_factory_.GetWeakPtr()))
+        .Once()
+        .SetDuration(base::Milliseconds(220))
+        .SetTransform(button, exit, gfx::Tween::FAST_OUT_LINEAR_IN)
+        .SetOpacity(button, 0.f, gfx::Tween::FAST_OUT_LINEAR_IN);
+    return;
+  }
+
+  button->SetEnabled(true);
+  button->SetVisible(true);
+  if (!reversing_exit) {
+    gfx::Transform start;
+    start.Translate(0, -distance);
+    button->layer()->SetTransform(start);
+    button->layer()->SetOpacity(0.f);
+  }
   views::AnimationBuilder builder;
   auto* block = &builder.Once();
-  if (calm) {
+  if (calm || reversing_exit) {
     block->SetDuration(motion::kDurBase)
         .SetTransform(button, gfx::Transform(), gfx::Tween::EASE_OUT_3)
         .SetOpacity(button, 1.f, gfx::Tween::EASE_OUT_3);

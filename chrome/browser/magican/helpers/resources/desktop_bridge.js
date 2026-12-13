@@ -36,6 +36,9 @@
             : {};
         void invoke('set_coach_card_rect', args).catch(() => {});
       },
+      setDepthRects(rects) {
+        void invoke('set_tutor_depth_rects', {rects}).catch(() => {});
+      },
     };
     const existing = window.magicanHost;
     if (existing && typeof existing === 'object') {

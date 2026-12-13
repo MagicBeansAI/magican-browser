@@ -7,7 +7,6 @@
 #include <cmath>
 #include <utility>
 
-#include "base/memory/ref_counted.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/trace_event/trace_event.h"
 #include "cc/paint/paint_flags.h"
@@ -24,7 +23,6 @@
 #include "ui/compositor/compositor.h"
 #include "ui/compositor/layer.h"
 #include "ui/events/event.h"
-#include "ui/gfx/animation/animation_container.h"
 #include "ui/gfx/animation/tween.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/insets.h"
@@ -97,15 +95,11 @@ class WheelStripView::PositionView : public views::LabelButton {
  public:
   explicit PositionView(PressedCallback callback)
       : views::LabelButton(std::move(callback)), settle_(this) {
+    UseWheelHandoffClock(settle_);
     SetBorder(
         views::CreateEmptyBorder(gfx::Insets::TLBR(0, kTrackWidth + 8, 0, 4)));
     SetVisible(false);
     SetAction({}, false, {});
-  }
-
-  // A handoff's knob and strip wipe must start on the same animation tick.
-  void UseHandoffContainer(gfx::AnimationContainer* container) {
-    settle_.SetContainer(container);
   }
 
   bool OnMousePressed(const ui::MouseEvent& event) override {
@@ -304,6 +298,7 @@ END_METADATA
 WheelStripView::WheelStripView(ActionCallback action)
     : action_(std::move(action)), handover_(this), settle_(this) {
   SetID(kWheelStripViewId);
+  UseWheelHandoffClock(handover_);
   handover_.SetDuration(HandoffDuration());
   SetPaintToLayer();
   layer()->SetFillsBoundsOpaquely(false);
@@ -335,9 +330,6 @@ WheelStripView::WheelStripView(ActionCallback action)
   wheel_row_->SetVisible(false);
   position_ = wheel_row_->AddChildView(std::make_unique<PositionView>(
       base::BindRepeating(&WheelStripView::OnAction, base::Unretained(this))));
-  auto handoff_container = base::MakeRefCounted<gfx::AnimationContainer>();
-  handover_.SetContainer(handoff_container.get());
-  position_->UseHandoffContainer(handoff_container.get());
   auto* copy = wheel_row_->AddChildView(std::make_unique<views::View>());
   layout->SetFlexForView(copy, 1);
   auto* wheel_copy_layout =
@@ -406,6 +398,8 @@ std::u16string WheelStripView::ActionLabel() const {
       return u"Resume";
     case WheelStripAction::kReview:
       return u"Review";
+    case WheelStripAction::kOpenReview:
+      return u"Open approval";
     case WheelStripAction::kNone:
       return std::u16string();
   }

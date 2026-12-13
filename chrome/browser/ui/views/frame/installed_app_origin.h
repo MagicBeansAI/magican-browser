@@ -7,16 +7,31 @@
 
 #include <string>
 
+#include "chrome/common/magican/composer.mojom-forward.h"
 #include "content/public/browser/weak_document_ptr.h"
+#include "mojo/public/cpp/bindings/pending_receiver.h"
 
 class BrowserWindowInterface;
+
+namespace content {
+class NavigationThrottleRegistry;
+class RenderFrameHost;
+}  // namespace content
 
 namespace magican {
 
 void OpenIsolatedInstalledApp(BrowserWindowInterface& owner,
                               content::WeakDocumentPtr source,
                               std::string installation_id,
-                              std::string app_route);
+                              std::string app_route,
+                              bool scripted);
+
+void MaybeAddInstalledAppNavigationThrottle(
+    content::NavigationThrottleRegistry& registry);
+
+void BindInstalledAppScriptedHost(
+    content::RenderFrameHost* frame,
+    mojo::PendingReceiver<mojom::InstalledAppScriptedHost> receiver);
 
 }  // namespace magican
 

@@ -29,6 +29,7 @@
 #include "ui/views/widget/widget_observer.h"
 
 namespace gfx {
+class Animation;
 class Canvas;
 }  // namespace gfx
 
@@ -43,6 +44,9 @@ class ColorProvider;
 namespace magican::wheel {
 
 class WindowOcclusionWatcher;
+
+// Give the chip and strip animations started by the same Wheel event one tick.
+void UseWheelHandoffClock(gfx::Animation& animation);
 
 // The status sentence for tooltips, hover cards and accessible names.
 int DriverLabelId(WheelDriver driver);
