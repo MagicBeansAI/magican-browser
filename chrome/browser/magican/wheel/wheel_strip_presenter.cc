@@ -135,6 +135,14 @@ void WheelStripPresenter::SetCaptureStatus(std::u16string status) {
   Refresh();
 }
 
+void WheelStripPresenter::SetCaptureControls(bool paused,
+                                             base::RepeatingClosure toggle,
+                                             base::RepeatingClosure stop) {
+  if (auto* strip = static_cast<WheelStripView*>(strip_.view())) {
+    strip->SetCaptureControls(paused, std::move(toggle), std::move(stop));
+  }
+}
+
 void WheelStripPresenter::Refresh() {
   if (refreshing_) {
     return;

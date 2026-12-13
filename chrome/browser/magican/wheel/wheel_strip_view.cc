@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/wheel/wheel_strip_view.h"
 
+#include <utility>
+
 #include <cmath>
 
 #include "base/strings/utf_string_conversions.h"
@@ -114,12 +116,29 @@ WheelStripView::WheelStripView(ActionCallback action)
       base::BindRepeating(&WheelStripView::OnAction, base::Unretained(this)),
       std::u16string()));
   button_->SetVisible(false);
-  capture_ = bands_->AddChildView(std::make_unique<views::Label>());
+  capture_row_ = bands_->AddChildView(std::make_unique<views::View>());
+  auto* capture_layout = capture_row_->SetLayoutManager(
+      std::make_unique<views::BoxLayout>(
+          views::BoxLayout::Orientation::kHorizontal,
+          gfx::Insets::VH(6, 10), 8));
+  capture_ = capture_row_->AddChildView(std::make_unique<views::Label>());
   capture_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   capture_->SetSubpixelRenderingEnabled(false);
-  capture_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 10)));
-  capture_->SetPreferredSize(gfx::Size(0, kWheelStripRowHeight));
-  capture_->SetVisible(false);
+  capture_layout->SetFlexForView(capture_, 1);
+  capture_toggle_ = capture_row_->AddChildView(
+      std::make_unique<views::LabelButton>(
+          base::BindRepeating(&WheelStripView::OnCaptureToggle,
+                              base::Unretained(this)),
+          u"Pause"));
+  capture_stop_ = capture_row_->AddChildView(
+      std::make_unique<views::LabelButton>(
+          base::BindRepeating(&WheelStripView::OnCaptureStop,
+                              base::Unretained(this)),
+          u"Stop"));
+  capture_toggle_->SetVisible(false);
+  capture_stop_->SetVisible(false);
+  capture_row_->SetPreferredSize(gfx::Size(0, kWheelStripRowHeight));
+  capture_row_->SetVisible(false);
   SetPreferredSize(gfx::Size());
 }
 
@@ -142,9 +161,9 @@ void WheelStripView::SetBands(const WheelStripDecision& decision,
                               const std::u16string& capture_status) {
   SetDecision(decision);
   capture_->SetText(capture_status);
-  capture_->SetVisible(!capture_status.empty());
+  capture_row_->SetVisible(!capture_status.empty());
   const int rows = static_cast<int>(wheel_row_->GetVisible()) +
-                   static_cast<int>(capture_->GetVisible());
+                   static_cast<int>(capture_row_->GetVisible());
   if (rows == row_count_) {
     return;
   }
@@ -232,6 +251,30 @@ void WheelStripView::OnAction() {
   action_.Run(call);
 }
 
+void WheelStripView::SetCaptureControls(bool paused,
+                                       base::RepeatingClosure toggle,
+                                       base::RepeatingClosure stop) {
+  toggle_capture_ = std::move(toggle);
+  stop_capture_ = std::move(stop);
+  capture_toggle_->SetText(paused ? u"Resume" : u"Pause");
+  capture_toggle_->SetVisible(!toggle_capture_.is_null());
+  capture_stop_->SetVisible(!stop_capture_.is_null());
+}
+
+void WheelStripView::OnCaptureToggle() {
+  auto callback = toggle_capture_;
+  if (callback) {
+    callback.Run();
+  }
+}
+
+void WheelStripView::OnCaptureStop() {
+  auto callback = stop_capture_;
+  if (callback) {
+    callback.Run();
+  }
+}
+
 void WheelStripView::ApplyColors() {
   const ui::ColorProvider* colors = GetColorProvider();
   if (!colors || !message_) {
@@ -246,9 +289,13 @@ void WheelStripView::ApplyColors() {
   button_->SetEnabledTextColors(foreground);
   const SkColor capture_background =
       colors->GetColor(kColorMagicanDriverRecBackground);
-  capture_->SetBackground(views::CreateSolidBackground(capture_background));
+  capture_row_->SetBackground(
+      views::CreateSolidBackground(capture_background));
   capture_->SetBackgroundColor(capture_background);
   capture_->SetEnabledColor(kColorMagicanDriverRecForeground);
+  const auto capture_ink = colors->GetColor(kColorMagicanDriverRecForeground);
+  capture_toggle_->SetEnabledTextColors(capture_ink);
+  capture_stop_->SetEnabledTextColors(capture_ink);
 }
 
 void WheelStripView::OnThemeChanged() {
