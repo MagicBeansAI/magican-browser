@@ -303,9 +303,11 @@ void AutomationHost::ProbeContextualAssist(ControlReply reply) {
       base::unexpected(std::string("contextual assist is unavailable")));
 }
 
-void AutomationHost::CaptureTapeFrame(const std::string& lane,
-                                      const std::string& execution_id,
-                                      ControlReply reply) {
+void AutomationHost::CaptureTapeFrame(
+    const std::string& lane,
+    const std::string& execution_id,
+    const std::optional<std::string>& target_id,
+    ControlReply reply) {
   std::move(reply).Run(base::unexpected(std::string("tape frame unavailable")));
 }
 
@@ -3011,8 +3013,13 @@ void AutomationSession::HandleCaptureTapeFrame(int id,
   }
   const auto* lane = params.FindString("lane");
   const auto* execution = params.FindString("executionId");
-  if (params.size() != 2 || !lane || lane->empty() || lane->size() > 128 ||
-      !execution || execution->empty() || execution->size() > 256) {
+  const auto* target_value = params.Find("targetId");
+  const auto* target_id = params.FindString("targetId");
+  if (params.size() != (target_value ? 3u : 2u) || !lane || lane->empty() ||
+      lane->size() > 128 || !execution || execution->empty() ||
+      execution->size() > 256 ||
+      (target_value &&
+       (!target_id || target_id->empty() || target_id->size() > 128))) {
     SendError(id, kErrorInvalidParams, "invalid tape capture identity");
     return;
   }
@@ -3023,7 +3030,7 @@ void AutomationSession::HandleCaptureTapeFrame(int id,
   }
   pending_control_replies_.insert(id);
   host_->CaptureTapeFrame(
-      *lane, *execution,
+      *lane, *execution, target_id ? std::optional(*target_id) : std::nullopt,
       base::BindOnce(&AutomationSession::ReplyPrivacySensitiveControl,
                      weak_factory_.GetWeakPtr(), id,
                      host_->GetSnapshotOutputCancellation()));
