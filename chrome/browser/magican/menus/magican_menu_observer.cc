@@ -44,6 +44,8 @@
 #include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
@@ -328,6 +330,53 @@ struct MagicanMenuObserver::PageDrop {
            session->current();
   }
 
+  void FinishCapture(base::expected<VisibleTabJpeg, std::string> image) {
+    if (completed) {
+      return;
+    }
+    completed = true;
+    if (timeout) {
+      timeout->Stop();
+    }
+    if (cancellation) {
+      cancellation->data.Set();
+    }
+    if (!IsCurrent()) {
+      return;
+    }
+    auto payload = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+    if (!payload) {
+      return;
+    }
+    if (image.has_value()) {
+      payload->Set("page_snapshot_jpeg", image->base64);
+    }
+    auto request_body = base::WriteJson(*payload);
+    if (!request_body) {
+      return;
+    }
+    base::ThreadPool::PostTask(
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(
+            [](scoped_refptr<startup::WorkspaceWindowSession> session,
+               std::string capture_id, std::string body) {
+              auto reply = session->Request(
+                  "POST", "/api/magician/v2/notes/capture-selection",
+                  std::move(body));
+              auto receipt = reply && reply->status == 200
+                  ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
+                  : std::nullopt;
+              const auto* id = receipt ? receipt->FindString("capture_id") : nullptr;
+              const auto* drop = receipt ? receipt->FindString("drop_id") : nullptr;
+              if (!id || *id != capture_id || !drop ||
+                  *drop != "excerpt:" + capture_id) {
+                LOG(WARNING) << "Magican did not confirm the page Drop";
+              }
+            }, session, capture_id, std::move(*request_body)));
+  }
+
   void Save() {
     if (!IsCurrent() || body.empty()) {
       return;
@@ -337,51 +386,27 @@ struct MagicanMenuObserver::PageDrop {
     auto attempt = std::make_shared<PageDrop>(*this);
     body.clear();
     auto* frame = attempt->document.AsRenderFrameHostIfValid();
-    auto cancellation = base::MakeRefCounted<VisibleTabCaptureCancellation>();
+    attempt->cancellation =
+        base::MakeRefCounted<VisibleTabCaptureCancellation>();
+    attempt->timeout = std::make_shared<base::OneShotTimer>();
+    std::weak_ptr<PageDrop> weak_attempt = attempt;
+    attempt->timeout->Start(
+        FROM_HERE, base::Seconds(2),
+        base::BindOnce([](std::weak_ptr<PageDrop> weak) {
+          if (auto active = weak.lock()) {
+            active->FinishCapture(base::unexpected(std::string("capture timed out")));
+          }
+        }, weak_attempt));
     CaptureVisibleTabJpeg(
         content::WebContents::FromRenderFrameHost(frame),
         base::BindRepeating([](std::shared_ptr<PageDrop> attempt) {
-          return attempt->IsCurrent();
+          return !attempt->completed && attempt->IsCurrent();
         }, attempt),
-        cancellation,
+        attempt->cancellation,
         base::BindOnce(
             [](std::shared_ptr<PageDrop> attempt,
                base::expected<VisibleTabJpeg, std::string> image) {
-              if (!attempt->IsCurrent()) {
-                return;
-              }
-              auto payload = base::JSONReader::ReadDict(
-                  attempt->body, base::JSON_PARSE_RFC);
-              if (!payload) {
-                return;
-              }
-              if (image.has_value()) {
-                payload->Set("page_snapshot_jpeg", image->base64);
-              }
-              auto body = base::WriteJson(*payload);
-              if (!body) {
-                return;
-              }
-              base::ThreadPool::PostTask(
-                  FROM_HERE,
-                  {base::MayBlock(), base::WithBaseSyncPrimitives(),
-                   base::TaskPriority::USER_VISIBLE},
-                  base::BindOnce(
-                      [](scoped_refptr<startup::WorkspaceWindowSession> session,
-                         std::string capture_id, std::string body) {
-                        auto reply = session->Request(
-                            "POST", "/api/magician/v2/notes/capture-selection",
-                            std::move(body));
-                        auto receipt = reply && reply->status == 200
-                            ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
-                            : std::nullopt;
-                        const auto* id = receipt ? receipt->FindString("capture_id") : nullptr;
-                        const auto* drop = receipt ? receipt->FindString("drop_id") : nullptr;
-                        if (!id || *id != capture_id || !drop ||
-                            *drop != "excerpt:" + capture_id) {
-                          LOG(WARNING) << "Magican did not confirm the page Drop";
-                        }
-                      }, attempt->session, attempt->capture_id, std::move(*body)));
+              attempt->FinishCapture(std::move(image));
             }, attempt));
   }
 
@@ -392,6 +417,9 @@ struct MagicanMenuObserver::PageDrop {
   scoped_refptr<startup::WorkspaceWindowSession> session;
   std::string capture_id;
   std::string body;
+  bool completed = false;
+  scoped_refptr<VisibleTabCaptureCancellation> cancellation;
+  std::shared_ptr<base::OneShotTimer> timeout;
 };
 #endif
 
