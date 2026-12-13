@@ -183,6 +183,7 @@ class BrowserAutomationHost : public AutomationHost,
   void CaptureTapeFrame(const std::string& lane,
                         const std::string& execution_id,
                         const std::optional<std::string>& target_id,
+                        std::optional<int64_t> tape_receipt_id,
                         ControlReply reply) override;
   void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,

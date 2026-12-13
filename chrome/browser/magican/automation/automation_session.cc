@@ -15,6 +15,7 @@
 #include "base/logging.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/single_thread_task_runner.h"
@@ -307,6 +308,7 @@ void AutomationHost::CaptureTapeFrame(
     const std::string& lane,
     const std::string& execution_id,
     const std::optional<std::string>& target_id,
+    std::optional<int64_t> tape_receipt_id,
     ControlReply reply) {
   std::move(reply).Run(base::unexpected(std::string("tape frame unavailable")));
 }
@@ -2026,6 +2028,11 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
   }
   const base::Value* work_execution =
       FindOptional(params, "workActionExecutionId");
+  const base::Value* work_tape = params.Find("workActionTape");
+  if (work_tape && (!work_execution || !work_tape->is_bool())) {
+    SendError(id, kErrorInvalidParams, "invalid Tape work receipt option");
+    return;
+  }
   if (work_execution &&
       (!peer_.verified || edge_control_ || lane->size() > 256 ||
        !work_execution->is_string() ||
@@ -2167,9 +2174,13 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
         },
         weak_factory_.GetWeakPtr());
     std::string epoch = registry.BindWorkActionReceipts(
-        *lane, work_execution->GetString(), fresh_grant, std::move(send));
+        *lane, work_execution->GetString(), fresh_grant,
+        work_tape && work_tape->GetBool(), std::move(send));
     if (!epoch.empty()) {
       result.Set("workActionEpoch", std::move(epoch));
+      if (work_tape && work_tape->GetBool()) {
+        result.Set("workActionTape", true);
+      }
     }
   } else {
     registry.ClearWorkActionReceipts(*lane);
@@ -2654,6 +2665,7 @@ void AutomationSession::ScrollNative(int id, const base::DictValue& params) {
                          AutomationHost::NativeInputError::kUnderUserControl);
     return;
   }
+  auto tape_action = BeginNativeTapeAction(prepared.tab, "scroll");
   const uint64_t generation = ++native_scroll_generation_;
   native_scroll_timeout_.Start(
       FROM_HERE, base::Seconds(2),
@@ -2662,12 +2674,14 @@ void AutomationSession::ScrollNative(int id, const base::DictValue& params) {
   std::move(prepared.run)
       .Run(*dx, *dy,
            base::BindOnce(&AutomationSession::OnNativeScroll,
-                          weak_factory_.GetWeakPtr(), id, generation));
+                          weak_factory_.GetWeakPtr(), id, generation,
+                          std::move(tape_action)));
 }
 
 void AutomationSession::OnNativeScroll(
     int id,
     uint64_t generation,
+    std::optional<LaneCommand> tape_action,
     AutomationHost::NativeInputResult result) {
   if (!native_scroll_timeout_.IsRunning() ||
       generation != native_scroll_generation_) {
@@ -2675,6 +2689,7 @@ void AutomationSession::OnNativeScroll(
   }
   native_scroll_timeout_.Stop();
   if (!closing_ && LaneAuthorityHolds()) {
+    CompleteNativeTapeAction(tape_action, result);
     SendNativeInputResult(id, std::move(result));
   }
 }
@@ -2771,12 +2786,16 @@ void AutomationSession::ControlNative(int id, const base::DictValue& params) {
                          AutomationHost::NativeInputError::kUnderUserControl);
     return;
   }
+  using Action = AutomationHost::NativeControlAction;
+  const std::string_view work_action =
+      edit ? "type" : prepared.action == Action::kActivate ? "pointer_release" : "";
+  auto tape_action = BeginNativeTapeAction(prepared.tab, work_action);
   const auto deadline = BeginNativeControlRequest(id, /*dispatch=*/true);
   std::move(prepared.run)
       .Run(edit ? *value : std::string(), std::min(deadline, prepared.expiry),
            base::BindOnce(&AutomationSession::OnNativeControlDispatched,
                           weak_factory_.GetWeakPtr(), id,
-                          native_control_generation_));
+                          native_control_generation_, std::move(tape_action)));
 }
 
 base::TimeTicks AutomationSession::BeginNativeControlRequest(int id,
@@ -2850,9 +2869,50 @@ void AutomationSession::OnNativeControlPrepared(
 void AutomationSession::OnNativeControlDispatched(
     int id,
     uint64_t generation,
+    std::optional<LaneCommand> tape_action,
     AutomationHost::NativeInputResult result) {
   if (FinishNativeControlRequest(generation)) {
+    CompleteNativeTapeAction(tape_action, result);
     SendNativeInputResult(id, std::move(result));
+  }
+}
+
+std::optional<LaneCommand> AutomationSession::BeginNativeTapeAction(
+    TabKey tab,
+    std::string_view action) {
+  if (!lane_) {
+    return std::nullopt;
+  }
+  auto& registry = host_->registry();
+  registry.InvalidateTapeWorkAction(*lane_);
+  if (action.empty() || fill_ || viewer_root_) {
+    return std::nullopt;
+  }
+  LaneCommand command;
+  command.work_receipt_epoch = registry.WorkActionReceiptEpoch(*lane_);
+  if (command.work_receipt_epoch.empty()) {
+    return std::nullopt;
+  }
+  const auto target = host_->TargetIdFor(tab);
+  if (!target) {
+    return std::nullopt;
+  }
+  command.lane = *lane_;
+  command.tab = tab;
+  command.work_action = action;
+  command.command_id = registry.observers().NextCommandId();
+  if (!registry.BeginTapeWorkAction(command, *target)) {
+    return std::nullopt;
+  }
+  return command;
+}
+
+void AutomationSession::CompleteNativeTapeAction(
+    const std::optional<LaneCommand>& command,
+    const AutomationHost::NativeInputResult& result) {
+  if (command && result.has_value() &&
+      *result == AutomationHost::NativeInputCompletion::kDispatched) {
+    host_->registry().SendWorkActionReceipt(*command);
   }
 }
 
@@ -3015,11 +3075,19 @@ void AutomationSession::HandleCaptureTapeFrame(int id,
   const auto* execution = params.FindString("executionId");
   const auto* target_value = params.Find("targetId");
   const auto* target_id = params.FindString("targetId");
-  if (params.size() != (target_value ? 3u : 2u) || !lane || lane->empty() ||
+  const auto* receipt_value = params.Find("tapeReceiptId");
+  const auto* receipt = params.FindString("tapeReceiptId");
+  int64_t receipt_id = 0;
+  const size_t expected_fields = 2u + (target_value ? 1u : 0u) +
+                                 (receipt_value ? 1u : 0u);
+  if (params.size() != expected_fields || !lane || lane->empty() ||
       lane->size() > 128 || !execution || execution->empty() ||
       execution->size() > 256 ||
       (target_value &&
-       (!target_id || target_id->empty() || target_id->size() > 128))) {
+       (!target_id || target_id->empty() || target_id->size() > 128)) ||
+      (receipt_value &&
+       (!target_id || !receipt || !base::StringToInt64(*receipt, &receipt_id) ||
+        receipt_id <= 0))) {
     SendError(id, kErrorInvalidParams, "invalid tape capture identity");
     return;
   }
@@ -3031,6 +3099,7 @@ void AutomationSession::HandleCaptureTapeFrame(int id,
   pending_control_replies_.insert(id);
   host_->CaptureTapeFrame(
       *lane, *execution, target_id ? std::optional(*target_id) : std::nullopt,
+      receipt_value ? std::optional(receipt_id) : std::nullopt,
       base::BindOnce(&AutomationSession::ReplyPrivacySensitiveControl,
                      weak_factory_.GetWeakPtr(), id,
                      host_->GetSnapshotOutputCancellation()));
@@ -3582,6 +3651,7 @@ void AutomationSession::ReportCommand(Attachment& attachment,
   std::string work_epoch = work_action.empty()
                                ? std::string()
                                : registry.WorkActionReceiptEpoch(*lane_);
+  registry.InvalidateTapeWorkAction(*lane_);
   if (!observe && work_epoch.empty()) {
     return;
   }
@@ -3595,6 +3665,9 @@ void AutomationSession::ReportCommand(Attachment& attachment,
     command.child_session = session_id;
   }
   command.command_id = observers.NextCommandId();
+  if (!command.work_receipt_epoch.empty() && !command.child_session) {
+    registry.BeginTapeWorkAction(command, attachment.target.target_id);
+  }
   command.trace_epoch = observers.CurrentTraceEpoch(*lane_);
   command.method = method;
   if (observe) {

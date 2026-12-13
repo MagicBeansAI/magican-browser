@@ -1102,6 +1102,7 @@ void BrowserAutomationHost::CaptureTapeFrame(
     const std::string& lane,
     const std::string& execution_id,
     const std::optional<std::string>& target_id,
+    std::optional<int64_t> tape_receipt_id,
     ControlReply reply) {
   auto unavailable = [&reply] {
     std::move(reply).Run(
@@ -1142,7 +1143,11 @@ void BrowserAutomationHost::CaptureTapeFrame(
     return;
   }
   const auto capture_target = TargetIdFor(tab);
-  if (target_id && target_id != capture_target) {
+  if ((target_id && target_id != capture_target) ||
+      (tape_receipt_id &&
+       (!capture_target ||
+        !registry_.IsTapeWorkActionCurrent(lane, execution_id, tab,
+                                           *capture_target, *tape_receipt_id)))) {
     unavailable();
     return;
   }
@@ -1152,22 +1157,28 @@ void BrowserAutomationHost::CaptureTapeFrame(
       [](base::WeakPtr<BrowserAutomationHost> host, const std::string& lane,
          const std::string& execution_id, TabKey tab,
          NativeInputDocumentPin document, uint64_t revision,
-         const std::optional<std::string>& target_id) {
+         const std::optional<std::string>& target_id,
+         std::optional<int64_t> tape_receipt_id) {
         auto* frame = document.Resolve();
         return host && host->wheel_controller_ && frame &&
                host->InLanePartition(tab) &&
                !host->NativeInputTargetError(lane, tab, frame) &&
                host->TargetIdFor(tab) == target_id &&
+               (!tape_receipt_id ||
+                (target_id && host->registry_.IsTapeWorkActionCurrent(
+                                  lane, execution_id, tab, *target_id,
+                                  *tape_receipt_id))) &&
                host->wheel_controller_->TapeCaptureRevision(
                    tab, execution_id) == revision;
       },
       weak_factory_.GetWeakPtr(), lane, execution_id, tab, document, *revision,
-      capture_target);
+      capture_target, tape_receipt_id);
   menus::CaptureVisibleTabPng(
       contents, std::move(still_valid),
       base::MakeRefCounted<menus::VisibleTabCaptureCancellation>(),
       base::BindOnce(
           [](ControlReply reply, std::optional<std::string> capture_target,
+             std::optional<int64_t> tape_receipt_id,
              base::expected<std::string, std::string> png) {
             constexpr size_t kMaxEncodedTapePng = 3 * 1024 * 1024;
             if (!png || png->empty() || png->size() > kMaxEncodedTapePng) {
@@ -1182,9 +1193,12 @@ void BrowserAutomationHost::CaptureTapeFrame(
             }
             // The guarded capture proves custody at snapshot time.
             result.Set("captureDriver", "agent");
+            if (tape_receipt_id) {
+              result.Set("tapeReceiptId", base::NumberToString(*tape_receipt_id));
+            }
             std::move(reply).Run(std::move(result));
           },
-          std::move(reply), capture_target));
+          std::move(reply), capture_target, tape_receipt_id));
 }
 
 void BrowserAutomationHost::CaptureContextualAssistTab(
@@ -2023,6 +2037,7 @@ void BrowserAutomationHost::OnNoAiTabChanged(
   const std::string target_id = agent->GetId();
   const auto lane = registry_.LaneOf(*tab);
 
+  registry_.InvalidateTapeWorkActionForTab(*tab);
   registry_.DropPopupEdgesBeneath(*tab);
   registry_.DropTab(*tab);
   closed_tab_log_.NoteReleased(*tab);
@@ -2587,6 +2602,7 @@ std::vector<std::unique_ptr<BrowserAutomationHost::PendingPopupWatcher>>::
 
 void BrowserAutomationHost::OnNavigationCommitted(TabKey tab,
                                                   const GURL& url) {
+  registry_.InvalidateTapeWorkActionForTab(tab);
   if (IsTabPrivate(tab)) {
     return;
   }
@@ -2608,6 +2624,7 @@ void BrowserAutomationHost::RecordCurrentSites(TabKey tab,
 
 void BrowserAutomationHost::OnContentsDestroyed(TabKey tab,
                                                 bool replacement_pending) {
+  registry_.InvalidateTapeWorkActionForTab(tab);
   watchers_.erase(tab);
   if (replacement_pending) {
     return;
