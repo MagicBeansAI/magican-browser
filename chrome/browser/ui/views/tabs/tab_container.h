@@ -279,9 +279,7 @@ class TabContainer : public views::View,
   void AnimateTabSlotViewTo(TabSlotView* tab_slot_view,
                             const gfx::Rect& target_bounds,
                             TabAnimationStyle style);
-  void AnimateTabAfterReorder(Tab* tab,
-                              gfx::Rect target_bounds,
-                              uint64_t generation);
+  void AnimateTabAfterReorder(Tab* tab, uint64_t generation);
   void UpdateActiveTabIndicator(bool animate);
 
   // Generates and sets the ideal bounds for each of the tabs. Note: Does not

@@ -813,6 +813,8 @@ void TabContainer::InvalidateIdealBounds() {
 
 void TabContainer::AnimateToIdealBounds(TabAnimationStyle style) {
   const uint64_t generation = ++reorder_animation_generation_;
+  constexpr int kReorderStaggerStepMs = 40;
+  constexpr int kMaxReorderStaggerMs = 160;
   UpdateIdealBounds();
   UpdateHoverCard(nullptr, TabSlotController::HoverCardUpdateType::kAnimating);
 
@@ -832,12 +834,13 @@ void TabContainer::AnimateToIdealBounds(TabAnimationStyle style) {
       if (stagger_index == 0) {
         AnimateTabSlotViewTo(tab, target_bounds, style);
       } else {
+        const int delay_rank = std::min(
+            stagger_index, kMaxReorderStaggerMs / kReorderStaggerStepMs);
         base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
             FROM_HERE,
             base::BindOnce(&TabContainer::AnimateTabAfterReorder,
-                           weak_factory_.GetWeakPtr(), tab, target_bounds,
-                           generation),
-            base::Milliseconds(40 * stagger_index));
+                           weak_factory_.GetWeakPtr(), tab, generation),
+            base::Milliseconds(kReorderStaggerStepMs * delay_rank));
       }
       ++stagger_index;
     } else {
@@ -864,23 +867,19 @@ void TabContainer::AnimateToIdealBounds(TabAnimationStyle style) {
   PreferredSizeChanged();
 }
 
-void TabContainer::AnimateTabAfterReorder(Tab* tab,
-                                          gfx::Rect target_bounds,
-                                          uint64_t generation) {
+void TabContainer::AnimateTabAfterReorder(Tab* tab, uint64_t generation) {
   if (generation != reorder_animation_generation_ || !tab) {
     return;
   }
-  bool tab_is_still_in_model = false;
   for (int i = 0; i < GetTabCount(); ++i) {
     if (GetTabAtModelIndex(i) == tab) {
-      tab_is_still_in_model = true;
-      break;
+      // Layout refreshes ideal bounds during resize. Read the current target
+      // when the delayed start fires rather than replaying the old geometry.
+      AnimateTabSlotViewTo(tab, tabs_view_model_.ideal_bounds(i),
+                           TabAnimationStyle::kReorder);
+      return;
     }
   }
-  if (!tab_is_still_in_model) {
-    return;
-  }
-  AnimateTabSlotViewTo(tab, target_bounds, TabAnimationStyle::kReorder);
 }
 
 void TabContainer::UpdateActiveTabIndicator(bool animate) {
