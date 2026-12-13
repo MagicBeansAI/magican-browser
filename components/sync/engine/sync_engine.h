@@ -56,6 +56,9 @@ class SyncEngine : public DataTypeConfigurer {
     std::unique_ptr<SyncManagerFactory> sync_manager_factory;
     std::unique_ptr<EngineComponentsFactory> engine_components_factory;
     scoped_refptr<os_crypt_async::Encryptor> encryptor;
+
+    // Set only for the dedicated Magican hub transport.
+    bool encrypt_magican_history = false;
   };
 
   SyncEngine();

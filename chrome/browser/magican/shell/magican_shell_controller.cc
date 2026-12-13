@@ -558,6 +558,8 @@ void MagicanShellController::OnProfileWillBeDestroyed(Profile* profile) {
 
 void MagicanShellController::OnStatusIconClicked() {
 #if BUILDFLAG(IS_MAC)
+  magican::helpers::RetireNotchCompletionBadge();
+  SetNotchCompletionBadge(false);
   const uint64_t generation = app_open_generation_;
   if (!quick_box_ ||
       !quick_box_->Toggle(base::BindOnce(
@@ -933,6 +935,7 @@ void MagicanShellController::Stop() {
   magican::host::SetAndroidObservationOpener({});
   // A new profile must wait for its own first count before showing a badge.
   pending_approval_count_ = 0;
+  notch_completion_badge_ = false;
 #endif
 #if BUILDFLAG(IS_LINUX)
   // They hold the profile, which goes with this Stop().
@@ -1161,6 +1164,16 @@ void MagicanShellController::OnTrayMenuClosed() {
   }
 }
 
+#if BUILDFLAG(IS_MAC)
+void MagicanShellController::SetNotchCompletionBadge(bool visible) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (visible && (!profile_ || !status_icon_)) return;
+  if (notch_completion_badge_ == visible) return;
+  notch_completion_badge_ = visible;
+  ApplyPendingApprovalCount();
+}
+#endif
+
 void MagicanShellController::ApplyPendingApprovalCount() {
   if (!status_icon_) {
     return;
@@ -1170,9 +1183,21 @@ void MagicanShellController::ApplyPendingApprovalCount() {
   // SetTitle as a badge.
   status_icon_->SetImage(TrayIconImage(pending_approval_count_));
 #else
+#if BUILDFLAG(IS_MAC)
+  status_icon_->SetTitle(pending_approval_count_ == 0 && notch_completion_badge_
+                             ? u"•"
+                             : PendingApprovalTitle(pending_approval_count_));
+#else
   status_icon_->SetTitle(PendingApprovalTitle(pending_approval_count_));
 #endif
+#endif
+#if BUILDFLAG(IS_MAC)
+  status_icon_->SetToolTip(pending_approval_count_ == 0 && notch_completion_badge_
+                               ? u"Magican: run finished"
+                               : TrayToolTip(pending_approval_count_));
+#else
   status_icon_->SetToolTip(TrayToolTip(pending_approval_count_));
+#endif
 }
 
 void MagicanShellController::ShowQuickBox() {
@@ -1892,6 +1917,15 @@ bool SetPendingApprovalCount(uint32_t count) {
   controller->SetPendingApprovalCount(count);
   return true;
 }
+
+#if BUILDFLAG(IS_MAC)
+bool SetNotchCompletionBadge(bool visible) {
+  auto* controller = GetShellController();
+  if (!controller) return false;
+  controller->SetNotchCompletionBadge(visible);
+  return true;
+}
+#endif
 
 bool OpenAttentionDeepLink(const GURL& url, Profile* launch_profile) {
   const std::optional<std::string> path = AppPathFromDeepLink(url);

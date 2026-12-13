@@ -65,7 +65,9 @@ syncer::DataTypeController::PreconditionState
 HistoryDeleteDirectivesDataTypeController::GetPreconditionState(
     const PreconditionContext& context) const {
   DCHECK(CalledOnValidThread());
-  if (helper_.sync_service()->GetUserSettings()->IsEncryptEverythingEnabled()) {
+  const auto* settings = helper_.sync_service()->GetUserSettings();
+  if (settings->IsEncryptEverythingEnabled() &&
+      !settings->GetAllEncryptedDataTypes().Has(type())) {
     return PreconditionState::kMustStopAndClearData;
   }
   return helper_.GetPreconditionState(context);

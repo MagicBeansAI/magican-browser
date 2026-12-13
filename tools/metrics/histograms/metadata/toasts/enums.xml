@@ -127,6 +127,7 @@ chromium-metrics-reviews@google.com.
   <int value="65" label="Magican tabs closed"/>
   <int value="66" label="Magican tabs Undo unavailable"/>
   <int value="67" label="Magican Ask unavailable"/>
+  <int value="68" label="Magican fresh workspace sign-ins"/>
 </enum>
 
 <!-- LINT.ThenChange(/chrome/browser/ui/toasts/api/toast_id.h:ToastId) -->

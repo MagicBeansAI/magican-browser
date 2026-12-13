@@ -42,6 +42,7 @@ if (is_mac) {
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/browser_window:create_browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/browser/ui/toasts",
       "//chrome/common:magican_features",
       "//chrome/common:magican_ui_origin",
       "//components/prefs",

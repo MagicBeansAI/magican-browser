@@ -231,6 +231,12 @@ scoped_refptr<magican::sync::MagicanSyncRoutes> RoutesFor(
 void EnableSync(PrefService& prefs, const magican::sync::SyncSettings& settings) {
   // The id and the route first. A crash before the local-sync pref is set
   // cannot fall through to folder-based local sync.
+  if (prefs.GetString(magican::sync::kSyncProfileIdPref) !=
+          settings.sync_profile_id ||
+      prefs.GetString(magican::sync::kSyncRoutePref) !=
+          RouteName(settings.route)) {
+    prefs.ClearPref(syncer::prefs::kMagicanSyncHistory);
+  }
   prefs.SetString(magican::sync::kSyncProfileIdPref, settings.sync_profile_id);
   prefs.SetString(magican::sync::kSyncRoutePref, RouteName(settings.route));
   prefs.SetBoolean(syncer::prefs::kEnableLocalSyncBackend, true);
@@ -242,6 +248,7 @@ void DisableSync(PrefService& prefs) {
   prefs.SetBoolean(syncer::prefs::kEnableLocalSyncBackend, false);
   prefs.ClearPref(magican::sync::kSyncProfileIdPref);
   prefs.ClearPref(magican::sync::kSyncRoutePref);
+  prefs.ClearPref(syncer::prefs::kMagicanSyncHistory);
 }
 
 bool RelaunchPending(Profile& profile) {

@@ -25,6 +25,26 @@ using sync_pb::NigoriSpecifics;
 using testing::Eq;
 using testing::Ne;
 
+TEST(NigoriStateTest, OnlyMagicanCustomPassphraseEncryptsHistory) {
+  NigoriState state;
+  state.passphrase_type = NigoriSpecifics::CUSTOM_PASSPHRASE;
+  state.encrypt_everything = true;
+  EXPECT_TRUE(
+      Intersection(state.GetEncryptedTypes(), kMagicanEncryptedHistoryTypes)
+          .empty());
+
+  state.encrypt_magican_history = true;
+  EXPECT_TRUE(state.GetEncryptedTypes().HasAll(kMagicanEncryptedHistoryTypes));
+  EXPECT_TRUE(
+      state.Clone().GetEncryptedTypes().HasAll(kMagicanEncryptedHistoryTypes));
+  EXPECT_FALSE(state.GetEncryptedTypes().Has(USER_EVENTS));
+
+  state.passphrase_type = NigoriSpecifics::KEYSTORE_PASSPHRASE;
+  EXPECT_TRUE(
+      Intersection(state.GetEncryptedTypes(), kMagicanEncryptedHistoryTypes)
+          .empty());
+}
+
 TEST(NigoriStateTest, ShouldConvertCustomPassphraseStateToSpecifics) {
   const base::Time now = base::Time::Now();
   const std::string kKey = "key1";

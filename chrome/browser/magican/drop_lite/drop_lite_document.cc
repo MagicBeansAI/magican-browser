@@ -27,6 +27,8 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/helpers/drop_speech.h"
+#include "chrome/browser/magican/menus/magican_menu_observer.h"
+#include "content/public/browser/render_widget_host_view.h"
 #endif
 
 namespace magican::drop_lite {
@@ -292,6 +294,38 @@ void DropLiteDocument::RequestPageSnapshot(Reply reply) {
 void DropLiteDocument::Invoke(std::string_view method,
                               const base::DictValue& args,
                               Reply reply) {
+#if BUILDFLAG(IS_MAC)
+  if (IsCandidate(render_frame_host()) && method == "dropLite.claimPageDropOrigin" &&
+      args.size() == 1) {
+    const auto* id = args.FindString("captureId");
+    auto* contents = web_contents();
+    auto* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+    auto* view = contents ? contents->GetRenderWidgetHostView() : nullptr;
+    if (!id || id->empty() || id->size() > 128 || !window || !view ||
+        !tab->IsActivated() || contents->GetVisibility() != content::Visibility::VISIBLE ||
+        !NativeMedia::IsWindowActive(*contents)) {
+      std::move(reply).Run(Refused());
+      return;
+    }
+    auto source = menus::ClaimPageDropMotionOrigin(*window, *id);
+    if (!source) {
+      std::move(reply).Run(Accepted());
+      return;
+    }
+    const gfx::Rect feed = view->GetViewBounds();
+    auto origin = base::DictValue()
+        .Set("x", source->screen_bounds.x() - feed.x())
+        .Set("y", source->screen_bounds.y() - feed.y())
+        .Set("width", source->screen_bounds.width())
+        .Set("height", source->screen_bounds.height())
+        .Set("viewportWidth", feed.width())
+        .Set("viewportHeight", feed.height())
+        .Set("jpeg", std::move(source->jpeg_base64));
+    std::move(reply).Run(Accepted().Set("origin", std::move(origin)));
+    return;
+  }
+#endif
   if (IsCandidate(render_frame_host()) && method == "dropLite.pageSnapshot" &&
       args.empty()) {
     RequestPageSnapshot(std::move(reply));
