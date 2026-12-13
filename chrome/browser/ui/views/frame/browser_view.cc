@@ -192,6 +192,7 @@
 #include "chrome/browser/magican/everyday_magic/em_tab_helper.h"
 #include "chrome/browser/ui/read_anything/read_anything_entry_point_controller.h"
 #include "chrome/browser/ui/views/frame/composer_bar_view.h"
+#include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 #include "chrome/browser/ui/views/frame/magican_selection_controls.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
@@ -1327,6 +1328,17 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
     notifiers_ = AddChildView(
         std::make_unique<magican::MagicanNotifiersView>(
             GetProfile(), profile_publishers_allowed));
+    notifiers_excerpt_subscription_ =
+        magican::menus::ObserveContextualAssistExcerptSaves(
+            base::BindRepeating(
+                [](base::WeakPtr<BrowserView> view, content::WebContents* source,
+                   int32_t tab_id, const std::string& excerpt_id) {
+                  if (view && view->notifiers_ && source &&
+                      view->GetActiveWebContents() == source) {
+                    view->notifiers_->NotifyExcerptSaved(excerpt_id, tab_id);
+                  }
+                },
+                weak_ptr_factory_.GetWeakPtr()));
     notifiers_->SetEarControls(
         base::BindRepeating(
             [](base::WeakPtr<BrowserView> view,
@@ -1669,6 +1681,7 @@ BrowserView::~BrowserView() {
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   notifiers_capture_subscription_ = {};
+  notifiers_excerpt_subscription_ = {};
   notifiers_ = nullptr;
   composer_split_motion_.reset();
   composer_floor_slot_ = nullptr;

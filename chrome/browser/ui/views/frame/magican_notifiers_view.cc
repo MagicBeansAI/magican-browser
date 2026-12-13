@@ -152,6 +152,9 @@ class NotifiersDocument
         &NotifiersDocument::NotifyGeometry, base::Unretained(this)));
     command_subscription_ = view_->ObserveCommands(base::BindRepeating(
         &NotifiersDocument::NotifyCommand, base::Unretained(this)));
+    excerpt_save_subscription_ =
+        view_->ObserveExcerptSaves(base::BindRepeating(
+            &NotifiersDocument::NotifyExcerptSaved, base::Unretained(this)));
     NotifyGeometry();
   }
 
@@ -221,10 +224,19 @@ class NotifiersDocument
     }
   }
 
+  void NotifyExcerptSaved(const std::string& excerpt_id,
+                          int32_t source_tab,
+                          uint32_t revision) {
+    if (client_.is_bound() && IsCurrent()) {
+      client_->OnExcerptSaved(excerpt_id, source_tab, revision);
+    }
+  }
+
   const base::WeakPtr<MagicanNotifiersView> view_;
   mojo::Remote<mojom::NotifiersClient> client_;
   base::CallbackListSubscription geometry_subscription_;
   base::CallbackListSubscription command_subscription_;
+  base::CallbackListSubscription excerpt_save_subscription_;
 };
 
 }  // namespace
@@ -482,6 +494,27 @@ bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
     return_focus_.SetView(nullptr);
   }
   return true;
+}
+
+base::CallbackListSubscription MagicanNotifiersView::ObserveExcerptSaves(
+    base::RepeatingCallback<void(const std::string&, int32_t, uint32_t)> cb) {
+  return excerpt_save_observers_.Add(std::move(cb));
+}
+
+void MagicanNotifiersView::NotifyExcerptSaved(const std::string& excerpt_id,
+                                             int32_t source_tab) {
+  if (!IsDrawn() || presentation_ || !profile_publishers_allowed() ||
+      excerpt_save_observers_.empty() ||
+      std::ranges::find(recent_excerpt_saves_, excerpt_id) !=
+          recent_excerpt_saves_.end()) {
+    return;
+  }
+  constexpr size_t kMaxRecentExcerptSaves = 32;
+  if (recent_excerpt_saves_.size() >= kMaxRecentExcerptSaves) {
+    recent_excerpt_saves_.pop_front();
+  }
+  recent_excerpt_saves_.push_back(excerpt_id);
+  excerpt_save_observers_.Notify(excerpt_id, source_tab, revision_);
 }
 
 bool MagicanNotifiersView::CanBind(
