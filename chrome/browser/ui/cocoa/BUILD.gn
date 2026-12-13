@@ -7,6 +7,7 @@ import("//chrome/browser/buildflags.gni")
 assert(is_mac)
 
 source_set("cocoa") {
+  frameworks = [ "QuartzCore.framework" ]
   public = [
     "accelerators_cocoa.h",
     "applescript/apple_event_util.h",
