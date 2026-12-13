@@ -11,6 +11,7 @@
 #include "base/callback_list.h"
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/magican/startup/vibedev_navigation_transition.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -265,12 +266,20 @@ GURL VibeDevStudioDestination(const GURL& studio,
   }
   const GURL target = net::AppendOrReplaceQueryParameter(studio, "task", task);
   if (!request_id.empty()) {
-    return net::AppendOrReplaceQueryParameter(target, "diff", request_id);
+    const GURL diff =
+        net::AppendOrReplaceQueryParameter(target, "diff", request_id);
+    // A repeated click in the packaged bar is a fresh landing in the same
+    // pinned tab, even when the project, run and change set are unchanged.
+    return net::AppendOrReplaceQueryParameter(
+        diff, "n", base::UnguessableToken::Create().ToString());
   }
   std::string previous_diff;
-  return net::GetValueForKeyInQuery(target, "diff", &previous_diff)
-             ? net::AppendOrReplaceQueryParameter(target, "diff", std::nullopt)
-             : target;
+  if (!net::GetValueForKeyInQuery(target, "diff", &previous_diff)) {
+    return target;
+  }
+  const GURL cleared =
+      net::AppendOrReplaceQueryParameter(target, "diff", std::nullopt);
+  return net::AppendOrReplaceQueryParameter(cleared, "n", std::nullopt);
 }
 
 void BindVerifiedVibeDevTab(content::WebContents& contents,
