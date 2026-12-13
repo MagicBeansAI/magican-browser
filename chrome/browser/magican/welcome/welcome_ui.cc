@@ -1703,13 +1703,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   std::optional<sync::SyncKey> verified_paired_key_;
   base::WeakPtr<Profile> staged_bookmark_profile_;
   base::OneShotTimer paired_bookmark_deadline_;
-  base::WeakPtrFactory<WelcomeMessageHandler> paired_bookmark_weak_factory_{
-      this};
   scoped_refptr<startup::CustodyLiveness> permission_document_ =
       base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
   std::unique_ptr<WelcomeSpeech> speech_;
   std::unique_ptr<theme::ProfileAppearanceObservation> appearance_observation_;
+  // Invalidate both callback families before destroying the state they use.
   base::WeakPtrFactory<WelcomeMessageHandler> weak_factory_{this};
+  base::WeakPtrFactory<WelcomeMessageHandler> paired_bookmark_weak_factory_{
+      this};
 };
 
 WelcomeMessageHandler::WelcomeMessageHandler() = default;
