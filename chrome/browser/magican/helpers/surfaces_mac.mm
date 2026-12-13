@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/helpers/surfaces_mac.h"
 
+#include "chrome/browser/magican/helpers/coach_card_hit.h"
 #include "chrome/browser/magican/helpers/helper_appearance.h"
 
 #import <AppKit/AppKit.h>
@@ -595,6 +596,10 @@ void NoteAssistMenuOpen(bool open);
 - (void)failNavigation;
 - (void)dispose;
 - (void)setBlackboard:(BOOL)blackboard;
+- (void)setCoachCardRect:(NSDictionary*)args;
+- (void)updateCoachHit;
+- (void)startCoachHitTimer;
+- (void)stopCoachHitTimer;
 - (void)sendEvent:(NSString*)event payload:(id)payload;
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload;
 - (BOOL)drawBatch:(const base::DictValue&)batch;
@@ -726,6 +731,9 @@ void NoteAssistMenuOpen(bool open);
   base::DictValue _selection;
   magican::helpers::SurfaceStateCallback _emitState;
   NSUInteger _blackboardGeneration;
+  BOOL _coachCardActive;
+  magican::helpers::CoachPageRect _coachPageRect;
+  dispatch_source_t _coachHitTimer;
 }
 
 - (void)setEventEmitter:
@@ -1292,7 +1300,7 @@ void NoteAssistMenuOpen(bool open);
   }
   NSString* face = @"orb";
   if (resting_face && (*resting_face == "chat" || *resting_face == "globe" ||
-                       *resting_face == "tutor")) {
+                       *resting_face == "tutor" || *resting_face == "orb")) {
     face = base::SysUTF8ToNSString(*resting_face);
   }
   NSDictionary* state = @{
@@ -1394,6 +1402,80 @@ void NoteAssistMenuOpen(bool open);
   return YES;
 }
 
+- (void)stopCoachHitTimer {
+  if (!_coachHitTimer) {
+    return;
+  }
+  dispatch_source_cancel(_coachHitTimer);
+  _coachHitTimer = nil;
+}
+
+- (void)startCoachHitTimer {
+  if (_coachHitTimer || _disposed) {
+    return;
+  }
+  _coachHitTimer =
+      dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                             dispatch_get_main_queue());
+  dispatch_source_set_timer(_coachHitTimer, dispatch_time(DISPATCH_TIME_NOW, 0),
+                            NSEC_PER_SEC / 30, NSEC_PER_MSEC);
+  __weak MagicanDesktopSurface* weak_surface = self;
+  dispatch_source_set_event_handler(_coachHitTimer, ^{
+    MagicanDesktopSurface* surface = weak_surface;
+    if (surface && !surface->_disposed) {
+      [surface updateCoachHit];
+    }
+  });
+  dispatch_resume(_coachHitTimer);
+}
+
+- (void)setCoachCardRect:(NSDictionary*)args {
+  if (_spec->kind != Kind::kDraw || _disposed) {
+    return;
+  }
+  NSNumber* x = FiniteNumber(args[@"x"]);
+  NSNumber* y = FiniteNumber(args[@"y"]);
+  NSNumber* width = FiniteNumber(args[@"width"]);
+  NSNumber* height = FiniteNumber(args[@"height"]);
+  magican::helpers::CoachPageRect page;
+  if (x && y && width && height) {
+    page.x = x.doubleValue;
+    page.y = y.doubleValue;
+    page.width = width.doubleValue;
+    page.height = height.doubleValue;
+  }
+  if (!magican::helpers::CoachPageRectUsable(page)) {
+    _coachCardActive = NO;
+    [self stopCoachHitTimer];
+    [self updateCoachHit];
+    return;
+  }
+  _coachPageRect = page;
+  _coachCardActive = YES;
+  [self startCoachHitTimer];
+  [self updateCoachHit];
+}
+
+- (void)updateCoachHit {
+  if (_spec->kind != Kind::kDraw || _disposed || !_panel) {
+    return;
+  }
+  if (_blackboard) {
+    _panel.ignoresMouseEvents = NO;
+    return;
+  }
+  if (!_coachCardActive || !_wantsVisible) {
+    _panel.ignoresMouseEvents = YES;
+    return;
+  }
+  const NSPoint screen = NSEvent.mouseLocation;
+  const NSPoint window_point = [_panel convertPointFromScreen:screen];
+  const NSPoint view_point = [_view convertPoint:window_point fromView:nil];
+  const bool inside = magican::helpers::CoachCardContainsPoint(
+      _coachPageRect, view_point.x, view_point.y);
+  _panel.ignoresMouseEvents = !inside;
+}
+
 - (void)show {
   if (!_browserPresented) {
     return;
@@ -1424,6 +1506,7 @@ void NoteAssistMenuOpen(bool open);
     [_panel orderFrontRegardless];
   }
   [self setSurfaceState:@"visible"];
+  [self updateCoachHit];
 }
 
 - (void)hide {
@@ -1527,6 +1610,7 @@ void NoteAssistMenuOpen(bool open);
     _notchRunsExpiry = nil;
   }
   _disposed = YES;
+  [self stopCoachHitTimer];
   if (_orbMouseMonitor) {
     [NSEvent removeMonitor:_orbMouseMonitor];
     _orbMouseMonitor = nil;
@@ -1592,6 +1676,7 @@ void NoteAssistMenuOpen(bool open);
   } else {
     [self stopTakingKeys];
   }
+  [self updateCoachHit];
 }
 
 - (void)screenParametersChanged:(NSNotification*)notification {
@@ -2320,6 +2405,10 @@ void NoteAssistMenuOpen(bool open);
       }
       break;
     case Kind::kDraw:
+      if ([command isEqualToString:@"set_coach_card_rect"]) {
+        [self setCoachCardRect:args];
+        return NSNull.null;
+      }
       if ([command isEqualToString:@"set_tutor_audio_focus"]) {
         NSNumber* active = ReadBoolean(args[@"active"]);
         NSString* owner = self.drawOwner;

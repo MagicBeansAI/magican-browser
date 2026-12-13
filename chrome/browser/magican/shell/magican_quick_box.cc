@@ -1090,35 +1090,32 @@ void MagicanQuickBox::PublishComposerVoice(
   using Face = mojom::ComposerPanelFace;
   const char* face = resting_face == Face::kGlobe   ? "globe"
                      : resting_face == Face::kTutor ? "tutor"
+                     : resting_face == Face::kOrb   ? "orb"
                                                     : "chat";
   helpers::SetOrbComposerVoice(dictate, active, speaking, face);
 #endif
 }
 
-#if BUILDFLAG(IS_MAC)
-namespace {
-
-base::TimeDelta ComposerAnimationDuration(mojom::ComposerMotion mode) {
-  if (mode == mojom::ComposerMotion::kStill ||
-      ComposerPanelPrefersReducedMotion()) {
+// static
+base::TimeDelta MagicanQuickBox::ComposerSettleDuration(
+    mojom::ComposerMotion level,
+    bool reduced_motion) {
+  if (level == mojom::ComposerMotion::kStill || reduced_motion) {
     return base::TimeDelta();
   }
-  return mode == mojom::ComposerMotion::kCalm ? motion::v2::kComposerCalm
-                                              : motion::v2::kComposerFull;
+  return level == mojom::ComposerMotion::kCalm ? motion::v2::kComposerCalm
+                                               : motion::v2::kComposerFull;
 }
 
-}  // namespace
-#endif
-
-void MagicanQuickBox::AnimateComposer(bool opening) {
-#if BUILDFLAG(IS_MAC)
-  auto* frame = web_contents_ ? web_contents_->GetPrimaryMainFrame() : nullptr;
-  if (!IsSurfaceFrame(frame) || !frame->IsRenderFrameLive()) {
-    return;
-  }
-  const auto duration = ComposerAnimationDuration(composer_motion_);
+// static
+std::u16string MagicanQuickBox::ComposerSettleScript(bool opening,
+                                                     base::TimeDelta duration,
+                                                     int input_top) {
   // Keep the native bounds and the document's layout steady. Animate only
   // the admitted panel's presentation, including its transparent edges.
+  // No transform: the input row never moves or scales, so the caret and an
+  // IME composition's candidate window stay where the panel opened. The
+  // upper part (header, Quick chat) reveals upward from the input line.
   constexpr std::u16string_view kAnimation =
       uR"JS(
     ((opening, duration) => {
@@ -1126,21 +1123,19 @@ void MagicanQuickBox::AnimateComposer(bool opening) {
       const current = root.getAnimations().find(a => a.id === 'magican-composer-panel');
       if (!duration) {
         current?.cancel();
-        root.style.removeProperty('transform-origin');
         return;
       }
-      const expanded = {opacity: 1, transform: 'none'};
-      const tucked = {
-        opacity: 0,
-        transform: 'translateY(6px) scale(.94)',
-      };
+      const expanded = {opacity: 1, clipPath: 'inset(0px 0px 0px 0px)'};
+      const tucked = {opacity: 0, clipPath: 'inset(__TOP__px 0px 0px 0px)'};
       let first = opening ? tucked : expanded;
       if (current) {
         const style = getComputedStyle(root);
-        first = {opacity: style.opacity, transform: style.transform};
+        first = {
+          opacity: style.opacity,
+          clipPath: style.clipPath === 'none' ? expanded.clipPath : style.clipPath,
+        };
         current.cancel();
       }
-      root.style.transformOrigin = '50% __ANCHOR__px';
       const animation = root.animate([first, opening ? expanded : tucked], {
         duration,
         easing: '__EASING__',
@@ -1153,19 +1148,34 @@ void MagicanQuickBox::AnimateComposer(bool opening) {
   script.replace(script.find(u"__OPEN__"), 8, opening ? u"true" : u"false");
   script.replace(script.find(u"__DURATION__"), 12,
                  base::NumberToString16(duration.InMilliseconds()));
-  script.replace(script.find(u"__EASING__"), 10,
-                 motion::v2::kSettleCss);
+  script.replace(script.find(u"__EASING__"), 10, motion::v2::kSettleCss);
+  script.replace(script.find(u"__TOP__"), 7,
+                 base::NumberToString16(std::max(0, input_top)));
+  return script;
+}
+
+void MagicanQuickBox::AnimateComposer(bool opening) {
+#if BUILDFLAG(IS_MAC)
+  auto* frame = web_contents_ ? web_contents_->GetPrimaryMainFrame() : nullptr;
+  if (!IsSurfaceFrame(frame) || !frame->IsRenderFrameLive()) {
+    return;
+  }
   const auto y =
       std::min(composer_above_, static_cast<int>(GetComposerRoom()->above));
-  script.replace(script.find(u"__ANCHOR__"), 10, base::NumberToString16(y));
-  frame->ExecuteJavaScriptInIsolatedWorld(script, {},
-                                          ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      ComposerSettleScript(
+          opening,
+          ComposerSettleDuration(composer_motion_,
+                                 ComposerPanelPrefersReducedMotion()),
+          y),
+      {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
 #endif
 }
 
 void MagicanQuickBox::DismissComposer() {
 #if BUILDFLAG(IS_MAC)
-  const auto duration = ComposerAnimationDuration(composer_motion_);
+  const auto duration = ComposerSettleDuration(
+      composer_motion_, ComposerPanelPrefersReducedMotion());
   if (composer_mode_ && IsShowing() && !duration.is_zero()) {
     if (!composer_dismiss_timer_.IsRunning()) {
       composer_pointer_timer_.Stop();

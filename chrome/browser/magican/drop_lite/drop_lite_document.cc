@@ -164,6 +164,9 @@ void DropLiteDocument::SetActive(bool active) {
 
 void DropLiteDocument::Disconnect() {
   const bool was_active = std::exchange(active_, false);
+#if BUILDFLAG(IS_MAC)
+  composer_mic_floor_ = {};
+#endif
   tab_deactivation_subscription_ = {};
   Interrupt();
   events_.clear();

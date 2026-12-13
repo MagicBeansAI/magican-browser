@@ -46,6 +46,7 @@ source_set("composer") {
   ]
   if (is_mac) {
     deps += [
+      "//chrome/browser/magican/drop_lite",
       "//chrome/browser/magican/runtime",
       "//chrome/browser/magican/settings_ui:vibedev_project_tabs",
       "//chrome/browser/magican/startup",

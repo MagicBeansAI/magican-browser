@@ -104,6 +104,7 @@ if (is_mac || is_linux) {
     deps = [
       ":palette",
       ":preview",
+      "//chrome/browser/performance_manager/public/user_tuning",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/themes",
       "//chrome/common",

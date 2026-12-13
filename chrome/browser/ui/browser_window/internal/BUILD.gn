@@ -166,6 +166,7 @@ source_set("internal") {
       "//chrome/browser/ui/webui_browser",
       "//chrome/browser/ui/window_feature_controller",
       "//chrome/browser/ui/window_metadata",
+      "//chrome/common:magican_features",
       "//chrome/browser/ui/zoom:browser_window_zoom_observer",
       "//components/breadcrumbs/core:status",
       "//components/collaboration/public",

@@ -129,6 +129,9 @@ class TabView : public views::View,
   TabIcon* GetTabIconForTesting() { return icon_; }
   void SetDataForTesting(const tabs::TabData& data);
   const views::View* GetForeignAutomationMarkerForTesting() const;
+  const magican::wheel::WheelChipView* GetWheelChipForTesting() const {
+    return wheel_chip_;
+  }
 
   // HoverCardAnchorTarget:
   bool NeedsToShowThumbnail() const override;

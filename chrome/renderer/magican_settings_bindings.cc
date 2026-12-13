@@ -58,9 +58,16 @@ constexpr char kCreateBridge[] = R"js(
       });
     }
     const vibeTerminalFocus = focused => invoke('vibeTerminalFocus', {focused});
-    if (terminalOnly) return Object.freeze({vibeTerminalFocus});
+    const readVibeDevLocalPreview =
+        project => invoke('readVibeDevLocalPreview', {project});
+    if (terminalOnly) {
+      return Object.freeze({vibeTerminalFocus, readVibeDevLocalPreview});
+    }
     function withStartup(host) {
-      if (terminalHost) host.vibeTerminalFocus = vibeTerminalFocus;
+      if (terminalHost) {
+        host.vibeTerminalFocus = vibeTerminalFocus;
+        host.readVibeDevLocalPreview = readVibeDevLocalPreview;
+      }
       if (authRetirement) host.authRetirement = authRetirement;
       if (feedFirst) host.feedFirst = feedFirst;
       if (welcomeCandidate) host.openSetupWindow = () => invoke('openSetupWindow', {});
@@ -69,8 +76,12 @@ constexpr char kCreateBridge[] = R"js(
           invoke('focusBar', context).then(reply => reply.ok === true);
         host.feedQuickStart = mode =>
           invoke('feedQuickStart', {mode}).then(reply => reply.ok === true);
-        host.feedOpenDraft = text =>
-          invoke('feedOpenDraft', {text}).then(reply => reply.ok === true);
+        host.feedOpenDraft = (text, mode = 'do') =>
+          invoke('feedOpenDraft', {text, mode}).then(reply => reply.ok === true);
+        // Its presence explicitly admits mode-aware drafts. Older hosts have
+        // only the one-argument Do path and must refuse a Teach handoff.
+        host.feedOpenDraftWithMode = (text, mode) =>
+          invoke('feedOpenDraft', {text, mode}).then(reply => reply.ok === true);
         host.feedComposeRequest = () =>
           invoke('feedComposeRequest', {}).then(reply => reply.ok === true);
       }

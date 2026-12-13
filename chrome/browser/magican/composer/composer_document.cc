@@ -110,6 +110,7 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
 #include "chrome/browser/magican/startup/startup_session.h"
@@ -588,6 +589,14 @@ class ComposerDocument final
                           SetThreadTabFollowCallback reply) override;
   void ReleaseThreadTab(const std::string& id) override;
   void ReadPageContext(ReadPageContextCallback reply) override;
+  void ReportDropMicMounted(const std::string& tab_revision,
+                            bool mounted) override;
+  void ToggleDropMic(const std::string& tab_revision,
+                     ToggleDropMicCallback reply) override;
+#if BUILDFLAG(IS_MAC)
+  drop_lite::DropLiteDocument* ActiveDropMic();
+  void ReleaseDropMic();
+#endif
   void CaptureTabView(const std::string& tab_revision,
                       CaptureTabViewCallback reply) override;
   void ArmSelection(const std::string& tab_revision,
@@ -825,6 +834,10 @@ class ComposerDocument final
   FloorConversationSourceObserver floor_source_{
       base::BindRepeating(&ComposerDocument::ResolveFeedConversation,
                           base::Unretained(this), false)};
+#if BUILDFLAG(IS_MAC)
+  base::WeakPtr<drop_lite::DropLiteDocument> mounted_drop_mic_;
+  base::CallbackListSubscription drop_mic_subscription_;
+#endif
   base::WeakPtrFactory<ComposerDocument> weak_factory_{this};
 };
 
@@ -1013,6 +1026,19 @@ void ComposerDocument::SetClient(
   }
   no_ai_subscription_ = ObserveNoAiTabChanges(base::BindRepeating(
       &ComposerDocument::OnNoAiChanged, weak_factory_.GetWeakPtr()));
+#if BUILDFLAG(IS_MAC)
+  if (!session->IsPanel()) {
+    drop_mic_subscription_ = drop_lite::DropLiteDocument::Observe(
+        base::BindRepeating(
+            [](base::WeakPtr<ComposerDocument> doc,
+               content::WebContents* changed) {
+              if (doc && doc->ActiveTab() == changed) {
+                doc->PublishState();
+              }
+            },
+            weak_factory_.GetWeakPtr()));
+  }
+#endif
   dock_pref_.Init(GetProfile()->GetPrefs());
   dock_pref_.Add(prefs::kMagicanComposerAtTop,
                  base::BindRepeating(&ComposerDocument::PublishState,
@@ -1027,6 +1053,8 @@ void ComposerDocument::SetClient(
 
 void ComposerDocument::DisconnectClient() {
 #if BUILDFLAG(IS_MAC)
+  drop_mic_subscription_ = {};
+  ReleaseDropMic();
   RevokeRecoveryTicket();
 #endif
   ResolveFeedConversation(false);
@@ -1166,6 +1194,14 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
     committed_app_url =
         chrome::PublicMagicanAppUrl(frame->GetLastCommittedURL()).spec();
   }
+  bool drop_mic_available = false;
+  bool drop_mic_recording = false;
+#if BUILDFLAG(IS_MAC)
+  if (auto* mic = ActiveDropMic()) {
+    drop_mic_available = true;
+    drop_mic_recording = mic->capturing();
+  }
+#endif
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
       SecurityFor(*tab),
@@ -1192,7 +1228,7 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       panel_room && panel_room->opens_above, std::move(committed_app_url),
       !session->IsPanel() && CanSharePageContext(*tab) &&
           CanCaptureThreadBinding(*tab),
-      ReadModePolicy(*tab));
+      ReadModePolicy(*tab), drop_mic_available, drop_mic_recording);
 }
 
 void ComposerDocument::CaptureThreadTab(bool follow,
@@ -1344,6 +1380,59 @@ bool ComposerDocument::MatchesPanelContextAuthority(
   auto* session = CurrentSession();
   return session && (!BUILDFLAG(IS_MAC) || !session->IsPanel() ||
                      (authority && authority == PanelContextAuthority()));
+}
+
+#if BUILDFLAG(IS_MAC)
+drop_lite::DropLiteDocument* ComposerDocument::ActiveDropMic() {
+  auto* session = CurrentSession();
+  auto* tab = ActiveTab();
+  if (!session || session->IsPanel() || !tab || !mode_seen_ ||
+      mode_ != mojom::ComposerMode::kGo || pending_mode_navigation_ ||
+      tab->GetController().GetPendingEntry()) {
+    return nullptr;
+  }
+  return drop_lite::DropLiteDocument::ActiveFor(tab);
+}
+
+void ComposerDocument::ReleaseDropMic() {
+  if (auto mic = std::exchange(mounted_drop_mic_, {})) {
+    mic->SetComposerMicMounted(render_frame_host(), false);
+  }
+}
+#endif
+
+void ComposerDocument::ReportDropMicMounted(const std::string& tab_revision,
+                                            bool mounted) {
+#if BUILDFLAG(IS_MAC)
+  if (tab_revision != tab_revision_.ToString()) {
+    return;
+  }
+  auto* mic = mounted ? ActiveDropMic() : nullptr;
+  if (mic == mounted_drop_mic_.get()) {
+    return;
+  }
+  ReleaseDropMic();
+  if (mic) {
+    mounted_drop_mic_ = mic->GetWeakPtr();
+    mic->SetComposerMicMounted(render_frame_host(), true);
+  }
+#endif
+}
+
+void ComposerDocument::ToggleDropMic(const std::string& tab_revision,
+                                     ToggleDropMicCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  if (tab_revision == tab_revision_.ToString() && HasUserAction()) {
+    auto* mic = ActiveDropMic();
+    if (mic && mic == mounted_drop_mic_.get() &&
+        render_frame_host().ConsumeTransientUserActivation()) {
+      mic->ToggleMicrophone();
+      std::move(reply).Run(true);
+      return;
+    }
+  }
+#endif
+  std::move(reply).Run(false);
 }
 
 void ComposerDocument::ReadPageContext(ReadPageContextCallback reply) {
@@ -1548,6 +1637,11 @@ void ComposerDocument::GetState(GetStateCallback reply) {
 void ComposerDocument::PublishState() {
   if (CurrentSession()) {
     ApplyModePolicy();
+#if BUILDFLAG(IS_MAC)
+    if (mounted_drop_mic_ && mounted_drop_mic_.get() != ActiveDropMic()) {
+      ReleaseDropMic();
+    }
+#endif
     client_->OnTabState(ReadState());
     UpdateGoChrome();
     PublishToolbarMode();
@@ -2384,15 +2478,24 @@ void ComposerDocument::SetMode(
   if (first_mode) {
     session->ready.Run(true);
   }
-  if (mode_ != mode) {
+  const bool changed_mode = mode_ != mode;
+  if (changed_mode) {
     EndGoEdit();
     mode_ = mode;
 #if BUILDFLAG(IS_MAC)
     ++dev_studio_mode_revision_;
+    if (mode_ != mojom::ComposerMode::kGo) {
+      ReleaseDropMic();
+    }
 #endif
     UpdateGoChrome(true);
   }
   motion_ = motion;
+#if BUILDFLAG(IS_MAC)
+  if ((first_mode || changed_mode) && ActiveDropMic()) {
+    client_->OnTabState(ReadState());
+  }
+#endif
   if (session->panel_mode) {
     session->panel_mode.Run(mode, motion);
   }
@@ -3141,15 +3244,22 @@ void OpenFeedQuickStart(content::RenderFrameHost& source,
 
 void OpenFeedDraft(content::RenderFrameHost& source,
                    const std::string& text,
+                   const std::string& mode,
                    base::OnceCallback<void(bool)> reply) {
   constexpr size_t kMaxDraftBytes = 8 * 1024;
-  if (text.empty() || text.size() > kMaxDraftBytes ||
+  std::optional<mojom::ComposerMode> starter;
+  if (mode == "do") {
+    starter = mojom::ComposerMode::kDo;
+  } else if (mode == "teach") {
+    starter = mojom::ComposerMode::kTeach;
+  }
+  if (!starter || text.empty() || text.size() > kMaxDraftBytes ||
       text.find('\0') != std::string::npos || !base::IsStringUTF8(text) ||
       base::TrimWhitespace(base::UTF8ToUTF16(text), base::TRIM_ALL).empty()) {
     std::move(reply).Run(false);
     return;
   }
-  RequestFeedStarter(source, {mojom::ComposerMode::kDo, text}, /*blank=*/false,
+  RequestFeedStarter(source, {*starter, text}, /*blank=*/false,
                      std::move(reply));
 }
 

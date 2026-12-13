@@ -78,6 +78,7 @@
 #include "chrome/browser/ui/views/location_bar/location_bar_util.h"
 #include "chrome/browser/ui/views/location_bar/location_icon_state_helper.h"
 #include "chrome/browser/ui/views/location_bar/location_icon_view.h"
+#include "chrome/browser/ui/views/location_bar/magican_link_view.h"
 #include "chrome/browser/ui/views/location_bar/omnibox_popup_file_selector.h"
 #include "chrome/browser/ui/views/location_bar/selected_keyword_view.h"
 #include "chrome/browser/ui/views/page_action/page_action_view.h"
@@ -942,7 +943,8 @@ void LocationBarView::SetComposerLinkNavigation(views::View* back,
   composer_back_ = back;
   composer_forward_ = forward;
   composer_reload_ = reload;
-  InvalidateLayout();
+  // The Link view's minimum width counts these buttons.
+  PreferredSizeChanged();
 }
 
 class LocationBarView::ComposerIdentityButton : public views::Button {
@@ -1047,23 +1049,47 @@ END_METADATA
 
 namespace {
 
-std::pair<std::u16string_view, std::u16string_view> SplitComposerAddress(
-    std::u16string_view display) {
-  if (display.starts_with(u"https://")) {
-    display.remove_prefix(8);
-  } else if (display.starts_with(u"http://")) {
-    display.remove_prefix(7);
-  }
-  const size_t scheme = display.find(u"://");
-  const size_t host_end =
-      display.find_first_of(u"/?#", scheme == display.npos ? 0 : scheme + 3);
-  if (host_end == display.npos || host_end == 0) {
-    return {display, {}};
-  }
-  return {display.substr(0, host_end), display.substr(host_end)};
-}
+// The Link view capsule's clearance from each end of the location bar.
+constexpr int kComposerCapsuleEdge = 8;
 
 }  // namespace
+
+std::vector<std::pair<views::View*, magican::LinkViewGroup>>
+LocationBarView::ComposerLinkViewControls() const {
+  using magican::LinkViewGroup;
+  std::vector<std::pair<views::View*, LinkViewGroup>> controls{
+      {composer_back_.get(), LinkViewGroup::kNavigation},
+      {composer_forward_.get(), LinkViewGroup::kNavigation},
+      {composer_reload_.get(), LinkViewGroup::kNavigation},
+      {location_icon_view_.get(), LinkViewGroup::kPage},
+      {composer_identity_.get(), LinkViewGroup::kPage}};
+  if (permission_dashboard_view_->GetVisible() && !ShouldShowKeywordBubble()) {
+    controls.emplace_back(permission_dashboard_view_.get(),
+                          LinkViewGroup::kActions);
+  }
+  for (ContentSettingImageView* view : content_setting_views_) {
+    controls.emplace_back(view, LinkViewGroup::kActions);
+  }
+  controls.emplace_back(page_action_container_.get(), LinkViewGroup::kActions);
+  controls.emplace_back(composer_share_.get(), LinkViewGroup::kActions);
+  std::erase_if(controls, [](const auto& control) {
+    return !control.first || !control.first->GetVisible();
+  });
+  return controls;
+}
+
+std::vector<magican::LinkViewControl> LocationBarView::ComposerLinkViewWidths(
+    const std::vector<std::pair<views::View*, magican::LinkViewGroup>>&
+        controls) const {
+  std::vector<magican::LinkViewControl> widths;
+  widths.reserve(controls.size());
+  for (const auto& [view, group] : controls) {
+    const bool is_address = view == composer_identity_.get();
+    widths.push_back(
+        {group, is_address ? 0 : view->GetPreferredSize().width(), is_address});
+  }
+  return widths;
+}
 
 void LocationBarView::SetComposerTopRow(
     bool identity,
@@ -1171,6 +1197,10 @@ void LocationBarView::SetComposerTopRow(
   if (composer_glance_) {
     composer_glance_->SetVisible(glance);
   }
+  if (had_identity != identity) {
+    // GetMinimumSize() reserves the Link view only while it shows.
+    PreferredSizeChanged();
+  }
 }
 
 void LocationBarView::SetComposerPageAxis(std::optional<int> screen_x) {
@@ -1206,7 +1236,7 @@ std::u16string LocationBarView::ComposerTopRowHost() const {
     return std::u16string(composer_identity_->DisplayedHost());
   }
   const auto address = GetLocationBarModel()->GetURLForDisplay();
-  return std::u16string(SplitComposerAddress(address).first);
+  return std::u16string(magican::SplitLinkViewAddress(address).host);
 }
 
 void LocationBarView::Revert() {
@@ -1323,6 +1353,15 @@ gfx::Size LocationBarView::GetMinimumSize() const {
   // indicators and a large security chip vs. just the location text).
   int alt_width = leading_width + padding + trailing_width;
   int width = inset_width + std::max(omnibox_width, alt_width);
+  if (composer_active_ && composer_identity_ &&
+      composer_identity_->GetVisible()) {
+    // The Link view keeps every control and room for the host, so the
+    // toolbar shrinks its other items before it clips one of the page's.
+    width = std::max(width,
+                     magican::LinkViewMinimumWidth(
+                         ComposerLinkViewWidths(ComposerLinkViewControls())) +
+                         2 * kComposerCapsuleEdge);
+  }
 
   return gfx::Size(width, height);
 }
@@ -1354,6 +1393,8 @@ gfx::Size LocationBarView::CalculatePreferredSize(
   if (base::FeatureList::IsEnabled(features::kOmniboxResizingPrioritization)) {
     preferred_width = std::max(preferred_width, min_width + omnibox_min_width);
   }
+  // Only the Link view's minimum can exceed the sum above.
+  preferred_width = std::max(preferred_width, min_width);
 
   return gfx::Size(preferred_width, height);
 }
@@ -1503,6 +1544,11 @@ void LocationBarView::Layout(PassKey) {
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (drop_lite_chip_) {
+#if BUILDFLAG(IS_MAC)
+    auto* drop = magican::drop_lite::DropLiteDocument::ActiveFor(GetWebContents());
+    drop_lite_mic_->SetVisible(
+        drop && (!composer_active_ || !drop->ComposerMicMounted()));
+#endif
     drop_lite_chip_->SetVisible(IsDropLite() && !ShouldShowKeywordBubble());
     if (drop_lite_chip_->GetVisible()) {
       leading_decorations.AddDecoration(
@@ -1642,77 +1688,45 @@ void LocationBarView::Layout(PassKey) {
     capsule_space.set_x(location_bounds.x());
     capsule_space.set_width(location_bounds.width());
   }
-  capsule_space.Inset(gfx::Insets::VH(0, std::min(8, width() / 2)));
+  capsule_space.Inset(gfx::Insets::VH(
+      0, std::min(kComposerCapsuleEdge, capsule_space.width() / 2)));
   const int page_axis =
       composer_page_axis_.value_or(capsule_space.CenterPoint().x());
-  const auto layout_capsule = [&](int preferred_width, int minimum_width) {
-    const int axis =
-        std::clamp(page_axis, capsule_space.x(), capsule_space.right());
-    const int symmetric_room =
-        2 * std::min(axis - capsule_space.x(), capsule_space.right() - axis);
-    const int capsule_width = std::min(
-        capsule_space.width(),
-        std::max(std::min(preferred_width, symmetric_room), minimum_width));
-    const int capsule_height = std::min(34, capsule_space.height());
-    const int x = std::clamp(axis - capsule_width / 2, capsule_space.x(),
-                             capsule_space.right() - capsule_width);
+  const int capsule_height = std::min(34, capsule_space.height());
+  const int capsule_y = capsule_space.CenterPoint().y() - capsule_height / 2;
+  const auto set_capsule = [&](const magican::LinkViewSpan& span) {
     composer_capsule_bounds_ =
-        gfx::Rect(x, capsule_space.CenterPoint().y() - capsule_height / 2,
-                  capsule_width, capsule_height);
+        gfx::Rect(span.x, capsule_y, span.width, capsule_height);
     gfx::Rect content = composer_capsule_bounds_;
     content.Inset(gfx::Insets::VH(std::min(3, content.height() / 2),
                                   std::min(3, content.width() / 2)));
     return content;
   };
+  const auto layout_capsule = [&](int preferred_width, int minimum_width) {
+    return set_capsule(magican::PlaceLinkViewCapsule(
+        capsule_space.x(), capsule_space.width(), page_axis, preferred_width,
+        minimum_width));
+  };
+  const std::vector<int> previous_rules =
+      std::exchange(composer_link_rules_, {});
   if (showing_identity) {
     const auto address = GetLocationBarModel()->GetURLForDisplay();
-    const auto [host, path] = SplitComposerAddress(address);
+    const auto [host, path] = magican::SplitLinkViewAddress(address);
     composer_identity_->SetAddress(host, path,
                                    GetLocationBarModel()->GetURL());
-    std::vector<views::View*> controls{composer_back_.get(),
-                                       composer_forward_.get(),
-                                       composer_reload_.get(),
-                                       location_icon_view_.get(),
-                                       composer_identity_.get()};
-    if (show_overriding_permission_chip) {
-      controls.push_back(permission_dashboard_view_.get());
+    const auto controls = ComposerLinkViewControls();
+    const int host_width = composer_identity_->PreferredHostWidth();
+    const magican::LinkViewRow row = magican::PlanLinkViewRow(
+        capsule_space.x(), capsule_space.width(), page_axis,
+        ComposerLinkViewWidths(controls), host_width,
+        composer_identity_->GetPreferredSize().width() - host_width,
+        /*minimum_host_width=*/154);
+    const gfx::Rect content = set_capsule(row.capsule);
+    for (size_t i = 0; i < controls.size(); ++i) {
+      controls[i].first->SetBounds(row.controls[i].x, content.y(),
+                                   row.controls[i].width, content.height());
     }
-    for (ContentSettingImageView* view : content_setting_views_) {
-      controls.push_back(view);
-    }
-    controls.push_back(page_action_container_.get());
-    controls.push_back(composer_share_.get());
-    std::erase_if(controls, [](const views::View* view) {
-      return !view || !view->GetVisible();
-    });
-
-    constexpr int kGap = 4;
-    int adornment_width = kGap * (static_cast<int>(controls.size()) - 1);
-    for (const auto* view : controls) {
-      if (view != composer_identity_.get()) {
-        adornment_width += view->GetPreferredSize().width();
-      }
-    }
-    constexpr int kCapsuleInsets = 6;
-    constexpr int kPreferredMinimumAddressWidth = 154;
-    gfx::Rect bounds = layout_capsule(
-        adornment_width + composer_identity_->GetPreferredSize().width() +
-            kCapsuleInsets,
-        adornment_width +
-            std::min(composer_identity_->PreferredHostWidth(),
-                     kPreferredMinimumAddressWidth) +
-            kCapsuleInsets);
-    const int address_width = std::max(0, bounds.width() - adornment_width);
-    int x = bounds.x();
-    for (auto* view : controls) {
-      const int row_width = view == composer_identity_.get()
-                                ? address_width
-                                : view->GetPreferredSize().width();
-      view->SetBounds(x, bounds.y(),
-                      std::min(row_width, std::max(0, bounds.right() - x)),
-                      bounds.height());
-      x += row_width + kGap;
-    }
+    composer_link_rules_ = row.rules;
   }
   if (composer_glance_ && composer_glance_->GetVisible()) {
     auto* contents = GetWebContents();
@@ -1735,7 +1749,8 @@ void LocationBarView::Layout(PassKey) {
             : layout_capsule(
                   composer_page_title_->GetPreferredSize().width() + 30, 0));
   }
-  if (previous_capsule != composer_capsule_bounds_) {
+  if (previous_capsule != composer_capsule_bounds_ ||
+      previous_rules != composer_link_rules_) {
     SchedulePaint();
   }
 
@@ -2208,6 +2223,18 @@ void LocationBarView::OnPaintBackground(gfx::Canvas* canvas) {
   gfx::RectF stroke(composer_capsule_bounds_);
   stroke.Inset(0.5f);
   canvas->DrawRoundRect(stroke, std::max(0.0f, radius - 0.5f), flags);
+
+  // The Link view's 1px rules between its groups (composer-bar.css .mc-sep),
+  // mirrored like the controls they separate.
+  const int rule_inset = std::min(11, composer_capsule_bounds_.height() / 2);
+  const SkColor rule = colors->GetColor(kColorLocationBarBorder);
+  for (const int x : composer_link_rules_) {
+    canvas->FillRect(
+        gfx::Rect(GetMirroredXWithWidthInView(x, 1),
+                  composer_capsule_bounds_.y() + rule_inset, 1,
+                  composer_capsule_bounds_.height() - 2 * rule_inset),
+        rule);
+  }
 }
 
 void LocationBarView::RefreshBackground() {

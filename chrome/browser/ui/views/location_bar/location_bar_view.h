@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -26,6 +27,7 @@
 #include "chrome/browser/ui/page_action/page_action_icon_type.h"
 #include "chrome/browser/ui/views/location_bar/content_setting_image_view.h"
 #include "chrome/browser/ui/views/location_bar/location_icon_view.h"
+#include "chrome/browser/ui/views/location_bar/magican_link_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_presenter_delegate.h"
 #include "chrome/browser/ui/views/permissions/chip/chip_controller.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_controller.h"
@@ -389,6 +391,14 @@ class LocationBarView
   // Returns the amount of space required to the right of the omnibox text.
   int GetMinimumTrailingWidth() const;
 
+  // The Link view's visible controls in capsule order, with their groups, and
+  // their widths for magican::PlanLinkViewRow.
+  std::vector<std::pair<views::View*, magican::LinkViewGroup>>
+  ComposerLinkViewControls() const;
+  std::vector<magican::LinkViewControl> ComposerLinkViewWidths(
+      const std::vector<std::pair<views::View*, magican::LinkViewGroup>>&
+          controls) const;
+
   // The LocationBarView bounds, without the ends which have a border radius.
   // E.g., if the LocationBarView was 50dip long, and the border radius was 2,
   // this method would return a gfx::Rect with 46dip width.
@@ -702,6 +712,8 @@ class LocationBarView
   raw_ptr<views::Label> composer_page_title_ = nullptr;
   std::optional<int> composer_page_axis_;
   gfx::Rect composer_capsule_bounds_;
+  // x of each 1px rule between the Link view's groups.
+  std::vector<int> composer_link_rules_;
   content::WeakDocumentPtr composer_glance_target_;
   std::string composer_glance_url_;
   raw_ptr<views::LabelButton> composer_share_ = nullptr;

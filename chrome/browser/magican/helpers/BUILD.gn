@@ -270,6 +270,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "assist_bridge_unittest.cc",
+    "coach_card_hit_unittest.cc",
     "assist_target_unittest.cc",
     "assist_tap_unittest.cc",
     "desktop_duties_unittest.cc",

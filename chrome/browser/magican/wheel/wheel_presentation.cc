@@ -78,8 +78,14 @@ int ChipWidthFor(const std::u16string& text) {
          label;
 }
 
-int ChipWidthFor(WheelDriver driver) {
-  return ChipWidthFor(l10n_util::GetStringUTF16(DriverChipLabelId(driver)));
+std::u16string PurposeChipLabel(TabPurposeLabel purpose) {
+  switch (purpose) {
+    case TabPurposeLabel::kTeach:
+      return l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_TEACH);
+    case TabPurposeLabel::kThread:
+      return l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_THREAD);
+  }
+  NOTREACHED();
 }
 
 SkColor WithOpacity(SkColor color, float opacity) {
@@ -352,9 +358,9 @@ void WheelChipView::SetDriver(std::optional<WheelDriver> driver) {
   if (driver_ && driver && duration.is_positive()) {
     if (progress == kHandoffSteps || outgoing_bands_.empty()) {
       outgoing_bands_.assign(1, {*driver_, chip_width_, kHandoffSteps});
-      wipe_width_ = std::max({ChipWidthFor(WheelDriver::kYou),
-                              ChipWidthFor(WheelDriver::kMagican),
-                              ChipWidthFor(WheelDriver::kNeedsYou)});
+      wipe_width_ = std::max({WidthFor(WheelDriver::kYou),
+                              WidthFor(WheelDriver::kMagican),
+                              WidthFor(WheelDriver::kNeedsYou)});
     } else if (progress > 0) {
       // Freeze the pixels already revealed by the interrupted wipe. On the
       // next frame the new driver starts at the leading edge of this mix.
@@ -371,13 +377,41 @@ void WheelChipView::SetDriver(std::optional<WheelDriver> driver) {
     outgoing_bands_.clear();
   }
   driver_ = driver;
-  chip_width_ = driver_ ? ChipWidthFor(*driver_) : 0;
+  chip_width_ = driver_ ? WidthFor(*driver_) : 0;
   if (!outgoing_bands_.empty()) {
     handover_.SetDuration(duration);
     handover_.Start();
   }
   UpdateHalo();
   RepaintHost();
+}
+
+void WheelChipView::SetPurpose(std::optional<TabPurposeLabel> purpose) {
+  if (purpose == purpose_) {
+    return;
+  }
+  purpose_ = purpose;
+  // A purpose renames You and Magican, so their widths change. An outgoing
+  // band keeps the width it was measured with.
+  chip_width_ = driver_ ? WidthFor(*driver_) : 0;
+  if (!outgoing_bands_.empty()) {
+    wipe_width_ = std::max({wipe_width_, WidthFor(WheelDriver::kYou),
+                            WidthFor(WheelDriver::kMagican)});
+  }
+  if (parent()) {
+    parent()->InvalidateLayout();
+  }
+  RepaintHost();
+}
+
+std::u16string WheelChipView::GetLabelForTesting() const {
+  if (driver_) {
+    return LabelFor(*driver_);
+  }
+  if (recording_) {
+    return kRecordingLabel;
+  }
+  return purpose_ ? PurposeChipLabel(*purpose_) : std::u16string();
 }
 
 void WheelChipView::SetMotionLevel(motion::Level level) {
@@ -412,7 +446,7 @@ std::optional<gfx::Rect> WheelChipView::PlaceAfterTitle(
     int host_height,
     int title_left,
     int& title_right) const {
-  if ((!driver_ && !recording_) || host_width < kMinTabWidth ||
+  if ((!driver_ && !recording_ && !purpose_) || host_width < kMinTabWidth ||
       host_height < kChipHeight) {
     return std::nullopt;
   }
@@ -472,7 +506,8 @@ void WheelChipView::PaintCompactBadge(gfx::Canvas& canvas,
 
 void WheelChipView::OnPaint(gfx::Canvas* canvas) {
   if (!driver_) {
-    if (recording_) {
+    // REC, or else the purpose chip.
+    if (recording_ || purpose_) {
       PaintChip(*canvas, std::nullopt, ChipRect(ReservedChipWidth()));
     }
     return;
@@ -579,10 +614,24 @@ gfx::RectF WheelChipView::ChipRect(int chip_width) const {
                     kChipHeight);
 }
 
+std::u16string WheelChipView::LabelFor(WheelDriver driver) const {
+  if (purpose_ && driver != WheelDriver::kNeedsYou) {
+    return PurposeChipLabel(*purpose_);
+  }
+  return l10n_util::GetStringUTF16(DriverChipLabelId(driver));
+}
+
+int WheelChipView::WidthFor(WheelDriver driver) const {
+  return ChipWidthFor(LabelFor(driver));
+}
+
 int WheelChipView::ReservedChipWidth() const {
   if (!driver_ && recording_) {
     static const int recording_width = ChipWidthFor(kRecordingLabel);
     return recording_width;
+  }
+  if (!driver_ && purpose_) {
+    return ChipWidthFor(PurposeChipLabel(*purpose_));
   }
   int reserved = chip_width_;
   for (const auto& band : outgoing_bands_) {
@@ -661,13 +710,16 @@ void WheelChipView::PaintChip(gfx::Canvas& canvas,
   }
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
-  const auto background = driver ? DriverBackgroundColorId(*driver)
-                                 : kColorMagicanDriverRecBackground;
+  // Without a driver the chip is REC, or else a purpose in Magican's colours.
+  const bool recording = !driver && recording_;
+  const WheelDriver hue = driver.value_or(WheelDriver::kMagican);
+  const auto background = recording ? kColorMagicanDriverRecBackground
+                                    : DriverBackgroundColorId(hue);
   flags.setColor(colors->GetColor(background));
   canvas.DrawRoundRect(chip, chip.height() / 2, flags);
 
-  const auto foreground = driver ? DriverForegroundColorId(*driver)
-                                 : kColorMagicanDriverRecForeground;
+  const auto foreground = recording ? kColorMagicanDriverRecForeground
+                                    : DriverForegroundColorId(hue);
   const SkColor label_color = colors->GetColor(foreground);
   flags.setColor(label_color);
   // The dot leads the label: on the left, or on the right in RTL.
@@ -682,9 +734,15 @@ void WheelChipView::PaintChip(gfx::Canvas& canvas,
   const float label_right =
       rtl ? chip.right() - kDotLeft - 2 * kDotRadius - kDotGap
           : chip.right() - kLabelRight;
-  const std::u16string label =
-      driver ? l10n_util::GetStringUTF16(DriverChipLabelId(*driver))
-             : kRecordingLabel;
+  std::u16string label;
+  if (driver) {
+    label = LabelFor(*driver);
+  } else if (recording) {
+    label = kRecordingLabel;
+  } else {
+    // OnPaint() asks for a driverless chip only with REC or a purpose.
+    label = PurposeChipLabel(*purpose_);
+  }
   canvas.DrawStringRectWithFlags(
       label, ChipFont(), label_color,
       gfx::ToEnclosingRect(gfx::RectF(label_left, chip.y(),

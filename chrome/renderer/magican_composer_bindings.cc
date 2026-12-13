@@ -127,6 +127,15 @@ constexpr char kInstall[] = R"js(
       readPageContext() {
         return new Promise(resolve => invoke('readPageContext', resolve));
       },
+      ...(!panel ? {
+        reportDropMicMounted(tabRevision, mounted) {
+          invoke('reportDropMicMounted', String(tabRevision), !!mounted);
+        },
+        toggleDropMic(tabRevision) {
+          return new Promise(resolve =>
+            invoke('toggleDropMic', String(tabRevision), resolve));
+        },
+      } : {}),
       armSelection(tabRevision) {
         return new Promise(resolve => invoke('armSelection', String(tabRevision), resolve));
       },
@@ -166,8 +175,8 @@ constexpr char kInstall[] = R"js(
       adjustPanelPosition(reset) {
         if (panel && typeof reset === 'boolean') invoke('adjustPanelPosition', reset);
       },
-      reportPanelVoice(dictate, active, speaking, mode = 'do') {
-        if (panel) invoke('reportPanelVoice', dictate, active, speaking, mode);
+      reportPanelVoice(dictate, active, speaking, mode = 'do', rememberOrb = false) {
+        if (panel) invoke('reportPanelVoice', dictate, active, speaking, mode, rememberOrb);
       },
       reportDockWidth(width) {
         if (Number.isFinite(width) && width > 0 && width < 32768) {
@@ -283,6 +292,8 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
                   .Set("currentMode", ModeName(policy->current_mode))
                   .Set("studio", policy->is_studio));
   }
+  value.Set("dropMicAvailable", state->drop_mic_available);
+  value.Set("dropMicRecording", state->drop_mic_recording);
   if (state->context_token) {
     value.Set("contextToken", *state->context_token);
   }
@@ -484,6 +495,23 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerPageContextPtr()));
+    }
+  } else if (method == "reportDropMicMounted") {
+    std::string revision;
+    bool mounted;
+    if (args->GetNext(&revision) && args->GetNext(&mounted)) {
+      host_->ReportDropMicMounted(revision, mounted);
+    }
+  } else if (method == "toggleDropMic") {
+    std::string revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ToggleDropMic(
+          revision, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                        base::BindOnce(&ComposerBindings::ResolveAccept,
+                                       weak_factory_.GetWeakPtr(),
+                                       v8::Global<v8::Function>(isolate, callback)),
+                        false));
     }
   } else if (method == "armSelection") {
     std::string revision;
@@ -744,10 +772,15 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
         args->GetNext(&speaking) && args->GetNext(&mode)) {
       using Face = mojom::ComposerPanelFace;
       if (mode == "go" || mode == "do" || mode == "teach") {
-        const Face face = mode == "go"      ? Face::kGlobe
+        bool remember_orb = false;
+        const bool resting_orb =
+            !active && args->GetNext(&remember_orb) && remember_orb;
+        const Face face = resting_orb       ? Face::kOrb
+                          : mode == "go"    ? Face::kGlobe
                           : mode == "teach" ? Face::kTutor
                                             : Face::kChat;
-        host_->ReportPanelVoice(dictate, active, speaking, face);
+        host_->ReportPanelVoice(dictate && !resting_orb, active, speaking,
+                                face);
       }
     }
   } else if (method == "reportExpanded") {
