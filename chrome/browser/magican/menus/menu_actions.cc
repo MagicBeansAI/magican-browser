@@ -85,8 +85,12 @@ void OnAskContext(MenuClick click,
                 click.frame_url == frame->GetLastCommittedURL());
   const std::optional<bool> secure =
       context ? context->FindBool("secure") : std::nullopt;
+  // An explicit secure answer posts a quiet refusal. Field text, the title,
+  // and the page and frame locations stay out. A frame that no longer
+  // matches sends nothing. Every other failure still posts admission-failed.
   if (secure == true) {
-    if (!same_document || !same_navigation || !url_still_matches) {
+    if (!MayReadMenuSource(frame) || !same_document || !same_navigation ||
+        !url_still_matches) {
       return;
     }
     auto refusal = BuildAdmissionFailurePayload(click);
@@ -104,8 +108,8 @@ void OnAskContext(MenuClick click,
       Admitted(click, frame, frame_id, navigation_id, context)) {
     std::optional<base::DictValue> payload = BuildAskPayload(click, &*context);
     if (!payload) {
-      // Nothing to assist with: the extension returned without posting
-      // (contextual_assist_menu.js:122-124, :129).
+      // Nothing to assist with. An explicit secure answer already opened
+      // above (contextual_assist_menu.js:122-124, :129).
       return;
     }
     if (!action_id.empty()) {
