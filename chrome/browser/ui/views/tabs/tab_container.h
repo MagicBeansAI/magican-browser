@@ -252,9 +252,7 @@ class TabContainer : public views::View,
     return z_ordered_children_cache_;
   }
 
-  const views::BoundsAnimator& GetBoundsAnimatorForTesting() const {
-    return *bounds_animator_;
-  }
+  const views::BoundsAnimator& GetBoundsAnimatorForTesting() const;
 
   // Used to simulate PaintChildren in unittests which is the only time in which
   // the production containers should check/update the zorder.
@@ -281,8 +279,9 @@ class TabContainer : public views::View,
   void AnimateTabSlotViewTo(TabSlotView* tab_slot_view,
                             const gfx::Rect& target_bounds,
                             TabAnimationStyle style);
-  void AnimateTabAtModelIndexAfterReorder(int model_index,
-                                          uint64_t generation);
+  void AnimateTabAfterReorder(Tab* tab,
+                              gfx::Rect target_bounds,
+                              uint64_t generation);
   void UpdateActiveTabIndicator(bool animate);
 
   // Generates and sets the ideal bounds for each of the tabs. Note: Does not

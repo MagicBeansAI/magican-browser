@@ -183,6 +183,10 @@ TabContainer::TabInsertionParams& TabContainer::TabInsertionParams::operator=(
   return *this;
 }
 
+const views::BoundsAnimator& TabContainer::GetBoundsAnimatorForTesting() const {
+  return *bounds_animator_;
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // TabContainer::RemoveTabDelegate
 //
@@ -817,16 +821,25 @@ void TabContainer::AnimateToIdealBounds(TabAnimationStyle style) {
       !magican::motion::DurationFor(GetTabMotionLevel(*tab_slot_controller_),
                                     magican::motion::kDurSlow)
            .is_zero();
+  int stagger_index = 0;
   for (int i = 0; i < GetTabCount(); ++i) {
     Tab* tab = GetTabAtModelIndex(i);
     const gfx::Rect& target_bounds = tabs_view_model_.ideal_bounds(i);
 
-    if (stagger_reorder && i > 0) {
-      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-          FROM_HERE,
-          base::BindOnce(&TabContainer::AnimateTabAtModelIndexAfterReorder,
-                         weak_factory_.GetWeakPtr(), i, generation),
-          base::Milliseconds(40 * i));
+    const bool changes_bounds =
+        bounds_animator_->GetTargetBounds(tab) != target_bounds;
+    if (stagger_reorder && changes_bounds) {
+      if (stagger_index == 0) {
+        AnimateTabSlotViewTo(tab, target_bounds, style);
+      } else {
+        base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+            FROM_HERE,
+            base::BindOnce(&TabContainer::AnimateTabAfterReorder,
+                           weak_factory_.GetWeakPtr(), tab, target_bounds,
+                           generation),
+            base::Milliseconds(40 * stagger_index));
+      }
+      ++stagger_index;
     } else {
       AnimateTabSlotViewTo(tab, target_bounds, style);
     }
@@ -851,16 +864,23 @@ void TabContainer::AnimateToIdealBounds(TabAnimationStyle style) {
   PreferredSizeChanged();
 }
 
-void TabContainer::AnimateTabAtModelIndexAfterReorder(int model_index,
-                                                      uint64_t generation) {
-  if (generation != reorder_animation_generation_ || model_index < 0 ||
-      model_index >= GetTabCount()) {
+void TabContainer::AnimateTabAfterReorder(Tab* tab,
+                                          gfx::Rect target_bounds,
+                                          uint64_t generation) {
+  if (generation != reorder_animation_generation_ || !tab) {
     return;
   }
-  UpdateIdealBounds();
-  AnimateTabSlotViewTo(GetTabAtModelIndex(model_index),
-                       tabs_view_model_.ideal_bounds(model_index),
-                       TabAnimationStyle::kReorder);
+  bool tab_is_still_in_model = false;
+  for (int i = 0; i < GetTabCount(); ++i) {
+    if (GetTabAtModelIndex(i) == tab) {
+      tab_is_still_in_model = true;
+      break;
+    }
+  }
+  if (!tab_is_still_in_model) {
+    return;
+  }
+  AnimateTabSlotViewTo(tab, target_bounds, TabAnimationStyle::kReorder);
 }
 
 void TabContainer::UpdateActiveTabIndicator(bool animate) {
@@ -871,8 +891,7 @@ void TabContainer::UpdateActiveTabIndicator(bool animate) {
     return;
   }
 
-  const gfx::Rect tab_bounds =
-      GetMirroredRect(tabs_view_model_.ideal_bounds(*active_index));
+  const gfx::Rect tab_bounds = tabs_view_model_.ideal_bounds(*active_index);
   const int indicator_width = std::max(0, tab_bounds.width() - 24);
   if (indicator_width == 0) {
     bounds_animator_->StopAnimatingView(active_tab_indicator_);
